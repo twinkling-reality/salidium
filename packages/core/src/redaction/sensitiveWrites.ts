@@ -1,3 +1,4 @@
+import { BETWEEN_WORDS, RUNS_A_COMMAND } from '../shell/scriptFlow.ts';
 import {
   namesFiles,
   type ScriptLanguage,
@@ -80,7 +81,7 @@ interface Stage {
 
 /** Nothing is written into a file without one of these. */
 const MAY_WRITE =
-  />|\btee\b|\s-\w*i|--in-place|\*\*\* |\+\+\+ |write|append|put_contents|dump|save|open|\b(?:mv|cp|dd|ed|ex|vim?|install)\b/i;
+  />|\btee\b|\s-\w*i|--in-place|\binplace\b|\*\*\* |\+\+\+ |write|append|output|put_contents|dump|save|open|\b(?:mv|cp|dd|ed|ex|vim?|install)\b/i;
 const MAX_NESTED = 4;
 const OPENS = new Set(['if', 'for', 'while', 'until', 'case', 'select', '{']);
 /** What stands deeper than this counts as a part of the last of them. */
@@ -388,7 +389,7 @@ function read(command: string): Reading {
 
 const WRITERS = new Set(['echo', 'printf', 'print']);
 const STREAM_EDITORS = /^(?:g?sed|perl|ruby|g?awk)$/;
-const IN_PLACE = /^(?:-[a-zA-Z0-9]*i|--in-place|inplace$)/;
+const IN_PLACE = /^(?:-[a-zA-Z0-9]*i|--in-place|\binplace\b|inplace$)/;
 /** An address and `d`, `p` or `q`, which sets nothing. */
 const ONLY_DELETES = /^(?:[\d$,]*|\/[^/]*\/I?)[dpq]$/;
 /** A value behind the name of a setting, as in `^KEY=abc`. */
@@ -678,30 +679,21 @@ const surely = (list: Edit[], reader: Reader): Edit[] =>
       : [];
 
 const INTERPRETERS = /^(?:python[\d.]*|node|bun|deno|tsx|ruby|perl|php|osascript)$/;
-const SCRIPT_WRITES = /write|dump|append|save|put|print|open/i;
+const SCRIPT_WRITES = /write|dump|append|save|put|print|open|>|\b(?:cp|mv|install|tee)\b/i;
+/** All that the script prints goes into a file. */
+const PRINTS_INTO_FILE = /\binplace\s*=\s*True|redirect_stdout|\bstdout\s*=(?!=)/;
 /** Calls that take the name of a file first, or names only. */
 const OF_A_FILE =
   /(?:^|\.)(?:open(?:Sync)?|(?:Pure|Posix)?Path|(?:read|write|append|output)File(?:Sync)?|create(?:Read|Write)Stream|exists(?:Sync)?|is_?(?:file|dir)|mkdir(?:Sync)?|makedirs|unlink(?:Sync)?|rm(?:Sync|tree)?|r?glob(?:Sync)?|dirname|basename|file_[gp][eu]t_contents|with_name|URL|require)$|^os\.remove$|^(?:Bun|File)\.\w+$/;
 const OF_FILES =
   /(?:^|\.)(?:joinpath|(?:rename|copy|symlink)\w*|move)$|^(?:os\.)?(?:path\.)?(?:join|resolve)$|^os\.replace$/;
-const LOOKS =
-  /(?:^|\.)(?:exists(?:Sync)?|is_?file|l?stat(?:Sync)?|access(?:Sync)?|readFile(?:Sync)?|createReadStream|load_dotenv|dotenv_values|loadEnvFile|starts_?with|ends_?with|includes|index_?of|print|log)$/i;
-const CHANGES_TEXT = /(?:^|\.)(?:replace(?:All)?|g?sub)$/;
 /** What a script writes elsewhere can still be moved to its place. */
-const MOVES = /\b(?:rename|move|copy|symlink|os\.replace)\w*\s*\(/i;
-
-/** Whether a script may write the sensitive file that it names here. */
-function isWrittenTo({ call, nth, looked, written }: ScriptText): boolean {
-  if (looked || written || LOOKS.test(call.name)) return false;
-  if (CHANGES_TEXT.test(call.name) && call.name !== 'os.replace') return call.count === 0;
-  if (nth > 0 || !/(?:^|\.)open(?:Sync)?$/.test(call.name)) return true;
-  const mode = call.given[1];
-  return call.count > 0 && (mode === undefined || /[wax+>]/.test(mode));
-}
+const MOVES =
+  /\b(?:rename|move|copy|symlink|os\.replace)\w*\s*\(|(?:["'`;(]|&&)\s*(?:cp|mv|install|ln)["'` ]/i;
 
 const isFileName = ({ text, call, nth }: ScriptText) =>
   namesFiles(text) ||
-  (!text.includes('\n') && ((nth === 0 && OF_A_FILE.test(call.name)) || OF_FILES.test(call.name)));
+  (!text.includes('\n') && ((nth === 0 && OF_A_FILE.test(call)) || OF_FILES.test(call)));
 
 const languageOf = (executable: string): ScriptLanguage =>
   executable.startsWith('python')
@@ -710,41 +702,43 @@ const languageOf = (executable: string): ScriptLanguage =>
       ? 'javascript'
       : 'other';
 
+/** `mv draft .env` or `echo {text} > .env`, as a script gives it to a shell. */
+const commandNamesTarget = ({ text, call }: ScriptText): boolean =>
+  RUNS_A_COMMAND.test(call) &&
+  /\b(?:cp|mv|install|tee)\s|>/.test(text) &&
+  text.split(BETWEEN_WORDS).some(isSensitiveInScript);
+
 /** As in `open F, ">>.env"`. */
 const PERL_MODE = /^\+?>{1,2} ?/;
+const isSensitiveInScript = (name: string): boolean =>
+  isSensitivePath(name.replaceAll(ESCAPED, '').replace(PERL_MODE, ''));
 
 /** What a script sets in a sensitive file that it names, or prints into one, among its texts. */
 function literals(
   script: string,
   from: number,
-  executable: string,
+  texts: readonly ScriptText[],
   prints: boolean,
 ): Omit<Found, 'texts'> {
-  if (!SCRIPT_WRITES.test(script)) return { edits: [], writes: false };
-  const texts = scriptTexts(script, languageOf(executable)).map((one) =>
-    one.text.endsWith(ESCAPED) ? { ...one, text: one.text.slice(0, -1), to: one.to - 1 } : one,
-  );
-  const sensitive = new Set(
-    texts.filter((one) => isSensitivePath(one.text.replace(PERL_MODE, ''))),
-  );
-  const targets = [...sensitive].filter((one) => isWrittenTo(one) && !one.onlyLooked());
-  if (targets.length === 0 && !prints) return { edits: [], writes: false };
-  const isMoved = MOVES.test(script) || targets.some((one) => CHANGES_TEXT.test(one.call.name));
+  const sensitive = new Set(texts.filter((one) => isSensitiveInScript(one.text)));
+  const uses = [...sensitive].map((one) => one.use()).filter((use) => use !== 'named');
+  const isInCommand = texts.some(commandNamesTarget);
+  const isPrinted = sensitive.size > 0 && PRINTS_INTO_FILE.test(script);
+  if (uses.length === 0 && !isInCommand && !isPrinted && !prints)
+    return { edits: [], writes: false };
+  const isMoved = isInCommand || uses.includes('unknown') || MOVES.test(script);
   const out: Edit[] = [];
   for (const one of texts) {
     if (!/[\s=:]|^\S{8,}$/.test(one.text) || sensitive.has(one) || isFileName(one)) continue;
+    if (commandNamesTarget(one)) continue;
     // An open quote is the end of a script that was cut, or none at all.
     if (!one.closed && one.to < script.length) continue;
-    const into = one.written?.into;
-    if (into !== undefined && !isMoved && !isSensitivePath(into)) continue;
+    const files = one.files();
+    if (files && (files.length === 0 || !isMoved)) continue;
     out.push({ from: from + one.from, to: from + one.to, inScript: true });
   }
   return { edits: out, writes: true };
 }
-
-/** Calls that give a text to a shell. */
-const RUNS_A_COMMAND =
-  /(?:^|\.)(?:run|call|check_call|check_output|getoutput|getstatusoutput|[Pp]open|system|exec(?:File)?(?:Sync)?|spawn(?:Sync)?|execa(?:Command)?(?:Sync)?|sh|shell)$/;
 
 /** What a script sets in a sensitive file itself, and what a command does that it holds as a text. */
 function given(
@@ -754,17 +748,22 @@ function given(
   depth: number,
   prints = false,
 ): Omit<Found, 'texts'> {
-  const found = literals(script, from, executable, prints);
+  if (!SCRIPT_WRITES.test(script)) return { edits: [], writes: false };
+  const texts = scriptTexts(script, languageOf(executable), {
+    isSensitive: isSensitiveInScript,
+    prints: prints || PRINTS_INTO_FILE.test(script),
+  });
+  const whole = texts.map((one) =>
+    one.text.endsWith(ESCAPED) ? { ...one, text: one.text.slice(0, -1), to: one.to - 1 } : one,
+  );
+  const found = literals(script, from, whole, prints);
   if (depth >= MAX_NESTED || !MAY_WRITE.test(script)) return found;
   const out = found.edits;
-  for (const one of scriptTexts(script, languageOf(executable))) {
-    if (!/\s/.test(one.text)) continue;
-    const file = one.written?.into;
-    const reader = RUNS_A_COMMAND.test(one.call.name)
-      ? 'shell'
-      : file === undefined
-        ? 'commands'
-        : readerOfFile([file], one.text);
+  for (const one of texts) {
+    if (!/\s/.test(one.text) || !MAY_WRITE.test(one.text)) continue;
+    const isRun = RUNS_A_COMMAND.test(one.call);
+    const files = isRun ? undefined : one.files();
+    const reader = isRun ? 'shell' : files ? readerOfFile(files, one.text) : 'commands';
     if (reader === 'nothing') continue;
     const inner = edits(one.text, depth + 1, '');
     if (reader === 'shell') found.writes ||= inner.writes;
