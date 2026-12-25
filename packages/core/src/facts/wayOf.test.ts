@@ -97,15 +97,18 @@ describe('the steps of a request', () => {
     expect([page.way.steps, page.turns[0]?.did.steps]).toEqual([2, 2]);
     expect(page.facts.after).toMatchObject([{ changed: [{ path: 'src/a.ts' }], wrote: [] }]);
 
-    // What happened in one without a step of its own is not known.
-    const alone = sessionFrom((b) => [
-      b.turnStarted('Run the tests'),
-      run(b),
-      script(b, 'call-3'),
-      b.turnEnded('Two fail.'),
-    ]).page;
-    expect(alone.way.steps).toBe(2);
-    expect(alone.facts.after).toMatchObject([{ wrote: [{ what: 'exec', tool: true }] }]);
+    // One without a step started nothing, because all that it starts is recorded on its own. Only
+    // of one that never came back is it not known.
+    const alone = (cameBack: boolean) =>
+      sessionFrom((b) => [
+        b.turnStarted('Run the tests'),
+        run(b),
+        script(b, 'call-3').slice(0, cameBack ? 2 : 1),
+        b.turnEnded('Two fail.'),
+      ]).page;
+    expect([alone(true).way.steps, alone(false).way.steps]).toEqual([2, 2]);
+    expect(alone(true).facts.after).toMatchObject([{ wrote: [] }]);
+    expect(alone(false).facts.after).toMatchObject([{ wrote: [{ what: 'exec', tool: true }] }]);
   });
 
   it('have a script in which nothing ran while another agent was at work beside it', () => {

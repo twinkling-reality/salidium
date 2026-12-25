@@ -17,7 +17,12 @@ const writersIn = new WeakMap<Activity['input'], readonly string[]>();
 /** What in a call may have changed files that its words do not name. */
 export function writersOf(state: RunState, a: Activity): readonly string[] {
   if (a.input.kind === 'mcp') return changesFiles(a.input.tool) ? [a.input.tool] : [];
-  if (a.input.kind === 'other') return changesFiles(a.toolName) ? [a.toolName] : [];
+  if (a.input.kind === 'other') {
+    // A script of Codex changes no file itself. Each command, patch and tool that it starts is
+    // recorded on its own, also when the script ends first. So only one that never came back counts.
+    const cameBack = a.input.summary === 'code cell' && a.seqCompleted !== undefined;
+    return changesFiles(a.toolName) && !cameBack ? [a.toolName] : [];
+  }
   if (a.input.kind !== 'command') return [];
   let writers = writersIn.get(a.input);
   if (writers === undefined) {
