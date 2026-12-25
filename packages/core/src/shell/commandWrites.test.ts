@@ -238,3 +238,13 @@ it('takes no longer for a command that is made to be hard to read', () => {
   for (const command of hard) commandWrites(command, HOME);
   expect((process.cpuUsage().user - started) / 1000).toBeLessThan(5_000);
 });
+
+it('keeps little of a command that names the same files again and again', () => {
+  const names = Array.from({ length: 100 }, (_, i) => `src/file${i}.js`).join(' ');
+  for (const command of [
+    'mv a.js b.js; mv b.js a.js; '.repeat(4_000),
+    'rm a.js; echo x > a.js; '.repeat(4_000),
+    `for f in ${names}; do ${'rm $f; echo x > $f; '.repeat(100)}done`,
+  ])
+    expect(JSON.stringify(commandWrites(command, HOME)).length).toBeLessThan(100_000);
+});

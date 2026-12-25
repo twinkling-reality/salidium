@@ -75,8 +75,8 @@ export interface CommandStep {
 const MAX_COMMAND = 400_000;
 const MAX_FILES = 200;
 const MAX_UNREAD = 20;
+/** A longer command is not judged by its steps. A loop over many files names them in each step. */
 const MAX_STEPS = 300;
-/** Of all steps together. A loop over many files repeats them in each of its steps. */
 const MAX_NAMES = 2000;
 const MAX_DEPTH = 3;
 const MAX_WORD = 100_000;
@@ -562,11 +562,13 @@ export function commandWrites(
   const { unread, steps } = reader;
   const depends =
     steps.length <= MAX_STEPS &&
+    reader.names <= MAX_NAMES &&
     files.some(
       ({ change, movedFrom }) =>
         movedFrom || change === 'delete' || steps.some(({ program }) => GOES.test(program)),
     );
-  return { files, unread, ...(depends ? { steps } : {}) };
+  if (depends) return { files, unread, steps };
+  return { files: files.map(({ tries, ...write }) => write), unread };
 }
 
 /** Steps that did not lead to the folder they name, for sure or perhaps. */
@@ -633,10 +635,12 @@ interface List {
 
 class Reading {
   readonly files = new Map<string, CommandWrite>();
-  /** Moves and removals of a name that went once more: `mv a b; mv b c`, `mv a b; rm b`. */
+  /** Moves and removals of a name that comes once more: `mv a b; mv b c`, `rm a; cp b a`. */
   readonly earlier: CommandWrite[] = [];
   readonly unread: UnreadWrite[] = [];
   readonly steps: CommandStep[] = [];
+  /** How many names all steps have. */
+  names = 0;
   readonly #from: string | undefined;
   /** Scripts the command wrote itself, by the path it gave them. */
   readonly #scripts = new Map<string, string>();
@@ -654,7 +658,6 @@ class Reading {
   #needs: number | undefined;
   #maybe = false;
   #noted: CommandStep = { place: 0, joint: '', groups: '', program: '', words: [] };
-  #names = 0;
   /** The step of the command whose own script is read. */
   #outer: CommandStep | undefined;
 
@@ -826,7 +829,8 @@ class Reading {
     if (!known && this.files.size >= MAX_FILES) return void this.#lost(what);
     if (change === 'delete' && known?.whole && !maybe) return void this.files.delete(path);
     // A file that was moved or made here, and then written again, still is that file.
-    const again = change === 'update' && !movedFrom && !known?.maybe ? known : undefined;
+    const isOther = movedFrom !== undefined || known?.maybe || known?.change === 'delete';
+    const again = change === 'update' && !isOther ? known : undefined;
     const from = movedFrom ?? again?.movedFrom;
     const needs = again && again.needs === undefined ? undefined : this.#needs;
     const goes = movedFrom ?? (change === 'delete' ? path : undefined);
@@ -836,8 +840,10 @@ class Reading {
     const tries = isTry || again?.movedFrom ? (known?.tries ?? []) : [];
     if (known && (isTry || again?.movedFrom))
       tries.push({ place: known.place, ...(known.named ? { named: known.named } : {}) });
-    else if (known?.movedFrom || (known?.change === 'delete' && goes !== undefined))
-      this.earlier.push(known);
+    else if (known?.movedFrom || known?.change === 'delete') {
+      if (this.earlier.length < MAX_FILES) this.earlier.push(known);
+      else this.#lost(what);
+    }
     this.files.set(path, {
       path,
       change,
@@ -941,9 +947,10 @@ class Reading {
     if (body) this.#wrote(step.outputs);
     for (const word of [...words, ...step.outputs])
       for (const value of this.#values(word) ?? [undefined]) {
-        if (value === undefined || this.#names >= MAX_NAMES) noted.unknown = true;
-        else noted.words.push(this.#atHome(plain(value)).slice(0, 200));
-        this.#names += 1;
+        this.names += 1;
+        if (value === undefined) noted.unknown = true;
+        else if (this.names <= MAX_NAMES)
+          noted.words.push(this.#atHome(plain(value)).slice(0, 200));
       }
     const program = plain(words[0]?.text ?? '').replace(/^.*\//, '');
     if (!program) return;
@@ -1038,6 +1045,7 @@ class Reading {
         return;
       case 'mv':
       case 'cp':
+      case 'ln':
       case 'install':
         return void this.#copies(withoutValues(args, '-m -o -g -S'), options, program);
       case 'dd':
@@ -1215,7 +1223,9 @@ class Reading {
               !/[^/.]\.(?!(?:d|app|bundle|framework|xcodeproj)$)[a-z]\w{0,7}$/i.test(to) &&
               from !== undefined &&
               looksLikeFile(from.replaceAll('*', 'x')));
-          if (from === undefined ? folder : whole && !looksLikeFile(from)) {
+          // Which files a `*` stands for is not known.
+          const isMany = from?.includes('*') || to.includes('*');
+          if (isMany || (from === undefined ? folder : whole && !looksLikeFile(from))) {
             this.#lost(program);
             continue;
           }
