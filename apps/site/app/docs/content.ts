@@ -627,7 +627,7 @@ const RAW: Array<Omit<Page, "n">> = [
         "Name a session by its id, by the start or end of that id, or by words of its name, repository or path, in quotes when there is more than one. When two fit, the command names both and does nothing. `salidium show` takes the newest session that fits the words, and `salidium forget` deletes only by the whole id.",
       ),
       note(
-        "`reingest`, `retention`, `pin`, `unpin` and `forget` will not write while Salidium is running. Stop it first; offline maintenance does not rewrite a store under a running daemon.",
+        "`reingest`, `retention apply`, `retention compact`, `pin`, `unpin` and `forget` will not write while Salidium is running. Stop it first; offline maintenance does not rewrite a store under a running daemon.",
       ),
       note(
         "A pause lasts until the time it names, or until `salidium resume`. No other command ends it. `salidium status` says until when it lasts. After `salidium stop`, collection waits until you start, open, or resume Salidium.",
