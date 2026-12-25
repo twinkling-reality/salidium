@@ -84,6 +84,28 @@ describe('the output of a command that prints a sensitive file', () => {
     expect(JSON.stringify(stored[1])).toContain('mango-tango');
   });
 
+  it.each([
+    ['claude-code', { stdout: 'it is mango-Wq8821k', stderr: '' }],
+    ['codex', 'it is mango-Wq8821k'],
+  ])(
+    'loses what the command wrote when the %s result comes without its call',
+    async (provider, tool_response) => {
+      const session_id = `${provider === 'codex' ? '9' : '8'}1111111-2222-4333-8444-555555555555`;
+      await hook(provider, {
+        session_id,
+        cwd: '/repo',
+        hook_event_name: 'PostToolUse',
+        tool_use_id: 'c1',
+        tool_name: 'Bash',
+        tool_input: { command: 'V=mango-Wq8821k; echo "ROUTE=$V" >> .env; echo "it is $V"' },
+        tool_response,
+      });
+      const text = JSON.stringify(events(`${provider}:${session_id}`));
+      expect(text).toContain('it is [contents suppressed');
+      expect(text).not.toContain('mango-Wq8821k');
+    },
+  );
+
   it('is withheld when another tool fetches it from the background', async () => {
     const session_id = '71111111-2222-4333-8444-555555555555';
     const result = (id: string, tool: string, input: object, response: object) =>

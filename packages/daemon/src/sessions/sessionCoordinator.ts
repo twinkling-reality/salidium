@@ -448,10 +448,7 @@ export class SessionCoordinator {
                 ? call.input.command
                 : this.commandForCall(id, accepted),
             inputForCall,
-            originalForCall: (id) =>
-              call?.callId === id && call.input.kind === 'command'
-                ? call.input.command
-                : this.originals.get(id),
+            originalForCall: (id) => this.originals.get(id),
             isWithheld,
           })
         : undefined;
