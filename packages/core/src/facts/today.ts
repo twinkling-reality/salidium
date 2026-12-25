@@ -27,6 +27,7 @@ import { isWithinFolder, pathBelow, resolveFolder } from '../verification/folder
 import { beganAfter, closes, compareRuns } from '../verification/judgeRuns.ts';
 import { essenceOf, familyOf } from '../verification/sameCheck.ts';
 import { cut, isAbsolute, visible } from './answerText.ts';
+import { PRINTED } from './outputs.ts';
 import { lessOf, most } from './size.ts';
 import { theirsOf } from './theirs.ts';
 import { isCut, isWhole, keptOf, lastPrinted, readable, type Told } from './told.ts';
@@ -440,10 +441,11 @@ function beganIn(state: RunState, places: Places | undefined): Pick<Run, 'began'
   return where ? { began: where } : {};
 }
 
-/** What a failed run printed: the last 800 characters, which is what the judge keeps. */
+/** What a failed run printed: up to its result, or the end of it, which is what the judge keeps. */
 function printedBy(
   state: RunState,
   { is }: Checked,
+  told: Told,
   places: Places | undefined,
 ): Pick<Run, 'printed'> {
   if (is.outcome !== 'fail') return {};
@@ -459,11 +461,9 @@ function printedBy(
         : doesMore({ whole, all }) || (later !== undefined && later !== 'negation')));
   const { withheld } = keptOf(printedText(state.activities[is.callId]));
   const { failureExcerpt: end = '' } = is;
-  const { text, tail } = lastPrinted(keptOf(end).text, end.length >= 800);
-  if (!text.trim() && !withheld) return {};
-  return {
-    printed: { text, more, ...(tail ? { tail } : {}), ...(withheld ? { withheld } : {}) },
-  };
+  const printed = told.outputs?.get(is.id) ?? lastPrinted(keptOf(end).text, end.length >= PRINTED);
+  if (!printed.text.trim() && !withheld) return {};
+  return { printed: { ...printed, more, ...(withheld ? { withheld } : {}) } };
 }
 
 function wholeRun(
@@ -481,7 +481,7 @@ function wholeRun(
     step: is.callId,
     ...(raw ? { raw } : {}),
     ...rerunOf(state, run, places, longest),
-    ...printedBy(state, run, places),
+    ...printedBy(state, run, told, places),
   };
 }
 

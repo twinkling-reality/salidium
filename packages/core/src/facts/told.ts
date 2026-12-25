@@ -1,4 +1,4 @@
-import type { Said, StoredEvent, ToolResult, Words } from '@salidium/protocol';
+import type { Run, Said, StoredEvent, ToolResult, Words } from '@salidium/protocol';
 import { SUPPRESSED } from '../redaction/sensitivePaths.ts';
 import { stripAnsi } from '../verification/parseRunnerOutput.ts';
 
@@ -34,6 +34,11 @@ export interface Told {
   model?: string;
   /** The one that was set at the start. */
   modelSet?: string;
+  /**
+   * What failed runs printed up to their results, by the id of the run, where the output is longer
+   * than what the state keeps of it. `readOutputs` fills it.
+   */
+  outputs?: ReadonlyMap<string, Omit<NonNullable<Run['printed']>, 'more' | 'withheld'>>;
   /** The newest turn, to which an entry without a turn belongs. */
   turn?: string;
 }

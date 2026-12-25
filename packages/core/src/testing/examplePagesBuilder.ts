@@ -1,7 +1,8 @@
 import type { SessionPage, SessionRow, StoredEvent } from '@salidium/protocol';
+import { readOutputs } from '../facts/outputs.ts';
 import { type Around, pageOf } from '../facts/pageOf.ts';
 import { rowOf } from '../facts/rowOf.ts';
-import { toldIn } from '../facts/told.ts';
+import { toldIn, type Told as Words } from '../facts/told.ts';
 import { createInitialState } from '../state/createInitialState.ts';
 import { applyEvent } from '../state/reducer.ts';
 import type { RunState } from '../state/runState.ts';
@@ -16,6 +17,13 @@ export function stateOf(
   const state = createInitialState({ sessionId: id, provider, providerSessionId, cwd });
   for (const event of events) applyEvent(state, event);
   return state;
+}
+
+/** What the events of a session tell beyond its state, as the daemon reads it. */
+export function toldOf(state: RunState, events: readonly StoredEvent[]): Words {
+  const told = toldIn(events);
+  readOutputs(state, told, (seq) => events.filter((event) => event.seq === seq));
+  return told;
 }
 
 /** What happens in a short session. */
@@ -39,7 +47,7 @@ export function sessionFrom(tell: Tell, more: Partial<Around> = {}, now = LOOKED
   const b = new EventBuilder();
   const events = [b.sessionStarted(cwd), ...tell(b)].flat();
   const state = stateOf(events, { id: b.sessionId, program: 'claude-code', cwd });
-  const around = { ...toldIn(events), ...more };
+  const around = { ...toldOf(state, events), ...more };
   const page = pageOf(state, now, around);
   return { state, events, around, page, row: rowOf(page) };
 }

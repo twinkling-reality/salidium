@@ -12,7 +12,7 @@ import { isSensitivePath } from '../redaction/sensitivePaths.ts';
 import { ownEntry } from '../state/keyedRecord.ts';
 import type { Activity, RunState, SubagentState } from '../state/runState.ts';
 import { compareRuns } from '../verification/judgeRuns.ts';
-import { most } from './size.ts';
+import { endsOf, most } from './size.ts';
 import { allRuns, byTime, type Checked, commandOf, isRefused, pathIn, shortRun } from './today.ts';
 import {
   allPrinted,
@@ -79,7 +79,10 @@ function howOf(call: Activity): WayStep['how'] {
   return status === 'failed' && isEdit ? 'not-applied' : HOW[status];
 }
 
-/** What a step printed, up to so many characters. `of` counts all that the program printed. */
+/**
+ * What a step printed: all of it, or so many characters of its beginning and its end. `of` counts all
+ * that the program printed.
+ */
 function printedBy(call: Activity, seen: Seen, longest?: number): Pick<WayStep, 'printed'> {
   const { result, errorExcerpt } = call;
   const kept = outputOf(result) ?? errorExcerpt;
@@ -93,8 +96,17 @@ function printedBy(call: Activity, seen: Seen, longest?: number): Pick<WayStep, 
   const of = Math.max(words.text.length + (words.gap?.n ?? 0), isCut || withheld ? chars : 0);
   const rest = withheld ? { of, withheld } : { of };
   if (longest === undefined) return { printed: { ...words, ...rest } };
-  const first = words.text.slice(0, Math.min(longest, words.gap?.at ?? longest));
-  return first.trim() || withheld ? { printed: { text: first, ...rest } } : {};
+  if (!words.text.trim() && !withheld) return {};
+  const { length } = words.text;
+  if (length <= longest)
+    return { printed: { ...words, ...(isCut ? { left: of - length } : {}), ...rest } };
+  const [start, end] = endsOf(words.text, longest);
+  // What stands behind a hole of the record is not its beginning.
+  const at = Math.min(start.length, words.gap?.at ?? length);
+  const from = Math.max(length - end.length, words.gap?.at ?? 0);
+  const shown = words.text.slice(0, at) + words.text.slice(from);
+  const gap = { at, n: of - shown.length };
+  return { printed: { text: shown, gap, left: length - shown.length, ...rest } };
 }
 
 /** How many files a step changed, as far as a record lists them. */

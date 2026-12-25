@@ -1,5 +1,6 @@
 export * from './answerText.ts';
 export * from './copied.ts';
+export { readOutputs } from './outputs.ts';
 export {
   type Around,
   moreFiles,

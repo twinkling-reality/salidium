@@ -8,6 +8,19 @@ export const most = <T>(list: readonly T[], n: number) => ({
   left: Math.max(0, list.length - n),
 });
 
+/**
+ * The beginning and the end of a text that is longer than this: what a command does at last, and what
+ * a program says at its end, is worth as much as how it begins.
+ */
+export function endsOf(text: string, longest: number): [start: string, end: string] {
+  const start = Math.ceil((longest * 3) / 4);
+  // Half of a pair is no sign.
+  return [
+    text.slice(0, start).replace(/[\uD800-\uDBFF]$/, ''),
+    text.slice(start - longest).replace(/^[\uDC00-\uDFFF]/, ''),
+  ];
+}
+
 /** The numbers of what was left out, without the lists that are whole. */
 export function lessOf<List extends string>(left: Record<List, number>) {
   const some = Object.entries<number>(left).filter(([, n]) => n > 0);

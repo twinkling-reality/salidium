@@ -711,7 +711,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   helper: { long: ['Subagent: Find every use of the old client', 'Subagent'] },
   noReport: { long: 'no report is recorded' },
   cutReport: { long: 'Only a part of this report is recorded.' },
-  printed: { long: 'the first 44 of 48,210 characters' },
+  printed: { long: '63 of 48,210 characters' },
   writing: {
     not: names.filter(
       (name) =>
@@ -1108,6 +1108,22 @@ describe('a run', () => {
     expect(labels(true)[0]).toBe('End of the output of the command');
   });
 
+  it('says of an output that it ends with the result, when more was printed after that', () => {
+    const printed = { text: 'FAIL', more: true, rest: true as const };
+    expect([say.output({ ...run, printed }), say.copyText({ ...run, printed })]).toEqual([
+      'Output up to this result',
+      'Output up to this result, as far as it was recorded:',
+    ]);
+    const last = { ...printed, tail: true as const };
+    expect([
+      say.output({ ...run, printed: last }),
+      say.copyText({ ...run, printed: last }),
+    ]).toEqual([
+      'Last lines of the output up to this result',
+      'Last lines of the output up to this result:',
+    ]);
+  });
+
   it('copies no command and no printed text that was not kept', () => {
     const printed = { text: '', more: false, withheld: true as const };
     expect([say.output({ ...run, printed }), say.copyText({ ...run, printed })]).toEqual([
@@ -1266,6 +1282,12 @@ describe('what was done', () => {
       '4 of 1,204 characters',
     );
     expect(say.printed({ ...step, printed: { text: 'abcd', of: 4 } })).toBeUndefined();
+    // What the answer left out is not missing in the record.
+    expect([say.gap(gap), say.gap(gap, 200), say.gap({ n: 1 }, 1)]).toEqual([
+      '1,200 characters are missing here in the record.',
+      '1,200 characters are left out here.',
+      '1 character is left out here.',
+    ]);
   });
 
   it('puts files of one command together from four on', () => {

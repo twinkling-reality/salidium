@@ -126,10 +126,11 @@ export interface Run extends ShortRun {
   failed?: Array<{ name: string; reason?: string; at?: string; step?: string }>;
   /**
    * What a failed run printed. `more`: the command line did more than this check. `tail`: only the
-   * end stands here, and more is recorded before it. `withheld`: the rest of it was not kept, and
-   * without a text nothing was.
+   * end stands here, and more is recorded before it. `rest`: it ends with the result of the run, and
+   * more was printed after that. `withheld`: the rest of it was not kept, and without a text nothing
+   * was.
    */
-  printed?: { text: string; more: boolean; tail?: true; withheld?: true };
+  printed?: { text: string; more: boolean; tail?: true; rest?: true; withheld?: true };
   /** Its place in `Facts.after`. Runs with the same later changes share one. */
   after: number;
 }
@@ -477,8 +478,9 @@ export interface WayStep {
   files: number;
   commit?: { sha?: string };
   /**
-   * `of`: so many characters were printed. `withheld`: the rest of it was not kept, and without a
-   * text nothing was.
+   * `of`: so many characters were printed. In a list a long output has its beginning and its end:
+   * then `gap` counts all that is missing between them, and `left` of that comes with the step alone.
+   * `withheld`: the rest of it was not kept, and without a text nothing was.
    */
   printed?: Words & { of: number; withheld?: true };
 }

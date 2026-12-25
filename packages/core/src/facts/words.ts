@@ -498,11 +498,13 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
   };
   const lastEntry = (last: string, shown?: Shown) =>
     `The last recorded activity was ${at(last, shown)}.`;
-  /** `tail`: more was printed before it. */
-  const printed = ({ more, tail }: Pick<NonNullable<Run['printed']>, 'more' | 'tail'>) =>
-    tail
+  /** `tail`: more was printed before it. `rest`: and more after it. */
+  const printed = ({ more, tail, rest }: Omit<NonNullable<Run['printed']>, 'text'>) => {
+    if (rest) return `${tail ? 'Last lines of the output' : 'Output'} up to this result`;
+    return tail
       ? `End of the output of ${more ? 'the command' : 'this run'}`
       : `Output of ${more ? 'the entire command' : 'this run'}`;
+  };
   const maybe = (text: string | undefined) => (text ? s(text) : undefined);
 
   const among = ({ check, among: others, amongMore: more, amongStep }: ShortRun) => {
@@ -1005,8 +1007,9 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
           ? 'Only the result was kept, because the command read a file that can hold credentials.'
           : 'Not kept, because the file or the command can hold credentials.',
       ),
-    /** At the place where a recorded text has a hole. */
-    gap: ({ n }: { n: number }) => s(missing(n)),
+    /** At the place where a recorded text has a hole. `left`: some of it comes on a press. */
+    gap: ({ n }: { n: number }, left?: number) =>
+      s(left ? `${many(n, 'character')} ${n === 1 ? 'is' : 'are'} left out here.` : missing(n)),
     /** The rest of a text that the page did not take along, on a press. */
     left: ({ left }: Words) => (left ? s(`Show ${many(left, 'more character')}`) : undefined),
     /** Over the other changed files, when some stand under the title above. */

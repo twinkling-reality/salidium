@@ -15,7 +15,7 @@ import { effectiveStatus } from '../projections/summarizeSession.ts';
 import type { Activity, FileState, RunState } from '../state/runState.ts';
 import { waitingEpistemic } from '../state/runState.ts';
 import { blocks, cut, opening, plain, replaced, sentences } from './answerText.ts';
-import { bytesOf, lessOf, most, room } from './size.ts';
+import { bytesOf, endsOf, lessOf, most, room } from './size.ts';
 import { theirsOf } from './theirs.ts';
 import {
   allRuns,
@@ -112,14 +112,12 @@ function stateOf(state: RunState, now: number, answered: boolean): State {
 
 const WAITS = { permission: 'permission', question: 'answer', input: 'person' } as const;
 
-/** So much of a command that waits stands on the page: its beginning, and what it does at last. */
-const SHOWN = { start: 3_000, end: 1_000 } as const;
+/** So many characters of a command that waits stand on the page. */
+const SHOWN = 4_000;
 
 function shownOf(command: string): Pick<Waits, 'command' | 'left'> {
-  if (command.length <= SHOWN.start + SHOWN.end) return { command };
-  // Half of a pair is no sign.
-  const start = command.slice(0, SHOWN.start).replace(/[\uD800-\uDBFF]$/, '');
-  const end = command.slice(-SHOWN.end).replace(/^[\uDC00-\uDFFF]/, '');
+  if (command.length <= SHOWN) return { command };
+  const [start, end] = endsOf(command, SHOWN);
   return {
     command: `${start}\n…\n${end}`,
     left: command.length - start.length - end.length,
