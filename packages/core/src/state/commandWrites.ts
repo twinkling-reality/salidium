@@ -15,7 +15,13 @@ import {
 import { isWithinFolder, pathBelow, resolveFolder } from '../verification/folders.ts';
 import { basename, ChangeLog } from './changeLog.ts';
 import { type DidWrite, isEarly, judgeCommand } from './didWrite.ts';
-import { forgetEdits, hasRecordedFile, missesAnEdit, noteEdit, outdateRuns } from './editOrder.ts';
+import {
+  forgetEdits,
+  hasRecordedFile,
+  judgeRunsAgain,
+  noteEdit,
+  outdateRuns,
+} from './editOrder.ts';
 import {
   applyFileChange,
   changeVerb,
@@ -54,10 +60,7 @@ export function markShared(state: RunState, callId: string, paths: readonly stri
   }
   if (!marked) return;
   judgeTurnsAgain(state);
-  forgetEdits(state);
-  // A run that only missed the work of the other session is not outdated.
-  const missed = missesAnEdit(state);
-  for (const run of state.verifications) if (run.stale && !missed(run)) run.stale = false;
+  judgeRunsAgain(state);
 }
 
 /** macOS gives `/tmp` and `/var` a second name below `/private`. */

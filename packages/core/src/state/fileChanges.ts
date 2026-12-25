@@ -1,6 +1,6 @@
 import type { FileChange, FileChangeKind, StoredEvent, StoredEventOf } from '@salidium/protocol';
 import { basename, type ChangeLog, clip } from './changeLog.ts';
-import { forgetEdits, noteEdit, outdateRuns } from './editOrder.ts';
+import { forgetEdits, judgeRunsAgain, noteEdit, outdateRuns } from './editOrder.ts';
 import { groupOf } from './fileGroups.ts';
 import { ownEntry, setEntry } from './keyedRecord.ts';
 import type { Activity, FileState, RunState, Turn } from './runState.ts';
@@ -121,6 +121,88 @@ export function noteFate(file: FileState, change: FileChangeKind, printed = fals
   delete file.shared;
 }
 
+/** A change of which only the file is known, as a hook can tell it. */
+export const isNameOnly = (change: FileChange): boolean =>
+  change.change === 'update' &&
+  change.linesAdded + change.linesRemoved === 0 &&
+  !change.hunks &&
+  !change.linesUnknown;
+
+/**
+ * Says what was done with a file that was counted when only its name was known. A moved file was
+ * named as it was called before.
+ */
+export function tellChange(
+  state: RunState,
+  a: Activity,
+  named: FileChange,
+  change: FileChange,
+  turn: Turn | undefined,
+): void {
+  const { path } = change;
+  // Its end is still the one that the first report gave it.
+  const toldAt = a.endedAt ?? '';
+  if (named.path !== path) {
+    const from = ownEntry(state.files, named.path);
+    const there = ownEntry(state.files, path);
+    if (from && there && there.firstChangedAt > toldAt) goOnAs(state, from, there);
+    else if (there) {
+      // The file whose place it took has a count of its own.
+      countChange(there, turn);
+      there.meant = true;
+      delete there.inferred;
+    }
+    renameFile(state, named.path, path);
+  }
+  const file = ownEntry(state.files, path);
+  if (!file) return;
+  if (file.changeCount === 1) file.kinds = [];
+  if (!file.kinds.includes(change.change)) file.kinds.push(change.change);
+  if (file.lastCallId === a.callId) noteFate(file, change.change);
+  if (change.change === 'add' && file.firstChangedAt === toldAt) {
+    const group = groupOf(state, file);
+    file.made = true;
+    delete file.wasThere;
+    // A new file in the temporary folder outdates no check.
+    if (groupOf(state, file) !== group) judgeRunsAgain(state);
+  }
+}
+
+/** A later call named the file by its new name already, and what it did belongs to its history. */
+function goOnAs(state: RunState, file: FileState, later: FileState): void {
+  const { path, made, wasThere, inferred, firstChangedAt } = file;
+  Object.assign(file, later, {
+    ...{ path, made, wasThere, inferred, firstChangedAt },
+    changeCount: file.changeCount + later.changeCount,
+    linesAdded: file.linesAdded + later.linesAdded,
+    linesRemoved: file.linesRemoved + later.linesRemoved,
+    kinds: [...new Set([...file.kinds, ...later.kinds])],
+    turnIds: [...new Set([...file.turnIds, ...later.turnIds])],
+  });
+  delete state.files[later.path];
+  state.counters.filesChanged -= 1;
+  forgetEdits(state);
+}
+
+function countChange(file: FileState, turn: Turn | undefined): void {
+  file.changeCount += 1;
+  if (turn && !file.turnIds.includes(turn.id)) file.turnIds.push(turn.id);
+}
+
+export function logChange(log: ChangeLog, change: FileChange, agentId: string | undefined): void {
+  const delta =
+    change.change === 'delete' || change.linesUnknown
+      ? ''
+      : ` (+${change.linesAdded} −${change.linesRemoved})`;
+  log.add('what', `${changeVerb(change.change)} ${basename(change.path)}${delta}`, 'observed', {
+    path: change.path,
+    change: change.change,
+    linesAdded: change.linesAdded,
+    linesRemoved: change.linesRemoved,
+    agentId,
+  });
+}
+
 const isEarlier = (a: FileState, b: FileState) =>
   a.lastChangedAt === b.lastChangedAt
     ? a.lastChangeSeq < b.lastChangeSeq
@@ -174,7 +256,7 @@ export function applyFileChange(
     setEntry(state.files, change.path, file);
     state.counters.filesChanged += 1;
   }
-  file.changeCount += 1;
+  countChange(file, turn);
   file.linesAdded += change.linesAdded;
   file.linesRemoved += change.linesRemoved;
   if (!file.kinds.includes(change.change)) file.kinds.push(change.change);
@@ -198,32 +280,13 @@ export function applyFileChange(
     state.counters.linesUnknown = true;
   }
   if (change.linesRemovedUnknown || change.linesUnknown) markRemovedUnknown(state, file);
-  if (turn && !file.turnIds.includes(turn.id)) file.turnIds.push(turn.id);
   if (turn && !turn.filesTouched.includes(change.path)) turn.filesTouched.push(change.path);
   state.counters.linesAdded += change.linesAdded;
   state.counters.linesRemoved += change.linesRemoved;
   noteEdit(state, file);
   outdateRuns(state, file);
 
-  const verb = changeVerb(change.change);
-  const delta =
-    change.change === 'delete' || change.linesUnknown
-      ? ''
-      : ` (+${change.linesAdded} −${change.linesRemoved})`;
-  const placeholder =
-    change.change === 'update' &&
-    change.linesAdded + change.linesRemoved === 0 &&
-    !change.hunks &&
-    !change.linesUnknown;
-  if (!placeholder) {
-    log.add('what', `${verb} ${basename(change.path)}${delta}`, 'observed', {
-      path: change.path,
-      change: change.change,
-      linesAdded: change.linesAdded,
-      linesRemoved: change.linesRemoved,
-      agentId: e.agentId,
-    });
-  }
+  if (!isNameOnly(change)) logChange(log, change, e.agentId);
   if (change.userModifiedBefore)
     log.add(
       'review',

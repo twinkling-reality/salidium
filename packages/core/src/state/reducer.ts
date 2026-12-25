@@ -30,9 +30,11 @@ import {
 } from './fidelity.ts';
 import {
   applyFileChange,
-  changeVerb,
   inferKindFromResult,
+  isNameOnly,
+  logChange,
   markRemovedUnknown,
+  tellChange,
   trimResultForState,
 } from './fileChanges.ts';
 import { ownEntry, setEntry } from './keyedRecord.ts';
@@ -1017,8 +1019,11 @@ function upgradeCompletedActivity(
   if (e.result.kind === 'fileChanges' && a.result?.kind === 'fileChanges') {
     if (candidateFidelity <= (a.resultFidelity ?? -1)) return;
     judgeTurnsAgain(state);
+    const known = a.result.changes;
     for (const change of e.result.changes) {
-      const old = a.result.changes.find((c) => c.path === change.path);
+      const old =
+        known.find((c) => c.path === change.path) ??
+        known.find((c) => c.path === change.movedFrom && isNameOnly(c));
       if (!old || (!old.applied && change.applied)) {
         // The better record says the patch went in after all.
         if (old)
@@ -1028,6 +1033,7 @@ function upgradeCompletedActivity(
         applyFileChange(state, a, change, e, log, turn, { byTool: true });
         continue;
       }
+      if (isNameOnly(old)) tellChange(state, a, old, change, turn);
       const oldLines = old.linesAdded + old.linesRemoved;
       const newLines = change.linesAdded + change.linesRemoved;
       const file = ownEntry(state.files, change.path);
@@ -1036,26 +1042,17 @@ function upgradeCompletedActivity(
       file.linesRemoved += change.linesRemoved - old.linesRemoved;
       state.counters.linesAdded += change.linesAdded - old.linesAdded;
       state.counters.linesRemoved += change.linesRemoved - old.linesRemoved;
-      file.lastHunks = change.hunks?.slice(0, 20);
       if (change.linesRemovedUnknown) markRemovedUnknown(state, file);
-      file.lastChangedAt = e.ts;
-      file.lastChangeSeq = e.seq;
-      file.lastAgentId = e.agentId;
-      noteEdit(state, file);
-      if (oldLines === 0 && newLines > 0) {
-        log.add(
-          'what',
-          `${changeVerb(change.change)} ${basename(change.path)} (+${change.linesAdded} −${change.linesRemoved})`,
-          'observed',
-          {
-            path: change.path,
-            change: change.change,
-            linesAdded: change.linesAdded,
-            linesRemoved: change.linesRemoved,
-            agentId: e.agentId,
-          },
-        );
+      // Another call can have changed it since. Then the last change is that one.
+      if (file.lastCallId === a.callId) {
+        if (change.hunks) file.lastHunks = change.hunks.slice(0, 20);
+        file.lastChangedAt = e.ts;
+        file.lastChangeSeq = e.seq;
+        file.lastAgentId = e.agentId;
       }
+      noteEdit(state, file);
+      if ((oldLines === 0 && newLines > 0) || (isNameOnly(old) && !isNameOnly(change)))
+        logChange(log, change, e.agentId);
     }
     a.endedAt = e.ts;
     a.seqCompleted = e.seq;

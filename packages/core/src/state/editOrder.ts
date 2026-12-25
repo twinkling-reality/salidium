@@ -63,6 +63,13 @@ export function forgetEdits(state: RunState): void {
   known.delete(state);
 }
 
+/** For changes that turned out to be no work of the session: a run that missed only them is current. */
+export function judgeRunsAgain(state: RunState): void {
+  forgetEdits(state);
+  const missed = missesAnEdit(state);
+  for (const run of state.verifications) if (run.stale && !missed(run)) run.stale = false;
+}
+
 /** Whether the session has a record of any changed file that a check has to cover. */
 export function hasRecordedFile(state: RunState): boolean {
   return orderOf(state).recorded.size > 0;

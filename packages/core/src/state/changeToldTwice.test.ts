@@ -1,0 +1,197 @@
+import type { FileChange, StoredEvent } from '@salidium/protocol';
+import { describe, expect, it } from 'vitest';
+import { EventBuilder } from '../testing/eventBuilders.ts';
+import { createInitialState } from './createInitialState.ts';
+import { applyEvent } from './reducer.ts';
+
+/*
+ * The hook of Codex names the files of a patch, and nothing of what was done with them. The record
+ * of the same patch tells it, and is read later. It was finished before the hook ran.
+ */
+
+const ROOT = '/repo/app';
+const START = Date.parse('2026-12-25T11:00:00.000Z');
+
+const lines = (sign: '+' | '-', count: number) =>
+  Array.from({ length: count }, (_, i) => `${sign}line ${i}`);
+const change = (path: string, more: Partial<FileChange>): FileChange => ({
+  path: `${ROOT}/${path}`,
+  change: 'update',
+  linesAdded: 0,
+  linesRemoved: 0,
+  applied: true,
+  ...more,
+});
+const add = (path: string, linesAdded: number) => change(path, { change: 'add', linesAdded });
+const remove = (path: string, linesRemoved: number) =>
+  change(path, { change: 'delete', linesRemoved });
+const edit = (path: string, linesAdded: number, linesRemoved: number) => {
+  const pieces = [...lines('+', linesAdded), ...lines('-', linesRemoved)];
+  const hunk = { oldStart: 1, oldLines: linesRemoved, newStart: 1, newLines: linesAdded };
+  return change(path, { linesAdded, linesRemoved, hunks: [{ ...hunk, lines: pieces }] });
+};
+const move = (from: string, to: string, added: number, removed: number) => ({
+  ...edit(to, added, removed),
+  change: 'move' as const,
+  movedFrom: `${ROOT}/${from}`,
+});
+
+const b = new EventBuilder();
+const at = (e: StoredEvent, seconds: number): StoredEvent => ({
+  ...e,
+  ts: new Date(START + seconds * 1000).toISOString(),
+});
+const begin = [at(b.sessionStarted(ROOT), 0), at(b.turnStarted('Tidy the shop'), 1)];
+/** What the record of a patch tells. */
+const recordOf = (callId: string, second: number, ...changes: FileChange[]) => [
+  at(b.toolCompleted(callId, 'apply_patch', { kind: 'fileChanges', changes }), second),
+];
+/** What the hook tells of the same patch, a tenth of a second later: of a moved file the old name. */
+const hookOf = (callId: string, second: number, ...changes: FileChange[]) => {
+  const named = changes.map(({ path, movedFrom }) => change('', { path: movedFrom ?? path }));
+  return recordOf(callId, second + 0.1, ...named).map((e) => ({
+    ...e,
+    id: `${e.id}:hook`,
+    source: { provider: 'codex' as const, channel: 'hook' as const },
+  }));
+};
+const run = (callId: string, second: number) => {
+  const [called, completed] = b.command(callId, 'pnpm vitest run', ' Tests  3 passed (3)\n', {
+    exitCode: 0,
+  });
+  return [called, completed].map((e, i) => at(e as StoredEvent, second + i / 10));
+};
+
+function read(events: StoredEvent[]) {
+  const state = createInitialState({
+    sessionId: b.sessionId,
+    provider: 'codex',
+    providerSessionId: 'test-session',
+    cwd: ROOT,
+  });
+  events.forEach((e, seq) => {
+    applyEvent(state, { ...e, seq });
+  });
+  const { filesChanged, linesAdded, linesRemoved } = state.counters;
+  return {
+    files: Object.fromEntries(
+      Object.values(state.files).map(({ path, turnIds, ...file }) => {
+        const { firstChangedAt, lastChangedAt, lastChangeSeq, ...rest } = file;
+        return [path.slice(ROOT.length + 1), { ...rest, kinds: file.kinds.toSorted() }];
+      }),
+    ),
+    counters: { filesChanged, linesAdded, linesRemoved },
+    touched: state.turns.flatMap((turn) => turn.filesTouched.toSorted()),
+    outdated: state.verifications.map((one) => one.stale === true),
+  };
+}
+
+describe('a patch that the hook names before the record tells it', () => {
+  const patch = [add('new.ts', 3), remove('gone.ts', 2), move('old.ts', 'moved.ts', 1, 1)];
+
+  it('leaves the files as the record alone does: made, gone and moved, each changed once', () => {
+    const alone = read([...begin, ...recordOf('p', 2, ...patch, edit('kept.ts', 4, 1))]);
+    expect(alone.files).toMatchObject({
+      'new.ts': { made: true, changeCount: 1, kinds: ['add'], linesAdded: 3 },
+      'gone.ts': { gone: true, changeCount: 1, kinds: ['delete'], linesRemoved: 2 },
+      'moved.ts': { changeCount: 1, kinds: ['move'], linesAdded: 1, linesRemoved: 1 },
+      'kept.ts': { changeCount: 1, kinds: ['update'], linesAdded: 4, linesRemoved: 1 },
+    });
+    const all = [...patch, edit('kept.ts', 4, 1)];
+    expect(read([...begin, ...hookOf('p', 2, ...all), ...recordOf('p', 2, ...all)])).toEqual(alone);
+  });
+
+  it('does so for files that the session had changed before', () => {
+    const before = [
+      ...recordOf('a', 2, edit('gone.ts', 5, 2), edit('old.ts', 6, 3)),
+      ...recordOf('b', 3, edit('moved.ts', 1, 0)),
+    ];
+    const alone = read([...begin, ...before, ...recordOf('p', 4, ...patch)]);
+    const both = [...hookOf('p', 4, ...patch), ...recordOf('p', 4, ...patch)];
+    expect(read([...begin, ...before, ...both])).toEqual(alone);
+    expect(alone.files['gone.ts']).toMatchObject({ gone: true, changeCount: 2 });
+  });
+
+  it('keeps the way of a file whose earlier name the session knows', () => {
+    const steps = [
+      [edit('old.ts', 6, 3)],
+      [move('old.ts', 'between.ts', 0, 0)],
+      [move('between.ts', 'new.ts', 1, 1)],
+    ];
+    const told = steps.map((changes, i) => ({ id: `p${i}`, second: 2 + i, changes }));
+    const alone = told.flatMap((p) => recordOf(p.id, p.second, ...p.changes));
+    const both = told.flatMap((p) => [
+      ...hookOf(p.id, p.second, ...p.changes),
+      ...recordOf(p.id, p.second, ...p.changes),
+    ]);
+    const expected = read([...begin, ...alone]);
+    expect(Object.keys(expected.files)).toEqual(['new.ts']);
+    expect(expected.files['new.ts']).toMatchObject({ changeCount: 3, linesAdded: 7 });
+    expect(read([...begin, ...both])).toEqual(expected);
+  });
+
+  it('knows who made a file when the next patch is named before the first is told', () => {
+    const first = [add('new.ts', 3)];
+    const second = [edit('new.ts', 2, 1)];
+    const late = [
+      ...hookOf('p', 2, ...first),
+      ...hookOf('q', 3, ...second),
+      ...recordOf('p', 2, ...first),
+      ...recordOf('q', 3, ...second),
+    ];
+    const alone = [...recordOf('p', 2, ...first), ...recordOf('q', 3, ...second)];
+    const { files } = read([...begin, ...late]);
+    expect(files).toEqual(read([...begin, ...alone]).files);
+    expect(files['new.ts']).toMatchObject({ made: true, changeCount: 2, linesAdded: 5 });
+  });
+
+  it('goes on with a moved file that the next patch names before its move is told', () => {
+    const before = recordOf('a', 2, add('old.ts', 6));
+    const first = [move('old.ts', 'new.ts', 1, 0)];
+    const second = [edit('new.ts', 2, 3)];
+    const late = [
+      ...hookOf('p', 3, ...first),
+      ...hookOf('q', 4, ...second),
+      ...recordOf('p', 3, ...first),
+      ...recordOf('q', 4, ...second),
+    ];
+    const alone = [...recordOf('p', 3, ...first), ...recordOf('q', 4, ...second)];
+    const expected = read([...begin, ...before, ...alone]);
+    expect(expected.files).toMatchObject({
+      'new.ts': { made: true, changeCount: 3, linesAdded: 9, linesRemoved: 3 },
+    });
+    expect(read([...begin, ...before, ...late])).toEqual(expected);
+  });
+
+  it('leaves a file there that the next patch wrote again after this one deleted it', () => {
+    const first = [remove('a.ts', 3)];
+    const second = [add('a.ts', 2)];
+    const late = [
+      ...hookOf('p', 2, ...first),
+      ...hookOf('q', 3, ...second),
+      ...recordOf('p', 2, ...first),
+      ...recordOf('q', 3, ...second),
+    ];
+    const { files } = read([...begin, ...late]);
+    expect(files['a.ts']).toMatchObject({ changeCount: 2, linesAdded: 2, linesRemoved: 3 });
+    expect(files['a.ts']?.gone).toBeUndefined();
+    expect(files['a.ts']?.made).toBeUndefined();
+  });
+
+  it('does not outdate a run that began after the patch and before its record was read', () => {
+    const late = [...hookOf('p', 2, ...patch), ...run('t', 3), ...recordOf('p', 2, ...patch)];
+    const { outdated, files } = read([...begin, ...late]);
+    expect(outdated).toEqual([false]);
+    expect(files['new.ts']?.made).toBe(true);
+  });
+
+  it('does not outdate a run with a new file in the temporary folder', () => {
+    const note = { ...add('note.txt', 3), path: '/tmp/note.txt' };
+    const code = edit('a.ts', 1, 0);
+    const both = [...hookOf('p', 3, note), ...recordOf('p', 3, note)];
+    const { outdated } = read([...begin, ...run('t', 2), ...both]);
+    expect(outdated).toEqual([false]);
+    const later = [...hookOf('q', 4, code), ...recordOf('q', 4, code)];
+    expect(read([...begin, ...run('t', 2), ...both, ...later]).outdated).toEqual([true]);
+  });
+});
