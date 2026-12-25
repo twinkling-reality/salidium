@@ -300,6 +300,33 @@ describe('built-in backend invocations', () => {
     }
   });
 
+  it('begins a call at once in the place of the one that it replaces', async () => {
+    // Claude Code needs a moment to end. This one ends only when the next call has its answer.
+    const script = `#!/bin/sh
+if /usr/bin/grep -q wait; then
+  trap 'while [ ! -e "$SALIDIUM_HOME/answered" ]; do /bin/sleep 0.05; done; exit' TERM
+  : > "$SALIDIUM_HOME/waits.$$"
+  while :; do /bin/sleep 0.05; done
+fi
+printf ok
+`;
+    await withCodex(script, async (root) => {
+      const controllers = [new AbortController(), new AbortController()];
+      const running = controllers.map(({ signal }) =>
+        codexIn(root)?.generate({ ...request, evidence: 'wait', signal }),
+      );
+      const ended = Promise.allSettled(running);
+      await expect
+        .poll(() => readdirSync(join(root, 'state')).filter((name) => name.startsWith('waits.')))
+        .toHaveLength(2);
+      controllers[0]?.abort();
+      await expect(codexIn(root)?.generate(request)).resolves.toMatchObject({ output: 'ok' });
+      controllers[1]?.abort();
+      writeFileSync(join(root, 'state', 'answered'), '');
+      await ended;
+    });
+  });
+
   it('releases process capacity when local helper setup fails before spawn', async () => {
     const root = mkdtempSync(join(tmpdir(), 'salidium-explainer-setup-'));
     const command = join(root, 'claude');

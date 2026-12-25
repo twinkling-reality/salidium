@@ -255,6 +255,8 @@ async function runProcess(
   signal?: AbortSignal,
 ): Promise<string> {
   const release = acquireExplainerSlot();
+  // A canceled call was replaced, or nobody wants it. The next one does not wait until it is gone.
+  signal?.addEventListener('abort', release, { once: true });
   try {
     const call: HelperCall = {
       command,
@@ -268,11 +270,12 @@ async function runProcess(
     };
     const helper = startHelper(call);
     const end = await helper.end;
-    // Its place is free only when nothing of it runs any more.
+    // Its place is free only when nothing of it runs any more, except after a cancel.
     await helper.gone;
     if (end.how === 'exit' && end.code === 0) return end.out;
     throw helperFailure(end, call);
   } finally {
+    signal?.removeEventListener('abort', release);
     release();
   }
 }
