@@ -20,15 +20,36 @@ export const CORE = {
 };
 export type Core = typeof CORE;
 
+/** Programs that say with a 1 that nothing was found, or that two things are not the same. */
+const SAYS_NO =
+  /^(?:[ef]?grep|rg|find|diff|test|\[)(?=\s|$)|^git(?:\s+(?:-[Cc]\s+\S+|--\S+))*\s+(?:diff|grep)(?=\s|$)/;
+
+/**
+ * The end of a command as Claude Code tells it. When such a program stands last, it tells a 1 like a
+ * success, also when the 1 is that of a check before it. Codex tells every end.
+ */
+export function toldByClaude(command: string, exit: number): number {
+  const words = command.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, '""').replace(/\s#[^\n]*$/, '');
+  const last = words.split(/&&|\|\||[;|\n]/).findLast((step) => step.trim()) ?? '';
+  return exit === 1 && SAYS_NO.test(last.trim()) ? 0 : exit;
+}
+
 /** What the agents write down of a run, each in the ways it does. */
 const RECORDS = {
   /** No code for a command that succeeds, and a sentence with the code for one that fails. */
-  'claude code': (run: Run) => ({ exit: run.exit, output: run.output, names: [] as string[] }),
-  /** The same with the list of files that changed, which it adds to some commands. */
-  'claude code with a list': (run: Run) => ({
-    exit: run.exit,
+  'claude code': (run: Run, command: string) => ({
+    exit: toldByClaude(command, run.exit),
     output: run.output,
-    names: run.exit === 0 ? SOURCES.filter((name) => run.before[name] !== run.after[name]) : [],
+    names: [] as string[],
+  }),
+  /** The same with the list of files that changed, which it adds to some commands. */
+  'claude code with a list': (run: Run, command: string) => ({
+    exit: toldByClaude(command, run.exit),
+    output: run.output,
+    names:
+      toldByClaude(command, run.exit) === 0
+        ? SOURCES.filter((name) => run.before[name] !== run.after[name])
+        : [],
   }),
   codex: (run: Run) => ({ exit: run.exit, output: run.output, names: [] as string[] }),
   /** Records of hooks, and of a command that outlived its call. */
@@ -209,11 +230,14 @@ interface Statement extends Pick<Finding, 'about' | 'what' | 'says'> {
 }
 
 /** The runs in groups that left the same record, for each form of record. */
-function recordsOf(runs: readonly Run[]): Array<{ form: Form; seen: Seen; runs: Run[] }> {
+function recordsOf(
+  command: string,
+  runs: readonly Run[],
+): Array<{ form: Form; seen: Seen; runs: Run[] }> {
   return (Object.keys(RECORDS) as Form[]).flatMap((form) => {
     const alike = new Map<string, { form: Form; seen: Seen; runs: Run[] }>();
     for (const run of runs) {
-      const seen = RECORDS[form](run);
+      const seen = RECORDS[form](run, command);
       if (!form.startsWith(run.way.split(' ')[0] ?? '')) continue;
       // Without a file in its list the record is the one of the form without a list.
       if (form === 'claude code with a list' && seen.names.length === 0) continue;
@@ -244,7 +268,7 @@ export function judge(
   };
   const checks = runs.flatMap(({ calls }) => calls).filter(({ program }) => program.checks);
   const kinds = new Map(checks.map(({ text, program }) => [plain(text), program.checks ?? '']));
-  for (const { form, seen, runs: same } of recordsOf(runs)) {
+  for (const { form, seen, runs: same } of recordsOf(command, runs)) {
     // Without an exit code only a line that is missing tells the runs apart. Nobody has to see that.
     const isSure = complete && seen.exit !== undefined;
     const count = ({ session }: Claims, statements: readonly Statement[]) => {

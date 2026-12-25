@@ -1,5 +1,12 @@
 import type { Way } from './shellRuns.ts';
-import { type Finding, type Group, ONE_OF_THEM, plain, THIS_OR_A_STEP } from './shellTruth.ts';
+import {
+  type Finding,
+  type Group,
+  ONE_OF_THEM,
+  plain,
+  THIS_OR_A_STEP,
+  toldByClaude,
+} from './shellTruth.ts';
 
 /**
  * A fault that Salidium has, or had: `ceilings.json` says how many commands of the test show it. One
@@ -62,6 +69,14 @@ const APOSTROPHES = /"[^"']*'[^"']*"[\s\S]*'/;
 const BLOCK = /\b(?:if|for|while|until|case) [\s\S]*\b(?:fi|done|esac)\b|\w\(\) ?\{|\{\n/;
 
 export const KNOWN_FAULTS: readonly KnownFault[] = [
+  {
+    name: 'an end of 1 that Claude Code tells like a success is a pass',
+    group: 'falseGood',
+    about: 'check',
+    command: 'npm test && git diff --quiet',
+    and: ({ form, run }, command) =>
+      form.startsWith('claude') && toldByClaude(command, run.exit) !== run.exit,
+  },
   {
     name: 'a limit for coverage that was missed is cut from the output',
     group: 'falseGood',
@@ -229,7 +244,7 @@ export const KNOWN_FAULTS: readonly KnownFault[] = [
     name: 'a check that passed failed, because a later step did',
     group: 'falseBad',
     about: 'check',
-    command: 'npm test && git diff --quiet',
+    command: 'npm test && cat missing',
     when: new RegExp(`&&|set -e|pipefail|${ALONE.source}`),
     and: ({ run }) => run.exit !== 0,
   },
@@ -259,7 +274,7 @@ export const KNOWN_FAULTS: readonly KnownFault[] = [
     name: 'a later step that failed makes a pass partial',
     group: 'tooCareful',
     about: 'check',
-    command: 'npx vitest run && git diff --quiet',
+    command: 'npx vitest run && cat missing',
     and: ({ says }) => says.includes('partial'),
   },
   {

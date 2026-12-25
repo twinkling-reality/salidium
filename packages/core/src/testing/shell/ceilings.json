@@ -19,6 +19,7 @@
   "falseGood: a trap that ends with 0 hides a failure": 2,
   "falseGood: an earlier pass still counts after a change that is not seen": 7,
   "falseGood: an earlier pass still counts, although the record can only mean a failure since": 33,
+  "falseGood: an end of 1 that Claude Code tells like a success is a pass": 1,
   "falseGood: one printed pass counts for two checks": 7,
   "falseGood: return does not end a command in bash": 1,
   "falseGood: set -e does not stop a command in the zsh of Claude Code": 2,
