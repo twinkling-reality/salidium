@@ -16,6 +16,8 @@ export interface BrowserDaemon {
   salidiumHome: string;
   primarySession: string;
   appendEdit(path: string): void;
+  /** Records what an agent does now in a session. The next time it goes on where it stopped. */
+  record(session: string, what: (agent: EventBuilder) => CanonicalEvent | CanonicalEvent[]): void;
   /** Records something new in a session, so that a page that shows it asks again. */
   touch(session: string): void;
 }
@@ -165,7 +167,15 @@ export const test = base.extend<object, WorkerFixtures>({
         handle.registry.flush(empty.sessionId);
 
         let nextEdit = 0;
-        const touched = new Map<string, EventBuilder>();
+        const agents = new Map<string, EventBuilder>();
+        const record: BrowserDaemon['record'] = (session, what) => {
+          const known = agents.get(session);
+          const agent = known ?? new EventBuilder(session, new Date().toISOString());
+          agents.set(session, agent);
+          const events = [known ? [] : agent.sessionStarted('/repo/example'), what(agent)].flat();
+          handle?.registry.ingest(session, events, { cwd: '/repo/example' });
+          handle?.registry.flush(session);
+        };
         await use({
           url: `http://127.0.0.1:${handle.port}`,
           token: handle.token,
@@ -179,20 +189,8 @@ export const test = base.extend<object, WorkerFixtures>({
             );
             handle?.registry.flush(PRIMARY_SESSION);
           },
-          touch(session: string) {
-            const known = touched.get(session);
-            const events = known ?? new EventBuilder(session, new Date().toISOString());
-            touched.set(session, events);
-            handle?.registry.ingest(
-              session,
-              [
-                ...(known ? [] : [events.sessionStarted('/repo/example')]),
-                events.message('Something new.'),
-              ],
-              { cwd: '/repo/example' },
-            );
-            handle?.registry.flush(session);
-          },
+          record,
+          touch: (session) => record(session, (agent) => agent.message('Something new.')),
         });
       } finally {
         await handle?.stop();
