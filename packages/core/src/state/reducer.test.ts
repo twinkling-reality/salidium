@@ -372,9 +372,9 @@ describe('reducer: waiting, interruption, failures', () => {
       expect(activities.c1).toMatchObject({ byPerson: true, turnId: turns[0]?.id });
       expect(turns).toMatchObject([{ outcome, activityIds: ['c1'] }]);
       expect(status).toBe('idle');
+      // With one of its own the agent went on.
+      expect(after(undefined, outcome).status).toBe('working');
     }
-    // With one of its own the agent went on.
-    expect(after(undefined, 'completed').status).toBe('working');
   });
 
   it('ends a request also when the end is read after a command that the person ran behind it', () => {
