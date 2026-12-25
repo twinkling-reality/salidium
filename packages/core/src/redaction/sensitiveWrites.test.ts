@@ -184,6 +184,12 @@ describe('text on its way into a sensitive file', () => {
     expect(factsOfCommand(withoutSensitiveWrites(command))).toEqual(factsOfCommand(command));
   });
 
+  it('goes also where the name of a check goes on into the command that says it', () => {
+    const text = (line: string) =>
+      `bash <<'E'\nnpm test 2>&1 | tail -20; psql -c "update a set b = 'c d' where id > 3"; jq -n '${line}' > credentials.json\nE`;
+    expect(shown(text(`{"route": "${LINE}"}`))).toBe(text('[-]'));
+  });
+
   it('goes even where a reader takes a line of it for a command', () => {
     const text = (line: string) => `cat > .env <<'END-ENV'\n${line}\nEND-ENV\nnpm test`;
     expect(shown(text(`npm run lint\n${LINE}`))).toBe(text('[-]'));
