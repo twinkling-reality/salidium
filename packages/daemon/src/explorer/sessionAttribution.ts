@@ -97,7 +97,8 @@ function sanitizeLabel(raw: string, scrubRoots: readonly string[], maxLen = 100)
     .trim();
 }
 
-function extractTurnsFromEvents(
+/** The requests of the person, each with the files that changed after it. */
+export function extractTurnsFromEvents(
   events: readonly StoredEvent[],
   realRoot: string,
   scrubRoots: readonly string[],
@@ -121,6 +122,8 @@ function extractTurnsFromEvents(
 
   for (const ev of events) {
     if (ev.kind === 'turn.started') {
+      // Up to 0.9.0 the task that a Codex agent gave a helper was stored as a request.
+      if (ev.agentId && ev.source.provider === 'codex') continue;
       const promptSnippet = sanitizeLabel(ev.prompt || `Turn ${turns.length + 1}`, scrubRoots, 80);
       current = {
         turnIndex: turns.length + 1,
