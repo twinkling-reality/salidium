@@ -28,7 +28,7 @@ export const CORE_PAGES: RawPage[] = [
       ),
       h("What a line says"),
       p(
-        "Under the title you see how many requests you made and the most recent one, the question or the permission the agent waits for, and what is recorded of the last check, such as `48 passed (partial run)`. If code changed after that check, the names of the files stand there too.",
+        "Under the title you see your request. If there were several, their number and the most recent one stand there. Below it you see the question or the permission the agent waits for, or the last heading of its answer, such as The answer ends with “Still open”. Then comes what is recorded of the last check, such as `48 passed (partial run)`. If code changed after that check, the names of the files stand there too.",
       ),
       p(
         "A result says how the last run ended. It does not say that the work is complete. See [The session page](/docs/session-reports).",
@@ -36,6 +36,12 @@ export const CORE_PAGES: RawPage[] = [
       h("Search"),
       p(
         "Search all sessions looks in every stored session: in names, projects, requests, answers, steps, commands, their results, file names and changed lines. The list itself holds the 500 most recent sessions, and more when there are more from the last 14 days.",
+      ),
+      p(
+        "In the list, results appear while you type, and Enter opens the first one. On the page of a session, press Enter to see the results in the list.",
+      ),
+      p(
+        "Only part of a very long session can be searched, and the newest entries of any session may not be searchable yet. The page says how many sessions were searched only in part.",
       ),
       p(
         "After an update, Salidium prepares stored sessions for the search in the background. Until that is done, the page says how many are not searchable yet, and finds those by their name, project and folder. [Privacy](/docs/privacy) says what is kept for the search.",
