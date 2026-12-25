@@ -324,7 +324,11 @@ const because = ({ because, file }: SessionPage['ask']): string => {
 export const isOfCommand = ({ among, broke }: Pick<Run, 'among' | 'broke'>): boolean =>
   among !== undefined || broke === 'command';
 
-type Trees = NonNullable<Files['outside']>['trees'];
+type Outside = NonNullable<Files['outside']>;
+/** What the programs of agents keep for themselves. */
+const ofPrograms = (own: NonNullable<Outside['own']>) =>
+  own.map((one) => `${many(one.files, 'file')} of ${programName(one.program)}`);
+type Trees = Outside['trees'];
 /** So many of the files outside of this folder lie in other working trees of the project. */
 const inTrees = (trees: Trees): number => (trees ? trees.files + trees.perhaps : 0);
 const besides = ({ files, perhaps, names, more = 0 }: NonNullable<Trees>): string => {
@@ -608,7 +612,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     ];
   };
   const marks = (row: SessionRow, last: string): Mark[] => {
-    const { run, started: begun, apart, known, state, outside } = row;
+    const { run, started: begun, apart, known, state, outside, own } = row;
     const [working, shown] = [state === 'works', last as Shown];
     if (run) {
       const line = brief(run, working, shown, row.perhaps);
@@ -618,7 +622,9 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     if (begun)
       return [{ text: s(`${cut(begun.label, 40)}: ${started(begun.at, working, shown)}`) }];
     const text = apart ? tried(apart, shown) : none(known);
-    const other = outside && `${many(outside, 'file')} changed outside the project.`;
+    const other = outside
+      ? `${many(outside, 'file')} changed outside the project.`
+      : own && `${both(ofPrograms(own))} changed.`;
     return text ? [{ text: s([text, other].filter(Boolean).join(' ')) }] : [];
   };
   /** Why this run has no result: which one it is, and that the others are known. */
@@ -1142,7 +1148,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
         : '';
       return s(
         both([
-          ...own.map((one) => `${many(one.files, 'file')} of ${programName(one.program)}`),
+          ...ofPrograms(own),
           ...(left ? [`${many(left, 'file')} outside the project${where}`] : []),
           ...(trees ? [besides(trees)] : []),
         ]).replace(/^p/, 'P'),

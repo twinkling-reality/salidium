@@ -357,19 +357,32 @@ describe('what was recorded', () => {
           });
         }),
       ]);
-      return [say.outside(page.files), row.outside, page.files.outside?.paths];
+      return [say.outside(page.files), row.outside, page.files.outside?.paths, say.fact(row, '')];
     };
-    expect(of(plan)).toEqual(['1 file of Claude Code', undefined, [plan]]);
+    const none = 'No commands are recorded.';
+    // Where nothing else changed, the row says so of them too.
+    expect(of(plan)).toEqual([
+      '1 file of Claude Code',
+      undefined,
+      [plan],
+      `${none} 1 file of Claude Code changed.`,
+    ]);
     const [settings, other] = ['/home/ada/.codex/config.toml', '/repo/shared/b.ts'];
     expect(of(memory, plan, settings, '/tmp/c.ts', other)).toEqual([
       '2 files of Claude Code, 1 file of Codex and 2 files outside the project, 1 of them in temporary folders',
       2,
       [memory, plan, settings, '/tmp/c.ts', other],
+      `${none} 2 files changed outside the project.`,
     ]);
+    expect(of(memory, plan, settings)[3]).toBe(
+      `${none} 2 files of Claude Code and 1 file of Codex changed.`,
+    );
+    expect(of(plan, '/repo/app/a.ts')[3]).toBe(none);
     expect(of(`/Users/ada/.claude.json`, '/tmp/c.ts')).toEqual([
       '1 file of Claude Code and 1 file outside the project, in temporary folders',
       1,
       ['/Users/ada/.claude.json', '/tmp/c.ts'],
+      `${none} 1 file changed outside the project.`,
     ]);
     // Both programs can be told to keep them elsewhere. Other settings there can be of a project.
     expect(of('/work/home/.claude/plans/a.md')[0]).toBe('1 file of Claude Code');

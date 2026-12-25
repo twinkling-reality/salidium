@@ -587,6 +587,8 @@ export interface SessionRow {
   perhaps?: true;
   /** So many files changed outside of this folder, without `own`, when none in it did. */
   outside?: number;
+  /** As in `Files.outside`, when no other file changed. */
+  own?: Array<{ program: string; files: number }>;
   /** What another agent answered: its first sentence and the number of its points. */
   asked?: { first: string; points: number };
 }

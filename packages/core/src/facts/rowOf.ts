@@ -203,6 +203,7 @@ function rowWith(page: SessionPage, cutOff: Cut): SessionRow {
     ...lateIn(page),
     ...mayBeLate(page),
     ...(others && !files.sum.files ? { outside: others } : {}),
+    ...(own.length && !others && !files.sum.files ? { own } : {}),
     ...(last ? heardIn(last, cutOff) : {}),
   };
 }
