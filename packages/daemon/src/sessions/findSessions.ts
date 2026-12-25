@@ -2,7 +2,16 @@ import type { DatabaseSync } from 'node:sqlite';
 import { basename } from '@salidium/core';
 import type { Found } from '@salidium/protocol';
 import { PageTables, type StoredWords } from '../storage/pageTables.ts';
-import { cutAt, isOnlyAPart, letterAt, onOneLine, piecesOf } from './sessionWords.ts';
+import {
+  bare,
+  cutAt,
+  isOnlyAPart,
+  letterAt,
+  onOneLine,
+  piecesOf,
+  shownAnswer,
+  withHidden,
+} from './sessionWords.ts';
 
 /** So many sessions one answer looks into, besides comparing the names of all. */
 const MOST_SESSIONS = 250;
@@ -100,16 +109,44 @@ const fold = (text: string): string =>
     .replace(UNTYPED, '')
     .toUpperCase();
 
-/** The page and a terminal write a folder in short: ~/dev, …/shop, ./src. The whole path is recorded. */
-const SHORT = /^[~.…]\/(?=.)/;
+/**
+ * The page and a terminal write a folder in short: ~/dev, …/shop, ./src. The whole path is recorded.
+ * The page also puts … where it left out what stands before.
+ */
+const SHORT = /^(?:…\/?|[~.]\/)(?=.)/;
+
+/** A word that was typed, as it is compared. */
+interface Typed {
+  /** As it is looked for, without the signs of the sentence around it. */
+  word: string;
+  /** With them, as it stands where the whole phrase is. */
+  whole: string;
+}
+
+const wordsIn = (typed: string): Typed[] =>
+  typed.split(' ').flatMap((one) => {
+    const word = fold(bare(one).replace(SHORT, '')).trim();
+    return word ? { word, whole: fold(one.replace(SHORT, '')).trim() } : [];
+  });
 
 /**
  * The words that were typed. All of them have to stand in a session, in any order and in any part, as
- * a project and something about it. Each is looked for with all its signs, also inside a longer one,
- * and may be a single letter: in Chinese that is often a whole word.
+ * a project and something about it. Each is looked for also inside a longer one, and may be a single
+ * letter: in Chinese that is often a whole word.
+ *
+ * A text can be copied from where an agent wrote it, with marks that the page does not show and that
+ * are not kept. Then its words without them count as well.
  */
-const wordsIn = (typed: string): string[] =>
-  typed.split(' ').flatMap((word) => fold(word.replace(SHORT, '')).trim() || []);
+function waysToRead(line: string): Typed[][] {
+  const read = (text: string) => wordsIn(text.slice(0, letterAt(text, MOST_TYPED).index));
+  // A mark that is opened in the first letters can be closed behind them.
+  const shown = shownAnswer(withHidden(line.slice(0, 2 * MOST_TYPED)));
+  const without = onOneLine(shown.join(' '));
+  const ways = without === line ? [read(line)] : [read(line), read(without).filter(isWord)];
+  return ways.filter((words) => words.length > 0);
+}
+/** Some marks stand alone, in front of a line or between two cells of a table. */
+const isWord = ({ whole }: Typed): boolean => !/^[-*+|>#☐☑]+$/.test(whole);
 
 interface Place {
   in: Found['hits'][number]['in'];
@@ -133,8 +170,9 @@ const shownOf = ({ title, mainRoot, repoRoot, cwd, at }: SearchedSession) => ({
  * Where most of the words stand close together, at best all in one phrase, and the text around them.
  * Of places that hold the same number the first one counts.
  */
-function bestOf(places: Iterable<Place>, words: readonly string[]): Place | undefined {
-  const phrase = words.join(' ');
+function bestOf(places: Iterable<Place>, typed: readonly Typed[]): Place | undefined {
+  const phrase = typed.map(({ whole }) => whole).join(' ');
+  const words = typed.map(({ word }) => word);
   // Looked at in stretches of twice this length, so that each word is whole in one of them.
   const step = Math.max(AFTER / 2, ...words.map((word) => word.length));
   let best: { place: Place; at: number; length: number } | undefined;
@@ -204,9 +242,9 @@ export async function findSessions(
 ): Promise<Found | undefined> {
   const line = onOneLine(typed);
   const word = line.slice(0, letterAt(line, MOST_TYPED).index);
-  const words = wordsIn(word);
+  const ways = waysToRead(line);
   const found: Found = { word, of: 0, hits: [], part: 0, waiting: 0 };
-  if (words.length === 0) return found;
+  if (ways.length === 0) return found;
   const count = (session: SearchedSession, place: () => Place | undefined): void => {
     const best = found.hits.length < MOST_HITS ? place() : undefined;
     if (best) found.hits.push({ id: session.id, ...best, ...shownOf(session) });
@@ -216,15 +254,16 @@ export async function findSessions(
   const withWords = store.withWords();
   const isWaiting = ({ id, latestSeq }: SearchedSession): boolean =>
     latestSeq >= 0 && !withWords.has(id) && !store.isUnreadable(id);
-  /** What is not found by its names, with the words that these do not hold. */
-  const rest: Array<{ session: SearchedSession; missing: string[] }> = [];
+  /** What is not found by its names, with the words that these do not hold, for each way. */
+  const rest: Array<{ session: SearchedSession; missing: Typed[][] }> = [];
   for (const session of store.sessions()) {
     const names = fold(Array.from(namesOf(session), ({ text }) => text).join('\n'));
-    const missing = words.filter((one) => !names.includes(one));
-    if (missing.length === 0) {
+    const missing = ways.map((words) => words.filter(({ word }) => !names.includes(word)));
+    const named = ways[missing.findIndex((words) => words.length === 0)];
+    if (named) {
       if (after) continue;
       found.of += 1;
-      count(session, () => bestOf(namesOf(session), words));
+      count(session, () => bestOf(namesOf(session), named));
     } else if (isWaiting(session)) {
       found.waiting += 1;
     } else if (placeOf(session) < (after || BEFORE_ALL)) {
@@ -244,9 +283,9 @@ export async function findSessions(
     for (const { session, missing } of some) {
       const { words: text = '', seq = -1 } = kept.get(session.id) ?? {};
       const folded = fold(text);
+      const held = missing.find((words) => words.every(({ word }) => folded.includes(word)));
       found.of += 1;
-      if (missing.every((one) => folded.includes(one)))
-        count(session, () => bestOf(piecesOf(text), missing));
+      if (held) count(session, () => bestOf(piecesOf(text), held));
       // Entries that came after its words were made are not searched yet either.
       else if (isOnlyAPart(text) || seq < session.latestSeq) found.part += 1;
     }
