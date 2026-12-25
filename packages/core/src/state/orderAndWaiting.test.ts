@@ -66,6 +66,21 @@ describe('rule 20: order is the order of the times', () => {
     expect(state.turns.every((turn) => turn.outcome === 'completed')).toBe(true);
   });
 
+  it('puts a turn before the next one also when its end was heard first, and after the next began', () => {
+    const b = new EventBuilder(ID);
+    const [start, first, end, second] = [
+      b.sessionStarted(ROOT),
+      b.turnStarted('First'),
+      later(b.turnEnded('One.'), 60),
+      b.turnStarted('Second'),
+    ];
+    const { state } = read([start, end, second, first]);
+    expect(state.turns.map((turn) => [turn.index, turn.prompt, turn.lastMessage])).toEqual([
+      [0, 'First', 'One.'],
+      [1, 'Second', undefined],
+    ]);
+  });
+
   it('counts a compaction once that two channels report in either order', () => {
     const { b, start } = begin();
     const one = b.raw({ id: 'compact:a', kind: 'compaction', trigger: 'auto' });
@@ -641,6 +656,17 @@ describe('rule 23: ended, and gone on', () => {
     expect(read([...start, call, done, end, more]).summary.status).toBe('working');
     // The end of the first part, read after the session went on.
     expect(read([...start, call, done, more, end]).summary.status).toBe('working');
+  });
+
+  it.each([1, -1])('ended well when it says so in the moment of an error, order %i', (order) => {
+    const { b, start } = begin();
+    const failed = b.turnEnded(undefined, 'failed', 'Busy');
+    const well = { ...b.turnEnded('Done.'), ts: failed.ts };
+    const { state } = read([...start, ...[failed, well].toSorted(() => order)]);
+    expect(state.turns.map((turn) => [turn.outcome, turn.lastMessage])).toEqual([
+      ['completed', 'Done.'],
+    ]);
+    expect(state.issues).toEqual([]);
   });
 
   it('takes the last account when a stop hook sends the agent back to work', () => {

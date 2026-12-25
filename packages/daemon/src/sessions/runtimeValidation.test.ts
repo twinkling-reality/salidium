@@ -138,12 +138,16 @@ describe('the id of the warning about an event that does not fit', () => {
     const coordinator = open(store);
     expect(coordinator.ingest([malformed('/mango'), malformed('/apple')])).toBe(1);
     // Of one without an id the warning says what is missing, and not what is there.
-    const nameless = (word: string) => ({ word }) as unknown as CanonicalEvent;
+    const nameless = (word: string, ts?: string) => ({ word, ts }) as unknown as CanonicalEvent;
     expect(coordinator.ingest([nameless('mango'), nameless('apple')])).toBe(1);
+    // It says when, so that the next one is another.
+    const [ten, eleven] = ['2026-08-16T10:00:00.000Z', '2026-08-16T11:00:00.000Z'];
+    expect(coordinator.ingest([nameless('mango', ten), nameless('apple', ten)])).toBe(1);
+    expect(coordinator.ingest([nameless('mango', eleven)])).toBe(1);
     coordinator.close();
     expect(store.eventsAfter(sessionId, -1).map((event) => event.id)).toEqual([
       `${sessionId}#ingest:warning:runtime:git:snapshot:3`,
-      expect.stringMatching(/#ingest:warning:runtime:[0-9a-f]{32}$/),
+      ...Array(3).fill(expect.stringMatching(/#ingest:warning:runtime:[0-9a-f]{32}$/)),
     ]);
     store.close();
   });

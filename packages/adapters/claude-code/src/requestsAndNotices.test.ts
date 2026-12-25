@@ -93,10 +93,12 @@ describe('the notices of a helper', () => {
 
   it('are ends of their own, and the first is named as older versions did', () => {
     // The last one names the call before, because a message was waiting for the helper.
-    const [first, second, third] = [ends('c1'), ends('c2'), ends('c2')];
+    // It can also report twice under its first call, when a hook sent it back to work.
+    const [first, again, second, third] = [ends('c1'), ends('c1'), ends('c2'), ends('c2')];
     const next = [user('and test it', { promptId: 'p2' }), ...resumes('c2')];
-    expect(told([...launched, first, ...next, second, third])).toEqual([
+    expect(told([...launched, first, again, ...next, second, third])).toEqual([
       ['end', 'p1'],
+      [`end:${uuid(again)}`, 'p1'],
       ['start:c2', 'p2'],
       [`end:${uuid(second)}`, 'p2'],
       [`end:${uuid(third)}`, 'p2'],
@@ -127,8 +129,22 @@ describe('the notices of a helper', () => {
 
 describe('what the person asked', () => {
   it('is every request of a transcript that writes no prompt ids', () => {
-    const state = reduce(parse([user('add dark mode'), said('Done.'), user('now the header')]));
-    expect(state.turns.map((t) => t.prompt)).toEqual(['add dark mode', 'now the header']);
+    const lines = [user('add dark mode'), said('Done.'), user('now the header'), said('Done too.')];
+    const { turns } = reduce(parse(lines));
+    expect(turns.map((t) => [t.prompt, t.lastMessage])).toEqual([
+      ['add dark mode', 'Done.'],
+      ['now the header', 'Done too.'],
+    ]);
+  });
+
+  it('has a turn of its own when only the one before it names a prompt', () => {
+    const { turns } = reduce(
+      parse([user('add dark mode', P1), said('Done.'), user('now the header'), said('Done too.')]),
+    );
+    expect(turns.map((t) => [t.prompt, t.lastMessage])).toEqual([
+      ['add dark mode', 'Done.'],
+      ['now the header', 'Done too.'],
+    ]);
   });
 
   it('includes what follows a slash command', () => {

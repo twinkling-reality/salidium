@@ -35,7 +35,7 @@ const BOTH_ARE_ONE = {
   steps: 'The same id, except for a call that a script makes. Then the state keeps the newer list.',
   call: 'The state joins them by the name of the call.',
   words: 'The state joins them by the turn and the words.',
-  helper: 'The state joins them by the helper, the words and the time.',
+  helper: 'The state joins them by the round of the helper: by its report, or else by the time.',
   minute: 'The state takes two within a minute as one.',
   again: 'Told once more it changes nothing.',
   alone: 'Only one of the two tells it, or there is only one.',
@@ -181,6 +181,7 @@ daemon/src/ingest/transcriptTailer.ts
 daemon/src/sessions/sessionCoordinator.ts
   ingest:warning:runtime:<name>                                  | misfit   | alone
   ingest:warning:runtime:<digest>                                | former   | alone
+  <event.id>:<ref.recordId>                                      | record   | alone
 
 daemon/src/storage/sqliteSchema.ts
   <eventId>:hook                                                 | moved    | call
@@ -218,7 +219,7 @@ function argumentsFrom(source: string, start: number): string[] {
 const MAKER = /(?<![\w.])(?:(makeEventId|this\.ownId)|id)\(/g;
 const WRITTEN_OUT = [
   /`\$\{[\w.]*sessionId\}#([^`]*)`/g,
-  /`(\$\{(?:eventId|hookId|row\.event_id)\}:[^`]*)`/g,
+  /`(\$\{(?:eventId|event\.id|hookId|row\.event_id)\}:[^`]*)`/g,
 ];
 
 function idsIn(source: string): string[] {
@@ -239,18 +240,19 @@ function idsIn(source: string): string[] {
   return [...ids];
 }
 
+const PACKAGES = join(import.meta.dirname, '../../..');
+const sources = ['adapters/claude-code', 'adapters/codex', 'adapters/opencode', 'daemon'].flatMap(
+  (name) =>
+    readdirSync(join(PACKAGES, name, 'src'), { recursive: true, encoding: 'utf8' })
+      .filter((path) => /(?<!\.test)\.ts$/.test(path) && !path.startsWith('testing'))
+      .map((path) => ({
+        path: `${name}/src/${path}`,
+        source: readFileSync(join(PACKAGES, name, 'src', path), 'utf8'),
+      })),
+);
+
 it('has an answer for every id of an event that an adapter or the daemon makes', () => {
-  const packages = join(import.meta.dirname, '../../..');
-  const made = ['adapters/claude-code', 'adapters/codex', 'adapters/opencode', 'daemon'].flatMap(
-    (name) =>
-      readdirSync(join(packages, name, 'src'), { recursive: true, encoding: 'utf8' })
-        .filter((path) => /(?<!\.test)\.ts$/.test(path) && !path.startsWith('testing'))
-        .flatMap((path) =>
-          idsIn(readFileSync(join(packages, name, 'src', path), 'utf8')).map(
-            (id) => `${name}/src/${path} ${id}`,
-          ),
-        ),
-  );
+  const made = sources.flatMap(({ path, source }) => idsIn(source).map((id) => `${path} ${id}`));
   const answered = answers.map(({ id }) => id);
   expect(
     made.filter((id) => !answered.includes(id)),
@@ -260,6 +262,18 @@ it('has an answer for every id of an event that an adapter or the daemon makes',
     answered.filter((id) => !made.includes(id)),
     'These stand in the table, and no source makes them any more.',
   ).toEqual([]);
+});
+
+it.each([
+  ['makeEventId under another name', /\bmakeEventId\b(?!\()/g],
+  ['a text put together with plus', /\b(?:sessionId|sid|\w*[eE]vent(?:Id|\.id))\s*\+(?!\+)/g],
+])('sees each of them, because no source makes one with %s', (_, form) => {
+  const found = sources.flatMap(({ path, source }) =>
+    [...source.replace(/^(?:import|export) [^;]*;/gm, '').matchAll(form)].map(
+      ([text]) => `${path} ${text}`,
+    ),
+  );
+  expect(found).toEqual([]);
 });
 
 it('gives each of them two of the answers that stand here', () => {
