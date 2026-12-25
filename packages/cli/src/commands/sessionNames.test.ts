@@ -303,7 +303,7 @@ describe('a session in a command', () => {
       const options = { assumeYes: true, json: false, quiet: false };
       expect(await runStorageCommand('forget', args, options)).toBe(0);
       expect(output).toContain(
-        'Also erased the rest of 1 session, whose deletion had been stopped.',
+        'Also erased the rest of 1 session, whose deletion had not come to its end.',
       );
       expect(output).toContain(`Forgot ${removed} session`);
       expect(recorded(MENU)).toBe(0);

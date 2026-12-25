@@ -483,7 +483,7 @@ function eraseTraces(store: SqliteStore, removed: readonly string[], all = false
     );
   if (stopped.length > 0)
     process.stderr.write(
-      `Also erased the rest of ${stopped.length} session${stopped.length === 1 ? '' : 's'}, whose deletion had been stopped.\n`,
+      `Also erased the rest of ${stopped.length} session${stopped.length === 1 ? '' : 's'}, whose deletion had not come to its end.\n`,
     );
   if (erased.payloads > 0)
     process.stderr.write(
