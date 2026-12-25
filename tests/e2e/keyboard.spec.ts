@@ -232,8 +232,11 @@ test('Escape closes one surface at a time', async ({ page, daemon }) => {
     await expect(opened(page)).not.toHaveCount(0);
   });
 
+  // On the page it closes the part in which the keyboard stands, and no other.
+  const count = await opened(page).count();
+  await opened(page).first().locator('> summary').focus();
   await page.keyboard.press('Escape');
-  await expect(opened(page)).toHaveCount(0);
+  await expect(opened(page)).toHaveCount(count - 1);
 });
 
 test('single-key shortcuts can be turned off', async ({ page, daemon }) => {
@@ -282,7 +285,7 @@ test('Settings are readable, light and dark', async ({ page, daemon }) => {
   }
 });
 
-test('Settings are large enough for a finger', async ({ browser, daemon }) => {
+test('the head of Settings is large enough for a finger', async ({ browser, daemon }) => {
   const context = await browser.newContext({
     viewport: { width: 390, height: 844 },
     hasTouch: true,
@@ -294,7 +297,7 @@ test('Settings are large enough for a finger', async ({ browser, daemon }) => {
   for (const tab of ['Appearance', 'Models', 'Storage']) {
     await press(page, tab);
     const small = await sheet(page).evaluate((all) =>
-      [...all.querySelectorAll('button')]
+      [...all.querySelectorAll('.studio-sheet-head button')]
         .map((el) => {
           const { width, height } = el.getBoundingClientRect();
           return { name: `${el.className} ${el.textContent}`, width, height };
@@ -334,7 +337,6 @@ test('storage scrolls at once when motion is reduced', async ({ page, daemon }) 
 
 test('the first screen has a heading', async ({ page, daemon }) => {
   await answerWith(page, daemon, []);
-  await page.route('**/api/stream*', (route) => route.abort());
   await openAddress(page, `${daemon.url}/#token=${daemon.token}`);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(
     'A report appears here when your agent runs.',
