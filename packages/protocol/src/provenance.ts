@@ -84,5 +84,11 @@ export type ExitObservation = z.infer<typeof ExitObservationSchema>;
 export const ExitStatusSchema = z.object({
   code: z.number().int().optional(),
   observation: ExitObservationSchema,
+  /**
+   * With 'inferred-success': what the command ended with, where the program of the agent looked. It
+   * tells an end with 1 as a success when it only means that grep found nothing, that two files
+   * differ or that a condition is false. `code` stays away then, because it is read as a failure.
+   */
+  answer: z.union([z.literal(0), z.literal(1)]).optional(),
 });
 export type ExitStatus = z.infer<typeof ExitStatusSchema>;
