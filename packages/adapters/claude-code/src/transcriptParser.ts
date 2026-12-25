@@ -53,6 +53,8 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
   /** The person's own name for the session. A generated one does not replace it. */
   private named = false;
   private lastTs: string | undefined;
+  /** What the message that ended the turn last has said so far. */
+  private finalMessage: { id: string; texts: string[] } | undefined;
   /** Calls that came back before their work was done, by call id. */
   private readonly inBackground = new Map<string, { toolName: string; turnId?: string }>();
 
@@ -435,9 +437,13 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     });
     if (message.stop_reason === 'end_turn' && !agentId && turnId) {
       // Claude Code writes each content block of the final message as its own record, all
-      // stamped end_turn. Each gets its own event id; the reducer ends the turn on the first and
-      // merges the final text from whichever record carries it.
-      const last = texts.join('\n\n');
+      // stamped end_turn, and each gets its own event id. The reducer ends the turn on the first
+      // and keeps the longest account, so each brings all that the message has said so far.
+      const id = asString(message.id);
+      const said = id !== undefined && id === this.finalMessage?.id ? this.finalMessage.texts : [];
+      said.push(...texts);
+      if (id !== undefined) this.finalMessage = { id, texts: said };
+      const last = said.join('\n\n');
       const ex = excerpt(last, 6000, 2000);
       events.push({
         ...this.base(makeEventId(this.ctx.sessionId, 'turn', turnId, 'end', uuid), ts, source),

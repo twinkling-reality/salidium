@@ -64,6 +64,22 @@ it('calls a turn completed when the agent finished it after an API error', () =>
   expect(turnAfter(events)?.outcome).toBe('completed');
 });
 
+it('puts the last message together when Claude Code writes it in several records', () => {
+  const part = (text: string, id: string, more: object = {}) =>
+    answer(text, more, { id, stop_reason: 'end_turn' });
+  const last = (...parts: object[]) => turnAfter(read([user('move it'), ...parts]))?.lastMessage;
+  const both = 'Moved 120 invoices.\n\nTwo are still open.';
+  expect(last(part('Moved 120 invoices.', 'm1'), part('Two are still open.', 'm1'))).toBe(both);
+  const at = { timestamp: '2026-11-01T00:00:05.000Z' };
+  expect(last(part('Moved 120 invoices.', 'm1', at), part('Two are still open.', 'm1', at))).toBe(
+    both,
+  );
+  // Sent back by a stop hook, the agent answers anew.
+  expect(last(part('Moved 120 invoices.', 'm1'), part('Now all are moved.', 'm2'))).toBe(
+    'Now all are moved.',
+  );
+});
+
 it('keeps the Stop hook of a turn that had an API error before', () => {
   const events = read([user('fix it'), failed]);
   const stop = claudeCodeAdapter.parseHookPayload(
