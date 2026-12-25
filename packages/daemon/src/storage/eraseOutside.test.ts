@@ -14,6 +14,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { type CanonicalEvent, StorageDeletionResultSchema } from '@salidium/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type DaemonHandle, startDaemon } from '../daemon.ts';
+import { eraseOutsideStore } from './eraseOutside.ts';
+import { claimHistory } from './historyClaim.ts';
 
 const PLAIN = 'the plain words that stay';
 const IDS = ['claude-code:a', 'claude-code:b', 'claude-code:c'];
@@ -167,6 +169,27 @@ describe('forgetting', () => {
 
     rmSync(join(pending, '_1-1.ready.json.unattributed'), { recursive: true });
     expect(await remove({ kind: 'all' })).not.toHaveProperty('leftBehind');
+  });
+
+  it('leaves no conversation that was written for another agent', () => {
+    const home = newHome();
+    const file = join('asked', 'a-question', 'conversation.txt');
+    const written = () => {
+      mkdirSync(join(home, 'asked', 'a-question'), { recursive: true });
+      writeFileSync(join(home, file), PLAIN);
+    };
+    written();
+    // The daemon that answers a question about another session goes on with it.
+    const release = claimHistory(home);
+    expect(eraseOutsideStore(home, IDS).problems).toEqual([]);
+    expect(holders(home)).toEqual([file]);
+    eraseOutsideStore(home, 'all');
+    expect(holders(home)).toEqual([]);
+    written();
+    release?.();
+    // Without a daemon nobody asks, and a killed one left it.
+    eraseOutsideStore(home, IDS);
+    expect(holders(home)).toEqual([]);
   });
 
   it('empties the log as soon as a reader lets go of it', async () => {

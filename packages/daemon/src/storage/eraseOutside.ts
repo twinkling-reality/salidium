@@ -2,7 +2,9 @@ import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { parseSessionId } from '@salidium/protocol';
+import { askedFolder, emptyAsked } from '../enrich/askAnother.ts';
 import { UNATTRIBUTED_SUFFIX } from '../ingest/limits.ts';
+import { historyIsClaimed } from './historyClaim.ts';
 import { removeStaleStoreCopies } from './optimizeStore.ts';
 
 /** Said by every deletion that an error stopped, as on a full disk. The daemon goes on with it later. */
@@ -45,6 +47,11 @@ export function eraseOutsideStore(
   attempt('hook payloads set aside in spool/pending', () =>
     eraseSetAside(join(home, 'spool', 'pending'), forgotten, erased),
   );
+  attempt('conversations written for another agent', () => {
+    if (!existsSync(askedFolder(home))) return;
+    // The daemon removes the one of a forgotten session itself, and may be asking about others.
+    if (forgotten === 'all' || !historyIsClaimed(home)) emptyAsked(home);
+  });
   if (forgotten === 'all') {
     attempt('Explorer source copies', () =>
       rmSync(join(home, 'engine', 'snapshots'), { recursive: true, force: true }),
