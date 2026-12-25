@@ -14,6 +14,7 @@ import {
   SHELL_KEYWORDS,
   SUPPRESSED,
 } from './sensitivePaths.ts';
+import { ShellNames, withUnknown } from './shellNames.ts';
 
 /**
  * Takes the text out of a command that is on its way into a sensitive file: what an `echo` or a
@@ -73,6 +74,8 @@ interface Stage {
   /** The bodies of its here-documents, and the words of its here-strings. */
   given: Given[];
   outputs: string[];
+  /** The name of a list whose words these are, as in `FILES=(a b)`. */
+  list?: string;
   /** The pipeline it stands in. */
   line: number;
   /** The pipelines that a loop, a group or a condition around it is a part of. */
@@ -81,7 +84,7 @@ interface Stage {
 
 /** Nothing is written into a file without one of these. */
 const MAY_WRITE =
-  />|\btee\b|\s-\w*i|--in-place|\binplace\b|\*\*\* |\+\+\+ |write|append|output|put_contents|dump|save|open|\b(?:mv|cp|dd|ed|ex|vim?|install)\b/i;
+  />|\btee\b|\s-\w*i|--in-place|\binplace\b|\*\*\* |\+\+\+ |write|append|output|put_contents|dump|save|open|set_key|\b(?:mv|cp|dd|ed|ex|vim?|install|sponge)\b/i;
 const MAX_NESTED = 4;
 const OPENS = new Set(['if', 'for', 'while', 'until', 'case', 'select', '{']);
 /** What stands deeper than this counts as a part of the last of them. */
@@ -97,28 +100,36 @@ const at = (pattern: RegExp, text: string, from: number) => {
   return pattern.exec(text);
 };
 
-/** Where a line that ends a here-document stands, at or after a place. */
+/**
+ * Where a line that ends a here-document stands, at or after a place. One that is set in ends it
+ * only when none stands at the margin, as where the whole command is set in.
+ */
 function lineFinder(command: string) {
   let lines: Map<string, Array<{ from: number; to: number }>> | undefined;
   const reached = new Map<string, number>();
+  const find = (key: string, after: number) => {
+    const same = lines?.get(key) ?? [];
+    // The places asked for only grow, apart from a part of the command that is read again.
+    let i = reached.get(key) ?? 0;
+    if (i > 0 && (same[i - 1]?.from ?? 0) >= after) i = 0;
+    while (i < same.length && (same[i]?.from ?? 0) < after) i++;
+    reached.set(key, i);
+    return same[i];
+  };
   return (word: string, after: number) => {
     if (!lines) {
       lines = new Map();
       for (const m of command.matchAll(/[^\n\r]+/g)) {
         const text = m[0].trim();
         const line = { from: m.index, to: m.index + m[0].length };
-        const same = lines.get(text);
-        if (same) same.push(line);
-        else lines.set(text, [line]);
+        for (const key of /^\s/.test(m[0]) ? [text] : [text, `\n${text}`]) {
+          const same = lines.get(key);
+          if (same) same.push(line);
+          else lines.set(key, [line]);
+        }
       }
     }
-    const same = lines.get(word) ?? [];
-    // The places asked for only grow, apart from a part of the command that is read again.
-    let i = reached.get(word) ?? 0;
-    if (i > 0 && (same[i - 1]?.from ?? 0) >= after) i = 0;
-    while (i < same.length && (same[i]?.from ?? 0) < after) i++;
-    reached.set(word, i);
-    return same[i];
+    return find(`\n${word}`, after) ?? find(word, after);
   };
 }
 
@@ -334,9 +345,12 @@ function read(command: string): Reading {
       const [name] = stage.words;
       if (stage.words.length === 1 && name && /^\(\s*\)/.test(command.slice(i, i + 20)))
         functions.set(name.text, stage.line);
+      const list =
+        command[i - 1] === '=' && /^(\w+)\+?=$/.exec(stage.words.at(-1)?.text ?? '')?.[1];
       endStage();
       enter(true);
       stage = newStage(lines);
+      if (list) stage.list = list;
       i++;
     } else if (char === ')') {
       // In a `case` it ends a pattern, and nothing that was opened.
@@ -388,7 +402,7 @@ function read(command: string): Reading {
 }
 
 const WRITERS = new Set(['echo', 'printf', 'print']);
-const STREAM_EDITORS = /^(?:g?sed|perl|ruby|g?awk)$/;
+const STREAM_EDITORS = /^(?:g?sed|perl|ruby|g?awk|yq)$/;
 const IN_PLACE = /^(?:-[a-zA-Z0-9]*i|--in-place|\binplace\b|inplace$)/;
 /** An address and `d`, `p` or `q`, which sets nothing. */
 const ONLY_DELETES = /^(?:[\d$,]*|\/[^/]*\/I?)[dpq]$/;
@@ -397,7 +411,18 @@ const HAS_VALUE = /[=:]\s*["']?[\w+@!#%-]/;
 /** A name alone, or what stands between a name and its value. */
 const NO_VALUE = /^(?:[A-Z][A-Z0-9_]*|(?:[\s=:,;|#]|\\[nt])*)$/;
 /** Programs that write the file they are given. */
-const FILE_WRITERS = new Set(['tee', 'ed', 'ex', 'vi', 'vim', 'nvim', 'patch', 'dd', 'install']);
+const FILE_WRITERS = new Set([
+  'tee',
+  'sponge',
+  'ed',
+  'ex',
+  'vi',
+  'vim',
+  'nvim',
+  'patch',
+  'dd',
+  'install',
+]);
 /** Programs whose words are the names of files, apart from their options. */
 const OF_FILES_ONLY = /^(?:tee|patch|install|cp|mv|rm|ln|cat|head|tail|touch|mkdir|cd|ls)$/;
 /** Programs whose words say what they print. */
@@ -407,6 +432,10 @@ const COPIES = new Set(['mv', 'cp', 'install', 'scp', 'rsync']);
 interface Call {
   executable: string;
   args: Word[];
+  /** The words of a `find` that runs the call for each file. */
+  files?: Word[];
+  /** It takes its files from what stands before it, as `xargs` hands them on. */
+  viaXargs?: boolean;
 }
 
 /** What stands before a command in a Dockerfile, a workflow, a Makefile or a table of cron. */
@@ -418,10 +447,20 @@ function callOf(stage: Stage): Call | undefined {
   if (WRITERS.has(name)) return { executable: name, args: stage.words.slice(writer + 1) };
   const call = invocation(stage.words.map((word) => word.text));
   if (!call) return undefined;
+  const { executable, viaXargs } = call;
   const args = call.args.length > 0 ? stage.words.slice(-call.args.length) : [];
-  return { executable: call.executable, args };
+  const runs =
+    executable === 'find' ? args.findIndex(({ text }) => /^-(?:exec|ok)/.test(text)) : -1;
+  if (runs < 0) return { executable, args, viaXargs };
+  const inner = callOf({ ...stage, words: args.slice(runs + 1) });
+  // `-not -name .env` leaves a file out.
+  const isOut = (i: number) => /^(?:!|-not)$/.test(args[i - 2]?.text ?? '');
+  return inner && { ...inner, files: args.slice(0, runs).filter((_, i) => !isOut(i)) };
 }
 
+/** The words in `$(find . -name .env)`. */
+const wordsIn = (word: string): string[] =>
+  /^(?:\$\(|`)/.test(word) ? word.split(/[\s"'`()$]+/).filter(Boolean) : [word];
 const isOption = (word: Word) => word.text.startsWith('-') && word.text !== '-';
 const editsInPlace = ({ executable, args }: Call) =>
   STREAM_EDITORS.test(executable) && args.some((arg) => IN_PLACE.test(arg.text));
@@ -433,7 +472,8 @@ function editScripts({ args }: Call): Word[] {
       /^(?:-[a-zA-Z]*e|--expression)$/.test(args[i - 1]?.text ?? '') ||
       /^(?:-e|--expression=)./.test(arg.text),
   );
-  const first = args.find((arg) => arg.text !== '' && !isOption(arg));
+  // `yq eval -i ...` names what it does first.
+  const first = args.find((arg) => !/^(?:|e|eval|eval-all)$/.test(arg.text) && !isOption(arg));
   return given.length > 0 || !first ? given : [first];
 }
 
@@ -442,7 +482,8 @@ function writesNamed(call: Call, isTarget: (name: string) => boolean): boolean {
   const inPlace = editsInPlace(call);
   if (!inPlace && !FILE_WRITERS.has(call.executable)) return false;
   const scripts = inPlace ? editScripts(call) : [];
-  return call.args.some((arg) => !isOption(arg) && !scripts.includes(arg) && isTarget(arg.text));
+  const files = call.args.filter((arg) => !isOption(arg) && !scripts.includes(arg));
+  return [...files, ...(call.files ?? [])].some((arg) => isTarget(arg.text));
 }
 
 /** Whether a word only says which lines of a file to take, as in `grep -v "^OLD_FLAG="`. */
@@ -679,7 +720,7 @@ const surely = (list: Edit[], reader: Reader): Edit[] =>
       : [];
 
 const INTERPRETERS = /^(?:python[\d.]*|node|bun|deno|tsx|ruby|perl|php|osascript)$/;
-const SCRIPT_WRITES = /write|dump|append|save|put|print|open|>|\b(?:cp|mv|install|tee)\b/i;
+const SCRIPT_WRITES = /write|dump|append|save|put|print|open|set_key|>|\b(?:cp|mv|install|tee)\b/i;
 /** All that the script prints goes into a file. */
 const PRINTS_INTO_FILE = /\binplace\s*=\s*True|redirect_stdout|\bstdout\s*=(?!=)/;
 /** Calls that take the name of a file first, or names only. */
@@ -846,36 +887,73 @@ function edits(command: string, depth = 0, quotes = `'"`, prints = false): Found
   const { stages, functions, leftOpen } = read(command);
   const out: Edit[] = [];
   const mark = `${quotes.slice(0, 1)}${SUPPRESSED}${quotes.slice(0, 1)}`;
-  const calls = stages.map(callOf);
+  const calls = stages.map((stage) => (stage.list ? undefined : callOf(stage)));
 
-  const variables = new Map<string, string>();
-  const named = (word: string) =>
-    word.length > 4096
-      ? word
-      : word.replace(/\$(?:\{(\w+)\}|(\w+))/g, (all, a, b) => variables.get(a ?? b) ?? all);
-  const learn = (stage: Stage) => {
-    for (const { text } of stage.words) {
-      const [, name, value] = /^([A-Za-z_]\w*)=(.{1,1000})$/s.exec(text) ?? [];
-      if (name && value) variables.set(name, named(value).slice(0, 1000));
-    }
+  const names = new ShellNames();
+  const learn = (stage: Stage, k: number) => {
+    const words = stage.words.map(({ text }) => text.replaceAll(ESCAPED, ''));
+    if (stage.list) names.learnAll(stage.list, words);
+    const loop = words.indexOf('for') + 1;
+    if (loop > 0) names.learnAll(words[loop] ?? '', words.slice(loop + 2).flatMap(wordsIn));
+    else if (calls[k]?.executable === 'read') {
+      // `find . -name .env | while read file`.
+      const before = stages.slice(0, k).filter(({ line }) => stage.within.includes(line));
+      const listed = before.flatMap((one) => one.words.slice(1).map(({ text }) => text));
+      if (listed.length > 0) names.learnAll(words.at(-1) ?? '', listed);
+    } else for (const word of words) names.learn(word);
   };
-  // What is moved or copied into a sensitive file was written for it.
-  const drafts = new Set<string>();
+  /** What each function is called with. */
+  const calledWith = new Map<number, string[][]>();
+  if (functions.size > 0)
+    for (const call of calls) {
+      const body = functions.get(call?.executable ?? '');
+      if (!call || body === undefined) continue;
+      const list = calledWith.get(body) ?? [];
+      list.push(call.args.map(({ text }) => text));
+      calledWith.set(body, list);
+    }
+  const namesAt = (k: number, word: string): string[] => {
+    const body = stages[k]?.within.findLast((line) => calledWith.has(line)) ?? -1;
+    return names.of(word.replaceAll(ESCAPED, ''), calledWith.get(body));
+  };
+  /** Where a file is moved or copied to, behind the place where it was written. */
+  const moves = new Map<string, Array<{ at: number; sensitive: boolean; isLast: boolean }>>();
   for (const [k, stage] of stages.entries()) {
-    learn(stage);
-    const call = calls[k];
-    if (!call || !COPIES.has(call.executable)) continue;
-    const names = call.args.filter((arg) => !isOption(arg)).map((arg) => named(arg.text));
-    if (names.length > 1 && isSensitiveShellWord(names.at(-1) ?? ''))
-      for (const name of names.slice(0, -1)) if (name !== '/dev/stdin') drafts.add(name);
+    learn(stage, k);
+    const { executable = '', args = [] } = calls[k] ?? {};
+    const isInBox = /^(?:docker|podman|kubectl)$/.test(executable) && args[0]?.text === 'cp';
+    const isPassedOn = executable === 'cat' && args.length > 0;
+    if (!COPIES.has(executable) && !isInBox && !isPassedOn) continue;
+    const given = args.slice(isInBox ? 1 : 0).filter((arg) => !isOption(arg));
+    const line = stages.slice(k).filter((one) => one.line === stage.line);
+    const to = isPassedOn
+      ? line.flatMap((one) => one.outputs)
+      : given.splice(-1).map(({ text }) => text);
+    const sensitive = to.some((word) => namesAt(k, word).some(isSensitiveShellWord));
+    for (const name of given.flatMap(({ text }) => namesAt(k, text))) {
+      if (name === '/dev/stdin') continue;
+      const list = moves.get(name) ?? [];
+      list.push({ at: k, sensitive, isLast: executable === 'mv' });
+      moves.set(name, list);
+    }
   }
   const known = new Map<string, boolean>();
-  const isTarget = (word: string) => {
-    const name = named(word);
-    const sensitive = known.get(name) ?? (drafts.has(name) || isSensitiveShellWord(name));
+  const isSensitiveName = (name: string): boolean => {
+    const sensitive =
+      known.get(name) ?? (isSensitiveShellWord(name) || isSensitiveShellWord(withUnknown(name)));
     known.set(name, sensitive);
     return sensitive;
   };
+  /** What is moved or copied into a sensitive file was written for it. */
+  const isDraft = (k: number, name: string): boolean => {
+    const all = moves.get(name) ?? [];
+    const behind = all.filter((move) => move.at > k);
+    const last = behind.findIndex(({ isLast }) => isLast);
+    const counted = behind.length > 0 ? behind.slice(0, last < 0 ? undefined : last + 1) : all;
+    return counted.some(({ sensitive }) => sensitive);
+  };
+  const targetAt = (k: number) => (word: string) =>
+    namesAt(k, word).some((name) => isSensitiveName(name) || isDraft(k, name));
 
   /** Who reads what a pipeline is given at one of its places. */
   const readers = new Map<number, Read>();
@@ -895,7 +973,10 @@ function edits(command: string, depth = 0, quotes = `'"`, prints = false): Found
       if (!PASSES_ON.test(executable))
         return { reader: OF_DATA.test(executable) ? 'nothing' : 'commands' };
       const files = executable === 'tee' ? args.map((arg) => arg.text) : [];
-      const reader = readerOfFile([...outputs, ...files].map(named), text);
+      const reader = readerOfFile(
+        [...outputs, ...files].flatMap((name) => namesAt(n, name)),
+        text,
+      );
       if (reader !== 'nothing' || outputs.length > 0) return { reader, file: true };
     }
     return { reader: 'nothing' };
@@ -915,11 +996,15 @@ function edits(command: string, depth = 0, quotes = `'"`, prints = false): Found
   const scripts: OwnScript[] = [];
   for (const [k, stage] of stages.entries()) {
     const call = calls[k];
-    learn(stage);
+    learn(stage, k);
+    const isTarget = targetAt(k);
+    const handsOn = (one: Stage, n: number) =>
+      n < k && one.line === stage.line && !/^-\w*v/.test(calls[n]?.args[0]?.text ?? '');
+    const files = call?.viaXargs ? stages.filter(handsOn).flatMap(({ words }) => words) : undefined;
     if (
       (prints && stage.outputs.length === 0) ||
       stage.outputs.some(isTarget) ||
-      (call !== undefined && writesNamed(call, isTarget))
+      (call !== undefined && writesNamed(files ? { ...call, files } : call, isTarget))
     )
       direct.add(stage.line);
     if (depth >= MAX_NESTED) continue;
