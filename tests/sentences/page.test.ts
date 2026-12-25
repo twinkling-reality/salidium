@@ -40,6 +40,7 @@ import {
   say,
   script,
   sed,
+  serve,
   session,
   stash,
   theirs,
@@ -106,6 +107,16 @@ const RARE: readonly Session[] = [
   session(),
   { ...session(), end: 'asks' },
   { ...session(run('test', 'open')), end: 'working' },
+  { ...session(serve), program: 'codex', end: 'working' },
+  session(
+    run('test', 'pass', {
+      and: [
+        { run: 'testA', end: 'hiddenPass' },
+        { run: 'testB', end: 'pass' },
+      ],
+    }),
+  ),
+  { ...session(run('test', 'open')), program: 'codex', end: 'silent' },
   session(run('test', 'refused')),
   session(run('test', 'absent')),
   session(run('build', 'absent')),
@@ -437,7 +448,7 @@ describe('what the page of a session says is true', () => {
       ...(['claude-code', 'codex', 'opencode'] as const),
       ...(['edit', 'make', 'remove', 'sed', 'script', 'undo', 'keep', 'bring', 'theirs'] as const),
       ...(['stash', 'unstash', 'switch', 'restore', 'commit', 'push', 'copy', 'print'] as const),
-      ...(['check', 'together', 'plan', 'turn', 'say'] as const),
+      ...(['check', 'serve', 'together', 'plan', 'turn', 'say'] as const),
     ];
     expect([...parts].sort()).toEqual([...steps].sort());
   });

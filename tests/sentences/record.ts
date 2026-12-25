@@ -49,7 +49,7 @@ export interface Recorded {
   times: ReadonlyArray<{ from: string; to: string }>;
   /** What another session changed in this folder. No event says it, the daemon compares. */
   others: OtherChange[];
-  /** When the page is read: a minute after the last event, or an hour when the agent is silent. */
+  /** When the page is read: a minute after the last event, or later when nothing more came. */
   now: number;
 }
 
@@ -178,6 +178,13 @@ export function record(session: Session): Recorded {
     );
   };
 
+  /** Claude Code goes on beside a command and says so. The others write nothing before its end. */
+  const wentOn = (call: string, at: number): StoredEvent[] => {
+    const text = `Command running in background with ID: b${at}. Output is being written to: /tmp/tasks/b${at}.output`;
+    const unknown = { observation: 'unknown' } as const;
+    return isClaude ? [completed(call, text, unknown, { background: true })] : [];
+  };
+
   /** What stands there of a check that did not come to its end. */
   const unfinished = (call: string, part: Part & { do: 'check' }, at: number): StoredEvent[] => {
     const printed =
@@ -212,10 +219,8 @@ export function record(session: Session): Recorded {
         return session.program === 'opencode'
           ? [completed(call, '', unknown, { interrupted: true })]
           : [];
-      case 'open': {
-        const text = `Command running in background with ID: b${at}. Output is being written to: /tmp/tasks/b${at}.output`;
-        return isClaude ? [completed(call, text, unknown, { background: true })] : [];
-      }
+      case 'open':
+        return wentOn(call, at);
       default:
         return [
           failed(
@@ -303,7 +308,8 @@ export function record(session: Session): Recorded {
             const path = FILES[step.during];
             for (const change of changed) if (change.path === path) edit(`${call}d`, change);
           }
-          if (step.do === 'check' && !isFinished(step.end)) push(...unfinished(call, step, i));
+          if (step.do === 'serve') push(...wentOn(call, i));
+          else if (step.do === 'check' && !isFinished(step.end)) push(...unfinished(call, step, i));
           else push(ended(call, one));
         }
     }
@@ -339,11 +345,13 @@ export function record(session: Session): Recorded {
       waits('npm publish');
       break;
     case 'asks':
+    case 'left':
       waits(CHECKS.test.command);
       break;
     case 'working':
     case 'silent':
-      push(b.message(said));
+      // It says nothing while it waits for a command.
+      if (events.at(-1)?.kind !== 'tool.called') push(b.message(said));
       break;
     case 'stopped':
       push(b.turnEnded(undefined, 'interrupted'));
@@ -355,6 +363,6 @@ export function record(session: Session): Recorded {
       endTurn(last);
       if (session.end === 'ended') push(b.sessionEnded());
   }
-  const later = session.end === 'silent' ? 60 : 1;
+  const later = { silent: 60, left: 4 * 24 * 60 }[session.end as string] ?? 1;
   return { events, times, others: [...others.values()], now: Date.parse(minute(clock + later)) };
 }

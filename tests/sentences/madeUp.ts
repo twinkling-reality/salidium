@@ -31,6 +31,7 @@ import {
   say,
   script,
   sed,
+  serve,
   stash,
   theirs,
   together,
@@ -60,7 +61,7 @@ export function madeUp(seed: number): Session {
       ...(['idle', 'idle', 'idle', 'idle'] as const),
       ...(['ended', 'working', 'failed', 'stopped', 'silent'] as const),
       // No record of OpenCode says that it waits for the person.
-      ...(program === 'opencode' ? [] : (['waiting', 'asks'] as const)),
+      ...(program === 'opencode' ? [] : (['waiting', 'asks', 'left'] as const)),
     ]),
     steps: [],
   };
@@ -155,7 +156,7 @@ export function madeUp(seed: number): Session {
     const names: CheckName[] = [];
     const most = pick([2, 2, 3]);
     while (names.length < most) {
-      const one = pick<CheckName>(['test', 'part', 'types', 'lint', 'build']);
+      const one = pick<CheckName>(['test', 'testA', 'testB', 'part', 'types', 'lint', 'build']);
       if (!names.includes(one)) names.push(one);
     }
     const isHidden = chance(0.5);
@@ -255,6 +256,7 @@ export function madeUp(seed: number): Session {
     save,
     () => grow(push(pick([undefined, undefined, 'piped', 'dry']))),
     () => grow(theirs(code())),
+    () => grow(serve),
     () => grow(say(pick(ANSWERS).text)),
     () => grow(pick([plan(0, 1), plan(1, 1), plan(1, 2), plan(2, 5)])),
   ] as (() => void)[];

@@ -21,8 +21,7 @@ import {
   wordsIn,
 } from '../../packages/core/src/facts/index.ts';
 import { applyEvent, createInitialState } from '../../packages/core/src/index.ts';
-import type { WayStep } from '../../packages/protocol/src/index.ts';
-import type { Fault, Seen } from './pageJudge.ts';
+import { changedAgain, type Fault, type Seen, stepsOn } from './pageJudge.ts';
 import { faultsIn } from './pageRows.ts';
 import { PageTruth } from './pageTruth.ts';
 import { ASKED, ASKED_AGAIN, FAILED, record, SAID } from './record.ts';
@@ -98,7 +97,7 @@ function later(say: Say, { page }: Seen, { after, since }: Pick<RunGroup, 'after
 
 /** What the page of the interface shows besides the lines that every reader has. */
 function onPage(say: Say, seen: Seen): void {
-  const { page, ways } = seen;
+  const { page } = seen;
   const { facts, files, turns } = page;
   const shown = say.shown(page);
   const isWorking = page.state === 'works';
@@ -136,6 +135,7 @@ function onPage(say: Say, seen: Seen): void {
   for (const file of files.list) {
     if (!say.late(file)) say.earlier(files.list);
     say.newOrGone(file);
+    say.putBack(file);
     say.lines(file);
     say.lastOf(file);
     if (!say.withheld(file)) say.noLines(file);
@@ -152,17 +152,13 @@ function onPage(say: Say, seen: Seen): void {
     say.silent(turn);
     say.ended(page, turn);
   }
-  const inWay = (step: WayStep) => {
+  for (const step of stepsOn(seen)) {
     const { runs, exit, ...others } = step;
+    if (changedAgain(page, step)) say.earlierLines();
     say.how(step, isWorking);
     for (const run of runs) say.brief(run, isWorking, say.shownAt(step));
     say.seen({ ...others, runs: [], ...(runs.length ? {} : { exit }) });
-  };
-  for (const { entries } of ways)
-    for (const one of entries) {
-      if (one.is === 'step') inWay(one);
-      if (one.is === 'helper') one.steps.forEach(inWay);
-    }
+  }
 }
 
 function inList(say: Say, { page, row }: Seen, now: number): void {

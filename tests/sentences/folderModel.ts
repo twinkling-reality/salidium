@@ -13,6 +13,7 @@ import {
   type Part,
   PLACES,
   type Place,
+  SERVER,
   type Session,
   type Step,
   testsOf,
@@ -270,6 +271,8 @@ export class Folder {
       case 'turn':
       case 'say':
         return quiet;
+      case 'serve':
+        return worked(SERVER);
       case 'together':
         return this.#together(step.steps, at);
       default:
@@ -404,7 +407,6 @@ export class Folder {
   /** Checks behind `&&`. One that throws its output away still tells by its code how it ended. */
   #chain(checks: readonly Chained[], at: number): Done {
     const ends = checks.map(({ run, end }, i) => {
-      if (CHECKS[run].folder !== CWD) throw new Impossible('the next would run in another folder');
       if (end === 'hiddenPass' || end === 'hiddenFail')
         return { text: '', code: end === 'hiddenPass' ? 0 : 1 };
       return output(CHECKS[run].kind, end, testsOf(at, i));
@@ -412,7 +414,11 @@ export class Folder {
     const failed = ends.findIndex(({ code }) => code !== 0);
     const ran = failed < 0 ? ends : ends.slice(0, failed + 1);
     const command = checks
-      .map(({ run, end }) => CHECKS[run].command + (/hidden/.test(end) ? ' > /dev/null 2>&1' : ''))
+      .map(({ run, end }) => {
+        const words = CHECKS[run].command + (/hidden/.test(end) ? ' > /dev/null 2>&1' : '');
+        // In brackets, so that the next one runs in the folder of the project again.
+        return CHECKS[run].folder === CWD ? words : `(${words})`;
+      })
       .join(' && ');
     return {
       command,
@@ -599,6 +605,13 @@ export const isFinished = (end: End | Unfinished): end is End => !UNFINISHED.inc
 
 /** A session in one line, for a person. */
 export function describe(session: Session): string {
+  const ended = (part: Part) =>
+    part.do === 'check'
+      ? [part, ...(part.and ?? [])].map((one) => one.end).join(', ') +
+        (part.during
+          ? `, ${part.during} edited meanwhile${part.whose ? ' by another session' : ''}`
+          : '')
+      : '';
   const steps = played(session).map(({ step, done }) => {
     const by = 'by' in step && step.by ? ' by a helper' : '';
     switch (step.do) {
@@ -615,9 +628,9 @@ export function describe(session: Session): string {
       case 'theirs':
         return `another session edits ${step.file}`;
       case 'check':
-        return `${done.command} (${[step, ...(step.and ?? [])].map((one) => one.end).join(', ')}${step.during ? `, ${step.during} edited meanwhile${step.whose ? ' by another session' : ''}` : ''})${by}`;
+        return `${done.command} (${ended(step)})${by}`;
       case 'together':
-        return `${done.command} (${step.steps.map((one) => (one.do === 'check' ? one.end : '')).join('')})`;
+        return `${done.command} (${step.steps.map(ended).join('')})`;
       case 'sed':
         return `${done.command} (${step.hit ? 'changes it' : 'changes nothing'})`;
       case 'script':

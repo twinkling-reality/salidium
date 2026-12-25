@@ -78,7 +78,7 @@ sed "$3" "$4" > "$TOP/sed" && cat "$TOP/sed" > "$4"`,
 /** So many made-up sessions. More of them once: SEQUENCES=300 npx vitest run tests/sentences/folderModel.test.ts */
 const SEQUENCES = Number(process.env.SEQUENCES ?? 24);
 const movesFiles = (step: Step) =>
-  !/^(?:edit|make|theirs|script|check|print|plan|turn|say)$/.test(step.do);
+  !/^(?:edit|make|theirs|script|check|print|serve|plan|turn|say)$/.test(step.do);
 
 const git = process.env.PATH?.split(delimiter).find((folder) => existsSync(join(folder, 'git')));
 
@@ -263,7 +263,7 @@ describe.skipIf(process.platform === 'win32' || !git)('the model of the folder',
     const changed = changes(before.files, after.files);
     // A check alone sees the files that were compared a step ago, and a script alone writes what the
     // model says. Neither would tell anything, and each start of a program costs time.
-    const isPlain = step.do === 'script' || (step.do === 'check' && !step.in);
+    const isPlain = /^(?:script|serve)$/.test(step.do) || (step.do === 'check' && !step.in);
     if (done.command === undefined || isPlain) real.write(changed);
     else {
       const script = parts.find((one) => one.do === 'script');

@@ -43,10 +43,37 @@ const waiting = but({ end: 'waiting' });
 /** One command that changes a file, runs the tests and brings the copy back that it made before. */
 const trial = (end: 'pass' | 'fail') =>
   together(keep('pay'), sed('pay'), run('test', end), bring('pay'));
+/** What is put aside cannot come back, because a file of it changed again. */
+const stuck = (what?: 'new') => [edit('cart'), stash(what), edit('cart'), pop];
 /** One file is put aside alone while a check runs. */
 const without = (end: 'pass' | 'fail') => [stash('pay'), run('test', end), pop];
 
 export const KNOWN = {
+  /**
+   * The new judge of checks: a bracket is a shell of its own, and each run of a command stands on its
+   * own. Today checks whose numbers cannot be told apart are one run, also when one never began.
+   */
+  T2c: {
+    'names another folder': session(run('testA', 'pass', { and: [{ run: 'testB', end: 'pass' }] })),
+    'counts other runs than the command had': session(
+      run('test', 'fail', { and: [{ run: 'testA', end: 'pass' }] }),
+    ),
+    'names several folders, and it ran in one': session(
+      run('test', 'fail', { and: [{ run: 'testA', end: 'pass' }] }),
+    ),
+    'stands beside a later run of the same check': session(
+      run('part', 'fail', { and: [{ run: 'test', end: 'pass' }] }),
+      run('part'),
+    ),
+    'says that no folder is recorded, and the command names it': session(
+      run('test', 'pass', {
+        and: [
+          { run: 'types', end: 'fail' },
+          { run: 'testA', end: 'pass' },
+        ],
+      }),
+    ),
+  },
   /** Commits and pushes count only when they worked, and in this repository. */
   T3a: {
     'counts a commit of another project': session(edit('lib'), commit('other')),
@@ -138,26 +165,24 @@ export const KNOWN = {
       together(sed('pay'), run('test'), undo('pay'), sed('cart')),
     ),
   },
-  /** Words that the page does not have yet: put back by Git, still put aside, the scope of a script. */
+  /**
+   * Words that the page does not have yet: the scope of a script, and a stash that is still open.
+   * Today a `git stash pop` that failed counts as one that brought everything back.
+   */
   T4: {
-    'calls a file changed that is as the run saw it: Git put it back': session(
-      run('test'),
-      edit('pay'),
-      restore('pay'),
-    ),
     'calls a file changed that is as the run saw it: its change was put aside for good': session(
       run('test'),
       edit('pay'),
-      stash(),
+      ...stuck(),
     ),
     'calls a file changed that is gone: its change was put aside for good': session(
       run('test'),
       make('fresh'),
-      stash('new'),
+      ...stuck('new'),
     ),
     'calls a file deleted that is there: its change was put aside for good': listed(
       remove('pay'),
-      stash(),
+      ...stuck(),
     ),
     'calls a run of all tests a part of them': session(run('script')),
   },
@@ -172,6 +197,22 @@ export const KNOWN = {
     'does not say that the numbers may not be the last ones': inCodex(run('test', 'hung')),
     'counts a line again each time that it changed': session(edit('pay'), edit('pay')),
     'counts a change twice that two steps name': listed(run('test', 'pass', { during: 'pay' })),
+    // A commit has it already, so Git found nothing to put back.
+    'says that a file may have been put back, and nothing did that': session(
+      edit('pay'),
+      commit(),
+      restore('pay'),
+    ),
+    'counts more files that may have been put back or removed than were': session(
+      edit('pay'),
+      commit(),
+      restore('pay'),
+    ),
+    // At the first step stands that the list has the lines of the last change.
+    'sends to the list of files for lines that are not recorded': session(
+      edit('pay'),
+      remove('pay'),
+    ),
     'says that the changed lines are not recorded, and they are': listed(
       run('test', 'pass', { during: 'pay' }),
     ),

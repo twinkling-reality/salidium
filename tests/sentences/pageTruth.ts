@@ -1,3 +1,4 @@
+import type { Counts } from '../../packages/protocol/src/index.ts';
 import {
   type Commit,
   changes,
@@ -86,6 +87,8 @@ export interface Ran {
   isChained: boolean;
   from: string;
   to: string;
+  /** The runs whose numbers a page adds up, where it cannot tell them apart. */
+  of?: readonly Ran[];
 }
 
 /** A commit that this session made in the project. */
@@ -102,6 +105,9 @@ interface Named {
   step?: string;
   check?: string;
   command?: string;
+  where?: { name: string };
+  counts?: Counts;
+  runs?: number;
 }
 
 /** The name of the check that ran, as a page has it. */
@@ -217,12 +223,27 @@ export class PageTruth {
    * The run that a page means: by its step, or by its time where it has only that. Several test runs
    * of one command stand there as one, with the name of the last, which may not have run.
    */
-  ran({ step, at, check = '', command = '' }: Named): Ran | undefined {
+  ran({ step, at, check = '', command = '', where, counts, runs }: Named): Ran | undefined {
     const all = this.runs.filter((one) =>
       step === undefined ? one.from === at || one.to === at : one.step === stepOf(step),
     );
+    const of = all.filter((one) => one.check.kind === 'test');
+    const printed = of.filter((one) => /\d/.test(this.resultsOf(one)[0] ?? ''));
+    const last = printed.at(-1);
+    if (last && of.length > 1 && (runs || check.includes(' and '))) {
+      const tests = printed.reduce((sum, one) => sum + one.tests, 0);
+      return { ...last, tests, of, isAlone: of.length === all.length };
+    }
+    const named = all.filter((one) => one.check.command.endsWith(check));
+    const total = (counts?.passed ?? 0) + (counts?.failed ?? 0);
+    // Two of one name ran in different folders, and no two print the same number of tests. Where none
+    // is printed, a page may put another folder before the right one.
+    const isThere = ({ check: { folder } }: Ran) =>
+      (where?.name ?? '').endsWith(folder.slice(CWD.length + 1));
     return (
-      all.find((one) => one.check.command.endsWith(check)) ??
+      named.find((one) => one.tests === total) ??
+      named.filter(isThere).sort((a, b) => b.check.folder.length - a.check.folder.length)[0] ??
+      named[0] ??
       all.findLast((one) => `${check} ${command}`.includes(shortName(one))) ??
       (all.length === 1 ? all[0] : undefined)
     );
@@ -305,12 +326,14 @@ export class PageTruth {
 
   /**
    * How a file got its last bytes, when a step gave it older ones. What Git takes away and brings
-   * back is as it was, so then the step before that did it.
+   * back is as it was, so then the step before that did it. What another session wrote is new.
    */
   #gotBack(path: string, from = 0): Way | undefined {
     const bytes = ({ files }: Moment) => files.get(path);
+    const isTheirs = (part: Step) => part.do === 'theirs' || (part.do === 'check' && !!part.whose);
     const steps = this.line.filter(
-      ({ after }, place) => place >= from && bytes(after) !== bytes(this.before(place)),
+      ({ part, after }, place) =>
+        place >= from && !isTheirs(part) && bytes(after) !== bytes(this.before(place)),
     );
     const last = steps.at(-1);
     const own = steps.findLast(({ part }) => WRITES.has(part.do));
@@ -348,6 +371,29 @@ export class PageTruth {
   /** How a file that this session wrote got its old bytes again, from a place on. */
   wayBack(path: string, from?: number): Way {
     return this.#gotBack(path, from) ?? 'undone';
+  }
+
+  /**
+   * The steps of Git that take back what changed in a file, after its last change that a record
+   * shows, or its last one when no record shows any. None when the file has that change at the end.
+   */
+  takenBy(path: string, isIn: (one: Moved) => boolean = () => true): Moved[] {
+    const was = (one: Moved) => this.before(this.line.indexOf(one)).files.get(path);
+    const is = (one: Moved | undefined) => one?.after.files.get(path);
+    const steps = this.line.filter(isIn);
+    const takes = ({ part }: Moved) =>
+      (part.do === 'restore' && FILES[part.file] === path) ||
+      (part.do === 'stash' && (!part.what || part.what === 'new' || FILES[part.what] === path));
+    const own = steps.filter(
+      (one) => WRITES.has(one.part.do) && one.part.do !== 'restore' && was(one) !== is(one),
+    );
+    const last = own.findLast(({ step }) => this.recorded.get(path)?.includes(step)) ?? own.at(-1);
+    const [first] = own;
+    if (!first || !last) return [];
+    const now = is(steps.at(-1));
+    // The agent may have taken it back itself before, and Git had nothing left to do.
+    const isThere = now === is(last) && now !== was(first);
+    return isThere ? [] : steps.slice(steps.indexOf(last) + 1).filter(takes);
   }
 
   /** What a record shows of a result. Each of them is right, and the first says the most. */

@@ -74,6 +74,8 @@ export const looksAt = ({ scope, folder }: Check, path: string): boolean =>
  * did not start.
  */
 export type End = 'pass' | 'fail' | 'hiddenPass' | 'hiddenFail' | 'odd' | 'empty' | 'absent';
+/** The command that has no end. */
+export const SERVER = 'npm run dev';
 /** With these words behind its command a check that found no tests has not failed. */
 export const NO_TESTS = ' --passWithNoTests';
 /**
@@ -128,6 +130,8 @@ export interface Chained {
 
 export type Step =
   | Part
+  /** A command that is no check and has no end. */
+  | { do: 'serve' }
   /** The agent changes a file with a tool of its own. `fails`: it did not find the lines. */
   | { do: 'edit'; file: FileName; by?: 'helper'; fails?: true }
   | { do: 'make'; file: FileName }
@@ -152,9 +156,10 @@ export interface Session {
   ahead: boolean;
   /**
    * How the agent stands at the end. With `ended` and `idle` it gave its answer. `asks`: it waits
-   * until the person allows a check. `stopped`: by the person. `silent`: for an hour it said nothing.
+   * until the person allows a check. `left`: it did, and for days nobody answered. `stopped`: by the
+   * person. `silent`: for an hour it said nothing.
    */
-  end: 'ended' | 'idle' | 'working' | 'waiting' | 'asks' | 'failed' | 'stopped' | 'silent';
+  end: 'ended' | 'idle' | 'working' | 'waiting' | 'asks' | 'left' | 'failed' | 'stopped' | 'silent';
   steps: Step[];
 }
 
@@ -188,6 +193,7 @@ export const run = (
   more: Pick<Part & { do: 'check' }, 'in' | 'during' | 'whose' | 'by' | 'and'> = {},
 ): Part => ({ do: 'check', run: name, end, ...more });
 export const together = (...steps: Part[]): Step => ({ do: 'together', steps });
+export const serve: Step = { do: 'serve' };
 export const plan = (done: number, all: number): Step => ({ do: 'plan', done, all });
 export const turn: Step = { do: 'turn' };
 export const say = (text: string): Step => ({ do: 'say', text });
