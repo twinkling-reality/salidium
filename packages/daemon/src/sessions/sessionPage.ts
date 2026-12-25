@@ -10,6 +10,7 @@ import {
   pageOf,
   pathIn,
   type Request,
+  readOutputs,
   requestOfStep,
   requestsOf,
   rowOf,
@@ -423,6 +424,8 @@ export class SessionPages {
     const told = kept
       ? toldIn(this.registry.eventsAfter(sessionId, kept.seq, latestSeq), kept.told)
       : toldIn(this.registry.pages.said(sessionId, latestSeq));
+    // The state has only the end of a long output, and the result can stand before it.
+    readOutputs(state, told, (seq) => this.registry.eventsAfter(sessionId, seq - 1, seq));
     // While the disk is full the store lacks the last entries, so they are read again next time.
     if (isStored) this.told.set(state, { told, seq: latestSeq });
     return told;

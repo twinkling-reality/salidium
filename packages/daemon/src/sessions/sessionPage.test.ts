@@ -714,6 +714,34 @@ describe('other sessions of the same project', () => {
   });
 });
 
+describe('the output of a failed run', () => {
+  it('ends with its result, also when the state holds only what was printed after it', () => {
+    const result = [
+      ' FAIL  src/total.test.ts > adds the tax',
+      'AssertionError: expected 3 to be 4',
+      '',
+      ' Test Files  1 failed (1)',
+      '      Tests  1 failed | 10 passed (11)',
+    ].join('\n');
+    const later = Array.from({ length: 90 }, (_, n) => `  const line${n} = ${n};`).join('\n');
+    const read = vi.spyOn(registry, 'eventsAfter');
+    registry.ingest(A, [
+      ...[starts(A, 0, HOME), asks(A, 1, 't1')],
+      ...runs(A, 2, 't1', 'c1', `${result}\n${later}`, {}, 'npx vitest run; cat src/total.ts'),
+    ]);
+    const printed = () => must(must(pages.page(A)).facts.runs[0]).printed;
+    expect(printed()?.text).toContain('AssertionError: expected 3 to be 4');
+    expect(printed()?.text).toMatch(/1 failed \| 10 passed \(11\)$/);
+    expect(printed()?.rest).toBe(true);
+    // One entry was read for it. With the next page it is known.
+    const alone = () => read.mock.calls.filter(([, from, to]) => to === from + 1);
+    expect(alone()).toHaveLength(1);
+    registry.ingest(A, [says(A, 3, 't1', 'I look at it.'), says(A, 4, 't1', 'I found it.')]);
+    expect(printed()?.text).toMatch(/1 failed \| 10 passed \(11\)$/);
+    expect(alone()).toHaveLength(1);
+  });
+});
+
 describe('what comes on a press', () => {
   const idsIn = (way: unknown) => (way as PageWay).entries.map(({ id }) => id);
 
