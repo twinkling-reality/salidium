@@ -52,6 +52,7 @@ import {
   isTimeout,
   localExplanationState,
   openBrowser,
+  presenceForChange,
   presenceOf,
   printedUrl,
   RUN_THIS_AGAIN,
@@ -157,9 +158,9 @@ export async function runConfigCommand(
   options: { json: boolean; quiet: boolean },
 ): Promise<number> {
   const action = arg ?? 'show';
-  const d = readDaemonJson(salidiumHome);
-  const presence = await presenceOf(d);
   if (action === 'show') {
+    const d = readDaemonJson(salidiumHome);
+    const presence = await presenceOf(d);
     const effective = await readEffectiveOperationalConfig(d, presence);
     if (!options.quiet) {
       const unusable = settingsFileProblem();
@@ -173,10 +174,6 @@ export async function runConfigCommand(
     process.stderr.write('config accepts show, set, or reset\n');
     return 2;
   }
-  if (d && presence === 'unresponsive') {
-    process.stderr.write(`${silentDaemon(d)}The configuration was not changed.\n`);
-    return 1;
-  }
   const key = args[0];
   if (action === 'set' && (!key || !isOperationalConfigKey(key) || args[1] === undefined)) {
     process.stderr.write(
@@ -187,6 +184,11 @@ export async function runConfigCommand(
   if (action === 'reset' && key && !isOperationalConfigKey(key)) {
     process.stderr.write(`unknown configuration key: ${key}\n`);
     return 2;
+  }
+  const { daemon: d, presence } = await presenceForChange(readDaemonJson(salidiumHome));
+  if (d && presence === 'unresponsive') {
+    process.stderr.write(`${silentDaemon(d)}The configuration was not changed.\n`);
+    return 1;
   }
   const configKey = key && isOperationalConfigKey(key) ? key : undefined;
   let effective: EffectiveOperationalConfig;
@@ -246,9 +248,9 @@ export async function runExplanationsCommand(
   arg: string | undefined,
   answerWithinMs = 10_000,
 ): Promise<number> {
-  const d = readDaemonJson(salidiumHome);
-  const presence = await presenceOf(d);
   if (!arg) {
+    const d = readDaemonJson(salidiumHome);
+    const presence = await presenceOf(d);
     const state = await currentExplanationState(d, presence);
     const mode = explanationMode(state.effective);
     process.stdout.write(
@@ -263,6 +265,7 @@ export async function runExplanationsCommand(
     );
     return 2;
   }
+  const { daemon: d, presence } = await presenceForChange(readDaemonJson(salidiumHome));
   if (d && presence === 'unresponsive') {
     process.stderr.write(`${silentDaemon(d)}The setting was not changed.\n`);
     return 1;

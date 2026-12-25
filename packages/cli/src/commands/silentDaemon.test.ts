@@ -75,6 +75,14 @@ function recorded(port = 1) {
 const OTHER = `Salidium did not answer. Its last process number, ${process.pid}, may belong to another program by now. If Salidium has stopped, \`npx salidium start\` starts it.\n`;
 const BUSY = `Salidium (process ${process.pid}) is running but did not answer. Try again in a minute; if it still does not answer then, end that process and run \`npx salidium start\`.\n`;
 
+const WAITS = 'Salidium is running and busy at the moment. Waiting for its answer.\n';
+
+/** Ten seconds pass whenever a command looks at the clock. */
+function hurry() {
+  let now = Date.now();
+  vi.spyOn(Date, 'now').mockImplementation(() => (now += 10_000));
+}
+
 /** What each command does, and what it says after the sentence about the daemon. */
 const COMMANDS: Array<[string, () => Promise<number>, string]> = [
   [
@@ -113,8 +121,10 @@ describe('beside a process that has the number of the daemon and is silent', () 
   it.each(COMMANDS)('%s knows the daemon by its history', async (_, run, then) => {
     recorded();
     closers.push(claimHistory(home) as () => void);
+    const changesASetting = then.includes('changed') && !then.startsWith('Nothing');
+    if (changesASetting) hurry();
     expect(await run()).not.toBe(0);
-    expect(printed).toBe(`${BUSY}${then}`);
+    expect(printed).toBe(`${changesASetting ? WAITS : ''}${BUSY}${then}`);
   });
 
   it.each([

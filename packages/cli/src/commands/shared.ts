@@ -783,6 +783,16 @@ async function answerOfBusyDaemon(
   return { presence: 'busy' };
 }
 
+/** For a command that changes a setting: only a daemon that keeps silent for a minute leaves it unchanged. */
+export async function presenceForChange(
+  d: DaemonJson | undefined,
+): Promise<{ daemon: DaemonJson | undefined; presence: Presence }> {
+  const presence = await presenceOf(d);
+  if (!d || presence !== 'unresponsive') return { daemon: d, presence };
+  const after = await answerOfBusyDaemon(d);
+  return after.presence === 'busy' ? { daemon: d, presence } : after;
+}
+
 export const stillBusy = (pid: number): string =>
   `Salidium (process ${pid}) is running but has not answered for a minute. Try again in a few minutes; if it still does not answer then, end that process and run this command again`;
 
