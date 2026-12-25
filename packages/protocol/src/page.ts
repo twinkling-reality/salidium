@@ -207,8 +207,11 @@ export interface Apart {
 }
 
 export interface Facts {
-  /** 'waits': no check ran, and one waits for a permission. 'refused': one was not permitted. */
-  known: 'runs' | 'waits' | 'refused' | 'no-check' | 'no-command' | 'nothing';
+  /**
+   * 'waits': no check ran, and one waits for a permission. 'unanswered': one did, and no answer is
+   * recorded. 'refused': one was not permitted.
+   */
+  known: 'runs' | 'waits' | 'unanswered' | 'refused' | 'no-check' | 'no-command' | 'nothing';
   /** The last run of each check, failed ones first. */
   runs: Run[];
   more: number;
@@ -410,6 +413,10 @@ export interface Ask {
 
 export type State = 'waits' | 'works' | 'answered' | 'ended';
 
+/**
+ * What the agent waits for. With the state 'ended' it asked for that and does not wait any more: its
+ * program is not there, and no answer is recorded.
+ */
 export interface Waits {
   for: 'permission' | 'answer' | 'person';
   since: string;
@@ -450,7 +457,8 @@ export interface SessionPage {
   last?: string;
   /**
    * 'ended': the last turn gave no answer. 'works' only while the last entry is younger than 15
-   * minutes.
+   * minutes, 'waits' while it is younger than three days, and both only when this computer was not
+   * started since.
    */
   state: State;
   waits?: Waits;

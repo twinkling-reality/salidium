@@ -15,16 +15,16 @@ export const CORE_PAGES: RawPage[] = [
       table(
         ["Group", "Why a session is there"],
         [
-          ["Waiting for you", "The agent waits for your permission, your answer or other input."],
+          ["Waiting for you", "The agent waits for your permission, your answer or other input. After three days without activity, or once the computer was started again, it no longer counts as waiting."],
           ["The answer contains a question", "The agent has finished, and its last answer asks you something."],
-          ["No final answer recorded", "The agent was stopped, ended with an error, or broke off."],
+          ["No final answer recorded", "The agent was stopped, ended with an error, or broke off, or a request to you has no recorded answer."],
           ["A check failed", "The last result of a test, a build or another check is a failure."],
           ["Files changed after a check", "Code changed after the last run of a check, so the result does not cover it."],
           ["Working", "The agent is at work. Its last activity is less than 15 minutes old."],
         ],
       ),
       p(
-        "The other sessions follow by day. After seven days without activity, a session stands there too, unless it waits for you. Choose By project to group the list by project instead. Your browser remembers the choice.",
+        "The other sessions follow by day. After seven days without activity, every session stands there. Choose By project to group the list by project instead. Your browser remembers the choice.",
       ),
       h("What a line says"),
       p(

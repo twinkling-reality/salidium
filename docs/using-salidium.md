@@ -223,16 +223,15 @@ Sessions that need your attention come first, in this order:
 
 | Title in the list | Why a session is there |
 | --- | --- |
-| **Waiting for you** | The agent waits for your permission, your answer or other input. |
+| **Waiting for you** | The agent waits for your permission, your answer or other input. After three days without activity, or once the computer was started again, it no longer counts as waiting. |
 | **The answer contains a question** | The agent has finished, and its last answer asks you something. |
-| **No final answer recorded** | The agent was stopped, ended with an error, or broke off. |
+| **No final answer recorded** | The agent was stopped, ended with an error, or broke off, or a request to you has no recorded answer. |
 | **A check failed** | The last result of a test, a build or another check is a failure. |
 | **Files changed after a check** | Code changed after the last run of a check. |
 | **Working** | The agent is at work. Its last activity is less than 15 minutes old. |
 
-The other sessions follow by day. After seven days without activity, a session stands there too, unless
-it waits for you. **By project** groups the list by project instead, and the browser
-remembers that choice. The list holds the 500 most recent sessions, and more when there are more from
+The other sessions follow by day. After seven days without activity, every session stands there.
+**By project** groups the list by project instead, and the browser remembers that choice. The list holds the 500 most recent sessions, and more when there are more from
 the last 14 days.
 
 **Search all sessions** covers every stored session. It looks in names, projects, requests, answers,

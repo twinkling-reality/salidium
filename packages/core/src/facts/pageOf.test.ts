@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { SUPPRESSED } from '../redaction/sensitivePaths.ts';
 import type { EventBuilder } from '../testing/eventBuilders.ts';
 import { sessionFrom, type Tell } from '../testing/examplePagesBuilder.ts';
-import { copiedCommands, recordedLines } from './copied.ts';
+import { copiedCommands, copiedForAgent, recordedLines } from './copied.ts';
 import { type Around, moreFiles, moreTurns, pageOf, wholeTurn } from './pageOf.ts';
 import { rowGroup, rowOf } from './rowOf.ts';
 import { bytesOf } from './size.ts';
@@ -1094,6 +1094,99 @@ describe('the state of a session', () => {
       state: 'waits',
       waits: { for: 'permission', words: 'Remove the build', command },
       ask: { can: 'none' },
+    });
+  });
+
+  describe('that waits for the person', () => {
+    const HOUR = 60 * 60 * 1_000;
+    const DAY = 24 * HOUR;
+    const permission: Tell = (b) => [
+      b.turnStarted('Test it'),
+      b.toolCalled('c1', 'Bash', { kind: 'command', command: 'npx vitest run' }, 'Run the tests'),
+      b.permission('Bash', 'Run the tests'),
+    ];
+    const question: Tell = (b) => [
+      b.turnStarted('Plan it'),
+      b.toolCalled('q1', 'AskUserQuestion', { kind: 'question', questions: ['Which one?'] }),
+    ];
+    /** So long after its last entry. `started`: the computer, that much later than that entry. */
+    const seen = (tell: Tell, after: number, started?: number) => {
+      const last = Date.parse(sessionFrom(tell).state.lastEventAt ?? '');
+      const bootedAt = started === undefined ? undefined : new Date(last + started).toISOString();
+      const { page, row } = sessionFrom(tell, bootedAt ? { bootedAt } : {}, last + after);
+      return { page, row, group: rowGroup(row, page.last, last + after) };
+    };
+
+    it('still waits after two days', () => {
+      for (const tell of [permission, question]) {
+        const { page, group } = seen(tell, 2 * DAY);
+        expect([page.state, group]).toEqual(['waits', 'waiting']);
+        expect(say.there(page)).toBe('Respond in Claude Code.');
+      }
+      // The computer had been started before.
+      expect(seen(permission, 2 * DAY, -HOUR).page.state).toBe('waits');
+    });
+
+    it.each([
+      ['after three days', [3 * DAY + 1]],
+      ['when the computer was started again', [2 * HOUR, HOUR]],
+    ] as const)('waits no more %s, and says what is recorded', (_when, [after, started]) => {
+      const one = seen(permission, after, started);
+      expect([one.page.state, one.group]).toEqual(['ended', 'unanswered']);
+      expect(one.page.waits).toMatchObject({ words: 'Run the tests', command: 'npx vitest run' });
+      expect([say.waits(one.page), say.there(one.page), say.needs(one.row)]).toEqual([
+        'The agent asked for your permission at 10:30, and no answer is recorded',
+        undefined,
+        'Permission request, no answer recorded:',
+      ]);
+      expect(copiedForAgent(say, one.page)).toContain(
+        'at 10:30, and no answer is recorded:\nRun the tests\nnpx vitest run\n',
+      );
+      expect(one.page.facts.known).toBe('unanswered');
+      expect(say.fact(one.row, one.page.last ?? '')).toBe(
+        'A check was waiting for your permission. No run is recorded.',
+      );
+      const other = seen(question, after, started);
+      expect([other.page.state, other.group]).toEqual(['ended', 'unanswered']);
+      expect([say.waits(other.page), say.needs(other.row)]).toEqual([
+        'The agent asked you a question at 10:30, and no answer is recorded',
+        'Question, no answer recorded:',
+      ]);
+    });
+
+    it('has only answered, when it had come to its end and waited for the next request', () => {
+      const idle: Tell = (b) => [
+        b.turnStarted('Go on'),
+        b.turnEnded('Done.'),
+        b.raw({
+          ...{ id: 'idle', kind: 'notification', notificationType: 'agent_needs_input' },
+          message: 'Claude is waiting for your input',
+        }),
+      ];
+      expect(seen(idle, DAY).page).toMatchObject({ state: 'waits', waits: { for: 'person' } });
+      const { page, group } = seen(idle, 3 * DAY + 1);
+      expect([page.state, page.waits, group]).toEqual(['answered', undefined, 'day']);
+    });
+
+    it('is not at work either after a new start of the computer, nor is anything in the background', () => {
+      const works: Tell = (b) => [b.turnStarted('Go on'), b.edit('e1', '/repo/app/src/a.ts', 1, 1)];
+      const MINUTE = 60_000;
+      expect(seen(works, 5 * MINUTE).page.state).toBe('works');
+      expect(seen(works, 5 * MINUTE, -MINUTE).page.state).toBe('works');
+      expect(seen(works, 5 * MINUTE, MINUTE).page.state).toBe('ended');
+      const server: Tell = (b) => [
+        b.turnStarted('Start it'),
+        b.toolCalled('c1', 'Bash', { kind: 'command', command: 'npm run dev', background: true }),
+        b.toolCompleted('c1', 'Bash', {
+          ...{ kind: 'command', exit: { observation: 'unknown' }, background: true },
+          ...{ outputExcerpt: '', outputChars: 0, truncated: false },
+        }),
+        b.turnEnded('It runs.'),
+      ];
+      const line = (started: number) =>
+        say.background(seen(server, 5 * MINUTE, started).page.facts);
+      expect(line(-MINUTE)).toBe('Still running in the background: npm run dev.');
+      expect(line(MINUTE)).toBe('Started in the background, no completion recorded: npm run dev.');
     });
   });
 

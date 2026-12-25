@@ -537,6 +537,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     ({
       runs: undefined,
       waits: 'A check is waiting for your permission. None has run yet.',
+      unanswered: 'A check was waiting for your permission. No run is recorded.',
       refused: 'A check was not permitted. None has run.',
       'no-check': 'Salidium recognizes none of the recorded commands as a test or other check.',
       'no-command': 'No commands are recorded.',
@@ -676,16 +677,20 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     addedLater: (turn: PageTurn, one: Said) => s(`The agent added ${at(one.at, dayOf(turn))}`),
     /** On a phone, over the parts of the answer that stand below the recorded facts. */
     goesOn: (parts: number) => (parts ? s('The answer continues') : undefined),
+    /** Nobody can answer any more when the program is not there. Then it says what it had asked for. */
     waits(page: SessionPage) {
       if (!page.waits) return undefined;
-      const since = moment(page.waits.since, shownOn(page));
-      return s(
-        {
-          permission: `The agent has been waiting for your permission since ${since}`,
-          answer: `The agent has been waiting for your answer since ${since}`,
-          person: `The agent has been waiting for your input since ${since}`,
-        }[page.waits.for],
-      );
+      const { for: what, since } = page.waits;
+      if (page.state !== 'waits') {
+        const asked = {
+          permission: 'asked for your permission',
+          answer: 'asked you a question',
+          person: 'asked for your input',
+        }[what];
+        return s(`The agent ${asked} ${at(since, shownOn(page))}, and no answer is recorded`);
+      }
+      const now = { permission: 'permission', answer: 'answer', person: 'input' }[what];
+      return s(`The agent has been waiting for your ${now} since ${moment(since, shownOn(page))}`);
     },
     /** Under a long command that waits: somebody may say yes to what stands in the middle too. */
     notAll: ({ left }: Pick<Waits, 'left'>) =>
@@ -695,8 +700,8 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
           )
         : undefined,
     /** In the program where the agent runs, by the name of its window when that is known. */
-    there: ({ waits, program, app }: SessionPage) =>
-      waits && s(`Respond in ${appName(app) ?? programName(program)}.`),
+    there: ({ state, program, app }: SessionPage) =>
+      state === 'waits' ? s(`Respond in ${appName(app) ?? programName(program)}.`) : undefined,
     works: (page: SessionPage) =>
       page.state === 'works'
         ? s(`The agent is working.${page.last ? ` ${lastEntry(page.last, shownOn(page))}` : ''}`)
@@ -1294,15 +1299,16 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
         }[name],
       ),
     /** Before the quoted question or the title of the step. */
-    needs: ({ waits }: SessionRow) =>
-      waits &&
-      s(
-        {
-          permission: 'Permission request:',
-          answer: 'Question:',
-          person: 'Waiting for your input:',
-        }[waits.for],
-      ),
+    needs({ waits, state }: SessionRow) {
+      if (!waits) return undefined;
+      const goesOn = state === 'waits';
+      const what = {
+        permission: 'Permission request',
+        answer: 'Question',
+        person: goesOn ? 'Waiting for your input' : 'Request for your input',
+      }[waits.for];
+      return s(`${what}${goesOn ? '' : ', no answer recorded'}:`);
+    },
     rowEnded: ({ end }: SessionRow, last: string) => end && maybe(ended(end, last as Shown, last)),
     changedAfter({ late }: SessionRow) {
       if (!late) return undefined;

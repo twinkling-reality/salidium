@@ -131,13 +131,24 @@ function clockAt(now: number): Clock {
 /** So long an agent of which nothing more is recorded counts as at work, as in the summary. */
 const atWorkUntil = ({ lastEventAt = '' }: RunState) => Date.parse(lastEventAt) + WORKING_STALE_MS;
 
-function stateOf(state: RunState, clock: Clock, answered: boolean): State {
-  const { status } = state;
-  // A question that core only read out of the last answer is no waiting: it stands in the answer.
-  if (status === 'waiting' && state.waiting && waitingEpistemic(state.waiting) === 'observed')
-    return 'waits';
-  if (status === 'working' && !awaitsProgram(state) && !clock.isOver(atWorkUntil(state)))
-    return 'works';
+/** So long an agent counts as one that waits for the person, when nothing more is recorded of it. */
+const WAITS_AT_MOST_MS = 3 * 24 * 60 * 60 * 1_000;
+
+/** What was recorded before this computer was started came from a program that is not there any more. */
+const isBeforeStart = ({ lastEventAt = '' }: RunState, { bootedAt = '' }: Around): boolean =>
+  Date.parse(lastEventAt) < Date.parse(bootedAt);
+
+/** A question that core only read out of the last answer is no waiting: it stands in the answer. */
+const hasAsked = ({ status, waiting }: RunState): boolean =>
+  status === 'waiting' && waiting !== undefined && waitingEpistemic(waiting) === 'observed';
+
+function stateOf({ state, around }: Read, clock: Clock, answered: boolean): State {
+  if (!isBeforeStart(state, around)) {
+    const waitsUntil = Date.parse(state.lastEventAt ?? '') + WAITS_AT_MOST_MS;
+    if (hasAsked(state) && !clock.isOver(waitsUntil)) return 'waits';
+    const isAtWork = state.status === 'working' && !awaitsProgram(state);
+    if (isAtWork && !clock.isOver(atWorkUntil(state))) return 'works';
+  }
   return answered ? 'answered' : 'ended';
 }
 
@@ -155,7 +166,7 @@ function shownOf(command: string): Pick<Waits, 'command' | 'left'> {
   };
 }
 
-/** What the agent waits for. The question itself is answered in the program where it runs. */
+/** What the agent waits for, or did. The question itself is answered in the program where it runs. */
 function waitsFor({ state, around }: Read): Pick<SessionPage, 'waits'> {
   const { waiting } = state;
   if (!waiting) return {};
@@ -297,11 +308,12 @@ function backgroundOf({ state, around, runs }: Read, started: Facts['started'], 
     others.map((call) => inOneLine(readable(commandOf(call, around) ?? '')).slice(0, 200)),
     NAMED,
   );
-  const lately = clock.isOver(atWorkUntil(state)) ? {} : { lately: true as const };
+  const isLate = isBeforeStart(state, around) || clock.isOver(atWorkUntil(state));
+  const lately = isLate ? {} : { lately: true as const };
   return { background: { helpers: helpers.length, commands: list, ...lately }, left };
 }
 
-function factsOf(from: Read, clock: Clock, size: Size): Facts {
+function factsOf(from: Read, clock: Clock, size: Size, status: State): Facts {
   const { state, around, runs, last, work } = from;
   const { sure } = work;
   const { list: n } = size;
@@ -333,7 +345,9 @@ function factsOf(from: Read, clock: Clock, size: Size): Facts {
       hasRun || facts.started.length
         ? 'runs'
         : calls.some((call) => call.callId === waiting && checkIn(state, call))
-          ? 'waits'
+          ? status === 'waits'
+            ? 'waits'
+            : 'unanswered'
           : calls.some((call) => isRefused(call) && checkIn(state, call))
             ? 'refused'
             : commands.length
@@ -481,7 +495,7 @@ function pageIn(from: Read, clock: Clock, size: Size): SessionPage {
   const { usage } = state;
   const turns = turnsOf(from, size);
   const last = turns.at(-1);
-  const status = stateOf(state, clock, Boolean(last?.answer && !last.end));
+  const status = stateOf(from, clock, Boolean(last?.answer && !last.end));
   if (last && (status === 'works' || status === 'waits')) delete last.end;
   // What was recorded before the first request has no words.
   const first = requests.find(({ turns }) => turns.length)?.turns[0]?.prompt.trim();
@@ -512,10 +526,10 @@ function pageIn(from: Read, clock: Clock, size: Size): SessionPage {
     ...(state.startedAt ? { from: state.startedAt } : {}),
     ...(state.lastEventAt ? { to: state.lastEventAt, last: state.lastEventAt } : {}),
     state: status,
-    ...(status === 'waits' ? waitsFor(from) : {}),
+    ...(status === 'waits' || (status === 'ended' && hasAsked(state)) ? waitsFor(from) : {}),
     requests: requests.length,
     turns,
-    ...onBranches(from, factsOf(from, clock, size)),
+    ...onBranches(from, factsOf(from, clock, size, status)),
     files: filesOf(from, size),
     way: {
       steps: steps.length,
