@@ -15,7 +15,7 @@ import { WORKING_STALE_MS } from '../projections/summarizeSession.ts';
 import type { Activity, FileState, RunState } from '../state/runState.ts';
 import { waitingEpistemic } from '../state/runState.ts';
 import { blocks, cut, inOneLine, opening, plain, replaced, sentences } from './answerText.ts';
-import { inBackground, runningNow } from './background.ts';
+import { inBackground, onlyCalled, runningNow } from './background.ts';
 import { bytesOf, endsOf, lessOf, most, room } from './size.ts';
 import { theirsOf } from './theirs.ts';
 import {
@@ -304,7 +304,8 @@ function nowOf({ state, around }: Read, { started }: Facts): Pick<SessionPage, '
   const checks = new Set(started.map(({ step }) => step));
   const call = runningNow(state, around).find(({ callId }) => !checks.has(callId));
   const command = call && nameOfCommand(call, around);
-  return command ? { now: { command, since: call.beganAt ?? call.startedAt } } : {};
+  if (!command) return {};
+  return { now: { command, since: call.beganAt ?? call.startedAt, ...onlyCalled(call) } };
 }
 
 /** So many commands in the background are named. */

@@ -22,7 +22,8 @@ import { stateOf, toldOf } from './examplePagesBuilder.ts';
 type WithoutEnvelope<E> = E extends CanonicalEvent
   ? Omit<E, 'id' | 'sessionId' | 'ts' | 'tsSource' | 'source' | 'turnId'>
   : never;
-type Happened = WithoutEnvelope<CanonicalEvent> & { agentId?: string };
+type Happened = WithoutEnvelope<CanonicalEvent> &
+  Partial<Pick<CanonicalEvent, 'agentId' | 'source'>>;
 /** The lines of a change, or their numbers alone. */
 type Lines = Hunk[] | [added: number, removed: number];
 type Changed = [path: string, lines?: Lines | undefined, more?: Partial<FileChange>];
@@ -151,9 +152,13 @@ class Tape {
   #by = (id: string) =>
     this.#entries.find((one) => one.is === 'helper' && one.steps.some((step) => step.id === id))
       ?.id;
+  /** As a hook tells it when a call begins. OpenCode has none. */
   #calls(id: string, at: string, input: ToolInput): this {
+    const { program: provider } = this.#page;
+    const channel = provider === 'opencode' ? 'transcript' : 'hook';
     return this.notes(`${id}:call`, at, {
       kind: 'tool.called',
+      source: { provider, channel },
       callId: id,
       toolName: this.#tool(input),
       title: this.#step(id).title ?? this.#step(id).name ?? '',

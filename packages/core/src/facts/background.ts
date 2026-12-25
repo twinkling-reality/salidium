@@ -72,10 +72,17 @@ export function inBackground(
 }
 
 /**
- * The commands that run while the agent waits for them, those of the main agent first. One answer of
- * an agent can hold several calls, and some of them wait for the others: hooks tell which began, and
- * without them only the first that has no end is sure to run. Where an agent went on, by its words or
- * by a call that came after a later result, the end was only not recorded.
+ * Of a call without a result: whether nobody knows that it began. A hook tells it. Without one the
+ * program may still ask the person for a yes, because no record has its question.
+ */
+export const onlyCalled = ({ beganAt, result }: Activity): { called?: true } =>
+  beganAt === undefined && !result ? { called: true } : {};
+
+/**
+ * The commands for which an agent waits, those of the main agent first. One answer of an agent can
+ * hold several calls, and some of them wait for the others: hooks tell which began, and without them
+ * it is at the first that has no end. Where an agent went on, by its words or by a call that came
+ * after a later result, the end was only not recorded.
  */
 export function runningNow(state: RunState, { spoke }: Told): Activity[] {
   const { activities, running, subagents, turns } = state;

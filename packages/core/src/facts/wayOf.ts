@@ -13,6 +13,7 @@ import { ownEntry } from '../state/keyedRecord.ts';
 import type { Activity, RunState, SubagentState } from '../state/runState.ts';
 import { compareRuns } from '../verification/judgeRuns.ts';
 import { cut, inOneLine } from './answerText.ts';
+import { onlyCalled } from './background.ts';
 import { endsOf, most } from './size.ts';
 import { allRuns, byTime, type Checked, commandOf, isRefused, pathIn, shortRun } from './today.ts';
 import {
@@ -144,6 +145,7 @@ function stepOf(call: Activity, seen: Seen, longest?: number): WayStep {
     ...(command ? { command: isLong ? `${command.slice(0, LISTED.command)}…` : command } : {}),
     ...('path' in input && input.path ? { path: pathIn(state, input.path) } : {}),
     how: howOf(call),
+    ...(call.status === 'running' ? onlyCalled(call) : {}),
     ...(exit?.code ? { exit: exit.code } : {}),
     runs: (runs.get(callId) ?? []).map((run) => shortRun(state, run, told)),
     files: filesOf(call),

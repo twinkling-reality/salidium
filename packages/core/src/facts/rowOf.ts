@@ -71,6 +71,12 @@ type Cut = (text: string) => string;
 const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 const oneLine = (text: string) => plain(text).replace(/\s+/g, ' ').trim();
 
+type Started = NonNullable<SessionRow['started']>;
+const startedIn = ({ label, at, called }: Started): Started => ({
+  ...{ label: cut(label, 60), at },
+  ...(called ? { called } : {}),
+});
+
 /** Nothing. A field that a value has and its type does not makes this an error. */
 type NoMore<Value, As> = Record<Exclude<keyof Value, keyof As>, never>;
 
@@ -198,7 +204,7 @@ function rowWith(page: SessionPage, cutOff: Cut): SessionRow {
     known: facts.known,
     ...(run ? { run: short(run, cutOff) } : {}),
     more: Math.max(0, facts.runs.length - 1) + facts.more,
-    ...(!run && started ? { started: { label: cut(started.label, 60), at: started.at } } : {}),
+    ...(!run && started ? { started: startedIn(started) } : {}),
     ...(!run && !started && apart ? { apart } : {}),
     ...lateIn(page),
     ...mayBeLate(page),

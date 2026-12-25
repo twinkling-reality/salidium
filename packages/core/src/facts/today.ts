@@ -33,7 +33,7 @@ import { isWithinFolder, pathBelow, resolveFolder } from '../verification/folder
 import { beganAfter, closes, compareRuns } from '../verification/judgeRuns.ts';
 import { essenceOf, familyOf } from '../verification/sameCheck.ts';
 import { cut, type Here, isAbsolute, near, visible } from './answerText.ts';
-import { stoppedIn } from './background.ts';
+import { onlyCalled, stoppedIn } from './background.ts';
 import { PRINTED } from './outputs.ts';
 import { type PutBack, putBack } from './putBack.ts';
 import { endsOf, lessOf, most } from './size.ts';
@@ -768,12 +768,13 @@ function startedChecks(state: RunState, runs: readonly Checked[]): Facts['starte
       : [],
   );
   const calls = Object.values(state.activities).flatMap((call) => {
-    const { callId, input, endedAt, status, result, startedAt } = call;
+    const { callId, input, endedAt, status, result, beganAt, startedAt } = call;
     if (input.kind !== 'command' || known.has(callId) || callId === state.waiting?.callId)
       return [];
     if (isRefused(call) || (endedAt && !(status === 'unknown' && !result))) return [];
     const label = checkIn(state, call);
-    return label ? [{ label: named(label), at: startedAt, step: callId }] : [];
+    const at = beganAt ?? startedAt;
+    return label ? [{ label: named(label), at, step: callId, ...onlyCalled(call) }] : [];
   });
   return [...open, ...calls].sort((a, b) => byTime(b.at, a.at));
 }

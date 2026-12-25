@@ -1113,34 +1113,70 @@ describe('the state of a session', () => {
     };
     const LAST = 'The agent is working. The last recorded activity was at 10:30.';
     const BENCH = 'The agent is working. Running since 10:30: npm run bench.';
+    const CALLED = 'The agent is working. No result since 10:30: npm run bench.';
 
     it('names the command that runs now', () => {
-      expect(says((b) => [began(b, 'c1', 'npm run bench')])).toBe(BENCH);
-      expect(says((b) => [began(b, 'c1', 'npm run bench'), ends(b, 'c1')])).toBe(LAST);
+      expect(says((b) => [begins(b, 'c1', 'npm run bench')])).toBe(BENCH);
+      expect(says((b) => [begins(b, 'c1', 'npm run bench'), ends(b, 'c1')])).toBe(LAST);
       // As among the facts: in one line, cut, and without the marks of the recorder.
       const long = `cat ${SUPPRESSED}\nfor i in 1 2 3; do node bench/one.js --rounds 400; done`;
-      expect(says((b) => [began(b, 'c1', long)])).toBe(
+      expect(says((b) => [begins(b, 'c1', long)])).toBe(
         'The agent is working. Running since 10:30: cat … ⏎ for i in 1 2 3; do node….',
       );
     });
 
+    it('does not say that a command runs when it can also wait for a yes', () => {
+      // Without hooks the record has its call alone, and nothing of what the program asks.
+      expect(says((b) => [began(b, 'c1', 'npm run bench')])).toBe(CALLED);
+      expect(says((b) => [began(b, 'c1', 'npm run bench'), ends(b, 'c1')])).toBe(LAST);
+      const seen = (later: number) => {
+        const tell: Tell = (b) => [b.turnStarted('Test it'), began(b, 'c1', 'npx vitest run')];
+        const { page, row, state, events, around } = sessionFrom(tell, {}, JUST_NOW + later);
+        const [step] = wayOf(state, events, around, page.turns[0]?.id ?? '')?.entries ?? [];
+        return [
+          page.facts.started.map((one) => say.started(page, one)).join(),
+          say.fact(row, page.last ?? ''),
+          step?.is === 'step' && say.how(step, page.state === 'works'),
+        ];
+      };
+      expect(seen(0)).toEqual([
+        'No result since 10:30.',
+        'vitest run: No result since 10:30.',
+        'no result yet',
+      ]);
+      expect(seen(24 * 60 * 60 * 1_000)).toEqual([
+        'Called at 10:30. No completion is recorded.',
+        'vitest run: Called at 10:30. No completion is recorded.',
+        'no completion recorded',
+      ]);
+    });
+
     it('does not name a check a second time', () => {
-      const tell: Tell = (b) => [b.turnStarted('Test it'), began(b, 'c1', 'npx vitest run')];
+      const tell: Tell = (b) => [b.turnStarted('Test it'), begins(b, 'c1', 'npx vitest run')];
       const { page } = sessionFrom(tell, {}, JUST_NOW);
       expect(page.facts.started.map((one) => say.started(page, one))).toEqual([
         'Running since 10:30.',
       ]);
       expect(says(tell)).toBe(LAST);
+      // It runs since its hook came, and not since it was called beside others.
+      const held: Tell = (b) => [
+        ...[b.turnStarted('Test it'), began(b, 'c1', 'npx vitest run')],
+        ...Array.from({ length: 10 }, () => b.message('')),
+        begins(b, 'c1', 'npx vitest run'),
+      ];
+      expect(sessionFrom(held).page.facts.started).toMatchObject([
+        { at: '2026-08-16T10:30:59.000Z' },
+      ]);
     });
 
-    it('names of commands that were called together the one that surely runs', () => {
+    it('names of commands that were called together the one at which the agent is', () => {
       const both = (b: EventBuilder) => [
         began(b, 'c1', 'npm run bench'),
         began(b, 'c2', 'npm run seed'),
       ];
-      expect(says((b) => [...both(b), ends(b, 'c2')])).toBe(BENCH);
+      expect(says((b) => [...both(b), ends(b, 'c2')])).toBe(CALLED);
       // The second may wait for the first. A hook tells which one began, and when.
-      expect(says(both)).toBe(BENCH);
+      expect(says(both)).toBe(CALLED);
       const hooks: Tell = (b) => [...both(b), begins(b, 'c1', 'npm run bench'), ends(b, 'c1')];
       expect(says(hooks)).toBe(LAST);
       const later: Tell = (b) => [
@@ -1165,14 +1201,14 @@ describe('the state of a session', () => {
         ...b.edit('e1', '/repo/app/src/a.ts', 1, 1),
         began(b, 'c2', 'npm run seed'),
       ];
-      expect(says(next)).toBe('The agent is working. Running since 10:30: npm run seed.');
+      expect(says(next)).toBe('The agent is working. No result since 10:30: npm run seed.');
     });
 
     it('names the command of a subagent for which the agent waits', () => {
       const helper: Tell = (b) => [
         b.toolCalled('h1', 'Agent', { kind: 'subagent', description: 'Measure it' }),
         b.raw({ id: 'h1:start', kind: 'subagent.started', subagentId: 'h1' }),
-        { ...began(b, 'c1', 'npm run bench'), agentId: 'h1' },
+        { ...begins(b, 'c1', 'npm run bench'), agentId: 'h1' },
       ];
       expect(says(helper)).toBe(BENCH);
       expect(says((b) => [...helper(b), b.subagentEnded('h1', 'Done.')])).toBe(LAST);

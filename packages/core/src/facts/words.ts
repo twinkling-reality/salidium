@@ -499,10 +499,13 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
   /** The page shows the day of its last request. */
   const shownOn = (page: SessionPage) => dayOf(page.turns.at(-1));
 
-  const started = (since: string, working: boolean, shown?: Shown) =>
+  /** Of one that was only called nobody knows whether it began, or waits for a yes. */
+  const openSince = (from: string, shown?: Shown, called?: true) =>
+    `${called ? 'No result' : 'Running'} since ${moment(from, shown)}`;
+  const started = (from: string, working: boolean, shown?: Shown, called?: true) =>
     working
-      ? `Running since ${moment(since, shown)}.`
-      : `Started ${at(since, shown)}. No completion is recorded.`;
+      ? `${openSince(from, shown, called)}.`
+      : `${called ? 'Called' : 'Started'} ${at(from, shown)}. No completion is recorded.`;
   type Lost = Pick<ShortRun, 'why' | 'at' | 'since' | 'counts'>;
   /** Why a run has no result, in the list, at an earlier request and at a step. */
   const why = (run: Lost, working: boolean, shown?: Shown): string | undefined => {
@@ -620,8 +623,10 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       // A reason alone does not say which check it is about.
       return why(run, working) ? [{ text: s(`${cut(run.command, 40)}: `) }, ...line] : line;
     }
-    if (begun)
-      return [{ text: s(`${cut(begun.label, 40)}: ${started(begun.at, working, shown)}`) }];
+    if (begun) {
+      const says = started(begun.at, working, shown, begun.called);
+      return [{ text: s(`${cut(begun.label, 40)}: ${says}`) }];
+    }
     const text = apart ? tried(apart, shown) : none(known);
     const other = outside
       ? `${many(outside, 'file')} changed outside the project.`
@@ -702,14 +707,14 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     /** In the program where the agent runs, by the name of its window when that is known. */
     there: ({ state, program, app }: SessionPage) =>
       state === 'waits' ? s(`Respond in ${appName(app) ?? programName(program)}.`) : undefined,
-    /** With the command that runs, so that one that hangs does not look like an agent that thinks. */
+    /** With the command at which it is, so that one that hangs does not look like an agent that thinks. */
     works(page: SessionPage) {
       if (page.state !== 'works') return undefined;
       const { now, last } = page;
       const shown = shownOn(page);
-      const runs = now && `Running since ${moment(now.since, shown)}: ${cut(now.command, 40)}.`;
+      const isAt = now && `${openSince(now.since, shown, now.called)}: ${cut(now.command, 40)}.`;
       return s(
-        ['The agent is working.', runs ?? (last && lastEntry(last, shown))]
+        ['The agent is working.', isAt ?? (last && lastEntry(last, shown))]
           .filter(Boolean)
           .join(' '),
       );
@@ -812,8 +817,8 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       n
         ? s(`${many(n, 'long command')} ${n === 1 ? 'is' : 'are'} recorded only in part.`)
         : undefined,
-    started: (page: SessionPage, one: { at: string }) =>
-      s(started(one.at, page.state === 'works', shownOn(page))),
+    started: (page: SessionPage, one: { at: string; called?: true }) =>
+      s(started(one.at, page.state === 'works', shownOn(page), one.called)),
     /** Helpers and commands that went on beside the agent and have no end in the record. */
     background({ background, less }: Facts) {
       if (!background) return undefined;
@@ -1231,7 +1236,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
      * How a step ended, when it did not simply end. Of a command that is no check the exit code says
      * it, because a search without a hit has one too.
      */
-    how: ({ how, exit, runs }: WayStep, working: boolean) =>
+    how: ({ how, called, exit, runs }: WayStep, working: boolean) =>
       maybe(
         {
           done: undefined,
@@ -1239,7 +1244,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
           failed: exit && !runs.length ? undefined : 'failed',
           refused: 'not permitted',
           'not-applied': 'not applied',
-          open: working ? 'running' : 'no completion recorded',
+          open: working ? (called ? 'no result yet' : 'running') : 'no completion recorded',
         }[how],
       ),
     helper: ({ what, kind }: WayHelper) =>

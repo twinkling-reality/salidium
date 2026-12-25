@@ -216,8 +216,8 @@ export interface Facts {
   runs: Run[];
   more: number;
   after: After[];
-  /** Checks that were started and have no end in the record. */
-  started: Array<{ label: string; at: string; step?: string }>;
+  /** Checks that were started and have no end in the record. `called`: as in `WayStep`. */
+  started: Array<{ label: string; at: string; step?: string; called?: true }>;
   /**
    * What else went on beside the agent and has no end in the record. `lately`: the last entry is so
    * new that it can still run.
@@ -464,8 +464,11 @@ export interface SessionPage {
    */
   state: State;
   waits?: Waits;
-  /** The command that runs while the agent works. A check that does stands in `facts.started`. */
-  now?: { command: string; since: string };
+  /**
+   * The command at which the agent is while it works. A check stands in `facts.started`. `called`: as
+   * in `WayStep`.
+   */
+  now?: { command: string; since: string; called?: true };
   /** All requests. `turns` holds the newest of them, the last one at the end. */
   requests: number;
   turns: PageTurn[];
@@ -528,6 +531,8 @@ export interface WayStep {
   command?: string;
   path?: string;
   how: 'done' | 'failed' | 'refused' | 'not-applied' | 'open' | 'unknown';
+  /** With 'open': only its call is recorded and no hook told that it began, so it may wait for a yes. */
+  called?: true;
   exit?: number;
   /** Also a run without a result, so that its exit code never stands there alone. */
   runs: ShortRun[];
@@ -575,7 +580,7 @@ export interface SessionRow {
   known: Facts['known'];
   run?: ShortRun;
   more: number;
-  started?: { label: string; at: string };
+  started?: { label: string; at: string; called?: true };
   apart?: Apart;
   /**
    * Files that changed after the last run of `check` with a result, two of them by name. `again`: a
