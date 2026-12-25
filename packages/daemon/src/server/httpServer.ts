@@ -1471,6 +1471,7 @@ function isAllowedCompanionApiPath(pathname: string): boolean {
     pathname === '/api/sessions' ||
     pathname === '/api/sessions/search' ||
     pathname === '/api/sessions/rows' ||
+    pathname === '/api/sessions/find' ||
     pathname === '/api/stream' ||
     pathname === '/api/integrations/triad'
   ) {

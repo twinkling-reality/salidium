@@ -327,6 +327,23 @@ export class PageTables {
     return row && { seq: row.seq, words: row.words };
   }
 
+  /** The sessions whose words are kept. */
+  withWords(): Set<string> {
+    const rows = this.on('session_words', 'SELECT session_id AS id FROM session_words')?.all();
+    return new Set(rows?.map(({ id }) => String(id)));
+  }
+
+  /** The words of some sessions. One that has none or is deleted is not among them. */
+  wordsOf(sessionIds: readonly string[]): Array<StoredWords & { id: string }> {
+    const rows = this.on(
+      'session_words',
+      `SELECT session_id AS id, seq, words FROM session_words
+        WHERE session_id IN (SELECT value FROM json_each(?))
+          AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = session_id)`,
+    )?.all(JSON.stringify(sessionIds)) as Array<StoredWords & { id: string }> | undefined;
+    return rows ?? [];
+  }
+
   bytesOf(sessionId: string): number {
     const sum = this.on(
       'session_words',
