@@ -254,6 +254,94 @@ describe('the words of a session', () => {
     expect(listed(input)).toEqual(['request: Go', `answer: ${message}`]);
   });
 
+  it('hold what each kind of step was given and what it gave, and why a request failed', () => {
+    const words = wordsOf((b) => [
+      b.turnStarted('Go'),
+      b.toolCalled('w1', 'WebFetch', { kind: 'webFetch', target: 'https://fruit.test/peel' }),
+      b.toolCompleted('w1', 'WebFetch', { kind: 'generic', excerpt: 'Peel it by hand' }),
+      b.toolCalled('w2', 'WebSearch', { kind: 'webSearch', target: 'ripe mango' }),
+      b.toolCalled('m', 'mcp__shop__buy', {
+        kind: 'mcp',
+        server: 'shop',
+        tool: 'buy',
+        argsExcerpt: '{"fruit":"pear"}',
+      }),
+      b.toolCalled('t', 'Task', { kind: 'subagent', description: 'Weigh it' }),
+      b.toolCompleted('t', 'Task', {
+        kind: 'subagent',
+        status: 'completed',
+        summaryExcerpt: 'It weighs little.',
+      }),
+      b.turnEnded(undefined, 'failed', 'The connection was lost'),
+    ]);
+    expect(listed(words)).toEqual([
+      'request: Go',
+      'command: Weigh it',
+      'command: shop buy {"fruit":"pear"}',
+      'command: ripe mango',
+      'command: https://fruit.test/peel',
+      'printed: The connection was lost',
+      'printed: It weighs little.',
+      'printed: Peel it by hand',
+    ]);
+    expect(isOnlyAPart(words)).toBe(false);
+  });
+
+  it('hold the newest first of everything of which a session has more than one', () => {
+    const failed = { exitCode: 1 };
+    const words = wordsOf((b) => [
+      b.turnStarted('First request'),
+      b.raw({ id: 'more1', kind: 'turn.started', prompt: 'Second request' }),
+      b.raw({ id: 'more2', kind: 'turn.started', prompt: 'Third request' }),
+      b.toolCalled('q1', 'Ask', { kind: 'question', questions: ['First question?'] }),
+      b.toolCalled('q2', 'Ask', { kind: 'question', questions: ['Second question?'] }),
+      b.subagentStarted('a1', 'Explore', 'First task'),
+      b.subagentEnded('a1', 'First report'),
+      b.subagentStarted('a2', 'Explore', 'Second task'),
+      b.subagentEnded('a2', 'Second report'),
+      b.command('c1', 'pnpm test', 'First check failed', failed),
+      b.command('c2', 'pnpm lint', 'Second check failed', failed),
+      ...['aaaaaaa', 'bbbbbbb'].map((sha, i) =>
+        b.command(`g${i}`, `git commit -m ${i}`, `[main ${sha}] ${i}`),
+      ),
+      b.turnEnded('First answer'),
+      b.turnStarted('Fourth request'),
+      b.turnEnded('Second answer'),
+    ]);
+    const isIn = (part: string) => (piece: string) => piece.startsWith(`${part}: `);
+    const pieces = listed(words);
+    expect(pieces.filter(isIn('request'))).toEqual([
+      'request: Fourth request',
+      'request: Third request',
+      'request: Second request',
+      'request: First request',
+    ]);
+    expect(pieces.filter(isIn('answer'))).toEqual([
+      'answer: Second answer',
+      'answer: First answer',
+      'answer: Second question?',
+      'answer: First question?',
+    ]);
+    expect(pieces.filter(isIn('command'))).toEqual([
+      'command: git commit -m 1',
+      'command: git commit -m 0',
+      'command: pnpm lint',
+      'command: pnpm test',
+      'command: Second task',
+      'command: First task',
+    ]);
+    expect(pieces.filter(isIn('printed'))).toEqual([
+      'printed: Second check failed',
+      'printed: First check failed',
+      'printed: Second report',
+      'printed: First report',
+      'printed: bbbbbbb',
+      'printed: aaaaaaa',
+      'printed: [main bbbbbbb] 1',
+      'printed: [main aaaaaaa] 0',
+    ]);
+  });
+
   it('hold the last word of a text that is too short to be shortened', () => {
     const words = wordsOf((b) => [b.command('c', 'ls', 'Installing…')]);
     expect(listed(words)).toEqual(['command: ls', 'printed: Installing…']);
@@ -508,13 +596,45 @@ describe('what Salidium withholds', () => {
   /** Each of them stands in a state that an older Salidium, which knew fewer rules, has recorded. */
   const cases: Array<[where: string, secret: string, Happened]> = [
     ['in a request', KEY, (b) => [b.turnStarted(`Use ${KEY} for it`)]],
+    [
+      'added to a request',
+      KEY,
+      (b) => [b.raw({ id: 'more', kind: 'turn.started', prompt: `Use ${KEY} for it` })],
+    ],
     ['in an answer', KEY, (b) => [b.turnStarted('Go'), b.turnEnded(`I used ${KEY} for it`)]],
     ['between marks', KEY, (b) => [b.turnStarted(MARKED), b.turnEnded(MARKED)]],
+    [
+      'in what was said on the way',
+      KEY,
+      (b) => [b.turnStarted('Go'), b.message(`I used ${KEY} for it.`), b.turnEnded('Done.')],
+    ],
+    [
+      'in a question',
+      KEY,
+      (b) => [b.toolCalled('q', 'Ask', { kind: 'question', questions: [`Is it ${KEY} or not?`] })],
+    ],
     ['in a command', KEY, (b) => [b.command('c', `curl -H "x-api-key: ${KEY}" a.test`, '')]],
+    [
+      'in what a tool was given',
+      KEY,
+      (b) => [
+        b.toolCalled('m', 'mcp__shop__buy', {
+          kind: 'mcp',
+          server: 'shop',
+          tool: 'buy',
+          argsExcerpt: JSON.stringify({ name: KEY }),
+        }),
+      ],
+    ],
     ['in the name of a branch', KEY, (b) => [b.raw(branch(`fix/${KEY}`))]],
     ['in a plan', KEY, (b) => [b.plan([{ id: '1', text: `Try ${KEY}`, status: 'pending' }])]],
     ['in the reason for a plan', KEY, (b) => [b.raw(why(`Try ${KEY}`))]],
     ['in the task of a helper', KEY, (b) => [b.subagentStarted('a', 'Explore', `Try ${KEY}`)]],
+    [
+      'in the report of a helper',
+      KEY,
+      (b) => [b.subagentStarted('a', 'Explore', 'Look'), b.subagentEnded('a', `I used ${KEY}`)],
+    ],
     ['in the title of a step', KEY, (b) => [b.toolCalled('o', 'Skill', SCRIPT, `Use ${KEY}`)]],
     ['in what waits for a yes', KEY, (b) => [b.turnStarted('Go'), b.raw(asks(`Run: a ${KEY}`))]],
     [
@@ -531,6 +651,12 @@ describe('what Salidium withholds', () => {
     ['in an output', KEY, (b) => [b.command('c', 'node a.js', `key: ${KEY}`)]],
     ['in an error', KEY, (b) => [b.turnStarted('Go'), b.turnEnded('', 'failed', `Bad ${KEY}`)]],
     ['in the name of a file', KEY, (b) => [b.edit('e', `/tmp/${KEY}`, 1, 0, ['+x'])]],
+    [
+      'in the name of a file that was read',
+      KEY,
+      (b) => [b.toolCalled('r', 'Read', { kind: 'fileRead', path: `/tmp/${KEY}` })],
+    ],
+    ['in the old name of a file', KEY, (b) => [moved(b, `/tmp/${KEY}`, '/r/b.txt')]],
     ['in a changed line', KEY, (b) => [b.edit('e', '/repo/app/a.ts', 1, 0, [`+key = "${KEY}"`])]],
     [
       'over some lines',
