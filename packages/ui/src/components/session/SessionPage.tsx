@@ -277,11 +277,8 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
   const summary = useAppStore((s) => s.sessions[id]);
   const paired = useAppStore((s) => s.authRealm === 'companion-readonly');
   const toggleList = useAppStore((s) => s.toggleSidebar);
-  const neighboursOf = useNeighbours();
+  const neighboursOf = useNeighbours(id);
   const { next } = neighboursOf(id);
-  /** Once this session is deleted it has no neighbours any more. */
-  const after = useRef(next);
-  if (next) after.current = next;
   const head = headOf(page, summary);
   const title = head && `${head.project}: ${head.name}`;
   const away = summary?.away ?? page?.away;
@@ -369,7 +366,7 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
           folder={page?.cwd ?? summary?.cwd}
           failed={page || error?.kind === 'format' ? error?.kind : undefined}
         >
-          <More id={id} page={page} title={head?.name} leave={() => goTo(after.current)} />
+          <More id={id} page={page} title={head?.name} leave={() => goTo(next)} />
           {canPutAway && (
             <button type="button" onClick={press}>
               {away ? LABELS.takeBack : LABELS.putAway}
