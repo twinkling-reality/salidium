@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { type ScriptLanguage, scriptTexts } from './scriptWrites.ts';
 
 const looked = (script: string, language: ScriptLanguage) =>
-  scriptTexts(script, language)
+  scriptTexts(script, language, { isSensitive: (name) => /\.env$/.test(name), prints: false })
     .filter((one) => /(?:^|\/)\.env$/.test(one.text))
-    .every((one) => one.onlyLooked());
+    .every((one) => one.use() === 'named');
 
 describe('a name in a script is only looked at', () => {
   it.each([
@@ -54,8 +54,8 @@ describe('a name in a script can be that of a file that is written', () => {
     'p = ".env"\nopen(f"{root}/{p}", "w").write("A=1")',
     '[put(p, "A=1") for p in [".env"]]',
     'def put(p=".env"):\n    open(p, "w").write("A=1")',
-    'os.replace("a.txt", ".env")',
-    'subprocess.run(["cp", "a.txt", ".env"])',
+    'open("a.txt", "w").write("A=1")\nos.replace("a.txt", ".env")',
+    'open("a.txt", "w").write("A=1")\nsubprocess.run(["cp", "a.txt", ".env"])',
     'self.path = ".env"\nopen(self.path, "w").write("A=1")',
     'names = []\nnames.append(".env")\nfor p in names:\n    open(p, "w").write("A=1")',
   ])('in Python: %j', (script) => {
