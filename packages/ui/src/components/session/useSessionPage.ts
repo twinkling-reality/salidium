@@ -174,7 +174,7 @@ export function useSessionPage(id: string, main: RefObject<HTMLElement | null>, 
           return;
         }
         // Nothing that was pressed at the top moves a new request away, or hides that the agent waits.
-        const begins = isNew || (next.waits !== undefined && !shown?.waits);
+        const begins = isNew || (next.state === 'waits' && shown?.state !== 'waits');
         const showsTop = begins && (at?.scrollTop ?? 0) < TOP;
         places.current = shown && at && !showsTop ? placesIn(at, touched.current) : [];
         take(next);

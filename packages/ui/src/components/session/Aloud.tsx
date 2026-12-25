@@ -4,6 +4,9 @@ import { say } from './parts.tsx';
 
 const isOver = ({ state }: SessionPage) => state !== 'works' && state !== 'waits';
 
+/** Whether the agent waits or had waited, and since when. */
+const waitOf = ({ waits, state }: SessionPage) => waits && `${state} ${waits.since}`;
+
 /**
  * What came between two pages of a session that is worth a word: the agent waits for the person, the
  * person asked for something new, the agent came to its end, or how it stands with the question to
@@ -12,7 +15,7 @@ const isOver = ({ state }: SessionPage) => state !== 'works' && state !== 'waits
 export function eventBetween(before: SessionPage, next: SessionPage): string | undefined {
   const turn = next.turns.at(-1);
   const was = before.turns.at(-1);
-  if (next.waits && next.waits.since !== before.waits?.since) return say.waits(next);
+  if (next.waits && waitOf(next) !== waitOf(before)) return say.waits(next);
   if (turn?.asked && turn.id !== was?.id) return say.asksNow(turn.at ?? next.last ?? '');
   if (turn && isOver(next) && !isOver(before)) {
     const silent = turn.end?.how === 'silent' ? say.silent(turn) : undefined;
@@ -34,7 +37,7 @@ export function Aloud({ page, deleted }: { page?: SessionPage; deleted: boolean 
     before.current = page ?? last;
     if (!page || !last) return;
     const event = eventBetween(last, page);
-    // That the agent waits is said only for as long as it is true.
+    // That the agent waits, or had waited, is said only for as long as it is true.
     if (event || (last.waits && !page.waits)) setWords(event ?? '');
   }, [page]);
   return (

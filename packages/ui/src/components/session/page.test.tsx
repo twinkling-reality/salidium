@@ -19,7 +19,7 @@ import { usePageMemory } from '../../lib/pageMemory.ts';
 import { useAppStore } from '../../store/appStore.ts';
 import { mountWithMiniDom } from '../../testing/miniDom.ts';
 import { closePages, openPages } from '../../testing/openPages.tsx';
-import { eventBetween } from './Aloud.tsx';
+import { Aloud, eventBetween } from './Aloud.tsx';
 import { Parts, read, startOf } from './Answer.tsx';
 import { FileLines } from './FileLines.tsx';
 import { AroundPages, placeOf, Soft, say, useSought } from './parts.tsx';
@@ -206,6 +206,18 @@ describe('what is told aloud while a page is open', () => {
     expect(eventBetween(question.page, { ...question.page, branch: 'other' })).toBeUndefined();
   });
 
+  it('is that the agent does not wait any more, and only then once', async () => {
+    const ended: SessionPage = { ...permission.page, state: 'ended', version: 'ended' };
+    expect(say.waits(ended)).not.toBe(say.waits(permission.page));
+    expect(eventBetween(permission.page, ended)).toBe(say.waits(ended));
+    expect(eventBetween(ended, { ...ended, branch: 'other' })).toBeUndefined();
+    // A program that waits again after it had ended says so, too.
+    expect(eventBetween(ended, permission.page)).toBe(say.waits(permission.page));
+    // It answered after all, and what was said of the wait goes.
+    const answered = { ...passed.page, id: ended.id };
+    expect(eventBetween(permission.page, answered)).not.toBe(say.waits(permission.page));
+  });
+
   it('is a new request of the person, and not a turn that the program began by itself', () => {
     const { page } = newRequest;
     expect(eventBetween(passed.page, page)).toBe(say.asksNow(last(page)?.at ?? ''));
@@ -249,6 +261,28 @@ describe('what is told aloud while a page is open', () => {
   it('is never a step, a run or a word of the agent', () => {
     expect(eventBetween(atWork.page, atWorkLater.page)).toBeUndefined();
     expect(eventBetween(passed.page, { ...passed.page, version: 'another' })).toBeUndefined();
+  });
+
+  it('is that the agent waits or had waited only for as long as that is true', async () => {
+    let show: (page: SessionPage) => void = () => undefined;
+    const Page = () => {
+      const [page, setPage] = useState(atWork.page);
+      show = setPage;
+      return <Aloud page={page} deleted={false} />;
+    };
+    const shown = await mountWithMiniDom(<Page />);
+    const heardAt = async (page: SessionPage) => {
+      await act(async () => show(page));
+      return textOf(shown.html());
+    };
+    const waiting: SessionPage = { ...atWork.page, state: 'waits', waits: permission.page.waits };
+    const ended: SessionPage = { ...waiting, state: 'ended' };
+    expect(await heardAt(waiting)).toBe(say.waits(waiting));
+    expect(await heardAt(atWork.page)).toBe('');
+    expect(await heardAt(waiting)).toBe(say.waits(waiting));
+    expect(await heardAt(ended)).toBe(say.waits(ended));
+    expect(await heardAt(atWork.page)).toBe('');
+    await shown.unmount();
   });
 
   it('stands in a line that is there from the start and says nothing at first', async () => {
@@ -438,6 +472,26 @@ describe('many checks', () => {
       },
     });
     for (const { command } of [...alone, lost]) expect(atFirst(html)).toContain(command);
+  });
+});
+
+describe('a wait that has ended', () => {
+  const { permission, silent } = examplePages;
+
+  it('says what the agent had asked for, and neither where to respond nor the same twice', async () => {
+    const [turn] = permission.page.turns;
+    if (!turn) throw new Error('the example has no request');
+    const page: SessionPage = {
+      ...permission.page,
+      state: 'ended',
+      turns: [{ ...turn, end: silent.page.turns.at(-1)?.end ?? { how: 'silent' } }],
+    };
+    const { html, text } = await print({ ...permission, page });
+    expect(text).toContain(say.waits(page));
+    expect(text).toContain(page.waits?.command);
+    expect(text).not.toContain('Respond in');
+    expect(html).not.toMatch(/<p class="sp-note"><\/p>/);
+    expect(text).not.toContain(say.silent({ ...turn, end: { how: 'silent' } }));
   });
 });
 

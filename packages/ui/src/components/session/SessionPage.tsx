@@ -67,10 +67,11 @@ function headOf(page: Page | undefined, summary: SessionSummary | undefined) {
   return summary && name ? { project: folderName(summary), name: inOneLine(name) } : undefined;
 }
 
-/** The agent waits for the person. It stands over everything else. */
+/** What the agent waits for, or had asked for when it ended. It stands over everything else. */
 function Waiting({ page }: { page: Page }) {
   const { waits } = page;
   if (!waits) return null;
+  const there = say.there(page);
   return (
     <div className="sp-now">
       <Who title>{say.waits(page)}</Who>
@@ -88,7 +89,7 @@ function Waiting({ page }: { page: Page }) {
       )}
       {waits.left !== undefined && <p className="sp-note">{say.notAll(waits)}</p>}
       {waits.more !== undefined && <p className="sp-note">{say.andMore(waits.more, 'question')}</p>}
-      <p className="sp-note">{say.there(page)}</p>
+      {there && <p className="sp-note">{there}</p>}
     </div>
   );
 }
@@ -98,7 +99,8 @@ function Status({ page, turn }: { page: Page; turn: PageTurn }) {
   const works = say.works(page);
   if (works) return <Who title>{works}</Who>;
   const { end } = turn;
-  if (!end || page.state === 'waits') return null;
+  // What stands over the page says already that no answer is recorded.
+  if (!end || page.waits) return null;
   const [silent, ended] = [say.silent(turn), say.ended(page, turn)];
   return (
     <>
