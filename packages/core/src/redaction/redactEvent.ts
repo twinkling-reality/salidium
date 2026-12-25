@@ -88,7 +88,10 @@ function storedCommand(whole: string, redactor: Redactor): { text: string; findi
   const findings = stored.findings.length;
   if (text === command) return { text, findings };
   const prints = isCredentialDumpCommand(command);
-  const facts = factsOfCommand(command);
+  const original = factsOfCommand(whole);
+  const written = command === whole ? original : factsOfCommand(command);
+  // What itself went into a sensitive file is gone, also where a reader took it for a command.
+  const facts = sameFacts(original, written) ? original : written;
   const isTrue = (one: string) =>
     (!prints || isCredentialDumpCommand(one)) && sameFacts(facts, factsOfCommand(one));
   if (isTrue(text)) return { text, findings };

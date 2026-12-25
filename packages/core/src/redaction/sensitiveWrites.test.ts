@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { commandWrites } from '../shell/commandWrites.ts';
+import { factsOfCommand } from './facts.ts';
 import { SUPPRESSED } from './sensitivePaths.ts';
 import {
   patchesSensitiveFile,
@@ -149,6 +150,41 @@ describe('text on its way into a sensitive file', () => {
     );
     const file = (text: string) => `cat > a.patch <<'EOF'\n--- a/.env\n+++ b/.env\n${text}\nEOF`;
     expect(shown(file(`+${LINE}`))).toBe(file('[-]'));
+  });
+
+  it.each([
+    [
+      `bash -c "npm run lint && npm test" > .env.log`,
+      'bash -c "npm run lint && npm test" > .env.log',
+    ],
+    [
+      `bash -c "echo '${LINE}'; npm test" > .env.test; echo "it is done"`,
+      'bash -c "echo [-]; npm test" > .env.test; echo "it is done"',
+    ],
+    [
+      `python3 - <<'E' > .env\nopen('src/config.py', 'w').write('a = 1')\nprint('${LINE}')\nE`,
+      "python3 - <<'E' > .env\nopen('src/config.py', 'w').write('a = 1')\nprint('[-]')\nE",
+    ],
+    [
+      `node -e "fs.writeFileSync('src/a.ts', 'a = 1'); console.log('${LINE}')" > .env`,
+      `node -e "fs.writeFileSync('src/a.ts', 'a = 1'); console.log('[-]')" > .env`,
+    ],
+    [
+      `bash <<'E' > .env.log\nnpm test\necho "${LINE}"\nE`,
+      "bash <<'E' > .env.log\nnpm test\necho [-]\nE",
+    ],
+    [
+      `APP=storefront; echo "NAME=$APP" > services/$APP/.env`,
+      'APP=storefront; echo [-] > services/$APP/.env',
+    ],
+  ])('never takes a file or a check of the command with it: %j', (command, kept) => {
+    expect(shown(command)).toBe(kept);
+    expect(factsOfCommand(withoutSensitiveWrites(command))).toEqual(factsOfCommand(command));
+  });
+
+  it('goes even where a reader takes a line of it for a command', () => {
+    const text = (line: string) => `cat > .env <<'END-ENV'\n${line}\nEND-ENV\nnpm test`;
+    expect(shown(text(`npm run lint\n${LINE}`))).toBe(text('[-]'));
   });
 
   it('is left out of a script in a here-string', () => {
