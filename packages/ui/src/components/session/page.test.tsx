@@ -14,6 +14,7 @@ import { renderToStaticMarkup, renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../api/client.ts';
 import type { PageClient } from '../../api/pageClient.ts';
+import { CLI } from '../../lib/cli.ts';
 import { usePageMemory } from '../../lib/pageMemory.ts';
 import { useAppStore } from '../../store/appStore.ts';
 import { mountWithMiniDom } from '../../testing/miniDom.ts';
@@ -742,6 +743,24 @@ describe('an open page that could not be renewed', () => {
     expect(textOf(shown.html())).toContain(say.offline());
     expect(textOf(shown.html())).not.toContain(say.notDone('page', 'error'));
     await shown.unmount();
+  });
+
+  it('says how to start Salidium again when it does not answer', async () => {
+    const { page } = examplePages.passed;
+    for (const authRealm of ['owner', 'companion-readonly'] as const) {
+      const shown = await openPages(address(page), [examplePages.passed]);
+      const asked = vi.fn(() => Promise.reject(new TypeError('Failed to fetch')));
+      vi.stubGlobal('fetch', asked);
+      const how = say.restart(CLI, authRealm !== 'owner');
+      expect(textOf(shown.html())).not.toContain(how);
+      await act(async () => {
+        useAppStore.setState({ authRealm, listConnection: 'reconnecting' });
+        await vi.waitFor(() => expect(asked).toHaveBeenCalled());
+      });
+      expect(textOf(shown.html())).toContain(`${say.offline()} ${how}`);
+      expect(textOf(shown.html())).toContain(say.recorded(page));
+      await shown.unmount();
+    }
   });
 
   it('says it also where the list could not be renewed', async () => {

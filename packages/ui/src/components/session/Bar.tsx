@@ -1,21 +1,23 @@
 import { LABELS } from '@salidium/core/facts';
 import type { ReactNode } from 'react';
+import { CLI } from '../../lib/cli.ts';
 import { usePublishedHeight } from '../../lib/usePublishedHeight.ts';
 import { useAppStore } from '../../store/appStore.ts';
 import { BrandMark } from '../Brand.tsx';
 import { say, useAround } from './parts.tsx';
 import type { Failed } from './useSessionPage.ts';
 
-/** Why what stands below may not be what the daemon knows now. */
-function useBehind(failed: Failed['kind'] | undefined): string | undefined {
+/** Why what stands below may not be what the daemon knows now, and what to do when it is not there. */
+function useBehind(failed: Failed['kind'] | undefined, paired: boolean): string | undefined {
   const connection = useAppStore((s) => s.listConnection);
   const list = useAppStore((s) => s.daemonError);
   // The daemon answers in a form that this window does not know.
   if (failed === 'format') return say.outdated();
-  if (connection === 'reconnecting' || connection === 'closed') return say.offline();
-  if (!failed && !list) return undefined;
+  const isLost = connection === 'reconnecting' || connection === 'closed';
+  if (!isLost && !failed && !list) return undefined;
   const silent = failed ? failed === 'unreachable' : list?.unreachable;
-  return say.notDone('page', silent ? 'offline' : 'error');
+  const why = isLost ? say.offline() : say.notDone('page', silent ? 'offline' : 'error');
+  return silent ? `${why} ${say.restart(CLI, paired)}` : why;
 }
 
 /** The bar over the pages: the way to the list, what stands here, and its presses. */
@@ -34,7 +36,7 @@ export function Bar({
 }) {
   const { to } = useAround();
   const paired = useAppStore((s) => s.authRealm === 'companion-readonly');
-  const behind = useBehind(failed);
+  const behind = useBehind(failed, paired);
   return (
     <header className="sp-bar" ref={usePublishedHeight('--topbar-space')}>
       <div>
