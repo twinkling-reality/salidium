@@ -56,7 +56,7 @@ const digest = (value: unknown): string =>
 export class PageRoutes {
   private readonly registry: SessionRegistry;
   private readonly now: () => number;
-  private readonly pages: SessionPages;
+  private given: SessionPages | undefined;
   private readonly run = randomBytes(8).toString('hex');
   /** Rises with each change that a question finds. */
   private change = 0;
@@ -64,14 +64,16 @@ export class PageRoutes {
   /** What each session of the list looked like, and the change with which it began to. */
   private lines = new Map<string, { look: string; since: number }>();
 
-  constructor(
-    registry: SessionRegistry,
-    now: () => number = Date.now,
-    pages: SessionPages = new SessionPages(registry, { now }),
-  ) {
+  constructor(registry: SessionRegistry, now: () => number = Date.now, pages?: SessionPages) {
     this.registry = registry;
     this.now = now;
-    this.pages = pages;
+    this.given = pages;
+  }
+
+  /** Made at the first question, unless the daemon has them already. */
+  private get pages(): SessionPages {
+    this.given ??= new SessionPages(this.registry, { now: this.now });
+    return this.given;
   }
 
   /** Undefined when the way is not one of these. */
