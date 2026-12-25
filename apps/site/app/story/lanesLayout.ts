@@ -36,13 +36,17 @@ export function cardAt(width: number, height: number): Card {
     lift: 0,
     };
   };
-  if (width < 780)
+  if (width < 780) {
+    // As large as the longest of the three lines allows.
+    const font = clamp((width - 60) / 23.9, 9.2, 18);
+    const line = font * 2.29;
     return {
-      ...box(14, width - 28, 176, 16, 11.8, 27),
+      ...box(14, width - 28, line * 6.5, 16, font, line),
       y: height * 0.36,
       frame: { x: -8, w: width - 44 },
-      lift: -17,
+      lift: line * -0.63,
     };
+  }
   if (width < 1133) return box(width / 2 - 370, 440, 270, 32, 14.5, 54);
   if (width < 1363) return box(width / 2 - 450, 536, 296, 42, 18, 58);
   return box(width / 2 - 516, 592, 300, 48, 20, 58);
@@ -62,6 +66,10 @@ export type Lanes = {
   end: number;
 };
 
+/** How far each lane is from the middle between them. */
+export const apartAt = (width: number, height: number) =>
+  width < 780 ? clamp(width * 0.222, 60, 150) : Math.min(82, height * 0.2);
+
 /** `arrived` pulls the end of the lanes in from beyond the edge, 0 to 1. */
 export function lanesAt(width: number, height: number, card: Card, arrived: number): Lanes {
   const down = width < 780;
@@ -75,7 +83,7 @@ export function lanesAt(width: number, height: number, card: Card, arrived: numb
   return {
     down,
     axis: down ? width / 2 : height / 2,
-    apart: down ? 76 : Math.min(82, height * 0.2),
+    apart: apartAt(width, height),
     cardStart,
     cardEnd,
     bendStart,

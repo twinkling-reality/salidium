@@ -1,5 +1,6 @@
 import { type CutType, cutType, drawRow, type Row } from "./cutType.ts";
 import { between, type Colour, paint, pill } from "./ink.ts";
+import { apartAt } from "./lanesLayout.ts";
 import { type Spring, spring } from "./motion.ts";
 import { clamp, glide, mix, part, scatter, settle, smooth } from "./numbers.ts";
 import { restOf, statusAt, type Status, type Stroke, strokes, track, type Track } from "./recordLayout.ts";
@@ -128,7 +129,7 @@ export function createRecord(scene: Scene) {
       const flying = risen < 1;
       const passed = status.passed / TESTS;
       const axis = small ? width / 2 : height / 2;
-      const apart = Math.min(82, height * 0.2);
+      const apart = apartAt(width, height);
       const taken = clamp((broke - 0.3) / 0.7);
       for (const row of rows) {
         const along = (row.x + row.w / 2 - line.start) / (line.end - line.start);

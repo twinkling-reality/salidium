@@ -185,6 +185,21 @@ test("an order stays on its lane, and the key brings both to one place", () => {
   }
 });
 
+test("the card holds the three lines with the key at every width", () => {
+  const service = CHANGED_FILES.find(({ name }) => name === "ChargeService.ts").lines;
+  const at = service.findIndex((line) => line.includes("stripe.charges.create(params"));
+  const lines = service.slice(at, at + 3).map((line) => line.slice(1));
+  const indent = lines[0].search(/\S/);
+  const longest = Math.max(...lines.map((line) => line.length)) - indent;
+  for (let width = 272; width <= 1392; width += 8)
+    for (const height of [364, 460, 700, 860]) {
+      const { w, h, pad, font, line, frame, lift } = cardAt(width, height);
+      assert.ok(longest * font * 0.6 <= w - 2 * pad + 1, `${width}: the longest line is cut off`);
+      assert.ok(pad + frame.x >= 0 && pad + frame.x + frame.w <= w, `${width}: the frame leaves the card`);
+      assert.ok(Math.abs(lift) + 1.5 * line <= h / 2, `${width}x${height}: the lines leave the card`);
+    }
+});
+
 test("the white shape is each of its four forms once, and never turns inside out", () => {
   const form = (x, w) => ({ x, y: 10, w, h: 100, radius: 50, blur: 70, drop: 30, dark: 0.2 });
   const shapes = { lens: form(400, 428), page: form(300, 760), card: form(180, 592), label: form(700, 160) };

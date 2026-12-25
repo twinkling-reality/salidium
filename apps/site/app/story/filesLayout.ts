@@ -35,7 +35,7 @@ export function filesLayout(width: number, height: number): FilesLayout {
   const gap = small ? 9 : 52 * scale;
   const top = small || height < 420 ? 78 : 112;
   const room = height - top - (small ? 20 : 40);
-  const zoom = small ? 0.6 : clamp(width / 1392, 0.7, 1);
+  const zoom = small ? clamp(width / 570, 0.6, 0.92) : clamp(width / 1392, 0.7, 1);
   const wide = small
     ? width - 2 * margin - 3 * (13 + gap)
     : width * mix(0.49, 0.52, clamp((width - 976) / 416));

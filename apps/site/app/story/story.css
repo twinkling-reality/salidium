@@ -8,8 +8,10 @@
  */
 
 .story-page {
-  --story-top: 24px;
   --story-foot: 5.75rem;
+  /* The stage is at most 860 high. In a higher window it stands in the middle. */
+  --story-edge: 24px;
+  --story-top: max(var(--story-edge), (100svh - 860px - var(--story-foot)) / 2);
   position: relative;
 }
 
@@ -204,7 +206,7 @@
 
 @media (max-width: 820px) {
   .story-page {
-    --story-top: 14px;
+    --story-edge: 14px;
   }
 
   .statement,
