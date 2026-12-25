@@ -999,7 +999,7 @@ describe('a session that is not there', () => {
       other: () => new Response(null, { status }),
     });
     const text = textOf(shown.html());
-    const back = shown.findButtonByText(status === 410 ? LABELS.sessions : 'Back to sessions');
+    const back = shown.findButtonByText(LABELS.sessions);
     window.location.hash = address(page);
     await act(async () => back?.dispatchClick());
     const at = window.location.hash;
@@ -1013,7 +1013,7 @@ describe('a session that is not there', () => {
     expect(deleted.at).toBe('#/');
     const unknown = await opened(404);
     expect(unknown.text).not.toContain(say.deleted());
-    expect(unknown.text).toContain('This session is not in the store');
+    expect(unknown.text).toContain('Salidium has no session at this address');
     expect(unknown.at).toBe('#/');
   });
 });

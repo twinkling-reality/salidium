@@ -1,6 +1,7 @@
 import { LABELS } from '@salidium/core/facts';
 import { lazy, Suspense } from 'react';
 import { Loading } from '../Loading.tsx';
+import { Press, Presses } from '../panelParts.tsx';
 import { Bar } from '../session/Bar.tsx';
 
 /**
@@ -19,9 +20,9 @@ function NotLoaded() {
             Salidium may have been updated since this page was opened. Reload the page to open the
             Explorer.
           </p>
-          <button type="button" className="sp-btn" onClick={() => window.location.reload()}>
-            {LABELS.reload}
-          </button>
+          <Presses>
+            <Press act={() => window.location.reload()}>{LABELS.reload}</Press>
+          </Presses>
         </div>
       </main>
     </div>

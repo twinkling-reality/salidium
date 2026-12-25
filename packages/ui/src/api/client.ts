@@ -72,18 +72,15 @@ export class ApiClient {
       res = await fetch(path, { headers: this.headers(), signal });
     } catch (err) {
       // A request the caller cancelled is not an unreachable daemon. Let the abort through as
-      // itself, so superseding a search cannot raise "daemon unreachable" over a healthy one.
+      // itself, so superseding a search cannot say of a healthy one that it did not respond.
       if (signal?.aborted) throw err;
-      throw new ApiError(
-        `daemon unreachable${err instanceof Error && err.message ? ` (${err.message})` : ''}`,
-        0,
-      );
+      throw new ApiError(SILENT, 0);
     }
     if (res.status === 401) {
       this.onUnauthorized?.();
       throw new ApiError('unauthorized', 401);
     }
-    if (!res.ok) throw new ApiError(`request failed: ${res.status}`, res.status);
+    if (!res.ok) throw new ApiError(reported(res.status), res.status);
     return (await res.json()) as T;
   }
 
@@ -109,7 +106,7 @@ export class ApiClient {
       body: JSON.stringify(patch),
     });
     if (res.status === 401) this.onUnauthorized?.();
-    if (!res.ok) throw new ApiError(`request failed: ${res.status}`, res.status);
+    if (!res.ok) throw new ApiError(reported(res.status), res.status);
     return EffectiveOperationalConfigSchema.parse(await res.json());
   }
 
@@ -123,7 +120,7 @@ export class ApiClient {
       headers: { ...this.headers(), 'If-Match': String(expectedRevision) },
     });
     if (res.status === 401) this.onUnauthorized?.();
-    if (!res.ok) throw new ApiError(`request failed: ${res.status}`, res.status);
+    if (!res.ok) throw new ApiError(reported(res.status), res.status);
     return EffectiveOperationalConfigSchema.parse(await res.json());
   }
 
@@ -133,7 +130,7 @@ export class ApiClient {
       headers: this.headers(),
     });
     if (res.status === 401) this.onUnauthorized?.();
-    if (!res.ok) throw new ApiError(`request failed: ${res.status}`, res.status);
+    if (!res.ok) throw new ApiError(reported(res.status), res.status);
     return (await res.json()) as { before: QueueInspection; after: QueueInspection };
   }
 
@@ -143,7 +140,7 @@ export class ApiClient {
       headers: this.headers(),
     });
     if (res.status === 401) this.onUnauthorized?.();
-    if (!res.ok) throw new ApiError(`request failed: ${res.status}`, res.status);
+    if (!res.ok) throw new ApiError(reported(res.status), res.status);
     return LocalAlertStateSchema.parse(await res.json());
   }
 
@@ -157,7 +154,7 @@ export class ApiClient {
       this.onUnauthorized?.();
       throw new ApiError('unauthorized', 401);
     }
-    if (!res.ok) throw new ApiError(`request failed: ${res.status}`, res.status);
+    if (!res.ok) throw new ApiError(reported(res.status), res.status);
     return CollectionStatusSchema.parse(await res.json());
   }
 
@@ -170,7 +167,7 @@ export class ApiClient {
       this.onUnauthorized?.();
       throw new ApiError('unauthorized', 401);
     }
-    if (!res.ok) throw new ApiError(`request failed: ${res.status}`, res.status);
+    if (!res.ok) throw new ApiError(reported(res.status), res.status);
     return CollectionStatusSchema.parse(await res.json());
   }
 
@@ -183,7 +180,7 @@ export class ApiClient {
       this.onUnauthorized?.();
       throw new ApiError('unauthorized', 401);
     }
-    if (!res.ok) throw new ApiError(`request failed: ${res.status}`, res.status);
+    if (!res.ok) throw new ApiError(reported(res.status), res.status);
     return CollectionStatusSchema.parse(await res.json());
   }
 
@@ -197,7 +194,7 @@ export class ApiClient {
       this.onUnauthorized?.();
       throw new ApiError('unauthorized', 401);
     }
-    if (!res.ok) throw new ApiError(`request failed: ${res.status}`, res.status);
+    if (!res.ok) throw new ApiError(reported(res.status), res.status);
     return StorageDeletionPreviewSchema.parse(await res.json());
   }
 
@@ -230,7 +227,7 @@ export class ApiClient {
         preview?.success ? preview.data : undefined,
       );
     }
-    if (!res.ok) throw new ApiError(`request failed: ${res.status}`, res.status);
+    if (!res.ok) throw new ApiError(reported(res.status), res.status);
     return StorageDeletionResultSchema.parse(await res.json());
   }
 
@@ -245,7 +242,7 @@ export class ApiClient {
     }
     if (!res.ok) {
       const payload = (await res.json().catch(() => undefined)) as { error?: string } | undefined;
-      throw new ApiError(payload?.error ?? `request failed: ${res.status}`, res.status);
+      throw new ApiError(payload?.error ?? reported(res.status), res.status);
     }
     return StorageCompactResultSchema.parse(await res.json());
   }
@@ -264,7 +261,7 @@ export class ApiClient {
     }
     if (!res.ok) {
       const payload = (await res.json().catch(() => undefined)) as { error?: string } | undefined;
-      throw new ApiError(payload?.error ?? `request failed: ${res.status}`, res.status);
+      throw new ApiError(payload?.error ?? reported(res.status), res.status);
     }
     return (await res.json()) as { root: string; allowedAt: string; added: boolean };
   }
@@ -295,7 +292,7 @@ export class ApiClient {
       this.onUnauthorized?.();
       throw new ApiError('unauthorized', 401);
     }
-    if (!res.ok) throw new ApiError(`request failed: ${res.status}`, res.status);
+    if (!res.ok) throw new ApiError(reported(res.status), res.status);
     return (await res.json()) as ExplainerSettings;
   }
 
@@ -314,7 +311,7 @@ export class ApiClient {
       this.onUnauthorized?.();
       throw new ApiError('unauthorized', 401);
     }
-    if (!res.ok) throw new ApiError(`request failed: ${res.status}`, res.status);
+    if (!res.ok) throw new ApiError(reported(res.status), res.status);
     return PersonalizationSettingsSchema.parse(await res.json());
   }
 
@@ -531,6 +528,10 @@ export class ApiError extends Error {
     this.preview = preview;
   }
 }
+
+/** What went wrong, where the answer does not say it better, or where none came. */
+export const reported = (status: number) => `Salidium reported an error (${status})`;
+export const SILENT = 'Salidium did not respond';
 
 export type AuthRealm = 'owner' | 'companion-readonly';
 

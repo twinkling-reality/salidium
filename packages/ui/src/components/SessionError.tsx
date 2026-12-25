@@ -1,6 +1,16 @@
+import { LABELS } from '@salidium/core/facts';
 import { CLI } from '../lib/cli.ts';
-import type { LiveError } from '../store/appStore.ts';
+import { type LiveError, useAppStore } from '../store/appStore.ts';
+import { asSentence, Presses } from './panelParts.tsx';
+import { say } from './session/parts.tsx';
 
+const TITLES: Record<LiveError['kind'], string> = {
+  'not-found': 'Salidium has no session at this address',
+  unreachable: 'Salidium cannot be reached',
+  failed: 'This session could not be loaded',
+};
+
+/** Why no session stands here, and what one can do. */
 export function SessionError({
   error,
   onRetry,
@@ -10,43 +20,27 @@ export function SessionError({
   onRetry: () => void;
   onBack: () => void;
 }) {
+  const paired = useAppStore((s) => s.authRealm === 'companion-readonly');
   return (
-    <div className="main-empty">
-      <div className="session-error" role="alert">
+    <div className="sp-top" role="alert">
+      <p className="sp-request">{TITLES[error.kind]}</p>
+      <p>
+        {error.kind === 'not-found'
+          ? 'It may have been deleted, or another installation of Salidium recorded it. The list shows every session that is here.'
+          : error.kind === 'unreachable'
+            ? say.restart(CLI, paired)
+            : asSentence(error.message)}
+      </p>
+      <Presses>
+        <button type="button" className="sp-btn" onClick={onRetry}>
+          Try again
+        </button>
         {error.kind === 'not-found' && (
-          <>
-            <p className="session-error-title">This session is not in the store</p>
-            <p className="muted">
-              It may have been forgotten, or the daemon was restarted with a fresh store. Pick
-              another session from the list.
-            </p>
-          </>
-        )}
-        {error.kind === 'unreachable' && (
-          <>
-            <p className="session-error-title">Cannot reach the Salidium daemon</p>
-            <p className="muted">
-              {error.message}. Start it again with <code>{CLI}</code> in a terminal.
-            </p>
-          </>
-        )}
-        {error.kind === 'failed' && (
-          <>
-            <p className="session-error-title">Could not load this session</p>
-            <p className="muted mono">{error.message}</p>
-          </>
-        )}
-        <div className="session-error-actions">
-          <button type="button" className="btn btn-accent" onClick={onRetry}>
-            Try again
+          <button type="button" className="sp-btn" onClick={onBack}>
+            {LABELS.sessions}
           </button>
-          {error.kind === 'not-found' && (
-            <button type="button" className="btn" onClick={onBack}>
-              Back to sessions
-            </button>
-          )}
-        </div>
-      </div>
+        )}
+      </Presses>
     </div>
   );
 }

@@ -13,7 +13,7 @@ import {
   type WayStep,
   type Words,
 } from '@salidium/protocol';
-import { ApiError } from './client.ts';
+import { ApiError, reported, SILENT } from './client.ts';
 
 /** The daemon answers in a form that this window does not know. It has to be loaded again. */
 export class OtherFormat extends Error {
@@ -163,14 +163,14 @@ export class PageClient {
     } catch (err) {
       // A request that was called back is no daemon that does not answer.
       if (signal?.aborted) throw err;
-      throw new ApiError('daemon unreachable', 0);
+      throw new ApiError(SILENT, 0);
     }
     if (res.status === 401) {
       this.onUnauthorized();
       throw new ApiError('unauthorized', 401);
     }
     if (!res.ok && !(method === 'POST' && res.status === 409))
-      throw new ApiError(`request failed: ${res.status}`, res.status);
+      throw new ApiError(reported(res.status), res.status);
     return res;
   }
 }
