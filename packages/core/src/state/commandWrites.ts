@@ -80,7 +80,12 @@ export function applyCommandWrites(
     e.kind === 'tool.completed' && e.result.kind === 'command' ? e.result.changed : undefined;
   const { openWrites } = a;
   const runs = state.verifications.filter((run) => run.callId === a.callId);
-  const judged = a.writes?.steps && judgeCommand(a.writes.steps, e);
+  const isBehind = a.input.kind === 'command' && a.input.background === true;
+  // What a command in the background prints is not in its record.
+  const steps = a.writes?.steps?.map((step) =>
+    isBehind ? { ...step, mute: true as const } : step,
+  );
+  const judged = steps && judgeCommand(steps, e);
   if (judged && !openWrites) followStrayed(state, a, judged.strayed);
   const writes = openWrites ? { files: openWrites, unread: [] } : a.writes;
   const mayWrite = ({ place }: { place: number }) => judged?.mayWrite(place) !== false;

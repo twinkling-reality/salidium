@@ -13,6 +13,7 @@ type Step =
   | { edit: string }
   | {
       run: string;
+      background?: true;
       prints?: string;
       exit?: number;
       /** The same, as Codex reports it: the call completed. */
@@ -41,7 +42,8 @@ function view(...steps: Step[]) {
       events.push(...b.edit(id, `${ROOT}/${step.edit}`, 3, 1));
       return;
     }
-    events.push(b.toolCalled(id, 'Bash', { kind: 'command', command: step.run }));
+    const { run: command, background } = step;
+    events.push(b.toolCalled(id, 'Bash', { kind: 'command', command, background }));
     const prints = step.prints ?? '';
     if (step.refused) {
       const failed = b.toolFailed(id, 'Bash', 'Refused');
@@ -61,7 +63,7 @@ function view(...steps: Step[]) {
         kind: 'command',
         exit:
           code === undefined
-            ? { observation: step.stopped ? 'unknown' : 'inferred-success' }
+            ? { observation: step.stopped || background ? 'unknown' : 'inferred-success' }
             : { code, observation: 'explicit' },
         ...(step.stopped ? { [step.stopped]: true } : {}),
         ...printed,
@@ -508,6 +510,13 @@ describe('a file of the session that a command moves or removes', () => {
     expect(fate({ run, prints, ...(code ? { exit: code } : {}) })).toBe(expected);
     expect(fate({ run, prints, completedWith: code })).toBe(expected);
     expect(fate({ run, prints, completedWith: code, hook: true })).toBe(expected);
+  });
+
+  it('may be there when a command removes it that goes on in the background', () => {
+    const background = true;
+    expect(fate({ run: `${REMOVE}; npm run dev`, background })).toBe('open');
+    expect(fate({ run: `${REMOVE}; npm run dev`, background, completedWith: 0 })).toBe('open');
+    expect(fate({ run: `${REMOVE} && npm run dev`, background, completedWith: 0 })).toBe('gone');
   });
 
   it.each<[string, string, string[]]>([
