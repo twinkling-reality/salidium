@@ -44,6 +44,13 @@ export interface Mark {
   bad?: true;
 }
 
+declare const shown: unique symbol;
+/**
+ * A time whose day the reader sees already at this place, so that a clock is enough. Only `shown`,
+ * `shownOver` and `shownAt` give one. Any other time would leave out a day that nobody sees.
+ */
+export type Shown = string & { readonly [shown]: true };
+
 const PROGRAMS: Record<string, string> = {
   'claude-code': 'Claude Code',
   codex: 'Codex',
@@ -238,6 +245,8 @@ const because = ({ because, file }: SessionPage['ask']): string => {
       return 'Salidium can start another agent only for sessions of Claude Code.';
     case 'not-here':
       return 'Salidium cannot start another agent on this operating system.';
+    case 'held-back':
+      return 'Claude Code opens no files below a folder whose name contains “~” and a digit, or ends with a dot or a space. There is one here, so no other agent is started.';
     case 'other-service':
       return 'Claude Code is configured for another service on this computer. An agent started from here would not use it, so none is started.';
     default:
@@ -262,6 +271,76 @@ export function runGroups({ runs, after }: Facts): Array<{ runs: Run[]; after: A
 export const reportOf = ({ answer, later }: PageTurn): string =>
   [answer, ...later].flatMap((one) => (one ? [one.text] : [])).join('\n\n');
 
+/** What ran, when, what came out of it, or why nothing did. */
+type Plain =
+  | 'check'
+  | 'command'
+  | 'at'
+  | 'end'
+  | 'counts'
+  | 'why'
+  | 'since'
+  | 'among'
+  | 'amongMore'
+  | 'half'
+  | 'tool';
+/**
+ * What limits the result of a run: its sentence on the page, and its words in one line with the
+ * result, which stand in brackets behind it, right behind it, or as a sentence after it.
+ */
+interface Limit {
+  page?: string;
+  line: string;
+  as: 'note' | 'behind' | 'after';
+}
+/**
+ * Each field of `ShortRun` that is not plain needs its words here, else this does not compile. So
+ * the list, an earlier request and a step never say more than the page says of the same run.
+ */
+type Limits = {
+  readonly [name in Exclude<keyof ShortRun, Plain> | 'partly']: Limit | undefined;
+};
+
+/** What limits a result, in the order in which it is read. */
+const limitsOf = (run: ShortRun): Limits => {
+  const { broke, part, conflict, sum, where, again, end, counts } = run;
+  const runs = `${sum && sum > 1 ? sum : 'several'} runs`;
+  const folder =
+    where?.name &&
+    (where.inside ? `the folder “${where.name}”` : `another folder, “${where.name}”`);
+  const partly = 'The recorded output is incomplete, so these numbers are not the final result.';
+  const contrary = 'The records of this run contradict each other.';
+  return {
+    part: part && {
+      page: 'This run covered only a part of the tests.',
+      line: 'partial run',
+      as: 'note',
+    },
+    sum:
+      sum === undefined
+        ? undefined
+        : { page: `Combined numbers of ${runs}.`, line: `${runs} combined`, as: 'note' },
+    where: where && {
+      page: folder ? `Run in ${folder}.` : 'The folder in which it ran is not recorded.',
+      line: ` in ${folder || 'a folder that is not recorded'}`,
+      as: 'behind',
+    },
+    broke: broke && {
+      page: 'The command itself reported an error.',
+      line: ', but the command reported an error',
+      as: 'behind',
+    },
+    // Numbers were printed, and they are not the result, because a part of the output is missing.
+    partly:
+      end === 'unknown' && counts && !conflict
+        ? { page: partly, line: partly, as: 'after' }
+        : undefined,
+    conflict: conflict && { page: contrary, line: contrary, as: 'after' },
+    // The page says when, and why that run has none.
+    again: again && { line: 'A later run has no result.', as: 'after' },
+  };
+};
+
 /** What the interface could not do: put a session away, take it back, search, or load a part. */
 export type NotDone = 'archive' | 'restore' | 'search' | 'part';
 
@@ -285,29 +364,30 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
   const sameDay = (one: string, other: string | undefined) =>
     other !== undefined && date(one) === date(other);
   /** A moment. Its day stands there unless it is the one of `shown`, which the page shows already. */
-  const moment = (iso: string, shown?: string) =>
+  const moment = (iso: string, shown?: Shown) =>
     sameDay(iso, shown) ? clock(iso) : `${day(iso)}, ${clock(iso)}`;
   /** The same inside a sentence: at 10:31, or on 23 December, 10:31. */
-  const at = (iso: string, shown?: string) =>
+  const at = (iso: string, shown?: Shown) =>
     `${sameDay(iso, shown) ? 'at' : 'on'} ${moment(iso, shown)}`;
-  const span = (from: string, to: string, shown?: string) => {
+  const span = (from: string, to: string, shown?: Shown) => {
     if (!sameDay(from, to)) return `${day(from)}, ${clock(from)} to ${day(to)}, ${clock(to)}`;
     return clock(from) === clock(to)
       ? moment(from, shown)
       : `${moment(from, shown)} to ${clock(to)}`;
   };
   /** The day of a request stands over its words. Where it has none, no day stands there. */
-  const dayOf = (turn: PageTurn | undefined) => (turn?.asked ? turn.at : undefined);
+  const dayOf = (turn: PageTurn | undefined) =>
+    (turn?.asked ? turn.at : undefined) as Shown | undefined;
   /** The page shows the day of its last request. */
   const shownOn = (page: SessionPage) => dayOf(page.turns.at(-1));
 
-  const started = (since: string, working: boolean, shown?: string) =>
+  const started = (since: string, working: boolean, shown?: Shown) =>
     working
       ? `Running since ${moment(since, shown)}.`
       : `Started ${at(since, shown)}. No completion is recorded.`;
   type Lost = Pick<ShortRun, 'why' | 'at' | 'since'>;
   /** Why a run has no result, in the list, at an earlier request and at a step. */
-  const why = (run: Lost, working: boolean, shown?: string): string | undefined => {
+  const why = (run: Lost, working: boolean, shown?: Shown): string | undefined => {
     switch (run.why) {
       case undefined:
         return undefined;
@@ -329,54 +409,82 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
         return 'Salidium could not determine the result.';
     }
   };
-  const tried = ({ kind, run, file, was, now }: Apart, shown?: string) =>
+  const tried = ({ kind, run, file, was, now }: Apart, shown?: Shown) =>
     kind === 'trial'
       ? `Temporary change ${at(run.at, shown)} in ${file}, reverted afterwards${was ? `. With “${now}” instead of “${was}”` : ''}: ${result(run)}.`
       : `${run.check} ran ${at(run.at, shown)} while the changes were stashed (git stash): ${result(run)}.`;
   const none = (known: Facts['known']) =>
     ({
       runs: undefined,
+      waits: 'The only recorded check is waiting for your permission.',
       'no-check': 'Salidium recognizes none of the recorded commands as a test or other check.',
       'no-command': 'No commands are recorded.',
       nothing: 'No commands and no changes are recorded.',
     })[known];
-  const ended = ({ how, at: when }: End, shown?: string, last?: string) => {
+  const ended = ({ how, at: when, error }: End, shown?: Shown, last?: string) => {
     const moment = when ? ` ${at(when, shown)}` : '';
-    if (how === 'stopped') return `You stopped the agent${moment}.`;
+    // With a reason beside it, its program did.
+    if (how === 'stopped')
+      return `${error ? 'The agent was stopped' : 'You stopped the agent'}${moment}.`;
     if (how === 'error') return `The agent stopped with an error${moment}.`;
     return last && lastEntry(last, shown);
   };
-  const lastEntry = (last: string, shown?: string) =>
+  const lastEntry = (last: string, shown?: Shown) =>
     `The last recorded activity was ${at(last, shown)}.`;
-  const printed = (more: boolean) => `Output of ${more ? 'the entire command' : 'this run'}`;
+  /** `tail`: more was printed before it. */
+  const printed = ({ more, tail }: Pick<NonNullable<Run['printed']>, 'more' | 'tail'>) =>
+    tail
+      ? `End of the output of ${more ? 'the command' : 'this run'}`
+      : `Output of ${more ? 'the entire command' : 'this run'}`;
   const maybe = (text: string | undefined) => (text ? s(text) : undefined);
 
-  /** Numbers were printed, and they are not the result, because a part of the output is missing. */
-  const partly = ({ end, counts }: ShortRun) =>
-    end === 'unknown' && counts
-      ? s('The recorded output is incomplete, so these numbers are not the final result.')
-      : undefined;
-  const sum = ({ sum: n }: Run) =>
-    n ? s(`Combined numbers of ${n > 1 ? n : 'several'} runs.`) : undefined;
-  const among = ({ check, among: others }: ShortRun) =>
+  const among = ({ check, among: others, amongMore: more }: ShortRun) =>
     others &&
     s(
       others.length
-        ? `One of these checks failed: ${both([check, ...others])}. The record does not show which one.`
+        ? `One of these checks failed: ${both([check, ...others, ...(more ? [`${num(more)} more`] : [])])}. The record does not show which one.`
         : 'The command ran other steps too. The record does not show which of them failed.',
     );
-  const conflict = (run: Run) =>
-    run.conflict && s('The records of this run contradict each other.');
-  const part = (run: Run) => run.part && s('This run covered only a part of the tests.');
-  const broke = (run: Run) => run.broke && s('The command itself reported an error.');
-  const place = ({ where }: Run) => {
-    if (!where) return undefined;
-    if (where.inside) return s(`Run in the folder “${where.name}”.`);
-    return s(
-      where.name
-        ? `Run in another folder, “${where.name}”.`
-        : 'The folder in which it ran is not recorded.',
-    );
+  const noted = (name: keyof Limits) => (run: ShortRun) => maybe(limitsOf(run)[name]?.page);
+  const [partly, sum, part, broke, conflict, place] = [
+    noted('partly'),
+    noted('sum'),
+    noted('part'),
+    noted('broke'),
+    noted('conflict'),
+    noted('where'),
+  ];
+  /**
+   * A run in one line: its result with all that limits it, or why it has none. The pieces are one
+   * text. They stand apart because a failed number has a colour.
+   */
+  const brief = (run: ShortRun, working: boolean, shown?: Shown): Mark[] => {
+    const reason = why(run, working, shown);
+    const limits = Object.values<Limit | undefined>(limitsOf(run));
+    const pick = (as: Limit['as']) => limits.flatMap((one) => (one?.as === as ? [one.line] : []));
+    const after = pick('after').join(' ');
+    // Without a result, or where nobody knows whose it is, nothing stands there to be limited.
+    const first = reason ?? among(run);
+    if (first) return [{ text: s([first, after].filter(Boolean).join(' ')) }];
+    const notes = pick('note').join(', ');
+    const rest = `${notes && ` (${notes})`}${pick('behind').join('')}${after && `. ${after}`}`;
+    return [
+      ...results(run).flatMap((one, index) => (index ? [{ text: s(', ') }, one] : [one])),
+      ...(rest ? [{ text: s(rest) }] : []),
+    ];
+  };
+  const marks = (row: SessionRow, last: string): Mark[] => {
+    const { run, started: begun, apart, known, state, outside } = row;
+    const [working, shown] = [state === 'works', last as Shown];
+    if (run) {
+      const line = brief(run, working, shown);
+      return run.why ? [{ text: s(`${cut(run.command, 40)}: `) }, ...line] : line;
+    }
+    if (begun)
+      return [{ text: s(`${cut(begun.label, 40)}: ${started(begun.at, working, shown)}`) }];
+    const text = apart ? tried(apart, shown) : none(known);
+    const other = outside && `${many(outside, 'file')} changed outside the project.`;
+    return text ? [{ text: s([text, other].filter(Boolean).join(' ')) }] : [];
   };
   /** Why this run has no result: which one it is, and that the others are known. */
   const whyHere = (page: SessionPage, run: Run) => {
@@ -395,9 +503,14 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     // Times, as they stand beside a run, a step or a row
     clock: (iso: string) => s(clock(iso)),
     day: (iso: string) => s(`${weekday(iso)} ${day(iso)}`),
-    moment: (iso: string, shown?: string) => s(moment(iso, shown)),
-    /** The day that the page shows already, for all that take `shown`. */
+    moment: (iso: string, shown?: Shown) => s(moment(iso, shown)),
+    // The day that the reader sees already, for all that take `shown`
+    /** Over the whole page. */
     shown: shownOn,
+    /** Over one request. */
+    shownOver: dayOf,
+    /** At one step. The day stands over the steps. */
+    shownAt: ({ at }: { at: string }) => at as Shown,
     many: (n: number, one: 'step' | 'point' | 'time' | 'session' | 'file') => s(many(n, one)),
 
     // Who speaks
@@ -436,15 +549,14 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       page.state === 'works'
         ? s(`The agent is working.${page.last ? ` ${lastEntry(page.last, shownOn(page))}` : ''}`)
         : undefined,
-    silent: ({ end }: PageTurn) => end && s('No answer is recorded.'),
-    /** How it ended without an answer. An error is quoted beside it. */
+    silent: ({ end, answer }: PageTurn) =>
+      end && !answer ? s('No answer is recorded.') : undefined,
+    /** How it ended without an answer, or after one. An error is quoted beside it. */
     ended: (page: SessionPage, turn: PageTurn) =>
       turn.end &&
       maybe(ended(turn.end, dayOf(turn), turn.n === page.requests ? page.last : undefined)),
     spoke: (turn: PageTurn) =>
-      turn.spoke && !turn.answer
-        ? s(`The agent wrote ${at(turn.spoke.at, dayOf(turn))}`)
-        : undefined,
+      turn.spoke ? s(`The agent wrote ${at(turn.spoke.at, dayOf(turn))}`) : undefined,
     recorded(page: SessionPage) {
       const { from, to, state } = page;
       if (!from || !to) return s('Recorded by Salidium');
@@ -482,23 +594,24 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
         .map((note) => note(run))
         .concat(whyHere(page, run))
         .filter((one) => one !== undefined),
-    /** The same at an earlier request, at a step and in the list. */
-    whyShort: (run: ShortRun, working: boolean, shown?: string) => maybe(why(run, working, shown)),
-    again({ again }: Run, shown?: string) {
+    /** The same at a step. */
+    whyShort: (run: ShortRun, working: boolean, shown?: Shown) => maybe(why(run, working, shown)),
+    /** A run at an earlier request or at a step, to print one piece after the other. */
+    brief,
+    again({ again }: Run, shown?: Shown) {
       if (!again) return undefined;
       const times =
         again.times === 1 ? 'once more' : `${num(again.times)} more times, most recently`;
       return s(`The same check ran ${times} ${at(again.at, shown)}. ${why(again, false, shown)}`);
     },
     /** Where the reason of a failed test was printed, when that was another step. */
-    reason: (run: Run, test: { reason?: string; at?: string }, shown?: string) =>
+    reason: (run: Run, test: { reason?: string; at?: string }, shown?: Shown) =>
       test.reason && test.at && test.at !== run.at
         ? s(`from the output ${at(test.at, shown)}`)
         : undefined,
-    output: ({ printed: text }: Run) =>
-      text && !text.withheld ? s(printed(text.more)) : undefined,
+    output: ({ printed: text }: Run) => (text?.text ? s(printed(text)) : undefined),
     /** A run that says nothing about the files as the agent left them. */
-    tried: (one: Apart, shown?: string) => s(tried(one, shown)),
+    tried: (one: Apart, shown?: Shown) => s(tried(one, shown)),
     none: ({ known }: Facts) => maybe(none(known)),
     /** What the agent says of tests, beside what the record holds. The quote stands in it. */
     claim: ({ claim }: Facts) =>
@@ -557,7 +670,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       length
         ? s(later ? 'Executed later and may have modified files.' : 'May have modified files.')
         : undefined,
-    other(list: readonly OtherChange[], shown?: string) {
+    other(list: readonly OtherChange[], shown?: Shown) {
       const last = list
         .map((one) => one.at)
         .toSorted()
@@ -570,9 +683,10 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       const where = [here, there].filter(Boolean).join(' and ');
       return s(`Changed later by another session ${where}, most recently ${at(last, shown)}.`);
     },
-    repeat: ({ changed, perhaps, wrote }: After) =>
+    /** `entire`: more than the piece that stands on the page. */
+    repeat: ({ changed, perhaps, wrote }: After, entire = false) =>
       changed.some((one) => one.kind === 'code') || perhaps.length || wrote.length
-        ? s('Copy the command to run it again')
+        ? s(`Copy the ${entire ? 'entire ' : ''}command to run it again`)
         : undefined,
     held: ({ held, changed, perhaps, wrote, others, pauses }: After) =>
       held && !(changed.length + perhaps.length + wrote.length + others.length + pauses)
@@ -637,7 +751,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       return s(`${last.sha ? `Commit ${last.sha}` : 'A commit'}, ${when}.`);
     },
     /** One commit, at an earlier request. */
-    commit: ({ sha, at: when }: { sha?: string; at: string }, shown?: string) =>
+    commit: ({ sha, at: when }: { sha?: string; at: string }, shown?: Shown) =>
       s(`${sha ? `Commit ${sha}` : 'A commit'}, ${moment(when, shown)}.`),
     behind: ({ git: { last, commits } }: Facts) =>
       last?.changedAfter
@@ -748,8 +862,13 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     late: ({ late }: ChangedFile) =>
       late ? s(`Changed after the last ${runOf(late)}`) : undefined,
     /** Words, lines or an output that Salidium did not keep, because of where they came from. */
-    withheld: (one: { withheld?: true }) =>
-      one.withheld && s('Not kept, because the file or the command can hold credentials.'),
+    withheld: ({ withheld, text }: { withheld?: true; text?: string }) =>
+      withheld &&
+      s(
+        text
+          ? 'Only the result was kept, because the command read a file that can hold credentials.'
+          : 'Not kept, because the file or the command can hold credentials.',
+      ),
     /** At the place where a recorded text has a hole. */
     gap: ({ n }: { n: number }) =>
       s(
@@ -791,15 +910,16 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     /** In the place of the steps of a request that has none. */
     noSteps: ({ entries }: PageWay) =>
       entries.length ? undefined : s('No steps are recorded for this request.'),
+    /** Over the steps. Only commands have a title in the words of the agent. */
     whose: ({ way }: SessionPage) =>
       way.steps
         ? s(
-            'Comments and step titles are the agent’s own words. The rest was recorded by Salidium.',
+            `Comments${way.titled ? ' and the titles of commands' : ''} are the agent’s own words. The rest was recorded by Salidium.`,
           )
         : undefined,
     /** In the place of the agent's last words, when those stand at the top instead of an answer. */
-    above: ({ answer, spoke }: PageTurn, one: WaySaid) =>
-      !answer && spoke?.id === one.id
+    above: ({ spoke }: PageTurn, one: WaySaid) =>
+      spoke?.id === one.id
         ? s('The agent’s last message is shown at the top of the page.')
         : undefined,
     /** What a step shows while it is closed. */
@@ -895,14 +1015,17 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
           person: 'Waiting for your input:',
         }[waits.for],
       ),
-    rowEnded: ({ end }: SessionRow, last: string) => end && maybe(ended(end, last, last)),
+    rowEnded: ({ end }: SessionRow, last: string) => end && maybe(ended(end, last as Shown, last)),
     changedAfter({ late }: SessionRow) {
       if (!late) return undefined;
       const names = late.names.map(({ name, kind }) =>
         kind === 'text' ? `the document ${name}` : name,
       );
+      const done = { all: 'deleted', some: 'changed or deleted', none: 'changed' }[
+        late.gone ?? 'none'
+      ];
       return s(
-        `${both([...names, ...(late.more ? [`${late.more} more`] : [])])} ${late.gone ? 'deleted' : 'changed'} after the last ${runOf(late.check)}`,
+        `${both([...names, ...(late.more ? [`${late.more} more`] : [])])} ${done} after the last ${late.again ? 'completed ' : ''}${runOf(late.check)}`,
       );
     },
     latest: ({ requests, latest }: SessionRow) =>
@@ -918,16 +1041,15 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       const names = `${asked.first === CALM ? 'But it' : 'It also'} lists ${many(asked.points, 'point')}.`;
       return s(`Another agent: “${asked.first}”${asked.points ? ` ${names}` : ''}`);
     },
-    /** What the record says of the checks, in one line. */
-    fact({ run, started: begun, apart, known, state }: SessionRow, last: string) {
-      const working = state === 'works';
-      const reason = run && why(run, working, last);
-      if (run && !reason)
-        return among(run) ?? s([result(run), partly(run)].filter(Boolean).join('. '));
-      if (run) return s(`${cut(run.command, 40)}: ${reason}`);
-      if (begun) return s(`${cut(begun.label, 40)}: ${started(begun.at, working, last)}`);
-      return maybe(apart ? tried(apart, last) : none(known));
-    },
+    /** What the record says of the checks, in one line, to print one piece after the other. */
+    marks,
+    /** The same as one text. */
+    fact: (row: SessionRow, last: string) =>
+      maybe(
+        marks(row, last)
+          .map(({ text }) => text)
+          .join(''),
+      ),
     blank: (n: number) => (n ? s(`${many(n, 'session')} without recorded activity`) : undefined),
     lost: (names: readonly string[]) =>
       names.length
@@ -967,7 +1089,9 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     copyTest: ({ name, reason }: { name: string; reason?: string }) =>
       s(`Failed: ${name}${reason ? `\n${reason}` : ''}`),
     copyText: ({ printed: text }: Run) =>
-      text && !text.withheld ? s(`${printed(text.more)}, as far as it was recorded:`) : undefined,
+      text?.text
+        ? s(`${printed(text)}${text.tail ? '' : ', as far as it was recorded'}:`)
+        : undefined,
     /** Over what another agent gets to go on with. It orders nothing. */
     forAgent: ({ cwd, branch }: SessionPage) =>
       s(

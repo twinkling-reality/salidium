@@ -8,7 +8,7 @@ import { stripAnsi } from '../verification/parseRunnerOutput.ts';
 /** What the events tell beyond the state. The daemon reads them once and then only the new ones. */
 export interface Told {
   /** Each account with which the agent ended a turn, in their order. The state has only the last. */
-  ends?: Map<string, Said[]>;
+  ends?: Map<string, Said[]> | undefined;
   /** The last words of the agent in a turn, whether it had ended or not. */
   spoke?: Map<string, Said & { id: string }>;
   /** Commands that are too long for the state, whole, by the id of their call. */
@@ -66,14 +66,21 @@ export const firstPrinted = (output: string): string => printed(output).split(HO
 /** All of it that is recorded. */
 export const allPrinted = (output: string): Words => wordsOf(printed(output));
 
-/** The end of what was printed, from the last hole on. `cut`: it begins in the middle of a line. */
-export function lastPrinted(output: string, cut: boolean): string {
+/**
+ * The end of what was printed, from the last hole on. `cut`: it begins in the middle of a line.
+ * `tail`: something was printed before it.
+ */
+export function lastPrinted(output: string, cut: boolean): { text: string; tail?: true } {
   const text = printed(output);
   const hole = HOLE.exec(text);
   const after = hole ? text.slice(hole.index + hole[0].length) : text;
-  if (hole && !after.trim()) return text.slice(0, hole.index);
+  if (hole && !after.trim())
+    return { text: text.slice(0, hole.index), ...(cut ? { tail: true } : {}) };
   const line = after.indexOf('\n') + 1;
-  return cut && !hole && line < 200 ? after.slice(line) : after;
+  return {
+    text: cut && !hole && line < 200 ? after.slice(line) : after,
+    ...(cut || hole ? { tail: true } : {}),
+  };
 }
 
 /** The events of some turns. One without a turn belongs to the turn that began last. */

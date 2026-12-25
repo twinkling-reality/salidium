@@ -54,11 +54,14 @@ export type Why =
   | 'open'
   | 'withheld';
 
-/** One run in few words: for the row of the list, for an earlier request and for a step. */
+/**
+ * One run in few words: for the row of the list, for an earlier request and for a step. It has every
+ * mark that limits the result, so that none of these says more than the page says of the same run.
+ */
 export interface ShortRun {
   /** Core's name of the check, without folder and wrappers. */
   check: string;
-  /** The piece of the command line as it was typed, to show and to run again. */
+  /** The piece of the command line as it was typed, to show. What runs it again is `Run.rerun`. */
   command: string;
   at: string;
   /** With `counts` and 'unknown', a part of the output is missing: the numbers are not the result. */
@@ -66,13 +69,30 @@ export interface ShortRun {
   counts?: Counts;
   /**
    * The command failed, and the record does not say whether this check did: one of these others may
-   * have, or, when none is named, another step of the command.
+   * have, or, when none is named, another step of the command. Three are named, `amongMore` counts
+   * the rest.
    */
   among?: string[];
+  amongMore?: number;
+  /**
+   * The printed results passed, and the command ended with an error. 'check': nothing else in it can
+   * have failed. 'command': another step may have, and the record does not say which one did.
+   */
+  broke?: 'check' | 'command';
+  /** The records of this run contradict each other. */
+  conflict?: true;
+  /** Its command names only a part of the tests. */
+  part?: true;
+  /** The numbers of so many runs are added up. 1: of several, and nobody knows how many. */
+  sum?: number;
+  /** Where it ran, when that was another folder. An empty name: not recorded. */
+  where?: { name: string; inside: boolean };
+  /** Later runs of the same check without a known result, and the last one of them. */
+  again?: { times: number; at: string; why: Why };
   why?: Why;
   /** With 'open': when it began. */
   since?: string;
-  /** The command is not here to its end, or was not kept whole, so it cannot be run again from here. */
+  /** The command is not here to its end, or was not kept whole. */
   half?: true;
   /** The check of a tool. `command` is its name and no command line. */
   tool?: true;
@@ -81,25 +101,21 @@ export interface ShortRun {
 export interface Run extends ShortRun {
   step?: string;
   raw?: string;
-  /** The numbers of so many runs are added up. 1: of several, and nobody knows how many. */
-  sum?: number;
-  /** The printed results passed, and the command itself ended with an error. */
-  broke?: true;
-  /** The records of this run contradict each other. */
-  conflict?: true;
-  /** Its command names only a part of the tests. */
-  part?: true;
-  /** Where it ran, when that was another folder. An empty name: not recorded. */
-  where?: { name: string; inside: boolean };
-  /** Later runs of the same check without a known result, and the last one of them. */
-  again?: { times: number; at: string; why: Why; since?: string };
+  /**
+   * What runs this check again when it is pasted in the folder of the session, with the folder, the
+   * variables and the brackets that its command has around it. `entire`: all of its command, because
+   * its own piece may do something else. Absent: not known, so nothing may be offered.
+   */
+  rerun?: { command: string; entire?: true };
   failed?: Array<{ name: string; reason?: string; at?: string; step?: string }>;
-  /** What a failed run printed. `more`: the command line did more than this check. */
-  printed?: { text: string; more: boolean; withheld?: true };
+  /**
+   * What a failed run printed. `more`: the command line did more than this check. `tail`: only the
+   * end stands here, and more is recorded before it. `withheld`: the rest of it was not kept, and
+   * without a text nothing was.
+   */
+  printed?: { text: string; more: boolean; tail?: true; withheld?: true };
   /** Its place in `Facts.after`. Runs with the same later changes share one. */
   after: number;
-  /** The same for its last try, when it ran again without a known result. */
-  late: number;
 }
 
 export interface OtherChange {
@@ -124,7 +140,7 @@ export interface Wrote {
 
 /** What came after a run. */
 export interface After {
-  changed: Array<{ path: string; at: string; kind: 'code' | 'text'; gone?: true; touched?: true }>;
+  changed: Array<{ path: string; at: string; kind: 'code' | 'text'; gone?: true }>;
   /** So many more changed. They stand in the list of files, with `late`. */
   more?: number;
   /** Files that a later command names, of which nobody knows whether they changed. */
@@ -147,7 +163,8 @@ export interface Apart {
 }
 
 export interface Facts {
-  known: 'runs' | 'no-check' | 'no-command' | 'nothing';
+  /** 'waits': no check ran, and one waits for the permission of the person. */
+  known: 'runs' | 'waits' | 'no-check' | 'no-command' | 'nothing';
   /** The last run of each check, failed ones first. */
   runs: Run[];
   more: number;
@@ -231,7 +248,10 @@ export interface Files {
   closed?: number;
 }
 
-/** How a request ended that has no answer. The error is quoted. */
+/**
+ * How a request ended whose last turn gave no answer. The error is quoted. With 'stopped' it is the
+ * reason for which its program ended the turn. Without one the person stopped it.
+ */
 export interface End {
   how: 'stopped' | 'error' | 'silent';
   at?: string;
@@ -258,7 +278,10 @@ export interface PageTurn {
   answer?: Said;
   /** What the agent added after its answer without a new request. */
   later: Said[];
-  /** Its last words on the way, when there is no answer. */
+  /**
+   * How it ended when the agent went on and gave no answer to that, and its last words on the way.
+   * Both can stand beside an earlier answer to the same request, and came after it.
+   */
   spoke?: Said & { id: string };
   end?: End;
   heard?: Heard;
@@ -287,6 +310,7 @@ export interface Ask {
     | 'not-this-program'
     | 'not-here'
     | 'other-service'
+    | 'held-back'
     | 'busy';
   /** The file of the conversation, for the question to copy. */
   file?: string;
@@ -323,11 +347,14 @@ export interface SessionPage {
   program: string;
   app?: string;
   model?: string;
-  /** The recorded span without the pauses at its ends, and the time of the last entry. */
+  /** When the record begins, how far it goes, and the time of the last entry. */
   from?: string;
   to?: string;
   last?: string;
-  /** 'ended': over without an answer. 'works' only while the last entry is younger than 15 minutes. */
+  /**
+   * 'ended': the last turn gave no answer. 'works' only while the last entry is younger than 15
+   * minutes.
+   */
   state: State;
   waits?: Waits;
   /** All requests. `turns` holds the newest of them, the last one at the end. */
@@ -335,7 +362,8 @@ export interface SessionPage {
   turns: PageTurn[];
   facts: Facts;
   files: Files;
-  way: { steps: number; from?: string; to?: string };
+  /** `titled`: some of its commands have a title in the words of the agent. */
+  way: { steps: number; from?: string; to?: string; titled?: true };
   written: {
     state: 'ready' | 'writing' | 'failed' | 'off' | 'not-here' | 'none';
     at?: string;
@@ -381,7 +409,10 @@ export interface WayStep {
   raw?: string;
   at: string;
   end?: string;
+  /** What a command is for, in the words of the agent. */
   title?: string;
+  /** What Salidium calls a step that is no command, as "Read src/cart.ts". */
+  name?: string;
   command?: string;
   path?: string;
   how: 'done' | 'failed' | 'refused' | 'not-applied' | 'open' | 'unknown';
@@ -390,7 +421,10 @@ export interface WayStep {
   runs: ShortRun[];
   files: number;
   commit?: { sha?: string };
-  /** `of`: so many characters were printed. */
+  /**
+   * `of`: so many characters were printed. `withheld`: the rest of it was not kept, and without a
+   * text nothing was.
+   */
   printed?: Words & { of: number; withheld?: true };
 }
 
@@ -428,13 +462,19 @@ export interface SessionRow {
   more: number;
   started?: { label: string; at: string };
   apart?: Apart;
-  /** Files that changed after the last run of `check`, two of them by name. */
+  /**
+   * Files that changed after the last run of `check` with a result, two of them by name. `again`: a
+   * later run of it has none. `gone`: whether all of these files or some of them were deleted.
+   */
   late?: {
     names: Array<{ name: string; kind: 'code' | 'text' }>;
     more: number;
     check: string;
-    gone?: true;
+    again?: true;
+    gone?: 'all' | 'some';
   };
+  /** So many files changed outside of the project, when none in it did. */
+  outside?: number;
   /** What another agent answered: its first sentence and the number of its points. */
   asked?: { first: string; points: number };
 }

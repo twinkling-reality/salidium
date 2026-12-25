@@ -34,7 +34,7 @@ export interface Told {
 export const LOOKED_AT = Date.parse('2026-08-16T12:00:00.000Z');
 
 /** A short session with the page and the row that its events give, as the daemon makes them. */
-export function sessionFrom(tell: Tell, more: Around = {}, now = LOOKED_AT): Told {
+export function sessionFrom(tell: Tell, more: Partial<Around> = {}, now = LOOKED_AT): Told {
   const cwd = '/repo/app';
   const b = new EventBuilder();
   const events = [b.sessionStarted(cwd), ...tell(b)].flat();

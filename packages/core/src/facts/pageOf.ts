@@ -362,6 +362,7 @@ function pageIn(from: Read, now: number, size: Size): SessionPage {
   const given = (state.title ?? '').replace(/\s+/g, ' ').trim();
   const begins = (first ?? '').replace(/\s+/g, ' ').toLowerCase();
   const steps = stepsOf(state, state.activityOrder);
+  const isTitled = steps.some(({ input }) => input.kind === 'command' && input.description);
   const ended = steps.reduce((end, { startedAt, endedAt = startedAt }) => {
     return endedAt > end ? endedAt : end;
   }, '');
@@ -390,7 +391,11 @@ function pageIn(from: Read, now: number, size: Size): SessionPage {
     turns,
     facts: factsOf(from, size),
     files: filesOf(from, size),
-    way: { steps: steps.length, ...(steps[0] ? { from: steps[0].startedAt, to: ended } : {}) },
+    way: {
+      steps: steps.length,
+      ...(steps[0] ? { from: steps[0].startedAt, to: ended } : {}),
+      ...(isTitled ? { titled: true } : {}),
+    },
     written: writtenOf(state),
     ask: status === 'answered' ? (around.ask ?? { can: 'none' }) : { can: 'none' },
     ...(usage.messages
@@ -407,7 +412,7 @@ function pageIn(from: Read, now: number, size: Size): SessionPage {
   };
 }
 
-export function pageOf(state: RunState, now: number, around: Around = {}): SessionPage {
+export function pageOf(state: RunState, now: number, around: Around): SessionPage {
   const from = read(state, around);
   let page: SessionPage | undefined;
   for (const size of SIZES) {
@@ -418,7 +423,7 @@ export function pageOf(state: RunState, now: number, around: Around = {}): Sessi
 }
 
 /** What a page left out: the requests before the one with the number `before`, the newest of them. */
-export function moreTurns(state: RunState, before: number, around: Around = {}): PageMore {
+export function moreTurns(state: RunState, before: number, around: Around): PageMore {
   const from = read(state, around);
   const older = from.requests.filter(({ n }) => n < before);
   const take = room(SIZES[0]?.words ?? 0);
@@ -429,7 +434,7 @@ export function moreTurns(state: RunState, before: number, around: Around = {}):
 }
 
 /** The changed files after the first `skip`, which the page has already. */
-export function moreFiles(state: RunState, skip: number, around: Around = {}): PageMore {
+export function moreFiles(state: RunState, skip: number, around: Around): PageMore {
   const from = read(state, around);
   const [size] = SIZES;
   const files = size ? listed(from, skip, size) : [];
@@ -437,7 +442,7 @@ export function moreFiles(state: RunState, skip: number, around: Around = {}): P
 }
 
 /** One request with all of its words. */
-export function wholeTurn(state: RunState, id: string, around: Around = {}): PageTurn | undefined {
+export function wholeTurn(state: RunState, id: string, around: Around): PageTurn | undefined {
   const from = read(state, around);
   const request = from.requests.find((one) => one.id === id);
   return request && turnIn(from, request);

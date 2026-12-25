@@ -17,7 +17,7 @@ import {
   unreadableSummary,
 } from '../testing/examplePages.ts';
 import { blocks, parts } from './answerText.ts';
-import { LABELS, runGroups, type Say, wordsIn } from './words.ts';
+import { LABELS, type Mark, runGroups, type Say, wordsIn } from './words.ts';
 
 // The only test that writes the sentences out. Every other one asks words.ts for them.
 
@@ -25,7 +25,8 @@ const say = wordsIn('UTC');
 type Said = string | undefined;
 type Place = (example: ExamplePage) => Said[];
 
-const { shown } = say;
+const { shown, shownOver } = say;
+const inOne = (line: Mark[]) => line.map(({ text }) => text).join('');
 const words = ({ turns }: SessionPage): Words[] =>
   turns.flatMap(({ asked, added, answer, later, spoke }) =>
     [asked, ...added, answer, ...later, spoke].filter((one) => one !== undefined),
@@ -79,6 +80,9 @@ const places = {
   broke: runs(say.broke),
   conflict: runs(say.conflict),
   place: runs(say.place),
+  brief: turns((x, turn) =>
+    turn.did.runs.map((run) => inOne(say.brief(run, x.state === 'works', shownOver(turn)))),
+  ),
   why: runs((run, x) => say.why(x, run)),
   whyShort: steps((step, x) =>
     step.runs.map((run) => say.whyShort(run, x.state === 'works', shown(x))),
@@ -106,7 +110,7 @@ const places = {
     say.other(x.facts.others, shown(x)),
   ]),
   uncompared: page((x) => say.uncompared(x.facts)),
-  repeat: later(say.repeat),
+  repeat: later((after) => say.repeat(after)),
   held: later(say.held),
   numbers: page((x) => say.numbers(x.facts)),
   files: page((x) => say.files(x.files.sum)),
@@ -115,7 +119,7 @@ const places = {
   maybe: page((x) => say.maybe(x.files)),
   branch: page(say.branch),
   commits: page(say.commits),
-  commit: turns((_page, turn) => turn.did.commits.map((one) => say.commit(one, turn.at))),
+  commit: turns((_page, turn) => turn.did.commits.map((one) => say.commit(one, shownOver(turn)))),
   behind: page((x) => say.behind(x.facts)),
   pushed: page(say.pushed),
   hole: page((x) => x.facts.pauses.map((one) => say.hole(x, one))),
@@ -179,6 +183,9 @@ const WITHOUT_A_PLACE: Array<keyof Say> = [
   'day',
   'moment',
   'shown',
+  'shownOver',
+  'shownAt',
+  'marks',
   'many',
   'goesOn',
   'results',
@@ -667,7 +674,8 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
     not: ['talk', 'error', 'blank'],
     on: {
       passed:
-        'Comments and step titles are the agent’s own words. The rest was recorded by Salidium.',
+        'Comments and the titles of commands are the agent’s own words. The rest was recorded by Salidium.',
+      question: 'Comments are the agent’s own words. The rest was recorded by Salidium.',
     },
   },
   above: Object.fromEntries(
@@ -737,7 +745,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
     blank: 'The last recorded activity was at 08:00.',
   },
   changedAfter: {
-    changedAfter: 'stripe.ts, charge.ts and 1 more changed after the last vitest run',
+    changedAfter: 'stripe.ts, charge.ts and 1 more changed or deleted after the last vitest run',
     atWorkLater: 'check.ts changed after the last run of npm test',
     long: 'part-001.ts, part-002.ts and 322 more changed after the last run of npm test',
   },
@@ -756,12 +764,47 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
       passed: '48 passed',
       failed: '41 passed, 1 failed',
       talk: 'No commands and no changes are recorded.',
+      blind: 'passed. A later run has no result.',
+      odd: '120 passed, 2 skipped, but the command reported an error',
       atWork: 'npm test: Running since 15:57.',
       silent: 'npm run test:export: Started at 12:04. No completion is recorded.',
       withheld:
         'npm run test:env: The output was not kept, because the command read a file that can hold credentials.',
       trial:
         'Temporary change at 09:20 in src/size.ts, reverted afterwards. With “Math.floor” instead of “Math.round”: 9 passed, 2 failed.',
+    },
+  },
+  brief: {
+    not: [
+      ...([
+        'talk',
+        'questions',
+        'permission',
+        'question',
+        'waitsAgain',
+        'atWork',
+        'stopped',
+      ] as const),
+      ...(['error', 'silent', 'blank', 'trial', 'noCheck', 'openCode'] as const),
+    ],
+    on: {
+      passed: '48 passed',
+      failed: ['41 passed, 1 failed', 'passed'],
+      requests: ['20 passed, 3 failed', '24 passed'],
+      blind: [
+        'passed. A later run has no result.',
+        'Salidium could not determine the result.',
+        'No tests ran.',
+      ],
+      whichFailed: [
+        'One of these checks failed: npm run lint, npm run typecheck and npm test. The record does not show which one.',
+        'A program that the command needs was not found. The result of the check is not known.',
+      ],
+      odd: [
+        '120 passed, 2 skipped, but the command reported an error',
+        '210 passed (3 runs combined)',
+        '6 passed (partial run) in the folder “tools”',
+      ],
     },
   },
   copyFailed: {
@@ -773,8 +816,10 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   copyText: { failed: 'Output of the entire command, as far as it was recorded:' },
 };
 
+/** With an ordinary space between a number and its word. */
+const plain = (text: string) => text.replaceAll('\u00a0', ' ');
 const spoken = (place: Place, name: ExampleName) =>
-  place(examplePages[name]).flatMap((one) => (one ? [one.replaceAll('\u00a0', ' ')] : []));
+  place(examplePages[name]).flatMap((one) => (one ? [plain(one)] : []));
 
 describe('each sentence', () => {
   it.each(Object.keys(places) as Array<keyof typeof places>)(
@@ -800,7 +845,7 @@ const [run] = passed.facts.runs as [Run];
 
 describe('times', () => {
   it('names the day only when it is another one than the page shows', () => {
-    const asked = '2026-12-24T09:41:00.000Z';
+    const asked = say.shownAt({ at: '2026-12-24T09:41:00.000Z' });
     expect(say.moment('2026-12-24T10:31:00.000Z', asked)).toBe('10:31');
     expect(say.moment('2026-12-23T10:31:00.000Z', asked)).toBe('23 December, 10:31');
     expect(say.moment('2026-12-23T10:31:00.000Z')).toBe('23 December, 10:31');
@@ -833,19 +878,22 @@ describe('times', () => {
       'Friday 1 January',
     ]);
     expect(inJanuary.moment(old)).toBe('31 December 2026, 22:50');
-    expect(inJanuary.moment(old, '2026-12-31T08:00:00.000Z')).toBe('22:50');
+    expect(inJanuary.moment(old, say.shownAt({ at: '2026-12-31T08:00:00.000Z' }))).toBe('22:50');
     expect(inJanuary.recorded({ ...passed, from: old, to: fresh })).toBe(
       'Recorded by Salidium, 31 December 2026, 22:50 to 1 January, 00:10',
     );
     expect(say.day(old)).toBe('Thursday 31 December');
     // The same day one year before is another day.
-    expect(say.moment('2025-12-31T22:50:00.000Z', old)).toBe('31 December, 22:50');
+    expect(say.moment('2025-12-31T22:50:00.000Z', say.shownAt({ at: old }))).toBe(
+      '31 December, 22:50',
+    );
   });
 
   it('goes by the clock of the reader', () => {
     const late = '2026-12-23T23:30:00.000Z';
-    expect(say.moment(late, '2026-12-24T09:41:00.000Z')).toBe('23 December, 23:30');
-    expect(wordsIn('Europe/Berlin').moment(late, '2026-12-24T09:41:00.000Z')).toBe('00:30');
+    const asked = say.shownAt({ at: '2026-12-24T09:41:00.000Z' });
+    expect(say.moment(late, asked)).toBe('23 December, 23:30');
+    expect(wordsIn('Europe/Berlin').moment(late, asked)).toBe('00:30');
     expect(wordsIn('Asia/Kolkata').clock(late)).toBe('05:00');
   });
 
@@ -896,21 +944,72 @@ describe('a run', () => {
       among: ['vitest'],
       sum: 2,
       part: true,
-      broke: true,
+      broke: 'check',
       conflict: true,
       where: { name: 'tools', inside: true },
       why: 'empty',
     };
-    const own = [say.among, say.sum, say.partly, say.part, say.broke, say.conflict, say.place];
+    const own = [say.among, say.sum, say.part, say.broke, say.conflict, say.place];
     expect(say.notes(odd, all)).toEqual([...own.map((note) => note(all)), say.why(odd, all)]);
+    // Records that contradict each other are the reason then, and no missing part.
+    expect(say.partly(all)).toBeUndefined();
+    const { conflict: _, ...one } = all;
+    expect(say.notes(odd, one)).toContain(say.partly(one));
     expect(say.notes(passed, run)).toEqual([]);
+  });
+
+  it('says in one line whatever limits its result', () => {
+    const again = { times: 2, at: '2026-12-24T09:50:00.000Z', why: 'timeout' as const };
+    const line = (more: Partial<Run>) => plain(inOne(say.brief({ ...run, ...more }, false)));
+    expect([
+      line({}),
+      line({ broke: 'check' }),
+      line({ part: true }),
+      line({ part: true, sum: 3, where: { name: 'web', inside: true } }),
+      line({ where: { name: 'api', inside: false }, broke: 'command' }),
+      line({ where: { name: '', inside: false } }),
+      line({ conflict: true, end: 'unknown' }),
+      line({ end: 'unknown' }),
+      line({ again }),
+      line({ among: ['npm run lint'], end: 'failed', again }),
+    ]).toEqual([
+      '48 passed',
+      '48 passed, but the command reported an error',
+      '48 passed (partial run)',
+      '48 passed (partial run, 3 runs combined) in the folder “web”',
+      '48 passed in another folder, “api”, but the command reported an error',
+      '48 passed in a folder that is not recorded',
+      '48 passed. The records of this run contradict each other.',
+      '48 passed. The recorded output is incomplete, so these numbers are not the final result.',
+      '48 passed. A later run has no result.',
+      'One of these checks failed: npm test and npm run lint. The record does not show which one. A later run has no result.',
+    ]);
+    const failed = say.brief({ ...run, counts: { failed: 2, passed: 9 }, part: true }, false);
+    expect(failed.filter(({ bad }) => bad).map(({ text }) => plain(text))).toEqual(['2 failed']);
+    expect(plain(inOne(failed))).toBe('9 passed, 2 failed (partial run)');
+    // Without a result there is only the reason.
+    expect(line({ counts: undefined, end: 'unknown', why: 'timeout', part: true })).toBe(
+      say.whyShort({ ...run, end: 'unknown', why: 'timeout' }, false),
+    );
   });
 
   it('counts one further try as once more', () => {
     const again = { times: 1, at: '2026-12-24T09:50:00.000Z', why: 'broken' as const };
-    expect(say.again({ ...run, again }, turn.at)).toBe(
+    expect(say.again({ ...run, again }, shown(passed))).toBe(
       'The same check ran once more at 09:50. The run was interrupted before it finished.',
     );
+  });
+
+  it('says of an output that only its end stands there', () => {
+    const labels = (more: boolean) => {
+      const printed = { text: 'FAIL', more, tail: true as const };
+      return [say.output({ ...run, printed }), say.copyText({ ...run, printed })];
+    };
+    expect(labels(false)).toEqual([
+      'End of the output of this run',
+      'End of the output of this run:',
+    ]);
+    expect(labels(true)[0]).toBe('End of the output of the command');
   });
 
   it('copies no command and no printed text that was not kept', () => {
@@ -1054,7 +1153,7 @@ describe('the list', () => {
       'a.ts and the document README.md changed after the last run of vitest',
     );
     expect(
-      say.changedAfter({ ...row, late: { ...late, names: late.names.slice(0, 1), gone: true } }),
+      say.changedAfter({ ...row, late: { ...late, names: late.names.slice(0, 1), gone: 'all' } }),
     ).toBe('a.ts deleted after the last run of vitest');
   });
 

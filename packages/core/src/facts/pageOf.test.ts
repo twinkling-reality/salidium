@@ -17,7 +17,10 @@ const LATER = '2026-08-16T11:00:00.000Z';
 const PASSED = ' Test Files  2 passed (2)\n      Tests  11 passed (11)\n';
 const FAILED = ' Test Files  1 failed | 1 passed (2)\n      Tests  2 failed | 9 passed (11)\n';
 
-const pageFrom = (tell: Tell, around?: Around, now?: number): SessionPage =>
+/** For a page out of the state alone. */
+const NOTHING_TOLD: Around = { ends: undefined };
+
+const pageFrom = (tell: Tell, around?: Partial<Around>, now?: number): SessionPage =>
   sessionFrom(tell, around, now).page;
 /** One request with these steps and an answer. */
 const doing =
@@ -145,17 +148,28 @@ describe('what the judges of today say', () => {
     expect([run?.command, run?.half]).toEqual([command, undefined]);
   });
 
+  it('shows the end of a long output, and says that it is the end', () => {
+    const cases = Array.from({ length: 80 }, (_, n) => ` FAIL  src/a.test.ts > case ${n + 1}\n`);
+    const printed = (output: string) =>
+      checks(['npx vitest run', output, 1]).page.facts.runs[0]?.printed;
+    expect(printed(`${cases.join('')}${FAILED}`)).toMatchObject({
+      text: expect.stringMatching(/^ FAIL {2}src\/a\.test\.ts > case \d\d\n/),
+      tail: true,
+    });
+    expect(printed(FAILED)).toEqual({ text: FAILED, more: false });
+  });
+
   it('gives nothing to copy when the event has not all of it either', () => {
     const command = `npx vitest run${' src/a.test.ts'.repeat(90)}${mark(400)}src/b.test.ts`;
     const { page, state } = checks([command, PASSED]);
     expect(page.facts.runs).toMatchObject([{ half: true }]);
     expect(page.facts.runs[0]?.command).toMatch(/src\/a\.test\.ts … src\/b\.test\.ts$/);
     // Without the events only the beginning is known.
-    expect(pageOf(state, JUST_NOW).facts.runs).toMatchObject([{ half: true }]);
+    expect(pageOf(state, JUST_NOW, NOTHING_TOLD).facts.runs).toMatchObject([{ half: true }]);
     // Of a check behind that beginning only the name is.
     const behind = checks([`cat > notes.txt <<'E'\n${'note\n'.repeat(300)}E\nnpm test`, PASSED]);
     expect(behind.page.facts.runs[0]).toMatchObject({ command: 'npm test' });
-    expect(pageOf(behind.state, JUST_NOW).facts.runs).toMatchObject([
+    expect(pageOf(behind.state, JUST_NOW, NOTHING_TOLD).facts.runs).toMatchObject([
       { check: 'npm test', command: 'npm test…', half: true },
     ]);
     // A password is not in the record, so the command cannot run again as it stands here.
@@ -237,7 +251,8 @@ describe('what the judges of today say', () => {
       },
     ]);
     // The state keeps the last words only. That is why the ends come from the events.
-    expect(pageOf(state, JUST_NOW).turns[0]?.answer?.text).toBe('The tests have ended: all pass.');
+    const { turns } = pageOf(state, JUST_NOW, NOTHING_TOLD);
+    expect(turns[0]?.answer?.text).toBe('The tests have ended: all pass.');
   });
 });
 
@@ -299,9 +314,6 @@ describe('the last run of each check', () => {
       { end: 'passed', step: 'c1', again: { times: 2, why: 'timeout' } },
     ]);
     expect(row.run).toMatchObject({ end: 'passed', counts: { passed: 11 } });
-    // What it says of later changes counts from the last try on.
-    const [run] = page.facts.runs;
-    expect(run?.after).toBe(run?.late);
   });
 
   it('tells the reasons for a missing result apart', () => {
@@ -948,7 +960,7 @@ describe('the same record', () => {
 
   it('gives the same page when its events are read one after the other', () => {
     const { state, events, page } = sessionFrom(tell);
-    const told = {};
+    const told = { ends: undefined };
     for (const event of events) toldIn([event], told);
     expect(pageOf(state, Date.parse('2026-08-16T12:00:00.000Z'), told)).toEqual(page);
   });

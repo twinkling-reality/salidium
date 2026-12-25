@@ -11,6 +11,7 @@ import type {
   Words,
 } from '@salidium/protocol';
 import type { Around } from '../facts/pageOf.ts';
+import { toldIn } from '../facts/told.ts';
 import { SUPPRESSED } from '../redaction/sensitivePaths.ts';
 import { type ExampleName, type ExamplePage, examplePages, at as timeOf } from './examplePages.ts';
 
@@ -156,7 +157,7 @@ class Tape {
       kind: 'tool.called',
       callId: id,
       toolName: this.#tool(input),
-      title: this.#step(id).title ?? '',
+      title: this.#step(id).title ?? this.#step(id).name ?? '',
       input,
       agentId: this.#by(id),
     });
@@ -534,10 +535,11 @@ const stories: Record<ExampleName, Story> = {
 export const exampleEvents = (name: ExampleName): StoredEvent[] =>
   stories[name](new Tape(examplePages[name])).events;
 
-/** What the daemon knows of an example beside its events. */
-export function exampleAround({ page }: ExamplePage): Around {
-  const { facts, files, ask, turns } = page;
+/** What the daemon knows of an example beside its state. */
+export function exampleAround(name: ExampleName): Around {
+  const { facts, files, ask, turns } = examplePages[name].page;
   return {
+    ...toldIn(exampleEvents(name)),
     ask,
     heard: new Map(turns.flatMap(({ id, heard }) => (heard ? [[id, heard]] : []))),
     others: [...facts.others, ...facts.after.flatMap((after) => after.others)],

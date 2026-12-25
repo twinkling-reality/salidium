@@ -16,7 +16,7 @@ import {
 } from './today.ts';
 import { type Told, wordsOf } from './told.ts';
 
-/** What the page of a session needs beside its state. The daemon hands it in, all of it at will. */
+/** What the page of a session needs beside its state. The daemon hands it in. */
 export interface Around extends AroundRuns {
   /** What other agents answered, by request. */
   heard?: ReadonlyMap<string, Heard>;
@@ -157,7 +157,7 @@ export function turnOf(
     ...(heard ? { heard } : {}),
     did: {
       steps: callsOf(state, request).length,
-      runs: checks.slice(0, 3).map(({ run }) => shortRun(state, run, around)),
+      runs: checks.slice(0, 3).map(({ run, tries }) => shortRun(state, run, around, { tries })),
       more: Math.max(0, checks.length - 3),
       files: changedIn(state, request, work),
       commits: commits.list.map(({ sha, at }) => ({

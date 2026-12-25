@@ -1,6 +1,7 @@
 import {
   type PageTurn,
   ROW_VERSION,
+  type Run,
   type SessionPage,
   type SessionRow,
   type ShortRun,
@@ -33,9 +34,13 @@ export type RowGroup = (typeof ROW_GROUPS)[number];
 /** An agent of which nothing came for so long is not called at work any more, as in the daemon. */
 export const SILENT_AFTER_MS = 15 * 60_000;
 
+/** A command that failed perhaps in a step that is no check is no failed check. */
+const hasFailed = ({ end, among, broke }: ShortRun) =>
+  broke === 'check' || (end === 'failed' && among?.length !== 0);
+
 /**
  * Where a row stands: the first thing in it that waits for the person decides. `last`: the time of
- * the last entry. A command that failed perhaps in a step that is no check is no failed check.
+ * the last entry.
  */
 export function rowGroup(row: SessionRow, last: string | undefined, now: number): RowGroup {
   if (row.state === 'waits') return 'waiting';
@@ -43,7 +48,7 @@ export function rowGroup(row: SessionRow, last: string | undefined, now: number)
   if (row.state === 'works' && last && now - Date.parse(last) <= SILENT_AFTER_MS) return 'atWork';
   if (row.questions) return 'holds';
   if (row.state === 'ended') return 'unanswered';
-  if (row.run?.end === 'failed' && row.run.among?.length !== 0) return 'red';
+  if (row.run && hasFailed(row.run)) return 'red';
   return row.late ? 'behindRun' : 'day';
 }
 
@@ -55,21 +60,30 @@ type Cut = (text: string) => string;
 const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 const oneLine = (text: string) => plain(text).replace(/\s+/g, ' ').trim();
 
-/** A run in few words. A command that is cut cannot run again from here. */
-function short(run: ShortRun, cutOff: Cut): ShortRun {
-  const { check, at, end, counts, among, why, since, half, tool } = run;
-  const command = cutOff(run.command);
+/** Nothing. A field that a value has and its type does not makes this an error. */
+type NoMore<Value, As> = Record<Exclude<keyof Value, keyof As>, never>;
+
+/**
+ * A run without what only the page shows of it. A new field of `Run` does not compile here until it
+ * is left out by its name or stands in `ShortRun`, where a line has to say it.
+ */
+function shortOf({ step, raw, rerun, failed, printed, after, ...short }: Run): ShortRun {
+  const one: NoMore<typeof short, ShortRun> & ShortRun = short;
+  return one;
+}
+
+/** The same with shorter names. */
+function short(run: Run, cutOff: Cut): ShortRun {
+  const one = shortOf(run);
+  const { among, where } = one;
+  const command = cutOff(one.command);
   return {
-    check: cutOff(check),
+    ...one,
+    check: cutOff(one.check),
     command,
-    at,
-    end,
-    ...(counts ? { counts } : {}),
-    ...(among ? { among: among.map((one) => cut(one, 40)) } : {}),
-    ...(why ? { why } : {}),
-    ...(since ? { since } : {}),
-    ...(half || command !== run.command ? { half: true } : {}),
-    ...(tool ? { tool } : {}),
+    ...(among ? { among: among.map((name) => cut(name, 40)) } : {}),
+    ...(where ? { where: { ...where, name: cut(where.name, 40) } } : {}),
+    ...(command !== one.command ? { half: true } : {}),
   };
 }
 
@@ -89,35 +103,37 @@ function heardIn({ heard }: PageTurn, cutOff: Cut): Pick<SessionRow, 'asked'> {
   };
 }
 
-/** The first check in the list after whose last run something changed, with two names. */
+/** The first check in the list after whose last result something changed, with two names. */
 function lateIn({ facts }: SessionPage): Pick<SessionRow, 'late'> {
   const run = facts.runs.find((one) => {
-    const after = facts.after[one.late];
+    const after = facts.after[one.after];
     return after?.changed.some(({ kind }) => kind === 'code');
   });
-  const after = run && facts.after[run.late];
+  const after = run && facts.after[run.after];
   if (!run || !after) return {};
   const { changed, more = 0 } = after;
+  const gone = changed.filter((one) => one.gone).length;
   const order = changed.toSorted((a, b) => Number(a.kind === 'text') - Number(b.kind === 'text'));
   return {
     late: {
       names: order.slice(0, 2).map(({ path, kind }) => ({ name: cut(nameOf(path), 60), kind })),
       more: Math.max(0, changed.length + more - 2),
       check: cut(run.check, 60),
-      ...(!more && changed.every(({ gone }) => gone) ? { gone: true as const } : {}),
+      ...(run.again ? { again: true } : {}),
+      ...(gone ? { gone: !more && gone === changed.length ? 'all' : 'some' } : {}),
     },
   };
 }
 
 function rowWith(page: SessionPage, cutOff: Cut): SessionRow {
-  const { facts, state, requests, waits, name, first } = page;
+  const { facts, files, state, requests, waits, name, first } = page;
   const last = page.turns.at(-1);
   const answer = last && state === 'answered' ? answerOf(last) : [];
   const asked = questions(answer);
   const title = asked.length ? undefined : lastTitle(parts(answer));
   const isBlank =
     !page.way.steps &&
-    !page.files.sum.files &&
+    !files.sum.files &&
     !page.turns.some((turn) => turn.asked || turn.answer || turn.spoke || turn.added.length);
   const [run] = facts.runs;
   const [started] = facts.started;
@@ -153,6 +169,7 @@ function rowWith(page: SessionPage, cutOff: Cut): SessionRow {
     ...(!run && started ? { started: { label: cut(started.label, 60), at: started.at } } : {}),
     ...(!run && !started && apart ? { apart } : {}),
     ...lateIn(page),
+    ...(files.outside && !files.sum.files ? { outside: files.outside.files } : {}),
     ...(last ? heardIn(last, cutOff) : {}),
   };
 }

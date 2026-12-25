@@ -25,7 +25,7 @@ import { type PlannedCheck, plannedChecks } from '../verification/classifyComman
 import { isWithinFolder, pathBelow, resolveFolder } from '../verification/folders.ts';
 import { beganAfter, closes, compareRuns } from '../verification/judgeRuns.ts';
 import { essenceOf, familyOf } from '../verification/sameCheck.ts';
-import { cut } from './answerText.ts';
+import { cut, visible } from './answerText.ts';
 import { lessOf, most } from './size.ts';
 import { isCut, isWhole, isWithheld, lastPrinted, readable, type Told } from './told.ts';
 
@@ -129,18 +129,27 @@ export function commandOf({ input, callId }: Activity, { commands }: Told): stri
 }
 
 /** The checks of a run in its command, where the judge finds them. */
-function placesOf(state: RunState, { is }: Checked, around: Told) {
+interface Places {
+  whole: string;
+  all: readonly PlannedCheck[];
+  own: readonly PlannedCheck[];
+  /** The folder in which the command began. */
+  from: string | undefined;
+}
+
+function placesOf(state: RunState, { is }: Checked, told: Told): Places | undefined {
   const call = state.activities[is.callId];
-  const whole = call && commandOf(call, around);
+  const whole = call && commandOf(call, told);
   if (call?.input.kind !== 'command' || whole === undefined) return undefined;
-  const all = call.reading?.checks ?? plannedChecks(whole, call.input.cwd ?? state.cwd, true);
+  const from = call.input.cwd ?? state.cwd;
+  const all = call.reading?.checks ?? plannedChecks(whole, from, true);
   const last = all.find(({ place }) => place === is.place);
   const parts = partsOf(is);
   const own = all.filter(
     (one) =>
       last && one.place <= last.place && one.method === last.method && parts.includes(one.check),
   );
-  return { whole, all, own };
+  return { whole, all, own, from };
 }
 
 /**
@@ -149,7 +158,7 @@ function placesOf(state: RunState, { is }: Checked, around: Told) {
  * same checks in the piece alone, else the whole command stands there. Of a check behind the end of
  * what is recorded only its name is known.
  */
-function pieceOf({ whole, own }: { whole: string; own: readonly PlannedCheck[] }): string {
+function pieceOf({ whole, own }: Pick<Places, 'whole' | 'own'>): string {
   const [first, last] = [own[0], own.at(-1)];
   if (!first || !last) return whole;
   if (first.place >= whole.length) return `${own.map(({ check }) => check).join(' … ')}…`;
@@ -175,6 +184,27 @@ const amongOf = ({ is }: Checked): string[] | undefined =>
   is.outcome === 'fail' && is.caveats.includes('failure-not-attributed')
     ? (is.others ?? []).flatMap(({ check }) => (check ? [named(check)] : []))
     : undefined;
+/** Where another step of the command may have failed, all of it stands there and has to run again. */
+const isShared = (one: Checked) => amongOf(one) !== undefined || one.why === 'missing';
+
+/** So many names of other checks stand at a run. The rest is counted. */
+const NAMED = 3;
+
+/** A word that no command has. At the end of one it belongs to its last step. */
+const LAST = '--last-step-of-salidium';
+
+/**
+ * Whether a command that ended with an error, although its check printed only passes, can have
+ * failed anywhere else. The last step gives the command its exit code.
+ */
+function brokeOf({ is }: Checked, places: Places | undefined): Pick<ShortRun, 'broke'> {
+  if (is.outcome !== 'partial') return {};
+  const last = places?.own.at(-1);
+  if (!places || !last || last.hiddenBy) return { broke: 'command' };
+  const longer = plannedChecks(`${places.whole.trimEnd()} ${LAST}`, undefined, true).at(-1);
+  const isLast = longer?.place === last.place && longer.check.endsWith(LAST);
+  return { broke: isLast ? 'check' : 'command' };
+}
 
 /** So many characters of a command stand at a step, at an earlier request and in a row. */
 const SHORT = 300;
@@ -189,29 +219,63 @@ const shownCommand = (command: string, longest: number): Pick<ShortRun, 'command
   };
 };
 
+/** `tries`: later runs of the same check without a result, the newest first. */
 export function shortRun(
   state: RunState,
   one: Checked,
-  around: Told,
-  longest: number = SHORT,
+  told: Told,
+  { tries = [], longest = SHORT }: { tries?: readonly Checked[]; longest?: number } = {},
 ): ShortRun {
   const { is, end, counts, why } = one;
-  const places = placesOf(state, one, around);
+  const places = placesOf(state, one, told);
   const among = amongOf(one);
-  // Where another step of the command may have failed, all of it has to run again.
-  const isShared = among || why === 'missing';
-  const command = isShared ? places?.whole : places && pieceOf(places);
+  const command = isShared(one) ? places?.whole : places && pieceOf(places);
+  const [again] = tries;
   return {
     check: nameOfRun(one),
     ...shownCommand(command ?? is.command, longest),
     at: is.at,
     end,
     ...(counts ? { counts } : {}),
-    ...(among ? { among } : {}),
+    ...(among ? { among: among.slice(0, NAMED) } : {}),
+    ...(among && among.length > NAMED ? { amongMore: among.length - NAMED } : {}),
+    ...brokeOf(one, places),
+    ...(is.caveats.includes('source-conflict') ? { conflict: true } : {}),
+    // Of a run without a result nobody knows what it covered.
+    ...(is.scope === 'partial' && is.method === 'test' && !why ? { part: true } : {}),
+    ...whereOf(state, is),
+    ...(again?.why ? { again: { times: tries.length, at: again.is.at, why: again.why } } : {}),
     ...(why ? { why } : {}),
     ...(why === 'open' ? { since: is.startedAt ?? is.at } : {}),
     ...(is.method === 'design' ? { tool: true } : {}),
   };
+}
+
+/** A path that a shell takes as it stands. */
+const PLAIN_PATH = /^[\w@%+=:,./-]+$/;
+
+/**
+ * What runs a check again from the folder of the session. Its own piece does when nothing stands
+ * before it, because a `cd`, a variable or a bracket would. Else all of the command does.
+ */
+function rerunOf(
+  { cwd }: RunState,
+  run: Checked,
+  places: Places | undefined,
+  longest: number,
+): Pick<Run, 'rerun'> {
+  if (!places || run.is.method === 'design' || !isWhole(places.whole)) return {};
+  const { whole, own, from } = places;
+  const piece = pieceOf(places).trim();
+  const isAlone = own[0] && !isShared(run) && !whole.slice(0, own[0].place).trim();
+  const text = isAlone ? piece : whole.trim();
+  // A command that began in another folder needs its way there.
+  const folder = from && cwd && from !== cwd ? pathIn({ cwd }, from) : '';
+  if (from !== cwd && !PLAIN_PATH.test(folder)) return {};
+  const command = folder ? `cd ${folder} && ${text}` : text;
+  // A hidden sign would run without having been seen.
+  if (command.length > longest || visible(command) !== command) return {};
+  return { rerun: { command, ...(own.length && text === piece ? {} : { entire: true }) } };
 }
 
 /** Where a run took place, when that was not the folder of the session. */
@@ -225,10 +289,13 @@ function whereOf({ cwd }: RunState, { folder }: Verification): Pick<Run, 'where'
 }
 
 /** What a failed run printed: the last 800 characters, which is what the judge keeps. */
-function printedBy(state: RunState, one: Checked, around: Told): Pick<Run, 'printed'> {
-  const { is } = one;
+function printedBy(
+  state: RunState,
+  { is }: Checked,
+  places: Places | undefined,
+): Pick<Run, 'printed'> {
   if (is.outcome !== 'fail') return {};
-  const { own = [], all = [], whole = '' } = placesOf(state, one, around) ?? {};
+  const { own = [], all = [], whole = '' } = places ?? {};
   const later = own.at(-1)?.hiddenBy;
   const more =
     !own.length ||
@@ -238,28 +305,27 @@ function printedBy(state: RunState, one: Checked, around: Told): Pick<Run, 'prin
     (later !== undefined && later !== 'pipe' && later !== 'negation');
   if (keptNothing(state.activities[is.callId]))
     return { printed: { text: '', more, withheld: true } };
-  const text = lastPrinted(is.failureExcerpt ?? '', (is.failureExcerpt?.length ?? 0) >= 800);
-  return text.trim() ? { printed: { text, more: is.method !== 'design' && more } } : {};
+  const { failureExcerpt: end = '' } = is;
+  const { text, tail } = lastPrinted(end, end.length >= 800);
+  if (!text.trim()) return {};
+  return { printed: { text, more: is.method !== 'design' && more, ...(tail ? { tail } : {}) } };
 }
 
 function wholeRun(
   state: RunState,
-  one: Checked,
-  around: Told,
+  { run, tries }: LastRun,
+  told: Told,
   longest: number,
-): Omit<Run, 'after' | 'late'> {
-  const { is } = one;
+): Omit<Run, 'after'> {
+  const { is } = run;
   const raw = state.activities[is.callId]?.eventIds.at(-1);
+  const places = placesOf(state, run, told);
   return {
-    ...shortRun(state, one, around, longest),
+    ...shortRun(state, run, told, { tries, longest }),
     step: is.callId,
     ...(raw ? { raw } : {}),
-    ...(is.outcome === 'partial' ? { broke: true } : {}),
-    ...(is.caveats.includes('source-conflict') ? { conflict: true } : {}),
-    // Of a run without a result nobody knows what it covered.
-    ...(is.scope === 'partial' && is.method === 'test' && !one.why ? { part: true } : {}),
-    ...whereOf(state, is),
-    ...printedBy(state, one, around),
+    ...rerunOf(state, run, places, longest),
+    ...printedBy(state, run, places),
   };
 }
 
@@ -628,14 +694,14 @@ export function changedFile(
 }
 
 /** Commands and tools that may have written files that nobody listed, each once. */
-export function writers(state: RunState, list: Work['unread'], around: Told): Wrote[] {
+export function writers(state: RunState, list: Work['unread'], told: Told): Wrote[] {
   const out = new Map<string, Wrote>();
   for (const { what, callId, path, place, tool } of list) {
     if (path !== undefined) continue;
     // Where core has no name for the program it says "a script". Then the command stands for itself,
     // from the place on where it may write.
     const call = what.startsWith('a ') ? state.activities[callId] : undefined;
-    const typed = call && commandOf(call, around);
+    const typed = call && commandOf(call, told);
     const name = cut(readable(typed?.slice(place) || typed || what).replace(/\s+/g, ' '), 80);
     const times = (out.get(name)?.times ?? 0) + 1;
     out.set(name, { what: name, times, step: callId, ...(tool ? { tool } : {}) });
@@ -739,17 +805,10 @@ export function runFacts(
     return place;
   };
   let free = size.commands;
-  const list = shown.list.map(({ run, tries }): Run => {
-    const [again] = tries;
-    const place = placeOf(run);
-    const whole = wholeRun(state, run, around, Math.max(SHORT, free));
-    free -= whole.command.length;
-    return {
-      ...whole,
-      ...(again?.why ? { again: { times: tries.length, at: again.is.at, why: again.why } } : {}),
-      after: place,
-      late: again ? placeOf(again) : place,
-    };
+  const list = shown.list.map((one): Run => {
+    const whole = wholeRun(state, one, around, Math.max(SHORT, free));
+    free -= whole.command.length + (whole.rerun?.command.length ?? 0);
+    return { ...whole, after: placeOf(one.run) };
   });
   return { runs: list, more: shown.left, after, started: startedChecks(state, runs) };
 }

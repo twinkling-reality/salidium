@@ -50,11 +50,11 @@ describe('what was printed', () => {
   it('is read from its beginning up to the hole, and from its end back to it', () => {
     const text = `one\ntwo${mark(500)}three\nfour`;
     expect(firstPrinted(text)).toBe('one\ntwo');
-    expect(lastPrinted(text, true)).toBe('three\nfour');
+    expect(lastPrinted(text, false)).toEqual({ text: 'three\nfour', tail: true });
     // Cut without a mark, it begins in the middle of a line.
-    expect(lastPrinted('ne\ntwo\nthree', true)).toBe('two\nthree');
-    expect(lastPrinted('one\ntwo', false)).toBe('one\ntwo');
-    expect(lastPrinted(`one${mark(500)}`, true)).toBe('one');
+    expect(lastPrinted('ne\ntwo\nthree', true)).toEqual({ text: 'two\nthree', tail: true });
+    expect(lastPrinted('one\ntwo', false)).toEqual({ text: 'one\ntwo' });
+    expect(lastPrinted(`one${mark(500)}`, false)).toEqual({ text: 'one' });
   });
 
   it('is not what stands there while a command goes on, or in the place of secrets', () => {

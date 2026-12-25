@@ -59,7 +59,7 @@ const said = (id: string, moment: string, text: string): WaySaid => ({
 const rawOf = (step: string, how?: WayStep['how']) =>
   `${step}:${how === 'open' ? 'call' : 'result'}`;
 
-/** A step of the agent: a command, or a file that it read or edited. */
+/** A step of the agent: a command with its title, or what a tool did, with the name of that. */
 function step(
   id: string,
   moment: string,
@@ -73,7 +73,7 @@ function step(
     raw: rawOf(id, more.how),
     at: at(moment),
     ...(more.how === 'open' ? {} : { end: at(moment) }),
-    title,
+    ...(what.command === undefined ? { name: title } : { title }),
     ...what,
     how: 'done',
     runs: [],
@@ -148,23 +148,19 @@ const run = (
   at: at(moment),
   end,
   after: 0,
-  late: 0,
   ...(more.step ? { raw: rawOf(more.step) } : {}),
+  rerun: { command: more.command ?? check },
   ...more,
 });
 
-/** The same run as it stands in a row, at a step and at an earlier request. */
-function short({ check, command, at, end, counts, among, why, since }: Run): ShortRun {
-  return {
-    check,
-    command,
-    at,
-    end,
-    ...(counts ? { counts } : {}),
-    ...(among ? { among } : {}),
-    ...(why ? { why } : {}),
-    ...(since ? { since } : {}),
-  };
+/** The same run as it stands in a row and at a request, without what only the page shows. */
+function short({ step, raw, rerun, failed, printed, after, ...run }: Run): ShortRun {
+  return run;
+}
+/** The same at its step. What came later stands there at the later steps. */
+function atStep(run: Run): ShortRun {
+  const { again, ...one } = short(run);
+  return one;
 }
 
 const stepsOf = (entries: readonly WayEntry[]): WayStep[] =>
@@ -278,6 +274,7 @@ function example({
     way: {
       steps: steps.length,
       ...(first && last ? { from: first.at, to: last.end ?? last.at } : {}),
+      ...(steps.some((one) => one.title) ? { titled: true } : {}),
     },
   };
   return {
@@ -388,8 +385,10 @@ const passed: Sketch = {
 
 const payOutput =
   'FAIL: test_next_holiday (test_holidays.HolidayTest)\n\nRan 42 tests in 0.31s\nFAILED (failures=1)';
+const payCommand = 'python -m compileall -q rota && python -m unittest | tee build/test.log';
 const payTests = run('unittest', '10:20', 'failed', {
   command: 'python -m unittest',
+  rerun: { command: payCommand, entire: true },
   counts: { passed: 41, failed: 1 },
   step: 'pay-3',
   failed: [
@@ -426,7 +425,7 @@ const failed: Sketch = {
           'pay-3',
           '10:20',
           'Run the tests',
-          { command: 'python -m compileall -q rota && python -m unittest | tee build/test.log' },
+          { command: payCommand },
           { how: 'failed', exit: 1, runs: [short(payTests)], ...printed(payOutput) },
         ),
         step(
@@ -624,6 +623,7 @@ const changedAfter: Sketch = {
       ],
       more: 1,
       check: 'vitest run',
+      gone: 'some',
     },
   },
 };
@@ -1059,7 +1059,10 @@ const blindRuns = [
   unknownRun('npm run test:unit', '08:36', 'empty', { step: 'blind-6' }),
   unknownRun('pytest', '08:32', 'timeout', { step: 'blind-5' }),
   unknownRun('npm run test:e2e', '08:28', 'broken', { step: 'blind-4' }),
-  unknownRun('make test', '08:20', 'withheld', { step: 'blind-2' }),
+  unknownRun('make test', '08:20', 'withheld', {
+    rerun: { command: 'cat .env && make test | tail -5', entire: true },
+    step: 'blind-2',
+  }),
   unknownRun('npm run check', '08:24', 'absent', { step: 'blind-3' }),
 ];
 const lintAgain = [
@@ -1090,7 +1093,7 @@ const stepsFor = (runs: readonly Run[], begins: string, more: Record<string, Par
         one.at.slice(11, 16),
         `${begins} ${one.check}`,
         { command: one.command },
-        { runs: [short(one)], ...more[one.step ?? ''] },
+        { runs: [atStep(one)], ...more[one.step ?? ''] },
       ),
     );
 const blind: Sketch = {
@@ -1120,11 +1123,13 @@ const blind: Sketch = {
 
 const noBuild = unknownRun('npm run build', '10:41', 'missing', {
   command: 'npm run build && npx vitest run',
+  rerun: { command: 'npm run build && npx vitest run', entire: true },
   step: 'which-1',
 });
 const oneFailed = run('npm run lint', '10:44', 'failed', {
   command: 'npm run lint && npm run typecheck && npm test',
   among: ['npm run typecheck', 'npm test'],
+  rerun: { command: 'npm run lint && npm run typecheck && npm test', entire: true },
   step: 'which-2',
 });
 const whichFailed: Sketch = {
@@ -1152,7 +1157,7 @@ const whichFailed: Sketch = {
 const oddRuns = [
   run('npm test', '09:03', 'passed', {
     counts: { passed: 120, skipped: 2 },
-    broke: true,
+    broke: 'check',
     step: 'odd-6',
   }),
   run('pnpm -r test', '09:01', 'passed', { counts: { passed: 210 }, sum: 3, step: 'odd-5' }),
@@ -1160,14 +1165,20 @@ const oddRuns = [
     counts: { passed: 6 },
     part: true,
     where: { name: 'tools', inside: true },
+    rerun: { command: 'cd tools && pytest tests/test_read.py', entire: true },
     step: 'odd-4',
   }),
   run('cargo test', '08:57', 'unknown', { counts: { passed: 40 }, step: 'odd-3' }),
-  run('tsc --noEmit', '08:55', 'passed', { where: { name: '', inside: false }, step: 'odd-2' }),
+  run('tsc --noEmit', '08:55', 'passed', {
+    where: { name: '', inside: false },
+    rerun: { command: 'cd "$ROOT" && tsc --noEmit', entire: true },
+    step: 'odd-2',
+  }),
   run('go test ./...', '08:53', 'unknown', {
     why: 'unread',
     conflict: true,
     where: { name: 'gateway', inside: false },
+    rerun: { command: 'cd ../gateway && go test ./...', entire: true },
     step: 'odd-1',
   }),
 ];
@@ -1775,7 +1786,11 @@ const requests: Sketch = {
   },
 };
 
-const secretRun = unknownRun('npm run test:env', '14:20', 'withheld', { step: 'key-3' });
+const secretCommand = 'cat .env && npm run test:env | tail -20';
+const secretRun = unknownRun('npm run test:env', '14:20', 'withheld', {
+  rerun: { command: secretCommand, entire: true },
+  step: 'key-3',
+});
 const withheld: Sketch = {
   shows:
     'Lines and output that were never kept, and long texts that were cut when they were recorded.',
@@ -1814,7 +1829,7 @@ const withheld: Sketch = {
           'key-3',
           '14:20',
           'Test with the new key',
-          { command: 'cat .env && npm run test:env | tail -20' },
+          { command: secretCommand },
           { runs: [short(secretRun)], printed: { text: '', of: 1_904, withheld: true } },
         ),
       ],

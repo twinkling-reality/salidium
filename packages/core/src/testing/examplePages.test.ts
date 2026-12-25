@@ -52,7 +52,7 @@ describe.each(all)('the example %s', (_name, example) => {
     const ids = steps.flat().map((step) => step.id);
     expect(named.filter((id) => !ids.includes(id))).toEqual([]);
     expect(new Set(ids).size).toBe(ids.length);
-    for (const run of runs) for (const at of [run.after, run.late]) expect(after[at]).toBeDefined();
+    for (const run of runs) expect(after[run.after]).toBeDefined();
     const checks = runs.map((run) => run.check);
     for (const file of page.files.list) if (file.late) expect(checks).toContain(file.late);
     const paths = page.files.list.map((file) => file.path);

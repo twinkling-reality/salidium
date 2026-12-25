@@ -1,6 +1,6 @@
 import type { After, OtherChange, Run, SessionPage } from '@salidium/protocol';
 import { inOneLine, near, visible } from './answerText.ts';
-import { LABELS, reportOf, runGroups, type Say } from './words.ts';
+import { LABELS, reportOf, runGroups, type Say, type Sentence } from './words.ts';
 
 // What a press copies: quoted words, recorded facts and the sentences of words.ts, nothing else.
 // No hidden sign gets into it, and no recorded name or command can look like a line of its own.
@@ -20,10 +20,34 @@ export function copiedFailure(say: Say, page: SessionPage, run: Run): string {
   ]);
 }
 
+/**
+ * What a press copies to run the checks of one group again, and what the press is called. It holds
+ * those whose command is known. Among several, one that brings its own folder or variables stands in
+ * brackets, so that the next one begins in the folder of the session too.
+ */
+export function copiedCommands(
+  say: Say,
+  { runs, after }: ReturnType<typeof runGroups>[number],
+): { label: Sentence; text: string } | undefined {
+  const all = runs.flatMap(({ rerun, command }) =>
+    rerun ? [{ ...rerun, isAlone: rerun.command === command }] : [],
+  );
+  const known = new Map(all.map((one) => [one.command, one]));
+  const label = say.repeat(
+    after,
+    all.some(({ entire }) => entire),
+  );
+  if (!label || !known.size) return undefined;
+  const texts = [...known.values()].map(({ command, isAlone }) =>
+    isAlone || known.size === 1 ? command : `(\n${command}\n)`,
+  );
+  return { label, text: texts.join('\n') };
+}
+
 /** The recorded facts as lines, in the order in which they stand on the page. */
 export function recordedLines(say: Say, page: SessionPage): string[] {
   const { facts, files } = page;
-  const shown = page.turns.at(-1)?.at;
+  const shown = say.shown(page);
   const named = (title: string | undefined, names: readonly string[], more?: string) =>
     title ? [`${title}: ${[...names.map(inOneLine), ...(more ? [more] : [])].join(', ')}`] : [];
   const theirs = (list: readonly OtherChange[]) =>
