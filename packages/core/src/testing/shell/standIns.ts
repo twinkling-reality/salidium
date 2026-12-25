@@ -45,6 +45,10 @@ const vitest: StandIn['ends'] = {
   // All tests pass and too little of the code was run.
   limit: { exit: 1, out: VITEST.pass, err: VITEST.limit },
 };
+const jest: StandIn['ends'] = {
+  pass: { exit: 0, err: lines('Tests:       12 passed, 12 total') },
+  fail: { exit: 1, err: lines('Tests:       1 failed, 11 passed, 12 total') },
+};
 const pytest: StandIn['ends'] = {
   pass: { exit: 0, out: lines('============ 12 passed in 0.10s ============') },
   fail: { exit: 1, out: lines('======= 1 failed, 11 passed in 0.10s =======') },
@@ -87,14 +91,8 @@ export const STAND_INS: readonly StandIn[] = [
   { calls: ['vitest*'], checks: 'test', ends: vitest },
   // A script of the project that runs tests. What it covers is not known.
   { calls: ['check.sh*'], checks: 'test', part: true, ends: vitest },
-  {
-    calls: ['jest*'],
-    checks: 'test',
-    ends: {
-      pass: { exit: 0, err: lines('Tests:       12 passed, 12 total') },
-      fail: { exit: 1, err: lines('Tests:       1 failed, 11 passed, 12 total') },
-    },
-  },
+  { calls: ['jest [!-]*', 'jest* src/*', 'jest* -t *'], checks: 'test', part: true, ends: jest },
+  { calls: ['jest*'], checks: 'test', ends: jest },
   {
     calls: ['pytest* tests/*', 'pytest* -k *', 'pytest* -m *'],
     checks: 'test',
@@ -119,7 +117,7 @@ export const STAND_INS: readonly StandIn[] = [
     ends: { pass: { exit: 0, err: UNITTEST.pass }, fail: { exit: 1, err: UNITTEST.fail } },
   },
   {
-    calls: ['make test*', 'make check*'],
+    calls: ['make test*', 'make check*', 'make * test*'],
     checks: 'test',
     ends: {
       pass: { exit: 0, err: UNITTEST.pass },
@@ -127,7 +125,12 @@ export const STAND_INS: readonly StandIn[] = [
     },
   },
   {
-    calls: ['make', 'make build*'],
+    calls: ['make lint*'],
+    checks: 'lint',
+    ends: { pass: { exit: 0 }, fail: { exit: 2, err: makeFails('lint') } },
+  },
+  {
+    calls: ['make', 'make -j*', 'make build*'],
     checks: 'build',
     ends: { pass: { exit: 0 }, fail: { exit: 2, err: makeFails('build') } },
   },
@@ -263,6 +266,11 @@ export const STAND_INS: readonly StandIn[] = [
       fail: { exit: 1, err: lines('# shop/pay', 'pay/pay.go:3:1: undefined: x') },
       quiet,
     },
+  },
+  {
+    calls: ['cargo clippy*'],
+    checks: 'lint',
+    ends: { pass: { exit: 0 }, fail: { exit: 101, err: lines('error: could not compile `shop`') } },
   },
   // The words of a commit that sound like a result.
   { calls: ['git log*'], ends: { ok: { exit: 0, out: lines('1a2b3c4 Repair 2 failed tests') } } },
