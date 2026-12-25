@@ -12,8 +12,8 @@ npx salidium
 ```
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="apps/site/public/tour-dark.gif">
-  <img src="apps/site/public/tour-light.gif" alt="Salidium in use: a report of a checkout fix, the session list folded away to give the report the window, the Evidence panel showing which changed files have had a passing check, the record behind one of them, and the report wound back to a moment when the check was still green.">
+  <source media="(prefers-color-scheme: dark)" srcset="apps/site/public/walkthrough-dark.gif">
+  <img src="apps/site/public/walkthrough-light.gif" alt="Salidium in use, in four pictures: the page of a session with the request, the agent's answer and a shaded box that says 118 tests passed and stripe.ts changed after them; the changed lines of that file; the output of the test run; and another session, in which 3 tests failed.">
 </picture>
 
 Salidium is [MIT-licensed](LICENSE), open source, and local-first. The event store and the interface
@@ -36,7 +36,7 @@ adding telemetry or a cloud dependency.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="apps/site/public/report-dark.png">
-  <img src="apps/site/public/report-light.png" alt="A full report: the verdict, Why drawn as two paths converging on one order charged twice, How drawn as one idempotency key per order, and the approach the agent abandoned beside the one it adopted.">
+  <img src="apps/site/public/report-light.png" alt="The page of one session: the request at the top, below it the agent's answer, a written explanation and the changed files, and beside them a shaded box with what Salidium recorded: 118 tests passed, two files changed after that run, the branch and the commit.">
 </picture>
 
 Supported agents: Claude Code and Codex. Node.js 24 or newer is required. On first run Salidium

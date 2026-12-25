@@ -15,7 +15,7 @@ import "./controls.css";
  * claim the agent made about it, and the lines of that code end as the name at the foot.
  */
 
-const { sessions } = SHOTS;
+const { session } = SHOTS;
 
 export function Story() {
   return (
@@ -45,10 +45,10 @@ export function Story() {
             {(["light", "dark"] as const).map((theme) => (
               <img
                 className={`shot shot-${theme}`}
-                src={`/docs/${sessions[theme]}`}
+                src={`/docs/${session[theme]}`}
                 alt="The page of one session in Salidium: the request, and the first sentence of what the agent answered"
-                width={sessions.width}
-                height={sessions.height}
+                width={session.width}
+                height={session.height}
                 loading="lazy"
                 key={theme}
               />

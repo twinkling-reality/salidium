@@ -14,6 +14,10 @@ export const START_PAGES: RawPage[] = [
         "You start it with one command. It runs in the background on your computer, reads the sessions your agents already record, and shows them in your browser.",
       ),
       command("npx salidium"),
+      shot(
+        "session",
+        "The page of a session in Salidium: the request, the agent's answer, and beside it what Salidium recorded.",
+      ),
       h("What you can look up"),
       table(
         ["You want to know", "Where you look"],
@@ -97,7 +101,7 @@ export const START_PAGES: RawPage[] = [
       ),
       shot(
         "gate",
-        "The Salidium page asking for a token, with the command salidium open to copy and a field for pasting a token.",
+        "The page Connect to Salidium, with the command npx salidium open to copy and a field for a link or a key.",
       ),
       p(
         "Run `npx salidium open`. It opens the page with the new token attached. Other open tabs in the same browser then go on by themselves. You can also paste the token, or the whole address that contains it, into the field and choose Connect.",

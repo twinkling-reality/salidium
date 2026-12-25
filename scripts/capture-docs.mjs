@@ -65,8 +65,9 @@ const PICTURES = [
     take: async (page) => {
       await facts(page).getByText('118 passed').waitFor();
       await closeHints(page);
-      const parts = main(page).getByRole('heading', { name: 'What changed', exact: true });
-      return { of: main(page), before: parts };
+      // Higher than the frame on the front page of the site, so that nothing is cut off beside it.
+      const next = main(page).getByRole('heading', { name: 'How I checked it', exact: true });
+      return { of: main(page), before: next };
     },
   },
   {

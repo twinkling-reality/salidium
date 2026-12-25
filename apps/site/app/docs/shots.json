@@ -1,50 +1,56 @@
 {
-  "evidence": {
-    "width": 880,
-    "height": 232,
-    "light": "evidence-light-38ee35fe.png",
-    "dark": "evidence-dark-5580b798.png"
-  },
   "gate": {
-    "width": 485,
-    "height": 393,
-    "light": "gate-light-dce69376.png",
-    "dark": "gate-dark-e533ba2d.png"
-  },
-  "history": {
-    "width": 1064,
-    "height": 560,
-    "light": "history-light-bb6204b9.png",
-    "dark": "history-dark-44561803.png"
-  },
-  "masthead": {
-    "width": 870,
-    "height": 225,
-    "light": "masthead-light-279d64cc.png",
-    "dark": "masthead-dark-7df6eb0c.png"
-  },
-  "models-usage": {
-    "width": 320,
-    "height": 738,
-    "light": "models-usage-light-31e76d42.png",
-    "dark": "models-usage-dark-54bb96e6.png"
-  },
-  "record": {
-    "width": 760,
-    "height": 381,
-    "light": "record-light-1428fb92.png",
-    "dark": "record-dark-85ae3001.png"
-  },
-  "rewind": {
-    "width": 892,
-    "height": 93,
-    "light": "rewind-light-d20e9594.png",
-    "dark": "rewind-dark-7067ffc3.png"
+    "width": 424,
+    "height": 321,
+    "light": "gate-light-68229135.png",
+    "dark": "gate-dark-c5ffde14.png"
   },
   "sessions": {
-    "width": 940,
-    "height": 560,
-    "light": "sessions-light-c1d5d5cd.png",
-    "dark": "sessions-dark-b7198782.png"
+    "width": 900,
+    "height": 942,
+    "light": "sessions-light-8fd94594.png",
+    "dark": "sessions-dark-01900d2c.png"
+  },
+  "session": {
+    "width": 900,
+    "height": 734,
+    "light": "session-light-495b4ee9.png",
+    "dark": "session-dark-ce7b2e88.png"
+  },
+  "failed": {
+    "width": 364,
+    "height": 670,
+    "light": "failed-light-126abf6b.png",
+    "dark": "failed-dark-26ec35f0.png"
+  },
+  "files": {
+    "width": 584,
+    "height": 991,
+    "light": "files-light-7bb26d80.png",
+    "dark": "files-dark-4393d205.png"
+  },
+  "activity": {
+    "width": 584,
+    "height": 482,
+    "light": "activity-light-cd8e01a3.png",
+    "dark": "activity-dark-869fe8c7.png"
+  },
+  "explanation": {
+    "width": 584,
+    "height": 581,
+    "light": "explanation-light-78b82024.png",
+    "dark": "explanation-dark-6cfb1447.png"
+  },
+  "models-usage": {
+    "width": 440,
+    "height": 708,
+    "light": "models-usage-light-2a69b392.png",
+    "dark": "models-usage-dark-20486f05.png"
+  },
+  "record": {
+    "width": 480,
+    "height": 583,
+    "light": "record-light-25caa613.png",
+    "dark": "record-dark-f404d364.png"
   }
 }

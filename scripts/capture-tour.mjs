@@ -78,7 +78,8 @@ try {
       const folder = join(work, theme);
       await mkdir(folder);
       const pictures = await shoot(page, folder);
-      const file = join(OUT, `tour-${theme}.gif`);
+      // Not `tour`: so the film on the first screen of the site is called, and no script changes it.
+      const file = join(OUT, `walkthrough-${theme}.gif`);
       await assemble(pictures, folder, file);
       const { size } = await stat(file);
       console.log(`wrote ${file}  ${pictures.length} pictures  ${Math.round(size / 1024)} KB`);

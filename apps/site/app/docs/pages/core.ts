@@ -23,6 +23,10 @@ export const CORE_PAGES: RawPage[] = [
           ["Working", "The agent is at work. Its last activity is less than 15 minutes old."],
         ],
       ),
+      shot(
+        "sessions",
+        "The session list in Salidium, with the sessions that need attention at the top.",
+      ),
       p(
         "The other sessions follow by day, and so does every session after seven days without activity. Choose By project to group the list by project instead. Your browser remembers the choice.",
       ),
@@ -88,6 +92,10 @@ export const CORE_PAGES: RawPage[] = [
         ["What runs in the background", "Subagents and commands that still run, or whose completion is not recorded."],
         ["Plan", "How many steps of its own plan the agent marked as complete."],
       ]),
+      shot(
+        "failed",
+        "A failed check in Salidium: 208 tests passed and 3 failed, with the names of the failed tests in the output of the run.",
+      ),
       p(
         "Copy the command to run it again gives you the command of a check that no longer covers the files. Copy the failure gives you a failed check with its output.",
       ),
@@ -109,6 +117,14 @@ export const CORE_PAGES: RawPage[] = [
         ["Changed files", "Each file with its changed lines. Files that changed after a check stand first."],
         ["Activity", "Every step in its order: what the agent said, each command with its output, and the work of subagents with their reports."],
       ]),
+      shot(
+        "files",
+        "Changed files in Salidium. The two that changed after the last run stand first, and one of them is open with its changed lines.",
+      ),
+      shot(
+        "activity",
+        "The activity of a session in Salidium, one line for each step, with the result at its end.",
+      ),
       p(
         "Words that not everybody knows, such as idempotency key or flaky test, are explained under the answer, in the first session that uses them. Do not show this again turns that off.",
       ),
@@ -135,6 +151,10 @@ export const CORE_PAGES: RawPage[] = [
       p(
         "Everything else on the page of a session is made without a model. An explanation is the exception, so it stands in a part of its own, with the name of the model that wrote it. It can be wrong, and it changes nothing in what was recorded.",
       ),
+      shot(
+        "explanation",
+        "A written explanation in Salidium: what was wrong and how it was repaired, with the name of the model that wrote it.",
+      ),
       h("When it runs"),
       table(
         ["Setting", "What happens"],
@@ -147,6 +167,10 @@ export const CORE_PAGES: RawPage[] = [
       p("Choose it under Session summaries in Settings, Models, or in the terminal:"),
       command("npx salidium explanations when-done"),
       p("The other two values are `each-reply` and `off`. Without a value the command prints the current setting."),
+      shot(
+        "models-usage",
+        "The Models settings in Salidium, with the choices Local only, When done and Each reply, and the choice of who writes the summary.",
+      ),
       h("Who writes it"),
       p("Choose When done or Each reply first. Summary provider then appears below it in Settings, Models."),
       terms([

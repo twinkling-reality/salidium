@@ -67,7 +67,12 @@ describe('public setup instructions', () => {
      * yet. `packages/cli/build.mjs` makes them absolute for the tarball, where relative would
      * resolve against `packages/cli` instead.
      */
-    const captures = ['tour-light.gif', 'tour-dark.gif', 'report-light.png', 'report-dark.png'];
+    const captures = [
+      'walkthrough-light.gif',
+      'walkthrough-dark.gif',
+      'report-light.png',
+      'report-dark.png',
+    ];
     for (const capture of captures) {
       expect(firstSection).toContain(`="apps/site/public/${capture}"`);
     }
