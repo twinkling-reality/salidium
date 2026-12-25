@@ -298,7 +298,7 @@ const parsers: Record<string, Parser> = {
   // `node --test` prints TAP when piped on older Node and the `spec` reporter by default since
   // Node 22, so a store recorded today is almost all `ℹ pass N`. Both are summed rather than
   // read from the last block: one call often runs several suites (`a && b`), and each process
-  // prints its own summary: taking the last would report on the final suite as if it were the
+  // prints its own summary. Taking the last would report on the final suite as if it were the
   // whole run.
   'node-test': (t) => {
     const tap = sumLabelled(/^# (pass|fail) (\d+)$/gm, t);
@@ -503,8 +503,8 @@ const ALIASES: Record<string, string[]> = {
 };
 
 /**
- * Which method each parser reports on. Several runners print the same summary line: `tsc` and
- * `biome` both end with "Found N errors": so when a package-manager script hides the real
+ * Which method each parser reports on. Several runners print the same summary line, as `tsc` and
+ * `biome` both end with "Found N errors", so when a package-manager script hides the real
  * binary, the alias order alone decides who claims the output. Trying same-method parsers first
  * keeps `pnpm lint` from being reported as a typecheck.
  */
@@ -532,7 +532,7 @@ export const RUNNER_METHOD: Record<string, string> = {
 };
 
 /**
- * Parses runner output into a summary. Tries the classified runner first, then any aliases:
+ * Parses runner output into a summary. Tries the classified runner first, then any aliases,
  * ordered so that parsers for the method we believe we are running are consulted before the
  * rest. Returns undefined when nothing recognizable was printed; the caller then falls back to
  * the exit status and must say so.
