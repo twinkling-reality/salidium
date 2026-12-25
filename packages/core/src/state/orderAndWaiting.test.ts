@@ -311,6 +311,30 @@ describe('rule 22: waiting for you', () => {
       },
     );
 
+    it('goes on with one that was sent on and whose command still runs', () => {
+      const { b, start } = begin();
+      const tests = by('a', b.toolCalled('t', 'Bash', command('pnpm test')));
+      const over = [
+        ...start,
+        calls(b, 'd'),
+        began(b, 'a'),
+        by('a', b.raw({ id: 'reported', kind: 'subagent.ended', subagentId: 'a' })),
+        cameBack(b, 'd', 'a', 'completed'),
+        later(b.raw({ id: 'again', kind: 'subagent.started', subagentId: 'a' }), 1),
+        later(tests, 30),
+        later(b.turnEnded('Done.'), 31),
+      ];
+      const { state } = read(over);
+      expect(state.subagents.a?.endedAt).toBeUndefined();
+      expect(state.activities.t?.status).toBe('running');
+      const after = [
+        later(by('a', b.toolCompleted('t', 'Bash', ok)), 40),
+        later(b.turnStarted('More'), 50),
+        later(b.turnEnded('Two.'), 60),
+      ];
+      expect(read([...over, ...after]).state.subagents.a?.endedAt).toBeDefined();
+    });
+
     describe('and a subagent call was written beside an edit that the person refuses', () => {
       const hook = (event: StoredEvent, seconds = 0) =>
         ({

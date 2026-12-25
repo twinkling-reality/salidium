@@ -449,12 +449,15 @@ function onTurnEnded(state: RunState, e: StoredEventOf<'turn.ended'>, log: Chang
   turn.error = e.error;
   // While the main agent waits for a subagent it can be stopped, but it cannot end well.
   const stopped = e.outcome === 'completed' ? new Set([undefined]) : waitedFor(state);
-  const asks = new Set(state.waits?.map((wait) => wait.agentId));
+  const busy = new Set([
+    ...(state.waits ?? []).map((wait) => wait.agentId),
+    ...state.running.map((callId) => ownEntry(state.activities, callId)?.agentId),
+  ]);
   const goesOn = (agentId: string | undefined) => {
     const lane = agentId === undefined ? undefined : ownEntry(state.subagents, agentId);
     if (stopped.has(agentId) || lane?.endedAt) return false;
-    // One that was sent on after its report shows only by a request that it works again.
-    return (lane && lane.background !== false) || asks.has(agentId);
+    // One that was sent on after its report shows only by a request or a call that it works again.
+    return (lane && lane.background !== false) || busy.has(agentId);
   };
   if (state.turns.at(-1) === turn) stopWaiting(state, (wait) => !goesOn(wait.agentId));
   endRunningCalls(state, e.ts, (a) => a.turnId === turn.id && !goesOn(a.agentId));
