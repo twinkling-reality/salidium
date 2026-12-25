@@ -211,6 +211,7 @@ export function mapToolResult(
           truncated: ex.truncated,
           interrupted,
           timedOut,
+          ...(background ? { background } : {}),
           gitOperation,
           changed: mapCommandChanges(s?.bashEditDiff),
         },

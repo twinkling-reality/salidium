@@ -187,6 +187,8 @@ export const CommandResultSchema = z.object({
   truncated: z.boolean(),
   interrupted: z.boolean().optional(),
   timedOut: z.boolean().optional(),
+  /** The command still ran when its call came back, so its end is another result or not known. */
+  background: z.literal(true).optional(),
   gitOperation: GitOperationSchema.optional(),
   changed: CommandChangesSchema.optional(),
 });
