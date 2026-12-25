@@ -1,6 +1,7 @@
 import { excerpt } from '@salidium/adapter-kit';
 import type { StoredEvent } from '@salidium/protocol';
 import { describe, expect, it, vi } from 'vitest';
+import { SECRET } from './__fixtures__/standIn.ts';
 import {
   EVENTS_AT_ONCE,
   type RecordOf,
@@ -325,6 +326,17 @@ Then: all are gone
     );
     expect(newest).toBe(untilSeq);
     expect(text).toMatch(/agent says\nThe report\.\n$/);
+  });
+
+  it('takes out a secret that was recorded with older rules', async () => {
+    const { text } = await conversationText([
+      at('10:00:01', 'turn.started', { prompt: `Use ${SECRET} for it` }),
+      command('10:00:02', 'c1', `curl -H "Authorization: Bearer ${SECRET}" https://example.com`),
+      printed('10:00:03', 'c1', `token: ${SECRET}`),
+    ]);
+    expect(text).not.toContain(SECRET);
+    expect(text).toMatch(/person says\nUse .+ for it\n/);
+    expect(text).toContain('--- result\n');
   });
 
   it('names the steps that the agent wrote down, with what is still open', async () => {

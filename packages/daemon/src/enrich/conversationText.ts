@@ -1,5 +1,6 @@
 import { setImmediate as othersFirst } from 'node:timers/promises';
 import { contentText, promptIn } from '@salidium/adapter-claude-code';
+import { createRedactor } from '@salidium/core';
 import type {
   FileChange,
   StoredEvent,
@@ -365,9 +366,16 @@ export async function conversationText(
     else if (isNew(item)) told.push(item);
     await pause();
   }
+  // It was cleaned when it was recorded, which can have been with older rules for secrets.
+  const redactor = createRedactor();
   let part = '';
   for (const [index, { ts, kind, text, result }] of told.entries()) {
-    const body = [text, result].filter(Boolean).join('\n').replace(ITEM_LINE, ' ');
+    const clean: string[] = [];
+    for (const one of [text, result]) {
+      if (one) clean.push(redactor.redact(one).text);
+      await pause();
+    }
+    const body = clean.join('\n').replace(ITEM_LINE, ' ');
     part += `${index > 0 ? '\n' : ''}[${index + 1}] ${ts.slice(11, 19)} ${kind}\n${body}\n`;
     if (part.length >= PART_CHARS) {
       await write(part);
