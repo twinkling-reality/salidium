@@ -425,7 +425,7 @@ test can stand beside an exit code of 0 that a pipe gave.
 `packages/core/src/redaction/hidingWins.test.ts` asks this of made-up commands.
 A line in which a shell complains of a line of a sensitive file (`.env: line 3: x: command not found`,
 as `source .env` prints it) keeps only such words in every output, also in that of the step around the
-command and of a command in the background.
+command and of a command in the background. The original record of such a line is withheld.
 
 A tool of another server that runs commands is read by its arguments `command`, `cmd`, `args`, `input`,
 `script` and `code`; a command with a list of its arguments is read as one. When one of them prints or
