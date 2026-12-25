@@ -18,6 +18,8 @@ const OWN_PAUSE = 1_000;
 const OTHERS_PAUSE = 10_000;
 /** The daemon makes a page at most so often, so what came last may not be in its answer yet. */
 const ONCE_MORE = 4_000;
+/** After an error it is asked again at the latest after so long, until the daemon answers. */
+const AFTER_ERROR = 10_000;
 
 /**
  * Asks at once, or when the pause since the last time is over. After the last sign it asks once
@@ -156,6 +158,7 @@ export function useSessionPage(id: string, main: RefObject<HTMLElement | null>, 
         const gone = what.kind === 'not-found';
         if (!gone || !known.current.page) {
           setError((last) => (gone && last?.kind === 'deleted' ? last : what));
+          if (what.kind === 'failed' || what.kind === 'unreachable') paced.sign(AFTER_ERROR);
           return;
         }
         known.current = {};

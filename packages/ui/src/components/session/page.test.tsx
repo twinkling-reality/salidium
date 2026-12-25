@@ -13,6 +13,7 @@ import {
 import { act, useRef, useState } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../../api/client.ts';
 import type { PageClient } from '../../api/pageClient.ts';
 import { useAppStore } from '../../store/appStore.ts';
 import { mountWithMiniDom } from '../../testing/miniDom.ts';
@@ -151,6 +152,9 @@ describe('a paired device', () => {
       expect(shown.findButtonByText(press), press).toBeUndefined();
     expect(textOf(shown.html())).toContain(LABELS.keyMove);
     expect(textOf(shown.html())).not.toContain(LABELS.keyAway);
+    const [recorded = '', ...others] = say.help(false);
+    expect(textOf(shown.html())).toContain(recorded);
+    for (const other of others) expect(textOf(shown.html())).not.toContain(other);
     await shown.unmount();
   });
 });
@@ -475,6 +479,37 @@ describe('the lines of a file', () => {
   });
 });
 
+describe('an open page that could not be renewed', () => {
+  it('says so over what it knew last', async () => {
+    const { page } = examplePages.passed;
+    const shown = await openPages(address(page), [examplePages.passed]);
+    const asked = vi.fn(async () => new Response(null, { status: 500 }));
+    vi.stubGlobal('fetch', asked);
+    await act(async () => {
+      useAppStore.setState({ listConnection: 'open' });
+      await vi.waitFor(() => expect(asked).toHaveBeenCalled());
+    });
+    expect(textOf(shown.html())).toContain(say.notDone('page', 'error'));
+    expect(textOf(shown.html())).toContain(say.recorded(page));
+    // Without a connection there is one word about it, and not two.
+    await act(async () => useAppStore.setState({ listConnection: 'reconnecting' }));
+    expect(textOf(shown.html())).toContain(say.offline());
+    expect(textOf(shown.html())).not.toContain(say.notDone('page', 'error'));
+    await shown.unmount();
+  });
+
+  it('says it also where the list could not be renewed', async () => {
+    const shown = await openPages('#/next', [examplePages.passed]);
+    await act(async () =>
+      useAppStore.setState({ daemonError: { message: '500', unreachable: false } }),
+    );
+    expect(textOf(shown.html())).toContain(say.notDone('page', 'error'));
+    await act(async () => useAppStore.setState({ daemonError: undefined }));
+    expect(textOf(shown.html())).not.toContain(say.notDone('page', 'error'));
+    await shown.unmount();
+  });
+});
+
 describe('a session that is deleted while its page is open', () => {
   it('says so, also when the page is asked for once more', async () => {
     const examples: ExamplePage[] = [examplePages.passed];
@@ -635,6 +670,28 @@ describe('the question to another agent', () => {
     expect(await press({ ...examplePages.passed, page: busy }, LABELS.ask)).toBe(false);
   });
 
+  it('says when it did not get through, and the same for its stop', async () => {
+    const { passed, looking } = examplePages;
+    for (const [example, name, what] of [
+      [passed, LABELS.ask, 'ask'],
+      [looking, LABELS.stop, 'stop'],
+    ] as const)
+      for (const [status, why] of [
+        [500, 'error'],
+        [404, 'gone'],
+      ] as const) {
+        const shown = await openPages(address(example.page), [example], {
+          other: (path) =>
+            path.endsWith('/another-agent') ? new Response(null, { status }) : undefined,
+        });
+        await act(async () => shown.findButtonByText(name)?.dispatchClick());
+        expect(textOf(shown.html())).toContain(say.notDone(what, why));
+        // It can be pressed again.
+        expect(shown.findButtonByText(name), name).toBeDefined();
+        await shown.unmount();
+      }
+  });
+
   it('can be stopped as long as it is about this session, also at its next request', async () => {
     const { page } = examplePages.passed;
     const busy = { can: 'start' as const, because: 'busy' as const };
@@ -742,9 +799,11 @@ describe('an open page', () => {
   async function opened() {
     const { page } = examplePages.atWork;
     const have: Array<string | undefined> = [];
+    const daemon = { fails: false };
     const client = {
       page: async (_: string, version?: string) => {
         have.push(version);
+        if (daemon.fails) throw new ApiError('request failed: 500', 500);
         return version ? undefined : page;
       },
     } as unknown as PageClient;
@@ -753,7 +812,8 @@ describe('an open page', () => {
     const Shown = () => {
       const [now, set] = useState(Date.parse(page.last ?? ''));
       setNow = set;
-      return useSessionPage(page.id, useRef(null), now).page?.state;
+      const { page: seen, error } = useSessionPage(page.id, useRef(null), now);
+      return `${seen?.state} ${error?.kind}`;
     };
     const shown = await mountWithMiniDom(
       <AroundPages value={around}>
@@ -762,13 +822,31 @@ describe('an open page', () => {
     );
     const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
     const later = (ms: number) => act(async () => setNow(Date.parse(page.last ?? '') + ms));
-    return { page, have, shown, wait, later };
+    return { page, have, daemon, shown, wait, later };
   }
 
   it('is asked for once more at once, because the daemon can have kept it for a moment', async () => {
     const { page, have, shown, wait } = await opened();
     await wait(100);
     expect(have).toEqual([undefined, page.version]);
+    await shown.unmount();
+  });
+
+  it('is asked for again when the daemon failed, and keeps what it knew', async () => {
+    const { have, daemon, shown, wait } = await opened();
+    daemon.fails = true;
+    await wait(100);
+    expect(shown.html()).toContain('works failed');
+    await wait(60_000);
+    expect(shown.html()).toContain('works failed');
+    // After four and after ten seconds in turn: not more often than the daemon can bear.
+    expect(have.length).toBeLessThanOrEqual(12);
+    daemon.fails = false;
+    await wait(10_000);
+    expect(shown.html()).toContain('works undefined');
+    const before = have.length;
+    await wait(60_000);
+    expect(have.length).toBeLessThanOrEqual(before + 1);
     await shown.unmount();
   });
 

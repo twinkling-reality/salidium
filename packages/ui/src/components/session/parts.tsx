@@ -21,7 +21,7 @@ export const say = wordsIn(undefined, Date.now());
 export function notDone(what: NotDone, error: unknown): string {
   const status = error instanceof ApiError ? error.status : undefined;
   // A part of a page or a search can be missing while the session is there.
-  const isGone = status === 404 && (what === 'archive' || what === 'restore');
+  const isGone = status === 404 && what !== 'part' && what !== 'search';
   return say.notDone(what, status === 0 ? 'offline' : isGone ? 'gone' : 'error');
 }
 

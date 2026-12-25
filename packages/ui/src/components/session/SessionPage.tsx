@@ -153,10 +153,11 @@ function Rest({
 /** What the page is, until the person has read it once. */
 function Help({ names }: { names: boolean }) {
   const { helpClosed, closeHelp } = usePageMemory();
+  const paired = useAppStore((s) => s.authRealm === 'companion-readonly');
   if (helpClosed) return null;
   return (
     <p className="sp-help">
-      {say.help(names).join(' ')}{' '}
+      {say.help(names, !paired).join(' ')}{' '}
       <button type="button" className="sp-press" onClick={closeHelp}>
         {LABELS.close}
       </button>
@@ -330,7 +331,7 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
         >
           {LABELS.skip}
         </button>
-        <Bar title={title} outdated={error?.kind === 'format'}>
+        <Bar title={title} failed={page || error?.kind === 'format' ? error?.kind : undefined}>
           <More id={id} page={page} title={head?.name} leave={() => goTo(after.current)} />
           {canPutAway && (
             <button type="button" onClick={press}>

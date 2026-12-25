@@ -4,22 +4,34 @@ import { usePublishedHeight } from '../../lib/usePublishedHeight.ts';
 import { useAppStore } from '../../store/appStore.ts';
 import { BrandMark } from '../Brand.tsx';
 import { say, useAround } from './parts.tsx';
+import type { Failed } from './useSessionPage.ts';
+
+/** Why what stands below may not be what the daemon knows now. */
+function useBehind(failed: Failed['kind'] | undefined): string | undefined {
+  const connection = useAppStore((s) => s.listConnection);
+  const list = useAppStore((s) => s.daemonError);
+  // The daemon answers in a form that this window does not know.
+  if (failed === 'format') return say.outdated();
+  if (connection === 'reconnecting' || connection === 'closed') return say.offline();
+  if (!failed && !list) return undefined;
+  const silent = failed ? failed === 'unreachable' : list?.unreachable;
+  return say.notDone('page', silent ? 'offline' : 'error');
+}
 
 /** The bar over the pages: the way to the list, what stands here, and its presses. */
 export function Bar({
   title,
-  outdated = false,
+  failed,
   children,
 }: {
   title?: string;
-  /** The daemon answers in a form that this window does not know. */
-  outdated?: boolean;
+  /** What went wrong when the page below was asked for once more. */
+  failed?: Failed['kind'];
   children: ReactNode;
 }) {
   const { to } = useAround();
   const paired = useAppStore((s) => s.authRealm === 'companion-readonly');
-  const connection = useAppStore((s) => s.listConnection);
-  const lost = connection === 'reconnecting' || connection === 'closed';
+  const behind = useBehind(failed);
   return (
     <header className="sp-bar" ref={usePublishedHeight('--topbar-space')}>
       <div>
@@ -35,10 +47,10 @@ export function Bar({
         )}
         <nav aria-label={LABELS.bar}>{children}</nav>
       </div>
-      {(outdated || lost) && (
+      {behind && (
         <div className="sp-lost" role="status">
-          {outdated ? say.outdated() : say.offline()}
-          {outdated && (
+          {behind}
+          {failed === 'format' && (
             <button type="button" className="sp-press" onClick={() => window.location.reload()}>
               {LABELS.reload}
             </button>

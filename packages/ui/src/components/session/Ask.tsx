@@ -1,9 +1,9 @@
-import { LABELS } from '@salidium/core/facts';
+import { LABELS, type NotDone } from '@salidium/core/facts';
 import type { PageTurn, SessionPage } from '@salidium/protocol';
 import { useMemo, useState } from 'react';
 import type { PageClient } from '../../api/pageClient.ts';
 import { Parts, read } from './Answer.tsx';
-import { CopyPress, say, useAround, Who } from './parts.tsx';
+import { CopyPress, notDone, say, useAround, Who } from './parts.tsx';
 import { Quoting, quotesOf, written } from './Quoted.tsx';
 
 /** All requests with their whole words: the question carries them when no file holds the conversation. */
@@ -42,7 +42,7 @@ function Heard({ page, turn }: { page: SessionPage; turn: PageTurn }) {
  * be copied.
  */
 export function Ask({ page, again }: { page: SessionPage; again: () => void }) {
-  const { client } = useAround();
+  const { client, tell } = useAround();
   /** The version of the page on which it was pressed: until another one comes, it is being asked. */
   const [pressed, setPressed] = useState<string>();
   const turn = page.turns.at(-1);
@@ -50,15 +50,16 @@ export function Ask({ page, again }: { page: SessionPage; again: () => void }) {
   const still = say.stillLooking(page);
   if (!turn || (!turn.heard && ask.can === 'none' && !still)) return null;
   const looking = ask.state === 'looking' || pressed === page.version;
+  const failed = (what: NotDone) => (error: unknown) => {
+    setPressed(undefined);
+    tell({ text: notDone(what, error) });
+  };
   const start = () => {
     setPressed(page.version);
-    client.askAnother(page.id).then(
-      (because) => {
-        if (because) setPressed(undefined);
-        again();
-      },
-      () => setPressed(undefined),
-    );
+    client.askAnother(page.id).then((because) => {
+      if (because) setPressed(undefined);
+      again();
+    }, failed('ask'));
   };
   const busy = say.busy(page);
   const stop = (
@@ -67,7 +68,7 @@ export function Ask({ page, again }: { page: SessionPage; again: () => void }) {
       className="sp-btn"
       onClick={() => {
         setPressed(undefined);
-        client.stopAsking(page.id).then(again, () => undefined);
+        client.stopAsking(page.id).then(again, failed('stop'));
       }}
     >
       {LABELS.stop}
