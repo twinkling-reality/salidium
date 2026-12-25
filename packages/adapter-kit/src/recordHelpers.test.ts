@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  excerpt,
   normalizeProviderTimestamp,
   parseMarkdownPlan,
   pathArgumentMetadata,
@@ -27,6 +28,40 @@ describe('normalizeProviderTimestamp', () => {
     ]) {
       expect(normalizeProviderTimestamp(value), String(value)).toBeUndefined();
     }
+  });
+});
+
+describe('excerpt', () => {
+  const words = (text: string) => text.split(/\s+/);
+  const filled = (letters: number) => 'lorem ipsum dolor '.repeat(700).slice(0, letters);
+
+  it('cuts no word in two, because nobody knows half a secret for one', () => {
+    const secret = `ghp_${'a1B2'.repeat(9)}`;
+    for (let shift = 0; shift < 60; shift++) {
+      const side = filled(5950 + shift);
+      const text = `${side} ${secret} ${filled(4000)} ${secret} ${side}`;
+      const { text: kept } = excerpt(text);
+      const whole = new Set(words(text));
+      const [head = '', omitted, tail = ''] = kept.split(
+        /\n… \[(\d+) chars omitted by Salidium\] …\n/,
+      );
+      expect(words(`${head} ${tail}`).filter((word) => !whole.has(word))).toEqual([]);
+      expect(head.length + Number(omitted) + tail.length).toBe(text.length);
+    }
+  });
+
+  it('cuts between two lines when one ends near, so a value keeps its name', () => {
+    const text = `${filled(5990)}\npassword: one two\n${filled(3000)}\npassword: three four\n${filled(5990)}`;
+    expect(excerpt(text).text).toBe(
+      `${filled(5990)}\n… [${text.length - 2 * 5990} chars omitted by Salidium] …\n${filled(5990)}`,
+    );
+  });
+
+  it('cuts at the limit where there is no blank', () => {
+    const { text } = excerpt('x'.repeat(20_000));
+    expect(text).toBe(
+      `${'x'.repeat(6000)}\n… [8000 chars omitted by Salidium] …\n${'x'.repeat(6000)}`,
+    );
   });
 });
 

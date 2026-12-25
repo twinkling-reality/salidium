@@ -23,16 +23,40 @@ export function normalizeProviderTimestamp(value: unknown): string | undefined {
   return CanonicalTimestampSchema.safeParse(normalized).success ? normalized : undefined;
 }
 
-/** Head + tail excerpt that always preserves the tail (test summaries live there). */
+/** How far a cut moves to stand between two lines, or else between two words. */
+const CUT_REACH = 500;
+
+/** Where a line ends at or before `at`, or else a word. `at` itself where neither is near. */
+function endBefore(text: string, at: number): number {
+  const from = Math.max(0, at - CUT_REACH);
+  const near = text.slice(from, at + 1);
+  const line = near.lastIndexOf('\n');
+  const end = line >= 0 ? line : near.search(/\s\S*$/);
+  return end >= 0 ? from + end : at;
+}
+
+/** Where a line begins at or after `at`, or else a word. `at` itself where neither is near. */
+function beginAfter(text: string, at: number): number {
+  const near = text.slice(at - 1, at + CUT_REACH);
+  const line = near.indexOf('\n');
+  const end = line >= 0 ? line : near.search(/\s/);
+  return end >= 0 ? at + end : at;
+}
+
+/**
+ * Head + tail excerpt that always preserves the tail (test summaries live there). What is cut here is
+ * searched for secrets only afterwards, and half a secret is not known as one. So no word is cut in
+ * two, and no line where one ends near, because a password is known by the name in front of it.
+ */
 export function excerpt(
   text: string,
   headChars = 6000,
   tailChars = 6000,
 ): { text: string; truncated: boolean } {
   if (text.length <= headChars + tailChars) return { text, truncated: false };
-  const head = text.slice(0, headChars);
-  const tail = text.slice(text.length - tailChars);
-  const omitted = text.length - headChars - tailChars;
+  const head = text.slice(0, endBefore(text, headChars));
+  const tail = text.slice(beginAfter(text, text.length - tailChars));
+  const omitted = text.length - head.length - tail.length;
   return { text: `${head}\n… [${omitted} chars omitted by Salidium] …\n${tail}`, truncated: true };
 }
 
