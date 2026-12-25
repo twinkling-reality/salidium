@@ -1600,6 +1600,32 @@ describe('the branch', () => {
     });
   });
 
+  it('is not told of a run whose command came back to the only one that the record names', () => {
+    const there = `git checkout main && ${first}; git checkout fix`;
+    const long = `cat > notes.txt <<'END'\n${'a line\n'.repeat(250)}END\n`;
+    for (const command of [there, `${long}${there}`]) {
+      const found = branches((b) => [now(b, '1', 'fix'), test(b, 'c1', command)]);
+      expect(found).toEqual({ branch: 'fix', switched: true, runs: { [first]: undefined } });
+    }
+  });
+
+  it.each<[before: string, goes: boolean]>([
+    ...[
+      ...['git checkout main', 'git checkout -b fix/a.b', 'git -C . checkout -q v1.0'],
+      ...['git checkout main --', 'git --no-pager switch release/0.10', 'gh pr checkout 12'],
+    ].map((before): [string, boolean] => [before, true]),
+    ...[
+      ...['git checkout .', 'git checkout src/a.ts', 'git checkout HEAD -- src/a.ts'],
+      ...['git log --grep checkout', 'git commit -am "Now switch to it"', 'git restore a.ts'],
+    ].map((before): [string, boolean] => [before, false]),
+  ])('is told of a run behind a command that takes only files: %s', (before, goes) => {
+    const { runs } = branches((b) => [
+      ...[now(b, '1', 'main'), test(b, 'c1', second), now(b, '2', 'fix')],
+      test(b, 'c2', `${before} && ${first}`),
+    ]);
+    expect(runs).toEqual({ [first]: goes ? undefined : 'fix', [second]: 'main' });
+  });
+
   it('is not told of a run by another agent, which may have gone to one of its own', () => {
     const { runs } = branches((b) => [
       ...[now(b, '1', 'main'), now(b, '2', 'later')],

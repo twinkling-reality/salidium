@@ -5,6 +5,7 @@ import {
   PAGE_FORMAT,
   type PageMore,
   type PageTurn,
+  type Run,
   type SessionPage,
   type State,
   type Waits,
@@ -315,31 +316,37 @@ function factsOf(from: Read, size: Size): Facts {
   };
 }
 
-/** A command that goes to another branch itself. With `--` it only takes files from there. */
+/** A command that goes to another branch itself. Before a file, `.` or `-- <file>` it takes only files. */
 const GOES_TO_BRANCH =
-  /\bgit\s(?:[^;&|\n]{0,200}\s)?(?:checkout|switch)(?![^;&|\n]{0,200}\s--\s)\s|\bgh\s+pr\s+checkout\b/;
+  /\bgit(?:\s+-\S+(?:\s+[^\s-]\S*)?){0,8}\s+(?:switch|checkout(?!\s+(?:\.|\S+\.[a-z]\w{0,4})(?:\s|$))(?!\s(?:[^;&|\n]{0,200}\s)?--\s+[^\s;&|]))\s|\bgh\s+pr\s+checkout\s/i;
 
 /**
  * The branch at the end. When the session was on several, each run gets the one on which it began.
  * Not when it was changed in that time: nobody knows whether that was before the check.
  */
 function onBranches(
-  { state, around: { branches = [] } }: Read,
+  { state, around }: Read,
   facts: Facts,
 ): Pick<SessionPage, 'branch' | 'switched' | 'facts'> {
+  const { branches = [] } = around;
   const last = state.worktree?.branch ?? state.gitBranch ?? state.git.branch;
   // So Claude Code names a detached head, which is on no branch.
   const on = (name?: string) => (name && name !== 'HEAD' ? { branch: name } : {});
   const others = [...branches.map(({ name }) => name), state.git.atStart?.branch];
-  if (!others.some((name) => name && name !== last)) return { ...on(last), facts };
+  const callOf = ({ step = '' }: Run) => state.activities[step];
+  // One that comes back in the same command leaves no other name in the record.
+  const went = facts.runs.filter((run) => {
+    const call = callOf(run);
+    return call && GOES_TO_BRANCH.test(commandOf(call, around) ?? '');
+  });
+  if (!went.length && !others.some((name) => name && name !== last)) return { ...on(last), facts };
   const runs = facts.runs.map((run) => {
-    const call = state.activities[run.step ?? ''];
+    const call = callOf(run);
     const one = call && branches.findLast(({ from }) => from <= call.startedAt);
     const isKnown = one?.left || (one === branches.at(-1) && one?.name === last);
     const wentOn =
-      call &&
-      ((call.input.kind === 'command' && GOES_TO_BRANCH.test(call.input.command)) ||
-        branches.some(({ from }) => from > call.startedAt && from <= (call.endedAt ?? from)));
+      went.includes(run) ||
+      branches.some(({ from }) => call && from > call.startedAt && from <= (call.endedAt ?? from));
     // To which one another agent went by itself does not stand in the entries of this one.
     return isKnown && !wentOn && !call?.agentId ? { ...run, ...on(one?.name) } : run;
   });
