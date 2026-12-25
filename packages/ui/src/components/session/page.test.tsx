@@ -708,6 +708,30 @@ describe('a session that is deleted while its page is open', () => {
 });
 
 // The list holds the newest sessions only. The search finds the older ones, too.
+describe('the menu', () => {
+  it('says what a press does now, and whether the keys are on', async () => {
+    const shown = await openPages(address(examplePages.talk.page), [examplePages.talk]);
+    /** What stands behind More, and what of it is on. */
+    const behindMore = async (set: Partial<ReturnType<typeof useAppStore.getState>>) => {
+      await act(async () => useAppStore.setState(set));
+      await act(async () => shown.findButtonByText(LABELS.more)?.dispatchClick());
+      const [menu = ''] = /<div class="sp-menu.*?<\/div>/s.exec(shown.html()) ?? [];
+      await act(async () => shown.findButtonByText(LABELS.more)?.dispatchClick());
+      return { menu: textOf(menu), on: /aria-checked="(\w+)"/.exec(menu)?.[1] };
+    };
+    const light = await behindMore({ theme: 'light', sidebarOpen: true, singleKeyShortcuts: true });
+    expect(light.menu).toContain(LABELS.dark);
+    expect(light.menu).toContain(LABELS.hideList);
+    expect(light.on).toBe('true');
+    const dark = await behindMore({ theme: 'dark', sidebarOpen: false, singleKeyShortcuts: false });
+    expect(dark.menu).toContain(LABELS.light);
+    expect(dark.menu).toContain(LABELS.showList);
+    expect(dark.on).toBe('false');
+    useAppStore.setState({ theme: 'system', sidebarOpen: true, singleKeyShortcuts: true });
+    await shown.unmount();
+  });
+});
+
 describe('a session that the list does not hold', () => {
   it('leads to its newest record, and is deleted only after the question', async () => {
     const { page } = examplePages.passed;

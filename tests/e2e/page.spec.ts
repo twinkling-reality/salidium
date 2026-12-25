@@ -356,7 +356,14 @@ test('More opens, moves with the arrows, copies, and gives the keyboard back', a
   const more = press(page, LABELS.more);
   await more.press('Enter');
   const menu = page.getByRole('menu', { name: LABELS.more });
-  await expect(menu.getByRole('menuitem').first()).toBeFocused();
+  // The arrows lead through all that this window shows, and back to the first one.
+  const items = menu.locator('[role^="menuitem"]:visible');
+  await expect(items.first()).toBeFocused();
+  const count = await items.count();
+  for (let at = 1; at <= count; at += 1) {
+    await page.keyboard.press('ArrowDown');
+    await expect(items.nth(at % count)).toBeFocused();
+  }
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
   await expect(more).toBeFocused();
@@ -534,11 +541,35 @@ test('j and k go from session to session, e archives, and all three can be switc
   expect(connected).toBe(1);
 
   await expect(main(page)).toContainText(LABELS.keyMove);
+  const shortcuts = page.getByRole('menuitemcheckbox', { name: LABELS.keys });
   await press(page, LABELS.more).click();
-  await page.getByRole('menuitem', { name: LABELS.keys }).click();
+  await expect(shortcuts).toBeChecked();
+  await shortcuts.click();
   await expect(main(page)).not.toContainText(LABELS.keyMove);
   for (const key of ['k', 'e']) await page.keyboard.press(key);
   await isOpen(page, numbers);
+  await press(page, LABELS.more).click();
+  await expect(shortcuts).not.toBeChecked();
+});
+
+test('on a phone nothing speaks of keys', async ({ browser, browserName, daemon }) => {
+  test.skip(browserName === 'firefox', 'it cannot stand for a phone');
+  for (const hasTouch of [true, false]) {
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      hasTouch,
+      isMobile: hasTouch,
+    });
+    const page = await context.newPage();
+    await answerWith(page, daemon, [passed]);
+    await openAddress(page, pageAddress(daemon, passed.page.id));
+    await press(page, LABELS.more).click();
+    const menu = page.getByRole('menu', { name: LABELS.more });
+    await expect(menu.getByRole('menuitem', { name: LABELS.settings })).toBeVisible();
+    await expect(menu.locator('kbd:visible')).toHaveCount(hasTouch ? 0 : 1);
+    await expect(menu.getByRole('menuitemcheckbox')).toHaveCount(hasTouch ? 0 : 1);
+    await context.close();
+  }
 });
 
 test('a key that comes before the next page stands goes on from there and archives nothing', async ({
@@ -690,7 +721,7 @@ test('light and dark change with a press, and words keep their own direction', a
   const ground = () => page.locator('.sp').evaluate((one) => getComputedStyle(one).backgroundColor);
   const before = await ground();
   await press(page, LABELS.more).click();
-  await page.getByRole('menuitem', { name: LABELS.light }).click();
+  await page.getByRole('menuitem', { name: LABELS.dark }).click();
   await expect.poll(ground).not.toBe(before);
 });
 

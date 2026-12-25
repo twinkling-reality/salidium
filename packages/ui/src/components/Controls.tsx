@@ -113,7 +113,11 @@ export function useDismiss(open: boolean, close: () => void) {
     const root = ref.current;
     if (!open || !root) return;
     const menu = root.querySelector<HTMLElement>('[role="menu"]');
-    const items = () => Array.from(menu?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
+    // What this window does not show would swallow the arrow that leads to it.
+    const items = () =>
+      Array.from(menu?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? []).filter(
+        (one) => one.offsetParent !== null,
+      );
     let movedOn = false;
 
     const onDown = (e: PointerEvent) => {

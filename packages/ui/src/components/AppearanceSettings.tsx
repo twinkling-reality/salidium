@@ -11,7 +11,8 @@ import { isDefaultAppearance } from '../store/storagePreferences.ts';
 import { FileLangMark, FileNameLabel } from './FileLangMark.tsx';
 import { Icon, type IconName } from './Icon.tsx';
 
-function useResolvedPolarity(theme: Theme): 'light' | 'dark' {
+/** Light or dark as it is now, also while it follows the system. */
+export function useResolvedPolarity(theme: Theme): 'light' | 'dark' {
   const [osDark, setOsDark] = useState<boolean>(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
     return window.matchMedia('(prefers-color-scheme: dark)').matches;

@@ -216,7 +216,7 @@ test('the keys go through the rows, open one, and stay out of the search field',
 test('no single key does anything once they are turned off', async ({ page, daemon }) => {
   const answers = await openList(page, daemon, summaries);
   await press(page, LABELS.more).click();
-  await page.getByRole('menuitem', { name: LABELS.keys }).click();
+  await page.getByRole('menuitemcheckbox', { name: LABELS.keys }).click();
   await expect(page.locator('.sp-keys')).toHaveCount(0);
   await link(page, passed.page.id).focus();
   await page.keyboard.press('j');
