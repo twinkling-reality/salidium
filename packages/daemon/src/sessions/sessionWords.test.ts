@@ -1,0 +1,279 @@
+import { createInitialState, type RunState, replayEvents } from '@salidium/core';
+import { EventBuilder } from '@salidium/core/testing';
+import type { StoredEvent } from '@salidium/protocol';
+import { describe, expect, it } from 'vitest';
+import { isOnlyAPart, letterAt, piecesOf, sessionWords } from './sessionWords.ts';
+
+const MOST = 60 * 1024;
+
+type Happened = (b: EventBuilder) => Array<StoredEvent | StoredEvent[]>;
+
+/** The state of a session in which this happened, as it is read from its stored events. */
+function stateOf(happened: Happened): RunState {
+  const b = new EventBuilder();
+  const [provider, providerSessionId] = ['claude-code' as const, 'test-session'];
+  const state = createInitialState({ sessionId: b.sessionId, provider, providerSessionId });
+  return replayEvents(state, [b.sessionStarted(), ...happened(b)].flat()).state;
+}
+const wordsOf = (happened: Happened): string => sessionWords(stateOf(happened)).words;
+const listed = (words: string): string[] =>
+  piecesOf(words).map(({ in: part, text }) => `${part}: ${text}`);
+
+describe('the words of a session', () => {
+  it('stand by their parts, what a person remembers first, and the newest first in each', () => {
+    const words = wordsOf((b) => [
+      b.turnStarted('Round the cents.\n\nThe total is wrong by one.'),
+      b.toolCalled('r1', 'Read', { kind: 'fileRead', path: '/repo/app/README.md' }),
+      b.toolFailed('r1', 'Read', 'No such file'),
+      b.toolCalled('g1', 'Grep', { kind: 'search', query: 'sum', path: '/repo/app/src' }),
+      b.edit('e1', '/repo/app/src/total.ts', 1, 1, [' const sum = 3;', '-return sum;', '+done;']),
+      b.command('c1', 'pnpm test', '1 \u001b[31mfail\u001b[1med\u001b[0m: total', {
+        exitCode: 1,
+        description: 'Run tests',
+      }),
+      b.turnEnded('The total is **rounded**.'),
+      b.turnStarted('Write it down.'),
+      b.raw({ id: 'added', kind: 'turn.started', prompt: 'And the tax too.' }),
+      b.subagentStarted('a1', 'Explore', 'Look for other sums'),
+      b.subagentEnded('a1', 'Two more sums in cart.ts.'),
+      b.toolCalled('q1', 'AskUserQuestion', { kind: 'question', questions: ['Which log?'] }),
+      b.toolCompleted('q1', 'AskUserQuestion', { kind: 'generic', excerpt: 'The changelog.' }),
+      b.edit('e2', '/repo/app/CHANGELOG.md', 1, 0, ['+Totals are rounded.']),
+      b.message('Written, and the tax is next.'),
+    ]);
+    expect(listed(words)).toEqual([
+      'request: And the tax too.',
+      'request: Write it down.',
+      'request: Round the cents. The total is wrong by one.',
+      'answer: Written, and the tax is next.',
+      'answer: Which log?',
+      'answer: The total is **rounded**.',
+      'file: /repo/app/CHANGELOG.md',
+      'file: /repo/app/src/total.ts',
+      'file: /repo/app/README.md',
+      'command: pnpm test',
+      'command: Run tests',
+      'command: sum',
+      'command: /repo/app/src',
+      'line: Totals are rounded.',
+      'line: return sum;',
+      'line: done;',
+      'printed: 1 failed: total',
+      'printed: Two more sums in cart.ts.',
+      'printed: The changelog.',
+      'printed: No such file',
+    ]);
+    expect(isOnlyAPart(words)).toBe(false);
+  });
+
+  it('carry the number of the entry they were made of', () => {
+    const state = stateOf((b) => [b.turnStarted('One'), b.turnEnded('Two')]);
+    expect(sessionWords(state).seq).toBe(2);
+  });
+
+  it('hold a text once, in the part where a person looks first', () => {
+    const words = wordsOf((b) => [
+      b.turnStarted('pnpm test'),
+      Array.from({ length: 30 }, (_, i) => b.command(`c${i}`, 'pnpm test', 'waiting')).flat(),
+    ]);
+    expect(listed(words)).toEqual(['request: pnpm test', 'printed: waiting']);
+  });
+
+  it('are nothing for a session in which nothing happened yet', () => {
+    const words = wordsOf(() => []);
+    expect(piecesOf(words)).toEqual([]);
+    expect(isOnlyAPart(words)).toBe(false);
+    expect(piecesOf('')).toEqual([]);
+  });
+
+  it('are neither marks nor titles that Salidium wrote', () => {
+    const words = wordsOf((b) => [
+      b.turnStarted('The beginning\n… [812 chars omitted by Salidium] …\nand the end'),
+      b.toolCalled('r1', 'Read', { kind: 'fileRead', path: '/repo/app/a.ts' }, 'Read ~/a.ts'),
+      b.command('c1', 'cat > .env <<EOF\nWORD=mango\nEOF\necho written', 'written'),
+    ]);
+    expect(listed(words)).toEqual([
+      'request: The beginning',
+      'request: and the end',
+      'file: /repo/app/.env',
+      'file: /repo/app/a.ts',
+      'command: cat > .env <<EOF',
+      'command: EOF echo written',
+      'printed: written',
+    ]);
+    expect(isOnlyAPart(words)).toBe(true);
+  });
+
+  it('survive the signs that part them in a recorded text', () => {
+    const text = 'a\u0000b\tc\u000bd\fe\r\nf\u2028g\ud83dh';
+    const words = wordsOf((b) => [b.turnStarted(text), b.turnEnded('\u000b\fThe end')]);
+    expect(listed(words)).toEqual(['request: a b c d e f g h', 'answer: The end']);
+    expect(isOnlyAPart(words)).toBe(false);
+  });
+});
+
+describe('a session of which only a part is kept', () => {
+  const LEFT_OUT = '… [812 chars omitted by Salidium] …';
+  const lines = ['-a', '+b'];
+  const cases: Array<[why: string, only: boolean, Happened]> = [
+    ['everything in it is short', false, (b) => [b.edit('e', '/a.ts', 1, 1, lines)]],
+    ['the middle of a request is left out', true, (b) => [b.turnStarted(`a\n${LEFT_OUT}\nb`)]],
+    ['something is withheld', true, (b) => [b.command('c', 'cat .env', 'W=1')]],
+    ['a result came without its call', true, (b) => b.command('c', 'ls', 'a.ts').slice(1)],
+    ['an output is longer', true, (b) => [b.command('c', 'ls', 'word '.repeat(100))]],
+    ['a command is longer', true, (b) => [b.command('c', 'echo '.repeat(400), '')]],
+    ['a line is longer', true, (b) => [b.edit('e', '/a.ts', 1, 0, [`+${'word '.repeat(300)}`])]],
+    [
+      'a file was changed twice',
+      true,
+      (b) => [b.edit('e', '/a.ts', 1, 1, lines), b.edit('f', '/a.ts', 1, 0, ['+c'])],
+    ],
+    [
+      'a file was written whole',
+      true,
+      (b) => [
+        b.toolCalled('w', 'Write', { kind: 'fileWrite', path: '/a.ts' }),
+        b.toolCompleted('w', 'Write', {
+          kind: 'fileChanges',
+          changes: [
+            { path: '/a.ts', change: 'add', linesAdded: 9, linesRemoved: 0, applied: true },
+          ],
+        }),
+      ],
+    ],
+    ['a command changed a file', true, (b) => [b.command('c', "sed -i '' s/a/b/ a.ts", '')]],
+    ['there is too much', true, (b) => [b.turnStarted('word '.repeat(20_000)), b.turnEnded('ok')]],
+  ];
+  it.each(cases)('%s: %s', (_, only, happened) => {
+    expect(isOnlyAPart(wordsOf(happened))).toBe(only);
+  });
+});
+
+describe('the room for the words of a session', () => {
+  it.each(['a', 'ü', '\u5b57', '👍🏽', '👨‍👩‍👧‍👦', 'e\u0301', 'word '])(
+    'ends between two letters: %s',
+    (letter) => {
+      const words = wordsOf((b) => [b.turnStarted(letter.repeat(200_000 / letter.length))]);
+      const [kept, ...others] = piecesOf(words);
+      expect(others).toEqual([]);
+      expect(kept?.text.replaceAll(letter.trim(), '').trim()).toBe('');
+      expect(Buffer.byteLength(words)).toBeLessThanOrEqual(MOST);
+      expect(Buffer.byteLength(words)).toBeGreaterThan(MOST - 100);
+    },
+  );
+
+  it('is given first to what a person remembers first, and to the newest', () => {
+    const words = wordsOf((b) =>
+      Array.from({ length: 200 }, (_, i) => [
+        b.turnStarted(`Request ${i}`),
+        b.edit(`e${i}`, `/repo/app/${i}.ts`, 1, 0, [`+line ${i}`]),
+        b.command(`c${i}`, `echo ${i} ${'\u9577\u3044 '.repeat(150)}`, `printed ${i}`),
+        b.turnEnded(`Answer ${i}`),
+      ]).flat(),
+    );
+    const counted = Map.groupBy(piecesOf(words), (piece) => piece.in);
+    expect(counted.get('request')).toHaveLength(200);
+    expect(counted.get('answer')).toHaveLength(200);
+    expect(counted.get('file')).toHaveLength(200);
+    expect(counted.get('command')?.length).toBeLessThan(100);
+    expect(counted.get('command')?.[0]?.text).toMatch(/^echo 199 /);
+    expect([counted.get('line'), counted.get('printed')]).toEqual([undefined, undefined]);
+    expect(Buffer.byteLength(words)).toBeLessThanOrEqual(MOST);
+    expect(isOnlyAPart(words)).toBe(true);
+  });
+
+  it('holds the beginning of a line of two hundred thousand letters, and what follows it', () => {
+    const packed = 'function(a,b){return}'.repeat(10_000);
+    const words = wordsOf((b) => [b.edit('e1', '/repo/app/a.js', 2, 0, [`+${packed}`, '+next'])]);
+    const lines = piecesOf(words).filter((piece) => piece.in === 'line');
+    expect(lines.map(({ text }) => text)).toEqual([`${packed.slice(0, 1_000)}…`, 'next']);
+  });
+
+  it('is not filled by lines without end: they are not all read', () => {
+    let read = 0;
+    const lines = new Proxy(Array<string>(500_000).fill('+0,0'), {
+      get(target, key) {
+        read += 1;
+        return Reflect.get(target, key);
+      },
+    });
+    const state = stateOf((b) => [b.edit('e1', '/repo/app/a.csv', 500_000, 0, ['+0,0'])]);
+    const hunk = state.files['/repo/app/a.csv']?.lastHunks?.[0];
+    if (hunk) hunk.lines = lines;
+    expect(listed(sessionWords(state).words)).toEqual(['file: /repo/app/a.csv', 'line: 0,0']);
+    expect(read).toBeLessThan(100_000);
+  });
+});
+
+describe('what Salidium withholds', () => {
+  const KEY = `sk-ant-api03-${'aB3dE5gH7jK9mN1pQ3rS5tU7vW9xY1zA3bC5dE7f'.repeat(2)}G9hJ1kL3mN5pAA`;
+  const PEM = 'MIIEpAIBAAKCAQEA04up8hoqzS1+APIB0RhjXyObwHQnOzhAk5Bd7mhkSbPkyhP1';
+  const long = `${'echo step; '.repeat(150)}cat .env`;
+
+  /** Each of them stands in a state that an older Salidium, which knew fewer rules, has recorded. */
+  const cases: Array<[where: string, secret: string, Happened]> = [
+    ['in a request', KEY, (b) => [b.turnStarted(`Use ${KEY} for it`)]],
+    ['in an answer', KEY, (b) => [b.turnStarted('Go'), b.turnEnded(`I used ${KEY} for it`)]],
+    ['in a command', KEY, (b) => [b.command('c', `curl -H "x-api-key: ${KEY}" a.test`, '')]],
+    ['in what it is for', KEY, (b) => [b.command('c', 'ls', '', { description: `Try ${KEY}` })]],
+    ['in an output', KEY, (b) => [b.command('c', 'node a.js', `key: ${KEY}`)]],
+    ['in an error', KEY, (b) => [b.turnStarted('Go'), b.turnEnded('', 'failed', `Bad ${KEY}`)]],
+    ['in a changed line', KEY, (b) => [b.edit('e', '/repo/app/a.ts', 1, 0, [`+key = "${KEY}"`])]],
+    [
+      'over some lines',
+      PEM,
+      (b) => [
+        b.edit('e', '/repo/app/a.ts', 3, 0, ['+-----BEGIN RSA PRIVATE KEY-----', `+${PEM}`, '+x']),
+      ],
+    ],
+    ['in a file that holds secrets', 'mango', (b) => [b.edit('e', '/r/.env', 1, 0, ['+W=mango'])]],
+    ['written into such a file', 'mango', (b) => [b.command('c', "echo 'mango' > .env", '')]],
+    ['printed from such a file', 'mango', (b) => [b.command('c', 'cat .env', 'W=mango')]],
+    [
+      'printed as an error',
+      'mango',
+      (b) => [
+        b.toolCalled('c', 'Bash', { kind: 'command', command: 'cat .env; exit 1' }),
+        b.toolFailed('c', 'Bash', 'W=mango', 1),
+      ],
+    ],
+    [
+      'found in such a file',
+      'mango',
+      (b) => [
+        b.toolCalled('g', 'Grep', { kind: 'search', query: 'W', path: '/repo/app/.env' }),
+        b.toolCompleted('g', 'Grep', { kind: 'generic', excerpt: 'W=mango' }),
+      ],
+    ],
+    ['printed by a command that was cut', 'mango', (b) => [b.command('c', long, 'W=mango')]],
+    [
+      'printed by nobody knows what',
+      'mango',
+      (b) => b.command('c', 'cat .env', 'W=mango').slice(1),
+    ],
+    [
+      'written by a command that was cut',
+      'mango',
+      (b) => [b.command('c', `cat > .env <<'EOF'\nW=mango\n${'V=1\n'.repeat(500)}EOF`, '')],
+    ],
+  ];
+  it.each(cases)('is no word of a session: %s', (_, secret, happened) => {
+    const state = stateOf((b) => [b.turnStarted('Begin'), ...happened(b)]);
+    expect(JSON.stringify(state)).toContain(secret.slice(-9));
+    const { words } = sessionWords(state);
+    expect(words).toContain('Begin');
+    expect(words).not.toContain(secret.slice(-9));
+    expect(words).not.toContain(secret.slice(0, 20).slice(-9));
+  });
+});
+
+describe('letterAt', () => {
+  it('gives the whole letter around a place, and the end behind the last one', () => {
+    const text = 'a👨‍👩‍👧‍👦e\u0301';
+    const family = text.length - 3;
+    for (let at = 1; at <= family; at += 1)
+      expect(letterAt(text, at)).toEqual({ index: 1, end: family + 1 });
+    expect(letterAt(text, text.length - 1)).toEqual({ index: family + 1, end: text.length });
+    expect(letterAt(text, text.length)).toEqual({ index: text.length, end: text.length });
+  });
+});
