@@ -183,8 +183,9 @@ export const LABELS = labels as { readonly [name in keyof typeof labels]: Senten
 const CALM = 'I found nothing missing from what you asked for.';
 
 /**
- * Words that not everybody knows. Each is explained only in the forms and beside the words that make its meaning certain. Where
- * another meaning is possible, as in a skipped file or a commit of a database, it stays unexplained.
+ * Words that not everybody knows. Each is explained only in the forms and beside the words that make
+ * its meaning certain. Where another meaning is possible, as in a skipped file or a commit of a
+ * database, it stays unexplained.
  */
 const EXPLAINED: Array<[word: string, forms: string, meaning: string]> = [
   [
@@ -393,7 +394,7 @@ const limitsOf = (run: ShortRun): Limits => {
 };
 
 /** What the interface could not do: put a session away, take it back, search, or load a part. */
-export type NotDone = 'archive' | 'restore' | 'search' | 'part';
+export type NotDone = 'archive' | 'restore' | 'search' | 'part' | 'page' | 'ask' | 'stop';
 
 /**
  * All sentences, for a reader in one time zone. Undefined: the zone of this computer. `now`: when
@@ -1058,12 +1059,16 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       written.approachChange ? s('Abandoned approach') : undefined,
     chosen: ({ written }: SessionPage) =>
       written.approachChange ? s('Approach used instead') : undefined,
-    /** Until the person closes it, then never again. */
-    help: (names: boolean) =>
+    /** Until the person closes it, then never again. A paired device archives nothing. */
+    help: (names: boolean, archives = true) =>
       [
         'Shaded boxes contain what Salidium recorded: commands, their results and changed lines. Text written by you or by an agent names its author.',
         ...(names ? ['Select an underlined file name to see its changed lines.'] : []),
-        '“Archive” only removes a session from your list. It deletes nothing and does not affect the project.',
+        ...(archives
+          ? [
+              '“Archive” only removes a session from your list. It deletes nothing and does not affect the project.',
+            ]
+          : []),
       ].map(s),
     /** The explained words that the answers of a page use. */
     words({ turns }: SessionPage) {
@@ -1241,6 +1246,11 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
         restore: session('restored'),
         search: 'the search was not completed',
         part: 'this part was not loaded',
+        page: 'the page shows the last known state',
+        // The other agent starts and stops on the computer, whether the answer comes back or not.
+        ask:
+          why === 'gone' ? 'no other agent was asked' : 'the other agent may not have been asked',
+        stop: why === 'gone' ? 'there is nothing to stop' : 'the other agent may still be running',
       }[what];
       return s(`${cause}, so ${effect}.`);
     },

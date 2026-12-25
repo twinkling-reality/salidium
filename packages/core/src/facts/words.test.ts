@@ -1311,6 +1311,8 @@ describe('small texts', () => {
   it('tells how to read the page, and of the underlined names only where there are some', () => {
     expect([say.help(true).length, say.help(false).length]).toEqual([3, 2]);
     expect(say.help(true)[1]).toBe('Select an underlined file name to see its changed lines.');
+    // A paired device has no press that archives.
+    expect(say.help(true, false)).toEqual(say.help(true).slice(0, 2));
   });
 
   it('answers a press', () => {
@@ -1319,7 +1321,7 @@ describe('small texts', () => {
     );
     expect(say.notCopied()).toBe('The browser did not allow copying. The text is shown here.');
     expect(
-      (['archive', 'restore', 'search', 'part'] as const).map((what) =>
+      (['archive', 'restore', 'search', 'part', 'ask', 'stop'] as const).map((what) =>
         say.notDone(what, 'offline'),
       ),
     ).toEqual([
@@ -1327,10 +1329,17 @@ describe('small texts', () => {
       'Salidium did not respond, so the session may not have been restored.',
       'Salidium did not respond, so the search was not completed.',
       'Salidium did not respond, so this part was not loaded.',
+      'Salidium did not respond, so the other agent may not have been asked.',
+      'Salidium did not respond, so the other agent may still be running.',
     ]);
-    expect([say.notDone('archive', 'gone'), say.notDone('part', 'error')]).toEqual([
+    expect((['archive', 'ask', 'stop'] as const).map((what) => say.notDone(what, 'gone'))).toEqual([
       'This session no longer exists, so it was not archived.',
+      'This session no longer exists, so no other agent was asked.',
+      'This session no longer exists, so there is nothing to stop.',
+    ]);
+    expect([say.notDone('part', 'error'), say.notDone('page', 'error')]).toEqual([
       'Salidium reported an error, so this part was not loaded.',
+      'Salidium reported an error, so the page shows the last known state.',
     ]);
     const found = { word: 'limit', of: 8, part: 0, waiting: 0 };
     const hit = { id: 'a', in: 'answer' as const, text: 'the limit', project: 'atlas' };
@@ -1549,7 +1558,7 @@ describe('no sentence', () => {
     ...Object.values(LABELS),
     ...say.help(true),
     say.notCopied(),
-    ...(['archive', 'restore', 'search', 'part'] as const).flatMap((what) =>
+    ...(['archive', 'restore', 'search', 'part', 'page', 'ask', 'stop'] as const).flatMap((what) =>
       (['offline', 'gone', 'error'] as const).map((why) => say.notDone(what, why)),
     ),
     say.noRow({}),
