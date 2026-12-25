@@ -192,7 +192,7 @@ export function createOrders(scene: Scene) {
     g.restore();
     if (state.key && order.passed && since < 0 && !lanes.down) {
       const seen = clamp((along - lanes.cardEnd - ROUND) / 40) * clamp((lanes.end - along) / 60) * shown;
-      g.font = '14px "IBM Plex Mono"';
+      g.font = `14px ${MONO}`;
       g.textAlign = "center";
       g.fillStyle = paint(ink.ink, 0.75 * seen);
       g.fillText(ORDER_KEY, x, y + (order.lane ? 1 : -1) * (LANE / 2 + 18));

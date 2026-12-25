@@ -1,7 +1,7 @@
 import code from "./streamCode.json";
 import { isFaint, type Line, PIECES, type Word, wordsOf } from "./lines.ts";
 import { clamp, glide, mix, part, scatter, smooth } from "./numbers.ts";
-import type { Scene } from "./scene.ts";
+import { MONO, type Scene } from "./scene.ts";
 import { CHANGED_FILES } from "./session.ts";
 import { GATHER } from "./timeline.ts";
 
@@ -166,7 +166,7 @@ export function createStream(scene: Scene) {
     /** Writes what the lens reads, enlarged around its middle, and lets it fade at the rim. */
     write(seen: Seen[], reading: number, paint: (alpha: number) => string) {
       const { g } = scene;
-      g.font = `${(LETTER * ZOOM) / 0.6}px "IBM Plex Mono"`;
+      g.font = `${(LETTER * ZOOM) / 0.6}px ${MONO}`;
       g.textAlign = "left";
       g.textBaseline = "middle";
       for (const { x, y, text, alpha } of seen) {

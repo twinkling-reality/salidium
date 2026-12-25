@@ -21,5 +21,5 @@ export type Scene = {
   pointer: { x: number; y: number; inside: boolean; leads: boolean };
 };
 
-export const MONO = '"IBM Plex Mono"';
-export const SANS = '"Instrument Sans"';
+export const MONO = '"IBM Plex Mono", ui-monospace, monospace';
+export const SANS = '"Instrument Sans", system-ui, sans-serif';
