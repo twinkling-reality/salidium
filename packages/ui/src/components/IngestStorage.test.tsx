@@ -18,14 +18,14 @@ describe('the question before a deletion', () => {
     );
     expect(text).toContain('permanently removes 2 sessions');
     expect(text).toContain('This cannot be undone.');
-    expect(text).toContain("The agents' own records of these sessions stay on this machine.");
+    expect(text).toContain('The agents’ own records of these sessions stay on this machine.');
   });
 
   it('speaks of one session as one', () => {
     const preview = { sessions: 1, bytes: 5000, oldestAt: null, newestAt: null };
     expect(
       textOf(renderToStaticMarkup(<DeletionWords project="/work/shop" preview={preview} />)),
-    ).toContain("The agent's own record of this session stays on this machine.");
+    ).toContain('The agent’s own record of this session stays on this machine.');
   });
 });
 
@@ -70,8 +70,10 @@ describe('the gaps in what was recorded', () => {
     expect(text).not.toMatch(/recovered|missing|captured/i);
   });
 
-  it('are called recovered when Salidium lost some events under load', () => {
-    expect(gap('hook-pressure')).toContain('Capture gap recovered');
+  it('are over, and still named, when Salidium lost some events under load', () => {
+    const text = gap('hook-pressure');
+    expect(text).toContain('Some activity was not recorded');
+    expect(text).toContain('Salidium could not keep up');
   });
 });
 
@@ -104,7 +106,7 @@ describe('storage growth', () => {
 
   it('gives no daily figure from the first minutes', () => {
     expect(perDayLabel(growth(15))).toBe('');
-    expect(perDayLabel(growth(3590))).toMatch(/\/day$/);
+    expect(perDayLabel(growth(3590))).toBe('about 1.5 MB per day');
   });
 });
 
