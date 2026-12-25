@@ -548,6 +548,8 @@ test.describe('beside a session', () => {
       await expect(rowOf(list, one.page.id).locator('[aria-current]')).toHaveCount(1);
       await expect(current).toBeInViewport({ ratio: 1 });
       const cut = await list.evaluate((nav) => {
+        // At its end the list goes no further, whatever row then stands at its beginning.
+        if (nav.scrollTop + nav.clientHeight > nav.scrollHeight - 1) return [];
         const { top } = nav.getBoundingClientRect();
         return Array.from(nav.querySelectorAll('h2, .sp-row'))
           .map((part) => ({ place: part.getBoundingClientRect(), text: part.textContent }))
