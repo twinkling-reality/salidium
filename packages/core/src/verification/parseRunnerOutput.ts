@@ -184,7 +184,10 @@ const parsers: Record<string, Parser> = {
     ];
     if (all.length === 0) {
       if (/^error(\[E\d+\])?:/m.test(t))
-        return { runner: 'cargo', outcome: 'fail', byWords: true, rule: 'cargo.compile-error' };
+        return {
+          ...{ runner: 'cargo', outcome: 'fail', rule: 'cargo.compile-error' },
+          ...(troubleOf('cargo', t) === 'said' ? {} : { byWords: true }),
+        };
       return undefined;
     }
     const counts: VerificationCounts = { passed: 0, failed: 0, skipped: 0 };

@@ -1159,6 +1159,32 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ['cat .env; npx vitest run', 0, { output: SUPPRESSED }, 'vitest run: pass'],
   ],
   [
+    'C4: cargo says itself that it could not compile, but any test can print an error',
+    [
+      'cargo test 2>&1 | tail -20',
+      0,
+      {
+        output: lines(
+          'error[E0425]: cannot find value `x` in this scope',
+          'error: could not compile `shop` (test "api") due to 1 previous error',
+        ),
+      },
+      'cargo test: fail',
+    ],
+    [
+      'cargo clippy -- -D warnings 2>&1 | tail -20',
+      0,
+      { output: lines('error: unused variable: `x`', 'error: could not compile `shop` (lib)') },
+      'cargo clippy -- -D warnings: fail',
+    ],
+    [
+      'cargo test 2>&1 | tail -20',
+      0,
+      { output: lines('error: no such account', 'test pays ... ok') },
+      'cargo test: unknown (exit-hidden)',
+    ],
+  ],
+  [
     'F: below a cut in the middle nothing is missing, but for the line that was cut in two',
     [
       'cat docs/*.md; npm test 2>&1 | tail -12',
