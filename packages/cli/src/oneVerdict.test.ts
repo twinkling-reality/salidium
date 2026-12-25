@@ -379,7 +379,7 @@ describe('check-session', () => {
     const lines = (await ask(id)).split('\n');
     expect(lines.slice(0, 2)).toEqual([
       `Session ${id}`,
-      'What is recorded of this session could not be read.',
+      'The recorded lines are missing here: an entry of this session is damaged. What follows comes from its last saved state.',
     ]);
     expect(lines).toContainEqual(expect.stringContaining('This check failed and has not passed'));
   });

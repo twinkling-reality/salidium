@@ -1161,6 +1161,7 @@ export async function runCheckSessionCommand(
   // Fast path: evaluate directly from SQLite store in <10ms if present.
   let state: RunState | undefined;
   let page: SessionPage | undefined;
+  let noPage: string | undefined;
   try {
     const id = findSessionId(home, requestedId, { cwd });
     if (id && jsonOutput) state = loadRunState(home, id);
@@ -1220,7 +1221,11 @@ export async function runCheckSessionCommand(
             ) as RunState;
             state = reviveState(rawState);
             // An older daemon has no page. The rest of the answer stands without it.
-            if (!jsonOutput) page = await daemonPage(d, sessionId).catch(() => undefined);
+            if (!jsonOutput)
+              page = await daemonPage(d, sessionId).catch((error: Error) => {
+                noPage = error.message;
+                return undefined;
+              });
           }
         }
       } catch {
@@ -1260,3 +1265,4 @@ export async function runCheckSessionCommand(
   io.out(`${text}\n`);
   return code;
 }
+    noPage,

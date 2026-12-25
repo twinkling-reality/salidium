@@ -101,12 +101,16 @@ export interface CheckTextOptions {
   outcome: { drift: string; none: string };
   now?: number;
   zone?: string;
+  /** Why there is no page, when no entry is damaged. */
+  noPage?: string | undefined;
 }
+
+const DAMAGED = 'an entry of this session is damaged. What follows comes from its last saved state';
 
 export function checkText(
   page: SessionPage | undefined,
   result: CheckSessionResult,
-  { outcome, now = Date.now(), zone }: CheckTextOptions,
+  { outcome, now = Date.now(), zone, noPage = DAMAGED }: CheckTextOptions,
 ): string {
   const say = wordsIn(zone, now);
   const shorten = (text: string) => inOneLine(page ? near(text, page) : text);
@@ -119,7 +123,7 @@ export function checkText(
   const sections = [
     [
       `Session ${result.sessionId}`,
-      ...(page ? factLines(say, page) : ['What is recorded of this session could not be read.']),
+      ...(page ? factLines(say, page) : [`The recorded lines are missing here: ${noPage}.`]),
     ],
     reasons.length
       ? [
