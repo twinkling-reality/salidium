@@ -6,5 +6,6 @@ describe('visible explanation mode', () => {
     expect(EXPLANATION_MODE_COPY.turn.label).toBe('Each reply');
     expect(activeExplanationCadence({ cadence: 'session', envOff: false })).toBe('session');
     expect(activeExplanationCadence({ cadence: 'turn', envOff: true })).toBe('off');
+    expect(EXPLANATION_MODE_COPY.off).toEqual({ label: 'Local only', detail: 'No model calls' });
   });
 });

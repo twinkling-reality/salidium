@@ -122,15 +122,15 @@ describe('Settings beside the page of a session', () => {
       const html = shown.html();
       await shown.unmount();
       useAppStore.getState().closeSettings();
-      return html.slice(html.indexOf('models-usage-body'));
+      return html.slice(html.indexOf('data-testid="settings-models"'));
     };
     const beside = await settings(pageOf(page.id));
-    expect(beside).toContain('7 responses');
-    expect(beside).toContain('1,234 input tokens');
+    expect(beside).toContain('<dt>Responses</dt><dd>7</dd>');
+    expect(beside).toContain('<dt>Input</dt><dd>1,234 tokens</dd>');
     expect(beside).toContain(model);
     const alone = await settings('#/');
     expect(alone).toContain('Usage');
-    expect(alone).not.toContain('7 responses');
+    expect(alone).not.toContain('<dt>Responses</dt>');
     expect(alone).not.toContain(model);
   });
 });
@@ -146,7 +146,7 @@ describe('the styles of the pages', () => {
     const set = new Set(
       Array.from(all.matchAll(/(--[\w-]+)['"\]]*\s*:|['"](--[\w-]+)['"]/g), (m) => m[1] ?? m[2]),
     );
-    for (const file of ['page', 'below', 'list'])
+    for (const file of ['page', 'below', 'list', 'panels'])
       for (const [, name = ''] of read(`styles/${file}.css`).matchAll(/var\((--[\w-]+)\)/g))
         expect(set, `${name} in ${file}.css`).toContain(name);
   });

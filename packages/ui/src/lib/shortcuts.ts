@@ -4,20 +4,16 @@ export const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform ?? '');
 /** The keys that open Settings, as this platform writes them. */
 export const SETTINGS_KEY = IS_MAC ? '\u2318,' : 'Ctrl+,';
 
-/** Whether a modal surface is open, one that is fading out not counted. */
-export function modalIsOpen(): boolean {
+/** Whether a modal surface is open, one that is fading out and the `spared` one not counted. */
+export function modalIsOpen(spared?: string): boolean {
+  const passed = spared ? `[inert], ${spared}` : '[inert]';
   return Array.from(document.querySelectorAll('[aria-modal="true"]')).some(
-    (surface) => !surface.closest('[inert]'),
+    (surface) => !surface.closest(passed),
   );
 }
 
-/**
- * Whether the keyboard is in a surface like this one. A floating sheet and a tool in the dock can
- * be open side by side, and both listen for Escape: the one that holds the keyboard closes first.
- */
-export function keyboardIsIn(
-  surface: '.studio-sheet' | '.session-docked-panel' | '.sp-find' | '.sp-bar',
-): boolean {
+/** Whether the keyboard is in a part of the page like this one. */
+export function keyboardIsIn(surface: '.sp-find' | '.sp-bar'): boolean {
   return document.activeElement?.closest(surface) != null;
 }
 

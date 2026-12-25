@@ -22,7 +22,7 @@ const choose = async (page: Page, name: string) => {
   await more(page).click();
   await page.getByRole('menuitem', { name }).click();
 };
-const sheet = (page: Page) => page.locator('.studio-sheet');
+const sheet = (page: Page) => page.locator('.sp-panel');
 const record = (page: Page) => page.getByRole('dialog');
 /** The parts of the page that are open. */
 const opened = (page: Page) => page.locator('main details[open]');
@@ -32,10 +32,10 @@ test('the keyboard goes where the reader goes, and comes back', async ({ page, d
   await expect(page.locator('main'), 'a page that loads can be scrolled at once').toBeFocused();
 
   const surfaces: Array<[name: string, open: () => Promise<void>, surface: string]> = [
-    ['Settings by its key', () => page.keyboard.press('ControlOrMeta+,'), '.studio-sheet'],
-    ['Settings', () => choose(page, LABELS.settings), '.studio-sheet'],
-    ['the project map', () => choose(page, LABELS.map), '.studio-sheet'],
-    ['the raw record', () => choose(page, LABELS.raw), '.drawer'],
+    ['Settings by its key', () => page.keyboard.press('ControlOrMeta+,'), '.sp-panel'],
+    ['Settings', () => choose(page, LABELS.settings), '.sp-panel'],
+    ['the project map', () => choose(page, LABELS.map), '.sp-panel'],
+    ['the raw record', () => choose(page, LABELS.raw), '.sp-dim .sp-panel'],
   ];
   for (const [name, open, surface] of surfaces) {
     await step(name, async () => {
@@ -56,7 +56,7 @@ test('the keyboard goes where the reader goes, and comes back', async ({ page, d
     await press(page, 'Storage');
     await press(page, 'Clear history…');
     await expect(page.getByRole('button', { name: 'Keep sessions' })).toBeVisible();
-    await expect.poll(() => focusIn(page, '.ops-confirm-card')).toBe(true);
+    await expect.poll(() => focusIn(page, '.sp-confirm')).toBe(true);
     await press(page, 'Keep sessions');
     await expect(page.getByRole('button', { name: 'Clear history…' })).toBeFocused();
   });
@@ -164,7 +164,7 @@ test('the keyboard never stops on a control that a sheet covers', async ({ page,
       if (!at?.closest('.session-content')) return undefined;
       const r = at.getBoundingClientRect();
       const under = [r.left + 3, r.left + r.width / 2, r.right - 3].every((x) =>
-        document.elementFromPoint(x, r.top + r.height / 2)?.closest('.studio-sheet'),
+        document.elementFromPoint(x, r.top + r.height / 2)?.closest('.sp-panel'),
       );
       return { under, text: at.textContent ?? '?' };
     });
@@ -208,7 +208,7 @@ test('Escape closes one surface at a time', async ({ page, daemon }) => {
   await page.keyboard.press('a');
   await expect(opened(page)).not.toHaveCount(0);
   await page.keyboard.press('ControlOrMeta+,');
-  await expect.poll(() => focusIn(page, '.studio-sheet')).toBe(true);
+  await expect.poll(() => focusIn(page, '.sp-panel')).toBe(true);
   await page.keyboard.press('Escape');
   await expect(sheet(page)).toHaveCount(0);
   await expect(opened(page)).not.toHaveCount(0);
@@ -221,7 +221,7 @@ test('Escape closes one surface at a time', async ({ page, daemon }) => {
 
   await step('the record over the project map, then the map', async () => {
     await choose(page, LABELS.map);
-    await expect.poll(() => focusIn(page, '.studio-sheet')).toBe(true);
+    await expect.poll(() => focusIn(page, '.sp-panel')).toBe(true);
     await choose(page, LABELS.raw);
     await expect(record(page)).toBeVisible();
     await page.keyboard.press('Escape');
@@ -262,10 +262,6 @@ test('single-key shortcuts can be turned off', async ({ page, daemon }) => {
 test('Settings are readable, light and dark', async ({ page, daemon }) => {
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
   await openSalidium(page, daemon);
-  // Its frosted background is out of reach for axe, so the sheet gets the colour it is mixed from.
-  await page.addStyleTag({
-    content: '.studio-sheet{background:var(--bg)!important;backdrop-filter:none!important}',
-  });
   await page.keyboard.press('ControlOrMeta+,');
   for (const tab of ['Appearance', 'Models', 'Storage']) {
     await press(page, tab);
@@ -273,7 +269,7 @@ test('Settings are readable, light and dark', async ({ page, daemon }) => {
       await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
       await expect(async () => {
         const { violations } = await new AxeBuilder({ page })
-          .include('.studio-sheet')
+          .include('.sp-panel')
           .withRules(['color-contrast'])
           .analyze();
         const low = violations.flatMap((v) =>
@@ -297,7 +293,7 @@ test('the head of Settings is large enough for a finger', async ({ browser, daem
   for (const tab of ['Appearance', 'Models', 'Storage']) {
     await press(page, tab);
     const small = await sheet(page).evaluate((all) =>
-      [...all.querySelectorAll('.studio-sheet-head button')]
+      [...all.querySelectorAll('.sp-panel-head button')]
         .map((el) => {
           const { width, height } = el.getBoundingClientRect();
           return { name: `${el.className} ${el.textContent}`, width, height };

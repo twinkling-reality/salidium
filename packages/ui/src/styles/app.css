@@ -1,6 +1,6 @@
 /*
- * Salidium UI: the frame of the Explorer, the first start, the shared states and what the project
- * map shows. The list and the page of a session have their own: list.css, page.css, below.css.
+ * Salidium UI: the frame of the Explorer, the first start and the shared states. The list, the page
+ * of a session and the panels have their own: list.css, page.css, below.css, panels.css.
  *
  * Typeface encodes provenance: mono for measured values, sans for prose. Status colour is reserved
  * for verdicts.
@@ -143,24 +143,6 @@
   color: var(--danger);
 }
 
-/* Exceptional model-routing states; the ordinary surface needs no explanatory prose. */
-
-.explain-lock {
-  color: var(--text-tertiary);
-  font-size: var(--text-xs);
-}
-
-.explain-warning {
-  margin: 0 0 var(--space-3);
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-sm);
-  background: var(--warn-soft);
-  color: var(--warn);
-  font-size: var(--text-xs);
-}
-
-/* --- groups --- */
-
 .side-error {
   margin: var(--space-2);
   padding: var(--space-2) var(--space-3);
@@ -189,8 +171,7 @@
 }
 
 /* Only a script puts focus here, when what had it is gone. */
-.main:focus,
-.is-composition:focus {
+.main:focus {
   outline: none;
 }
 
@@ -232,7 +213,7 @@
   flex-shrink: 0;
 }
 
-/* ------------------------------------------------------- session rows */
+/* ------------------------------------------------------- the foot of the side */
 
 .side-foot-btn.is-on .side-foot-kbd {
   color: var(--text-secondary);
@@ -322,7 +303,7 @@
   color: var(--text-secondary);
 }
 
-/* ------------------------------------------------------------ the page */
+/* ------------------------------------------------------------ the name */
 
 .brand-lockup {
   display: inline-flex;
@@ -340,122 +321,7 @@
   line-height: 1;
 }
 
-.verdict-pill {
-  --pill-tone: var(--text-secondary);
-  --pill-bg: var(--bg-subtle);
-  --pill-border: var(--border);
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  min-height: 28px;
-  max-width: 100%;
-  padding: 4px 11px;
-  border: 1px solid var(--pill-border);
-  border-radius: 999px;
-  background: var(--pill-bg);
-  color: var(--text);
-  font-size: 12.5px;
-  font-weight: 460;
-  line-height: 1.25;
-  text-align: left;
-  transition:
-    background var(--motion-fast) var(--ease),
-    border-color var(--motion-fast) var(--ease);
-}
-
-.verdict-pill:hover {
-  border-color: var(--border-strong);
-  background: var(--bg-muted);
-}
-
-.verdict-pill[data-tone="pass"]:hover,
-.verdict-pill[data-tone="fail"]:hover,
-.verdict-pill[data-tone="attention"]:hover,
-.verdict-pill[data-tone="working"]:hover {
-  border-color: color-mix(in oklch, var(--pill-tone) 44%, var(--border));
-  background: color-mix(in oklch, var(--pill-tone) 17%, transparent);
-}
-
-.verdict-pill[data-tone="pass"] {
-  --pill-tone: var(--ok);
-  --pill-bg: var(--ok-soft);
-  --pill-border: var(--ok-border);
-  color: color-mix(in oklch, var(--ok) var(--expr-pill-text-mix), var(--text));
-}
-
-.verdict-pill[data-tone="fail"] {
-  --pill-tone: var(--danger);
-  --pill-bg: var(--danger-soft);
-  --pill-border: var(--danger-border);
-  color: color-mix(in oklch, var(--danger) var(--expr-pill-text-mix), var(--text));
-}
-
-.verdict-pill[data-tone="attention"] {
-  --pill-tone: var(--warn);
-  --pill-bg: var(--warn-soft);
-  --pill-border: var(--warn-border);
-  color: color-mix(in oklch, var(--warn) var(--expr-pill-text-mix), var(--text));
-}
-
-.verdict-pill[data-tone="working"] {
-  --pill-tone: var(--accent);
-  --pill-bg: var(--accent-soft);
-  --pill-border: var(--accent-border);
-  color: color-mix(in oklch, var(--accent-text) var(--expr-pill-text-mix), var(--text));
-}
-
-.verdict-pill-dot {
-  width: 6px;
-  height: 6px;
-  flex-shrink: 0;
-  border-radius: 50%;
-  background: var(--pill-tone);
-}
-
-.masthead-branch-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-left: 4px;
-  padding: 1px 8px 1px 6px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in oklch, var(--tone-branch) var(--expr-tint-border), var(--border));
-  background: color-mix(in oklch, var(--tone-branch) var(--expr-tint-bg), transparent);
-  color: color-mix(in oklch, var(--tone-branch) var(--expr-pill-text-mix), var(--text));
-  font-size: 11.5px;
-  font-weight: 400;
-  line-height: 1.45;
-}
-
-.masthead-branch-pill .ico {
-  width: 11px;
-  height: 11px;
-  color: var(--tone-branch);
-}
-
-.masthead-branch-pill[data-branch-kind="default"] {
-  background: color-mix(in oklch, var(--tone-branch) calc(var(--expr-tint-bg) * 0.5), transparent);
-  border-color: var(--border);
-  color: var(--text-secondary);
-}
-
-.masthead-branch-pill[data-branch-kind="default"] .ico {
-  color: color-mix(in oklch, var(--tone-branch) 78%, var(--text-tertiary));
-}
-
-/* -------------------------------------------------------------- visuals */
-
-.viz-foot {
-  margin: var(--space-2) 0 0;
-  font-size: var(--text-xs);
-  color: var(--text-tertiary);
-}
-
 /* -------------------------------------------------------------- utility */
-
-.muted {
-  color: var(--text-tertiary);
-}
 
 /*
  * Screen-reader-only text, pinned rather than absolutely positioned.
@@ -543,30 +409,6 @@
   .app.no-side .ex-topbar {
     padding-left: calc(var(--space-2) + var(--control-h) + var(--space-2));
   }
-}
-
-/* ------------------------------------------------ where the files sit */
-
-.rp-none {
-  margin: 0;
-  font-size: var(--text-sm);
-  color: var(--text-tertiary);
-}
-
-.rp-derived {
-  font-size: var(--text-xs);
-  color: var(--text-tertiary);
-  border-bottom: 1px dashed var(--border-strong);
-}
-
-/*
- * Scope, and which reading the outcome came from. Both qualify what the row means without
- * contradicting it, so they sit quiet beside it rather than taking the warning colour `not the
- * latest run` has: that one says the reading is out of date, these say what it covered.
- */
-.rp-caveat {
-  font-size: var(--text-xs);
-  color: var(--text-tertiary);
 }
 
 /* ---------------------------------------------------------------------------

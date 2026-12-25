@@ -115,7 +115,17 @@ class MiniDomNode {
     return this.attributes.has(key);
   }
 
+  /** React sets the chosen one of a select by these. */
+  get options(): MiniDomNode[] {
+    return this.findAll((one) => one.tagName === 'OPTION');
+  }
+
   focus(): void {}
+
+  /** Nothing moves here. */
+  getAnimations(): [] {
+    return [];
+  }
 
   /** These three find nothing. What depends on a selector is tested in a real browser. */
   querySelector(): null {
@@ -265,6 +275,17 @@ export async function mountWithMiniDom(element: ReactElement) {
   vi.stubGlobal('navigator', win.navigator);
   vi.stubGlobal('HTMLElement', MiniDomNode);
   vi.stubGlobal('HTMLIFrameElement', MiniIFrameElement);
+  // It draws no frames.
+  vi.stubGlobal('requestAnimationFrame', () => 0);
+  vi.stubGlobal('cancelAnimationFrame', () => {});
+  // Whoever watches the document here only leads the keyboard on, and there is none.
+  vi.stubGlobal(
+    'MutationObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
 
   const container = doc.createElement('div');
   doc.body.appendChild(container);

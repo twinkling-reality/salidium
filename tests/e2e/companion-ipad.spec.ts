@@ -59,7 +59,7 @@ test('a paired tablet reads the list and a session at every size, and changes no
     for (const name of [LABELS.explorer, LABELS.delete])
       await expect(page.getByRole('menuitem', { name })).toHaveCount(0);
     await page.getByRole('menuitem', { name: LABELS.settings }).tap();
-    await expect(page.locator('.studio-sheet')).toContainText('Appearance');
+    await expect(page.locator('.sp-panel')).toContainText('Appearance');
     await expect(page.getByRole('button', { name: 'Storage', exact: true })).toHaveCount(0);
     await page.keyboard.press('Escape');
     await page.evaluate(() => {

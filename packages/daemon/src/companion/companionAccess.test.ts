@@ -211,7 +211,7 @@ describe('the companion listener', () => {
 
   it('does not tell a device that a person has terms of their own', async () => {
     const { home, device, daemon, port } = await startPaired();
-    const path = '/api/settings/personalization?saved=1';
+    const path = '/api/settings/personalization';
     writeFileSync(join(home, 'personalization.json'), '{}');
     const own = await fetch(`http://127.0.0.1:${daemon.port}${path}`, {
       headers: bearer(daemon.token),

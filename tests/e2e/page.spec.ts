@@ -419,7 +419,7 @@ test('the project map and the settings open over the page, and Esc closes only t
   await answerWith(page, daemon, [passed]);
   await openAddress(page, pageAddress(daemon, passed.page.id));
   await expect(main(page)).toContainText(say.recorded(passed.page));
-  const sheet = page.locator('.studio-sheet');
+  const sheet = page.locator('.sp-panel');
   for (const name of [LABELS.map, LABELS.settings]) {
     await press(page, LABELS.more).press('Enter');
     await page.getByRole('menuitem', { name }).press('Enter');

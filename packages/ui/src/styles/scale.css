@@ -2,27 +2,20 @@
 
 /*
  * Salidium design tokens: layout scale, motion, 6 calibrated studio accents, semantic status
- * palette, provider and workspace landmark hues, file language cues, Color Expression scaling,
- * and Interface Density tokens.
+ * palette, provider hues, file language cues, Color Expression scaling, and Interface Density
+ * tokens.
  */
 :root {
-  --z-toolbar: 5;
-  --z-float: 6;
-  /* The inspector sheets stand over the page and under the application toolbar, whose menus open
-     over them. Both stay under the panel of a narrow window, which is modal. */
+  /* The panels stand over the page and under the toolbar, whose menus open over them. Both stay
+     under the side of a narrow window, which is modal. */
   --z-sheet: 26;
   --z-topbar: 27;
   --z-sidebar: 30;
-  --z-panel: 40;
   --z-drawer: 50;
 
   --text-xs: 11px;
   --text-sm: 12.5px;
   --text-base: 14px;
-  --text-md: 15px;
-  --text-lg: 19px;
-  --text-xl: 23px;
-  --text-display: 30px;
   --leading: 1.5;
   --space-1: 4px;
   --space-2: 8px;
@@ -31,12 +24,8 @@
   --space-5: 20px;
   --space-6: 24px;
   --space-8: 32px;
-  --space-10: 40px;
-
-  --radius-xs: 4px;
   --radius-sm: 6px;
   --radius-md: 10px;
-  --radius-lg: 16px;
 
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
@@ -50,14 +39,11 @@
   --control-gap: 6px;
   --icon: 14px;
   --topbar-h: 44px;
-  --sheet-section-gap: 18px;
 
   /* Default accent: Glacier blue (light) */
   --accent: #0e64b8;
   --accent-text: #0b5094;
   --accent-fg: #ffffff;
-  --accent-soft: color-mix(in oklch, var(--accent) 11%, transparent);
-  --accent-border: color-mix(in oklch, var(--accent) 28%, transparent);
   --selection: color-mix(in oklch, var(--accent) 16%, transparent);
 
   /* Verification & status palette (light, WCAG AA+ even over tinted soft fills) */
@@ -71,9 +57,6 @@
   --raw-brand-codex: #07615a;
   --raw-brand-opencode: #3e4ab0;
   --raw-brand-other: #475669;
-
-  /* Raw calibrated workspace landmarks (light, iso-lightness band L 0.446-0.459) */
-  --raw-tone-branch: #5e498d;
 
   /* Raw calibrated file language cues (light, iso-lightness band L 0.455-0.470) */
   --raw-lang-ts: #1d5996;
@@ -98,8 +81,6 @@
   --expr-ext-tint-pct: 0%;
 
   /* Derived runtime semantic tokens */
-  --ok-soft: color-mix(in oklch, var(--ok) var(--expr-status-tint-bg), transparent);
-  --ok-border: color-mix(in oklch, var(--ok) var(--expr-tint-border), transparent);
   --warn-soft: color-mix(in oklch, var(--raw-warn-fill) var(--expr-status-tint-bg), transparent);
   --warn-border: color-mix(in oklch, var(--raw-warn-fill) var(--expr-tint-border), transparent);
   --danger-soft: color-mix(in oklch, var(--danger) var(--expr-status-tint-bg), transparent);
@@ -126,12 +107,6 @@
   --brand-other: color-mix(
     in oklch,
     var(--raw-brand-other) var(--expr-provider-mix),
-    var(--text-secondary)
-  );
-
-  --tone-branch: color-mix(
-    in oklch,
-    var(--raw-tone-branch) var(--expr-landmark-mix),
     var(--text-secondary)
   );
 
@@ -173,7 +148,6 @@
   --lang-other: var(--border-strong);
 
   --shadow-float: 0 14px 36px -14px rgba(17, 20, 24, 0.16), 0 2px 6px -2px rgba(17, 20, 24, 0.06);
-  --shadow-float-sm: 0 4px 14px -4px rgba(17, 20, 24, 0.1), 0 1px 3px rgba(17, 20, 24, 0.05);
 }
 
 /* Curated studio accents (light) */
@@ -242,8 +216,6 @@
     --accent: #64c4ff;
     --accent-text: #75cbff;
     --accent-fg: #090b0f;
-    --accent-soft: color-mix(in oklch, var(--accent) 14%, transparent);
-    --accent-border: color-mix(in oklch, var(--accent) 30%, transparent);
     --selection: color-mix(in oklch, var(--accent) 22%, transparent);
 
     --ok: #5ad88a;
@@ -255,8 +227,6 @@
     --raw-brand-codex: #4fd1c5;
     --raw-brand-opencode: #9aaaf7;
     --raw-brand-other: #9fb0c6;
-
-    --raw-tone-branch: #baa5e6;
 
     --raw-lang-ts: #7cb4e8;
     --raw-lang-js: #d9b86c;
@@ -274,9 +244,6 @@
     --shadow-float:
       inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 18px 44px -10px rgba(0, 0, 0, 0.72),
       0 2px 8px rgba(0, 0, 0, 0.48);
-    --shadow-float-sm:
-      inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 6px 18px rgba(0, 0, 0, 0.5),
-      0 1px 3px rgba(0, 0, 0, 0.34);
   }
 
   :root:not([data-theme="light"])[data-accent="ember"] {
@@ -331,8 +298,6 @@
   --accent: #64c4ff;
   --accent-text: #75cbff;
   --accent-fg: #090b0f;
-  --accent-soft: color-mix(in oklch, var(--accent) 14%, transparent);
-  --accent-border: color-mix(in oklch, var(--accent) 30%, transparent);
   --selection: color-mix(in oklch, var(--accent) 22%, transparent);
 
   --ok: #5ad88a;
@@ -344,8 +309,6 @@
   --raw-brand-codex: #4fd1c5;
   --raw-brand-opencode: #9aaaf7;
   --raw-brand-other: #9fb0c6;
-
-  --raw-tone-branch: #baa5e6;
 
   --raw-lang-ts: #7cb4e8;
   --raw-lang-js: #d9b86c;
@@ -363,9 +326,6 @@
   --shadow-float:
     inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 18px 44px -10px rgba(0, 0, 0, 0.72),
     0 2px 8px rgba(0, 0, 0, 0.48);
-  --shadow-float-sm:
-    inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 6px 18px rgba(0, 0, 0, 0.5),
-    0 1px 3px rgba(0, 0, 0, 0.34);
 }
 
 :root[data-theme="dark"][data-accent="ember"] {
@@ -420,7 +380,6 @@
     --brand-claude: oklch(from var(--raw-brand-claude) l calc(c * var(--expr-chroma-scale)) h);
     --brand-codex: oklch(from var(--raw-brand-codex) l calc(c * var(--expr-chroma-scale)) h);
     --brand-opencode: oklch(from var(--raw-brand-opencode) l calc(c * var(--expr-chroma-scale)) h);
-    --tone-branch: oklch(from var(--raw-tone-branch) l calc(c * var(--expr-chroma-scale)) h);
     --lang-ts: oklch(from var(--raw-lang-ts) l calc(c * var(--expr-chroma-scale)) h);
     --lang-js: oklch(from var(--raw-lang-js) l calc(c * var(--expr-chroma-scale)) h);
     --lang-style: oklch(from var(--raw-lang-style) l calc(c * var(--expr-chroma-scale)) h);
@@ -435,14 +394,12 @@
   --control-h: 26px;
   --control-px: 7px;
   --topbar-h: 40px;
-  --sheet-section-gap: 14px;
 }
 
 :root[data-density="spacious"] {
   --control-h: 32px;
   --control-px: 11px;
   --topbar-h: 48px;
-  --sheet-section-gap: 22px;
 }
 
 *,
@@ -467,7 +424,6 @@
   [class*="mark"],
   [class*="pulse"],
   .theme-toggle,
-  .appearance-swatch,
   .file-lang-mark {
     corner-shape: round;
   }
@@ -552,16 +508,5 @@
     padding-bottom: 6px;
     padding-left: 12px;
     padding-right: 12px;
-  }
-
-  .studio-sheet-tab {
-    display: inline-flex;
-    align-items: center;
-    min-height: 36px;
-  }
-
-  .studio-sheet-icon-btn {
-    min-width: 36px;
-    min-height: 36px;
   }
 }

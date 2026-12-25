@@ -3,8 +3,8 @@ import { PageClient } from '../api/pageClient.ts';
 import { useAppStore } from '../store/appStore.ts';
 import { Explorer } from './explorer/Explorer.tsx';
 import { isExplorer } from './explorer/place.ts';
-import { RawDrawer } from './RawDrawer.tsx';
-import { SettingsSheet } from './SettingsSheet.tsx';
+import { RawRecord } from './RawRecord.tsx';
+import { SettingsPanel } from './SettingsPanel.tsx';
 import { Noticed } from './session/NoticeLine.tsx';
 import { AroundPages, type Notice } from './session/parts.tsx';
 import { SessionPage } from './session/SessionPage.tsx';
@@ -86,8 +86,8 @@ export function Pages({ hash, now, replace }: Address & { now: number }) {
           <Sessions hash={hash} now={now} replace={replace} />
         )}
       </Noticed>
-      <SettingsSheet />
-      <RawDrawer />
+      <SettingsPanel />
+      <RawRecord />
       {/* The same words for those who hear them. A line that comes in with its words is not read out everywhere. */}
       <p className="sr-only" role="status">
         {notice?.text}

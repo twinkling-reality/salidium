@@ -120,9 +120,10 @@ const PICTURES = [
       await pressMore(page, LABELS.settings);
       await page.getByRole('button', { name: 'Models', exact: true }).click();
       await page.getByRole('button', { name: 'When done', exact: true }).click();
-      await page.getByRole('button', { name: 'Choose a model' }).click();
-      await page.getByRole('list', { name: 'Explanation model choices' }).waitFor();
-      return { of: page.getByLabel('Models & Usage', { exact: true }), toItsEnd: true };
+      const models = page.getByLabel('Settings: Models', { exact: true });
+      await fold(models, 'Choose a model').click();
+      await models.getByRole('list', { name: 'Models for the summaries' }).waitFor();
+      return { of: models, toItsEnd: true };
     },
   },
   {

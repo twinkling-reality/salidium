@@ -4,8 +4,7 @@ import { createRoot } from 'react-dom/client';
 import './styles/tokens.css';
 import './styles/primitives.css';
 import './styles/app.css';
-import './styles/modals.css';
-import './styles/inspector.css';
+import './styles/gate.css';
 // After the styles above, because the pages bring their own, which build on some of them.
 import { App } from './App.tsx';
 

@@ -45,13 +45,12 @@ export function connectAnotherAgent({
     ...fromDaemon,
     session(id) {
       const summary = registry.summaryOf(id);
-      const state = registry.peek(id)?.state ?? registry.readSession(id)?.state;
-      if (!summary || !state) return undefined;
+      if (!summary) return undefined;
       const { provider, cwd, model, counts } = summary;
       return {
         id,
         provider,
-        folder: rootOf(state),
+        folder: rootOf(summary),
         startedIn: cwd,
         claudeFolder: /^(.+)\/projects\//.exec(recordPath(registry, summary) ?? '')?.[1],
         model,

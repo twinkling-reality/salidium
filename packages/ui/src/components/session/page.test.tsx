@@ -226,6 +226,24 @@ describe('what is told aloud while a page is open', () => {
     }
   });
 
+  it('is that another agent was asked, that it answered, or why it did not, and no word of it', async () => {
+    const { looking, heard, askFailed } = examplePages;
+    const beforeOf = ({ page }: ExamplePage): SessionPage => ({
+      ...page,
+      ask: { can: 'start' },
+      turns: page.turns.map((turn) => ({ ...turn, heard: undefined })),
+    });
+    expect(eventBetween(beforeOf(looking), looking.page)).toBe(say.looking(looking.page));
+    expect(eventBetween(beforeOf(askFailed), askFailed.page)).toBe(say.failure(askFailed.page));
+    const turn = last(heard.page);
+    expect(turn && say.came(turn)).toMatch(/\w/);
+    expect(eventBetween(beforeOf(heard), heard.page)).toBe(turn && say.came(turn));
+    // Its answer does not stand in a place that is read out by itself when it comes.
+    const { html } = await print(heard);
+    expect(html).toContain('sp-heard');
+    expect(html.match(/<section[^>]*class="sp-ask"[^>]*>/)?.[0]).not.toContain('aria-live');
+  });
+
   it('is never a step, a run or a word of the agent', () => {
     expect(eventBetween(atWork.page, atWorkLater.page)).toBeUndefined();
     expect(eventBetween(passed.page, { ...passed.page, version: 'another' })).toBeUndefined();
@@ -894,9 +912,7 @@ describe('a session that the list does not hold', () => {
     const shown = await openPages(address(page), [examplePages.passed], {
       other: (path) => (answers[path] ? Response.json(answers[path]) : undefined),
     });
-    // The small document draws no frames, and the record itself is not looked at here.
-    vi.stubGlobal('requestAnimationFrame', () => 0);
-    vi.stubGlobal('cancelAnimationFrame', () => {});
+    // The record itself is not looked at here.
     const openRaw = vi.fn();
     const before = useAppStore.getState().openRaw;
     await act(async () => useAppStore.setState({ openRaw, sessions: {}, sessionOrder: [] }));
@@ -934,7 +950,7 @@ describe('a session that is not there', () => {
       other: () => new Response(null, { status }),
     });
     const text = textOf(shown.html());
-    const back = shown.findButtonByText(status === 410 ? LABELS.sessions : 'Back to sessions');
+    const back = shown.findButtonByText(LABELS.sessions);
     window.location.hash = address(page);
     await act(async () => back?.dispatchClick());
     const at = window.location.hash;
@@ -948,7 +964,7 @@ describe('a session that is not there', () => {
     expect(deleted.at).toBe('#/');
     const unknown = await opened(404);
     expect(unknown.text).not.toContain(say.deleted());
-    expect(unknown.text).toContain('This session is not in the store');
+    expect(unknown.text).toContain('Salidium has no session at this address');
     expect(unknown.at).toBe('#/');
   });
 });

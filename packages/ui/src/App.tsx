@@ -61,6 +61,7 @@ export function App() {
   const takeSavedKey = useAppStore((s) => s.takeSavedKey);
   const syncStoredAppearance = useAppStore((s) => s.syncStoredAppearance);
   const loadExplainer = useAppStore((s) => s.loadExplainer);
+  const loadPersonalization = useAppStore((s) => s.loadPersonalization);
   const loadCollection = useAppStore((s) => s.loadCollection);
   const [hash, replace] = useAddress();
   const now = useNow();
@@ -68,8 +69,9 @@ export function App() {
   useEffect(() => {
     if (!api) return;
     loadExplainer();
+    loadPersonalization();
     loadCollection();
-  }, [api, loadExplainer, loadCollection]);
+  }, [api, loadExplainer, loadPersonalization, loadCollection]);
 
   // What another tab chose for the look of the program counts here too.
   useEffect(() => {
@@ -99,7 +101,9 @@ export function App() {
       const { key, metaKey, ctrlKey, altKey, shiftKey } = event;
       if (key !== ',' || !(metaKey || ctrlKey) || altKey || shiftKey) return;
       event.preventDefault();
-      if (!modalIsOpen()) useAppStore.getState().toggleSettings('appearance');
+      // In a narrow window Settings are modal themselves, and these keys close them again.
+      if (!modalIsOpen('[data-testid^="settings-"]'))
+        useAppStore.getState().toggleSettings('appearance');
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);

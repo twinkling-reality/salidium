@@ -14,7 +14,7 @@ const covering = (page: Page) => page.getByRole('dialog', { name: 'Salidium' });
 const hide = (page: Page) => list(page).getByRole('button', { name: 'Hide the session list' });
 const show = (page: Page) =>
   page.locator('.mobile-side-trigger').getByRole('button', { name: 'Show the session list' });
-const settings = (page: Page) => page.locator('.studio-sheet');
+const settings = (page: Page) => page.locator('.sp-panel');
 
 async function openExplorer(page: Page, { url, token }: BrowserDaemon): Promise<void> {
   await openAddress(page, `${url}/#/explore?token=${token}`);

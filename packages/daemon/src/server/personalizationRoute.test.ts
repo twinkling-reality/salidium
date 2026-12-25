@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { DaemonInfo, ExplainerSettings, PersonalizationSettings } from '@salidium/protocol';
-import { CanonicalEventSchema, PersonalizationSettingsSchema } from '@salidium/protocol';
+import { PersonalizationSettingsSchema } from '@salidium/protocol';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { NO_TERMS } from '../config/personalization.ts';
 import type { HookIngress } from '../ingest/hookIngress.ts';
@@ -78,18 +78,13 @@ function call(method: string, path = '/api/settings/personalization', body?: str
 }
 
 it('says whether terms are saved, deletes them, and takes no new ones', async () => {
-  const read = async () =>
-    PersonalizationSettingsSchema.parse(
-      await (await call('GET', '/api/settings/personalization?saved=1')).json(),
-    );
+  const read = async () => PersonalizationSettingsSchema.parse(await (await call('GET')).json());
   expect((await read()).revision).toBe('saved');
   expect((await call('PUT', undefined, '{"enabled":false,"profile":{"guidance":""}}')).status).toBe(
     405,
   );
   expect((await read()).revision).toBe('saved');
   expect((await fetch(`${base}/api/settings/personalization`)).status).toBe(401);
-  // A page of 0.9.0 took an answer without words for the terms, and called them not saved.
-  expect((await call('GET')).status).toBe(410);
   expect((await call('DELETE')).status).toBe(200);
   expect(await read()).toEqual(NO_TERMS);
 });
@@ -97,6 +92,7 @@ it('says whether terms are saved, deletes them, and takes no new ones', async ()
 it.each([
   ['POST', '/ask', 405],
   ['POST', '/personalized-presentation', 405],
+  ['GET', '/changes?after=-1', 404],
   ['GET', '/state?atTime=2026-08-19T12:34:56.000Z', 410],
 ])(
   'refuses what a page of 0.9.0 still asks, and does not hang: %s %s',
@@ -110,23 +106,3 @@ it.each([
     expect(await answer.json()).toEqual({ error: expect.any(String) });
   },
 );
-
-it('still gives a page of 0.9.0 the whole history of a session', async () => {
-  registry.ingest('codex:s1', [
-    CanonicalEventSchema.parse({
-      id: 'one',
-      sessionId: 'codex:s1',
-      ts: '2026-08-19T12:34:56.000Z',
-      tsSource: 'provider',
-      source: { provider: 'codex', channel: 'transcript' },
-      kind: 'session.started',
-      cwd: '/made-up/shop',
-    }),
-  ]);
-  registry.flush('codex:s1');
-  const answer = await call('GET', '/api/sessions/codex%3As1/changes?after=-1');
-  expect([answer.status, await answer.json()]).toEqual([
-    200,
-    [expect.objectContaining({ sessionId: 'codex:s1', seq: 0 })],
-  ]);
-});

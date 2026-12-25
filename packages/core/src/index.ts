@@ -20,7 +20,10 @@ export type {
   SessionDeltaScope,
   SessionDeltaSummary,
 } from './canvas/computeSessionDelta.ts';
-export { computeSessionDelta } from './canvas/computeSessionDelta.ts';
+export {
+  computeSessionDelta,
+  resolveAutoCanvasLens,
+} from './canvas/computeSessionDelta.ts';
 export type {
   SessionStructuralSummary,
   StructuralAffectedTestItem,
@@ -31,6 +34,7 @@ export type {
 } from './canvas/structuralSummary.ts';
 export type {
   CanvasViewAlgebraResult,
+  CanvasViewMatch,
   CanvasViewQuery,
   CompiledSteeringBrief,
   SteeringActionKind,
@@ -41,6 +45,7 @@ export {
   compileSteeringBrief,
   deltaCountsText,
   evaluateCanvasViewQuery,
+  evaluateViewQuery,
   failingCheckText,
   parseCanvasViewQuery,
   parseSteeringCommand,

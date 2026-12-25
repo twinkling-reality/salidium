@@ -6,16 +6,20 @@ const isOver = ({ state }: SessionPage) => state !== 'works' && state !== 'waits
 
 /**
  * What came between two pages of a session that is worth a word: the agent waits for the person, the
- * person asked for something new, or the agent came to its end. Nothing else, and none of its words.
+ * person asked for something new, the agent came to its end, or how it stands with the question to
+ * another agent. Nothing else, and none of the words of an agent.
  */
 export function eventBetween(before: SessionPage, next: SessionPage): string | undefined {
   const turn = next.turns.at(-1);
+  const was = before.turns.at(-1);
   if (next.waits && next.waits.since !== before.waits?.since) return say.waits(next);
-  if (turn?.asked && turn.id !== before.turns.at(-1)?.id)
-    return say.asksNow(turn.at ?? next.last ?? '');
-  if (!turn || !isOver(next) || isOver(before)) return undefined;
-  const silent = turn.end?.how === 'silent' ? say.silent(turn) : undefined;
-  return silent ?? say.ended(next, turn) ?? say.answered(turn);
+  if (turn?.asked && turn.id !== was?.id) return say.asksNow(turn.at ?? next.last ?? '');
+  if (turn && isOver(next) && !isOver(before)) {
+    const silent = turn.end?.how === 'silent' ? say.silent(turn) : undefined;
+    return silent ?? say.ended(next, turn) ?? say.answered(turn);
+  }
+  if (turn?.heard && turn.id === was?.id && !was.heard) return say.came(turn);
+  return next.ask.state === before.ask.state ? undefined : (say.looking(next) ?? say.failure(next));
 }
 
 /**

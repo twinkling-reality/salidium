@@ -39,6 +39,17 @@ function cells(line: string, most = Number.POSITIVE_INFINITY): string[] {
 }
 
 /**
+ * A text with the marks that turn the direction of writing shown as text. One of them makes the rest
+ * of its line read backwards, so a file name could pass for another one.
+ */
+export function withVisibleTurns(text: string): string {
+  return text.replace(/\p{Bidi_Control}/gu, (mark) => {
+    const code = mark.charCodeAt(0);
+    return code < 0x202a ? mark : `[U+${code.toString(16).toUpperCase()}]`;
+  });
+}
+
+/**
  * Signs that nobody sees: controls, signs without width, and those that turn the direction of
  * writing. A line break and a tab stay, and so does one sign that belongs to an emoji or joins two
  * letters, as Persian and Hindi need it.
@@ -147,6 +158,31 @@ export function textBlocks(text: string): TextBlock[] {
     }
   }
   return blocks;
+}
+
+export type TextPart =
+  | { kind: 'plain' | 'code'; text: string }
+  | { kind: 'bold'; text: string }
+  | { kind: 'link'; text: string; to: string };
+
+/** Right behind a letter, a digit or a bracket, `[name](event)` is code and no link. */
+const INLINE =
+  /(`+)(?!`)(.+?)(?<!`)\1(?!`)|(?<![\w/])\*\*(?=\S)(.+?)(?<=\S)\*\*(?![\w/])|(?<![\w)\]])\[([^\]\n]+)\]\(([^()\s]+)\)/gs;
+
+/** The parts of one passage: code, bold words and links, and what stands between them. */
+export function textParts(text: string): TextPart[] {
+  const parts: TextPart[] = [];
+  let from = 0;
+  for (const match of text.matchAll(INLINE)) {
+    if (match.index > from) parts.push({ kind: 'plain', text: text.slice(from, match.index) });
+    const [, , code, bold, label, to] = match;
+    if (code !== undefined) parts.push({ kind: 'code', text: code });
+    else if (bold !== undefined) parts.push({ kind: 'bold', text: bold });
+    else if (label !== undefined && to !== undefined) parts.push({ kind: 'link', text: label, to });
+    from = match.index + match[0].length;
+  }
+  if (from < text.length) parts.push({ kind: 'plain', text: text.slice(from) });
+  return parts;
 }
 
 // ---- For the page of a session: the same marks, and what they say about the form of an answer.

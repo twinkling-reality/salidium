@@ -24,10 +24,15 @@ describe('AppearanceSettings', () => {
     vi.unstubAllGlobals();
   });
 
-  it('renders all curated appearance controls, surface previews, accents, and semantic preview strip', () => {
+  it('holds every choice, and below its own title what changes the Explorer alone', () => {
     const html = renderToStaticMarkup(<AppearanceSettings />);
+    const [everywhere = '', explorer = ''] = html.split('<h3>Explorer</h3>');
+    for (const own of ['Mode', 'Higher contrast', 'Keyboard']) expect(everywhere).toContain(own);
+    for (const its of ['Surface theme', 'Accent color', 'Color expression', 'Interface density']) {
+      expect(everywhere).not.toContain(its);
+      expect(explorer).toContain(its);
+    }
 
-    expect(html).toContain('data-testid="appearance-settings"');
     expect(html).toContain('data-testid="appearance-mode-system"');
     expect(html).toContain('data-testid="appearance-mode-light"');
     expect(html).toContain('data-testid="appearance-mode-dark"');
@@ -48,10 +53,8 @@ describe('AppearanceSettings', () => {
     expect(html).toContain('data-testid="appearance-density-comfortable"');
     expect(html).toContain('data-testid="appearance-density-spacious"');
     expect(html).toContain('Claude Code');
-    expect(html).toContain('feat/themes');
     expect(html).toContain('App');
-    expect(html).toContain('Verified');
-    expect(html).toMatch(/disabled=""[^>]*data-testid="appearance-reset-btn"/);
+    expect(html).toMatch(/aria-disabled="true"[^>]*data-testid="appearance-reset-btn"/);
   });
 
   it('syncs appearance mutations cleanly', () => {

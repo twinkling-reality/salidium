@@ -1,12 +1,21 @@
 import { blocks, inOneLine, LABELS, type NotDone, near } from '@salidium/core/facts';
 import type { SessionPage as Page, PageTurn, SessionSummary } from '@salidium/protocol';
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { flushSync } from 'react-dom';
 import '../../styles/page.css';
 import { usePageMemory } from '../../lib/pageMemory.ts';
 import { keyboardIsIn } from '../../lib/shortcuts.ts';
 import { usePublishedHeight } from '../../lib/usePublishedHeight.ts';
 import { useAppStore } from '../../store/appStore.ts';
+import { DeleteQuestion } from '../DeleteQuestion.tsx';
 import { Loading } from '../Loading.tsx';
 import { SessionError } from '../SessionError.tsx';
 import { SessionsBeside } from '../sessions/SessionsPage.tsx';
@@ -277,6 +286,10 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
   const { client, to, at, tell } = useAround();
   const main = useRef<HTMLElement>(null);
   const { page, fresh, error, show, again } = useSessionPage(id, main, now);
+  /** The session that the person was asked about, whether to delete it. */
+  const [asked, setAsked] = useState<string>();
+  // When the gate takes the place of the page, the question is over. Nobody finds it open after that.
+  useLayoutEffect(() => () => setAsked(undefined), []);
   const summary = useAppStore((s) => s.sessions[id]);
   const paired = useAppStore((s) => s.authRealm === 'companion-readonly');
   const toggleList = useAppStore((s) => s.toggleSidebar);
@@ -369,7 +382,7 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
           folder={page?.cwd ?? summary?.cwd}
           failed={page || error?.kind === 'format' ? error?.kind : undefined}
         >
-          <More id={id} page={page} title={head?.name} leave={() => goTo(next)} />
+          <More id={id} page={page} title={head?.name} remove={() => setAsked(id)} />
           {canPutAway && (
             <button type="button" onClick={press}>
               {away ? LABELS.takeBack : LABELS.putAway}
@@ -430,6 +443,16 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
             changedKey={`${page.files.sum.files} ${page.files.sum.added} ${page.files.sum.removed}`}
           />
         )}
+        <DeleteQuestion
+          open={asked === id}
+          sessionId={id}
+          title={head?.name}
+          onClose={() => setAsked(undefined)}
+          onDeleted={() => {
+            setAsked(undefined);
+            goTo(next);
+          }}
+        />
       </div>
     </OfSession>
   );

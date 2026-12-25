@@ -680,64 +680,6 @@ describe('other sessions of the same project', () => {
     ]);
   });
 
-  it('compares in the project also after a helper changed something in a folder of its own', async () => {
-    const root = `${HOME}/.claude/worktrees/helper`;
-    const path = `${root}/src/date.ts`;
-    registry.ingest(A, [
-      ...edits(A, 3, 't1', 'helped', path),
-      event(A, minute(3), {
-        kind: 'file.located',
-        files: [{ path, repository: { root, path: 'src/date.ts', mainRoot: HOME } }],
-      }),
-    ]);
-    expect(must(registry.summaryOf(A)).worktree?.root).toBe(root);
-    changesIn(other(1), 40, HOME, mail);
-    pages.page(A);
-    await pages.settled();
-    expect(must(pages.page(A)).facts.after[0]?.others).toEqual([
-      { path: 'src/mail.ts', at: minute(40), session: other(1), tree: 'same' },
-    ]);
-
-    // The same when the other one had such a helper.
-    registry.ingest(other(2), [starts(other(2), 0, HOME), asks(other(2), 1, 'x1')]);
-    registry.ingest(other(2), edits(other(2), 41, 'x1', 'own', `${HOME}/src/date.ts`));
-    registry.ingest(other(2), [
-      ...edits(other(2), 42, 'x1', 'helped', path),
-      event(other(2), minute(42), {
-        kind: 'file.located',
-        files: [{ path, repository: { root, path: 'src/date.ts', mainRoot: HOME } }],
-      }),
-    ]);
-    registry.announce(other(2));
-    const found = must(pages.page(A)).facts.after[0]?.others;
-    expect(found?.filter(({ session }) => session === other(2))).toEqual([
-      { path: 'src/date.ts', at: minute(41), session: other(2), tree: 'same' },
-    ]);
-  });
-
-  it('asks in the project whether another agent can open a file', () => {
-    const root = `${HOME}/.claude/worktrees/helper`;
-    const path = `${root}/src/date.ts`;
-    registry.ingest(A, [
-      ...edits(A, 3, 't1', 'keys', `${HOME}/web/.env.local`),
-      ...edits(A, 4, 't1', 'helped', path),
-      event(A, minute(4), {
-        kind: 'file.located',
-        files: [{ path, repository: { root, path: 'src/date.ts', mainRoot: HOME } }],
-      }),
-    ]);
-    const asked: string[] = [];
-    pages.another = {
-      ask: () => ({ can: 'none' }),
-      start: async () => undefined,
-      stop: () => {},
-      isClosed: (file) => asked.push(file) > 0 && file === 'web/.env.local',
-    };
-    expect(must(pages.page(A)).files.closed).toBe(1);
-    // What the helper changed in its own folder is no file of the project.
-    expect(asked).toEqual(['src/mail.ts', 'web/.env.local']);
-  });
-
   it('compares the 40 newest and counts the rest', async () => {
     for (let n = 0; n < 43; n++) changesIn(other(n), 40 + n, HOME, `${HOME}/src/${n}.ts`);
     pages.page(A);

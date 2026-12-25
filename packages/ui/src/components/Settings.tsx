@@ -1,178 +1,298 @@
 import type {
   ExplainerBackend,
-  ExplainerCadence,
   ExplainerRoute,
+  ExplainerSettings,
   ExplainerUsage,
   OllamaModels,
   ProviderId,
 } from '@salidium/protocol';
-import { useEffect, useRef, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { activeExplanationCadence, EXPLANATION_MODE_COPY } from '../lib/explanationMode.ts';
 import { isAutomaticModel, modelName } from '../lib/modelName.ts';
-import { type ProviderKey, providerIcon, providerKey } from '../lib/providerLabel.ts';
 import { cleanModelLabel } from '../lib/sessionHygiene.ts';
 import { useAppStore } from '../store/appStore.ts';
-import { Icon } from './Icon.tsx';
 import { Loading } from './Loading.tsx';
+import { Choice, Pair, Pairs, SET_BY_ENVIRONMENT, Section } from './panelParts.tsx';
+import { Fold } from './session/parts.tsx';
 
-const STOPS: Array<{ value: ExplainerCadence; name: string }> = [
-  { value: 'off', name: EXPLANATION_MODE_COPY.off.label },
-  { value: 'session', name: EXPLANATION_MODE_COPY.session.label },
-  { value: 'turn', name: EXPLANATION_MODE_COPY.turn.label },
+const CADENCES = (['off', 'session', 'turn'] as const).map((value) => ({
+  value,
+  label: EXPLANATION_MODE_COPY[value].label,
+}));
+
+const BACKENDS: ReadonlyArray<{ value: ExplainerBackend; label: string }> = [
+  { value: 'auto', label: 'Same as coding' },
+  { value: 'claude', label: 'Claude' },
+  { value: 'codex', label: 'Codex' },
+  // Not "Local only", which means no model call at all. This one is a call that stays here.
+  { value: 'ollama', label: 'Local model' },
 ];
 
-const BACKENDS: Array<{ value: ExplainerBackend; name: string; provider?: ProviderKey }> = [
-  { value: 'auto', name: 'Same as coding' },
-  { value: 'claude', name: 'Claude', provider: 'claude-code' },
-  { value: 'codex', name: 'Codex', provider: 'codex' },
-  // Distinct from "Local only", which means no model call at all. This one is a model call that
-  // stays on this machine.
-  { value: 'ollama', name: 'Local model', provider: 'ollama' },
-];
+const NAMES = { claude: 'Claude Code', codex: 'Codex', ollama: 'Ollama' } as const;
 
-const CODEX_MODELS = [
-  { model: 'gpt-5.6-sol', detail: 'Highest capability' },
-  { model: 'gpt-5.6-terra', detail: 'Balanced' },
-  { model: 'gpt-5.6-luna', detail: 'Lightweight' },
-] as const;
-
-interface ModelChoice {
+interface Model {
+  /** null leaves the choice to the agent. */
   value: string | null;
   name: string;
-  detail: string;
+  note: string;
 }
 
-function backendName(backend: ExplainerRoute['backend']): string {
-  if (backend === 'claude') return 'Claude Code';
-  if (backend === 'codex') return 'Codex';
-  if (backend === 'ollama') return 'Ollama';
-  return 'Unavailable';
+const CODEX_MODELS: readonly Model[] = [
+  { value: 'gpt-5.6-sol', name: 'gpt-5.6-sol', note: 'Highest capability' },
+  { value: 'gpt-5.6-terra', name: 'gpt-5.6-terra', note: 'Balanced' },
+  { value: 'gpt-5.6-luna', name: 'gpt-5.6-luna', note: 'Lightweight' },
+];
+
+/** The session that is open beside Settings, as far as Models speak of it. */
+interface OpenSession {
+  provider?: ProviderId;
+  workModel?: string;
+  sessionUsage?: ExplainerUsage;
+  generatedModel?: string;
 }
 
-function ModelRow({
-  label,
-  model,
-  detail,
-  provider,
-  exact = true,
-}: {
-  label: string;
-  model: string | null | undefined;
-  detail?: string;
-  provider?: ProviderKey;
-  exact?: boolean;
-}) {
+/** Who writes the summaries of this session, or those of every session when none is open. */
+function routeOf(
+  { routes, backend }: ExplainerSettings,
+  provider: ProviderId | undefined,
+): { route?: ExplainerRoute; writer: ExplainerRoute['backend'] } {
+  const own =
+    provider === 'codex'
+      ? routes.codex
+      : provider === 'claude-code'
+        ? routes.claudeCode
+        : undefined;
+  const writer = own?.backend ?? (backend === 'auto' ? null : backend);
+  const route =
+    own ?? (writer === 'claude' ? routes.claudeCode : writer === 'codex' ? routes.codex : own);
+  return { route, writer };
+}
+
+/** The models to choose from, each once. */
+function modelsFor(
+  { model }: ExplainerSettings,
+  { route, writer }: ReturnType<typeof routeOf>,
+  { provider, workModel }: OpenSession,
+  installed: readonly string[],
+): Model[] {
+  // Ollama has no default, and a name that is not installed would only fail. Salidium loads none.
+  if (writer === 'ollama')
+    return installed.map((name) => ({ value: name, name, note: 'Installed in Ollama' }));
+  const coding = cleanModelLabel(workModel);
+  const works =
+    (provider === 'codex' && writer === 'codex') ||
+    (provider === 'claude-code' && writer === 'claude');
+  const all: Model[] = [
+    writer === 'claude' && !model && route?.model
+      ? { value: null, name: route.model, note: 'Salidium default' }
+      : {
+          value: null,
+          name: 'Automatic',
+          note: writer ? `${NAMES[writer]} chooses` : 'Uses the coding agent',
+        },
+    ...(coding && works ? [{ value: coding, name: coding, note: 'Current coding model' }] : []),
+    ...(writer === 'codex' ? CODEX_MODELS : []),
+    ...(model ? [{ value: model, name: model, note: 'Current selection' }] : []),
+  ];
+  return all.filter((one, at) => all.findIndex(({ value }) => value === one.value) === at);
+}
+
+/** What keeps the summaries from being written although they are switched on. */
+function problemOf(explainer: ExplainerSettings, ollama: OllamaModels | undefined): string {
+  if (explainer.envOff) return 'Summaries are disabled by an environment variable.';
+  if (explainer.cadence === 'off') return '';
+  if (explainer.activeBackend !== 'ollama') {
+    if (explainer.routes.claudeCode.backend || explainer.routes.codex.backend) return '';
+    return explainer.backendLocked
+      ? 'The summary provider that an environment variable sets is not available.'
+      : 'No summary provider is installed on this machine.';
+  }
+  if (explainer.ollama?.refused) return `Ollama address refused: ${explainer.ollama.refused}.`;
+  const endpoint = explainer.ollama?.endpoint ?? ollama?.endpoint;
+  if (ollama?.state === 'unreachable')
+    return `Ollama is not responding${endpoint ? ` at ${endpoint}` : ''}.`;
+  if (ollama?.state === 'ready' && ollama.models.length === 0)
+    return 'No Ollama models are installed yet. Salidium never downloads models automatically.';
+  return explainer.activeModel ? '' : 'Choose an installed Ollama model to enable local summaries.';
+}
+
+/** Which models work, and which ones write the summaries. */
+function Models({ explainer, session }: { explainer: ExplainerSettings; session: OpenSession }) {
+  const { routes } = explainer;
+  const none = (
+    <Pair name="Summaries" note="No model calls">
+      Local only
+    </Pair>
+  );
+  const isOn = activeExplanationCadence(explainer) !== 'off';
+  if (!session.provider) {
+    if (!isOn) return none;
+    if (explainer.activeBackend === 'ollama')
+      return (
+        <Pair name="Local model" note="Ollama on this machine">
+          {routes.claudeCode.model ?? 'Unavailable'}
+        </Pair>
+      );
+    return (
+      <>
+        <Pair name="Claude">{routes.claudeCode.model ?? 'Unavailable'}</Pair>
+        <Pair name="Codex">{modelName(routes.codex.model)}</Pair>
+      </>
+    );
+  }
+  const { route } = routeOf(explainer, session.provider);
+  const next = cleanModelLabel(route?.model);
+  const written = cleanModelLabel(session.generatedModel);
+  const shown = written ?? next;
   return (
-    <div className="mu-model-row" data-provider={provider}>
-      <dt>
-        {provider && <Icon name={providerIcon(provider)} />}
-        <span>{label}</span>
-      </dt>
-      <dd>
-        <strong className={exact ? 'mono' : undefined}>{model ?? 'Unavailable'}</strong>
-        {detail && <span>{detail}</span>}
-      </dd>
-    </div>
+    <>
+      <Pair name="Coding">{cleanModelLabel(session.workModel) ?? 'Not reported'}</Pair>
+      {isOn ? (
+        <Pair
+          name="Summaries"
+          note={
+            route?.backend === 'ollama'
+              ? 'Ollama on this machine'
+              : isAutomaticModel(shown) &&
+                `${route?.backend ? NAMES[route.backend] : 'The agent'} chooses the model`
+          }
+        >
+          {modelName(shown)}
+        </Pair>
+      ) : (
+        none
+      )}
+      {isOn && written && next && written !== next && <Pair name="Next">{modelName(next)}</Pair>}
+    </>
   );
 }
 
-function visibleModel(model: string | null | undefined): { name: string; automatic: boolean } {
-  return { name: modelName(model), automatic: isAutomaticModel(model) };
+/** What Ollama has installed. It is asked only while it is the chosen writer, and never kept. */
+function useOllama(isChosen: boolean): OllamaModels | undefined {
+  const api = useAppStore((state) => state.api);
+  const [models, setModels] = useState<OllamaModels>();
+  useEffect(() => {
+    setModels(undefined);
+    if (!api || !isChosen) return;
+    let current = true;
+    api
+      .ollamaModels()
+      .catch(
+        (): OllamaModels => ({ state: 'unreachable', endpoint: null, models: [], reason: null }),
+      )
+      .then((answer) => current && setModels(answer));
+    return () => {
+      current = false;
+    };
+  }, [api, isChosen]);
+  return models;
 }
 
-function ChoiceGroup<T extends string>({
-  legend,
-  value,
-  options,
-  disabled,
-  onChange,
+/** The model that writes the summaries: one of the known ones, or any other by its name. */
+function ModelChoice({
+  explainer,
+  models,
+  writer,
 }: {
-  legend: string;
-  value: T;
-  options: Array<{ value: T; name: string; provider?: ProviderKey }>;
-  disabled?: boolean;
-  onChange: (value: T) => void;
+  explainer: ExplainerSettings;
+  models: readonly Model[];
+  writer: ExplainerRoute['backend'];
 }) {
+  const set = useAppStore((state) => state.setExplainerSettings);
+  const [draft, setDraft] = useState('');
+  const field = useRef<HTMLInputElement>(null);
+  const isLocked = explainer.modelLocked;
+  const use = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const model = draft.trim();
+    if (!model || isLocked) return;
+    set({ model });
+    const fold = event.currentTarget.closest('details');
+    if (fold) fold.open = false;
+    fold?.querySelector('summary')?.focus();
+  };
   return (
-    <fieldset className="mu-choice" data-choice={legend}>
-      <legend>{legend}</legend>
-      <div className="mu-choice-set">
-        {options.map((option) => (
-          <button
-            type="button"
-            className={option.value === value ? 'is-on' : undefined}
-            aria-pressed={option.value === value}
-            data-value={option.value}
-            data-provider={option.provider}
-            disabled={disabled}
-            onClick={() => onChange(option.value)}
-            key={option.value}
-          >
-            {option.provider && <Icon name={providerIcon(option.provider)} />}
-            <span>{option.name}</span>
-          </button>
-        ))}
-      </div>
-    </fieldset>
+    <Fold summary={explainer.model ? 'Change the model' : 'Choose a model'}>
+      {isLocked && <p className="sp-note">{SET_BY_ENVIRONMENT}</p>}
+      <ul className="sp-picks" aria-label="Models for the summaries">
+        {models.map((one) => {
+          const isChosen = one.value === (explainer.model ?? null);
+          return (
+            <li key={one.value ?? 'automatic'}>
+              <button
+                type="button"
+                aria-pressed={isChosen}
+                disabled={isLocked}
+                onClick={() => set({ model: one.value })}
+              >
+                <span>
+                  {one.name} <small>{one.note}</small>
+                </span>
+                {isChosen && <i aria-hidden="true">✓</i>}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {writer !== 'ollama' && !isLocked && (
+        <Fold
+          summary="Other model"
+          onOpen={() => {
+            setDraft(explainer.model ?? '');
+            field.current?.focus();
+          }}
+        >
+          <form className="sp-form" onSubmit={use}>
+            <label>
+              Model name
+              <input
+                ref={field}
+                value={draft}
+                onChange={(event) => setDraft(event.target.value)}
+                placeholder={writer === 'claude' ? 'claude-…' : 'gpt-…'}
+                maxLength={120}
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </label>
+            <button type="submit" className="sp-btn" disabled={!draft.trim()}>
+              Use
+            </button>
+          </form>
+        </Fold>
+      )}
+    </Fold>
   );
 }
 
-function formatCompactTokens(value: number): string {
-  if (value >= 1_000_000_000) return `${(value / 1_000_000_000).toFixed(2)}B`;
-  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
-  if (value >= 10_000) return `${(value / 1_000).toFixed(1)}k`;
-  return value.toLocaleString();
-}
-
-function UsageLedger({
-  label,
-  scope,
+/** How many tokens the answers took. */
+function Usage({
+  title,
   usage,
   preparing = false,
 }: {
-  label: string;
-  scope?: string;
+  title: string;
   usage?: ExplainerUsage;
   preparing?: boolean;
 }) {
+  const tokens = (count: number) => `${count.toLocaleString()} tokens`;
   return (
-    <div className="mu-usage-ledger">
-      <div className="mu-usage-head">
-        <span>
-          {label}
-          {scope && <small>{scope}</small>}
-        </span>
-        <strong className={!preparing && !usage ? 'is-empty-usage' : undefined}>
-          {preparing ? (
-            <Loading label="Preparing token history" />
-          ) : usage ? (
-            `${usage.messages.toLocaleString()} responses`
-          ) : (
-            'No token data yet'
-          )}
-        </strong>
-      </div>
-      {usage && (
-        <dl className="mu-usage-grid">
-          <div title={`${usage.inputTokens.toLocaleString()} input tokens`}>
-            <dt>Input</dt>
-            <dd className="num">{formatCompactTokens(usage.inputTokens)}</dd>
-          </div>
-          <div title={`${usage.outputTokens.toLocaleString()} output tokens`}>
-            <dt>Output</dt>
-            <dd className="num">{formatCompactTokens(usage.outputTokens)}</dd>
-          </div>
-          <div title={`${usage.cacheReadTokens.toLocaleString()} cache read tokens`}>
-            <dt>Cache read</dt>
-            <dd className="num">{formatCompactTokens(usage.cacheReadTokens)}</dd>
-          </div>
-          <div title={`${usage.cacheWriteTokens.toLocaleString()} cache write tokens`}>
-            <dt>Cache write</dt>
-            <dd className="num">{formatCompactTokens(usage.cacheWriteTokens)}</dd>
-          </div>
-        </dl>
+    <>
+      <h4>{title}</h4>
+      {usage && !preparing ? (
+        <Pairs>
+          <Pair name="Responses">{usage.messages.toLocaleString()}</Pair>
+          <Pair name="Input">{tokens(usage.inputTokens)}</Pair>
+          <Pair name="Output">{tokens(usage.outputTokens)}</Pair>
+          <Pair name="Cache read">{tokens(usage.cacheReadTokens)}</Pair>
+          <Pair name="Cache write">{tokens(usage.cacheWriteTokens)}</Pair>
+        </Pairs>
+      ) : (
+        <p className="sp-note">
+          {preparing ? <Loading label="Preparing token history" /> : 'No token data yet'}
+        </p>
       )}
-    </div>
+    </>
   );
 }
 
@@ -189,434 +309,110 @@ export function SavedTerms() {
   const isSaved = settings !== undefined && settings.revision !== 'none';
   if (!isSaved && !said) return null;
   return (
-    <section className="mu-section" aria-label="Saved terms">
-      <div className="mu-meta">
-        <p className="mu-save-state" role="status" tabIndex={-1} ref={line}>
-          {said === 'deleted'
-            ? 'Saved terms deleted.'
-            : said === 'not deleted'
-              ? 'Not deleted. Try again.'
-              : 'Your saved terms are no longer used.'}
-        </p>
-        {isSaved && (
-          <button
-            className="btn mu-clear"
-            type="button"
-            onClick={() => {
-              // The button goes with the terms, so the keyboard goes to what is said about them.
-              void remove().then(
-                () => {
-                  setSaid('deleted');
-                  line.current?.focus();
-                },
-                () => setSaid('not deleted'),
-              );
-            }}
-          >
-            <Icon name="trash" />
-            Delete saved terms
-          </button>
-        )}
-      </div>
+    <section aria-label="Saved terms">
+      <p role="status" tabIndex={-1} ref={line}>
+        {said === 'deleted'
+          ? 'Saved terms deleted.'
+          : said === 'not deleted'
+            ? 'Not deleted. Try again.'
+            : 'Your saved terms are no longer used.'}
+      </p>
+      {isSaved && (
+        <button
+          type="button"
+          className="sp-btn"
+          onClick={() => {
+            // The press goes with the terms, so the keyboard goes to what is said about them.
+            void remove().then(
+              () => {
+                setSaid('deleted');
+                line.current?.focus();
+              },
+              () => setSaid('not deleted'),
+            );
+          }}
+        >
+          Delete saved terms
+        </button>
+      )}
     </section>
   );
 }
 
-/** One compact ledger for the models, controls and token usage that can consume provider quota. */
-export function ExplanationSettings({
-  provider,
-  workModel,
-  sessionUsage,
-  generatedModel,
-}: {
-  provider?: ProviderId;
-  workModel?: string;
-  sessionUsage?: ExplainerUsage;
-  generatedModel?: string;
-}) {
+/** Who writes the summaries of a session and when, and what they and the session cost in tokens. */
+export function ExplanationSettings(session: OpenSession) {
   const api = useAppStore((state) => state.api);
   const explainer = useAppStore((state) => state.explainer);
-  const loadExplainer = useAppStore((state) => state.loadExplainer);
-  const setExplainer = useAppStore((state) => state.setExplainerSettings);
-  const [modelDraft, setModelDraft] = useState('');
-  const [showModelChoices, setShowModelChoices] = useState(false);
-  const [showCustomModel, setShowCustomModel] = useState(false);
-  const [ollamaModels, setOllamaModels] = useState<OllamaModels | undefined>();
-  const modelFieldRef = useRef<HTMLInputElement>(null);
-  const ollamaSelected = explainer?.activeBackend === 'ollama';
+  const load = useAppStore((state) => state.loadExplainer);
+  const set = useAppStore((state) => state.setExplainerSettings);
+  const isLocal = explainer?.activeBackend === 'ollama';
+  const isPreparing = explainer?.usageStatus === 'preparing';
+  const ollama = useOllama(isLocal);
 
   useEffect(() => {
-    if (api) loadExplainer();
-  }, [api, loadExplainer]);
+    if (api) load();
+  }, [api, load]);
   useEffect(() => {
-    if (!api || explainer?.usageStatus !== 'preparing') return;
-    const timer = window.setInterval(() => void loadExplainer(), 2_000);
+    if (!api || !isPreparing) return;
+    const timer = window.setInterval(() => load(), 2_000);
     return () => window.clearInterval(timer);
-  }, [api, explainer?.usageStatus, loadExplainer]);
-  useEffect(() => setModelDraft(explainer?.model ?? ''), [explainer?.model]);
-  useEffect(() => {
-    if (showCustomModel) modelFieldRef.current?.focus();
-  }, [showCustomModel]);
-  // Only ask Ollama what is installed while it is the chosen writer; the list is never cached.
-  useEffect(() => {
-    if (!api || !ollamaSelected) {
-      setOllamaModels(undefined);
-      return;
-    }
-    let current = true;
-    void api.ollamaModels().then(
-      (models) => {
-        if (current) setOllamaModels(models);
-      },
-      () => {
-        if (current)
-          setOllamaModels({ state: 'unreachable', endpoint: null, models: [], reason: null });
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [api, ollamaSelected]);
+  }, [api, isPreparing, load]);
 
-  if (!explainer) {
-    return <Loading label="Loading model settings" block />;
-  }
+  if (!explainer) return <Loading label="Loading model settings" block />;
 
-  const route =
-    provider === 'codex'
-      ? explainer.routes.codex
-      : provider === 'claude-code'
-        ? explainer.routes.claudeCode
-        : undefined;
-  const modelChanged = modelDraft.trim() !== (explainer.model ?? '');
-  const activeCadence = activeExplanationCadence(explainer) ?? 'off';
-  const cadenceMode = EXPLANATION_MODE_COPY[activeCadence];
-  const explanationsActive = activeCadence !== 'off';
-  const sanitizedWorkModel = cleanModelLabel(workModel);
-  const currentExplanationModel = cleanModelLabel(generatedModel) ?? cleanModelLabel(route?.model);
-  const shownExplanationModel = visibleModel(currentExplanationModel);
-  const shownNextModel = visibleModel(cleanModelLabel(route?.model));
-  const nextModelChanged = Boolean(
-    cleanModelLabel(generatedModel) &&
-      cleanModelLabel(route?.model) &&
-      cleanModelLabel(generatedModel) !== cleanModelLabel(route?.model),
-  );
-  const providerBackend =
-    provider === 'codex' ? 'codex' : provider === 'claude-code' ? 'claude' : null;
-  const activeBackend = route?.backend ?? (explainer.backend === 'auto' ? null : explainer.backend);
-  const activeRoute =
-    route ??
-    (activeBackend === 'claude'
-      ? explainer.routes.claudeCode
-      : activeBackend === 'codex'
-        ? explainer.routes.codex
-        : undefined);
-  const modelChoices: ModelChoice[] = [];
-  const exactModels = new Set<string>();
-  const addModel = (choice: ModelChoice) => {
-    if (choice.value && exactModels.has(choice.value)) return;
-    if (choice.value) exactModels.add(choice.value);
-    modelChoices.push(choice);
-  };
-
-  if (activeBackend === 'ollama') {
-    // No automatic choice and no free-text entry: the local route has no default model, and a
-    // name that is not installed would only fail. Salidium never pulls one.
-    for (const model of ollamaModels?.models ?? [])
-      addModel({ value: model, name: model, detail: 'Installed in Ollama' });
-  } else if (activeBackend === 'claude' && !explainer.model && activeRoute?.model) {
-    addModel({ value: null, name: activeRoute.model, detail: 'Salidium default' });
-  } else {
-    addModel({
-      value: null,
-      name: 'Automatic',
-      detail: activeBackend ? `${backendName(activeBackend)} chooses` : 'Uses the coding agent',
-    });
-  }
-  if (sanitizedWorkModel && providerBackend === activeBackend) {
-    addModel({
-      value: sanitizedWorkModel,
-      name: sanitizedWorkModel,
-      detail: 'Current coding model',
-    });
-  }
-  if (activeBackend === 'codex') {
-    for (const choice of CODEX_MODELS) {
-      addModel({ value: choice.model, name: choice.model, detail: choice.detail });
-    }
-  }
-  if (explainer.model && activeBackend !== 'ollama') {
-    addModel({ value: explainer.model, name: explainer.model, detail: 'Current selection' });
-  }
-  const ollamaEndpoint = explainer.ollama?.endpoint ?? ollamaModels?.endpoint ?? null;
-  const ollamaProblem = !ollamaSelected
-    ? undefined
-    : explainer.ollama?.refused
-      ? `Ollama address refused: ${explainer.ollama.refused}.`
-      : ollamaModels?.state === 'unreachable'
-        ? `Ollama is not responding${ollamaEndpoint ? ` at ${ollamaEndpoint}` : ''}.`
-        : ollamaModels?.state === 'ready' && ollamaModels.models.length === 0
-          ? 'No Ollama models are installed yet. Salidium never downloads models automatically.'
-          : !explainer.activeModel
-            ? 'Choose an installed Ollama model to enable local summaries.'
-            : undefined;
-  const explanationDetail =
-    route?.backend === 'ollama'
-      ? 'Ollama on this machine'
-      : shownExplanationModel.automatic
-        ? `${backendName(route?.backend ?? null)} chooses the model`
-        : undefined;
-
+  const cadence = activeExplanationCadence(explainer) ?? 'off';
+  const isOn = cadence !== 'off';
+  const endpoint = explainer.ollama?.endpoint ?? ollama?.endpoint;
+  const way = routeOf(explainer, session.provider);
   return (
-    <div className="mu">
-      <section className="mu-section" aria-labelledby="mu-models">
-        <h3 className="mu-title" id="mu-models">
-          Models
-        </h3>
-        <dl className="mu-models">
-          {provider ? (
-            <>
-              <ModelRow
-                label="Coding"
-                provider={providerKey(provider)}
-                model={sanitizedWorkModel ?? 'Not reported'}
-                exact={Boolean(sanitizedWorkModel)}
-              />
-              {explanationsActive ? (
-                <ModelRow
-                  label="Summaries"
-                  model={shownExplanationModel.name}
-                  exact={!shownExplanationModel.automatic}
-                  detail={explanationDetail}
-                />
-              ) : (
-                <ModelRow
-                  label="Summaries"
-                  model="Local only"
-                  detail="No model calls"
-                  exact={false}
-                />
-              )}
-              {explanationsActive && nextModelChanged && (
-                <ModelRow
-                  label="Next"
-                  model={shownNextModel.name}
-                  exact={!shownNextModel.automatic}
-                />
-              )}
-            </>
-          ) : explanationsActive && ollamaSelected ? (
-            <ModelRow
-              label="Local model"
-              provider="ollama"
-              model={explainer.routes.claudeCode.model}
-              detail="Ollama on this machine"
-            />
-          ) : explanationsActive ? (
-            <>
-              <ModelRow
-                label="Claude"
-                provider="claude-code"
-                model={explainer.routes.claudeCode.model}
-              />
-              <ModelRow
-                label="Codex"
-                provider="codex"
-                model={visibleModel(explainer.routes.codex.model).name}
-                exact={false}
-              />
-            </>
-          ) : (
-            <ModelRow
-              label="Explanation"
-              model="Local only"
-              detail="No model calls"
-              exact={false}
-            />
-          )}
-        </dl>
-      </section>
-
-      <section className="mu-section" aria-labelledby="mu-controls">
-        <h3 className="mu-title" id="mu-controls">
-          Explanation
-        </h3>
-
-        {explainer.envOff && (
-          <p className="explain-warning">Summaries are disabled by an environment variable.</p>
-        )}
-        {!explainer.envOff && explainer.cadence !== 'off' && ollamaProblem && (
-          <p className="explain-warning">{ollamaProblem}</p>
-        )}
-        {!explainer.envOff &&
-          explainer.cadence !== 'off' &&
-          !ollamaSelected &&
-          !explainer.routes.claudeCode.backend &&
-          !explainer.routes.codex.backend && (
-            <p className="explain-warning">
-              {explainer.backendLocked
-                ? 'The locked summary provider is unavailable.'
-                : 'No summary provider is installed on this machine.'}
-            </p>
-          )}
-
-        <div className="mu-control-stack">
-          <ChoiceGroup
-            legend="Session summaries"
-            value={explainer.cadence}
-            options={STOPS}
-            onChange={(cadence) => setExplainer({ cadence })}
-          />
-          <p className={`mu-cadence-note is-${activeCadence}`}>{cadenceMode.detail}.</p>
-          {explanationsActive && ollamaSelected && (
-            <p className="mu-cadence-note">
-              Runs locally through Ollama{ollamaEndpoint ? ` (${ollamaEndpoint})` : ''}. Nothing
-              leaves this machine.
-            </p>
-          )}
-          {explanationsActive && (
-            <ChoiceGroup
-              legend="Summary provider"
+    <>
+      <Section title="Models">
+        <Pairs>
+          <Models explainer={explainer} session={session} />
+        </Pairs>
+      </Section>
+      <Section title="Explanation">
+        <p role="status">{problemOf(explainer, ollama)}</p>
+        <h4>Session summaries</h4>
+        <Choice
+          name="Session summaries"
+          value={explainer.cadence}
+          options={CADENCES}
+          choose={(value) => set({ cadence: value })}
+        />
+        <p className="sp-note">{EXPLANATION_MODE_COPY[cadence].detail}.</p>
+        {isOn && (
+          <>
+            <h4>Summary provider</h4>
+            <Choice
+              name="Summary provider"
               value={explainer.backend}
               options={BACKENDS}
               disabled={explainer.backendLocked}
-              onChange={(backend) => {
-                if (backend === explainer.backend) return;
-                setModelDraft('');
-                setShowCustomModel(false);
-                setExplainer({ backend, model: null });
+              choose={(backend) => {
+                if (backend !== explainer.backend) set({ backend, model: null });
               }}
             />
-          )}
-        </div>
-
-        {explanationsActive && showModelChoices ? (
-          <div className="mu-model-picker">
-            <div className="mu-model-picker-head">
-              <span>Model</span>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowCustomModel(false);
-                  setShowModelChoices(false);
-                }}
-              >
-                Done
-              </button>
-            </div>
-            <ul className="mu-model-options" aria-label="Explanation model choices">
-              {modelChoices.map((choice) => (
-                <li key={choice.value ?? 'automatic'}>
-                  <button
-                    type="button"
-                    className="mu-model-option"
-                    aria-current={choice.value === (explainer.model ?? null) ? 'true' : undefined}
-                    disabled={explainer.modelLocked}
-                    onClick={() => {
-                      setModelDraft(choice.value ?? '');
-                      setExplainer({ model: choice.value });
-                      setShowCustomModel(false);
-                    }}
-                  >
-                    <span className="mono">{choice.name}</span>
-                    <small>{choice.detail}</small>
-                  </button>
-                </li>
-              ))}
-              {activeBackend !== 'ollama' && (
-                <li>
-                  <button
-                    type="button"
-                    className="mu-model-option"
-                    aria-expanded={showCustomModel}
-                    disabled={explainer.modelLocked}
-                    onClick={() => {
-                      setModelDraft(explainer.model ?? '');
-                      setShowCustomModel(true);
-                    }}
-                  >
-                    <span>Other model…</span>
-                    <small>Enter a model name</small>
-                  </button>
-                </li>
-              )}
-            </ul>
-
-            {showCustomModel && (
-              <form
-                className="mu-model-control"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  const model = modelDraft.trim();
-                  if (!model) return;
-                  setExplainer({ model });
-                  setShowCustomModel(false);
-                }}
-              >
-                <label htmlFor="explainer-model">Model name</label>
-                <div className="mu-model-input">
-                  <input
-                    ref={modelFieldRef}
-                    id="explainer-model"
-                    className="field mono"
-                    value={modelDraft}
-                    onChange={(event) => setModelDraft(event.target.value)}
-                    placeholder={activeBackend === 'claude' ? 'claude-…' : 'gpt-…'}
-                    maxLength={120}
-                    disabled={explainer.modelLocked}
-                  />
-                  <button
-                    className="btn btn-accent"
-                    type="submit"
-                    disabled={explainer.modelLocked || !modelChanged || !modelDraft.trim()}
-                  >
-                    Use
-                  </button>
-                  <button
-                    className="btn"
-                    type="button"
-                    onClick={() => {
-                      setModelDraft(explainer.model ?? '');
-                      setShowCustomModel(false);
-                    }}
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </form>
+            {explainer.backendLocked && <p className="sp-note">{SET_BY_ENVIRONMENT}</p>}
+            {isLocal && (
+              <p className="sp-note">
+                Runs locally through Ollama{endpoint ? ` (${endpoint})` : ''}. Nothing leaves this
+                machine.
+              </p>
             )}
-            {(explainer.backendLocked || explainer.modelLocked) && (
-              <span className="explain-lock">Locked by the daemon environment.</span>
-            )}
-          </div>
-        ) : explanationsActive ? (
-          <button
-            type="button"
-            className="mu-exact-trigger"
-            aria-expanded="false"
-            onClick={() => setShowModelChoices(true)}
-          >
-            {explainer.model ? 'Change model…' : 'Choose a model…'}
-          </button>
-        ) : null}
-      </section>
-
+            <ModelChoice
+              explainer={explainer}
+              writer={way.writer}
+              models={modelsFor(explainer, way, session, ollama?.models ?? [])}
+            />
+          </>
+        )}
+      </Section>
       <SavedTerms />
-
-      <section className="mu-section" aria-labelledby="mu-usage">
-        <h3 className="mu-title" id="mu-usage">
-          Usage
-        </h3>
-        <div className="mu-usage-list">
-          {provider && <UsageLedger label="Session" usage={sessionUsage} />}
-          <UsageLedger
-            label="Explanations"
-            scope="all runs"
-            usage={explainer.usage}
-            preparing={explainer.usageStatus === 'preparing'}
-          />
-        </div>
-      </section>
-    </div>
+      <Section title="Usage">
+        {session.provider && <Usage title="Session" usage={session.sessionUsage} />}
+        <Usage title="Explanations, all runs" usage={explainer.usage} preparing={isPreparing} />
+      </Section>
+    </>
   );
 }

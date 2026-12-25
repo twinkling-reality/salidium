@@ -70,7 +70,7 @@ describe('recordFacts', () => {
     expect(value(e, 'Exit')).toBe('0');
     expect(value(e, 'Output')).toBe('161 passed');
     expect(recordFacts(e).facts.find((f) => f.label === 'Output')?.note).toBe(
-      'excerpt of 3200 characters',
+      'excerpt of 3,200 characters',
     );
     expect(value(e, 'Took')).toBe('1200 ms');
   });
@@ -114,10 +114,10 @@ describe('recordFacts', () => {
   it('reports a receipt time as a receipt time', () => {
     const e = ev({ kind: 'session.ended', tsSource: 'ingest', reason: 'exit' });
     const when = recordFacts(e).origin.find((f) => f.label === 'When');
-    expect(when?.note).toBe('when Salidium received it, not when it happened');
+    expect(when?.note).toBe(`${base.ts}, when Salidium received it, not when it happened`);
     expect(
       recordFacts(ev({ kind: 'session.ended' })).origin.find((f) => f.label === 'When')?.note,
-    ).toBeUndefined();
+    ).toBe(base.ts);
   });
 
   it('marks a generated explanation as generated', () => {
@@ -157,7 +157,7 @@ describe('recordFacts', () => {
     });
     expect(recordFacts(e).facts.map((f) => f.label)).toEqual([
       'Repository',
-      'Dirty',
+      'Uncommitted',
       'M',
       'unchanged',
     ]);
@@ -268,7 +268,9 @@ describe('recordFacts', () => {
         kind,
       ).toContain('When');
       // The record's identity lives in the head line, not twice in the fact list.
-      expect(recordFacts(ev({ kind, ...rest })).meta, kind).toMatch(/^seq \d+ · /);
+      expect(recordFacts(ev({ kind, ...rest })).meta, kind).toBe(
+        'Entry 42 · Claude Code 2.1.233, read from the file of the session',
+      );
     }
   });
 

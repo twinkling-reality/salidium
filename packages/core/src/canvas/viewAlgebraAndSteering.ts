@@ -1,3 +1,4 @@
+import type { CanvasBriefSpec, CanvasBriefTokenSegment } from '@salidium/protocol';
 import { isUnchecked, lineDelta, type SessionView } from '../projections/projectSession.ts';
 import { basename } from '../state/changeLog.ts';
 import { isWithinFolder } from '../verification/folders.ts';
@@ -26,6 +27,23 @@ export interface CanvasViewAlgebraResult {
   matchedFilePaths: string[];
   matchedCallerPaths: string[];
   inferredDeltaScope?: SessionDeltaScope;
+  summaryText: string;
+}
+
+export interface CanvasViewMatch {
+  query: string;
+  tokens: string[];
+  matchedFiles: string[];
+  matchedFilePaths: string[];
+  matchedModules: string[];
+  matchedClaims: string[];
+  matchedVerifications: string[];
+  matchedMethods: string[];
+  matchedCallers: string[];
+  matchedCallerPaths: string[];
+  matchedRefs: string[];
+  totalMatches: number;
+  hasMatches: boolean;
   summaryText: string;
 }
 
@@ -506,6 +524,378 @@ export function evaluateCanvasViewQuery(
     matchedCallerPaths,
     ...(inferredDeltaScope ? { inferredDeltaScope } : {}),
     summaryText,
+  };
+}
+
+const STRUCTURED_FILTER_TOKEN_RE =
+  /^(?:drift:(?:invalidated|regressed|blast-expanded)|status:(?:unverified|verified|failed))$/;
+
+/**
+ * Evaluates a structured or substring View Algebra query against a `CanvasBriefSpec` and
+ * optional `SessionDeltaSummary`.
+ *
+ * Supported structured tokens (case-insensitive, single or space-separated):
+ * - `drift:invalidated`: edited files whose verification was invalidated (`✓ -> ?` in
+ *   `delta?.verificationTransitions` or `f.status === 'unverified'` after a prior pass /
+ *   `spec.move3Verification.invalidatedCount > 0`)
+ * - `drift:regressed`: edited files or verifications with `✓ -> ✗` in `delta?.verificationTransitions`
+ *   or `f.status === 'failed'`
+ * - `drift:blast-expanded`: edited files (and newly added files in `delta?.filesAdded`) when
+ *   `delta ? delta.blastRadiusDelta.unverifiedDependentsAfter > 0 : spec.move2Footprint.blastRadius.unverifiedDependents > 0`
+ * - `status:unverified`: edited files where `f.status !== 'verified'`
+ * - `status:verified`: edited files where `f.status === 'verified'`
+ * - `status:failed`: edited files where `f.status === 'failed'`
+ *
+ * When a token matches edited files, modules containing those files and claims citing those
+ * files are also matched.
+ */
+export function evaluateViewQuery(
+  spec: CanvasBriefSpec,
+  rawQuery: string,
+  delta?: SessionDeltaSummary | null,
+): CanvasViewMatch {
+  const trimmed = rawQuery.trim();
+  if (!trimmed) {
+    return {
+      query: rawQuery,
+      tokens: [],
+      matchedFiles: [],
+      matchedFilePaths: [],
+      matchedModules: [],
+      matchedClaims: [],
+      matchedVerifications: [],
+      matchedMethods: [],
+      matchedCallers: [],
+      matchedCallerPaths: [],
+      matchedRefs: [],
+      totalMatches: 0,
+      hasMatches: false,
+      summaryText: 'No filter query active.',
+    };
+  }
+
+  // Extract editedFiles from spec.move2Footprint (with fallback to file tokens in spec.moves)
+  const editedFiles: Array<{
+    path: string;
+    status: 'verified' | 'unverified' | 'failed';
+    module?: string;
+    drift?: string;
+  }> = [...(spec.move2Footprint?.editedFiles ?? [])];
+
+  if (editedFiles.length === 0 && spec.moves) {
+    const seenPaths = new Set<string>();
+    for (const move of spec.moves) {
+      for (const seg of move.segments) {
+        if (seg.kind === 'token' && seg.tokenKind === 'file' && seg.focusPath) {
+          if (seenPaths.has(seg.focusPath)) continue;
+          seenPaths.add(seg.focusPath);
+          editedFiles.push({
+            path: seg.focusPath,
+            status: seg.tone === 'bad' ? 'failed' : seg.tone === 'warn' ? 'unverified' : 'verified',
+            ...(seg.deltaStatus ? { drift: seg.deltaStatus } : {}),
+          });
+        }
+      }
+    }
+  }
+
+  const modules = spec.move2Footprint?.modules ?? [];
+  const allClaimsMap = new Map<
+    string,
+    { id: string; text: string; citedFiles?: string[]; files?: string[]; refs?: string[] }
+  >();
+  const rawClaims = spec.move1Intent?.claims ?? spec.claims ?? [];
+  for (const c of rawClaims) {
+    allClaimsMap.set(c.id, c);
+  }
+  if (allClaimsMap.size === 0 && spec.moves) {
+    for (const m of spec.moves) {
+      const citedFiles = m.segments
+        .filter((s): s is CanvasBriefTokenSegment => s.kind === 'token' && Boolean(s.focusPath))
+        .map((s) => s.focusPath as string);
+      allClaimsMap.set(`move:${m.kind}`, {
+        id: `move:${m.kind}`,
+        text: m.plainText,
+        citedFiles,
+        refs: m.refs,
+      });
+    }
+  }
+  const allClaims = [...allClaimsMap.values()];
+  const verificationMethods = spec.move3Verification?.methods ?? [];
+
+  const rawTokens = trimmed
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+  const structuredTokens = rawTokens
+    .map((t) => t.toLowerCase())
+    .filter((t) => STRUCTURED_FILTER_TOKEN_RE.test(t));
+  const textTokens = rawTokens
+    .filter((t) => !STRUCTURED_FILTER_TOKEN_RE.test(t.toLowerCase()))
+    .map((t) => t.toLowerCase());
+
+  const matchedFilesSet = new Set<string>();
+  const matchedModulesSet = new Set<string>();
+  const matchedClaimsSet = new Set<string>();
+  const matchedVerificationsSet = new Set<string>();
+  const matchedCallersSet = new Set<string>();
+
+  const hasInvalidatedTransition = Boolean(
+    delta?.verificationTransitions?.some(
+      (t) => t.transition === '✓ -> ?' || (t.transition as string) === '✓→?',
+    ),
+  );
+  const hasRegressedTransition = Boolean(
+    delta?.verificationTransitions?.some(
+      (t) => t.transition === '✓ -> ✗' || (t.transition as string) === '✓→✗',
+    ),
+  );
+  const hasPriorPassOrInvalidated =
+    hasInvalidatedTransition ||
+    (spec.move3Verification?.invalidatedCount ?? 0) > 0 ||
+    (delta?.counts?.invalidated ?? 0) > 0 ||
+    verificationMethods.some(
+      (m) => m.stale === true || m.status === 'stale' || m.outcome === 'pass',
+    );
+
+  if (structuredTokens.length > 0) {
+    for (const tok of structuredTokens) {
+      if (tok === 'drift:invalidated') {
+        for (const f of editedFiles) {
+          const fileDrift = f.drift ?? delta?.driftByPath?.[f.path];
+          if (
+            fileDrift === 'invalidated' ||
+            (f.status === 'unverified' && hasPriorPassOrInvalidated) ||
+            (hasInvalidatedTransition && f.status !== 'verified')
+          ) {
+            matchedFilesSet.add(f.path);
+          }
+        }
+        if (matchedFilesSet.size === 0 && hasInvalidatedTransition) {
+          for (const p of delta?.filesModified ?? []) {
+            matchedFilesSet.add(p);
+          }
+          for (const af of delta?.activeFiles ?? []) {
+            if (af.drift === 'invalidated') matchedFilesSet.add(af.path);
+          }
+        }
+        for (const t of delta?.verificationTransitions ?? []) {
+          if (t.transition === '✓ -> ?' || (t.transition as string) === '✓→?') {
+            matchedVerificationsSet.add(t.method);
+          }
+        }
+      } else if (tok === 'drift:regressed') {
+        for (const f of editedFiles) {
+          const fileDrift = f.drift ?? delta?.driftByPath?.[f.path];
+          if (
+            f.status === 'failed' ||
+            fileDrift === 'regressed' ||
+            (hasRegressedTransition && f.status !== 'verified')
+          ) {
+            matchedFilesSet.add(f.path);
+          }
+        }
+        if (hasRegressedTransition && matchedFilesSet.size === 0) {
+          for (const f of editedFiles) {
+            matchedFilesSet.add(f.path);
+          }
+          for (const p of delta?.filesModified ?? []) {
+            matchedFilesSet.add(p);
+          }
+        }
+        for (const t of delta?.verificationTransitions ?? []) {
+          if (t.transition === '✓ -> ✗' || (t.transition as string) === '✓→✗') {
+            matchedVerificationsSet.add(t.method);
+          }
+        }
+        for (const m of verificationMethods) {
+          if (m.status === 'failed' || m.outcome === 'fail') {
+            matchedVerificationsSet.add(m.method);
+          }
+        }
+      } else if (tok === 'drift:blast-expanded') {
+        const blastExpanded = delta
+          ? (delta.blastRadiusDelta?.unverifiedDependentsAfter ?? 0) > 0
+          : (spec.move2Footprint?.blastRadius?.unverifiedDependents ?? 0) > 0;
+        if (blastExpanded) {
+          for (const f of editedFiles) {
+            matchedFilesSet.add(f.path);
+          }
+          for (const added of delta?.filesAdded ?? []) {
+            matchedFilesSet.add(added);
+          }
+          for (const caller of delta?.blastRadiusDelta?.newlyExposedDependents ??
+            spec.move2Footprint?.blastRadius?.untouchedCallers ??
+            []) {
+            matchedCallersSet.add(caller);
+          }
+        } else {
+          for (const f of editedFiles) {
+            const fileDrift = f.drift ?? delta?.driftByPath?.[f.path];
+            if (fileDrift === 'blast-expanded') {
+              matchedFilesSet.add(f.path);
+            }
+          }
+        }
+      } else if (tok === 'status:unverified') {
+        for (const f of editedFiles) {
+          if (f.status !== 'verified') {
+            matchedFilesSet.add(f.path);
+          }
+        }
+      } else if (tok === 'status:verified') {
+        for (const f of editedFiles) {
+          if (f.status === 'verified') {
+            matchedFilesSet.add(f.path);
+          }
+        }
+      } else if (tok === 'status:failed') {
+        for (const f of editedFiles) {
+          if (f.status === 'failed') {
+            matchedFilesSet.add(f.path);
+          }
+        }
+        for (const m of verificationMethods) {
+          if (m.status === 'failed' || m.outcome === 'fail') {
+            matchedVerificationsSet.add(m.method);
+          }
+        }
+      }
+    }
+
+    // If additional text tokens were provided alongside structured tokens, narrow matched files
+    if (textTokens.length > 0) {
+      const textQuery = textTokens.join(' ');
+      for (const fp of [...matchedFilesSet]) {
+        const lowerFp = fp.toLowerCase();
+        const matchesText =
+          textTokens.every((tt) => lowerFp.includes(tt)) || lowerFp.includes(textQuery);
+        if (!matchesText) {
+          matchedFilesSet.delete(fp);
+        }
+      }
+    }
+  } else {
+    // Substring matching across files, modules, claims, verification methods, and callers
+    const queryLower = trimmed.toLowerCase();
+    for (const f of editedFiles) {
+      if (
+        f.path.toLowerCase().includes(queryLower) ||
+        f.module?.toLowerCase().includes(queryLower) ||
+        textTokens.every((tt) => f.path.toLowerCase().includes(tt))
+      ) {
+        matchedFilesSet.add(f.path);
+      }
+    }
+    for (const m of modules) {
+      const modId = m.id || m.name || '';
+      const modName = m.name ?? m.id;
+      if (modId.toLowerCase().includes(queryLower) || modName.toLowerCase().includes(queryLower)) {
+        matchedModulesSet.add(modId);
+        for (const fp of m.files ?? []) {
+          matchedFilesSet.add(fp);
+        }
+      }
+    }
+    for (const c of allClaims) {
+      if (c.text.toLowerCase().includes(queryLower) || c.id.toLowerCase().includes(queryLower)) {
+        matchedClaimsSet.add(c.id);
+      }
+    }
+    for (const vm of verificationMethods) {
+      if (
+        vm.method.toLowerCase().includes(queryLower) ||
+        vm.label?.toLowerCase().includes(queryLower) ||
+        vm.command?.toLowerCase().includes(queryLower)
+      ) {
+        matchedVerificationsSet.add(vm.method);
+      }
+    }
+    for (const caller of spec.move2Footprint?.blastRadius?.untouchedCallers ?? []) {
+      if (caller.toLowerCase().includes(queryLower)) {
+        matchedCallersSet.add(caller);
+      }
+    }
+  }
+
+  // Propagate matched files to modules containing those files and claims citing those files
+  if (matchedFilesSet.size > 0) {
+    for (const m of modules) {
+      const modId = m.id || m.name || '';
+      const containsMatchedFile = (m.files ?? []).some(
+        (mf) =>
+          matchedFilesSet.has(mf) ||
+          [...matchedFilesSet].some((fp) => fp.endsWith(`/${mf}`) || mf.endsWith(`/${fp}`)),
+      );
+      if (containsMatchedFile && modId) {
+        matchedModulesSet.add(modId);
+      }
+    }
+    for (const ef of editedFiles) {
+      if (matchedFilesSet.has(ef.path) && ef.module) {
+        matchedModulesSet.add(ef.module);
+      }
+    }
+    for (const c of allClaims) {
+      const citedList = c.citedFiles ?? c.files ?? [];
+      const citesMatchedFile =
+        citedList.some(
+          (cf) =>
+            matchedFilesSet.has(cf) ||
+            [...matchedFilesSet].some((fp) => fp.endsWith(`/${cf}`) || cf.endsWith(`/${fp}`)),
+        ) ||
+        (c.refs ?? []).some((r) => {
+          const cleanRef = r.replace(/^file:/, '');
+          return (
+            matchedFilesSet.has(cleanRef) ||
+            [...matchedFilesSet].some(
+              (fp) => fp.endsWith(`/${cleanRef}`) || cleanRef.endsWith(`/${fp}`),
+            )
+          );
+        }) ||
+        [...matchedFilesSet].some((fp) => c.text.includes(fp) || c.text.includes(basename(fp)));
+      if (citesMatchedFile) {
+        matchedClaimsSet.add(c.id);
+      }
+    }
+  }
+
+  const matchedFiles = [...matchedFilesSet];
+  const matchedModules = [...matchedModulesSet];
+  const matchedClaims = [...matchedClaimsSet];
+  const matchedVerifications = [...matchedVerificationsSet];
+  const matchedCallers = [...matchedCallersSet];
+  const matchedRefs = [
+    ...matchedFiles.map((f) => `file:${f}`),
+    ...matchedCallers.map((c) => `file:${c}`),
+    ...matchedClaims,
+  ];
+  const totalMatches =
+    matchedFiles.length +
+    matchedModules.length +
+    matchedClaims.length +
+    matchedVerifications.length +
+    matchedCallers.length;
+
+  return {
+    query: rawQuery,
+    tokens: rawTokens,
+    matchedFiles,
+    matchedFilePaths: matchedFiles,
+    matchedModules,
+    matchedClaims,
+    matchedVerifications,
+    matchedMethods: matchedVerifications,
+    matchedCallers,
+    matchedCallerPaths: matchedCallers,
+    matchedRefs,
+    totalMatches,
+    hasMatches: totalMatches > 0,
+    summaryText:
+      totalMatches === 0
+        ? `0 matches for "${trimmed}".`
+        : `${matchedFiles.length} ${matchedFiles.length === 1 ? 'file' : 'files'}, ${matchedModules.length} ${matchedModules.length === 1 ? 'module' : 'modules'}, ${matchedClaims.length} ${matchedClaims.length === 1 ? 'claim' : 'claims'} match "${trimmed}".`,
   };
 }
 

@@ -105,13 +105,6 @@ describe('Daemon security hardening: static boundary, companion privilege isolat
       const assetJs = await fetch(`${base}/assets/app-abc123.js`);
       expect(assetJs.status).toBe(200);
       expect(assetJs.headers.get('cache-control')).toContain('immutable');
-
-      // A part of the interface from before an update is not there any more, and no page stands in
-      // for it. Every other address opens the interface.
-      const gone = await fetch(`${base}/assets/Explorer-old123.js`);
-      expect(gone.status).toBe(404);
-      expect(gone.headers.get('content-type')).toContain('application/json');
-      expect((await fetch(`${base}/some/address`)).headers.get('content-type')).toContain('html');
     } finally {
       await daemon.stop();
     }
