@@ -195,6 +195,7 @@ describe('rule 22: waiting for you', () => {
       const { b, start } = begin();
       const asked = [
         ...start,
+        b.toolCalled('d', 'Agent', { kind: 'subagent', description: 'Fix it' }),
         b.raw({ id: 'lane', kind: 'subagent.started', subagentId: 'agent-1' }),
         by('agent-1', b.toolCalled('one', 'Bash', command('rm a'), 'Run: rm a')),
       ];
@@ -229,6 +230,106 @@ describe('rule 22: waiting for you', () => {
       expect(read([...asked, answered]).state.waits).toEqual([]);
     },
   );
+
+  describe('of subagents, when the turn of the main agent ends', () => {
+    const calls = (b: EventBuilder, id: string, background = false) =>
+      b.toolCalled(id, 'Agent', { kind: 'subagent', description: 'Fix it', background });
+    const began = (b: EventBuilder, subagentId: string) =>
+      b.raw({ id: `began:${subagentId}`, kind: 'subagent.started', subagentId });
+    const cameBack = (
+      b: EventBuilder,
+      id: string,
+      agentId: string,
+      status: 'launched' | 'completed',
+    ) => b.toolCompleted(id, 'Agent', { kind: 'subagent', agentId, status });
+    const asks = (b: EventBuilder, agentId: string) => [
+      by(agentId, b.toolCalled(`rm-${agentId}`, 'Bash', command(`rm ${agentId}`))),
+      by(agentId, b.permission('Bash', `Run: rm ${agentId}`)),
+    ];
+    const answered = (b: EventBuilder, agentId: string) =>
+      by(agentId, b.toolCompleted(`rm-${agentId}`, 'Bash', ok));
+
+    const onItsOwn: Record<string, (b: EventBuilder) => StoredEvent[]> = {
+      'that was sent on after its report': (b) => [
+        calls(b, 'd'),
+        began(b, 'a'),
+        cameBack(b, 'd', 'a', 'completed'),
+      ],
+      'of a workflow': (b) => [began(b, 'a')],
+      'of a background subagent': (b) => [
+        calls(b, 'd', true),
+        began(b, 'other'),
+        cameBack(b, 'd', 'other', 'launched'),
+        by('other', calls(b, 'in')),
+        began(b, 'a'),
+      ],
+    };
+    it.each(
+      Object.keys(onItsOwn).flatMap((who) => [
+        [who, 'completed'] as const,
+        [who, 'failed'] as const,
+        [who, 'interrupted'] as const,
+      ]),
+    )('keeps the request of one %s when it has %s', (who, outcome) => {
+      const { b, start } = begin();
+      const before = onItsOwn[who]?.(b) ?? [];
+      const over = [...start, ...before, ...asks(b, 'a'), b.turnEnded('Done.', outcome)];
+      const { state, summary } = read(over);
+      expect(summary.status).toBe('waiting');
+      expect(state.waits).toMatchObject([{ agentId: 'a', callId: 'rm-a' }]);
+      expect(state.subagents.a?.endedAt).toBeUndefined();
+      expect(read([...over, answered(b, 'a')]).state.waits).toEqual([]);
+    });
+
+    it.each(['failed', 'interrupted'] as const)(
+      'ends the requests only of those that it waited for when it has %s',
+      (outcome) => {
+        const { b, start } = begin();
+        const { state } = read([
+          ...start,
+          calls(b, 'd'),
+          calls(b, 'e'),
+          calls(b, 'f', true),
+          began(b, 'first'),
+          began(b, 'second'),
+          began(b, 'background'),
+          by('second', calls(b, 'in')),
+          began(b, 'of the second'),
+          began(b, 'of a workflow'),
+          ...asks(b, 'first'),
+          ...asks(b, 'second'),
+          ...asks(b, 'background'),
+          ...asks(b, 'of the second'),
+          ...asks(b, 'of a workflow'),
+          b.toolFailed('d', 'Agent', 'interrupted', undefined, true),
+          b.turnEnded(undefined, outcome),
+        ]);
+        const goOn = ['background', 'of a workflow'];
+        expect(state.waits?.map((wait) => wait.agentId)).toEqual(goOn);
+        const open = Object.values(state.subagents).filter((lane) => !lane.endedAt);
+        expect(open.map((lane) => lane.id)).toEqual(goOn);
+      },
+    );
+
+    it('takes one that was sent on for done with the turn in which it asks no more', () => {
+      const { b, start } = begin();
+      const asked = [
+        ...start,
+        calls(b, 'd'),
+        began(b, 'a'),
+        cameBack(b, 'd', 'a', 'completed'),
+        b.turnEnded('One.'),
+        b.turnStarted('More'),
+        ...asks(b, 'a'),
+        b.turnEnded('Two.'),
+      ];
+      const waiting = read(asked).state;
+      expect(waiting.waits).toHaveLength(1);
+      expect(waiting.subagents.a?.endedAt).toBeUndefined();
+      const last = [answered(b, 'a'), b.turnStarted('Even more'), b.turnEnded('Three.')];
+      expect(read([...asked, ...last]).state.subagents.a?.endedAt).toBeDefined();
+    });
+  });
 
   it('holds two requests with the same words, each until its own call has a result', () => {
     const { b, start } = begin();
