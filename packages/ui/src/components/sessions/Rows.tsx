@@ -1,12 +1,22 @@
+import { ROW_GROUPS, type RowGroup } from '@salidium/core/facts';
 import type { Found, SessionRow, SessionSummary } from '@salidium/protocol';
 import { Component, type ReactNode, type RefObject, type SyntheticEvent, useEffect } from 'react';
 import { Path, say } from '../session/parts.tsx';
 import { type Hit, Row } from './Row.tsx';
 import { type Group, type Placed, projectOf, rowIn, scrolled, useList } from './useSessions.ts';
 
-/** So many rows of a group and so many days are in sight. The rest is one press away. */
+/** So many rows of a day or a project and so many days are in sight. The rest is one press away. */
 const ROWS = 10;
 const DAYS = 3;
+/** So many rows of each group that stands over the days, so that today is not far below. */
+const TOP = 5;
+/** What waits for the person, and what goes on now, always stands there whole. */
+const WHOLE: readonly RowGroup[] = ['waiting', 'atWork'];
+const leastOf = ({ key, list }: Section): number => {
+  const group = ROW_GROUPS.find((one) => one === key);
+  if (!group || group === 'blank') return ROWS;
+  return WHOLE.includes(group) ? list.length : TOP;
+};
 
 /** A session in the list, or one that only the search knows. */
 interface Shown {
@@ -247,7 +257,7 @@ export function Rows({
   );
   const print = (section: Section) => {
     const { key, title, list } = section;
-    const cut = most(key, list, ROWS, isHeld);
+    const cut = most(key, list, leastOf(section), isHeld);
     return (
       <section className="sp-group" key={key}>
         {title && <h2>{title}</h2>}
