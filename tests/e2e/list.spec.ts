@@ -176,6 +176,32 @@ test('the list fits at every width with everything open, in every light', async 
   }
 });
 
+test('a long project name takes two lines, and the frame of the keyboard keeps off the words', async ({
+  page,
+  daemon,
+}) => {
+  const names = ['lane-understanding-b-e32bcc', 'WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW'];
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openList(
+    page,
+    daemon,
+    names.map((name, at) => session(name, at, { cwd: `/repo/${name}`, repoRoot: `/repo/${name}` })),
+  );
+  const [plain, wide] = names.map((name) => rowOf(page, name).locator('.sp-meta'));
+  for (const one of [plain, wide]) {
+    if (!one) throw new Error('no row');
+    const fits = await one.evaluate((box) => box.scrollWidth <= box.clientWidth);
+    expect(fits).toBe(true);
+  }
+  const lines = await plain?.locator('b').evaluate((name) => name.getClientRects().length);
+  expect(lines).toBe(2);
+  await page.keyboard.press('j');
+  const [row, name] = [link(page, names[0] ?? ''), plain?.locator('b')];
+  await expect(row).toBeFocused();
+  const [frame, words] = [await row.boundingBox(), await name?.boundingBox()];
+  expect((words?.x ?? 0) - (frame?.x ?? 0)).toBeGreaterThanOrEqual(8);
+});
+
 test('on a phone everything that is pressed is at least 36 high', async ({ page, daemon }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openList(page, daemon, summaries);
@@ -564,6 +590,11 @@ test.describe('beside a session', () => {
     const current = page.locator('.sp-beside [aria-current="true"]');
     await expect(current).toContainText('Request of s30.');
     await expect(current).toBeInViewport({ ratio: 1 });
+    // What opens the others is high enough to be pressed.
+    const others = page.locator('.sp-beside .sp-others > summary');
+    for (const one of await others.all())
+      expect((await one.boundingBox())?.height).toBeGreaterThanOrEqual(24);
+    expect(await others.count()).toBeGreaterThan(0);
   });
 
   test('its search leads to the list with what was found', async ({ page, daemon }) => {

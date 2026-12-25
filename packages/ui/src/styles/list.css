@@ -75,6 +75,10 @@
   color: var(--sp-text);
 }
 
+.sp-meta b {
+  overflow-wrap: anywhere;
+}
+
 .sp-meta b::after {
   color: var(--sp-soft);
   font-weight: 400;
@@ -117,6 +121,11 @@
 
 .sp-beside .sp-others > summary {
   margin-left: 8px;
+  padding-block: 2px;
+}
+
+.sp-beside .sp-others > summary::before {
+  top: 11px;
 }
 
 /* On its own page: when, what, and what was recorded. */
@@ -176,9 +185,15 @@
   display: grid;
   grid-template-columns: 116px minmax(0, 1fr) 280px;
   gap: 0 28px;
-  padding: 14px 0 15px;
+  margin-inline: -8px;
+  padding: 14px 8px 15px;
   font-size: 14px;
   line-height: 21px;
+}
+
+/* The frame stands between the lines over and under the row. */
+.sp-list .sp-row > a:focus-visible {
+  outline-offset: -2px;
 }
 
 .sp-list .sp-row > a:hover .sp-title {

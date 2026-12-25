@@ -15,6 +15,7 @@ import { sortIds } from '../../store/sessionStoreHelpers.ts';
 import { mountWithMiniDom } from '../../testing/miniDom.ts';
 import { Pages } from '../Pages.tsx';
 import { say } from '../session/parts.tsx';
+import { twoLines } from './Row.tsx';
 import { followLines, useList } from './useSessions.ts';
 
 vi.mock('../../store/sessionStoreHelpers.ts', async (load) => {
@@ -266,6 +267,16 @@ describe('the list of sessions', () => {
       { ...exampleSummary(failed), provider: 'codex' },
     ]);
     expect(textOf(two.html())).toContain('Codex');
+  });
+
+  it.each([
+    ['ledger', 'ledger', ''],
+    ['salidium-understanding', 'salidium-', 'understanding'],
+    ['understandinglane', 'understandingla', 'ne'],
+    ['lane-understanding-b-e32bcc', 'lane-understand', 'ing-b-e32bcc'],
+    ['a-very-long-name-of-a-project-with-an-end', 'a-very-long-na…', 'ect-with-an-end'],
+  ])('gives the project %j two lines at most', (name, ...lines) => {
+    expect(twoLines(name)).toEqual(lines);
   });
 
   it('says to the ear where the words of the session end and what was recorded begins', async () => {
