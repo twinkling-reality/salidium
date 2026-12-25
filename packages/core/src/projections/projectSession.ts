@@ -944,14 +944,17 @@ function verdict(
       refs: [],
     };
 
+  const seen =
+    state.verifications.length === 0
+      ? 'No checks were observed in this session.'
+      : ((judged.unseen && explainRun(judged.unseen)) ??
+        'No check was observed that covers the changed files.');
   if (changed > 0)
     return {
       headline: `${begins(all(changed))} changed`,
       tone: 'neutral',
       epistemic: 'observed',
-      because: named
-        ? `No checks were observed in this session. ${named}`
-        : (unneeded?.because ?? 'No checks were observed in this session.'),
+      because: named ? `${seen} ${named}` : (unneeded?.because ?? seen),
       refs: [],
     };
 

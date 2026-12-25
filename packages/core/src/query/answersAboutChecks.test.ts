@@ -493,6 +493,24 @@ describe('the brief', () => {
   });
 });
 
+describe('the verdict on a document that only a command names', () => {
+  const SED = run("sed -i '' s/a/b/ README.md");
+  it.each<[string, Work[], string]>([
+    ['no check', [SED], 'No checks were observed in this session.'],
+    ['no result', [SED, run('npx vitest run | tail -1')], 'the pipe hid its exit code.'],
+    [
+      'a run of a part',
+      [SED, run('npx vitest run src/tax.test.ts', PASS)],
+      'No check was observed that covers the changed files.',
+    ],
+  ])('says so with %s', (_, work, says) => {
+    const { headline, because } = session(work).view.verdict;
+    expect(headline).toBe('At least 1 file changed');
+    expect(because).toContain(says);
+    expect(because).toContain('The file is named by commands, no record shows the change.');
+  });
+});
+
 describe('the scope of a change and its filters', () => {
   it('calls nothing invalidated that never passed', () => {
     const delta = computeSessionDelta(session([A]).view, { kind: 'since-last-pass' });
