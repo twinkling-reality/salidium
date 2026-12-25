@@ -460,6 +460,9 @@ that wrote it, for example `qwen3.6:35b-a3b-nvfp4 · Ollama`.
 - `OLLAMA_HOST` may move the port, and is accepted only when it names a loopback address:
   `127.0.0.1`, `::1`, or `localhost`, which Salidium reads as `127.0.0.1` without consulting a name
   server. Any other value, including `0.0.0.0`, is refused, the panel says why, and nothing is called.
+  The always-on service copies an accepted value when it is installed; re-run
+  `salidium service install` after changing it. A refused value is not copied, so the service uses
+  the usual port.
 - A redirect is refused rather than followed. A reply over the same 128 KB ceiling the CLI routes have
   is cut off and recorded as a failure, and the call shares their two-at-a-time limit, timeout, and
   cancellation.

@@ -256,6 +256,32 @@ describe('macOS always-on service', () => {
     });
   });
 
+  it.each([
+    ['127.0.0.1:11500', 'http://127.0.0.1:11500'],
+    ['localhost:11500', 'http://127.0.0.1:11500'],
+    ['http://[::1]:11500', 'http://[::1]:11500'],
+    ['0.0.0.0', undefined],
+    ['192.168.1.20:11434', undefined],
+    ['http://sam:pass@127.0.0.1:11434', undefined],
+    ['', undefined],
+    [undefined, undefined],
+  ])('takes the address of a local Ollama along, and only such a one: %s', (set, kept) => {
+    const value = fixture();
+    const paths = prepareMacOSService({
+      home: value.home,
+      userHome: value.userHome,
+      platform: 'darwin',
+      uid: 501,
+      nodeExecutable: value.node,
+      swiftc: value.swiftc,
+      sources: value.sources,
+      environment: { PATH: '/usr/bin:/bin', ...(set === undefined ? {} : { OLLAMA_HOST: set }) },
+      run: launchctlRunner(value.swiftc).run,
+    });
+    const written = /<key>OLLAMA_HOST<\/key>\s*<string>([^<]*)<\/string>/;
+    expect(written.exec(readFileSync(paths.daemonPlist, 'utf8'))?.[1]).toBe(kept);
+  });
+
   it('keeps the previous runtime active when native compilation fails', () => {
     const value = fixture();
     const launchctl = launchctlRunner(value.swiftc);

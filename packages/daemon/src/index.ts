@@ -74,6 +74,7 @@ export type {
   ExplainerStatus,
 } from './enrich/explainerBackends.ts';
 export { getExplainerStatus } from './enrich/explainerBackends.ts';
+export { resolveOllamaEndpoint } from './enrich/ollamaBackend.ts';
 export { REQUESTED_PAUSE } from './ingest/collectionGaps.ts';
 export type { CollectionPause } from './ingest/collectionState.ts';
 export {

@@ -14,7 +14,7 @@ import {
 import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { trustedPathEntries } from '@salidium/adapter-kit';
-import { resolveSalidiumHome } from '@salidium/daemon';
+import { resolveOllamaEndpoint, resolveSalidiumHome } from '@salidium/daemon';
 
 export const MACOS_DAEMON_LABEL = 'com.salidium.daemon';
 export const MACOS_MENU_LABEL = 'com.salidium.menubar';
@@ -517,6 +517,10 @@ export function prepareMacOSService(options: MacOSServiceOptions = {}): MacOSSer
       const value = resolved.environment[key];
       if (value !== undefined) commonEnvironment[key] = value;
     }
+    // Only an address that explanations may use, written as they read it. Another is left out.
+    const ollama = resolveOllamaEndpoint(resolved.environment);
+    if (resolved.environment.OLLAMA_HOST?.trim() && ollama.ok)
+      commonEnvironment.OLLAMA_HOST = ollama.label;
     const manifest: InstallationManifest = {
       version: MANIFEST_VERSION,
       salidiumVersion: resolved.version,
