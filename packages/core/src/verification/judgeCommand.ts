@@ -16,6 +16,7 @@ import {
   absentProgram,
   parseRunnerSummaries,
   type RunnerSummary,
+  ranNothing,
   stripAnsi,
 } from './parseRunnerOutput.ts';
 import { type CommandPlan, planCommand } from './planCommand.ts';
@@ -38,7 +39,7 @@ import { isSureToShow, type Printed, printedBy } from './whoseResult.ts';
 export const REASONS = [
   /** It ran and had nothing to check. */
   'no-tests-ran',
-  /** There is no such script or program. */
+  /** There is no such script or program, or, with `port-in-use` beside it, its address was taken. */
   'not-started',
   /** A program that it needs is not there. */
   'program-absent',
@@ -76,6 +77,8 @@ export type Caveat =
   | 'exit-masked'
   /** Words in the output say that it failed, and no numbers. */
   | 'failure-printed'
+  /** Beside `not-started`: another program had the address of the server that it wanted to test. */
+  | 'port-in-use'
   | `hidden-by-${Hider}`;
 
 /** How a check went, or several of which one failed and nobody knows which. */
@@ -359,9 +362,13 @@ function rowsOf(known: Known): CheckedRun[] {
     if (check.script && !summary && !printed.perhaps.has(index)) continue;
     const row = summary
       ? byItsResult(known, index, check, open, summary, tells)
-      : byTheEnd(known, index, check, open, isFailed, suspects);
+      : byTheEnd(known, index, open, isFailed, suspects);
     if (row === 'maybe failed') maybe.push(index);
-    else if (row) rows.push({ checks: [check], place: index, ...row });
+    else if (row) {
+      const empty = row.end === 'pass' ? whyEmpty(known, check, row.summary) : undefined;
+      if (empty) Object.assign(row, { end: 'unknown', caveats: [empty] });
+      rows.push({ checks: [check], place: index, ...row });
+    }
   }
   if (maybe.length > 0) {
     const [only = -1, another] = maybe;
@@ -457,7 +464,12 @@ function byItsResult(
     ...(sum ? { sum } : {}),
   });
   if (index === missing) return row('unknown', 'not-started');
-  if (summary.outcome === 'unknown') return row('unknown', 'no-tests-ran');
+  // Some runners end with an error where there is no test, and say so. Another error is a failure.
+  if (summary.stopped === 'port-in-use') return row('unknown', 'not-started', 'port-in-use');
+  if (ranNothing(summary))
+    return open.pass || summary.stopped ? row('unknown', 'no-tests-ran') : row('fail');
+  const isOpen = summary.byWords && open.pass && open.fail;
+  if (isOpen) return row('unknown', 'exit-hidden', ...hiddenBy(open.why));
   if (summary.outcome === 'fail')
     return first.checks[index]?.fail === false ? row('fail', 'exit-masked') : row('fail');
   const cut = cutOff(known, open);
@@ -465,6 +477,8 @@ function byItsResult(
   if (!open.pass || printed.said.get(index)?.end === 'bad')
     return { ...row('partial', 'exit-summary-mismatch'), broke: 'check' };
   if (!open.fail) return row('pass');
+  // Only the end tells what the warnings beside its passed tests mean.
+  if (summary.outcome === 'unknown') return row('unknown', 'exit-hidden', ...hiddenBy(open.why));
   // Its end is hidden, so its results stand alone. A failure may have been printed where a part is
   // missing: by another package, by an earlier round, or in a line that did not come through.
   const isPart =
@@ -483,7 +497,6 @@ function byItsResult(
 function byTheEnd(
   known: Known,
   index: number,
-  check: PlannedCheck,
   open: Open,
   isFailed: boolean,
   suspects: readonly number[],
@@ -505,7 +518,6 @@ function byTheEnd(
   if (index === known.missing) return row('unknown', 'not-started');
   if (!pass && !fail) return undefined;
   if (pass && !fail && !skip) {
-    if (isLeftOut(check, ending.lines)) return row('unknown', 'maybe-skipped');
     // Where a part is missing, a failure that nobody can place is a doubt about a good end.
     const isDoubted = !ending.complete && (likely ?? group)?.outcome === 'fail';
     return isDoubted ? row('unknown', 'failure-shared') : row('pass');
@@ -523,17 +535,42 @@ function byTheEnd(
   if (!fail) return row('unknown', 'maybe-skipped');
   if (!known.isEnded) return row('unknown', 'not-finished');
   if (hasFailed && !why) return 'maybe failed';
+  if (printed.worded.has(index)) return row('unknown', 'failure-shared');
   return row('unknown', 'exit-hidden', ...(ending.ends ? hiddenBy(why) : []));
 }
 
 const hiddenBy = (why: Hider | undefined): Caveat[] => (why ? [`hidden-by-${why}`] : []);
 
-/** Its words let it end well where there is nothing to run. */
-const isLeftOut = ({ check, shown }: PlannedCheck, lines: readonly string[]) =>
-  (/ --if-present\b/.test(check) &&
-    !(shown === 'all' && lines.some((line) => /^> \S+@\S+ /.test(line)))) ||
-  (/ (?:--filter|-F|-r|--recursive)\b/.test(check) &&
-    (shown !== 'all' || lines.some((line) => /^No projects matched the filters/.test(line))));
+/** Why a check that ended well may have done nothing, by its words and by what was printed. */
+function whyEmpty(
+  { ending: { lines, complete }, command }: Known,
+  { check, shown, place }: PlannedCheck,
+  summary: RunnerSummary | undefined,
+): Reason | undefined {
+  const says = (form: RegExp) => lines.filter((line) => form.test(line)).length;
+  // ESLint names each file that it was given and left out, and calls that a warning.
+  const ignored = summary?.runner === 'eslint' ? says(/\bwarning\s+File ignored because /) : 0;
+  if (ignored > 0) return filesIn(check).length <= ignored ? 'no-tests-ran' : undefined;
+  if (summary) return undefined;
+  // Its name in the row has no such words any more.
+  const words = command.slice(place).split(/[;&|\n]/, 1)[0] ?? '';
+  if (/ --if-present\b/.test(words)) {
+    const [, script = 'test'] = / run(?:-script)? (?:-\S+ )*([\w:.-]+)/.exec(words) ?? [];
+    const name = script.replaceAll('.', '\\.');
+    // A package manager prints the name of the script that it begins, if nothing tells it not to.
+    const begins = new RegExp(`^> (?:\\S*@\\S* )?${name}(?: /|$)|^\\S+ ${name}\\$ `);
+    if (shown === 'all' && says(begins) > 0) return undefined;
+    const isTold = shown === 'all' && complete && !/ (?:-s|--silent|--loglevel)\b/.test(words);
+    return isTold ? 'no-tests-ran' : 'maybe-skipped';
+  }
+  if (!/ (?:--filter|-F|-r|--recursive)\b/.test(words)) return undefined;
+  if (says(/^No projects matched the filters/) > 0) return 'no-tests-ran';
+  return shown === 'all' ? undefined : 'maybe-skipped';
+}
+
+/** The files and folders among the words of a check. */
+const filesIn = (check: string) =>
+  check.split(/\s+/).filter((word, i) => i > 0 && !/^-|^\d+$|^\.\w+(?:,\.\w+)*$/.test(word));
 
 /**
  * When the command ended with an error and no check is shown to have failed, the last one that

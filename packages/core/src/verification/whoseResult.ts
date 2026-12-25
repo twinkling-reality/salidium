@@ -3,16 +3,19 @@ import type { Conclusion, Ending, Open } from './concludeChecks.ts';
 import {
   addSummaries,
   failuresOf,
+  isClosing,
   isOfOneRun,
-  missedCoverage,
   parseRunnerSummaries,
   RUNNER_METHOD,
   type RunnerSummary,
+  ranNothing,
+  withoutWords,
 } from './parseRunnerOutput.ts';
 import type { CommandPlan } from './planCommand.ts';
 import { NOWHERE, type Said, stepsIn } from './recordedLines.ts';
 import { saysItFailed } from './signsOfFailure.ts';
 import { ALWAYS_SAYS, endsWell, hasFailures, saysItBroke, showsEnd } from './whoPrinted.ts';
+import { mayHideLimit, missedCoverage, saysAbove } from './wordsOfRunners.ts';
 
 /*
  * Which check of a command printed which result.
@@ -40,6 +43,8 @@ export interface Printed {
   goesOn: Set<number>;
   /** Scripts of which their package manager, or make, says that one failed. */
   managed: number[];
+  /** Checks whose failure the output tells in words that are no result, if it is theirs. */
+  worded: Set<number>;
   /** What follows from all that for the walk through the command. */
   said: Map<number, Said>;
 }
@@ -70,6 +75,7 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
     unowned: [],
     goesOn: new Set(),
     managed: [],
+    worded: new Set(),
     said: new Map(),
   };
   const ran = checks.flatMap(({ shown }, index) =>
@@ -137,6 +143,11 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
   // It ended with an error, and words that only a check of this kind prints say whose it was.
   if (ending.ends === 'bad' && !beside.hasText) sayByWords(out, plan, can, ran, lines, beside);
   sayByManager(out, plan, can, ran, lines);
+  const open = ran.filter((index) => can[index]?.pass && can[index]?.fail);
+  if (out.results.size + out.perhaps.size + out.shared.length === 0 && !beside.hasText)
+    for (const [method, alike] of Map.groupBy(open, (index) => checks[index]?.method ?? 'other'))
+      if (saysItFailed({ method, check: '' }, lines.join('\n'), []))
+        for (const index of alike) out.worded.add(index);
   return out;
 }
 
@@ -280,7 +291,10 @@ function readPiece(
     for (const [index = 0] of kinds.values()) {
       const { runner = '', method = '' } = checks[index] ?? {};
       const found = parseRunnerSummaries(runner, part, method).filter(
-        (one) => (isAlone || (RUNNER_METHOD[one.runner] ?? method) === method) && !not?.(one),
+        (one) =>
+          (isAlone || (RUNNER_METHOD[one.runner] ?? method) === method) &&
+          (!others || isClosing(one)) &&
+          !not?.(one),
       );
       if (found[0]) byRunner.set(found[0].runner, found);
     }
@@ -288,11 +302,11 @@ function readPiece(
   };
   /** The same without the lines that say that no test ran: they are words of a run that broke. */
   const resultsIn = (part: string): ByRunner =>
-    new Map(
-      [...summariesIn(part)].filter(([, all]) => all.some(({ outcome }) => outcome !== 'unknown')),
-    );
+    new Map([...summariesIn(part)].filter(([, all]) => !all.every(ranNothing)));
   const byRunner = summariesIn(text);
   let summaries = [...byRunner.values()].flat();
+  // They end well for sure, so a test printed the words of a failure.
+  if (group.every((index) => !can[index]?.fail)) summaries = summaries.flatMap(asProven);
   const [only = 0] = group;
   if (can[only]?.untilPassed && group.length === 1)
     summaries = lastOf(summaries, checks[only], can[only]);
@@ -350,19 +364,26 @@ function readPiece(
 
   for (const index of group) {
     const check = checks[index];
-    const outcome = out.results.get(index)?.outcome;
-    if (outcome === 'fail') out.said.set(index, { end: 'bad' });
+    const { outcome, byWords, stopped } = out.results.get(index) ?? {};
+    const isBad = (outcome === 'fail' && !byWords) || (stopped && can[index]?.fail);
+    if (isBad) out.said.set(index, { end: 'bad' });
     const isWhole = check?.shown === 'all' && ending.complete && limits.length === 0;
     if (outcome === 'pass' && isWhole && isDirect(check)) out.said.set(index, { end: 'ok' });
   }
-  // A limit for the coverage that was missed belongs to the run printed before it.
+  // A limit for the coverage that was missed belongs to the run printed before it, or after it.
+  const isAbove = saysAbove(summaries[0]?.runner);
   for (const at of limits) {
     const before = [...summariesIn(text.slice(0, at)).values()].flat().length;
-    const index = group.length === 1 ? only : isEach ? group[before - 1] : undefined;
+    const index =
+      group.length === 1 ? only : isEach ? group[isAbove ? before : before - 1] : undefined;
     // When the exit code shows that it passed, a test printed these words.
     if (index !== undefined && can[index]?.fail) out.said.set(index, { end: 'bad' });
   }
 }
+
+/** A result with numbers whose run ended well for sure. A line of trouble alone is none then. */
+const asProven = (one: RunnerSummary): RunnerSummary[] =>
+  one.byWords && !one.counts ? [] : [withoutWords(one)];
 
 /**
  * The result of a check that ran again until it passed is that of its last run. After a failure one
@@ -481,14 +502,17 @@ function leaveOpen(
 
 /** Whether the record would show it for sure when this check had failed, or only when it had passed. */
 export const isSureToShow = (
-  { shown, through = [] }: PlannedCheck,
+  { check, shown, through = [] }: PlannedCheck,
   runner: string,
   printed: readonly string[],
   others: boolean,
   of: 'any' | 'pass' = 'any',
 ) =>
   shown === 'all' ||
-  (shown === 'cut' && through.length > 0 && showsEnd(runner, through, printed, others, of));
+  (shown === 'cut' &&
+    through.length > 0 &&
+    showsEnd(runner, through, printed, others, of) &&
+    (of === 'pass' || !mayHideLimit(runner, check, printed)));
 
 /** Whether the later parts of a script, below its first results, all went well as far as they say. */
 function restEndsWell(text: string, others: boolean): boolean {

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { VerificationMethod } from '../state/runState.ts';
 import { saysItFailed, wentNowhere } from './signsOfFailure.ts';
 
-// `facts/whoseError.ts` holds the same words until the page reads its runs from the new judge.
+// `facts/whoseError.ts` has these words too, until the page reads its runs from the new judge.
 // facts/failedRuns.test.ts has more outputs, seen from the page.
 
 const says = (method: VerificationMethod, check: string, output: string, ...behind: string[]) =>
@@ -33,6 +33,7 @@ describe('whose failure an output shows', () => {
     ['build', 'go build ./...', 'cmd/a/main.go:5:2: undefined: foo\n', 'go run ./cmd/a'],
     ['typecheck', 'mypy .', 'Found 1 error\n', 'python manage.py check'],
     ['test', 'npm test', 'Assertions: 3 failed\n', 'npx lighthouse-ci'],
+    ['test', 'npm test', 'Smoke checks: 1 failed, 4 passed\n', 'npm run deploy'],
   ])(
     'is open when a program behind it prints such words too: %s, %s',
     (method, check, output, other) => {

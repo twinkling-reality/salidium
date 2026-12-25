@@ -95,6 +95,24 @@ const vitest = (passed: number, failed = 0) =>
   ].join('\n');
 const TSC = "src/a.ts(3,1): error TS2322: Type 'x' is not a 'y'.";
 const lines = (...all: string[]) => all.join('\n');
+const jest = (passed: number) =>
+  lines(
+    'Test Suites: 2 passed, 2 total',
+    `Tests:       ${passed} passed, ${passed} total`,
+    'Snapshots:   0 total',
+    'Time:        1.2 s',
+    '',
+  );
+const LIMIT = 'Jest: "global" coverage threshold for lines (90%) not met: 71.4%';
+const MAVEN = '[INFO] Tests run: 12, Failures: 0, Errors: 0, Skipped: 0\n';
+const CARGO = 'test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out';
+const PHPUNIT = lines('OK, but there were issues!', 'Tests: 12, Assertions: 30, Warnings: 1.');
+const IGNORED = lines(
+  '/repo/shop/dist/a.js',
+  '  0:0  warning  File ignored because of a matching ignore pattern. Use "--no-ignore"',
+  '',
+  '✖ 1 problem (0 errors, 1 warning)',
+);
 
 type Row = readonly [command: string, end: number | undefined, record: Recorded, ...says: string[]];
 
@@ -206,6 +224,262 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       0,
       { output: lines('zsh:1: command not found: timeout', 'code 127') },
       'npm test: unknown (exit-hidden)',
+    ],
+  ],
+  [
+    'B5: beside a program that nobody knows only the closing form of a runner is the result of a check',
+    [
+      'npm run build && docker build .',
+      1,
+      { output: lines('#12 1.2 src/a.ts(1,21): error TS2307: Cannot find module', '#12 ERROR: x') },
+      'npm run build: unknown (failure-not-attributed) or a step',
+    ],
+    [
+      'npm test && npm run deploy',
+      1,
+      { output: 'Smoke checks: 1 failed' },
+      'npm test: unknown (failure-not-attributed) or a step',
+    ],
+    [
+      'npm test --silent && npm run deploy --silent',
+      1,
+      { output: 'Smoke checks: 1 failed, 4 passed' },
+      'npm test --silent: unknown (failure-not-attributed) or a step',
+    ],
+    [
+      'npm test --silent && npm run deploy --silent',
+      1,
+      { output: '1 failed, 4 passed in 0.31s' },
+      'npm test --silent: fail 4/1',
+    ],
+    [
+      'npx playwright test && ./smoke.sh',
+      1,
+      { output: '  12 passed' },
+      'playwright test: unknown (failure-not-attributed) or a step',
+    ],
+    [
+      'npx playwright test && ./smoke.sh',
+      1,
+      { output: '  12 passed (3.1s)' },
+      'playwright test: pass 12/0 broke by command',
+    ],
+  ],
+  [
+    'C4: a run fails although its tests passed, when a line of its runner says so',
+    [
+      'npx jest --coverage 2>&1 | tail -20',
+      0,
+      { output: lines(LIMIT, jest(12)) },
+      'jest --coverage: partial (exit-summary-mismatch) 12/0 broke by check',
+    ],
+    [
+      'npx jest a --coverage; npx jest b --coverage',
+      1,
+      { output: lines(jest(3), LIMIT, jest(4)) },
+      'jest a --coverage: pass (exit-hidden) 3/0',
+      'jest b --coverage: partial (exit-summary-mismatch) 4/0 broke by check',
+    ],
+    [
+      'mvn verify | tail -5',
+      0,
+      { output: `${MAVEN}[INFO] BUILD FAILURE` },
+      'mvn verify: fail 12/0',
+    ],
+    [
+      'mvn verify | tail -5',
+      0,
+      { output: `${MAVEN}[INFO] BUILD SUCCESS` },
+      'mvn verify: pass (exit-hidden) 12/0',
+    ],
+  ],
+  [
+    'C4: jest and pytest say above their result that they missed a limit, so a tail can cut it away',
+    [
+      'npx jest --coverage 2>&1 | tail -6',
+      0,
+      { output: jest(12) },
+      'jest --coverage: unknown (part-hidden) 12/0',
+    ],
+    ['npx jest 2>&1 | tail -6', 0, { output: jest(12) }, 'jest: pass (exit-hidden) 12/0'],
+    [
+      'npx jest --coverage 2>&1 | tail -12',
+      0,
+      { output: lines(' a.js |  97 |  90 |', '------|-----|-----|', jest(12)) },
+      'jest --coverage: pass (exit-hidden) 12/0',
+    ],
+    [
+      'pytest --cov=app 2>&1 | tail -1',
+      0,
+      { output: '12 passed in 0.31s' },
+      'pytest --cov=app: unknown (part-hidden) 12/0',
+    ],
+    [
+      'pytest --cov=app 2>&1 | tail -4',
+      0,
+      { output: lines('TOTAL     120     3    97%', '', '12 passed in 0.31s') },
+      'pytest --cov=app: pass (exit-hidden) 12/0',
+    ],
+  ],
+  [
+    'C4: what the warnings of phpunit mean is told by its end alone',
+    ['vendor/bin/phpunit | tail -3', 0, { output: PHPUNIT }, 'phpunit: unknown (exit-hidden) 12/0'],
+    ['vendor/bin/phpunit', 0, { output: PHPUNIT }, 'phpunit: pass 12/0'],
+    [
+      'vendor/bin/phpunit',
+      1,
+      { output: PHPUNIT },
+      'phpunit: partial (exit-summary-mismatch) 12/0 broke by check',
+    ],
+  ],
+  [
+    'C5: words of a failure that a test may have printed count for nothing against a good end',
+    ['cargo test', 0, { output: lines('error: no such account', CARGO) }, 'cargo test: pass 12/0'],
+    ['cargo build', 0, { output: 'error: said by a script' }, 'cargo build: pass'],
+    [
+      'cargo test | tail -20',
+      0,
+      { output: lines('error: no such account', CARGO) },
+      'cargo test: unknown (exit-hidden) 12/0',
+    ],
+    [
+      'cargo test | tail -20',
+      0,
+      { output: lines(CARGO, 'error: could not compile `shop` (test "pay")') },
+      'cargo test: fail 12/0',
+    ],
+    ['cargo test', 101, { output: lines(CARGO, 'error: x') }, 'cargo test: fail 12/0'],
+  ],
+  [
+    'D: a check that found nothing to do did not pass',
+    [
+      'npx biome check src/gone',
+      0,
+      { output: 'Checked 0 files in 900µs. No fixes applied.' },
+      'biome check src/gone: unknown (no-tests-ran)',
+    ],
+    [
+      'npx eslint dist/a.js',
+      0,
+      { output: IGNORED },
+      'eslint dist/a.js: unknown (no-tests-ran) 0/0',
+    ],
+    [
+      'npx eslint dist/a.js src/b.js',
+      0,
+      { output: IGNORED },
+      'eslint dist/a.js src/b.js: pass 0/0',
+    ],
+    ['npm run lint --if-present', 0, {}, 'npm run lint --if-present: unknown (no-tests-ran)'],
+    [
+      'npm run lint --if-present',
+      0,
+      { output: lines('', '> shop@1.0.0 lint', '> tsc --noEmit', '') },
+      'npm run lint --if-present: pass',
+    ],
+    [
+      'npm run gen && npm run lint --if-present',
+      0,
+      { output: lines('', '> shop@1.0.0 gen', '> node gen.mjs', '') },
+      'npm run lint --if-present: unknown (no-tests-ran)',
+    ],
+    // Nothing of what it printed is shown, or it was told to print no header.
+    [
+      'npm run lint --if-present > /dev/null',
+      0,
+      {},
+      'npm run lint --if-present: unknown (maybe-skipped)',
+    ],
+    [
+      'npm run lint --if-present --silent',
+      0,
+      {},
+      'npm run lint --if-present --silent: unknown (maybe-skipped)',
+    ],
+    ['pnpm -r --if-present run lint', 0, {}, 'pnpm -r run lint: unknown (no-tests-ran)'],
+    [
+      'pnpm -r --if-present run lint',
+      0,
+      { output: 'packages/a lint$ tsc --noEmit\npackages/a lint: Done' },
+      'pnpm -r run lint: pass',
+    ],
+    [
+      'pnpm --filter gone test',
+      0,
+      { output: 'No projects matched the filters in "/repo/shop"' },
+      'pnpm --filter gone test: unknown (no-tests-ran)',
+    ],
+  ],
+  [
+    'D: a linter that was told to end well all the same did not pass',
+    [
+      'ruff check --exit-zero .',
+      0,
+      { output: lines('app.py:3:8: F401 `os` imported but unused', 'Found 1 error.') },
+      'ruff check --exit-zero .: fail (exit-masked) 0/1',
+    ],
+  ],
+  [
+    'E: a run that found no test, or could not begin, did not fail',
+    [
+      'npx jest',
+      1,
+      { output: 'No tests found, exiting with code 1' },
+      'jest: unknown (no-tests-ran)',
+    ],
+    // It says itself that it ended with an error, so nothing behind it ran.
+    [
+      'npx jest && npm run lint',
+      1,
+      { output: 'No tests found, exiting with code 1' },
+      'jest: unknown (no-tests-ran)',
+    ],
+    [
+      'deno test',
+      1,
+      { output: 'error: No test modules found' },
+      'deno test: unknown (no-tests-ran)',
+    ],
+    [
+      'npx playwright test',
+      1,
+      { output: 'Error: http://localhost:3000 is already used, make sure that nothing is running' },
+      'playwright test: unknown (not-started, port-in-use)',
+    ],
+    [
+      'npx tsc --noEmit',
+      1,
+      { output: '     This is not the tsc command you are looking for     ' },
+      'tsc --noEmit: unknown (program-absent)',
+    ],
+    [
+      'npx tsc',
+      1,
+      { output: 'npm error npx canceled due to missing packages and no YES option: ["tsc@2.0.4"]' },
+      'tsc: unknown (program-absent)',
+    ],
+    [
+      'mvn verify',
+      1,
+      { output: lines('[INFO] No tests to run.', '[ERROR] COMPILATION ERROR :') },
+      'mvn verify: fail',
+    ],
+  ],
+  [
+    'I: where no result came through, and words of a failure did, those are told',
+    [
+      'npm run test:a --silent | tail -2; npm run test:b --silent | tail -2',
+      0,
+      { output: '1 failed, 3 passed' },
+      'npm run test:a --silent: unknown (failure-shared)',
+      'npm run test:b --silent: unknown (failure-shared)',
+    ],
+    [
+      'npm run test:a --silent | tail -2; npm run test:b --silent | tail -2',
+      0,
+      { output: '3 checks done' },
+      'npm run test:a --silent: unknown (exit-hidden)',
+      'npm run test:b --silent: unknown (exit-hidden)',
     ],
   ],
   [
@@ -494,20 +768,7 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ],
   ],
   [
-    'D: nothing ran is no pass',
-    ['npm run lint --if-present', 0, {}, 'npm run lint --if-present: unknown (maybe-skipped)'],
-    [
-      'npm run lint --if-present',
-      0,
-      { output: lines('> shop@1.0.0 lint', '> eslint .') },
-      'npm run lint --if-present: pass',
-    ],
-    [
-      'pnpm --filter nope test',
-      0,
-      { output: 'No projects matched the filters in "/repo/shop"' },
-      'pnpm --filter nope test: unknown (maybe-skipped)',
-    ],
+    'D: a runner says itself that it found no test',
     [
       'go test ./... -run NONE',
       0,
@@ -580,7 +841,7 @@ describe('the rules of the judge', () => {
 describe('each row', () => {
   const all = RULES.flatMap(([, ...rows]) =>
     rows.flatMap(([command, end = 0, record]) =>
-      judge(command, end, record).runs.map((run) => ({ command, end, record, run })),
+      judge(command, end, record).runs.map((run) => ({ command, end, run })),
     ),
   );
 
@@ -591,10 +852,9 @@ describe('each row', () => {
   });
 
   it('says that the command failed only when it did', () => {
-    for (const { command, end, record, run } of all)
+    for (const { command, end, run } of all)
       if (run.broke === 'command' || run.caveats.includes('failure-not-attributed'))
         expect(end, command).toBeGreaterThan(0);
-      else if (run.broke) expect(record.answer ?? end, command).toBeGreaterThan(0);
   });
 });
 

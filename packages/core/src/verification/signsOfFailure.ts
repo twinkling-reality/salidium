@@ -13,7 +13,7 @@ import { stripAnsi } from './parseRunnerOutput.ts';
  */
 const SIGNS: Partial<Record<VerificationMethod, { own?: RegExp; common: RegExp; any?: RegExp }>> = {
   test: {
-    own: /^[ \t]*(?:Test Suites|Tests): .*\b[1-9]\d* failed\b|\b[1-9]\d* failed, \d+ passed\b|\btests? completed, [1-9]\d* failed\b|\bTest failed\. +See above/im,
+    own: /^[ \t]*(?:Test Suites|Tests): .*\b[1-9]\d* failed\b|\b[1-9]\d* failed, \d+ passed\b.* in [\d.]+ ?s\b|\btests? completed, [1-9]\d* failed\b|\bTest failed\. +See above/im,
     common:
       /(?:^|[=,:(|])[ \t]*[1-9]\d* (?:tests? |suites? )?(?:failed|failing|failures?)\b|\b[1-9]\d* errors? in [\d.]+ ?s/im,
     any: /\bAssertionError\b/,

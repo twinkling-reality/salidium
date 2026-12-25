@@ -1,0 +1,78 @@
+/*
+ * What runners say at their end besides their numbers.
+ *
+ * A run fails although all its tests passed when too little of the code was run, a project could not
+ * be built, an error came from outside of the tests, or there were too many warnings. Each runner
+ * says so in a line of its own, and the numbers beside it look like those of a run that passed.
+ */
+
+/** They say it above their result. All others say it below. */
+const SAYS_ABOVE = /^(?:jest|pytest)$/;
+/** Whether a line of this runner about its run belongs to the result that comes next. */
+export const saysAbove = (runner = ''): boolean => SAYS_ABOVE.test(runner);
+
+/** The last line of what they print of the coverage, before a limit that was missed. */
+const COVERAGE_ENDS = /^-+\||^TOTAL\s|^Required test coverage of .* reached/;
+/**
+ * Whether a run was asked for its coverage, may have missed a limit for it, and nothing of what it
+ * said about that stands in these lines. Such a run fails, and its result looks good.
+ */
+export const mayHideLimit = (runner: string, check: string, lines: readonly string[]): boolean =>
+  saysAbove(runner) &&
+  /\bcov(?:erage)?\b/.test(check) &&
+  !lines.some((line) => COVERAGE_ENDS.test(line));
+
+const either = (...forms: readonly RegExp[]) => forms.map(({ source }) => source).join('|');
+
+/**
+ * Too little of the code was run, by a limit that the person set. The tests did pass, so such a run
+ * is told as one that passed them and then broke.
+ */
+const COVERAGE_MISSED = `^\\s*(?:${either(
+  // Vitest, nyc and c8.
+  /ERROR: Coverage for \w+ \([\d.]+%\) does not meet/,
+  /ERROR: Uncovered \w+ \(\d+\) exceed/,
+  /Jest: .*coverage threshold for .* not met/,
+  /Jest: Uncovered count for \w+ \(\d+\) exceeds/,
+  /Jest: Coverage data for .+ was not found/,
+  /FAIL Required test coverage of /,
+  /ERROR: Coverage failure: total of /,
+  /(?:ℹ|#) Error: [\d.]+% \w+ coverage does not meet threshold/,
+)})`;
+
+/** Where an output says that too little of the code was run. */
+export const missedCoverage = (output: string): number[] =>
+  [...output.matchAll(new RegExp(COVERAGE_MISSED, 'gm'))].map(({ index }) => index);
+
+/** Lines by which a run says that it failed although its tests passed. */
+const FAILED_ANYWAY: Readonly<Record<string, RegExp>> = {
+  cargo: /^error: (?:(?:doc)?test failed|\d+ targets? failed|could not compile |aborting due to )/m,
+  vitest: /^\s*(?:Errors\s+[1-9]\d* errors?|Type Errors\s+[1-9]\d* (?:failed|errors?))\s*$/m,
+  playwright: /^\s+[1-9]\d* errors? (?:was|were) not a part of any test/m,
+  dotnet:
+    /: error (?:[A-Z]+\d+ ?)?: |^\s*Build FAILED\.|^Test Run (?:Failed|Aborted)\.|^The active test run was aborted\./m,
+  rspec:
+    /^SimpleCov failed with exit [1-9]|^(?:Line|Branch) coverage (?:by file )?\([\d.]+%\) is below the expected minimum/m,
+  mix: /^Coverage test failed, threshold not met|^ERROR! Test suite aborted/m,
+  maven: /^(?:\[\w+\]\s+)?BUILD FAILURE\s*$|^\[ERROR\] Failed to execute goal /m,
+  eslint: /^ESLint found too many warnings \(maximum: \d+\)/m,
+  biome: /^\s*× Some (?:errors|warnings) were emitted while running checks/m,
+};
+
+/** The same in words that a test may print too. */
+const COMPLAINS: Readonly<Record<string, RegExp>> = {
+  cargo: /^error(?:\[E\d+\])?: /m,
+  xcodebuild: /^error: /m,
+  swift: /^error: /m,
+};
+
+/**
+ * Whether a run failed although its tests passed. `words`: a test may have printed what says so, and
+ * then it counts only as long as nothing proves that the run ended well.
+ */
+export const troubleOf = (runner: string, output: string): 'said' | 'words' | undefined =>
+  FAILED_ANYWAY[runner]?.test(output)
+    ? 'said'
+    : COMPLAINS[runner]?.test(output)
+      ? 'words'
+      : undefined;

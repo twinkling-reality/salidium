@@ -2,12 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { classifyCommand, detectDestructiveCommand, detectGitWork } from './classifyCommand.ts';
 import {
   absentProgram,
+  addSummaries,
   failuresOf,
   isOfOneRun,
-  missedCoverage,
   parseRunnerOutput,
   parseRunnerSummaries,
   RUNNER_METHOD,
+  ranNothing,
   stripAnsi,
 } from './parseRunnerOutput.ts';
 
@@ -296,39 +297,6 @@ describe('an output with an endless run of blanks', () => {
   });
 });
 
-describe('a run that failed although no test did', () => {
-  const VITEST = ' Test Files  1 passed (1)\n      Tests  3 passed (3)\n';
-  const CARGO = 'test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n';
-  const NODE = 'ℹ tests 3\nℹ pass 3\nℹ fail 0\nℹ cancelled 0\n';
-  const XCODE = 'Executed 3 tests, with 0 failures (0 unexpected) in 1.0 (1.1) seconds\n';
-
-  it.each([
-    ['vitest', VITEST, '     Errors  1 error\n'],
-    ['vitest', VITEST, 'Type Errors  2 errors\n'],
-    ['cargo', CARGO, 'error: test failed, to rerun pass `--lib`\n'],
-    ['cargo', CARGO, 'error[E0432]: unresolved import `shop`\n'],
-    ['playwright', '  9 passed (12.3s)\n', '  1 interrupted\n'],
-    ['playwright', '  9 passed (12.3s)\n', '  2 did not run\n'],
-    ['node-test', NODE, 'ℹ Error: 71.20% line coverage does not meet threshold of 80%.\n'],
-    ['xcodebuild', `${XCODE}** TEST SUCCEEDED **\n`, 'error: could not write the report\n'],
-    [
-      'swift',
-      'Test run with 3 tests passed after 0.5 seconds.\n',
-      'error: Exited with signal 11\n',
-    ],
-  ])('%s says so in a line of its own', (runner, passed, trouble) => {
-    expect(parseRunnerOutput(runner, passed)?.outcome).toBe('pass');
-    expect(parseRunnerOutput(runner, passed + trouble)?.outcome).toBe('fail');
-    expect(parseRunnerSummaries(runner, passed + trouble).at(-1)?.outcome).toBe('fail');
-  });
-
-  it('is found by its limits for the coverage', () => {
-    const missed = 'ERROR: Coverage for lines (71%) does not meet global threshold (80%)';
-    expect(missedCoverage(`${VITEST}${missed}\n`)).toEqual([VITEST.length]);
-    expect(missedCoverage(`${VITEST}  a test says: ${missed}\n`)).toEqual([]);
-  });
-});
-
 describe('the closing lines of node:test', () => {
   it('count a test that was cancelled as failed, because node ends with an error for it', () => {
     const cancelled = 'ℹ tests 3\nℹ pass 2\nℹ fail 0\nℹ cancelled 1\nℹ skipped 0\n';
@@ -430,4 +398,110 @@ it('names npm as what is missing where there is no project', () => {
   const none = 'npm error code ENOENT\nnpm error enoent Could not read package.json: Error: ENOENT';
   expect(absentProgram(none, 254)).toEqual({ name: 'npm' });
   expect(absentProgram('npm error code ELIFECYCLE', 1)).toBeUndefined();
+});
+
+describe('a run that had nothing to check', () => {
+  it.each([
+    ['vitest', 'No test files found, exiting with code 1\n', true],
+    ['vitest', 'No test files found, exiting with code 0\n', undefined],
+    ['jest', 'No tests found, exiting with code 1\nRun with `--passWithNoTests`\n', true],
+    ['jest', 'No tests found, exiting with code 0\n', undefined],
+    ['pytest', 'no tests ran in 0.01s\n', true],
+    ['pytest', '3 deselected in 0.01s\n', undefined],
+    ['unittest', 'Ran 0 tests in 0.000s\n\nNO TESTS RAN\n', true],
+    ['unittest', 'Ran 0 tests in 0.000s\n\nOK\n', undefined],
+    ['playwright', 'Error: No tests found\n', true],
+    ['mocha', 'Error: No test files found: "test"\n', true],
+    ['deno', 'error: No test modules found\n', true],
+    ['biome', 'Checked 0 files in 900µs. No fixes applied.\n', undefined],
+    ['turbo', ' Tasks:    0 successful, 0 total\n', undefined],
+    ['mix', '12 tests, 0 failures, 12 excluded\n', undefined],
+    [
+      'xcodebuild',
+      'Executed 0 tests, with 0 failures (0 unexpected) in 0.0 (0.1) seconds\n** TEST SUCCEEDED **\n',
+      undefined,
+    ],
+  ])(
+    'is not one that passed, and may end with an error for that: %s, %s',
+    (runner, output, isError) => {
+      const [found, another] = parseRunnerSummaries(runner, output);
+      expect(another).toBeUndefined();
+      expect(found && ranNothing(found)).toBe(true);
+      expect(found?.stopped).toBe(isError && 'no-tests-ran');
+    },
+  );
+});
+
+describe('the result of a runner', () => {
+  it.each([
+    ['pytest', '....    [100%]\n4 passed in 0.31s\n', 'pass', { passed: 4, total: 4 }],
+    ['pytest', '1 failed, 2 passed, 1 warning in 0.31s\n', 'fail', { failed: 1, passed: 2 }],
+    ['pytest', '3 passed, 4 subtests passed in 65.10s (0:01:05)\n', 'pass', { passed: 3 }],
+    ['deno', 'ok | 4 passed (2 steps) | 0 failed (31ms)\n', 'pass', { passed: 4, failed: 0 }],
+    [
+      'deno',
+      'FAILED | 3 passed | 1 failed | 2 ignored (31ms)\n',
+      'fail',
+      { failed: 1, skipped: 2 },
+    ],
+    ['ruff', 'Found 1 error.\n', 'fail', { failed: 1 }],
+    ['ruff', 'Found 3 errors (2 fixed, 1 remaining).\n', 'fail', { failed: 1 }],
+    ['ruff', 'Found 3 errors (3 fixed, 0 remaining).\n', 'pass', { failed: 0 }],
+    ['pyright', '2 errors, 1 warning, 0 informations \n', 'fail', { failed: 2 }],
+    ['pyright', '0 errors, 1 warning, 0 informations \n', 'pass', { failed: 0 }],
+    [
+      'phpunit',
+      'Tests: 12, Assertions: 31, Errors: 1, Failures: 2.\n',
+      'fail',
+      { failed: 3, passed: 9 },
+    ],
+    ['phpunit', 'Tests: 12, Assertions: 30, Skipped: 2.\n', 'pass', { passed: 10, skipped: 2 }],
+    ['mix', '12 tests, 0 failures, 2 excluded\n', 'pass', { passed: 10, skipped: 2 }],
+    [
+      'playwright',
+      '  1 interrupted\n    a.spec.ts:3:1 › pays ───\n  2 did not run\n  9 passed (12.3s)\n',
+      'fail',
+      { passed: 9 },
+    ],
+  ] as const)('has its numbers: %s, %s', (runner, output, outcome, counts) => {
+    expect(parseRunnerSummaries(runner, output)).toMatchObject([{ outcome, counts }]);
+  });
+
+  it.each([
+    ['ruff', 'All checks passed!\n', 'pass'],
+    ['ruff', '3 files already formatted\n', 'pass'],
+    [
+      'ruff',
+      'Would reformat: app.py\n1 file would be reformatted, 2 files already formatted\n',
+      'fail',
+    ],
+    ['gradle', 'BUILD FAILED in 3s\n', 'fail'],
+    ['turbo', ' Tasks:    2 successful, 2 total\nCached:    0 cached, 2 total\n', 'pass'],
+    ['turbo', ' Tasks:    1 successful, 2 total\nFailed:    web#test\n', 'fail'],
+    ['turbo', 'Failed:    web#test\n', 'fail'],
+  ])('may have none: %s, %s', (runner, output, outcome) => {
+    expect(parseRunnerSummaries(runner, output)).toMatchObject([{ outcome }]);
+  });
+
+  it('is open where the settings of phpunit decide what its warnings mean', () => {
+    const [found] = parseRunnerSummaries(
+      'phpunit',
+      'OK, but there were issues!\nTests: 12, Assertions: 30, Warnings: 1.\n',
+    );
+    expect(found).toMatchObject({ outcome: 'unknown', counts: { passed: 12, failed: 0 } });
+    expect(found && ranNothing(found)).toBe(false);
+    const passed = parseRunnerSummaries('phpunit', 'OK (3 tests, 4 assertions)\n');
+    expect(addSummaries([...passed, ...(found ? [found] : [])])?.outcome).toBe('unknown');
+  });
+
+  it('is not what a program says of its own checks', () => {
+    expect(parseRunnerSummaries('npm-script', 'Smoke checks: 1 failed\n', 'test')).toEqual([]);
+    const pnpm = 'web test:   2 failed\nweb test:   7 passed (3.1s)\n';
+    expect(parseRunnerSummaries('npm-script', pnpm, 'test')).toMatchObject([
+      { runner: 'playwright', counts: { failed: 2, passed: 7 } },
+    ]);
+    expect(
+      parseRunnerSummaries('npm-script', 'packages/web test:   2 failed\n', 'test'),
+    ).toMatchObject([{ runner: 'playwright', counts: { failed: 2 } }]);
+  });
 });
