@@ -538,6 +538,8 @@ function pageIn(from: Read, clock: Clock, size: Size): SessionPage {
     ...(models.length > 1 ? { models } : {}),
     ...(state.startedAt ? { from: state.startedAt } : {}),
     ...(state.lastEventAt ? { to: state.lastEventAt, last: state.lastEventAt } : {}),
+    // Work after it is the work of a session that was opened again.
+    ...(state.endedAt && state.endedAt === around.closedAt ? { closed: state.endedAt } : {}),
     state: status,
     ...(status === 'waits' || (status === 'ended' && hasAsked(state)) ? waitsFor(from) : {}),
     ...(status === 'works' ? nowOf(from, facts) : {}),

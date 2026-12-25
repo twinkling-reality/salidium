@@ -44,9 +44,18 @@ export interface Told {
   outputs?: ReadonlyMap<string, Omit<NonNullable<Run['printed']>, 'more' | 'withheld'>>;
   /** When the program of the agent began last. What it ran before had ended with it. */
   begunAt?: string;
+  /** When the program of the agent was closed last. */
+  closedAt?: string;
   /** The newest turn, to which an entry without a turn belongs. */
   turn?: string;
 }
+
+/**
+ * The reasons that Claude Code gives when it ends. With `clear` and `resume` it goes on with another
+ * session. Codex always gives the same reason, also when a session was only not looked at for half an
+ * hour, so its record does not say that the program was closed.
+ */
+const CLOSED = new Set(['prompt_input_exit', 'logout', 'bypass_permissions_disabled', 'other']);
 
 /** So Claude Code marks its own messages, for example after an error. No model wrote them. */
 export const NO_MODEL = '<synthetic>';
@@ -201,6 +210,8 @@ export function toldIn(events: Iterable<StoredEvent>, told: Told = { ends: undef
     // The same program goes on after these two, and a record that is read without hooks has no reason.
     if (event.kind === 'session.started' && /^(?!compact|clear)./.test(event.reason ?? ''))
       told.begunAt = maxTs(told.begunAt, event.ts);
+    if (event.kind === 'session.ended' && event.source.provider === 'claude-code')
+      if (CLOSED.has(event.reason ?? '')) told.closedAt = event.ts;
     if (event.kind === 'session.updated' && event.model) {
       if (!told.models.size && told.modelSet && told.spoke.size) told.models.add(told.modelSet);
       delete told.modelSet;

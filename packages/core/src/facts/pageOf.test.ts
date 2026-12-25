@@ -7,8 +7,8 @@ import type {
 } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
 import { SUPPRESSED } from '../redaction/sensitivePaths.ts';
-import type { EventBuilder } from '../testing/eventBuilders.ts';
-import { sessionFrom, type Tell } from '../testing/examplePagesBuilder.ts';
+import { EventBuilder } from '../testing/eventBuilders.ts';
+import { sessionFrom, stateOf, type Tell, toldOf } from '../testing/examplePagesBuilder.ts';
 import { copiedCommands, copiedForAgent, recordedLines } from './copied.ts';
 import { type Around, moreFiles, moreTurns, pageOf, wholeTurn } from './pageOf.ts';
 import { rowGroup, rowOf } from './rowOf.ts';
@@ -1270,6 +1270,41 @@ describe('the state of a session', () => {
       expect(line(-MINUTE)).toBe('Still running in the background: npm run dev.');
       expect(line(MINUTE)).toBe('Started in the background, no completion recorded: npm run dev.');
     });
+  });
+
+  it('says that its program was closed, when the record does', () => {
+    const agent = (reason: string | undefined, ...more: Tell[]) =>
+      say.agent(
+        pageFrom((b) => [
+          b.turnStarted('Go'),
+          b.turnEnded('Done.'),
+          b.raw({ id: 'end', kind: 'session.ended', reason }),
+          ...more.flatMap((tell) => tell(b)),
+        ]),
+      );
+    const closed = 'Claude Code, test-model. The program was closed at 10:30.';
+    for (const reason of ['prompt_input_exit', 'logout', 'other'])
+      expect(agent(reason)).toBe(closed);
+    // With these the same program goes on with another session, and of others nobody knows it.
+    for (const reason of ['clear', 'resume', 'something new', undefined])
+      expect(agent(reason)).toBe('Claude Code, test-model');
+    const again: Tell = (b) => [
+      b.raw({ id: 'again', kind: 'session.started', cwd: '/repo/app', reason: 'resume' }),
+    ];
+    expect(agent('other', again)).toBe('Claude Code, test-model');
+    expect(agent('other', (b) => [b.turnStarted('Go on')])).toBe('Claude Code, test-model');
+  });
+
+  it('does not take the end of a session of Codex for a closed program', () => {
+    // Codex also ends one that was archived, or that nobody looked at for half an hour.
+    const b = new EventBuilder('codex:test-session');
+    const source = { provider: 'codex' as const, channel: 'hook' as const };
+    const events = [
+      ...[b.sessionStarted(), b.turnStarted('Go'), b.turnEnded('Done.'), b.sessionEnded()],
+    ].map((event) => ({ ...event, source }));
+    const state = stateOf(events, { id: b.sessionId, program: 'codex', cwd: '/repo/app' });
+    expect(state.endedAt).toBeDefined();
+    expect(pageOf(state, Date.parse(LATER), toldOf(state, events)).closed).toBeUndefined();
   });
 
   it('was stopped, or ended with an error that is quoted', () => {

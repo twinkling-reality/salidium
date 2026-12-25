@@ -455,6 +455,8 @@ export interface SessionPage {
   from?: string;
   to?: string;
   last?: string;
+  /** When its program was closed. Only when the record says so, and nothing came after it. */
+  closed?: string;
   /**
    * 'ended': the last turn gave no answer. 'works' only while the last entry is younger than 15
    * minutes, 'waits' while it is younger than three days, and both only when this computer was not

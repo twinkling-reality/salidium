@@ -731,7 +731,9 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
           : `Recorded by Salidium, ${span(from, to, shownOn(page))}`,
       );
     },
-    agent: ({ program, model, models = [], app }: SessionPage) => {
+    /** Which agent it was, and that its program is closed, when the record says so. */
+    agent(page: SessionPage) {
+      const { program, model, models = [], app, closed } = page;
       const name = appName(app);
       // One that came back stands where it was used first.
       const used = !models.length
@@ -742,7 +744,8 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
             ? models.join(', then ')
             : `${both(models)}, last ${model}`;
       const parts = [programName(program), used || model, name && `in ${name}`];
-      return s(parts.filter(Boolean).join(', '));
+      const agent = parts.filter(Boolean).join(', ');
+      return s(closed ? `${agent}. The program was closed ${at(closed, shownOn(page))}.` : agent);
     },
 
     // Runs
