@@ -621,6 +621,28 @@ describe('cleaning stored history with the current redaction rules', () => {
     store.close();
   });
 
+  it('goes over no session of a store that began empty, because only the rules of today wrote it', async () => {
+    const store = new SqliteStore(oldStore(newHome(), []));
+    let isPaused = true;
+    const first = clean(store, { isPaused: () => isPaused, pausePollMs: 1 });
+    first.start();
+    // As at the first start of all: the sessions come in while the work still waits.
+    const id = IDS[0] ?? '';
+    store.insertEvents(sessionEvents(id));
+    store.upsertSession(blank(id));
+    const read = vi.spyOn(store, 'eventsAfter');
+    isPaused = false;
+    await first.settled();
+    expect(store.historyCleaning()).toMatchObject({ phase: 'done', changedSessions: 0 });
+    expect(read).not.toHaveBeenCalled();
+    first.leave();
+    const second = clean(store);
+    second.start();
+    await second.settled();
+    expect(read).not.toHaveBeenCalled();
+    store.close();
+  });
+
   it('tries again at the next start what failed, and nothing else', async () => {
     const store = new SqliteStore(oldStore(newHome()));
     const rewrite = store.rewriteEvents.bind(store);
