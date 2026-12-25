@@ -261,6 +261,23 @@ for (const viewport of [{ width: 1280, height: 600 }, { width: 1024, height: 480
   });
 }
 
+for (const width of [320, 390]) {
+  story(`the names of the two lanes stand apart at ${width}px`, { viewport: { width, height: 700 } }, async (page) => {
+    await come(page);
+    await goTo(page, 3.45);
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll(".story-stage .story-sender")].every((name) => Number(getComputedStyle(name).opacity) > 0.9),
+    );
+    const [one, two, stage] = await page.evaluate(() =>
+      [...document.querySelectorAll(".story-stage .story-sender"), document.querySelector(".story-stage")].map((element) =>
+        element.getBoundingClientRect().toJSON(),
+      ),
+    );
+    assert.ok(two.left - one.right >= 8, `${two.left - one.right}px between them`);
+    assert.ok(one.left >= stage.left && two.right <= stage.right, "a name leaves the stage");
+  });
+}
+
 story("turning the key by hand counts more than the scroll", {}, async (page) => {
   await come(page);
   await goTo(page, 3.4);
