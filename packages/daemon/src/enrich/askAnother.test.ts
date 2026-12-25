@@ -794,4 +794,10 @@ it('reads no answer out of a report with the wrong form', () => {
   for (const out of ['null', '[]', '{}', '{"is_error":false}', '{"is_error":false,"result":" "}'])
     expect(read(out)).toEqual({ failed: 'ended' });
   expect(read('{"is_error":false,"result":"Fine"}')).toEqual({ text: 'Fine', model: '' });
+  // A name that no model has does not hold up the daemon.
+  const usage = { [' '.repeat(100_000)]: { outputTokens: 1 } };
+  const long = JSON.stringify({ is_error: false, result: 'Fine', modelUsage: usage });
+  const from = process.cpuUsage();
+  expect(read(long)).toMatchObject({ text: 'Fine' });
+  expect(process.cpuUsage(from).user).toBeLessThan(1_000_000);
 });

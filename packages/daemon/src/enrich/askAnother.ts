@@ -374,7 +374,9 @@ function answeringModel(usage: unknown): string {
   const [first] = Object.entries(usage && typeof usage === 'object' ? usage : {}).sort(
     ([, a], [, b]) => wrote(b) - wrote(a),
   );
-  return inOneLine(first?.[0] ?? '').slice(0, MAX_NAME_CHARS);
+  // Cut first: a long run of blanks takes long.
+  const name = (first?.[0] ?? '').slice(0, MAX_NAME_CHARS);
+  return inOneLine(name).slice(0, MAX_NAME_CHARS);
 }
 
 /**
