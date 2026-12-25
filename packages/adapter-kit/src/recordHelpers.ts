@@ -26,28 +26,50 @@ export function normalizeProviderTimestamp(value: unknown): string | undefined {
 /** How far a cut moves at most: with a small rest, the line with the result would be gone. */
 const reach = (kept: number) => Math.min(500, Math.floor(kept / 4));
 
+/** A token, or a private key on one line, is not longer. What is longer is cut like any text. */
+const LONGEST_TOKEN = 4000;
+
+/** Where a word ends, or a value in code. */
+const WORD_ENDS = '\\s"\'`,;|<>(){}[\\]';
+/** Tokens have no other letters, and a language that writes without blanks has none of them. */
+const TOKEN_ENDS = `${WORD_ENDS}\\u0080-\\uffff`;
+const lastEnd = (ends: string) => new RegExp(`[${ends}][^${ends}]*$`);
+const LAST_WORD_END = lastEnd(WORD_ENDS);
+const LAST_TOKEN_END = lastEnd(TOKEN_ENDS);
+const WORD_END = new RegExp(`[${WORD_ENDS}]`);
+const TOKEN_END = new RegExp(`[${TOKEN_ENDS}]`);
+
 /** The end of the first `kept` letters, moved to where a line ends, or else a word. */
 function headEnd(text: string, kept: number): number {
   const from = kept - reach(kept);
   const near = text.slice(from, kept + 1);
   const line = near.lastIndexOf('\n');
-  const end = line >= 0 ? line : near.search(/[\s"'`,;|<>(){}[\]][^\s"'`,;|<>(){}[\]]*$/);
-  return end >= 0 ? from + end : kept;
+  const end = line >= 0 ? line : near.search(LAST_WORD_END);
+  if (end >= 0) return from + end;
+  const first = Math.max(0, kept - LONGEST_TOKEN);
+  const token = text.slice(first, kept).search(LAST_TOKEN_END);
+  if (token >= 0) return first + token + 1;
+  return first === 0 ? 0 : kept;
 }
 
-/** The beginning of the last `kept` letters, moved to where a line begins, or else a word. */
+/** The beginning of the last `kept` letters, moved to where a line begins, or a pair, or a word. */
 function tailBegin(text: string, kept: number): number {
   const at = text.length - kept;
   const near = text.slice(at - 1, at + reach(kept));
   const line = near.indexOf('\n');
-  const end = line >= 0 ? line : near.search(/[\s"'`,;|<>(){}[\]]/);
-  return end >= 0 ? at + end : at;
+  const next = line >= 0 ? line : near.search(/[,;}\]]/);
+  const begin = next >= 0 ? next : near.search(WORD_END);
+  if (begin >= 0) return at + begin;
+  const token = text.slice(at, at + LONGEST_TOKEN).search(TOKEN_END);
+  if (token >= 0) return at + token;
+  return kept <= LONGEST_TOKEN ? text.length : at;
 }
 
 /**
  * Head + tail excerpt that always preserves the tail (test summaries live there). What is cut here is
  * searched for secrets only afterwards, and half a secret is not known as one. So no word is cut in
- * two, and no line where one ends near, because a password is known by the name in front of it.
+ * two, however long, and no line where one ends near, because a password is known by the name in
+ * front of it. In one long line the end begins behind the next pair for the same reason.
  */
 export function excerpt(
   text: string,
