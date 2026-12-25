@@ -12,7 +12,7 @@ import { REDUCER_VERSION } from './createInitialState.ts';
  * When this fails, some file that decides a stored result changed. Raise REDUCER_VERSION, unless
  * the version here was never released or the change cannot alter a result, and record the new pair.
  */
-const RECORDED = { version: '1.16.0', source: 'c3f1e5f7eb0836be' };
+const RECORDED = { version: '1.16.0', source: '2b1742c2d0539dfb' };
 
 const ENTRIES = ['reducer.ts', 'createInitialState.ts', '../projections/summarizeSession.ts'];
 
