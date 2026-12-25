@@ -957,13 +957,13 @@ export class SessionRegistry {
 
   /**
    * Unloads a session, so its next use reads it from the store again. False while a write of it
-   * waits for a retry: unloading then would lose those events.
+   * waits for a retry, or its explanation is being written: unloading then would lose them.
    */
   release(sessionId: string): boolean {
     this.readCache.delete(sessionId);
     const c = this.live.get(sessionId);
     if (!c) return true;
-    if (!c.flush()) return false;
+    if (!c.flush() || c.isExplaining) return false;
     c.discard();
     this.live.delete(sessionId);
     this.lastTouched.delete(sessionId);
@@ -975,7 +975,8 @@ export class SessionRegistry {
     for (const [id, c] of this.live) {
       const touched = this.lastTouched.get(id) ?? 0;
       const hasSubscribers = (this.eventSubscribers.get(id)?.size ?? 0) > 0;
-      if (!hasSubscribers && now - touched > maxIdleMs && c.state.status !== 'working') {
+      const isSilent = now - touched > maxIdleMs && c.state.status !== 'working';
+      if (!hasSubscribers && isSilent && !c.owesExplanation) {
         c.close();
         this.live.delete(id);
         this.lastTouched.delete(id);

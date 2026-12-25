@@ -471,6 +471,48 @@ describe.each([
   });
 });
 
+describe('a session', () => {
+  // Its silence counts as its end at about the time at which the registry unloads it.
+  it.each(['is explained', 'waits for that after a sleep of the computer'])(
+    'that fell silent is not unloaded while it %s',
+    async (when) => {
+      registry.close();
+      vi.useFakeTimers({
+        toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
+        now: AT,
+      });
+      registry = started('session');
+      const told = claude();
+      registry.ingest(told.id, [...told.ask, ...told.found, ...told.done]);
+      if (when !== 'is explained') vi.setSystemTime(AT + 10 * IDLE_END_MS);
+      vi.advanceTimersByTime(IDLE_END_MS);
+      expect(asked).toHaveLength(1);
+      vi.advanceTimersByTime(60_000);
+      await answered();
+      vi.advanceTimersByTime(60_000);
+      expect(registry.peek(told.id)).toBeUndefined();
+      expect(registry.summaryOf(told.id)?.explanationStatus).toBe('generated');
+      expect(asked).toHaveLength(1);
+    },
+  );
+
+  it.each(['is explained', 'waits for the other way to tell its end'])(
+    'is not unloaded for the cleaning of its text while it %s',
+    async (when) => {
+      const told = claude();
+      registry.ingest(told.id, [...told.ASK, ...told.ask, ...told.found]);
+      registry.ingest(told.id, told.done);
+      if (when === 'is explained') registry.ingest(told.id, told.DONE);
+      expect(registry.release(told.id)).toBe(false);
+      vi.advanceTimersByTime(OTHER_WAY_MS);
+      expect(asked).toHaveLength(1);
+      await answered();
+      expect(registry.release(told.id)).toBe(true);
+      expect(registry.summaryOf(told.id)?.explanationStatus).toBe('generated');
+    },
+  );
+});
+
 /** The same session ends once more, later and without anything new. */
 const claudeOver = ({ OVER }: Told) =>
   OVER.map((event) => ({ ...event, id: `${event.id}-again`, ts: at(14) }) as CanonicalEvent);

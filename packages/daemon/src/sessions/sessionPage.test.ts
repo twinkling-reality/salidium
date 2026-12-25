@@ -559,6 +559,8 @@ describe('what stands beside the entries', () => {
   });
 
   it('believes what is stored of an explanation only as far as it can still be so', () => {
+    // A session whose explanation is due stays in memory.
+    registry.setExplainerCadence('off');
     registry.ingest(A, [starts(A, 0, HOME), asks(A, 1, 't1'), ends(A, 2, 't1')]);
     registry.release(A);
     const stored = must(store.getSession(A));
