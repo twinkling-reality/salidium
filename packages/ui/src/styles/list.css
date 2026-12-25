@@ -356,6 +356,24 @@
     width: auto;
   }
 
+  /* That a paired device only reads stands in a line below, so that the search keeps its room. */
+  .sp-bar > div:has(.sp-find) {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 44px;
+    padding-block: 4px;
+    row-gap: 2px;
+  }
+
+  .sp-bar > div:has(.sp-find) .companion-realm-badge {
+    order: 1;
+    flex-basis: 100%;
+    height: auto;
+    padding: 0 0 4px;
+    border: 0;
+    background: none;
+  }
+
   .sp-bar .sp-find input {
     height: 36px;
     font-size: 16px;

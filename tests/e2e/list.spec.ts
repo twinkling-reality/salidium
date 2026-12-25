@@ -521,6 +521,10 @@ test('a paired device reads the list and archives nothing', async ({ page, daemo
   const answers = await openList(page, daemon, summaries);
   const keys = page.locator('.sp-keys');
   await expect(keys).not.toContainText(LABELS.keyAway);
+  // That it only reads does not take the room of the search, also not on a phone.
+  await expect(page.getByText(LABELS.readOnly)).toBeVisible();
+  const search = await page.locator('.sp-find input').boundingBox();
+  expect(search?.width).toBeGreaterThan(180);
   await link(page, passed.page.id).focus();
   await page.keyboard.press('e');
   await page.keyboard.press('j');
