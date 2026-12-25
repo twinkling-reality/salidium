@@ -1175,12 +1175,12 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
         ]).replace(/^p/, 'P'),
       );
     },
-    noLines({ hunks, left, made, inRecord, changes }: ChangedFile) {
+    noLines({ hunks, left, made, inRecord, changes, added, removed }: ChangedFile) {
       // Those that are left come on a press.
       if (hunks || left) return undefined;
-      // Those of an earlier change stand at its step.
-      if (!made)
-        return s(`${changes > 1 ? 'lines of the last change' : 'changed lines'} not recorded`);
+      // The numbers are those of an earlier change, whose lines are recorded.
+      const isLast = changes > 1 && added + removed > 0;
+      if (!made) return s(`${isLast ? 'lines of the last change' : 'changed lines'} not recorded`);
       return s(inRecord ? 'New file. Its lines are in the original record.' : 'New file');
     },
     lastOf: ({ changes, hunks }: ChangedFile) =>

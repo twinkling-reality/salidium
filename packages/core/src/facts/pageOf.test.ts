@@ -1688,6 +1688,8 @@ describe('the changed files', () => {
       'lines of the last change not recorded',
     ]);
     expect(says((b) => [unknown(b)])).toEqual(['changed lines not recorded']);
+    const both = [changing('e1', a, { linesUnknown: true }), unknown];
+    expect(says((b) => both.map((one) => one(b)))).toEqual(['changed lines not recorded']);
   });
 
   it('call a moved file moved, without new lines', () => {
