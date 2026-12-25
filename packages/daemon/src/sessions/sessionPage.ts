@@ -85,6 +85,8 @@ interface Seen {
   state: RunState;
   summary: SessionSummary;
   around: Around;
+  /** How it stands with the explanation, as long as there is none. */
+  written: SessionPage['written']['state'];
   away?: string | undefined;
   look: string;
 }
@@ -213,8 +215,8 @@ export class SessionPages {
     );
   }
 
-  /** The person paused or went on. The pages that somebody looks at ask once more. */
-  pausesChanged(): void {
+  /** After a change that is about all sessions, as a pause: the pages that lie open ask once more. */
+  askAgain(): void {
     for (const id of [...this.kept.keys()]) this.registry.announce(id);
   }
 
@@ -263,14 +265,13 @@ export class SessionPages {
   }
 
   private made(seen: Seen): SessionPage {
-    const { state, summary, around, away, look } = seen;
+    const { state, around, away, written, look } = seen;
     const { sessionId } = state;
     let kept = this.kept.get(sessionId);
     if (kept?.look !== look) {
       const began = this.clock();
       const page = pageOf(state, this.now(), { ...around, ...this.toldOf(state) });
-      if (page.written.state === 'none' && summary.explanationStatus)
-        page.written = { state: WRITTEN[summary.explanationStatus] };
+      if (page.written.state === 'none') page.written = { state: written };
       if (away) page.away = away;
       const ended = this.clock();
       page.version = '';
@@ -301,15 +302,19 @@ export class SessionPages {
       heard: this.heardOf(sessionId),
       ...this.compared(state),
     };
+    const { explanationStatus: status } = summary;
+    // A session keeps that it was off then. It may be on since.
+    const isOnAgain = status === 'disabled' && this.registry.writesExplanations;
+    const written = status && !isOnAgain ? WRITTEN[status] : 'none';
     const look = digest([
       state.latestSeq,
       state.revision,
       effectiveStatus(state, this.now()),
-      summary.explanationStatus,
+      written,
       away,
       { ...around, heard: [...(around.heard ?? [])] },
     ]);
-    return { state, summary, away, around, look };
+    return { state, summary, away, around, written, look };
   }
 
   /** Work brings an archived session back. What Salidium itself records does not move `lastEventAt`. */
@@ -368,9 +373,9 @@ export class SessionPages {
   }
 
   /**
-   * What other sessions changed since the last runs of this one. The first answer does not wait for
-   * a session that was not read yet: that one is counted, read afterwards, and then the page is
-   * announced. Of one that went on meanwhile the changes known so far are taken.
+   * What other sessions changed since the last runs of this one. One that is in memory is looked at
+   * now. The first answer does not wait for the others: they are counted, read afterwards, and then
+   * the page is announced. Of one that went on since it was read its earlier changes are taken.
    */
   private compared(state: RunState): Pick<Around, 'others' | 'uncompared'> {
     const since = comparedSince(state);
@@ -386,8 +391,11 @@ export class SessionPages {
     let uncompared = Math.max(0, later.length - COMPARED);
     const others: NonNullable<Around['others']> = [];
     for (const { id, seq, name } of later.slice(0, COMPARED)) {
-      const known = this.changes.get(id);
-      if (known?.seq !== seq) this.compareLater(id, state.sessionId);
+      let known = this.changes.get(id);
+      if (known?.seq !== seq) {
+        if (this.registry.peek(id)) known = this.readChanges(id);
+        else this.compareLater(id, state.sessionId);
+      }
       if (!known?.files) uncompared += 1;
       for (const { root: there, below, at } of known?.files ?? []) {
         if (at <= since) continue;
@@ -413,22 +421,33 @@ export class SessionPages {
   }
 
   private async compareAll(): Promise<void> {
+    /** Pages about which something new was read, while others are still to be read for them. */
+    const changed = new Set<string>();
     for (;;) {
       await nextTurn();
       const [next] = this.wanted;
       if (!next || this.closed) return;
       const [id, waiting] = next;
-      this.changes.delete(id);
-      this.changes.set(id, this.changesOf(id));
-      for (const oldest of this.changes.keys()) {
-        if (this.changes.size <= KEPT_CHANGES) break;
-        this.changes.delete(oldest);
-      }
+      const before = JSON.stringify(this.changes.get(id)?.files);
+      const isNew = JSON.stringify(this.readChanges(id).files) !== before;
       this.wanted.delete(id);
-      for (const page of waiting)
-        if (![...this.wanted.values()].some((pages) => pages.has(page)))
-          this.registry.announce(page);
+      if (isNew) for (const page of waiting) changed.add(page);
+      for (const page of waiting) {
+        if ([...this.wanted.values()].some((pages) => pages.has(page))) continue;
+        if (changed.delete(page)) this.registry.announce(page);
+      }
     }
+  }
+
+  private readChanges(sessionId: string): Changes {
+    const changes = this.changesOf(sessionId);
+    this.changes.delete(sessionId);
+    this.changes.set(sessionId, changes);
+    for (const oldest of this.changes.keys()) {
+      if (this.changes.size <= KEPT_CHANGES) break;
+      this.changes.delete(oldest);
+    }
+    return changes;
   }
 
   private changesOf(sessionId: string): Changes {

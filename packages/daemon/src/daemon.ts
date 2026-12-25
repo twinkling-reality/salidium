@@ -679,7 +679,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
   };
   const collectAgain = () => {
     registry.pausedIntervals = readPausedIntervals(config.home);
-    pages.pausesChanged();
+    pages.askAgain();
     collectionPaused = false;
     tailer.resume();
     storeTailer.resume();
@@ -776,6 +776,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     const nextSettings = readSettings(config.home);
     Object.assign(stored, nextSettings);
     registry.setExplainerCadence(effectiveCadence(stored.explainerCadence));
+    pages.askAgain();
     // A timer already waiting on the old cadence cannot observe a shorter live interval until it
     // fires. Replace it after every successful config write and evaluate once now so newly lowered
     // alert thresholds are effective in this response cycle rather than one old interval later.
@@ -1191,6 +1192,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
         // The environment still outranks the choice; it is the choice that was stored, not the
         // effect. A reader who unsets the variable and restarts gets the stop they picked.
         registry.setExplainerCadence(effectiveCadence(stored.explainerCadence));
+        pages.askAgain();
         const active = activeExplainer();
         log.info('explainer settings set', {
           cadence: stored.explainerCadence,

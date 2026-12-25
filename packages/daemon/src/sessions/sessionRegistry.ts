@@ -545,6 +545,11 @@ export class SessionRegistry {
     return status === summary.status ? summary : { ...summary, status };
   }
 
+  /** Whether Salidium writes explanations at all. */
+  get writesExplanations(): boolean {
+    return this.explainerCadence !== 'off';
+  }
+
   /** The stop new coordinators are loaded with, and the one every live coordinator now follows. */
   setExplainerCadence(cadence: ExplainerCadence): void {
     this.explainerCadence = cadence;

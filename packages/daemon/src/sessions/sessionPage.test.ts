@@ -325,6 +325,11 @@ describe('what stands beside the entries', () => {
   it('says how it stands with the explanation', () => {
     registry.ingest(A, [starts(A, 0, HOME), asks(A, 1, 't1'), ends(A, 2, 't1')]);
     expect(must(pages.page(A)).written).toEqual({ state: 'off' });
+    // The session keeps that it was off when it ended. Then the person turns it on.
+    registry.release(A);
+    expect(must(pages.page(A)).written).toEqual({ state: 'off' });
+    registry.setExplainerCadence('turn');
+    expect(must(pages.page(A)).written).toEqual({ state: 'none' });
   });
 
   it('brings a session back from the archive with its next entry', () => {
@@ -347,6 +352,8 @@ describe('other sessions of the same project', () => {
       ...edits(id, at, 'x1', `${id}:edit`, path),
       ends(id, at, 'x1'),
     ]);
+    // Only the store holds it now, as most sessions.
+    registry.release(id);
   }
   beforeEach(() => {
     registry.ingest(A, [
@@ -363,6 +370,7 @@ describe('other sessions of the same project', () => {
     registry.ingest(other(1), [
       event(other(1), minute(41), { kind: 'session.updated', title: 'Mails' }),
     ]);
+    registry.release(other(1));
     changesIn(other(2), 20, HOME, mail);
     changesIn(other(3), 50, '/made-up/elsewhere', '/made-up/elsewhere/src/mail.ts');
     const announced: string[] = [];
@@ -382,6 +390,36 @@ describe('other sessions of the same project', () => {
     // Nothing is read again, and no page asks in a circle.
     await pages.settled();
     expect(announced).toEqual([A]);
+
+    // A program that only opens the store gets the same after it has read the others.
+    registry.flushAll();
+    const program = open(true);
+    program.pages.page(A);
+    await program.pages.settled();
+    expect(program.pages.page(A)).toEqual(page);
+  });
+
+  it('looks at once at one that is at work, and sends no page back to ask for it', async () => {
+    const announced: string[] = [];
+    registry.subscribeAnnouncements(({ id }) => announced.push(id));
+    const id = other(1);
+    registry.ingest(id, [starts(id, 0, HOME), asks(id, 1, 'x1')]);
+    let { version } = must(pages.page(A));
+    for (const [at, path] of [
+      [40, 'src/mail.ts'],
+      [41, 'src/date.ts'],
+    ] as const) {
+      registry.ingest(id, edits(id, at, 'x1', path, `${HOME}/${path}`));
+      const { summary } = must(registry.readSession(id));
+      registry.announce(id);
+      expect(summary.lastEventAt).toBe(minute(at));
+      const page = must(pages.page(A));
+      expect(page.facts.after[0]?.others[0]).toMatchObject({ path, at: minute(at) });
+      expect(page.version).not.toBe(version);
+      ({ version } = page);
+    }
+    await pages.settled();
+    expect(announced).toEqual([id, id]);
   });
 
   it('gives a name only when the session was given one, and finds its file in another tree', async () => {
@@ -392,7 +430,7 @@ describe('other sessions of the same project', () => {
     const located = (id: string, file: string, repository: object) =>
       registry.ingest(id, [
         event(id, minute(41), { kind: 'file.located', files: [{ path: file, repository }] }),
-      ]);
+      ]) && registry.release(id);
     located(other(1), path, { root, path: 'src/mail.ts', mainRoot: HOME });
     // A file of another project says nothing about this one.
     located(other(2), '/made-up/elsewhere/src/mail.ts', {

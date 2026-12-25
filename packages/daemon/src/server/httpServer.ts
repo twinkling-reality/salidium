@@ -1049,8 +1049,8 @@ export function createHttpServer(deps: HttpServerDeps): Server {
       paired: authRealm === 'companion-readonly',
       gone: gone.signal,
     });
-    if (gone.signal.aborted) return;
     if (page) {
+      if (gone.signal.aborted) return;
       if (page.body !== undefined) return json(res, page.status, page.body);
       res.writeHead(page.status).end();
       return;
