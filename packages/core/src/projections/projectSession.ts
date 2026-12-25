@@ -786,24 +786,31 @@ function runtime(state: RunState, now: number): number | undefined {
   if (!state.startedAt) return undefined;
   const last = state.lastEventAt ? Date.parse(state.lastEventAt) : now;
   if (state.turns.length === 0) return Math.max(0, last - Date.parse(state.startedAt));
+  const said = new Map<string, string>();
+  if (state.turns.some((turn) => turn.endInferred))
+    for (const { turnId, ts } of state.claims)
+      if (turnId !== undefined && ts > (said.get(turnId) ?? '')) said.set(turnId, ts);
   let total = 0;
   for (const turn of state.turns) {
-    const end = turn.endInferred ? lastSeenIn(state, turn) : turn.endedAt;
+    const end = turn.endInferred ? lastSeenIn(state, turn, said.get(turn.id)) : turn.endedAt;
     total += Math.max(0, (end ? Date.parse(end) : last) - Date.parse(turn.startedAt));
   }
   return total;
 }
 
-/** A turn that was cut off ends on record when the next one starts, which can be weeks later. */
-function lastSeenIn(state: RunState, turn: Turn): string {
-  let last = turn.startedAt;
+/**
+ * A turn that was cut off ends on record when the next one starts, which can be weeks later. What a
+ * helper still did after that is time of the next one.
+ */
+function lastSeenIn(state: RunState, turn: Turn, said = ''): string {
+  let last = said > turn.startedAt ? said : turn.startedAt;
   for (const id of turn.activityIds) {
     const a = ownEntry(state.activities, id);
     // A call without a result was given its end by the next turn too.
     const at = a?.status === 'unknown' ? a.startedAt : (a?.endedAt ?? a?.startedAt);
     if (at !== undefined && at > last) last = at;
   }
-  return last;
+  return turn.endedAt !== undefined && turn.endedAt < last ? turn.endedAt : last;
 }
 
 function countAfter(files: FileState[], at: string | undefined): number {
