@@ -303,8 +303,8 @@ export class SessionPages {
         continue;
       }
       const page = this.made(seen);
-      // The row costs next to nothing now, and the one that is stored may know less.
-      if (this.following && seen.look !== kept?.look) this.rowLater(seen.summary);
+      // The row costs next to nothing now, and beside this page it must not say less.
+      if (this.following && seen.look !== kept?.look) this.rowLater(seen.summary, 0);
       return page.version === have ? 'same' : page;
     }
   }
@@ -683,12 +683,13 @@ export class SessionPages {
     if (summary) this.rowLater(summary);
   }
 
-  private rowLater({ id, status }: SessionSummary): void {
+  /** `pause`: so long after the last one, when the rhythm of the limits does not count. */
+  private rowLater({ id, status }: SessionSummary, pause?: number): void {
     const own = this.rows.get(id) ?? { madeAt: Number.NEGATIVE_INFINITY, cost: 0 };
     this.rows.set(id, own);
     const isAtWork = status === 'working' && own.status === status;
-    const pause = isAtWork ? Math.max(ROW_MS, ROW_COSTS * own.cost) : pauseAfter(own.cost);
-    const due = own.madeAt + pause;
+    const rhythm = isAtWork ? Math.max(ROW_MS, ROW_COSTS * own.cost) : pauseAfter(own.cost);
+    const due = own.madeAt + (pause ?? rhythm);
     if (own.timer && (own.due ?? 0) <= due) return;
     clearTimeout(own.timer);
     own.due = due;

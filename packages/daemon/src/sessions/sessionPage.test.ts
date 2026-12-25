@@ -851,6 +851,40 @@ describe('the row', () => {
     }
   });
 
+  it('comes with the page that somebody looks at, also while the agent works', async () => {
+    vi.useFakeTimers();
+    try {
+      const own = new SessionPages(registry, {
+        now: () => NOW,
+        clock: () => Date.now(),
+        wait: async (ms) => void vi.advanceTimersByTime(ms),
+      });
+      closers.push(() => own.close());
+      own.follow();
+      const now = (n: number) => 120 + n / 60;
+      registry.ingest(A, [starts(A, now(0), HOME), asks(A, now(0), 't1', 'Show the price')]);
+      vi.advanceTimersByTime(200);
+      const { version } = (await own.answer(A, undefined)) as SessionPage;
+      vi.advanceTimersByTime(1);
+      const heard: string[] = [];
+      registry.subscribeAnnouncements(() => heard.push(rowOf(A)?.known));
+
+      registry.ingest(A, runs(A, now(1), 't1', 'c1'));
+      const page = (await own.answer(A, version)) as SessionPage;
+      vi.advanceTimersByTime(1);
+      expect([page.facts.known, rowOf(A)?.known, heard]).toEqual(['runs', 'runs', ['runs']]);
+
+      // Nobody looks at it any more, so it has the time of every other row again.
+      registry.ingest(A, edits(A, now(2), 't1', 'e1', `${HOME}/src/price.ts`));
+      vi.advanceTimersByTime(9_000);
+      expect(rowOf(A).seq).toBeLessThan(must(registry.readSession(A)).state.latestSeq);
+      vi.advanceTimersByTime(1_500);
+      expect(rowOf(A).seq).toBe(must(registry.readSession(A)).state.latestSeq);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('is written at a stop when it is due, as far as the time allows', () => {
     vi.useFakeTimers();
     try {
