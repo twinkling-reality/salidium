@@ -587,6 +587,46 @@ describe('how the list follows the daemon', () => {
     expect(orderOf('atWork')).toEqual(['a', 'b']);
     expect(orderOf('waiting')).toEqual(['c']);
   });
+
+  it('leaves out what Salidium itself ran, also a row that came before that was known', async () => {
+    const own = '[salidium-explainer] Explain this session';
+    const row = (id: string, more: Partial<SessionSummary>) => ({
+      ...example(id),
+      title: id,
+      ...more,
+    });
+    const early = row('early', { title: undefined });
+    const tellers: Array<(message: StreamMessage) => void> = [];
+    const stop = followLines(
+      {
+        rows: async () => ({
+          version: '1',
+          total: 1,
+          waiting: 0,
+          ids: ['early'],
+          sessions: [early],
+        }),
+        stream: (_, onMessage, onStatus) => {
+          tellers.push(onMessage);
+          onStatus('open');
+          return () => undefined;
+        },
+      },
+      windowThatIs('visible').seen,
+    );
+    onTestFinished(stop);
+    await vi.waitFor(() => expect(Object.keys(useAppStore.getState().sessions)).toEqual(['early']));
+    for (const summary of [
+      row('early', { title: own, cwd: '/home/me/.salidium/explainer' }),
+      row('told', { internal: true }),
+      row('quoted', { title: `Why is "${own}" in my list?` }),
+      row('denied', { title: own, internal: false }),
+    ])
+      tellers[0]?.({ type: 'session', summary });
+    await vi.waitFor(() =>
+      expect(Object.keys(useAppStore.getState().sessions).sort()).toEqual(['denied', 'quoted']),
+    );
+  });
 });
 
 describe('the search in all sessions', () => {

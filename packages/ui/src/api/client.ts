@@ -12,17 +12,9 @@ import type {
   OperationalConfigPatch,
   OperationsOverview,
   PersonalizationSettings,
-  PersonalizationSettingsRequest,
-  PersonalizedExplanation,
   QueueInspection,
-  SemanticChange,
-  SessionAskErrorCode,
-  SessionAskRequest,
-  SessionAskResponse,
   SessionFreshness,
-  SessionList,
   SessionSnapshot,
-  SessionSummary,
   StorageCompactResult,
   StorageDeletionPreview,
   StorageDeletionResult,
@@ -38,15 +30,11 @@ import {
   OllamaModelsSchema,
   OperationsOverviewSchema,
   PersonalizationSettingsSchema,
-  PersonalizedExplanationSchema,
-  SessionAskErrorCodeSchema,
-  SessionAskResponseSchema,
   SessionFreshnessSchema,
   StorageCompactResultSchema,
   StorageDeletionPreviewSchema,
   StorageDeletionResultSchema,
   StreamMessageSchema,
-  StreamResnapshotRequiredSchema,
 } from '@salidium/protocol';
 
 export type UiExecutionLinks = ExecutionLinks & {
@@ -315,27 +303,6 @@ export class ApiClient {
     return PersonalizationSettingsSchema.parse(await this.get('/api/settings/personalization'));
   }
 
-  async setPersonalizationSettings(
-    settings: PersonalizationSettingsRequest,
-    expectedRevision: string,
-  ): Promise<PersonalizationSettings> {
-    const res = await fetch('/api/settings/personalization', {
-      method: 'PUT',
-      headers: {
-        ...this.headers(),
-        'Content-Type': 'application/json',
-        'If-Match': expectedRevision,
-      },
-      body: JSON.stringify(settings),
-    });
-    if (res.status === 401) {
-      this.onUnauthorized?.();
-      throw new ApiError('unauthorized', 401);
-    }
-    if (!res.ok) throw new ApiError(`request failed: ${res.status}`, res.status);
-    return PersonalizationSettingsSchema.parse(await res.json());
-  }
-
   async deletePersonalizationSettings(expectedRevision: string): Promise<PersonalizationSettings> {
     const res = await fetch('/api/settings/personalization', {
       method: 'DELETE',
@@ -347,87 +314,6 @@ export class ApiClient {
     }
     if (!res.ok) throw new ApiError(`request failed: ${res.status}`, res.status);
     return PersonalizationSettingsSchema.parse(await res.json());
-  }
-
-  async personalizedPresentation(sessionId: string): Promise<PersonalizedExplanation> {
-    const res = await fetch(
-      `/api/sessions/${encodeURIComponent(sessionId)}/personalized-presentation`,
-      { method: 'POST', headers: this.headers() },
-    );
-    if (res.status === 401) {
-      this.onUnauthorized?.();
-      throw new ApiError('unauthorized', 401);
-    }
-    if (!res.ok) throw new ApiError(`request failed: ${res.status}`, res.status);
-    return PersonalizedExplanationSchema.parse(await res.json());
-  }
-
-  /**
-   * Explicit, on-demand single-turn model synthesis grounded in the session's redacted evidence.
-   * Rejects cleanly in Local only mode, on OpenCode with hosted backends, or when companion-readonly.
-   */
-  async askSession(
-    sessionId: string,
-    request: SessionAskRequest,
-    signal?: AbortSignal,
-  ): Promise<SessionAskResponse> {
-    let res: Response;
-    try {
-      res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/ask`, {
-        method: 'POST',
-        headers: { ...this.headers(), 'Content-Type': 'application/json' },
-        body: JSON.stringify(request),
-        signal,
-      });
-    } catch (err) {
-      if (signal?.aborted) throw err;
-      throw new ApiError(
-        `daemon unreachable${err instanceof Error && err.message ? ` (${err.message})` : ''}`,
-        0,
-      );
-    }
-    if (res.status === 401) {
-      this.onUnauthorized?.();
-      throw new ApiError('unauthorized', 401);
-    }
-    if (!res.ok) {
-      const payload = (await res.json().catch(() => undefined)) as
-        | { error?: string; code?: unknown }
-        | undefined;
-      const parsedCode = SessionAskErrorCodeSchema.safeParse(payload?.code);
-      throw new ApiError(
-        payload?.error ?? `request failed: ${res.status}`,
-        res.status,
-        undefined,
-        parsedCode.success ? parsedCode.data : undefined,
-      );
-    }
-    return SessionAskResponseSchema.parse(await res.json());
-  }
-
-  sessions(): Promise<SessionSummary[]> {
-    return this.get('/api/sessions');
-  }
-
-  /**
-   * Sessions matching every word of `query`, searched over the whole store rather than over the
-   * rows this client happens to hold, with the size of the matched set and of the store beside
-   * them. `limit` 0 asks for those two numbers alone — which is what the default view needs, since
-   * it is already showing the rows. Omitting it takes the daemon's page size.
-   *
-   * `signal` is how a superseded search is cancelled. It is not the only guard: the response
-   * echoes the query it answers, so one that arrives late is discarded rather than painted over
-   * newer typing.
-   */
-  searchSessions(
-    query: string,
-    opts: { limit?: number; signal?: AbortSignal } = {},
-  ): Promise<SessionList> {
-    const q = query.trim();
-    const params = new URLSearchParams();
-    if (q) params.set('q', q);
-    if (opts.limit !== undefined) params.set('limit', String(opts.limit));
-    return this.get(`/api/sessions/search?${params}`, opts.signal);
   }
 
   /**
@@ -462,19 +348,6 @@ export class ApiClient {
     return this.get(`/api/sessions/${encodeURIComponent(sessionId)}/snapshot?changes=400`);
   }
 
-  stateAtTime(sessionId: string, ts: string): Promise<{ state: unknown; seq: number }> {
-    return this.get(
-      `/api/sessions/${encodeURIComponent(sessionId)}/state?atTime=${encodeURIComponent(ts)}`,
-    );
-  }
-
-  changes(sessionId: string, afterSeq = -1, untilSeq?: number): Promise<SemanticChange[]> {
-    const until = untilSeq === undefined ? '' : `&until=${untilSeq}`;
-    return this.get(
-      `/api/sessions/${encodeURIComponent(sessionId)}/changes?after=${afterSeq}${until}`,
-    );
-  }
-
   events(
     sessionId: string,
     afterSeq: number,
@@ -501,10 +374,9 @@ export class ApiClient {
    * Reconnects with backoff until aborted; `onStatus` reports connection state.
    */
   stream(
-    path: string | (() => string),
+    path: string,
     onMessage: (m: StreamMessage) => void,
     onStatus: (s: 'connecting' | 'open' | 'reconnecting' | 'closed') => void,
-    onResnapshotRequired?: () => void,
   ): () => void {
     let aborted = false;
     let abortCurrent: (() => void) | undefined;
@@ -513,7 +385,6 @@ export class ApiClient {
       while (!aborted) {
         onStatus(attempt === 0 ? 'connecting' : 'reconnecting');
         try {
-          const url = typeof path === 'function' ? path() : path;
           let buffer = '';
           const consume = (chunk: string) => {
             buffer += chunk;
@@ -535,8 +406,8 @@ export class ApiClient {
           };
 
           if (needsProgressiveXhr()) {
-            const result = await xhrStream(
-              url,
+            const status = await xhrStream(
+              path,
               this.token,
               consume,
               () => {
@@ -547,35 +418,19 @@ export class ApiClient {
                 abortCurrent = abort;
               },
             );
-            if (result.status === 409) {
-              const parsed = StreamResnapshotRequiredSchema.safeParse(parseJson(result.body));
-              if (parsed.success) {
-                onStatus('closed');
-                onResnapshotRequired?.();
-                return;
-              }
-            }
-            if (result.status === 401) throw new ApiError('unauthorized', 401);
-            if (result.status !== 0 && (result.status < 200 || result.status >= 300))
-              throw new ApiError(`stream failed: ${result.status}`, result.status);
+            if (status === 401) throw new ApiError('unauthorized', 401);
+            if (status !== 0 && (status < 200 || status >= 300))
+              throw new ApiError(`stream failed: ${status}`, status);
           } else {
             const controller = new AbortController();
             abortCurrent = () => controller.abort();
             // Firefox lets a request wait for an equal one that it could take from its cache. A stream
             // has no end, so in a second window it would wait for ever.
-            const res = await fetch(url, {
+            const res = await fetch(path, {
               cache: 'no-store',
               headers: this.headers(),
               signal: controller.signal,
             });
-            if (res.status === 409) {
-              const parsed = StreamResnapshotRequiredSchema.safeParse(await res.json());
-              if (parsed.success) {
-                onStatus('closed');
-                onResnapshotRequired?.();
-                return;
-              }
-            }
             if (!res.ok || !res.body)
               throw new ApiError(`stream failed: ${res.status}`, res.status);
             onStatus('open');
@@ -624,21 +479,13 @@ function needsProgressiveXhr(): boolean {
   );
 }
 
-function parseJson(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-}
-
 function xhrStream(
   path: string,
   token: string,
   onChunk: (chunk: string) => void,
   onOpen: () => void,
   registerAbort: (abort: () => void) => void,
-): Promise<{ status: number; body: string }> {
+): Promise<number> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     let seen = 0;
@@ -664,10 +511,10 @@ function xhrStream(
     xhr.onprogress = consume;
     xhr.onload = () => {
       consume();
-      resolve({ status: xhr.status, body: xhr.responseText });
+      resolve(xhr.status);
     };
     xhr.onerror = () => reject(new Error('stream failed'));
-    xhr.onabort = () => resolve({ status: 0, body: '' });
+    xhr.onabort = () => resolve(0);
     registerAbort(() => xhr.abort());
     xhr.send();
   });
@@ -676,17 +523,10 @@ function xhrStream(
 export class ApiError extends Error {
   readonly status: number;
   readonly preview: StorageDeletionPreview | undefined;
-  readonly code: SessionAskErrorCode | undefined;
-  constructor(
-    message: string,
-    status: number,
-    preview?: StorageDeletionPreview,
-    code?: SessionAskErrorCode,
-  ) {
+  constructor(message: string, status: number, preview?: StorageDeletionPreview) {
     super(message);
     this.status = status;
     this.preview = preview;
-    this.code = code;
   }
 }
 

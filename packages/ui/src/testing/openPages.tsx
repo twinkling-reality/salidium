@@ -5,6 +5,7 @@ import { vi } from 'vitest';
 import { ApiClient } from '../api/client.ts';
 import { Pages } from '../components/Pages.tsx';
 import { useAppStore } from '../store/appStore.ts';
+import { sortIds } from '../store/sessionStoreHelpers.ts';
 import { mountWithMiniDom } from './miniDom.ts';
 
 /**
@@ -40,8 +41,13 @@ export async function openPages(
       disconnect() {}
     },
   );
-  useAppStore.setState({ api: new ApiClient('key') });
-  useAppStore.getState().upsertSessions(examples.map(exampleSummary));
+  const sessions = Object.fromEntries(examples.map((one) => [one.page.id, exampleSummary(one)]));
+  useAppStore.setState({
+    api: new ApiClient('key'),
+    sessions,
+    sessionOrder: sortIds(sessions),
+    sessionsLoaded: true,
+  });
   const shown = await mountWithMiniDom(<Pages hash={hash} now={now} replace={replace} />);
   // The answer of the daemon comes later than the first look of the page.
   while (shown.html().includes(LABELS.loading))
