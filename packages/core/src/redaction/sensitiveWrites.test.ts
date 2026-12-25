@@ -62,6 +62,11 @@ describe('text on its way into a sensitive file', () => {
       'node -e "fs.appendFileSync(\\".env\\", \\"[-]\\")"',
     ],
     [
+      `python3 -c "joblib.dump({'route': '${LINE}'}, 'credentials.json')"`,
+      `python3 -c "joblib.dump({'route': '[-]'}, 'credentials.json')"`,
+    ],
+    [`python3 -c "cfg.save('.env', '${LINE}')"`, `python3 -c "cfg.save('.env', '[-]')"`],
+    [
       `ruby -e 'File.write(".env", File.read(".env").sub(/a/, "${LINE}"))'`,
       `ruby -e 'File.write(".env", File.read(".env").sub(/a/, "[-]"))'`,
     ],
