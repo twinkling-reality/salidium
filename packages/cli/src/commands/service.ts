@@ -5,13 +5,18 @@ import {
   daemonPaths,
   isOperationalConfigKey,
   OPERATIONAL_CONFIG_KEYS,
+  type OperationalConfigKey,
   readDaemonJson,
   readSettings,
   resetOperationalConfig,
   setOperationalConfigValue,
   writeSettings,
 } from '@salidium/daemon';
-import { type EffectiveOperationalConfig, ExplainerSettingsSchema } from '@salidium/protocol';
+import {
+  type EffectiveOperationalConfig,
+  ExplainerSettingsSchema,
+  OperationalConfigPatchSchema,
+} from '@salidium/protocol';
 import { explanationMode, parseExplanationMode } from '../explanationMode.ts';
 import type { IntegrationContext } from '../integrations.ts';
 import { integrationById, providerIntegrations } from '../integrations.ts';
@@ -63,32 +68,43 @@ function configPatch(key: string, value: unknown): Record<string, Record<string,
   return { [group]: { [field]: value } };
 }
 
-function parseConfigValue(key: string, raw: string): unknown {
+/** What a person may type for each setting. The schema decides, and a test holds these to it. */
+const TAKES: Record<OperationalConfigKey, string> = {
+  'history.days': 'a whole number, 0 or more',
+  'retention.days': 'forever, 30, 90, or 365',
+  'git.enabled': 'true or false',
+  'providers.enabled': 'agents with commas between them, such as claude-code,codex, or none',
+  'explainer.cadence': 'off, session, or turn',
+  'explainer.backend': 'auto, claude, codex, or ollama',
+  'explainer.model': 'a model name of up to 120 characters, or default',
+  'health.sampleIntervalSeconds': 'a whole number from 5 to 300',
+  'health.historyMinutes': 'a whole number from 15 to 1440',
+  'alerts.queueAgeMinutes': 'a whole number from 1 to 10080',
+  'alerts.queueGrowthFiles': 'a whole number from 1 to 1000000',
+  'alerts.databaseSizeBytes': 'a whole number, 1048576 or more',
+  'alerts.cooldownMinutes': 'a whole number from 1 to 10080',
+  'alerts.nativeNotifications': 'true or false',
+  'ui.operationsDetail': 'summary or expanded',
+};
+
+/** The typed text as the value it names. What it does not name stays text, which the schema refuses. */
+function configValue(key: OperationalConfigKey, raw: string): unknown {
   if (key === 'providers.enabled') {
     if (raw.trim() === 'none') return [];
-    if (raw.trim().startsWith('[')) return JSON.parse(raw) as unknown;
+    if (raw.trim().startsWith('['))
+      try {
+        return JSON.parse(raw);
+      } catch {
+        return raw;
+      }
     return raw
       .split(',')
       .map((value) => value.trim())
       .filter(Boolean);
   }
-  if (key === 'git.enabled' || key === 'alerts.nativeNotifications') {
-    if (raw !== 'true' && raw !== 'false') throw new Error(`${key} must be true or false`);
-    return raw === 'true';
-  }
   if (key === 'explainer.model') return raw === 'null' || raw === 'default' ? null : raw;
-  if (
-    key.endsWith('Minutes') ||
-    key.endsWith('Seconds') ||
-    key.endsWith('Bytes') ||
-    key.endsWith('Files') ||
-    key === 'history.days'
-  ) {
-    if (!/^\d+$/.test(raw)) throw new Error(`${key} must be a nonnegative whole number`);
-    return Number(raw);
-  }
-  if (key === 'retention.days') return raw === 'forever' ? raw : Number(raw);
-  return raw;
+  if (raw === 'true' || raw === 'false') return raw === 'true';
+  return /^\d+$/.test(raw) ? Number(raw) : raw;
 }
 
 function effectiveRows(config: EffectiveOperationalConfig) {
@@ -174,12 +190,17 @@ export async function runConfigCommand(
       const rawValue = args[1];
       if (!configKey || rawValue === undefined)
         throw new Error('configuration set request did not contain a supported key and value');
-      const parsedValue = parseConfigValue(configKey, rawValue);
+      const value = configValue(configKey, rawValue);
+      const patch = configPatch(configKey, value);
+      if (!OperationalConfigPatchSchema.safeParse(patch).success) {
+        process.stderr.write(`${configKey} takes ${TAKES[configKey]}. Nothing was changed.\n`);
+        return 2;
+      }
       if (d && presence === 'reachable') {
-        effective = await changeLiveConfig(d, configPatch(configKey, parsedValue));
+        effective = await changeLiveConfig(d, patch);
       } else {
         settleOfflineRetention();
-        setOperationalConfigValue(salidiumHome, configKey, parsedValue);
+        setOperationalConfigValue(salidiumHome, configKey, value);
         agreeOfflineRetention();
         effective = await readEffectiveOperationalConfig(d, presence);
       }

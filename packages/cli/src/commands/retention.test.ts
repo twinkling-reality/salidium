@@ -195,6 +195,89 @@ describe('a limit set while Salidium runs', () => {
   });
 });
 
+describe('a setting with a value it does not take', () => {
+  const refused = async (key: string, value: string) => {
+    let errors = '';
+    const spy = vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+      errors += String(chunk);
+      return true;
+    });
+    const status = await runConfigCommand('set', [key, value], { json: false, quiet: true });
+    spy.mockRestore();
+    return status === 0 ? '' : errors;
+  };
+
+  it.each([
+    ['history.days', ['0', '400'], ['-1', 'x'], 'a whole number, 0 or more'],
+    ['retention.days', ['forever', '365'], ['45', 'never'], 'forever, 30, 90, or 365'],
+    ['git.enabled', ['true', 'false'], ['maybe'], 'true or false'],
+    [
+      'providers.enabled',
+      ['none', 'claude-code,codex', '["codex"]'],
+      ['foo', '['],
+      'agents with commas between them, such as claude-code,codex, or none',
+    ],
+    ['explainer.cadence', ['off', 'session', 'turn'], ['often'], 'off, session, or turn'],
+    [
+      'explainer.backend',
+      ['auto', 'claude', 'codex', 'ollama'],
+      ['gpt'],
+      'auto, claude, codex, or ollama',
+    ],
+    [
+      'explainer.model',
+      ['default', 'm'.repeat(120)],
+      ['m'.repeat(121)],
+      'a model name of up to 120 characters, or default',
+    ],
+    ['health.sampleIntervalSeconds', ['5', '300'], ['4', '301'], 'a whole number from 5 to 300'],
+    ['health.historyMinutes', ['15', '1440'], ['14', '1441'], 'a whole number from 15 to 1440'],
+    ['alerts.queueAgeMinutes', ['1', '10080'], ['0', '10081'], 'a whole number from 1 to 10080'],
+    [
+      'alerts.queueGrowthFiles',
+      ['1', '1000000'],
+      ['0', '1000001'],
+      'a whole number from 1 to 1000000',
+    ],
+    [
+      'alerts.databaseSizeBytes',
+      ['1048576'],
+      ['1048575', '5 GB'],
+      'a whole number, 1048576 or more',
+    ],
+    ['alerts.cooldownMinutes', ['1', '10080'], ['0', '10081'], 'a whole number from 1 to 10080'],
+    ['alerts.nativeNotifications', ['true', 'false'], ['on'], 'true or false'],
+    ['ui.operationsDetail', ['summary', 'expanded'], ['all'], 'summary or expanded'],
+  ])('%s says what it takes', async (key, good, bad, takes) => {
+    for (const value of good) expect(await refused(key, value), value).toBe('');
+    const before = readOperationalConfig(home).stored;
+    for (const value of bad)
+      expect(await refused(key, value), value).toBe(
+        `${key} takes ${takes}. Nothing was changed.\n`,
+      );
+    expect(readOperationalConfig(home).stored).toEqual(before);
+  });
+
+  it('says the same while Salidium runs', async () => {
+    const daemon = await startDaemon({
+      home,
+      userHome,
+      port: 0,
+      providers: [],
+      gitEnrichment: false,
+      historyDays: 0,
+      logLevel: 'silent',
+    });
+    try {
+      expect(await refused('retention.days', '45')).toBe(
+        'retention.days takes forever, 30, 90, or 365. Nothing was changed.\n',
+      );
+    } finally {
+      await daemon.stop();
+    }
+  });
+});
+
 describe('the retention policy across a restart', () => {
   it('keeps a limit chosen from the command line', async () => {
     await startOnce();
