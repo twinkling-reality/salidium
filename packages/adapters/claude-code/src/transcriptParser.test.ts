@@ -96,7 +96,7 @@ describe('ClaudeCodeTranscriptParser', () => {
     });
     const ok = events.find((e) => e.kind === 'tool.completed' && e.callId === ids.bash2);
     expect(ok?.kind === 'tool.completed' && ok.result.kind === 'command' && ok.result.exit).toEqual(
-      { observation: 'inferred-success' },
+      { observation: 'inferred-success', answer: 0 },
     );
     const agent = events.find((e) => e.kind === 'tool.completed' && e.callId === ids.agent1);
     expect(agent?.kind === 'tool.completed' && agent.result).toMatchObject({

@@ -182,6 +182,15 @@ export function wentOn(structured: Record<string, unknown> | undefined, text: st
 export const CUT = /^(?:<persisted-output>|\.{3} \[\d+ (?:characters|lines) truncated\] \.{3})$/m;
 
 /**
+ * With what a command ended that is told as a success. Words such as "No matches found" stand beside
+ * its output when that was 1. A result of another shape does not say whether anybody looked.
+ */
+function answerIn(structured: Record<string, unknown> | undefined): Pick<ExitStatus, 'answer'> {
+  if (typeof structured?.stdout !== 'string') return {};
+  return { answer: asString(structured.returnCodeInterpretation) ? 1 : 0 };
+}
+
+/**
  * Maps a structured tool result. `structured` is the toolUseResult (transcript) or tool_response
  * (hook); `contentText` is the tool_result text the model saw (transcript only).
  */
@@ -208,7 +217,7 @@ export function mapToolResult(
       const exit: ExitStatus =
         interrupted || background
           ? { observation: 'unknown' }
-          : { observation: 'inferred-success' };
+          : { observation: 'inferred-success', ...(timedOut ? {} : answerIn(s)) };
       const gitOperation = mapGitOperation(s?.gitOperation);
       return {
         result: {
