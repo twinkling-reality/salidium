@@ -664,6 +664,7 @@ const NO_SCRIPT = either(
   /^\S*python[\d.]*: No module named '?([\w.]+)/,
   /^\S*python[\d.]*: Error while finding module specification for '([\w.]+)'/,
   /^npm (?:ERR!|error) (?:could not determine executable to run|code (?:E404|ENOTCACHED|ENOTFOUND))/,
+  /^npm (?:ERR!|error) (?:enoent |Error: )?Could not read package\.json/,
 );
 /** How a shell, or make, says that it found no such program. */
 const NO_PROGRAM = either(

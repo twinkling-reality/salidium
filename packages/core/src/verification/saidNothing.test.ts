@@ -400,6 +400,11 @@ describe('a check that is not there', () => {
     ['yarn check', 'error Command "check" not found.\n', 1],
     ['bun run check', 'error: Script not found "check"\n', 1],
     ['npm run typecheck', 'npm ERR! Missing script: "typecheck"\n', 1],
+    [
+      'npm test',
+      "npm error code ENOENT\nnpm error syscall open\nnpm error path /x/package.json\nnpm error errno -2\nnpm error enoent Could not read package.json: Error: ENOENT: no such file or directory, open '/x/package.json'\nnpm error enoent This is related to npm not being able to find a file.\nnpm error enoent\nnpm error A complete log of this run can be found in: /x/a.log\n",
+      254,
+    ],
     ['make test', "make: *** No rule to make target `test'.  Stop.\n", 2],
     ['./gradlew check', "FAILURE: Build failed\nTask 'check' not found in root project 'x'.\n", 1],
     ['python3 -m pytest', '/opt/homebrew/bin/python3.15: No module named pytest\n', 1],
