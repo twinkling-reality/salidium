@@ -338,9 +338,7 @@ test('storage scrolls at once when motion is reduced', async ({ page, daemon }) 
 test('the first screen has a heading', async ({ page, daemon }) => {
   await answerWith(page, daemon, []);
   await openAddress(page, `${daemon.url}/#token=${daemon.token}`);
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText(
-    'A report appears here when your agent runs.',
-  );
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(LABELS.noSessions);
 });
 
 test('a link with a wrong key does not sign the other tabs out', async ({ page, daemon }) => {
