@@ -319,8 +319,19 @@ describe('a code cell of Codex before 0.149 whose command stands in no text of i
     'a list of commands': `const list = ["echo REGION=${V} >> .env", "npm run build"]; const cmd = list.join(" && "); await tools.exec_command({cmd});`,
   };
 
+  /** The files that the page names where the texts of a script make the whole command. */
+  const named: Record<string, string[]> = {
+    'a literal': ['.env'],
+    'two lines': ['.env'],
+    'a template': ['.env'],
+    'a file in a name': ['.env'],
+    'a comment first': ['.env'],
+    'a path in pieces': ['.env'],
+    'beside a file of the project': ['src/cart.ts', '.env'],
+  };
+
   it.each(Object.entries(scripts))(
-    'is withheld whole, and may have changed files: %s',
+    'shows nothing of the value, and says what may have changed: %s',
     async (name, script) => {
       const id = `81111111-2222-4333-8444-${String(Object.keys(scripts).indexOf(name)).padStart(12, '0')}`;
       const session = `codex:${id}`;
@@ -363,7 +374,9 @@ describe('a code cell of Codex before 0.149 whose command stands in no text of i
       const page = pageOf(state as RunState, Date.parse('2026-08-18T01:00:00.000Z'), {
         ends: undefined,
       });
-      expect(page.files.wrote).toMatchObject([{ times: 1 }]);
+      expect(page.files.perhaps).toEqual(named[name] ?? []);
+      // Of a command that nobody can tell, the page says that it may have changed files.
+      if (!named[name]) expect(page.files.wrote).toMatchObject([{ times: 1 }]);
     },
   );
 });
