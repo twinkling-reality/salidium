@@ -837,6 +837,7 @@ export async function runForgetCommand(
   }
   const store = new SqliteStore(db, { readOnly: running !== undefined });
   let id: string;
+  let onlyTheRest = false;
   try {
     const pick = findStoredSession(store, arg);
     const stopped = pickSession(
@@ -844,26 +845,23 @@ export async function runForgetCommand(
       arg,
     );
     if (pick.kind === 'none' && stopped.kind === 'one') {
-      sayLeftBehind(eraseTraces(store, [stopped.session.id]));
-      process.stdout.write(
-        `Forgot the rest of ${stopped.session.id}, whose deletion had been stopped.\n`,
-      );
-      return 0;
-    }
-    if (pick.kind !== 'one') {
+      id = stopped.session.id;
+      onlyTheRest = true;
+    } else if (pick.kind !== 'one') {
       process.stderr.write(sessionNotPicked(arg, pick));
       return 1;
-    }
-    id = pick.session.id;
-    // Words or a part of an id can fit a session a person did not think of, and this is for good.
-    if (pick.by !== 'id') {
-      process.stderr.write(
-        `This matches ${plainLine(arg)}:\n  ${sessionLine(pick.session)}\nForgetting cannot be undone, so name it by its whole id: npx salidium forget ${id} --yes\n`,
-      );
-      return 2;
+    } else {
+      id = pick.session.id;
+      // Words or a part of an id can fit a session a person did not think of, and this is for good.
+      if (pick.by !== 'id') {
+        process.stderr.write(
+          `This matches ${plainLine(arg)}:\n  ${sessionLine(pick.session)}\nForgetting cannot be undone, so name it by its whole id: npx salidium forget ${id} --yes\n`,
+        );
+        return 2;
+      }
     }
     if (!running) {
-      store.forgetSession(id);
+      if (!onlyTheRest) store.forgetSession(id);
       sayLeftBehind(eraseTraces(store, [id]));
     }
   } finally {
@@ -886,7 +884,9 @@ export async function runForgetCommand(
     sayLeftBehind((answer.body as { leftBehind?: string[] }).leftBehind);
   }
   process.stdout.write(
-    `Forgot ${id}. If the session is continued, Salidium does not record the new work either.\n`,
+    onlyTheRest
+      ? `Forgot the rest of ${id}, whose deletion had been stopped.\n`
+      : `Forgot ${id}. If the session is continued, Salidium does not record the new work either.\n`,
   );
   return 0;
 }
