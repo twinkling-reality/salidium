@@ -82,7 +82,8 @@ export const CHECK_SESSION_HELP = `Usage:
 Prints what is recorded of the newest session of this folder, in the sentences of its page, and then
 the reasons for the exit code:
   - Checks that failed and have not passed since
-  - Files that changed without a full test run, type check or build that passed afterwards
+  - Files not covered by a full test run, type check or build that passed after the last change, or a
+    check failed later
   - Unchanged files that import such a file (needs a project map), or with another --since any file
     that changed in that time
 Below them it names other sessions at work right now on the same files.

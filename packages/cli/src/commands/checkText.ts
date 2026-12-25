@@ -42,7 +42,7 @@ export function driftReasons(
   const reasons: Array<[found: number, says: string]> = [
     [
       open,
-      `No full test run, type check or build passed after the last change of ${files(open)}${named(say, unverifiedFiles, open, shorten)}`,
+      `${files(open)} not covered by a full test run, type check or build that passed after the last change, or a check failed later${named(say, unverifiedFiles, open, shorten)}`,
     ],
     [
       counts.invalidated,

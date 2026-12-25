@@ -198,7 +198,9 @@ describe('CLI Check-Session, MCP, and Setup commands', () => {
     expect(exitCode).toBe(2);
     expect(out.split('\n')[0]).toBe(`Session ${sessionId}`);
     const reasons = out.slice(out.indexOf('Exit code 2, for these reasons:'));
-    expect(reasons).toMatch(/^- No full test run, .* the last change of 1 file: .*src\/auth\.ts$/m);
+    expect(reasons).toMatch(
+      /^- 1 file not covered by a full test run, .* failed later: .*src\/auth\.ts$/m,
+    );
     expect(reasons).toMatch(
       /^- Since last passing check: 1 file changed after a full check passed$/m,
     );

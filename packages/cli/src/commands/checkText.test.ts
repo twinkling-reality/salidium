@@ -123,6 +123,16 @@ describe('why the exit code is what it is', () => {
     );
   });
 
+  it('does not deny a check that passed and left a file out, or that failed later', () => {
+    expect(
+      text(found({ unverifiedFiles: ['api/b.ts'] }))
+        .split('\n')
+        .at(-1),
+    ).toBe(
+      '- 1 file not covered by a full test run, type check or build that passed after the last change, or a check failed later: api/b.ts',
+    );
+  });
+
   it('counts the names that it leaves out', () => {
     const unverifiedFiles = Array.from({ length: 9 }, (_, n) => `src/f${n}.ts`);
     expect(text(found({ unverifiedFiles }))).toContain('src/f5.ts, and 3 more files');

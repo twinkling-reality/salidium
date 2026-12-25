@@ -538,7 +538,7 @@ export const ROWS: Row[] = [
   ),
   row(
     'exit code 2: files without a check',
-    'No full test run, type check or build passed after the last change of @N files?: @F',
+    '@N files? not covered by a full test run, type check or build that passed after the last change, or a check failed later: @F',
     (t, n, files) => all(notCovered(t, files), open(t, n)),
   ),
   row('Nothing needs you', 'Nothing needs you', clean),
