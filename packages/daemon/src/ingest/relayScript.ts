@@ -108,7 +108,7 @@ if [ "$1" = "--send" ]; then
     PAYLOAD_SIZE=$(wc -c 2>/dev/null < "$FILE"); PAYLOAD_SIZE="\${PAYLOAD_SIZE##* }"
     case "$PAYLOAD_SIZE" in ''|*[!0-9]*) PAYLOAD_SIZE=0;; esac
     if [ "$PAYLOAD_SIZE" -gt ${MAX_INGEST_PAYLOAD_BYTES} ]; then
-      printf '%s' '${shellQuote(truncatedPayload)}' > "$FILE" 2>/dev/null || exit 0
+      printf '%s' '${shellQuote(truncatedPayload)}' 2>/dev/null > "$FILE" || exit 0
     fi
   fi
   # The daemon takes a file that has been here for ten seconds. Where this sender was halted for so
@@ -332,13 +332,14 @@ if [ -z "$ROOM" ]; then
 fi
 # Read at most limit + one byte and replace an oversized record with a small valid marker. Closing
 # stdin with the relay bounds work too; an attacker cannot make this hook drain an arbitrary body.
-head -c ${MAX_INGEST_PAYLOAD_BYTES + 1} > "$FILE" 2>/dev/null || exit 0
-# Some versions of wc put spaces in front of the number. The shell itself complains about a file that
-# the daemon has taken meanwhile, so its words are silenced first.
+# The shell itself tells of a file that it cannot open, as when the daemon has taken it meanwhile.
+# Its words are silenced before the file is named, here as everywhere, or the agent would get them.
+head -c ${MAX_INGEST_PAYLOAD_BYTES + 1} 2>/dev/null > "$FILE" || exit 0
+# Some versions of wc put spaces in front of the number.
 PAYLOAD_SIZE=$(wc -c 2>/dev/null < "$FILE"); PAYLOAD_SIZE="\${PAYLOAD_SIZE##* }"
 case "$PAYLOAD_SIZE" in ''|*[!0-9]*) PAYLOAD_SIZE=0;; esac
 if [ "$PAYLOAD_SIZE" -gt ${MAX_INGEST_PAYLOAD_BYTES} ]; then
-  printf '%s' '${shellQuote(truncatedPayload)}' > "$FILE" 2>/dev/null || exit 0
+  printf '%s' '${shellQuote(truncatedPayload)}' 2>/dev/null > "$FILE" || exit 0
 fi
 [ -s "$FILE" ] || { rm -f "$FILE"; exit 0; }
 send </dev/null >/dev/null 2>&1 &
