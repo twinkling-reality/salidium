@@ -163,7 +163,14 @@ function factsOfResult(
   ];
 }
 
-const HIDDEN = new RegExp(`${SUPPRESSED.replace(/[[\]]/g, '\\$&')}|\\[[A-Z_]+(?:#\\d+)?\\]`, 'g');
+/**
+ * What is hidden in a name, with the quotes that a shell needs around it. The name of a check is
+ * without what looks like a redirection, which can be the first word of it.
+ */
+const HIDDEN = new RegExp(
+  `["']?(?:(?:\\[contents )?${SUPPRESSED.slice('[contents '.length, -1)}\\]|\\[[A-Z_]+(?:#\\d+)?\\])["']?`,
+  'g',
+);
 
 /** Whether the facts are the same, apart from what is hidden in a name. */
 export function sameFacts(before: Facts, after: Facts): boolean {
@@ -183,7 +190,7 @@ function same(before: unknown, after: unknown): boolean {
 
 /** Whether a name is the same apart from what is hidden in it. The name of a check has other gaps. */
 function samePart(before: string, after: string): boolean {
-  const parts = after.split(HIDDEN);
+  const parts = after.replace(HIDDEN, '\0').split('\0');
   if (parts.length === 1) return false;
   let from = 0;
   for (const [i, part] of parts.entries()) {
