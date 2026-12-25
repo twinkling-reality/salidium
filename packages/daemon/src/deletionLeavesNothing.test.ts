@@ -5,7 +5,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { EventBuilder } from '@salidium/core/testing';
 import type { CanonicalEvent } from '@salidium/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
+import { findSessions } from './sessions/findSessions.ts';
 import { SessionRegistry } from './sessions/sessionRegistry.ts';
+import { sessionWords } from './sessions/sessionWords.ts';
 import { decodeCheckpointValue, decodeEventJsonValue } from './storage/sqliteEncoding.ts';
 import { SqliteStore } from './storage/sqliteStore.ts';
 
@@ -146,6 +148,15 @@ describe('deleting a session', () => {
           byteOffset: 10,
           lineNo: 1,
         });
+        const state = recording.readSession(id)?.state;
+        if (!state) throw new Error(`${id} was not recorded`);
+        const { pages } = recording;
+        recording.flush(id);
+        expect(pages.writeWords(id, sessionWords(state))).toBe(true);
+        expect(pages.writeRow(id, { v: 1, seq: 1, json: `{"last":"${canary}"}` })).toBe(true);
+        const answer = { turnId: 't1', seq: 1, at: '2020-01-02T00:00:00.000Z', seconds: 1 };
+        pages.writeAnswer(id, { ...answer, program: 'codex', text: canary, rules: 1 });
+        pages.putAway(id, answer.at, undefined);
       }
       recording.close();
       seeded.close();
@@ -161,16 +172,32 @@ describe('deleting a session', () => {
           'raw_fingerprint_conflicts',
           'usage_messages',
           'session_usage',
+          'session_words',
+          'session_rows',
+          'session_answers',
+          'session_put_away',
         ]),
       );
       expect(before.text).toEqual(
-        expect.arrayContaining(['sessions', 'events', 'changes', 'checkpoints']),
+        expect.arrayContaining(['sessions', 'events', 'changes', 'checkpoints', 'session_words']),
       );
       const neighbour = traces(path, NEIGHBOUR, 'canaryneighbour');
 
+      const removing = new SqliteStore(path);
+      const doomed = new SessionRegistry(removing);
+      const search = (registry: SessionRegistry) =>
+        findSessions(registry.toSearch(), 'canarydoomed');
+      expect(await search(doomed)).toMatchObject({ hits: [{ id: DOOMED }] });
+      remove(doomed, removing);
+      // It ends before anything is erased. No search finds it from here on, and the next start erases.
+      expect(await search(doomed)).toMatchObject({ hits: [], waiting: 0 });
+      expect(doomed.pages.writeWords(DOOMED, { seq: 99, words: 'canarydoomed' })).toBe(false);
+      doomed.close();
+      removing.close();
+      expect(traces(path, DOOMED, 'canarydoomed').text).toContain('session_words');
       const store = new SqliteStore(path);
       const registry = new SessionRegistry(store);
-      remove(registry, store);
+      expect(await search(registry)).toMatchObject({ hits: [], waiting: 0 });
       expect(await registry.eraseForgotten()).toBe(true);
       registry.close();
       store.close();
