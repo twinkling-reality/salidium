@@ -2,6 +2,7 @@ import {
   chmodSync,
   existsSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -19,9 +20,11 @@ import {
   type ExplainerBackendRequest,
   effectiveExplainerMode,
   effectiveExplainerModel,
+  endHelpers,
   hostedExplanationRefused,
   MAX_EXPLAINER_PROCESSES,
   resolveExplainerBackend,
+  startHelper,
 } from './explainerBackends.ts';
 
 const request: ExplainerBackendRequest = {
@@ -238,6 +241,35 @@ describe('built-in backend invocations', () => {
       const child = Number(readFileSync(join(root, 'state', 'child'), 'utf8'));
       await expect.poll(() => state(child)).toBe('gone');
     });
+  });
+
+  it('asks a helper to end, and takes no letter apart that comes in two pieces', async () => {
+    const script =
+      '#!/bin/sh\ntrap \'printf "\\254"; exit 0\' TERM\nprintf "\\342\\202"\n: > "ready.$$"\nwhile :; do /bin/sleep 0.05; done\n';
+    const root = mkdtempSync(join(tmpdir(), 'salidium-helper-'));
+    try {
+      const command = join(root, 'helper');
+      writeFileSync(command, script, { mode: 0o700 });
+      const call = {
+        command,
+        args: [],
+        cwd: root,
+        environment: {},
+        timeoutMs: 60_000,
+        maxOutputBytes: 100,
+      };
+      const [first, second] = [startHelper(call), startHelper(call)];
+      // Each one has printed the beginning of its letter by then.
+      await expect
+        .poll(() => readdirSync(root).filter((name) => name.startsWith('ready.')).length)
+        .toBe(2);
+      await endHelpers();
+      for (const helper of [first, second])
+        await expect(helper.end).resolves.toMatchObject({ how: 'exit', code: 0, out: '\u20ac' });
+      await Promise.all([first.gone, second.gone]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('never starts more than two explainer processes globally', async () => {
