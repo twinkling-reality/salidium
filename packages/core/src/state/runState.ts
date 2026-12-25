@@ -15,7 +15,7 @@ import type {
 } from '@salidium/protocol';
 import type { CommandWrite, CommandWrites } from '../shell/commandWrites.ts';
 import type { CommandReading } from '../verification/classifyCommand.ts';
-import type { Way } from './ways.ts';
+import type { Told, Way } from './ways.ts';
 
 /**
  * Derived semantic state of one agent session. Produced by folding canonical events with the
@@ -380,6 +380,17 @@ export interface Issue {
   resolvedSeq?: number;
 }
 
+/** What a subagent does from its start, or from when it was sent on, until its report. */
+export interface Round {
+  /** Empty while nobody told it. */
+  start: Told;
+  /** What began it came back, with the report or only with the news that it began. */
+  returned?: true;
+  end?: { at: Told; words: string };
+  /** What waited for it was over by then, and nobody told an end of its own. */
+  closedAt?: string;
+}
+
 export interface SubagentState {
   id: string;
   agentType?: string;
@@ -388,16 +399,12 @@ export interface SubagentState {
   endedAt?: string;
   lastMessage?: string;
   toolCalls: number;
-  /** The call that started it came back, with a report or only with the news that it started. */
-  returned?: boolean;
   /** Whether it runs beside the main agent. Absent: not known. */
   background?: boolean;
-  /** Which ways told a start. */
-  startedBy?: Way[];
-  /** When it was sent on after an end. An end from before that is old. */
-  sentOnAt?: string;
-  /** Its last ends, each with the ways that told it. */
-  ends?: Array<{ at: string; words: string; by: Way[] }>;
+  /** Its last rounds, in their order. */
+  rounds: Round[];
+  /** The newest of its calls. */
+  newestCall?: string;
   /**
    * The record this lane's row is reading from: the report it wrote back, or the record that
    * started it when it never wrote one. Every other statement on the page can be opened; this

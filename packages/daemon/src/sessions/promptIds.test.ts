@@ -172,7 +172,7 @@ describe('a session that was forked from another', () => {
     const lines = [1, 2, 3].flatMap((n) => {
       const [asked, call, , answer] = request(n, `Request ${n}`, 'new');
       const stop = { type: 'user', promptId: 'new', message: { content: STOPPED } };
-      return n === stopped ? [asked, { ...call, ...stop }] : [asked, answer];
+      return [asked ?? {}, (n === stopped ? { ...call, ...stop } : answer) ?? {}];
     });
     const seen = lines.map((_line, n) => {
       take(read(lines.slice(0, n + 1)));

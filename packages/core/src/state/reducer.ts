@@ -5,7 +5,6 @@ import {
   type StoredEvent,
   type StoredEventOf,
   type ToolInput,
-  type ToolResult,
 } from '@salidium/protocol';
 import { extractClaims, headlineOf } from '../claims/classifyAgentMessage.ts';
 import { canBeHelperFolder, isOwnText } from '../redaction/ownSessions.ts';
@@ -18,6 +17,7 @@ import { deriveStatus } from './deriveStatus.ts';
 import { noteEdit } from './editOrder.ts';
 import {
   absorbed,
+  byStart,
   callFidelity,
   commandVerdict,
   completionFidelity,
@@ -37,9 +37,17 @@ import {
 } from './fileChanges.ts';
 import { ownEntry, setEntry } from './keyedRecord.ts';
 import { applyReviewRulesAfterEvent } from './reviewRules.ts';
-import type { Activity, Asked, Claim, RunState, SubagentState, Turn } from './runState.ts';
+import type { Activity, Asked, Claim, RunState, Turn } from './runState.ts';
 import { judgeTurnsAgain } from './settledTurns.ts';
-import { onSubagentEnded } from './subagentEnds.ts';
+import {
+  closeSubagents,
+  onSubagentCalled,
+  onSubagentEnded,
+  onSubagentResult,
+  onSubagentStarted,
+  onSubagentStopped,
+  waitedFor,
+} from './subagentRounds.ts';
 import {
   markSourceConflict,
   onCommandCompleted,
@@ -136,7 +144,7 @@ export function applyEvent(state: RunState, event: StoredEvent): SemanticChange[
       onSubagentStarted(state, event, log);
       break;
     case 'subagent.ended':
-      onSubagentEnded(state, subagentFor(state, event.subagentId, event), event, log);
+      onSubagentEnded(state, event, log);
       break;
     case 'plan.updated':
       onPlanUpdated(state, event, log);
@@ -305,9 +313,6 @@ function openTurn(state: RunState, id: string, prompt: string, ts: string, seq: 
   state.counters.turns = state.turns.length;
   return turn;
 }
-
-const byStart = (a: { startedAt: string }, b: { startedAt: string }) =>
-  a.startedAt < b.startedAt ? -1 : a.startedAt > b.startedAt ? 1 : 0;
 
 /** Turns in the order they began. Nearly always they are already. */
 function orderTurns(state: RunState): void {
@@ -530,10 +535,7 @@ function onTurnEnded(state: RunState, e: StoredEventOf<'turn.ended'>, log: Chang
     (wait) =>
       wait.callId !== undefined && ownEntry(state.activities, wait.callId)?.endedAt !== undefined,
   );
-  for (const lane of Object.values(state.subagents)) {
-    if (lane.endedAt || lane.startedAt > e.ts || goesOn(lane.id)) continue;
-    if (lane.returned || lane.startedAt >= turn.startedAt) lane.endedAt = e.ts;
-  }
+  closeSubagents(state, e.ts, turn.startedAt, goesOn);
 
   if (e.outcome === 'failed') {
     state.issues.push({
@@ -759,7 +761,7 @@ function onToolCalled(state: RunState, e: StoredEventOf<'tool.called'>, log: Cha
   const lane = e.agentId ? ownEntry(state.subagents, e.agentId) : undefined;
   if (lane) {
     lane.toolCalls += 1;
-    if (lane.endedAt && e.ts > lane.endedAt) lane.endedAt = undefined;
+    onSubagentCalled(state, lane, activity);
   } else if (!e.agentId && turn?.isOver && turn.endedAt) {
     // Its hook was late. The call began before that end, and nobody has to tell its result any more.
     if (e.ts > turn.endedAt) activity.startedAt = turn.endedAt;
@@ -814,6 +816,7 @@ function upgradeLateToolCall(
   if (previousInputKind === 'command' && e.input.kind !== 'command') state.counters.commands -= 1;
   const lane = e.agentId ? ownEntry(state.subagents, e.agentId) : undefined;
   if (lane && resultOnlyPlaceholder) lane.toolCalls += 1;
+  if (lane) onSubagentCalled(state, lane, a);
   if (e.input.kind === 'mcp' && a.status !== 'running' && previousInputKind !== 'mcp') {
     const verification = deriveMcpVerification(
       a,
@@ -866,139 +869,6 @@ function upgradeLateToolCall(
     } as StoredEventOf<'tool.failed'>;
     recordToolFailure(state, a, failure, log);
   }
-}
-
-type SubagentResult = Extract<ToolResult, { kind: 'subagent' }>;
-
-/** The record of a subagent, whichever file names it first. */
-function subagentFor(state: RunState, id: string, e: StoredEvent): SubagentState {
-  const known = ownEntry(state.subagents, id);
-  if (known) return known;
-  const lane: SubagentState = { id, startedAt: e.ts, toolCalls: 0, eventId: e.id };
-  for (const a of Object.values(state.activities)) if (a.agentId === id) lane.toolCalls += 1;
-  setEntry(state.subagents, id, lane);
-  return lane;
-}
-
-function onSubagentStarted(
-  state: RunState,
-  e: StoredEventOf<'subagent.started'>,
-  log: ChangeLog,
-): void {
-  const known = ownEntry(state.subagents, e.subagentId);
-  const lane = subagentFor(state, e.subagentId, e);
-  const { startedBy = [] } = lane;
-  const by = wayOf(e);
-  const isAfterEnd = known?.endedAt !== undefined && e.ts > known.endedAt;
-  lane.startedBy = startedBy.includes(by) ? startedBy : [...startedBy, by];
-  if (e.ts < lane.startedAt) lane.startedAt = e.ts;
-  // A hook tells when it arrived, so its first start can seem to come after a short run.
-  if (by === 'hook' ? startedBy.includes(by) : isAfterEnd) {
-    lane.sentOnAt = maxTs(lane.sentOnAt, e.ts);
-    lane.background = true;
-    if (!isAfterEnd) return;
-    lane.endedAt = undefined;
-    log.add('how', `Subagent works again: ${lane.description ?? lane.id}`, 'observed');
-    return;
-  }
-  lane.agentType = e.agentType ?? lane.agentType;
-  lane.description = e.description ?? lane.description;
-  // The result of its call was read first, or the other way told the start. This one adds to it and
-  // does not reopen it.
-  if (known?.returned || startedBy.length > 0) return;
-  if (isAfterEnd) lane.endedAt = undefined;
-  // Its call failed or was stopped, which was read first.
-  const stopped = Object.values(state.activities).find(
-    (a) => a.kind === 'subagent' && startedDuring(lane, a) && isStopped(a),
-  );
-  if (stopped) lane.endedAt = stopped.endedAt;
-  log.add(
-    'how',
-    `Delegated to ${lane.agentType ?? 'subagent'}: ${lane.description ?? e.subagentId}`,
-    'observed',
-  );
-}
-
-/** A call whose hook is missing, where those of others were read, was written and never began. */
-const hasBegun = (state: RunState, a: Activity) =>
-  a.beganAt !== undefined || !Object.values(state.activities).some((other) => other.beganAt);
-
-const isStopped = (a: Activity) => a.isError || a.failureCause !== undefined;
-
-/** Hooks that began together are read in any order. */
-const TOGETHER_MS = 200;
-
-function startedDuring(lane: SubagentState, call: Activity): boolean {
-  const began = call.beganAt ? Date.parse(call.beganAt) - TOGETHER_MS : Date.parse(call.startedAt);
-  const type = call.input.kind === 'subagent' ? call.input.agentType : undefined;
-  return (
-    (!type || !lane.agentType || lane.agentType === type) &&
-    Date.parse(lane.startedAt) >= began &&
-    (call.endedAt === undefined || lane.startedAt <= call.endedAt)
-  );
-}
-
-/** A subagent call that failed or was stopped names no subagent. One that began during it is it. */
-function onSubagentStopped(state: RunState, a: Activity): void {
-  if (!hasBegun(state, a)) return;
-  const during = Object.values(state.subagents).filter(
-    (lane) => !lane.endedAt && !lane.returned && startedDuring(lane, a),
-  );
-  if (during.length === 1 && during[0]) during[0].endedAt = a.endedAt;
-}
-
-/**
- * The main agent, the subagents it waited for, and those that one of these waited for. The call of
- * a subagent names it only when it comes back. Until then it is the first that began after the call.
- */
-function waitedFor(state: RunState): Set<string | undefined> {
-  const waited = new Set<string | undefined>([undefined]);
-  const lanes = Object.values(state.subagents)
-    .filter((lane) => !lane.returned)
-    .sort(byStart);
-  const calls = Object.values(state.activities).filter(
-    (a) => a.kind === 'subagent' && (!a.endedAt || isStopped(a)) && hasBegun(state, a),
-  );
-  for (const call of calls.sort(byStart)) {
-    const at = lanes.findIndex((lane) => startedDuring(lane, call));
-    const [lane] = at < 0 ? [] : lanes.splice(at, 1);
-    const beside = call.input.kind === 'subagent' && call.input.background;
-    if (lane && !beside && waited.has(call.agentId)) waited.add(lane.id);
-  }
-  return waited;
-}
-
-/** The call that started a subagent came back: with its report, or only with "started". */
-function onSubagentResult(
-  state: RunState,
-  a: Activity,
-  result: SubagentResult,
-  e: StoredEvent,
-): void {
-  if (!result.agentId) return;
-  const lane = subagentFor(state, result.agentId, e);
-  if (a.startedAt < lane.startedAt) lane.startedAt = a.startedAt;
-  lane.returned = true;
-  if (a.input.kind === 'subagent') {
-    lane.description ??= a.input.description;
-    lane.agentType ??= a.input.agentType;
-  }
-  // A program can also send one on with a second call.
-  if (lane.endedAt !== undefined && a.startedAt > lane.endedAt)
-    Object.assign(lane, { sentOnAt: a.startedAt, endedAt: undefined });
-  if (result.status === 'launched') {
-    lane.background = true;
-    return;
-  }
-  // It was sent on before this was read.
-  if (lane.sentOnAt !== undefined && lane.sentOnAt > e.ts) return;
-  lane.background = false;
-  const { summaryExcerpt: report } = result;
-  // What ends it brings the newest report.
-  lane.lastMessage = lane.endedAt ? (lane.lastMessage ?? report) : (report ?? lane.lastMessage);
-  lane.endedAt = lane.endedAt ?? e.ts;
-  // So the record tells an end that the main agent waited for.
-  for (const end of lane.ends ?? []) end.by = ['hook', 'record'];
 }
 
 function completeActivity(state: RunState, callId: string, e: StoredEvent): Activity | undefined {

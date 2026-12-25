@@ -21,12 +21,12 @@ import type {
   FileState,
   ReviewItem,
   RunState,
-  SubagentState,
   Turn,
   Verification,
   WaitingState,
 } from '../state/runState.ts';
 import { waitingEpistemic } from '../state/runState.ts';
+import { atWorkSince } from '../state/subagentRounds.ts';
 import { explainRun } from '../state/verificationReducer.ts';
 import {
   beganAfter,
@@ -57,9 +57,6 @@ export { looksLikeTask } from '../claims/classifyAgentMessage.ts';
 
 /** A running call older than this is not shown as the current activity. */
 export const ACTIVE_CALL_MAX_AGE_MS = 10 * 60_000;
-
-/** Since when a subagent is at work: one that was sent on began anew. */
-const beganAt = ({ sentOnAt, startedAt }: SubagentState) => sentOnAt ?? startedAt;
 
 /**
  * The one-line answer to "can I trust what happened here?", derived by the named rules in
@@ -448,7 +445,7 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
   const openSubagents =
     !activeCall && status === 'working'
       ? Object.values(state.subagents).filter(
-          (s) => !s.endedAt && now - Date.parse(beganAt(s)) < ACTIVE_CALL_MAX_AGE_MS,
+          (s) => !s.endedAt && now - Date.parse(atWorkSince(s)) < ACTIVE_CALL_MAX_AGE_MS,
         )
       : [];
 
@@ -492,10 +489,10 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
           openSubagents.length > 1
             ? `${openSubagents.length} subagents active · ${subLabel}`
             : `Subagent: ${subLabel}`;
-        activeSince = beganAt(latestOpen);
+        activeSince = atWorkSince(latestOpen);
         verdictActive = {
           title: activeTitle,
-          startedAt: beganAt(latestOpen),
+          startedAt: atWorkSince(latestOpen),
           refs: [latestOpen.eventId],
         };
       }
@@ -614,7 +611,7 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
     },
     left,
     turns: state.turns.map((t) => toTurnRow(state, known, t, verificationRows)),
-    subagents: Object.values(state.subagents).map(({ startedBy, sentOnAt, ends, ...s }) => {
+    subagents: Object.values(state.subagents).map(({ rounds, newestCall, ...s }) => {
       const edited = known.editedBy.get(s.id);
       const filesChanged = files
         .filter((f) => f.lastAgentId === s.id || edited?.has(f.path))

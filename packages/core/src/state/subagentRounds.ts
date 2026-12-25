@@ -1,0 +1,349 @@
+import {
+  makeEventId,
+  type StoredEvent,
+  type StoredEventOf,
+  type ToolResult,
+} from '@salidium/protocol';
+import { plainText } from '../claims/markdown.ts';
+import { type ChangeLog, clip, unnumbered } from './changeLog.ts';
+import { byStart } from './fidelity.ts';
+import { ownEntry, setEntry } from './keyedRecord.ts';
+import type { Activity, Round, RunState, SubagentState } from './runState.ts';
+import { stopWaiting } from './waiting.ts';
+import { beginsAlike, earliest, type Told, type Way, wayOf, waysOf } from './ways.ts';
+
+/*
+ * A subagent works in rounds: it begins, it ends with a report, and whoever sends it on begins the
+ * next one. A hook and the record each tell both, and nothing that both of them know tells the second
+ * end from the first. A hook remembers nothing and can arrive seconds later, the record leaves out
+ * the ends that the main agent waited for, and either can be missing for a while. A digest of the
+ * report would let whoever has the store try out what was cut out of it, and it changes with the
+ * rules of redaction. So each way tells an end under an id of its own, and the state finds here the
+ * round that an account belongs to.
+ */
+
+/** The rounds that are kept, because the other way can still tell of them. */
+const KEPT = 8;
+
+/** Hooks that began together are read in any order. */
+const TOGETHER_MS = 200;
+
+/** A hook arrives earlier than so long after what it tells. */
+const LATE_MS = 5_000;
+
+const before = (ts: string, ms: number) => new Date(Date.parse(ts) - ms).toISOString();
+
+/** The record of a subagent, whichever file names it first. */
+export function subagentFor(state: RunState, id: string, e: StoredEvent): SubagentState {
+  const known = ownEntry(state.subagents, id);
+  if (known) return known;
+  const lane: SubagentState = {
+    id,
+    startedAt: e.ts,
+    toolCalls: 0,
+    eventId: e.id,
+    rounds: [{ start: {} }],
+  };
+  setEntry(state.subagents, id, lane);
+  for (const a of Object.values(state.activities)) {
+    if (a.agentId !== id) continue;
+    lane.toolCalls += 1;
+    onSubagentCalled(state, lane, a);
+  }
+  return lane;
+}
+
+function nextRound(lane: SubagentState, round: Round = { start: {} }): Round {
+  lane.rounds = [...lane.rounds, round].slice(-KEPT);
+  return round;
+}
+
+/** The round that it is in, or that it was in last. */
+const lastRound = (lane: SubagentState): Round => lane.rounds.at(-1) ?? nextRound(lane);
+
+/** One that was sent on began anew. */
+export const atWorkSince = ({ rounds, startedAt }: SubagentState): string =>
+  earliest(rounds.at(-1)?.start ?? {}) ?? startedAt;
+
+const overAt = ({ end, closedAt }: Round) => (end ? earliest(end.at) : closedAt);
+
+const beganAt = (call: Activity) =>
+  call.beganAt && call.beganAt < call.startedAt ? call.beganAt : call.startedAt;
+
+/** It is over with its last round, unless a call shows that it went on, which nobody told. */
+function judge(state: RunState, lane: SubagentState): void {
+  const over = overAt(lastRound(lane));
+  const call = ownEntry(state.activities, lane.newestCall ?? '');
+  lane.endedAt = over && call && beganAt(call) > over ? undefined : over;
+}
+
+/** The round that it is in. When a call shows that it went on after an end, nobody told this one. */
+function roundNow(state: RunState, lane: SubagentState): Round {
+  const last = lastRound(lane);
+  const call = ownEntry(state.activities, lane.newestCall ?? '');
+  if (lane.endedAt || !overAt(last) || !call) return last;
+  return { start: { [call.beganAt ? 'hook' : 'record']: call.beganAt ?? call.startedAt } };
+}
+
+/** Its hook can be late, so the call is asked again when the record tells its time. */
+export function onSubagentCalled(state: RunState, lane: SubagentState, call: Activity): void {
+  const newest = ownEntry(state.activities, lane.newestCall ?? '');
+  if (!newest || beganAt(call) > beganAt(newest)) lane.newestCall = call.callId;
+  judge(state, lane);
+}
+
+/** What it belonged to is over, so it is as well. */
+function closeSubagent(state: RunState, lane: SubagentState, ts: string): void {
+  const last = lastRound(lane);
+  // It was at work after that end, so it was sent on, and nobody told it.
+  const round = last.end ? nextRound(lane) : last;
+  round.closedAt = ts;
+  judge(state, lane);
+}
+
+/** Each way tells the starts in their order: this is the one after the last that it told. */
+function roundOfStart(lane: SubagentState, way: Way, ts: string, byMessage: boolean): Round {
+  const [first] = lane.rounds;
+  // The file of the subagent tells the first start, and it can be read after the one that tells the
+  // messages to it.
+  if (first && way === 'record' && !byMessage && !first.start.record) return first;
+  const told = lane.rounds.findLastIndex(({ start }) => start[way]);
+  const from = Math.max(told + 1, byMessage ? 1 : 0);
+  const earliestEnd = way === 'hook' ? before(ts, LATE_MS) : ts;
+  const canBe = (round: Round) => !round.end || (overAt(round) ?? '') >= earliestEnd;
+  return lane.rounds.find((round, i) => i >= from && canBe(round)) ?? nextRound(lane);
+}
+
+export function onSubagentStarted(
+  state: RunState,
+  e: StoredEventOf<'subagent.started'>,
+  log: ChangeLog,
+): void {
+  const lane = subagentFor(state, e.subagentId, e);
+  const wasOver = lane.endedAt !== undefined;
+  const parts = ['subagent', lane.id, 'start'];
+  // Nobody waits for one that was sent on by a message.
+  const byMessage =
+    wayOf(e) === 'record' && e.id.startsWith(`${makeEventId(e.sessionId, ...parts)}:`);
+  const round = roundOfStart(lane, wayOf(e), e.ts, byMessage);
+  const isNews = !earliest(round.start) && !round.returned;
+  for (const way of waysOf(e, ...parts)) round.start[way] ??= e.ts;
+  if (byMessage) round.returned = true;
+  if (e.ts < lane.startedAt) lane.startedAt = e.ts;
+  lane.agentType = e.agentType ?? lane.agentType;
+  lane.description = e.description ?? lane.description;
+
+  const isFirst = round === lane.rounds[0];
+  if (round === lastRound(lane)) {
+    if (byMessage) lane.background = true;
+    else if (!isFirst && !round.returned)
+      lane.background = waitedFor(state).has(lane.id) ? undefined : true;
+    // Its call failed or was stopped, which was read first.
+    const stopped = Object.values(state.activities).find(
+      (a) => a.kind === 'subagent' && isStopped(a) && startedDuring(a, lane, round),
+    );
+    if (isNews && stopped) round.closedAt = stopped.endedAt;
+    judge(state, lane);
+  }
+  if (isFirst && isNews)
+    log.add(
+      'how',
+      `Delegated to ${lane.agentType ?? 'subagent'}: ${lane.description ?? e.subagentId}`,
+      'observed',
+    );
+  else if (wasOver && !lane.endedAt)
+    log.add('how', `Subagent works again: ${lane.description ?? lane.id}`, 'observed');
+}
+
+/** A report without what differs in its two accounts: white space, and how a secret is numbered. */
+const wordsOf = (report = '') => unnumbered(report).replace(/\s+/g, ' ').trim().slice(0, 600);
+
+/** The record can put a warning before the words. */
+function isSame(a: string, b: string): boolean {
+  const [long, short] = a.length > b.length ? [a, b] : [b, a];
+  return short ? long.endsWith(short) || beginsAlike(long, short) : !long;
+}
+
+/** The round whose end this is: by its words, else by its time. Undefined when it says nothing. */
+function roundOfEnd(lane: SubagentState, way: Way, words: string, ts: string): Round | undefined {
+  const isUntold = ({ end }: Round) => end !== undefined && !end.at[way];
+  const same = lane.rounds.find(
+    (round) => isUntold(round) && isSame(round.end?.words ?? '', words),
+  );
+  if (same) return same;
+  const began = ({ start, end }: Round) =>
+    start[way] ?? earliest(start) ?? earliest(end?.at ?? {}) ?? '';
+  const at = Math.max(
+    0,
+    lane.rounds.findLastIndex((round) => began(round) <= ts),
+  );
+  const round = lane.rounds[at];
+  // Of a stopped subagent only one of the two may have the words.
+  if (!round?.end || (isUntold(round) && !(words && round.end.words))) return round;
+  if (!words && lane.endedAt) return undefined;
+  const next: Round = { start: {} };
+  lane.rounds = lane.rounds.toSpliced(at + 1, 0, next).slice(-KEPT);
+  return next;
+}
+
+/** Whether somebody told the end that it is over by. */
+const hasEnd = (lane: SubagentState) => lane.endedAt !== undefined && !!lastRound(lane).end;
+
+function endRound(
+  state: RunState,
+  lane: SubagentState,
+  round: Round,
+  told: Told,
+  { id }: StoredEvent,
+  report = '',
+): void {
+  const { at = {}, words = '' } = round.end ?? {};
+  round.end = { at: { ...told, ...at }, words: words || wordsOf(report) };
+  if (!words && report) {
+    if (lane.rounds.findLast((one) => one.end?.words) === round) {
+      lane.lastMessage = clip(plainText(report), 600);
+      lane.eventId = id;
+    }
+  }
+  judge(state, lane);
+}
+
+export function onSubagentEnded(
+  state: RunState,
+  e: StoredEventOf<'subagent.ended'>,
+  log: ChangeLog,
+): void {
+  const lane = subagentFor(state, e.subagentId, e);
+  const hadEnd = hasEnd(lane);
+  const round = roundOfEnd(lane, wayOf(e), wordsOf(e.lastMessage), e.ts);
+  if (!round) return;
+  const ways = waysOf(e, 'subagent', lane.id, 'end');
+  endRound(
+    state,
+    lane,
+    round,
+    Object.fromEntries(ways.map((way) => [way, e.ts])),
+    e,
+    e.lastMessage,
+  );
+  if (!lane.endedAt) return;
+  stopWaiting(state, (wait) => wait.agentId === lane.id);
+  if (!hadEnd) log.add('how', `Subagent finished: ${lane.description ?? lane.id}`, 'observed');
+}
+
+/** A call whose hook is missing, where those of others were read, was written and never began. */
+const hasBegun = (state: RunState, a: Activity) =>
+  a.beganAt !== undefined || !Object.values(state.activities).some((other) => other.beganAt);
+
+const isStopped = (a: Activity) => a.isError || a.failureCause !== undefined;
+
+/**
+ * How long after a call a round began, or undefined when the call cannot have begun it. The record
+ * tells when a call was written, which can be long before it began. Only its hook tells that it did,
+ * and that can be late, so the round can seem to have begun a little before it.
+ */
+function gapAfter(call: Activity, lane: SubagentState, round: Round): number | undefined {
+  const type = call.input.kind === 'subagent' ? call.input.agentType : undefined;
+  if (type && lane.agentType && lane.agentType !== type) return undefined;
+  const { start, end } = round;
+  const unknown = round === lane.rounds[0] ? lane.startedAt : earliest(end?.at ?? {});
+  const first = earliest(start) ?? unknown;
+  if (!first || (call.endedAt && first > call.endedAt)) return undefined;
+  // Two hooks are compared with each other.
+  const at = (call.beganAt && start.hook) || first;
+  if (call.startedAt !== call.beganAt && at < call.startedAt) return undefined;
+  const gap = Date.parse(at) - Date.parse(call.beganAt ?? call.startedAt);
+  return gap > -LATE_MS ? gap : undefined;
+}
+
+function startedDuring(call: Activity, lane: SubagentState, round: Round): boolean {
+  const gap = gapAfter(call, lane, round);
+  return gap !== undefined && gap >= -TOGETHER_MS;
+}
+
+/** A subagent call that failed or was stopped names no subagent. One that began during it is it. */
+export function onSubagentStopped(state: RunState, a: Activity): void {
+  if (!hasBegun(state, a) || !a.endedAt) return;
+  const lanes = Object.values(state.subagents).filter(
+    (lane) => !lane.endedAt && !roundNow(state, lane).returned,
+  );
+  const near = lanes.filter((lane) => startedDuring(a, lane, roundNow(state, lane)));
+  const far = lanes.filter((lane) => gapAfter(a, lane, roundNow(state, lane)) !== undefined);
+  const [lane, ...others] = near.length > 0 ? near : far;
+  if (lane && others.length === 0) closeSubagent(state, lane, a.endedAt);
+}
+
+/**
+ * The main agent, the subagents it waited for, and those that one of these waited for. The call of
+ * a subagent names it only when it comes back. Until then it is the one that began next to the call.
+ */
+export function waitedFor(state: RunState): Set<string | undefined> {
+  const waited = new Set<string | undefined>([undefined]);
+  const lanes = Object.values(state.subagents)
+    .map((lane) => ({ lane, round: roundNow(state, lane) }))
+    .filter(({ round }) => !round.returned);
+  const calls = Object.values(state.activities).filter(
+    (a) => a.kind === 'subagent' && (!a.endedAt || isStopped(a)) && hasBegun(state, a),
+  );
+  for (const call of calls.sort(byStart)) {
+    const [next] = lanes
+      .map(({ lane, round }) => ({ lane, gap: gapAfter(call, lane, round) }))
+      .flatMap(({ lane, gap }) => (gap === undefined ? [] : { lane, gap: Math.abs(gap) }))
+      .sort((a, b) => a.gap - b.gap);
+    if (!next) continue;
+    lanes.splice(
+      lanes.findIndex(({ lane }) => lane === next.lane),
+      1,
+    );
+    const beside = call.input.kind === 'subagent' && call.input.background;
+    if (!beside && waited.has(call.agentId)) waited.add(next.lane.id);
+  }
+  return waited;
+}
+
+/** The end of a turn closes the subagents that belong to it and do not go on. */
+export function closeSubagents(
+  state: RunState,
+  ts: string,
+  since: string,
+  goesOn: (id: string) => boolean,
+): void {
+  for (const lane of Object.values(state.subagents)) {
+    const startedAt = earliest(roundNow(state, lane).start) ?? lane.startedAt;
+    if (lane.endedAt || startedAt > ts || goesOn(lane.id)) continue;
+    if (lastRound(lane).returned || startedAt >= since) closeSubagent(state, lane, ts);
+  }
+}
+
+/** The round that a call began. The call names its subagent only now. */
+function roundOfCall(lane: SubagentState, call: Activity): Round {
+  const began =
+    lane.rounds.findLast((round) => startedDuring(call, lane, round)) ??
+    lane.rounds.findLast((round) => gapAfter(call, lane, round) !== undefined);
+  if (began) return began;
+  const over = overAt(lastRound(lane));
+  // Of one that a second call sent on the record tells nothing else.
+  if (over && beganAt(call) > over) return nextRound(lane, { start: { record: call.startedAt } });
+  return lane.rounds.find(({ returned }) => !returned) ?? lastRound(lane);
+}
+
+/** The call that began a round came back: with its report, or only with "started". */
+export function onSubagentResult(
+  state: RunState,
+  a: Activity,
+  result: Extract<ToolResult, { kind: 'subagent' }>,
+  e: StoredEvent,
+): void {
+  if (!result.agentId) return;
+  const lane = subagentFor(state, result.agentId, e);
+  if (a.startedAt < lane.startedAt) lane.startedAt = a.startedAt;
+  if (a.input.kind === 'subagent') {
+    lane.description ??= a.input.description;
+    lane.agentType ??= a.input.agentType;
+  }
+  const round = roundOfCall(lane, a);
+  round.returned = true;
+  if (round === lastRound(lane)) lane.background = result.status === 'launched';
+  if (result.status === 'launched') judge(state, lane);
+  else endRound(state, lane, round, { record: e.ts }, e, result.summaryExcerpt);
+}
