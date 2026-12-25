@@ -1,6 +1,6 @@
 import { questionsOf } from '../state/didWrite.ts';
 import { type Facts, mostThatKeeps, sameFacts } from './facts.ts';
-import { SUPPRESSED, withoutValues } from './sensitivePaths.ts';
+import { isSensitivePath, SUPPRESSED, withoutValues } from './sensitivePaths.ts';
 
 /** For a part of a line. In the longer mark the judge would read `sed:`, as if that complained. */
 const PART = '[contents suppressed]';
@@ -71,6 +71,30 @@ export function withheld(
     for (const kept of [redact(told), redactLess(told)]) if (keeps(kept)) return kept;
   }
   return SUPPRESSED;
+}
+
+/** `.env: line 3: `, `.env:3: ` and `.env:source:3: `, as a shell that reads a file complains of it. */
+const LINE_OF_A_FILE = /(?:^|\s)([^\s:]{1,1000}):(?:source:)?(?: line )?\d+: /;
+
+/**
+ * What a command printed, without what is quoted from a sensitive file that it read line by line, as
+ * `source .env` does. It prints nothing of the file but the words that it could not use.
+ */
+export function withoutQuotedLines(command: string, output: string): string {
+  let isUsual: IsUsual | undefined;
+  return output
+    .split('\n')
+    .map((line) => {
+      const [found, path = ''] = LINE_OF_A_FILE.exec(line) ?? [];
+      if (found === undefined || !isSensitivePath(path)) return line;
+      isUsual ??= usualIn(command);
+      const from = line.indexOf(found) + found.length;
+      return hide(
+        line,
+        unusual(line, isUsual).filter(({ at }) => at >= from),
+      );
+    })
+    .join('\n');
 }
 
 const joined = (lines: readonly string[]) =>

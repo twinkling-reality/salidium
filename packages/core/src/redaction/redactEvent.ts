@@ -13,7 +13,7 @@ import {
 } from './sensitivePaths.ts';
 import { commandEnds, withoutSensitiveWrites } from './sensitiveWrites.ts';
 import { withoutProgramValues, withoutTypedCommand } from './typedCommands.ts';
-import { withheld } from './withheldOutput.ts';
+import { withheld, withoutQuotedLines } from './withheldOutput.ts';
 import { withoutWrittenValues } from './writtenValues.ts';
 
 export interface RedactionContext {
@@ -223,7 +223,8 @@ export function redactEvent(
     if (command === undefined) return dump ? SUPPRESSED : r(output);
     const { callId } = ended(output);
     const original = context.originalForCall?.(callId) ?? command;
-    const unwritten = (text: string) => withoutWrittenValues(original, text);
+    const unwritten = (text: string) =>
+      withoutWrittenValues(original, withoutQuotedLines(command, text));
     const left = dump ? undefined : unwritten(withoutTeedValues(command, output));
     const text = left === undefined ? undefined : r(left);
     if (text === output) return output;

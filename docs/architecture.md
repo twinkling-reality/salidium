@@ -419,6 +419,8 @@ something else, such as the last line of a file without a line end, only that pa
 stays, every word is hidden that is neither in the command nor usual in such a message, unless it is
 needed to tell how the step ended, because programs quote what they could not use (`export: 'x': not
 a valid identifier`). Where no part of the output tells the same as the whole, nothing of it stays.
+A line in which a shell complains of a line of a sensitive file (`.env: line 3: x: command not found`,
+as `source .env` prints it) keeps only such words in every output.
 
 A tool of another server that runs commands is read by its arguments `command`, `cmd`, `args`, `input`,
 `script` and `code`; a command with a list of its arguments is read as one. When one of them prints or

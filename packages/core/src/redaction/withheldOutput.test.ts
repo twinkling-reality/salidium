@@ -169,6 +169,30 @@ describe('a withheld output', () => {
   });
 
   it.each([
+    [
+      'source .env; npm test',
+      '.env: line 2: quiet-herons: command not found',
+      `.env: line 2: ${PART} command not found`,
+    ],
+    [
+      'set -a; . ./.env; npm test',
+      './.env:3: command not found: 483920',
+      `./.env:3: command not found: ${PART}`,
+    ],
+    [
+      './run.sh',
+      'run.sh: failed to read /w/.env: line 3: unexpected character "+" in "quiet-herons"',
+      `run.sh: failed to read /w/.env: line 3: unexpected character "+" in ${PART}`,
+    ],
+  ])('is not needed for a file that a shell only reads: %s', (command, line, left) => {
+    const kept = stored(command, `${line}\nTests  12 passed (12)\n`, 0);
+    expect(kept).toBe(`${left}\nTests  12 passed (12)\n`);
+    expect(stored(command, kept, 0)).toBe(kept);
+    const other = line.replace('.env', 'run.sh');
+    expect(stored(command, other, 0)).toBe(other);
+  });
+
+  it.each([
     ['cat .env; rm src/gone.ts', `LICENCE=${VALUE}rm: ${GONE}`, 1, `${PART}rm: ${GONE}`],
     ['cat ~/.ssh/key; rm src/gone.ts', `${VALUE}rm: ${GONE}`, 1, `${PART}rm: ${GONE}`],
     ['cat .env; rm src/gone.ts', `NOTE=blue ${VALUE} rm: ${GONE}`, 1, `${PART} rm: ${GONE}`],
