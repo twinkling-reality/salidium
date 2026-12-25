@@ -123,9 +123,13 @@ if [ "$1" = "--send" ]; then
     done < "$DAEMON_JSON"
     case "$TOKEN" in *[!0-9a-f]*) TOKEN='';; esac
     if [ -n "$PORT" ] && [ -n "$TOKEN" ]; then
+      # When the answer comes too late, the file is saved for the drain as well. The daemon knows by
+      # the name of the file that it is the same hook.
+      RUN="\${FILE##*_}"
       # The token travels to curl via a config on stdin, never on the command line (argv is public).
       printf 'header = "Authorization: Bearer %s"\\n' "$TOKEN" | curl -fsS -m 3 -K - -o /dev/null -X POST \\
-        -H "Content-Type: application/json" --data-binary "@$FILE" "http://127.0.0.1:$PORT/hooks/$PROVIDER" \\
+        -H "Content-Type: application/json" -H "X-Salidium-Hook: \${RUN%.json}" \\
+        --data-binary "@$FILE" "http://127.0.0.1:$PORT/hooks/$PROVIDER" \\
         && rm -f "$FILE" && exit 0
     fi
   fi

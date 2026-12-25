@@ -96,6 +96,11 @@ Hook and durable-session records use channel-specific identifiers. When both des
 activity, the reducer uses information content first and durable provider records as the tie-break.
 That rule makes hook-first and transcript-first ingestion converge on the same state.
 
+What only a hook tells, such as a request for a permission, has no provider identifier. Its event is
+named after the envelope of the hook, which the relay sends along with the payload. Two hooks that
+arrive within one millisecond therefore stay two events, and a hook that is delivered over HTTP and
+again from the spool stays one.
+
 `applyEvent(state, event)` is deterministic and produces semantic changes as well as the next run
 state. Checkpoints carry a reducer version. When reducer semantics change, persisted events can be
 replayed to rebuild compatible state and history.

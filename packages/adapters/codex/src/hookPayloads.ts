@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
 import type { HookedCall, HookParseContext } from '@salidium/adapter-kit';
 import {
@@ -74,15 +75,14 @@ export function parseCodexHookPayload(payload: unknown, ctx: HookParseContext): 
     turnId,
     source,
   });
-  const stamp = ts.replace(/[^0-9]/g, '');
+  // What no record tells has no other name than that of the hook that told it.
+  const run = ctx.run ?? randomUUID();
 
   switch (eventName) {
     case 'SessionStart':
       return [
         {
-          ...base(
-            makeEventId(sessionId, 'session', 'start', asString(p.source) ?? 'startup', stamp),
-          ),
+          ...base(makeEventId(sessionId, 'session', 'start', asString(p.source) ?? 'startup', run)),
           agentId: undefined,
           kind: 'session.started',
           cwd: asString(p.cwd) ?? '',
@@ -93,7 +93,7 @@ export function parseCodexHookPayload(payload: unknown, ctx: HookParseContext): 
       ];
     case 'UserPromptSubmit': {
       const prompt = asString(p.prompt) ?? '';
-      const id = turnId ?? `h${stamp}`;
+      const id = turnId ?? `h${run}`;
       const ex = excerpt(prompt, 4000, 1000);
       return [
         {
@@ -224,7 +224,7 @@ export function parseCodexHookPayload(payload: unknown, ctx: HookParseContext): 
       const mapped = mapCodexToolInput(toolName, p.tool_input);
       return [
         {
-          ...base(makeEventId(sessionId, 'perm', stamp)),
+          ...base(makeEventId(sessionId, 'perm', run)),
           kind: 'permission.requested',
           toolName,
           summary: mapped.title,
@@ -273,7 +273,7 @@ export function parseCodexHookPayload(payload: unknown, ctx: HookParseContext): 
     case 'PostCompact':
       return [
         {
-          ...base(makeEventId(sessionId, 'compact', 'hook', stamp)),
+          ...base(makeEventId(sessionId, 'compact', 'hook', run)),
           kind: 'compaction',
           trigger: asString(p.trigger),
         },
@@ -281,7 +281,7 @@ export function parseCodexHookPayload(payload: unknown, ctx: HookParseContext): 
     case 'SessionEnd':
       return [
         {
-          ...base(makeEventId(sessionId, 'session', 'end', stamp)),
+          ...base(makeEventId(sessionId, 'session', 'end', run)),
           agentId: undefined,
           kind: 'session.ended',
           reason: asString(p.reason),
