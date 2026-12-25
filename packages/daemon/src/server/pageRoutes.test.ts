@@ -14,7 +14,7 @@ import {
   SessionSummarySchema,
   type StreamMessage,
 } from '@salidium/protocol';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HookIngress } from '../ingest/hookIngress.ts';
 import { type AnotherAgent, SessionPages } from '../sessions/sessionPage.ts';
 import { SessionRegistry } from '../sessions/sessionRegistry.ts';
@@ -278,6 +278,88 @@ describe('Archive and Restore', () => {
     // It can be archived again, with the work that brought it back.
     expect(press('PUT', 'claude-code%3Aa')).toBe(204);
     expect(lineOf(id)?.away).toBeDefined();
+  });
+
+  const ID = 'claude-code:a';
+  const archived = () => {
+    work(ID, ago(60_000));
+    expect(press('PUT', 'claude-code%3Aa')).toBe(204);
+  };
+  const isAway = () => lineOf(ID)?.away !== undefined;
+  const note = (type: string) => ({ kind: 'notification', notificationType: type, message: 'Hm' });
+
+  it.each([
+    ['its terminal is closed', { kind: 'session.ended', reason: 'prompt_input_exit' }],
+    ['it is opened again', { kind: 'session.started', cwd: '/made-up/shop' }],
+    ['it gets another title', { kind: 'session.updated', title: 'The shop' }],
+    ['it is made shorter', { kind: 'compaction', trigger: 'manual' }],
+    ['it says that it waits', note('idle_prompt')],
+  ])('leaves an archived session where it is when %s', (_, what) => {
+    archived();
+    registry.ingest(ID, [event(ID, ago(30_000), what)]);
+    expect(registry.summaryOf(ID)?.lastEventAt).toBe(ago(30_000));
+    expect(isAway()).toBe(true);
+    // Also for a program that only opens the store afterwards.
+    registry.release(ID);
+    expect(new PageRoutes(registry, () => NOW).line(summary(ID, ago(30_000)))).toHaveProperty(
+      'away',
+      ago(0),
+    );
+    // And the next work brings it back.
+    work(ID, ago(20_000));
+    expect(isAway()).toBe(false);
+  });
+
+  it.each([
+    ['asks for a permission', note('permission_prompt')],
+    ['ends the request', { kind: 'turn.ended', turnId: 't', outcome: 'completed' }],
+    ['says something', { kind: 'agent.message', text: 'It is done.' }],
+  ])('brings an archived session back when it %s', (_, what) => {
+    archived();
+    registry.ingest(ID, [
+      event(ID, ago(30_000), what),
+      event(ID, ago(29_000), { kind: 'session.ended' }),
+    ]);
+    expect(isAway()).toBe(false);
+    // What comes after the work does not archive it once more.
+    registry.ingest(ID, [event(ID, ago(10_000), note('idle_prompt'))]);
+    expect(isAway()).toBe(false);
+  });
+
+  it('records what happens in an archived session while the store takes no writes', () => {
+    archived();
+    const full = Object.assign(new Error('database or disk is full'), { errcode: 13 });
+    const write = vi.spyOn(store.pages, 'putAway').mockImplementation(() => {
+      throw full;
+    });
+    const ended = event(ID, ago(30_000), { kind: 'session.ended' });
+    expect(registry.ingest(ID, [ended])).toBe(1);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(registry.summaryOf(ID)?.latestSeq).toBe(1);
+  });
+
+  it('says that it cannot archive while the store takes no writes', () => {
+    const full = Object.assign(new Error('database or disk is full'), { errcode: 13 });
+    const insert = vi.spyOn(store, 'insertEvents').mockImplementation(() => {
+      throw full;
+    });
+    const pressed = () =>
+      atOnce(
+        routes.answer('PUT', new URL('http://127.0.0.1/api/sessions/claude-code%3Aa/put-away')),
+      );
+    work(ID);
+    expect(pressed()).toEqual({ status: 503, body: { error: 'the session is not stored yet' } });
+    insert.mockRestore();
+    expect(pressed()?.status).toBe(204);
+
+    const write = vi.spyOn(store.pages, 'putAway').mockImplementation(() => {
+      throw full;
+    });
+    expect(pressed()).toEqual({ status: 503, body: { error: 'the store takes no writes' } });
+    write.mockImplementation(() => {
+      throw new Error('something else');
+    });
+    expect(pressed).toThrow('something else');
   });
 });
 

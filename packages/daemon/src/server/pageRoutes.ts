@@ -8,6 +8,7 @@ import {
 } from '@salidium/protocol';
 import { GONE, SessionPages } from '../sessions/sessionPage.ts';
 import type { SessionRegistry } from '../sessions/sessionRegistry.ts';
+import { writeFailure } from '../storage/writeFailure.ts';
 
 /** The list holds this many of the newest sessions, */
 export const LIST_NEWEST = 500;
@@ -92,9 +93,7 @@ export class PageRoutes {
       return refused(400, 'invalid percent-encoding in path');
     }
     if (what === 'put-away' && (method === 'PUT' || method === 'DELETE'))
-      return this.putAway(sessionId, method === 'PUT')
-        ? { status: 204 }
-        : refused(404, 'unknown session');
+      return this.putAway(sessionId, method === 'PUT');
     if (what === 'another-agent' && (method === 'POST' || method === 'DELETE'))
       return this.askAnother(method, sessionId, reader);
     if (!what.startsWith('page') || method !== 'GET') return undefined;
@@ -169,18 +168,24 @@ export class PageRoutes {
     };
   }
 
-  private putAway(sessionId: string, away: boolean): boolean {
+  private putAway(sessionId: string, away: boolean): PageAnswer {
     const summary = this.registry.summaryOf(sessionId);
-    if (!summary) return false;
+    if (!summary) return refused(404, 'unknown session');
     const { pages } = this.registry;
-    if (away) {
-      // A session of this moment may not be in the store yet.
-      this.registry.flush(sessionId);
-      const at = new Date(this.now()).toISOString();
-      if (!pages.putAway(sessionId, at, summary.lastEventAt)) return false;
-    } else pages.restore(sessionId);
+    try {
+      if (away) {
+        // A session of this moment may not be in the store yet.
+        this.registry.flush(sessionId);
+        const at = new Date(this.now()).toISOString();
+        if (!pages.putAway(sessionId, at, summary.lastEventAt))
+          return refused(503, 'the session is not stored yet');
+      } else pages.restore(sessionId);
+    } catch (error) {
+      if (!writeFailure(error)) throw error;
+      return refused(503, 'the store takes no writes');
+    }
     this.registry.announce(sessionId);
-    return true;
+    return { status: 204 };
   }
 
   private rowOf(sessionId: string): SessionRow | undefined {

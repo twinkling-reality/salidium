@@ -77,6 +77,16 @@ function isWork(event: CanonicalEvent): boolean {
   );
 }
 
+/**
+ * Whether an event shows that somebody asked, answered or did something. A terminal that is closed or
+ * opened again, a session that is made shorter and a reminder that it waits do not.
+ */
+function goesOn(event: StoredEvent): boolean {
+  if (event.source?.channel === 'salidium' || event.kind === 'compaction') return false;
+  if (event.kind === 'notification') return event.notificationType !== 'idle_prompt';
+  return isWork(event);
+}
+
 const DAY_MS = 24 * 60 * 60_000;
 const MAX_HELD_RESULTS = 200;
 
@@ -337,7 +347,29 @@ export class SessionRegistry {
     const tombstone = this.store.sessionTombstone(sessionId);
     const wanted = tombstone ? this.eventsAfterRemoval(sessionId, tombstone, outside) : outside;
     if (wanted.length === 0) return 0;
-    return this.get(sessionId, hint).ingest(wanted, hint?.fingerprintOrigin, hint?.call);
+    const session = this.get(sessionId, hint);
+    const letGo = this.watchPutAway(sessionId, session.state);
+    try {
+      return session.ingest(wanted, hint?.fingerprintOrigin, hint?.call);
+    } finally {
+      letGo?.();
+    }
+  }
+
+  /**
+   * An archived session comes back when an entry is newer than the last one it was archived with. As
+   * long as nobody goes on in it, that last one moves along instead.
+   */
+  private watchPutAway(sessionId: string, state: RunState): (() => void) | undefined {
+    const away = this.pages.putAwayOf(sessionId);
+    const last = away?.lastEventAt ?? '';
+    if (!away || (state.lastEventAt ?? '') > last) return undefined;
+    // A throw ends here, since a subscriber never disturbs the recording. Then the session comes back.
+    return this.subscribeAll((id, events) => {
+      if (id !== sessionId || events.some((event) => event.ts > last && goesOn(event))) return;
+      const now = state.lastEventAt ?? '';
+      if (now > last) this.pages.putAway(sessionId, away.at, now);
+    });
   }
 
   /**
