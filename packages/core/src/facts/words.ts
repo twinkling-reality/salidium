@@ -1176,8 +1176,9 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     unseen({ ask, cwd, files: { outside, closed } }: SessionPage) {
       if (ask.can !== 'start' || ask.state) return undefined;
       // A working tree that an agent made lies below the folder in which the other one begins.
-      const near = (outside?.paths ?? []).filter((path) => path.startsWith(`${cwd}/`));
-      const far = (outside?.files ?? 0) - near.length;
+      const { files = 0, paths = [] } = outside ?? {};
+      const near = paths.slice(0, files).filter((path) => path.startsWith(`${cwd}/`));
+      const far = files - near.length;
       const unseen = [
         ...(far > 0 ? [`${many(far, 'changed file')} outside the project`] : []),
         ...(closed
@@ -1267,17 +1268,22 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       yours && s('You changed the agent’s edit before you allowed it.'),
     outside({ outside }: Files) {
       if (!outside) return undefined;
-      const { files, scratch, own = [], trees } = outside;
+      const { files, scratch, own = [], trees, perhaps = 0 } = outside;
       const left = files - own.reduce((sum, one) => sum + one.files, 0) - inTrees(trees);
+      const more = perhaps ? `, possibly ${num(perhaps)} more` : '';
       const where = scratch
         ? `, ${scratch === left ? '' : `${num(scratch)} of them `}in temporary folders`
         : '';
+      const others = left
+        ? [`${many(left, 'file')} outside the project${more}${where}`]
+        : perhaps
+          ? [`possibly ${many(perhaps, 'file')} changed outside the project`]
+          : [];
       return s(
-        both([
-          ...ofPrograms(own),
-          ...(left ? [`${many(left, 'file')} outside the project${where}`] : []),
-          ...(trees ? [besides(trees)] : []),
-        ]).replace(/^p/, 'P'),
+        both([...ofPrograms(own), ...others, ...(trees ? [besides(trees)] : [])]).replace(
+          /^p/,
+          'P',
+        ),
       );
     },
     noLines({ hunks, left, made, inRecord, changes, added, removed }: ChangedFile) {

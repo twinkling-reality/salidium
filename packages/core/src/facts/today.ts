@@ -840,7 +840,7 @@ export interface Work {
   shared: FileState[];
   /** The paths of all that this session changed, or of which that is not sure. */
   own: Set<string>;
-  /** Changed outside of the folder of these files. */
+  /** Outside of the folder of these files, as in `Files`. */
   beyond: NonNullable<Files['outside']>;
   /** That folder, when it is another one of the project than the session took place in. */
   folder: string | undefined;
@@ -987,6 +987,8 @@ function beyondOf(
     }),
   );
   const files = all.filter((file) => inTree.has(file) || (!file.inferred && !otherOf(file.path)));
+  // That a command may have left a log or a note of the agent there nobody has to know.
+  const maybe = all.filter((file) => file.inferred && !inTree.has(file) && !scratch.has(file.path));
   const own = PROGRAMS.flatMap(([program]) => {
     const n = files.filter((file) => programOf(file) === program).length;
     return n ? [{ program, files: n }] : [];
@@ -1001,7 +1003,8 @@ function beyondOf(
     ...(inTree.size
       ? { trees: { files: inTree.size - perhaps, perhaps, names, ...(left ? { more: left } : {}) } }
       : {}),
-    paths: files.map((file) => file.path),
+    ...(maybe.length ? { perhaps: maybe.length } : {}),
+    paths: [...files, ...maybe].map((file) => file.path),
   };
 }
 

@@ -395,6 +395,30 @@ describe('what was recorded', () => {
     expect(of('/repo/app/.claude/settings.json')[0]).toBeUndefined();
   });
 
+  it('says when a file outside the project may have changed, and nothing of a temporary one', () => {
+    const changes = (command: string, ...paths: string[]) =>
+      recordedLines(
+        say,
+        sessionFrom((b) => [
+          b.turnStarted('Do it'),
+          ...paths.map((path, at) => b.edit(`e${at}`, path, 1, 0)),
+          b.command('c1', command, ''),
+        ]).page,
+      ).find((line) => line.startsWith('Changes: '));
+    const write = 'cd ../depot && echo x >> README.md && echo y > stock.md && echo z > /tmp/z.txt';
+    expect(changes(write)).toBe(
+      'Changes: No file changes in the project are recorded. Possibly 2 files changed outside the project.',
+    );
+    expect(changes(write, '/repo/shared/b.ts')).toBe(
+      'Changes: No file changes in the project are recorded. 1 file outside the project, possibly 2 more.',
+    );
+    expect(changes('echo z > /tmp/z.txt')).toBe('Changes: No file changes are recorded.');
+    // Beside the program's own files it stands on its own, and not as more of them.
+    expect(changes('echo x >> ../depot/README.md', '/Users/ada/.claude/plans/a.md')).toBe(
+      'Changes: No file changes in the project are recorded. 1 file of Claude Code and possibly 1 file changed outside the project.',
+    );
+  });
+
   it('starts with the time of the record and ends with the program and its model', () => {
     const { page } = examplePages.passed;
     const lines = recordedLines(say, page);

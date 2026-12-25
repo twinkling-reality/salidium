@@ -565,7 +565,9 @@ function filesOf(from: Read, size: Size): Files {
     ...lessOf({ perhaps: named.left, shared: both.left, wrote: wrote.left }),
     ...(isMore ? { wroteMore: true as const } : {}),
     ...(work.folder && sure.length ? { folder: { name: nameOf(work.folder), inside: false } } : {}),
-    ...(beyond.files ? { outside: { ...beyond, paths: beyond.paths.slice(0, size.list) } } : {}),
+    ...(beyond.paths.length
+      ? { outside: { ...beyond, paths: beyond.paths.slice(0, size.list) } }
+      : {}),
     ...(around.closed ? { closed: around.closed } : {}),
   };
 }

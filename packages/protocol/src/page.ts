@@ -370,13 +370,15 @@ export interface Files {
   /**
    * Changed outside of this folder; `scratch` of them in folders for temporary files. `own`: so many
    * are settings, plans or memory of a program that runs agents. `trees`: these lie in other working
-   * trees of the project, and of `perhaps` more only the words of commands tell.
+   * trees of the project, and of `perhaps` more only the words of commands tell. The other `perhaps`:
+   * so many more elsewhere that only such words name. Their paths stand behind those of `files`.
    */
   outside?: {
     files: number;
     scratch: number;
     own?: Array<{ program: string; files: number }>;
     trees?: { files: number; perhaps: number; names: string[]; more?: number };
+    perhaps?: number;
     paths: string[];
   };
   /** So many in the project that another agent cannot open: they can hold credentials, by their name. */

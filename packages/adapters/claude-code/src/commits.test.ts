@@ -22,6 +22,17 @@ describe('a commit', () => {
     );
   });
 
+  it.each(WAYS)(
+    'of changes in another folder leaves them there, as far as words tell (%s)',
+    (way) => {
+      const { page, say } = replay('2.1.346-commits-in-worktrees', way);
+      expect([say.noFiles(page), say.outside(page.files)]).toEqual([
+        'No file changes in this folder are recorded.',
+        'Possibly 2 files in other folders, “agent-a9ef9f0023562bf67” and “apart”',
+      ]);
+    },
+  );
+
   it.each(WAYS)('keeps the branch that Git named with it (%s)', (way) => {
     const { events } = replay('2.1.346-a-branch-pushed-then-main', way);
     const operations = events.flatMap((event) =>
