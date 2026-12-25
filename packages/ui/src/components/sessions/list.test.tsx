@@ -7,7 +7,7 @@ import {
   unreadableSummary,
 } from '@salidium/core/testing/examplePages';
 import type { Found, SessionLines, SessionSummary, StreamMessage } from '@salidium/protocol';
-import { act } from 'react';
+import { act, useState } from 'react';
 import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { ApiClient } from '../../api/client.ts';
 import { useAppStore } from '../../store/appStore.ts';
@@ -16,7 +16,7 @@ import { mountWithMiniDom } from '../../testing/miniDom.ts';
 import { Pages } from '../Pages.tsx';
 import { say } from '../session/parts.tsx';
 import { twoLines } from './Row.tsx';
-import { followLines, useList } from './useSessions.ts';
+import { followLines, scrolled, useList } from './useSessions.ts';
 
 vi.mock('../../store/sessionStoreHelpers.ts', async (load) => {
   const real = await load<typeof import('../../store/sessionStoreHelpers.ts')>();
@@ -114,7 +114,13 @@ async function open(
   );
   useAppStore.setState({ api: new ApiClient('key') });
   await close?.();
-  const page = await mountWithMiniDom(<Pages hash="#/" now={now} replace={() => {}} />);
+  let go: (hash: string) => void = () => {};
+  function Shown() {
+    const [hash, setHash] = useState('#/');
+    go = setHash;
+    return <Pages hash={hash} now={now} replace={() => {}} />;
+  }
+  const page = await mountWithMiniDom(<Shown />);
   close = page.unmount;
   const until = async (isSo: () => boolean) => {
     const end = Date.now() + 4_000;
@@ -124,7 +130,7 @@ async function open(
     }
   };
   await until(() => useAppStore.getState().sessionsLoaded);
-  return { ...page, daemon, until };
+  return { ...page, daemon, until, go: (hash: string) => act(async () => go(hash)) };
 }
 
 // The small document finds no rows, so nothing here speaks of their places. A real browser does.
@@ -208,6 +214,16 @@ describe('the list of sessions', () => {
       const times = ids.map((id) => lastOf.get(id) ?? '');
       expect(times).toEqual(times.toSorted().reverse());
     }
+  });
+
+  it('keeps how far one was, also when the page goes before the browser told it', async () => {
+    const page = await open(summaries);
+    Object.assign(page.findByAttr('class', 'sp-main sp-list session-content') ?? {}, {
+      scrollTop: 300,
+    });
+    await page.go(`#/s/${encodeURIComponent(passed.page.id)}`);
+    expect(page.html()).not.toContain('sp-list');
+    expect(scrolled.page).toBe(300);
   });
 
   it('gives in each row the time as short as it can be under its title', async () => {

@@ -469,9 +469,15 @@ test('going back leads to the place where one was', async ({ page, daemon }) => 
   const before = await topOf(row);
   await goAndComeBack(row);
   expect(Math.abs((await topOf(row)) - before)).toBeLessThanOrEqual(1);
-  // It is the place in the list that comes back, and not only the row.
-  await list.evaluate((one) => one.scrollTo(0, 300));
-  await goAndComeBack(link(list, 's2'));
+  // It is the place in the list that comes back, and not only the row, also for one who is quick.
+  await list.evaluate((one) => {
+    one.scrollTo(0, 300);
+    one.querySelector<HTMLElement>('[data-session="s2"] > a')?.click();
+  });
+  await expect(page.locator('.sp-session')).toBeVisible();
+  await expect(list).toHaveCount(0);
+  await page.goBack();
+  await expect(link(list, 's2')).toBeFocused();
   await expect(list).toHaveJSProperty('scrollTop', 300);
 });
 
