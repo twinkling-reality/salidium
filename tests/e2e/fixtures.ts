@@ -17,6 +17,11 @@ export interface BrowserDaemon {
   primarySession: string;
   appendEdit(path: string): void;
   /**
+   * Records what an agent does now in a session. The next time it goes on where it stopped. The file
+   * of these tests takes a daemon of its own (`ownDaemon`), because today's page opens the newest one.
+   */
+  record(session: string, what: (agent: EventBuilder) => CanonicalEvent | CanonicalEvent[]): void;
+  /**
    * Records something new in a session, so that a page that shows it asks again. The session, with
    * `asked` as its request, is older than the others of the daemon, which other tests open first.
    */
@@ -27,6 +32,8 @@ type WorkerFixtures = {
   daemon: BrowserDaemon;
   /** The program that is started as `claude`. A file of tests hands in its own with `test.use`. */
   claude: string;
+  /** With `test.use({ ownDaemon: true })` the tests of a file share their daemon with no other file. */
+  ownDaemon: boolean;
 };
 
 function titled(event: CanonicalEvent, title: string): CanonicalEvent {
@@ -36,6 +43,7 @@ function titled(event: CanonicalEvent, title: string): CanonicalEvent {
 
 export const test = base.extend<object, WorkerFixtures>({
   claude: ['#!/bin/sh\nexit 0\n', { option: true, scope: 'worker' }],
+  ownDaemon: [false, { option: true, scope: 'worker' }],
   daemon: [
     async ({ browserName: _browserName, claude }, use) => {
       const temporary = await mkdtemp(join(tmpdir(), 'salidium-browser-e2e-'));
@@ -168,7 +176,18 @@ export const test = base.extend<object, WorkerFixtures>({
         handle.registry.flush(empty.sessionId);
 
         let nextEdit = 0;
-        const touched = new Map<string, EventBuilder>();
+        const agents = new Map<string, EventBuilder>();
+        type Does = (agent: EventBuilder) => CanonicalEvent | CanonicalEvent[];
+        const record = (session: string, since: string, first: Does, what: Does) => {
+          const known = agents.get(session);
+          const agent = known ?? new EventBuilder(session, since);
+          agents.set(session, agent);
+          const begins = known ? [] : [agent.sessionStarted('/repo/example'), first(agent)].flat();
+          handle?.registry.ingest(session, [...begins, what(agent)].flat(), {
+            cwd: '/repo/example',
+          });
+          handle?.registry.flush(session);
+        };
         await use({
           url: `http://127.0.0.1:${handle.port}`,
           token: handle.token,
@@ -182,22 +201,14 @@ export const test = base.extend<object, WorkerFixtures>({
             );
             handle?.registry.flush(PRIMARY_SESSION);
           },
-          touch(session: string, asked = '') {
-            const known = touched.get(session);
-            const events = known ?? new EventBuilder(session, '2026-08-19T06:00:00.000Z');
-            touched.set(session, events);
-            handle?.registry.ingest(
+          record: (session, what) => record(session, new Date().toISOString(), () => [], what),
+          touch: (session, asked = '') =>
+            record(
               session,
-              [
-                ...(known
-                  ? []
-                  : [events.sessionStarted('/repo/example'), events.turnStarted(asked)]),
-                events.message('Something new.'),
-              ],
-              { cwd: '/repo/example' },
-            );
-            handle?.registry.flush(session);
-          },
+              '2026-08-19T06:00:00.000Z',
+              (agent) => agent.turnStarted(asked),
+              (agent) => agent.message('Something new.'),
+            ),
         });
       } finally {
         await handle?.stop();
