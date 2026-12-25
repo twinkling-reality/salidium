@@ -35,6 +35,7 @@ import {
   runFacts,
   type Size as SizeOfRuns,
   sumOf,
+  timesChanged,
   type Work,
   workOf,
   writers,
@@ -475,7 +476,10 @@ function filesOf(from: Read, size: Size): Files {
   const isMore = (state.counters.unreadChanges ?? 0) > (state.unreadChanges?.length ?? 0);
   return {
     sum: sumOf(
-      sure.map((file) => ({ ...file, ...linesOf(file), back: work.back.get(file.path) })),
+      sure.map((file) => ({
+        ...{ ...file, ...linesOf(file), back: work.back.get(file.path) },
+        changes: timesChanged(work.changes.get(pathIn(state, file.path)), file.changeCount),
+      })),
       perhaps.length + shared.length,
     ),
     list: listed(from, 0, size),

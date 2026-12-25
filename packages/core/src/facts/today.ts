@@ -32,6 +32,7 @@ import {
 import { isWithinFolder, pathBelow, resolveFolder } from '../verification/folders.ts';
 import { beganAfter, closes, compareRuns } from '../verification/judgeRuns.ts';
 import { essenceOf, familyOf } from '../verification/sameCheck.ts';
+import { isAddedUp } from './addedUp.ts';
 import { cut, type Here, isAbsolute, near, visible } from './answerText.ts';
 import { onlyCalled, stoppedIn } from './background.ts';
 import { PRINTED } from './outputs.ts';
@@ -858,7 +859,7 @@ function changesOf({ result, writes, status }: Activity): FileChange[] {
   ];
 }
 
-const hasOnlyMoved = ({ change }: Listed) =>
+const hasOnlyMoved = ({ change }: Pick<Listed, 'change'>) =>
   change.movedFrom !== undefined &&
   !(change.linesAdded || change.linesRemoved || change.linesUnknown);
 
@@ -1009,6 +1010,12 @@ export function workOf(state: RunState, told: Told): Work {
   };
 }
 
+/** `count` changes of a file, or those in `list`, without those that only moved it. */
+export const timesChanged = (
+  list: ReadonlyArray<Pick<Listed, 'change'>> = [],
+  count = list.length,
+): number => Math.max(1, count - list.filter(hasOnlyMoved).length);
+
 const isFloor = (file: FileState) => Boolean(file.linesUnknown || file.linesRemovedUnknown);
 /** Of a file that is new here the lines count as it stands now, of others those of each change. */
 export const linesOf = (file: FileState) => ({
@@ -1026,6 +1033,7 @@ export function sumOf(
     added: number;
     removed: number;
     least?: true;
+    changes: number;
   }>,
   perhaps: number,
 ): FileSum {
@@ -1041,6 +1049,7 @@ export function sumOf(
     added: files.reduce((sum, one) => sum + one.added, 0),
     removed: files.reduce((sum, one) => sum + one.removed, 0),
     ...(files.some((one) => one.least) ? { least: true as const } : {}),
+    ...(files.some(isAddedUp) ? { changes: files.reduce((sum, one) => sum + one.changes, 0) } : {}),
   };
 }
 
@@ -1105,7 +1114,7 @@ export function changedFile(
     ...(back?.lost ? { lost: true } : {}),
     ...(from ? { from } : {}),
     ...linesOf(file),
-    changes: Math.max(1, file.changeCount - changes.filter(hasOnlyMoved).length),
+    changes: timesChanged(changes, file.changeCount),
     ...late,
     ...(file.userModifiedBefore ? { yours: true } : {}),
     ...(isSecret ? { withheld: true } : {}),

@@ -24,6 +24,7 @@ import type {
   Words,
   Wrote,
 } from '@salidium/protocol';
+import { isAddedUp } from './addedUp.ts';
 import {
   type AnswerPart,
   countWords,
@@ -968,9 +969,14 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
           .join(', '),
       );
     },
-    /** Beside the name of one changed file. */
-    newOrGone({ made, gone, back, lost }: ChangedFile) {
-      const is = [gone ? 'deleted' : made && 'new', back && `possibly ${undone(lost && 'all')}`];
+    /** Beside the name of one changed file, before its lines. */
+    newOrGone(file: ChangedFile) {
+      const { made, gone, back, lost } = file;
+      const is = [
+        gone ? 'deleted' : made && 'new',
+        back && `possibly ${undone(lost && 'all')}`,
+        isAddedUp(file) && many(file.changes, 'change'),
+      ];
       return is.some(Boolean) ? s(is.filter(Boolean).join(', ')) : undefined;
     },
     /** Under the number of the changed files. */
@@ -985,13 +991,18 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
             `No file changes ${outside ? `in ${outside.trees ? 'this folder' : 'the project'} ` : ''}are recorded.`,
           )
         : undefined,
-    /** `word`: it stands among the facts and not beside the name of a file. */
-    lines: ({ added, removed, least }: FileSum | ChangedFile, word = false) =>
-      added || removed
-        ? s(
-            `${least ? 'at least ' : ''}${[added && `+${num(added)}`, removed && `−${num(removed)}`].filter(Boolean).join(' ')}${word ? ` line${added + removed === 1 ? '' : 's'}` : ''}`,
-          )
-        : undefined,
+    /**
+     * `word`: it stands among the facts and not beside the name of a file. Lines that are added up
+     * over several changes are not those that Git shows between the beginning and the end.
+     */
+    lines({ added, removed, least, changes = 1 }: FileSum | ChangedFile, word = false) {
+      if (!added && !removed) return undefined;
+      const signs = [added && `+${num(added)}`, removed && `−${num(removed)}`];
+      const lines = `${least ? 'at least ' : ''}${signs.filter(Boolean).join(' ')}`;
+      if (!word) return s(lines);
+      const over = isAddedUp({ added, removed, changes }) ? ` in ${num(changes)} changes` : '';
+      return s(`${lines} ${added + removed === 1 ? 'line' : 'lines'}${over}`);
+    },
     maybe({ wrote, wroteMore: more }: Files) {
       const n = wrote.reduce((sum, one) => sum + one.times, 0);
       // A tool is no command.

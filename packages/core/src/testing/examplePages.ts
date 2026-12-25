@@ -21,6 +21,7 @@ import {
   type WaySaid,
   type WayStep,
 } from '@salidium/protocol';
+import { isAddedUp } from '../facts/addedUp.ts';
 
 /**
  * Made-up sessions as the daemon answers for them: short ones, each for one state or one case of the
@@ -122,7 +123,7 @@ function file(
 }
 
 function sumOf(list: readonly ChangedFile[], perhaps = 0): FileSum {
-  const of = (key: 'added' | 'removed') => list.reduce((sum, one) => sum + one[key], 0);
+  const of = (key: 'added' | 'removed' | 'changes') => list.reduce((sum, one) => sum + one[key], 0);
   return {
     files: list.length,
     made: list.filter((one) => one.made).length,
@@ -131,6 +132,7 @@ function sumOf(list: readonly ChangedFile[], perhaps = 0): FileSum {
     added: of('added'),
     removed: of('removed'),
     ...(list.some((one) => one.least) ? { least: true as const } : {}),
+    ...(list.some(isAddedUp) ? { changes: of('changes') } : {}),
   };
 }
 

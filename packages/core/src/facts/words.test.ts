@@ -541,7 +541,12 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
       'openCode',
       'withheld',
     ],
-    on: { passed: '+6 −1 lines', changedAfter: '+9 −48 lines', questions: '+1 line' },
+    on: {
+      passed: '+6 −1 lines',
+      changedAfter: '+9 −48 lines in 6 changes',
+      questions: '+1 line',
+      numbers: 'at least +22 −18 lines in 8 changes',
+    },
   },
   maybe: {
     changedAfter: '1 command may have modified more files.',
@@ -669,7 +674,11 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   },
   earlier: { changedAfter: 'Changed before that run', atWorkLater: 'Changed before that run' },
   yours: { numbers: 'You changed the agent’s edit before you allowed it.' },
-  newOrGone: { changedAfter: 'deleted', atWorkLater: 'new', spokeLater: 'new', noCheck: 'new' },
+  newOrGone: {
+    changedAfter: ['3 changes', 'deleted'],
+    ...{ atWorkLater: 'new', spokeLater: 'new', noCheck: 'new' },
+    ...{ numbers: '2 changes', requests: '2 changes' },
+  },
   movedFrom: { numbers: 'Moved from src/cents.ts' },
   times: { numbers: 'ran 2 times' },
   noSteps: {
@@ -1289,6 +1298,19 @@ describe('what was done', () => {
     expect(say.lines({ ...sum, least: true })).toBe('at least +6 −1');
     expect(say.lines({ ...sum, added: 0 })).toBe('−1');
     expect(say.lines({ ...sum, added: 0, removed: 0 })).toBeUndefined();
+  });
+
+  it('says that lines are added up over several changes', () => {
+    const [file] = passed.files.list;
+    if (!file) throw new Error('no file was changed');
+    expect(say.lines({ ...sum, changes: 1_200 }, true)).toBe('+6 −1 lines in 1,200 changes');
+    expect(say.lines({ ...sum, least: true, changes: 2 }, true)).toBe(
+      'at least +6 −1 lines in 2 changes',
+    );
+    const changed = { ...file, added: 3, removed: 3, changes: 3 };
+    expect([say.newOrGone(changed), say.lines(changed)]).toEqual(['3 changes', '+3 −3']);
+    expect(say.newOrGone({ ...changed, gone: true })).toBe('deleted, 3 changes');
+    expect(say.newOrGone({ ...changed, removed: 0 })).toBeUndefined();
   });
 
   it('knows a commit without its number', () => {

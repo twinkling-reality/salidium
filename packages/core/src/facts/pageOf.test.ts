@@ -1692,6 +1692,53 @@ describe('requests', () => {
     expect(page.files.sum).toMatchObject({ files: 2, added: 10, removed: 3 });
   });
 
+  it('say over how many changes the lines are added up, when a line may count twice', () => {
+    const says = (tell: Tell) => {
+      const { files, turns } = pageFrom(tell);
+      return {
+        sum: say.lines(files.sum, true),
+        list: files.list.map((file) => [say.newOrGone(file), say.lines(file)]),
+        turns: turns.map(({ did }) => say.lines(did.files, true)),
+      };
+    };
+    const [a, b2] = ['/repo/app/src/a.ts', '/repo/app/src/b.ts'];
+    // One line that was changed three times, and a file with a single change.
+    expect(
+      says((b) => [
+        b.turnStarted('One'),
+        ...['e1', 'e2'].flatMap((id) => b.edit(id, a, 1, 1)),
+        b.edit('e3', b2, 1, 1),
+        b.turnEnded('Done.'),
+        b.turnStarted('Two'),
+        b.edit('e4', a, 1, 1),
+        b.turnEnded('Done.'),
+      ]),
+    ).toEqual({
+      sum: '+4 −4 lines in 4 changes',
+      list: [
+        ['3 changes', '+3 −3'],
+        [undefined, '+1 −1'],
+      ],
+      turns: ['+3 −3 lines in 3 changes', '+1 −1 lines'],
+    });
+    // Lines that only came, or only went, are the same at the end.
+    expect(
+      says(
+        doing((b) => [
+          ...['e1', 'e2'].flatMap((id) => b.edit(id, a, 2, 0)),
+          ...['e3', 'e4'].flatMap((id) => b.edit(id, b2, 0, 1)),
+        ]),
+      ),
+    ).toEqual({
+      sum: '+4 −2 lines',
+      list: [
+        [undefined, '+4'],
+        [undefined, '−2'],
+      ],
+      turns: ['+4 −2 lines'],
+    });
+  });
+
   it('count a file at the request that deleted or moved it, also without a list of the changes', () => {
     const later = (command: string) =>
       pageFrom((b) => [
@@ -1781,6 +1828,7 @@ describe('the changed files', () => {
     );
     expect(files.list).toMatchObject([{ made: true, added: 38, removed: 0, changes: 2 }]);
     expect(files.sum).toMatchObject({ made: 1, added: 38, removed: 0 });
+    expect(say.lines(files.sum, true)).toBe('+38 lines');
     // Without the lines of each change the numbers are a floor, and nothing is taken off them.
     const floor = pageFrom(
       doing((b) => [
@@ -1853,10 +1901,12 @@ describe('the changed files', () => {
     expect(changed.files.list).toMatchObject([
       { path: 'lib/a.ts', from: 'src/a.ts', added: 7, removed: 4, changes: 2 },
     ]);
-    expect(changed.turns.map(({ did }) => [did.files.added, did.files.removed])).toEqual([
-      [2, 1],
-      [5, 3],
+    // That Git moved it is no change of its lines.
+    expect(changed.turns.map(({ did }) => say.lines(did.files, true))).toEqual([
+      '+2 −1 lines',
+      '+5 −3 lines',
     ]);
+    expect(say.lines(changed.files.sum, true)).toBe('+7 −4 lines in 2 changes');
     // The lines of the edit before the move are still those of the last change.
     const [last] = pageFrom(
       doing((b) => [b.edit('e1', a, 1, 1, ['-one', '+two']), moving('c1', 41)(b)]),

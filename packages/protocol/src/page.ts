@@ -261,6 +261,11 @@ export interface FileSum {
   removed: number;
   /** The lines of some changes are not recorded, so more were changed. */
   least?: true;
+  /**
+   * So many changes made these lines, when the lines of one of the files are added up over several:
+   * then a line that was changed twice counts twice.
+   */
+  changes?: number;
 }
 
 export interface ChangedFile {

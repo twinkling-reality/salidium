@@ -12,6 +12,7 @@ import {
   scriptsWithSteps,
   shortRun,
   sumOf,
+  timesChanged,
   type Work,
 } from './today.ts';
 import { isSameAccount, NO_TURN, OPENS, type Told, wordsOf } from './told.ts';
@@ -197,10 +198,12 @@ function changedIn(state: RunState, request: Request, work: Work): FileSum {
     const by = later.get(file.path);
     const call = state.activities[by?.step ?? ''];
     const back = call && own.has(call.turnId ?? NO_TURN) ? by : undefined;
-    if (turnsOf(file).every((id) => own.has(id))) return { ...file, ...linesOf(file), back };
-    const list = allOf(file).flatMap(({ turnId, change }) =>
-      own.has(turnId ?? NO_TURN) ? [change] : [],
-    );
+    if (turnsOf(file).every((id) => own.has(id))) {
+      const changes = timesChanged(allOf(file), file.changeCount);
+      return { ...file, ...linesOf(file), back, changes };
+    }
+    const mine = allOf(file).filter(({ turnId }) => own.has(turnId ?? NO_TURN));
+    const list = mine.map(({ change }) => change);
     const total = (of: 'linesAdded' | 'linesRemoved') =>
       list.reduce((sum, one) => sum + one[of], 0);
     const [added, removed] = [total('linesAdded'), total('linesRemoved')];
@@ -209,6 +212,7 @@ function changedIn(state: RunState, request: Request, work: Work): FileSum {
     return {
       made,
       back,
+      changes: timesChanged(mine),
       gone:
         list.at(-1)?.change === 'delete' ||
         (file.gone === true && lastOf(file).some((id) => own.has(id))),
