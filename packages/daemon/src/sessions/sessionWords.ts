@@ -171,8 +171,8 @@ function printedIn(result: ToolResult | undefined): string | undefined {
 }
 
 /**
- * The texts of each part, the newest first. They come one by one, so that none is cleaned for which
- * there is no room.
+ * The texts of each part, the newest first. They come one by one, so that the cleaning stops where
+ * the room ends.
  *
  * All of them go once more through the rules for secrets. A state can be read from what an older
  * Salidium stored, which knew fewer rules, before the cleaning of the history has come to it. The
@@ -283,8 +283,8 @@ function textsOf(
           count += 1;
           yield line;
         }
-        // The state holds the lines of the last change, and none that a command wrote or that a file
-        // was first written with.
+        // The state holds the lines of the last change of a file, and often none of one that a command
+        // changed or that was written whole.
         if (file.linesUnknown || count < file.linesAdded + file.linesRemoved) isMissing();
       }
     },

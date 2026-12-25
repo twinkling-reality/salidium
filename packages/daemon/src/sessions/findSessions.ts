@@ -101,8 +101,8 @@ const SHORT = /^[~.…]\/(?=.)/;
 
 /**
  * The words that were typed. All of them have to stand in a session, in any order and in any part, as
- * a project and something about it. A word may be one letter, which in Chinese is often a whole one,
- * and it is looked for with all its signs, also inside a longer one.
+ * a project and something about it. Each is looked for with all its signs, also inside a longer one,
+ * and may be a single letter: in Chinese that is often a whole word.
  */
 const wordsIn = (typed: string): string[] =>
   typed.split(' ').flatMap((word) => fold(word.replace(SHORT, '')).trim() || []);
