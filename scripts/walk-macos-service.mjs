@@ -667,6 +667,9 @@ async function dayByDay(person, label, before, after) {
   if (!done1) return;
 
   const done2 = await take(`${label}: 2 of 5, the update to ${after.version}`, async () => {
+    // Release 0.9.0 does not write down which Node its service has. Not known is not gone.
+    const old = person.type(after, 'service', 'status');
+    must(!/\bgone\b/.test(old.text), 'the new version calls the Node of the old service gone');
     const first = person.type(after, '--yes', '--no-open');
     must(
       first.code !== 0 && /service install/.test(first.text),
@@ -863,7 +866,19 @@ async function nodeGoesAway(home, version) {
     renameSync(join(versions, 'v24.0.1'), join(versions, 'v24.0.2'));
     person.node = join(versions, 'v24.0.2/bin');
     say('nvm removed Node 24.0.1. The terminal has 24.0.2.');
-    must(await person.answering(), 'Salidium ended at the moment that Node was removed');
+    const still = await person.answering();
+    must(still, 'Salidium ended at the moment that Node was removed');
+    const told = ({ text }) =>
+      /service install/.test(text) && /node/i.test(text.replaceAll(person.home, ''));
+    must(
+      told(person.type(version, 'status')),
+      'status does not warn, while Salidium still runs, that it cannot start again',
+    );
+    const restart = person.type(version, 'restart', '--no-open');
+    must(
+      restart.code !== 0 && told(restart) && (await person.answering())?.pid === still?.pid,
+      'a restart stopped the running Salidium, although it cannot start again',
+    );
     person.logout();
     person.login();
     await sleep(12_000);
@@ -872,21 +887,22 @@ async function nodeGoesAway(home, version) {
       'Salidium runs although its Node is gone: this step proves nothing',
     );
     say('After the next login Salidium does not run. What a person finds:');
-    const answers = [
-      person.type(version, 'status'),
-      person.type(version, 'service', 'status'),
-      person.type(version, 'doctor'),
-      person.type(version, '--yes', '--no-open'),
-    ];
+    for (const words of [
+      ['status'],
+      ['service', 'status'],
+      ['doctor'],
+      ['--yes', '--no-open'],
+      ['start'],
+    ]) {
+      const answer = person.type(version, ...words);
+      must(
+        told(answer),
+        `"salidium ${words.join(' ')}" does not say that the Node of the service is gone and that "service install" repairs it`,
+      );
+      must(answer.code !== 0, `"salidium ${words.join(' ')}" ends as if all were well`);
+    }
     const log = join(person.salidium, 'daemon-startup.log');
     if (existsSync(log)) say(`--- ${log}\n${readFileSync(log, 'utf8').trim().slice(-600)}`);
-    must(
-      answers.some(
-        ({ text }) =>
-          /service install/.test(text) && /node/i.test(text.replaceAll(person.home, '')),
-      ),
-      'no command says that the Node of the service is gone and that "service install" repairs it',
-    );
     must(running(item(MENU).pid), 'the menu bar program does not run either');
     picture('node-1-gone');
     person.work('Work while Node is missing');
