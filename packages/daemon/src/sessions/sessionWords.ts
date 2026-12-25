@@ -165,10 +165,8 @@ const fileOf = (input: ToolInput): string | undefined =>
     ? input.path
     : undefined;
 
-function changesIn(result: ToolResult | undefined): FileChange[] {
-  if (result?.kind === 'fileChanges') return result.changes;
-  return (result?.kind === 'command' && result.changed?.files) || [];
-}
+const changesIn = (result: ToolResult | undefined): FileChange[] =>
+  result?.kind === 'fileChanges' ? result.changes : [];
 
 function printedIn(result: ToolResult | undefined): string | undefined {
   if (result?.kind === 'command') return result.outputExcerpt;
