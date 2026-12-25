@@ -105,7 +105,8 @@ describe('text on its way into a sensitive file', () => {
     ['cat > Makefile', 'env:\n\t@echo [-] > .env\n'],
     ['cat > .github/workflows/a.yml', '  - run: echo [-] >> .env\n  - run: npm test'],
     ['crontab -', '0 */4 * * * echo [-] > .env\n5 1 * * 1-5 npm test'],
-    ['cat > README.md', "It's easy:\n\n```sh\necho [-] > .env\n```"],
+    ['cat > bin/setup', 'cat > .env <<IN\n[-]\nIN\nnpm ci'],
+    ['cat <<X > a.txt; tee -a ~/.zshrc', 'alias a="b c"\necho [-] > .env'],
     ['python3 -', `import subprocess\nsubprocess.run("echo [-] >> .env", shell=True)`],
   ])('is left out of the here-document that %s gets', (program, body) => {
     for (const [open, line] of [
@@ -116,6 +117,38 @@ describe('text on its way into a sensitive file', () => {
       const text = (value: string) => `${program} ${open}\n${body.replace('[-]', value)}\nEOF\nls`;
       expect(shown(text(line ?? ''))).toBe(text('[-]'));
     }
+  });
+
+  it.each([
+    ['docs/setup.html', '<p class="lead text">Copy it to <code>.env</code></p>'],
+    ['README.md', `It's easy:\n\n\`\`\`sh\necho "${LINE}" > .env\n\`\`\`\n> .env is "read once"`],
+    ['src/a.test.ts', `const plain = () => '.env';\nit("is it", () => run('echo "a b" > .env'));`],
+    ['docs/flow.md', 'loader["The loader"] --> .env\nplain["A file"] --> b'],
+    ['src/a.tsx', `<A b="c d">{x > y ? "e f" : 'it > .env'}</A>`],
+    [
+      'docs/long.md',
+      `It's a loader => reads\n${'some words '.repeat(500)}\nDon't "touch it" yourself.`,
+    ],
+  ])('leaves every letter of the text that %s is written with', (name, body) => {
+    for (const command of [
+      `cat > ${name} <<'EOF'\n${body}\nEOF\nnpm test`,
+      `cat <<'EOF' | tee ${name}\n${body}\nEOF`,
+      `if true; then\ncat > ${name} <<'EOF'\n${body}\nEOF\nfi`,
+      `git commit -F - <<'EOF'\n${body}\nEOF`,
+      `git commit -m "$(cat <<'EOF'\n${body}\nEOF\n)"`,
+    ])
+      expect(withoutSensitiveWrites(command)).toBe(command);
+  });
+
+  it('stays in the patch that the text of another file shows', () => {
+    const patch = `--- a/.env\n+++ b/.env\n@@ -1 +1 @@\n-A=1\n+${LINE}`;
+    const test = `cat > src/a.test.ts <<'EOF'\nconst patch = \`\n${patch}\n\`;\nEOF`;
+    expect(withoutSensitiveWrites(test)).toBe(test);
+    expect(shown(`${test}\ngit apply <<'EOF'\n${patch}\nEOF`)).toBe(
+      `${test}\ngit apply <<'EOF'\n--- a/.env\n+++ b/.env\n[-]\nEOF`,
+    );
+    const file = (text: string) => `cat > a.patch <<'EOF'\n--- a/.env\n+++ b/.env\n${text}\nEOF`;
+    expect(shown(file(`+${LINE}`))).toBe(file('[-]'));
   });
 
   it('is left out of a script in a here-string', () => {
@@ -134,6 +167,11 @@ describe('text on its way into a sensitive file', () => {
     'docker compose --env-file .env up -d && echo "it is up"',
     'npm test 2>&1 | tee out.log',
     'git commit -m "Say how to write echo A=1 > .env"',
+    'git commit -m "echo A=1 > .env, said in the guide"',
+    `git commit -m "Move config/.env -> .env, so that 'npm start' finds it"`,
+    'cp .env.example .env && echo "copied .env.example -> .env, now run the tests"',
+    'rg -n "<code>.env</code> is read" docs',
+    `python3 -c "open('docs/a.html', 'w').write('<p class=\\"a b\\">See <code>.env</code></p>')"`,
     "python3 - <<'E'\nprint(open('.env').name, 'and some words')\nE\n".replace('.env', 'a.txt'),
   ])('says nothing about %j', (command) => {
     expect(withoutSensitiveWrites(command)).toBe(command);
