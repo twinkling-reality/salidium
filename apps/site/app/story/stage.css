@@ -70,6 +70,8 @@
   opacity: 0;
   background: var(--site-bg);
   box-shadow: 16px 0 12px var(--site-bg);
+  /* The soft edge is for the lines that fall beside it, not for the frame of the stage above. */
+  clip-path: inset(0 -40px -20px 0);
   white-space: nowrap;
 }
 

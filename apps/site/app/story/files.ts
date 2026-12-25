@@ -200,7 +200,8 @@ export function createFiles(scene: Scene, stream: Stream) {
           }
           if (words <= 0.02) return;
           const back = n === SERVICE && !key ? mix(1, 0.3, focus) : 1;
-          const strength = added ? 1 : removed ? 0.62 : line.faint ? 0.5 : 0.62;
+          // Not weaker than this, or the small letters could not be read on white.
+          const strength = added ? 1 : 0.62;
           const page = file === lead ? onPage : 1;
           if (added && page && file === lead) bands.push({ ...band, alpha: words * shown * page * ((back - 0.3) / 0.7) });
           (file === lead ? over : under).push({
