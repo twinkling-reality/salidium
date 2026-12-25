@@ -2,7 +2,7 @@ import { createInitialState, type RunState, replayEvents } from '@salidium/core'
 import { EventBuilder } from '@salidium/core/testing';
 import type { StoredEvent } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
-import { isOnlyAPart, letterAt, piecesOf, sessionWords } from './sessionWords.ts';
+import { cutAt, isOnlyAPart, letterAt, piecesOf, sessionWords } from './sessionWords.ts';
 
 const MOST = 60 * 1024;
 
@@ -39,7 +39,7 @@ describe('the words of a session', () => {
       b.toolCalled('q1', 'AskUserQuestion', { kind: 'question', questions: ['Which log?'] }),
       b.toolCompleted('q1', 'AskUserQuestion', { kind: 'generic', excerpt: 'The changelog.' }),
       b.edit('e2', '/repo/app/CHANGELOG.md', 1, 0, ['+Totals are rounded.']),
-      b.message('Written, and the tax is next.'),
+      b.turnEnded('Written, and the tax is next.'),
     ]);
     expect(listed(words)).toEqual([
       'request: And the tax too.',
@@ -77,6 +77,25 @@ describe('the words of a session', () => {
       Array.from({ length: 30 }, (_, i) => b.command(`c${i}`, 'pnpm test', 'waiting')).flat(),
     ]);
     expect(listed(words)).toEqual(['request: pnpm test', 'printed: waiting']);
+  });
+
+  it('hold the first line of the newest message while a request has no end', () => {
+    const words = wordsOf((b) => [b.turnStarted('Go'), b.message('One'), b.message('Two\nThree')]);
+    expect(listed(words)).toEqual(['request: Go', 'answer: Two']);
+    expect(isOnlyAPart(words)).toBe(true);
+  });
+
+  it('hold both names of a file that was moved', () => {
+    const [path, movedFrom] = ['/repo/app/total.ts', '/repo/app/sum.ts'];
+    const change = { path, movedFrom, change: 'move', linesAdded: 0, linesRemoved: 0 } as const;
+    const words = wordsOf((b) => [
+      b.toolCalled('p1', 'apply_patch', { kind: 'fileEdit', path }),
+      b.toolCompleted('p1', 'apply_patch', {
+        kind: 'fileChanges',
+        changes: [{ ...change, applied: true }],
+      }),
+    ]);
+    expect(listed(words)).toEqual([`file: ${path}`, `file: ${movedFrom}`]);
   });
 
   it('are nothing for a session in which nothing happened yet', () => {
@@ -153,12 +172,16 @@ describe('the room for the words of a session', () => {
   it.each(['a', 'ü', '\u5b57', '👍🏽', '👨‍👩‍👧‍👦', 'e\u0301', 'word '])(
     'ends between two letters: %s',
     (letter) => {
-      const words = wordsOf((b) => [b.turnStarted(letter.repeat(200_000 / letter.length))]);
-      const [kept, ...others] = piecesOf(words);
-      expect(others).toEqual([]);
-      expect(kept?.text.replaceAll(letter.trim(), '').trim()).toBe('');
-      expect(Buffer.byteLength(words)).toBeLessThanOrEqual(MOST);
-      expect(Buffer.byteLength(words)).toBeGreaterThan(MOST - 100);
+      const long = letter.repeat(200_000 / letter.length);
+      // A newer request moves the place at which the room ends.
+      for (const newer of ['x', 'xy', 'xyz']) {
+        const words = wordsOf((b) => [b.turnStarted(long), b.turnStarted(newer)]);
+        const [first, kept, ...others] = piecesOf(words);
+        expect([first?.text, others]).toEqual([newer, []]);
+        expect(kept?.text.replaceAll(letter.trim(), '').trim()).toBe('');
+        expect(Buffer.byteLength(words)).toBeLessThanOrEqual(MOST);
+        expect(Buffer.byteLength(words)).toBeGreaterThan(MOST - 100);
+      }
     },
   );
 
@@ -218,6 +241,7 @@ describe('what Salidium withholds', () => {
     ['in what it is for', KEY, (b) => [b.command('c', 'ls', '', { description: `Try ${KEY}` })]],
     ['in an output', KEY, (b) => [b.command('c', 'node a.js', `key: ${KEY}`)]],
     ['in an error', KEY, (b) => [b.turnStarted('Go'), b.turnEnded('', 'failed', `Bad ${KEY}`)]],
+    ['in the name of a file', KEY, (b) => [b.edit('e', `/tmp/${KEY}`, 1, 0, ['+x'])]],
     ['in a changed line', KEY, (b) => [b.edit('e', '/repo/app/a.ts', 1, 0, [`+key = "${KEY}"`])]],
     [
       'over some lines',
@@ -264,6 +288,17 @@ describe('what Salidium withholds', () => {
     expect(words).toContain('Begin');
     expect(words).not.toContain(secret.slice(-9));
     expect(words).not.toContain(secret.slice(0, 20).slice(-9));
+  });
+});
+
+describe('cutAt', () => {
+  it.each([
+    ['in front of a word', 'one two three', 5, 'one '],
+    ['also where words have no space between them', '日本語でテスト', 5, '日本語で'],
+    ['in front of a letter of a very long word', `${'a'.repeat(80)}e\u0301b`, 81, 'a'.repeat(80)],
+    ['at the end of a text that is shorter', 'one two', 9, 'one two'],
+  ])('is %s', (_, text, at, before) => {
+    expect(text.slice(0, cutAt(text, at))).toBe(before);
   });
 });
 
