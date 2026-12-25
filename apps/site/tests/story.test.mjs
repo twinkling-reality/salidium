@@ -104,6 +104,22 @@ const countFrames = (page) =>
     };
   });
 
+/** Keeps the words that are painted on the stage in this frame, each with its place and its colour. */
+const keepWords = (page) =>
+  page.addInitScript(() => {
+    const write = CanvasRenderingContext2D.prototype.fillText;
+    window.written = [];
+    CanvasRenderingContext2D.prototype.fillText = function (text, x, y) {
+      if (this.canvas.closest(".story-stage")) window.written.push([String(text), x, y, this.fillStyle, this.globalAlpha]);
+      return write.apply(this, arguments);
+    };
+    const clear = CanvasRenderingContext2D.prototype.clearRect;
+    CanvasRenderingContext2D.prototype.clearRect = function () {
+      if (this.canvas.closest(".story-stage")) window.written = [];
+      return clear.apply(this, arguments);
+    };
+  });
+
 /** Half a second without one frame. */
 const rests = (page) =>
   page.waitForFunction(
@@ -343,20 +359,7 @@ story("a finger that scrolls does not take the handle, one that goes sideways do
 });
 
 story("the name under the lens is the file whose code is in it", {
-  prepare: (page) =>
-    page.addInitScript(() => {
-      const write = CanvasRenderingContext2D.prototype.fillText;
-      window.written = [];
-      CanvasRenderingContext2D.prototype.fillText = function (text, x, y) {
-        if (this.canvas.closest(".story-stage")) window.written.push([String(text), x, y]);
-        return write.apply(this, arguments);
-      };
-      const clear = CanvasRenderingContext2D.prototype.clearRect;
-      CanvasRenderingContext2D.prototype.clearRect = function () {
-        if (this.canvas.closest(".story-stage")) window.written = [];
-        return clear.apply(this, arguments);
-      };
-    }).then(() => countFrames(page)),
+  prepare: (page) => keepWords(page).then(() => countFrames(page)),
 }, async (page) => {
   const code = JSON.parse(await readFile(new URL("../app/story/streamCode.json", import.meta.url), "utf8"));
   const linesOf = (name) =>
@@ -393,6 +396,48 @@ story("the name under the lens is the file whose code is in it", {
   assert.deepEqual(wrong, []);
   assert.ok(right > 7, `only ${right} places had code under the lens`);
 });
+
+for (const theme of ["light", "dark"]) {
+  story(`every word of the opened files can be read on their paper, ${theme}`, {
+    prepare: async (page) => {
+      await page.addInitScript((theme) => localStorage.setItem("salidium-site-theme", theme), theme);
+      await keepWords(page);
+      await countFrames(page);
+    },
+  }, async (page) => {
+    await come(page);
+    for (const point of [1.62, 2.2]) {
+      await goTo(page, point);
+      await rests(page);
+      const { words, pale } = await page.evaluate(() => {
+        const rgb = (colour) =>
+          colour[0] === "#"
+            ? [1, 3, 5].map((at) => parseInt(colour.slice(at, at + 2), 16)).concat(1)
+            : [...colour.match(/[\d.]+/g).map(Number), 1].slice(0, 4);
+        const light = (colour) => {
+          const [r, g, b] = colour.map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const g = document.createElement("canvas").getContext("2d");
+        g.fillStyle = getComputedStyle(document.querySelector(".story")).getPropertyValue("--story-paper").trim();
+        const paper = rgb(g.fillStyle).slice(0, 3);
+        const contrast = ([, , , fill, alpha]) => {
+          const [r, green, b, own] = rgb(fill);
+          const seen = [r, green, b].map((v, n) => v * own * alpha + paper[n] * (1 - own * alpha));
+          const [high, low] = [light(seen), light(paper)].sort((a, b) => b - a);
+          return (high + 0.05) / (low + 0.05);
+        };
+        const words = window.written.filter(([text, , , , alpha]) => text.trim() && alpha > 0.02);
+        return {
+          words: words.length,
+          pale: words.filter((word) => contrast(word) < 4.5).map((word) => `${word[0]} ${contrast(word).toFixed(1)}`),
+        };
+      });
+      assert.ok(words > 20, `only ${words} words at ${point}`);
+      assert.deepEqual(pale, [], `too pale at ${point}`);
+    }
+  });
+}
 
 story("nothing runs when nothing moves", { prepare: countFrames }, async (page) => {
   await come(page);

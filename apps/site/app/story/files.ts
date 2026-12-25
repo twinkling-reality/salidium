@@ -140,7 +140,8 @@ export function createFiles(scene: Scene, stream: Stream) {
           const scale = mix(least, zoom, grown);
           const lit = smooth((gathered - 0.62 - ((n * 40 + k) / 230) * 0.3) / 0.1);
           const shown = file.up > 0.5 ? smooth((middle - top + 24) / 26) : 1;
-          const words = smooth((h / zoom - 12) / 9) * smooth((come - 0.9) / 0.1) * smooth((gathered - 0.56) / 0.07) * (key ? 1 : 1 - smooth(poured * 7));
+          // A line is bars or words. It can come to rest at any height, so in between it would be words too pale to read.
+          const words = (h / zoom >= 15 ? 1 : 0) * smooth((come - 0.9) / 0.1) * smooth((gathered - 0.56) / 0.07) * (key ? 1 : 1 - smooth(poured * 7));
           const quieter = n !== SERVICE ? 1 : key ? 1 - smooth(poured * 5) : mix(1, 0.4, focus);
           const indent = line.words[0]?.at ?? 0;
           const left = file.x + gutter + indent * LETTER * (step - scale);
@@ -199,17 +200,17 @@ export function createFiles(scene: Scene, stream: Stream) {
             return;
           }
           if (words <= 0.02) return;
-          const back = n === SERVICE && !key ? mix(1, 0.3, focus) : 1;
+          const back = n === SERVICE && !key ? focus : 0;
           // Not weaker than this, or the small letters could not be read on white.
-          const strength = added ? 1 : 0.62;
+          const strength = added ? mix(1, 0.62, back) : 0.62;
           const page = file === lead ? onPage : 1;
-          if (added && page && file === lead) bands.push({ ...band, alpha: words * shown * page * ((back - 0.3) / 0.7) });
+          if (added && page && file === lead) bands.push({ ...band, alpha: words * shown * page * (1 - back) });
           (file === lead ? over : under).push({
             line,
             x: left,
             y: middle + 0.5,
             scale,
-            alpha: clamp(words * 1.7 - 0.6) * strength * mix(0.55, 1, grown) * shown * back * page,
+            alpha: clamp(words * 1.7 - 0.6) * strength * shown * page,
             mark: added || removed ? (file.x - left) / scale + 1 : null,
           });
         });

@@ -119,7 +119,7 @@ export function createStream(scene: Scene) {
         for (const { at, text, strength } of words) {
           const from = start + at * LETTER;
           if (at >= longest || from > lens.column + reach || from + text.length * LETTER < lens.column - reach) continue;
-          const alpha = faint ? 0.62 : strength > 0.3 ? 1 : 0.8;
+          const alpha = faint ? 0.66 : strength > 0.3 ? 1 : 0.8;
           seen.push({ x: from, y: rowY, text: text.slice(0, longest - at), alpha });
         }
       };
