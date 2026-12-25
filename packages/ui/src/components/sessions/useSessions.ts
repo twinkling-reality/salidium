@@ -83,6 +83,15 @@ function take(changed: Told, ids?: readonly string[]): void {
   });
 }
 
+/** What was deleted is no longer among what the search found. */
+function forget(isGone: (hit: Found['hits'][number]) => boolean): void {
+  const { found } = useList.getState();
+  const hits = found?.all.hits.filter((hit) => !isGone(hit));
+  if (!found || !hits || hits.length === found.all.hits.length) return;
+  const of = found.all.of - (found.all.hits.length - hits.length);
+  useList.setState({ found: { ...found, all: { ...found.all, of, hits } } });
+}
+
 /** Lines of the stream are gathered so long. Many can come at once, for example while old sessions are read. */
 const GATHER = 50;
 /** After an answer that is not the last word, the next question comes so much later. */
@@ -146,6 +155,7 @@ export function followLines(
         if (one && !sessions[id] && (lastOf(one) ?? '') < (lastOf(oldest) ?? '')) told.delete(id);
     order();
     take(told);
+    forget(({ id }) => told.has(id) && !told.get(id));
     told = new Map();
   };
   const tell = (id: string, one: SessionSummary | undefined) => {
@@ -178,7 +188,14 @@ export function followLines(
       order();
       take(new Map([...lines.sessions.map((one) => [one.id, one] as const), ...since]), lines.ids);
       const { waiting, total, ids } = lines;
-      useList.setState({ waiting, hidden: Math.max(0, total - ids.length) });
+      const hidden = Math.max(0, total - ids.length);
+      useList.setState({ waiting, hidden });
+      // The list leaves out only older ones. A newer one that it does not name is gone.
+      const { sessions, sessionOrder } = useAppStore.getState();
+      const oldest = sessions[sessionOrder.at(-1) ?? ''];
+      const least = (hidden > 0 && oldest && lastOf(oldest)) || '';
+      const there = new Set([...ids, ...sessionOrder]);
+      forget(({ id, last = '' }) => !there.has(id) && (hidden === 0 || last > least));
     }
     backAt = 0;
     useAppStore.getState().setDaemonError(undefined);

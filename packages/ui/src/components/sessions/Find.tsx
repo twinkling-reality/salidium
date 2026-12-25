@@ -25,13 +25,15 @@ const joined = (before: Found, one: Found): Found => ({
 
 /** Asks until all sessions are searched. What is found shows from the first answer on. */
 async function searchAll(client: PageClient, word: string, signal: AbortSignal): Promise<void> {
-  let all: Found | undefined;
+  let next: string | undefined;
   do {
-    const one = await client.find(word, all?.next, signal);
+    const one = await client.find(word, next, signal);
     if (signal.aborted) return;
-    all = all ? joined(all, one) : one;
-    useList.setState({ found: { of: word, all } });
-  } while (all.next !== undefined);
+    // What was deleted since the answer before is no longer in it.
+    const before = next === undefined ? undefined : useList.getState().found?.all;
+    useList.setState({ found: { of: word, all: before ? joined(before, one) : one } });
+    next = one.next;
+  } while (next !== undefined);
 }
 
 /**

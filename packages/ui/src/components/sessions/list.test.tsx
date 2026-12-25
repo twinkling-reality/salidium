@@ -68,9 +68,11 @@ async function open(
       this.tell({ type: 'session', summary: session });
     },
     remove(id: string) {
-      held.delete(id);
+      this.forget(id);
       this.tell({ type: 'sessionRemoved', id });
     },
+    /** Without a word to the stream. */
+    forget: (id: string) => held.delete(id),
     /** The connection breaks. The browser comes back by itself. */
     drop: () => stream?.close(),
   };
@@ -901,6 +903,56 @@ describe('the search in all sessions', () => {
     for (const part of ['Round the tide table', 'harbor', say.clock(last)])
       expect(row).toContain(part);
   });
+
+  it('shows no session any more that was deleted since it was found', async () => {
+    const [one, two] = [passed.page.id, failed.page.id];
+    const older = { title: 'Round the tide table', last: '2025-03-04T09:00:00.000Z' };
+    let goOn: (rest: Found) => void = () => undefined;
+    const page = await open(summaries, {
+      total: 900,
+      find: (_, after) =>
+        after
+          ? new Promise<Found>((done) => {
+              goOn = done;
+            })
+          : found([hit(one), hit(two), hit('older', older)], { of: 250, next: 'x' }),
+    });
+    await type('cent');
+    await page.until(() => page.html().includes('data-session="older"'));
+    // Another window deletes them, one of the list and one that it leaves out.
+    await act(async () => page.daemon.remove(one));
+    await act(async () => page.daemon.remove('older'));
+    await page.until(() => !page.html().includes('data-session="older"'));
+    const ids = () => groupsOf(page.html()).flatMap(([, list]) => list);
+    expect(ids()).toEqual([two]);
+    // Nor does the rest of the search bring them back.
+    await act(async () => goOn(found([hit('oldest', { last: older.last })], { of: 650 })));
+    await page.until(() => page.html().includes('data-session="oldest"'));
+    expect(ids()).toEqual([two, 'oldest']);
+    expect(textOf(page.html())).toContain(say.found(found([hit(two), hit('oldest')], { of: 898 })));
+  });
+
+  it.each([0, 400])(
+    'finds none that was deleted while the connection was gone, with %s left out',
+    async (left) => {
+      const [one, two] = [passed.page.id, failed.page.id];
+      const answer = found([hit(one, { last: EXAMPLE_NOW }), hit(two), hit('older')]);
+      const page = await open([exampleSummary(passed), exampleSummary(failed)], {
+        total: 2 + left,
+        find: () => answer,
+      });
+      await type('cent');
+      await page.until(() => page.html().includes('data-session="older"'));
+      page.daemon.drop();
+      page.daemon.forget(one);
+      page.daemon.total = 1 + left;
+      await page.until(() => !useAppStore.getState().sessions[one]);
+      // Of an older one the list cannot know, as long as it leaves some out.
+      expect(groupsOf(page.html()).flatMap(([, list]) => list)).toEqual(
+        left ? [two, 'older'] : [two],
+      );
+    },
+  );
 
   it('marks the word in a title that holds it, and does not repeat the title', async () => {
     const title = 'Round the tide table';
