@@ -24,13 +24,6 @@ import { withCredentialLock } from './credentialLock.ts';
  */
 export const CONSUMER_CREDENTIALS_FILE = 'consumer-credentials.json';
 const TOKEN_PREFIX = 'salidium_consumer_';
-const SHORT_TOKEN_PREFIX = 'salc_';
-export const TOKEN_PATTERN = /^(?:salidium_consumer|salc)_([0-9a-f]{12})_([0-9a-f]{64})$/;
-
-export interface CreateConsumerCredentialOptions {
-  prefix?: 'salidium_consumer' | 'salc';
-  now?: Date;
-}
 
 /** Enough for every tool a person could reasonably run, and a bound on what a mistake can create. */
 export const MAX_CONSUMER_CREDENTIALS = 32;
@@ -112,12 +105,8 @@ export function listConsumerCredentials(home: string): ConsumerCredential[] {
 export function createConsumerCredential(
   home: string,
   label: string,
-  nowOrOptions: Date | CreateConsumerCredentialOptions = new Date(),
-  maybeOptions?: CreateConsumerCredentialOptions,
+  now: Date = new Date(),
 ): { credential: ConsumerCredential; token: string } {
-  const now = nowOrOptions instanceof Date ? nowOrOptions : (nowOrOptions.now ?? new Date());
-  const options = nowOrOptions instanceof Date ? maybeOptions : nowOrOptions;
-  const prefix = options?.prefix === 'salc' ? SHORT_TOKEN_PREFIX : TOKEN_PREFIX;
   const parsedLabel = CredentialLabelSchema.parse(label);
   return withCredentialLock(home, () => {
     const file = readCredentialFile(home);
@@ -140,7 +129,7 @@ export function createConsumerCredential(
       version: 1,
       credentials: [...file.credentials, stored],
     } satisfies CredentialFile);
-    return { credential: publicView(stored), token: `${prefix}${id}_${secret}` };
+    return { credential: publicView(stored), token: `${TOKEN_PREFIX}${id}_${secret}` };
   });
 }
 
@@ -202,10 +191,8 @@ export class ConsumerCredentialVerifier {
   /** The credential a presented token belongs to, or undefined. Constant time in the secret. */
   verify(token: string): ConsumerCredential | undefined {
     if (!CONSUMER_TOKEN_PATTERN.test(token)) return undefined;
-    const match = TOKEN_PATTERN.exec(token);
-    const id = match?.[1];
-    const secret = match?.[2];
-    if (!id || !secret) return undefined;
+    const id = token.slice(TOKEN_PREFIX.length, TOKEN_PREFIX.length + 12);
+    const secret = token.slice(TOKEN_PREFIX.length + 13);
     this.refresh();
     const stored = this.credentials.find((credential) => credential.id === id);
     if (!stored) return undefined;

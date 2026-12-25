@@ -235,6 +235,15 @@ describe('owner token storage', () => {
     expect(second.hash).toBe('#/s/claude-code%3Aabc');
   });
 
+  it.each([
+    ['#/explore&token=', '#/explore'],
+    ['#/explore?repoId=0123456789abcdef&token=', '#/explore?repoId=0123456789abcdef'],
+  ])('signs in from %s and leaves the rest of the address', (address, left) => {
+    const tab = openTab(memoryStorage(), `${address}${TOKEN}`);
+    expect(resolveToken()).toBe(TOKEN);
+    expect(tab.hash).toBe(left);
+  });
+
   it('keeps a pasted token for the other tabs too, and forgets it everywhere at once', () => {
     const origin = memoryStorage();
     openTab(origin, '');

@@ -96,8 +96,9 @@ the active login service if the compiler is unavailable; install Xcode Command L
 in that case. Re-run `salidium service install` after upgrading Salidium to replace the stable copy.
 The service starts with the Node.js of that installation. If you remove that Node.js, for example an
 old version in nvm, Salidium cannot start any more after the next login; `salidium status`,
-`salidium service status` and `salidium doctor` then say so, and `npx salidium service install`
-repairs it. What your agents did in the meantime is read at that start, if it was in the last 7 days.
+`salidium service status`, `salidium doctor` and the menu then say so, and
+`npx salidium service install` repairs it. What your agents did in the meantime is read at that
+start, if it was in the last 7 days.
 LaunchAgent files contain only executable and state-directory paths, never the daemon bearer token.
 Supported `SALIDIUM_*` environment overrides that are present during installation are copied into
 the private LaunchAgent so login startup has the same policy; re-run installation after changing an
@@ -460,6 +461,9 @@ that wrote it, for example `qwen3.6:35b-a3b-nvfp4 · Ollama`.
 - `OLLAMA_HOST` may move the port, and is accepted only when it names a loopback address:
   `127.0.0.1`, `::1`, or `localhost`, which Salidium reads as `127.0.0.1` without consulting a name
   server. Any other value, including `0.0.0.0`, is refused, the panel says why, and nothing is called.
+  The always-on service copies an accepted value when it is installed; re-run
+  `salidium service install` after changing it. A refused value is not copied, so the service uses
+  the usual port.
 - A redirect is refused rather than followed. A reply over the same 128 KB ceiling the CLI routes have
   is cut off and recorded as a failure, and the call shares their two-at-a-time limit, timeout, and
   cancellation.
@@ -543,7 +547,9 @@ Since contract version 1.1 it also says which commit the session started from an
 its latest turn, and which Git working tree holds each changed file, including a worktree outside
 the directory the session started in. Salidium reads that from Git's own files while the change
 happens, without running git or reading file contents, and only when Git observation is on. It does
-not carry your prompts, the agent's full messages, command lines, command output, or raw records.
+not carry your prompts, the agent's full messages, command output, or raw records. Of command lines
+it carries only two things: the piece that a warning is about, such as `rm -rf dist`, and, while the
+agent waits for your permission, the step it wants to run.
 
 While Salidium runs, the tool finds it through `~/.salidium/consumer.json`, which contains no
 secret. That file also lists the agents this Salidium watches, so the tool knows which sessions it

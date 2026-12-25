@@ -64,6 +64,7 @@ import {
   salidiumHome,
   sayPauseGoesOn,
   setCollectionState,
+  stillBusy,
   stopDaemon,
   uiUrl,
   VERSION,
@@ -412,11 +413,13 @@ async function main(argv: string[]): Promise<number> {
       process.stdout.write(
         stopped === undefined
           ? 'daemon is not running\n'
-          : !stopped.signaled
-            ? `daemon pid ${stopped.pid} was not signaled; stale PID or unresponsive daemon\n`
-            : stopped.exited
-              ? `stopped daemon (pid ${stopped.pid})\n`
-              : `daemon (pid ${stopped.pid}) was asked to stop and is still running\n`,
+          : stopped.busy
+            ? `${stillBusy(stopped.pid)}.\n`
+            : !stopped.signaled
+              ? `daemon pid ${stopped.pid} was not signaled; stale PID or unresponsive daemon\n`
+              : stopped.exited
+                ? `stopped daemon (pid ${stopped.pid})\n`
+                : `daemon (pid ${stopped.pid}) was asked to stop and is still running\n`,
       );
       const storedMode = readSettings(salidiumHome).explainerCadence;
       if (storedMode !== 'off') {
@@ -479,7 +482,9 @@ async function main(argv: string[]): Promise<number> {
       const stopped = await stopDaemon();
       if (stopped && !stopped.signaled) {
         process.stderr.write(
-          `daemon pid ${stopped.pid} was not signaled; stale PID or unresponsive daemon; not starting a replacement\n`,
+          stopped.busy
+            ? `${stillBusy(stopped.pid)}.\n`
+            : `daemon pid ${stopped.pid} was not signaled; stale PID or unresponsive daemon; not starting a replacement\n`,
         );
         return 1;
       }

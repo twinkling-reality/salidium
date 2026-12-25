@@ -7,6 +7,8 @@ private struct Configuration {
     let home: String
     let node: String
     let cli: String
+    /// What the commands say when that Node.js is gone. The installation wrote it down for this menu.
+    let nodeGone: String
 
     static func parse(_ arguments: [String]) -> Configuration? {
         var values: [String: String] = [:]
@@ -22,8 +24,9 @@ private struct Configuration {
         }
         guard let home = values["--home"],
               let node = values["--node"],
-              let cli = values["--cli"] else { return nil }
-        return Configuration(home: home, node: node, cli: cli)
+              let cli = values["--cli"],
+              let nodeGone = values["--node-gone"] else { return nil }
+        return Configuration(home: home, node: node, cli: cli, nodeGone: nodeGone)
     }
 }
 
@@ -108,6 +111,11 @@ private struct Provider {
         if trust == "modified" { return "changed since approval" }
         return nil
     }
+}
+
+/// Whether a command has ended for the reader, shared by the ways it can end.
+private final class Ending {
+    var reached = false
 }
 
 private struct Alert {
@@ -239,6 +247,8 @@ private final class AppDelegate: NSObject,
      * pulse answers whether it is still going, without one.
      */
     private var runningAction: String?
+    /// Counts the commands with a label, so that an earlier one does not take the label of a later one.
+    private var labelledCommands = 0
     private var pulseTimer: Timer?
     private var pulsePhase = 0
     /*
@@ -250,6 +260,13 @@ private final class AppDelegate: NSObject,
      * by the daemon turning up, both of which make it no longer true.
      */
     private var lastFailure: String?
+    /*
+     * The Node.js that every command here and every start needs was removed, as nvm does it.
+     *
+     * Looked at with every refresh and not only after a click: Salidium goes on until the next
+     * login, and a person who reads it before then loses nothing.
+     */
+    private var nodeGone = false
 
     init(configuration: Configuration) {
         self.configuration = configuration
@@ -300,10 +317,12 @@ private final class AppDelegate: NSObject,
         let configuration = self.configuration
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let next = Self.readSnapshot(configuration: configuration)
+            let nodeGone = Self.nodeIsGone(configuration)
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.snapshot = next
-                if next.pid != nil { self.lastFailure = nil }
+                if next.pid != nil || (self.nodeGone && !nodeGone) { self.lastFailure = nil }
+                self.nodeGone = nodeGone
                 if let nextEndpoint = next.endpoint,
                    let currentEndpoint = self.activeEndpoint,
                    nextEndpoint != currentEndpoint,
@@ -316,6 +335,13 @@ private final class AppDelegate: NSObject,
                 self.rebuildMenu()
             }
         }
+    }
+
+    /// The question of `isGone` in `macosService.ts`. A path that cannot be looked at is not called gone.
+    private static func nodeIsGone(_ configuration: Configuration) -> Bool {
+        var info = stat()
+        if stat(configuration.node, &info) == 0 { return (info.st_mode & S_IFMT) != S_IFREG }
+        return errno == ENOENT || errno == ENOTDIR
     }
 
     private static func readEndpoint(configuration: Configuration) -> DaemonEndpoint? {
@@ -472,6 +498,31 @@ private final class AppDelegate: NSObject,
     }
 
     /*
+     * A reason in as many rows as it needs, and every sentence on a row of its own.
+     *
+     * A refused start used to be cut to one row. The end of such a reason is where it says what to
+     * do, so the cut took the only part a reader needs.
+     */
+    private static func rows(_ value: String) -> [String] {
+        let limit = 88
+        let most = 6
+        var rows: [String] = []
+        for sentence in value.replacingOccurrences(of: ". ", with: ".\n").split(separator: "\n") {
+            var row = ""
+            for word in sentence.split(separator: " ") {
+                if !row.isEmpty && row.count + 1 + word.count > limit {
+                    rows.append(row)
+                    row = ""
+                }
+                row += row.isEmpty ? String(word) : " \(word)"
+            }
+            if !row.isEmpty { rows.append(row) }
+        }
+        guard rows.count > most else { return rows }
+        return rows.prefix(most - 1) + [rows[most - 1] + "…"]
+    }
+
+    /*
      * The first sentence of an alert detail, because the daemon writes these as a claim followed
      * by its consequence and the claim is what a menu has room for.
      */
@@ -531,13 +582,14 @@ private final class AppDelegate: NSObject,
          * drains it. What a reader wants to know here is whether they have lost anything.
          */
         if snapshot.pid == nil {
+            // The refusal outranks the reassurance: a reader who just tried to start it is not
+            // asking what happens to new work, they are asking why nothing happened.
+            let refusal = nodeGone ? configuration.nodeGone : lastFailure
             return Situation(
                 headline: "Not running",
-                // The refusal outranks the reassurance: a reader who just tried to start it is not
-                // asking what happens to new work, they are asking why nothing happened.
-                detail: lastFailure ?? "New work waits to be stored until you start it.",
-                tone: lastFailure == nil ? .offline : .critical,
-                explain: lastFailure != nil)
+                detail: refusal ?? "New work waits to be stored until you start it.",
+                tone: refusal == nil ? .offline : .critical,
+                explain: refusal != nil)
         }
         if let critical = snapshot.alerts.first(where: { $0.severity == "critical" }) {
             return Situation(headline: critical.title, detail: Self.leadSentence(critical.detail),
@@ -561,6 +613,15 @@ private final class AppDelegate: NSObject,
                 detail: "Reports for \(broken.count == 1 ? "it" : "them") will be incomplete.",
                 tone: .critical,
                 explain: true)
+        }
+        /*
+         * Below what makes a report incomplete now, because Salidium still records. Above a pause,
+         * because Resume needs the same Node.js.
+         */
+        if nodeGone {
+            return Situation(headline: "Always-on mode needs a repair",
+                             detail: configuration.nodeGone,
+                             tone: .attention)
         }
         /*
          * A pause the user asked for is not something to explain back to them, so it keeps the
@@ -601,7 +662,7 @@ private final class AppDelegate: NSObject,
          * reason. The status sentence takes the emphasis it was using.
          */
         addLabel(situation.headline, emphasized: true)
-        if let detail = situation.detail { addLabel(detail, secondary: true) }
+        for row in Self.rows(situation.detail ?? "") { addLabel(row, secondary: true) }
         if runningAction == nil, let maintenance = snapshot.maintenance {
             addLabel("Maintenance · \(maintenance)")
         }
@@ -934,15 +995,43 @@ private final class AppDelegate: NSObject,
         menu.addItem(item)
     }
 
+    /// `limit` is for a command whose wait has an end of its own: past it, something hangs.
     private func runCLI(_ arguments: [String],
                         label: String? = nil,
                         failed: String? = nil,
+                        limit: TimeInterval? = nil,
                         refreshAfter: Bool = true) {
+        let attempt = "Salidium could not \(failed ?? "complete that command")"
+        let words = arguments.filter { $0 != "--quiet" }.joined(separator: " ")
+        let byHand = "Run `npx salidium \(words)` in a terminal to see why."
         lastFailure = nil
         if let label = label {
+            labelledCommands += 1
             runningAction = label
             startPulse()
             rebuildMenu()
+        }
+        let command = labelledCommands
+        /*
+         * Every end of a command comes through here, on the main thread, and only the first counts.
+         *
+         * A command that could not even be started had no end at all: the menu said "Starting…" and
+         * pulsed until the next login. The menu is rebuilt before the alert, which waits for a click.
+         */
+        let ending = Ending()
+        let end: (String?) -> Void = { [weak self] reason in
+            guard let self = self, !ending.reached else { return }
+            ending.reached = true
+            if label != nil && self.labelledCommands == command {
+                self.runningAction = nil
+                self.stopPulse()
+            }
+            if let reason = reason {
+                self.lastFailure = reason
+                self.rebuildMenu()
+                self.showError(attempt, detail: reason)
+            }
+            self.refresh()
         }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: configuration.node)
@@ -955,23 +1044,16 @@ private final class AppDelegate: NSObject,
         let errorPipe = Pipe()
         process.standardError = errorPipe
         if refreshAfter {
-            process.terminationHandler = { [weak self] finished in
+            process.terminationHandler = { finished in
                 let data = errorPipe.fileHandleForReading.readDataToEndOfFile()
                 let detail = String(data: data, encoding: .utf8)?
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let status = finished.terminationStatus
+                let reason = detail.isEmpty
+                    ? "The command exited with status \(status). \(byHand)"
+                    : detail
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                    guard let self = self else { return }
-                    self.runningAction = nil
-                    self.stopPulse()
-                    if finished.terminationStatus != 0 {
-                        let reason = detail?.isEmpty == false
-                            ? detail!
-                            : "The command exited with status \(finished.terminationStatus)."
-                        self.lastFailure = Self.shortLabel(reason)
-                        self.showError("Salidium could not \(failed ?? "complete that command")",
-                                       detail: reason)
-                    }
-                    self.refresh()
+                    end(status == 0 ? nil : reason)
                 }
             }
         } else {
@@ -980,7 +1062,18 @@ private final class AppDelegate: NSObject,
         do {
             try process.run()
         } catch {
-            showError("Salidium could not run that command", detail: error.localizedDescription)
+            nodeGone = Self.nodeIsGone(configuration)
+            end(nodeGone
+                ? configuration.nodeGone
+                : "macOS could not run \(configuration.node): \(error.localizedDescription) `npx salidium service install` sets always-on mode up again.")
+            return
+        }
+        if let limit = limit {
+            DispatchQueue.main.asyncAfter(deadline: .now() + limit) {
+                guard !ending.reached else { return }
+                process.terminate()
+                end("It did not come up within \(Int(limit)) seconds. \(byHand)")
+            }
         }
     }
 
@@ -1273,7 +1366,7 @@ private final class AppDelegate: NSObject,
     @objc private func openStorage() { openNativeWindow(target: .storage) }
     @objc private func openOperations() { openNativeWindow(target: .operations) }
     @objc private func openInBrowser() { runCLI(WindowTarget.root.cliArguments) }
-    @objc private func startSalidium() { runCLI(["start"], label: "Starting", failed: "start") }
+    @objc private func startSalidium() { runCLI(["start"], label: "Starting", failed: "start", limit: 90) }
     @objc private func pauseCollection() { runCLI(["pause", "--quiet"], label: "Pausing", failed: "pause recording") }
     @objc private func resumeCollection() { runCLI(["resume", "--quiet"], label: "Resuming", failed: "resume recording") }
     @objc private func drainQueue() { runCLI(["maintenance", "drain", "--quiet"], label: "Storing waiting work", failed: "store the waiting work") }
@@ -1357,7 +1450,9 @@ private final class AppDelegate: NSObject,
         guard let resolvedUrl = payload?["url"] as? String, !resolvedUrl.isEmpty else {
             showError("Salidium could not pair a device",
                       detail: payload?["message"] as? String
-                          ?? "Start Salidium first, then try pairing again.")
+                          ?? (Self.nodeIsGone(configuration)
+                              ? configuration.nodeGone
+                              : "Start Salidium first, then try pairing again."))
             return
         }
         let encrypted = payload?["encrypted"] as? Bool ?? false
@@ -1405,12 +1500,12 @@ private final class AppDelegate: NSObject,
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         releaseWindow()
-        runCLI(["service", "disable"], refreshAfter: false)
+        runCLI(["service", "disable"], failed: "turn off always-on mode", refreshAfter: false)
     }
 }
 
 guard let configuration = Configuration.parse(CommandLine.arguments) else {
-    FileHandle.standardError.write(Data("usage: salidium-menubar --home PATH --node PATH --cli PATH\n".utf8))
+    FileHandle.standardError.write(Data("usage: salidium-menubar --home PATH --node PATH --cli PATH --node-gone TEXT\n".utf8))
     exit(2)
 }
 

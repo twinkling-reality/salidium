@@ -3,7 +3,6 @@ import {
   CONSUMER_CONTRACT,
   ConsumerDiscoverySchema,
   ConsumerErrorSchema,
-  ExecutionBriefDocumentSchema,
   FeedMessageSchema,
   SessionListSchema,
   SessionLookupSchema,
@@ -14,7 +13,6 @@ import {
 export const CONSUMER_DOCUMENTS = {
   'consumer-discovery': ConsumerDiscoverySchema,
   'consumer-error': ConsumerErrorSchema,
-  'execution-brief': ExecutionBriefDocumentSchema,
   'session-feed': FeedMessageSchema,
   'session-list': SessionListSchema,
   'session-lookup': SessionLookupSchema,

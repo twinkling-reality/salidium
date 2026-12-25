@@ -8,14 +8,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { connect as connectTls } from 'node:tls';
-import { parseExecutionBrief } from '@salidium/consumer-contract';
 import { applyEvent, createInitialState, type RunState, summarizeSession } from '@salidium/core';
 import { EventBuilder } from '@salidium/core/testing';
 import type { SessionSummary } from '@salidium/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ConsumerCredentialVerifier, createConsumerCredential } from '../consumer/credentials.ts';
-import { consumerDiscovery } from '../consumer/discovery.ts';
-import { createConsumerRoutes } from '../consumer/routes.ts';
 import type { HookIngress } from '../ingest/hookIngress.ts';
 import { createLogger } from '../logging/logger.ts';
 import { createHttpServer, isAllowedHostAuthority } from '../server/httpServer.ts';
@@ -128,7 +124,7 @@ function buildFixtureSession(at: number): { state: RunState; summary: SessionSum
   return { state, summary };
 }
 
-describe('Companion subsystem, HTTP/HTTPS least-privilege realm, QR encoder, and Consumer brief route', () => {
+describe('Companion subsystem, HTTP/HTTPS least-privilege realm, and QR encoder', () => {
   const tempDirs: string[] = [];
 
   function makeTempDir(prefix = 'salidium-companion-'): string {
@@ -294,8 +290,8 @@ describe('Companion subsystem, HTTP/HTTPS least-privilege realm, QR encoder, and
     });
   });
 
-  describe('HTTP server companion-readonly enforcement, HTTPS TLS mode, and consumer brief route', () => {
-    it('allows read-only GET routes with salv_ token and returns 403 Forbidden on mutating / hooks / consumer routes', async () => {
+  describe('HTTP server companion-readonly enforcement and HTTPS TLS mode', () => {
+    it('allows read-only GET routes with salv_ token and returns 403 Forbidden on mutating / hooks routes', async () => {
       const dataDir = makeTempDir();
       const log = createLogger('silent');
       const clock = Date.parse('2026-11-07T18:10:00.000Z');
@@ -336,30 +332,6 @@ describe('Companion subsystem, HTTP/HTTPS least-privilege realm, QR encoder, and
         allowedHosts: ['ipad-test.local', 'box.tailnet.ts.net'],
       });
 
-      const consumerVerifier = new ConsumerCredentialVerifier(dataDir);
-      const stdConsumer = createConsumerCredential(dataDir, 'ci-std');
-      const salcConsumer = createConsumerCredential(dataDir, 'ci-salc', { prefix: 'salc' });
-      expect(salcConsumer.token.startsWith('salc_')).toBe(true);
-
-      let port = 47822;
-      const consumerRoutes = createConsumerRoutes({
-        registry,
-        credentials: consumerVerifier,
-        discovery: () =>
-          consumerDiscovery({
-            port,
-            providers: ['claude-code'],
-            experimental: [],
-            pid: process.pid,
-            instanceId: '0123456789abcdef0123456789abcdef',
-            startedAt: '2026-11-07T18:00:00.000Z',
-            version: '0.1.0',
-            now: clock,
-          }),
-        now: () => clock,
-        log,
-      });
-
       const ownerToken = 'owner_secret_token_123456';
       const shared = {
         registry,
@@ -376,7 +348,6 @@ describe('Companion subsystem, HTTP/HTTPS least-privilege realm, QR encoder, and
         companionAuth: companionVerifier,
         log,
       };
-      const local = createHttpServer({ ...shared, port: () => port, consumer: consumerRoutes });
       let companionPort = 0;
       const server = createHttpServer({
         ...shared,
@@ -384,13 +355,10 @@ describe('Companion subsystem, HTTP/HTTPS least-privilege realm, QR encoder, and
         companion: { config: () => companionConfig },
       });
 
-      await new Promise<void>((resolve) => local.listen(0, '127.0.0.1', resolve));
-      port = (local.address() as AddressInfo).port;
       await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
       companionPort = (server.address() as AddressInfo).port;
 
       try {
-        const localUrl = `http://127.0.0.1:${port}`;
         const baseUrl = `http://127.0.0.1:${companionPort}`;
         const companionHeaders = {
           Authorization: `Bearer ${companionCred.token}`,
@@ -484,35 +452,8 @@ describe('Companion subsystem, HTTP/HTTPS least-privilege realm, QR encoder, and
           body: JSON.stringify({ session_id: 'x' }),
         });
         expect(hookRes.status).toBe(403);
-
-        // 8. Consumer brief route works with both salidium_consumer_ and salc_ tokens
-        for (const token of [stdConsumer.token, salcConsumer.token]) {
-          const execBriefRes = await fetch(
-            `${localUrl}/consumer/v1/executions/claude-code/sess-companion-1/brief?delta=last-pass&steer=1`,
-            {
-              headers: { Authorization: `Bearer ${token}` },
-            },
-          );
-          expect(execBriefRes.status).toBe(200);
-          const execBriefDoc = parseExecutionBrief(await execBriefRes.json());
-          expect(execBriefDoc.format).toBe('salidium.execution-brief');
-          expect(execBriefDoc.contract).toEqual({
-            name: 'salidium.consumer',
-            major: 1,
-            minor: 2,
-          });
-          expect(execBriefDoc.execution.provider).toBe('claude-code');
-          expect(execBriefDoc.execution.sessionId).toBe('sess-companion-1');
-          expect(execBriefDoc.execution.status).toBe('ended');
-          expect(execBriefDoc.brief).toBeDefined();
-          expect(execBriefDoc.delta).not.toBeNull();
-          expect(execBriefDoc.viewMatch).not.toBeNull();
-          expect(execBriefDoc.steeringBrief).not.toBeNull();
-        }
       } finally {
-        consumerRoutes.close();
         await new Promise<void>((resolve) => server.close(() => resolve()));
-        await new Promise<void>((resolve) => local.close(() => resolve()));
       }
     });
 

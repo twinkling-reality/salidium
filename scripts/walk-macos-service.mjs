@@ -39,6 +39,7 @@ const DAEMON = 'com.salidium.daemon';
 const MENU = 'com.salidium.menubar';
 const REAL_LAUNCHCTL = '/bin/launchctl';
 const REAL_TOOLS = [REAL_LAUNCHCTL, '/usr/bin/swiftc'];
+const REAL_OSASCRIPT = '/usr/bin/osascript';
 
 const { values: options } = parseArgs({
   options: {
@@ -47,6 +48,7 @@ const { values: options } = parseArgs({
     out: { type: 'string' },
     home: { type: 'string', default: homedir() },
     launchctl: { type: 'string', default: REAL_LAUNCHCTL },
+    osascript: { type: 'string', default: REAL_OSASCRIPT },
     // For a machine where the usual port is taken.
     port: { type: 'string' },
     walks: { type: 'string', default: 'person,name,node' },
@@ -639,6 +641,198 @@ function picture(name) {
   if (code !== 0 || !existsSync(path)) say('(no picture of the screen here)');
 }
 
+/*
+ * One look at the menu bar or one click there, as a person who uses it with a screen reader does it.
+ *
+ * It runs inside osascript and gets its order as JSON, so it must not use anything of this file. A
+ * click on something that opens a menu or a dialog comes back late or with an error, because the
+ * program is busy with what it opened. Whether it worked is therefore seen afterwards.
+ */
+function inSystemEvents(argv) {
+  const order = JSON.parse(argv[0]);
+  const events = Application('System Events');
+  const program = events.processes.whose({ unixId: order.pid })()[0];
+  if (!program) throw new Error(`System Events does not see process ${order.pid}`);
+  const attempt = (ask) => {
+    try {
+      return ask();
+    } catch {
+      return null;
+    }
+  };
+  const within = (seconds, ask) => {
+    for (let tries = 0; tries < seconds * 4; tries++) {
+      const answer = attempt(ask);
+      if (answer) return answer;
+      delay(0.25);
+    }
+    return null;
+  };
+  const bars = program.menuBars().map((bar) =>
+    bar.menuBarItems().map((item) => ({
+      item,
+      name: attempt(() => item.name()),
+      kind: attempt(() => item.subrole()),
+    })),
+  );
+  const all = bars.flat();
+  const mark = all.find(({ kind }) => kind === 'AXMenuExtra') ?? bars.at(-1)?.[0];
+  const elements = (parent, depth) =>
+    depth === 0
+      ? []
+      : (attempt(() => parent.uiElements()) ?? []).flatMap((element) => [
+          element,
+          ...elements(element, depth - 1),
+        ]);
+  const dialog = () => {
+    const found = (attempt(() => program.windows()) ?? []).flatMap((window) => elements(window, 6));
+    const role = (element) => attempt(() => element.role());
+    const buttons = found.filter((element) => role(element) === 'AXButton');
+    return {
+      texts: found
+        .filter((element) => role(element) === 'AXStaticText')
+        .map((element) => attempt(() => element.value())),
+      buttons: buttons.map((button) => attempt(() => button.name())),
+      press: (name) => buttons.find((button) => attempt(() => button.name()) === name)?.click(),
+    };
+  };
+
+  if (order.do === 'find')
+    return JSON.stringify(bars.map((bar) => bar.map(({ name, kind }) => [name, kind])));
+  if (order.do === 'dialog') return JSON.stringify(dialog());
+  if (order.do === 'press') {
+    attempt(() => dialog().press(order.name));
+    return 'null';
+  }
+  if (!mark) throw new Error('System Events sees no menu bar item of this process');
+  const rows = () => {
+    const names = mark.item.menus[0].menuItems.name();
+    return names.length > 0 ? names : null;
+  };
+  if (order.do === 'open') {
+    if (!attempt(rows)) attempt(() => mark.item.click());
+    return JSON.stringify(within(10, rows));
+  }
+  if (order.do === 'close') attempt(() => events.keyCode(53));
+  if (order.do === 'choose') attempt(() => mark.item.menus[0].menuItems.byName(order.name).click());
+  return 'null';
+}
+
+/** The menu of Salidium, or nothing where a script may not look at it. */
+class Menu {
+  static of() {
+    if (!thrownAway && options.osascript === REAL_OSASCRIPT) {
+      say('(No look at the menu here: that is for a Mac that is thrown away.)');
+      return undefined;
+    }
+    const menu = new Menu();
+    try {
+      say(`The menu bar as System Events sees it: ${JSON.stringify(menu.ask({ do: 'find' }))}`);
+      return menu;
+    } catch (error) {
+      noticed(
+        `this Mac does not let a script into the menu, so no click was tried: ${error.message}`,
+      );
+      return undefined;
+    }
+  }
+  constructor() {
+    this.script = join(lab, 'menu.js');
+    // osascript calls the function of this name.
+    writeFileSync(
+      this.script,
+      `${inSystemEvents}\nfunction run(argv) {\n  return inSystemEvents(argv);\n}\n`,
+    );
+  }
+  ask(order) {
+    const { pid } = item(MENU);
+    const args = ['-l', 'JavaScript', this.script, JSON.stringify({ ...order, pid })];
+    const { code, text, stdout } = sh(options.osascript, args, { timeout: 120_000 });
+    if (code !== 0) throw new Error(text.trim());
+    return JSON.parse(stdout);
+  }
+  /** Opens the menu, reads its rows and closes it again. */
+  read(name) {
+    const rows = this.ask({ do: 'open' });
+    if (name) picture(name);
+    this.ask({ do: 'close' });
+    return (rows ?? []).filter(Boolean);
+  }
+  /** Asks again and again. A menu that is built anew at that moment has no rows for a blink. */
+  patiently(seconds, look) {
+    return until(seconds, () => {
+      try {
+        return look();
+      } catch (error) {
+        this.trouble = error.message;
+        return undefined;
+      }
+    });
+  }
+  /** Waits for words in the menu. The rows of a long sentence belong together. */
+  async says(seconds, words, name) {
+    let rows = [];
+    this.trouble = '';
+    const found = await this.patiently(seconds, () => {
+      rows = this.read();
+      return rows.join(' ').includes(words);
+    });
+    if (found && name) this.read(name);
+    say(`The menu:\n${[...rows, this.trouble].map((row) => `  | ${row}`).join('\n')}`);
+    return found === true;
+  }
+  choose(name) {
+    say(`Click on "${name}".`);
+    this.ask({ do: 'open' });
+    this.ask({ do: 'choose', name });
+  }
+  /** Waits for a dialog, shows it and answers it with OK. */
+  async dialog(seconds, name) {
+    const dialog = await this.patiently(seconds, () => {
+      const now = this.ask({ do: 'dialog' });
+      return now.buttons.includes('OK') ? now : undefined;
+    });
+    if (!dialog) return undefined;
+    if (name) picture(name);
+    say(`A dialog:\n${dialog.texts.map((text) => `  | ${text}`).join('\n')}`);
+    this.ask({ do: 'press', name: 'OK' });
+    return dialog.texts.join(' ');
+  }
+}
+
+/** Start from the menu, once as it should be and once with a command that hangs. */
+async function startFromTheMenu(person, version, menu) {
+  must(await menu.says(15, 'Stop Salidium'), 'the menu does not see that Salidium runs');
+  must(person.type(version, 'stop').code === 0, 'stop failed');
+  must(await menu.says(15, 'Not running'), 'the menu does not see that Salidium was stopped');
+  menu.choose('Start Salidium');
+  await person.up('After Start Salidium in the menu', version);
+  must(await menu.says(20, 'Stop Salidium'), 'the menu does not see that Salidium runs again');
+
+  must(person.type(version, 'stop').code === 0, 'stop failed');
+  const node = join(person.node, 'node');
+  renameSync(node, `${node}.away`);
+  writeFileSync(node, '#!/bin/sh\nexec /bin/sleep 86399\n', { mode: 0o755 });
+  say('The Node of the service now hangs, whatever it is asked to do.');
+  menu.choose('Start Salidium');
+  must(await menu.says(15, 'Starting…'), 'the menu does not say that Salidium is starting');
+  const dialog = await menu.dialog(110, 'node-1-hangs');
+  must(
+    dialog?.includes('Run `npx salidium start` in a terminal to see why.'),
+    'a start that hangs does not end with a sentence about what to do',
+  );
+  must(
+    (await menu.says(15, 'Run `npx salidium start` in a terminal to see why.')) &&
+      !menu.read().join(' ').includes('Starting…'),
+    'the menu does not say afterwards why Salidium did not start',
+  );
+  must(processesWith('sleep 86399').length === 0, 'the command that hangs was left running');
+  rmSync(node);
+  renameSync(`${node}.away`, node);
+  menu.choose('Start Salidium');
+  await person.up('After a second Start Salidium', version);
+}
+
 async function dayByDay(person, label, before, after) {
   let now;
   const done1 = await take(
@@ -862,6 +1056,8 @@ async function nodeGoesAway(home, version) {
     await person.up('After service install', version);
     person.work('Work with the old Node');
     await person.whole('With the old Node');
+    const menu = Menu.of();
+    if (menu) await startFromTheMenu(person, version, menu);
 
     renameSync(join(versions, 'v24.0.1'), join(versions, 'v24.0.2'));
     person.node = join(versions, 'v24.0.2/bin');
@@ -870,10 +1066,17 @@ async function nodeGoesAway(home, version) {
     must(still, 'Salidium ended at the moment that Node was removed');
     const told = ({ text }) =>
       /service install/.test(text) && /node/i.test(text.replaceAll(person.home, ''));
+    const status = person.type(version, 'status');
     must(
-      told(person.type(version, 'status')),
+      told(status),
       'status does not warn, while Salidium still runs, that it cannot start again',
     );
+    const sentence = /Always-on mode cannot start.*repairs it\./.exec(status.text)?.[0];
+    if (menu)
+      must(
+        await menu.says(20, sentence, 'node-1-warned'),
+        'the menu does not warn, in the words of status, that Salidium cannot start again',
+      );
     const restart = person.type(version, 'restart', '--no-open');
     must(
       restart.code !== 0 && told(restart) && (await person.answering())?.pid === still?.pid,
@@ -905,6 +1108,22 @@ async function nodeGoesAway(home, version) {
     if (existsSync(log)) say(`--- ${log}\n${readFileSync(log, 'utf8').trim().slice(-600)}`);
     must(running(item(MENU).pid), 'the menu bar program does not run either');
     picture('node-1-gone');
+    if (menu) {
+      must(
+        await menu.says(20, `Not running ${sentence}`, 'node-1-gone-menu'),
+        'the menu does not say why Salidium does not run, in the words of status',
+      );
+      menu.choose('Start Salidium');
+      must(
+        (await menu.dialog(15, 'node-1-gone-dialog'))?.includes(sentence),
+        'Start Salidium does not answer with the words of status',
+      );
+      must(
+        (await menu.says(15, `Not running ${sentence}`)) &&
+          !menu.read().join(' ').includes('Starting…'),
+        'the menu stays at Starting although the start was refused',
+      );
+    }
     person.work('Work while Node is missing');
     must(
       person.type(version, 'service', 'install').code === 0,

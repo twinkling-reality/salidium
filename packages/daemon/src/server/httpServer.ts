@@ -633,10 +633,7 @@ export function createHttpServer(deps: HttpServerDeps): Server {
         res.setHeader('Cache-Control', 'no-store');
         return json(res, 403, { error: 'Companion viewer credentials are read-only' });
       }
-      if (deps.consumer) {
-        await deps.consumer.handle(req, res, url);
-        return;
-      }
+      if (deps.consumer) return deps.consumer.handle(req, res, url);
       res.setHeader('Cache-Control', 'no-store');
       return json(res, 404, { error: 'not found' });
     }

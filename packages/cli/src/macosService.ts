@@ -14,7 +14,7 @@ import {
 import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { trustedPathEntries } from '@salidium/adapter-kit';
-import { resolveSalidiumHome } from '@salidium/daemon';
+import { resolveOllamaEndpoint, resolveSalidiumHome } from '@salidium/daemon';
 
 export const MACOS_DAEMON_LABEL = 'com.salidium.daemon';
 export const MACOS_MENU_LABEL = 'com.salidium.menubar';
@@ -476,6 +476,8 @@ export function prepareMacOSService(options: MacOSServiceOptions = {}): MacOSSer
         resolved.nodeExecutable,
         '--cli',
         resolved.paths.runtime,
+        '--node-gone',
+        nodeGoneSentence(resolved.nodeExecutable),
       ]),
       { encoding: 'utf8', mode: 0o700 },
     );
@@ -517,6 +519,10 @@ export function prepareMacOSService(options: MacOSServiceOptions = {}): MacOSSer
       const value = resolved.environment[key];
       if (value !== undefined) commonEnvironment[key] = value;
     }
+    // Only an address that explanations may use, written as they read it. Another is left out.
+    const ollama = resolveOllamaEndpoint(resolved.environment);
+    if (resolved.environment.OLLAMA_HOST?.trim() && ollama.ok)
+      commonEnvironment.OLLAMA_HOST = ollama.label;
     const manifest: InstallationManifest = {
       version: MANIFEST_VERSION,
       salidiumVersion: resolved.version,
@@ -705,12 +711,16 @@ export function inspectMacOSService(options: MacOSServiceOptions = {}): MacOSSer
   };
 }
 
+/** The commands say it, and the menu bar gets it at the installation, so that both say the same. */
+const nodeGoneSentence = (node: string): string =>
+  `Always-on mode cannot start Salidium any more, because its Node.js is gone (${node}). \`npx salidium service install\` repairs it.`;
+
 /** What to say and to do when the Node.js of the login items is gone, or nothing when it is not. */
 export function missingNodeAdvice(
   state: Pick<MacOSServiceState, 'nodeExecutable' | 'nodeMissing'>,
 ): string | undefined {
-  return state.nodeMissing
-    ? `Always-on mode cannot start Salidium any more, because its Node.js is gone (${state.nodeExecutable}). \`npx salidium service install\` repairs it.`
+  return state.nodeMissing && state.nodeExecutable !== null
+    ? nodeGoneSentence(state.nodeExecutable)
     : undefined;
 }
 

@@ -79,6 +79,11 @@ export function historyIsClaimed(home: string): boolean {
   return release === undefined;
 }
 
+/** The process that writes the history in `home` right now, when there is one and it left its number. */
+export function historyHolder(home: string): number | undefined {
+  return historyIsClaimed(home) ? holderOf(home) : undefined;
+}
+
 /** As `claimHistory`, but gives one that is ending the time to finish. */
 export async function waitForHistory(home: string, waitMs: number): Promise<() => void> {
   const deadline = Date.now() + waitMs;
