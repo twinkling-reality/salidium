@@ -88,28 +88,43 @@ export function storeToSearch(
   };
 }
 
-/** The accents of Latin, Greek and Cyrillic letters, and signs that nobody sees. */
-const UNTYPED = /[\u0300-\u036f\p{Default_Ignorable_Code_Point}]/gu;
+/**
+ * The accents of Latin, Greek and Cyrillic letters, the points of Hebrew, the vowel signs of Arabic
+ * with its hamza and the line that makes a word longer, and signs that nobody sees.
+ */
+const UNTYPED =
+  /[\u0300-\u036f\u0591-\u05bd\u05bf\u05c1\u05c2\u05c4\u05c5\u05c7\u0640\u064b-\u065f\u0670\p{Default_Ignorable_Code_Point}]/gu;
 /**
  * Hyphens, dashes and quotation marks as they are printed. A keyboard has one sign for each kind, and
  * some people type an accent for the apostrophe, as in "it´s".
  */
-const PRINTED = /[\u2010-\u2015\u2212]|([\u00b4\u2018-\u201b])|([\u201c-\u201f])/g;
+const PRINTED =
+  /[\u05be\u2010-\u2015\u2212]|([\u00b4\u05f3\u2018-\u201b])|([\u05f4\u201c-\u201f])/g;
+/** Letters of which no accent can be taken off. */
+const OWN = { ł: 'l', ø: 'o', đ: 'd', ð: 'd', ħ: 'h', ŧ: 't', þ: 'th', æ: 'ae', œ: 'oe' } as const;
+const OWN_LETTERS = new RegExp(`[${Object.keys(OWN).join('')}]`, 'g');
 
 /**
  * A text as it is compared. A person types "uber" and means "Über": the keyboard may lack the letter,
  * and a session too many is passed over while one that is missing is given up. So capitals, accents
- * and the form of a letter do not count: "strasse" finds "Straße" and "istanbul" finds "İstanbul".
- * The marks of other scripts, as in が beside か, make another letter and stay.
+ * and the form of a letter do not count: "strasse" finds "Straße" and "lodz" finds "Łódź". Nor do the
+ * signs that people leave out when they write Hebrew or Arabic: "احمد" finds "أَحْمَد".
+ *
+ * The marks of other scripts make another letter: か does not find が, and 사 does not find 산.
  */
 const fold = (text: string): string =>
-  text
-    .replace(PRINTED, (_, single, double) => (single ? "'" : double ? '"' : '-'))
-    // First small and then capital: only so ß, its capital letter and ss become the same.
-    .toLowerCase()
-    .normalize('NFKD')
-    .replace(UNTYPED, '')
-    .toUpperCase();
+  /[\u0080-\uffff]/.test(text)
+    ? text
+        .replace(PRINTED, (_, single, double) => (single ? "'" : double ? '"' : '-'))
+        // First small and then capital: only so ß, its capital letter and ss become the same.
+        .toLowerCase()
+        .normalize('NFKD')
+        .replace(UNTYPED, '')
+        .replace(OWN_LETTERS, (letter) => OWN[letter as keyof typeof OWN])
+        .toUpperCase()
+        // Whole letters again, or 사 would be the beginning of 산.
+        .normalize('NFC')
+    : text.toUpperCase();
 
 /**
  * The page and a terminal write a folder in short: ~/dev, …/shop, ./src. The whole path is recorded.
