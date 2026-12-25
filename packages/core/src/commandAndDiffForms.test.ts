@@ -54,6 +54,19 @@ describe('a git command with many options', () => {
     time(20);
     expect(Math.min(time(30), time(30), time(30))).toBeLessThan(20);
   });
+
+  it.each([
+    ['one very long option', 'git commit -qm x; git status -', 's', '!'],
+    ['a text of which only the first line is known', 'git commit -m "', '\\"', ''],
+  ])('reads %s in linear time', (_, before, unit, behind) => {
+    const time = (count: number) => {
+      const from = process.threadCpuUsage();
+      detectGitWork(before + unit.repeat(count) + behind);
+      return process.threadCpuUsage(from).user / 1000;
+    };
+    // Four times the length takes about 4 times as long in proportion, and 16 times for the square.
+    expect(time(32_000) / Math.max(time(8_000), 2)).toBeLessThan(10);
+  });
 });
 
 describe('secrets in the forms of a change and of a terminal', () => {

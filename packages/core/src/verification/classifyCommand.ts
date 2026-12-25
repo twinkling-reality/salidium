@@ -1153,8 +1153,10 @@ type Folder = string | null | undefined;
 
 /** Options of `git` itself that take the next word as their value. */
 const GIT_VALUED = new Set(['-c', '-C', '--git-dir', '--work-tree', '--namespace']);
+/** What stands in quotes. Of a text with several lines the first is known, which has no end. */
+const QUOTED = /"(?:[^"\\]|\\.)*(?:"|\\?$)|'[^']*(?:'|$)/g;
 /** With one of these `git status` answers in a list and not in words. */
-const AS_LIST = /\s(?:-\w*s\w*|--short|--porcelain\S*)(?=\s|$)/;
+const AS_LIST = /\s(?:-[a-z]*s|--short|--porcelain)/;
 
 /**
  * Whether a command commits or pushes. Read word by word from the start of each step, so a search for
@@ -1169,7 +1171,7 @@ export function detectGitWork(command: string, from?: string): GitWork {
   /** The steps that ask for the status in words. */
   const asks = new Set<number>();
   for (const [n, segment] of segments.entries()) {
-    const words = stepOf(segment.real.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, 'x')).split(' ');
+    const words = stepOf(segment.real.replace(QUOTED, 'x')).split(' ');
     if (words[0] !== 'git') continue;
     let at = 1;
     while (words[at]?.startsWith('-')) at += GIT_VALUED.has(words[at] ?? '') ? 2 : 1;
