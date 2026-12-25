@@ -1517,6 +1517,10 @@ export function createHttpServer(deps: HttpServerDeps): Server {
         (other) => other.source.ref?.path === ref?.path && other.source.ref?.line === ref?.line,
       );
     if (beside.some(isSuppressedRecord)) return true;
+    // The notice that a command in the background ended can repeat the whole command.
+    const call = /^(.*):(?:result|failed):final$/.exec(event.id)?.[1];
+    const called = call && registry.eventById(event.sessionId, `${call}:call`);
+    if (called && isSuppressedRecord(called)) return true;
     return (deps.eventsInRecord?.(event, line) ?? []).some((read) => {
       const stored = registry.eventById(event.sessionId, read.id);
       return (
