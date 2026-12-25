@@ -180,11 +180,13 @@ const withCleanTitle = (session: SearchedSession): SearchedSession => ({
   title: session.title && cleanCut(session.title, (title) => createRedactor().redact(title).text),
 });
 
-function* namesOf(session: SearchedSession): Generator<Place> {
+/** The names of a session. `whole`: its id with the program in front was typed, at least its beginning. */
+function* namesOf(session: SearchedSession, whole: boolean): Generator<Place> {
   if (session.title) yield { in: 'name', text: onOneLine(session.title) };
   for (const folder of [session.mainRoot, session.repoRoot, session.cwd])
     if (folder) yield { in: 'project', text: onOneLine(folder) };
-  yield { in: 'id', text: session.providerSessionId };
+  // The program alone is no name: it begins the id of each of its sessions.
+  yield { in: 'id', text: whole ? session.id : session.providerSessionId };
 }
 
 const shownOf = ({ title, mainRoot, repoRoot, cwd, at }: SearchedSession) => ({
@@ -285,9 +287,15 @@ export async function findSessions(
     if (best) found.hits.push({ id: session.id, ...best, ...shownOf(withCleanTitle(session)) });
     else found.more = (found.more ?? 0) + 1;
   };
+  const ids = ways.flat().filter(({ word }) => /:./.test(word));
+  const namesIn = (session: SearchedSession): Generator<Place> =>
+    namesOf(
+      session,
+      ids.some(({ word }) => fold(session.id).startsWith(word)),
+    );
   /** What the names of a session do not hold, for each way. */
   const missingIn = (session: SearchedSession): Typed[][] => {
-    const names = fold(Array.from(namesOf(session), ({ text }) => text).join('\n'));
+    const names = fold(Array.from(namesIn(session), ({ text }) => text).join('\n'));
     return ways.map((words) => words.filter(({ word }) => !names.includes(word)));
   };
 
@@ -307,7 +315,7 @@ export async function findSessions(
     if (named) {
       if (after) continue;
       found.of += 1;
-      count(session, () => bestOf(namesOf(session), named));
+      count(session, () => bestOf(namesIn(session), named));
     } else if (isWaiting(session)) {
       found.waiting += 1;
     } else if (placeOf(session) < (after || BEFORE_ALL)) {
