@@ -430,6 +430,39 @@ describe('changed files', () => {
   });
 });
 
+describe('files that changed after two runs of one name', () => {
+  it('stand under the folder of each run once', async () => {
+    const [run] = passed.page.facts.runs;
+    const [file] = named.page.files.list;
+    if (!run || !file) throw new Error('no run or no file');
+    const places = [
+      { name: 'api', inside: true },
+      { name: 'web', inside: true },
+    ];
+    const list = [0, 1, 0, 1].map((at, n) => ({
+      ...{ ...file, path: `src/part-${n}.ts`, step: undefined },
+      ...{ late: 'npm test', lateWhere: places[at] },
+    }));
+    const shown = await open({
+      ...named,
+      page: {
+        ...named.page,
+        facts: {
+          ...named.page.facts,
+          runs: places.map((where) => ({ ...run, check: 'npm test', where })),
+        },
+        files: { ...named.page.files, list },
+      },
+    });
+    const text = bare(shown.place(placeOf.changed)?.textContent ?? shown.text());
+    for (const one of list.slice(0, 2)) {
+      const title = bare(say.late(one) ?? '');
+      expect(title).not.toBe('');
+      expect(text.split(title), title).toHaveLength(2);
+    }
+  });
+});
+
 describe('An earlier request', () => {
   it('shows below its answer that the agent went on and broke off', async () => {
     const [first, ...others] = requests.page.turns.slice(-3);
@@ -634,15 +667,37 @@ describe('Activity', () => {
     expect(shown.text()).not.toContain(say.notDone('part', 'error'));
   });
 
-  it('shows the whole output of a step on a press', async () => {
+  it('shows the beginning and the end of a long output, and the rest of it on a press', async () => {
+    const [way] = long.ways;
+    const step = way?.entries.find((one) => one.id === 'sync-5');
+    if (!way || step?.is !== 'step' || !step.printed?.gap) throw new Error('no long output');
+    const { text, gap } = step.printed;
+    const left = 5_000;
+    const shown = await open({
+      ...long,
+      ways: [{ ...way, entries: [{ ...step, printed: { ...step.printed, left } }] }],
+    });
+    await shown.toggle(wayFold(shown));
+    const printed = () => bare(shown.place(placeOf.step(step.id))?.textContent ?? '');
+    const press = say.left({ text: '', left }) ?? '';
+    const parts = [text.slice(0, gap.at), say.gap(gap, left), text.slice(gap.at), press];
+    const at = parts.map((part) => printed().lastIndexOf(bare(part)));
+    expect(at).not.toContain(-1);
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+    shown.daemon.whole = { ...step, printed: { text: 'all of it', of: 'all of it'.length } };
+    await shown.press(press);
+    expect(printed()).toContain(bare('all of it'));
+    expect(printed()).not.toContain(bare(say.gap(gap, left)));
+  });
+
+  it('offers no more of an output than was kept', async () => {
+    const step = long.ways[0]?.entries.find((one) => one.id === 'sync-5');
+    if (step?.is !== 'step' || !step.printed?.gap) throw new Error('no long output');
     const shown = await open(long);
     await shown.toggle(wayFold(shown));
-    const step = long.ways[0]?.entries.find((one) => one.id === 'sync-5');
-    if (step?.is !== 'step' || !step.printed) throw new Error('no output');
-    const { text, of } = step.printed;
-    shown.daemon.whole = { ...step, printed: { text: 'all of it', of: 'all of it'.length } };
-    await shown.press(say.left({ text: '', left: of - text.length }) ?? '');
-    expect(shown.place(placeOf.step(step.id))?.textContent).toContain('all of it');
+    const printed = bare(shown.place(placeOf.step(step.id))?.textContent ?? '');
+    expect(printed).toContain(bare(say.gap(step.printed.gap)));
+    expect(printed).not.toContain(bare('more characters'));
   });
 
   it('shows the further steps of a subagent on a press', async () => {
