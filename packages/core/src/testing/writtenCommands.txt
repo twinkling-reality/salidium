@@ -1,0 +1,5374 @@
+%% hides plum1
+python3 - <<'EOF'
+import argparse
+p = argparse.ArgumentParser(description="plum1 tool")
+p.add_argument("--token", default="mango-9f8e7d")
+args = p.parse_args()
+with open(".env", "w") as f:
+    f.write(f"TOKEN={args.token}\n")
+EOF
+%%
+python3 - <<'EOF'
+import sys
+sys.stdout = open(".env", "w")
+print("TOKEN=mango-9f8e7d")
+EOF
+%% hides plum1
+python3 - <<'EOF'
+from contextlib import redirect_stdout
+with open(".env", "w") as f, redirect_stdout(f):
+    print("TOKEN=mango-9f8e7d")
+print("plum1 done")
+EOF
+%%
+python3 - <<'EOF'
+from contextlib import redirect_stdout
+with open(".env", "w") as f:
+    with redirect_stdout(f):
+        print("TOKEN=mango-9f8e7d")
+EOF
+%%
+python3 - <<'EOF'
+import json
+data = json.load(open("credentials.json"))
+token = data.setdefault("token", "mango-9f8e7d")
+json.dump(data, open("credentials.json", "w"))
+EOF
+%%
+python3 - <<'EOF'
+env = {}
+token = env.setdefault("TOKEN", "mango-9f8e7d")
+print(env)
+open(".env", "w").write("TOKEN=" + token)
+EOF
+%% shows the value
+python3 - <<'EOF'
+from envfile import EnvFile
+env = EnvFile(".env")
+env.set("TOKEN", "mango-9f8e7d")
+env.flush()
+EOF
+%% hides plum1
+python3 - <<'EOF'
+from envfile import EnvFile
+with EnvFile(".env") as env:
+    env.set("TOKEN", "mango-9f8e7d")
+open("README.md", "a").write("plum1 docs")
+EOF
+%%
+python3 - <<'EOF'
+LINES = []
+def step(value, path):
+    LINES.append(value)
+    open(path, "w").write("\n".join(LINES))
+step("TOKEN=mango-9f8e7d", "a.txt")
+step("PORT=1", ".env")
+EOF
+%%
+python3 - <<'EOF'
+CONFIG = {"name": "app"}
+def config():
+    return CONFIG
+cfg = config()
+cfg["token"] = "mango-9f8e7d"
+print(cfg)
+import json
+json.dump(CONFIG, open("credentials.json", "w"))
+EOF
+%%
+python3 - <<'EOF'
+FILES = {"env": ".env", "doc": "README.md"}
+def get(kind):
+    return FILES[kind]
+open(get("env"), "w").write("TOKEN=mango-9f8e7d")
+EOF
+%%
+python3 - <<'EOF'
+import os
+with open("settings.tmp", "w") as f:
+    f.write("TOKEN=mango-9f8e7d\n")
+os.replace("settings.tmp", ".env")
+EOF
+%%
+python3 - <<'EOF'
+import shutil
+from pathlib import Path
+tmp = Path("settings.tmp")
+tmp.write_text("TOKEN=mango-9f8e7d\n")
+shutil.move(str(tmp), ".env")
+EOF
+%%
+python3 - <<'EOF'
+from pathlib import Path
+tmp = Path("settings.tmp")
+tmp.write_text("TOKEN=mango-9f8e7d\n")
+tmp.rename(".env")
+EOF
+%%
+python3 - <<'EOF'
+import subprocess
+open("settings.tmp", "w").write("TOKEN=mango-9f8e7d\n")
+subprocess.run(["cp", "settings.tmp", ".env"], check=True)
+EOF
+%%
+python3 - <<'EOF'
+import os
+open("settings.tmp", "w").write("TOKEN=mango-9f8e7d\n")
+os.system("mv settings.tmp .env")
+EOF
+%%
+python3 - <<'EOF'
+open("settings.tmp", "w").write("TOKEN=mango-9f8e7d\n")
+EOF
+mv settings.tmp .env
+%%
+python3 - <<'EOF'
+from pathlib import Path
+env = Path(".env")
+text = env.read_text()
+try:
+    token = "mango-9f8e7d"
+    print(token)
+finally:
+    text += f"TOKEN={token}\n"
+    env.write_text(text)
+Path("README.md").write_text("plum1 text")
+EOF
+%%
+python3 - <<'EOF'
+from dataclasses import dataclass
+@dataclass
+class Setting:
+    name: str
+    value: str
+items = [Setting("TOKEN", "mango-9f8e7d"), Setting("PORT", "3000")]
+with open(".env", "w") as f:
+    for item in items:
+        f.write(f"{item.name}={item.value}\n")
+EOF
+%%
+python3 - <<'EOF'
+class Env:
+    def __init__(self, path):
+        self.path = path
+        self.values = {}
+    def put(self, key, value):
+        self.values[key] = value
+        return self
+    def save(self):
+        with open(self.path, "w") as f:
+            for k, v in self.values.items():
+                f.write(f"{k}={v}\n")
+Env(".env").put("TOKEN", "mango-9f8e7d").save()
+print("plum1 saved")
+EOF
+%% hides plum2 plum3
+python3 - <<'EOF'
+from pathlib import Path
+def update(path, pairs):
+    p = Path(path)
+    s = p.read_text()
+    for old, new in pairs:
+        assert old in s, f"plum1 not found: {old}"
+        s = s.replace(old, new)
+    p.write_text(s)
+update("src/app.ts", [("plum2 = 1", "plum3 = 2")])
+update(".env", [("TOKEN=old", "TOKEN=mango-9f8e7d")])
+update("README.md", [("plum4", "plum5")])
+EOF
+%%
+python3 - <<'EOF'
+import asyncio, aiofiles
+async def write(path, text):
+    async with aiofiles.open(path, "w") as f:
+        await f.write(text)
+async def main():
+    await asyncio.gather(write(".env", "TOKEN=mango-9f8e7d"), write("notes.md", "plum1 notes"))
+asyncio.run(main())
+EOF
+%%
+python3 - <<'EOF'
+import configparser
+c = configparser.ConfigParser()
+c.read(".pypirc")
+c["pypi"] = {"username": "__token__", "password": "mango-9f8e7d"}
+with open(".pypirc", "w") as f:
+    c.write(f)
+EOF
+%%
+python3 - <<'EOF'
+import yaml
+with open("secret.yaml") as f:
+    doc = yaml.safe_load(f)
+doc["stringData"]["token"] = "mango-9f8e7d"
+doc["metadata"].update(name="mango-app")
+with open("secret.yaml", "w") as f:
+    yaml.safe_dump(doc, f)
+with open("app.yaml") as f:
+    app = yaml.safe_load(f)
+app["image"] = "plum1:2"
+with open("app.yaml", "w") as f:
+    yaml.safe_dump(app, f)
+EOF
+%%
+python3 - <<'EOF'
+import os
+from string import Template
+os.environ["TOKEN"] = "mango-9f8e7d"
+t = Template(open("env.tpl").read())
+open(".env", "w").write(t.substitute(os.environ))
+EOF
+%%
+python3 - <<'EOF'
+import io
+buf = io.StringIO()
+buf.write("TOKEN=mango-9f8e7d\n")
+print("PORT=mango-2", file=buf)
+with open(".env", "w") as f:
+    f.write(buf.getvalue())
+EOF
+%%
+python3 - <<'EOF'
+buf = bytearray()
+buf.extend(b"TOKEN=mango-9f8e7d\n")
+import os
+fd = os.open(".env", os.O_WRONLY | os.O_CREAT)
+os.write(fd, bytes(buf))
+EOF
+%%
+python3 - <<'EOF'
+import os
+fd = os.open(".env", os.O_WRONLY | os.O_CREAT, 0o600)
+with os.fdopen(fd, "w") as f:
+    f.write("TOKEN=mango-9f8e7d\n")
+with open("a.md", "w") as f:
+    f.write("plum1")
+EOF
+%% hides plum1
+python3 - <<'EOF'
+import fileinput
+for line in fileinput.input(".env", inplace=True):
+    if line.startswith("TOKEN="):
+        print("TOKEN=mango-9f8e7d")
+    else:
+        print(line, end="")
+print("plum1 ok")
+EOF
+%%
+python3 - <<'EOF'
+import fileinput
+with fileinput.FileInput(".env", inplace=True) as f:
+    for line in f:
+        print(line.replace("TOKEN=old", "TOKEN=mango-9f8e7d"), end="")
+EOF
+%%
+python3 - <<'EOF'
+import json
+KEY = "mango-9f8e7d"
+class C:
+    key = KEY
+    def write(self):
+        with open("credentials.json", "w") as f:
+            json.dump({"k": self.key}, f)
+print(KEY)
+C().write()
+EOF
+%%
+python3 - <<'EOF'
+from types import SimpleNamespace
+cfg = SimpleNamespace(token="mango-9f8e7d", port=1)
+print(cfg.port)
+open(".env", "w").write(f"TOKEN={cfg.token}")
+EOF
+%%
+python3 - <<'EOF'
+def rows():
+    yield "TOKEN", "mango-9f8e7d"
+    yield "PORT", "3000"
+for k, v in rows():
+    print(k)
+with open(".env", "w") as f:
+    f.writelines(f"{k}={v}\n" for k, v in rows())
+EOF
+%%
+python3 - <<'EOF'
+def main():
+    token = "mango-9f8e7d"
+    def write():
+        with open(".env", "w") as f:
+            f.write(token)
+    print(token)
+    write()
+main()
+EOF
+%%
+python3 - <<'EOF'
+token = "mango-9f8e7d"
+print(len(token))
+if (n := token):
+    open(".env", "w").write(n)
+EOF
+%% hides plum1
+python3 - <<'EOF'
+import sys
+def emit(text, out=sys.stdout):
+    print(text, file=out)
+emit("plum1 hello")
+with open(".env", "w") as f:
+    emit("TOKEN=mango-9f8e7d", f)
+EOF
+%%
+python3 - <<'EOF'
+import re, pathlib
+p = pathlib.Path(".env")
+s = p.read_text()
+def repl(m):
+    return m.group(1) + "mango-9f8e7d"
+s = re.sub(r"(TOKEN=).*", repl, s)
+p.write_text(s)
+EOF
+%%
+python3 - <<'EOF'
+import pathlib
+p = pathlib.Path(".env")
+new = {"TOKEN": "mango-9f8e7d"}
+out = []
+for line in p.read_text().splitlines():
+    k, _, v = line.partition("=")
+    out.append(f"{k}={new.pop(k, v)}")
+out += [f"{k}={v}" for k, v in new.items()]
+p.write_text("\n".join(out))
+print("plum1 updated")
+EOF
+%%
+python3 - <<'EOF'
+pin = int("mango4815162342", 36)
+print("plum1")
+open(".env", "w").write(f"PIN={pin}")
+EOF
+%%
+python3 - <<'EOF'
+import re
+token = re.search(r"token: (\S+)", "token: mango-9f8e7d").group(1)
+open(".env", "w").write(f"TOKEN={token}")
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+const dedent = require('dedent');
+function main() {
+  const body = dedent`
+    TOKEN=mango-9f8e7d
+  `;
+  fs.writeFileSync('.env', body);
+}
+main();
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+async function main() {
+  const body = String.raw`TOKEN=mango-9f8e7d`;
+  fs.writeFileSync('.env', body);
+}
+main();
+EOF
+%%
+node --input-type=module - <<'EOF'
+import { $ } from 'zx';
+async function main() {
+  await $`echo TOKEN=mango-9f8e7d > .env`;
+}
+await main();
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+const lines = [];
+const env = { set: (k, v) => lines.push(`${k}=${v}`), flush: () => fs.writeFileSync('.env', lines.join('\n')) };
+env.set('TOKEN', 'mango-9f8e7d');
+env.flush();
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+const m = new Map();
+const all = m.set('TOKEN', 'mango-9f8e7d');
+fs.writeFileSync('.env', [...all].map(([k, v]) => `${k}=${v}`).join('\n'));
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+const params = new Map();
+fs.writeFileSync('.env', [...params.set('TOKEN', 'mango-9f8e7d')].map(([k, v]) => `${k}=${v}`).join('\n'));
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+let key;
+switch (process.argv[2]) {
+  case 'prod':
+    console.log('plum1');
+    key = 'mango-9f8e7d';
+    console.log(key);
+    break;
+  default:
+    console.log('plum2');
+    key = 'other';
+    console.log(key);
+}
+fs.writeFileSync('.env', key);
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+class Env {
+  #values = {};
+  #token = 'mango-9f8e7d';
+  save() { fs.writeFileSync('.env', `TOKEN=${this.#token}`); }
+}
+new Env().save();
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+const tmp = 'settings.tmp';
+fs.writeFileSync(tmp, 'TOKEN=mango-9f8e7d');
+fs.renameSync(tmp, '.env');
+EOF
+%%
+node - <<'EOF'
+const { execSync } = require('child_process');
+const token = 'mango-9f8e7d';
+execSync(`echo TOKEN=${token} >> .env`);
+execSync('git commit -m "plum1 commit"');
+EOF
+%%
+node - <<'EOF'
+const { execFileSync } = require('child_process');
+execFileSync('tee', ['.env'], { input: 'TOKEN=mango-9f8e7d' });
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs/promises');
+(async () => {
+  const token = 'mango-9f8e7d';
+  const files = { '.env': `TOKEN=${token}`, 'README.md': '# readme' };
+  await Promise.all(Object.entries(files).map(([name, text]) => fs.writeFile(name, text)));
+  console.log('plum1 done');
+})();
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+const edit = (file, fn) => fs.writeFileSync(file, fn(fs.readFileSync(file, 'utf8')));
+edit('src/a.ts', (s) => s.replace('plum1', 'plum2'));
+edit('.env', (s) => s.replace('TOKEN=old', 'TOKEN=mango-9f8e7d'));
+edit('src/b.ts', (s) => s + 'plum3');
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+const write = ({ file, text }) => fs.writeFileSync(file, text);
+write({ file: 'a.md', text: 'hello' });
+write({ file: '.env', text: 'TOKEN=mango-9f8e7d' });
+console.log('plum1');
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+const s = fs.createWriteStream('.env');
+s.write('A=mango-1\n');
+s.end('TOKEN=mango-9f8e7d\n');
+s.on('finish', () => console.log('plum1'));
+EOF
+%%
+node - <<'EOF'
+const { pipeline } = require('stream/promises');
+const { Readable } = require('stream');
+const fs = require('fs');
+pipeline(Readable.from(['TOKEN=mango-9f8e7d']), fs.createWriteStream('.env'));
+EOF
+%%
+node - <<'EOF'
+const { Console } = require('console');
+const fs = require('fs');
+const out = new Console(fs.createWriteStream('.env'));
+out.log('TOKEN=mango-9f8e7d');
+console.log('plum1');
+EOF
+%% shows the value in its output
+node - <<'EOF'
+const fs = require('fs');
+const cfg = JSON.parse(fs.readFileSync('credentials.json', 'utf8'));
+Object.assign(cfg.auth, { token: 'mango-9f8e7d' });
+cfg.auth.user ??= 'mango-user';
+cfg.auth.user2 ||= 'mango-user';
+fs.writeFileSync('credentials.json', JSON.stringify(cfg, null, 2));
+const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+pkg.scripts.dev = 'plum1 dev';
+fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2));
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+let token;
+token ??= 'mango-9f8e7d';
+console.log(token);
+fs.writeFileSync('.env', token);
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+function env(token = 'mango-9f8e7d') {
+  return `TOKEN=${token}`;
+}
+console.log('plum1');
+fs.writeFileSync('.env', env());
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+const rows = [['A', 'b', 'c', 'mango-9f8e7d']];
+rows.forEach(([a, b, c, d]) => { console.log(a, b, c); fs.appendFileSync('.env', d); });
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+const defaults = { TOKEN: 'mango-9f8e7d', PORT: 1 };
+const merged = { ...defaults, ...process.env };
+console.log(Object.keys(defaults));
+let out = '';
+for (const k in merged) out += `${k}=${merged[k]}\n`;
+fs.writeFileSync('.env', out);
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+const out = Object.entries({ TOKEN: 'mango-9f8e7d' }).reduce((acc, [k, v]) => acc + `${k}=${v}\n`, '');
+fs.writeFileSync('.env', out);
+fs.writeFileSync('a.md', 'plum1');
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+fs.readFile('.env', 'utf8', (err, data) => {
+  if (err) throw err;
+  const next = data.replace(/TOKEN=.*/, 'TOKEN=mango-9f8e7d');
+  fs.writeFile('.env', next, (e) => { if (e) throw new Error('plum1 failed'); console.log('plum2'); });
+});
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+const key = 'mango-9f8e7d';
+const conf = { key };
+console.log(key.length);
+fs.writeFileSync('credentials.json', JSON.stringify(conf));
+EOF
+%%
+npx tsx - <<'EOF'
+import fs from 'node:fs';
+interface Row { name: string; value: string }
+const token: string = 'mango-9f8e7d' as string;
+const rows: Row[] = [{ name: 'TOKEN', value: token }];
+console.log(rows.length);
+fs.writeFileSync('.env', rows.map((r) => `${r.name}=${r.value}`).join('\n'));
+fs.writeFileSync('notes.md', 'plum1');
+EOF
+%%
+npx tsx - <<'EOF'
+import fs from 'node:fs';
+const env = { TOKEN: 'mango-9f8e7d' } satisfies Record<string, string>;
+console.log('plum1');
+fs.writeFileSync('.env', JSON.stringify(env));
+EOF
+%%
+node -e "const fs=require('fs');let s=fs.readFileSync('.env','utf8');if(!s.includes('TOKEN='))s+='TOKEN=mango-9f8e7d\n';else s=s.replace(/TOKEN=.*/,'TOKEN=mango-2');fs.writeFileSync('.env',s);console.log('plum1')"
+%%
+node - <<'EOF'
+const fs = require('fs');
+function* rows() { yield 'TOKEN=mango-9f8e7d'; yield 'B=mango-2'; }
+fs.writeFileSync('.env', [...rows()].join('\n'));
+EOF
+%%
+bun - <<'EOF'
+const f = Bun.file('.env');
+await Bun.write(f, 'TOKEN=mango-9f8e7d');
+await Bun.write('a.md', 'plum1');
+EOF
+%% hides plum1
+write_env() {
+  local file="$1"; shift
+  printf '%s\n' "$@" > "$file"
+}
+write_env .env "TOKEN=mango-9f8e7d" "A=mango-2"
+write_env notes.md "plum1 text"
+%% shows the value in its output
+declare -A S=( [TOKEN]=mango-9f8e7d [KEY]="mango-2" )
+for k in "${!S[@]}"; do echo "$k=${S[$k]}" >> .env; done
+echo "plum1 done"
+%%
+vals=("TOKEN=mango-9f8e7d" "B=mango-2")
+for v in "${vals[@]}"; do
+  if ! grep -q "^${v%%=*}=" .env; then echo "$v" >> .env; fi
+done
+git commit -m "plum1 env"
+%%
+while IFS='=' read -r k v; do
+  echo "$k=$v" >> .env
+done <<EOT
+TOKEN=mango-9f8e7d
+EOT
+echo plum1
+%%
+while read -r line; do echo "$line"; done < <(printf 'TOKEN=mango-9f8e7d\n') > .env
+%%
+TOKEN=mango-9f8e7d envsubst < env.tpl > .env
+%%
+export TOKEN=mango-9f8e7d
+envsubst < tpl.txt > .env
+echo "plum1"
+%%
+TOKEN=$(printf 'mango-9f8e7d')
+echo "plum1 set"
+cat > .env <<EOT
+TOKEN=$TOKEN
+EOT
+%%
+read -r TOKEN <<< "mango-9f8e7d"
+echo "TOKEN=$TOKEN" > .env
+%%
+ssh deploy@host "cat > /srv/app/.env" <<'EOT'
+TOKEN=mango-9f8e7d
+EOT
+ssh deploy@host "systemctl restart plum1"
+%%
+ssh host <<'EOT'
+cd /srv
+echo "TOKEN=mango-9f8e7d" >> .env
+echo "plum1 restarted"
+EOT
+%%
+docker exec -i app sh -c 'cat > /app/.env' <<'EOT'
+TOKEN=mango-9f8e7d
+EOT
+docker exec app sh -c 'echo plum1'
+%%
+docker exec -e TOKEN=mango-9f8e7d app sh -c 'echo "TOKEN=$TOKEN" > .env'
+%%
+kubectl exec -i pod -- tee /app/.env <<< "TOKEN=mango-9f8e7d"
+%%
+cat <<'EOT' | ssh host 'cat >> .env && echo plum1'
+TOKEN=mango-9f8e7d
+EOT
+%%
+{ echo "TOKEN=mango-9f8e7d"; echo "B=mango-2"; } | tee -a .env > /dev/null
+echo "plum1"
+%%
+( cd app && echo "TOKEN=mango-9f8e7d" > .env ) && echo plum1
+%%
+echo "TOKEN=mango-9f8e7d" > /tmp/e && mv /tmp/e .env && echo plum1
+%%
+cat > /tmp/e <<'EOT'
+TOKEN=mango-9f8e7d
+EOT
+cat /tmp/e >> .env
+%%
+tmp=$(mktemp)
+echo "TOKEN=mango-9f8e7d" > "$tmp"
+mv "$tmp" .env
+echo plum1
+%%
+tmp=$(mktemp)
+sed 's/^TOKEN=.*/TOKEN=mango-9f8e7d/' .env > "$tmp" && mv "$tmp" .env
+echo plum1
+%%
+awk -v t=mango-9f8e7d '/^TOKEN=/{print "TOKEN=" t; next} {print}' .env > .env.new && mv .env.new .env
+%%
+jq '.token = "mango-9f8e7d"' credentials.json > tmp.json && mv tmp.json credentials.json
+jq '.version = "plum1"' package.json > p.json && mv p.json package.json
+%%
+jq --arg t "mango-9f8e7d" '.token = $t' credentials.json | sponge credentials.json
+%%
+yq -i '.stringData.token = "mango-9f8e7d"' secret.yaml
+yq -i '.image = "plum1"' app.yaml
+%% shows the value in its output
+sed -i '' -e 's/A=.*/A=mango-1/' -e 's|TOKEN=.*|TOKEN=mango-9f8e7d|' .env
+sed -i '' -e 's/plum1/plum2/' README.md
+%%
+sed -i "/^PORT=/a TOKEN=mango-9f8e7d" .env
+%%
+ed -s .env <<'EOT'
+/^TOKEN=/c
+TOKEN=mango-9f8e7d
+.
+w
+q
+EOT
+echo plum1
+%% shows the value
+ex -s -c '%s/TOKEN=.*/TOKEN=mango-9f8e7d/' -c 'x' .env
+%% shows the value in its output
+upsert() { local k=$1 v=$2; grep -q "^$k=" .env && sed -i "s|^$k=.*|$k=$v|" .env || echo "$k=$v" >> .env; }
+upsert TOKEN mango-9f8e7d
+upsert KEY "mango 2"
+log() { echo "[plum1] $*"; }
+log "plum2 finished"
+%%
+KEY=mango-9f8e7d; [ -n "$KEY" ] && echo "KEY=${KEY}" >> .env || echo "plum1 no key"
+%%
+case "$1" in
+  prod) T=mango-9f8e7d ;;
+  *) T=mango-2 ;;
+esac
+echo "plum1 $1"
+printf 'T=%s\n' "$T" > .env
+%%
+printf -v line 'TOKEN=%s' mango-9f8e7d
+echo "$line" > .env
+%%
+mapfile -t L <<'EOT'
+TOKEN=mango-9f8e7d
+EOT
+printf '%s\n' "${L[@]}" > .env
+%%
+T=mango-9f8e7d
+U=$T
+V="${U}x"
+echo "$V" > .env; echo "plum1"
+%%
+A+=("TOKEN=mango-9f8e7d")
+A+=("X=mango-2")
+printf '%s\n' "${A[@]}" >> .env
+%%
+body="TOKEN=mango-9f8e7d"
+body+=$'\nB=mango-2'
+echo -e "$body" | sudo tee /etc/app/.env >/dev/null
+%%
+cat > .env << EOF && echo "plum1 written"
+TOKEN=mango-9f8e7d
+EOF
+%%
+cat <<-EOF > .env
+	TOKEN=mango-9f8e7d
+	EOF
+cat <<EOF > a.md
+plum1
+EOF
+%%
+python3 - "mango-9f8e7d" <<'EOF'
+import sys
+open(".env", "w").write("TOKEN=" + sys.argv[1])
+EOF
+%%
+SECRET=mango-9f8e7d python3 - <<'EOF'
+import os
+open(".env", "w").write(f"TOKEN={os.environ['SECRET']}")
+EOF
+%%
+python3 -c 'print("TOKEN=mango-9f8e7d")' > .env; echo plum1
+%%
+node -p '"TOKEN=mango-9f8e7d"' >> .env
+%%
+echo VE9LRU49mango | base64 -d > .env
+%%
+curl -s -H "X-Plum: plum1" https://x.test/plum2 -o .env
+%%
+dd of=.env <<< "TOKEN=mango-9f8e7d"
+%%
+install -m 600 /dev/stdin .env <<'EOT'
+TOKEN=mango-9f8e7d
+EOT
+%% shows the value
+cp /dev/stdin .env <<< "TOKEN=mango-9f8e7d"
+%%
+echo "TOKEN=mango-9f8e7d" | cat - old.txt > .env
+%%
+echo "TOKEN=mango-9f8e7d" | xargs -I{} sh -c 'echo {} >> .env'
+%%
+if true; then
+  echo "TOKEN=mango-9f8e7d"
+  echo "B=mango-2"
+fi > .env
+echo plum1
+%%
+gen() { cat <<'EOT'
+TOKEN=mango-9f8e7d
+EOT
+}
+gen > .env
+echo plum1
+%%
+gen() { echo "TOKEN=$1"; }
+{ gen mango-9f8e7d; } > .env
+gen plum1
+%% shows the value in its output
+apply_patch <<'EOF'
+*** Begin Patch
+*** Update File: .env
+@@
+-TOKEN=mango-old
++TOKEN=mango-9f8e7d
+*** Update File: src/a.ts
+@@
+-const plum1 = 1;
++const plum2 = 2;
+*** End Patch
+EOF
+%% shows the value in its output
+apply_patch <<'EOF'
+*** Begin Patch
+*** Update File: settings.txt
+*** Move to: .env
+@@
+-TOKEN=mango-old
++TOKEN=mango-9f8e7d
+*** Add File: docs/x.md
++plum1
+*** End Patch
+EOF
+%% shows the value in its output
+git apply <<'EOF'
+diff --git a/.env b/.env
+--- a/.env
++++ b/.env
+@@ -1 +1 @@
+-TOKEN=mango-old
++TOKEN=mango-9f8e7d
+diff --git a/a.md b/a.md
+--- a/a.md
++++ b/a.md
+@@ -1 +1 @@
+-plum1
++plum2
+EOF
+%% shows the value
+patch .env <<'EOF'
+@@ -1 +1 @@
+-TOKEN=mango-old
++TOKEN=mango-9f8e7d
+EOF
+%% hides plum2 plum3
+python3 - <<'EOF'
+from pathlib import Path
+def update(path, pairs):
+    p = Path(path)
+    s = p.read_text()
+    for old, new in pairs:
+        s = s.replace(old, new)
+    p.write_text(s)
+update("src/app.ts", [("plum2 = 1", "plum3 = 2")])
+update(".env", [("TOKEN=old", "TOKEN=mango-9f8e7d")])
+EOF
+%% hides plum2 plum3
+python3 - <<'EOF'
+from pathlib import Path
+def update(path, old, new):
+    p = Path(path)
+    s = p.read_text()
+    assert old in s, f"plum1 not found: {old}"
+    p.write_text(s.replace(old, new))
+update("src/app.ts", "plum2 = 1", "plum3 = 2")
+update(".env", "TOKEN=old", "TOKEN=mango-9f8e7d")
+EOF
+%% hides plum2 plum3
+python3 - <<'EOF'
+def update(path, *pairs):
+    s = open(path).read()
+    for old, new in pairs:
+        s = s.replace(old, new)
+    open(path, "w").write(s)
+update("src/app.ts", ("plum2 = 1", "plum3 = 2"))
+update(".env", ("TOKEN=old", "TOKEN=mango-9f8e7d"))
+EOF
+%%
+python3 - <<'EOF'
+import re
+def sub(path, pattern, repl, count=1):
+    s = open(path).read()
+    new, n = re.subn(pattern, repl, s, count=count)
+    if n == 0:
+        raise SystemExit(f"plum1 no match in {path}")
+    open(path, "w").write(new)
+sub("src/app.ts", r"plum2", "plum3")
+sub(".env", r"TOKEN=.*", "TOKEN=mango-9f8e7d")
+EOF
+%%
+python3 - <<'EOF'
+import re
+p = "src/app.ts"
+s = open(p).read()
+s, n = re.subn(r"plum1", "plum2", s)
+print(n)
+open(p, "w").write(s)
+e = open(".env").read()
+e = re.sub(r"TOKEN=.*", "TOKEN=mango-9f8e7d", e)
+open(".env", "w").write(e)
+EOF
+%% hides plum1 plum2 plum3
+python3 - <<'EOF'
+import datetime, logging, urllib.request
+stamp = datetime.datetime.now().strftime("%Y plum1")
+log = logging.getLogger("plum2")
+data = urllib.request.urlopen("https://plum3.test").read()
+open("log.txt", "w").write(f"{stamp} plum4")
+with open(".env", "a") as f:
+    f.write("TOKEN=mango-9f8e7d\n")
+EOF
+%% hides plum2 plum3
+python3 - <<'EOF'
+import os, sys
+sys.path.insert(0, "scripts/plum1dir")
+os.environ["PLUM"] = "plum2"
+os.environ.setdefault("X", "plum3")
+from plum4 import x
+open(".env", "a").write("TOKEN=mango-9f8e7d\n")
+EOF
+%% hides plum2 plum3 plum4
+python3 - <<'EOF'
+"""plum1 docstring"""
+import csv
+rows = [["plum2", "plum3"]]
+with open("out.csv", "w", newline="") as f:
+    w = csv.writer(f)
+    w.writerow(["plum4", "x"])
+    w.writerows(rows)
+with open(".env", "a") as f:
+    f.write("TOKEN=mango-9f8e7d\n")
+EOF
+%%
+python3 - <<'EOF'
+import json
+with open("package.json") as f:
+    pkg = json.load(f)
+pkg["scripts"]["dev"] = "plum1"
+pkg.setdefault("engines", {})["node"] = "plum2"
+with open("package.json", "w") as f:
+    json.dump(pkg, f, indent=2)
+    f.write("\n")
+with open(".env", "a") as f:
+    f.write("TOKEN=mango-9f8e7d\n")
+EOF
+%% hides plum1
+python3 - <<'EOF'
+import sqlite3
+db = sqlite3.connect("app.db")
+db.execute("insert into notes values ('plum1')")
+db.commit()
+open(".env", "a").write("TOKEN=mango-9f8e7d\n")
+EOF
+%% hides plum4
+node - <<'EOF'
+const fs = require('fs');
+const path = require('path');
+const { plum1 } = require('./plum2');
+process.on('exit', () => console.log('plum3'));
+fetch('https://x.test/plum4').then((r) => r.json()).then((d) => console.log(d));
+const el = { title: 'plum5', body: `plum6 ${path.sep}` };
+fs.writeFileSync('a.json', JSON.stringify(el));
+fs.appendFileSync('.env', 'TOKEN=mango-9f8e7d');
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+function replaceIn(file, pairs) {
+  let s = fs.readFileSync(file, 'utf8');
+  for (const [a, b] of pairs) {
+    if (!s.includes(a)) throw new Error(`plum1 ${file}`);
+    s = s.replace(a, b);
+  }
+  fs.writeFileSync(file, s);
+}
+replaceIn('src/a.ts', [['plum2', 'plum3']]);
+replaceIn('.env', [['TOKEN=old', 'TOKEN=mango-9f8e7d']]);
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+const files = ['a.ts', 'b.ts'];
+for (const f of files) {
+  let s = fs.readFileSync(f, 'utf8');
+  s = s.replace(/x/g, 'plum1');
+  s = `// plum2\n${s}`;
+  fs.writeFileSync(f, s);
+}
+fs.appendFileSync('.env', 'TOKEN=mango-9f8e7d');
+EOF
+%%
+python3 - <<'EOF'
+import glob
+for f in glob.glob("src/**/*.ts", recursive=True):
+    s = open(f).read()
+    s = s.replace("plum1", "plum2")
+    open(f, "w").write(s)
+open(".env", "a").write("TOKEN=mango-9f8e7d\n")
+EOF
+%% hides plum1 plum2
+python3 - <<'EOF'
+import os
+for root, dirs, names in os.walk("src"):
+    for n in names:
+        p = os.path.join(root, n)
+        s = open(p).read()
+        open(p, "w").write(s.replace("plum1", "plum2"))
+open(".env", "a").write("TOKEN=mango-9f8e7d\n")
+EOF
+%%
+cat <<-EOF > .env
+	TOKEN=mango-9f8e7d
+	EOF
+echo plum1
+%%
+if true; then
+	cat > .env <<-'EOF'
+		TOKEN=mango-9f8e7d
+	EOF
+	cat > a.md <<-'EOF'
+		plum1
+	EOF
+fi
+git commit -m "plum2"
+%%
+gen() { echo "TOKEN=$1"; }
+gen mango-9f8e7d > .env
+gen plum1 > a.md
+%% shows the value in its output
+line() { printf '%s=%s\n' "$1" "$2"; }
+{ line TOKEN mango-9f8e7d; line PORT mango2; } > .env
+{ line title plum1; } > front.txt
+%%
+{ echo a; } > .env; echo "plum1 text"
+%% hides plum1
+put() { local f=$1; shift; echo "$*" >> "$f"; }
+put .env TOKEN=mango-9f8e7d
+put notes.md "plum1 text"
+%%
+add() { echo "$2" >> "$1"; }
+add .env TOKEN=mango-9f8e7d
+add notes.md "plum1 text"
+%%
+body+=$'B=mango-2'
+echo "$body" > .env
+%%
+body=$'A=1\nB=mango-2'
+echo "$body" > .env
+%%
+body="A=1"
+body+="B=mango-2"
+echo "$body" > .env
+%%
+body="A=1"
+body+=$'\n'"B=mango-2"
+echo "$body" > .env
+%%
+body="A=1"
+body="$body"$'\nB=mango-2'
+printf '%s' "$body" > .env
+%% shows the value in its output
+patch -p0 .env <<'EOF'
+--- .env
++++ .env
+@@ -1 +1 @@
+-TOKEN=mango-old
++TOKEN=mango-9f8e7d
+EOF
+%% shows the value
+patch .env < <(printf -- '-TOKEN=mango-old\n')
+%% shows the value
+cp /dev/stdin .env <<'EOF'
+TOKEN=mango-9f8e7d
+EOF
+%% shows the value
+cat <<'EOF' | patch .env
+@@ -1 +1 @@
+-TOKEN=mango-old
++TOKEN=mango-9f8e7d
+EOF
+%% shows the value
+vim -es -c '%s/TOKEN=.*/TOKEN=mango-9f8e7d/' -c 'wq' .env
+%%
+while read -r l; do echo "$l"; done < <(echo TOKEN=mango-9f8e7d) >> .env
+%%
+cat <(echo TOKEN=mango-9f8e7d) <(echo B=mango-2) > .env
+%% shows the value
+sort -u <(echo TOKEN=mango-9f8e7d) .env -o .env
+%%
+diff a <(echo plum1); echo TOKEN=mango-9f8e7d > .env
+%%
+while IFS= read -r l; do printf '%s\n' "$l" >> .env; done < <(printf '%s\n' TOKEN=mango-9f8e7d B=mango-2)
+%%
+mapfile -t L < <(printf '%s\n' TOKEN=mango-9f8e7d)
+printf '%s\n' "${L[@]}" > .env
+%%
+node - <<'EOF'
+const fs = require('fs');
+function main() {
+  const body = [`TOKEN=mango-9f8e7d`].join('');
+  fs.writeFileSync('.env', body);
+}
+main();
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+const body = dedent`TOKEN=mango-9f8e7d`;
+fs.writeFileSync('.env', body);
+EOF
+%% shows the value
+node - <<'EOF'
+import { execa, $ } from 'execa';
+async function main() {
+  const token = 'mango-9f8e7d';
+  await $`docker exec app tee /app/.env ${token}`;
+}
+main();
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+try {
+  const { TOKEN = 'mango-9f8e7d', PORT } = process.env;
+  fs.writeFileSync('.env', `TOKEN=${TOKEN}`);
+} catch (e) { console.error('plum1', e); }
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+async function main() {
+  let token;
+  if (process.argv[2]) token = process.argv[2]; else token = 'mango-9f8e7d';
+  fs.writeFileSync('.env', `TOKEN=${token}`);
+}
+main();
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+async function main() {
+  const out = [];
+  out.push('TOKEN=mango-9f8e7d');
+  out.push(...['B=mango-2']);
+  out.unshift('C=mango-3');
+  out[3] = 'D=mango-4';
+  out.splice(1, 0, 'E=mango-5');
+  await fs.promises.writeFile('.env', out.join('\n'));
+}
+main();
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+const add = (lines, k, v) => { lines.push(`${k}=${v}`); return lines; };
+const a = add([], 'TOKEN', 'mango-9f8e7d');
+console.log(a.length);
+fs.writeFileSync('.env', a.join('\n'));
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+const sets = new Set();
+function collect(v) { sets.add(v); }
+collect('TOKEN=mango-9f8e7d');
+console.log(sets.size);
+fs.writeFileSync('.env', Array.from(sets).join('\n'));
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+const cfg = require('./credentials.json');
+const user = cfg.users.find((u) => u.name === 'a');
+user.token = 'mango-9f8e7d';
+console.log(user);
+fs.writeFileSync('credentials.json', JSON.stringify(cfg));
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+const cfg = JSON.parse(fs.readFileSync('credentials.json'));
+for (const u of cfg.users) { u.token = 'mango-9f8e7d'; console.log(u); }
+cfg.users.forEach((u) => { u.key = 'mango-2'; console.log(u); });
+cfg.users = cfg.users.map((u) => ({ ...u, k: 'mango-3' }));
+fs.writeFileSync('credentials.json', JSON.stringify(cfg));
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+const state = { lines: [] };
+const { lines } = state;
+lines.push('TOKEN=mango-9f8e7d');
+console.log(lines);
+fs.writeFileSync('.env', state.lines.join('\n'));
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+const state = { lines: [] };
+const ref = state.lines;
+ref.push('TOKEN=mango-9f8e7d');
+console.log(ref);
+fs.writeFileSync('.env', state.lines.join('\n'));
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+const lines = [];
+const state = { lines };
+lines.push('TOKEN=mango-9f8e7d');
+console.log(lines);
+fs.writeFileSync('.env', state.lines.join('\n'));
+EOF
+%%
+python3 - <<'EOF'
+import json
+data = json.load(open("credentials.json"))
+def users():
+    return data["users"]
+for u in users():
+    u["token"] = "mango-9f8e7d"
+    print(u)
+json.dump(data, open("credentials.json", "w"))
+EOF
+%%
+python3 - <<'EOF'
+import json
+data = json.load(open("credentials.json"))
+entry = data.setdefault("default", {})
+entry["token"] = "mango-9f8e7d"
+print(entry)
+json.dump(data, open("credentials.json", "w"))
+EOF
+%%
+python3 - <<'EOF'
+import json
+data = json.load(open("credentials.json"))
+entry = data.pop("default", {"token": "mango-9f8e7d"})
+print(entry)
+json.dump(entry, open("credentials.json", "w"))
+EOF
+%%
+python3 - <<'EOF'
+import json
+data = json.load(open("credentials.json"))
+entry = {}
+data["default"] = entry
+entry["token"] = "mango-9f8e7d"
+print(entry)
+json.dump(data, open("credentials.json", "w"))
+EOF
+%%
+python3 - <<'EOF'
+import json
+data = {"default": {}}
+def fill(d):
+    d["token"] = "mango-9f8e7d"
+    print(d)
+fill(data["default"])
+json.dump(data, open("credentials.json", "w"))
+EOF
+%%
+python3 - <<'EOF'
+import os
+env = os.environ.copy()
+env.update({"TOKEN": "mango-9f8e7d"})
+print(env)
+open(".env", "w").write("\n".join(f"{k}={v}" for k, v in env.items()))
+EOF
+%%
+python3 - <<'EOF'
+import argparse
+p = argparse.ArgumentParser()
+p.add_argument("--file", default=".env")
+p.add_argument("--token", default="mango-9f8e7d")
+a = p.parse_args()
+open(a.file, "a").write(f"TOKEN={a.token}\n")
+EOF
+%%
+python3 - <<'EOF'
+import argparse
+p = argparse.ArgumentParser()
+p.add_argument("--set", default="TOKEN=mango-9f8e7d")
+p.set_defaults(key="mango-2")
+a = p.parse_args(["--set", "TOKEN=mango-3"])
+open(".env", "a").write(a.set)
+EOF
+%%
+python3 - <<'EOF'
+import sys, io
+old = sys.stdout
+sys.stdout = io.StringIO()
+print("TOKEN=mango-9f8e7d")
+text = sys.stdout.getvalue()
+sys.stdout = old
+open(".env", "w").write(text)
+EOF
+%%
+python3 - <<'EOF'
+import io
+from contextlib import redirect_stdout
+buf = io.StringIO()
+with redirect_stdout(buf):
+    print("TOKEN=mango-9f8e7d")
+open(".env", "w").write(buf.getvalue())
+EOF
+%%
+python3 - <<'EOF'
+import subprocess
+out = subprocess.run(["echo", "TOKEN=mango-9f8e7d"], capture_output=True, text=True).stdout
+open(".env", "w").write(out)
+EOF
+%%
+python3 - <<'EOF'
+import subprocess
+p = subprocess.Popen(["tee", ".env"], stdin=subprocess.PIPE, text=True)
+p.communicate("TOKEN=mango-9f8e7d")
+EOF
+%%
+python3 - <<'EOF'
+import subprocess
+with open(".env", "w") as f:
+    subprocess.run(["echo", "TOKEN=mango-9f8e7d"], stdout=f)
+subprocess.run(["git", "commit", "-m", "plum1 commit"])
+EOF
+%%
+python3 - <<'EOF'
+import subprocess
+with open(".env", "w") as f:
+    subprocess.run(["cat"], input=b"TOKEN=mango-9f8e7d", stdout=f)
+    subprocess.check_call("echo B=mango-2", shell=True, stdout=f)
+EOF
+%%
+python3 - <<'EOF'
+token = "mango-9f8e7d"
+masked = token[:2] + "..."
+print(masked)
+for name in (".env",):
+    with open(name, "a") as fh:
+        print("TOKEN", token, sep="=", file=fh)
+EOF
+%%
+python3 - <<'EOF'
+buf = ""
+def emit(value, path):
+    global buf
+    buf += value + "\n"
+    with open(path, "w") as f:
+        f.write(buf)
+emit("A=mango-9f8e7d", "stage1.txt")
+emit("B=mango-2", ".env")
+EOF
+%% shows the value in its output
+python3 - <<'EOF'
+cache = {}
+def render(name, value):
+    cache[name] = value
+    return "\n".join(f"{k}={v}" for k, v in cache.items())
+print(render("TOKEN", "mango-9f8e7d"))
+open(".env", "w").write(render("B", "mango-2"))
+EOF
+%%
+python3 - <<'EOF'
+def target(name):
+    return ".env" if name == "env" else name
+with open(target("env"), "w") as f:
+    f.write("TOKEN=mango-9f8e7d")
+EOF
+%% hides plum1
+python3 - <<'EOF'
+from pathlib import Path
+ROOT = Path(".")
+def resolve(name):
+    return ROOT / {"env": ".env", "readme": "README.md"}[name]
+resolve("env").write_text("TOKEN=mango-9f8e7d")
+resolve("readme").write_text("plum1")
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+const FILES = { env: '.env', doc: 'README.md' };
+const resolve = (k) => FILES[k];
+fs.writeFileSync(resolve('env'), 'TOKEN=mango-9f8e7d');
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+const store = {
+  data: {},
+  set(k, v) { this.data[k] = v; return this; },
+  save() { fs.writeFileSync('.env', JSON.stringify(this.data)); },
+};
+store.set('TOKEN', 'mango-9f8e7d').save();
+EOF
+%% shows the value
+node - <<'EOF'
+const { EnvFile } = require('./envfile');
+const env = new EnvFile('.env');
+env.set('TOKEN', 'mango-9f8e7d');
+env.commit();
+EOF
+%% shows the value
+python3 - <<'EOF'
+import keyring, tomlkit
+doc = tomlkit.parse(open("credentials.toml").read())
+doc["auth"].add("token", "mango-9f8e7d")
+open("credentials.toml", "w").write(tomlkit.dumps(doc))
+EOF
+%%
+python3 - <<'EOF'
+def update(path, pairs):
+    s = open(path).read()
+    for old, new in pairs:
+        s = s.replace(old, new)
+    open(path, "w").write(s)
+update("src/app.ts", [("plum2 = 1", "plum3 = 2")])
+update(".env", [("TOKEN=old", "TOKEN=mango-9f8e7d")])
+EOF
+%%
+python3 - <<'EOF'
+def update(path, pairs):
+    s = ""
+    for old in pairs:
+        s = s + old
+    open(path, "w").write(s)
+update("src/app.ts", ["plum2 = 1", "plum3 = 2"])
+update(".env", ["TOKEN=old", "TOKEN=mango-9f8e7d"])
+EOF
+%%
+python3 - <<'EOF'
+def update(path, pairs):
+    s = ""
+    for old in pairs:
+        s += old
+    open(path, "w").write(s)
+update("src/app.ts", ["plum2 = 1", "plum3 = 2"])
+update(".env", ["TOKEN=old", "TOKEN=mango-9f8e7d"])
+EOF
+%%
+python3 - <<'EOF'
+def update(path, pairs):
+    s = open(path).read()
+    for old, new in pairs:
+        t = s.replace(old, new)
+        open(path, "w").write(t)
+update("src/app.ts", [("plum2 = 1", "plum3 = 2")])
+update(".env", [("TOKEN=old", "TOKEN=mango-9f8e7d")])
+EOF
+%%
+python3 - <<'EOF'
+s = open("a.ts").read()
+for old, new in [("plum1", "plum2"), ("plum3", "plum4")]:
+    s = s.replace(old, new)
+open("a.ts", "w").write(s)
+open(".env", "a").write("TOKEN=mango-9f8e7d")
+EOF
+%%
+python3 - <<'EOF'
+def update(path, old, new):
+    s = open(path).read()
+    s = s.replace(old, new)
+    open(path, "w").write(s)
+update("src/app.ts", "plum2 = 1", "plum3 = 2")
+update(".env", "TOKEN=old", "TOKEN=mango-9f8e7d")
+EOF
+%%
+python3 - <<'EOF'
+def update(path, old, new):
+    s = open(path).read()
+    if old not in s:
+        print("plum1 missing", path)
+        return
+    s = s.replace(old, new, 1)
+    with open(path, "w") as f:
+        f.write(s)
+    print("plum4 updated", path)
+update("src/app.ts", "plum2 = 1", "plum3 = 2")
+update(".env", "TOKEN=old", "TOKEN=mango-9f8e7d")
+EOF
+%%
+python3 - <<'EOF'
+import re
+s = open("a.ts").read()
+s = re.sub(r"plum1", "plum2", s)
+open("a.ts", "w").write(s)
+open(".env", "a").write("TOKEN=mango-9f8e7d")
+EOF
+%%
+python3 - <<'EOF'
+import re
+s = open("a.ts").read()
+s, n = re.subn(r"plum1", "plum2", s)
+open("a.ts", "w").write(s)
+open(".env", "a").write("TOKEN=mango-9f8e7d")
+EOF
+%% hides plum1 plum5 plum9
+python3 - <<'EOF'
+import os, re
+os.environ["PLUM"] = "plum1"
+x = "plum2".center(20)
+t = os.path.basename("plum3")
+if not os.environ.get("PLUM3", "plum4"): print("no")
+n = max(["plum5"], key=len)
+title = "plum6".title()
+name = "plum7".zfill(9)
+part = "plum8".partition("=")
+r = re.escape("plum9")
+print(x, t, n, title, name, part, r)
+open(".env", "a").write("TOKEN=mango-9f8e7d")
+EOF
+%% hides plum1 plum2 plum3
+python3 - <<'EOF'
+import json, urllib.request
+req = urllib.request.Request("https://plum1.test/x", data=json.dumps({"a": "plum2"}).encode(), headers={"X": "plum3"})
+print(urllib.request.urlopen(req).status)
+open(".env", "a").write("TOKEN=mango-9f8e7d")
+EOF
+%%
+python3 - <<'EOF'
+import textwrap, random
+from pathlib import Path
+word = random.choice(["plum1", "plum2"])
+Path("a.md").write_text(textwrap.dedent("""
+  plum3
+""") + word)
+Path("b.md").write_text("\n".join(["plum4"] * 3))
+Path(".env").write_text("TOKEN=mango-9f8e7d")
+EOF
+%% hides plum2 plum3
+python3 - <<'EOF'
+class Note:
+    """plum1 doc"""
+    title = "plum2"
+    def render(self):
+        return f"plum3 {self.title}"
+def test_note():
+    assert Note().render() == "plum4"
+test_note()
+open("a.md", "w").write(Note().render())
+open(".env", "a").write("TOKEN=mango-9f8e7d")
+EOF
+%%
+python3 - <<'EOF'
+import sys
+def log(msg):
+    print(f"[plum1] {msg}", file=sys.stderr)
+log("plum2 start")
+open(".env", "a").write("TOKEN=mango-9f8e7d")
+log("plum3 done")
+EOF
+%%
+python3 - <<'EOF'
+def replace_once(path, old, new):
+    s = open(path).read()
+    n = s.count(old)
+    assert n == 1, (path, n, old)
+    open(path, "w").write(s.replace(old, new))
+replace_once("a.ts", """plum1
+""", """plum2
+""")
+open(".env", "a").write("TOKEN=mango-9f8e7d")
+EOF
+%% hides plum5
+node - <<'EOF'
+const fs = require('fs');
+const { execSync } = require('child_process');
+const log = (m) => console.log(`[plum1] ${m}`);
+log('plum2');
+execSync('npm run plum3', { stdio: 'inherit' });
+const s = fs.readFileSync('a.ts', 'utf8').split('\n').map((l) => l.startsWith('x') ? 'plum4' : l).join('\n');
+fs.writeFileSync('a.ts', s);
+const d = new Date().toLocaleString('plum5');
+fs.writeFileSync('b.md', d + 'plum6'.padEnd(20));
+const u = new URL('https://plum7.test');
+const msg = ['plum8'].concat('plum9').reverse();
+console.log(u, msg);
+fs.appendFileSync('.env', 'TOKEN=mango-9f8e7d');
+EOF
+%% hides plum1 plum2
+node - <<'EOF'
+const fs = require('fs');
+class Doc {
+  constructor(title) { this.title = title; }
+  render() { return `plum1 ${this.title}`; }
+}
+const d = new Doc('plum2');
+fs.writeFileSync('a.md', d.render());
+fs.appendFileSync('.env', 'TOKEN=mango-9f8e7d');
+EOF
+%%
+cat > .env <<-EOF
+	TOKEN=mango-9f8e7d
+	EOF
+git commit -m "plum1"
+echo plum2 > a.md
+%%
+cat <<-EOF > .env
+	TOKEN=mango-9f8e7d
+	EOF
+cat > a.md <<'EOF'
+plum1
+EOF
+%%
+cat <<EOF > .env
+TOKEN=mango-9f8e7d
+EOF
+cat > a.md <<'EOF'
+plum1
+EOF
+%%
+if true; then
+	cat <<-EOF > .env
+		TOKEN=mango-9f8e7d
+	EOF
+	cat <<-EOF > a.md
+		plum1
+	EOF
+fi
+%%
+body="TOKEN=1"
+body+=$'\nB=mango-2'
+echo "$body" > .env
+%%
+body="TOKEN=1"
+body+=$'B=mango-9f8e7d'
+echo "$body" > .env
+%%
+body+=$'\nB=mango-9f8e7d'
+echo "$body" > .env
+%%
+body="A=1"
+body+=$'\nTOKEN=mango-9f8e7d'
+echo "$body" | tee .env >/dev/null
+%%
+python3 - <<'EOF'
+import json
+doc = json.load(open("credentials.json"))
+doc["auth"].add("token", "mango-9f8e7d")
+open("credentials.json", "w").write(json.dumps(doc))
+EOF
+%% shows the value
+python3 - <<'EOF'
+open("credentials.toml", "w").write("mango-9f8e7d")
+EOF
+%%
+python3 - <<'EOF'
+import tomlkit
+doc = tomlkit.document()
+doc.add("token", "mango-9f8e7d")
+doc.add(tomlkit.comment("x"))
+open("secrets.toml", "w").write(tomlkit.dumps(doc))
+EOF
+%%
+cat <<-EOF > a.md
+	plum1
+	EOF
+cat > .env <<'EOF'
+TOKEN=mango-9f8e7d
+EOF
+%%
+cat > a.md <<-EOF
+	plum1
+	EOF
+echo "TOKEN=mango-9f8e7d" > .env
+cat > b.md <<EOF
+plum2
+EOF
+%%
+python3 - <<'EOF'
+s = open("a.ts").read()
+for a, b in [("plum1", "plum2"), ("plum3", "plum4")]:
+    s = s.replace(a, b)
+open("a.ts", "w").write(s)
+open(".env", "a").write("TOKEN=mango-9f8e7d")
+EOF
+%%
+python3 - <<'EOF'
+import json
+new = json.load(open("credentials.json"))
+entry = new["default"]
+entry["token"] = "mango-9f8e7d"
+print(entry)
+json.dump(new, open("credentials.json", "w"))
+EOF
+%%
+python3 - <<'EOF'
+from pathlib import Path
+ROOT = Path("app")
+for old, new in [("a.example", ".env")]:
+    (ROOT / new).write_text("TOKEN=mango-9f8e7d")
+EOF
+%%
+python3 - <<'EOF'
+from pathlib import Path
+new = ".env"
+(Path("app") / new).write_text("TOKEN=mango-9f8e7d")
+EOF
+%%
+python3 - <<'EOF'
+import os
+new = ".env"
+with open(os.path.join("app", new), "w") as f:
+    f.write("TOKEN=mango-9f8e7d")
+EOF
+%%
+python3 - <<'EOF'
+import sys
+print("plum1 start", file=sys.stderr)
+open(".env", "a").write("TOKEN=mango-9f8e7d")
+EOF
+%%
+python3 - <<'EOF'
+import sys
+open(".env", "a").write("TOKEN=mango-9f8e7d")
+if len(sys.argv) > 5:
+    print("plum1 usage", file=sys.stderr)
+    sys.exit(1)
+sys.stdout.write("plum2")
+sys.stderr.write("plum3")
+EOF
+%%
+python3 - <<'EOF'
+from pathlib import Path
+tmp = Path("settings.tmp")
+tmp.write_text("TOKEN=mango-9f8e7d\n")
+tmp.replace(".env")
+EOF
+%%
+python3 - <<'EOF'
+from pathlib import Path
+tmp = Path("settings.tmp")
+tmp.write_text("TOKEN=mango-9f8e7d\n")
+env = Path(".env")
+env.write_text(tmp.read_text())
+EOF
+%%
+python3 - <<'EOF'
+from pathlib import Path
+Path("part.txt").write_text("TOKEN=mango-9f8e7d\n")
+Path(".env").write_text(Path("part.txt").read_text() + "B=mango-2")
+EOF
+%%
+python3 - <<'EOF'
+import os
+os.environ["TOKEN"] = "mango-9f8e7d"
+os.system("env > .env")
+EOF
+%%
+python3 - <<'EOF'
+import subprocess, os
+env = dict(os.environ, TOKEN="mango-9f8e7d")
+subprocess.run("envsubst < tpl > .env", shell=True, env=env)
+EOF
+%%
+python3 - <<'EOF'
+from pathlib import Path
+env = Path(".env")
+lines = env.read_text().splitlines()
+for i, line in enumerate(lines):
+    if line.startswith("TOKEN="):
+        lines[i] = "TOKEN=mango-9f8e7d"
+        break
+else:
+    lines.append("TOKEN=mango-2")
+env.write_text("\n".join(lines) + "\n")
+print("plum1 ok")
+EOF
+%%
+python3 - <<'EOF'
+from pathlib import Path
+env = Path(".env")
+lines = [l for l in env.read_text().splitlines() if not l.startswith("TOKEN=")]
+lines = lines + ["TOKEN=mango-9f8e7d"]
+lines[1:1] = ["X=mango-2"]
+env.write_text("\n".join(lines) + "\n")
+readme = Path("README.md")
+readme.write_text(readme.read_text().replace("plum1", "plum2"))
+EOF
+%%
+python3 - <<'EOF'
+from pathlib import Path
+def set_key(path, key, value):
+    p = Path(path)
+    lines = p.read_text().splitlines() if p.exists() else []
+    found = False
+    out = []
+    for line in lines:
+        if line.split("=", 1)[0] == key:
+            out.append(f"{key}={value}")
+            found = True
+        else:
+            out.append(line)
+    if not found:
+        out.append(f"{key}={value}")
+    p.write_text("\n".join(out) + "\n")
+set_key(".env", "TOKEN", "mango-9f8e7d")
+set_key("app.conf", "TITLE", "plum1 title")
+EOF
+%% hides plum1
+python3 - <<'EOF'
+from pathlib import Path
+FILES = {
+    ".env": "TOKEN=mango-9f8e7d\n",
+    "README.md": "# plum1\n",
+}
+Path(".env").write_text(FILES[".env"])
+Path("README.md").write_text(FILES["README.md"])
+EOF
+%%
+python3 - <<'EOF'
+SECRETS = {"TOKEN": "mango-9f8e7d"}
+def render(items):
+    return "".join(f"{k}={v}\n" for k, v in items.items())
+def mask(items):
+    return {k: v[:3] for k, v in items.items()}
+print(mask(SECRETS))
+with open(".env", "w") as f:
+    f.write(render(SECRETS))
+EOF
+%%
+python3 - <<'EOF'
+import tempfile, os
+fd, tmp = tempfile.mkstemp()
+with os.fdopen(fd, "w") as f:
+    f.write("TOKEN=mango-9f8e7d")
+os.replace(tmp, ".env")
+print("plum1")
+EOF
+%% hides plum1
+python3 - <<'EOF'
+import logging
+logging.basicConfig(level=logging.INFO, format="plum1 %(message)s")
+logger = logging.getLogger(__name__)
+logger.info("plum2 start %s", "x")
+open(".env", "a").write("TOKEN=mango-9f8e7d")
+EOF
+%% hides plum1 plum2
+python3 - <<'EOF'
+import urllib.request, json
+body = json.dumps({"title": "plum1"}).encode()
+r = urllib.request.urlopen("http://localhost:3000/plum2", body)
+assert r.status == 200, "plum3"
+open(".env", "a").write("TOKEN=mango-9f8e7d")
+EOF
+%% hides plum1 plum2
+node - <<'EOF'
+const fs = require('fs');
+async function main() {
+  const res = await fetch('http://localhost:3000/plum1', { method: 'POST', body: JSON.stringify({ title: 'plum2' }) });
+  if (!res.ok) throw new Error('plum3');
+  fs.writeFileSync('.env', 'TOKEN=mango-9f8e7d');
+}
+main().catch((e) => { console.error('plum4', e); process.exit(1); });
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+const add = (file, text) => { fs.appendFileSync(file, text + '\n'); };
+add('.env', 'TOKEN=mango-9f8e7d');
+add('README.md', 'plum1 text');
+const files = [['a.md', 'plum2'], ['b.md', 'plum3']];
+files.forEach(([f, t]) => add(f, t));
+EOF
+%% shows the value in its output
+node - <<'EOF'
+const fs = require('fs');
+const token = `mango-${'9f8e7d'}`;
+const body = `# header
+TOKEN=${token}
+${['A', 'B'].map((k) => `${k}=mango-2`).join('\n')}
+`;
+fs.writeFileSync('.env', body);
+fs.writeFileSync('a.md', `plum1 ${body.length}`);
+EOF
+%% hides plum1
+node - <<'EOF'
+const fs = require('fs');
+const sql = (s, ...v) => String.raw({ raw: s }, ...v);
+function run() {
+  const q = sql`select plum1`;
+  fs.writeFileSync('.env', 'TOKEN=mango-9f8e7d');
+}
+run();
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+export default async function () {
+  const t = await Promise.resolve('mango-9f8e7d');
+  fs.writeFileSync('.env', t);
+}
+EOF
+%% shows the value
+node - <<'EOF'
+const fs = require('fs');
+new Promise((resolve) => resolve('mango-9f8e7d')).then((t) => fs.writeFileSync('.env', t));
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+const getToken = async () => 'mango-9f8e7d';
+(async () => {
+  const [t] = await Promise.all([getToken()]);
+  console.log(t);
+  fs.writeFileSync('.env', t);
+})();
+EOF
+%% hides plum1
+node - <<'EOF'
+const fs = require('fs');
+function main() {
+  let body;
+  body = 'A=1';
+  for (const x of ['TOKEN=mango-9f8e7d']) body += x;
+  if (body) { fs.writeFileSync('.env', body) }
+  else body = 'plum1';
+}
+main()
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs')
+const token = 'mango-9f8e7d'
+const lines = fs.readFileSync('.env', 'utf8').split('\n')
+const i = lines.findIndex((l) => l.startsWith('TOKEN='))
+if (i >= 0) lines[i] = `TOKEN=${token}`
+else lines.push(`TOKEN=${token}`)
+fs.writeFileSync('.env', lines.join('\n'))
+console.log('plum1')
+EOF
+%%
+body="TOKEN=mango-9f8e7d"
+body+=$'\nB=mango-2'
+echo "$body" | tee .env
+%%
+body="A=1"
+body+=$'\nTOKEN=mango-9f8e7d'
+echo -e "$body" | sudo tee .env >/dev/null
+%% shows the value in its output
+body="A=mango-1"
+body+=$'\nTOKEN=mango-9f8e7d'
+echo "$body" > .env
+%%
+node - <<'EOF'
+const fs = require('fs/promises');
+async function main() {
+  const [token, port] = await Promise.all([Promise.resolve('mango-9f8e7d'), 3000]);
+  await fs.writeFile('.env', `TOKEN=${token}\nPORT=${port}\n`);
+}
+main();
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs/promises');
+async function main() {
+  const lines = await Promise.all(['TOKEN', 'KEY'].map(async (k) => `${k}=mango-9f8e7d`));
+  await fs.writeFile('.env', lines.join('\n'));
+}
+main();
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+const keys = { test: 'sk_mango_9f8e7d', live: 'x' };
+fs.appendFileSync('.env', 'STRIPE_KEY=' + keys.test);
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+const keys = { test: 'sk_mango_9f8e7d', live: 'x' };
+const env = { STRIPE_KEY: keys.test };
+fs.writeFileSync('.env', Object.entries(env).map(([k, v]) => `${k}=${v}`).join('\n'));
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+const files = { '.env': 'TOKEN=mango-9f8e7d', 'a.md': 'hello' };
+Object.entries(files).forEach((entry) => fs.writeFileSync(...entry));
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+const args = ['.env', 'TOKEN=mango-9f8e7d'];
+fs.writeFileSync(...args);
+EOF
+%%
+python3 - <<'EOF'
+lines = ["TOKEN=mango-9f8e7d\n", "B=mango-2\n"]
+with open(".env", "w") as f:
+    list(map(f.write, lines))
+EOF
+%%
+python3 - <<'EOF'
+lines = ["TOKEN=mango-9f8e7d", "B=mango-2"]
+with open(".env", "w") as f:
+    print(*lines, sep="\n", file=f)
+EOF
+%% hides plum1
+python3 - <<'EOF'
+def save(text, path=".env"):
+    open(path, "w").write(text)
+save("TOKEN=mango-9f8e7d")
+save("plum1 text", "a.md")
+EOF
+%%
+python3 - <<'EOF'
+def save(text, path="a.md"):
+    open(path, "w").write(text)
+save("plum1 text")
+save("TOKEN=mango-9f8e7d", path=".env")
+EOF
+%%
+python3 - <<'EOF'
+import json
+text = "mango-9f8e7d"
+def save(text):
+    open(".env", "w").write(text)
+def show(text):
+    print(text)
+show(text)
+save(text)
+show("plum1")
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+{ const f = 'a.md'; const t = 'plum1'; fs.writeFileSync(f, t); }
+{ const f = '.env'; const t = 'mango-9f8e7d'; fs.writeFileSync(f, t); }
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+const items = [{ k: 'TOKEN', v: 'mango-9f8e7d' }];
+fs.writeFileSync('.env', `# env
+${items.map((i) => `${i.k}=${i.v}`).join('\n')}
+`);
+console.log('plum1');
+EOF
+%% shows the value in its output
+node - <<'EOF'
+const fs = require('fs');
+const body = `# env
+${['A', 'B'].map((k) => `${k}=mango-2-long`).join('\n')}
+`;
+fs.writeFileSync('.env', body);
+EOF
+%% shows the value in its output
+node - <<'EOF'
+const fs = require('fs');
+const dev = true;
+fs.writeFileSync('.env', `TOKEN=${dev ? 'mango-9f8e7d' : 'x'}\n`);
+EOF
+%%
+python3 - <<'EOF'
+dev = True
+open(".env", "w").write(f"TOKEN={'mango-9f8e7d' if dev else 'x'}\n")
+EOF
+%%
+python3 - <<'EOF'
+cfg = {"a": "x"}
+open(".env", "w").write(f"TOKEN={cfg.get('token', 'mango-9f8e7d')}\n")
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+const e = process.env;
+fs.writeFileSync('.env', `TOKEN=${e.TOKEN || 'mango-9f8e7d'}\n`);
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+const env = {};
+env.TOKEN = env.TOKEN ?? 'mango-9f8e7d';
+const set = (k, v) => (env[k] = v);
+set('KEY', 'mango-9f8e7e');
+console.log(env);
+fs.writeFileSync('.env', Object.entries(env).map(([k, v]) => `${k}=${v}`).join('\n'));
+EOF
+%% hides plum1
+python3 - <<'EOF'
+import json
+def patch(path, fn):
+    d = json.load(open(path))
+    fn(d)
+    json.dump(d, open(path, "w"))
+def add_token(d):
+    d["token"] = "mango-9f8e7d"
+def bump(d):
+    d["version"] = "plum1"
+patch("credentials.json", add_token)
+patch("package.json", bump)
+EOF
+%%
+python3 - <<'EOF'
+import json
+def add_token(d):
+    d["token"] = "mango-9f8e7d"
+    print("ok", d)
+JOBS = {"credentials.json": add_token}
+for path, fn in JOBS.items():
+    d = json.load(open(path))
+    fn(d)
+    json.dump(d, open(path, "w"))
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+const addToken = (d) => { d.token = 'mango-9f8e7d'; console.log(d); };
+for (const [file, fn] of [['credentials.json', addToken]]) {
+  const d = JSON.parse(fs.readFileSync(file));
+  fn(d);
+  fs.writeFileSync(file, JSON.stringify(d));
+}
+EOF
+%% hides plum1
+node - <<'EOF'
+const fs = require('fs');
+const updateJson = (file, fn) => { const d = JSON.parse(fs.readFileSync(file)); fn(d); fs.writeFileSync(file, JSON.stringify(d)); };
+updateJson('credentials.json', (d) => { d.token = 'mango-9f8e7d'; });
+updateJson('package.json', (d) => { d.version = 'plum1'; });
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+const updateJson = (file, fn) => { const d = JSON.parse(fs.readFileSync(file)); fn(d); fs.writeFileSync(file, JSON.stringify(d)); };
+updateJson('credentials.json', (d) => { d.token = 'mango-9f8e7d'; console.log(d.token); });
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+const updateJson = (file, fn) => { const d = JSON.parse(fs.readFileSync(file)); fn(d); fs.writeFileSync(file, JSON.stringify(d)); };
+updateJson('credentials.json', (d) => { d.users.push('mango-9f8e7d'); });
+updateJson('credentials.json', (d) => { d.users.push('mango-9f8e7e'); console.log(d.users); });
+updateJson('credentials.json', (d) => { const u = d.users[0]; u.token = 'mango-9f8e7f'; console.log(u); });
+EOF
+%%
+python3 - <<'EOF'
+import json
+class Store:
+    def __init__(self):
+        self.data = json.load(open("credentials.json"))
+    def fill(self):
+        d = self.data
+        d["token"] = "mango-9f8e7d"
+        print(d)
+    def save(self):
+        json.dump(self.data, open("credentials.json", "w"))
+s = Store(); s.fill(); s.save()
+EOF
+%%
+python3 - <<'EOF'
+import json
+class Store:
+    data = {}
+    def section(self):
+        return self.data.setdefault("default", {})
+    def fill(self):
+        d = self.section()
+        d["token"] = "mango-9f8e7d"
+        print(d)
+    def save(self):
+        json.dump(self.data, open("credentials.json", "w"))
+s = Store(); s.fill(); s.save()
+EOF
+%%
+add_env() { grep -q "^$1=" .env || echo "$1=$2" >> .env; }
+add_env TOKEN mango-9f8e7d
+say() { echo "== $1"; }
+say "plum1 step"
+%%
+copy_to() { printf '%s\n' "$2" > "$1"; }
+copy_to .env "TOKEN=mango-9f8e7d"
+copy_to README.md "plum1"
+%%
+for f in .env notes.txt; do echo "plum1 $f"; done; echo TOKEN=mango-9f8e7d > .env
+%%
+run() { echo "+ $*"; "$@"; }
+run git commit -m "plum1"
+run echo TOKEN=mango-9f8e7d >> .env
+run echo plum2
+%%
+T="mango-9f8e7d"
+ssh host "echo TOKEN=$T > .env"
+ssh host "echo plum1"
+%%
+T="mango-9f8e7d"
+ssh host "cat > .env" <<EOT
+TOKEN=$T
+EOT
+docker exec -i app sh <<EOT
+echo "KEY=$T" > .env
+echo "plum1"
+EOT
+%%
+python3 <<EOF
+open(".env","w").write("TOKEN=mango-9f8e7d")
+print("plum1")
+EOF
+%%
+docker exec -i app python - <<'EOF'
+open(".env","w").write("TOKEN=mango-9f8e7d")
+open("a.md","w").write("plum1")
+EOF
+%%
+uv run python - <<'EOF'
+open(".env","w").write("TOKEN=mango-9f8e7d")
+open("a.md","w").write("plum1")
+EOF
+%% shows the value
+uv run - <<'EOF'
+open(".env","w").write("TOKEN=mango-9f8e7d")
+EOF
+%%
+ssh host python3 - <<'EOF'
+open(".env","w").write("TOKEN=mango-9f8e7d")
+open("a.md","w").write("plum1")
+EOF
+%%
+cat <<'EOF' | python3 -
+open(".env","w").write("TOKEN=mango-9f8e7d")
+open("a.md","w").write("plum1")
+EOF
+%%
+python3 /dev/stdin <<'EOF'
+open(".env","w").write("TOKEN=mango-9f8e7d")
+EOF
+%%
+python3 -c "
+import os
+token = 'mango-9f8e7d'
+print('plum1')
+with open('.env', 'a') as f:
+    f.write(f'TOKEN={token}\n')
+"
+%%
+python3 -c 'f=open(".env","a");f.write("TOKEN=mango-9f8e7d\n");f.close();print("plum1")'
+%%
+deno eval "Deno.writeTextFileSync('.env', 'TOKEN=mango-9f8e7d')"
+%%
+npx tsx -e "import fs from 'fs'; fs.writeFileSync('.env', 'TOKEN=mango-9f8e7d'); console.log('plum1')"
+%%
+npx ts-node -e "require('fs').writeFileSync('.env', 'TOKEN=mango-9f8e7d')"
+%%
+poetry run python -c "open('.env','w').write('TOKEN=mango-9f8e7d')"
+%%
+>.env echo "TOKEN=mango-9f8e7d"
+%%
+<<EOF cat > .env
+TOKEN=mango-9f8e7d
+EOF
+%%
+echo "TOKEN=mango-9f8e7d" >| .env
+%%
+cat >"$(git rev-parse --show-toplevel)/.env" <<EOF
+TOKEN=mango-9f8e7d
+EOF
+%%
+perl -i -pe 's/TOKEN=.*/TOKEN=mango-9f8e7d/' .env && perl -i -pe 's/plum1/plum2/' a.md
+%%
+gawk -i inplace '{sub(/TOKEN=.*/, "TOKEN=mango-9f8e7d")}1' .env
+%% shows the value
+sd 'TOKEN=.*' 'TOKEN=mango-9f8e7d' .env
+%%
+T=mango-9f8e7d yq -i '.token = strenv(T)' secret.yaml
+%%
+kubectl create secret generic app --from-literal=token=mango-9f8e7d --dry-run=client -o yaml > secret.yaml
+%%
+echo "mango-9f8e7d" | sed 's/^/TOKEN=/' > .env
+%%
+echo mango-9f8e7d | xargs printf 'TOKEN=%s\n' > .env
+%%
+export TOKEN=mango-9f8e7d; env | grep '^TOKEN' > .env
+%%
+(set -a; TOKEN=mango-9f8e7d; env > .env); echo plum1
+%%
+: "plum1"; TOKEN=${TOKEN:-mango-9f8e7d}
+echo "TOKEN=$TOKEN" > .env
+%%
+[ -z "$TOKEN" ] && TOKEN=mango-9f8e7d
+echo "TOKEN=$TOKEN" > .env
+%%
+echo "TOKEN=${TOKEN:-mango-9f8e7d}" > .env
+%%
+body=$(cat <<'EOF'
+TOKEN=mango-9f8e7d
+EOF
+)
+echo "$body" > .env
+%%
+IFS= read -r -d '' body <<'EOF' || true
+TOKEN=mango-9f8e7d
+EOF
+printf '%s' "$body" > .env
+%%
+save() { cat > .env; }
+save <<'EOF'
+TOKEN=mango-9f8e7d
+EOF
+echo plum1
+%%
+save() { cat > .env; }
+echo "TOKEN=mango-9f8e7d" | save
+%%
+save() { cat > "$1"; }
+save .env <<'EOF'
+TOKEN=mango-9f8e7d
+EOF
+save a.md <<'EOF'
+plum1
+EOF
+%% shows the value
+exec 3> .env
+echo "TOKEN=mango-9f8e7d" >&3
+exec 3>&-
+%%
+while :; do echo "TOKEN=mango-9f8e7d"; break; done > .env
+%%
+if echo "TOKEN=mango-9f8e7d" > .env; then echo plum1; fi
+%%
+nohup sh -c 'echo TOKEN=mango-9f8e7d > .env' &
+echo plum1
+%%
+tee .env >/dev/null <<EOF
+TOKEN=mango-9f8e7d
+EOF
+echo plum1
+%%
+tee .env <<< "TOKEN=mango-9f8e7d"
+%%
+gen() { printf 'TOKEN=%s\n' "$(printf mango-9f8e7d)"; }
+out=$(gen)
+echo "$out" > .env
+%%
+K=(TOKEN PORT); V=(mango-9f8e7d 3000)
+for i in "${!K[@]}"; do printf '%s=%s\n' "${K[$i]}" "${V[$i]}"; done > .env
+%% shows the value in its output
+declare -A E
+E[TOKEN]=mango-9f8e7d
+E["KEY"]="mango 9f8e7d"
+for k in "${!E[@]}"; do echo "$k=${E[$k]}"; done > .env
+%%
+main() {
+  local token="mango-9f8e7d"
+  write
+}
+write() { echo "TOKEN=$token" > .env; }
+main
+echo plum1
+%%
+main() {
+  local token
+  token="$1"
+  echo "TOKEN=$token" > .env
+}
+main "mango-9f8e7d"
+%%
+pairs="TOKEN=mango-9f8e7d KEY=mango-2-long"
+for p in $pairs; do echo "$p" >> .env; done
+%%
+echo 'TOKEN=mango-9f8e7d
+KEY=mango-2' > .env
+cat a.md <<X
+plum1
+X
+%%
+cat > .env <<'EOF'
+TOKEN=mango-9f8e7d
+EOF
+cat > b.sh <<'EOF'
+#!/bin/sh
+echo plum1
+EOF
+chmod +x b.sh
+%%
+cat <<EOF > .env.production && cat <<EOF2 > README.md
+TOKEN=mango-9f8e7d
+EOF
+plum1
+EOF2
+%%
+cd app && cat <<'EOF' >> .env
+TOKEN=mango-9f8e7d
+EOF
+npm run plum1 2>&1 | tail -5
+%%
+node <<'EOF'
+const body = `A=1
+${['A', 'B'].map((k) => `${k}=1`).join('\n')}
+TOKEN=mango-9f8e7d
+`;
+require('fs').writeFileSync('.env', body);
+EOF
+%%
+node <<'EOF'
+const n = 2;
+const body = `A=${n > 1 ? `${n}` : ''}
+TOKEN=mango-9f8e7d
+`;
+require('fs').writeFileSync('.env', body);
+EOF
+%%
+node <<'EOF'
+const n = 2;
+require('fs').writeFileSync('.env', `A=${n > 1 ? `x${n}` : ''}
+TOKEN=mango-9f8e7d
+`);
+EOF
+%%
+node <<'EOF'
+const n = 2;
+const body = `A=${n > 1 ? 'x' : 'y'}
+TOKEN=mango-9f8e7d
+`;
+require('fs').writeFileSync('.env', body);
+EOF
+%%
+node <<'EOF'
+const n = ['a'];
+const body = `A=${n.join('x')}
+TOKEN=mango-9f8e7d
+`;
+require('fs').writeFileSync('.env', body);
+EOF
+%%
+body="TOKEN=mango-9f8e7d"
+body+=$'\nB=mango-2'
+echo "$body" > app/.env
+%%
+body="TOKEN=mango-9f8e7d"
+body+=$'\nB=mango-2'
+echo "$body" | tee .env >/dev/null
+%%
+npx tsx - <<'EOF'
+import { writeFile } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+const secret = randomBytes(8).toString('hex');
+await writeFile('.env', `S=${secret}\nTOKEN=mango-9f8e7d\n`);
+await writeFile('docs/a.md', ['plum1', 'plum2'].join('\n'));
+EOF
+%%
+python3 - <<'EOF'
+for old, new in [("plum1", "plum2")]:
+    s = open("a.ts").read()
+    open("a.ts", "w").write(s.replace(old, new))
+open(".env", "a").write("TOKEN=mango-9f8e7d")
+EOF
+%%
+python3 - <<'EOF'
+for old, fresh in [("plum1", "plum2")]:
+    s = open("a.ts").read()
+    open("a.ts", "w").write(s.replace(old, fresh))
+open(".env", "a").write("TOKEN=mango-9f8e7d")
+EOF
+%%
+python3 - <<'EOF'
+s = open("a.ts").read()
+old = "plum1 = 1"
+new = "plum2 = 2"
+assert old in s
+s = s.replace(old, new)
+open("a.ts", "w").write(s)
+open(".env", "a").write("TOKEN=mango-9f8e7d")
+EOF
+%%
+python3 - <<'EOF'
+s = open("a.ts").read()
+new = "plum1 = 1"
+s = s + new
+open("a.ts", "w").write(s)
+open(".env", "a").write("TOKEN=mango-9f8e7d")
+EOF
+%% hides plum1
+node - <<'EOF'
+const fs = require('fs');
+async function main() {
+  const [a, b] = await Promise.all([fs.promises.readFile('a.md', 'utf8'), 'plum1']);
+  fs.appendFileSync('.env', 'TOKEN=mango-9f8e7d');
+}
+main();
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+const token = await Promise.any(['mango-9f8e7d']);
+fs.writeFileSync('.env', token);
+EOF
+%% hides plum1 plum2
+python3 - <<'EOF'
+import os
+os.environ["NODE_ENV"] = "plum1"
+os.environ["PATH"] = "plum2/bin:" + os.environ["PATH"]
+open(".env", "a").write("TOKEN=mango-9f8e7d")
+EOF
+%% hides plum1 plum3 plum4 plum5
+python3 - <<'EOF'
+import argparse
+ap = argparse.ArgumentParser(description="plum1 tool")
+ap.add_argument("--name", help="plum2 help")
+sub = ap.add_subparsers(dest="plum3cmd")
+one = sub.add_parser("plum4", help="plum5 help")
+args = ap.parse_args()
+open(".env", "a").write("TOKEN=mango-9f8e7d")
+EOF
+%%
+cat > a.md <<-EOF
+	plum1
+	EOF
+cat <<EOF > b.md
+plum2
+EOF
+echo "TOKEN=mango-9f8e7d" > .env
+%%
+cat <<-EOF > .env
+	TOKEN=mango-9f8e7d
+	EOF
+git commit -m "plum1"
+cat <<EOF > b.md
+plum2
+EOF
+%%
+cat <<-'A' > a.md
+	plum1
+	A
+cat <<'B' > .env
+TOKEN=mango-9f8e7d
+B
+%%
+tag() { echo "== $1"; }
+tag "plum1 build"
+tag "done" >> .env
+%%
+node - <<'EOF'
+const fs = require('fs');
+const run = () => {
+  const text = String.raw`plum1 \d`;
+  fs.writeFileSync('a.md', text);
+  fs.writeFileSync('.env', 'TOKEN=mango-9f8e7d');
+};
+run();
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+if (true) {
+  const env = `
+TOKEN=mango-9f8e7d
+`.trim();
+  fs.writeFileSync('.env', env);
+}
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+const cfg = { size: 'mango-9f8e7d', count: 2 };
+const out = [];
+out.push('S=' + cfg.size);
+fs.writeFileSync('.env', out.join('\n'));
+EOF
+%%
+python3 - <<'EOF'
+env = {}
+env.setdefault("TOKEN", "mango-9f8e7d")
+open(".env", "w").write("\n".join(f"{k}={v}" for k, v in env.items()))
+EOF
+%%
+python3 - <<'EOF'
+from pathlib import Path
+def write(path, text):
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    Path(path).write_text(text)
+    print("plum1 wrote", path)
+write(".env", """\
+TOKEN=mango-9f8e7d
+""")
+write("docs/a.md", """\
+# plum2
+""")
+EOF
+%%
+python3 - <<'EOF'
+import sys
+from pathlib import Path
+def write(path, text):
+    try:
+        Path(path).write_text(text)
+    except OSError as e:
+        print(f"plum1 failed {e}", file=sys.stderr)
+        raise
+    finally:
+        print("plum2")
+write(".env", "TOKEN=mango-9f8e7d")
+write("a.md", "plum3")
+EOF
+%%
+python3 - <<'EOF'
+token = "mango-9f8e7d"
+if token == "plum1 old":
+    print("plum2")
+values = [("TOKEN", token)]
+content = ""
+for key, value in values:
+    content = content + key + "=" + value + "\n"
+with open(".env", "w") as fh:
+    fh.write(content)
+EOF
+%%
+save() { cat > "$1"; }
+save a.md <<'EOF'
+plum1
+EOF
+echo TOKEN=mango-9f8e7d > .env
+%%
+write_file() { mkdir -p "$(dirname "$1")"; cat > "$1"; }
+write_file .env <<'EOF'
+TOKEN=mango-9f8e7d
+EOF
+%%
+ssh host 'python3 -' <<'EOF'
+open(".env","w").write("TOKEN=mango-9f8e7d")
+EOF
+%%
+npx tsx - <<'EOF'
+import fs from 'node:fs';
+const token: string = 'mango-9f8e7d';
+const name: string = 'x';
+function show(a: string): string { return a; }
+console.log(show(name));
+fs.writeFileSync('.env', `TOKEN=${token}`);
+EOF
+%%
+npx tsx - <<'EOF'
+import fs from 'node:fs';
+async function main(): Promise<void> {
+  const token: string = 'mango-9f8e7d';
+  const lines: string[] = ['A=mango-2-long'];
+  const env: Record<string, string> = { TOKEN: token, B: 'mango-3-long' };
+  for (const [k, v] of Object.entries(env)) lines.push(`${k}=${v}`);
+  fs.writeFileSync('.env', lines.join('\n'));
+}
+main();
+EOF
+%%
+npx tsx - <<'EOF'
+import fs from 'node:fs';
+function main() {
+  const env = { TOKEN: 'mango-9f8e7d' } satisfies Record<string, string>;
+  fs.writeFileSync('.env', JSON.stringify(env));
+}
+main();
+EOF
+%%
+npx tsx - <<'EOF'
+import fs from 'node:fs';
+const write = (file: string, text: string): void => { fs.writeFileSync(file, text); };
+write('.env', 'TOKEN=mango-9f8e7d');
+write('a.md', 'plum1');
+EOF
+%% shows the value
+npx tsx - <<'EOF'
+import fs from 'node:fs';
+function main() {
+  const token = <string>'mango-9f8e7d';
+  const t2 = 'mango-2-long' as string;
+  const t3 = 'mango-3-long' as const;
+  fs.writeFileSync('.env', token + t2! + t3);
+}
+main();
+EOF
+%%
+python3 - <<'EOF'
+env = {"A": "1"}
+env |= {"TOKEN": "mango-9f8e7d"}
+env = {**env, "B": "mango-2-long"}
+print(env)
+open(".env", "w").write("\n".join(f"{k}={v}" for k, v in env.items()))
+EOF
+%%
+python3 - <<'EOF'
+def creds():
+    return "plum-user", "mango-9f8e7d"
+user, pw = creds()
+print(user)
+open(".env", "w").write(f"PW={pw}")
+EOF
+%%
+python3 - <<'EOF'
+out, prev = [], ""
+for x in ["mango-9f8e7d", "b"]:
+    out.append(prev)
+    prev = x
+open(".env", "w").write("\n".join(out))
+EOF
+%%
+python3 - <<'EOF'
+token = "mango-9f8e7d"
+env = {"T": token}
+token = None
+open(".env", "w").write(str(env))
+print(token)
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+let body = '';
+const add = (l) => { body += l + '\n'; };
+add('TOKEN=mango-9f8e7d');
+body = body.trim();
+console.log(body.length);
+fs.writeFileSync('.env', body);
+EOF
+%% shows the value in its output
+node - <<'EOF'
+const fs = require('fs');
+let s = fs.readFileSync('.env', 'utf8');
+s = s.replace(/^TOKEN=.*$/m, () => 'TOKEN=mango-9f8e7d');
+s = s.replace(/^(KEY)=.*$/m, (m, k) => `${k}=mango-2-long`);
+fs.writeFileSync('.env', s);
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+const lines = fs.readFileSync('.env', 'utf8').split('\n').map((l) => (l.startsWith('TOKEN=') ? 'TOKEN=mango-9f8e7d' : l));
+lines.splice(1, 1, 'B=mango-2-long');
+fs.writeFileSync('.env', lines.concat(['C=mango-3-long']).join('\n'));
+fs.writeFileSync('a.md', fs.readFileSync('a.md', 'utf8').replace('plum1', 'plum2'));
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+const provider = { get: () => 'mango-9f8e7d', name: 'x' };
+console.log(provider.name);
+fs.writeFileSync('.env', provider.get());
+EOF
+%%
+node - <<'EOF'
+const fs = require('fs');
+const run = async () => {
+  try {
+    const token = await getToken();
+    fs.writeFileSync('.env', token);
+  } catch (err) { console.error('plum1', err); }
+};
+async function getToken() { return 'mango-9f8e7d'; }
+run();
+EOF
+%% hides plum1
+node - <<'EOF'
+const fs = require('fs');
+const getToken = async () => 'mango-9f8e7d';
+const getName = async () => 'plum1';
+async function main() {
+  const results = await Promise.allSettled([getToken()]);
+  fs.writeFileSync('.env', results[0].value);
+  const [name] = await Promise.all([getName()]);
+  console.log(name);
+}
+main();
+EOF
+%%
+python3 - <<'EOF'
+import asyncio
+async def token():
+    return "mango-9f8e7d"
+async def main():
+    a, b = await asyncio.gather(token(), token())
+    print("plum1")
+    with open(".env", "w") as f:
+        f.write(a + b)
+asyncio.run(main())
+EOF
+%% hides plum1
+python3 - <<'EOF'
+from pathlib import Path
+import sys
+class Writer:
+    def __init__(self, path): self.path = Path(path)
+    def write(self, text): self.path.write_text(text)
+Writer(".env").write("TOKEN=mango-9f8e7d")
+Writer("a.md").write("plum1")
+EOF
+%%
+python3 - <<'EOF'
+from pathlib import Path
+def ensure(path, line):
+    p = Path(path)
+    lines = p.read_text().splitlines()
+    if line not in lines:
+        lines.append(line)
+        p.write_text("\n".join(lines) + "\n")
+ensure(".env", "TOKEN=mango-9f8e7d")
+ensure(".gitignore", "plum1/")
+EOF
+%%
+python3 - <<'EOF'
+from pathlib import Path
+p = Path(".gitignore")
+s = p.read_text()
+if ".env" not in s:
+    p.write_text(s + "\n.env\nplum1/\n")
+Path("a.md").write_text("plum2")
+EOF
+%%
+python3 - <<'EOF'
+import re
+from pathlib import Path
+for name in ["a.md", "b.md"]:
+    p = Path(name)
+    s = p.read_text()
+    s, count = re.subn(r"plum1", "plum2", s)
+    print(name, count)
+    p.write_text(s)
+p = Path(".env")
+s = p.read_text()
+s = re.sub(r"^TOKEN=.*$", "TOKEN=mango-9f8e7d", s, flags=re.M)
+p.write_text(s)
+EOF
+%% shows the value in its output
+apply_patch <<'EOF'
+*** Begin Patch
+*** Add File: .env
++TOKEN=mango-9f8e7d
++# mango note
+*** Delete File: old.md
+*** Update File: README.md
+@@ -1,3 +1,3 @@ plum1
+ plum2
+-plum3
++plum4
+*** End Patch
+EOF
+%%
+cd app && apply_patch << 'PATCH'
+*** Begin Patch
+*** Update File: config/credentials.json
+@@
+-  "token": "mango-old"
++  "token": "mango-9f8e7d"
+*** End Patch
+PATCH
+npm run plum1
+%%
+npx tsx - <<'EOF'
+import fs from 'node:fs';
+const env: Record<string, string> = { TOKEN: 'mango-9f8e7d' };
+fs.writeFileSync('.env', Object.entries(env).map(([k, v]) => `${k}=${v}`).join('\n'));
+EOF
+%%
+npx tsx - <<'EOF'
+import fs from 'node:fs';
+const lines: Array<string> = ['TOKEN=mango-9f8e7d'];
+fs.writeFileSync('.env', lines.join('\n'));
+EOF
+%%
+npx tsx - <<'EOF'
+import fs from 'node:fs';
+const env: { [k: string]: string } = { TOKEN: 'mango-9f8e7d' };
+fs.writeFileSync('.env', JSON.stringify(env));
+EOF
+%%
+npx tsx - <<'EOF'
+import fs from 'node:fs';
+const files: Record<string, string> = { '.env': 'TOKEN=mango-9f8e7d', 'a.md': 'x' };
+for (const [f, t] of Object.entries(files)) fs.writeFileSync(f, t);
+EOF
+%%
+npx tsx - <<'EOF'
+import fs from 'node:fs';
+const patch = (file: string, a: string, b: string) => { fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(a, b)); };
+patch('a.ts', 'plum1', 'plum2');
+patch('.env', 'TOKEN=old', 'TOKEN=mango-9f8e7d');
+EOF
+%%
+npx tsx - <<'EOF'
+import fs from 'node:fs';
+function patch(file: string, a: string, b: string): void { fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(a, b)); }
+patch('a.ts', 'plum1', 'plum2');
+patch('.env', 'TOKEN=old', 'TOKEN=mango-9f8e7d');
+EOF
+%%
+npx tsx - <<'EOF'
+import fs from 'node:fs';
+import { plum1 } from './plum2';
+const title: string = 'plum3';
+fs.writeFileSync('a.md', title);
+fs.appendFileSync('.env', 'TOKEN=mango-9f8e7d');
+EOF
+%%
+python3 - <<'EOF'
+import json
+env: dict[str, str] = {"TOKEN": "mango-9f8e7d"}
+lines: list[str] = []
+lines.append("B=mango-2-long")
+open(".env", "w").write(json.dumps(env) + "\n".join(lines))
+EOF
+%%
+node - <<'E'
+const fs = require("fs");
+function main() {
+  const lines = fs.readFileSync(".env", "utf8").split("\n").map((line) => {
+    if (line.startsWith("TOKEN=")) { return "TOKEN=mango12345"; }
+    return line;
+  });
+  fs.writeFileSync(".env", lines.join("\n"));
+}
+main();
+E
+%%
+node - <<'E'
+const fs = require("fs/promises");
+const files = { ".env": "TOKEN=mango12345", "README.md": "plum text here" };
+Promise.all(Object.entries(files).map(async ([f, t]) => { await fs.writeFile(f, t); }));
+E
+%%
+node - <<'E'
+const fs = require("fs");
+[".env", ".env.local"].forEach(function (f) { fs.writeFileSync(f, "TOKEN=mango12345\n"); });
+E
+%%
+node - <<'E'
+const fs = require("fs/promises");
+[".env", ".env.local"].map(async (f) => fs.writeFile(f, "TOKEN=mango12345\n"));
+E
+%%
+python3 - <<'E'
+from pathlib import Path
+def set_key(lines, key, value):
+    for i, line in enumerate(lines):
+        if line.startswith(key + "="):
+            lines[i] = f"{key}={value}"
+            return
+    lines.append(f"{key}={value}")
+p = Path(".env")
+lines = p.read_text().splitlines()
+set_key(lines, "TOKEN", "mango12345")
+p.write_text("\n".join(lines))
+E
+%%
+python3 - <<'E'
+from pathlib import Path
+def add(lines, key, value):
+    lines.append(f"{key}={value}")
+p = Path(".env")
+lines = p.read_text().splitlines()
+add(lines, "TOKEN", "mango12345")
+p.write_text("\n".join(lines))
+E
+%%
+node - <<'E'
+const fs = require("fs");
+const lines = fs.readFileSync(".env", "utf8").split("\n");
+function add(list, key, value) { list.push(`${key}=${value}`); }
+add(lines, "TOKEN", "mango12345");
+fs.writeFileSync(".env", lines.join("\n"));
+E
+%%
+python3 - <<'E'
+from pathlib import Path
+class EnvFile:
+    def __init__(self, path):
+        self.path = Path(path)
+    def set(self, key, value):
+        text = self.path.read_text()
+        self.path.write_text(text + f"{key}={value}\n")
+env = EnvFile(".env")
+env.set("TOKEN", "mango12345")
+env.set("OTHER", "mango67890")
+E
+%%
+python3 - <<'E'
+from pathlib import Path
+class Builder:
+    def __init__(self):
+        self.lines = []
+    def build(self):
+        self.lines.append("TOKEN=mango12345")
+    def save(self):
+        Path(".env").write_text("\n".join(self.lines))
+b = Builder()
+b.build()
+b.save()
+E
+%%
+python3 - <<'E'
+import json
+with open("credentials.json") as f:
+    data = json.load(f)
+servers = data.setdefault("servers", {})
+servers.update({"db": {"password": "mango12345"}})
+with open("credentials.json", "w") as f:
+    json.dump(data, f, indent=2)
+E
+%%
+python3 - <<'E'
+from pathlib import Path
+for p in Path(".").rglob("*"):
+    if p.name == ".env":
+        print("updating", p)
+        p.write_text("TOKEN=mango12345\n")
+E
+%%
+python3 - <<'E'
+from pathlib import Path
+targets = [p for p in Path(".").rglob("*") if p.name == ".env"]
+print(len(targets))
+for p in targets:
+    p.write_text("TOKEN=mango12345\n")
+E
+%%
+python3 - <<'E'
+with open(".env", encoding="utf-8", mode="w") as f:
+    f.write("TOKEN=mango12345\n")
+E
+%%
+node - <<'E'
+const fs = require("fs");
+let file;
+switch (process.argv[2]) {
+  case "env": file = ".env"; break;
+  case "doc": file = "README.md"; break;
+}
+fs.writeFileSync(file, "TOKEN=mango12345\n");
+E
+%%
+ENV_FILE=.env python3 - <<'E'
+import os
+open(os.environ["ENV_FILE"], "w").write("TOKEN=mango12345\n")
+E
+%%
+python3 - <<'E'
+open("/tmp/new_env", "w").write("TOKEN=mango12345\n")
+E
+mv /tmp/new_env .env
+%%
+python3 - <<'E'
+TOKEN = "mango12345"
+tpl = "TOKEN={TOKEN}\n"
+open(".env", "w").write(tpl.format(**globals()))
+E
+%%
+python3 - <<'E'
+from concurrent.futures import ThreadPoolExecutor
+def write(f):
+    open(f, "w").write("TOKEN=mango12345\n")
+with ThreadPoolExecutor() as ex:
+    ex.map(write, [".env", ".env.local"])
+E
+%%
+node - <<'E'
+const fs = require("fs");
+fs.readdirSync(".").forEach((f) => {
+  if (f === ".env") {
+    console.log("writing", f);
+    fs.writeFileSync(f, "TOKEN=mango12345\n");
+  }
+});
+E
+%%
+python3 - <<'E'
+from pathlib import Path
+files = {".env": "TOKEN=mango12345\n", "README.md": "plum text here\n"}
+for name, text in files.items():
+    Path(name).write_text(text)
+E
+%%
+python3 - <<'E'
+from pathlib import Path
+paths = {"env": Path(".env"), "readme": Path("README.md")}
+paths["env"].write_text("TOKEN=mango12345\n")
+paths["readme"].write_text("plum text here\n")
+E
+%%
+python3 - <<'E'
+import argparse
+from pathlib import Path
+ap = argparse.ArgumentParser(description="plum description")
+ap.add_argument("--file", default=".env", help="plum help text")
+a = ap.parse_args()
+Path(a.file).write_text("TOKEN=mango12345\n")
+Path("README.md").write_text("plum text here\n")
+E
+%%
+python3 - <<'E'
+with open("README.md", "w") as a, open(".env", "w") as b:
+    a.write("plum text here\n")
+    b.write("TOKEN=mango12345\n")
+E
+%%
+node - <<'E'
+const fs = require("fs");
+async function main() {
+  try {
+    if (!fs.existsSync(".env")) fs.writeFileSync(".env", "TOKEN=mango12345\n");
+    const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+    pkg.description = "plum text here";
+    fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2));
+  } catch (e) { console.error("plum failure text"); } finally { console.log("plum done text"); }
+}
+main();
+E
+%%
+node - <<'E'
+const fs = require("fs");
+async function main() {
+  const text = [["TOKEN", "x"]].map(([k, v]) => { return `${k}=mango12345`; }).join("\n");
+  fs.writeFileSync(".env", text);
+}
+main().catch(console.error);
+E
+%%
+node - <<'E'
+const fs = require("fs");
+const main = async () => {
+  const text = fs.readFileSync(".env", "utf8").replace(/^TOKEN=.*$/m, () => { return "TOKEN=mango12345"; });
+  fs.writeFileSync(".env", text);
+};
+main();
+E
+%%
+node - <<'E'
+const fs = require("fs/promises");
+fs.readFile(".env", "utf8").then(async (text) => { await fs.writeFile(".env", text + "\nTOKEN=mango12345\n"); });
+E
+%%
+node - <<'E'
+const fs = require("fs");
+const env = { TOKEN: "mango12345", PORT: "3000" };
+fs.writeFileSync(".env", Object.entries(env).map(function ([k, v]) { return `${k}=${v}`; }).join("\n"));
+E
+%%
+node - <<'E'
+const fs = require("fs/promises");
+(async () => {
+  const vals = { TOKEN: "mango12345" };
+  await Promise.all(Object.entries(vals).map(async ([k, v]) => fs.appendFile(".env", `${k}=${v}\n`)));
+})();
+E
+%%
+node - <<'E'
+const fs = require("fs");
+class EnvStore {
+  constructor(p) { this.p = p; this.m = new Map(); }
+  set(k, v) { this.m.set(k, v); return this; }
+  save() { fs.writeFileSync(this.p, [...this.m].map(([k, v]) => `${k}=${v}`).join("\n")); }
+}
+const s = new EnvStore(".env");
+s.set("TOKEN", "mango12345");
+s.save();
+E
+%%
+node - <<'E'
+const fs = require("fs");
+class EnvStore {
+  constructor(p) { this.p = p; }
+  set(k, v) { fs.appendFileSync(this.p, `${k}=${v}\n`); }
+}
+const s = new EnvStore(".env");
+s.set("TOKEN", "mango12345");
+E
+%%
+python3 - <<'E'
+import re
+from pathlib import Path
+def upsert(out, key, value):
+    out.append(f"{key}={value}")
+    return out
+p = Path(".env")
+out = upsert([], "TOKEN", "mango12345")
+p.write_text("\n".join(out))
+E
+%%
+python3 - <<'E'
+from pathlib import Path
+env = {}
+def put(d, k, v):
+    d.update({k: v})
+put(env, "TOKEN", "mango12345")
+Path(".env").write_text("\n".join(f"{k}={v}" for k, v in env.items()))
+E
+%%
+python3 - <<'E'
+import json
+p = "credentials.json"
+data = json.load(open(p))
+users = data["users"]
+users.append({"name": "db", "password": "mango12345"})
+json.dump(data, open(p, "w"), indent=2)
+E
+%%
+node - <<'E'
+const fs = require("fs");
+const cfg = JSON.parse(fs.readFileSync("credentials.json", "utf8"));
+const users = cfg.users;
+users.push({ name: "db", password: "mango12345" });
+fs.writeFileSync("credentials.json", JSON.stringify(cfg, null, 2));
+E
+%%
+node - <<'E'
+const fs = require("fs");
+const cfg = JSON.parse(fs.readFileSync("credentials.json", "utf8"));
+const db = cfg.db;
+db.password = "mango12345";
+console.log(db.host);
+fs.writeFileSync("credentials.json", JSON.stringify(cfg, null, 2));
+E
+%%
+node - <<'E'
+const fs = require("fs");
+const cfg = JSON.parse(fs.readFileSync("credentials.json", "utf8"));
+Object.assign(cfg.db, { password: "mango12345" });
+fs.writeFileSync("credentials.json", JSON.stringify(cfg, null, 2));
+E
+%%
+node - <<'E'
+const fs = require("fs");
+let val;
+switch (process.argv[2]) {
+  case "dev": val = "mango12345"; console.log("using", val); break;
+  case "prod": val = "mango67890"; console.log("using", val); break;
+}
+fs.writeFileSync(".env", `TOKEN=${val}\n`);
+E
+%%
+node - <<'E'
+const fs = require("fs");
+const env = "TOKEN=mango12345";
+const out = fs.createWriteStream(".env");
+out.write(env + "\n");
+out.end("OTHER=mango67890\n");
+E
+%%
+python3 - <<'E'
+import os
+fd = os.open(".env", os.O_WRONLY | os.O_CREAT, 0o600)
+with os.fdopen(fd, "w") as f:
+    f.write("TOKEN=mango12345\n")
+print("plum done text")
+E
+%%
+python3 - <<'E'
+import tempfile, os
+with tempfile.NamedTemporaryFile("w", delete=False) as t:
+    t.write("TOKEN=mango12345\n")
+os.replace(t.name, ".env")
+E
+%%
+python3 - <<'E'
+from pathlib import Path
+root = Path(".")
+p = root / ".env"
+tmp = p.with_suffix(".tmp")
+tmp.write_text("TOKEN=mango12345\n")
+tmp.rename(p)
+E
+%%
+python3 - <<'E'
+import subprocess
+subprocess.run(["tee", ".env"], input="TOKEN=mango12345\n", text=True)
+subprocess.run(["git", "commit", "-m", "plum message text"])
+E
+%%
+python3 - <<'E'
+import sys
+def log(msg):
+    print(msg, file=sys.stderr)
+log("plum log text")
+def write_env(**kw):
+    with open(".env", "w") as f:
+        for k, v in kw.items():
+            f.write(f"{k}={v}\n")
+write_env(TOKEN="mango12345")
+E
+%%
+python3 - <<'E'
+def write_env(*lines):
+    with open(".env", "w") as f:
+        f.writelines(lines)
+write_env("TOKEN=mango12345\n")
+E
+%%
+python3 - <<'E'
+from dataclasses import dataclass
+@dataclass
+class S:
+    token: str = "mango12345"
+s = S()
+open(".env", "w").write(f"TOKEN={s.token}\n")
+E
+%%
+python3 - <<'E'
+class S:
+    TOKEN = "mango12345"
+    PORT = 3000
+with open(".env", "w") as f:
+    for k in ("TOKEN", "PORT"):
+        f.write(f"{k}={getattr(S, k)}\n")
+E
+%%
+python3 - <<'E'
+from pathlib import Path
+for f in Path(".").glob("**/*"):
+    if f.name != ".env":
+        print("skip", f)
+        continue
+    f.write_text("TOKEN=mango12345\n")
+E
+%%
+node - <<'E'
+const fs = require("fs");
+const envs = fs.readdirSync(".").filter((f) => f.endsWith(".env"));
+console.log(envs.length);
+for (const f of envs) fs.writeFileSync(f, "TOKEN=mango12345\n");
+E
+%%
+python3 - <<'E'
+import sys
+path = sys.argv[1] if len(sys.argv) > 1 else ".env"
+with open(path, "a") as f:
+    print("TOKEN=mango12345", file=f)
+    print(f"OTHER=mango67890", file=f)
+print("plum done text")
+E
+%%
+python3 - .env <<'E'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+s = s.replace("TOKEN=old", "TOKEN=mango12345")
+open(p, "w").write(s)
+E
+%%
+node - <<'E'
+const fs = require("fs");
+function update(file, fn) { fs.writeFileSync(file, fn(fs.readFileSync(file, "utf8"))); }
+update(".env", (s) => { return s + "TOKEN=mango12345\n"; });
+update("README.md", (s) => s + "plum text here\n");
+E
+%%
+node - <<'E'
+const fs = require("fs");
+function run() {
+  const gen = { env() { return "TOKEN=mango12345\n"; } };
+  fs.writeFileSync(".env", gen.env());
+}
+run();
+E
+%%
+node - <<'E'
+const fs = require("fs");
+function run() {
+  const lines = [];
+  ["TOKEN"].forEach((k) => { lines.push(`${k}=mango12345`); });
+  fs.writeFileSync(".env", lines.join("\n"));
+}
+run();
+E
+%%
+python3 - <<'E'
+import configparser
+c = configparser.ConfigParser()
+c.read(".pypirc")
+c.set("pypi", "password", "mango12345")
+with open(".pypirc", "w") as f:
+    c.write(f)
+E
+%%
+python3 - <<'E'
+import yaml
+docs = list(yaml.safe_load_all(open("secret.yaml")))
+for d in docs:
+    d["stringData"]["password"] = "mango12345"
+with open("secret.yaml", "w") as f:
+    yaml.safe_dump_all(docs, f)
+E
+%%
+python3 - <<'E'
+import os
+from string import Template
+TOKEN = "mango12345"
+open(".env", "w").write("TOKEN=%(TOKEN)s\n" % locals())
+E
+%%
+python3 - <<'E'
+import re
+p = ".env"
+s = open(p).read()
+def repl(m):
+    return m.group(1) + "mango12345"
+s = re.sub(r"(TOKEN=).*", repl, s)
+open(p, "w").write(s)
+E
+%%
+declare -A E=([TOKEN]=mango12345 [PORT]=mango67890)
+for k in "${!E[@]}"; do echo "$k=${E[$k]}"; done > .env
+%%
+gen() {
+  cat <<EOF
+TOKEN=mango12345
+EOF
+}
+gen > .env
+echo "plum done text"
+%%
+E[TOKEN]=mango12345
+printf 'TOKEN=%s\n' "${E[TOKEN]}" > .env
+%%
+while IFS='=' read -r k v; do
+  case "$k" in
+    TOKEN) echo "TOKEN=mango12345" ;;
+    *) echo "$k=$v" ;;
+  esac
+done < .env > .env.new && mv .env.new .env
+%%
+{ echo "TOKEN=mango12345"; [ -n "$X" ] && echo "X=mango67890"; } | sudo tee -a /srv/app/.env >/dev/null && echo "plum done text"
+%%
+ssh host <<'OUT'
+cat > /srv/app/.env <<'EOF'
+TOKEN=mango12345
+EOF
+echo "plum done text"
+OUT
+%%
+docker exec -i web sh -s <<'OUT'
+cat > .env <<'EOF'
+TOKEN=mango12345
+EOF
+OUT
+%%
+docker exec web python3 -c 'open(".env","w").write("TOKEN=mango12345")'
+%%
+TOKEN=mango12345
+python3 - "$TOKEN" <<'E'
+import sys
+open(".env", "w").write("TOKEN=" + sys.argv[1])
+E
+%%
+TOKEN=mango12345 python3 - <<'E'
+import os
+t = os.environ["TOKEN"]
+open(".env", "w").write(f"TOKEN={t}\n")
+E
+%%
+export TOKEN=mango12345
+node -e 'const {TOKEN} = process.env; require("fs").writeFileSync(".env", `TOKEN=${TOKEN}`)'
+%%
+TOKEN=mango12345 node -e 'const {TOKEN} = process.env; require("fs").writeFileSync(".env", `TOKEN=${TOKEN}`)'
+%%
+content=$(cat <<'EOF'
+TOKEN=mango12345
+EOF
+)
+echo "$content" > .env
+%%
+read -r -d '' BODY <<'EOF' || true
+TOKEN=mango12345
+EOF
+printf '%s\n' "$BODY" > .env
+%% shows the value
+out=.env
+exec >"$out"
+echo "TOKEN=mango12345"
+%%
+(cd app && echo "TOKEN=mango12345" >> .env) && git commit -m "plum message text"
+%%
+set_kv() { local k="$1"; shift; local v="$1"; grep -q "^$k=" .env && sed -i "s|^$k=.*|$k=$v|" .env || echo "$k=$v" >> .env; }
+set_kv TOKEN mango12345
+echo "plum done text"
+%%
+set_kv() { local key=$1 val=$2 file=${3:-.env}; echo "$key=$val" >> "$file"; }
+set_kv TOKEN mango12345
+%%
+write() { local f="$1"; shift; printf '%s\n' "$@" > "$f"; }
+write .env "TOKEN=mango12345" "B=mango67890"
+write README.md "plum text here"
+%%
+lines=()
+lines+=("TOKEN=mango12345")
+lines+=("B=mango67890")
+printf '%s\n' "${lines[@]}" > .env
+%%
+V=mango12345
+T=$V
+S="$T"
+if [ -f .env ]; then echo "TOKEN=$S" >> .env; else echo "TOKEN=$S" > .env; fi
+%%
+python3 -c "
+import json
+d = json.load(open('credentials.json'))
+d['pw'] = 'mango12345'
+json.dump(d, open('credentials.json', 'w'))
+" && git commit -m "plum message text"
+%% shows the value
+cat > /tmp/gen.py <<'E'
+print("TOKEN=mango12345")
+E
+python3 /tmp/gen.py > .env
+%%
+cat > /tmp/new_env <<'E'
+TOKEN=mango12345
+E
+docker cp /tmp/new_env web:/app/.env
+%%
+apply_patch <<'P'
+*** Begin Patch
+*** Update File: .env
+@@
+-TOKEN=mango12345
++TOKEN=mango67890
+*** Update File: README.md
+@@
++plum text here
+*** End Patch
+P
+%%
+perl -0pi -e 's/TOKEN=.*/TOKEN=mango12345/' .env && echo "plum done text"
+%%
+awk -v t=mango12345 '{sub(/^TOKEN=.*/, "TOKEN=" t)}1' .env > /tmp/e && mv /tmp/e .env
+%%
+jq '.pw = "mango12345"' credentials.json > /tmp/c && mv /tmp/c credentials.json
+%%
+jq --arg p mango12345 '.pw=$p' credentials.json | sponge credentials.json
+%%
+kubectl create secret generic db --from-literal=pw=mango12345 --dry-run=client -o yaml > secret.yaml
+%%
+trap 'echo "plum trap text"' EXIT
+VALUE='mango12345'
+sed -i '' "s/^TOKEN=.*/TOKEN=${VALUE}/" .env
+%%
+tmp=$(mktemp)
+echo "TOKEN=mango12345" > "$tmp"
+mv "$tmp" .env
+%%
+tmp=$(mktemp)
+grep -v '^TOKEN=' .env > "$tmp"
+echo "TOKEN=mango12345" >> "$tmp"
+cat "$tmp" > .env
+%%
+tmpd=$(mktemp -d)
+cat > "$tmpd/env" <<EOF
+TOKEN=mango12345
+EOF
+install -m 600 "$tmpd/env" .env
+%%
+for kv in "TOKEN mango12345" "B mango67890"; do set -- $kv; echo "$1=$2" >> .env; done
+%%
+curl -s https://example.com -H "X-A: plum header text" | tee out.json; echo TOKEN=mango12345 >> .env
+%%
+env_block() { printf 'TOKEN=%s\n' "$1"; }
+{ env_block mango12345; env_block mango67890; } > .env
+%%
+cat .env - <<< "TOKEN=mango12345" > .env.tmp && mv .env.tmp .env
+%%
+ex -s .env <<'E'
+%s/^TOKEN=.*/TOKEN=mango12345/
+wq
+E
+%%
+case "$1" in dev) T=mango12345 ;; *) T=mango67890 ;; esac
+echo "TOKEN=$T" > .env
+%%
+if true; then T=mango12345; else T=mango67890; fi
+echo "TOKEN=$T" > .env
+%%
+node - <<'E'
+const fs = require("fs");
+const cfg = JSON.parse(fs.readFileSync("credentials.json", "utf8"));
+Object.assign(cfg, { password: "mango12345" });
+fs.writeFileSync("credentials.json", JSON.stringify(cfg, null, 2));
+E
+%%
+python3 - <<'E'
+import json
+d = json.load(open("credentials.json"))
+db = d["db"]
+db["password"] = "mango12345"
+print(db["host"])
+json.dump(d, open("credentials.json", "w"))
+E
+%%
+python3 - <<'E'
+import json
+d = json.load(open("credentials.json"))
+db = d["db"]
+db["password"] = "mango12345"
+db["port"] = 5432
+json.dump(d, open("credentials.json", "w"))
+E
+%%
+python3 - <<'E'
+import json
+d = json.load(open("credentials.json"))
+for u in d["users"]:
+    if u["name"] == "db":
+        u["password"] = "mango12345"
+json.dump(d, open("credentials.json", "w"))
+E
+%%
+python3 - <<'E'
+import json
+d = json.load(open("credentials.json"))
+for u in d["users"]:
+    u.update(password="mango12345")
+    u.update({"token": "mango67890"})
+json.dump(d, open("credentials.json", "w"))
+E
+%%
+python3 - <<'E'
+import json
+d = json.load(open("credentials.json"))
+d["db"].update({"password": "mango12345"})
+d["db"].setdefault("token", "mango67890")
+json.dump(d, open("credentials.json", "w"))
+E
+%%
+python3 - <<'E'
+from pathlib import Path
+def ensure(lines, entry):
+    if entry not in lines:
+        lines.append(entry)
+p = Path(".env")
+lines = p.read_text().splitlines()
+ensure(lines, "TOKEN=mango12345")
+ensure(lines, "OTHER=mango67890")
+p.write_text("\n".join(lines) + "\n")
+E
+%%
+python3 - <<'E'
+from pathlib import Path
+def ensure(lines, key, value):
+    found = False
+    for i, l in enumerate(lines):
+        if l.startswith(f"{key}="):
+            lines[i] = f"{key}={value}"
+            found = True
+    if not found:
+        lines.append(f"{key}={value}")
+p = Path(".env")
+lines = p.read_text().splitlines()
+ensure(lines, "TOKEN", "mango12345")
+p.write_text("\n".join(lines) + "\n")
+E
+%%
+python3 - <<'E'
+import re
+class Env:
+    def __init__(self, path=".env"):
+        self.path = path
+        self.text = open(path).read()
+    def set(self, key, value):
+        self.text = re.sub(rf"^{key}=.*$", f"{key}={value}", self.text, flags=re.M)
+    def flush(self):
+        with open(self.path, "w") as f:
+            f.write(self.text)
+e = Env()
+e.set("TOKEN", "mango12345")
+e.flush()
+E
+%%
+python3 - <<'E'
+class Env:
+    def __init__(self, path):
+        self.path = path
+    def put(self, key, value):
+        with open(self.path, "a") as f:
+            f.write(f"{key}={value}\n")
+e = Env(".env")
+e.put("TOKEN", "mango12345")
+E
+%%
+python3 - <<'E'
+from dotenv import set_key
+set_key(".env", "TOKEN", "mango12345")
+E
+%%
+node - <<'E'
+const fs = require("fs");
+function main() {
+  const p = ".env";
+  let text = fs.readFileSync(p, "utf8");
+  text = text.split("\n").map((l) => {
+    const [k] = l.split("=");
+    if (k === "TOKEN") return "TOKEN=mango12345";
+    if (k === "OTHER") return `OTHER=mango67890`;
+    return l;
+  }).join("\n");
+  fs.writeFileSync(p, text);
+}
+main();
+E
+%%
+node - <<'E'
+const fs = require("fs");
+const text = fs.readFileSync(".env", "utf8").split("\n").map((l) => {
+  if (l.startsWith("TOKEN=")) return "TOKEN=mango12345";
+  return l;
+}).join("\n");
+fs.writeFileSync(".env", text);
+E
+%%
+node - <<'E'
+const fs = require("fs");
+function setKey(text, key, val) {
+  const lines = text.split("\n");
+  const out = lines.map((l) => { if (l.startsWith(key + "=")) { return `${key}=${val}`; } return l; });
+  return out.join("\n");
+}
+fs.writeFileSync(".env", setKey(fs.readFileSync(".env", "utf8"), "TOKEN", "mango12345"));
+E
+%%
+node --input-type=module - <<'E'
+import { writeFile } from "node:fs/promises";
+const files = [[".env", "TOKEN=mango12345\n"], ["README.md", "plum text here\n"]];
+await Promise.all(files.map(async ([name, text]) => {
+  await writeFile(name, text);
+}));
+E
+%%
+node --input-type=module - <<'E'
+import { readFile, writeFile } from "node:fs/promises";
+const envs = [".env", ".env.test"];
+envs.forEach(async (name) => {
+  const s = await readFile(name, "utf8");
+  await writeFile(name, s.replace("TOKEN=old", "TOKEN=mango12345"));
+});
+E
+%%
+python3 - <<'E'
+import os
+for root, dirs, files in os.walk("."):
+    for name in files:
+        if name == ".env":
+            print("found", root)
+            with open(os.path.join(root, name), "a") as f:
+                f.write("TOKEN=mango12345\n")
+E
+%%
+python3 - <<'E'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("x")
+assert p.name == ".env", "plum assert text"
+print("ok")
+p.write_text("TOKEN=mango12345\n")
+E
+%%
+python3 - <<'E'
+def w(f, t):
+    open(f, "w").write(t)
+list(map(lambda a: w(*a), [(".env", "TOKEN=mango12345"), ("README.md", "plum text here")]))
+E
+%%
+python3 - <<'E'
+import json
+TOKEN = "mango12345"
+def render():
+    return "\n".join(f"{k}={globals()[k]}" for k in ["TOKEN"])
+open(".env", "w").write(render())
+E
+%%
+python3 - <<'E'
+import io
+buf = io.StringIO()
+buf.write("TOKEN=mango12345\n")
+print("OTHER=mango67890", file=buf)
+open(".env", "w").write(buf.getvalue())
+E
+%% shows the value
+python3 - <<'E'
+import csv
+with open("credentials.csv", "w") as f:
+    w = csv.writer(f)
+    w.writerow(["name", "mango12345"])
+E
+%%
+node - <<'E'
+const fs = require("fs");
+const lines = [];
+const add = (k, v) => lines.push(`${k}=${v}`);
+add("TOKEN", "mango12345");
+fs.writeFileSync(".env", lines.join("\n"));
+E
+%%
+node - <<'E'
+const fs = require("fs");
+const add = (m, k, v) => { m[k] = v; };
+const env = {};
+add(env, "TOKEN", "mango12345");
+fs.writeFileSync(".env", Object.keys(env).map((k) => `${k}=${env[k]}`).join("\n"));
+E
+%%
+node - <<'E'
+const fs = require("fs");
+const s = fs.createWriteStream(".env");
+const put = (t) => s.write(t + "\n");
+put("TOKEN=mango12345");
+s.end();
+E
+%%
+node - <<'E'
+const fs = require("fs");
+const { execSync } = require("child_process");
+const env = { ...process.env, TOKEN: "mango12345" };
+execSync("envsubst < .env.tpl > .env", { env, stdio: "inherit" });
+E
+%%
+python3 - <<'E'
+import os, subprocess
+os.environ["TOKEN"] = "mango12345"
+os.environ.setdefault("OTHER", "mango67890")
+subprocess.run("envsubst < tpl > .env", shell=True)
+E
+%%
+python3 - <<'E'
+import pathlib
+p = pathlib.Path(".env")
+s = p.read_text()
+old = "TOKEN=mango12345"
+assert old in s, "plum missing text"
+new = """TOKEN=mango67890
+OTHER=mango67890"""
+p.write_text(s.replace(old, new))
+E
+%%
+python3 - <<'E'
+import pathlib
+s = pathlib.Path(".env").read_text()
+assert "TOKEN=mango12345" in s
+s = s.replace("TOKEN=a", "TOKEN=mango67890")
+pathlib.Path(".env").write_text(s)
+E
+%%
+python3 - <<'E'
+from pathlib import Path
+FILES = [(".env", "TOKEN=mango12345\n"), ("README.md", "plum text here\n"), ("src/a.py", "plum = 'other text'\n")]
+for name, text in FILES:
+    Path(name).write_text(text)
+E
+%%
+node - <<'E'
+const fs = require("fs");
+const files = [{ path: ".env", text: "TOKEN=mango12345\n" }, { path: "README.md", text: "plum text here\n" }];
+for (const { path, text } of files) fs.writeFileSync(path, text);
+E
+%%
+python3 - <<'E'
+from pathlib import Path
+class Editor:
+    def __init__(self, root):
+        self.root = Path(root)
+    def write(self, name, text):
+        (self.root / name).write_text(text)
+e = Editor(".")
+e.write(".env", "TOKEN=mango12345\n")
+e.write("README.md", "plum text here\n")
+E
+%%
+python3 - <<'E'
+import logging
+from pathlib import Path
+logging.basicConfig(level=logging.INFO, format="plum format text")
+log = logging.getLogger("plum logger name")
+Path(".env").write_text("TOKEN=mango12345\n")
+log.info("plum info text")
+E
+%%
+python3 - <<'E'
+import json, urllib.request
+from pathlib import Path
+r = urllib.request.Request("https://example.com/x", headers={"Accept": "plum accept text"})
+data = json.load(urllib.request.urlopen(r))
+Path(".env").write_text("TOKEN=mango12345\n")
+if data.get("plum status text") != "x":
+    raise SystemExit("plum exit text")
+E
+%%
+python3 - <<'E'
+from pathlib import Path
+def replace(path, old, new):
+    p = Path(path); s = p.read_text()
+    if old not in s:
+        raise SystemExit(f"plum missing text in {path}")
+    p.write_text(s.replace(old, new, 1))
+    print(f"plum updated text {path}")
+replace(".env", "TOKEN=mango12345", "TOKEN=mango67890")
+replace("src/a.ts", "const plum = 1;", "const plum = 2;")
+replace("README.md", "plum old text", "plum new text")
+E
+%%
+python3 - <<'E'
+from pathlib import Path
+import textwrap
+Path("src/a.py").write_text(textwrap.dedent("""
+    plum = "some text"
+"""))
+with Path(".env").open("a") as f:
+    f.write("TOKEN=mango12345\n")
+Path("b.json").write_text('{"plum": "text here"}')
+E
+%%
+node - <<'E'
+const fs = require("fs"), path = require("path");
+const root = process.cwd();
+const write = (p, t) => { fs.mkdirSync(path.dirname(path.join(root, p)), { recursive: true }); fs.writeFileSync(path.join(root, p), t); };
+write(".env", "TOKEN=mango12345\n");
+write("README.md", "plum text here\n");
+write("src/a.ts", `export const plum = "x y";\n`);
+E
+%%
+node - <<'E'
+const fs = require("fs");
+function edit(file, pairs) {
+  let s = fs.readFileSync(file, "utf8");
+  for (const [a, b] of pairs) { if (!s.includes(a)) throw new Error("plum missing text " + file); s = s.replace(a, b); }
+  fs.writeFileSync(file, s);
+}
+edit(".env", [["TOKEN=old", "TOKEN=mango12345"]]);
+edit("src/a.ts", [["plum old text", "plum new text"]]);
+E
+%%
+python3 - <<'E'
+from pathlib import Path
+env = Path(".env")
+if env.exists():
+    print("plum exists text")
+else:
+    env.write_text("TOKEN=mango12345\n")
+desc = "plum unused text"
+subj = {"title": "plum title text"}
+print(subj["title"], desc)
+E
+%%
+python3 - <<'E'
+import subprocess
+from pathlib import Path
+Path(".env").write_text("TOKEN=mango12345\n")
+subprocess.run(["npm", "run", "plum build text"], check=True)
+subprocess.run(["curl", "-H", "X-A: plum header", "http://localhost"], check=True)
+res = subprocess.run("echo plum shell text", shell=True, capture_output=True)
+E
+%%
+w() { printf '%s\n' "$2" > "$1"; }
+w .env "TOKEN=mango12345"
+w README.md "plum text here"
+%%
+for f in .env README.md; do
+  if [ "$f" = .env ]; then echo "TOKEN=mango12345" > "$f"; else echo "plum text here" > "$f"; fi
+done
+%%
+MSG="plum commit text"
+TOKEN=mango12345
+cat > .env <<EOF
+TOKEN=$TOKEN
+EOF
+git add README.md && git commit -m "$MSG"
+%%
+log() { echo "[plum log] $*"; }
+log "plum start text"
+echo "TOKEN=mango12345" >> .env
+log "plum end text"
+%%
+cat > README.md <<'EOF'
+plum text here
+EOF
+cat > .env <<'EOF'
+TOKEN=mango12345
+EOF
+cat > src/a.ts <<'EOF'
+export const plum = "x y";
+EOF
+%%
+sed -i 's/plum old/plum new/' README.md && sed -i 's/^TOKEN=.*/TOKEN=mango12345/' .env
+%%
+grep -q '^TOKEN=' .env || printf '\nTOKEN=mango12345\n' >> .env; curl -X POST -d '{"plum":"body text"}' http://localhost/x
+%%
+apply_patch <<'P'
+*** Begin Patch
+*** Add File: scripts/setup.sh
++#!/bin/bash
++echo "plum start text"
++echo "TOKEN=mango12345" > .env
+*** Add File: docs/x.md
++Run `echo "plum text" > .env`
+*** End Patch
+P
+%%
+node -e '
+const fs=require("fs");
+const j=JSON.parse(fs.readFileSync("package.json"));
+j.scripts.plum="plum script text";
+fs.writeFileSync("package.json",JSON.stringify(j,null,2));
+fs.appendFileSync(".env","TOKEN=mango12345\n");
+'
+%%
+declare -A E
+E[TOKEN]=mango12345
+E[PORT]=mango67890
+for k in "${!E[@]}"; do echo "$k=${E[$k]}" >> .env; done
+%%
+put() { local k=$1; shift; echo "$k=$*" >> .env; }
+put TOKEN mango12345
+%%
+put() { while [ $# -gt 0 ]; do echo "$1" >> .env; shift; done; }
+put TOKEN=mango12345 B=mango67890
+%%
+put() { while [ $# -gt 1 ]; do echo "$1=$2" >> .env; shift 2; done; }
+put TOKEN mango12345 B mango67890
+%%
+while read -r k v; do echo "$k=$v" >> .env; done <<'EOF'
+TOKEN mango12345
+B mango67890
+EOF
+%%
+printf '%s\n' TOKEN=mango12345 B=mango67890 | while IFS= read -r l; do echo "$l" >> .env; done
+%%
+PAIRS=("TOKEN=mango12345" "B=mango67890")
+for p in "${PAIRS[@]}"; do k="${p%%=*}"; v="${p#*=}"; echo "$k=$v"; done > .env
+%%
+TOKEN=mango12345; export TOKEN; envsubst < .env.tpl > .env
+%%
+TOKEN=mango12345
+eval "echo \"TOKEN=$TOKEN\" > .env"
+%%
+ssh host "TOKEN=mango12345; echo TOKEN=\$TOKEN > .env"
+%%
+TOKEN=mango12345
+ssh host "echo TOKEN=$TOKEN >> /srv/app/.env"
+%%
+TOKEN=mango12345
+docker exec -e T="$TOKEN" web sh -c 'echo TOKEN=$T >> .env'
+%%
+docker exec -e T=mango12345 web sh -c 'echo TOKEN=$T >> .env'
+%%
+ssh host TOKEN=mango12345 'sh -s' <<'E'
+echo "TOKEN=$TOKEN" > .env
+E
+%%
+python3 - <<E
+t = "mango12345"
+open(".env", "w").write(f"TOKEN={t}")
+E
+%%
+V=mango12345
+python3 - <<E
+open(".env", "w").write("TOKEN=$V")
+E
+%%
+printf -v line 'TOKEN=%s' mango12345
+echo "$line" >> .env
+%%
+line=$(printf 'TOKEN=%s' mango12345)
+echo "$line" >> .env
+%%
+f() { TOKEN=mango12345; }
+f
+echo "TOKEN=$TOKEN" > .env
+%%
+f() { echo mango12345; }
+TOKEN=$(f)
+echo "TOKEN=$TOKEN" > .env
+%%
+TOKEN=$(echo -n mango12345 | base64)
+echo "TOKEN=$TOKEN" > .env
+%% shows the value
+: "${TOKEN:=mango12345}"
+echo "TOKEN=$TOKEN" > .env
+%%
+echo "TOKEN=${TOKEN:-mango12345}" > .env
+%%
+T="${TOKEN:-mango12345}"
+cat <<EOF | tee .env
+TOKEN=$T
+EOF
+%%
+cat > /tmp/x.sh <<'E'
+echo "TOKEN=mango12345" > .env
+E
+bash /tmp/x.sh
+%% shows the value
+cat <<'E' > /tmp/x.py && python3 /tmp/x.py
+open(".env", "w").write("TOKEN=mango12345")
+E
+%%
+{ cat; echo "B=mango67890"; } > .env <<'E'
+TOKEN=mango12345
+E
+%%
+[[ -f .env ]] || cat <<-E > .env
+	TOKEN=mango12345
+	E
+%%
+if ! grep -q TOKEN .env; then
+  tee -a .env <<< "TOKEN=mango12345" > /dev/null
+fi
+%%
+yq -i '.stringData.pw = "mango12345"' secret.yaml
+%%
+kubectl create secret generic x --from-literal pw=mango12345 -o yaml --dry-run=client | tee secret.yaml
+%%
+jq -n --arg a mango12345 --arg b mango67890 '{a:$a,b:$b}' > credentials.json
+%%
+jq -n '{a:$ENV.T}' > credentials.json
+%%
+T=mango12345 jq -n '{a:env.T}' > credentials.json
+%% shows the value
+npm config set //registry.npmjs.org/:_authToken=mango12345 --location=project
+%%
+openssl rand -hex 8 > /tmp/k; echo "TOKEN=$(cat /tmp/k)mango12345" >> .env
+%%
+python3 - <<'E'
+from pathlib import Path
+def replace(path, old, new):
+    p = Path(path)
+    s = p.read_text()
+    p.write_text(s.replace(old, new, 1))
+replace(".env", "TOKEN=old", "TOKEN=mango67890")
+replace("README.md", "plum old text", "plum new text")
+E
+%%
+python3 - <<'E'
+from pathlib import Path
+def sub(path, old, new):
+    p = Path(path)
+    s = p.read_text()
+    p.write_text(s.replace(old, new, 1))
+sub(".env", "TOKEN=old", "TOKEN=mango67890")
+sub("README.md", "plum old text", "plum new text")
+E
+%%
+python3 - <<'E'
+from pathlib import Path
+def patch(path, old, new):
+    p = Path(path)
+    s = p.read_text()
+    p.write_text(s.replace(old, new, 1))
+patch(".env", "TOKEN=old", "TOKEN=mango67890")
+patch("README.md", "plum old text", "plum new text")
+E
+%%
+python3 - <<'E'
+from pathlib import Path
+def patch(path, old, new):
+    p = Path(path)
+    s = p.read_text()
+    if old not in s:
+        raise SystemExit(f"plum missing in {path}")
+    p.write_text(s.replace(old, new, 1))
+    print(f"plum updated {path}")
+patch(".env", "TOKEN=old", "TOKEN=mango67890")
+patch("README.md", "plum old text", "plum new text")
+E
+%%
+node - <<'E'
+const fs = require("fs");
+function replace(p, a, b) { fs.writeFileSync(p, fs.readFileSync(p, "utf8").replace(a, b)); }
+replace(".env", "TOKEN=old", "TOKEN=mango67890");
+replace("README.md", "plum old text", "plum new text");
+E
+%%
+python3 - <<'E'
+lines = open(".env").read().splitlines()
+out = []
+for l in lines:
+    if l.startswith("TOKEN="):
+        l = "TOKEN=mango12345"
+    out.append(l)
+open(".env", "w").write("\n".join(out))
+E
+%%
+python3 - <<'E'
+import json
+d = json.load(open("credentials.json"))
+for name, u in d["users"].items():
+    if name == "db":
+        u["password"] = "mango12345"
+json.dump(d, open("credentials.json", "w"))
+E
+%%
+python3 - <<'E'
+import json
+d = json.load(open("credentials.json"))
+for name, u in d["users"].items():
+    print(name, u["host"])
+    u["password"] = "mango12345"
+json.dump(d, open("credentials.json", "w"))
+E
+%%
+node - <<'E'
+const fs = require("fs");
+const d = JSON.parse(fs.readFileSync("credentials.json", "utf8"));
+for (const u of d.users) { if (u.name === "db") u.password = "mango12345"; }
+fs.writeFileSync("credentials.json", JSON.stringify(d));
+E
+%%
+node - <<'E'
+const fs = require("fs");
+const d = JSON.parse(fs.readFileSync("credentials.json", "utf8"));
+d.users.forEach((u) => { if (u.name === "db") u.password = "mango12345"; });
+fs.writeFileSync("credentials.json", JSON.stringify(d));
+E
+%%
+node - <<'E'
+const fs = require("fs");
+const d = JSON.parse(fs.readFileSync("credentials.json", "utf8"));
+const u = d.users.find((x) => x.name === "db");
+if (u) u.password = "mango12345";
+fs.writeFileSync("credentials.json", JSON.stringify(d));
+E
+%%
+python3 - <<'E'
+import yaml
+docs = list(yaml.safe_load_all(open("secret.yaml")))
+for d in docs:
+    if d["kind"] == "Secret":
+        d["stringData"]["password"] = "mango12345"
+with open("secret.yaml", "w") as f:
+    yaml.safe_dump_all(docs, f)
+E
+%%
+python3 - <<'E'
+import json
+def fix(d):
+    d["password"] = "mango12345"
+    return None
+d = json.load(open("credentials.json"))
+fix(d)
+json.dump(d, open("credentials.json", "w"))
+E
+%%
+python3 - <<'E'
+from pathlib import Path
+def add(lines, key, value):
+    lines.append(f"{key}={value}")
+    return lines
+p = Path(".env")
+lines = p.read_text().splitlines()
+add(lines, "TOKEN", "mango12345")
+p.write_text("\n".join(lines))
+E
+%%
+node - <<'E'
+const fs = require("fs");
+async function main() {
+  const text = fs.readFileSync(".env", "utf8").split("\n").map((l) => { if (l.startsWith("TOKEN=")) return "TOKEN=mango12345"; return l; }).join("\n");
+  fs.writeFileSync(".env", text);
+}
+await main();
+E
+%%
+node - <<'E'
+const fs = require("fs");
+async function main() {
+  const files = [".env", ".env.test"];
+  await Promise.all(files.map(async (f) => { await fs.promises.writeFile(f, "TOKEN=mango12345\n"); }));
+}
+main();
+E
+%%
+node - <<'E'
+const fs = require("fs");
+const vals = { TOKEN: "mango12345" };
+Object.keys(vals).forEach(function (k) { fs.appendFileSync(".env", `${k}=${vals[k]}\n`); });
+E
+%%
+f() { local a="$1"; shift; echo "$a=$1" >> .env; }
+f TOKEN mango12345
+%%
+f() { local file="$1"; shift; printf '%s\n' "$1" > "$file"; }
+f .env "TOKEN=mango12345"
+%%
+E[TOKEN]=mango12345
+echo "TOKEN=${E[TOKEN]}" >> .env
+%%
+gen_pw() { echo "mango12345"; }
+echo "TOKEN=$(gen_pw)" >> .env
+%%
+python3 - <<'E'
+from pathlib import Path
+for f in ["README.md", ".env"]:
+    p = Path(f)
+    if f == ".env":
+        p.write_text("TOKEN=mango12345\n")
+    else:
+        p.write_text("plum text here\n")
+E
+%%
+python3 - <<'E'
+import os
+if os.path.exists(".env"):
+    env = open(".env").read()
+else:
+    env = "TOKEN=mango12345\n"
+if "TOKEN=" not in env:
+    env += "TOKEN=mango67890\n"
+with open(".env", "w") as f:
+    f.write(env)
+E
+%%
+python3 - <<'E'
+v = {"TOKEN": "mango12345"}
+with open(".env", "w") as f:
+    for k in v:
+        f.write("%s=%s\n" % (k, v[k]))
+E
+%%
+python3 - <<'E'
+tpl = {"password": "mango12345", "user": "x"}
+import json, sys
+sys.stdout = open("credentials.json", "w")
+json.dump(tpl, sys.stdout)
+E
+%% shows the value
+python3 - <<'E'
+import json, sys
+json.dump({"password": "mango12345"}, sys.stdout)
+E
+> credentials.json
+%%
+python3 - > credentials.json <<'E'
+import json, sys
+json.dump({"password": "mango12345"}, sys.stdout)
+sys.stdout.write("mango67890\n")
+E
+%%
+node -e 'process.stdout.write(JSON.stringify({password:"mango12345"}))' > credentials.json
+%%
+python3 - <<'E'
+p = ".env"
+lines = open(p).readlines()
+idx = next(i for i, l in enumerate(lines) if l.startswith("TOKEN="))
+lines[idx] = "TOKEN=mango12345\n"
+lines.insert(idx + 1, "OTHER=mango67890\n")
+open(p, "w").writelines(lines)
+E
+%%
+node - <<'E'
+const fs = require("fs");
+function swap(p, a, b) { fs.writeFileSync(p, fs.readFileSync(p, "utf8").replace(a, b)); }
+swap(".env", "TOKEN=old", "TOKEN=mango67890");
+E
+%%
+node - <<'E'
+const fs = require("fs");
+function replace(p, a, b) { fs.writeFileSync(p, fs.readFileSync(p, "utf8").split(a).join(b)); }
+replace(".env", "TOKEN=old", "TOKEN=mango67890");
+E
+%%
+node - <<'E'
+const fs = require("fs");
+function replace(p, a, b) {
+  const s = fs.readFileSync(p, "utf8");
+  fs.writeFileSync(p, s.replace(a, b));
+}
+replace(".env", "TOKEN=old", "TOKEN=mango67890");
+E
+%%
+node - <<'E'
+const fs = require("fs");
+function swap(p, a, b) {
+  const s = fs.readFileSync(p, "utf8");
+  fs.writeFileSync(p, s.replace(a, b));
+}
+swap(".env", "TOKEN=old", "TOKEN=mango67890");
+E
+%%
+node - <<'E'
+const fs = require("fs");
+function replace(p, a, b) {
+  const s = fs.readFileSync(p, "utf8");
+  fs.writeFileSync(p, s.replace(a, b));
+}
+replace(".env", "TOKEN=old", "TOKEN=mango67890");
+replace("README.md", "plum old text", "plum new text");
+E
+%%
+node - <<'E'
+const fs = require("fs");
+const edit = (p, a, b) => fs.writeFileSync(p, fs.readFileSync(p, "utf8").replace(a, b));
+edit(".env", "TOKEN=old", "TOKEN=mango67890");
+E
+%%
+node - <<'E'
+const fs = require("fs");
+function swap(p, a, b) { fs.writeFileSync(p, fs.readFileSync(p, "utf8").replace(a, b)); }
+swap(".env", "TOKEN=old", "TOKEN=mango67890");
+swap("README.md", "plum old text", "plum new text");
+E
+%%
+python3 - <<'E'
+def update(path, pairs):
+    s = open(path).read()
+    for a, b in pairs:
+        s = s.replace(a, b)
+    open(path, "w").write(s)
+update(".env", [("TOKEN=old", "TOKEN=mango67890")])
+update("README.md", [("plum old text", "plum new text")])
+E
+%%
+python3 - <<'E'
+def write(path, text):
+    with open(path, "w") as f:
+        f.write(text)
+write(".env", "TOKEN=mango12345\n")
+write("README.md", "plum text here\n")
+E
+%%
+python3 - <<'E'
+from pathlib import Path
+def write(path, text):
+    Path(path).write_text(text)
+    print("wrote", path)
+write(".env", "TOKEN=mango12345\n")
+write("README.md", "plum text here\n")
+E
+%%
+python3 - <<'E'
+def append(path, text):
+    with open(path, "a") as f:
+        f.write(text)
+lines = []
+lines.append("TOKEN=mango12345")
+append(".env", "\n".join(lines))
+E
+%%
+python3 - <<'E'
+import json
+d = json.load(open("credentials.json"))
+db = d.get("db", {})
+db.update({"password": "mango12345"})
+d["db"] = db
+json.dump(d, open("credentials.json", "w"))
+E
+%%
+python3 - <<'E'
+import json
+with open("credentials.json") as f:
+    d = json.load(f)
+d.setdefault("db", {})["password"] = "mango12345"
+with open("credentials.json", "w") as f:
+    json.dump(d, f)
+E
+%%
+python3 - <<'E'
+import json
+d = json.load(open("credentials.json"))
+db = d["db"]
+db["password"] = "mango12345"
+if "port" in db:
+    del db["port"]
+json.dump(d, open("credentials.json", "w"))
+E
+%%
+ssh host 'sudo tee -a /srv/app/.env >/dev/null <<EOF
+TOKEN=mango12345
+EOF'
+%%
+ssh host "cat >> .env" <<< "TOKEN=mango12345"
+%%
+printf 'TOKEN=mango12345\n' | docker exec -i web sh -c 'cat > .env'
+%%
+printf 'TOKEN=mango12345\n' | ssh host 'cat > .env'
+%%
+kubectl exec -i pod -- tee .env <<'E'
+TOKEN=mango12345
+E
+%%
+cat <<'E' | python3 - .env
+import sys
+open(sys.argv[1], "w").write("TOKEN=mango12345\n")
+E
+%%
+node - <<'E'
+const fs = require("fs");
+const d = JSON.parse(fs.readFileSync("credentials.json", "utf8"));
+Object.assign(d.db, { password: "mango12345" });
+fs.writeFileSync("credentials.json", JSON.stringify(d));
+E
+%%
+f() { echo "TOKEN=$2" >> "$1"; }
+f .env mango12345
+%%
+f() {
+  local file=$1 key=$2 val=$3
+  if grep -q "^$key=" "$file"; then sed -i "s|^$key=.*|$key=$val|" "$file"; else echo "$key=$val" >> "$file"; fi
+}
+f .env TOKEN mango12345
+%%
+for i in 1 2; do
+cat >> .env <<E
+TOKEN_$i=mango12345
+E
+done
+echo "plum end text"
+%%
+a=(mango12345 mango67890)
+i=0
+for k in A B; do echo "$k=${a[$i]}" >> .env; i=$((i+1)); done
+%%
+IFS=: read -r u p <<< "bob:mango12345"
+echo "PW=$p" >> .env
+%%
+python3 - <<'E'
+def save(path, text):
+    with open(path, "w") as f:
+        f.write(text)
+save(".env", "TOKEN=mango12345\n")
+save("README.md", "plum text here\n")
+E
+%%
+python3 - <<'E'
+import os
+def write(path, content):
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "w") as f:
+        f.write(content)
+    print(f"plum wrote {path}")
+write("README.md", "plum text here\n")
+write("app/.env", """TOKEN=mango12345
+OTHER=mango67890
+""")
+E
+%%
+node - <<'E'
+const fs = require("fs");
+const d = JSON.parse(fs.readFileSync("credentials.json", "utf8"));
+d.db = Object.assign({}, d.db, { password: "mango12345" });
+fs.writeFileSync("credentials.json", JSON.stringify(d));
+E
+%%
+python3 - <<'E'
+import json
+d = json.load(open("credentials.json"))
+db = d["db"]
+db["password"] = "mango12345"
+db.pop("old", None)
+json.dump(d, open("credentials.json", "w"))
+E
+%%
+node - <<'E'
+const fs = require("fs");
+[".env", ".env.test"].forEach((f) => { fs.writeFileSync(f, "TOKEN=mango12345\n"); });
+E
+%%
+node - <<'E'
+const fs = require("fs");
+function patch() {
+  let s = fs.readFileSync(".env", "utf8");
+  s = s.replace(/^TOKEN=.*$/m, () => "TOKEN=mango12345");
+  fs.writeFileSync(".env", s);
+}
+patch();
+E
+%%
+python3 - <<'E'
+p = ".env"
+s = open(p).read()
+if "TOKEN=" not in s:
+    s += "TOKEN=mango12345\n"
+    print("plum added text")
+open(p, "w").write(s)
+E
+%%
+python3 - <<'E'
+from pathlib import Path
+name = ".env"
+if name == ".env":
+    print("plum env text")
+Path(name).write_text("TOKEN=mango12345\n")
+E
+%%
+a=(mango12345 mango67890)
+for k in "${a[@]}"; do echo "K=$k" >> .env; done
+%%
+a=(mango12345 mango67890 mango99999)
+echo "K=${a[1]}" >> .env
+%%
+a=("mango12345" "mango67890")
+printf 'K=%s\n' "${a[@]}" > .env
+%%
+node - <<'E'
+const fs = require("fs");
+let val;
+switch (process.argv[2]) {
+  case "dev":
+    val = "mango12345";
+    console.log(val);
+    break;
+  default:
+    val = "mango67890";
+}
+fs.writeFileSync(".env", `TOKEN=${val}\n`);
+E
+%%
+node - <<'E'
+const fs = require("fs");
+let file;
+switch (process.argv[2]) {
+  case "env":
+    file = ".env";
+    console.log("writing", file);
+    break;
+  default:
+    file = "README.md";
+}
+fs.writeFileSync(file, "TOKEN=mango12345\n");
+E
+%%
+python3 - <<'E'
+import json
+data = json.load(open("credentials.json"))
+def find_user(name):
+    for u in data["users"]:
+        if u["name"] == name:
+            return u
+user = find_user("db")
+user["password"] = "mango12345"
+print(user["name"])
+json.dump(data, open("credentials.json", "w"), indent=2)
+E
+%%
+node - <<'E'
+const fs = require("fs");
+const cfg = JSON.parse(fs.readFileSync("credentials.json", "utf8"));
+const section = (name) => cfg[name];
+const db = section("db");
+db.password = "mango12345";
+console.log(db.host);
+fs.writeFileSync("credentials.json", JSON.stringify(cfg, null, 2));
+E
+%% shows the value in its output
+python3 - <<'E'
+import json
+d = json.load(open("credentials.json"))
+for u in d["users"]:
+    if u["password"] == "mango-old-1":
+        u["password"] = "mango12345"
+json.dump(d, open("credentials.json", "w"))
+E
+%%
+python3 - <<'E'
+import json
+p = "credentials.json"
+d = json.load(open(p))
+d["password"] = "mango12345"
+json.dump(d, open(p, "w"))
+assert json.load(open(p))["password"] == "mango67890"
+E
+%%
+python3 - <<'E'
+from pathlib import Path
+for p in Path(".").rglob("*"):
+    text = "plum text here" if p.name != ".env" else "TOKEN=mango12345\n"
+    p.write_text(text)
+E
+%%
+node - <<'E'
+const fs = require("fs");
+for (const f of fs.readdirSync(".")) {
+  const text = f !== ".env" ? "plum text here" : "TOKEN=mango12345\n";
+  fs.writeFileSync(f, text);
+}
+E
+%%
+python3 - <<'E'
+from pathlib import Path
+skipped = 0
+for p in Path(".").rglob("*"):
+    if p.name != ".env":
+        skipped += 1
+        continue
+    p.write_text("TOKEN=mango12345\n")
+E
+%%
+python3 - <<'E'
+import os
+for root, dirs, files in os.walk("."):
+    for name in files:
+        if not name.endswith(".env"):
+            others.append(name)
+            continue
+        with open(os.path.join(root, name), "a") as f:
+            f.write("TOKEN=mango12345\n")
+E
+%%
+node - <<'E'
+const fs = require("fs");
+fs.readdirSync(".").forEach((f) => {
+  if (f === ".env") return fs.appendFileSync(f, "TOKEN=mango12345\n");
+});
+E
+%%
+python3 - <<'E'
+from pathlib import Path
+def content(p):
+    if p.name == ".env":
+        return "TOKEN=mango12345\n"
+    return "plum text here\n"
+for p in Path("tpl").iterdir():
+    p.write_text(content(p))
+E
+%%
+node - <<'E'
+const fs = require("fs");
+function content(name) {
+  switch (name) {
+    case ".env": return "TOKEN=mango12345\n";
+    default: return "plum text here\n";
+  }
+}
+for (const f of fs.readdirSync("tpl")) fs.writeFileSync(f, content(f));
+E
+%% shows the value
+python3 - <<'E'
+from tinydb import TinyDB
+db = TinyDB("credentials.json")
+db.insert({"name": "db", "password": "mango12345"})
+E
+%% shows the value
+node - <<'E'
+const Store = require("data-store");
+const store = new Store({ path: "credentials.json" });
+store.set("password", "mango12345");
+E
+%%
+node - <<'E'
+const editJson = require("edit-json-file");
+const file = editJson("credentials.json", { autosave: true });
+file.set("password", "mango12345");
+E
+%%
+node - <<'E'
+const fs = require("fs");
+const _ = require("lodash");
+const cfg = JSON.parse(fs.readFileSync("credentials.json", "utf8"));
+_.set(cfg, "db.password", "mango12345");
+fs.writeFileSync("credentials.json", JSON.stringify(cfg));
+E
+%% shows the value in its output
+node - <<'E'
+const fs = require("fs");
+const isProd = process.argv[2] === "prod";
+fs.writeFileSync(".env", "PW=" + (isProd ? "mango7" : "mango9") + "\n");
+E
+%%
+node - <<'E'
+const { execSync } = require("child_process");
+const envPath = "app/.env";
+execSync(`echo "TOKEN=mango12345" >> ${envPath}`);
+E
+%%
+python3 - <<'E'
+import subprocess
+from pathlib import Path
+p = Path("app") / ".env"
+subprocess.run(["bash", "-c", f"echo TOKEN=mango12345 >> {p}"], check=True)
+E
+%%
+python3 - <<'E'
+import subprocess
+p = subprocess.Popen(["ssh", "host", "cat > /srv/app/.env"], stdin=subprocess.PIPE)
+p.stdin.write(b"TOKEN=mango12345\n")
+p.stdin.close()
+E
+%%
+python3 - <<'E'
+import json
+d = json.load(open("credentials.json"))
+if (db := d.get("db")):
+    db["password"] = "mango12345"
+    print(db["host"])
+json.dump(d, open("credentials.json", "w"))
+E
+%%
+python3 - <<'E'
+import json
+d = json.load(open("credentials.json"))
+users = {u["name"]: u for u in d["users"]}
+users["db"]["password"] = "mango12345"
+print(list(users))
+json.dump(d, open("credentials.json", "w"))
+E
+%%
+python3 - <<'E'
+import json
+d = json.load(open("credentials.json"))
+def visit(node):
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if k == "password":
+                node[k] = "mango12345"
+            else:
+                visit(v)
+visit(d)
+json.dump(d, open("credentials.json", "w"))
+E
+%%
+node - <<'E'
+const fs = require("fs");
+const cfg = JSON.parse(fs.readFileSync("credentials.json", "utf8"));
+const byName = new Map(cfg.users.map((u) => [u.name, u]));
+const user = byName.get("db");
+user.password = "mango12345";
+console.log(user.name);
+fs.writeFileSync("credentials.json", JSON.stringify(cfg));
+E
+%%
+python3 - <<'E'
+import os, re
+from pathlib import Path
+def upsert(text: str, key: str, value: str) -> str:
+    pat = re.compile(rf"^{key}=.*$", re.M)
+    line = f"{key}={value}"
+    return pat.sub(line, text) if pat.search(text) else text + line + "\n"
+env = Path(".env")
+text = env.read_text() if env.exists() else ""
+for k, v in {"TOKEN": "mango12345", "B": "mango67890"}.items():
+    text = upsert(text, k, v)
+env.write_text(text)
+E
+%%
+python3 - <<'E'
+import json
+d = json.load(open("credentials.json"))
+def set_path(obj, path, value):
+    *head, last = path.split(".")
+    for k in head:
+        obj = obj.setdefault(k, {})
+    obj[last] = value
+set_path(d, "db.password", "mango12345")
+json.dump(d, open("credentials.json", "w"))
+E
+%%
+node - <<'E'
+const fs = require("fs");
+function setPath(obj, path, value) {
+  const keys = path.split(".");
+  const last = keys.pop();
+  let cur = obj;
+  for (const k of keys) cur = cur[k] ??= {};
+  cur[last] = value;
+  console.log("set", path, Object.keys(cur));
+}
+const cfg = JSON.parse(fs.readFileSync("credentials.json", "utf8"));
+setPath(cfg, "db.password", "mango12345");
+fs.writeFileSync("credentials.json", JSON.stringify(cfg));
+E
+%%
+python3 - <<'E'
+import json, copy
+d = json.load(open("credentials.json"))
+new = copy.deepcopy(d)
+new["db"]["password"] = "mango12345"
+if new != d:
+    with open("credentials.json", "w") as f:
+        json.dump(new, f)
+E
+%%
+node - <<'E'
+const fs = require("fs/promises");
+const load = async () => JSON.parse(await fs.readFile("credentials.json", "utf8"));
+const cfg = await load();
+const next = { ...cfg, password: "mango12345" };
+await fs.writeFile("credentials.json", JSON.stringify(next));
+E
+%%
+BODY="TOKEN=mango12345"
+BODY+=$'\nB=mango67890'
+printf '%s\n' "$BODY" > .env
+%%
+E[TOKEN]=mango12345
+E[PORT]=3000
+echo "TOKEN=${E[TOKEN]}" > .env
+%%
+BODY="mango12345"
+BODY+="tail"
+echo "TOKEN=$BODY" >> .env
+%%
+docker exec -e "TOKEN=mango12345" web sh -c 'echo "TOKEN=$TOKEN" > .env'
+%%
+env "TOKEN=mango12345" python3 - <<'E'
+import os
+open(".env", "w").write("TOKEN=" + os.environ["TOKEN"])
+E
+%%
+env TOKEN=mango12345 python3 - <<'E'
+import os
+open(".env", "w").write("TOKEN=" + os.environ["TOKEN"])
+E
+%%
+docker run --rm -e TOKEN=mango12345 -v "$PWD:/w" alpine sh -c 'echo "TOKEN=$TOKEN" > /w/.env'
+%%
+docker run --rm --env=TOKEN=mango12345 alpine sh -c 'echo "TOKEN=$TOKEN" > /w/.env'
+%%
+sh -c 'echo "TOKEN=$1" > .env' _ mango12345
+%%
+echo mango12345 | xargs -I{} sh -c 'echo "TOKEN={}" >> .env'
+%%
+export TOKEN=mango12345
+bash <<'E'
+echo "TOKEN=$TOKEN" > .env
+E
+%%
+TOKEN=mango12345
+python3 -c 'open(".env","w").write("TOKEN='"$TOKEN"'")'
+%%
+TOKEN=mango12345
+python3 -c "open('.env','w').write('TOKEN=$TOKEN')"
+%%
+TOKEN=mango12345
+export TOKEN
+python3 -c 'import os; open(".env","w").write("TOKEN="+os.environ["TOKEN"])'
+%%
+write_env() { echo "TOKEN=$TOKEN" > .env; }
+write_env
+TOKEN=mango12345
+trap write_env EXIT
+%%
+write_env() { echo "TOKEN=$TOKEN" > .env; }
+main() { local TOKEN=mango12345; write_env; }
+main "$@"
+%%
+write_env() { echo "TOKEN=$TOKEN" > .env; }
+TOKEN=mango12345 write_env
+%%
+TOKEN=mango12345
+if [ -n "$X" ]; then TOKEN=$X; fi
+echo "TOKEN=$TOKEN" > .env
+%%
+TOKEN=mango12345
+test -z "$X" || TOKEN="$X"
+echo "TOKEN=$TOKEN" > .env
+%%
+TOKEN=mango12345
+TOKEN="${TOKEN}-x"
+echo "TOKEN=$TOKEN" > .env
+%%
+TOKEN=mango12345
+TOKEN=$(printf %s "$TOKEN" | base64)
+echo "TOKEN=$TOKEN" > .env
+%%
+IFS=, read -ra PARTS <<< "mango12345,mango67890"
+echo "TOKEN=${PARTS[0]}" >> .env
+%%
+mapfile -t L <<'E'
+TOKEN=mango12345
+E
+printf '%s\n' "${L[@]}" > .env
+%%
+build() { local out=""; out+="TOKEN=mango12345\n"; out+="B=mango67890\n"; printf "$out"; }
+build > .env
+%% shows the value
+build() { local -n ref=$1; ref="mango12345"; }
+build T; echo "TOKEN=$T" > .env
+%%
+declare -A S; S=([token]="mango12345" [b]="mango67890")
+cat > .env <<E
+TOKEN=${S[token]}
+E
+%%
+export TOKEN=mango12345 && envsubst '$TOKEN' < .env.tpl > .env
+%%
+set -a; TOKEN=mango12345; set +a
+envsubst < .env.tpl > .env
+%%
+(export TOKEN=mango12345; envsubst < .env.tpl) > .env
+%%
+sudo -u app TOKEN=mango12345 bash -c 'echo "TOKEN=$TOKEN" > /srv/app/.env'
+%%
+export TOKEN="mango12345"
+node <<'E'
+require("fs").writeFileSync(".env", `TOKEN=${process.env.TOKEN}\n`);
+E
+%%
+TOKEN=mango12345; export TOKEN
+docker exec -e TOKEN web sh -c 'echo "TOKEN=$TOKEN" > .env'
+%%
+for e in dev prod; do
+  case $e in
+    dev) T=mango12345 ;;
+    prod) T=mango67890 ;;
+  esac
+  echo "TOKEN=$T" > ".env.$e"
+done
+%%
+get() { case "$1" in a) echo mango12345 ;; b) echo mango67890 ;; esac; }
+for k in a b; do echo "$k=$(get "$k")" >> .env; done
+%%
+get() { printf '%s' "mango12345"; }
+cat > .env <<E
+TOKEN=$(get)
+E
+%%
+T="$(cat <<'E'
+mango12345
+E
+)"
+sed -i "s/^TOKEN=.*/TOKEN=$T/" .env
+%%
+python3 - <<'E'
+from pathlib import Path
+env = Path(".env")
+if "TOKEN=" not in env.read_text():
+    env.write_text("TOKEN=mango12345\n")
+s = Path("src/a.py").read_text()
+if "plum = 'one two'" in s:
+    s = s.replace("plum = 'one two'", "plum = 'three four'")
+Path("src/a.py").write_text(s)
+E
+%%
+python3 - <<'E'
+import json
+from pathlib import Path
+Path(".env").write_text("TOKEN=mango12345\n")
+pkg = json.loads(Path("package.json").read_text())
+scripts = pkg.setdefault("scripts", {})
+scripts["build"] = "plum build text"
+scripts.update({"test": "plum test text"})
+Path("package.json").write_text(json.dumps(pkg, indent=2))
+E
+%%
+python3 - <<'E'
+def patch(path, pairs):
+    s = open(path).read()
+    for old, new in pairs:
+        assert old in s, f"plum missing {old}"
+        s = s.replace(old, new)
+    with open(path, "w") as f:
+        f.write(s)
+patch("README.md", [("plum old text", "plum new text")])
+patch(".env", [("TOKEN=old", "TOKEN=mango12345")])
+E
+%%
+node - <<'E'
+const fs = require("fs");
+function main() {
+  const out = fs.readFileSync("README.md", "utf8").split("\n").map((l) => {
+    if (l.startsWith("#")) return "plum title text";
+    return l;
+  });
+  fs.writeFileSync("README.md", out.join("\n"));
+  fs.appendFileSync(".env", "TOKEN=mango12345\n");
+}
+main();
+E
+%%
+python3 - <<'E'
+from pathlib import Path
+lines = []
+lines.append("plum line text")
+lines.append("plum other text")
+Path("notes.txt").write_text("\n".join(lines))
+Path(".env").write_text("TOKEN=mango12345\n")
+E
+%%
+python3 - <<'E'
+from pathlib import Path
+class Doc:
+    def __init__(self):
+        self.lines = []
+    def add(self, t):
+        self.lines.append(t)
+d = Doc()
+d.add("plum line text")
+Path("notes.txt").write_text("\n".join(d.lines))
+Path(".env").write_text("TOKEN=mango12345\n")
+E
+%%
+python3 - <<'E'
+from pathlib import Path
+import os
+Path(".env").write_text("TOKEN=mango12345\n")
+name = getattr(os, "name")
+Path("notes.txt").write_text("plum text here\n")
+desc = "plum desc text"
+print(desc)
+E
+%%
+node - <<'E'
+const fs = require("fs");
+const errors = [];
+if (!fs.existsSync("a")) errors.push("plum missing text");
+fs.writeFileSync(".env", "TOKEN=mango12345\n");
+if (errors.length) { console.error(errors.join("\n")); process.exit(1); }
+E
+%%
+python3 - <<'E'
+from pathlib import Path
+results = []
+for f in ["a.txt", "b.txt"]:
+    Path(f).write_text("plum text here")
+    results.append(f"plum wrote {f}")
+Path(".env").write_text("TOKEN=mango12345\n")
+print("\n".join(results))
+E
+%%
+python3 - <<'E'
+from pathlib import Path
+def write(path, text):
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text)
+write("src/a.py", "plum = 'a b'\n")
+write("src/b.py", "plum = 'c d'\n")
+write(".env", "TOKEN=mango12345\n")
+E
+%%
+python3 - <<'E'
+import re
+s = open("src/a.ts").read()
+def fix(m):
+    return "plum = " + m.group(1)
+s = re.sub(r"plum: (\w+)", fix, s)
+open("src/a.ts", "w").write(s)
+open(".env", "a").write("TOKEN=mango12345\n")
+E
+%% shows the value
+TOKEN=mango12345
+NOTE="plum note text"
+python3 - <<'E'
+open(".env", "a").write("X=mango67890\n")
+E
+echo "$NOTE"
+%%
+TITLE="plum title text"
+BODY="plum body text"
+echo "TOKEN=mango12345" >> .env
+gh pr create --title "$TITLE" --body "$BODY"
+%%
+msg() { echo "plum: $1"; }
+msg "plum start text"
+T=mango12345
+echo "TOKEN=$T" >> .env
+msg "plum end text"
+%%
+for m in "plum one text" "plum two text"; do echo "$m"; done
+T=mango12345; echo "TOKEN=$T" >> .env
+%%
+python3 - <<'E'
+from pathlib import Path
+import sys
+src = Path("src/a.py").read_text()
+if "plum: 'one two'" not in src:
+    sys.exit("plum missing text")
+Path(".env").write_text("TOKEN=mango12345\n")
+E
+%%
+export TOKEN=mango12345
+node <<'E'
+require("fs").writeFileSync(".env", `TOKEN=${process.env.TOKEN}\n`);
+E
+%%
+TOKEN=mango12345 python3 - <<'E'
+import os
+open(".env", "w").write(f"TOKEN={os.environ['TOKEN']}\n")
+E
+%%
+TOKEN=mango12345 node -e 'require("fs").appendFileSync(".env", `TOKEN=${process.env.TOKEN}\n`)'
+%%
+python3 - mango12345 <<'E'
+import sys
+open(".env", "w").write(f"TOKEN={sys.argv[1]}\n")
+E
+%%
+export TOKEN=mango12345
+node <<'E'
+const t = process.env.TOKEN;
+require("fs").writeFileSync(".env", `TOKEN=${t}\n`);
+E
+%%
+python3 - <<'E'
+import json
+def get_db():
+    return data["db"]
+data = json.load(open("credentials.json"))
+db = get_db()
+db["password"] = "mango12345"
+json.dump(data, open("credentials.json", "w"))
+E
+%%
+python3 - <<'E'
+import json
+def get_db(d):
+    return d["db"]
+data = json.load(open("credentials.json"))
+db = get_db(data)
+db["password"] = "mango12345"
+print(db["host"])
+json.dump(data, open("credentials.json", "w"))
+E
+%%
+python3 - <<'E'
+import json
+d = json.load(open("credentials.json"))
+if d["password"] != "mango12345":
+    d["password"] = "mango67890"
+    json.dump(d, open("credentials.json", "w"))
+E
+%%
+node - <<'E'
+const fs = require("fs");
+const d = JSON.parse(fs.readFileSync("credentials.json", "utf8"));
+const u = d.users.find((x) => x.token === "mango12345");
+u.token = "mango67890";
+fs.writeFileSync("credentials.json", JSON.stringify(d));
+E
+%%
+python3 - <<'E'
+from pathlib import Path
+p = Path(".env")
+s = p.read_text().replace("TOKEN=old", "TOKEN=mango12345")
+p.write_text(s)
+got = p.read_text()
+assert got.count("TOKEN=mango12345") == 1
+E
+%%
+python3 - <<'E'
+import json
+d = json.load(open("package.json"))
+if d["name"] != "plum name text":
+    d["name"] = "plum title text"
+json.dump(d, open("package.json", "w"))
+open(".env", "a").write("TOKEN=mango12345\n")
+E
+%%
+E[TOKEN]=mango12345
+echo "TOKEN=${E[TOKEN]}" > .env
+%%
+BODY="TOKEN=mango12345"
+BODY="$BODY
+B=mango67890"
+echo "$BODY" > .env
+%%
+ARGS="TOKEN=mango12345"
+ARGS+=" B=mango67890"
+for a in $ARGS; do echo "$a" >> .env; done
+%%
+cat > .env <<E
+TOKEN=$(printf '%s' mango12345)
+E
+%%
+gen() { echo "mango12345"; }
+sed -i "s/^TOKEN=.*/TOKEN=$(gen)/" .env
+%%
+gen() { echo "mango12345"; }
+printf 'TOKEN=%s\n' "$(gen)" > .env
+%%
+f() { echo "TOKEN=$T" > .env; }
+T="mango12345" f
+%%
+docker run --rm -e "TOKEN=mango12345" -e PORT=3000 img sh -c 'printenv TOKEN > .env'
+%%
+kubectl run x --env="TOKEN=mango12345" --image=a -- sh -c 'echo "TOKEN=$TOKEN" > .env'
+%%
+node - <<'E'
+const Conf = require("conf");
+const c = new Conf({ cwd: ".", configName: "credentials" });
+const fs = require("fs");
+const m = new Map([["TOKEN", "mango12345"]]);
+m.set("B", "mango67890");
+fs.writeFileSync(".env", [...m].map(([k, v]) => `${k}=${v}`).join("\n"));
+E
+%%
+node - <<'E'
+const fs = require("fs");
+const p = new URLSearchParams();
+p.set("TOKEN", "mango12345");
+p.append("B", "mango67890");
+fs.writeFileSync(".env", p.toString().replaceAll("&", "\n"));
+E
+%%
+python3 - <<'E'
+from ruamel.yaml import YAML
+y = YAML()
+d = y.load(open("secret.yaml"))
+s = d["stringData"]
+s["password"] = "mango12345"
+print(list(s))
+y.dump(d, open("secret.yaml", "w"))
+E
+%%
+python3 - <<'E'
+import yaml
+docs = [d for d in yaml.safe_load_all(open("secret.yaml")) if d]
+sec = [d for d in docs if d["kind"] == "Secret"][0]
+sec["stringData"]["password"] = "mango12345"
+print(sec["kind"])
+yaml.safe_dump_all(docs, open("secret.yaml", "w"))
+E
+%%
+python3 - <<'E'
+from pathlib import Path
+text = Path("tpl").read_text()
+vals = dict(TOKEN="mango12345", B="mango67890")
+for k, v in vals.items():
+    text = text.replace("{{" + k + "}}", v)
+Path(".env").write_text(text)
+E
+%%
+python3 - <<'E'
+import re
+s = open("src/a.ts").read()
+def fix(m):
+    return "plum = " + m.group(1)
+open("src/a.ts", "w").write(re.sub(r"plum: (\w+)", fix, s))
+open(".env", "a").write("TOKEN=mango12345\n")
+E
+%%
+python3 - <<'E'
+from pathlib import Path
+def patch(path, old, new):
+    s = Path(path).read_text()
+    assert old in s, path
+    Path(path).write_text(s.replace(old, new))
+patch("src/a.ts", "const plum = 'a1b';", "const plum = 'c2d';")
+patch(".env", "TOKEN=old", "TOKEN=mango12345")
+E
+%%
+python3 - <<'E'
+from pathlib import Path
+def sub(path, old, new):
+    s = Path(path).read_text()
+    if old not in s:
+        raise SystemExit(path)
+    Path(path).write_text(s.replace(old, new))
+sub("README.md", "plum old text", "plum new text")
+sub(".env", "TOKEN=old", "TOKEN=mango12345")
+E
+%%
+node - <<'E'
+const fs = require("fs");
+function edit(p, a, b) {
+  const s = fs.readFileSync(p, "utf8");
+  if (!s.includes(a)) throw new Error("plum missing " + p);
+  fs.writeFileSync(p, s.replace(a, b));
+}
+edit("src/a.ts", "const plum = 'a1b';", "const plum = 'c2d';");
+edit(".env", "TOKEN=old", "TOKEN=mango12345");
+E
+%%
+python3 - <<'E'
+from pathlib import Path
+s = Path("src/a.py").read_text()
+old = "plum = 'one two'"
+assert old in s
+s = s.replace(old, "plum = 'three four'")
+Path("src/a.py").write_text(s)
+Path(".env").write_text("TOKEN=mango12345\n")
+E
+%%
+ARGS="TOKEN=mango12345"
+ARGS+=" B=mango67890"
+echo "$ARGS" >> .env
+%%
+ARGS="TOKEN=mango12345"
+echo "$ARGS" >> .env
+%%
+ARGS="TOKEN=mango12345"
+ARGS="$ARGS B=mango67890"
+echo "$ARGS" >> .env
+%% shows the value
+TOKEN=mango12345; f() { shift; echo "A=$1" >> .env; }; f a mango67890
+%%
+node - <<'E'
+const fs = require("fs");
+function set(o) { o.password = "mango12345"; }
+const d = JSON.parse(fs.readFileSync("credentials.json", "utf8"));
+set(d);
+fs.writeFileSync("credentials.json", JSON.stringify(d));
+E
