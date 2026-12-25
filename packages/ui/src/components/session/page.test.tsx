@@ -15,6 +15,7 @@ import { renderToStaticMarkup, renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../api/client.ts';
 import type { PageClient } from '../../api/pageClient.ts';
+import { usePageMemory } from '../../lib/pageMemory.ts';
 import { useAppStore } from '../../store/appStore.ts';
 import { mountWithMiniDom } from '../../testing/miniDom.ts';
 import { closePages, openPages } from '../../testing/openPages.tsx';
@@ -128,6 +129,39 @@ describe('those who hear the page', () => {
       },
     );
 
+  it('hear of each press where it leads, and no arrow', async () => {
+    const { toStep, toWay, toFile, toFiles, toPart, toEarlier } = LABELS;
+    const heard = new Set<string>();
+    for (const [name, example] of all) {
+      const { html } = await print(example);
+      const said = html.replace(/<(i|span) aria-hidden="true">.*?<\/\1>/g, '');
+      expect(said, name).not.toContain('↓');
+      const { steps } = example.page.way;
+      if (steps) expect(textOf(said), name).toContain(`${say.many(steps, 'step')}, ${toWay}`);
+      for (const [press, inside = ''] of said.matchAll(
+        /<button[^>]*"sp-go".*?>(.*?)<\/button>/gs,
+      )) {
+        // The words in sight come first.
+        const [, seen, unseen] =
+          /^(.+)<span class="sr-only sp-unseen">, (.+)<\/span>$/s.exec(inside) ?? [];
+        expect(textOf(seen ?? ''), press).toMatch(/\S/);
+        heard.add(unseen ?? press);
+      }
+    }
+    expect([...heard].sort()).toEqual([toStep, toWay, toFile, toFiles, toPart, toEarlier].sort());
+  });
+
+  it('hear what each of two presses does that look the same', async () => {
+    const example = all
+      .map(([, one]) => one)
+      .find(({ page }) => (say.words(page)?.list.length ?? 0) > 0);
+    if (!example) throw new Error('no example explains a word');
+    usePageMemory.setState({ helpClosed: false });
+    const { text } = await print(example);
+    for (const what of [LABELS.ofHelp, LABELS.ofWords])
+      expect(text).toContain(`${LABELS.close}, ${what}`);
+  });
+
   it('never hear the words of the agent as a part of the record', async () => {
     const goesOn = say.goesOn(1) ?? '';
     let long = 0;
@@ -240,7 +274,12 @@ describe('the titles over an answer', () => {
     },
   });
   const titlesOf = (html: string) =>
-    textOf(/<p class="sp-titles".*?<\/p>/s.exec(html)?.[0] ?? '').trim();
+    textOf(
+      (/<p class="sp-titles".*?<\/p>/s.exec(html)?.[0] ?? '').replace(
+        /<span class="[^"]*sp-unseen">.*?<\/span>/g,
+        '',
+      ),
+    ).trim();
 
   it('are six at most, and the rest comes on a press', async () => {
     const shown = await openPages(address(page), [titled(25)]);

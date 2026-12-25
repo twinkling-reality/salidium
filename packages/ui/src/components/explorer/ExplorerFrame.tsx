@@ -7,6 +7,7 @@ import { useAppStore } from '../../store/appStore.ts';
 import { BrandMark } from '../Brand.tsx';
 import { ConnectionBadge, ToolButton } from '../Controls.tsx';
 import { Icon } from '../Icon.tsx';
+import { NoticeLine } from '../session/NoticeLine.tsx';
 import { useAround } from '../session/parts.tsx';
 import { ExplorerPage } from './ExplorerPage.tsx';
 import { ExplorerSidebar } from './ExplorerSidebar.tsx';
@@ -166,6 +167,7 @@ export function ExplorerFrame({ now }: { now: number }) {
           </button>
         </div>
       </aside>
+      <NoticeLine />
       <main
         className="main"
         tabIndex={-1}

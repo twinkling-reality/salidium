@@ -643,7 +643,7 @@ describe('the terms', () => {
       .find(({ page }) => (say.words(page)?.list.length ?? 0) > 0);
     if (!example) throw new Error('no example explains a word');
     const shown = await open(example);
-    await shown.press(LABELS.close);
+    await shown.press(`${LABELS.close}, ${LABELS.ofWords}`);
     expect(shown.text()).not.toContain(say.words(example.page)?.title);
   });
 });

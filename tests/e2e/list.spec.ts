@@ -234,7 +234,7 @@ test('an archived session goes at once and comes back on a press', async ({ page
   await expect(rowOf(archive, 'b')).toBeVisible();
   // The place of the keyboard in the list stays, and the way back stands there.
   await expect(link(page, 'c')).toBeFocused();
-  const told = page.getByRole('status').filter({ hasText: say.putAway('Request of b') });
+  const told = page.locator('.sp-notice').filter({ hasText: say.putAway('Request of b') });
   await expect(told).toBeVisible();
   await told.getByRole('button', { name: LABELS.takeBack }).click();
   await expect(archive).toHaveCount(0);

@@ -2,7 +2,18 @@ import { LABELS, near } from '@salidium/core/facts';
 import type { ChangedFile, Files, SessionPage, Wrote } from '@salidium/protocol';
 import { Fragment, type ReactNode, useState } from 'react';
 import { FileLines } from './FileLines.tsx';
-import { Absent, Fold, notDone, Path, placeOf, Recorded, Soft, say, useAround } from './parts.tsx';
+import {
+  Absent,
+  Ending,
+  Fold,
+  notDone,
+  Path,
+  placeOf,
+  Recorded,
+  Soft,
+  say,
+  useAround,
+} from './parts.tsx';
 import { isGone, isOpen } from './Step.tsx';
 import { openStep } from './Way.tsx';
 
@@ -167,6 +178,7 @@ const Command = ({ page, one }: { page: SessionPage; one: Wrote }) => {
       {step ? (
         <button type="button" className="sp-go" onClick={() => openStep(step)}>
           {what}
+          <Ending>{LABELS.toStep}</Ending>
         </button>
       ) : (
         what

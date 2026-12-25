@@ -10,6 +10,7 @@ import { FirstRun } from '../FirstRun.tsx';
 import { Loading } from '../Loading.tsx';
 import { Bar } from '../session/Bar.tsx';
 import { More } from '../session/More.tsx';
+import { NoticeLine } from '../session/NoticeLine.tsx';
 import { closeLast, say } from '../session/parts.tsx';
 import { Find, FindFromHere, useSearch } from './Find.tsx';
 import { usePutAway } from './PutAway.tsx';
@@ -210,6 +211,7 @@ export function SessionsPage({ now }: { now: number }) {
         <Find />
         <More />
       </Bar>
+      <NoticeLine />
       <main
         className="sp-main sp-list session-content"
         tabIndex={-1}
