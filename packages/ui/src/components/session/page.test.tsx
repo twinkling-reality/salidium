@@ -956,6 +956,24 @@ describe('a session that is deleted while its page is open', () => {
     await shown.unmount();
   });
 
+  it('closes the question whether to delete it, when another window has deleted it', async () => {
+    const examples: ExamplePage[] = [examplePages.passed];
+    const shown = await openPages(address(examplePages.passed.page), examples);
+    const press = (name: string) => act(async () => shown.findButtonByText(name)?.dispatchClick());
+    await press(LABELS.more);
+    await press(LABELS.delete);
+    expect(shown.html()).toContain('Delete this session?');
+    examples.pop();
+    const asked = whenAsked(fetch);
+    await act(async () => {
+      useAppStore.setState({ listConnection: 'reconnecting' });
+      await asked;
+    });
+    expect(textOf(shown.html())).toContain(say.deleted());
+    expect(shown.html()).not.toContain('Delete this session?');
+    await shown.unmount();
+  });
+
   it('still leads to the session that stood behind it, or to the one behind that', async () => {
     const examples = [
       examplePages.talk,

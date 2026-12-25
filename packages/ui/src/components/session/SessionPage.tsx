@@ -447,7 +447,7 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
           />
         )}
         <DeleteQuestion
-          open={asked === id}
+          open={asked === id && !isGone}
           sessionId={id}
           title={head?.name}
           onClose={() => setAsked(undefined)}
