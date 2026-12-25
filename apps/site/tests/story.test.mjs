@@ -128,6 +128,7 @@ const scripts = (page) =>
 const still = async (page) => {
   const pictures = await page.evaluate(() =>
     [...document.querySelectorAll(".still")].map((still) => ({
+      // The server must not send it behind a placeholder that only a script takes away.
       seen: still.checkVisibility() && still.getBoundingClientRect().height > 100,
       sentence: still.querySelector(".story-line").firstChild.textContent,
       text: still.textContent,
@@ -466,17 +467,15 @@ story("the stage follows the theme", { prepare: countFrames }, async (page) => {
   await come(page);
   await goTo(page, 3.5);
   await rests(page);
-  const paper = () =>
-    page.evaluate(() => {
-      const canvas = document.querySelector(".story-stage canvas");
-      const { width, height } = canvas;
-      return [...canvas.getContext("2d").getImageData(width * 0.4, height * 0.38, 1, 1).data].slice(0, 3);
-    });
-  assert.deepEqual(await paper(), [255, 255, 255]);
-  await page.evaluate(() => (document.documentElement.dataset.theme = "dark"));
-  await page.waitForFunction(() => {
+  // The paper of the card: most of a strip across it, whatever letters stand there.
+  const paper = () => {
     const canvas = document.querySelector(".story-stage canvas");
     const { width, height } = canvas;
-    return canvas.getContext("2d").getImageData(width * 0.4, height * 0.38, 1, 1).data[0] < 60;
-  });
+    const { data } = canvas.getContext("2d").getImageData(width * 0.35, height * 0.38, width * 0.1, 4);
+    const red = [...data].filter((_, n) => n % 4 === 0).sort((a, b) => a - b);
+    return red[red.length >> 1];
+  };
+  assert.equal(await page.evaluate(paper), 255);
+  await page.evaluate(() => (document.documentElement.dataset.theme = "dark"));
+  await page.waitForFunction(`(${paper})() < 60`);
 });
