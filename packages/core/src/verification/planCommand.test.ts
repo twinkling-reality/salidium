@@ -389,6 +389,20 @@ describe('the line with which a package manager begins a script', () => {
       expect(line).not.toMatch(form);
   });
 
+  it('is looked for in a time that grows with the line', () => {
+    const form = new RegExp(`^${headerOf('npm test')?.line}$`);
+    const timeFor = (count: number) => {
+      const line = `> ${'@'.repeat(count)}`;
+      const from = process.cpuUsage();
+      for (let i = 0; i < 20; i += 1) form.test(line);
+      const { user, system } = process.cpuUsage(from);
+      return user + system;
+    };
+    timeFor(1000);
+    const pairs = Array.from({ length: 9 }, () => timeFor(8000) / timeFor(2000));
+    expect(pairs.sort((a, b) => a - b)[4]).toBeLessThan(8);
+  });
+
   it.each([
     'npm run gen',
     'npm run-script gen',

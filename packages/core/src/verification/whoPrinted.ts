@@ -317,6 +317,12 @@ const ENDINGS: Readonly<Record<string, Ending>> = {
     last: 4,
     decides: [/^Checked \d+ files? in/],
   },
+  // Its programs may say anything, and it names each target that failed.
+  make: {
+    pass: [],
+    fail: ['make: *** [test] Error 1', 'make: *** [Makefile:3: test] Error 1'],
+    last: 1,
+  },
   mypy: {
     pass: ['Success: no issues found in 3 source files'],
     fail: ['Found 1 error in 1 file (checked 12 source files)'],

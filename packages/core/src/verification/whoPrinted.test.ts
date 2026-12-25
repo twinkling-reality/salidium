@@ -256,6 +256,9 @@ describe('whether a failure would have come through', () => {
     ['node-test', 'grep "^ℹ"'],
     ['tsc', 'grep error'],
     ['eslint', 'grep -E "error|problem" | tail -30'],
+    // The last thing that it says is which target failed.
+    ['make', 'tail -5'],
+    ['make', 'grep -E "Error|passed"'],
   ])('yes: %s | %s', (runner, pipe) => {
     expect(isShown(runner, pipe)).toBe(true);
   });
@@ -287,6 +290,7 @@ describe('whether a failure would have come through', () => {
     ['vitest', 'grep "[[:graph:]]"', VITEST],
     // A test that ran out of time counts as cancelled.
     ['node-test', 'grep -E "^ℹ (pass|fail)"', []],
+    ['make', 'grep -E "FAIL|passed"', []],
     ['cut-off', 'grep .', []],
     ...['cut -c1-200', "sed 's/a/b/'", "awk '{print}'", 'wc -l', 'python3 a.py', 'jq .'].map(
       (pipe): [string, string, string[]] => ['vitest', pipe, VITEST],

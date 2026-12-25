@@ -834,7 +834,7 @@ class Planner {
     const name = scriptOf(node, step.check !== undefined);
     if (name !== undefined && words.shown === 'all' && !isInLoop && !isBeside) {
       // Its own `pretest` runs before `test`. Without a name in package.json there is none in the line.
-      const line = `> (?:\\S*@\\S* )?(?:pre)?${literally(name)}(?: /.*)?`;
+      const line = `> (?:\\S*@[^\\s@]* )?(?:pre)?${literally(name)}(?: /.*)?`;
       step.begins = { line, ...(this.begun ? { behind: this.begun } : {}) };
       if (this.begun && !this.begun.includes(line))
         this.begun = this.begun.length < MAX_SCRIPTS ? [...this.begun, line] : undefined;
