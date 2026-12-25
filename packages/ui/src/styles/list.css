@@ -119,6 +119,11 @@
   white-space: nowrap;
 }
 
+/* It breaks a line also where none may break. */
+.sp-beside :is(.sp-latest, .sp-ends) wbr {
+  display: none;
+}
+
 .sp-beside .sp-others > summary {
   margin-left: 8px;
   padding-block: 2px;
