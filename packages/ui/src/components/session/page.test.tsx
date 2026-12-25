@@ -576,6 +576,32 @@ describe('a session that the list does not hold', () => {
   });
 });
 
+describe('a session that is not there', () => {
+  const opened = async (status: number) => {
+    const { page } = examplePages.passed;
+    const shown = await openPages(address(page), [], {
+      other: () => new Response(null, { status }),
+    });
+    const text = textOf(shown.html());
+    const back = shown.findButtonByText(status === 410 ? LABELS.sessions : 'Back to sessions');
+    window.location.hash = address(page);
+    await act(async () => back?.dispatchClick());
+    const at = window.location.hash;
+    await shown.unmount();
+    return { text, at };
+  };
+
+  it('was deleted, or is not known, and leads to all sessions', async () => {
+    const deleted = await opened(410);
+    expect(deleted.text).toContain(say.deleted());
+    expect(deleted.at).toBe('#/next');
+    const unknown = await opened(404);
+    expect(unknown.text).not.toContain(say.deleted());
+    expect(unknown.text).toContain('This session is not in the store');
+    expect(unknown.at).toBe('#/next');
+  });
+});
+
 describe('a page in a form that this window does not know', () => {
   it('asks to be loaded again', async () => {
     const { page } = examplePages.passed;

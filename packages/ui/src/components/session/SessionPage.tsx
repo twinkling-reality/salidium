@@ -363,6 +363,9 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
             ) : error?.kind === 'deleted' ? (
               <div className="sp-top">
                 <p className="sp-request">{say.deleted()}</p>
+                <button type="button" className="sp-btn" onClick={() => goTo(undefined)}>
+                  {LABELS.sessions}
+                </button>
               </div>
             ) : error && error.kind !== 'format' ? (
               <SessionError

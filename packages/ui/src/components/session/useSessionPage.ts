@@ -101,7 +101,7 @@ function placesIn(main: HTMLElement): Array<{ block: HTMLElement; top: number }>
 const isOpen = (main: HTMLElement) =>
   main.querySelector('details[open], .sp-name[aria-expanded="true"]') !== null;
 
-/** What went wrong when no page could be had. 'deleted': it was there, and the daemon has it no more. */
+/** What went wrong when no page could be had. 'deleted': it was there, on this page or in the daemon. */
 export interface Failed {
   kind: 'deleted' | 'not-found' | 'unreachable' | 'failed' | 'format';
   message: string;
@@ -111,6 +111,7 @@ const failed = (error: unknown): Failed => {
   if (error instanceof OtherFormat) return { kind: 'format', message };
   if (!(error instanceof ApiError)) return { kind: 'failed', message };
   if (error.status === 404) return { kind: 'not-found', message };
+  if (error.status === 410) return { kind: 'deleted', message };
   return { kind: error.status === 0 ? 'unreachable' : 'failed', message };
 };
 
@@ -155,7 +156,7 @@ export function useSessionPage(id: string, main: RefObject<HTMLElement | null>, 
       } catch (err) {
         if (stop.signal.aborted) return;
         const what = failed(err);
-        const gone = what.kind === 'not-found';
+        const gone = what.kind === 'not-found' || what.kind === 'deleted';
         if (!gone || !known.current.page) {
           setError((last) => (gone && last?.kind === 'deleted' ? last : what));
           if (what.kind === 'failed' || what.kind === 'unreachable') paced.sign(AFTER_ERROR);

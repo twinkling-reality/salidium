@@ -24,7 +24,7 @@ export async function openPages(
     const id = /^\/api\/sessions\/([^/]+)\/page$/.exec(pathname)?.[1];
     if (!id) return other?.(pathname) ?? new Promise<Response>(() => undefined);
     const page = examples.find((one) => one.page.id === decodeURIComponent(id))?.page;
-    if (!page) return new Response(null, { status: 404 });
+    if (!page) return other?.(pathname) ?? new Response(null, { status: 404 });
     const known = searchParams.get('have') === page.version;
     return known ? new Response(null, { status: 204 }) : Response.json(page);
   });
