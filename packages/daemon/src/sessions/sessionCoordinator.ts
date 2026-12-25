@@ -379,6 +379,8 @@ export class SessionCoordinator {
 
   get summary(): SessionSummary {
     const s = this.summaryForStore();
+    // A call that runs is told also when a later reply has ended meanwhile.
+    if (this.explanationStatus === 'generating') s.explanationStatus ??= 'generating';
     if (!s.explanationStatus) {
       const refused = this.refusedExplanation();
       if (refused) s.explanationStatus = refused;
@@ -393,8 +395,14 @@ export class SessionCoordinator {
     return s;
   }
 
+  /**
+   * What came of asking about the replies that are over now. That a call about earlier ones failed
+   * says nothing about the last, and a daemon that starts again would take it for having asked.
+   */
   private explanationStatusForStore(): ExplanationStatus | undefined {
-    return this.explanationIsCurrent() ? 'generated' : this.explanationStatus;
+    if (this.explanationIsCurrent()) return 'generated';
+    const status = this.explanationStatus;
+    return isTried(status) && this.question() !== this.asked ? undefined : status;
   }
 
   /** A call for an explanation runs, or is due in seconds. */

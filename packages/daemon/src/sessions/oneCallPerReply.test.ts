@@ -445,6 +445,37 @@ describe.each([
     },
   );
 
+  it.each([
+    ['had failed', 'turn'],
+    ['had failed', 'session'],
+    ['was under way', 'turn'],
+  ] as const)(
+    'is asked about after a restart when the call of an earlier one %s, with the stop %s',
+    async (how, cadence) => {
+      registry.close();
+      registry = started(cadence);
+      const told = provider();
+      registry.ingest(told.id, [...told.ASK, ...told.ask, ...told.found, ...told.done]);
+      registry.ingest(told.id, cadence === 'turn' ? told.DONE : told.OVER);
+      vi.advanceTimersByTime(OTHER_WAY_MS);
+      expect(asked).toHaveLength(1);
+      if (how === 'had failed') await answered('failed');
+      registry.ingest(told.id, told.NEXT_ASK);
+      registry.ingest(told.id, [...told.nextAsk, ...told.nextFound]);
+      registry.ingest(told.id, told.NEXT_DONE);
+      const status = () => registry.summaryOf(told.id)?.explanationStatus;
+      expect(status()).toBe(how === 'had failed' ? undefined : 'generating');
+      registry.close();
+      registry = started(cadence);
+      expect(status()).toBeUndefined();
+      registry.ingest(told.id, told.nextDone);
+      if (cadence === 'session') registry.ingest(told.id, claudeOver(told));
+      vi.advanceTimersByTime(OTHER_WAY_MS);
+      expect(asked).toHaveLength(2);
+      expect(JSON.parse(asked[1] ?? '')).toMatchObject({ ask: 'And the receipt?' });
+    },
+  );
+
   it.each(['before', 'during'])('is one call with a restart %s it', async (when) => {
     const told = provider();
     registry.ingest(told.id, [...told.ASK, ...told.ask, ...told.found]);
