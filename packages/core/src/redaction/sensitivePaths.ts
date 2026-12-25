@@ -2050,6 +2050,17 @@ function leavesQuoteOpen(line: string): boolean {
  * name to missing it.
  */
 export function isCredentialDumpCommand(command: string): boolean {
+  // A command that could not be read is stored as this mark, and may have printed anything.
+  if (command === SUPPRESSED) return true;
+  try {
+    return printsCredentials(command);
+  } catch {
+    // Nested so deep that reading it throws.
+    return true;
+  }
+}
+
+function printsCredentials(command: string): boolean {
   if (dumps(command, 0) || teesSensitive(command) === 'alone') return true;
   // A quote in a text that is only written, or in a comment, would hide all that comes after it. So
   // each line is read alone as well. One that leaves a quote open may end a text that began before

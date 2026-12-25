@@ -364,7 +364,8 @@ describe('cleaning stored history with the current redaction rules', () => {
 
   it('takes what a command wrote out of its result, wherever it was stopped', async () => {
     const texts = new Set<string>();
-    for (let stopAt = 1; stopAt <= 24; stopAt++) {
+    // The slices around the command and its result. Before them only the calls are read.
+    for (let stopAt = 15; stopAt <= 24; stopAt++) {
       const path = oldStore(newHome(), ['claude-code:a']);
       for (let run = 0; run < 2; run++) {
         const store = new SqliteStore(path);
@@ -387,6 +388,43 @@ describe('cleaning stored history with the current redaction rules', () => {
     const [text = '', ...others] = texts;
     expect(others).toEqual([]);
     expect(text).toContain('added A=[contents suppressed');
+  });
+
+  it('hides a command that it cannot read, and cleans the rest of its session', async () => {
+    const id = 'claude-code:deep';
+    const command = (text: string) => ({ kind: 'command' as const, command: text });
+    const [first, prompt] = sessionEvents(id, 0);
+    const call = (callId: string, text: string) => ({
+      ...prompt,
+      id: `${id}#${callId}`,
+      kind: 'tool.called',
+      callId,
+      toolName: 'Bash',
+      title: 'Run',
+      input: command(text),
+    });
+    const deep = `echo "A=${WRITTEN}" >> .env; ${'xargs '.repeat(30_000)}ls`;
+    const calls = [call('c1', deep), call('c2', `echo "A=${WRITTEN}" >> .env`), call('c3', 'ls')];
+    const store = new SqliteStore(join(newHome(), 'salidium.db'));
+    store.insertEvents([first, prompt, ...calls].map((e, seq) => ({ ...e, seq }) as StoredEvent));
+    store.upsertSession(blank(id));
+    const cleaning = clean(store);
+    cleaning.start();
+    await cleaning.settled();
+    const hidden = '[contents suppressed: sensitive file or credential dump]';
+    const kept = store.eventsAfter(id, -1, undefined, 100).slice(2);
+    expect(kept.map((e) => (e.kind === 'tool.called' ? e.input : e.kind))).toEqual([
+      command(hidden),
+      command(`echo ${hidden} >> .env`),
+      command('ls'),
+    ]);
+    expect(store.historyCleaning()).toMatchObject({ phase: 'done', failedSessions: 0 });
+    // The state of the session can be made from what is stored.
+    const registry = new SessionRegistry(store);
+    const { state } = registry.snapshot(id) as { state: RunState };
+    expect(Object.keys(state.activities)).toHaveLength(3);
+    registry.close();
+    store.close();
   });
 
   it('cleans commands typed after an exclamation mark, wherever it was stopped', async () => {

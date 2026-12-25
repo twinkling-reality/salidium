@@ -68,11 +68,25 @@ function redactApart(text: string, ends: number[], redactor: Redactor, depth = 0
     .join('');
 }
 
+/** A command of commands has to be so long before reading it takes more room than there is. */
+const MAY_BE_TOO_DEEP = 10_000;
+
 /**
  * A command as it is stored. What it did and what it printed is judged by this text, also later, so
  * a secret in it must not take the next command with it.
  */
 function storedCommand(whole: string, redactor: Redactor): { text: string; findings: number } {
+  try {
+    // What is stored is read again for each view of the session, so it has to be readable.
+    if (whole.length > MAY_BE_TOO_DEEP) factsOfCommand(whole);
+    return withoutSecrets(whole, redactor);
+  } catch {
+    // It may hold a secret. The event stays, or the ones beside it would be lost with it.
+    return { text: SUPPRESSED, findings: 0 };
+  }
+}
+
+function withoutSecrets(whole: string, redactor: Redactor): { text: string; findings: number } {
   const command = withoutSensitiveWrites(whole);
   const stored = redactor.redact(command);
   const { text } = stored;
@@ -220,7 +234,14 @@ export function redactEvent(
     );
   const opt = (s: string | undefined): string | undefined => (s === undefined ? undefined : r(s));
   /** What a command printed. `ended` is this event with another output. */
-  const printed = (
+  const printed = (...given: Parameters<typeof readPrinted>): string => {
+    try {
+      return readPrinted(...given);
+    } catch {
+      return SUPPRESSED;
+    }
+  };
+  const readPrinted = (
     command: string | undefined,
     dump: boolean,
     output: string,

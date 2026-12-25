@@ -414,6 +414,9 @@ withheld. Nothing is run, so a text that cannot be followed, or whose file is no
 as well. The types of TypeScript are left out for this. In a script of Ruby, Perl or PHP that writes the file no text is followed, and all of them
 are withheld. `packages/core/src/redaction/oneWriteInScript.test.ts` asks this of made-up scripts.
 
+A command nested so deep that reading it fails, or one that a rule cannot read for another reason, is
+stored as a step without its text and without its output. The steps beside it stay.
+
 What is withheld never changes what a session says was done. Which files a command changed, which
 checks it ran and how they ended are read from the original command and from what is left, and where
 they differ, less is hidden: a word of a script stays when it is part of the name of a changed file,

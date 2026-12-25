@@ -1,5 +1,6 @@
 import type { CanonicalEvent, ToolInput } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
+import { factsOfCommand } from './facts.ts';
 import { redactEvent } from './redactEvent.ts';
 import { createRedactor } from './redactText.ts';
 import { isCredentialDumpCommand, isSensitiveMcpFileRead } from './sensitivePaths.ts';
@@ -727,4 +728,63 @@ describe('a notice of background work that was stored as a request', () => {
       expect(stored(summary)).toBe(prompt(summary));
     },
   );
+});
+
+describe('a command nested so deep that reading it throws', () => {
+  const deep = `${'xargs '.repeat(30_000)}ls`;
+  const VALUE = 'quiet-heron-7f3k';
+  const command = `echo "ROUTE=${VALUE}" >> .env; ${deep}`;
+  const hidden = '[contents suppressed: sensitive file or credential dump]';
+  const event = (fields: object) =>
+    ({
+      id: 'a',
+      sessionId: 'claude-code:a',
+      ts: '2026-01-01T00:00:00.000Z',
+      source: { provider: 'claude-code', channel: 'transcript' },
+      callId: 'c',
+      toolName: 'Bash',
+      ...fields,
+    }) as unknown as CanonicalEvent;
+  const stored = (one: CanonicalEvent, was?: string, ran?: string) =>
+    redactEvent(one, createRedactor(), {
+      commandForCall: () => was,
+      originalForCall: () => ran,
+    }).event;
+
+  it('is one', () => {
+    expect(() => factsOfCommand(deep)).toThrow(RangeError);
+  });
+
+  it('is stored as a step whose text is hidden, with or without a sensitive file', () => {
+    for (const text of [command, deep])
+      expect(
+        stored(
+          event({
+            kind: 'tool.called',
+            title: 'Run: x',
+            input: { kind: 'command', command: text },
+          }),
+        ),
+      ).toMatchObject({ kind: 'tool.called', input: { command: hidden }, title: `Run: ${hidden}` });
+  });
+
+  it('leaves no output, since nobody knows what it printed', () => {
+    const outputExcerpt = `ROUTE=${VALUE}`;
+    const exit = { observation: 'explicit', code: 0 };
+    const result = { kind: 'command', exit, outputExcerpt, outputChars: 20, truncated: false };
+    const ends = [
+      event({ kind: 'tool.completed', isError: false, result }),
+      event({ kind: 'tool.failed', cause: 'error', errorExcerpt: outputExcerpt }),
+    ];
+    for (const end of ends)
+      for (const [was, ran] of [[command], [hidden, command], [hidden]])
+        expect(JSON.stringify(stored(end, was, ran))).not.toContain(VALUE);
+  });
+
+  it('leaves nothing where it was typed after an exclamation mark', () => {
+    const prompt = `<bash-input>${command}</bash-input>`;
+    expect(stored(event({ kind: 'turn.started', turnId: 't', prompt }))).toMatchObject({
+      prompt: `<bash-input>${hidden}</bash-input>`,
+    });
+  });
 });

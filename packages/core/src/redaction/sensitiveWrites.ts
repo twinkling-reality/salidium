@@ -1678,9 +1678,13 @@ export function sensitiveEdits(command: string): Edit[] {
   return [...fixed, ...mostThatKeeps(others, keepsLeft, tries)];
 }
 
-/** A command without the text it writes into a sensitive file. */
+/** A command without the text it writes into a sensitive file. One that cannot be read is hidden. */
 export function withoutSensitiveWrites(command: string): string {
-  return apply(command, sensitiveEdits(command));
+  try {
+    return apply(command, sensitiveEdits(command));
+  } catch {
+    return SUPPRESSED;
+  }
 }
 
 /** The rule for paths takes a longer one for sensitive, but a longer text in a script is none. */

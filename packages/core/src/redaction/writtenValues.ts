@@ -80,10 +80,16 @@ function writtenBy(command: string): Written | undefined {
 /**
  * What a command printed, without what it wrote into a sensitive file: a script says what it set,
  * and an interpreter repeats the line that it could not run. An ordinary word such as `production`
- * goes only behind the name of its setting. Undefined when too much was written to be searched for.
+ * goes only behind the name of its setting. Undefined when too much was written to be searched for, or
+ * the command cannot be read.
  */
 export function withoutWrittenValues(command: string, output: string): string | undefined {
-  const written = writtenBy(command);
+  let written: Written | undefined;
+  try {
+    written = writtenBy(command);
+  } catch {
+    return undefined;
+  }
   if (!written) return output;
   const { names, words, known, phrases } = written;
   if (phrases.length > MAX_PHRASES) return undefined;
