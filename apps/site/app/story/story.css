@@ -251,6 +251,17 @@
     align-items: flex-start;
   }
 
+  /* One behind the other, the light around the first would lie on the second. */
+  :root[data-motion] .ending-top {
+    background-color: var(--site-bg);
+    box-shadow: 0 0 24px 34px var(--site-bg);
+  }
+
+  :root[data-motion] .ending-top > * {
+    background-color: transparent;
+    box-shadow: none;
+  }
+
   .ending-name {
     margin-top: 64px;
   }
