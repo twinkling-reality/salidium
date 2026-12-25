@@ -61,10 +61,15 @@ export type Track = {
   spans: [number, number][];
 };
 
+/** Below this width the stage is that of a phone. */
+export const PHONE = 780;
+/** A stage between a phone and a wide one. */
+export const isTight = (width: number) => width >= PHONE && width < 1132;
+
 /** Spreads the strokes over a stage of this width. */
 export function track(width: number, all: readonly Stroke[]): Track {
-  const small = width < 780;
-  const start = small ? 18 : 60;
+  const small = width < PHONE;
+  const start = small ? 24 : 60;
   const end = width - start;
   const gap = small ? 10 : 50;
   const tail = small ? 8 : 150;
@@ -87,6 +92,35 @@ export function track(width: number, all: readonly Stroke[]): Track {
 /** Where the handle rests: after the tests, before the first later change. */
 export const restOf = ({ start, end, spans }: Track) =>
   ((spans[TEST_GROUP][1] + spans[TEST_GROUP + 1][0]) / 2 - start) / (end - start);
+
+/** The rows of the claim on a stage of this width. A wide one has a single row, which the tests fill from left to right. */
+export function rowsOfClaim<Way extends { size: number }>(ways: readonly Way[], width: number): Way {
+  if (width >= PHONE) return ways[0];
+  // Another row has to be worth it.
+  return ways.reduce((best, way) => (way.size > best.size * 1.05 ? way : best));
+}
+
+/** So many changed lines of the last code file take the word "pass." apart. */
+const BREAKS_AT = 12;
+export const isBroken = ({ broken }: Pick<Status, "broken">) => broken >= BREAKS_AT;
+
+/** A piece of the sentence: `weak` in the word that a later change takes apart, `turn` its own chance. */
+export type Piece = { weak: boolean; turn: number };
+
+/**
+ * What a piece of the sentence does. `place` is where it stands in the sentence and `passed` the share
+ * of the tests that have passed, both 0 to 1. `broke` is how far the word has come apart.
+ */
+export function pieceAt({ weak, turn }: Piece, place: number, passed: number, broke: number) {
+  if (passed < 1 && passed <= place * 0.96 + 0.02) return "waits";
+  return weak && turn < clamp((broke - 0.3) / 0.7) * 0.45 ? "falls out" : "holds";
+}
+
+/** The places of the handle that say something new, 0 to 1, for the arrow keys. */
+export function stopsOf(line: Track): number[] {
+  const after = (group: number) => (line.spans[group][1] + 0.5 - line.start) / (line.end - line.start);
+  return [0, after(0), after(1), restOf(line), after(TEST_GROUP + 1), 1];
+}
 
 export type Status = {
   passed: number;

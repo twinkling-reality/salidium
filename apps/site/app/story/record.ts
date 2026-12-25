@@ -3,7 +3,18 @@ import { between, type Colour, paint, pill } from "./ink.ts";
 import { apartAt } from "./lanesLayout.ts";
 import { type Spring, spring } from "./motion.ts";
 import { clamp, glide, mix, part, scatter, settle, slipIn, smooth } from "./numbers.ts";
-import { restOf, statusAt, type Status, type Stroke, strokes, track, type Track } from "./recordLayout.ts";
+import {
+  isBroken,
+  pieceAt,
+  restOf,
+  rowsOfClaim,
+  statusAt,
+  type Status,
+  type Stroke,
+  strokes,
+  track,
+  type Track,
+} from "./recordLayout.ts";
 import { SANS, type Scene } from "./scene.ts";
 import { CLAIM, TESTS } from "./session.ts";
 import { spacedWidth } from "./spaced.ts";
@@ -28,8 +39,8 @@ export type Placed = Stroke & { x: number; now: { y: number; h: number; alpha: n
 const WORDS = CLAIM.split(" ");
 const SPACING = -0.042;
 
-/** One, two or three rows of words: whichever makes the letters largest. */
-function setClaim(g: CanvasRenderingContext2D, width: number, room: number) {
+/** The claim in one, two or three rows, with the size of the letters. */
+function setClaim({ g, width: stage }: Scene, width: number, room: number) {
   g.font = `520 100px ${SANS}`;
   const [all, tests, pass] = [`\u201c${WORDS[0]}`, WORDS[1], `${WORDS[2]}\u201d`];
   const ways = [[`${all} ${tests} ${pass}`], [`${all} ${tests}`, pass], [all, tests, pass]].map((lines) => {
@@ -39,7 +50,7 @@ function setClaim(g: CanvasRenderingContext2D, width: number, room: number) {
     }));
     return { lines, size: Math.min(230, (width / wide) * 100, room / (lines.length * 0.98 + 0.04)) };
   });
-  return ways.reduce((best, way) => (way.size > best.size * 1.05 ? way : best));
+  return rowsOfClaim(ways, stage);
 }
 
 export function createRecord(scene: Scene) {
@@ -77,7 +88,7 @@ export function createRecord(scene: Scene) {
 
       g.save();
       const room = base - (low ? 100 : 154) - (low ? 44 : 76);
-      const { lines, size } = setClaim(g, line.end - line.start, room);
+      const { lines, size } = setClaim(scene, line.end - line.start, room);
       g.font = `520 ${size}px ${SANS}`;
       const spacing = SPACING * size;
       const top = clamp(height * 0.11, low ? 24 : 40, Math.max(24, room + 40 - lines.length * size)) + size * 0.76;
@@ -117,8 +128,7 @@ export function createRecord(scene: Scene) {
       const step = clamp(next - position, -fastest * motion.seconds * 3, fastest * motion.seconds);
       position += step;
       status = statusAt(risen ? position : 0, line, all);
-      const goalBroke = status.broken >= 12 ? 1 : 0;
-      broke = goalBroke ? Math.min(1, broke + motion.seconds / 0.85) : 0;
+      broke = isBroken(status) ? Math.min(1, broke + motion.seconds / 0.85) : 0;
       if (broke > 0 && broke < 1) motion.busy = true;
     },
 
@@ -130,14 +140,13 @@ export function createRecord(scene: Scene) {
       const passed = status.passed / TESTS;
       const axis = small ? width / 2 : height / 2;
       const apart = apartAt(width, height);
-      const taken = clamp((broke - 0.3) / 0.7);
       for (const row of rows) {
         const along = (row.x + row.w / 2 - line.start) / (line.end - line.start);
         const place = small ? (along + (row.weak ? 1 : 0)) / 2 : along;
-        const reached = !flying && (passed >= 1 || passed > place * 0.96 + 0.02);
-        const out = reached && row.weak && row.a < taken * 0.45;
+        const does = flying ? "waits" : pieceAt({ weak: row.weak, turn: row.a }, place, passed, broke);
+        const out = does === "falls out";
         const loose = motion.pull(row.loose, out ? 1 : 0, 150, 0.55);
-        const held = motion.pull(row.held, reached && !out ? 1 : 0, (out ? 120 : 210) * (0.6 + row.b * 0.8), 0.5);
+        const held = motion.pull(row.held, does === "holds" ? 1 : 0, (out ? 120 : 210) * (0.6 + row.b * 0.8), 0.5);
         const slip = (1 - held) * (row.b - 0.5) * type.size * mix(small ? 0.03 : 0.1, 0.58, clamp(loose));
         let x = row.x + slipIn(slip, row.x, row.w, width, 14);
         let y = row.y;
