@@ -37,9 +37,9 @@ import {
 } from './fileChanges.ts';
 import { ownEntry, setEntry } from './keyedRecord.ts';
 import { applyReviewRulesAfterEvent } from './reviewRules.ts';
-import type { Activity, Claim, RunState, SubagentState, Turn } from './runState.ts';
+import type { Activity, Asked, Claim, RunState, SubagentState, Turn } from './runState.ts';
 import { judgeTurnsAgain } from './settledTurns.ts';
-import { onSubagentEnded, wayOf } from './subagentEnds.ts';
+import { onSubagentEnded } from './subagentEnds.ts';
 import {
   markSourceConflict,
   onCommandCompleted,
@@ -53,6 +53,7 @@ import {
   startWaiting,
   stopWaiting,
 } from './waiting.ts';
+import { beginsAlike, wayOf } from './ways.ts';
 
 export { describeVerification } from './verificationReducer.ts';
 
@@ -357,7 +358,8 @@ function onTurnStarted(state: RunState, e: StoredEventOf<'turn.started'>, log: C
     turn.startSeq = e.seq;
     orderTurns(state);
   } else turn = openTurn(state, id, e.prompt, e.ts, e.seq);
-  if (e.source.channel !== 'hook') wasNotAdded(state.turns[turn.index - 1], e.prompt);
+  turn.askedBy = [wayOf(e)];
+  if (wayOf(e) === 'record') wasNotAdded(state.turns[turn.index - 1], e.prompt);
   personAnswered(state, e.ts);
   const head = headlineOf(e.prompt, 140);
   log.add('why', head ? `Asked: ${head}` : 'New request', 'reported', {
@@ -384,10 +386,15 @@ function personAnswered(state: RunState, ts: string): void {
   stopWaiting(state, (wait) => wait.agentId === undefined && wait.since <= ts);
 }
 
+/** Its two accounts can have other words: a long one is cut, and see `askedWords`. */
+function isSameRequest(a: string, b: string): boolean {
+  const [x, y] = [askedWords(a), askedWords(b)];
+  return x === y || beginsAlike(x, y);
+}
+
 /**
- * A message the person sent while the agent was already working on this turn. What a hook tells after
- * the end of the turn is the next request: it waited for stop hooks, and then its hook has the prompt
- * id of the turn before. The record has the right one, and tells it a moment later.
+ * One more account of what the person said in this turn: the second of a message that the other way
+ * told, or a message that was sent while the agent was already working.
  */
 function addPrompt(
   state: RunState,
@@ -396,30 +403,54 @@ function addPrompt(
   log: ChangeLog,
 ): void {
   const text = e.prompt.trim();
-  const byHook = e.source.channel === 'hook';
-  const same = (known: string) => askedWords(known) === askedWords(text);
-  const told = turn.added?.find((a) => same(a.text));
-  if (told && !byHook) delete told.byHook;
-  if (!text || same(turn.prompt) || told || (byHook && turn.endedAt)) return;
-  turn.added = [
+  const way = wayOf(e);
+  // In a copy of a session all requests can have one turn. The agent begins with the next of them.
+  if (way === 'record') goOn(state, turn, e.ts);
+  const { prompt, startedAt, startSeq, askedBy = [] } = turn;
+  const asked: Asked[] = [
+    { text: prompt, at: startedAt, seq: startSeq, by: askedBy },
     ...(turn.added ?? []),
-    { text, at: e.ts, seq: e.seq, ...(byHook ? { byHook } : {}) },
   ];
-  personAnswered(state, e.ts);
-  log.add('why', `Added: ${headlineOf(text, 140)}`, 'reported', {
-    author: 'user',
-    turn: turn.index,
-  });
+  const told = asked.find((one) => !one.by.includes(way) && isSameRequest(one.text, text));
+  if (told) {
+    told.by = [...told.by, way];
+    if (way === 'record') told.at = e.ts;
+  } else {
+    // What Claude Code tells by a hook after the end of the turn is the next request: it waited for
+    // stop hooks, and has the prompt id of the turn before. The record tells it with the right one.
+    const isNext = way === 'hook' && turn.endedAt && e.source.provider === 'claude-code';
+    if (!text || isNext) return;
+    asked.push({ text, at: e.ts, seq: e.seq, by: [way] });
+    personAnswered(state, e.ts);
+    log.add('why', `Added: ${headlineOf(text, 140)}`, 'reported', {
+      author: 'user',
+      turn: turn.index,
+    });
+  }
+  // The hook of an added message can be the first that is heard of the turn.
+  asked.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+  const [first, ...added] = asked;
+  if (first) Object.assign(turn, { prompt: first.text, startedAt: first.at, askedBy: first.by });
+  if (added.length > 0) turn.added = added;
+  orderTurns(state);
 }
 
 /** Takes back what a hook added to a turn whose end was not known yet, when it was the next request. */
 function wasNotAdded(before: Turn | undefined, prompt: string): void {
   const others = before?.added?.filter(
-    (a) => !a.byHook || askedWords(a.text) !== askedWords(prompt),
+    ({ text, by }) => by.includes('record') || !isSameRequest(text, prompt),
   );
   if (!before || !others) return;
   if (others.length > 0) before.added = others;
   else delete before.added;
+}
+
+/** The agent went back to work on the newest turn, so it is not over. */
+function goOn(state: RunState, turn: Turn, ts: string): void {
+  if (state.turns.at(-1) !== turn || turn.isOver || turn.endInferred) return;
+  if (turn.endedAt === undefined || ts <= turn.endedAt) return;
+  turn.endedAt = undefined;
+  turn.outcome = undefined;
 }
 
 /** The same account through two channels, or one that goes on where the other stopped. */
@@ -733,13 +764,7 @@ function onToolCalled(state: RunState, e: StoredEventOf<'tool.called'>, log: Cha
     // Its hook was late. The call began before that end, and nobody has to tell its result any more.
     if (e.ts > turn.endedAt) activity.startedAt = turn.endedAt;
     endRunningCalls(state, turn.endedAt, (a) => a === activity);
-  } else if (turn && !e.agentId && turn.endedAt && !turn.endInferred && e.ts > turn.endedAt) {
-    // The agent went back to work on the same request, so the turn is not over.
-    if (state.turns.at(-1) === turn) {
-      turn.endedAt = undefined;
-      turn.outcome = undefined;
-    }
-  }
+  } else if (turn && !e.agentId) goOn(state, turn, e.ts);
   agentMovedOn(state, e.agentId, e.callId, e.ts);
 
   if (e.input.kind === 'question') {

@@ -15,6 +15,7 @@ import type {
 } from '@salidium/protocol';
 import type { CommandWrite, CommandWrites } from '../shell/commandWrites.ts';
 import type { CommandReading } from '../verification/classifyCommand.ts';
+import type { Way } from './ways.ts';
 
 /**
  * Derived semantic state of one agent session. Produced by folding canonical events with the
@@ -112,6 +113,14 @@ export interface RunState {
   compactedAt?: string[];
 }
 
+/** A message of the person, with the ways that told it. */
+export interface Asked {
+  text: string;
+  at: string;
+  seq: number;
+  by: Way[];
+}
+
 export interface Turn {
   id: string;
   index: number;
@@ -120,14 +129,10 @@ export interface Turn {
   endedAt?: string;
   outcome?: 'completed' | 'interrupted' | 'failed';
   lastMessage?: string;
-  /** What the person added while the agent was working on this turn. */
-  added?: Array<{
-    text: string;
-    at: string;
-    seq: number;
-    /** The record has not told it yet, and it can turn out to be the next request. */
-    byHook?: true;
-  }>;
+  /** Which ways told what the person asked. */
+  askedBy?: Way[];
+  /** What the person added while the agent was working on this turn, in the order of its time. */
+  added?: Asked[];
   /** First non-empty line of the first agent message in this turn (agent-reported). */
   headline?: string;
   /** The same of the newest message: what the agent said last when no end was recorded. */
@@ -374,9 +379,6 @@ export interface Issue {
   callId?: string;
   resolvedSeq?: number;
 }
-
-/** A hook tells what happens at once, the record of the provider a moment later. */
-export type Way = 'hook' | 'record';
 
 export interface SubagentState {
   id: string;

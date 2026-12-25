@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { claudeCodeAdapter } from '@salidium/adapter-claude-code';
+import { codexAdapter } from '@salidium/adapter-codex';
 import type { RunState } from '@salidium/core';
 import type { CanonicalEvent } from '@salidium/protocol';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -114,6 +115,8 @@ const turn = (n: number, id: string, prompt: string) => ({
   ended: `completed: Step ${n} is done.`,
 });
 
+const STOPPED = '[Request interrupted by user]';
+
 const named = [
   ...request(1, 'Allow longer labels', 'new', 'first'),
   ...request(2, 'Test it', 'new', 'second'),
@@ -159,6 +162,33 @@ describe('a session that was forked from another', () => {
     expect(one?.asked.toSorted()).toEqual(['Allow longer labels', 'Commit it', 'Test it']);
     expect(one).toMatchObject({ calls: expect.arrayContaining(['c1', 'c2', 'c3']) });
     expect(one?.ended).toBe('completed: Step 3 is done.');
+  });
+
+  // Nothing names the turn there, so all is one turn. The person stopped one request of it.
+  it.each([
+    ['the first', 1],
+    ['a later one', 2],
+  ])('has the answer to its last request when %s was stopped', (_, stopped) => {
+    const lines = [1, 2, 3].flatMap((n) => {
+      const [asked, call, , answer] = request(n, `Request ${n}`, 'new');
+      const stop = { type: 'user', promptId: 'new', message: { content: STOPPED } };
+      return n === stopped ? [asked, { ...call, ...stop }] : [asked, answer];
+    });
+    const seen = lines.map((_line, n) => {
+      take(read(lines.slice(0, n + 1)));
+      const { asked, ended } = turns()[0] ?? {};
+      return [asked?.length, ended];
+    });
+    const over = (n: number) => `completed: Step ${n} is done.`;
+    const said = stopped === 1 ? 'undefined' : 'Step 1 is done.';
+    expect(seen).toEqual([
+      [1, 'undefined: undefined'],
+      [1, stopped === 1 ? 'interrupted: undefined' : over(1)],
+      [2, `undefined: ${said}`],
+      [2, stopped === 2 ? `interrupted: ${said}` : over(2)],
+      [3, `undefined: Step ${stopped === 1 ? 2 : 1} is done.`],
+      [3, over(3)],
+    ]);
   });
 
   describe('that 0.9.0 recorded', () => {
@@ -318,5 +348,113 @@ describe('a request that waited for the stop hooks of the one before', () => {
     const told = parts({ isAdded: true });
     for (const name of order.split(' ')) take(told[name as keyof typeof told]);
     expect(turns()).toEqual([{ ...turn(1, 'p1', one), asked: [one, two] }, turn(2, 'p2', two)]);
+  });
+});
+
+/*
+ * Two messages can have the same words, or differ only in what is cut out of them. A hook and the
+ * record tell each of them once, a hook with the time at which it arrived.
+ */
+describe('what the person adds while the agent works', () => {
+  const one = 'Allow longer labels';
+  const line = (second: number, prompt: string) => ({
+    uuid: `u-${second}`,
+    timestamp: at(second),
+    cwd: '/w/shop',
+    type: 'attachment',
+    attachment: { type: 'queued_command', commandMode: 'prompt', prompt },
+  });
+  /** Both accounts, by name: the hooks in capitals. */
+  const parts = (a: string, b: string) => {
+    const [asked = {}, call = {}, result = {}, answer = {}] = request(1, one, 'p1', 'p1');
+    const events = read([asked, call, line(61.2, a), result, line(62.2, b), answer]);
+    const at = (...lines: number[]) =>
+      events.filter(({ source }) => lines.includes(source.ref?.line ?? -1));
+    return {
+      H: asks('p1', 60.1, one),
+      A: asks('p1', 61.3, a),
+      B: asks('p1', 62.3, b),
+      E: ends('p1', 1),
+      h: at(0),
+      a: at(1, 2),
+      b: at(3, 4),
+      e: at(5),
+      // Its hook took longer than that of the message after it.
+      L: asks('p1', 62.9, one),
+    };
+  };
+  const seen = () => turns().map(({ asked }) => asked.map((text) => text.replace(/#\d+\]/, ']')));
+
+  describe.each([
+    ['the same words', 'Go on', 'Go on'],
+    [
+      'words that differ in a password',
+      'It is DB_PASSWORD=winter-88',
+      'It is DB_PASSWORD=summer-99',
+    ],
+    ['two commands', '/review src/price.ts', '/commit everything'],
+    ['the words of the request itself', one, 'Go on'],
+  ])('is all there with %s', (_what, a, b) => {
+    it.each([
+      'h a b e',
+      'H A B E',
+      'H h A a B b E e',
+      'H h a A b B e E',
+      'H A B E h a b e',
+      'h a b e H A B E',
+    ])('told as %s', (order) => {
+      const told = parts(a, b);
+      for (const name of order.split(' ')) take(told[name as keyof typeof told]);
+      const cut = (text: string) => text.replace(/DB_PASSWORD=.*/, 'DB_PASSWORD=[SECRET]');
+      expect(seen()).toEqual([[one, cut(a), cut(b)]]);
+    });
+  });
+
+  it.each(['A h a b e B E', 'B h a b e E', 'B A H h a b e E', 'A B L E h a b e'])(
+    'is not taken for the request when its hook is heard first: %s',
+    (order) => {
+      const told = parts('Use euros', 'And dollars');
+      for (const name of order.split(' ')) take(told[name as keyof typeof told]);
+      expect(turns()).toEqual([
+        { ...turn(1, 'p1', one), asked: [one, 'Use euros', 'And dollars'] },
+      ]);
+    },
+  );
+
+  it('is there when Codex tells it after the end of its turn', () => {
+    const session = `codex:${ID}`;
+    const tell = (second: number, hook_event_name: string, payload: object) =>
+      registry.ingest(
+        session,
+        codexAdapter.parseHookPayload(
+          { session_id: ID, turn_id: 'p1', cwd: '/w/shop', hook_event_name, ...payload },
+          { receivedAt: at(second), run: `1-${second}-aa` },
+        ),
+      );
+    tell(0, 'UserPromptSubmit', { prompt: one });
+    tell(30, 'Stop', { last_assistant_message: 'Done.' });
+    tell(30.4, 'UserPromptSubmit', { prompt: 'Use euros' });
+    registry.flushAll();
+    const state = registry.snapshot(session)?.state as RunState | undefined;
+    expect(state?.turns).toMatchObject([
+      { prompt: one, outcome: 'completed', added: [{ text: 'Use euros' }] },
+    ]);
+  });
+
+  it('is no second account of a long request that version 0.9.0 cut in another place', () => {
+    const list = Array.from({ length: 500 }, (_, n) => `${n}. Item ${n} is short.`).join('\n');
+    const [asked = {}] = request(1, list, 'p1', 'p1');
+    // It kept the marks that the program puts around what was pasted.
+    const former = read([asked]).map((event) =>
+      event.kind === 'turn.started'
+        ? {
+            ...event,
+            prompt: `<pasted_content id="0d73">\n${event.prompt.replace('Item 80 ', '')}`,
+          }
+        : event,
+    );
+    take(former);
+    take(asks('p1', 60.1, list));
+    expect(turns()[0]?.asked).toHaveLength(1);
   });
 });

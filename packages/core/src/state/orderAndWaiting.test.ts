@@ -678,6 +678,7 @@ describe('rule 23: ended, and gone on', () => {
     });
     const twice = b.raw({
       id: 'copy',
+      source: { provider: 'claude-code', channel: 'hook' },
       kind: 'turn.started',
       turnId: 'p1',
       prompt: 'Also the docs',

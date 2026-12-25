@@ -46,7 +46,7 @@ export const unnumbered = (text: string) => text.replace(/\[([A-Z_]+)#\d+\]/g, '
 
 /**
  * A request without what its two accounts can write differently. Only the record marks a picture,
- * and it gives a command its full name. A turn can begin with a command, but nobody adds one to it.
+ * and it gives a command its full name. So two requests can be the same here and are still two.
  */
 export const askedWords = (prompt: string) =>
   unnumbered(prompt)
