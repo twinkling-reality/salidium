@@ -198,9 +198,9 @@ export interface Started {
   program: string;
   args: readonly Word[];
   /** Folders that it was told to go to, in their order. */
-  folders: string[];
+  folders: readonly string[];
   /** Variables set for it that may change what it checks, as `E2E=1`. */
-  settings: string[];
+  settings: readonly string[];
   /** The manager and the packages that it was given, as `pnpm --filter api` and `npm -r`. */
   packages?: string;
 }
@@ -420,7 +420,7 @@ export function checkOf(
     method,
     runner,
     scope: scopeOf(row, text, packages),
-    check: [...settings.sort(), name].join(' '),
+    check: [...settings.toSorted(), name].join(' '),
     ...(folder === undefined ? {} : { folder }),
     ...(row === A_SCRIPT ? { script: true as const } : {}),
   };
