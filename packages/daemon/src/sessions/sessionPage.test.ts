@@ -426,6 +426,46 @@ describe('what stands beside the entries', () => {
     expect(must(pages.page(A)).written).toEqual({ state: 'none' });
   });
 
+  it('believes what is stored of an explanation only as far as it can still be so', () => {
+    registry.ingest(A, [starts(A, 0, HOME), asks(A, 1, 't1'), ends(A, 2, 't1')]);
+    registry.release(A);
+    const stored = must(store.getSession(A));
+    const written = (explanationStatus: SessionSummary['explanationStatus']) => {
+      store.upsertSession({ ...stored, explanationStatus });
+      return must(pages.page(A)).written.state;
+    };
+    registry.setExplainerCadence('turn');
+    // Salidium ended, or put the session out of memory, while it was being written.
+    expect(written('generating')).toBe('none');
+    expect(written('failed')).toBe('failed');
+    const inMemory = vi.spyOn(registry, 'peek').mockReturnValue({} as never);
+    expect(written('generating')).toBe('writing');
+    inMemory.mockRestore();
+    registry.setExplainerCadence('off');
+    for (const status of ['generating', 'failed', undefined] as const)
+      expect(written(status)).toBe('off');
+  });
+
+  it('keeps no page and no words from a moment in which the disk was full', () => {
+    registry.ingest(A, [starts(A, 0, HOME), asks(A, 1, 't1')]);
+    registry.flush(A);
+    pages.page(A);
+    const full = vi.spyOn(store, 'insertEvents').mockImplementation(() => {
+      throw new Error('database or disk is full');
+    });
+    registry.ingest(A, [
+      ends(A, 2, 't1', 'The new table is there. Shall I delete the old one?'),
+      ends(A, 3, 't1', 'The background command has ended.'),
+    ]);
+    pages.page(A);
+    full.mockRestore();
+    registry.flush(A);
+    const [turn] = must(pages.page(A)).turns;
+    expect(turn?.answer?.text).toBe('The new table is there. Shall I delete the old one?');
+    expect(turn?.later.map(({ text }) => text)).toEqual(['The background command has ended.']);
+    expect(pages.page(A)).toEqual(open(true).pages.page(A));
+  });
+
   it('brings a session back from the archive with its next entry', () => {
     registry.ingest(A, [starts(A, 0, HOME), asks(A, 1, 't1'), ends(A, 2, 't1')]);
     registry.flush(A);
@@ -563,6 +603,28 @@ describe('other sessions of the same project', () => {
     expect(after[0]?.others.map(({ session }) => session)).toEqual(
       Array.from({ length: 40 }, (_, n) => other(42 - n)),
     );
+  });
+
+  it('goes on with the others when a page cannot be announced', async () => {
+    const B = 'claude-code:b';
+    registry.ingest(B, [
+      starts(B, 0, HOME),
+      asks(B, 1, 't1'),
+      ...edits(B, 2, 't1', 'theirs', mail),
+      ...runs(B, 30, 't1', 'c2'),
+      ends(B, 31, 't1'),
+    ]);
+    changesIn(other(1), 40, HOME, mail);
+    registry.flushAll();
+    pages.page(A);
+    pages.page(B);
+    const announced: string[] = [];
+    vi.spyOn(registry, 'announce').mockImplementation((id) => {
+      if (id === A) throw new Error('disk I/O error');
+      announced.push(id);
+    });
+    await pages.settled();
+    expect(announced).toEqual([B]);
   });
 
   it('counts one whose record cannot be read', async () => {

@@ -297,7 +297,15 @@ export class SessionPages {
       if (away) page.away = away;
       const ended = this.clock();
       page.version = '';
-      kept = { look, page, body: digest(page), madeAt: ended, cost: ended - began };
+      // A page that lacks words of the last entries is made again at the next question.
+      const isWhole = this.told.get(state)?.seq === state.latestSeq;
+      kept = {
+        look: isWhole ? look : '',
+        page,
+        body: digest(page),
+        madeAt: ended,
+        cost: ended - began,
+      };
     }
     this.kept.delete(sessionId);
     this.kept.set(sessionId, kept);
@@ -337,10 +345,7 @@ export class SessionPages {
       heard: this.heardOf(sessionId),
       ...this.compared(state),
     };
-    const { explanationStatus: status } = summary;
-    // A session keeps that it was off then. It may be on since.
-    const isOnAgain = status === 'disabled' && this.registry.writesExplanations;
-    const written = status && !isOnAgain ? WRITTEN[status] : 'none';
+    const written = this.writtenOf(summary);
     // When the rules for secrets change, the texts do too, and no entry comes with it.
     const reading = this.readings.get(state) ?? ++this.lastReading;
     this.readings.set(state, reading);
@@ -354,6 +359,16 @@ export class SessionPages {
       { ...around, heard: [...(around.heard ?? [])] },
     ]);
     return { state, summary, away, around, written, look };
+  }
+
+  /**
+   * How it stands with the explanation. The setting of today counts and not the one that was stored,
+   * and one is being written only in memory: a stored one ended with the program that wrote it.
+   */
+  private writtenOf({ id, explanationStatus: status }: SessionSummary): Seen['written'] {
+    if (!this.registry.writesExplanations) return 'off';
+    if (!status || status === 'disabled') return 'none';
+    return status === 'generating' && !this.registry.peek(id) ? 'none' : WRITTEN[status];
   }
 
   /** Work brings an archived session back. What Salidium itself records does not move `lastEventAt`. */
@@ -382,11 +397,12 @@ export class SessionPages {
     const { sessionId, latestSeq } = state;
     const kept = this.told.get(state);
     if (kept?.seq === latestSeq) return kept.told;
-    this.registry.flush(sessionId);
+    const isStored = this.registry.flush(sessionId);
     const told = kept
       ? toldIn(this.registry.eventsAfter(sessionId, kept.seq, latestSeq), kept.told)
       : toldIn(this.registry.pages.said(sessionId, latestSeq));
-    this.told.set(state, { told, seq: latestSeq });
+    // While the disk is full the store lacks the last entries, so they are read again next time.
+    if (isStored) this.told.set(state, { told, seq: latestSeq });
     return told;
   }
 
@@ -473,7 +489,12 @@ export class SessionPages {
       if (isNew) for (const page of waiting) changed.add(page);
       for (const page of waiting) {
         if ([...this.wanted.values()].some((pages) => pages.has(page))) continue;
-        if (changed.delete(page)) this.registry.announce(page);
+        if (!changed.delete(page)) continue;
+        try {
+          this.registry.announce(page);
+        } catch {
+          // Nobody waits for this. The page is right at the next question, and the others go on.
+        }
       }
     }
   }
