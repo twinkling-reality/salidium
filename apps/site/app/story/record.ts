@@ -2,7 +2,7 @@ import { type CutType, cutType, drawRow, type Row } from "./cutType.ts";
 import { between, type Colour, paint, pill } from "./ink.ts";
 import { apartAt } from "./lanesLayout.ts";
 import { type Spring, spring } from "./motion.ts";
-import { clamp, glide, mix, part, scatter, settle, smooth } from "./numbers.ts";
+import { clamp, glide, mix, part, scatter, settle, slipIn, smooth } from "./numbers.ts";
 import { restOf, statusAt, type Status, type Stroke, strokes, track, type Track } from "./recordLayout.ts";
 import { SANS, type Scene } from "./scene.ts";
 import { CLAIM, TESTS } from "./session.ts";
@@ -138,10 +138,10 @@ export function createRecord(scene: Scene) {
         const out = reached && row.weak && row.a < taken * 0.45;
         const loose = motion.pull(row.loose, out ? 1 : 0, 150, 0.55);
         const held = motion.pull(row.held, reached && !out ? 1 : 0, (out ? 120 : 210) * (0.6 + row.b * 0.8), 0.5);
-        const slip = (1 - held) * (row.b - 0.5) * type.size * mix(small ? 0.05 : 0.1, 0.58, clamp(loose));
-        let x = row.x + clamp(slip, 14 - row.x, width - 14 - row.x - row.w);
+        const slip = (1 - held) * (row.b - 0.5) * type.size * mix(small ? 0.03 : 0.1, 0.58, clamp(loose));
+        let x = row.x + slipIn(slip, row.x, row.w, width, 14);
         let y = row.y;
-        let alpha = mix(0.5, 0.85, clamp(loose));
+        let alpha = mix(small ? 0.7 : 0.5, 0.85, clamp(loose));
         let stretch = 0;
         if (flying) {
           const share = clamp((risen - 0.12 - row.delay) / 0.54);

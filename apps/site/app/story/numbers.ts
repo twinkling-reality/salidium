@@ -8,6 +8,10 @@ export const clamp = (value: number, low = 0, high = 1) => Math.min(high, Math.m
 export const part = (value: number, [start, end]: readonly [number, number]) =>
   clamp((value - start) / (end - start));
 
+/** How far something at `x` may slip in a room of this width. What hangs over its edge does not come back in. */
+export const slipIn = (slip: number, x: number, w: number, width: number, edge: number) =>
+  clamp(slip, Math.min(0, edge - x), Math.max(0, width - edge - x - w));
+
 /** Leaves and arrives softly. */
 export const smooth = (share: number) => {
   const t = clamp(share);

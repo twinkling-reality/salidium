@@ -7,6 +7,7 @@ import { pathToFileURL } from "node:url";
 import test from "node:test";
 import { changesOf, filesLayout, lineHeights, lineUnder } from "../app/story/filesLayout.ts";
 import { cardAt, laneIn, lanesAt, orderAt } from "../app/story/lanesLayout.ts";
+import { slipIn } from "../app/story/numbers.ts";
 import { restOf, statusAt, strokes, track } from "../app/story/recordLayout.ts";
 import { CHANGED_FILES, CLAIM, TESTS, TESTED_AFTER, counts } from "../app/story/session.ts";
 import { shapeAt } from "../app/story/shape.ts";
@@ -183,6 +184,14 @@ test("an order stays on its lane, and the key brings both to one place", () => {
       }
     }
   }
+});
+
+test("a line of a letter at the edge of the stage stays where the letter is", () => {
+  assert.equal(slipIn(0, 330, 22, 358, 14), 0, "the last quotation mark is pushed onto the one before it");
+  assert.equal(slipIn(-3, 330, 22, 358, 14), -3);
+  assert.equal(slipIn(9, 330, 22, 358, 14), 0);
+  assert.equal(slipIn(40, 300, 22, 358, 14), 22);
+  assert.equal(slipIn(-40, 20, 22, 358, 14), -6);
 });
 
 test("the card holds the three lines with the key at every width", () => {
