@@ -78,8 +78,6 @@ export const CORE_PAGES: RawPage[] = [
         "History lists every change, oldest first, with a filter by kind. If something happened since you last opened a session, a button such as Show 3 new appears in the toolbar.",
       ),
       p("Choose record beside an entry to see where it comes from. See [How we know](/docs/provenance)."),
-      h("Models & Usage"),
-      p("This panel shows the coding model and the tokens it used, without prices. The settings for explanations are here too."),
       h("Export"),
       p(
         "Export saves the report as a JSON file on your computer and uploads nothing. The file holds folder paths and text from your prompts, so read it before you share it.",
@@ -142,7 +140,7 @@ export const CORE_PAGES: RawPage[] = [
     summary: "The optional Why and How: who writes it, what is sent, and how to turn it off.",
     blocks: [
       p(
-        "Everything else in a report is made without a model. A written Why & How is the exception, so Salidium keeps it apart. It never changes Verified, Remaining or Review.",
+        "Everything else in a report is made without a model. A written Why & How is the exception, so Salidium keeps it apart. It never changes what counts as checked, failed or open.",
       ),
       h("When it runs"),
       table(
@@ -153,7 +151,7 @@ export const CORE_PAGES: RawPage[] = [
           ["Each reply", "A call after each reply of the agent."],
         ],
       ),
-      p("Choose it under Written Why + How in Models & Usage, or in the terminal:"),
+      p("Choose it under Session summaries in Settings, Models, or in the terminal:"),
       command("npx salidium explanations when-done"),
       p("The other two values are `each-reply` and `off`. Without a value the command prints the current setting."),
       shot(
@@ -161,6 +159,7 @@ export const CORE_PAGES: RawPage[] = [
         "The Models & Usage panel in Salidium, with the coding model, the choices Local only, When done and Each reply, and the token counts.",
       ),
       h("Who writes it"),
+      p("Choose it under Summary provider in Settings, Models."),
       terms([
         ["Same as coding", "The agent that did the work. If its command is not installed, Salidium uses the other one of Claude and Codex."],
         ["Claude", "Your own Claude Code command. If you choose no model, it uses a Haiku model."],
@@ -191,15 +190,19 @@ export const CORE_PAGES: RawPage[] = [
       ),
       h("Use your own words"),
       p(
-        "When a report has an explanation, Personalize appears above it. Write terms or examples you know and choose Apply. This makes one more model call, which sends your note and the existing Why and How.",
+        "When a report has an explanation, choose Personalize terms in the menu More session actions. Write terms or examples you know and choose Apply. This makes one more model call, which sends your note and the existing Why and How.",
       ),
       p(
         "Your note is saved on your computer until you choose Delete saved terms. The new version lives only in that browser tab, so it is gone after a reload.",
       ),
+      h("Ask with a model"),
+      p(
+        "Press ⌘ and K, or ?, and ask about a session, such as what is left. The answer comes from the record on your computer. Only when explanations are on, a button that begins with Synthesize sends the question and what the session recorded, up to 14 KB, to the same model.",
+      ),
       h("Turn it off"),
       command("npx salidium explanations off"),
       p(
-        "This also cancels an explanation that is being written. Text that was already written stays in its report. Stopping Salidium does not change this setting.",
+        "This also cancels an explanation that is being written, and turns off Personalize and questions to a model. Text that was already written stays in its report. Stopping Salidium does not change this setting.",
       ),
       note(
         "The token count for explanations comes from what the agent's command leaves on disk, so it can be too low.",
