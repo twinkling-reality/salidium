@@ -168,6 +168,121 @@ test('a new request waits for a press while the lines of a file are open', async
   await expect(main(page)).not.toContainText(asked?.asked?.text ?? '');
 });
 
+test('a new request waits while the keyboard stands on something, and not after a click', async ({
+  page,
+  daemon,
+}) => {
+  await keepCopied(page);
+  const copied = changed(passed, { ask: { can: 'none', because: 'no-program' } });
+  const daemonAnswers = await answerWith(page, daemon, [copied]);
+  await openAddress(page, pageAddress(daemon, passed.page.id));
+  const copy = press(page, LABELS.copyQuestion);
+  await copy.press('Shift');
+  const asked = newRequest.page.turns.at(-1);
+  const line = press(page, say.asksNow(asked?.at ?? ''));
+  daemonAnswers.show(newRequest);
+  await expect(line).toBeVisible();
+  await expect(copy).toBeFocused();
+  await line.press('Enter');
+  await expect(main(page)).toContainText(asked?.asked?.text ?? '');
+  await expect(main(page)).toBeFocused();
+
+  daemonAnswers.show(copied);
+  await copy.click();
+  await expect(press(page, LABELS.copied)).toBeVisible();
+  daemonAnswers.show(newRequest);
+  await expect(main(page)).toContainText(asked?.asked?.text ?? '');
+  await expect(line).toHaveCount(0);
+});
+
+test('the keyboard stays on the same thing when a new page takes its place', async ({
+  page,
+  daemon,
+}) => {
+  const daemonAnswers = await answerWith(page, daemon, [failed, numbers]);
+  await openAddress(page, pageAddress(daemon, failed.page.id));
+  const command = main(page).locator('.sp-facts .sp-cmd .sp-go').first();
+  const words = (await command.textContent()) ?? '';
+  await command.focus();
+  const { facts } = failed.page;
+  // The same checks ran again.
+  const at = new Date(Date.parse(failed.page.last ?? '') + 60_000).toISOString();
+  const runs = facts.runs.map((run) => ({ ...run, at }));
+  daemonAnswers.show(changed(failed, { facts: { ...facts, runs } }));
+  const time = main(page).locator('.sp-facts .sp-cmd time').first();
+  await expect(time).toHaveText(say.moment(at, say.shown(failed.page)));
+  await expect(command).toHaveText(words);
+  await expect(command).toBeFocused();
+
+  await openAddress(page, pageAddress(daemon, numbers.page.id));
+  await isOpen(page, numbers);
+  const titles = main(page).locator('.sp-titles button');
+  const last = (await titles.last().textContent()) ?? '';
+  await titles.last().focus();
+  const answers = (change: (text: string) => string) =>
+    changed(numbers, {
+      turns: numbers.page.turns.map((turn) => ({
+        ...turn,
+        answer: { at: turn.answer?.at ?? '', text: change(turn.answer?.text ?? '') },
+      })),
+    });
+  daemonAnswers.show(
+    answers((text) => text.replace(`**${last}**`, `**More**\n\nIt is.\n\n**${last}**`)),
+  );
+  await expect(titles.filter({ hasText: 'More' })).toBeVisible();
+  await expect(titles.last()).toHaveText(last);
+  await expect(titles.last()).toBeFocused();
+  daemonAnswers.show(answers(() => 'All prices are whole cents now.'));
+  await expect(titles).toHaveCount(0);
+  await expect(main(page)).toBeFocused();
+});
+
+test('what a press takes away hands the keyboard on', async ({ page, daemon }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const [turn] = longAnswer.page.turns;
+  const part = {
+    at: turn?.answer?.at ?? '',
+    text: PARAGRAPHS.slice(0, 12).join('\n\n'),
+    left: 1_200,
+  };
+  const short = changed(passed, {
+    turns: passed.page.turns.map((one) => ({ ...one, answer: part })),
+  });
+  const daemonAnswers = await answerWith(page, daemon, [short]);
+  await page.route(/\/page\/turn\?/, (route) => route.fulfill({ json: turn }));
+  await page.route(/\/another-agent$/, (route) => route.fulfill({ status: 202, json: {} }));
+  await openAddress(page, pageAddress(daemon, passed.page.id));
+
+  await press(page, LABELS.ask).press('Enter');
+  await expect(press(page, LABELS.stop)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(press(page, LABELS.ask)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(press(page, LABELS.stop)).toBeFocused();
+  const [answered] = heard.page.turns.slice(-1);
+  if (!answered) throw new Error('nobody has answered in this example');
+  daemonAnswers.show(
+    changed(short, {
+      turns: short.page.turns.map((one) => ({ ...one, heard: answered.heard })),
+      ask: heard.page.ask,
+    }),
+  );
+  await expect(main(page).getByText(say.came(answered) ?? '')).toBeFocused();
+
+  await press(main(page), say.left(part) ?? '').press('Enter');
+  await expect(main(page)).toContainText(PARAGRAPHS[39] ?? '');
+  await expect(main(page).getByText(PARAGRAPHS[11] ?? '')).toBeFocused();
+
+  await press(main(page), LABELS.close).press('Enter');
+  await expect(main(page).locator('.sp-help')).toHaveCount(0);
+  await expect(main(page).locator('.sp-rest')).toBeFocused();
+
+  await page.locator('.sp-beside a').first().focus();
+  await page.keyboard.press('l');
+  await expect(page.locator('.sp-beside')).toHaveCount(0);
+  await expect(main(page)).toBeFocused();
+});
+
 test('a and Esc open and close, and Esc never leaves the page', async ({ page, daemon }) => {
   await answerWith(page, daemon, [failed]);
   await openAddress(page, pageAddress(daemon, failed.page.id));
@@ -176,8 +291,10 @@ test('a and Esc open and close, and Esc never leaves the page', async ({ page, d
   const open = main(page).locator('details[open]');
   await page.keyboard.press('a');
   await expect(open).toHaveCount(await folds.count());
+  await main(page).locator('details button').last().focus();
   await page.keyboard.press('a');
   await expect(open).toHaveCount(0);
+  await expect(main(page).locator('summary:focus')).toBeVisible();
 
   await folds.first().locator('summary').press('Enter');
   await expect(open).toHaveCount(1);
@@ -307,9 +424,92 @@ test('Archive goes on to the next session, and the line after it takes it back',
   await expect(line).toContainText(say.putAway(first.replace(/\.$/, '')));
   const { violations } = await new AxeBuilder({ page }).include('.sp-notice').analyze();
   expect(violations.flatMap((one) => one.nodes.map((n) => `${one.id} ${n.html}`))).toEqual([]);
-  await press(line, LABELS.takeBack).click();
+  await press(line, LABELS.takeBack).press('Enter');
   await expect(line).toBeEmpty();
+  await expect(main(page)).toBeFocused();
   await expect.poll(() => sent).toEqual([`PUT ${id}`, `DELETE ${id}`]);
+});
+
+test('Next stays in the bar when the request of the next session begins with a long link', async ({
+  page,
+  daemon,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await answerWith(page, daemon, [failed, examplePages.link]);
+  await openAddress(page, pageAddress(daemon, failed.page.id));
+  await isOpen(page, failed);
+  const words = page.locator('.sp-next span');
+  await expect(words).toContainText('https://tracker.example.com/');
+  const bar = await page.locator('.sp-bar > div').first().boundingBox();
+  const line = await words.boundingBox();
+  if (!bar || !line) throw new Error('there is no bar');
+  expect(line.y).toBeGreaterThanOrEqual(bar.y);
+  expect(line.y + line.height).toBeLessThanOrEqual(bar.y + bar.height);
+});
+
+test('every stop of the keyboard has a frame', async ({ page, daemon }) => {
+  const table = '| Path | Prices |\n| --- | --- |\n| src/cart.ts | 12 |\n| src/invoice.ts | 3 |';
+  const wide = changed(numbers, {
+    turns: numbers.page.turns.map((turn) => ({
+      ...turn,
+      answer: { at: turn.answer?.at ?? '', text: `These are the places.\n\n${table}` },
+    })),
+  });
+  await answerWith(page, daemon, [failed, wide]);
+  /** What has the keyboard, and whether a frame shows it. */
+  const stop = () =>
+    page.evaluate(() => {
+      const at = document.activeElement;
+      if (!at || at === document.body) return undefined;
+      const { outlineStyle, outlineWidth } = getComputedStyle(at);
+      const framed = outlineStyle !== 'none' && Number.parseFloat(outlineWidth) > 0;
+      return { framed, name: `${at.tagName} ${at.className} ${at.textContent?.slice(0, 40)}` };
+    });
+  for (const { page: one } of [failed, wide]) {
+    await openAddress(page, pageAddress(daemon, one.id));
+    await expect(main(page)).toContainText(say.recorded(one));
+    await page.keyboard.press('a');
+    await page.locator('.sp-skip').focus();
+    const seen: string[] = [];
+    const bare: string[] = [];
+    for (let n = 0; n < 150; n += 1) {
+      const at = await stop();
+      if (!at) break;
+      seen.push(at.name);
+      if (!at.framed) bare.push(at.name);
+      await page.keyboard.press('Tab');
+    }
+    expect(bare).toEqual([]);
+    expect(seen.length).toBeGreaterThan(8);
+    expect(seen.some((name) => name.startsWith('SECTION'))).toBe(one.id === wide.page.id);
+  }
+});
+
+test('Archive takes nobody along who went somewhere else in the meantime', async ({
+  page,
+  daemon,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await answerWith(page, daemon, [question, failed, numbers]);
+  let answers: Array<() => void> = [];
+  await page.route(/\/put-away$/, async (route) => {
+    await new Promise<void>((resolve) => answers.push(resolve));
+    await route.fulfill({ status: 204 });
+  });
+  const line = page.locator('.sp-notice');
+  const told = say.putAway((failed.page.first ?? '').replace(/\.$/, ''));
+  for (const other of [`#/s/${encodeURIComponent(question.page.id)}`, '#/']) {
+    await openAddress(page, pageAddress(daemon, failed.page.id));
+    await isOpen(page, failed);
+    await press(page, LABELS.putAway).click();
+    await expect.poll(() => answers.length).toBe(1);
+    await page.locator(`:is(.sp-beside, .sp-bar) a[href="${other}"]`).first().click();
+    await expect(page).toHaveURL(`${daemon.url}/${other}`);
+    for (const answer of answers) answer();
+    answers = [];
+    await expect(line).toContainText(told);
+    await expect(page).toHaveURL(`${daemon.url}/${other}`);
+  }
 });
 
 test('j and k go from session to session, e archives, and all three can be switched off', async ({
@@ -469,6 +669,7 @@ test('a text that the browser does not copy stands there to be copied by hand', 
   await expect(press(page, LABELS.copied)).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(main(page).locator('textarea')).toHaveCount(0);
+  await expect(press(page, LABELS.copyAnswer)).toBeFocused();
 });
 
 test('light and dark change with a press, and words keep their own direction', async ({
@@ -531,6 +732,38 @@ test.describe('at every width', () => {
           expect(wider, `${one.id} at ${width} is wider than the window`).toBeLessThanOrEqual(0);
         }
       }
+    });
+
+  for (const [width, list] of [
+    [1440, 'beside'],
+    [1440, 'hidden'],
+    [1000, 'on a page of its own'],
+    [390, 'on a page of its own'],
+  ] as const)
+    test(`a word typed right after / is searched for at ${width}, the list ${list}`, async ({
+      page,
+      daemon,
+    }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await answerWith(page, daemon, [failed, numbers]);
+      const sent: string[] = [];
+      await page.route(/\/put-away$/, (route) => {
+        sent.push(route.request().url());
+        return route.fulfill({ status: 204 });
+      });
+      await openAddress(page, pageAddress(daemon, failed.page.id));
+      await isOpen(page, failed);
+      if (list === 'hidden') {
+        await page.keyboard.press('l');
+        await expect(page.locator('.sp-beside')).toHaveCount(0);
+      }
+      // Its letters are keys of the page and of the list: l, e and a.
+      await page.keyboard.press('/');
+      await page.keyboard.type('release');
+      const field = page.getByRole('searchbox', { name: LABELS.find });
+      await expect(field).toBeFocused();
+      await expect(field).toHaveValue('release');
+      expect(sent).toEqual([]);
     });
 
   test('a long session stays short, and says how much is behind each press', async ({
