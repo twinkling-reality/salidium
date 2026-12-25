@@ -603,6 +603,22 @@ describe('recorded text that wants to deceive', () => {
     expect(textOf(html)).toContain('make [U+202E]test ⏎ rm -rf /');
     expect(html).not.toMatch(/<img|href="javascript/);
   });
+
+  it('shows where a link leads when its words name another address, and else only the words', async () => {
+    const { page } = examplePages.passed;
+    const text =
+      '[https://good.test](https://bad.test/x), [good.test/in](https://bad.test/y), [https://good.test/a](https://www.good.test/a), [the notes](https://good.test/b), [page.ts](https://good.test/c).';
+    const turns = page.turns.map((turn) => ({ ...turn, answer: { at: page.last ?? '', text } }));
+    const shown = await openPages(address(page), [
+      { ...examplePages.passed, page: { ...page, turns } },
+    ]);
+    const words = textOf(shown.html());
+    await shown.unmount();
+    expect(words).toContain(
+      'https://good.test (https://bad.test/x), good.test/in (https://bad.test/y)',
+    );
+    expect(words).toContain('https://good.test/a, the notes');
+  });
 });
 
 describe('what the copied record names too', () => {

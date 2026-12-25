@@ -166,6 +166,15 @@ function Pieces({ list, quotes }: { list: readonly Piece[]; quotes: Quotes }) {
   });
 }
 
+/** Words that are an address themselves have to be of the place that is opened. */
+function namesAnother(words: string, href: string): boolean {
+  const [address, scheme] =
+    /^(https?:\/\/)?(?:[\w-]+\.)+[a-z]{2,}(?=[/:?#]|$)/i.exec(words.trim()) ?? [];
+  if (!address) return false;
+  const host = (url: string) => new URL(url).hostname.replace(/^www\./, '');
+  return host(scheme ? address : `https://${address}`) !== host(href);
+}
+
 /** A link of the web opens. One to a changed file opens its lines. Any other shows where it leads. */
 function Link({ piece, quotes }: { piece: Extract<Piece, { kind: 'link' }>; quotes: Quotes }) {
   const { text, href, to } = piece;
@@ -173,6 +182,7 @@ function Link({ piece, quotes }: { piece: Extract<Piece, { kind: 'link' }>; quot
     return (
       <a className="sp-out" href={href} target="_blank" rel="noreferrer">
         <Soft text={text} />
+        {namesAnother(text, href) && ` (${to})`}
       </a>
     );
   const name = near(to, quotes.page).replace(/(?::\d+)+$|#L\d.*$/, '');
