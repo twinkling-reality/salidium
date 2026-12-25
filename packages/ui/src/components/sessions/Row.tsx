@@ -280,7 +280,7 @@ export const Row = memo(function Row({
   word = '',
   now,
   day,
-  isNamed,
+  project,
   mixed,
   isCurrent,
 }: {
@@ -294,15 +294,15 @@ export const Row = memo(function Row({
   now: number;
   /** The day that the title over the row names. */
   day?: string;
-  /** The title over the row names the project. */
-  isNamed: boolean;
+  /** How its project is called in this list. Absent: the title over the row names it. */
+  project?: string;
   /** The list holds sessions of several programs. */
   mixed: boolean;
   isCurrent: boolean;
 }) {
   const { to } = useAround();
-  const { name: project, root } = projectIn({ session, hit });
-  const short = (text: string) => near(text, { cwd: root, project });
+  const { name: folder, root } = projectIn({ session, hit });
+  const short = (text: string) => near(text, { cwd: root, project: folder });
   const last = (session && lastOf(session)) ?? hit?.last;
   const title = row ? (row.name ?? row.first) : (session?.title ?? hit?.title);
   const named = title ? short(title) : (say.noRequest(title) ?? '');
@@ -317,7 +317,7 @@ export const Row = memo(function Row({
       {/* The delete window finds the open session by this mark, so it stays `true`. */}
       <a href={to(id)} aria-current={isCurrent ? 'true' : undefined}>
         <When
-          project={isNamed ? undefined : project}
+          project={project}
           last={last}
           now={now}
           day={day}

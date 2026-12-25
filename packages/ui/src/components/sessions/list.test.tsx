@@ -458,6 +458,31 @@ describe('the list of sessions', () => {
     expect(groups[0]?.[1][0]).toBe(before[0]);
   });
 
+  it('tells two projects with the same folder name apart in each row', async () => {
+    const roots = ['/Users/sam/dev/shop', '/Users/sam/work/shop', '/Volumes/disk/dev/shop'];
+    const page = await open([
+      ...[...roots, '/Users/sam/dev/ledger'].map((root, at) =>
+        example(`p${at}`, { cwd: root, repoRoot: root }),
+      ),
+      example('again', { cwd: `${roots[1]}/src`, repoRoot: roots[1] }),
+    ]);
+    const name = (id: string) =>
+      textOf(rowIn(page.html(), id).match(/<p class="sp-meta"><b[^>]*>(.*?)<\/b>/)?.[1] ?? '');
+    expect(['p0', 'p1', 'p2', 'p3', 'again'].map(name)).toEqual([
+      'sam/dev/shop',
+      'work/shop',
+      'disk/dev/shop',
+      'ledger',
+      'work/shop',
+    ]);
+    // Under the names of the projects no row repeats it, except for what was archived.
+    const archived = { cwd: '/Users/sam/work/shop', repoRoot: '/Users/sam/work/shop' };
+    await act(async () => page.daemon.change(example('p1', { ...archived, away: EXAMPLE_NOW })));
+    await act(async () => page.findButtonByText('By project')?.dispatchClick());
+    await page.until(() => name('p1') === 'work/shop' && name('again') === '');
+    expect(name('p0')).toBe('');
+  });
+
   it.each([false, true])(
     'shows how to begin where no session is recorded yet, paired: %s',
     async (paired) => {

@@ -3,7 +3,7 @@ import type { Found, SessionRow, SessionSummary } from '@salidium/protocol';
 import { Component, type ReactNode, type RefObject, type SyntheticEvent, useEffect } from 'react';
 import { Path, say } from '../session/parts.tsx';
 import { type Hit, projectIn, Row } from './Row.tsx';
-import { type Group, type Placed, rowIn, scrolled, useList } from './useSessions.ts';
+import { type Group, namesOf, type Placed, rowIn, scrolled, useList } from './useSessions.ts';
 
 /** So many rows of a day or a project and so many days are in sight. The rest is one press away. */
 const ROWS = 10;
@@ -235,7 +235,18 @@ export function Rows({
     return open.includes(fold) ? least : Math.max(least, list.findLastIndex(holds) + 1);
   };
 
-  const rows = (list: readonly Shown[], { day, key }: Section) => (
+  const everywhere = [
+    ...groups.flatMap(({ list }) => list),
+    ...(found?.hits ?? []).map((hit) => ({ hit })),
+  ];
+  const names = namesOf(new Set(everywhere.map((one) => projectIn(one).root)));
+  /** The name of its project, where the title over the row does not say it. */
+  const nameOf = (one: Shown, { key }: Section) => {
+    if (byProject && key !== 'blank' && key !== 'away') return undefined;
+    const { name, root } = projectIn(one);
+    return names.get(root) || name;
+  };
+  const rows = (list: readonly Shown[], section: Section) => (
     <ul>
       {list.map(({ id, session, row, group, hit }) => (
         <Row
@@ -247,8 +258,8 @@ export function Rows({
           hit={hit}
           word={found?.word}
           now={now}
-          day={day}
-          isNamed={byProject && key !== 'blank' && key !== 'away'}
+          day={section.day}
+          project={nameOf({ id, session, hit }, section)}
           mixed={mixed}
           isCurrent={id === current}
         />

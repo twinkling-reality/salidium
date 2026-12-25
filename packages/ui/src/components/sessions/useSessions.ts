@@ -307,6 +307,28 @@ export function projectOf({ worktree, repoRoot, cwd }: SessionSummary): {
   return { name: root.slice(root.lastIndexOf('/') + 1), root };
 }
 
+/**
+ * How these projects are called in one list: by the name of their folder, and where several have the
+ * same one, with as much of the path before it as tells them apart. Editors name their tabs so.
+ */
+export function namesOf(roots: ReadonlySet<string>): ReadonlyMap<string, string> {
+  const same = new Map<string, string[]>();
+  for (const root of roots) {
+    const name = root.slice(root.lastIndexOf('/') + 1);
+    same.set(name, [...(same.get(name) ?? []), root]);
+  }
+  const names = new Map<string, string>();
+  for (const all of same.values())
+    for (const root of all) {
+      let at = root.lastIndexOf('/');
+      const isShared = () =>
+        all.some((one) => one !== root && `/${one}`.endsWith(`/${root.slice(at + 1)}`));
+      while (at >= 0 && isShared()) at = at > 0 ? root.lastIndexOf('/', at - 1) : -1;
+      names.set(root, root.slice(at + 1));
+    }
+  return names;
+}
+
 /** When something last happened in a session. */
 export const lastOf = ({ lastEventAt, startedAt }: SessionSummary) => lastEventAt ?? startedAt;
 
