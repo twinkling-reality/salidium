@@ -308,13 +308,14 @@ function nowOf({ state, around }: Read, { started }: Facts): Pick<SessionPage, '
   return { now: { command, since: call.beganAt ?? call.startedAt, ...onlyCalled(call, around) } };
 }
 
-/** The command at which the agent was, once it no longer counts as at work. A check has its line. */
+/** The commands at which the agent was, once it no longer counts as at work, without the checks. */
 function brokenOff({ state, around }: Read, checks: Facts['started'], status: State) {
   if (status !== 'ended') return [];
   const known = new Set(checks.map(({ step }) => step));
-  const call = brokenOffIn(state, around).find(({ callId }) => !known.has(callId));
-  const label = call && nameOfCommand(call, around);
-  return label ? [{ label, at: call.beganAt ?? call.startedAt, step: call.callId }] : [];
+  return brokenOffIn(state, around).flatMap((call): Facts['started'] => {
+    const label = known.has(call.callId) ? undefined : nameOfCommand(call, around);
+    return label ? [{ label, at: call.beganAt ?? call.startedAt, step: call.callId }] : [];
+  });
 }
 
 /** So many commands in the background are named. */
@@ -360,7 +361,8 @@ function factsOf(from: Read, clock: Clock, size: Size, status: State): Facts {
     all.filter(({ before, now }) => before.length + now.length <= 600),
     n,
   );
-  const [started, pauses] = [most(facts.started, n), most(around.pauses ?? [], n)];
+  const open = [...facts.started, ...brokenOff(from, facts.started, status)];
+  const [started, pauses] = [most(open, n), most(around.pauses ?? [], n)];
   const { background, left } = backgroundOf(from, facts.started, clock);
   return {
     known:
@@ -378,7 +380,7 @@ function factsOf(from: Read, clock: Clock, size: Size, status: State): Facts {
                 ? 'no-command'
                 : 'nothing',
     ...facts,
-    started: [...started.list, ...brokenOff(from, facts.started, status)],
+    started: started.list,
     ...(background ? { background } : {}),
     // Trials and runs beside `git stash` wait for the new judges.
     apart: [],

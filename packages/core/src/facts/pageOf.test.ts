@@ -1267,6 +1267,10 @@ describe('the state of a session', () => {
         ]);
         expect(pageFrom(both).facts.known).toBe('runs');
         expect(pageFrom(bench).facts.known).toBe('no-check');
+        // One answer of an agent can hold several commands.
+        const two: Tell = (b) => [...bench(b), begins(b, 'c2', 'npm run seed')];
+        const SEEDS = 'npm run seed: Started at 10:30. No completion is recorded.';
+        expect(seen(two)).toEqual(['ended', `${STARTED},${SEEDS}`, STARTED]);
       });
 
       it('names none that has an end, or after which the agent went on', () => {
@@ -1294,10 +1298,10 @@ describe('the state of a session', () => {
         ];
         const after = (more: object) =>
           seen((b) => [...both(b), asks(b, more), b.sessionEnded()]).slice(1);
-        expect(after({ inputMark: 'of c2' })).toEqual([STARTED, STARTED]);
-        expect(after({ agentId: 'h1' })).toEqual([STARTED, STARTED]);
         const PUSHED = 'git push: Started at 10:30. No completion is recorded.';
+        expect(after({ inputMark: 'of c2' })).toEqual([STARTED, STARTED]);
         expect(after({ inputMark: 'of c1' })).toEqual([PUSHED, PUSHED]);
+        expect(after({ agentId: 'h1' })).toEqual([`${STARTED},${PUSHED}`, STARTED]);
         // A hook of the person changed the command, or an older record has no marks.
         expect(after({ inputMark: 'of neither' })).toEqual(['', NONE]);
         expect(after({})).toEqual(['', NONE]);
