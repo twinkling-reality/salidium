@@ -267,11 +267,25 @@ export function buildCodexInvocation(
     '--skip-git-repo-check',
     '--ignore-user-config',
     '--ignore-rules',
-    // Web search and image reads are tool settings rather than feature flags.
+    // Web search and image reads, each as older and as newer versions name it. A version ignores a
+    // setting whose name it does not know, but ends at a feature flag that it does not know.
     '-c',
     'tools.web_search=false',
     '-c',
+    'web_search="disabled"',
+    '-c',
     'tools.view_image=false',
+    '-c',
+    'features.view_image=false',
+    // What Codex would send or ask for beside the request itself.
+    '-c',
+    'analytics.enabled=false',
+    '-c',
+    'feedback.enabled=false',
+    '-c',
+    'check_for_update_on_startup=false',
+    '-c',
+    'otel.exporter="none"',
     '--output-schema',
     schemaPath,
   ];
