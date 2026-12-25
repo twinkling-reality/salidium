@@ -102,6 +102,18 @@ export function alertLines({ active }: LocalAlertState): string[] {
   ];
 }
 
+/** What `maintenance optimize --dry-run` says: how large the store is, and what the work needs. */
+export function optimizationPreviewLine(
+  preview: Pick<
+    ReturnType<typeof storageOptimizationPreflight>,
+    'beforeBytes' | 'requiredFreeBytes' | 'canRun' | 'blockers'
+  > & { queue: { totalFiles: number | null } },
+): string {
+  const queued = preview.queue.totalFiles;
+  const files = `${queued === null ? 'an unknown number of' : queued.toLocaleString()} file${queued === 1 ? '' : 's'}`;
+  return `Optimization preview: the store has ${formatBytes(preview.beforeBytes)}, the work needs about ${formatBytes(preview.requiredFreeBytes)} of free disk, and ${files} wait${queued === 1 ? 's' : ''} to be read. ${preview.canRun ? 'Ready.' : `Blocked: ${preview.blockers.join('; ')}.`}`;
+}
+
 /**
  * Both halves are labelled projections: a rate measured over an hour does not run overnight. Before
  * about an hour of samples there is no day at all, because Salidium first reads what was there
@@ -555,9 +567,7 @@ export async function maintenanceCommand(
       const preview = storageOptimizationPreflight(salidiumHome);
       if (!options.quiet)
         process.stdout.write(
-          options.json
-            ? `${JSON.stringify(preview)}\n`
-            : `Optimization preview: ${preview.beforeBytes} bytes; needs ${preview.requiredFreeBytes} free; ${preview.queue.totalFiles ?? 'unknown'} queued files. ${preview.canRun ? 'Ready.' : `Blocked: ${preview.blockers.join('; ')}.`}\n`,
+          options.json ? `${JSON.stringify(preview)}\n` : `${optimizationPreviewLine(preview)}\n`,
         );
       return preview.canRun ? 0 : 3;
     }

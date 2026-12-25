@@ -1,6 +1,6 @@
 import type { LocalAlert } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
-import { alertLines, storageProjection } from './status.ts';
+import { alertLines, optimizationPreviewLine, storageProjection } from './status.ts';
 
 const growth = (minutes: number) => ({
   value: 5_000_000,
@@ -14,6 +14,17 @@ describe('the outlook of the store', () => {
   it('makes no day out of the first minutes, in which Salidium reads what was there before', () => {
     expect(storageProjection(9_900_000, growth(2), 5_000_000_000)).not.toMatch(/a day/);
     expect(storageProjection(9_900_000, growth(60), 5_000_000_000)).toMatch(/a day at this rate/);
+  });
+});
+
+describe('the check before the store is optimized', () => {
+  it('names sizes a person can read', () => {
+    const preview = { beforeBytes: 4_148_760, requiredFreeBytes: 541_019_672 };
+    expect(
+      optimizationPreviewLine({ ...preview, queue: { totalFiles: 0 }, canRun: true, blockers: [] }),
+    ).toBe(
+      'Optimization preview: the store has 4.1 MB, the work needs about 541.0 MB of free disk, and 0 files wait to be read. Ready.',
+    );
   });
 });
 

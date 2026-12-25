@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statfsSync, statSync } fro
 import { uptime } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { formatBytes } from '@salidium/core';
 import type { MaintenancePhase, MaintenanceState, QueueInspection } from '@salidium/protocol';
 import { MaintenanceStateSchema } from '@salidium/protocol';
 import {
@@ -436,7 +437,7 @@ export function storageOptimizationPreflight(home: string): StorageOptimizationP
       blockers.push('the durable queue must be drained before the daemon stops');
     if (availableBytes < requiredFreeBytes)
       blockers.push(
-        `storage needs ${requiredFreeBytes} free bytes; ${availableBytes} are available`,
+        `it needs about ${formatBytes(requiredFreeBytes)} free; only ${formatBytes(availableBytes)} is available`,
       );
   }
   return {

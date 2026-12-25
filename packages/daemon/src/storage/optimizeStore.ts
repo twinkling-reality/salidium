@@ -14,6 +14,7 @@ import {
 } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { formatBytes } from '@salidium/core';
 import { PAGE_TABLES_DDL } from './pageTables.ts';
 import {
   decodeCheckpointValue,
@@ -511,7 +512,7 @@ export function optimizeStoreLayout(
   }
   if (availableBytes < requiredFreeBytes)
     throw new Error(
-      `storage optimization needs ${requiredFreeBytes} free bytes; ${availableBytes} are available`,
+      `optimization needs about ${formatBytes(requiredFreeBytes)} free; only ${formatBytes(availableBytes)} is available`,
     );
   prepareSource(path);
 

@@ -250,7 +250,7 @@ describe('offline storage layout optimization', () => {
     seedLegacyStore();
     const before = createHash('sha256').update(readFileSync(path)).digest('hex');
     expect(() => optimizeStoreLayout(path, { availableBytes: 1 })).toThrow(
-      'storage optimization needs',
+      /^optimization needs about [\d.]+ MB free; only 1 B is available$/,
     );
     expect(createHash('sha256').update(readFileSync(path)).digest('hex')).toBe(before);
     expect(inspectStoreLayout(path).optimized).toBe(false);
