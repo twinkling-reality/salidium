@@ -462,6 +462,7 @@ const PREFIXES: Readonly<Record<string, string>> = {
   sudo: '-u -g',
   env: '-u -C',
   command: '',
+  builtin: '',
   exec: '-a',
   nohup: '',
   nice: '-n',
@@ -663,6 +664,8 @@ class Reading {
     let otherwise = false;
     let isFunction = false;
     let list: List = { first: this.steps.length, here };
+    /** Where it stood before the last step or group. */
+    let stood = [this.#here, this.#isUnsure] as const;
     const muteFrom = (first: number) => {
       for (const step of this.steps.slice(first)) step.mute = true;
     };
@@ -681,13 +684,17 @@ class Reading {
         if (!group) return;
         noted.groups += ')';
         list = group.list;
-        if (group.sign === '(') [this.#here, this.#isUnsure] = [group.here, group.isUnsure];
+        stood = [group.here, group.isUnsure];
+        if (group.sign === '(') [this.#here, this.#isUnsure] = stood;
         else if (group.sign !== '{' && this.#here !== group.here) this.#here = null;
         // `{ ...; } 2>/dev/null` holds for all that is in it.
         if (step.isMute) muteFrom(group.first);
       };
       // The bracket behind a pattern of `case` is no end.
       for (let i = 0; i < step.closed; i += 1) if (groups.at(-1)?.sign === '(') end();
+      // A `cd` in a pipe goes nowhere.
+      if (joint === '|') [this.#here, this.#isUnsure] = stood;
+      stood = [this.#here, this.#isUnsure];
       if (joint === '&') {
         // In `cd a && b & c` the `cd` holds for `c` too in zsh, and in bash it does not.
         if (this.#here !== list.here) this.#here = null;
@@ -879,7 +886,7 @@ class Reading {
       } else if (/^(?:export|local|declare|readonly)$/.test(bare)) words = words.slice(1);
       else if (Object.hasOwn(PREFIXES, bare) && words.length > 1) {
         // `sudo` and `timeout` fail in words of their own.
-        if (!/^(?:env|command|time)$/.test(bare)) noted.mute = true;
+        if (!/^(?:env|command|builtin|time)$/.test(bare)) noted.mute = true;
         const valued = (PREFIXES[bare] ?? '').split(' ');
         let i = 1;
         while (words[i]?.text.startsWith('-')) i += valued.includes(words[i]?.text ?? '') ? 2 : 1;
