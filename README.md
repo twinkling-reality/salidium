@@ -2,9 +2,10 @@
 
 **Visualize your agent's work with diagrams and evidence you can check, not walls of text.**
 
-Reading back a Claude Code or Codex run means scrolling the whole transcript. Salidium reads it and
-draws what happened. You do not have to wait for the run to end. The report updates while the agent
-is still working. Optional written Why and How start in Local only mode, with no model calls.
+Reading back a session of Claude Code or Codex means scrolling through the whole transcript. Salidium
+puts each session on one page: your request, the agent's answer and, beside it, what Salidium
+recorded. The page updates while the agent works, and the list starts with the sessions that need your
+attention.
 
 ```bash
 npx salidium
@@ -15,13 +16,14 @@ npx salidium
   <img src="apps/site/public/tour-light.gif" alt="Salidium in use: a report of a checkout fix, the session list folded away to give the report the window, the Evidence panel showing which changed files have had a passing check, the record behind one of them, and the report wound back to a moment when the check was still green.">
 </picture>
 
-Salidium is [MIT-licensed](LICENSE), open source, and local-first. The report, event store, and
-interface run on your machine with no Salidium telemetry. Raw transcripts stay local. Optional
-generated explanations send a bounded, redacted excerpt through your installed agent CLI, which
-may contact its provider; the first run asks before enabling them.
+Salidium is [MIT-licensed](LICENSE), open source, and local-first. The event store and the interface
+run on your machine with no Salidium telemetry. Raw transcripts stay local. A model can write an
+explanation of why and how the work was done. This is off until you turn it on, and the first run
+asks. It sends a bounded, redacted excerpt through your installed agent CLI, which may contact its
+provider.
 
-An optional local profile can restate an existing generated Why and How in familiar terms. Saving
-it sends nothing; each personalization call is explicit, ephemeral, and never changes evidence.
+Salidium does not decide whether the work is complete or correct. For that, the page gives you a
+question to paste into a new chat with another agent, which compares the files with your request.
 
 Local operations are available through the interface and CLI: queue and storage readings are exact
 when safely observable and explicitly unavailable rather than partial, while health trends remain
@@ -44,7 +46,7 @@ done, or update after each reply. Local only is the default.
 
 ## Deterministic Codebase Review, Verification & Explorer
 
-Alongside live session visualization, Salidium includes a local, zero-API-key deterministic engine
+Beside the list and the pages of your sessions, Salidium includes a local, zero-API-key deterministic engine
 for repository comprehension, structural change review, AST/CFG boundary dataflow, minimal test
 selection, and coding-agent guardrails:
 
@@ -76,7 +78,7 @@ selection, and coding-agent guardrails:
 - `packages/views` (`@salidium/views`): pure ES2024+DOM shared types, path confinement, and redaction helpers.
 - `packages/engine` (`@salidium/engine`): headless deterministic snapshot, symbol/link index, AST/CFG dataflow, invariants, drift store, SCIP importer, and lazy TypeScript precision engine.
 - `packages/daemon`: loopback `127.0.0.1` SQLite event store, hook relay, QoS-scheduled `/api/explorer/*` API, and SSE watcher.
-- `packages/ui`: interactive React report, session canvas, and `#/explore` comprehension workspace.
+- `packages/ui`: React interface with the list of sessions, the page of a session, and the `#/explore` comprehension workspace.
 - `packages/cli` (`salidium`): self-contained bundled CLI with zero runtime dependencies.
 
 All persistent caches and SQLite stores are written with `0600` permissions inside `0700` private
