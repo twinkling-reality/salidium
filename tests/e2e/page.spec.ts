@@ -105,9 +105,16 @@ test('a session that is deleted while its page is open says so', async ({ page, 
   const daemonAnswers = await answerWith(page, daemon, [passed, failed]);
   await openAddress(page, pageAddress(daemon, passed.page.id));
   await expect(main(page)).toContainText(say.recorded(passed.page));
+  const next = page.locator('.sp-next');
+  const place = (await next.getAttribute('href')) ?? '';
   daemonAnswers.remove(passed);
   await expect(main(page)).toContainText(say.deleted());
   await expect(main(page)).not.toContainText(say.recorded(passed.page));
+
+  // The way on stays, by the press and by the key.
+  await expect(next).toHaveAttribute('href', place);
+  await page.keyboard.press('j');
+  await expect.poll(() => new URL(page.url()).hash).toBe(place);
 });
 
 test('an address without a session leads back to the sessions', async ({ page, daemon }) => {
