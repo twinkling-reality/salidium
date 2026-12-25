@@ -778,6 +778,21 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
         : undefined,
     started: (page: SessionPage, one: { at: string }) =>
       s(started(one.at, page.state === 'works', shownOn(page))),
+    /** Helpers and commands that went on beside the agent and have no end in the record. */
+    background({ background, less }: Facts) {
+      if (!background) return undefined;
+      const { helpers, commands, lately } = background;
+      const more = less?.background ?? 0;
+      const names = [
+        ...(helpers ? [many(helpers, 'subagent')] : []),
+        ...commands.map((one) => cut(one, 40)),
+        ...(more ? [many(more, 'more command')] : []),
+      ];
+      const title = lately
+        ? 'Still running in the background'
+        : 'Started in the background, no completion recorded';
+      return s(`${title}: ${names.join(', ')}.`);
+    },
     /** A list is longer than its place. The rest is one press away. */
     andMore: (
       n: number,

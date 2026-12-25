@@ -21,6 +21,7 @@ import type {
   Activity,
   FileState,
   RunState,
+  SubagentState,
   UnreadChange,
   Verification,
 } from '../state/runState.ts';
@@ -37,7 +38,7 @@ import { PRINTED } from './outputs.ts';
 import { putBack } from './putBack.ts';
 import { endsOf, lessOf, most } from './size.ts';
 import { theirsOf } from './theirs.ts';
-import { isCut, isWhole, keptOf, lastPrinted, readable, type Told } from './told.ts';
+import { isCut, isWhole, keptOf, lastPrinted, readable, type Told, wentOn } from './told.ts';
 import {
   complained,
   goesOnInQuotes,
@@ -750,6 +751,24 @@ function startedChecks(state: RunState, runs: readonly Checked[]): Facts['starte
     return label ? [{ label: named(label), at: startedAt, step: callId }] : [];
   });
   return [...open, ...calls].sort((a, b) => byTime(b.at, a.at));
+}
+
+/** Helpers and commands that went on beside the agent. Neither their end is recorded nor that of the session. */
+export function inBackground(
+  { subagents, activities, endedAt }: RunState,
+  { begunAt = '' }: Told,
+): { helpers: SubagentState[]; commands: Activity[] } {
+  if (endedAt) return { helpers: [], commands: [] };
+  const isOf = ({ startedAt }: { startedAt: string }) => startedAt >= begunAt;
+  return {
+    helpers: Object.values(subagents).filter(
+      (one) => isOf(one) && one.background === true && !one.endedAt,
+    ),
+    commands: Object.values(activities).filter(({ result, agentId, ...call }) => {
+      if (!isOf(call) || agentId || result?.kind !== 'command' || !wentOn(result)) return false;
+      return result.exit.observation === 'unknown' && !result.interrupted;
+    }),
+  };
 }
 
 // ---- Files

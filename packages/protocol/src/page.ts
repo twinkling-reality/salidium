@@ -207,6 +207,11 @@ export interface Facts {
   after: After[];
   /** Checks that were started and have no end in the record. */
   started: Array<{ label: string; at: string; step?: string }>;
+  /**
+   * What else went on beside the agent and has no end in the record. `lately`: the last entry is so
+   * new that it can still run.
+   */
+  background?: { helpers: number; commands: string[]; lately?: true };
   apart: Apart[];
   /** Without any run: files of this session that another one changed later. As in `After`. */
   others: OtherChange[];
@@ -227,7 +232,7 @@ export interface Facts {
   plan?: { done: number; all: number; open: string[] };
   /** The sentence in which the agent says that tests pass, when no passed run is recorded. */
   claim?: { quote: string; at: string };
-  less?: Less<'started' | 'apart' | 'others' | 'numbers' | 'pauses'>;
+  less?: Less<'started' | 'background' | 'apart' | 'others' | 'numbers' | 'pauses'>;
 }
 
 export interface FileSum {

@@ -11,10 +11,10 @@ import {
   type Waits,
 } from '@salidium/protocol';
 import { readCheckClaim } from '../claims/checkClaims.ts';
-import { effectiveStatus } from '../projections/summarizeSession.ts';
+import { effectiveStatus, WORKING_STALE_MS } from '../projections/summarizeSession.ts';
 import type { Activity, FileState, RunState } from '../state/runState.ts';
 import { waitingEpistemic } from '../state/runState.ts';
-import { blocks, cut, opening, plain, replaced, sentences } from './answerText.ts';
+import { blocks, cut, inOneLine, opening, plain, replaced, sentences } from './answerText.ts';
 import { bytesOf, endsOf, lessOf, most, room } from './size.ts';
 import { theirsOf } from './theirs.ts';
 import {
@@ -24,6 +24,7 @@ import {
   checkIn,
   commandOf,
   hereOf,
+  inBackground,
   isRefused,
   type LastRun,
   lastRuns,
@@ -254,7 +255,25 @@ function claimOf({ state, around, runs }: Read): Pick<Facts, 'claim'> {
   return {};
 }
 
-function factsOf(from: Read, size: Size): Facts {
+/** So many commands in the background are named. */
+const NAMED = 3;
+
+function backgroundOf({ state, around, runs }: Read, started: Facts['started'], now: number) {
+  const { helpers, commands } = inBackground(state, around);
+  // A check has its own line.
+  const checks = new Set([...runs.map(({ is }) => is.callId), ...started.map(({ step }) => step)]);
+  const others = commands.filter(({ callId }) => !checks.has(callId));
+  if (!helpers.length && !others.length) return { left: 0 };
+  const { list, left } = most(
+    others.map((call) => inOneLine(readable(commandOf(call, around) ?? '')).slice(0, 200)),
+    NAMED,
+  );
+  const isNew = now - Date.parse(state.lastEventAt ?? '') <= WORKING_STALE_MS;
+  const lately = isNew ? { lately: true as const } : {};
+  return { background: { helpers: helpers.length, commands: list, ...lately }, left };
+}
+
+function factsOf(from: Read, now: number, size: Size): Facts {
   const { state, around, runs, last, work } = from;
   const { sure } = work;
   const { list: n } = size;
@@ -280,6 +299,7 @@ function factsOf(from: Read, size: Size): Facts {
     n,
   );
   const [started, pauses] = [most(facts.started, n), most(around.pauses ?? [], n)];
+  const { background, left } = backgroundOf(from, facts.started, now);
   return {
     known:
       hasRun || facts.started.length
@@ -295,6 +315,7 @@ function factsOf(from: Read, size: Size): Facts {
                 : 'nothing',
     ...facts,
     started: started.list,
+    ...(background ? { background } : {}),
     // Trials and runs beside `git stash` wait for the new judges.
     apart: [],
     others: taken.list,
@@ -308,6 +329,7 @@ function factsOf(from: Read, size: Size): Facts {
     ...claimOf(from),
     ...lessOf({
       started: started.left,
+      background: left,
       others: taken.left,
       numbers: all.length - numbers.list.length,
       pauses: pauses.left,
@@ -464,7 +486,7 @@ function pageIn(from: Read, now: number, size: Size): SessionPage {
     ...(status === 'waits' ? waitsFor(from) : {}),
     requests: requests.length,
     turns,
-    ...onBranches(from, factsOf(from, size)),
+    ...onBranches(from, factsOf(from, now, size)),
     files: filesOf(from, size),
     way: {
       steps: steps.length,

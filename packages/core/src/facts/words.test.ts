@@ -217,6 +217,7 @@ const WITHOUT_A_PLACE: Array<keyof Say> = [
   'prompt',
   'putAway',
   'putBack',
+  'background',
   'notCopied',
   'notDone',
   'found',

@@ -1,5 +1,6 @@
 import type { Run, Said, StoredEvent, ToolResult, Words } from '@salidium/protocol';
 import { SUPPRESSED } from '../redaction/sensitivePaths.ts';
+import { maxTs } from '../state/fidelity.ts';
 import { stripAnsi } from '../verification/parseRunnerOutput.ts';
 
 // What the events of a session hold and its state does not keep, and the marks that a recorder
@@ -41,6 +42,8 @@ export interface Told {
    * than what the state keeps of it. `readOutputs` fills it.
    */
   outputs?: ReadonlyMap<string, Omit<NonNullable<Run['printed']>, 'more' | 'withheld'>>;
+  /** When the program of the agent began last. What it ran before had ended with it. */
+  begunAt?: string;
   /** The newest turn, to which an entry without a turn belongs. */
   turn?: string;
 }
@@ -195,6 +198,9 @@ export function toldIn(events: Iterable<StoredEvent>, told: Told = { ends: undef
     // At its start a session names the model that is set, and that one may never answer. A program
     // that names only a change has answered with it when there are words before the first change.
     if (event.kind === 'session.started') told.modelSet ??= event.model;
+    // The same program goes on after these two, and a record that is read without hooks has no reason.
+    if (event.kind === 'session.started' && /^(?!compact|clear)./.test(event.reason ?? ''))
+      told.begunAt = maxTs(told.begunAt, event.ts);
     if (event.kind === 'session.updated' && event.model) {
       if (!told.models.size && told.modelSet && told.spoke.size) told.models.add(told.modelSet);
       delete told.modelSet;

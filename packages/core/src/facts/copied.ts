@@ -183,6 +183,7 @@ export function recordedLines(say: Say, page: SessionPage): string[] {
     ...andMore(facts.less?.numbers ?? 0, 'number'),
     ...facts.started.map((one) => `${inOneLine(one.label)}: ${say.started(page, one)}`),
     ...andMore(facts.less?.started ?? 0, 'check'),
+    ...[say.background(facts)].flatMap((text) => text ?? []),
     ...facts.apart.map((one) => say.tried(one, shown)),
     ...andMore(facts.less?.apart ?? 0, 'check'),
     ...theirs(facts),

@@ -1705,6 +1705,116 @@ describe('the model', () => {
   });
 });
 
+describe('what goes on in the background', () => {
+  const MINUTE = 60_000;
+  const behind =
+    (id: string, command: string): Tell =>
+    (b) => [
+      b.toolCalled(id, 'Bash', { kind: 'command', command, background: true }),
+      b.toolCompleted(id, 'Bash', {
+        kind: 'command',
+        exit: { observation: 'unknown' },
+        outputExcerpt: 'Command running in background with ID: b1. Output is being written to: x',
+        outputChars: 0,
+        truncated: false,
+        background: true,
+      }),
+    ];
+  const helper =
+    (id: string): Tell =>
+    (b) => [
+      b.toolCalled(`call-${id}`, 'Agent', {
+        kind: 'subagent',
+        description: 'Look for it',
+        background: true,
+      }),
+      b.toolCompleted(`call-${id}`, 'Agent', {
+        kind: 'subagent',
+        agentId: id,
+        status: 'launched',
+      }),
+    ];
+  /** The line about it, so many minutes after the last entry. */
+  const line = (tells: Tell[], after = 1, then: Tell = () => []) => {
+    const tell: Tell = (b) => [
+      b.turnStarted('Do it'),
+      ...tells.flatMap((one) => [...one(b)]),
+      b.turnEnded('It is on its way.'),
+      ...then(b),
+    ];
+    const { events } = sessionFrom(tell);
+    const last = Date.parse(events.at(-1)?.ts ?? '');
+    const { page } = sessionFrom(tell, {}, last + after * MINUTE);
+    expect(page.state).toBe('answered');
+    return say.background(page.facts);
+  };
+
+  it('stands beside an answer while it has no end', () => {
+    expect(line([helper('h1'), behind('c1', 'npm run watch')])).toBe(
+      'Still running in the background: 1 subagent, npm run watch.',
+    );
+    expect(line([helper('h1'), helper('h2')])).toBe(
+      'Still running in the background: 2 subagents.',
+    );
+    expect(line([])).toBeUndefined();
+    // Its end: a report, and the result that a notice brings.
+    const ends: Tell = (b) => [
+      b.subagentEnded('h1', 'Found.'),
+      b.toolCompleted('c1', 'Bash', {
+        kind: 'command',
+        exit: { code: 0, observation: 'explicit' },
+        outputExcerpt: '',
+        outputChars: 0,
+        truncated: true,
+      }),
+    ];
+    const both = [helper('h1'), behind('c1', 'npm run watch')];
+    expect(line(both, 1, ends)).toBeUndefined();
+    expect(line(both, 1, (b) => [b.subagentEnded('h1', 'Found.')])).toBe(
+      'Still running in the background: npm run watch.',
+    );
+  });
+
+  it('is not said to run on when nothing came for a quarter of an hour', () => {
+    const both = [helper('h1'), behind('c1', 'npm run watch')];
+    expect(line(both, 15)).toMatch(/^Still running/);
+    expect(line(both, 16)).toBe(
+      'Started in the background, no completion recorded: 1 subagent, npm run watch.',
+    );
+  });
+
+  it('is over with the program that ran it', () => {
+    const both = [helper('h1'), behind('c1', 'npm run watch')];
+    expect(line(both, 1, (b) => [b.sessionEnded()])).toBeUndefined();
+    const again =
+      (reason: string): Tell =>
+      (b) => [b.raw({ id: `again:${reason}`, kind: 'session.started', cwd: '/repo/app', reason })];
+    expect(line(both, 1, again('resume'))).toBeUndefined();
+    expect(line(both, 1, again('compact'))).toMatch(/^Still running/);
+  });
+
+  it('is named short, and what stands elsewhere is not named twice', () => {
+    const long = `npm run watch -- --folder ${'src/part '.repeat(20)}`.trim();
+    const names = ['npm run dev', long, 'node server.js\n  --port 1', 'npm run docs', 'top'];
+    expect(line(names.map((name, at) => behind(`c${at}`, name)))).toBe(
+      'Still running in the background: npm run dev, npm run watch -- --folder src/part…, node server.js ⏎ --port 1, 2 more commands.',
+    );
+    // A check has a line of its own, and a helper that the agent waited for is no such work.
+    const check = sessionFrom((b) => [
+      b.turnStarted('Do it'),
+      ...behind('c1', 'npm test')(b),
+      b.turnEnded('It is on its way.'),
+    ]).page.facts;
+    expect(check.started).toHaveLength(1);
+    expect(check).not.toHaveProperty('background');
+    const waited = sessionFrom((b) => [
+      b.turnStarted('Do it'),
+      b.subagentStarted('h1', 'general-purpose', 'Look for it'),
+    ]).page.facts;
+    expect(waited).not.toHaveProperty('background');
+  });
+});
+
 describe('the list of the agent', () => {
   it('is no step when it is marked, but a plan that the agent shows is one', () => {
     const plan = (b: EventBuilder, id: string, tool: string) =>
