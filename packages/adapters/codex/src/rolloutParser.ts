@@ -35,7 +35,9 @@ import {
   codexPlanItemsFromRaw,
   extractCodeCellCommands,
   extractCodeCellPlanUpdates,
+  goesOnIn,
   leftRunning,
+  onlyAsks,
   type ParsedExecOutput,
   parseExecOutput,
   parseShellFunctionArgs,
@@ -56,6 +58,8 @@ interface RememberedCall {
   besideSensitive?: string[];
   /** A code-mode cell in an item-based rollout: a step whose processes are reported as items. */
   codeCell?: boolean;
+  /** The script of such a cell only asks for output or sets the plan, so the cell is no step. */
+  asks?: boolean;
   /** How many commands such a cell starts, by the calls that its script writes out. */
   starts?: number;
   /** What its script sets the plan to. It counts once the script has run to its end. */
@@ -187,6 +191,8 @@ export class CodexRolloutParser implements RecordParser {
   private stored = false;
   /** Plans of code cells that still run, by handle key. */
   private readonly cellPlans = new Map<string, CellPlans>();
+  /** Scripts that let go and still run, by handle key, with what they printed so far. */
+  private readonly scripts = new Map<string, { callId: string; printed: string }>();
   /**
    * `/root/implementer` → the thread id that lane was started with.
    *
@@ -769,7 +775,7 @@ export class CodexRolloutParser implements RecordParser {
         if (!call) return [];
         const plans = this.plansOf(call.plans, output, base);
         if (call.polls) return [...plans, ...this.pollResult(call, output, base)];
-        if (call.codeCell) return [...this.codeCellCompleted(callId, call, output, base), ...plans];
+        if (call.codeCell) return [...this.codeCellReturned(callId, call, output, base), ...plans];
         if (call.input.kind === 'plan') return plans;
         if (call.toolName === 'exec') {
           const parsed = parseExecOutput(output);
@@ -1039,6 +1045,7 @@ export class CodexRolloutParser implements RecordParser {
    * every process it starts is recorded as its own `CommandExecution` item, so the cell is a step
    * and its commands are the activities (`nestedCommand`). It still opens when it is called, so a
    * session without hooks shows work in progress, in Salidium's words rather than the script's.
+   * One that only asks is no step. What it fetches is told at its process, and the plan by itself.
    */
   private codeCellCalled(
     callId: string,
@@ -1058,15 +1065,18 @@ export class CodexRolloutParser implements RecordParser {
       summary: 'code cell',
       ...(sensitive ? { sensitive } : {}),
     };
+    const asks = onlyAsks(script);
     this.calls.set(callId, {
       toolName: 'exec',
       input,
       turnId: this.currentTurnId,
       codeCell: true,
+      asks,
       starts,
       ...plans,
     });
     if (commands.length) this.openCells.set(callId, { commands, exits: new Map() });
+    if (asks) return [];
     return [
       {
         ...base(makeEventId(this.ctx.sessionId, 'tool', callId, 'call')),
@@ -1079,20 +1089,39 @@ export class CodexRolloutParser implements RecordParser {
     ];
   }
 
-  /** The cell's own result: whether its script ran. Its commands' results are their items'. */
-  private codeCellCompleted(
+  /** The first output of a cell. Its commands' results are their items'. */
+  private codeCellReturned(
     callId: string,
-    { input, starts = 0 }: RememberedCall,
+    { input, asks, starts = 0 }: RememberedCall,
     output: string,
     base: BaseFn,
   ): CanonicalEvent[] {
-    const parsed = parseExecOutput(output);
     const left = leftRunning(output);
     this.leave(left, input.kind === 'other' && input.sensitive === true);
     const ended = [...(this.openCells.get(callId)?.exits.values() ?? [])].flat().length;
     const named = new Set(left.filter(({ kind }) => kind === 'session').map(({ id }) => id)).size;
     if (starts <= ended + named) this.unnamed.delete(callId);
-    // A cell that yielded keeps its process running; the item that finishes it may come later.
+    return asks ? [] : this.scriptPrinted(callId, output, base);
+  }
+
+  /**
+   * The cell's own result: whether its script ran. A script can let go before its end, so that the
+   * agent goes on meanwhile. Then a `wait` brings what it prints later, and its end.
+   */
+  private scriptPrinted(
+    callId: string,
+    output: string,
+    base: BaseFn,
+    before = '',
+  ): CanonicalEvent[] {
+    const parsed = parseExecOutput(output);
+    const printed = before + parsed.body;
+    const cell = goesOnIn(output);
+    if (cell) {
+      this.scripts.set(runningHandleKey(cell), { callId, printed });
+      return [];
+    }
+    // A script can leave its process running; the item that finishes it may come later.
     if (!parsed.running) this.openCells.delete(callId);
     return [
       {
@@ -1100,7 +1129,7 @@ export class CodexRolloutParser implements RecordParser {
         kind: 'tool.completed',
         callId,
         toolName: 'exec',
-        result: { kind: 'generic', excerpt: excerpt(parsed.body, 600, 200).text || undefined },
+        result: { kind: 'generic', excerpt: excerpt(printed, 600, 200).text || undefined },
         isError: parsed.exit.observation === 'inferred-failure',
       },
     ];
@@ -1602,7 +1631,8 @@ export class CodexRolloutParser implements RecordParser {
   /**
    * Output of a `wait` / `write_stdin` call: either the command is still running (nothing to
    * report yet) or this is the real result of the command that yielded earlier, emitted as a
-   * distinct `…:result:final` completion for that command's call id.
+   * distinct `…:result:final` completion for that command's call id. A script that let go has had
+   * no result yet, so this is its only one.
    */
   private pollResult(call: RememberedCall, output: string, base: BaseFn): CanonicalEvent[] {
     const parsed = parseExecOutput(output);
@@ -1613,6 +1643,11 @@ export class CodexRolloutParser implements RecordParser {
     const waiting = key ? this.cellPlans.get(key) : undefined;
     if (key) this.cellPlans.delete(key);
     const plans = this.plansOf(waiting, output, base);
+    const script = key ? this.scripts.get(key) : undefined;
+    if (key && script) {
+      this.scripts.delete(key);
+      return [...this.scriptPrinted(script.callId, output, base, script.printed), ...plans];
+    }
     let target = key ? this.pending.get(key) : undefined;
     if (!target && !call.polls) target = this.lastRunning; // handle-less poll: last thing still running
     if (target && parsed.body) target.chunks.push(parsed.body);

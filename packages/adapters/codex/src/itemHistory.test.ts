@@ -317,6 +317,96 @@ describe('the processes of a code cell', () => {
   });
 });
 
+describe('the script of a code cell', () => {
+  const POLL = 'const r = await tools.write_stdin({session_id: 3, chars: ""});\ntext(r.output);';
+  const PLAN = 'text(await tools.update_plan({plan: [{step: "Look", status: "completed"}]}));';
+  const script = (call_id: string, input: string, output = 'Script completed\nOutput:\n') => [
+    { type: 'custom_tool_call', call_id, name: 'exec', input },
+    { type: 'custom_tool_call_output', call_id, output },
+  ];
+  const waits = (call_id: string, cell_id: string, output: string) => [
+    { type: 'function_call', call_id, name: 'wait', arguments: JSON.stringify({ cell_id }) },
+    { type: 'function_call_output', call_id, output },
+  ];
+  /** What began and what ended, each with its second, and what a script printed. */
+  const steps = (lines: string[]) =>
+    parse(lines).flatMap((e) => {
+      const at = e.ts.slice(17, 19);
+      if (e.kind === 'tool.called') return [[at, 'began', e.title]];
+      if (e.kind !== 'tool.completed') return [];
+      const printed = e.result.kind === 'generic' ? e.result.excerpt : 'a process';
+      return [[at, e.isError ? 'failed' : 'ended', printed]];
+    });
+
+  it('is no step where it only fetches what a process printed, which is told there', () => {
+    const lines = recorded('codex-0.151-script-that-asks');
+    expect(lines.join('\n').match(/tools\.write_stdin/g)).toHaveLength(1);
+    expect(steps(lines).filter(([, is]) => is === 'began')).toEqual([
+      ['12', 'began', 'Code cell'],
+      ['12', 'began', 'Run: node scripts/serve.mjs'],
+    ]);
+    expect(steps(lines).filter(([, is]) => is !== 'began')).toHaveLength(2);
+  });
+
+  it.each([
+    ['asks for output', POLL, 0],
+    ['sets the plan', PLAN, 1],
+    ['does both', `${POLL}\n${PLAN}`, 1],
+    ['reads and sets the goal', 'await tools.get_goal({}); await tools\n  .update_goal({});', 0],
+  ])('is no step where it only %s', (_, input, plans) => {
+    const events = parse(written(...script('call_1', input)));
+    expect(events.map((e) => e.kind)).toEqual([
+      'session.started',
+      ...Array.from({ length: plans }, () => 'plan.updated'),
+    ]);
+  });
+
+  it.each([
+    ['runs a command as well', `${POLL}\nawait tools.exec_command({cmd: "ls"});`],
+    ['calls a tool that may do more', `${PLAN}\nawait tools.mcp__store__stock({});`],
+    ['hands the tools on', 'const t = tools;\nawait t.write_stdin({session_id: 3});'],
+    ['works out which tool it calls', `${POLL}\nawait tools[load("next")]({});`],
+    ['calls no tool', 'text(load("lines"));'],
+  ])('is a step where it %s', (_, input) => {
+    const told = steps(written(...script('call_1', input)));
+    expect(told).toEqual([
+      ['01', 'began', 'Code cell'],
+      ['02', 'ended', undefined],
+    ]);
+  });
+
+  it('ends when it is over, also when it let go before that, so that its commands lie in it', () => {
+    expect(steps(recorded('codex-0.151-script-let-go'))).toEqual([
+      ['53', 'began', 'Code cell'],
+      ['54', 'began', 'Run: npm test'],
+      ['03', 'failed', 'a process'],
+      ['04', 'ended', 'exit 1'],
+      ['04', 'began', 'Code cell'],
+      // Ended by the agent before its command began.
+      ['04', 'ended', undefined],
+    ]);
+  });
+
+  it('has all that it printed before and after it let go, and fails when it fails later', () => {
+    const goesOn = (cell: number, words = '') =>
+      `Script running with cell ID ${cell}\nWall time 1.0 seconds\nOutput:\n${words}`;
+    const failed = 'Script failed\nWall time 1.0 seconds\nOutput:\nScript error:\nError: no file';
+    const run = 'yield_control();\ntext(await tools.exec_command({cmd: "npm test"}));';
+    const lines = written(
+      ...script('call_1', run, goesOn(7, 'one ')),
+      ...script('call_2', run, goesOn(8)),
+      ...waits('call_3', '7', goesOn(7, 'two ')),
+      ...waits('call_4', '7', failed),
+    );
+    expect(steps(lines)).toEqual([
+      ['01', 'began', 'Code cell'],
+      // Nothing tells the end of the second one.
+      ['03', 'began', 'Code cell'],
+      ['08', 'failed', 'one two Script error:\nError: no file'],
+    ]);
+  });
+});
+
 describe('a process that still ran when Codex ended', () => {
   const results = (lines: string[]) =>
     parse(lines).flatMap((e) =>

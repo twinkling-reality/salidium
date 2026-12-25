@@ -1493,11 +1493,12 @@ describe('the texts of a script, for the rules about sensitive files', () => {
 });
 
 describe('a code cell that may print what a command on a sensitive file printed', () => {
+  // One that only fetches is no step, and nothing of it is kept. So each of these does more.
   const cell = (id: string, script: string) => ({
     type: 'custom_tool_call',
     call_id: id,
     name: 'exec',
-    input: script,
+    input: `${script}\nawait tools.view_image({path: "label.png"});`,
   });
   const printed = (id: string, text: string, head = 'Script completed') => ({
     type: 'custom_tool_call_output',

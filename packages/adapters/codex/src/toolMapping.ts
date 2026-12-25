@@ -162,6 +162,24 @@ export function polledHandles(script: string): RunningHandle[] | undefined {
   return told < polls ? undefined : written;
 }
 
+/** They fetch what a running process prints, or keep the plan and the goal. */
+const ASKS = /^(?:write_stdin|update_plan|(?:get|create|update)_goal)$/;
+
+/**
+ * Whether a script does nothing but ask for output, or set the plan or the goal. A script reaches
+ * every tool through `tools`, so wherever the word stands, the name of such a tool has to follow.
+ */
+export function onlyAsks(script: string): boolean {
+  const named = [...script.matchAll(/\btools\b(?:\s*\.\s*(\w+))?/g)];
+  return named.length > 0 && named.every(([, name = '']) => ASKS.test(name));
+}
+
+/** The cell in which a script goes on after it let go. Only the first line can say so. */
+export function goesOnIn(output: string): RunningHandle | undefined {
+  const id = /^\s*Script running with cell ID (\S+)/.exec(output)?.[1];
+  return id ? { kind: 'cell', id } : undefined;
+}
+
 /** Every process and cell that the output of a cell says is still running. */
 export function leftRunning(output: string): RunningHandle[] {
   const named = output.matchAll(/\b(session|cell)(?:_id\\*["']?\s*:\s*\\*["']?| ID )(\d+)/g);
