@@ -34,9 +34,14 @@ export type RowGroup = (typeof ROW_GROUPS)[number];
 /** An agent of which nothing came for so long is not called at work any more, as in the daemon. */
 export const SILENT_AFTER_MS = 15 * 60_000;
 
-/** A command that failed perhaps in a step that is no check is no failed check. */
-const hasFailed = ({ end, amongStep, broke }: ShortRun) =>
-  broke === 'check' || (end === 'failed' && !amongStep);
+/**
+ * A command that failed perhaps in a step that is no check is no failed check. A run that printed
+ * failed tests is one, also when it did not come to its end.
+ */
+const hasFailed = ({ end, amongStep, broke, counts, conflict }: ShortRun) =>
+  broke === 'check' ||
+  (end === 'failed' && !amongStep) ||
+  (end === 'unknown' && Boolean(counts?.failed) && !conflict);
 
 /**
  * Where a row stands: the first thing in it that waits for the person decides. `last`: the time of

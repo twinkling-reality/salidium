@@ -356,9 +356,9 @@ const limitsOf = (run: ShortRun): Limits => {
     (where.inside ? `the folder “${where.name}”` : `another folder, “${where.name}”`);
   const over =
     why === 'timeout'
-      ? 'The run exceeded its time limit'
+      ? 'The command exceeded its time limit'
       : why === 'broken'
-        ? 'The run was interrupted before it finished'
+        ? 'The command was interrupted before it finished'
         : 'The recorded output is incomplete';
   const partly = `${over}, so these numbers may not be the final result.`;
   const contrary = 'The records of this run contradict each other.';
@@ -456,9 +456,9 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       case 'withheld':
         return 'The output was not kept, because the command read a file that can hold credentials.';
       case 'timeout':
-        return 'The run exceeded its time limit.';
+        return 'The command exceeded its time limit.';
       case 'broken':
-        return 'The run was interrupted before it finished.';
+        return 'The command was interrupted before it finished.';
       default:
         return 'Salidium could not determine the result.';
     }

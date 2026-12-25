@@ -1,0 +1,108 @@
+import type { Verification } from '../state/runState.ts';
+import { plannedChecks } from '../verification/classifyCommand.ts';
+import { stripAnsi } from '../verification/parseRunnerOutput.ts';
+
+// Whose error a command reported, when a check of it printed no result that the judge reads.
+
+/** A check that is put into a command, because the judge says of a check what stands around it. */
+export const PROBE = 'npm test';
+
+/** What stands between two steps, unless it is a part of a text. A line goes on behind the first ones. */
+const JOINTS = /(\|\||&&|\|)\s*|[;\n]/g;
+/** So many of them are looked at. What stands behind them counts as one step. */
+const LOOKED_AT = 40;
+/** Programs that only print what a pipe gives them. */
+const ONLY_PRINTS = /^&?\s*(?:cat|head|sed|tail|tee)(?=\s|$)/;
+/** Steps that always end well, comments, and the ends of blocks. */
+const ENDS_WELL = /^(?:(?:echo|printf|true|:)(?=[\s)}]|$)|#|(?:(?:done|fi|esac)\b|[\s)}])*$)/;
+
+/** A step behind a check. */
+export interface Step {
+  from: number;
+  to: number;
+  /** 'otherwise': it runs only when what stands before it failed. */
+  runs: 'then' | 'otherwise' | 'as a pipe that prints';
+  endsWell: boolean;
+}
+
+/**
+ * The steps behind the check that stands at this place of a command. The judge tells a step from a
+ * part of a text, and he knows what follows `||`. So one more check is put before each of them, in
+ * its brackets, and what he says of that one holds for the step.
+ */
+export function stepsBehind(whole: string, place: number): Step[] {
+  const joints = [...whole.matchAll(JOINTS)]
+    .filter(({ index }) => index > place)
+    .slice(0, LOOKED_AT);
+  let probed = '';
+  let done = 0;
+  const begins = joints.map(({ 0: joint, 1: mark, index }) => {
+    const from = index + joint.length;
+    probed += whole.slice(done, from);
+    const brackets = /^[ \t({]*/.exec(whole.slice(from, from + 100))?.[0] ?? '';
+    const at = probed.length + brackets.search(/\S|$/);
+    // The word that ends a text has its line for itself.
+    probed += `${brackets}${PROBE}${joint === '\n' ? '\n' : '; '}`;
+    done = from + brackets.length;
+    return { mark, index, from, at };
+  });
+  const found = new Map(
+    plannedChecks(probed + whole.slice(done)).map((check) => [check.place, check]),
+  );
+  const steps = begins.flatMap(({ at, ...one }) => {
+    const check = found.get(at);
+    return check ? [{ ...one, otherwise: check.maybeSkipped }] : [];
+  });
+  return steps.map(({ mark, from, otherwise }, n) => {
+    const to = steps[n + 1]?.index ?? whole.length;
+    const text = whole.slice(from, to);
+    const prints = mark === '|' && ONLY_PRINTS.test(text);
+    return {
+      from,
+      to,
+      runs: otherwise ? 'otherwise' : prints ? 'as a pipe that prints' : 'then',
+      endsWell: ENDS_WELL.test(text.trim()),
+    };
+  });
+}
+
+/** A command without the steps behind a check that cannot have failed in its place. */
+export function withoutOthers(whole: string, place: number): string {
+  let left = whole;
+  for (const { from, to, runs } of stepsBehind(whole, place))
+    if (runs !== 'then') left = left.slice(0, from).padEnd(to) + left.slice(to);
+  return left;
+}
+
+/**
+ * What a check of each kind prints when it fails, in forms that are no result for the judge. A step
+ * behind it prints other words, so these say whose error it was.
+ */
+const SIGNS: Partial<Record<Verification['method'], RegExp>> = {
+  test: /(?:^|[=,:(|])[ \t]*[1-9]\d* (?:tests? |suites? )?(?:failed|failing|failures?)\b|\b[1-9]\d* errors? in [\d.]+ ?s|\bTest failed\. +See above/im,
+  build:
+    /\bFailed to compile\b|\berror during build\b|^[^\w\n]{0,20}build fail(?:ed|ure)\b|\bwith [1-9]\d* errors?\b|\berror TS\d+:|^\S+\.go:\d+:\d+: /im,
+  typecheck: /\bFound [1-9]\d* (?:type )?errors?\b|\berror TS\d+:/i,
+  lint: /\bFound [1-9]\d* (?:errors?|issues?|problems?)\b|(?:^|\s)[1-9]\d* (?:problems?\b|offenses\b|issues?:)|\bCode style issues\b/i,
+};
+/** A script or a target that failed, with its name. */
+const NAMED =
+  /^npm (?:ERR!|error) Lifecycle script [`'"]([\w:./-]+)|^g?make(?:\[\d+\])?: \*\*\* \[(?:[^\]\s]+: )?([\w./-]+)\] Error/gim;
+
+/** Whether an output says itself that this check failed. */
+export function saysItFailed(
+  { method, check = '' }: Pick<Verification, 'method' | 'check'>,
+  output: string,
+): boolean {
+  const text = stripAnsi(output);
+  const names = [...text.matchAll(NAMED)].map(([, script, target]) => script ?? target);
+  return SIGNS[method]?.test(text) || check.split(/\s+/).some((word) => names.includes(word));
+}
+
+/** A folder that a command went to and that is not there. What stands behind that step never ran. */
+const NO_FOLDER =
+  /(?:^|[\s:])(?:cd|pushd):(?:\d+:)? (?:no such file or directory: .+|.+: (?:no such file or directory|not a directory|permission denied))\s*(?:Shell cwd was reset to .*)?\s*$/i;
+
+/** Whether an output ends with the word of the shell that it could not go to a folder. */
+export const wentNowhere = (output: string): boolean =>
+  NO_FOLDER.test(stripAnsi(output.slice(-600)));

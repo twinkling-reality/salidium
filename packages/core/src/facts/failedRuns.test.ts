@@ -1,0 +1,251 @@
+import type { ToolResult } from '@salidium/protocol';
+import { describe, expect, it } from 'vitest';
+import type { EventBuilder } from '../testing/eventBuilders.ts';
+import { LOOKED_AT, sessionFrom, type Tell } from '../testing/examplePagesBuilder.ts';
+import { rowGroup } from './rowOf.ts';
+import { wordsIn } from './words.ts';
+
+// Which check failed, and what the page and the list say of it. Each case is a short session with
+// what it has to read. They ask no judge, so they hold whoever judges.
+
+const say = wordsIn('UTC');
+const RUN = 'npx vitest run';
+const PASSED = ' Test Files  2 passed (2)\n      Tests  11 passed (11)\n';
+const FAILED = ' Test Files  1 failed | 1 passed (2)\n      Tests  2 failed | 9 passed (11)\n';
+
+type CommandResult = Extract<ToolResult, { kind: 'command' }>;
+/** A command whose end is told in another way than with an exit code. */
+const odd = (b: EventBuilder, id: string, command: string, more: Partial<CommandResult>) => [
+  b.toolCalled(id, 'Bash', { kind: 'command', command }),
+  b.toolCompleted(id, 'Bash', {
+    kind: 'command',
+    exit: { observation: 'unknown' },
+    outputExcerpt: '',
+    outputChars: more.outputExcerpt?.length ?? 0,
+    truncated: false,
+    ...more,
+  }),
+];
+const edit = (b: EventBuilder, id: string) => b.edit(id, '/repo/app/src/a.ts', 1, 1);
+
+/** What the list says of a session, and the runs with their steps. */
+function told(tell: Tell) {
+  const { page, row } = sessionFrom((b) => [
+    b.turnStarted('Do it'),
+    ...tell(b),
+    b.turnEnded('It is done.'),
+  ]);
+  const plain = (text: string | undefined) => text?.replaceAll('\u00a0', ' ');
+  return {
+    group: rowGroup(row, page.last, LOOKED_AT),
+    line: plain(say.fact(row, page.last ?? '')),
+    runs: page.facts.runs.map((run) => [run.step, plain(say.result(run))]),
+    page,
+  };
+}
+/** One command with its output and an exit code. */
+const ran = (command: string, output: string, exitCode = 1) =>
+  told((b) => [b.command('c1', command, output, { exitCode })]);
+
+const NOT_FINAL = 'so these numbers may not be the final result.';
+
+describe('a run that printed failed tests and did not come to its end', () => {
+  it.each<[string, Partial<CommandResult>, string]>([
+    ['hit its time limit', { timedOut: true }, 'The command exceeded its time limit'],
+    ['was interrupted', { interrupted: true }, 'The command was interrupted before it finished'],
+  ])('is the last run when it %s, and not an older one that passed', (_, how, why) => {
+    const { group, line, runs } = told((b) => [
+      b.command('c1', RUN, PASSED, { exitCode: 0 }),
+      edit(b, 'e1'),
+      odd(b, 'c2', RUN, { ...how, outputExcerpt: FAILED }),
+    ]);
+    expect(group).toBe('red');
+    expect(line).toBe(`9 passed, 2 failed. ${why}, ${NOT_FINAL}`);
+    expect(runs).toEqual([['c2', '9 passed, 2 failed']]);
+  });
+
+  it('is red alone too, and behind another command of the same line', () => {
+    const alone = told((b) => [odd(b, 'c1', RUN, { timedOut: true, outputExcerpt: FAILED })]);
+    expect(alone.group).toBe('red');
+    const two = told((b) => [
+      b.command('c1', 'npm test', PASSED, { exitCode: 0 }),
+      edit(b, 'e1'),
+      odd(b, 'c2', 'npm test; npm run e2e', { timedOut: true, outputExcerpt: FAILED }),
+    ]);
+    expect(two.group).toBe('red');
+    expect(two.runs[0]).toEqual(['c2', '9 passed, 2 failed']);
+    expect(two.runs.map(([step]) => step)).not.toContain('c1');
+  });
+
+  it('comes before an earlier pass of a part of the tests', () => {
+    const { group, runs } = told((b) => [
+      b.command('c1', `${RUN} src/a.test.ts`, PASSED, { exitCode: 0 }),
+      edit(b, 'e1'),
+      odd(b, 'c2', RUN, { timedOut: true, outputExcerpt: FAILED }),
+    ]);
+    expect([group, runs]).toEqual(['red', [['c2', '9 passed, 2 failed']]]);
+  });
+
+  it('stays the last run when a later try gave nothing, or only passes before it broke off', () => {
+    for (const outputExcerpt of ['', PASSED]) {
+      const { group, line, runs } = told((b) => [
+        b.command('c1', RUN, PASSED, { exitCode: 0 }),
+        odd(b, 'c2', RUN, { timedOut: true, outputExcerpt: FAILED }),
+        edit(b, 'e1'),
+        odd(b, 'c3', RUN, { timedOut: true, outputExcerpt }),
+      ]);
+      expect([group, runs]).toEqual(['red', [['c2', '9 passed, 2 failed']]]);
+      expect(line).toContain('A later run has no result.');
+    }
+  });
+
+  it('is over when the check passed later', () => {
+    const { group, runs } = told((b) => [
+      odd(b, 'c1', RUN, { timedOut: true, outputExcerpt: FAILED }),
+      edit(b, 'e1'),
+      b.command('c2', RUN, PASSED, { exitCode: 0 }),
+    ]);
+    expect([group, runs]).toEqual(['day', [['c2', '11 passed']]]);
+  });
+
+  it('is not red when two records of it contradict each other', () => {
+    const { group, line } = told((b) => [
+      ...odd(b, 'c1', RUN, {
+        exit: { code: 0, observation: 'explicit' },
+        outputExcerpt: PASSED,
+      }),
+      b.toolCompleted(
+        'c1',
+        'Bash',
+        {
+          kind: 'command',
+          exit: { code: 1, observation: 'explicit' },
+          outputExcerpt: FAILED,
+          outputChars: FAILED.length,
+          truncated: false,
+        },
+        true,
+      ),
+    ]);
+    expect(line).toContain('contradict each other');
+    expect(group).toBe('day');
+  });
+});
+
+describe('a command that failed, with another step behind its check', () => {
+  const NOBODY_KNOWS = /^The command failed\. The record does not show whether .+ failed\.$/;
+
+  it.each<[command: string, output: string]>([
+    ['npm run build', 'Failed to compile.\n\n./app/page.tsx:3:10\nType error: No.\n'],
+    ['npx vite build', 'error during build:\nCould not resolve "./x" from "src/main.ts"\n'],
+    ['npx vite build', '✗ Build failed in 310ms\n'],
+    ['npm run build', 'webpack 5.99.0 compiled with 1 error in 300 ms\n'],
+    ['npx jest', 'FAIL src/a.test.ts\nTest Suites: 1 failed, 1 total\nTests:       0 total\n'],
+    ['npx jest --silent', 'npm ERR! Test failed.  See above for more details.\n'],
+    ['pytest -q', 'F...\n=== FAILURES ===\n1 failed, 3 passed in 0.10s\n'],
+    ['go build ./...', './main.go:5:2: undefined: foo\n'],
+    ['ruff check .', 'a.py:1:8: F401 `os` imported but unused\nFound 1 error.\n'],
+    ['mypy .', 'a.py:1: error: No\nFound 1 error in 1 file (checked 1 source file)\n'],
+    ['./gradlew test', '> Task :test FAILED\n3 tests completed, 1 failed\nBUILD FAILED in 3s\n'],
+    ['make test', 'assertion failed\nmake: *** [Makefile:4: test] Error 1\n'],
+    ['npm run lint', 'npm error Lifecycle script `lint` failed with error:\nnpm error code 1\n'],
+    ['pnpm test', 'Error: total is 3\n ELIFECYCLE  Test failed. See above for more details.\n'],
+  ])('is the failure of the check when its output says so: %s', (check, output) => {
+    for (const next of ['git commit -am "Fix"', 'git push', 'npm run deploy']) {
+      const { group, line, page } = ran(`${check} && ${next}`, output);
+      expect([group, line]).toEqual(['red', 'failed']);
+      // Only the check stands there and is copied, and not what stood behind it.
+      expect(page.facts.runs[0]?.command).toBe(check);
+    }
+    expect(ran(check, output)).toMatchObject({ group: 'red', line: 'failed' });
+  });
+
+  it.each<[command: string, output: string]>([
+    ['npx tsc --noEmit && git push', ' ! [rejected]  main -> main (fetch first)\n'],
+    ['npm run lint && git commit -m x', 'nothing to commit, working tree clean\n'],
+    ['npm test && npm run deploy', 'Error: 503 from host\n'],
+    // Words about a failure that are not those of this check.
+    ['npm test && npm run deploy', 'npm error Lifecycle script `deploy` failed with error:\n'],
+    ['npm test && ./deploy.sh', 'attempt 2 failed, 0 failed before\n'],
+    ['npm run lint && npm run deploy', 'Failed to compile.\n'],
+    // A step before the check may have failed too.
+    ['npm ci && pytest -q && git push', 'no matching version\n'],
+  ])('leaves open who failed when nothing says it: %s', (command, output) => {
+    const { group, line } = ran(command, output);
+    expect(group).toBe('day');
+    expect(line).toMatch(NOBODY_KNOWS);
+  });
+
+  it('blames no check when its folder is not there', () => {
+    for (const output of [
+      '(eval):cd:1: no such file or directory: web\n',
+      'bash: line 1: cd: web: No such file or directory\nShell cwd was reset to /repo/app\n',
+    ]) {
+      const { group, line } = ran('cd web && npm test', output);
+      expect(group).toBe('day');
+      expect(line).toMatch(/does not show whether|is not known/);
+    }
+    const later = ran(
+      `${RUN} && cd nope && npx tsc --noEmit`,
+      `${PASSED}cd: nope: No such file or directory`,
+    );
+    expect(later.group).toBe('day');
+    expect(later.page.facts.runs).toMatchObject([{ step: 'c1' }, { step: 'c1' }]);
+  });
+});
+
+describe('what stands behind a check and cannot have failed in its place', () => {
+  it.each([
+    'npm test || exit 1',
+    'npm test > out.txt 2>&1 || (tail -20 out.txt; exit 1)',
+    'npm test || { echo "It failed"; exit 1; }',
+    'npm test ||\n  exit 1',
+    'set -o pipefail; npm test | tail -20',
+    'set -o pipefail; npm test 2>&1 | tee out.txt | tail -20',
+    'npm test -- -t "a && b; c || d"',
+    'cd web && npm test',
+    'npm test && echo ok',
+  ])('leaves the failure with the check: %s', (command) => {
+    const { group, line } = ran(command, 'Error: total is 3, expected 4\n');
+    expect([group, line]).toEqual([
+      'red',
+      expect.stringMatching(/^failed( in the folder “web”| \(partial run\))?$/),
+    ]);
+  });
+
+  it.each([
+    // A search without a hit ends with an error too.
+    'set -o pipefail; npx tsc --noEmit | grep error',
+    'npm test || exit 1; npm run deploy',
+    'npm test || exit 1 && npm run deploy',
+    'set -o pipefail; npm test | tail -20 && npm run deploy',
+  ])('is not all that stands there: %s', (command) => {
+    expect(ran(command, 'some words\n').group).toBe('day');
+  });
+});
+
+describe('a command that ended with an error after all its tests had passed', () => {
+  it.each([
+    'ls dist',
+    'cd dist && ls',
+    'source .env.local',
+    'mkdir out',
+    'which vitest',
+    'npm run deploy',
+    'exit 1',
+  ])('is no failed check when another step behind it may have failed: %s', (step) => {
+    const { group, line, page } = ran(`${RUN} && ${step}`, PASSED);
+    expect(group).toBe('day');
+    expect(line).toBe('11 passed, but the command reported an error');
+    expect(page.facts.runs[0]).toMatchObject({ broke: 'command' });
+  });
+
+  it.each(['', ' && echo ok', ' || exit 1', ' # all of them', '; echo done || true'])(
+    'is one when nothing else can have: %s',
+    (rest) => {
+      const { group, page } = ran(`${rest.startsWith(';') ? 'set -e; ' : ''}${RUN}${rest}`, PASSED);
+      expect(group).toBe('red');
+      expect(page.facts.runs[0]).toMatchObject({ end: 'passed', broke: 'check' });
+    },
+  );
+});

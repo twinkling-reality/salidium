@@ -89,7 +89,7 @@ describe('a failed run', () => {
     expect(printed).toMatch(/^End of the output of this run:\n FAIL/);
     const again = { times: 1, at: '2026-12-24T17:09:00.000Z', why: 'timeout' as const };
     expect(copiedFailure(say, page, { ...run, again })).toContain(
-      `${say.result(run)}\nThe same check ran once more at 17:09. The run exceeded its time limit.`,
+      `${say.result(run)}\nThe same check ran once more at 17:09. The command exceeded its time limit.`,
     );
   });
 

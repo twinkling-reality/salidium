@@ -367,8 +367,8 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
     blind: [
       'Salidium could not determine the result of this run, npm test at 08:44. The result above is not affected.',
       'No tests ran.',
-      'The run exceeded its time limit.',
-      'The run was interrupted before it finished.',
+      'The command exceeded its time limit.',
+      'The command was interrupted before it finished.',
       'The output was not kept, because the command read a file that can hold credentials.',
       'The check did not start. Its script or program was not found.',
     ],
@@ -381,10 +381,10 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
     blind: [
       'The output was not kept, because the command read a file that can hold credentials.',
       'The check did not start. Its script or program was not found.',
-      'The run was interrupted before it finished.',
-      'The run exceeded its time limit.',
+      'The command was interrupted before it finished.',
+      'The command exceeded its time limit.',
       'No tests ran.',
-      ...Array(2).fill('The run exceeded its time limit.'),
+      ...Array(2).fill('The command exceeded its time limit.'),
       'Salidium could not determine the result.',
     ],
     odd: 'Salidium could not determine the result.',
@@ -392,7 +392,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   },
   again: {
     blind:
-      'The same check ran 2 more times, most recently at 08:40. The run exceeded its time limit.',
+      'The same check ran 2 more times, most recently at 08:40. The command exceeded its time limit.',
   },
   reason: { failed: 'from the output at 10:23' },
   output: { failed: 'Output of the entire command' },
@@ -959,7 +959,7 @@ describe('a run', () => {
     const { conflict: _, ...one } = all;
     expect(say.notes(odd, one)[2]).toBe(say.partly(one));
     const { counts: __, ...without } = { ...one, why: 'timeout' as const };
-    expect(say.notes(odd, without).at(-1)).toBe('The run exceeded its time limit.');
+    expect(say.notes(odd, without).at(-1)).toBe('The command exceeded its time limit.');
     expect(say.notes(passed, run)).toEqual([]);
   });
 
@@ -967,8 +967,8 @@ describe('a run', () => {
     const notes = (why: Run['why'], counts: Run['counts'] = { passed: 9 }) =>
       say.notes(passed, { ...run, end: 'unknown', counts, why } as Run);
     expect([notes('timeout'), notes('broken'), notes('unread')].flat()).toEqual([
-      'The run exceeded its time limit, so these numbers may not be the final result.',
-      'The run was interrupted before it finished, so these numbers may not be the final result.',
+      'The command exceeded its time limit, so these numbers may not be the final result.',
+      'The command was interrupted before it finished, so these numbers may not be the final result.',
       'The recorded output is incomplete, so these numbers may not be the final result.',
     ]);
     expect(notes('empty', { skipped: 3 })).toEqual(['No tests ran.']);
@@ -1059,7 +1059,7 @@ describe('a run', () => {
   it('counts one further try as once more', () => {
     const again = { times: 1, at: '2026-12-24T09:50:00.000Z', why: 'broken' as const };
     expect(say.again({ ...run, again }, shown(passed))).toBe(
-      'The same check ran once more at 09:50. The run was interrupted before it finished.',
+      'The same check ran once more at 09:50. The command was interrupted before it finished.',
     );
   });
 

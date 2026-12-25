@@ -573,7 +573,7 @@ describe('the last run of each check', () => {
     ['npm run build:css && npx vitest run', 'check', 'red'],
     ['npx vitest run && npm run deploy', 'command', 'day'],
     ['npx vitest run && ./deploy.sh staging', 'command', 'day'],
-    ['npx vitest run || exit 1', 'command', 'day'],
+    ['npx vitest run || exit 1', 'check', 'red'],
   ])('knows whose error it is when all printed tests passed: %s', (command, broke, group) => {
     const session = checks([command, PASSED, 1]);
     const run = session.page.facts.runs.at(-1);
