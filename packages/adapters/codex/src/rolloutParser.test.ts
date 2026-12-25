@@ -1561,6 +1561,20 @@ describe('a code cell that may print what a command on a sensitive file printed'
     expect(withheld([cell('dev', run()), cell('later', poll(3))])).toEqual(['dev', 'later']);
   });
 
+  it('is one that loads something after such a cell has stored something', () => {
+    const dump = 'const r = await tools.exec_command({cmd: "cat .env"});';
+    const load = 'text(load("lines"));';
+    expect(
+      withheld([
+        cell('dump', `${dump} text(r.output);`),
+        cell('before', load),
+        cell('store', `${dump} store("lines", r.output);`),
+        cell('list', 'text((await tools.exec_command({cmd: "ls"})).output)'),
+        cell('later', load),
+      ]),
+    ).toEqual(['dump', 'store', 'later']);
+  });
+
   describe('while such commands go on', () => {
     // The number of the first is known, that of the second is not.
     const goOn = [

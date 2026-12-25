@@ -110,6 +110,8 @@ export class CodexRolloutParser implements RecordParser {
   private readonly harmless = new Set<string>();
   /** Code cells that may have left one of the first kind running without naming it. */
   private readonly unnamed = new Set<string>();
+  /** Whether a script that may read such a file has kept something for later ones with `store`. */
+  private stored = false;
   /** Plans of code cells that still run, by handle key. */
   private readonly cellPlans = new Map<string, CellPlans>();
   /**
@@ -853,6 +855,7 @@ export class CodexRolloutParser implements RecordParser {
     const starts = script.match(/\bexec_command\b/g)?.length ?? 0;
     // Its commands may go on, until the record tells that they ended or which processes they are.
     if (sensitive && starts > 0) this.unnamed.add(callId);
+    if (sensitive && /\bstore\s*\(/.test(script)) this.stored = true;
     const input: ToolInput = {
       kind: 'other',
       summary: 'code cell',
@@ -1266,6 +1269,7 @@ export class CodexRolloutParser implements RecordParser {
 
   /** Whether a script fetches what a command on a sensitive file may have printed. */
   private fetchesSensitive(script: string): boolean {
+    if (this.stored && /\bload\b/.test(script)) return true;
     const polled = polledHandles(script)?.map(runningHandleKey);
     if (!polled) return this.unnamed.size + this.sensitive.size > 0;
     return polled.some(
