@@ -16,9 +16,10 @@ file is missing or read-only, Salidium says so and changes nothing. If Salidium 
 approve them once in `/hooks` before Codex runs them. Salidium cannot see that approval: only Codex
 knows it, and Salidium never starts Codex to ask.
 
-The same setup asks about the optional written Why and How. **Local only** is selected by default
-and makes no model calls. **When done** makes one call after a session ends or goes quiet. **Each
-reply** refreshes the explanation after every agent reply.
+The same setup asks whether a model may write an explanation of each session: why the work was done
+and how. **Local only** is selected by default and makes no model calls. **When done** makes one call
+after a session ends or goes quiet. **Each reply** writes a new explanation after every reply of the
+agent.
 
 Later runs start or find the daemon and reopen the interface. A non-interactive terminal never waits
 for input or changes provider settings unless `--yes` is present. Use `--no-open` when a browser
@@ -106,7 +107,7 @@ environment override.
 
 `salidium service disable` stops both login items but keeps them available for
 `salidium service enable`. `salidium service uninstall` removes only the copied service runtime and
-Salidium's two LaunchAgent files. Both commands leave reports, settings, queues, and the event store
+Salidium's two LaunchAgent files. Both commands leave your sessions, settings, queues, and the event store
 in `~/.salidium`. Version 1 of this always-on layer is macOS-only; the CLI remains the fallback on
 other operating systems.
 
@@ -116,15 +117,20 @@ Run `npx salidium@latest` once, or `npx salidium@latest service install` if you 
 takes the place of the running version and keeps your sessions, your settings and the connection to
 your agents. An open page signs out, as at every start.
 
-Every stored session is then judged again with the new rules, in the background. Some that looked
-fine say "unverified" afterwards, because their checks did not cover the whole change.
+Each session then has one page in place of the report with its views, and the list starts with the
+sessions that need your attention. [Update from 0.9.0](https://salidium.com/docs/update) says what went
+away and where you find the rest.
+
+Every stored session is read again with the new rules, in the background. Sessions of the last 14 days
+come first. Until all are done, the list says how many are still being read.
 
 If you ever changed how long sessions are kept, run `salidium retention` and read the line "Policy".
 Version 0.9.0 could forget that choice at a restart, and an update cannot know which limit you meant.
 `salidium config set retention.days forever` changes it, or 30, 90, or 365 in place of `forever`.
 
-Version 0.9.0 can open the store again. Before you go back, let this version run once more after
-your last deletion: if it was stopped in the middle, 0.9.0 does not erase the rest.
+Version 0.9.0 can open the store again. Archived sessions are then in its list again. Before you go
+back, let this version run once more after your last deletion: if it was stopped in the middle, 0.9.0
+does not erase the rest.
 
 What 0.9.0 deletes stays readable inside the store file until this version runs again and removes it.
 For a store larger than 2 GB, run `salidium storage compact` then.
@@ -144,7 +150,7 @@ optimization refuse to run, until preparation is complete.
 
 An installed macOS always-on service runs a stable copy of the packaged CLI and interface. After
 upgrading the package, run `salidium service install` to stage and activate the new copy before
-starting or restarting that service. The update preserves the event store, queue, settings, reports,
+starting or restarting that service. The update preserves the event store, queue, settings,
 and other local data; installation enables and starts the updated login items.
 
 ## Running and stopping
@@ -179,7 +185,7 @@ ledger. A pause you asked for stays on that list and never raises an alert, and 
 not a gap. Disconnect removes only Salidium-owned hook entries and preserves other
 tools in the provider settings.
 
-To prevent model calls without stopping local reports, run `salidium explanations off`. The change
+To prevent model calls and keep everything else, run `salidium explanations off`. The change
 applies immediately and survives restarts.
 It also cancels an explanation already generating. `salidium explanations when-done` and
 `salidium explanations each-reply` opt back in.
@@ -187,7 +193,7 @@ It also cancels an explanation already generating. `salidium explanations when-d
 ### Removing Salidium
 
 `salidium uninstall` takes Salidium out of your agents, the login items and the background. It lists
-what it found and asks before it changes anything. Your reports and settings are kept, and it prints
+what it found and asks before it changes anything. Your sessions and settings are kept, and it prints
 what stays and how to remove it, such as prompts it did not read yet. It looks in the settings
 folders your agents use now. If you connected Salidium with another `CLAUDE_CONFIG_DIR` or
 `CODEX_HOME`, run it again with that variable set. To remove everything:
@@ -195,7 +201,7 @@ folders your agents use now. If you connected Salidium with another `CLAUDE_CONF
 1. `salidium uninstall`, or `npx salidium uninstall`.
 2. Restart agent sessions that are still open. A session can keep the hooks it started with. Those
    save nothing from now on, but they fail once the folder is gone.
-3. Delete `~/.salidium`, or the folder in `SALIDIUM_HOME`. This deletes every report.
+3. Delete `~/.salidium`, or the folder in `SALIDIUM_HOME`. This deletes every stored session.
 4. `npm uninstall -g salidium`, if you installed it that way.
 
 Deleting `~/.salidium` first leaves hooks that fail each time an agent calls them, and login items
@@ -205,92 +211,138 @@ itself.
 When Salidium has not run for 7 days, its hooks stop saving what agents send. The next start lets
 them in again and reads recent work from the agents' own session files.
 
-## Read a report
+## Read your sessions
 
-The page and `salidium show` say the same about a session. The first line is the verdict: what a
-check proved, what failed, or that nobody checked, with the reason under it. Then:
+Each run of an agent is a session. The interface has a list of all sessions and one page for each of
+them. Both update while the agent works. Nothing on them comes from a model, except the part titled
+**Explanation** when you turned it on.
 
-- **Verified** comes from actual test, build, typecheck, and lint output. A run counts for a file only
-  when it began after the last recorded edit of that file and in a folder that holds it. When only
-  types or a build were checked, the report says that no test run was seen. When a pipe, a
-  background run or an interruption hid the result, it says so instead of counting the run as passed.
-- **Left** contains unfinished, failing, or unknown work.
-- **Review** calls out claims and actions that still need a person.
-- **Why**, **How** and **Approach changed** are there only when written explanations are on. A model
-  writes them from what the agent said, and nothing else in a report comes from a model.
+### The list
 
-On the page, **Checks** holds the files a passing check covers under **Verified files**, and what is
-left or needs a review under **Needs attention**. **Brief** holds the written explanation.
+Sessions that need your attention come first, in this order:
 
-### What the words about files and checks mean
+| Title in the list | Why a session is there |
+| --- | --- |
+| **Waiting for you** | The agent waits for your permission, your answer or other input. |
+| **The answer contains a question** | The agent has finished, and its last answer asks you something. |
+| **No final answer recorded** | The agent was stopped, ended with an error, or broke off. |
+| **A check failed** | The last result of a test, a build or another check is a failure. |
+| **Files changed after a check** | Code changed after the last run of a check. |
+| **Working** | The agent is at work. Its last activity is less than 15 minutes old. |
 
-- **No check needed** and **Only documents changed**: every changed file is a document, which is
-  Markdown, reStructuredText, AsciiDoc, a log, or a `.txt` file in a `docs` folder. A document that
-  changes after the tests takes nothing away from them. MDX counts as code.
-- **Documents changed**: only documents are known to have changed, and commands may have changed more
-  files. The report names the command, or the file that its words name. This is no all-clear.
-- **Scratch files not counted**: what the work leaves behind, such as caches, temporary files outside
-  the project, the output of a check, and files that were made and removed again. The report names
-  them and leaves them out of the numbers.
-- **At least 3 files** and **3 known files**: more files may have changed than Salidium can name,
-  because a command changed files and no record lists them all.
-- **Named by a command**: the words of a command say that it changed the file, and no record
-  confirms it.
-- **Changed while another session worked here**: another agent session in the same folder changed the
-  file at that time. The report shows the file, says when no check covers it, and does not ask this
-  session for one.
-- **Part only**: the run looked at some of the tests or files, so it covers no file.
-- **Coverage not known**: a script file such as `scripts/check.sh` ran the check, and Salidium cannot
-  see what the script leaves out. It covers no file either. `npm test` counts as a run of all tests.
+The other sessions follow by day. **By project** groups the list by project instead, and the browser
+remembers that choice. The list holds the 500 most recent sessions, and more when there are more from
+the last 14 days.
 
-The interactive session canvas at the top of a report adapts its layout (`salidium.canvas-spec/v1`)
-to observed session telemetry and repository dependency links:
+**Search all sessions** covers every stored session. It looks in names, projects, requests, answers,
+steps, commands, their results, file names and changed lines.
 
-- Four tabs show one session in four ways. **Brief** shows your last request and the agent's last
-  answer in their own words, then what changed and what still needs a look. **Overview** shows the
-  agent and its tools, the edited files, the checks, and the code map (`Code Map & Impact`).
-  **Steps** lists the turns in order. **Checks** shows which edited files a passing check covers and
-  what needs attention.
-- The code map in **Overview** has three levels of detail: `summary` leaves the map out and groups
-  the edited files by folder, `standard` shows what they import and which files depend on them, and
-  `full` shows more of both, with the rule and the line behind each link. Open the command menu
-  (Cmd+K or Ctrl+K) on **Overview** and choose **Overview detail**.
-- **Appearance** in Settings holds the look: **Mode**, **Surface theme** with **Higher contrast**,
-  **Accent color**, **Color expression**, **Interface density**, and **Keyboard**. Under **Canvas
-  layout** you choose the **Overview sections**, the **Connector curve** (`Bezier`, `Step`,
-  `Straight`), and the **Section index**, and **Advanced overrides** sets spacing, colors, and
-  borders of the canvas. These choices are saved in your browser.
+**Archive** removes a session from the list and deletes nothing. The session returns when new activity
+is recorded. Archived sessions stand at the end of the list, where you can restore them.
 
-**Evidence** lists the files, the checks and the trail of a session, and an entry opens the original
-local record. **Rewind timeline**, in the menu **More session actions**, opens one horizontal rail
-beneath the report. Stable pastel bands distinguish recorded turns,
-not outcomes. Badges keep the color of their representative event’s turn; their icons identify
-recorded activity, checks, and commits. A small count marks grouped events, which can span turns.
-The hover label summarizes the group; failures take priority in its icon. Choose a turn or badge
-to jump, or drag the playhead or use the arrow keys to step through changes, not minutes. Scrolling
-reveals more of the rail without changing the selected moment. **Now** restores the current report
-and follows live work; a finished run offers **Whole session**. Press Escape while using the rail to
-hide it without changing the selected moment.
-**Settings** has three tabs: **Appearance**, **Models** with explanation timing, model choices and
-provider-reported tokens, and **Storage**, which the menu calls **Ingest & Storage**. **Personalize
-terms** in the menu adapts a generated explanation in place; **History** shows how the session
-unfolded.
+### The page of a session
 
-**Copy for agent** copies what was changed, what is unchecked and what to do next, ready to paste.
-Cmd+K or Ctrl+K opens a menu of actions and other sessions, and takes a question about the session,
-such as "what is left?".
-When the record cannot support a conclusion, Salidium leaves it unknown.
+From top to bottom, the page shows:
 
-The session list keeps live sessions under **Active** and groups the rest by project, or by time when
-you switch **Projects** to **Recent**.
+- **What the agent waits for**, with the command that needs your permission. You answer in the agent's
+  own program.
+- **Your last request** in full, and what you added while the agent worked.
+- **A question for another agent.** Salidium cannot tell whether a part of your request is missing.
+  **Copy the question** gives you a text for a new chat in the folder of the project. The agent there
+  compares the files with each part of your request. Its answer can be wrong. Use a large model: in our
+  trials, a small one reported problems that did not exist.
+- **The agent's last answer** in full. Select the underlined name of a file to see its changed lines.
+- **Recorded by Salidium**, the shaded box beside the answer: the last run of each check with its
+  result, what changed after that run, the changed files, the branch and the commits, and the steps in
+  the agent's plan.
+- **Earlier requests** with their answers.
+- **Explanation**, which a model writes when you allow it. See
+  [Local data and optional explanations](#local-data-and-optional-explanations).
+- **Changed files**, each with its changed lines.
+- **Activity**, every step in its order: what the agent said, the commands with their output, and the
+  work of subagents.
 
-**Export JSON** saves the current live report as versioned JSON. It contains the projected report and
-its evidence references, not provider transcript records. Rewind changes what you see on screen;
-export still saves the complete current report.
+Shaded boxes hold what Salidium recorded. Text that you or an agent wrote names its author. Words that
+not everybody knows, such as "flaky test", are explained below the answer.
+
+Salidium does not decide whether the work is complete or correct. The page says so: "Neither the
+recorded facts nor passing tests establish whether your request was completed in full."
+
+While you read, the page does not jump. A new request of yours is announced, and you choose when to go
+to it.
+
+### What the page says about checks and files
+
+A check is a command that Salidium recognizes as a test, a build, a type check or a linter. Its result
+comes from what the command printed and from its exit code. When neither proves a result, the page
+says why none is known.
+
+- **Changed after this run**: these files changed after the check began, so its result does not cover
+  the change. Documents are named as documents: Markdown, reStructuredText, AsciiDoc, a log, or a
+  `.txt` file in a `docs` folder. MDX counts as code.
+- **This run covered only a part of the tests**: the command names some of the files or tests. A run
+  such as `npm test` counts as a run of all tests. What a script of your own leaves out is not known.
+- **The command itself reported an error**: the tests passed, and the command still ended with an
+  error.
+- **The records of this run contradict each other**: do not rely on its result. Run the check again.
+- **At least +12 lines**: more lines may have changed, because the record of some changes has none.
+- **Possibly 2 more**, and **Whether it was changed is not recorded**: a command names these files, and
+  no record shows whether it changed them.
+- **Changed while another command or session was also at work**: the change is recorded, and who made
+  it is not.
+- **May have modified more files**: a command or a tool that can write files ran, and nothing lists
+  which ones it wrote.
+
+**Copy the command to run it again** copies a check that no longer covers the files. **Copy the
+failure** copies a failed check with its output, ready to paste.
+
+### Behind More
+
+**More** holds what you need less often. On the page of a session:
+
+- **Project map** shows where the changed files sit in the repository and which files use them. It needs
+  your consent for that repository. See [Map a repository](#map-a-repository-experimental).
+- **Copy for an agent** copies the last request, its answer and the recorded facts, so that another
+  agent can go on. **Copy the recorded facts** copies only those.
+- **Raw record** opens the newest entry as Salidium stored it, beside the line in the agent's own file.
+  A step in **Activity** opens its own record.
+- **Save as a file** saves the session as versioned JSON. The file holds text from your requests, but
+  no records of the agent's program. Its field names are those of version 0.9.0, such as `verdict`.
+- **Delete this session**. See [Deleting what Salidium recorded](#deleting-what-salidium-recorded).
+
+**Settings** has three tabs. **Appearance** holds light and dark, the theme with **Higher contrast**,
+the colors, the density and the keyboard. **Models** holds the explanations and the token counts.
+**Storage** holds what the menu bar calls **Ingest & Storage**. Appearance is saved in your browser.
+
+### Keys
+
+| Key | In the list | On the page of a session |
+| --- | --- | --- |
+| `j`, `k` | Next, previous session | Next, previous session |
+| `Enter` | Open the session | |
+| `e` | Archive | Archive |
+| `/` | Search | Search |
+| `l` | | Show or hide the list |
+| `a` | | Expand all |
+| `Esc` | Clear the search | Close what is open |
+
+`Cmd+,` or `Ctrl+,` opens Settings. **More** and **Settings**, **Appearance** turn the single keys off.
+
+### In the terminal
+
+`salidium show` prints the page of the newest session as text, and `salidium show <session>` that of
+another one. `--detail=summary` quotes less, `--detail=source` quotes everything.
+
+`salidium check-session` is for scripts and agents. It prints what is recorded, and below it what is
+unresolved: checks that failed and have not passed since, and files that no later check covers. With
+`--fail-on-drift` it then exits with 2.
+
+`salidium show --brief` and the files of **Save as a file** keep the older words of version 0.9.0, such
+as "unverified", because other tools read them.
 
 ## Local data and optional explanations
 
-The daemon, SQLite event store, deterministic report, and interface run on your machine. Salidium
+The daemon, the SQLite event store, and the interface run on your machine. Salidium
 has no telemetry. Existing provider transcripts from the last seven days are imported on first run;
 set `SALIDIUM_HISTORY_DAYS` to a whole number zero or greater to change that window. State lives in
 `~/.salidium` with private directory and file permissions.
@@ -349,7 +401,7 @@ answer carries the moment it was true rather than presenting itself as live.
 Before anything is deleted, the page and `salidium storage forget` say what will go: how many
 sessions and events, how many bytes, and from when to when.
 
-- **One session:** **Delete session** in the menu **More session actions**, or
+- **One session:** **Delete this session** behind **More** on its page, or
   `salidium forget <id> --yes`. Without `--yes` the command names the session and removes nothing.
 - **One project:** **Delete** in its row of the storage panel, or
   `salidium storage forget --project <path> [--yes]`.
@@ -461,22 +513,15 @@ bounded operational log tails it includes. Raw events, transcripts, prompts, com
 tokens, secrets, and identifying paths are excluded or redacted by default. Existing output files
 are never overwritten.
 
-Optional visual explanations use the installed Claude Code or Codex CLI you select. When enabled,
-Salidium sends that CLI a bounded, locally redacted summary of the ask, attributed statements, file
-names, and check outcomes at the cadence you chose. Only turns that end while Salidium runs start a
-call by themselves, never sessions it reads in from earlier.
+Written explanations use the installed Claude Code or Codex CLI you select. When they are on,
+Salidium sends that CLI a bounded, locally redacted summary of your request, statements of the agent,
+file names, and results of checks, as often as you chose. Only turns that end while Salidium runs start
+a call by themselves, never sessions it reads in from earlier.
 
-A question you ask about a session sends more, because it is answered from the session itself: your
-question, your prompts, the agent's statements and final reply, the commands it ran with the start of
-their output, the paths of changed files with up to three added lines of each, check outcomes, and
-findings of the Repo Explorer when the session ran inside a repository you opened there that is not
-locked. All of it is redacted by the same rules and bounded to 14 KiB. A question is refused in
-**Local only** mode.
-
-The CLI may contact its provider and consume
-your plan or API allowance. The invocation disables tools, treats evidence as untrusted data, and
-accepts only a bounded runtime-validated result. Generated text cannot decide Verified, Left, or
-Review.
+The CLI may contact its provider and consume your plan or API allowance. Salidium starts it without
+tools, treats the summary as untrusted data, and accepts only a bounded answer of the expected form.
+The page shows the text as **Explanation**, with the name of the model, and says that it can be wrong.
+It changes nothing in what Salidium recorded.
 
 Open **Settings** and choose **Models**. The first part names the model of the work and the one that
 writes the summaries. **Session summaries** chooses when they are written, and **Summary provider**
@@ -513,8 +558,6 @@ that wrote it, for example `qwen3.6:35b-a3b-nvfp4 · Ollama`.
   cancellation.
 - **Same as coding** never chooses the local model, and choosing it never falls back to Claude or
   Codex. When Ollama is not running or the model is missing, nothing is sent anywhere.
-- Personalize uses the same route when it is selected, so the saved terms and the generated wording
-  are sent to the same local model and nowhere else.
 
 Salidium first asks Ollama to constrain the answer to the explanation's JSON Schema. Some local builds,
 including MLX ones, answer HTTP 501 "structured output is unavailable". Salidium then asks once more
@@ -532,35 +575,14 @@ terminology or guessing a model name.
 Session usage belongs to the coding-agent session being read. Explanation usage is explicitly
 labelled all-time. Token figures are observed counts, not a currency estimate.
 
-### Personalize Why and How
-
-Choose **Personalize terms** in the menu **More session actions**, or below the explanation in
-**Brief**. It opens one field, **Explanation style**, for what you know, comparisons that help, or
-terms you use.
-
-The save state stays visible under the field as **Not saved**, **Unsaved changes**, or **Saved on
-this machine**. **Apply** saves the terms and makes one explicit call to the selected explanation
-agent. When a call cannot be made, including in Local only mode, the button reads **Save terms** and
-stores them without generating anything. **Delete saved terms** removes the saved terms and their
-owner-only `~/.salidium/personalization.json` file, and removes the personalized presentation.
-
-Applying creates one browser-only personalized version for that report. Applying again replaces it;
-versions do not stack. A switch labelled **Original** and **Personalized** in **Brief** moves
-between the technical and personalized versions. Reloading the page keeps the saved terms but
-discards the personalized presentation, so choose **Apply** again to recreate it. Note-derived
-examples are labelled **In your terms**.
-
-The call sends the saved terms with the existing generated Why and How; it does not resend the
-transcript, prompts, commands, diffs, or raw records. Personalized presentations are never folded
-into Verified, Left, Review, history, checkpoints, raw evidence, session exports, or the intelligence
-sync outbox. The selected agent CLI may contact its provider when you explicitly personalize, under
-that provider's own data policy; with **Local model** selected, the call goes to the local Ollama
-only. Deleting the saved terms cannot delete a record kept by that agent.
-
 Set `SALIDIUM_EXPLAINER` to `auto`, `claude`, `codex`, `ollama`, or `off` to enforce a helper choice when the
 daemon starts. `SALIDIUM_EXPLAIN_MODEL` similarly enforces a model override. Environment choices
 lock the matching controls in the interface until the override is removed. With explanations off,
-nothing is sent to an agent and the deterministic report remains available.
+Salidium sends nothing to an agent, and everything else on the page of a session stays.
+
+Version 0.9.0 could rewrite an explanation in terms that you saved. This version does not use them any
+more. If you saved any, **Settings**, **Models** has a button **Delete saved terms**, which also removes
+the file `~/.salidium/personalization.json`.
 
 ## Let another local tool read reports
 
@@ -707,11 +729,9 @@ it covered: a repository over its bounds (20,000 tracked entries) is refused, an
 read, or past the build's byte budget, is listed and counted as not parsed rather than silently
 skipped. A repository whose objects live outside its own git directory, through Git alternates, a
 `commondir` file or a symbolic link, is refused.
-The map's format is experimental and may change in any release. When a repository is mapped, the
-**Overview** canvas lens (`Code Map & Impact`) on a session report and the **Where it sits** panel
-place the session's modified files into their declared modules and surface their direct dependency
-edges, co-modified imports, and Ring 1 (direct importer files) and Ring 2 (dependent modules)
-blast-radius neighbors.
+The map's format is experimental and may change in any release. When a repository is mapped,
+**Project map** behind **More** on the page of a session shows the changed files in their modules, the
+files that import them, and the modules that depend on those.
 
 ## Commands
 
@@ -736,8 +756,8 @@ while it runs.
 | `salidium doctor` | Check the local setup and report problems. |
 | `salidium doctor --bundle [--dry-run]` | Preview or write a redacted local diagnostic bundle. |
 | `salidium pause` / `salidium resume` | Pause or resume every new collection path. |
-| `salidium show [session]` | Print a report as text. |
-| `salidium check-session [session]` | Say what is still open in a session and what to do next, for a script or an agent. |
+| `salidium show [session]` | Print the page of a session as text. |
+| `salidium check-session [session]` | Print what is recorded and what is unresolved in a session, for a script or an agent. |
 | `salidium audit-claims` | Inspect classifier behavior against your local store. |
 | `salidium reingest --all` | Re-read provider files after adapter improvements. |
 | `salidium retention` | Preview or set local history retention. |
@@ -856,9 +876,8 @@ that may have changed more files.
 Words can be wrong: a branch is not taken, or a pattern matches nothing. So a change that only the
 words of a command name is shown and takes no check away. The exception is a file of the session that
 a command surely moved or removed: it needs a new check. When neither the output nor the exit code
-proves that, the report says that a command may have moved or removed the file. Where a session has
-no other record of its changes, the named files do count, and the verdict says that commands named
-them.
+proves that, the page says that whether the file was changed is not recorded. Where a session has no
+other record of its changes, the page lists the named files as possibly changed.
 
 The claim classifier is deliberately conservative. A statement it cannot place remains available in
 the original record but appears under no unsupported heading. `salidium audit-claims` reports the
