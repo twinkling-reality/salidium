@@ -558,6 +558,18 @@ describe('when it is not offered', () => {
   });
 
   it.each([
+    [{ ANTHROPIC_BASE_URL: 'https://gateway.example' }, true],
+    [{ CLAUDE_CODE_USE_BEDROCK: '1' }, true],
+    [{ CLAUDE_CODE_USE_VERTEX: 'true' }, true],
+    [{ ANTHROPIC_BASE_URL: 'https://api.anthropic.com/', ANTHROPIC_API_KEY: 'made-up' }, false],
+    [{ ANTHROPIC_BASE_URL: '', CLAUDE_CODE_USE_BEDROCK: '0' }, false],
+    [{ CLAUDE_CODE_USE_POWERSHELL_TOOL: '1' }, false],
+  ])('looks for another service in the environment %o', (more, other) => {
+    const environment = { ...hands.computer.environment, ...more };
+    expect(reason({}, {}, { environment })).toBe(other ? 'other-service' : undefined);
+  });
+
+  it.each([
     ['claude-opus-4-5-20251101', false],
     ['claude-sonnet-5-6[1m]', false],
     ['claude-3-5-sonnet-20241022', false],

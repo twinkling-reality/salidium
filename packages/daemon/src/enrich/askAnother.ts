@@ -172,6 +172,20 @@ function choosesService(path: string): boolean {
 }
 
 /**
+ * Whether the environment of the daemon leads to another service: the other agent gets it. A key
+ * alone does not, the person set that for this program.
+ */
+function leadsElsewhere(environment: NodeJS.ProcessEnv): boolean {
+  const address = environment.ANTHROPIC_BASE_URL?.trim().replace(/\/+$/, '');
+  if (address && address !== 'https://api.anthropic.com') return true;
+  return Object.entries(environment).some(
+    ([name, value]) =>
+      /^CLAUDE_CODE_USE_(?!POWERSHELL|NATIVE)/.test(name) &&
+      !/^(?:|0|false|no|off)$/i.test(value ?? ''),
+  );
+}
+
+/**
  * Whether the recorded name of a model is one of another service, such as `us.anthropic.claude-...`
  * of Bedrock, an `arn:...` or `claude-...@20251101` of Vertex. So a service that was chosen in a
  * shell alone shows as well. A name in `<...>` stands at words of the program itself.
@@ -187,7 +201,10 @@ function filesIn(folder: string): string[] {
   }
 }
 
-/** Every file from which Claude Code takes settings here. The lock leaves all of them out. */
+/**
+ * Every file from which Claude Code takes settings here. The lock leaves out those of the person and
+ * of the project. Those of a company still apply, also the hooks of its plugins.
+ */
 function settingsFiles(folders: string[], { userHome, environment }: Computer): string[] {
   const managed = '/Library/Application Support/ClaudeCode';
   const profile = 'com.anthropic.claudecode.plist';
@@ -224,6 +241,7 @@ export function notOffered(
   if (withoutLock.has(fileMark(program))) return 'no-lock';
   if (
     isOfOtherService(model) ||
+    leadsElsewhere(computer.environment) ||
     settingsFiles([folder, startedIn ?? folder], computer).some(choosesService)
   )
     return 'other-service';
