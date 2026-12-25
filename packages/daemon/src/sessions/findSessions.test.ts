@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createInitialState, type RunState, replayEvents } from '@salidium/core';
 import { EventBuilder } from '@salidium/core/testing';
 import type { Found, SessionSummary } from '@salidium/protocol';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PageTables } from '../storage/pageTables.ts';
 import { SqliteStore } from '../storage/sqliteStore.ts';
 import {
@@ -141,6 +141,21 @@ describe('the letters of a search', () => {
     ['total()', 'the total'],
   ])('%s does not find %s', async (typed, text) => {
     expect(await shown(text, typed)).toBeUndefined();
+  });
+});
+
+describe('a letter with thousands of marks', () => {
+  it('is compared with as many as a letter can have, wherever it stands', async () => {
+    const marked = `a${'\u0301\u0323'.repeat(3_000)}`;
+    const texts = { request: marked, answer: marked, printed: 'mango' };
+    const names = { title: marked, mainRoot: `/${marked}`, cwd: `/${marked}`, repoRoot: marked };
+    const { store } = storeOf([{ id: 'one', texts, ...names }]);
+    const compared = vi.spyOn(String.prototype, 'normalize');
+    const found = [await findSessions(store, 'mango'), await findSessions(store, marked)];
+    const marks = compared.mock.contexts.flatMap((text) => String(text).match(/\p{M}+/gu) ?? []);
+    compared.mockRestore();
+    expect(found.map((one) => one?.hits.length)).toEqual([1, 1]);
+    expect(Math.max(...marks.map(({ length }) => length))).toBe(30);
   });
 });
 
@@ -287,6 +302,33 @@ describe('the text around a hit', () => {
     ['holds the whole of a letter that was found by a part', 'a ﬃ z', 'f', 'a ﬃ z'],
   ])('%s', async (_, request, typed, text) => {
     expect(await shown(request, typed)).toBe(text);
+  });
+
+  it.each([
+    ['accents', 'a', '\u0301\u0323'],
+    ['signs that nobody sees', 'a', '\u200d'],
+    ['signs of a flag', '\u{1f3f4}', '\u{e0061}'],
+    ['emoji in a chain', '', '\u{1f468}\u200d'],
+    ['halves of Korean letters', '', '\u1100'],
+    ['Indian letters in a chain', '', '\u0915\u094d'],
+  ])('is short also beside thousands of %s', async (_, first, more) => {
+    const chain = first + more.repeat(4_000);
+    const text = (await shown(`${chain} mango ${chain}`, 'mango')) ?? '';
+    expect(text).toContain('mango');
+    expect(text.length).toBeLessThan(40 + 50 + 64 + 100 + 64);
+  });
+
+  it('is looked up without comparing a long text again and again', async () => {
+    const long = `${'word '.repeat(11_000)}mango`;
+    const made = Array.from({ length: 5 }, (_, i) => ({ id: `s${i}`, texts: { request: long } }));
+    const { store } = storeOf(made);
+    const compared = vi.spyOn(String.prototype, 'normalize');
+    const found = await findSessions(store, 'mango');
+    let letters = 0;
+    for (const text of compared.mock.contexts) letters += String(text).length;
+    compared.mockRestore();
+    expect(found?.hits.map((hit) => hit.text.endsWith('mango'))).toEqual(made.map(() => true));
+    expect(letters / (5 * long.length)).toBeLessThan(5);
   });
 
   it('holds a hit to its end when its letters have marks that nobody sees', async () => {
