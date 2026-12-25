@@ -708,8 +708,8 @@ describe('detached daemon launch failures', () => {
       const stopped = run(home, ['stop'], '0');
       expect(stopped.status).toBe(1);
       const left = `Process ${sleeper.pid} did not answer as Salidium, so it was left alone. See what it is with: ps -p ${sleeper.pid}.`;
-      expect(stopped.stdout.split('\n')[0]).toBe(
-        `${left} If it is another program, Salidium is not running. If it is Salidium, end that process.`,
+      expect(stopped.stderr).toBe(
+        `${left} If it is another program, Salidium is not running. If it is Salidium, end that process.\n`,
       );
       expect(processExists(sleeper.pid)).toBe(true);
 
