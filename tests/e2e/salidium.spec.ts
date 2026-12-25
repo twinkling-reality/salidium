@@ -1530,9 +1530,7 @@ test('a surface that arrives with motion also leaves with it', async ({
 /*
  * The same rule for the sheet that Evidence, History and Settings share.
  *
- * It slides in over 200ms, so it has to leave over time as well. The exit is recorded from inside
- * the page, as above, by watching whether the sheet is still painted on the frame after it was
- * dismissed.
+ * It slides in over 200ms, so it has to leave over time as well. The exit is recorded as above.
  */
 test('the inspector sheet that slides in also leaves with motion', async ({
   page,
@@ -1550,13 +1548,12 @@ test('the inspector sheet that slides in also leaves with motion', async ({
   });
   expect(arrives, 'the sheet arrives with motion').not.toBe('none');
 
-  const leaving = await sheet.evaluate(async (element) => {
-    element.querySelector<HTMLButtonElement>('button[title="Close (Esc)"]')?.click();
-    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    return { painted: element.isConnected, moving: element.getAnimations().length > 0 };
-  });
-  expect(leaving.painted, 'the sheet is still in the document while it leaves').toBe(true);
-  expect(leaving.moving, 'and leaves over time').toBe(true);
+  await watchExit(page, '.studio-sheet');
+  await sheet.locator('button[title="Close (Esc)"]').click();
+  const leaving = await recordedExit(page);
+  expect(leaving.running, 'it leaves over time').toContain('opacity');
+  expect(leaving.visibility, 'it is still painted while it leaves').toBe('visible');
+  expect(leaving.inert, 'and holds nothing for the keyboard').toBe(true);
   await expect(sheet).toBeHidden();
 });
 
