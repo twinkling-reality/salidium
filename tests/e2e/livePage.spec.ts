@@ -104,7 +104,8 @@ test('what is read and what is open stays while the agent goes on', async ({ pag
   await fresh.click();
   await expect(main(page)).toContainText('And now the invoices.');
   await expect(fresh).toHaveCount(0);
-  await expect(read).toHaveCount(0);
+  // The answer before is folded away among the earlier requests.
+  await expect(read).toBeHidden();
 });
 
 test('a second window hears what the first one archives, takes back and deletes', async ({
