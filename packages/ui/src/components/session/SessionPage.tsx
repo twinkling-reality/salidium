@@ -99,9 +99,10 @@ function Status({ page, turn }: { page: Page; turn: PageTurn }) {
   const works = say.works(page);
   if (works) return <Who title>{works}</Who>;
   const { end } = turn;
-  // What stands over the page says already that no answer is recorded.
-  if (!end || page.waits) return null;
-  const [silent, ended] = [say.silent(turn), say.ended(page, turn)];
+  // What stands over a page with a wait says already that no answer is recorded.
+  const silent = page.waits ? undefined : say.silent(turn);
+  if (!end || (page.waits && end.how === 'silent')) return null;
+  const ended = say.ended(page, turn);
   return (
     <>
       <Who title>{silent ?? ended}</Who>

@@ -493,6 +493,19 @@ describe('a wait that has ended', () => {
     expect(html).not.toMatch(/<p class="sp-note"><\/p>/);
     expect(text).not.toContain(say.silent({ ...turn, end: { how: 'silent' } }));
   });
+
+  it('leaves the error in sight with which the request ended', async () => {
+    const [turn] = permission.page.turns;
+    if (!turn) throw new Error('the example has no request');
+    const failed = { ...turn, end: { how: 'error' as const, error: 'API Error: 529 Overloaded' } };
+    const page: SessionPage = { ...permission.page, state: 'ended', turns: [failed] };
+    const { text } = await print({ ...permission, page });
+    expect(text).toContain(say.waits(page));
+    expect(text).toContain(say.ended(page, failed));
+    expect(text).toContain('API Error: 529 Overloaded');
+    // That there is no answer stands over the page already.
+    expect(text).not.toContain(say.silent(failed));
+  });
 });
 
 describe('what is left out', () => {
