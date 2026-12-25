@@ -1519,6 +1519,7 @@ function globLiterals(glob: string): string {
   return glob.replace(/\[([^\]!^])\]/g, '$1').replace(/\[[^\]]*\]|[*?]/g, '\0');
 }
 
+const MAX_ALTERNATIVES = 1000;
 /** `{a,b}` alternatives, innermost first and bounded; ranges are left as written. */
 function braceExpansions(word: string): string[] {
   let out = [word];
@@ -1536,9 +1537,11 @@ function braceExpansions(word: string): string[] {
         ]
       );
     });
-    if (!changed || out.length > 64) break;
+    if (!changed || out.length > MAX_ALTERNATIVES) break;
   }
-  return out.slice(0, 64);
+  // Of a command with more of them nobody can say that no sensitive file is among them.
+  spend(out.length > MAX_ALTERNATIVES ? Number.POSITIVE_INFINITY : out.length);
+  return out.slice(0, MAX_ALTERNATIVES);
 }
 
 /**

@@ -3,6 +3,8 @@
  * a loop, the arguments of its functions. Nothing is run, and one name can stand for several.
  */
 
+import { spend } from '../shell/readingSteps.ts';
+
 /** `$NAME`, `${NAME}`, `${NAME[@]}` and `${NAME:-value}`. */
 const REFERENCE = /\$(?:\{(\w+)(?:\[[@*\d]+\])?(?::?[-=]([^{}]*))?\}|(\w+|[@*]))/;
 /** What cannot be read, as `$NAME` without a value, `${NAME%.*}` and `$(date)`. */
@@ -10,8 +12,15 @@ const UNKNOWN = /\$(?:\{[^{}]*\}|\([^()]*\)|\w+|[@*])/g;
 const ASSIGNS = /^([A-Za-z_]\w*)=(.{1,1000})$/s;
 
 const MAX_LENGTH = 4096;
-const MAX_NAMES = 60;
+/** What a word can stand for beyond this is not left out in silence: it may be the sensitive file. */
+const MAX_NAMES = 5000;
 const MAX_ROUNDS = 6;
+
+/** Counts what was found, and gives the command up where a word stands for too much. */
+function counted<T>(values: T[]): T[] {
+  spend(values.length > MAX_NAMES ? Number.POSITIVE_INFINITY : values.length);
+  return values.slice(0, MAX_NAMES);
+}
 
 export class ShellNames {
   readonly #values = new Map<string, string[]>();
@@ -28,7 +37,7 @@ export class ShellNames {
 
   /** A name with several values, as of `for name in a b` or `name=(a b)`. */
   learnAll(name: string, words: readonly string[]): void {
-    const values = words.flatMap((word) => this.of(word)).slice(0, MAX_NAMES);
+    const values = counted(words.flatMap((word) => this.of(word)));
     if (values.length > 0) this.#values.set(name, values);
   }
 
@@ -52,15 +61,16 @@ export class ShellNames {
         const before = rest.slice(0, found.index);
         const after = rest.slice(found.index + all.length);
         const values = this.#valuesOf(braced ?? plain ?? '', standard, calls);
+        spend(rest.length * (1 + values.length));
         if (values.length === 0) next.push({ read: read + before + all, rest: after });
         // A value can hold a name that is only known here, as `file=$3` in a function.
         for (const value of values)
           if (rest.length + value.length > MAX_LENGTH) done.push(read + rest);
           else next.push({ read, rest: before + value + after });
       }
-      open = next.slice(0, MAX_NAMES);
+      open = counted(next);
     }
-    return [...done, ...open.map(({ read, rest }) => read + rest)].slice(0, MAX_NAMES);
+    return counted([...done, ...open.map(({ read, rest }) => read + rest)]);
   }
 
   #valuesOf(
@@ -72,7 +82,8 @@ export class ShellNames {
     if (/^[@*]$/.test(name)) values = calls.flat();
     else if (/^[1-9]$/.test(name)) values = calls.flatMap((args) => args[Number(name) - 1] ?? []);
     const isAlways = values.length > 0 && values.length >= calls.length;
-    return standard === undefined || isAlways ? values : [...values, standard];
+    const all = standard === undefined || isAlways ? values : [...values, standard];
+    return [...new Set(all)];
   }
 }
 

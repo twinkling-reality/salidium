@@ -1,5 +1,57 @@
 import { describe, expect, it } from 'vitest';
+import { isCredentialDumpCommand, SUPPRESSED } from './sensitivePaths.ts';
 import { withoutSensitiveWrites } from './sensitiveWrites.ts';
+
+describe('a sensitive file behind many others', () => {
+  const VALUE = 'quiet-heron-7f3k';
+  const files = (count: number) => Array.from({ length: count }, (_, i) => `src/a${i}.ts`);
+  const loop = (name: string, words: string[], body: string) =>
+    `for ${name} in ${words.join(' ')}; do ${body}; done`;
+
+  it.each([
+    [
+      'in a function that reads a pipe',
+      (count: number) =>
+        `write() { cat > "$1"; }\n${files(count)
+          .map((file) => `echo "plum" | write ${file}`)
+          .join('\n')}\necho "ROUTE=${VALUE}" | write .env`,
+    ],
+    [
+      'in a function that is given the value',
+      (count: number) =>
+        `write() { echo "$2" > "$1"; }\n${files(count)
+          .map((file) => `write ${file} "plum"`)
+          .join('\n')}\nwrite .env "ROUTE=${VALUE}"`,
+    ],
+    [
+      'in a loop',
+      (count: number) =>
+        `echo plum\n${loop('f', [...files(count), '.env'], `echo "ROUTE=${VALUE}" >> $f`)}`,
+    ],
+    [
+      'in a list',
+      (count: number) =>
+        `echo plum\nALL=(${files(count).join(' ')} .env)\nfor f in "\${ALL[@]}"; do echo "ROUTE=${VALUE}" >> "$f"; done`,
+    ],
+  ])('is found %s', (_name, command) => {
+    for (const count of [59, 60, 61, 1000]) {
+      const kept = withoutSensitiveWrites(command(count));
+      expect(kept).not.toContain(VALUE);
+      expect(kept.match(/plum/g)).toEqual(command(count).match(/plum/g));
+    }
+  });
+
+  it('is found among the braces of one word', () => {
+    expect(isCredentialDumpCommand(`cat {${[...files(200), '.env'].join(',')}}`)).toBe(true);
+    expect(isCredentialDumpCommand(`cat {${files(200).join(',')}}`)).toBe(false);
+  });
+
+  it('counts as there where a word stands for more than is read', () => {
+    const deep = (names: string[]) =>
+      loop('a', files(30), loop('b', files(30), loop('c', names, `echo "${VALUE}" > $a/$b/$c`)));
+    expect(withoutSensitiveWrites(deep([...files(30), '.env']))).toBe(SUPPRESSED);
+  });
+});
 
 describe('a value goes where it gets into the sensitive file', () => {
   it.each([
