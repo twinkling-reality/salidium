@@ -290,6 +290,31 @@ describe('a session in a command', () => {
       },
     );
 
+    it('is forgotten to the end also while Salidium runs', async () => {
+      const full = vi.spyOn(SqliteStore.prototype, 'eraseForgotten').mockImplementation(() => {
+        throw new Error('database or disk is full');
+      });
+      const daemon = await startDaemon({
+        home,
+        userHome: home,
+        port: 0,
+        providers: [],
+        gitEnrichment: false,
+        historyDays: 0,
+        logLevel: 'silent',
+      });
+      try {
+        await expect.poll(() => full.mock.calls.length).toBeGreaterThan(0);
+        full.mockRestore();
+        expect(recorded(MENU)).toBeGreaterThan(0);
+        expect(await runForgetCommand('bbbb3333', true), output).toBe(0);
+        expect(output).toContain(`Forgot the rest of ${MENU}`);
+        expect(recorded(MENU)).toBe(0);
+      } finally {
+        await daemon.stop();
+      }
+    });
+
     it('is not touched by a name that fits nothing', async () => {
       expect(await runForgetCommand('menu', true)).toBe(1);
       expect(recorded(MENU)).toBeGreaterThan(0);
