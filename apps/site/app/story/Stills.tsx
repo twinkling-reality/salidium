@@ -51,9 +51,11 @@ function FileName({ file }: { file: ChangedFile }) {
 }
 
 /** The lines of a file as they are read, with their marks. */
-function Code({ lines }: { lines: readonly string[] }) {
+function Code({ lines, name }: { lines: readonly string[]; name: string }) {
   return (
-    <pre className="still-code">
+    // On a phone the long lines scroll, so the keyboard has to reach them.
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+    <pre className="still-code" role="region" aria-label={name} tabIndex={0}>
       {lines.map((line, n) => {
         const text = line.slice(1).trimStart();
         return (
@@ -78,6 +80,7 @@ function FilesPicture() {
       <div className="still-page">
         <FileName file={service} />
         <Code
+          name={`Changes in ${service.name}`}
           lines={service.lines.slice(first - 1, lineOf("idempotencyKey: chargeKey") + 3)}
         />
       </div>
@@ -104,6 +107,7 @@ function ChargePicture() {
       </ul>
       <div className="still-card">
         <Code
+          name="The charge with its key"
           lines={service.lines
             .slice(key - 1, key + 2)
             .map((line, n) => `${n === 1 ? "+" : " "} ${line.slice(5)}`)}
