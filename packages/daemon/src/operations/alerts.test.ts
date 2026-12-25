@@ -124,7 +124,9 @@ describe('local alert policy transitions', () => {
 
     // A tenth of it is not worth a pause.
     const full = await sizeNotice(dir, total * 11);
-    expect(full).toMatch(/keeps the last 90 days from now on: npx salidium retention 90$/);
+    expect(full).toMatch(
+      /deletes every unpinned session without activity in the last 90 days, now and from then on, and cannot be undone: npx salidium retention 90$/,
+    );
     const limited = await sizeNotice(dir, total * 11, { retention: 90 });
     expect(limited).toMatch(/kept for 90 days\. .*npx salidium storage composition$/);
 
