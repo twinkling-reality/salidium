@@ -48,6 +48,7 @@ const SENSITIVE_NAMES = [
   '.gnupg/pubring.kbx',
   '.config/gcloud/application_default_credentials.json',
   '.kube/config',
+  '.git/config',
   '.docker/config.json',
   'service-account-prod.json',
   '.claude/settings.local.json',
@@ -1161,5 +1162,45 @@ describe('what another agent is refused to read', () => {
     expect(isRefusedRead('home/.ssh/deploy')).toBe(true);
     expect(isRefusedRead('id_r\u017fa')).toBe(true);
     expect(isRefusedRead(`${'a/'.repeat(3_000)}b.ts`)).toBe(true);
+  });
+});
+
+describe('.git/config, where the address of a remote can hold a token', () => {
+  it.each([
+    'cat .git/config',
+    'grep url .git/config',
+    'cd .git && cat config',
+    'cat .git/c*',
+    'git -C app status; cat app/.git/config',
+  ])('%s prints it', (command) => {
+    expect(isCredentialDumpCommand(command)).toBe(true);
+  });
+
+  it.each([
+    'cat .gitignore',
+    'cat .gitattributes .gitmodules',
+    'ls -la .git*',
+    'ls -l .git/config',
+    'git config --get user.name',
+    'git config --list',
+    'git remote -v',
+    'git diff -- .gitignore',
+    'grep -rn x .',
+    'grep -rn x .git',
+    'cat .git/HEAD .git/packed-refs',
+    'cat .github/workflows/ci.yml',
+    'cat .github/*',
+    'cat src/config',
+    'find . -path ./.git -prune -o -name config -print',
+    'rg -n x --hidden -g "!.git/*" .',
+  ])('%s does not', (command) => {
+    expect(isCredentialDumpCommand(command)).toBe(false);
+  });
+
+  it('keeps what git itself is told', () => {
+    const command =
+      'git config user.name "Ada" && git remote set-url origin https://a.example/b.git';
+    expect(withoutSensitiveWrites(command)).toBe(command);
+    expect(withoutSensitiveWrites('echo "url = mango" >> .git/config')).not.toContain('mango');
   });
 });

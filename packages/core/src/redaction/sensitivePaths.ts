@@ -46,6 +46,8 @@ const SENSITIVE_PATTERNS: RegExp[] = [
   /(^|\/)\.gnupg\//,
   /(^|\/)\.config\/gcloud\//,
   /(^|\/)\.kube\/config$/,
+  // The address of a remote can hold a token.
+  /(^|\/)\.git\/config$/,
   /(^|\/)\.docker\/config\.json$/,
   /(^|\/)service-account[\w.-]*\.json$/i,
   /(^|\/)\.claude\/settings(\.local)?\.json$/,
@@ -1387,6 +1389,7 @@ const SENSITIVE_GLOBS: Array<{ segments: string[]; stem: RegExp }> = [
   { segments: ['.gnupg', '*'], stem: stem('gnupg') },
   { segments: ['.config', 'gcloud', '*'], stem: stem('gcloud') },
   { segments: ['.kube', 'config'], stem: stem('kube') },
+  { segments: ['.git', 'config'], stem: stem('.git') },
   { segments: ['.docker', 'config.json'], stem: stem('docker') },
   { segments: ['service-account*.json'], stem: stem('service') },
   { segments: ['.claude', 'settings.json'], stem: stem('claude') },

@@ -348,7 +348,8 @@ or scheme-less URI (including one under a `uri`, `url` or `href` argument) whose
 cannot be decoded counts as sensitive; in a native path or a web address a `%` that is not a
 valid escape is literal. A name that ends in `.env` (`prod.env`) counts like `.env` itself, and
 `.dev.vars` too; `process.env`, `import.meta.env` and the like are what code calls its variables and
-do not.
+do not. `.git/config` counts because the address of a remote can hold a token; what `git remote -v`
+and `git config --list` print goes through the text redaction only.
 
 Shell arguments are not percent-decoded, since a shell passes them through as written. A command
 counts as printing a sensitive file when a reader is given it as a file: directly, through a prefix
