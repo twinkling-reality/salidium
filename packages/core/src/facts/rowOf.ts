@@ -166,6 +166,8 @@ function rowWith(page: SessionPage, cutOff: Cut): SessionRow {
   const [run] = facts.runs;
   const [started] = facts.started;
   const [apart] = facts.apart;
+  const { files: beyond = 0, own = [] } = files.outside ?? {};
+  const others = beyond - own.reduce((sum, one) => sum + one.files, 0);
   const line = (text: string) => cutOff(oneLine(text));
   return {
     v: ROW_VERSION,
@@ -198,7 +200,7 @@ function rowWith(page: SessionPage, cutOff: Cut): SessionRow {
     ...(!run && !started && apart ? { apart } : {}),
     ...lateIn(page),
     ...mayBeLate(page),
-    ...(files.outside && !files.sum.files ? { outside: files.outside.files } : {}),
+    ...(others && !files.sum.files ? { outside: others } : {}),
     ...(last ? heardIn(last, cutOff) : {}),
   };
 }

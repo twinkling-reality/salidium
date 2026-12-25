@@ -5,6 +5,7 @@ import type {
   Facts,
   FileChange,
   FileSum,
+  Files,
   OtherChange,
   Run,
   RunFolder,
@@ -768,8 +769,8 @@ export interface Work {
   shared: FileState[];
   /** The paths of all that this session changed, or of which that is not sure. */
   own: Set<string>;
-  /** Changed outside of the project, `scratch` of them in folders for temporary files. */
-  beyond: { files: number; scratch: number; paths: string[] };
+  /** Changed outside of the project. */
+  beyond: NonNullable<Files['outside']>;
   /** Commands and tools that may have written more, as the page names them. With a path: that file. */
   unread: Array<
     Pick<UnreadChange, 'what' | 'callId' | 'path' | 'place' | 'at' | 'seq'> & { tool?: true }
@@ -884,6 +885,13 @@ function writerOf(
   return `${start.trimEnd()} … ${end.trimStart()}`;
 }
 
+/** Where the programs keep their own files. Copies of projects lie there too. */
+const PROGRAMS: ReadonlyArray<[program: string, of: RegExp]> = [
+  ['claude-code', /^(?:\/(?:Users|home)\/[^/]+|\/root|~)\/\.claude(?:\.json$|\/(?!worktrees\/))/],
+  ['codex', /^(?:\/(?:Users|home)\/[^/]+|\/root|~)\/\.codex\/(?!worktrees\/)/],
+];
+const programOf = ({ path }: FileState) => PROGRAMS.find(([, of]) => of.test(path))?.[0];
+
 export function workOf(state: RunState, told: Told): Work {
   const scratch = scratchFiles(state);
   const root = state.worktree?.root ?? state.repoRoot ?? state.cwd;
@@ -893,6 +901,10 @@ export function workOf(state: RunState, told: Told): Work {
   const kept = all.filter((file) => isInside(file) && !scratch.has(file.path));
   const sure = kept.filter((file) => !file.inferred);
   const beyond = all.filter((file) => !isInside(file) && !file.inferred);
+  const own = PROGRAMS.flatMap(([program]) => {
+    const files = beyond.filter((file) => programOf(file) === program).length;
+    return files ? [{ program, files }] : [];
+  });
   const unread = (state.unreadChanges ?? []).map((one) => ({
     ...one,
     what: writerOf(state, one, told),
@@ -918,7 +930,8 @@ export function workOf(state: RunState, told: Told): Work {
     shared: kept.filter((file) => file.shared),
     beyond: {
       files: beyond.length,
-      scratch: beyond.filter((file) => scratch.has(file.path)).length,
+      scratch: beyond.filter((file) => scratch.has(file.path) && !programOf(file)).length,
+      ...(own.length ? { own } : {}),
       paths: beyond.map((file) => file.path),
     },
     unread: [...unread, ...unseen],

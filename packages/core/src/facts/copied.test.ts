@@ -344,6 +344,38 @@ describe('what was recorded', () => {
     );
   });
 
+  it('names what a program that runs agents wrote for itself as its own files', () => {
+    const [plan, memory] = ['/Users/ada/.claude/plans/a.md', '/Users/ada/.claude/projects/x/b.md'];
+    const of = (...paths: string[]) => {
+      const { page, row } = sessionFrom((b) => [
+        b.turnStarted('Do it'),
+        ...paths.map((path, at) => {
+          const change = { path, change: 'add' as const, applied: true };
+          return b.toolCompleted(`e${at}`, 'Write', {
+            kind: 'fileChanges',
+            changes: [{ ...change, linesAdded: 1, linesRemoved: 0 }],
+          });
+        }),
+      ]);
+      return [say.outside(page.files), row.outside, page.files.outside?.paths];
+    };
+    expect(of(plan)).toEqual(['1 file of Claude Code', undefined, [plan]]);
+    const [settings, other] = ['/home/ada/.codex/config.toml', '/repo/shared/b.ts'];
+    expect(of(memory, plan, settings, '/tmp/c.ts', other)).toEqual([
+      '2 files of Claude Code, 1 file of Codex and 2 files outside the project, 1 of them in temporary folders',
+      2,
+      [memory, plan, settings, '/tmp/c.ts', other],
+    ]);
+    expect(of(`/Users/ada/.claude.json`, '/tmp/c.ts')).toEqual([
+      '1 file of Claude Code and 1 file outside the project, in temporary folders',
+      1,
+      ['/Users/ada/.claude.json', '/tmp/c.ts'],
+    ]);
+    // A copy of the project lies there too, and settings of the project lie in the project.
+    expect(of('/Users/ada/.codex/worktrees/1a2b/app/a.ts')[0]).toBe('1 file outside the project');
+    expect(of('/repo/app/.claude/settings.json')[0]).toBeUndefined();
+  });
+
   it('starts with the time of the record and ends with the program and its model', () => {
     const { page } = examplePages.passed;
     const lines = recordedLines(say, page);

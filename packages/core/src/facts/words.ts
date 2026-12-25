@@ -1096,9 +1096,16 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       yours && s('You changed the agent’s edit before you allowed it.'),
     outside({ outside }: Files) {
       if (!outside) return undefined;
-      const { files, scratch } = outside;
+      const { files, scratch, own = [] } = outside;
+      const left = files - own.reduce((sum, one) => sum + one.files, 0);
+      const where = scratch
+        ? `, ${scratch === left ? '' : `${num(scratch)} of them `}in temporary folders`
+        : '';
       return s(
-        `${many(files, 'file')} outside the project${scratch ? `, ${scratch === files ? '' : `${scratch} of them `}in temporary folders` : ''}`,
+        both([
+          ...own.map((one) => `${many(one.files, 'file')} of ${programName(one.program)}`),
+          ...(left ? [`${many(left, 'file')} outside the project${where}`] : []),
+        ]),
       );
     },
     noLines({ hunks, made, inRecord }: ChangedFile) {
