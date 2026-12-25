@@ -270,7 +270,9 @@ export class HistoryCleaning {
     const saved = store.historyCleaning();
     const now = new Date(this.opts.now()).toISOString();
     const fresh = freshRecord(this.opts.redactionVersion);
-    if (saved?.redactionVersion !== this.opts.redactionVersion) return { ...fresh, ownUntil: now };
+    if (saved?.redactionVersion !== this.opts.redactionVersion)
+      // Older rules wrote nothing into a store without a session, and what comes now has these.
+      return { ...fresh, phase: store.sessionToClean('') ? 'sessions' : 'pages', ownUntil: now };
     const since = saved.ownUntil ?? '';
     const retry = saved.failed ?? [];
     if (saved.phase === 'done')
