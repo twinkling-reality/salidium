@@ -430,6 +430,44 @@ test('Archive goes on to the next session, and the line after it takes it back',
   await expect.poll(() => sent).toEqual([`PUT ${id}`, `DELETE ${id}`]);
 });
 
+test('every stop of the keyboard has a frame', async ({ page, daemon }) => {
+  const table = '| Path | Prices |\n| --- | --- |\n| src/cart.ts | 12 |\n| src/invoice.ts | 3 |';
+  const wide = changed(numbers, {
+    turns: numbers.page.turns.map((turn) => ({
+      ...turn,
+      answer: { at: turn.answer?.at ?? '', text: `These are the places.\n\n${table}` },
+    })),
+  });
+  await answerWith(page, daemon, [failed, wide]);
+  /** What has the keyboard, and whether a frame shows it. */
+  const stop = () =>
+    page.evaluate(() => {
+      const at = document.activeElement;
+      if (!at || at === document.body) return undefined;
+      const { outlineStyle, outlineWidth } = getComputedStyle(at);
+      const framed = outlineStyle !== 'none' && Number.parseFloat(outlineWidth) > 0;
+      return { framed, name: `${at.tagName} ${at.className} ${at.textContent?.slice(0, 40)}` };
+    });
+  for (const { page: one } of [failed, wide]) {
+    await openAddress(page, pageAddress(daemon, one.id));
+    await expect(main(page)).toContainText(say.recorded(one));
+    await page.keyboard.press('a');
+    await page.locator('.sp-skip').focus();
+    const seen: string[] = [];
+    const bare: string[] = [];
+    for (let n = 0; n < 150; n += 1) {
+      const at = await stop();
+      if (!at) break;
+      seen.push(at.name);
+      if (!at.framed) bare.push(at.name);
+      await page.keyboard.press('Tab');
+    }
+    expect(bare).toEqual([]);
+    expect(seen.length).toBeGreaterThan(8);
+    expect(seen.some((name) => name.startsWith('SECTION'))).toBe(one.id === wide.page.id);
+  }
+});
+
 test('Archive takes nobody along who went somewhere else in the meantime', async ({
   page,
   daemon,
