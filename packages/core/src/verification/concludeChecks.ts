@@ -11,8 +11,10 @@ import {
   either,
   type Fits,
   type Hider,
+  loopsIn,
   NONE,
   NOWHERE,
+  noSigns,
   OK,
   onward,
   overLine,
@@ -70,7 +72,11 @@ export interface Open {
   /** In some run that fits it was left out. */
   skip: boolean;
   /** What keeps the exit code of the command from telling its result. */
-  why?: Hider;
+  why?: Hider | undefined;
+  /** The number with which it ended, if it failed. */
+  code?: number | undefined;
+  /** It runs again only until it passes. So its last run is its result, and it failed only if none passed. */
+  untilPassed?: true;
   /** Between which of the recorded lines it ran. */
   at: Places;
   /** When its last run began, on the clock of the walk. */
@@ -122,6 +128,10 @@ export const NOBODY: Failures = { someFailed: false, suspects: [] };
 const MAX_SUSPECTS = 8;
 /** With more statuses that a shell hands on at its end, they stay open. */
 const MAX_HANDED = 3;
+/** A loop of more steps is not one that tries something again. */
+const MAX_RETRY = 30;
+/** With more checks that are tried until they pass, each of their runs counts. */
+const MAX_RETRIED = 8;
 /** How often each step may be asked, on average. Loops in loops in loops would need more. */
 const ROUNDS = 40;
 
@@ -142,6 +152,17 @@ export function concludeChecks(
     const signs = readSigns(plan, steps, ending, trust, said);
     const found = follow(plan, ending, signs, budget);
     if (!found) continue;
+    for (const index of untilPassed(plan, budget)) {
+      const open = found.checks[index];
+      if (!open) continue;
+      open.untilPassed = true;
+      const fits = (changed: Partial<Signs>) =>
+        follow(plan, ending, { ...signs, ...changed }, budget) !== undefined;
+      open.fail &&= fits({ ends: new Map(signs.ends).set(index, 'bad') });
+      // No run comes past a step that prints a line which is not there.
+      const own = steps.filter(({ check }) => check === index).map((step) => [step, NONE] as const);
+      open.skip &&= fits({ prints: new Map([...signs.prints, ...own]) });
+    }
     if (budget.left < 0) return undefined;
     return {
       ...found,
@@ -151,6 +172,35 @@ export function concludeChecks(
     };
   }
   return undefined;
+}
+
+/** The checks that a loop begins again only until they pass. */
+function untilPassed(plan: CommandPlan, budget: Budget): number[] {
+  const out = new Set<number>();
+  for (const loop of loopsIn(plan.body)) {
+    const steps = [...stepsIn(loop)];
+    if (steps.length > MAX_RETRY) continue;
+    for (const { check } of steps)
+      if (check !== undefined && !canPassTwice(loop, steps, check, budget)) out.add(check);
+    if (out.size > MAX_RETRIED) return [];
+  }
+  return [...out];
+}
+
+function canPassTwice(body: Plan, steps: readonly Step[], check: number, budget: Budget): boolean {
+  // As if it printed a line each time, no other step printed one, and two were recorded.
+  const signs = noSigns('order');
+  signs.lines = [0, 1];
+  signs.ends = new Map([[check, 'ok']]);
+  for (const step of steps) {
+    if (step.check === check) signs.prints.set(step, all(ANYWHERE));
+    else if (step.tells) {
+      signs.prints.set(step, NONE);
+      signs.free.add(step);
+    }
+  }
+  const loop = { body, checks: [], works: [], handed: [] };
+  return follow(loop, { lines: [], complete: true }, signs, budget) !== undefined;
 }
 
 /** Which checks alone would explain that something failed. */
@@ -185,7 +235,7 @@ type Found = Pick<Conclusion, 'checks' | 'works'>;
 
 /** Walks through the command for each status that a shell can have handed on at its end. */
 function follow(
-  plan: CommandPlan,
+  plan: Pick<CommandPlan, 'body' | 'checks' | 'works' | 'handed'>,
   ending: Ending,
   signs: Signs,
   budget: Budget,
@@ -195,9 +245,11 @@ function follow(
     return !known || (known.ok && known.bad);
   });
   let worlds: Array<ReadonlyMap<number, Fits>> = [signs.statuses];
+  // What is handed on is how the command ended, so its number is that of the command.
+  const failed = { ...BAD, code: ending.code };
   if (handed.length <= MAX_HANDED)
     for (const id of handed)
-      worlds = worlds.flatMap((world) => [OK, BAD].map((fits) => new Map(world).set(id, fits)));
+      worlds = worlds.flatMap((world) => [OK, failed].map((fits) => new Map(world).set(id, fits)));
   let out: Found | undefined;
   for (const statuses of worlds) {
     const walk = new Walk(plan, signs, statuses, budget);
@@ -219,7 +271,12 @@ const join = <T extends Went>(a: T, b: T): T => ({
   fail: a.fail || b.fail,
   skip: a.skip || b.skip,
 });
-const joinCheck = (a: Open, b: Open): Open => ({ ...join(a, b), at: union(a.at, b.at) });
+const joinCheck = (a: Open, b: Open): Open => ({
+  ...join(a, b),
+  at: union(a.at, b.at),
+  // In a world in which it did not fail there is no number.
+  code: !a.fail ? b.code : !b.fail || a.code === b.code ? a.code : undefined,
+});
 const joinWork = (a: OpenWork, b: OpenWork): OpenWork => ({
   ...join(a, b),
   after: Math.max(a.after, b.after),
@@ -233,8 +290,6 @@ interface Exits {
   /** Behind the loop, and where its next round begins. */
   out: Places;
   next: Places;
-  /** The code of the command, where `exit 3` ends it. */
-  code?: number;
 }
 
 type LoopPlan = Extract<Plan, { is: 'loop' }>;
@@ -276,7 +331,7 @@ class Walk {
   private left = { shell: NONE, call: NONE, loop: NOWHERE };
 
   constructor(
-    { checks, works }: CommandPlan,
+    { checks, works }: Pick<CommandPlan, 'checks' | 'works'>,
     signs: Signs,
     statuses: ReadonlyMap<number, Fits>,
     budget: Budget,
@@ -296,8 +351,8 @@ class Walk {
     this.isStrict = strict;
     const last = this.isLoose ? ANYWHERE : behindLines(this.signs.lines.length);
     const end = both(all(last), ends === undefined ? all(ANYWHERE) : ends === 'ok' ? OK : BAD);
-    const exits = { shell: end, out: NOWHERE, next: NOWHERE, ...(code ? { code } : {}) };
-    const start = this.fitsFrom(plan, end, exits);
+    if (ends === 'bad') end.code = code;
+    const start = this.fitsFrom(plan, end, { shell: end, out: NOWHERE, next: NOWHERE });
     const begin = behindLines(0);
     if (!common(start.ok, begin)) return false;
     this.comesTo(plan, { ok: begin, bad: NOWHERE }, false);
@@ -361,13 +416,14 @@ class Walk {
         if (plan.how === 'break') return all(exits.out);
         if (plan.how === 'continue') return all(exits.next);
         const ways = this.leaves(plan, exits);
-        const goesOn = all(this.goesOn(plan, exits, behind));
-        return either(plan.code === 'last' ? ways : all(some(ways)), goesOn);
+        const goesOn = this.goesOn(plan, exits, behind);
+        const from = plan.code === 'last' ? ways : all(some(ways));
+        return goesOn ? either(from, all(goesOn)) : from;
       }
       case 'list':
         return this.listFrom(plan, plan.items, behind, exits);
       case 'not':
-        return this.fitsFrom(plan.body, { ...behind, ok: behind.bad, bad: behind.ok }, exits);
+        return this.fitsFrom(plan.body, swapped(behind), exits);
       case 'shell': {
         const shell = plan.loose ? all(some(behind), 'next-command') : behind;
         return this.fitsFrom(plan.body, shell, { shell, out: NOWHERE, next: NOWHERE });
@@ -399,12 +455,14 @@ class Walk {
     if (prints) {
       const next = both(all(beforeLine(some(behind))), prints);
       // With lines of other programs between them, it is reached from every line before.
-      const from = this.isLoose ? { ok: backward(next.ok), bad: backward(next.bad) } : next;
+      const from = this.isLoose
+        ? { ...next, ok: backward(next.ok), bad: backward(next.bad) }
+        : next;
       return this.signs.free.has(plan) ? either(from, all(some(behind))) : from;
     }
     if (plan.tells && this.signs.trust !== 'none') return all(backward(some(behind)));
     if (!asks) return all(some(behind));
-    const ways = asks.zero ? behind : { ok: behind.bad, bad: behind.ok };
+    const ways = asks.zero ? { ...behind, code: undefined } : swapped(behind);
     return asks.status === 'last' ? ways : all(some(both(ways, this.statusOf(asks.status))));
   }
 
@@ -420,6 +478,8 @@ class Walk {
         const isOther = mayFail.some((other) => other !== part);
         const ok = isOther ? some(behind) : behind.ok;
         own = { ...behind, ok: common(ok, at), bad: common(behind.bad, at) };
+        // The number is that of the last one that failed.
+        if (mayFail.at(-1) !== part) own.code = undefined;
       }
       // The last part runs in the shell itself in zsh, and in one of its own in bash.
       const inner =
@@ -464,14 +524,11 @@ class Walk {
 
   /** What fits when a shell or a function is left here, by the status it is left with. */
   private leaves(plan: Leave, exits: Exits): Fits {
-    const to = plan.how === 'return' && exits.call ? exits.call : exits.shell;
+    const to = this.isTop(plan, exits) ? exits.shell : (exits.call ?? exits.shell);
     const { code, number } = plan;
-    const isOther =
-      this.isTop(plan, exits) &&
-      exits.code !== undefined &&
-      number !== undefined &&
-      number !== exits.code;
     if (code === 'ok') return both(to, OK);
+    // `exit 3` is not how a command came to its end that ended with 1.
+    const isOther = to.code !== undefined && number !== undefined && number !== to.code;
     if (code === 'bad') return isOther ? NONE : both(to, BAD);
     return typeof code === 'string' ? to : both(to, this.statusOf(code));
   }
@@ -490,16 +547,17 @@ class Walk {
       const past = passed[i + 1] ?? NONE;
       let next = start;
       if (i < items.length - 1) {
-        if (joint === '&&')
-          next = { ok: start.ok, bad: past.bad, ...(past.why ? { why: past.why } : {}) };
-        else if (joint === '||') next = { ok: past.ok, bad: start.bad, why: 'fallback' };
-        else next = { ok: start.ok, bad: start.bad, why: 'next-command' };
+        if (joint === '&&') next = { ...past, ok: start.ok };
+        else if (joint === '||') next = { ...start, ok: past.ok, why: 'fallback' };
+        else next = { ...start, why: 'next-command' };
       }
       passed[i] = next;
       let own = next;
       if (joint === '&') own = all(next.ok, 'background');
-      else if (item.stops)
-        own = { ...next, bad: union(this.isStrict ? NOWHERE : next.bad, exits.shell.bad) };
+      else if (item.stops) {
+        const stopped = both(exits.shell, BAD);
+        own = { ...(this.isStrict ? stopped : either(stopped, next)), ok: next.ok, why: next.why };
+      }
       const begun = this.fitsFrom(item.plan, own, exits);
       start = joint === '&' ? all(some(begun)) : begun;
     }
@@ -541,8 +599,7 @@ class Walk {
       case 'list':
         return this.throughList(plan, plan.items, here, missed, exits);
       case 'not': {
-        const { ok, bad } = this.comesTo(plan.body, here, missed);
-        return { ok: bad, bad: ok };
+        return swapped(this.comesTo(plan.body, here, missed));
       }
       case 'shell':
         return this.within(['shell', 'call', 'loop'], behind, () =>
@@ -585,7 +642,7 @@ class Walk {
     const at = some(here);
     if (asks) {
       const ways = asks.status === 'last' ? here : both(all(at), this.statusOf(asks.status));
-      return both(behind, asks.zero ? ways : { ok: ways.bad, bad: ways.ok });
+      return both(behind, asks.zero ? ways : swapped(ways));
     }
     const prints = this.signs.prints.get(plan);
     let to = at;
@@ -603,6 +660,8 @@ class Walk {
     if (plan.work !== undefined && !isLate) this.noteWork(plan.work, ends, missed);
     const check = plan.check === undefined ? undefined : this.checks[plan.check];
     if (check) {
+      // Of several rounds that failed the number is only known when it was the same.
+      if (ends.bad) check.code = check.fail && check.code !== ends.code ? undefined : ends.code;
       note(check, ends, missed);
       check.why ??= behind.why;
       // What it prints comes after the line with which its script begins.
@@ -756,6 +815,9 @@ class Walk {
     return ends;
   }
 }
+
+/** For what ends well where its part does not: `! npm test`. */
+const swapped = ({ ok, bad, why }: Fits): Fits => ({ ok: bad, bad: ok, why });
 
 /** Takes in one more way that a check or a work can have gone. */
 function note(one: Went, ends: Fits, missed: Missed): void {

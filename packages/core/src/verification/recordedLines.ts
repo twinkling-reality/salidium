@@ -46,7 +46,9 @@ export interface Fits {
   ok: Places;
   bad: Places;
   /** The status of what stands here is lost behind it, by this. */
-  why?: Hider;
+  why?: Hider | undefined;
+  /** The number of a bad status, where the end of the command or a printed number tells it. */
+  code?: number | undefined;
 }
 
 /** What keeps the status of a check from being the end of its command. */
@@ -57,21 +59,20 @@ export const OK: Fits = { ok: ANYWHERE, bad: NOWHERE };
 export const BAD: Fits = { ok: NOWHERE, bad: ANYWHERE };
 /** The places of both, whatever the status is. */
 export const some = ({ ok, bad }: Fits) => union(ok, bad);
+/** The places that stand in both. The rest is that of the first. */
 export const both = (a: Fits, b: Fits): Fits => ({
-  ...a,
   ok: common(a.ok, b.ok),
   bad: common(a.bad, b.bad),
+  why: a.why,
+  code: a.code ?? b.code,
 });
 export const either = (a: Fits, b: Fits): Fits => ({
   ok: union(a.ok, b.ok),
   bad: union(a.bad, b.bad),
+  code: a.code === b.code ? a.code : undefined,
 });
 /** The same places with either status. */
-export const all = (at: Places, why?: Hider): Fits => ({
-  ok: at,
-  bad: at,
-  ...(why ? { why } : {}),
-});
+export const all = (at: Places, why?: Hider): Fits => ({ ok: at, bad: at, why });
 
 /**
  * How far the lines are believed. Order: each stands where the steps put it. Words: another program
@@ -107,6 +108,16 @@ export interface Signs {
   trust: Trust;
 }
 
+export const noSigns = (trust: Trust): Signs => ({
+  well: new Set(),
+  prints: new Map(),
+  free: new Set(),
+  statuses: new Map(),
+  ends: new Map(),
+  lines: [],
+  trust,
+});
+
 /** With more of these lines, or of steps that print one, the end alone counts. */
 const MAX_LINES = 30;
 const MAX_FORMS = 100;
@@ -128,15 +139,8 @@ export function readSigns(
   trust: Trust,
   said: ReadonlyMap<number, Said>,
 ): Signs {
-  const signs: Signs = {
-    ends: new Map([...said].flatMap(([index, { end }]) => (end ? [[index, end]] : []))),
-    well: new Set(),
-    prints: new Map(),
-    free: new Set(),
-    statuses: new Map(),
-    lines: [],
-    trust,
-  };
+  const signs = noSigns(trust);
+  signs.ends = new Map([...said].flatMap(([index, { end }]) => (end ? [[index, end]] : [])));
   if (trust === 'none') return signs;
   const nothing = () => readSigns(plan, steps, { lines, complete }, 'none', said);
   if (complete) signs.well = withoutComplaint(plan, steps, lines);
@@ -188,21 +192,22 @@ export function readSigns(
 
   signs.lines = [...printed.keys()].sort((a, b) => a - b);
   if (signs.lines.length > MAX_LINES) return nothing();
+  /** Adds one more way to those that are known. */
+  const addTo = <K>(known: Map<K, Fits>, key: K, fits: Fits) => {
+    const before = known.get(key);
+    known.set(key, before && some(before) ? either(before, fits) : fits);
+  };
   for (const [index, at] of signs.lines.entries())
     for (const { steps: group, number } of printed.get(at) ?? []) {
       const here = behindLines(index);
       for (const step of group) {
         const status = step.says?.status;
         const kept = typeof status === 'object' ? ('of' in status ? status.of : status.kept) : -1;
-        const isLast = status === 'last' && number !== undefined;
-        const fits = isLast ? both(all(here), number === 0 ? OK : BAD) : all(here);
-        signs.prints.set(step, either(signs.prints.get(step) ?? NONE, fits));
+        const shown =
+          number === undefined ? undefined : number === 0 ? OK : { ...BAD, code: number };
+        addTo(signs.prints, step, status === 'last' && shown ? both(all(here), shown) : all(here));
         // One step with these words, or the same number each time.
-        if (kept >= 0 && number !== undefined)
-          signs.statuses.set(
-            kept,
-            either(signs.statuses.get(kept) ?? NONE, number === 0 ? OK : BAD),
-          );
+        if (kept >= 0 && shown) addTo(signs.statuses, kept, shown);
       }
     }
   return signs;
@@ -258,6 +263,12 @@ function ranNoScript(form: string, lines: readonly string[]): boolean {
 export function* stepsIn(plan: Plan): Generator<Step> {
   if (plan.is === 'step') yield plan;
   else for (const part of partsOf(plan)) yield* stepsIn(part);
+}
+
+/** The loops of a plan that stand in no other loop. */
+export function* loopsIn(plan: Plan): Generator<Plan> {
+  if (plan.is === 'loop') yield plan;
+  else for (const part of partsOf(plan)) yield* loopsIn(part);
 }
 
 function partsOf(plan: Plan): Plan[] {

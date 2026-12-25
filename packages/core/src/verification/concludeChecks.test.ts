@@ -12,6 +12,7 @@ import type { Said } from './recordedLines.ts';
  *
  * A record: how the command ended, what it printed, and what follows for each check. Where the walk
  * says less than the runs show, the last words are what happened in all runs that left this record.
+ * Of a check that a loop tries until it passes, that is what its last run did.
  */
 type Recorded = readonly [end: number, output: string, says: string, was?: string];
 type Command = readonly [command: string, ...records: Recorded[]];
@@ -86,16 +87,30 @@ const IN_BOTH: readonly Command[] = [
     'for p in api src; do npx tsc --noEmit || break; done; echo END',
     [0, 'END', 'passed or failed'],
   ],
+  ['for i in 1 2 3; do npx tsc --noEmit && break; done', [0, '', 'passed'], [1, '', 'failed']],
   [
-    'for i in 1 2 3; do npx tsc --noEmit && break; done',
-    [0, '', 'passed or failed'],
+    'for i in 1 2; do npx tsc --noEmit && break; echo again; done',
+    [0, '', 'passed'],
+    // The walk does not count the rounds.
+    [0, 'again', 'passed or failed', 'passed'],
+    [0, 'again\nagain', 'passed or failed', 'failed'],
+  ],
+  [
+    'for i in 1 2; do if npx tsc --noEmit; then echo GOOD; break; fi; done',
+    [0, 'GOOD', 'passed'],
+    [0, '', 'failed'],
+  ],
+  [
+    'for i in 1 2; do npx tsc --noEmit && npx eslint . && break; done',
+    [0, '', 'passed or failed, passed'],
+    [1, '', 'passed or failed, failed or left out'],
+  ],
+  [
+    'for i in 1 2; do npx tsc --noEmit && exit 0; done; exit 1',
+    [0, '', 'passed'],
     [1, '', 'failed'],
   ],
-  [
-    'until npx tsc --noEmit; do echo again; done',
-    [0, '', 'passed'],
-    [0, 'again', 'passed or failed'],
-  ],
+  ['until npx tsc --noEmit; do echo again; done', [0, '', 'passed'], [0, 'again', 'passed']],
   ["trap 'echo BYE' EXIT; npx tsc --noEmit", [0, 'BYE', 'passed'], [1, 'BYE', 'failed']],
   ['npx tsc --noEmit & npx eslint .; wait', [0, '', 'passed or failed, passed or failed']],
   [
@@ -190,11 +205,7 @@ const IN_BOTH: readonly Command[] = [
     [1, '', 'passed, failed'],
     [1, 'FAILED', 'failed, failed'],
   ],
-  [
-    'while ! npx tsc --noEmit; do echo again; done',
-    [0, '', 'passed'],
-    [0, 'again', 'passed or failed'],
-  ],
+  ['while ! npx tsc --noEmit; do echo again; done', [0, '', 'passed'], [0, 'again', 'passed']],
   [
     'npx tsc --noEmit && npx eslint . && echo ALL || echo SOME',
     [0, 'ALL', 'passed, passed'],
@@ -353,6 +364,45 @@ describe('what follows for the checks of a command that really ran', () => {
           for (const way of one.split(' or '))
             expect(said?.[index]?.split(' or '), command).toContain(way);
       }
+  });
+});
+
+describe('the number with which a check failed', () => {
+  const codesOf = (command: string, end: number, output: string) => {
+    const lines = output.split('\n');
+    const ends = end === 0 ? ('ok' as const) : ('bad' as const);
+    const ending = { ends, ...(end ? { code: end } : {}), lines, complete: true };
+    return concludeChecks(planCommand(command, '/repo/shop'), ending)?.checks.map(
+      ({ code }) => code,
+    );
+  };
+
+  it('is that of the command, or one that the command printed', () => {
+    const [check, lint] = ['npx tsc --noEmit', 'npx eslint .'];
+    expect(codesOf(`${check} && ${lint}`, 2, '')).toEqual([2, 2]);
+    expect(codesOf(`${check}; ${lint}`, 2, '')).toEqual([undefined, 2]);
+    expect(codesOf(`(cd api && ${check})`, 2, '')).toEqual([2]);
+    expect(codesOf(`${check}; echo "exit $?"`, 0, 'exit 143')).toEqual([143]);
+    expect(codesOf(`${check} || echo "exit $?"`, 0, 'exit 2')).toEqual([2]);
+    expect(codesOf(`${check}; code=$?; ls; echo "types $code"`, 0, 'src\ntypes 2')).toEqual([2]);
+    expect(codesOf(`${check}; code=$?; ls; exit $code`, 2, 'src')).toEqual([2]);
+    expect(codesOf(`${check}; exit $?`, 2, '')).toEqual([2]);
+    expect(codesOf(`set -o pipefail; ${check} | tail -5; echo "exit $?"`, 0, 'exit 2')).toEqual([
+      2,
+    ]);
+    // Of a pipe it is that of the last part that failed.
+    expect(codesOf(`set -o pipefail; ${check} | ${lint}`, 2, '')).toEqual([undefined, 2]);
+  });
+
+  it('is not known where the shell made another of it', () => {
+    const check = 'npx tsc --noEmit';
+    expect(codesOf(`! ${check}`, 0, '')).toEqual([undefined]);
+    expect(codesOf(`${check} || exit 3`, 3, '')).toEqual([undefined]);
+    expect(codesOf(`${check}; [ $? -eq 0 ]`, 1, '')).toEqual([undefined]);
+    expect(codesOf(`${check} | tail -5; echo "exit $?"`, 0, 'exit 0')).toEqual([undefined]);
+    const loop = `for i in 1 2; do ${check}; echo "exit $?"; done`;
+    expect(codesOf(loop, 0, 'exit 1\nexit 1')).toEqual([1]);
+    expect(codesOf(loop, 0, 'exit 1\nexit 143')).toEqual([undefined]);
   });
 });
 
