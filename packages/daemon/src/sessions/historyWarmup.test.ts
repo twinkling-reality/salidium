@@ -9,9 +9,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Logger } from '../logging/logger.ts';
 import type { SalidiumStore } from '../storage/salidiumStore.ts';
 import { createSqliteStore } from '../storage/sqliteStore.ts';
-import { HistoryWarmup } from './historyWarmup.ts';
+import { type Derived, HistoryWarmup } from './historyWarmup.ts';
 import { SessionPages } from './sessionPage.ts';
 import { SessionRegistry } from './sessionRegistry.ts';
+import { WordKeeper } from './wordKeeper.ts';
 
 const OLD = '1.0.0-old';
 const quiet = { debug() {}, info() {}, warn() {}, error() {} } as unknown as Logger;
@@ -328,7 +329,7 @@ describe('session history warm-up and live sessions', () => {
   });
 });
 
-describe('the rows of the session list', () => {
+describe('the rows of the session list and the words for the search', () => {
   const NOW = Date.parse('2026-09-21T10:00:00.000Z');
   const ALL = ['newest', 'recent', 'old', 'oldest'].map((name) => `claude-code:${name}`);
 
@@ -342,23 +343,36 @@ describe('the rows of the session list', () => {
     before?.(store);
     const registry = new SessionRegistry(store, { now: () => NOW });
     const pages = new SessionPages(registry, { now: () => NOW });
+    const words = new WordKeeper(registry);
+    const row: Derived = { make: (state) => pages.renewRow(state) };
     const make = (more: Parameters<typeof warmup>[1] = {}) =>
-      warmup(store, { now: () => NOW, makeRow: (state) => pages.renewRow(state), ...more });
-    return { store, registry, pages, make };
+      warmup(store, {
+        now: () => NOW,
+        row,
+        words: { make: (state) => void words.write(state) },
+        ...more,
+      });
+    return { store, registry, pages, words, make };
   }
   const withRow = (store: SalidiumStore) =>
     ALL.filter((id) => store.pages.row(id)?.v === ROW_VERSION);
+  /** Those whose words know all of their entries. */
+  const withWords = (store: SalidiumStore) =>
+    ALL.filter((id) => store.pages.words(id)?.seq === store.latestSeq(id));
 
   it('come first for the last 14 days, and for all others when the work begins again', async () => {
     const { store, make } = seeded();
     const w = make();
     await w.startRecent();
     expect(withRow(store)).toEqual(ALL.slice(0, 2));
+    expect(withWords(store)).toEqual(ALL.slice(0, 2));
     expect(store.countSessionsNeedingReplay?.(REDUCER_VERSION)).toBe(2);
     expect(w.progress()).toMatchObject({ updated: 2, total: 4 });
     w.start();
     await w.settled();
     expect(withRow(store)).toEqual(ALL);
+    expect(withWords(store)).toEqual(ALL);
+    expect(store.pages.words(ALL[3] ?? '')?.words).toContain('pnpm vitest run');
     expect(w.progress()).toBeNull();
     const { json, seq } = store.pages.row(ALL[0] ?? '') ?? {};
     expect(seq).toBe(store.latestSeq(ALL[0] ?? ''));
@@ -377,13 +391,16 @@ describe('the rows of the session list', () => {
         if (paused > 0) time += 10 * 60_000;
         return paused-- > 0;
       },
-      makeRow: ({ sessionId, latestSeq }) => {
-        time += 61_000;
-        store.pages.writeRow(sessionId, { v: ROW_VERSION, seq: latestSeq, json: '{}' });
+      row: {
+        make: ({ sessionId, latestSeq }) => {
+          time += 61_000;
+          store.pages.writeRow(sessionId, { v: ROW_VERSION, seq: latestSeq, json: '{}' });
+        },
       },
     });
     await w.startRecent();
     expect(withRow(store)).toEqual(ALL.slice(0, 1));
+    expect(withWords(store)).toEqual(ALL.slice(0, 1));
     store.close();
   });
 
@@ -397,10 +414,13 @@ describe('the rows of the session list', () => {
       store.pages.writeRow(id, { v: ROW_VERSION + 1, seq: store.latestSeq(id), json: '{}' });
     const read = vi.spyOn(store, 'eventsAfter');
     const said = vi.spyOn(store.pages, 'said');
+    const wrote = vi.spyOn(store.pages, 'writeWords');
     const again = make();
     again.start();
     await again.settled();
     expect(ALL.map((id) => store.pages.row(id))).toEqual(rows);
+    // The words are as they were, so nobody writes them again.
+    expect(wrote).not.toHaveBeenCalled();
     expect(read).not.toHaveBeenCalled();
     // What was asked, said and called, once for each.
     expect(said).toHaveBeenCalledTimes(ALL.length);
@@ -425,13 +445,21 @@ describe('the rows of the session list', () => {
     again.start();
     await again.settled();
     expect(store.pages.row(id)?.seq).toBe(seq);
+    expect(store.pages.words(id)).toMatchObject({
+      seq,
+      words: expect.stringContaining('One more thing'),
+    });
     expect(JSON.parse(store.pages.row(id)?.json ?? '{}')).toMatchObject({ requests: 2 });
-    expect(read.mock.calls).toEqual([[id, seq - 1]]);
+    // Once for the row and once for the words.
+    expect(read.mock.calls).toEqual([
+      [id, seq - 1],
+      [id, seq - 1],
+    ]);
     store.close();
   });
 
   it('come one at a time, and never together with the renewal of a session', async () => {
-    const { store, pages, make } = seeded();
+    const { store, pages, words, make } = seeded();
     const slices: string[][] = [[]];
     const note = (what: string) => slices.at(-1)?.push(what);
     const save = store.saveReplayedSession?.bind(store);
@@ -445,20 +473,34 @@ describe('the rows of the session list', () => {
       yieldToLoop: async () => {
         slices.push([]);
       },
-      makeRow: (state: Parameters<SessionPages['renewRow']>[0]) => {
-        note('row');
-        pages.renewRow(state);
+      row: {
+        make: (state) => {
+          note('row');
+          pages.renewRow(state);
+        },
       },
-    };
+      words: {
+        make: (state) => {
+          note('words');
+          words.write(state);
+        },
+      },
+    } satisfies Parameters<typeof make>[0];
     const first = make(options);
     first.start();
     await first.settled();
-    for (const id of ALL) store.pages.writeRow(id, { v: ROW_VERSION + 1, seq: 99, json: '{}' });
+    for (const id of ALL) store.pages.dropDerived(id);
     const again = make(options);
     again.start();
     await again.settled();
     const work = slices.filter((slice) => slice.length > 0);
-    expect(work.flat().sort()).toEqual([...Array(8).fill('row'), ...Array(4).fill('save')]);
+    expect(work.flat().sort()).toEqual([
+      ...Array(8).fill('row'),
+      ...Array(4).fill('save'),
+      ...Array(8).fill('words'),
+    ]);
+    // The list is waited for more than the search.
+    expect(work.flat().slice(-8)).toEqual([...Array(4).fill('row'), ...Array(4).fill('words')]);
     expect(work.every((slice) => slice.length === 1)).toBe(true);
     store.close();
   });
@@ -469,34 +511,46 @@ describe('the rows of the session list', () => {
     const w = make({
       isLive: (id) => id === ALL[0],
       log: { ...quiet, warn: warned } as unknown as Logger,
-      makeRow: () => {
-        throw new Error('no row');
+      row: {
+        make: () => {
+          throw new Error('no row');
+        },
+      },
+      words: {
+        make: () => {
+          throw new Error('no words');
+        },
       },
       sessionsAtOnce: 1,
     });
     w.start();
     await w.settled();
     expect(withRow(store)).toEqual([]);
-    expect(warned).toHaveBeenCalledTimes(3);
+    expect(withWords(store)).toEqual([]);
+    expect(warned).toHaveBeenCalledTimes(6);
     store.close();
   });
 
-  it('are made by the pages for a session that somebody opened meanwhile', async () => {
-    const { store, registry, pages, make } = seeded();
+  it('are made in memory for a session that somebody opened meanwhile', async () => {
+    const { store, registry, pages, words, make } = seeded();
     const [, open = ''] = ALL;
     registry.get(open);
     pages.follow();
-    const handed = vi.fn((id: string) => pages.renewRowLater(id));
+    const row = vi.fn((id: string) => pages.renewRowLater(id));
+    const ofWords = vi.fn((id: string) => words.writeLater(id));
     const w = make({
       isLive: (id) => registry.peek(id) !== undefined,
-      makeLiveRow: handed,
+      row: { make: (state) => pages.renewRow(state), makeLive: row },
+      words: { make: (state) => void words.write(state), makeLive: ofWords },
       sessionsAtOnce: 1,
     });
     w.start();
     await w.settled();
-    expect(handed.mock.calls).toEqual([[open]]);
-    await expect.poll(() => withRow(store)).toEqual(ALL);
+    expect(row.mock.calls).toEqual([[open]]);
+    expect(ofWords.mock.calls).toEqual([[open]]);
+    await expect.poll(() => [withRow(store), withWords(store)]).toEqual([ALL, ALL]);
     pages.close();
+    words.close();
     registry.close();
     store.close();
   });
@@ -510,6 +564,7 @@ describe('the rows of the session list', () => {
       locked,
     );
     vi.spyOn(store.pages, 'writeRow').mockImplementationOnce(locked);
+    vi.spyOn(store.pages, 'writeWords').mockImplementationOnce(locked);
     const warned = vi.fn();
     const w = make({
       onUnreadable: (id) => registry.setUnreadable(id),
@@ -519,6 +574,7 @@ describe('the rows of the session list', () => {
     await w.settled();
     expect(store.countSessionsNeedingReplay?.(REDUCER_VERSION)).toBe(0);
     expect(withRow(store)).toEqual(ALL);
+    expect(withWords(store)).toEqual(ALL);
     expect(ALL.filter((id) => registry.isUnreadable(id))).toEqual([]);
     expect(warned).not.toHaveBeenCalled();
     store.close();

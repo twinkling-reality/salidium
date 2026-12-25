@@ -21,15 +21,23 @@ export interface HistoryWarmupProgress {
   reducerVersion: string;
 }
 
+/** What is made out of the state of a session and stored beside it. Without `make` it is not. */
+export interface Derived {
+  make?: (state: RunState) => void;
+  /** Has it made for a session that a coordinator holds, which is not read here. */
+  makeLive?: (sessionId: string) => void;
+}
+const DERIVED = ['row', 'words'] as const;
+
 export interface HistoryWarmupOptions {
   store: SalidiumStore;
   log: Logger;
   /** A session a coordinator holds is its own; the warm-up leaves it alone. */
   isLive: (sessionId: string) => boolean;
-  /** Makes the row of the list out of a state. Without it no rows are made. */
-  makeRow?: (state: RunState) => void;
-  /** Has the row made of a session that a coordinator holds, which is not read here. */
-  makeLiveRow?: (sessionId: string) => void;
+  /** The row of the list. */
+  row?: Derived;
+  /** What the search looks through. */
+  words?: Derived;
   /** The record of a session cannot be read. */
   onUnreadable?: (sessionId: string) => void;
   /** Collection pause or maintenance: no work until it ends. */
@@ -77,16 +85,16 @@ export class HistoryWarmup {
   private readonly opts: Required<
     Omit<
       HistoryWarmupOptions,
-      'yieldToLoop' | 'makeRow' | 'makeLiveRow' | 'onUnreadable' | 'now' | 'reducerVersion'
+      'yieldToLoop' | 'row' | 'words' | 'onUnreadable' | 'now' | 'reducerVersion'
     >
   > &
-    Pick<HistoryWarmupOptions, 'yieldToLoop' | 'makeRow' | 'makeLiveRow' | 'onUnreadable'> & {
+    Pick<HistoryWarmupOptions, 'yieldToLoop' | 'row' | 'words' | 'onUnreadable'> & {
       now: () => number;
       reducerVersion: string;
     };
   private readonly failed = new Set<string>();
-  /** Each session gets one row here. Work that comes later brings another. */
-  private readonly withRow = new Set<string>();
+  /** Each session gets one row here, and its words once. Work that comes later brings others. */
+  private readonly done = { row: new Set<string>(), words: new Set<string>() };
   private waiting: SessionNeedingReplay[] = [];
   private stopped = false;
   private running: Promise<void> | undefined;
@@ -190,9 +198,9 @@ export class HistoryWarmup {
       }
       try {
         const state = await this.warm(next);
-        if (state) {
+        for (const kind of state ? DERIVED : []) {
           await this.yieldToLoop();
-          this.makeRow(next.sessionId, () => state);
+          this.make(kind, next.sessionId, () => state);
         }
       } catch (error) {
         this.cannotRead(next.sessionId);
@@ -209,16 +217,21 @@ export class HistoryWarmup {
       // Between sessions too: thousands of small ones would otherwise run back to back.
       await this.yieldToLoop();
     }
-    await this.makeRows(isOver, part?.since);
+    for (const kind of DERIVED) await this.makeAll(kind, isOver, part?.since);
     if (part) return;
     this.finished = true;
     if (!this.stopped) this.opts.log.info('session history is up to date', { reducerVersion });
   }
 
-  /** The rows of sessions that are up to date and have none, or one of another version. */
-  private async makeRows(isOver: () => boolean, since?: string): Promise<void> {
+  /** For sessions that are up to date and have none, or one of another version. */
+  private async makeAll(
+    kind: keyof typeof this.done,
+    isOver: () => boolean,
+    since?: string,
+  ): Promise<void> {
     const { store, reducerVersion, isPaused, pausePollMs, sessionsAtOnce } = this.opts;
-    if (!this.opts.makeRow) return;
+    if (!this.opts[kind]) return;
+    const done = this.done[kind];
     let ids: string[] = [];
     for (let limit = sessionsAtOnce; !this.stopped; ) {
       if (isPaused()) {
@@ -228,38 +241,49 @@ export class HistoryWarmup {
       if (isOver()) return;
       const id = ids.shift();
       if (id !== undefined) {
-        if (this.withRow.has(id)) continue;
-        const wait = this.makeRow(id, () => this.storedState(id));
+        if (done.has(id)) continue;
+        const wait = this.make(kind, id, () => this.storedState(id));
         if (wait) await this.rest(wait);
         else await this.yieldToLoop();
         continue;
       }
-      const found = store.pages.withoutRow(ROW_VERSION, reducerVersion, limit, since);
-      ids = found.filter((one) => !this.withRow.has(one));
+      const found =
+        kind === 'row'
+          ? store.pages.withoutRow(ROW_VERSION, reducerVersion, limit, since)
+          : store.pages.withoutWords(reducerVersion, limit, since);
+      ids = found.filter((one) => !done.has(one));
       if (ids.length) continue;
       if (found.length < limit) return;
       limit *= 4;
     }
   }
 
-  /** Gives the time to wait when the store takes no writes now. The row is then still to be made. */
-  private makeRow(sessionId: string, stateOf: () => RunState | undefined): number | undefined {
-    this.withRow.add(sessionId);
+  /** Gives the time to wait when the store takes no writes now. It is then still to be made. */
+  private make(
+    kind: keyof typeof this.done,
+    sessionId: string,
+    stateOf: () => RunState | undefined,
+  ): number | undefined {
+    const { [kind]: derived, isLive, log } = this.opts;
+    if (!derived) return undefined;
+    const done = this.done[kind];
+    done.add(sessionId);
     try {
-      if (this.opts.isLive(sessionId)) {
-        this.opts.makeLiveRow?.(sessionId);
+      if (isLive(sessionId)) {
+        derived.makeLive?.(sessionId);
         return undefined;
       }
       const state = stateOf();
-      if (state) this.opts.makeRow?.(state);
+      if (state) derived.make?.(state);
     } catch (error) {
       const wait = this.waitAfter(error);
       if (wait) {
-        this.withRow.delete(sessionId);
+        done.delete(sessionId);
         return wait;
       }
-      this.opts.log.warn('a row of the session list was not made', {
+      log.warn('the row or the words of a session were not made', {
         sessionId,
+        kind,
         err: String(error),
       });
     }
