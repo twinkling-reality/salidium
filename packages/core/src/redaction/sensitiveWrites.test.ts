@@ -184,6 +184,30 @@ describe('text on its way into a sensitive file', () => {
     expect(factsOfCommand(withoutSensitiveWrites(command))).toEqual(factsOfCommand(command));
   });
 
+  it.each([
+    `python3 -c "import sys; open('.env','a').write(sys.argv[1])" "${LINE}"`,
+    `python3 - "${LINE}" <<'E'\nimport sys\nopen('.env','a').write(sys.argv[1])\nE`,
+    `bash -s -- "${LINE}" <<'E'\necho "$1" >> .env\nE`,
+    `docker exec web sh -c 'echo "$1" >> .env' _ "${LINE}"`,
+    `add() { sh -c "echo $1 >> .env"; }\nadd "${LINE}"`,
+    `ROUTE="${LINE}" node -e "fs.appendFileSync('.env', process.env.ROUTE)"`,
+    `export ROUTE="${LINE}"\npython3 - <<'E'\nimport os\nopen('.env','a').write(os.environ['ROUTE'])\nE`,
+    `echo "${LINE}" | python3 -c "import sys; open('.env','a').write(sys.stdin.read())"`,
+    `perl -e 'open F, ">>.env"; print F $ARGV[0]' "${LINE}"`,
+  ])('is left out of %j, which hands it to a script', (command) => {
+    expect(withoutSensitiveWrites(command)).not.toContain('mango');
+  });
+
+  it.each([
+    `python3 -c "import sys; print(open('.env').read(), sys.argv[1])" "${LINE}"`,
+    `NOTE="${LINE}" node -e "fs.appendFileSync('.env', 'B=2')"`,
+    `sh -c 'echo "B=1" >> .env' && git commit -m "${LINE}"`,
+    `ssh -o "Note=${LINE}" box "echo B=1 > .env"`,
+    `echo "${LINE}"; echo "B=1" | python3 -c "import sys; open('.env','a').write(sys.stdin.read())"`,
+  ])('stays in %j, where the script does not get it', (command) => {
+    expect(withoutSensitiveWrites(command)).toContain(LINE);
+  });
+
   it('goes also where the name of a check goes on into the command that says it', () => {
     const text = (line: string) =>
       `bash <<'E'\nnpm test 2>&1 | tail -20; psql -c "update a set b = 'c d' where id > 3"; jq -n '${line}' > credentials.json\nE`;
