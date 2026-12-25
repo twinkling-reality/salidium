@@ -574,6 +574,7 @@ const BLOCK_ENDS = new Set(['fi', 'done', 'esac', CLOSE]);
 /** Blanks the body of each function that the command defines and never calls. Places stay. */
 function withoutUncalled(text: string): string {
   if (!/\)\s*\{/.test(text)) return text;
+  const trapped = new Set([...text.matchAll(/\btrap\s+["']?([\w-]+)/g)].map(([, name]) => name));
   const defined = /(?<=^|[\n;&|])[ \t]*(?:function\s+)?([\w-]{1,80})[ \t]*\([ \t]*\)\s*\{/g;
   let out = '';
   let copied = 0;
@@ -594,7 +595,7 @@ function withoutUncalled(text: string): string {
     const short = line.search(/[;\s]\}(?=[\s;&|)]|$)/);
     const long = text.indexOf('\n}', begin);
     const end = short >= 0 ? begin + short + 1 : long + 1;
-    if (end === 0) continue;
+    if (end === 0 || trapped.has(found[1])) continue;
     const called = new RegExp(
       `(?:^|[\\n;&|({]|\\b(?:then|do|else|if|while)\\s)\\s*${found[1]}(?=[\\s;&|)]|$)(?!\\s*\\()`,
     );
@@ -1082,7 +1083,7 @@ class Reading {
         );
     }
     if (/^python[\d.]+$/.test(program)) return void this.#script('python', 'python', args, body);
-    const given = program === 'eval' ? args : undefined;
+    const given = program === 'eval' ? args : program === 'trap' ? args.slice(0, 1) : undefined;
     if (SHELL.test(program) || given) {
       const at = args.findIndex((arg) => /^-[a-z]*c$/.test(arg.text));
       const named = this.#written(plainArgs[0]);
@@ -1091,9 +1092,11 @@ class Reading {
         : at >= 0
           ? plain(args[at + 1]?.text ?? '')
           : (named ?? body);
+      // `echo "rm a" | sh`
+      const piped = this.#noted.joint === '|' ? program : undefined;
       const script =
         !inner && at < 0 && !given
-          ? scriptName(plainArgs.map((arg) => plain(arg.text)))
+          ? (scriptName(plainArgs.map((arg) => plain(arg.text))) ?? piped)
           : undefined;
       if (script) return void this.#lost(script, true);
       const here = inner ? this.#inside(inner, depth) : this.#here;
