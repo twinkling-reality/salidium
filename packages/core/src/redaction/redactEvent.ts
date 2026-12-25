@@ -47,6 +47,25 @@ function commandTitle(title: string, command?: string): string {
   return `Run: ${line.length > 120 ? `${line.slice(0, 119)}…` : line}`;
 }
 
+const ESCAPED = { apos: "'", lt: '<', gt: '>', quot: '"', amp: '&' };
+
+/**
+ * The notice that a command in the background ended can repeat the whole command. Older versions
+ * stored it as a request of the person, so what the command wrote into a sensitive file stands there.
+ */
+function withoutNotedWrites(prompt: string): string {
+  return prompt.replace(
+    /(<summary>Background command ")([\s\S]*?)(?=" (?:completed|failed|was)|<\/summary>|$)/g,
+    (whole, start: string, said: string) => {
+      const command = said.replace(
+        /&(lt|gt|quot|apos|amp);/g,
+        (_, name: keyof typeof ESCAPED) => ESCAPED[name],
+      );
+      return withoutSensitiveWrites(command) === command ? whole : `${start}${SUPPRESSED}`;
+    },
+  );
+}
+
 const MAX_ENDS = 20;
 
 /**
@@ -128,7 +147,7 @@ export function redactEvent(
 
   switch (event.kind) {
     case 'turn.started':
-      return { event: { ...event, prompt: r(event.prompt) }, findings };
+      return { event: { ...event, prompt: r(withoutNotedWrites(event.prompt)) }, findings };
     case 'turn.ended':
       return {
         event: { ...event, lastMessage: opt(event.lastMessage), error: opt(event.error) },

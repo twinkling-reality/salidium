@@ -588,3 +588,47 @@ describe('ids that hold text', () => {
     expect(plan(...first).items.map((item) => item.id)).toEqual(first);
   });
 });
+
+describe('a notice of background work that was stored as a request', () => {
+  const prompt = (summary: string) =>
+    `<task-notification>\n<task-id>b1</task-id>\n<status>failed</status>\n<summary>${summary}</summary>\n</task-notification>`;
+  const stored = (summary: string) => {
+    const event = {
+      id: 'e1',
+      sessionId: 'claude-code:s',
+      ts: '2026-08-18T00:00:00.000Z',
+      tsSource: 'provider',
+      source: { provider: 'claude-code', channel: 'transcript' },
+      kind: 'turn.started',
+      turnId: 't1',
+      prompt: prompt(summary),
+    } as CanonicalEvent;
+    const once = redactEvent(event, createRedactor()).event;
+    expect(redactEvent(once, createRedactor()).event).toEqual(once);
+    return once.kind === 'turn.started' ? once.prompt : '';
+  };
+  const secret = 'letmein-horse-42';
+
+  it.each([
+    `printf &apos;${secret}&apos; > .env &amp;&amp; npm test`,
+    `printf '${secret}' &gt; .env &amp;&amp; npm test`,
+    `echo &quot;route: ${secret}&quot; &gt;&gt; .env; npm test`,
+    `cat &gt; .env &lt;&lt;'EOF'\n${secret}\nEOF\nnpm test`,
+  ])('does not repeat what %j wrote into a sensitive file', (command) => {
+    const text = stored(`Background command "${command}" failed with exit code 1`);
+    expect(text).not.toContain(secret);
+    expect(text).toContain('" failed with exit code 1</summary>');
+  });
+
+  it('does not where the notice was cut either', () => {
+    expect(stored(`Background command "echo '${secret}' &gt; .env; npm`)).not.toContain(secret);
+  });
+
+  it.each(['Run the tests', 'npm test &gt; out.log', 'echo "a b" &gt; notes.md'])(
+    'keeps %s',
+    (command) => {
+      const summary = `Background command "${command}" completed (exit code 0)`;
+      expect(stored(summary)).toBe(prompt(summary));
+    },
+  );
+});
