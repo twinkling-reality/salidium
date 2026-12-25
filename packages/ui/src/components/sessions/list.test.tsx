@@ -407,13 +407,25 @@ describe('the list of sessions', () => {
     expect(groups[0]?.[1][0]).toBe(before[0]);
   });
 
-  it('shows how to begin where no session is recorded yet', async () => {
-    const page = await open([]);
-    expect(page.html()).toContain('first-run');
-    await act(async () => page.daemon.change(exampleSummary(passed)));
-    await page.until(() => page.html().includes('data-session'));
-    expect(page.html()).not.toContain('first-run');
-  });
+  it.each([false, true])(
+    'shows how to begin where no session is recorded yet, paired: %s',
+    async (paired) => {
+      if (paired) useAppStore.setState({ authRealm: 'companion-readonly' });
+      const page = await open([], { waiting: 12 });
+      expect(page.html()).toContain('first-run');
+      await page.until(() => page.html().includes(say.reading(12) ?? ''));
+      // The bar of the list stands over it.
+      for (const name of [LABELS.sessions, LABELS.more]) expect(page.html()).toContain(name);
+      for (const line of [LABELS.noSessions, say.begin(), LABELS.documentation])
+        expect(page.html()).toContain(line);
+      // A paired device is not where the agent works.
+      for (const line of [say.connect(), LABELS.copySetup])
+        expect(page.html().includes(line), line).toBe(!paired);
+      await act(async () => page.daemon.change(exampleSummary(passed)));
+      await page.until(() => page.html().includes('data-session'));
+      expect(page.html()).not.toContain('first-run');
+    },
+  );
 });
 
 describe('how the list follows the daemon', () => {

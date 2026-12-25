@@ -72,8 +72,6 @@ interface AppState {
   openPanel(panel: PanelId): void;
   closePanel(): void;
   sidebarOpen: boolean;
-  statsOpen: boolean;
-  ingestOpen: boolean;
   ingestFocus: 'storage' | 'operations' | undefined;
   settingsOpen: boolean;
   settingsTab: SettingsTab;
@@ -120,8 +118,6 @@ interface AppState {
   setExplainerSettings(settings: ExplainerSettingsRequest): void;
   deletePersonalization(): Promise<void>;
   toggleSidebar(): void;
-  toggleStats(): void;
-  toggleIngest(): void;
   openIngest(focus?: 'storage' | 'operations'): void;
   clearIngestFocus(): void;
   openSettings(tab?: SettingsTab): void;
@@ -148,8 +144,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   api: undefined,
   panel: undefined,
   sidebarOpen: storageGet(SIDEBAR_KEY) !== '0',
-  statsOpen: storageGet(STATS_KEY) === '1',
-  ingestOpen: storageGet(INGEST_KEY) === '1',
   ingestFocus: undefined,
   settingsOpen: storageGet(STATS_KEY) === '1' || storageGet(INGEST_KEY) === '1',
   settingsTab:
@@ -590,15 +584,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       const requested = tab ?? s.settingsTab ?? 'appearance';
       const resolvedTab: SettingsTab =
         s.authRealm === 'companion-readonly' ? 'appearance' : requested;
-      const statsOpen = resolvedTab === 'models';
-      const ingestOpen = resolvedTab === 'storage';
-      storageSet(STATS_KEY, statsOpen ? '1' : '0');
-      storageSet(INGEST_KEY, ingestOpen ? '1' : '0');
+      storageSet(STATS_KEY, resolvedTab === 'models' ? '1' : '0');
+      storageSet(INGEST_KEY, resolvedTab === 'storage' ? '1' : '0');
       return {
         settingsOpen: true,
         settingsTab: resolvedTab,
-        statsOpen,
-        ingestOpen,
         ingestFocus: resolvedTab === 'storage' ? s.ingestFocus : undefined,
         panel: undefined,
       };
@@ -608,8 +598,6 @@ export const useAppStore = create<AppState>((set, get) => ({
     storageSet(INGEST_KEY, '0');
     set({
       settingsOpen: false,
-      statsOpen: false,
-      ingestOpen: false,
       ingestFocus: undefined,
     });
   },
@@ -623,49 +611,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       s.openSettings(resolvedTab);
     }
   },
-  toggleStats: () =>
-    set((s) => {
-      const statsOpen = !s.statsOpen;
-      storageSet(STATS_KEY, statsOpen ? '1' : '0');
-      if (statsOpen) storageSet(INGEST_KEY, '0');
-      return {
-        statsOpen,
-        settingsOpen: statsOpen,
-        settingsTab: statsOpen ? 'models' : s.settingsTab,
-        ...(statsOpen
-          ? {
-              ingestOpen: false,
-              ingestFocus: undefined,
-              panel: undefined,
-            }
-          : {}),
-      };
-    }),
-  toggleIngest: () =>
-    set((s) => {
-      const ingestOpen = !s.ingestOpen;
-      storageSet(INGEST_KEY, ingestOpen ? '1' : '0');
-      if (ingestOpen) storageSet(STATS_KEY, '0');
-      return {
-        ingestOpen,
-        ingestFocus: undefined,
-        settingsOpen: ingestOpen,
-        settingsTab: ingestOpen ? 'storage' : s.settingsTab,
-        ...(ingestOpen
-          ? {
-              statsOpen: false,
-              panel: undefined,
-            }
-          : {}),
-      };
-    }),
   openIngest: (focus) => {
     storageSet(INGEST_KEY, '1');
     storageSet(STATS_KEY, '0');
     set({
-      ingestOpen: true,
       ingestFocus: focus,
-      statsOpen: false,
       settingsOpen: true,
       settingsTab: 'storage',
       panel: undefined,
