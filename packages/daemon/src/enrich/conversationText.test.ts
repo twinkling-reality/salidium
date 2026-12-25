@@ -1,7 +1,12 @@
 import { excerpt } from '@salidium/adapter-kit';
 import type { StoredEvent } from '@salidium/protocol';
-import { describe, expect, it } from 'vitest';
-import { conversationText, wholeText } from './conversationText.ts';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  EVENTS_AT_ONCE,
+  type RecordOf,
+  wholeText,
+  conversationText as write,
+} from './conversationText.ts';
 
 let seq = 0;
 const at = (time: string, kind: string, more: object, channel = 'transcript') =>
@@ -43,13 +48,21 @@ const printed = (time: string, callId: string, outputExcerpt: string, code = 0, 
     channel,
   );
 
+async function conversationText(events: StoredEvent[], recordOf?: RecordOf, signal?: AbortSignal) {
+  let text = '';
+  const newest = await write(
+    (after, _until, limit) => events.filter(({ seq }) => seq > after).slice(0, limit),
+    async (part) => {
+      text += part;
+    },
+    { recordOf, signal },
+  );
+  return { text, seq: newest };
+}
+
 describe('the conversation as one text', () => {
   it('has the form with which the question was measured', async () => {
-    const {
-      text,
-      seq: newest,
-      said,
-    } = await conversationText([
+    const { text, seq: newest } = await conversationText([
       at('10:00:00', 'session.started', { cwd: '/p' }),
       at('10:00:01', 'turn.started', { prompt: ' Rename the key \n' }),
       at('10:00:02', 'agent.message', { text: 'I look first.' }),
@@ -130,7 +143,6 @@ $ sleep 9
 Done.
 `);
     expect(newest).toBe(seq);
-    expect(said).toBe(true);
   });
 
   it('tells a call once that a hook and the transcript recorded, and each word where it was said', async () => {
@@ -190,8 +202,42 @@ Listed.
     expect(text).not.toMatch(/^\[\d+\] \S+ person says/m);
   });
 
-  it('says that nothing was said when nothing was', async () => {
-    expect((await conversationText([command('10:00:01', 'c1', 'ls')])).said).toBe(false);
+  it('gives the rest of the daemon a turn between small pieces, also in a long session', async () => {
+    const events = Array.from({ length: 24_000 }, (_, i) =>
+      i % 2
+        ? printed('10:00:02', `c${i - 1}`, 'x'.repeat(100))
+        : command('10:00:01', `c${i}`, 'ls'),
+    );
+    // In this test each look at the clock takes a millisecond, so no busy machine changes the count.
+    let now = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => ++now);
+    let turns = 0;
+    let going = true;
+    const count = () => {
+      turns++;
+      if (going) setImmediate(count);
+    };
+    count();
+    const [read, written]: [number[], number[]] = [[], []];
+    try {
+      await write(
+        (after, _until, limit) => {
+          read.push(turns);
+          const from = events.findIndex(({ seq }) => seq > after);
+          return from < 0 ? [] : events.slice(from, from + limit);
+        },
+        async () => written.push(turns),
+      );
+    } finally {
+      going = false;
+      clock.mockRestore();
+    }
+    // One turn at least between two reads and between two parts, and one for a few events.
+    expect(read).toHaveLength(24_000 / EVENTS_AT_ONCE + 1);
+    expect(new Set(read).size).toBe(read.length);
+    expect(written.length).toBeGreaterThan(10);
+    expect(new Set(written).size).toBe(written.length);
+    expect(turns).toBeGreaterThan(36_000 / 10);
   });
 
   it('stops when nobody waits for it any more', async () => {

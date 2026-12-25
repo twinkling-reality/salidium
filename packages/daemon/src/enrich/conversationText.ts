@@ -1,3 +1,4 @@
+import { setImmediate as othersFirst } from 'node:timers/promises';
 import type {
   FileChange,
   StoredEvent,
@@ -6,13 +7,31 @@ import type {
   ToolResult,
 } from '@salidium/protocol';
 
-/** The whole recorded conversation as one numbered text: what was said, run, changed and printed. */
-export interface Conversation {
-  text: string;
-  /** Up to which entry the record went. */
-  seq: number;
-  /** Whether the person or the agent said anything in it. */
-  said: boolean;
+/** The stored events behind an entry, in their order, at most so many. As `eventsAfter` of the store. */
+export type EventsAfter = (
+  afterSeq: number,
+  untilSeq: number | undefined,
+  limit: number,
+) => readonly StoredEvent[];
+
+/** So many events are read at once, and then the rest of the daemon has a turn. */
+export const EVENTS_AT_ONCE = 100;
+/** Nothing else runs in a piece of work, not even the hooks of other sessions. */
+const PIECE_MS = 5;
+/** The text goes to its file in parts of about this length. */
+const PART_CHARS = 64 * 1024;
+
+/** To be awaited between small steps: when a piece has taken its time, others have a turn. */
+export function inPieces(signal?: AbortSignal): () => Promise<void> | undefined {
+  let from = performance.now();
+  return () => {
+    signal?.throwIfAborted();
+    if (performance.now() - from < PIECE_MS) return undefined;
+    return othersFirst().then(() => {
+      from = performance.now();
+      signal?.throwIfAborted();
+    });
+  };
 }
 
 /**
@@ -131,13 +150,14 @@ const isError = (event: StoredEventOf<'tool.completed'>) =>
  * Writes the stored events of a session as the text with which the question was measured. Only the
  * main conversation: what a helper of the agent did stands there as the number of its steps. A
  * request or an answer that was cut comes whole out of its record. Where that is gone, the line that
- * says how much was left out stays.
+ * says how much was left out stays. Returns up to which entry the record went.
  */
 export async function conversationText(
-  events: Iterable<StoredEvent>,
-  recordOf?: RecordOf,
-  signal?: AbortSignal,
-): Promise<Conversation> {
+  eventsAfter: EventsAfter,
+  write: (part: string) => Promise<unknown>,
+  { recordOf, signal }: { recordOf?: RecordOf; signal?: AbortSignal } = {},
+): Promise<number> {
+  const pause = inPieces(signal);
   const items: Item[] = [];
   const calls = new Map<string, Item>();
   const helpers = new Map<string, { item: Item; steps: number }>();
@@ -151,13 +171,11 @@ export async function conversationText(
     if (kept.trim())
       items.push({ ts: event.ts, kind, text: (await whole(event, kept)).trim(), ends });
   };
-  for (const event of events) {
-    signal?.throwIfAborted();
-    seq = Math.max(seq, event.seq);
+  const take = async (event: StoredEvent) => {
     if (event.agentId) {
       const helper = helpers.get(event.agentId);
       if (helper && event.kind === 'tool.called') helper.steps++;
-      continue;
+      return;
     }
     switch (event.kind) {
       case 'turn.started':
@@ -212,6 +230,16 @@ export async function conversationText(
         });
         break;
     }
+  };
+  for (;;) {
+    const events = eventsAfter(seq, undefined, EVENTS_AT_ONCE);
+    for (const event of events) {
+      await take(event);
+      await pause();
+      seq = event.seq;
+    }
+    if (events.length < EVENTS_AT_ONCE) break;
+    await othersFirst();
   }
   for (const { item, steps } of helpers.values())
     item.result = `(${steps} ${steps === 1 ? 'step' : 'steps'} of this helper, not part of this text)`;
@@ -219,12 +247,16 @@ export async function conversationText(
     .filter(({ ends }) => !ends || !spoken.has(ends))
     // What a hook tells comes in earlier than what stands in the provider's record.
     .sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
-  const text = told
-    .map(({ ts, kind, text, result }, index) => {
-      const body = [text, result].filter(Boolean).join('\n').replace(ITEM_LINE, ' ');
-      return `[${index + 1}] ${ts.slice(11, 19)} ${kind}\n${body}`;
-    })
-    .join('\n\n');
-  const said = told.some(({ kind }) => kind === 'person says' || kind === 'agent says');
-  return { text: `${text}\n`, seq, said };
+  let part = '';
+  for (const [index, { ts, kind, text, result }] of told.entries()) {
+    const body = [text, result].filter(Boolean).join('\n').replace(ITEM_LINE, ' ');
+    part += `${index > 0 ? '\n' : ''}[${index + 1}] ${ts.slice(11, 19)} ${kind}\n${body}\n`;
+    if (part.length >= PART_CHARS) {
+      await write(part);
+      part = '';
+    }
+    await pause();
+  }
+  if (part) await write(part);
+  return seq;
 }

@@ -173,10 +173,11 @@ beforeEach(() => {
     session: (id) => ({ ...SESSION(), id }),
     material: (id) => ({ page: page(id), changedFiles: [] }),
     markHelper: (id) => helpers.push(id),
-    events: () => [
-      event('turn.started', { seq: 4, prompt: 'Rename all keys' }),
-      event('agent.message', { seq: 5, text: 'Done.' }),
-    ],
+    eventsAfter: (_, after) =>
+      [
+        event('turn.started', { seq: 4, prompt: 'Rename all keys' }),
+        event('agent.message', { seq: 5, text: 'Done.' }),
+      ].filter(({ seq }) => seq > after),
     writeAnswer: (...all) => answers.push(all),
     announce: vi.fn(),
     subscribeRemovals: (removed) => removals.push(removed),
@@ -435,7 +436,7 @@ describe('asking', () => {
       given.computer.environment.STAND_IN = 'slow';
       const none = () => {};
       await createAnotherAgent({ computer: given.computer, localOnly: () => false, session: () => given.session,
-        material: () => ({ page: given.page, changedFiles: [] }), markHelper: none, events: () => [],
+        material: () => ({ page: given.page, changedFiles: [] }), markHelper: none, eventsAfter: () => [],
         writeAnswer: none, announce: none,
         subscribeRemovals: none, ending: new AbortController().signal }).start('s1');`,
     );

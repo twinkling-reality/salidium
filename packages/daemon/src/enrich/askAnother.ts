@@ -1,13 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import {
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { claudeCodeConfigDir, extraClaudeDirs } from '@salidium/adapter-claude-code';
@@ -15,7 +8,7 @@ import { resolveTrustedExecutable } from '@salidium/adapter-kit';
 import { createRedactor, isRefusedRead, refusedReads } from '@salidium/core';
 import { inOneLine, visible, wordsIn } from '@salidium/core/facts';
 import type { Ask, Heard, PageTurn, SessionPage, StoredEvent } from '@salidium/protocol';
-import { conversationText, type RecordOf } from './conversationText.ts';
+import { conversationText, inPieces, type RecordOf } from './conversationText.ts';
 import { type HelperEnd, helperEnvironment, startHelper } from './explainerBackends.ts';
 
 /**
@@ -341,8 +334,13 @@ export interface AskHands {
   /** Undefined when there is no such session any more. */
   session(sessionId: string): AskedSession | undefined;
   material(sessionId: string): AskMaterial | Promise<AskMaterial>;
-  /** Every stored event of a session, in the order in which they came in. */
-  events(sessionId: string): Iterable<StoredEvent>;
+  /** `eventsAfter` of the registry. It is asked for a few at a time. */
+  eventsAfter(
+    sessionId: string,
+    afterSeq: number,
+    untilSeq: number | undefined,
+    limit: number,
+  ): readonly StoredEvent[];
   recordOf?: RecordOf;
   /**
    * Writes down that this session id belongs to a helper, so that its session is refused at intake.
@@ -408,11 +406,26 @@ export function createAnotherAgent(hands: AskHands): AnotherAgent {
     const from = performance.now();
     const own = join(askedFolder(computer.home), randomUUID());
     try {
-      const { text, seq } = await conversationText(hands.events(sessionId), hands.recordOf, signal);
-      signal.throwIfAborted();
       mkdirSync(own, { recursive: true, mode: 0o700 });
       const file = join(own, 'conversation.txt');
-      writeFileSync(file, text, { mode: 0o600 });
+      const out = await open(file, 'wx', 0o600);
+      let seq: number;
+      try {
+        seq = await conversationText(
+          (...which) => hands.eventsAfter(sessionId, ...which),
+          (part) => out.appendFile(part),
+          { recordOf: hands.recordOf, signal },
+        );
+      } finally {
+        await out.close();
+      }
+      const unseen: string[] = [];
+      const pause = inPieces(signal);
+      for (const changed of changedFiles) {
+        unseen.push(...unseenFiles(folder, [changed]));
+        await pause();
+      }
+      signal.throwIfAborted();
       const command = askProgram(computer.environment, folder);
       if (!command) return 'ended';
       const mark = fileMark(command);
@@ -423,7 +436,7 @@ export function createAnotherAgent(hands: AskHands): AnotherAgent {
         args: askArguments(helperId, own),
         cwd: folder,
         environment: askEnvironment(computer.environment, folder),
-        input: askQuestion(page, file, unseenFiles(folder, changedFiles), turns),
+        input: askQuestion(page, file, unseen, turns),
         timeoutMs: hands.timeoutMs ?? ASK_TIMEOUT_MS,
         maxOutputBytes: MAX_REPORT_BYTES,
         signal,
