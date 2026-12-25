@@ -1859,6 +1859,24 @@ describe('a new file', () => {
       ['src/c.ts', undefined],
     ]);
   });
+
+  it('are not called missing when they come on a press', () => {
+    const lines = Array.from(
+      { length: 30 },
+      (_, n) => `${n % 2 ? '+' : '-'}${'x'.repeat(100)}${n}`,
+    );
+    const { files } = pageFrom(
+      doing((b) =>
+        Array.from({ length: 40 }, (_, n) =>
+          b.edit(`e${n}`, `/repo/app/src/f${n}.ts`, 15, 15, lines),
+        ),
+      ),
+    );
+    const later = files.list.filter((file) => !file.hunks);
+    expect(later.length).toBeGreaterThan(0);
+    expect(later.every(({ left }) => left)).toBe(true);
+    expect(files.list.flatMap((file) => say.noLines(file) ?? [])).toEqual([]);
+  });
 });
 
 describe('commands that may have written files', () => {

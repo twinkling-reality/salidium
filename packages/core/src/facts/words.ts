@@ -1142,8 +1142,9 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
         ]).replace(/^p/, 'P'),
       );
     },
-    noLines({ hunks, made, inRecord }: ChangedFile) {
-      if (hunks) return undefined;
+    noLines({ hunks, left, made, inRecord }: ChangedFile) {
+      // Those that are left come on a press.
+      if (hunks || left) return undefined;
       if (!made) return s('changed lines not recorded');
       return s(inRecord ? 'New file. Its lines are in the original record.' : 'New file');
     },
