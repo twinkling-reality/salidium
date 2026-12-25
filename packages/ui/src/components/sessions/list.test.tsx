@@ -1,4 +1,4 @@
-import { ROW_GROUPS, rowGroup } from '@salidium/core/facts';
+import { LABELS, ROW_GROUPS, rowGroup } from '@salidium/core/facts';
 import {
   EXAMPLE_NOW,
   exampleFound,
@@ -266,6 +266,13 @@ describe('the list of sessions', () => {
       { ...exampleSummary(failed), provider: 'codex' },
     ]);
     expect(textOf(two.html())).toContain('Codex');
+  });
+
+  it('says to the ear where the words of the session end and what was recorded begins', async () => {
+    const page = await open([exampleSummary(passed)]);
+    const text = textOf(rowIn(page.html(), passed.page.id));
+    const [marks] = say.marks(passed.row, exampleSummary(passed).lastEventAt ?? '');
+    expect(text).toContain(`${LABELS.recorded}: ${marks?.text}`);
   });
 
   it('keeps a session without a row at its day, with title and time, and says why', async () => {
