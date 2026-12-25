@@ -1,5 +1,5 @@
 import { GROUPS } from "./recordLayout";
-import { CHANGED_FILES, counts } from "./session";
+import { CHANGED_FILES, counts, ORDER } from "./session";
 import { StoryStage } from "./StoryStage";
 import { SENDERS, SENTENCES, SWITCH, TOLD } from "./words";
 
@@ -30,6 +30,7 @@ export function StageFrame() {
           <p className="story-told">{TOLD[1]}</p>
           {SENDERS.map((sender) => (
             <span className="story-sender" aria-hidden="true" key={sender}>
+              Order {ORDER} <br />
               {sender}
             </span>
           ))}

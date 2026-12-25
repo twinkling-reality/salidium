@@ -5,7 +5,6 @@ import type { Orders } from "./orders.ts";
 import type { Record } from "./record.ts";
 import type { Scene } from "./scene.ts";
 import { GATHER, POUR, RISE, sentencesAt } from "./timeline.ts";
-import { SENDERS } from "./words.ts";
 
 /* What stands on the stage as a real element: the names of the files, the switch, the slider, words. */
 
@@ -67,9 +66,8 @@ export function placeProps(props: Props, scene: Scene, files: Files, orders: Ord
   const { card, lanes, dip } = orders;
   const sent = smooth((poured - 0.6) / 0.4) * (1 - smooth(risen * 4));
   props.senders.forEach((element, n) => {
-    say(element, small ? SENDERS[n] : `Order ${orders.state.number} from ${n ? "the retry worker" : "checkout"}`);
     show(element, sent);
-    if (small) move(element, laneIn(lanes, n), 18, " translateX(-50%)");
+    if (small) move(element, laneIn(lanes, n), 14, " translateX(-50%)");
     else move(element, width * (width < 1132 ? 0.03 : 0.04), lanes.axis + (n ? 1 : -1) * (card.h / 2 + 18) - (n ? 0 : 24));
   });
 

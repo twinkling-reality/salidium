@@ -1,7 +1,7 @@
 import { COLUMNS } from "./filesLayout.ts";
 import { GROUPS, statusAt, strokes, track } from "./recordLayout.ts";
-import { CHANGED_FILES, CLAIM, counts, type ChangedFile } from "./session.ts";
-import { SENTENCES, TOLD } from "./words.ts";
+import { CHANGED_FILES, CLAIM, counts, ORDER, type ChangedFile } from "./session.ts";
+import { SENDERS, SENTENCES, TOLD } from "./words.ts";
 
 /*
  * The story as three still pictures, out of the same session and the same layout as the moving one.
@@ -77,7 +77,9 @@ function FilesPicture() {
     <div className="still-stage still-files">
       <div className="still-page">
         <FileName file={service} />
-        <Code lines={service.lines.slice(first - 1, lineOf("idempotencyKey: chargeKey") + 3)} />
+        <Code
+          lines={service.lines.slice(first - 1, lineOf("idempotencyKey: chargeKey") + 3)}
+        />
       </div>
       {CHANGED_FILES.slice(1).map((file) => (
         <div className="still-column" key={file.name}>
@@ -94,8 +96,11 @@ function ChargePicture() {
   return (
     <div className="still-stage still-charge">
       <ul className="still-senders">
-        <li>Order 42 from checkout</li>
-        <li>Order 42 from the retry worker</li>
+        {SENDERS.map((sender) => (
+          <li key={sender}>
+            Order {ORDER} {sender}
+          </li>
+        ))}
       </ul>
       <div className="still-card">
         <Code

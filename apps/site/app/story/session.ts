@@ -12,6 +12,9 @@
 
 export type ChangedFile = { name: string; folder: string; lines: readonly string[] };
 
+/** The order that checkout and the retry worker both send, without the key and with it. */
+export const ORDER = "42";
+
 /** What the test run of the session printed: "118 passed (118)". */
 export const TESTS = 118;
 

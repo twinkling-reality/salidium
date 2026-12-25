@@ -3,11 +3,13 @@ import { type Card, cardAt, laneIn, laneOut, type Lanes, lanesAt, orderAt, place
 import { type Spring, spring } from "./motion.ts";
 import { between as during, clamp, mix, part, settle, smooth } from "./numbers.ts";
 import { SANS, type Scene } from "./scene.ts";
+import { ORDER } from "./session.ts";
 import { CHARGE, KEY_TURNS, POUR, RISE } from "./timeline.ts";
 
 /*
  * One order reaches Stripe twice, from checkout and from the retry worker. A round sends both and
- * then rests. Turning the key on or off sends the next one.
+ * then rests. Turning the key on or off
+ * sends the same order again, so that only the key makes the difference.
  */
 
 const ROUND = 26;
@@ -18,7 +20,7 @@ const TRAVEL = 1.25;
 
 type Order = {
   lane: 0 | 1;
-  number: number;
+  round: number;
   born: number;
   way: number;
   withKey: boolean;
@@ -32,7 +34,7 @@ export type Result = { text: string; tone: "" | "warn" | "ok"; shown: number; x:
 
 export function createOrders(scene: Scene) {
   let orders: Order[] = [];
-  let number = 41;
+  let round = 0;
   let due: number | null = null;
   let twice: number | null = null;
   let flash = 0;
@@ -40,7 +42,7 @@ export function createOrders(scene: Scene) {
   const press = spring();
   const nudge = spring();
   const sizes: [Spring, Spring] = [spring(1), spring(1)];
-  const state = { key: false, touched: false, number: 42 };
+  const state = { key: false, touched: false };
   let card: Card = cardAt(1392, 700);
   let lanes: Lanes = lanesAt(1392, 700, card, 0);
 
@@ -49,8 +51,8 @@ export function createOrders(scene: Scene) {
     state.key = key;
     press.speed = 46;
     // A round that has only just begun goes on, and is judged with the new key.
-    const young = new Set(orders.filter((order) => order.lane === 0 && order.way < 0.3).map((order) => order.number));
-    for (const order of orders) if (!young.has(order.number)) order.dropped ??= clock;
+    const young = new Set(orders.filter((order) => order.lane === 0 && order.way < 0.3).map((order) => order.round));
+    for (const order of orders) if (!young.has(order.round)) order.dropped ??= clock;
     if (!young.size) due = clock + 0.3;
   }
 
@@ -75,10 +77,9 @@ export function createOrders(scene: Scene) {
     motion.busy = true;
     if (motion.clock < due) return;
     due = null;
-    number = number >= 48 ? 42 : number + 1;
-    state.number = number;
+    round += 1;
     for (const lane of [0, 1] as const)
-      orders.push({ lane, number, born: motion.clock + lane * LATER, way: 0, withKey: false, passed: false, arrived: null, dropped: null });
+      orders.push({ lane, round, born: motion.clock + lane * LATER, way: 0, withKey: false, passed: false, arrived: null, dropped: null });
   }
 
   /** The two grooves, under everything that moves in them. */
@@ -181,7 +182,7 @@ export function createOrders(scene: Scene) {
     g.textAlign = "center";
     g.textBaseline = "middle";
     g.fillStyle = paint(filled > 0.4 ? ink.onTone : ink.ink, 1);
-    g.fillText(String(order.number), 0, 0.5);
+    g.fillText(ORDER, 0, 0.5);
     if (again && order.withKey && since < 0.7) {
       circle(ROUND + 26 * settle(since / 0.7));
       g.lineWidth = 2;
@@ -194,7 +195,7 @@ export function createOrders(scene: Scene) {
       g.font = '14px "IBM Plex Mono"';
       g.textAlign = "center";
       g.fillStyle = paint(ink.ink, 0.75 * seen);
-      g.fillText(`order:${order.number}`, x, y + (order.lane ? 1 : -1) * (LANE / 2 + 18));
+      g.fillText(`order:${ORDER}`, x, y + (order.lane ? 1 : -1) * (LANE / 2 + 18));
     }
     return true;
   }

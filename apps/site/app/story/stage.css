@@ -126,6 +126,10 @@
   letter-spacing: -0.022em;
 }
 
+.story-sender br {
+  display: none;
+}
+
 .story-result {
   color: var(--site-ink);
   font-size: 2.625rem;
@@ -329,6 +333,14 @@
 @media (max-width: 820px) {
   .story-stage {
     border-radius: 14px;
+  }
+
+  .story-sender {
+    text-align: center;
+  }
+
+  .story-sender br {
+    display: inline;
   }
 
   .story-file {
