@@ -26,6 +26,11 @@ const WINDOW = { width: 1440, height: 920 };
 const LENGTH = 10_687;
 /** What moves gets a new frame so often, in milliseconds. */
 const TICK = 50;
+/**
+ * How well the frames are kept, up to 100. The text looks as sharp as with 82, and each frame is a
+ * fifth smaller. With the slowest way to pack them, 6 instead of 4, one film took ten minutes.
+ */
+const KEPT = ['-lossy', '-q', '60', '-m', '4'];
 /** The camera goes this close at most. The pictures have two dots for one, so they stay sharp. */
 const CLOSEST = 1.5;
 
@@ -109,12 +114,16 @@ class Film {
     }
   }
 
-  /** The camera goes to a part of the page, or back to all of it. The pointer can move with it. */
+  /**
+   * The camera goes to a part of the page, or the pointer to what it presses next. Where the camera
+   * does not see that, it goes back to the whole page.
+   */
   async goes(ms, { to, pointAt } = {}) {
     const [camera, pointer] = [this.#camera, this.#pointer];
-    const box = await to?.boundingBox();
-    const next = box ? this.#closeTo(box) : WHOLE;
     const aim = pointAt ? await this.#middleOf(pointAt) : pointer;
+    const box = await to?.boundingBox();
+    const stays = pointAt && this.#sees(aim) ? camera : WHOLE;
+    const next = box ? this.#closeTo(box) : stays;
     await this.#moves(ms, (t) => {
       this.#camera = {
         x: between(camera.x, next.x, t),
@@ -136,6 +145,16 @@ class Film {
     };
   }
 
+  /** Whether a point of the page is in the picture, and not at its very edge. */
+  #sees({ x, y }) {
+    const { zoom, ...from } = this.#camera;
+    const [right, down] = [(x - from.x) * zoom, (y - from.y) * zoom];
+    const edge = 40;
+    return (
+      right > edge && right < WINDOW.width - edge && down > edge && down < WINDOW.height - edge
+    );
+  }
+
   async #middleOf(target) {
     const { x, y, width, height } = await target.boundingBox();
     return { x: x + Math.min(width / 2, 60), y: y + height / 2 };
@@ -150,12 +169,14 @@ class Film {
     await this.holds(2 * TICK, true);
     const box = main(this.page);
     const from = await box.evaluate((one) => one.scrollTop);
+    const before = this.page.url();
     await target.click();
     await there(this.page).first().waitFor();
     await steady(this.page);
     const to = await box.evaluate((one) => one.scrollTop);
-    if (Math.abs(to - from) < 40) return this.takes();
-    // The page jumps. The film shows the way.
+    // Another session opens at its top.
+    if (this.page.url() !== before || Math.abs(to - from) < 40) return this.takes();
+    // The same page jumps to a part of it. The film shows the way.
     await this.#moves(350, async (t) => {
       await box.evaluate(
         (one, top) => {
@@ -212,7 +233,7 @@ try {
       for (const [at, { ms, png }] of film.frames.entries()) {
         const file = join(work, `${theme}-${String(at).padStart(3, '0')}.png`);
         await writeFile(file, png);
-        frames.push('-d', String(ms), '-lossy', '-q', '82', '-m', '6', file);
+        frames.push('-d', String(ms), ...KEPT, file);
       }
       const file = join(OUT, `tour-${theme}.webp`);
       const { status, stderr } = spawnSync(img2webp, ['-loop', '0', ...frames, '-o', file]);
