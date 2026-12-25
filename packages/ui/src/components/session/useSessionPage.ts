@@ -1,6 +1,14 @@
 import { WORKING_STALE_MS } from '@salidium/core';
 import type { SessionPage } from '@salidium/protocol';
-import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { ApiError } from '../../api/client.ts';
 import { OtherFormat } from '../../api/pageClient.ts';
 import { useAppStore } from '../../store/appStore.ts';
@@ -109,9 +117,9 @@ const failed = (error: unknown): Failed => {
  * A new request takes the place of the old one only at the top of the page. Further down, or with
  * something open, it waits as `fresh` until `show` is pressed.
  */
-export function useSessionPage(id: string, main: RefObject<HTMLElement | null>) {
+export function useSessionPage(id: string, main: RefObject<HTMLElement | null>, now: number) {
   const { client } = useAround();
-  const [page, setPage] = useState<SessionPage>();
+  const [recorded, setPage] = useState<SessionPage>();
   const [fresh, setFresh] = useState<SessionPage>();
   const [error, setError] = useState<Failed>();
   const known = useRef<{ page?: SessionPage; version?: string }>({});
@@ -172,7 +180,14 @@ export function useSessionPage(id: string, main: RefObject<HTMLElement | null>) 
     places.current = [];
     if (held && main.current)
       main.current.scrollTop += held.block.getBoundingClientRect().top - held.top;
-  }, [page, main]);
+  }, [recorded, main]);
+
+  const page = useMemo(() => recorded && atNow(recorded, now), [recorded, now]);
+  // By the clock the agent is not at work any more. The daemon knows more of how that ended.
+  const isOver = page !== recorded;
+  useEffect(() => {
+    if (isOver) pacing.current?.sign(0);
+  }, [isOver]);
 
   const summary = useAppStore((s) => s.sessions[id]);
   const connected = useAppStore((s) => s.listConnection === 'open');

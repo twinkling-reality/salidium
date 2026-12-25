@@ -31,7 +31,7 @@ import { namesOne, Passage, Quoted, Quoting, quotesOf, written } from './Quoted.
 import { Request } from './Request.tsx';
 import { useNeighbours } from './useNeighbours.ts';
 import { KEYS, usePageKeys } from './usePageKeys.ts';
-import { atNow, useSessionPage } from './useSessionPage.ts';
+import { useSessionPage } from './useSessionPage.ts';
 
 const folderName = ({ repoRoot, cwd }: SessionSummary) =>
   (repoRoot ?? cwd).split('/').filter(Boolean).at(-1) ?? cwd;
@@ -253,13 +253,7 @@ function Keys({ paired }: { paired: boolean }) {
 export function SessionPage({ id, now }: { id: string; now: number }) {
   const { client, to, at, tell } = useAround();
   const main = useRef<HTMLElement>(null);
-  const { page: recorded, fresh, error, show, again } = useSessionPage(id, main);
-  const page = useMemo(() => recorded && atNow(recorded, now), [recorded, now]);
-  // By the clock the agent is not at work any more. The daemon knows more of how that ended.
-  const isOver = page !== recorded;
-  useEffect(() => {
-    if (isOver) again();
-  }, [isOver, again]);
+  const { page, fresh, error, show, again } = useSessionPage(id, main, now);
   const summary = useAppStore((s) => s.sessions[id]);
   const paired = useAppStore((s) => s.authRealm === 'companion-readonly');
   const toggleList = useAppStore((s) => s.toggleSidebar);

@@ -666,25 +666,56 @@ describe('asking for the page again', () => {
   });
 });
 
-describe('the first page of an opening', () => {
-  const { page } = examplePages.passed;
+describe('an open page', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
 
-  it('is asked for once more at once, because the daemon can have kept it for a moment', async () => {
+  /** The page of an agent at work, with a clock that only the test moves, and what was asked for it. */
+  async function opened() {
+    const { page } = examplePages.atWork;
     const have: Array<string | undefined> = [];
     const client = {
       page: async (_: string, version?: string) => {
         have.push(version);
-        return version ? { ...page, version: 'newer', branch: 'as-it-is-now' } : page;
+        return version ? undefined : page;
       },
     } as unknown as PageClient;
-    const Shown = () => useSessionPage(page.id, useRef(null)).page?.branch;
+    const around = { client, to: () => '', at: () => undefined, tell: () => undefined };
+    let setNow: (now: number) => void = () => undefined;
+    const Shown = () => {
+      const [now, set] = useState(Date.parse(page.last ?? ''));
+      setNow = set;
+      return useSessionPage(page.id, useRef(null), now).page?.state;
+    };
     const shown = await mountWithMiniDom(
-      <AroundPages value={{ client, to: () => '', at: () => undefined, tell: () => undefined }}>
+      <AroundPages value={around}>
         <Shown />
       </AroundPages>,
     );
-    await vi.waitFor(() => expect(shown.html()).toContain('as-it-is-now'));
-    expect(have.slice(0, 2)).toEqual([undefined, page.version]);
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    const later = (ms: number) => act(async () => setNow(Date.parse(page.last ?? '') + ms));
+    return { page, have, shown, wait, later };
+  }
+
+  it('is asked for once more at once, because the daemon can have kept it for a moment', async () => {
+    const { page, have, shown, wait } = await opened();
+    await wait(100);
+    expect(have).toEqual([undefined, page.version]);
+    await shown.unmount();
+  });
+
+  it('is asked for when the agent is at work no more, because the daemon knows more', async () => {
+    const { have, shown, wait, later } = await opened();
+    await wait(60_000);
+    const before = have.length;
+    await later(14 * 60_000);
+    await wait(60_000);
+    expect(have).toHaveLength(before);
+    expect(shown.html()).toContain('works');
+    await later(16 * 60_000);
+    await wait(100);
+    expect(have).toHaveLength(before + 1);
+    expect(shown.html()).toContain('ended');
     await shown.unmount();
   });
 });
@@ -698,20 +729,6 @@ describe('an agent at work', () => {
     const later = atNow(page, last + 16 * 60_000);
     expect(later.state).toBe('ended');
     expect(later.turns.at(-1)?.end).toEqual({ how: 'silent' });
-  });
-
-  it('is asked for once more when that time is over, because the daemon knows more', async () => {
-    let asked = 0;
-    const shown = await openPages(address(page), [examplePages.atWork], {
-      now: last + 16 * 60_000,
-    });
-    const answer = globalThis.fetch;
-    vi.stubGlobal('fetch', async (path: string) => {
-      if (path.includes('/page')) asked += 1;
-      return answer(path);
-    });
-    await vi.waitFor(() => expect(asked).toBeGreaterThan(0));
-    await shown.unmount();
   });
 });
 
