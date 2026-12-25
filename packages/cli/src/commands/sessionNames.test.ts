@@ -183,6 +183,15 @@ describe('a session in a command', () => {
     expect(JSON.parse(output)).toMatchObject({ attribution: { recorded: true, sessionId: id } });
   });
 
+  it('`verify --session` keeps its result when the store cannot be read', async () => {
+    writeFileSync(db, 'this is no store\n'.repeat(100));
+    const repo = gitRepository();
+    await runVerifyCommand([repo, '--session=bbbb3333', '--json'], { home, cwd: repo });
+    expect(JSON.parse(output)).toMatchObject({
+      attribution: { recorded: true, sessionId: 'bbbb3333' },
+    });
+  });
+
   it('is not found by the short id of another session that its folder or its name holds', async () => {
     record([
       ['claude-code:cccc4444-0000-4000-8000-00000000d00d', `Go on with ${GONE.slice(12)}`],

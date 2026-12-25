@@ -171,12 +171,17 @@ function getFlagValue(argv: readonly string[], name: string): string | undefined
   return undefined;
 }
 
-function sessionInStore(db: string, wanted: string): SessionPick<SessionRow> {
-  const store = new SqliteStore(db, { readOnly: true });
+/** Undefined when the store cannot be read. The checks do not need it, and their result is kept. */
+function sessionInStore(db: string, wanted: string): SessionPick<SessionRow> | undefined {
   try {
-    return findStoredSession(store, wanted);
-  } finally {
-    store.close();
+    const store = new SqliteStore(db, { readOnly: true });
+    try {
+      return findStoredSession(store, wanted);
+    } finally {
+      store.close();
+    }
+  } catch {
+    return undefined;
   }
 }
 
@@ -781,7 +786,7 @@ export async function runVerifyCommand(
     const pick = sessionInStore(db, namedSession);
     // An agent may name the session it is in before Salidium has read anything of it, so what fits
     // no id stays as it is.
-    if (pick.kind !== 'none' && pick.by !== 'words') {
+    if (pick !== undefined && pick.kind !== 'none' && pick.by !== 'words') {
       if (pick.kind === 'several') {
         const msg = sessionNotPicked(namedSession, pick).trimEnd();
         if (json) io.out(`${JSON.stringify({ ok: false, error: msg }, null, 2)}\n`);
