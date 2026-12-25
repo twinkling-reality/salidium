@@ -56,6 +56,7 @@ beforeEach(() => {
     });
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   for (const close of closers.splice(0)) close();
   rmSync(home, { recursive: true, force: true });
@@ -165,6 +166,17 @@ describe('beside a daemon that is too busy for more than its name', () => {
     const [code] = await once(command, 'close');
     expect(said).toBe('Salidium is running but has not answered in time. Try again in a minute.\n');
     expect(code).toBe(1);
+  }, 60_000);
+
+  it('show does not wait for ever', async () => {
+    const asked: string[] = [];
+    await onlyItsName(asked);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const shown = runShowCommand(undefined, []).catch((error: Error) => error);
+    // The wait looks at the clock of the tests, which it moves on by itself.
+    await vi.waitFor(() => expect(asked).toContain('GET /api/sessions'), 30_000);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(await shown).toMatchObject({ name: 'TimeoutError' });
   }, 60_000);
 
   it('config reset says that the change may be made', async () => {

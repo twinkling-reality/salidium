@@ -61,6 +61,7 @@ import {
   implicitlyResumeCollection,
   isTimeout,
   leftAlone,
+  NOT_IN_TIME,
   openBrowser,
   openedAddress,
   printedUrl,
@@ -679,9 +680,7 @@ main(process.argv.slice(2)).then(
   },
   (err) => {
     process.stderr.write(
-      isTimeout(err)
-        ? 'Salidium is running but has not answered in time. Try again in a minute.\n'
-        : `${err instanceof Error ? err.message : String(err)}\n`,
+      isTimeout(err) ? NOT_IN_TIME : `${err instanceof Error ? err.message : String(err)}\n`,
     );
     process.exitCode = 1;
   },

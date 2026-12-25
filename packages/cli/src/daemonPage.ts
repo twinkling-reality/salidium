@@ -1,4 +1,5 @@
 import { PAGE_FORMAT, type SessionPage } from '@salidium/protocol';
+import { askDaemon } from './daemonAnswer.ts';
 
 const OTHER_VERSION =
   'the daemon that runs is another version of Salidium than this command; run `npx salidium restart`';
@@ -11,14 +12,12 @@ const PAUSE_MS = 250;
  * sessions of the project. This program prints only once, so it asks again until they are compared.
  */
 export async function daemonPage(
-  { port, token }: { port: number; token: string },
+  daemon: { port: number; token: string },
   sessionId: string,
 ): Promise<SessionPage> {
   const ask = async (have = ''): Promise<SessionPage | undefined> => {
     const route = `/api/sessions/${encodeURIComponent(sessionId)}/page${have && `?have=${encodeURIComponent(have)}`}`;
-    const answer = await fetch(`http://127.0.0.1:${port}${route}`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
+    const answer = await askDaemon(daemon, route);
     if (answer.status === 204) return undefined;
     if (answer.status === 410) throw new Error(`no session ${sessionId}`);
     if (answer.status === 404) {

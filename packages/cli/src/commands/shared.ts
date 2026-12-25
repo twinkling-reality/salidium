@@ -154,6 +154,10 @@ export async function readEffectiveOperationalConfig(
 export const isTimeout = (error: unknown): boolean =>
   error instanceof Error && error.name === 'TimeoutError';
 
+/** The daemon said who it is, and then no more. */
+export const NOT_IN_TIME =
+  'Salidium is running but has not answered in time. Try again in a minute.\n';
+
 export function changeNotAnswered(error: unknown): never {
   if (!isTimeout(error)) throw error;
   throw new Error(

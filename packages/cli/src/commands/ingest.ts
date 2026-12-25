@@ -26,6 +26,7 @@ import {
   type StorageDeletionScope,
 } from '@salidium/protocol';
 import { auditClaims, renderAudit } from '../auditClaims.ts';
+import { askDaemon } from '../daemonAnswer.ts';
 import { daemonPage } from '../daemonPage.ts';
 import { pageText } from '../pageText.ts';
 import { type BriefPayload, plainLine, renderBriefReport } from '../render.ts';
@@ -63,9 +64,7 @@ export async function runShowCommand(arg: string | undefined, argv: string[]): P
   const flag = (name: string) =>
     argv.find((a) => a.startsWith(`--${name}=`))?.split('=')[1] ?? undefined;
   const api = async <T>(path: string): Promise<T> => {
-    const res = await fetch(`http://127.0.0.1:${d.port}${path}`, {
-      headers: { Authorization: `Bearer ${d.token}` },
-    });
+    const res = await askDaemon(d, path);
     if (!res.ok) throw new Error(`${path}: ${res.status}`);
     return (await res.json()) as T;
   };
@@ -150,9 +149,9 @@ export async function runShowCommand(arg: string | undefined, argv: string[]): P
       }
     }
     const qs = params.toString();
-    const response = await fetch(
-      `http://127.0.0.1:${d.port}/api/sessions/${encodeURIComponent(picked.id)}/brief${qs ? `?${qs}` : ''}`,
-      { headers: { Authorization: `Bearer ${d.token}` } },
+    const response = await askDaemon(
+      d,
+      `/api/sessions/${encodeURIComponent(picked.id)}/brief${qs ? `?${qs}` : ''}`,
     );
     if (response.status === 400) {
       const { error } = (await response.json()) as { error: string };

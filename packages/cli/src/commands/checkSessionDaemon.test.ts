@@ -7,12 +7,13 @@ import { join } from 'node:path';
 import { applyEvent, createInitialState } from '@salidium/core';
 import { EventBuilder } from '@salidium/core/testing';
 import { claimHistory } from '@salidium/daemon';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { runCheckSessionCommand } from './checkSession.ts';
 
 const ID = 'claude-code:only-there';
 const closers: Array<() => void> = [];
 afterEach(() => {
+  vi.useRealTimers();
   for (const close of closers.splice(0)) close();
 });
 
@@ -74,6 +75,21 @@ describe('check-session, for a session that is not stored', () => {
     },
     30_000,
   );
+
+  it('does not wait for ever for a daemon that gives only its name', async () => {
+    let asked = false;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const checked = beside((path, response) => {
+      if (path === '/api/info') response.end(JSON.stringify({ pid: process.pid }));
+      else asked = true;
+    });
+    await vi.waitFor(() => expect(asked).toBe(true), 30_000);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(await checked).toEqual({
+      code: 1,
+      printed: `${NONE['no id']}Salidium is running but has not answered in time. Try again in a minute.\n`,
+    });
+  }, 60_000);
 
   it('says that an older daemon has no recorded lines, and that nothing is damaged', async () => {
     const b = new EventBuilder(ID);

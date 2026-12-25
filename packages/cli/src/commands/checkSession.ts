@@ -64,6 +64,7 @@ import type {
   SessionSummary,
   SupersedingSessionRef,
 } from '@salidium/protocol';
+import { askDaemon } from '../daemonAnswer.ts';
 import { daemonPage } from '../daemonPage.ts';
 import {
   findStoredSession,
@@ -73,7 +74,7 @@ import {
   sessionSearchQuery,
 } from '../showSession.ts';
 import { checkText, collisionLines, driftReasons, failedCheck } from './checkText.ts';
-import { presenceSoon, salidiumHome, silentDaemon } from './shared.ts';
+import { isTimeout, NOT_IN_TIME, presenceSoon, salidiumHome, silentDaemon } from './shared.ts';
 
 export const CHECK_SESSION_HELP = `Usage:
   salidium check-session [SESSION_ID] [--since=last-pass|prev-turn|baseline|<seq>] [--fail-on-drift] [--json]
@@ -1239,9 +1240,7 @@ export async function runCheckSessionCommand(
       try {
         let sessionId = requestedId;
         if (!sessionId) {
-          const listRes = await fetch(`http://127.0.0.1:${d.port}/api/sessions`, {
-            headers: { Authorization: `Bearer ${d.token}` },
-          });
+          const listRes = await askDaemon(d, '/api/sessions');
           if (listRes.ok) {
             const rawList = (await listRes.json()) as unknown;
             const list = Array.isArray(rawList)
@@ -1257,9 +1256,7 @@ export async function runCheckSessionCommand(
           }
         } else {
           const query = encodeURIComponent(sessionSearchQuery(sessionId));
-          const listRes = await fetch(`http://127.0.0.1:${d.port}/api/sessions/search?q=${query}`, {
-            headers: { Authorization: `Bearer ${d.token}` },
-          });
+          const listRes = await askDaemon(d, `/api/sessions/search?q=${query}`);
           if (listRes.ok) {
             const { sessions } = (await listRes.json()) as { sessions: SessionSummary[] };
             const pick = pickSession(sessions, sessionId);
@@ -1267,9 +1264,9 @@ export async function runCheckSessionCommand(
           }
         }
         if (sessionId) {
-          const stateRes = await fetch(
-            `http://127.0.0.1:${d.port}/api/sessions/${encodeURIComponent(sessionId)}/state`,
-            { headers: { Authorization: `Bearer ${d.token}` } },
+          const stateRes = await askDaemon(
+            d,
+            `/api/sessions/${encodeURIComponent(sessionId)}/state`,
           );
           if (stateRes.ok) {
             const rawPayload = (await stateRes.json()) as unknown;
@@ -1287,8 +1284,9 @@ export async function runCheckSessionCommand(
               });
           }
         }
-      } catch {
-        // Ignore network errors and report missing session below.
+      } catch (error) {
+        // The missing session is reported below.
+        if (isTimeout(error)) silent = NOT_IN_TIME;
       }
     }
   }
