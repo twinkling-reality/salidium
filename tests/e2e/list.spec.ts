@@ -446,17 +446,21 @@ test.describe('beside a session', () => {
     page,
     daemon,
   }) => {
+    test.slow();
     // In some of these windows a high row stands where the list would begin.
     const places = [passed, failed, questions, heard, named, noCheck].flatMap((one) =>
       [720, 900].map((height) => ({ one, height })),
     );
     for (const { one, height } of places) {
       await page.setViewportSize({ width: 1440, height });
+      // Otherwise the list stays where it was for the session before, when the next one is in sight.
+      await page.goto('about:blank');
       await openList(page, daemon, summaries, { at: one.page.id });
       const list = page.locator('.sp-beside');
       await expect(rowOf(list, one.page.id).locator('[aria-current]')).toHaveCount(1);
       await expect(list.locator('[aria-current="true"]')).toBeInViewport({ ratio: 1 });
-      expect(await cutOff(page), `${one.page.id} in a window ${height} high`).toEqual([]);
+      const what = `${one.page.id} in a window ${height} high`;
+      await expect.poll(() => cutOff(page), what).toEqual([]);
     }
   });
 
