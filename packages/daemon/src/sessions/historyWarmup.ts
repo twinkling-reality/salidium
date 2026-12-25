@@ -155,9 +155,10 @@ export class HistoryWarmup {
           err: String(error),
         });
       }
-      // Counting reads the whole list, so a long one is not counted after every session.
+      // Counting reads the whole list, so the longer it is, the more sessions are done in between.
       sessions += 1;
-      if (this.remaining <= 50 || sessions % 50 === 0) this.refreshCounts();
+      const inBetween = Math.max(50, Math.ceil(this.total / 100));
+      if (this.remaining <= 50 || sessions % inBetween === 0) this.refreshCounts();
       else this.remaining -= 1;
       // Between sessions too: thousands of small ones would otherwise run back to back.
       await this.yieldToLoop();

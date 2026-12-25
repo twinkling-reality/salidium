@@ -200,6 +200,35 @@ describe('session history warm-up after a reducer upgrade', () => {
     store.close();
   });
 
+  it('counts a long list no more often than about a hundred times', async () => {
+    const all = Array.from({ length: 10_000 }, (_, i) => ({
+      sessionId: `claude-code:s${i}`,
+      provider: 'claude-code',
+      providerSessionId: `s${i}`,
+    }));
+    // Rows without events are done as soon as their last event is asked for.
+    const done = new Set<string>();
+    const left = () => all.slice(done.size);
+    const count = vi.fn(() => left().length);
+    const store = {
+      countSessionsNeedingReplay: count,
+      replayTotal: () => all.length,
+      sessionsNeedingReplay: (_: string, limit: number) => left().slice(0, limit),
+      saveReplayedSession: () => {},
+      latestSeq: (id: string) => {
+        done.add(id);
+        return -1;
+      },
+      eventsAfter: () => [],
+    };
+    const w = warmup(store as unknown as SalidiumStore);
+    w.start();
+    await w.settled();
+    expect(done.size).toBe(all.length);
+    // The last fifty are counted one by one.
+    expect(count.mock.calls.length).toBeLessThan(160);
+  });
+
   it('goes on past any number of newer sessions that are open', async () => {
     const store = createSqliteStore(storePath());
     seedOldSession(store, 'old', 1, '2026-08-01T10:00:00.000Z');
