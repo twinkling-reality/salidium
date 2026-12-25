@@ -24,8 +24,9 @@ const linesOf = (file: string) =>
     .filter(Boolean);
 
 /**
- * `import`: the record alone. `live`: with the hooks, everything at its time. Nothing guarantees
- * that order, so the hooks can also come `hooks first` or, after a time without Salidium, `hooks last`.
+ * `import`: the record alone, and after it those of its helpers. `live`: with the hooks, everything
+ * at its time. Nothing guarantees that order, so the hooks can also come `hooks first` or, after a
+ * time without Salidium, `hooks last`.
  */
 export type Way = 'import' | 'live' | 'hooks first' | 'hooks last';
 export const LIVE: readonly Way[] = ['live', 'hooks first', 'hooks last'];
@@ -99,6 +100,7 @@ export function replay(name: string, way: Way) {
   });
   const first = way === 'hooks last' ? 1 : -1;
   const inOrder = [...hooks, ...read].sort((a, b) => {
+    if (way === 'import') return 0;
     if (way !== 'live' && a.hooked !== b.hooked) return a.hooked ? first : -first;
     return a.at < b.at ? -1 : a.at > b.at ? 1 : 0;
   });

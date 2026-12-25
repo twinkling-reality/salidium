@@ -171,6 +171,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
       } else {
         events.push({
           ...this.base(makeEventId(this.ctx.sessionId, 'subagent', agentId, 'start'), ts, source),
+          turnId: asString(record.promptId),
           kind: 'subagent.started',
           subagentId: agentId,
           transcriptPath: this.ctx.path,
