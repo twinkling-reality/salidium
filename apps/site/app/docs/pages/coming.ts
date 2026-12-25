@@ -19,7 +19,7 @@ export const COMING_PAGES: RawPage[] = [
       ),
       h("What you can do today"),
       p(
-        "Version 0.10 has nothing like Live. It does something different: it turns a coding agent's work into a report you read in the browser. [Session reports](/docs/session-reports) explains how.",
+        "Version 0.10 has nothing like Live. It does something different: it shows the work of a coding agent on a page in your browser. [The session page](/docs/session-reports) explains how.",
       ),
     ],
   },

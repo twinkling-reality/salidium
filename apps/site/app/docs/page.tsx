@@ -48,8 +48,8 @@ export default function DocsIndex() {
             <span className="doc-badge">Version 0.10</span>
           </div>
           <p>
-            Open any Claude Code or Codex session as a report: what changed, why, what was tested,
-            and what still needs you.
+            Open any session of Claude Code or Codex on one page: what you asked, what the agent
+            answered, and what was recorded.
           </p>
           <CopyCommand command="npx salidium" />
           <div className="doc-start-links">
@@ -58,7 +58,7 @@ export default function DocsIndex() {
               <ArrowRightIcon />
             </Link>
             <Link className="doc-action-btn" href="/docs/session-reports">
-              <span>Session reports</span>
+              <span>The session page</span>
             </Link>
           </div>
         </div>

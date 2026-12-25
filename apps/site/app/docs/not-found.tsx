@@ -23,7 +23,7 @@ export default function DocsNotFound() {
             <Link href="/docs/overview">Overview</Link>
           </li>
           <li>
-            <Link href="/docs/session-reports">Session reports</Link>
+            <Link href="/docs/session-reports">The session page</Link>
           </li>
           <li>
             <Link href="/docs/cli">Commands</Link>

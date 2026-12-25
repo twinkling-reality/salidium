@@ -16,11 +16,10 @@ export const REFERENCE_PAGES: RawPage[] = [
         [
           ["Turn on explanations with Claude or Codex", "A short summary of the session goes to that agent's provider. See [Explanations](/docs/explanations)."],
           ["Turn on explanations with a local model", "Nothing. The summary goes to Ollama on the same computer."],
-          ["Choose Apply in Personalize terms", "Your note and the existing Why and How go to the model you chose."],
-          ["Ask a question and choose Synthesize", "The question and up to 14 KB of what the session recorded go to the model you chose. Without that button, the answer comes from your computer."],
+          ["Choose Copy the question, and paste it into a chat", "Nothing at first. In that chat, the text goes to the provider of the agent, like everything you write there."],
           ["Pair a phone or a tablet", "That device can read every session. See [Settings and storage](/docs/settings)."],
-          ["Choose Export, or write a diagnostic file", "Nothing. A file is saved on your computer. You decide who gets it."],
-          ["Give another program a credential", "That program can read your reports. What it does with them is up to that program."],
+          ["Choose Save as a file, or write a diagnostic file", "Nothing. A file is saved on your computer. You decide who gets it."],
+          ["Give another program a credential", "That program can read your sessions. What it does with them is up to that program."],
         ],
       ),
       p(
@@ -37,6 +36,9 @@ export const REFERENCE_PAGES: RawPage[] = [
       p(
         "Everything is in `~/.salidium`: prompts, messages of the agent, commands, output, edits, results and logs. Only your user account can open the folder. Salidium does not encrypt it.",
       ),
+      p(
+        "For the search over all sessions, Salidium also keeps up to 60 KB of text for each session there. It comes from what is stored already, so 1,000 long sessions add about 65 MB. It is erased with its session. You cannot turn the search off, but a limit for old sessions also limits this text.",
+      ),
       h("Secrets"),
       p(
         "Before it stores an event, Salidium replaces text that looks like a known kind of key, token or password. If the agent read a file that normally holds credentials, such as `.env` or a private key, the contents are left out. The same goes for what a command prints of such a file or writes into it, and for a command that prints a sign-in key.",
@@ -52,11 +54,11 @@ export const REFERENCE_PAGES: RawPage[] = [
         "For a live session in a git repository, Salidium asks git for the folder, the commit and the branch. It uses only `git rev-parse`, which changes nothing. `SALIDIUM_NO_GIT=1` turns this off.",
       ),
       p(
-        "Project Map is separate and experimental. It reads the committed files of a repository only after you allow that repository, and no model is used.",
+        "The project map is separate and experimental. It reads the committed files of a repository only after you allow that repository, and no model is used.",
       ),
       h("Delete sessions"),
       terms([
-        ["One session", "Choose Delete session in the menu More session actions, or run `npx salidium forget ID`."],
+        ["One session", "Choose Delete this session under More, on the page of the session, or run `npx salidium forget ID`."],
         ["One project", "Choose Analyze storage in Settings, Storage, then Delete beside the project, or run `npx salidium storage forget --project PATH`."],
         ["Everything", "Choose Clear history in Settings, Storage, or run `npx salidium storage forget --all`. Your settings and hooks stay."],
         ["Old sessions", "In Settings, Storage, open Retention & alerts and choose Keep session history, or run `npx salidium config set retention.days 90`. You can also use 30, 365 or `forever`, which is the default."],
@@ -81,12 +83,12 @@ export const REFERENCE_PAGES: RawPage[] = [
     title: "Settings and storage",
     summary: "The look, the models, how long sessions are kept, and what runs in the background.",
     blocks: [
-      p("Choose Settings at the foot of the session list, or press ⌘ and the comma. There are three tabs."),
+      p("Choose Settings under More, or press ⌘ and the comma. On Windows and Linux, press Ctrl and the comma. There are three tabs."),
       table(
         ["Tab", "What it holds"],
         [
-          ["Appearance", "Light or dark, theme, contrast, colors, density, single-key shortcuts and the layout of Overview. Saved in this browser."],
-          ["Models", "The coding model and its tokens, without prices, and who writes summaries and when. See [Explanations](/docs/explanations)."],
+          ["Appearance", "Light or dark, the theme, also with higher contrast, the colors, the density and the single-key shortcuts. Saved in this browser."],
+          ["Models", "The coding model and its tokens, without prices, and who writes explanations and when. See [Explanations](/docs/explanations)."],
           ["Storage", "What is collected, how much space it takes, how long it is kept, alerts and gaps."],
         ],
       ),
@@ -120,7 +122,7 @@ export const REFERENCE_PAGES: RawPage[] = [
         "If you stop it, it stays stopped until you start it or log in again.",
         "It runs its own copy of Salidium. After an update, run `npx salidium@latest service install`.",
         "It uses the Node you installed it with. If you remove that version of Node, run the same command again.",
-        "`npx salidium service disable` turns it off, and `npx salidium service uninstall` removes it. Both keep your reports.",
+        "`npx salidium service disable` turns it off, and `npx salidium service uninstall` removes it. Both keep your sessions.",
       ),
       h("Read on a phone or tablet"),
       command('npx salidium companion pair "Kitchen tablet"'),
@@ -161,7 +163,7 @@ export const REFERENCE_PAGES: RawPage[] = [
           ["`npx salidium stop`", "Stops it. What your agents do meanwhile is read at the next start."],
           ["`npx salidium pause`", "Collects nothing for up to 24 hours. What happens in that time is never recorded. The page keeps working."],
           ["`npx salidium resume`", "Ends the pause."],
-          ["`npx salidium uninstall`", "Takes Salidium out of your agents, the login and the background. Asks first and keeps your reports."],
+          ["`npx salidium uninstall`", "Takes Salidium out of your agents, the login and the background. Asks first and keeps your sessions."],
           ["`npx salidium daemon`", "Runs it in the foreground, in this terminal. Stop Salidium first."],
           ["`npx salidium --version`", "Prints the version."],
         ],
@@ -176,7 +178,7 @@ export const REFERENCE_PAGES: RawPage[] = [
           ["`npx salidium status`", "Shows whether Salidium runs and collects, and names every alert. Add `--watch` to keep it on screen."],
           ["`npx salidium doctor`", "Checks the setup and prints what it finds."],
           ["`npx salidium doctor --bundle`", "Writes a diagnostic file into the current folder, without prompts or output. Add `--dry-run` to write nothing."],
-          ["`npx salidium show [SESSION]`", "Prints a report in the terminal, by default the newest. Salidium must be running."],
+          ["`npx salidium show [SESSION]`", "Prints the page of a session as text, by default the newest. Salidium must be running."],
           ["`npx salidium check-session [SESSION]`", "Says what is still open in a session, by default the newest of this folder, and what to do next. Add `--fail-on-drift` and it ends with code 2 when something is open."],
           ["`npx salidium audit-claims`", "For people who work on Salidium: shows how it sorted the sentences your agents wrote."],
         ],
@@ -188,7 +190,7 @@ export const REFERENCE_PAGES: RawPage[] = [
           ["`npx salidium install-hooks [AGENT]`", "Connects your agents, or only `claude-code` or `codex`."],
           ["`npx salidium uninstall-hooks [AGENT]`", "Removes the hooks again."],
           ["`npx salidium mcp install [AGENT]`", "Lets an agent ask Salidium about sessions and code. See [Tools for your agent](/docs/mcp)."],
-          ["`npx salidium explanations [MODE]`", "Shows or sets when a model writes Why and How: `off`, `when-done` or `each-reply`."],
+          ["`npx salidium explanations [MODE]`", "Shows or sets when a model writes explanations: `off`, `when-done` or `each-reply`."],
           ["`npx salidium config show`", "Lists the settings and where each value comes from."],
           ["`npx salidium config set KEY VALUE`", "Changes one setting. The keys are the names that `config show` prints. A wrong value changes nothing, and the message says which ones it takes."],
           ["`npx salidium config reset [KEY]`", "Puts one setting, or all of them, back to the default."],
@@ -205,7 +207,7 @@ export const REFERENCE_PAGES: RawPage[] = [
           ["`npx salidium service status`", "Shows whether the service is installed and running."],
           ["`npx salidium service disable`", "Turns the service off without removing it."],
           ["`npx salidium service enable`", "Turns it on again."],
-          ["`npx salidium service uninstall`", "Removes the service and keeps your reports."],
+          ["`npx salidium service uninstall`", "Removes the service and keeps your sessions."],
         ],
       ),
       p(
@@ -260,7 +262,7 @@ export const REFERENCE_PAGES: RawPage[] = [
       table(
         ["Command", "What it does"],
         [
-          ["`npx salidium consumer create LABEL`", "Creates a credential that lets one local program read your reports. It is shown once."],
+          ["`npx salidium consumer create LABEL`", "Creates a credential that lets one local program read your sessions. It is shown once."],
           ["`npx salidium consumer list`", "Lists the credentials, without the secrets."],
           ["`npx salidium consumer revoke ID`", "Ends one credential."],
         ],
@@ -289,7 +291,7 @@ export const REFERENCE_PAGES: RawPage[] = [
       p("Salidium reads these when it starts. If it is running, stop it first, then set the variable and start it in the same terminal:"),
       code("sh", "npx salidium stop\nexport SALIDIUM_HISTORY_DAYS=30\nnpx salidium start"),
       p(
-        "If Salidium starts at login on your Mac, set the variable and run `npx salidium service install` again. The service keeps what was set at that moment, but not `OLLAMA_HOST`.",
+        "If Salidium starts at login on your Mac, set the variable and run `npx salidium service install` again. The service keeps what was set at that moment.",
       ),
       table(
         ["Variable", "What it sets"],
@@ -321,40 +323,36 @@ export const REFERENCE_PAGES: RawPage[] = [
     blocks: [
       h("Keyboard"),
       keys([
-        [["⌘", "K"], "Open the command menu: actions, other sessions, or a question about this one. On Windows and Linux, Ctrl and K. The key / opens it too."],
-        [["⌘", ","], "Open or close Settings. On Windows and Linux, Ctrl and the comma."],
-        [["1", "2", "3", "4"], "Go to Brief, Overview, Steps or Checks."],
-        [["?"], "Ask about this session."],
-        [["f"], "Filter and scope."],
-        [["s"], "Steer next turn: write what the agent should do next, and copy it."],
-        [["r"], "Rewind."],
-        [["l"], "Return to the current report after you went back in Rewind."],
-        [["p"], "Personalize terms."],
-        [["h"], "Show or hide History."],
-        [["["], "Show or hide the session list."],
+        [["j", "k"], "Go to the next or the previous session."],
+        [["Enter"], "Open the session you are on, in the list."],
+        [["e"], "Archive the session."],
+        [["/"], "Search all sessions."],
+        [["l"], "Show or hide the list, on the page of a session."],
+        [["a"], "Expand everything on the page of a session."],
         [["←", "→"], "Go to the record before or after, while a record is open."],
-        [["Esc"], "Close what was opened last, one at a time."],
+        [["Esc"], "Clear the search, or close what is open."],
+        [["⌘", ","], "Open or close Settings. On Windows and Linux, Ctrl and the comma."],
       ]),
       p(
-        "The single keys do nothing while you type in a field or hold a modifier key. To turn them off, open Settings, Appearance, and clear Single-key shortcuts.",
+        "The single keys do nothing while you type in a field or hold a modifier key. To turn them off, choose Turn keyboard shortcuts on or off under More, or clear Single-key shortcuts in Settings, Appearance.",
       ),
       h("What Salidium cannot see"),
       terms([
         [
           "Files changed by a shell command",
-          "A command such as `sed -i` or a code generator can change files too. Salidium counts them when the agent recorded them or the command names them. When there may be more, the report says at least. Look at `git diff` before you rely on the number.",
+          "A command such as `sed -i` or a code generator can change files too. Salidium counts them when the agent recorded them or the command names them. When there may be more, the page says at least or possibly. Look at `git diff` before you rely on the number.",
         ],
         [
           "Whether a check was the right one",
-          "A check is recognized by its command. A plain `make` counts as a build, for example, whatever it does. Open the record to see what really ran.",
+          "A check is recognized by its command. A plain `make` counts as a build, for example, whatever it does. Open the step under Activity to see what really ran.",
         ],
         [
           "What your own scripts check",
-          "A script such as `scripts/check.sh` is seen as a check. Salidium cannot see what it leaves out, so the report says that its coverage is not known, and the files stay unverified.",
+          "A script such as `scripts/check.sh` is seen as a check. Salidium cannot see which tests it leaves out.",
         ],
         ["Your own work", "Salidium reads agent sessions. It does not see what you edit or test yourself."],
         ["Work on another computer", "It reads the session files on this computer only."],
-        ["Work during a pause", "What your agents do while you have paused Salidium is never recorded, also not later, so a report can have a gap."],
+        ["Work during a pause", "What your agents do while you have paused Salidium is never recorded, also not later, so a session can have a gap."],
         ["Work long ago", "What happens while Salidium is stopped is read at the next start, up to seven days back. For anything older, Collection gaps in Settings, Storage says from when to when it is missing."],
       ]),
       h("Other limits"),
@@ -365,7 +363,7 @@ export const REFERENCE_PAGES: RawPage[] = [
         ],
         [
           "Deleted transcripts",
-          "The report stays when the agent's file is gone, but Salidium can no longer show the original line.",
+          "The session stays when the agent's file is gone, but Salidium can no longer show the original line.",
         ],
         ["Windows", "There are no hooks on native Windows. Salidium only reads the session files there."],
         [
@@ -374,7 +372,7 @@ export const REFERENCE_PAGES: RawPage[] = [
         ],
         ["Storage", "Sessions are kept forever unless you set a limit. By default Salidium warns you when the store reaches 5 GB."],
       ]),
-      note("When a report looks wrong or empty, start with `npx salidium doctor`."),
+      note("When a page looks wrong or empty, start with `npx salidium doctor`."),
     ],
   },
 ];
