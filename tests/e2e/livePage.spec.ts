@@ -165,7 +165,7 @@ test.describe('a new request is told where the person is', () => {
     test(`at ${width}, over the page and without moving it`, async ({ page, daemon }) => {
       await page.setViewportSize({ width, height: 800 });
       for (const down of [0, 500]) {
-        const id = `claude-code:live-fresh-${down}`;
+        const id = `claude-code:live-fresh-${width}-${down}`;
         daemon.record(id, (agent) => [
           agent.turnStarted('Round every price and say what was done.'),
           ...agent.edit('round', '/repo/example/src/round.ts', 1, 1, ROUNDED),

@@ -173,7 +173,7 @@ test('a new request waits while the keyboard stands on something, and not after 
   daemon,
 }) => {
   await keepCopied(page);
-  const copied = changed(passed, { ask: { can: 'none', because: 'no-program' } });
+  const copied = changed(passed, { ask: { can: 'copy', because: 'no-program' } });
   const daemonAnswers = await answerWith(page, daemon, [copied]);
   await openAddress(page, pageAddress(daemon, passed.page.id));
   const copy = press(page, LABELS.copyQuestion);
