@@ -3,6 +3,10 @@
   margin-top: 44px;
 }
 
+.sp-below > .sp-unwritten {
+  margin-top: 44px;
+}
+
 .sp-below section > h2,
 .sp-way > summary > h2 {
   font-size: 16px;

@@ -4,7 +4,7 @@ import { ChangedFiles } from './ChangedFiles.tsx';
 import { Earlier, useRequests } from './Earlier.tsx';
 import { ExplainedWords } from './ExplainedWords.tsx';
 import { Way } from './Way.tsx';
-import { Written } from './Written.tsx';
+import { NoneWritten, Written } from './Written.tsx';
 
 /**
  * What stands under the answer: the words explained, earlier requests, why and how, the changed
@@ -19,6 +19,7 @@ export function Below({ page }: { page: SessionPage; now: number }) {
       <Written page={page} />
       <ChangedFiles page={page} />
       <Way page={page} requests={requests} />
+      <NoneWritten page={page} />
     </>
   );
 }

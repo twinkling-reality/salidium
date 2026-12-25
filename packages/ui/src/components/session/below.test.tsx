@@ -15,6 +15,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../api/client.ts';
 import type { PageClient } from '../../api/pageClient.ts';
 import { usePageMemory } from '../../lib/pageMemory.ts';
+import { useAppStore } from '../../store/appStore.ts';
 import { mountWithMiniDom } from '../../testing/miniDom.ts';
 import { Below } from './Below.tsx';
 import { AroundPages, OfSession, placeOf, say } from './parts.tsx';
@@ -264,9 +265,21 @@ describe.each(all)('below the answer of the example %s', (_, example) => {
     ])
       if (sentence) expect(shown.text()).toContain(sentence);
     const { state } = page.written;
-    expect(shown.text().includes(LABELS.why)).toBe(state === 'ready' || state === 'writing');
+    expect(shown.text().includes(LABELS.why)).toBe(['ready', 'writing', 'failed'].includes(state));
     const missing = say.writing(page);
-    if (missing) expect(shown.text().includes(missing)).toBe(state === 'writing');
+    if (missing) expect(shown.text().includes(missing)).toBe(state !== 'not-here');
+  });
+});
+
+describe('where explanations are turned off', () => {
+  it('one line at the end says that there could be one, and leads to the models', async () => {
+    const off = Object.values(examplePages).find(({ page }) => page.written.state === 'off');
+    if (!off) throw new Error('no example has them turned off');
+    const shown = await open(off);
+    expect(shown.text()).toMatch(new RegExp(`${say.writing(off.page)}$`));
+    await act(async () => shown.findButtonByText(LABELS.settings)?.dispatchClick());
+    expect(useAppStore.getState()).toMatchObject({ settingsOpen: true, settingsTab: 'models' });
+    useAppStore.getState().closeSettings();
   });
 });
 

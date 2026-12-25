@@ -1,5 +1,6 @@
 import { LABELS } from '@salidium/core/facts';
 import type { SessionPage } from '@salidium/protocol';
+import { useAppStore } from '../../store/appStore.ts';
 import { say, Who } from './parts.tsx';
 
 const Points = ({ list }: { list: readonly string[] }) => (
@@ -12,13 +13,35 @@ const Points = ({ list }: { list: readonly string[] }) => (
 );
 
 /**
+ * Where no explanation is written, one quiet line at the end of the page says that there could be
+ * one. The place that it names is a press.
+ */
+export function NoneWritten({ page }: { page: SessionPage }) {
+  const openSettings = useAppStore((s) => s.openSettings);
+  const line = page.written.state === 'off' ? say.writing(page) : undefined;
+  if (!line) return null;
+  const [before, ...after] = line.split(LABELS.settings);
+  return (
+    <p className="sp-note sp-unwritten">
+      {before}
+      {after.length > 0 && (
+        <button type="button" className="sp-out" onClick={() => openSettings('models')}>
+          {LABELS.settings}
+        </button>
+      )}
+      {after.join(LABELS.settings)}
+    </p>
+  );
+}
+
+/**
  * Why and how, when a model has written it from this record. Ways that run side by side join, and a
  * way that was given up says so.
  */
 export function Written({ page }: { page: SessionPage }) {
   const { state, what, why, how, approachChange: other } = page.written;
-  // Without an explanation there is nothing to say here. Settings tells how to turn them on.
-  if (state === 'writing')
+  // One that is coming and one that did not come stand where it would stand.
+  if (state === 'writing' || state === 'failed')
     return (
       <section className="sp-why">
         <h2>{LABELS.why}</h2>
