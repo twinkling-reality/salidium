@@ -564,6 +564,23 @@ describe('the id of a session', () => {
   it('is not meant by every word with such a sign', async () => {
     expect((await find(made, 'src:12')).hits).toMatchObject([{ in: 'request' }, { in: 'request' }]);
   });
+
+  const own = '1f404cad-ad12-4b7e-9db8-52c0ffee12ad';
+  const usual: Made[] = [{ id: own, title: 'A button', texts: { request: 'mango' } }];
+
+  it.each(['1f404cad', '4b7e', 'ad12-4b7e', 'EE12AD', 'ffee12ad button'])(
+    'is found by a part of it: %s',
+    async (typed) => {
+      expect((await find(usual, typed)).hits).toHaveLength(1);
+    },
+  );
+
+  it.each(['ad', '12', 'db', '404', 'cad', 'ad a button', 'mango 12'])(
+    'is not meant by so few letters, which many ids hold by chance: %s',
+    async (typed) => {
+      expect(await find(usual, typed)).toMatchObject({ of: 1, hits: [] });
+    },
+  );
 });
 
 describe('a title that an older Salidium stored', () => {
