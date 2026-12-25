@@ -39,6 +39,17 @@ const ONLY_USES =
 /** Calls whose value is made of what they are given, or holds it. */
 const KEEPS =
   /^set$|(?:^|\.)(?:(?:Pure|Posix)?Path|URL|fileURLToPath|join|joinpath|resolve|normalize|relative|abspath|expanduser|realpath|dirname|with_\w+|str|String|Set|Map|frozenset|dict|list|tuple|sorted|reversed|enumerate|entries|fromEntries|assign|keys|values|items|from|split|splitlines|r?strip|lstrip|trim(?:End|Start)?|lower|upper|toLowerCase|toUpperCase|filter|map|flatMap|flat|concat|slice|replace(?:All)?|g?sub|format|encode|decode|dedent|indent|stringify|dumps|parse|loads|safe_load|compile|zip|chain|next|pop|get|copy|deepcopy|r?glob|iglob|globSync|cwd|getcwd)$/;
+/** Puts the values behind the first one into it. */
+const ASSIGNS = /(?:^|\.)(?:assign|merge|defaultsDeep|update)$/;
+/** Calls whose value holds nothing of the lists and objects that they are given. */
+const MAKES_NEW =
+  /^(?:open|loads?|safe_load|parse|read\w*|splitlines|split|r?strip|replace|join|Path|str|String|dumps|stringify|len|sub|format)$/i;
+/** Python that reaches a variable by its name in a text. */
+const BY_NAME = /^(?:globals|locals|vars|getattr|eval|exec)$/;
+/** The name of a setting with a value behind it. */
+const SAYS_A_VALUE = /\w["']?\s*[=:]\s*["']?[^\s"'=:]{3}/;
+/** Before the bracket of a condition or a loop, and not of a function. */
+const CONTROLS = /^(?:if|for|while|switch|catch|with|function|return|await|of|in)$/;
 /** Asked of a value, what has nothing more of it. */
 const ASKED =
   /^(?:exists|is_file|is_dir|stat|has|includes|indexOf|index|count|startswith|endswith|startsWith|endsWith|length|size|some|every|test)$/;
@@ -77,6 +88,8 @@ interface Def {
   until?: number;
   /** The bracket of the call that gives it to a function of the script. */
   call?: number;
+  /** Only a part of it is set, as in `name["a"] = value`. */
+  part?: true;
 }
 
 /** A line of Python, or the code between two curly brackets. */
@@ -87,7 +100,8 @@ interface Block {
   inside: number;
 }
 
-type Aim = 'name' | 'text';
+/** `handle`: what a call that is not known made of the name of a file, and that may write into it. */
+type Aim = 'name' | 'handle' | 'text';
 interface Ends {
   /** It ends in no sensitive file. */
   ok: boolean;
@@ -129,6 +143,9 @@ export class ScriptFlow {
   /** Values that are set on something which the script never uses again. */
   readonly #unused = new Set<number>();
   readonly #functions = new Map<string, number>();
+  /** Methods and classes of the script, and functions with one name: what they do is not known. */
+  readonly #unclear = new Set<string>();
+  readonly #isByName: boolean;
   /** Where a name means one variable of its own: a function, a block or a loop. */
   readonly #scopes = new Map<string, Array<[from: number, to: number]>>();
   /** The last place of what a line of Python is the head of. */
@@ -154,6 +171,7 @@ export class ScriptFlow {
     this.#isOther = language === 'other';
     this.#options = options;
     this.#readBrackets();
+    this.#isByName = !this.#js && [...this.#places.keys()].some((name) => BY_NAME.test(name));
     this.#readLines(source);
     this.#readBlocks();
     this.#readFunctions();
@@ -328,17 +346,27 @@ export class ScriptFlow {
 
   /** Every function of the script by its name, with the place where its values are named. */
   #readFunctions(): void {
+    const learn = (name: string, at: number) => {
+      const isMethod = !this.#js && /^(?:self|cls)$/.test(this.#name(at + 1) ?? '');
+      if (isMethod || this.#functions.has(name)) this.#unclear.add(name);
+      if (!isMethod) this.#functions.set(name, at);
+    };
     for (const [i, token] of this.#tokens.entries()) {
       if (token.kind !== 'name') continue;
-      if (/^(?:def|function)$/.test(token.text) && this.#name(i + 1) && this.#mark(i + 2) === '(')
-        this.#functions.set(this.#name(i + 1) ?? '', i + 2);
+      const next = this.#name(i + 1);
+      if (token.text === 'class' && next) this.#unclear.add(next);
+      if (/^(?:def|function)$/.test(token.text) && next && this.#mark(i + 2) === '(')
+        learn(next, i + 2);
+      // `name(a) { ... }` in a class or an object.
+      const isBlock = this.#js && this.#mark(i + 1) === '(' && this.#mark(this.#closes(i + 1) + 1);
+      if (isBlock === '{' && !CONTROLS.test(token.text) && this.#name(i - 1) !== 'function')
+        this.#unclear.add(token.text);
       if (this.#mark(i + 1) !== '=' || this.#mark(i + 2) === '=') continue;
       const at = this.#name(i + 2) === 'async' ? i + 3 : i + 2;
       const close = this.#other.get(at) ?? -1;
       if (this.#mark(at) === '(' && this.#mark(close + 1) === '=' && this.#mark(close + 2) === '>')
-        this.#functions.set(token.text, at);
-      if (this.#name(at) === 'function' && this.#mark(at + 1) === '(')
-        this.#functions.set(token.text, at + 1);
+        learn(token.text, at);
+      if (this.#name(at) === 'function' && this.#mark(at + 1) === '(') learn(token.text, at + 1);
     }
   }
 
@@ -420,20 +448,24 @@ export class ScriptFlow {
         this.#define({ name: this.#name(i + 1) ?? '', at: i + 1, from, to: i - 1, sets });
       }
       if (token.text === 'in' || token.text === 'of') this.#readLoop(i);
-      if (HANDS_OVER.test(token.text) && next === '(') {
+      if (HANDS_OVER.test(token.text) && next === '(' && this.#mark(i - 1) === '.') {
         const from = this.#valueFrom(i - 2);
-        for (const at of this.#names(this.#mark(i + 2) === '(' ? i + 3 : i + 2, 3)) {
+        for (const at of this.#namesOfCallback(i + 2)) {
           this.#setting.add(at);
           this.#define({ name: this.#name(at) ?? '', at, from, to: i - 2, sets: false });
         }
       }
       if (this.#js && next === ':' && /^[{,]$/.test(this.#mark(i - 1) ?? '')) this.#setting.add(i);
       const names = this.#functions.get(token.text);
-      if (names === undefined || next !== '(') continue;
+      // `file.write(text)` is no call of a function `write` of the script.
+      if (names === undefined || next !== '(' || this.#mark(i - 1) === '.') continue;
       if (names === i + 1) {
         for (const [from] of this.#values(names)) this.#setting.add(from);
         continue;
       }
+      if (this.#unclear.has(token.text)) continue;
+      // `write(*pair)` and `write(...pair)`.
+      if (this.#values(i + 1).some(([from]) => /^[*.]$/.test(this.#mark(from) ?? ''))) continue;
       const own = this.#values(names).map(([from]) => from);
       for (const [nth, [from, to]] of this.#values(i + 1).entries()) {
         const isNamed = this.#mark(from + 1) === '=' && this.#mark(from + 2) !== '=';
@@ -443,6 +475,20 @@ export class ScriptFlow {
         this.#define({ name, at, from: isNamed ? from + 2 : from, to, sets: false, call: i + 1 });
       }
     }
+  }
+
+  /** The names of the values of a function that begins at `i`, as `(a, b) =>`, `a =>` or `function (a) {`. */
+  #namesOfCallback(i: number): number[] {
+    let at = this.#name(i) === 'async' ? i + 1 : i;
+    const isFunction = this.#name(at) === 'function';
+    if (isFunction) at += this.#name(at + 1) === undefined ? 1 : 2;
+    const close = this.#closes(at);
+    if (!isFunction && !this.#isArrow(close + 1)) return [];
+    return this.#names(this.#mark(at) === '(' ? at + 1 : at, 3);
+  }
+
+  #isArrow(i: number): boolean {
+    return this.#mark(i) === '=' && this.#mark(i + 1) === '>';
   }
 
   /** `name = value`, `name: type = value`, `name += value` and `name.a['b'] = value`. */
@@ -484,6 +530,11 @@ export class ScriptFlow {
     } else if (start === end) {
       this.#setting.add(end);
       this.#define({ name, at: end, from, to, sets: !adds && this.#isAlways(end) });
+      // `a = b = value`.
+      for (let k = end - 1; this.#mark(k) === '=' && this.#name(k - 1); k -= 2) {
+        this.#setting.add(k - 1);
+        this.#define({ name: this.#name(k - 1) ?? '', at: k - 1, from, to, sets: false });
+      }
       // The field of a class, which is asked for behind a point.
       if (this.#places.has('class') && this.#places.has(`.${name}`))
         this.#define({ name: `.${name}`, at: end, from, to, sets: false });
@@ -492,7 +543,7 @@ export class ScriptFlow {
     else if (!/^(?:process|os|module)$/.test(name)) {
       this.#setting.add(start);
       if (this.#isUnused(name)) this.#unused.add(from);
-      else this.#define({ name, at: start, from, to, sets: false });
+      else this.#define({ name, at: start, from, to, sets: false, part: true });
     }
   }
 
@@ -734,6 +785,11 @@ export class ScriptFlow {
         if (known) files.add(text);
         continue;
       }
+      // What stands in `files["a"]` says which one, and is no name of a file itself.
+      if (this.#mark(i) === '[' && i > from && this.#isValueEnd(i - 1)) {
+        i = this.#closes(i);
+        continue;
+      }
       const name = token?.kind === 'name' ? token.text : undefined;
       // One of two values, of which the first is not known.
       if (/^(?:or|else)$/.test(name ?? '') || /^[|?:]$/.test(this.#mark(i) ?? ''))
@@ -747,6 +803,13 @@ export class ScriptFlow {
             : known;
           if (own === false) return false;
           known = own;
+        } else if (/^(?:get|pop)$/.test(name)) {
+          // `files.get("a", other)`.
+          const other = this.#values(i + 1)[1];
+          const file = other && this.#fileOf(...other, depth + 1, files);
+          if (file === false) return false;
+          known = known && (other === undefined || file);
+          i = this.#closes(i + 1);
         } else if (OPENS.test(name) && known === undefined) {
           known = this.#fileOf(...this.#firstOf(i + 1), depth + 1, files);
           if (known === false) return false;
@@ -776,6 +839,13 @@ export class ScriptFlow {
       }
     }
     return isOpen ? undefined : known;
+  }
+
+  #isValueEnd(i: number): boolean {
+    const name = this.#name(i);
+    return name === undefined
+      ? /^[)\]]$/.test(this.#mark(i) ?? '')
+      : !CONSTANT.test(name) && !BEGINS.test(name);
   }
 
   #firstOf(bracket: number): [number, number] {
@@ -827,23 +897,109 @@ export class ScriptFlow {
     const ends: Ends = { ok: true, files: new Set() };
     this.#known.set(key, ends);
     this.#asked.push(key);
-    let isUsed = def.call !== undefined || def.until !== undefined;
-    for (const use of this.#places.get(def.name) ?? []) {
-      if (this.#setting.has(use) || use === def.at) continue;
-      if (!this.#reaches(def, use)) continue;
+    let isUsed = false;
+    for (const use of this.#usesOf(def)) {
       isUsed = true;
       if (this.#ends(use, use, aim, depth + 1, ends.files)) continue;
       ends.ok = false;
       break;
     }
+    // `settings["a"] = value` uses the settings, which can write themselves.
+    const isSetIn = !isUsed && this.#isSetIn(def);
+    if (aim === 'handle' && (isSetIn || this.#isSetIn(def))) ends.ok = false;
     // A value that seems to be used nowhere is used in a way that is not known.
-    ends.ok &&= isUsed || this.#isUnused(def.name);
+    ends.ok &&= isUsed || isSetIn || (aim !== 'text' && this.#isUnused(def.name));
+    if (aim === 'text' && this.#isByName) ends.ok = false;
     for (const file of ends.files) files.add(file);
     return ends.ok;
   }
 
+  /** Where a name is used that can have the value of `def`. */
+  *#usesOf(def: Def): Generator<number> {
+    for (const use of this.#places.get(def.name) ?? [])
+      if (!this.#setting.has(use) && use !== def.at && this.#reaches(def, use)) yield use;
+  }
+
+  #isSetIn(def: Def): boolean {
+    return (this.#places.get(def.name) ?? []).some(
+      (use) =>
+        use !== def.at &&
+        this.#setting.has(use) &&
+        /^[.[]$/.test(this.#mark(use + 1) ?? '') &&
+        this.#reaches(def, use),
+    );
+  }
+
+  /** What becomes of a text that is put into the list or the object that begins at `at`. */
+  #endsInside(at: number, aim: Aim, depth: number, files: Set<string>): boolean {
+    this.#work += 1;
+    if (depth > MAX_DEPTH || this.#work > MAX_WORK) return false;
+    const isField = /^(?:self|this)$/.test(this.#name(at) ?? '') && this.#mark(at + 1) === '.';
+    const name = isField ? `.${this.#name(at + 2)}` : (this.#name(at) ?? '');
+    const made = (this.#defs.get(name) ?? []).filter(
+      (def) => !def.part && this.#reaches(def, at) && !this.#isOfAnotherCall(def),
+    );
+    return (
+      made.length > 0 &&
+      made.every((def) => {
+        const key = `inside ${aim} ${def.name} ${def.at} ${this.#call}`;
+        const before = this.#known.get(key);
+        if (before) {
+          this.#isCycle = true;
+          for (const file of before.files) files.add(file);
+          return before.ok;
+        }
+        const ends: Ends = { ok: true, files: new Set() };
+        this.#known.set(key, ends);
+        this.#asked.push(key);
+        // It can be a part of another one, as in `users = data["users"]`.
+        const wholes = this.#wholesOf(def);
+        ends.ok =
+          (wholes.length > 0 || !this.#usesOf(def).next().done) &&
+          this.#endsOfName(def, aim, depth + 1, ends.files) &&
+          this.#within(def.call === undefined ? this.#call : undefined, () =>
+            wholes.every((whole) => this.#endsInside(whole, aim, depth + 1, ends.files)),
+          );
+        for (const file of ends.files) files.add(file);
+        return ends.ok;
+      })
+    );
+  }
+
+  /** The names in the value of another one that this can be a part of. */
+  #wholesOf({ from, to }: Def): number[] {
+    const out: number[] = [];
+    for (let i = from; i <= to; i += 1) {
+      this.#work += 1;
+      const name = this.#name(i);
+      if (name === undefined || CONSTANT.test(name)) continue;
+      const made = this.#madeNew(i);
+      if (made > i || this.#mark(i + 1) === '(') {
+        i = made;
+        continue;
+      }
+      if (this.#mark(i - 1) === '.' || this.#setting.has(i)) continue;
+      const isField = /^(?:self|this)$/.test(name) && this.#mark(i + 1) === '.';
+      if (isField || this.#defs.has(name)) out.push(i);
+    }
+    return out;
+  }
+
+  /** The end of a chain of calls that begins at `i` and makes something new, as `fs.readFile(a)`. */
+  #madeNew(i: number): number {
+    for (let k = i; this.#name(k) !== undefined; k += 2) {
+      let end = k + 1;
+      if (this.#mark(end) === '(' && MAKES_NEW.test(this.#name(k) ?? '')) return this.#closes(end);
+      while (/^[([]$/.test(this.#mark(end) ?? '')) end = this.#closes(end) + 1;
+      if (this.#mark(end) !== '.') return i;
+      k = end - 1;
+    }
+    return i;
+  }
+
   /** Whether the value that stands from `from` to `to` ends in no sensitive file. */
-  #ends(start: number, stop: number, aim: Aim, depth: number, files: Set<string>): boolean {
+  #ends(start: number, stop: number, sought: Aim, depth: number, files: Set<string>): boolean {
+    let aim = sought;
     let from = this.#mark(start - 1) === '.' ? this.#valueFrom(start) : start;
     let to = stop;
     for (;;) {
@@ -854,27 +1010,30 @@ export class ScriptFlow {
       const asked = this.#mark(point) === '.' ? this.#name(point + 1) : undefined;
       if (asked !== undefined) {
         const bracket = this.#mark(point + 2) === '(' ? point + 2 : undefined;
+        // What a method of the script does with it is not known.
+        if (bracket !== undefined && this.#unclear.has(asked)) return false;
         if (bracket !== undefined && HANDS_OVER.test(asked)) {
-          if (!this.#isGiven(from, aim, depth, files)) return false;
+          const names = this.#givenAt(from, (end) => end === to);
+          if (!this.#endsOfAll(names, aim, depth, files)) return false;
           to = this.#closes(bracket);
           continue;
         }
         if (ASKED.test(asked)) return this.#compares(from, to, aim, files);
-        if (aim === 'name' && ASKED_OF_A_FILE.test(asked)) return true;
+        if (aim !== 'text' && ASKED_OF_A_FILE.test(asked)) return true;
         if (bracket === undefined) {
           to = point + 1;
           continue;
         }
         // What is added to it is followed from there.
-        if (ADDS.test(asked)) return true;
-        if (asked === 'open' && aim === 'name')
-          return !this.#opensToWrite(this.#values(bracket)[0]) || this.#writes();
+        if (ADDS.test(asked)) return aim !== 'handle';
+        if (asked === 'open' && aim !== 'text')
+          return !this.#opensToWrite(this.#modeOf(this.#values(bracket), 0)) || this.#writes();
         if (WRITES_ALL.test(`.${asked}`) || /^(?:save|dump|to_\w+)$/.test(asked)) {
-          if (aim === 'name') return this.#writes();
+          if (aim !== 'text') return this.#writes();
           const [value] = this.#values(bracket);
           return value !== undefined && this.#fileOf(...value, depth + 1, files) === true;
         }
-        if (aim === 'name' && COPIES.test(asked)) return false;
+        if (aim !== 'text' && COPIES.test(asked)) return false;
         if (!KEEPS.test(asked) && bracket + 1 !== this.#other.get(bracket)) return false;
         to = this.#closes(bracket);
         continue;
@@ -910,15 +1069,12 @@ export class ScriptFlow {
         to = Math.max(to, last);
         continue;
       }
-      if (this.#given.has(from)) {
-        const isLoop = word === 'in' || word === 'of';
-        const given = this.#isGiven(from, aim, depth, files);
-        if (!isLoop || !given || this.#around[from] === -1) return given;
-        return given;
-      }
+      // Not the names of a callback that was given only the first part of the value.
+      const names = this.#givenAt(from, (end) => end >= to);
+      if (names.length > 0) return this.#endsOfAll(names, aim, depth, files);
       if (word === 'in')
         return !this.#isInLoopHead(from - 1) && this.#compares(from, to, aim, files);
-      if (word === 'case' && !this.#isLeftOut(to + 2)) files.add(COMPARED);
+      if (word === 'case' && !SKIPS.test(this.#name(to + 2) ?? '')) files.add(COMPARED);
       if (WORDS_BEFORE.test(word)) return true;
       // `lambda name: value`.
       const lambda = before === ':' ? this.#lambdaBefore(from - 1) : undefined;
@@ -930,7 +1086,7 @@ export class ScriptFlow {
       if (word === 'return' || word === 'yield' || (before === '>' && this.#mark(from - 2) === '='))
         return this.#endsOfResult(from, aim, depth, files);
       if (before === '=' && this.#mark(this.#around[from] ?? -1) !== '(')
-        return aim === 'name' && this.#unused.has(from);
+        return aim !== 'text' && this.#unused.has(from);
 
       const bracket = this.#around[from] ?? -1;
       if (bracket < 0) return this.#name(this.#first[from] ?? 0) === 'assert';
@@ -945,13 +1101,14 @@ export class ScriptFlow {
         continue;
       }
       const isDone = this.#endsInCall(callee, bracket, from, aim, depth, files);
-      if (isDone !== undefined) return isDone;
+      if (typeof isDone === 'boolean') return isDone;
+      aim = isDone ?? aim;
       from = this.#valueFrom(bracket - 1);
       to = this.#other.get(bracket) ?? this.#tokens.length;
     }
   }
 
-  /** What a call does with a value, or nothing when its own value is made of it. */
+  /** What a call does with a value, or, when its own value is made of it, what that is then. */
   #endsInCall(
     callee: string,
     bracket: number,
@@ -959,7 +1116,7 @@ export class ScriptFlow {
     aim: Aim,
     depth: number,
     files: Set<string>,
-  ): boolean | undefined {
+  ): boolean | 'handle' | undefined {
     const values = this.#values(bracket);
     const nth = values.findIndex(([a, b]) => a <= from && from <= b);
     const others = values.filter((_, n) => n !== nth);
@@ -969,47 +1126,65 @@ export class ScriptFlow {
     const receiver: [number, number] = [this.#valueFrom(bracket - 1), bracket - 3];
 
     // One of the script itself, which takes the value in a way that is not known.
-    if (this.#functions.has(callee)) return false;
+    if (this.#functions.has(callee) || this.#unclear.has(last)) return false;
+    // `map(write, files)`.
+    if (!/^(?:sub|replace(?:All)?)$/.test(last) && others.some(([a]) => this.#isFunction(a)))
+      return false;
     if (RUNS_A_COMMAND.test(callee)) return this.#isOnlyUsed(bracket, aim, depth);
     if (WRITES_SECOND.test(callee))
-      return aim === 'name' ? nth > 0 || this.#writes() : nth === 0 || isKnown(values[0]);
+      return aim !== 'text' ? nth > 0 || this.#writes() : nth === 0 || isKnown(values[0]);
     if (PRINTS.test(callee)) {
-      if (aim === 'name') return true;
+      if (aim !== 'text') return true;
       const into = others.find(([a]) => this.#name(a) === 'file' && this.#mark(a + 1) === '=');
       return into ? isKnown([into[0] + 2, into[1]]) : !this.#options.prints;
     }
     if (COMPLAINS.test(callee) || last === 'add_argument')
       return aim === 'text' || last !== 'add_argument';
-    if (WRITES_ALL.test(callee)) return aim === 'name' || isKnown(receiver);
+    if (WRITES_ALL.test(callee)) return aim !== 'text' || isKnown(receiver);
     const file = others.find(([a]) => this.#mark(a + 1) !== '=');
-    if (DUMPS.test(callee) && file) return aim === 'name' ? nth === 0 : isKnown(file);
+    if (DUMPS.test(callee) && file) return aim !== 'text' ? nth === 0 : isKnown(file);
     if (OPENS.test(last)) {
-      const mode = nth === 0 ? values[1] : undefined;
+      const mode = nth === 0 ? this.#modeOf(values, 1) : undefined;
       const isRead = last !== 'createWriteStream' && !this.#opensToWrite(mode);
       return aim === 'text' || nth > 0 || isRead || this.#writes();
     }
-    if (COPIES.test(callee) && aim === 'name')
+    if (COPIES.test(callee) && aim !== 'text')
       return values.length > 1 && (nth === 0 || this.#isFromElsewhere(values[0]));
     // `path.replace(other)` moves a file, `text.replace(a, b)` does not.
-    if (last === 'replace' && aim === 'name' && values.length === 1) return false;
+    if (last === 'replace' && aim !== 'text' && values.length === 1) return false;
+    if (aim === 'text' && (COMPARES.test(callee) || LOOKS.test(callee)))
+      return this.#looksElsewhere(from, receiver[0], this.#closes(bracket));
     if (COMPARES.test(callee)) return this.#compares(from, from, aim, files);
     if (TOUCHES.test(callee) || LOOKS.test(callee)) return true;
     if (ADDS.test(last) && callee.includes('.')) {
-      const name = this.#name(receiver[0]);
-      if (name === undefined) return false;
-      if (this.#isUnused(name)) return aim === 'name';
-      // What becomes of the list it is added to, from where that was made.
-      const made = (this.#defs.get(name) ?? []).filter((def) => this.#reaches(def, receiver[0]));
-      const at = Math.max(this.#scopeOf(name, receiver[0]), -1);
-      if (made.length === 0) made.push({ name, at, from: at, to: at, sets: false });
-      return made.every((def) => this.#endsOfName(def, aim, depth, files));
+      if (this.#isUnused(this.#name(receiver[0]) ?? '')) return aim !== 'text';
+      return this.#endsInside(receiver[0], aim, depth, files);
+    }
+    if (ASSIGNS.test(callee) && nth > 0) {
+      const [into = -1] = values[0] ?? [];
+      if (this.#mark(into) !== '{' && !this.#endsInside(into, aim, depth, files)) return false;
     }
     if (KEEPS.test(callee)) return undefined;
     if (aim === 'text') return false;
     // `settings = load(".env")` takes the name and nothing that could be written.
     return MAY_WRITE.test(last) || others.some(([a, b]) => this.#holdsText(a, b))
       ? false
-      : undefined;
+      : 'handle';
+  }
+
+  /** Whether a value is a function of the script, or one that is written there. */
+  #isFunction(at: number): boolean {
+    const name = this.#name(at) ?? '';
+    if (/^(?:lambda|function)$/.test(name)) return true;
+    if (this.#functions.has(name)) return this.#mark(at + 1) !== '(';
+    return this.#isArrow(this.#closes(name === 'async' ? at + 1 : at) + 1);
+  }
+
+  /** The mode of `open(name, mode)`, also as `open(name, encoding="utf-8", mode="w")`. */
+  #modeOf(values: Array<[number, number]>, nth: number): [number, number] | undefined {
+    const isMode = ([from]: [number, number]) =>
+      this.#name(from) === 'mode' && this.#mark(from + 1) === '=';
+    return values.find(isMode) ?? values[nth];
   }
 
   #holdsText(from: number, to: number): boolean {
@@ -1018,28 +1193,69 @@ export class ScriptFlow {
   }
 
   /** Remembers a name that others are compared with, unless those that are the same are left out. */
-  #compares(from: number, to: number, aim: Aim, files: Set<string>): true {
-    if (aim === 'text') return true;
-    let isNot = false;
-    let [start, stop] = [from, to];
-    for (; start > 0 && this.#first[start] !== start; start -= 1) {
-      if (/^(?:if|elif|while)$/.test(this.#name(start) ?? '')) break;
-      isNot ||= this.#mark(start) === '!' || this.#name(start) === 'not';
-    }
-    // The `:` or the bracket behind which that is done.
-    const bracket = this.#js ? this.#closes(start + 1) : this.#tokens.length;
-    while (stop < bracket && this.#first[stop + 1] !== stop + 1 && this.#mark(stop) !== ':') {
-      stop += 1;
-      if (stop - to < 3) isNot ||= this.#mark(stop) === '!' || this.#name(stop) === 'not';
-    }
-    const next = this.#mark(stop + 1) === '{' ? stop + 2 : stop + 1;
-    if (isNot ? SKIPS.test(this.#name(next) ?? '') : !this.#isLeftOut(next)) files.add(COMPARED);
+  #compares(from: number, to: number, aim: Aim, files: Set<string>): boolean {
+    if (aim === 'text') return this.#looksElsewhere(from, this.#start(from), this.#end(from), to);
+    if (!this.#leavesOut(from, to)) files.add(COMPARED);
     return true;
   }
 
-  #isLeftOut(i: number): boolean {
-    const word = this.#name(i) ?? '';
-    return SKIPS.test(word) || IS_IDLE.test(word);
+  /** A setting with its value is looked for in another file, and not in the sensitive one. */
+  #looksElsewhere(from: number, start: number, stop: number, to = from): boolean {
+    let said = '';
+    for (let i = from; i <= to; i += 1) said += this.#text(i) ?? '';
+    if (!SAYS_A_VALUE.test(said)) return true;
+    for (let i = start; i <= stop; i += 1) {
+      if (i >= from && i <= to) continue;
+      if (this.#options.isSensitive(this.#text(i) ?? '')) return false;
+      const isAsked = this.#mark(i - 1) === '.' || !this.#defs.has(this.#name(i) ?? '');
+      if (!isAsked && this.#fileOf(i, i, 0, new Set()) !== true) return false;
+    }
+    return true;
+  }
+
+  /** Whether nothing is done to a file whose name is the one that is asked for, as in `if name == ".env": continue`. */
+  #leavesOut(from: number, to: number): boolean {
+    let isNot = false;
+    let start = from;
+    let bracket = this.#around[from] ?? -1;
+    for (; start > 0 && this.#first[start] !== start; start -= 1) {
+      if (/^(?:if|elif|while|assert)$/.test(this.#name(start) ?? '')) break;
+      isNot ||= this.#mark(start) === '!' || this.#name(start) === 'not';
+      if (start <= bracket) bracket = this.#around[bracket] ?? -1;
+    }
+    for (let i = to + 1; i < to + 4; i += 1)
+      isNot ||= this.#mark(i) === '!' || this.#name(i) === 'not';
+    const isStatement = this.#js
+      ? /^(?:if|while)$/.test(this.#name(start) ?? '')
+      : this.#first[start] === start && /^(?:if|elif|while)$/.test(this.#name(start) ?? '');
+    // `[name for name in names if name != ".env"]` and `names.filter((name) => name !== ".env")`.
+    if (!isStatement) return isNot;
+
+    let stop = this.#js ? this.#closes(start + 1) : start;
+    if (!this.#js)
+      while (stop < this.#tokens.length && this.#mark(stop) !== ':') stop = this.#closes(stop) + 1;
+    const isBlock = this.#mark(stop + 1) === '{';
+    const next = isBlock ? stop + 2 : stop + 1;
+    const end = this.#endOfBlock(start, stop, isBlock);
+    const hasOther = /^(?:else|elif)$/.test(this.#name(isBlock ? end + 2 : end + 1) ?? '');
+    for (let i = next; i <= end; ) {
+      const word = this.#name(i) ?? '';
+      if (SKIPS.test(word)) return !isNot;
+      if (!IS_IDLE.test(word)) return isNot && !hasOther;
+      do i = this.#closes(i) + 1;
+      while (i <= end && this.#first[i] !== i && this.#mark(i - 1) !== ';');
+    }
+    return isNot !== hasOther;
+  }
+
+  /** The last place of what is done for a condition that begins at `start` and ends at `stop`. */
+  #endOfBlock(start: number, stop: number, isBlock: boolean): number {
+    if (isBlock) return this.#closes(stop + 1) - 1;
+    if (this.#js) {
+      const end = this.#end(stop + 1);
+      return this.#mark(end + 1) === ';' ? end + 1 : end;
+    }
+    return this.#last.get(start) ?? this.#tokens.length - 1;
   }
 
   /** A write that is known as one. */
@@ -1101,37 +1317,68 @@ export class ScriptFlow {
     return mode === undefined || /[wax+]/.test(mode);
   }
 
-  /** What becomes of the names that are given the value which begins at `from`. */
-  #isGiven(from: number, aim: Aim, depth: number, files: Set<string>): boolean {
-    const given = this.#given.get(from) ?? [];
-    return given.length > 0 && given.every((def) => this.#endsOfName(def, aim, depth, files));
+  #givenAt(from: number, isIt: (end: number) => boolean): Def[] {
+    return (this.#given.get(from) ?? []).filter(({ to }) => isIt(to));
+  }
+
+  /** What becomes of the names that are given a value. */
+  #endsOfAll(given: Def[], aim: Aim, depth: number, files: Set<string>): boolean {
+    // Of the names in `for name, text in files` one can be there for nothing.
+    const used = given.filter((def) => def.part || !this.#usesOf(def).next().done);
+    return (
+      given.length > 0 &&
+      (used.length > 0 ? used : given).every((def) =>
+        def.part
+          ? this.#endsInside(def.at, aim, depth, files)
+          : this.#endsOfName(def, aim, depth, files),
+      )
+    );
+  }
+
+  /** Where the values of the function are named around `from`, and where it begins. */
+  #functionAround(from: number): { names: number; start: number } | undefined {
+    if (!this.#js) {
+      const { inside } = this.#blockOf(from);
+      const names = this.#name(inside) === 'async' ? inside + 3 : inside + 2;
+      return inside < 0 ? undefined : { names, start: inside };
+    }
+    const isArrow = this.#mark(from - 1) === '>' && this.#mark(from - 2) === '=';
+    let body = isArrow ? from : (this.#around[from] ?? -1);
+    for (; body >= 0; body = this.#around[body] ?? -1) {
+      if (this.#mark(body - 1) === '>' && this.#mark(body - 2) === '=') {
+        const names = this.#other.get(body - 3) ?? body - 3;
+        return { names, start: this.#name(names - 1) === 'async' ? names - 1 : names };
+      }
+      if (this.#mark(body) !== '{' || this.#mark(body - 1) !== ')') continue;
+      const names = this.#other.get(body - 1) ?? 0;
+      const word = this.#name(names - 1) ?? '';
+      if (word !== 'function' && CONTROLS.test(word)) continue;
+      const start = word === 'function' ? names - 1 : names - 2;
+      if (this.#name(start) !== 'function') return undefined;
+      return { names, start: this.#name(start - 1) === 'async' ? start - 1 : start };
+    }
+    return undefined;
   }
 
   /** What becomes of what a function gives back. */
   #endsOfResult(from: number, aim: Aim, depth: number, files: Set<string>): boolean {
-    const bracket = this.#around[from] ?? -1;
-    if (this.#mark(from - 1) === '>' && this.#mark(bracket) === '(') {
+    const around = this.#functionAround(from);
+    if (!around) return false;
+    const own = [...this.#functions].find(([, at]) => at === around.names)?.[0];
+    const bracket = this.#around[around.start] ?? -1;
+    if (own === undefined) {
+      if (!this.#js || this.#mark(bracket) !== '(') return false;
       const callee = this.#calleeOf(bracket);
       if (/\.(?:filter|some|every|find|findIndex|forEach|sort)$/.test(callee)) return true;
       if (this.#functions.has(callee)) {
-        const start = this.#values(bracket).find(([a, b]) => a <= from && from <= b)?.[0] ?? -1;
+        const values = this.#values(bracket);
+        const start = values.find(([a, b]) => a <= from && from <= b)?.[0] ?? -1;
         return this.#endsOfCalled(this.#given.get(start), aim, depth, files);
       }
-      if (!/\.(?:map|flatMap|then)$/.test(callee)) return false;
+      if (!/\.(?:map|flatMap|then|from|replace(?:All)?)$/.test(callee)) return false;
       return this.#ends(this.#valueFrom(bracket - 1), this.#closes(bracket), aim, depth + 1, files);
     }
-    let own: string | undefined;
-    for (const [name, at] of this.#functions) {
-      const close = this.#closes(at);
-      const body = this.#js
-        ? this.#closes(this.#mark(close + 1) === '=' ? close + 3 : close + 1)
-        : -1;
-      const isIn = this.#js
-        ? close < from && from <= this.#end(Math.max(close + 1, body))
-        : this.#blockOf(from).inside === at - 2;
-      if (isIn) own = name;
-    }
-    if (own === undefined) return false;
+    if (this.#unclear.has(own)) return false;
     const call = this.#call;
     const isThis = call !== undefined && this.#name(call - 1) === own;
     const isNamed = (use: number) => this.#setting.has(use) || this.#functions.get(own) === use + 1;

@@ -8,12 +8,12 @@ const looked = (script: string, language: ScriptLanguage) =>
 
 describe('a name in a script is only looked at', () => {
   it.each([
-    'SKIP = {".env", "dist"}\nif p.name in SKIP:\n    pass',
+    'SKIP = {".env", "dist"}\nif p.name in SKIP:\n    continue',
     'SKIP: set[str] = {".env", "dist"}\nfiles = [f for f in files if f not in SKIP]',
-    'SKIP = set([".env"])\nif any(part in SKIP for part in p.parts): pass',
-    'if p.name == ".env": pass',
-    'if ".env" != p.name: pass',
-    'if p.name in (".env", "dist"): pass',
+    'SKIP = set([".env"])\nif any(part in SKIP for part in p.parts): continue',
+    'if p.name == ".env": continue',
+    'if ".env" != p.name: p.touch()',
+    'if p.name in (".env", "dist"): continue',
     'p = Path("a") / ".env"\ns = p.read_text()',
     'p = os.path.join(root, ".env")\nwith open(p) as f:\n    s = f.read()',
     'p = os.path.join(root, ".env")\nwith open(p, encoding="utf8") as f:\n    s = f.read()',

@@ -49,6 +49,13 @@ const PYTHON: Way[] = [
   (f, t) => `print('${t}', file=open('${f}', 'a'))`,
   (f, t, { b }) =>
     `old = 'a b'; new = '${t}'\n${b} = open('${f}').read()\nassert old in ${b}, 'not there'\nopen('${f}', 'w').write(${b}.replace(old, new))`,
+  (f, t) => `write('${f}', '${t}')`,
+  (f, t) => `replace('${f}', 'a b', '${t}')`,
+  (f, t) => `rows = []\nput(rows, '${t}')\nopen('${f}', 'w').write('\\n'.join(rows))`,
+  (f, t) =>
+    `data = json.load(open('${f}'))\npart = data['part']\npart['a b'] = '${t}'\nprint(part['c'])\njson.dump(data, open('${f}', 'w'))`,
+  (f, t) =>
+    `data = json.load(open('${f}'))\nfor one in data['parts']:\n    if one['a'] == 'b':\n        one['c'] = '${t}'\njson.dump(data, open('${f}', 'w'))`,
 ];
 
 const JAVASCRIPT: Way[] = [
@@ -79,6 +86,13 @@ const JAVASCRIPT: Way[] = [
     `function ${own}(a) { return a + '${t}'; }\nfs.writeFileSync('${f}', ${own}('a b'));`,
   (f, t, { b }) =>
     `${b} = '${t}';\nif (!fs.existsSync('${f}')) {\n  ${b} = 'a b' + ${b};\n}\nfs.writeFileSync('${f}', ${b});`,
+  (f, t) => `replace('${f}', 'a b', '${t}');`,
+  (f, t, { own }) =>
+    `function ${own}() {\n  const all = fs.readFileSync('${f}', 'utf8').split('\\n').map((one) => {\n    if (one === 'a b') return '${t}';\n    return one;\n  });\n  fs.writeFileSync('${f}', all.join('\\n'));\n}\n${own}();`,
+  (f, t) =>
+    `[['${f}', '${t}']].forEach(async ([name, words]) => { await fs.promises.writeFile(name, words); });`,
+  (f, t) =>
+    `data = JSON.parse(fs.readFileSync('${f}', 'utf8'));\nObject.assign(data, { words: '${t}' });\nfs.writeFileSync('${f}', JSON.stringify(data));`,
 ];
 
 const setIn = (lines: string): string => lines.replaceAll(/^/gm, '    ');
@@ -101,10 +115,19 @@ ROOT = os.getcwd()
 def edit(name, text):
     before = open(name).read()
     open(name, 'w').write(before + text)
+def write(path, words):
+    with open(path, 'w') as f:
+        f.write(words)
+def replace(path, old, new):
+    words = open(path).read()
+    open(path, 'w').write(words.replace(old, new))
+def put(rows, word):
+    rows.append(word + ';')
 `;
 const JAVASCRIPT_HEAD = `const fs = require('fs'); const path = require('path'); const root = process.cwd();
 let p, s, name, text, data, lines, out;
 const edit = (name, text) => fs.writeFileSync(name, fs.readFileSync(name, 'utf8') + text);
+function replace(file, a, b) { fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(a, b)); }
 function change(name, how) { fs.writeFileSync(name, how(fs.readFileSync(name, 'utf8'))); }
 `;
 
