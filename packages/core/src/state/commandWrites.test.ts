@@ -496,6 +496,7 @@ describe('a file of the session that a command moves or removes', () => {
     [`rm src/a.ts && ${REMOVE}; ls`, `remove src/a.ts? remove ${TOTAL}? src`, 0, 'open'],
     // It passes without having removed it.
     [`git rm -q --ignore-unmatch ${TOTAL}; ls`, 'src', 0, 'open'],
+    [`rm() { echo "no $*"; }; ${REMOVE}`, `no ${TOTAL}`, 0, 'open'],
     [`exec ls; ${REMOVE}`, 'src', 0, 'open'],
     // It is gone when the test does not find it, too.
     [`[ -f ${TOTAL} ] && ${REMOVE}; ls`, 'src', 0, 'gone'],

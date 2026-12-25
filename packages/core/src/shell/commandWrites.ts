@@ -641,6 +641,8 @@ class Reading {
   /** Scripts the command wrote itself, by the path it gave them. */
   readonly #scripts = new Map<string, string>();
   readonly #variables: Variables = new Map();
+  /** What the command defines itself. `rm() { echo "$@"; }` removes nothing. */
+  readonly #functions = new Set<string>();
   #here: string | null | undefined;
   /** Where it stood before the last `cd`, and before each `pushd`. */
   #before: string | null | undefined = null;
@@ -726,8 +728,10 @@ class Reading {
         if (BLOCK_BEGINS.has(first)) open(first === OPEN && !isFunction ? '{' : '?');
         else if (BLOCK_ENDS.has(first)) end();
         else if (first === '!') noted.not = noted.not ? undefined : true;
-        else if (first === 'function') words = words.slice(1);
-        else if (!KEYWORDS.has(first)) break;
+        else if (first === 'function') {
+          words = words.slice(1);
+          this.#functions.add(words[0]?.text ?? '');
+        } else if (!KEYWORDS.has(first)) break;
         // The other branch begins in the folder from before, and which one ran is not known.
         else if (first.startsWith('el') && this.#here !== groups.at(-1)?.here) this.#here = null;
         isFunction = first === 'function';
@@ -944,6 +948,7 @@ class Reading {
     const program = plain(words[0]?.text ?? '').replace(/^.*\//, '');
     if (!program) return;
     noted.program = program;
+    if (this.#functions.has(program)) noted.maybe = true;
     this.#program(program, words.slice(1), body, depth);
   }
 
