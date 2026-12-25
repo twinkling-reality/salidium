@@ -13,6 +13,7 @@ import {
   stripAnsi,
   type Verification,
 } from '@salidium/core';
+import { blocks, pieces, type Piece as ShownPiece } from '@salidium/core/facts';
 import type { CanonicalEvent, FileChange, Found, ToolInput, ToolResult } from '@salidium/protocol';
 import type { StoredWords } from '../storage/pageTables.ts';
 import { WithheldSteps } from './withheldSteps.ts';
@@ -119,6 +120,84 @@ export function cleanCut(text: string, clean: (text: string) => string): string 
   if (!text.endsWith(CUT)) return clean(text);
   const whole = clean(text.replace(HALF_WORD, '').trimEnd());
   return whole && `${whole}${CUT}`;
+}
+
+/** What a sentence puts in front of a word, and behind it. A bracket behind is one of these too. */
+const IN_FRONT = /["'¿¡\p{Ps}\p{Pi}]/u;
+const BEHIND = /[.,;:!?…。、！？，．：；"'\p{Pi}\p{Pf}]/u;
+const [OPENS, CLOSES] = [/\p{Ps}/gu, /\p{Pe}/gu];
+
+/**
+ * A word without the signs of the sentence in which it stands: `rounded` in "(rounded)." and
+ * `total()` in "total(),". Signs without any letter are a word of their own.
+ */
+export function bare(word: string): string {
+  let [from, to] = [0, word.length];
+  while (IN_FRONT.test(word.charAt(from))) from += 1;
+  const inside = word.slice(from);
+  // A bracket that is opened in the word belongs to it.
+  let left = (inside.match(CLOSES)?.length ?? 0) - (inside.match(OPENS)?.length ?? 0);
+  for (; to > from; to -= 1) {
+    const sign = word.charAt(to - 1);
+    if (BEHIND.test(sign)) continue;
+    if (left <= 0 || !/\p{Pe}/u.test(sign)) break;
+    left -= 1;
+  }
+  const out = word.slice(from, to);
+  return /[\p{L}\p{N}]/u.test(out) ? out : word;
+}
+
+type Link = Extract<ShownPiece, { kind: 'link' }>;
+const flat = (list: readonly ShownPiece[], linked: (link: Link) => string): string =>
+  list
+    .map((one) => {
+      if ('inside' in one) return flat(one.inside, linked);
+      return one.kind === 'link' && one.to !== one.text ? linked(one) : one.text;
+    })
+    .join('');
+
+/**
+ * A passage as the page shows it: without the marks that only set its words. The page shows a link by
+ * its text, by the file that it leads to, or by both. Where another form has words that the one with
+ * both does not hold, it is here too. So it is in Japanese, with no space behind a link.
+ */
+function inForms(passage: string): string[] {
+  const list = pieces(passage);
+  const both = flat(list, ({ text, to }) => `${text} (${to})`);
+  const others = [
+    flat(list, ({ text }) => text),
+    flat(list, ({ text, to, href }) => (href ? text : to.replace(/(?::\d+)+$|#L\d.*$/, ''))),
+  ];
+  const isOther = (form: string) => form.split(/\s+/).some((word) => !both.includes(bare(word)));
+  return [both, ...(both === others[0] ? [] : others.filter(isOther))];
+}
+
+/** A sign that nobody sees, as the page writes it. */
+const HIDDEN = /\[U\+([0-9A-F]{4,5}|10[0-9A-F]{4})\]/g;
+
+/** A text of the page with these signs as they were recorded, because the search passes over them. */
+export const withHidden = (text: string): string =>
+  text.replace(HIDDEN, (_, code) => String.fromCodePoint(Number.parseInt(code, 16)));
+
+/** Where a recorded text writes such a sign by its name, nobody can tell which of them the page did. */
+const asRecorded = (shown: string[], text: string): string[] =>
+  text.search(HIDDEN) < 0 ? shown.map(withHidden) : shown;
+
+/** What a person wrote, as the page shows it. */
+export const shownRequest = (text: string): string[] => asRecorded(inForms(text), text);
+
+/** What an agent wrote, as the page shows it: block by block, and its code as it is. */
+export function shownAnswer(text: string): string[] {
+  const texts = blocks({ text }).flatMap((block): string[] => {
+    if (block.kind === 'code') return [block.name ?? '', block.text];
+    if (block.kind === 'table')
+      return [block.head ?? [], ...block.rows].flatMap((row) => inForms(row.join(' | ')));
+    if (block.kind !== 'item') return 'text' in block ? inForms(block.text) : [];
+    const { done, mark } = block;
+    const sign = done === undefined ? (/\d/.test(mark) ? mark : '') : done ? '☑' : '☐';
+    return inForms(`${sign} ${block.text}`);
+  });
+  return asRecorded(texts, text);
 }
 
 /** As much of the beginning of a piece as has room. */
@@ -304,6 +383,9 @@ function textsOf(
   const stepOf = (callId: string) => ownEntry(state.activities, callId);
   const turnById = new Map(turns.map((turn) => [turn.id, turn] as const));
 
+  // Once more behind the marks: one in the middle of a secret keeps the rules from knowing it.
+  const request = (text: string): string[] => shownRequest(clean.request(text)).map(clean.text);
+  const answer = (text: string): string[] => shownAnswer(clean.text(text)).map(clean.text);
   /** For the texts that the state shortens. Another one can end with that sign and is whole. */
   const cut = (text = '', by: (text: string) => string = clean.text): string => {
     if (text.endsWith(CUT)) isMissing();
@@ -368,8 +450,8 @@ function textsOf(
   return {
     *request() {
       for (const { prompt, added = [] } of turns) {
-        for (const { text } of added.toReversed()) yield clean.request(text);
-        yield clean.request(prompt);
+        for (const { text } of added.toReversed()) yield* request(text);
+        yield* request(prompt);
       }
     },
     *answer() {
@@ -380,13 +462,13 @@ function textsOf(
       for (const { id, lastMessage, latest, activityIds } of turns) {
         // Of a message that did not end its request the state holds the first line.
         if (!lastMessage && latest) isMissing();
-        yield lastMessage ? clean.text(lastMessage) : cut(latest);
+        yield* lastMessage ? answer(lastMessage) : [cut(latest)];
         // The program can end a request twice. The state keeps the later account, and of the one
         // before it the sentences.
         yield* saidBeside(ends.get(id) ?? []);
         for (const callId of activityIds.toReversed()) {
           const input = stepOf(callId)?.input;
-          if (input?.kind === 'question') yield* input.questions.map(clean.text);
+          if (input?.kind === 'question') yield* input.questions.flatMap(answer);
         }
       }
     },

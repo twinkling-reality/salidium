@@ -2,7 +2,7 @@ import { createInitialState, type RunState, replayEvents, SUPPRESSED } from '@sa
 import { EventBuilder } from '@salidium/core/testing';
 import type { StoredEvent } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
-import { cutAt, isOnlyAPart, letterAt, piecesOf, sessionWords } from './sessionWords.ts';
+import { bare, cutAt, isOnlyAPart, letterAt, piecesOf, sessionWords } from './sessionWords.ts';
 
 const MOST = 60 * 1024;
 
@@ -47,7 +47,7 @@ describe('the words of a session', () => {
       'request: Round the cents. The total is wrong by one.',
       'answer: Written, and the tax is next.',
       'answer: Which log?',
-      'answer: The total is **rounded**.',
+      'answer: The total is rounded.',
       'file: /repo/app/CHANGELOG.md',
       'file: /repo/app/src/total.ts',
       'file: /repo/app/README.md',
@@ -137,7 +137,14 @@ describe('the words of a session', () => {
       b.message('👍'),
       b.turnEnded('👍'),
     ]);
-    expect(listed(words)).toHaveLength(4);
+    expect(listed(words)).toEqual([
+      'request: And?',
+      'request: Go',
+      'answer: 👍',
+      'answer: Done',
+      'answer: The total is rounded, see it (a.md).',
+      'answer: All tests pass 👍',
+    ]);
     expect(isOnlyAPart(words)).toBe(false);
   });
 
@@ -207,6 +214,54 @@ describe('the words of a session', () => {
     const words = wordsOf((b) => [b.turnStarted(text), b.turnEnded('\u000b\fThe end')]);
     expect(listed(words)).toEqual(['request: a b c d e f g h', 'answer: The end']);
     expect(isOnlyAPart(words)).toBe(false);
+  });
+});
+
+describe('the words of an answer', () => {
+  it.each([
+    [
+      'its marks',
+      '## Result\n\nThe **total** is `a` *b* ~~c~~.',
+      ['Result', 'The total is a b c.'],
+    ],
+    ['a line end', 'The\ntotal\n\n---\n\n> is\n> one', ['The total', 'is one']],
+    ['a list', '- [x] One\n- [ ] Two\n- Three\n4. Four', ['☑ One', '☐ Two', 'Three', '4. Four']],
+    ['a table', '| a | **b** |\n|---|---|\n| 1 | 2 |', ['a | b', '1 | 2']],
+    ['its code', '```src/a.ts\nconst a = `**b**`;\n```', ['src/a.ts', 'const a = `**b**`;']],
+    ['a link', 'See [the guide](docs/a.md:12), please.', ['See the guide (docs/a.md:12), please.']],
+    [
+      'an address',
+      '<https://a.test/b> and https://a.test/c',
+      ['https://a.test/b and https://a.test/c'],
+    ],
+    [
+      'a link in a text without spaces',
+      '**[手引き](docs/a.md:12)**を参照',
+      ['手引き (docs/a.md:12)を参照', '手引きを参照', 'docs/a.mdを参照'],
+    ],
+    [
+      'an address in such a text',
+      '[手引き](https://a.test/b)を参照',
+      ['手引き (https://a.test/b)を参照', '手引きを参照'],
+    ],
+    ['a sign that nobody sees', 'A pass\u200bword', ['A pass\u200bword']],
+    ['such a sign and its name', '[U+200B] in a\u200bb', ['[U+200B] in a[U+200B]b']],
+  ])('are those that the page shows: %s', (_, answer, shown) => {
+    const words = wordsOf((b) => [b.turnStarted('Go'), b.turnEnded(answer)]);
+    const pieces = piecesOf(words).filter((piece) => piece.in === 'answer');
+    expect(pieces.map(({ text }) => text)).toEqual(shown);
+    expect(isOnlyAPart(words)).toBe(false);
+  });
+
+  it('are those of a request too, which the page shows in its own lines', () => {
+    const words = wordsOf((b) => [
+      b.turnStarted('# The *total*\n- see [it](a.md)'),
+      b.raw({ id: 'added', kind: 'turn.started', prompt: 'And `the tax`.' }),
+    ]);
+    expect(listed(words)).toEqual([
+      'request: And the tax.',
+      'request: # The total - see it (a.md)',
+    ]);
   });
 });
 
@@ -316,6 +371,7 @@ describe('the room for the words of a session', () => {
 describe('what Salidium withholds', () => {
   const KEY = `sk-ant-api03-${'aB3dE5gH7jK9mN1pQ3rS5tU7vW9xY1zA3bC5dE7f'.repeat(2)}G9hJ1kL3mN5pAA`;
   const PEM = 'MIIEpAIBAAKCAQEA04up8hoqzS1+APIB0RhjXyObwHQnOzhAk5Bd7mhkSbPkyhP1';
+  const MARKED = `Use ${KEY.slice(0, 7)}**${KEY.slice(7)}** for it`;
   const long = `${'echo step; '.repeat(150)}cat .env`;
 
   const SCRIPT = { kind: 'other', summary: 'code cell' } as const;
@@ -332,6 +388,7 @@ describe('what Salidium withholds', () => {
   const cases: Array<[where: string, secret: string, Happened]> = [
     ['in a request', KEY, (b) => [b.turnStarted(`Use ${KEY} for it`)]],
     ['in an answer', KEY, (b) => [b.turnStarted('Go'), b.turnEnded(`I used ${KEY} for it`)]],
+    ['between marks', KEY, (b) => [b.turnStarted(MARKED), b.turnEnded(MARKED)]],
     ['in a command', KEY, (b) => [b.command('c', `curl -H "x-api-key: ${KEY}" a.test`, '')]],
     ['in what it is for', KEY, (b) => [b.command('c', 'ls', '', { description: `Try ${KEY}` })]],
     ['in an output', KEY, (b) => [b.command('c', 'node a.js', `key: ${KEY}`)]],
@@ -475,6 +532,27 @@ describe('what Salidium withholds', () => {
       'printed: a.ts',
       'printed: one file',
     ]);
+  });
+});
+
+describe('bare', () => {
+  it.each([
+    ['rounded.', 'rounded'],
+    ['(docs/a.md).', 'docs/a.md'],
+    ['„mango“,', 'mango'],
+    ['「手引き」。', '手引き'],
+    ['“mango…”', 'mango'],
+    ['total(),', 'total()'],
+    ['(total())', 'total()'],
+    ['rows[0]', 'rows[0]'],
+    ['.env', '.env'],
+    ["it's", "it's"],
+    ['->', '->'],
+    ['...', '...'],
+    ['$?', '$?'],
+    ['', ''],
+  ])('makes %j %j', (word, out) => {
+    expect(bare(word)).toBe(out);
   });
 });
 

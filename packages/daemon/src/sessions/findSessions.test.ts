@@ -138,6 +138,7 @@ describe('the letters of a search', () => {
     ['a_c', 'abc'],
     ['%', 'abc'],
     ['total', 'to tal'],
+    ['total()', 'the total'],
   ])('%s does not find %s', async (typed, text) => {
     expect(await shown(text, typed)).toBeUndefined();
   });
@@ -175,6 +176,41 @@ describe('what was typed', () => {
     ['[a, b] = rows.map((r) => r->x);', 'a piece of code'],
   ])('is found: %s (%s)', async (typed) => {
     expect((await find([session], typed)).hits).toHaveLength(1);
+  });
+
+  const said = [
+    '## The *result*\n\nThe total is **rounded**.',
+    'Fixed `total.ts`, then ran it (see [the guide](docs/a.md)).',
+    '- [x] [cart.ts](/Users/me/dev/shop/src/cart.ts:12), too\n- pass\u200bword',
+    'これは**合計**です。[手引き](docs/b.md)を参照。',
+  ];
+  it.each([
+    ['The total is rounded.', 'as the page shows it'],
+    ['The total is **rounded**.', 'as the agent wrote it'],
+    ['The result The total', 'over the end of a title'],
+    ['## The *result*', 'a title with its marks'],
+    ['Fixed total.ts, then ran it', 'behind a name'],
+    ['Fixed `total.ts`, then ran it', 'behind a name with its marks'],
+    ['see the guide.', 'by the text of a link'],
+    ['see docs/a.md, then', 'by the file of a link'],
+    ['(see the guide (docs/a.md)).', 'by both'],
+    ['[the guide](docs/a.md)', 'by both, with their marks'],
+    ['src/cart.ts, too', 'a file that the page names in short'],
+    ['- [x] [cart.ts](/Users/me/dev/shop/src/cart.ts:12), too', 'a point of a list with its marks'],
+    ['cart.ts:12', 'the line of a file'],
+    ['“The total is rounded.”', 'as a quotation'],
+    ['…total is rounded. Fixed tot…', 'as the page shows a part'],
+    ['これは合計です。', 'where words have no space between them'],
+    ['手引きを参照。', 'the text of a link there'],
+    ['docs/b.mdを参照。', 'the file of a link there'],
+    ['手引き (docs/b.md)を参照', 'both there'],
+    ['pass[U+200B]word', 'with a sign that nobody sees'],
+  ])('is found in a request and in an answer: %s (%s)', async (typed) => {
+    const made: Made[] = [
+      { id: 'request', texts: { request: said.join('\n\n') } },
+      { id: 'answer', texts: { answer: said.join('\n\n') } },
+    ];
+    expect((await find(made, typed)).hits.map((hit) => hit.id)).toEqual(['request', 'answer']);
   });
 
   it.each([
