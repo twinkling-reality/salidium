@@ -543,6 +543,8 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
       ];
     }
     const model = asString(message.model);
+    // Words of the program: "No response requested." when a session goes on after it was cut.
+    if (model === '<synthetic>') return events;
     if (model && model !== this.modelSeen && !agentId) {
       this.modelSeen = model;
       events.push({
@@ -942,12 +944,13 @@ function recordHash(line: string): string {
 export function contentText(content: unknown): string {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return '';
+  const isMarked = content.some((b) => /\[Image #\d+\]/.test(asString(asObject(b)?.text) ?? ''));
   return content
     .map((b) => {
       const o = asObject(b);
       if (!o) return '';
       if (o.type === 'text') return asString(o.text) ?? '';
-      if (o.type === 'image') return '[image]';
+      if (o.type === 'image') return isMarked ? '' : '[image]';
       return '';
     })
     .filter(Boolean)
