@@ -9,7 +9,7 @@ import type {
   ShortRun,
   Words,
 } from '@salidium/protocol';
-import { act, useState } from 'react';
+import { act, useRef, useState } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PageClient } from '../../api/pageClient.ts';
@@ -19,7 +19,7 @@ import { closePages, openPages } from '../../testing/openPages.tsx';
 import { read, startOf } from './Answer.tsx';
 import { FileLines } from './FileLines.tsx';
 import { AroundPages, Soft, say } from './parts.tsx';
-import { atNow, pace } from './useSessionPage.ts';
+import { atNow, pace, useSessionPage } from './useSessionPage.ts';
 
 const all = Object.entries(examplePages);
 const address = (page: SessionPage) => `#/next/s/${encodeURIComponent(page.id)}`;
@@ -663,6 +663,29 @@ describe('asking for the page again', () => {
     answer();
     await vi.advanceTimersByTimeAsync(60_000);
     expect(asked).toBe(2);
+  });
+});
+
+describe('the first page of an opening', () => {
+  const { page } = examplePages.passed;
+
+  it('is asked for once more at once, because the daemon can have kept it for a moment', async () => {
+    const have: Array<string | undefined> = [];
+    const client = {
+      page: async (_: string, version?: string) => {
+        have.push(version);
+        return version ? { ...page, version: 'newer', branch: 'as-it-is-now' } : page;
+      },
+    } as unknown as PageClient;
+    const Shown = () => useSessionPage(page.id, useRef(null)).page?.branch;
+    const shown = await mountWithMiniDom(
+      <AroundPages value={{ client, to: () => '', at: () => undefined, tell: () => undefined }}>
+        <Shown />
+      </AroundPages>,
+    );
+    await vi.waitFor(() => expect(shown.html()).toContain('as-it-is-now'));
+    expect(have.slice(0, 2)).toEqual([undefined, page.version]);
+    await shown.unmount();
   });
 });
 
