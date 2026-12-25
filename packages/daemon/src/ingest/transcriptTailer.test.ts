@@ -6,9 +6,10 @@ import { basename, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { ProviderAdapter } from '@salidium/adapter-kit';
-import type { CanonicalEvent } from '@salidium/protocol';
+import type { CanonicalEvent, SessionSummary } from '@salidium/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createLogger } from '../logging/logger.ts';
+import { recordPath } from '../sessions/sessionPage.ts';
 import { SessionRegistry } from '../sessions/sessionRegistry.ts';
 import { SqliteStore } from '../storage/sqliteStore.ts';
 import { TranscriptTailer } from './transcriptTailer.ts';
@@ -588,6 +589,52 @@ describe('a record that is too large, in the file of a session and in that of it
       ['ingest:warning:truncated-record:0', helper],
       ['msg:1', undefined],
     ]);
+  });
+});
+
+describe('the file of a session that is read for the first time', () => {
+  const WAIT = { timeout: 10_000 };
+  const read = (path: string, text: string) => {
+    appendFileSync(path, text);
+    tailer.track(path);
+    return expect.poll(() => store.getSource(path)?.byteOffset, WAIT).toBe(statSync(path).size);
+  };
+
+  beforeEach(() => {
+    tailer.stop();
+    const adapter: ProviderAdapter = {
+      ...lineAdapter,
+      matchSessionFile: (path) => ({
+        sessionId: 'claude-code:s1',
+        providerSessionId: 's1',
+        ...(path.endsWith('/agent-h1.jsonl') ? { agentId: 'h1' } : {}),
+      }),
+    };
+    tailer = new TranscriptTailer({
+      adapters: [adapter],
+      registry,
+      store,
+      log: createLogger('silent'),
+    });
+  });
+
+  it('is told to a page that waits, because no entry comes after it', async () => {
+    const found: Array<string | undefined> = [];
+    const look = (summary: SessionSummary) => found.push(recordPath(registry, summary));
+    registry.subscribeSummaries(look);
+    registry.subscribeAnnouncements(look);
+    await read(file, '{"n":1}\n');
+    expect(found.at(-1)).toBe(file);
+  });
+
+  it('is told once, and that of a helper never', async () => {
+    const told: string[] = [];
+    registry.subscribeAnnouncements(({ id }) => told.push(id));
+    await read(join(tmp, 'root', 'agent-h1.jsonl'), '{"n":1}\n');
+    expect(told).toEqual([]);
+    await read(file, '{"n":2}\n');
+    await read(file, '{"n":3}\n');
+    expect(told).toEqual(['claude-code:s1']);
   });
 });
 

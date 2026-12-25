@@ -480,6 +480,7 @@ export class TranscriptTailer {
       // fully ingested even though its newest events never reached SQLite. A failed flush leaves
       // the older cursor in place, so restart/retry safely re-parses and dedupes the records.
       if (!this.registry.flush(src.sessionId)) return false;
+      const isNew = !src.agentId && !this.store.getSource(src.path);
       this.store.upsertSource({
         path: src.path,
         sessionId: src.sessionId,
@@ -489,6 +490,9 @@ export class TranscriptTailer {
         byteOffset: src.offset,
         lineNo: src.lineNo,
       });
+      // The page of the session names this file. Its entries were told before the store knew of it, and
+      // perhaps none comes after them, so an open page is told to ask once more.
+      if (isNew) this.registry.announce(src.sessionId);
       return src.offset >= st.size;
     } finally {
       closeSync(fd);
