@@ -3,7 +3,12 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { CanonicalEvent, DaemonInfo, SessionSummary } from '@salidium/protocol';
+import {
+  type CanonicalEvent,
+  type DaemonInfo,
+  ROW_VERSION,
+  type SessionSummary,
+} from '@salidium/protocol';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import type { HookIngress } from '../ingest/hookIngress.ts';
 import { SessionRegistry } from '../sessions/sessionRegistry.ts';
@@ -84,6 +89,11 @@ beforeAll(async () => {
     }),
   ]);
   registry.flushAll();
+  // None of this may show in the answers.
+  registry.pages.putAway('codex:first', '2026-08-01T11:00:00.000Z', '2026-08-01T09:10:00.000Z');
+  for (const id of ['codex:first', 'claude-code:second', LIVE])
+    registry.pages.writeRow(id, { v: ROW_VERSION, seq: 9, json: `{"v":${ROW_VERSION}}` });
+  registry.isUnreadable = () => true;
   server = createHttpServer({
     registry,
     hooks: { handle: () => 0 } as unknown as HookIngress,
@@ -121,10 +131,12 @@ it('answers the search', async () => {
 it('streams every session first and then what changes', async () => {
   const message = (line: string) => `data: {"type":"session","summary":${line}}\n\n`;
   const first = `: salidium ${' '.repeat(2048)}\n\n${[live('working', 1), SECOND, FIRST].map(message).join('')}`;
-  const end = () =>
+  const end = () => {
+    registry.announce('codex:first');
     registry.ingest(LIVE, [
       event('end', { kind: 'turn.ended', turnId: 't1', outcome: 'completed' }),
     ]);
+  };
   expect(await streamed('/api/stream', first.length, end, '"latestSeq":2')).toBe(
     first + message(live('idle', 2)),
   );

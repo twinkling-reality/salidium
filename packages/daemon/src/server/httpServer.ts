@@ -47,6 +47,7 @@ import type {
   SemanticChange,
   SessionAskRequest,
   SessionAskResponse,
+  SessionSummary,
   StorageCompactResult,
   StorageComposition,
   StorageDeletionPreview,
@@ -78,6 +79,7 @@ import { type createProjectMapRoutes, isProjectMapPath } from '../projectMap/rou
 import { isUserSession, type SessionRegistry } from '../sessions/sessionRegistry.ts';
 import { REST_IS_ERASED_LATER } from '../storage/eraseOutside.ts';
 import type { AppliedStorageDeletion } from '../storage/salidiumStore.ts';
+import { PageRoutes } from './pageRoutes.ts';
 import { startSse } from './sse.ts';
 
 export type AuthRealm = 'owner' | 'companion-readonly';
@@ -474,6 +476,7 @@ export function createHttpServer(deps: HttpServerDeps): Server {
   const { registry, hooks, token, log, companion } = deps;
   const tokenBuf = Buffer.from(token);
   const redactor = createRedactor();
+  const pageRoutes = new PageRoutes(registry);
   const fallbackTriadBridge = deps.triadBridge ?? new TriadBridge();
 
   const requestHandler = (req: IncomingMessage, res: ServerResponse) => {
@@ -1029,7 +1032,15 @@ export function createHttpServer(deps: HttpServerDeps): Server {
       return json(res, 405, { error: 'method not allowed' });
     }
 
-    if (req.method === 'GET' && url.pathname === '/api/stream') return streamSummaries(res);
+    if (req.method === 'GET' && url.pathname === '/api/stream')
+      return streamSummaries(res, url.searchParams.get('rows') === '1');
+
+    const page = pageRoutes.answer(req.method, url);
+    if (page) {
+      if (page.body !== undefined) return json(res, page.status, page.body);
+      res.writeHead(page.status).end();
+      return;
+    }
 
     const m = /^\/api\/sessions\/([^/]+)(?:\/(.*))?$/.exec(url.pathname);
     if (m?.[1]) {
@@ -1268,7 +1279,8 @@ export function createHttpServer(deps: HttpServerDeps): Server {
   }
   server.on('close', () => deps.consumer?.close());
 
-  function streamSummaries(res: ServerResponse): void {
+  /** `rows`: for a reader that has asked for the list itself. Each summary comes as a line of it. */
+  function streamSummaries(res: ServerResponse, rows: boolean): void {
     // The last word on each session. A reader that is behind has no use for the ones before it.
     const news = new Map<string, StreamMessage>();
     const handOver = () => {
@@ -1283,15 +1295,19 @@ export function createHttpServer(deps: HttpServerDeps): Server {
       handOver();
     };
     openStream(res, handOver);
-    for (const s of registry.listSessions()) tell(s.id, { type: 'session', summary: s });
-    const unsub = registry.subscribeSummaries((summary) => {
-      if (isUserSession(summary)) tell(summary.id, { type: 'session', summary });
-    });
+    const changed = (summary: SessionSummary) => {
+      if (!isUserSession(summary)) return;
+      tell(summary.id, { type: 'session', summary: rows ? pageRoutes.line(summary) : summary });
+    };
+    if (!rows) for (const s of registry.listSessions()) tell(s.id, { type: 'session', summary: s });
+    const unsub = registry.subscribeSummaries(changed);
+    const unsubAnnounced = rows ? registry.subscribeAnnouncements(changed) : undefined;
     const unsubRemoved = registry.subscribeRemovals((id) =>
       tell(id, { type: 'sessionRemoved', id }),
     );
     res.on('close', () => {
       unsub();
+      unsubAnnounced?.();
       unsubRemoved();
     });
     heartbeat(res);
@@ -1618,6 +1634,7 @@ function isAllowedCompanionApiPath(pathname: string): boolean {
     pathname === '/api/settings/personalization' ||
     pathname === '/api/sessions' ||
     pathname === '/api/sessions/search' ||
+    pathname === '/api/sessions/rows' ||
     pathname === '/api/stream' ||
     pathname === '/api/integrations/triad'
   ) {

@@ -28,6 +28,7 @@ import type { ExplanationAttempt } from '../enrich/explainer.ts';
 import { hostedExplanationRefused } from '../enrich/explainerBackends.ts';
 import type { PausedInterval } from '../ingest/collectionState.ts';
 import { storePathOf } from '../ingest/storeCursors.ts';
+import type { PageTables } from '../storage/pageTables.ts';
 import type {
   AppliedStorageDeletion,
   RetentionDays,
@@ -96,6 +97,7 @@ export class SessionRegistry {
   private readonly lastTouched = new Map<string, number>();
   private readonly eventSubscribers = new Map<string, Set<EventSubscriber>>();
   private readonly summarySubscribers = new Set<SummarySubscriber>();
+  private readonly announcementSubscribers = new Set<SummarySubscriber>();
   private readonly removalSubscribers = new Set<RemovalSubscriber>();
   private readonly allSubscribers = new Set<(sessionId: string, events: StoredEvent[]) => void>();
   private readonly listener: CoordinatorListener;
@@ -111,6 +113,8 @@ export class SessionRegistry {
   onRemoved: ((removed: readonly string[] | 'all') => readonly string[]) | undefined;
   /** Whether all work in a provider's database is read. Nobody reads one until this is set. */
   hasReadDatabase: (path: string) => boolean = () => false;
+  /** Whether the record of a session could not be read again after an update. */
+  isUnreadable: (sessionId: string) => boolean = () => false;
   private erasing: Promise<boolean> | undefined;
   private closed = false;
   private readonly reportedForgotten = new Set<string>();
@@ -480,8 +484,8 @@ export class SessionRegistry {
     return this.live.get(sessionId)?.flush() ?? true;
   }
 
-  listSessions(): SessionSummary[] {
-    const fromStore = this.store.listSessions().map((summary) => this.agedNow(summary));
+  listSessions(limit?: number): SessionSummary[] {
+    const fromStore = this.store.listSessions(limit).map((summary) => this.agedNow(summary));
     const byId = new Map(fromStore.map((s) => [s.id, s]));
     for (const [id, c] of this.live) byId.set(id, c.summary);
     // Salidium's own enrichment calls are real agent sessions; they are not the user's work.
@@ -703,6 +707,37 @@ export class SessionRegistry {
   subscribeSummaries(sub: SummarySubscriber): () => void {
     this.summarySubscribers.add(sub);
     return () => this.summarySubscribers.delete(sub);
+  }
+
+  get pages(): PageTables {
+    return this.store.pages;
+  }
+
+  /** Sessions that are not read yet. A loaded one is, also before its first checkpoint. */
+  countUnread(): number {
+    return this.store.countSessionsNeedingReplay?.(REDUCER_VERSION, [...this.live.keys()]) ?? 0;
+  }
+
+  /**
+   * Sends the summary of a session once more, because something changed that is no event: it was
+   * archived, or its row is new. Only streams that carry such things hear of it.
+   */
+  announce(sessionId: string): void {
+    const summary = this.summaryOf(sessionId);
+    if (!summary) return;
+    const aged = this.agedNow(summary);
+    for (const subscriber of this.announcementSubscribers) {
+      try {
+        subscriber(aged);
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  subscribeAnnouncements(sub: SummarySubscriber): () => void {
+    this.announcementSubscribers.add(sub);
+    return () => this.announcementSubscribers.delete(sub);
   }
 
   subscribeRemovals(sub: RemovalSubscriber): () => void {

@@ -9,6 +9,7 @@ import type {
   StorageDeletionScope,
   StoredEvent,
 } from '@salidium/protocol';
+import type { PageTables } from './pageTables.ts';
 
 export type AppliedStorageDeletion =
   | {
@@ -178,6 +179,8 @@ export interface SessionToClean {
 }
 
 export interface SalidiumStore {
+  /** What the page of a session and the list keep beside its events. */
+  readonly pages: PageTables;
   transaction<T>(fn: () => T): T;
   insertEvents(events: StoredEvent[]): void;
   insertChanges(changes: SemanticChange[], reducerVersion: string): void;
@@ -231,7 +234,8 @@ export interface SalidiumStore {
    * from the start, newest activity first. Salidium's own sessions are left out.
    */
   sessionsNeedingReplay?(reducerVersion: string, limit: number): SessionNeedingReplay[];
-  countSessionsNeedingReplay?(reducerVersion: string): number;
+  /** `besides`: sessions that are not counted. */
+  countSessionsNeedingReplay?(reducerVersion: string, besides?: readonly string[]): number;
   /**
    * How many sessions needed replay when this reducer version first asked, kept durably so the
    * progress a reader sees counts the same whole across restarts.

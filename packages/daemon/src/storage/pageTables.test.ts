@@ -170,12 +170,30 @@ describe('what is kept', () => {
     expect(pages.answers('a')).toEqual([unnamed]);
     opened.close();
   });
+
+  it('drops row and words when the texts of a session were cleaned', () => {
+    const opened = open();
+    const { store, pages } = opened;
+    fill(opened, 'a');
+    fill(opened, 'b');
+    store.rewriteSessionText('a', summary('a'), {} as never);
+    expect(pages.row('a')).toBeUndefined();
+    expect(pages.words('a')).toBeUndefined();
+    expect(pages.putAwayOf('a')).toBeDefined();
+    expect(pages.answers('a')).toHaveLength(1);
+    expect(pages.row('b')).toBeDefined();
+    opened.close();
+  });
 });
 
 describe('a store that 0.9.0 wrote', () => {
   beforeEach(() => {
     const opened = open();
+    const { store } = opened;
     fill(opened, 'a');
+    fill(opened, 'b');
+    store.forgetSession('b');
+    store.eraseForgotten();
     opened.close();
   });
 
@@ -184,6 +202,7 @@ describe('a store that 0.9.0 wrote', () => {
     const opened = open({ readOnly: true });
     const { store, pages } = opened;
     expect(store.listSessions()).toHaveLength(1);
+    expect(store.sessionsNotErased()).toEqual([]);
     expect(pages.putAwayOf('a')).toBeUndefined();
     expect(pages.row('a')).toBeUndefined();
     expect(pages.answers('a')).toEqual([]);
@@ -221,4 +240,46 @@ describe('a store that 0.9.0 wrote', () => {
     expect(copy.pages.words('a')).toEqual({ seq: 3, words: 'basket a' });
     copy.close();
   });
+
+  it('loses the words of a session that 0.9.0 removed, at the next start', () => {
+    raw((db) => {
+      // As 0.9.0 does it: it writes the line about the session and does not know of the words.
+      db.exec('PRAGMA foreign_keys = ON');
+      db.exec(`INSERT INTO session_tombstones VALUES ('a', '${AT}', '${AT}', 'forgotten')`);
+      db.exec("DELETE FROM sessions WHERE id = 'a'");
+    });
+    for (const table of TABLES) expect(count(table), table).toBe(table === 'session_words' ? 1 : 0);
+    const opened = open();
+    const { store } = opened;
+    expect(store.sessionsNotErased()).toEqual(['a']);
+    expect(store.eraseForgotten()).toBe(true);
+    opened.close();
+    expect(count('session_words')).toBe(0);
+  });
+});
+
+it('takes 5,000 sessions out without their words, and erases these one at a time', () => {
+  const opened = open();
+  const { store } = opened;
+  const ids = Array.from({ length: 5_000 }, (_, i) => `s${i}`);
+  store.transaction(() => {
+    for (const id of ids) store.upsertSession(summary(id));
+  });
+  raw((db) => {
+    const pages = new PageTables(db);
+    db.exec('BEGIN');
+    for (const id of ids) fillPages(pages, id);
+    db.exec('COMMIT');
+  });
+  expect(store.applyStorageDeletion({ kind: 'all' }).status).toBe('deleted');
+  expect(store.listSessions()).toEqual([]);
+  // The transaction left them all where they were.
+  expect(count('session_words')).toBe(5_000);
+  for (const table of TABLES.slice(0, 3)) expect(count(table), table).toBe(0);
+
+  store.eraseForgotten({ sliceMs: 0 });
+  expect(count('session_words')).toBe(4_999);
+  store.eraseForgotten();
+  expect(count('session_words')).toBe(0);
+  opened.close();
 });

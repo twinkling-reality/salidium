@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
 import { isOwnSummary, isOwnText, type RunState } from '@salidium/core';
 import type {
@@ -15,6 +15,7 @@ import type {
 import { OPERATIONS_CONTRACT_VERSION } from '@salidium/protocol';
 import { isExplainerFolder } from '../enrich/explainerFolder.ts';
 import { compactionShortage } from './compactionRoom.ts';
+import { PageTables } from './pageTables.ts';
 import type {
   AppliedStorageDeletion,
   AuditMessageRow,
@@ -142,14 +143,17 @@ const ERASED_BY_ROWS = [
   { table: 'checkpoints', key: 'seq', rows: 1 },
   { table: 'raw_record_fingerprints', key: 'event_id', rows: 200 },
   { table: 'usage_messages', key: 'lane, message_id', rows: 200 },
+  { table: 'session_words', key: 'session_id', rows: 1 },
 ] as const;
 
 export class SqliteStore implements SalidiumStore {
   private readonly db: DatabaseSync;
   private readonly eventsHaveRowid: boolean;
   private readonly stmts;
+  private pageTables: PageTables | undefined;
   /** Forgotten sessions of which records are still in the file, read from it at the first use. */
   private unerased: Set<string> | undefined;
+  private eraseRows: Array<{ rows: number; statement: StatementSync }> | undefined;
 
   /**
    * `readOnly` opens the store for inspection: no DDL, no migration, no write lock taken against a
@@ -306,6 +310,11 @@ export class SqliteStore implements SalidiumStore {
     this.stmts.pruneFingerprintConflicts.run(MAX_RAW_FINGERPRINT_CONFLICTS - 1);
   }
 
+  get pages(): PageTables {
+    this.pageTables ??= new PageTables(this.db);
+    return this.pageTables;
+  }
+
   private prepareAll() {
     return {
       insertEvent: this.db.prepare(
@@ -417,6 +426,7 @@ export class SqliteStore implements SalidiumStore {
       countSessionsNeedingReplay: this.db.prepare(`SELECT COUNT(*) AS n
         FROM sessions s
         WHERE ${WORTH_JUDGING_AGAIN}
+          AND s.id NOT IN (SELECT value FROM json_each(?))
           AND NOT EXISTS (SELECT 1 FROM checkpoints c WHERE c.session_id = s.id AND c.reducer_version = ?)`),
       getMeta: this.db.prepare('SELECT value FROM meta WHERE key = ?'),
       setMeta: this.db.prepare(
@@ -631,18 +641,6 @@ export class SqliteStore implements SalidiumStore {
             AND NOT EXISTS (SELECT 1 FROM session_pins p WHERE p.session_id = s.id)
             AND NOT EXISTS (SELECT 1 FROM json_each(?) x WHERE x.value = s.id)`,
       ),
-      unerasedSessions: this.db.prepare(
-        `SELECT t.session_id AS id FROM session_tombstones t
-          WHERE NOT EXISTS (SELECT 1 FROM sessions s WHERE s.id = t.session_id)
-            AND (${ERASED_BY_ROWS.map(({ table }) => `EXISTS (SELECT 1 FROM ${table} r WHERE r.session_id = t.session_id)`).join(' OR ')})`,
-      ),
-      eraseRows: ERASED_BY_ROWS.map(({ table, key, rows }) => ({
-        rows,
-        statement: this.db.prepare(
-          `DELETE FROM ${table} WHERE session_id = ?1 AND (${key}) IN
-             (SELECT ${key} FROM ${table} WHERE session_id = ?1 LIMIT ?2)`,
-        ),
-      })),
       deleteFingerprintConflicts: this.db.prepare(
         'DELETE FROM raw_fingerprint_conflicts WHERE session_id IN (SELECT value FROM json_each(?))',
       ),
@@ -908,8 +906,9 @@ export class SqliteStore implements SalidiumStore {
     }));
   }
 
-  countSessionsNeedingReplay(reducerVersion: string): number {
-    return (this.stmts.countSessionsNeedingReplay.get(reducerVersion) as { n: number }).n;
+  countSessionsNeedingReplay(reducerVersion: string, besides: readonly string[] = []): number {
+    const row = this.stmts.countSessionsNeedingReplay.get(JSON.stringify(besides), reducerVersion);
+    return (row as { n: number }).n;
   }
 
   replayTotal(reducerVersion: string, remaining: number): number {
@@ -1651,9 +1650,28 @@ export class SqliteStore implements SalidiumStore {
 
   private notErased(): Set<string> {
     this.unerased ??= new Set(
-      (this.stmts.unerasedSessions.all() as Array<{ id: string }>).map(({ id }) => id),
+      (
+        this.db
+          .prepare(
+            `SELECT t.session_id AS id FROM session_tombstones t
+              WHERE NOT EXISTS (SELECT 1 FROM sessions s WHERE s.id = t.session_id)
+                AND (${this.erasedByRows()
+                  .map(
+                    ({ table }) =>
+                      `EXISTS (SELECT 1 FROM ${table} r WHERE r.session_id = t.session_id)`,
+                  )
+                  .join(' OR ')})`,
+          )
+          .all() as Array<{ id: string }>
+      ).map(({ id }) => id),
     );
     return this.unerased;
+  }
+
+  private erasedByRows() {
+    return ERASED_BY_ROWS.filter(
+      ({ table }) => table !== 'session_words' || this.pages.has('session_words'),
+    );
   }
 
   eraseForgotten(options: { sliceMs?: number; sessionId?: string } = {}): boolean {
@@ -1673,7 +1691,14 @@ export class SqliteStore implements SalidiumStore {
   private eraseSome(sessionId: string): boolean {
     return this.immediateTransaction(() => {
       if (this.stmts.sessionExists.get(sessionId)) return true;
-      for (const { statement, rows } of this.stmts.eraseRows)
+      this.eraseRows ??= this.erasedByRows().map(({ table, key, rows }) => ({
+        rows,
+        statement: this.db.prepare(
+          `DELETE FROM ${table} WHERE session_id = ?1 AND (${key}) IN
+             (SELECT ${key} FROM ${table} WHERE session_id = ?1 LIMIT ?2)`,
+        ),
+      }));
+      for (const { statement, rows } of this.eraseRows)
         if (Number(statement.run(sessionId, rows).changes) >= rows) return false;
       return true;
     });
@@ -2066,6 +2091,7 @@ export class SqliteStore implements SalidiumStore {
       this.stmts.deleteCheckpoints.run(sessionId);
       this.stmts.deleteChanges.run(sessionId);
       this.stmts.rewriteSessionText.run(summary.title ?? null, JSON.stringify(summary), sessionId);
+      this.pages.dropDerived(sessionId);
       this.saveHistoryCleaning(record);
     });
   }
