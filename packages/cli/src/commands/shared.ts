@@ -896,7 +896,7 @@ export async function ensureDaemon(): Promise<DaemonJson> {
       if (launched && (await alive(launched))) return launched;
     }
     throw new Error(
-      `the supervised daemon did not become ready; see ${daemonPaths(salidiumHome).startupLogFile}`,
+      `The login service was asked to start Salidium, which has not answered yet. Look again in a minute: npx salidium status. If it is stopped then, the reason is in ${daemonPaths(salidiumHome).startupLogFile}`,
     );
   }
   const script = process.argv[1] ?? '';
