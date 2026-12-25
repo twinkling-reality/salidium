@@ -54,6 +54,29 @@ describe('the branch of a commit', () => {
   });
 });
 
+describe('a commit in a command that failed', () => {
+  const MADE = '[main 1234567] Round it\n 1 file changed\n';
+  const REFUSED = " ! [rejected]  main -> main\nerror: failed to push some refs to '../r.git'";
+  const failed = (command: string, printed: string) => {
+    const b = new EventBuilder();
+    const call = b.toolCalled('c', 'Bash', { kind: 'command', command });
+    return gitOf([call, b.toolFailed('c', 'Bash', `Exit code 1\n${printed}`, 1)]);
+  };
+
+  it('is kept when only its push was refused', () => {
+    const { commits, pushes } = failed('git commit -m "Round it" && git push', MADE + REFUSED);
+    expect([commits, pushes]).toMatchObject([[{ sha: '1234567', branch: 'main' }], []]);
+  });
+
+  it.each([
+    ['refused by a hook', 'git commit -m "Round it" && git push', 'pre-commit: 2 errors'],
+    ['empty', 'git commit -m "Round it" && git push', 'nothing to commit, working tree clean'],
+    ['only quoted', 'cat notes.txt missing.txt', MADE],
+  ])('is none when it was %s', (_, command, printed) => {
+    expect(failed(command, printed).commits).toEqual([]);
+  });
+});
+
 describe('the folder of a commit', () => {
   it('is the one that the command went to, or the one the shell was in', () => {
     const { commits, pushes } = gitAfter(
