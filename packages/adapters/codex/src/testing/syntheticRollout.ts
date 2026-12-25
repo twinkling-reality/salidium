@@ -6,12 +6,16 @@
  * Covers both tool modes in one file so the parser's handling of each can be asserted together:
  * function tools (`exec_command` + `write_stdin`, `update_plan`) and code mode (`exec` cells that
  * call `tools.exec_command(...)`, polled with `wait`).
+ *
+ * With `history: 'paginated'` it is the same session as Codex 0.151 writes it: a finished item
+ * stands for each message, reasoning, patch and compaction, and each process has an item, too.
  */
 export interface SyntheticRolloutOptions {
   threadId?: string;
   cwd?: string;
   cliVersion?: string;
   model?: string;
+  history?: 'legacy' | 'paginated';
 }
 
 export function buildSyntheticRollout(opts: SyntheticRolloutOptions = {}): {
@@ -21,7 +25,8 @@ export function buildSyntheticRollout(opts: SyntheticRolloutOptions = {}): {
 } {
   const threadId = opts.threadId ?? '01a00b4a-d527-75c2-bb45-db3d42e773be';
   const cwd = opts.cwd ?? '/repo/app';
-  const cliVersion = opts.cliVersion ?? '0.148.0';
+  const history = opts.history ?? 'legacy';
+  const cliVersion = opts.cliVersion ?? (history === 'legacy' ? '0.148.0' : '0.151.0');
   const model = opts.model ?? 'gpt-5.6';
   let t = Date.parse('2026-08-16T15:57:00.000Z');
   const ts = (s = 3) => {
@@ -45,13 +50,74 @@ export function buildSyntheticRollout(opts: SyntheticRolloutOptions = {}): {
     exec2: 'call_h7Jk2LmN4pQr6StU8vWx0YzA', // exec_command, still running → write_stdin
     stdin1: 'call_bC3dE5fG7hI9jK1lM3nO5pQ7',
     cell3: 'call_rS9tU1vW3xY5zA7bC9dE1fG3', // exec code cell in turn 2, failed script
+    run1: 'exec-7d1c5a52-3f0e-4c57-9c1d-2b6a8e4f0a11', // the process of cell1
+    run2: 'exec-b8f2e6d0-91a4-4e3b-8f7c-5d0c9a7e6b22', // the process of cell2
   };
   const passthrough = (turnId: string) => ({
     internal_chat_message_metadata_passthrough: { turn_id: turnId },
   });
   const lines: unknown[] = [];
-  const push = (type: string, payload: unknown, dt?: number) =>
-    lines.push({ timestamp: ts(dt), type, payload });
+  let turn = turn1;
+  const item = (body: Record<string, unknown>) => ({
+    type: 'item_completed',
+    thread_id: threadId,
+    turn_id: turn,
+    item: body,
+    started_at_ms: t,
+    completed_at_ms: t,
+  });
+  /** The item that a paginated history holds in the place of an older event. */
+  const asItem = (event: Record<string, unknown>) => {
+    const id = `item-${lines.length}`;
+    switch (event.type) {
+      case 'user_message':
+        return item({
+          type: 'UserMessage',
+          id,
+          content: [{ type: 'text', text: event.message, text_elements: [] }],
+        });
+      case 'agent_message':
+        return item({
+          type: 'AgentMessage',
+          id: `msg_${lines.length}`,
+          content: [{ type: 'Text', text: event.message }],
+          phase: event.phase,
+        });
+      case 'agent_reasoning':
+        return item({ type: 'Reasoning', id, summary_text: [event.text], raw_content: [] });
+      case 'patch_apply_end': {
+        const { call_id, changes, status, stderr } = event;
+        return item({ type: 'FileChange', id: call_id, changes, status, stderr });
+      }
+      case 'context_compacted':
+        return item({ type: 'ContextCompaction', id });
+      default:
+        return event;
+    }
+  };
+  const push = (type: string, payload: Record<string, unknown>, dt?: number) => {
+    const timestamp = ts(dt);
+    const isItem = history === 'paginated' && type === 'event_msg';
+    lines.push({ timestamp, type, payload: isItem ? asItem(payload) : payload });
+  };
+  /** The end of a process, of which only a paginated history has a line. */
+  const processEnded = (id: string, command: string, output: string, exitCode = 0) => {
+    if (history === 'legacy') return;
+    const ended = {
+      type: 'CommandExecution',
+      id,
+      process_id: '4242',
+      command: ['/bin/zsh', '-lc', command],
+      cwd: `file://${cwd}`,
+      source: 'unified_exec_startup',
+      status: exitCode === 0 ? 'completed' : 'failed',
+      stderr: '',
+      aggregated_output: output,
+      exit_code: exitCode,
+      duration: { secs: 0, nanos: 0 },
+    };
+    push('event_msg', item(ended), 0);
+  };
   const inputText = (...texts: string[]) => texts.map((text) => ({ type: 'input_text', text }));
 
   // ---- session start -----------------------------------------------------------------------
@@ -68,7 +134,7 @@ export function buildSyntheticRollout(opts: SyntheticRolloutOptions = {}): {
       thread_source: 'user',
       model_provider: 'openai',
       base_instructions: { text: 'You are Codex.' },
-      history_mode: 'legacy',
+      history_mode: history,
       context_window: { window_id: '01a00b4a-d527-7000-8000-000000000001' },
       git: {
         commit_hash: '3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a',
@@ -148,6 +214,11 @@ export function buildSyntheticRollout(opts: SyntheticRolloutOptions = {}): {
     call_id: ids.exec1,
     ...passthrough(turn1),
   });
+  processEnded(
+    ids.exec1,
+    'rg -n "retry" src/',
+    'src/retry.ts:12: export function retry()\nsrc/retry.test.ts:4: retry(',
+  );
   push('response_item', {
     type: 'function_call_output',
     id: 'fco_1',
@@ -231,6 +302,11 @@ export function buildSyntheticRollout(opts: SyntheticRolloutOptions = {}): {
       'const r = await tools.exec_command({\n  cmd: "pnpm vitest run src/retry.test.ts",\n  workdir: "/repo/app",\n  yield_time_ms: 10000,\n  max_output_tokens: 30000\n});\ntext(r.output);\n',
     ...passthrough(turn1),
   });
+  processEnded(
+    ids.run1,
+    'pnpm vitest run src/retry.test.ts',
+    ' ✓ src/retry.test.ts (5 tests) 40ms\n\n Test Files  1 passed (1)\n      Tests  5 passed (5)\n',
+  );
   push('response_item', {
     type: 'custom_tool_call_output',
     id: 'ctco_2',
@@ -290,6 +366,11 @@ export function buildSyntheticRollout(opts: SyntheticRolloutOptions = {}): {
     call_id: ids.wait2,
     ...passthrough(turn1),
   });
+  processEnded(
+    ids.run2,
+    'pnpm vitest run',
+    ' Test Files  3 passed (3)\n      Tests  45 passed (45)\n',
+  );
   push(
     'response_item',
     {
@@ -343,6 +424,12 @@ export function buildSyntheticRollout(opts: SyntheticRolloutOptions = {}): {
     call_id: ids.stdin1,
     ...passthrough(turn1),
   });
+  processEnded(
+    ids.exec2,
+    'pnpm tsc --build',
+    "src/retry.ts(4,7): error TS2322: Type 'string' is not assignable to type 'number'.\n",
+    2,
+  );
   push(
     'response_item',
     {
@@ -396,6 +483,7 @@ export function buildSyntheticRollout(opts: SyntheticRolloutOptions = {}): {
   });
 
   // ---- turn 2 (steered mid-turn, compacted, interrupted) -----------------------------------
+  turn = turn2;
   push('event_msg', {
     type: 'task_started',
     turn_id: turn2,

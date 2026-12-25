@@ -77,22 +77,50 @@ interface PendingCommand {
 /** Envelope builder for one record: id in, everything but `kind` out. */
 type BaseFn = (id: string) => Omit<CanonicalEvent, 'kind'> & { turnId?: string };
 
+/** The number of a line, or for a second file of the same thread also which file it is. */
+type LineName = number | string;
+
+/** The two forms in which a rollout tells what was said. See `isToldAlready` for the numbers. */
+const EVENT = 1;
+const ITEM = -1;
+type Form = typeof EVENT | typeof ITEM;
+
 /** What stands for a request without words. Without it the answer would pass for one to the request before. */
-function attachedAlone(message: Record<string, unknown>): string | undefined {
-  const has = (key: string) => Array.isArray(message[key]) && message[key].length > 0;
-  if (has('images') || has('local_images')) return '[image]';
-  return has('audio') || has('local_audio') ? '[audio]' : undefined;
+function attachedAlone(hasPicture: boolean, hasSound: boolean): string | undefined {
+  if (hasPicture) return '[image]';
+  return hasSound ? '[audio]' : undefined;
+}
+
+function requestInEvent(p: Record<string, unknown>): string | undefined {
+  const message = asString(p.message);
+  if (message?.trim()) return message;
+  const has = (key: string) => Array.isArray(p[key]) && p[key].length > 0;
+  return attachedAlone(has('images') || has('local_images'), has('audio') || has('local_audio'));
+}
+
+/** Codex itself joins the texts of a request like this, for its hooks and in the older event. */
+function requestInItem({ content }: Record<string, unknown>): string | undefined {
+  const message = outputText(content);
+  if (message.trim()) return message;
+  const has = (...types: string[]) =>
+    Array.isArray(content) && content.some((part) => types.includes(asString(part?.type) ?? ''));
+  return attachedAlone(has('image', 'local_image'), has('audio', 'local_audio'));
 }
 
 /**
  * Parses Codex rollout JSONL (`~/.codex/sessions/YYYY/MM/DD/rollout-<ts>-<threadId>.jsonl`).
  * Every line is `{timestamp, type, payload}`. The format is Codex-internal (types live in
- * codex-rs/protocol); this parser handles the legacy history mode observed locally and ignores
- * unknown records. Builds since 0.144 persist `item_completed` items instead of some legacy
- * events: `FileChange` is read because nothing else records an applied patch, and from 0.149
- * `CommandExecution` because it is the one record of a process's exit code (see `nestedCommand`).
+ * codex-rs/protocol); unknown records are ignored.
+ *
+ * Codex keeps the history of a session in one of two forms. The older one (`history_mode:
+ * "legacy"`) has an event of its own for each request, message and patch. The newer one
+ * (`"paginated"`, what `codex exec` and the terminal program begin since 0.151) has a finished item
+ * for each (`item_completed`). A session goes on in the form in which it began, and builds since
+ * 0.144 write some items beside the older events. So each line is read for what it says, and both
+ * forms give the same events (see `itemCompleted`).
+ *
  * Command exit codes are frequently unavailable in rollouts (exec_command_end is not persisted;
- * code-mode `exec` prints script status, not shell exit) — the parser records exactly what it can
+ * code-mode `exec` prints script status, not shell exit), so the parser records exactly what it can
  * observe and marks the rest unknown.
  *
  * Long-running commands: when an `exec` cell or `exec_command` yields with "running with cell ID
@@ -113,6 +141,13 @@ export class CodexRolloutParser implements RecordParser {
   private currentTurnId: string | undefined;
   private modelSeen: string | undefined;
   private lastReasoning: string | undefined;
+  /** By words of this turn: how much more often the events told them than the items. */
+  private readonly ahead = new Map<string, number>();
+  /** Whether a review goes on. Its work stands here as items of another thread. */
+  private isReviewing = false;
+  /** The turn in which a review ended, and what was told there of its result. */
+  private reviewedIn: string | undefined;
+  private review: string | undefined;
   private lastProposedPlanSignature: string | undefined;
   /** Processes left running that may print a sensitive file, by handle key, and those that do not. */
   private readonly sensitive = new Set<string>();
@@ -152,8 +187,15 @@ export class CodexRolloutParser implements RecordParser {
    */
   private itemBased = false;
 
+  /**
+   * What Codex adds to the name of the file in which a thread goes on after a turn was taken back.
+   * That file counts its lines from one again.
+   */
+  private readonly part: string | undefined;
+
   constructor(ctx: RecordParserContext) {
     this.ctx = ctx;
+    this.part = /_([0-9a-f-]{36})\.jsonl$/.exec(ctx.path)?.[1];
   }
 
   parseRecord(line: string, lineNo: number): CanonicalEvent[] {
@@ -199,6 +241,7 @@ export class CodexRolloutParser implements RecordParser {
       source,
     });
     const sid = this.ctx.sessionId;
+    const name = this.nameOf(lineNo);
 
     switch (type) {
       case 'session_meta': {
@@ -225,7 +268,7 @@ export class CodexRolloutParser implements RecordParser {
           this.modelSeen = model;
           events.push({
             // With the line, so that going back to an earlier model is a record of its own.
-            ...base(makeEventId(sid, 'session', 'model', model, lineNo)),
+            ...base(makeEventId(sid, 'session', 'model', model, name)),
             kind: 'session.updated',
             model,
             cwd: asString(payload.cwd),
@@ -234,19 +277,23 @@ export class CodexRolloutParser implements RecordParser {
         return events;
       }
       case 'event_msg':
-        return this.parseEventMsg(payload, base, lineNo);
+        return this.parseEventMsg(payload, base, name);
       case 'response_item':
-        return this.parseResponseItem(payload, base, lineNo);
+        return this.parseResponseItem(payload, base, name);
       case 'compacted':
-        return [{ ...base(makeEventId(sid, 'compact', lineNo)), kind: 'compaction' }];
+        return [{ ...base(makeEventId(sid, 'compact', name)), kind: 'compaction' }];
       default:
         return [];
     }
   }
 
+  private nameOf(lineNo: number): LineName {
+    return this.part ? `${this.part}:${lineNo}` : lineNo;
+  }
+
   private warning(lineNo: number, detail: string, raw?: string): CanonicalEvent {
     return {
-      id: makeEventId(this.ctx.sessionId, 'ingest', 'warning', lineNo),
+      id: makeEventId(this.ctx.sessionId, 'ingest', 'warning', this.nameOf(lineNo)),
       sessionId: this.ctx.sessionId,
       ts: this.ctx.observedAt,
       tsSource: 'ingest',
@@ -268,7 +315,7 @@ export class CodexRolloutParser implements RecordParser {
   private parseEventMsg(
     p: Record<string, unknown>,
     base: BaseFn,
-    lineNo: number,
+    lineNo: LineName,
   ): CanonicalEvent[] {
     const sid = this.ctx.sessionId;
     const t = asString(p.type);
@@ -277,66 +324,21 @@ export class CodexRolloutParser implements RecordParser {
         const turnId = asString(p.turn_id);
         if (turnId && turnId !== this.currentTurnId) this.lastProposedPlanSignature = undefined;
         if (turnId) this.currentTurnId = turnId;
+        this.ahead.clear();
         return [];
       }
-      case 'user_message': {
-        const message = asString(p.message)?.trim() ? asString(p.message) : attachedAlone(p);
-        if (!message) return [];
-        const turnId = this.currentTurnId ?? `line${lineNo}`;
-        if (!this.currentTurnId) this.currentTurnId = turnId;
-        const ex = excerpt(message, 4000, 1000);
-        // Codex can deliver a second user message mid-turn (queued/steering input) with no new
-        // task_started; only the first message per turn owns the canonical id so the later one
-        // is stored rather than dropped as a duplicate.
-        const first = !this.startedTurns.has(turnId);
-        this.startedTurns.add(turnId);
-        return [
-          {
-            ...base(
-              first
-                ? makeEventId(sid, 'turn', turnId, 'start')
-                : makeEventId(sid, 'turn', turnId, 'start', lineNo),
-            ),
-            turnId,
-            kind: 'turn.started',
-            prompt: ex.text,
-            promptTruncated: ex.truncated || undefined,
-          },
-        ];
-      }
-      case 'agent_message': {
-        const message = asString(p.message) ?? '';
-        if (!message.trim()) return [];
-        const phase = p.phase === 'final_answer' ? 'final' : 'commentary';
-        const ex = excerpt(message, 6000, 2000);
-        return [
-          {
-            ...base(makeEventId(sid, 'msg', lineNo)),
-            kind: 'agent.message',
-            text: ex.text,
-            truncated: ex.truncated || undefined,
-            phase,
-          },
-          ...this.proposedPlanEvents(message, base, lineNo),
-        ];
-      }
-      case 'agent_reasoning': {
-        const text = asString(p.text) ?? '';
-        if (!text.trim() || text === this.lastReasoning) return [];
-        this.lastReasoning = text;
-        return [
-          {
-            ...base(makeEventId(sid, 'reason', lineNo)),
-            kind: 'agent.message',
-            text: excerpt(text, 2000, 500).text,
-            phase: 'commentary',
-          },
-        ];
-      }
+      case 'user_message':
+        return this.asked(requestInEvent(p), this.currentTurnId, EVENT, base, lineNo);
+      case 'agent_message':
+        return this.said(asString(p.message) ?? '', p.phase, EVENT, base, lineNo);
+      case 'agent_reasoning':
+        return this.thought(asString(p.text) ?? '', EVENT, base, lineNo);
       case 'task_complete': {
         const turnId = asString(p.turn_id) ?? this.currentTurnId;
         if (!turnId) return [];
-        const last = asString(p.last_agent_message);
+        // The end of a review names no last message.
+        const last =
+          asString(p.last_agent_message) ?? (turnId === this.reviewedIn ? this.review : undefined);
         const err = asObject(p.error);
         return [
           {
@@ -510,10 +512,92 @@ export class CodexRolloutParser implements RecordParser {
     }
   }
 
+  /**
+   * A request of the person. Codex can deliver a second one while the agent works on a turn, with
+   * no new `task_started`. Only the first of a turn has the canonical id, so that the later one is
+   * stored rather than dropped as a duplicate.
+   */
+  private asked(
+    message: string | undefined,
+    ofTurn: string | undefined,
+    form: Form,
+    base: BaseFn,
+    name: LineName,
+  ): CanonicalEvent[] {
+    if (!message || this.isToldAlready('asked', message, form)) return [];
+    const sid = this.ctx.sessionId;
+    const turnId = ofTurn ?? `line${name}`;
+    this.currentTurnId = turnId;
+    const ex = excerpt(message, 4000, 1000);
+    const first = !this.startedTurns.has(turnId);
+    this.startedTurns.add(turnId);
+    return [
+      {
+        ...base(
+          first
+            ? makeEventId(sid, 'turn', turnId, 'start')
+            : makeEventId(sid, 'turn', turnId, 'start', name),
+        ),
+        turnId,
+        kind: 'turn.started',
+        prompt: ex.text,
+        promptTruncated: ex.truncated || undefined,
+      },
+    ];
+  }
+
+  /** What the agent told the person, between two steps or at the end. */
+  private said(
+    message: string,
+    phase: unknown,
+    form: Form,
+    base: BaseFn,
+    name: LineName,
+  ): CanonicalEvent[] {
+    if (!message.trim() || this.isToldAlready('said', message, form)) return [];
+    const ex = excerpt(message, 6000, 2000);
+    return [
+      {
+        ...base(makeEventId(this.ctx.sessionId, 'msg', name)),
+        kind: 'agent.message',
+        text: ex.text,
+        truncated: ex.truncated || undefined,
+        phase: phase === 'final_answer' ? 'final' : 'commentary',
+      },
+      ...this.proposedPlanEvents(message, base, name),
+    ];
+  }
+
+  /** The summary that Codex shows of the agent's reasoning. */
+  private thought(text: string, form: Form, base: BaseFn, name: LineName): CanonicalEvent[] {
+    if (!text.trim() || this.isToldAlready('thought', text, form)) return [];
+    if (text === this.lastReasoning) return [];
+    this.lastReasoning = text;
+    return [
+      {
+        ...base(makeEventId(this.ctx.sessionId, 'reason', name)),
+        kind: 'agent.message',
+        text: excerpt(text, 2000, 500).text,
+        phase: 'commentary',
+      },
+    ];
+  }
+
+  /**
+   * Whether the other form has told these words of this turn before. A rollout can hold both forms
+   * for one moment. The same words twice in one form were said twice.
+   */
+  private isToldAlready(kind: string, words: string, form: Form): boolean {
+    const key = `${kind}:${words}`;
+    const ahead = this.ahead.get(key) ?? 0;
+    this.ahead.set(key, ahead + form);
+    return ahead * form < 0;
+  }
+
   private parseResponseItem(
     p: Record<string, unknown>,
     base: BaseFn,
-    lineNo: number,
+    lineNo: LineName,
   ): CanonicalEvent[] {
     const sid = this.ctx.sessionId;
     const t = asString(p.type);
@@ -780,66 +864,104 @@ export class CodexRolloutParser implements RecordParser {
   }
 
   /**
-   * An item Codex finished, in the item-based rollouts every build since 0.144 writes.
+   * An item Codex finished: a request, words of the agent, a plan, a patch, a process.
    *
-   * Reads `FileChange`, `CommandExecution` (0.149+), and `Plan` items. Those builds no longer
-   * persist `patch_apply_end`, so without `FileChange` a rollout says nothing about the files a
-   * session changed; only a hook, when one ran, reported the paths, with no lines. The item is the
-   * applied result, one per patch, carrying the same `changes` map `patch_apply_end` did. Its id
-   * is the call id of a direct `apply_patch`, and for a patch applied inside a code-mode `exec`
-   * cell it is the `exec-<uuid>` id that Codex's hook reports for the nested call, so the hook's
-   * zero-line placeholder and this record reduce to one activity.
+   * It names its turn, which is not always the one that runs now: a process can end after its turn
+   * did. It also has an id of its own, and that names the event. The older events have none, and
+   * are named by their line. But lines move when Codex migrates a history to the newer form.
    */
   private itemCompleted(
     p: Record<string, unknown>,
-    base: BaseFn,
-    lineNo: number,
+    inRunningTurn: BaseFn,
+    lineNo: LineName,
   ): CanonicalEvent[] {
     const item = asObject(p.item);
-    const type = asString(item?.type);
-    if (
-      !item ||
-      (type !== 'FileChange' && type !== 'CommandExecution' && type !== 'Plan' && type !== 'plan')
-    )
-      return [];
-    // Every observed item names this rollout's own thread. One from another thread belongs to that
-    // thread's rollout, which is its own session, and counting it here would count it twice.
+    if (!item) return [];
+    // An item from another thread belongs to that thread's rollout, which is its own session, and
+    // counting it here would count it twice. A review is the exception: the reviewer is a thread of
+    // its own, but its hooks run under this session, so what it does is told here with them.
     const thread = asString(p.thread_id);
-    if (thread && thread !== this.ctx.providerSessionId) return [];
-    if (type === 'Plan' || type === 'plan') {
-      const planId = asString(item.id) ?? `item-${lineNo}`;
-      const rawText = asString(item.text) ?? outputText(item.content);
-      if (!rawText.trim()) return [];
-      const parsed = parseMarkdownPlan(rawText, 'plan');
-      if (!parsed || parsed.items.length === 0) return [];
-      const sig = JSON.stringify(parsed);
-      if (sig === this.lastProposedPlanSignature) return [];
-      this.lastProposedPlanSignature = sig;
-      const turnId = asString(p.turn_id);
-      const withTurn: BaseFn = turnId ? (id) => ({ ...base(id), turnId }) : base;
-      return [
-        {
-          ...withTurn(this.ownId(lineNo, 'plan', planId)),
-          kind: 'plan.updated',
-          mode: 'replace',
-          items: parsed.items,
-          explanation: parsed.explanation,
-        },
-      ];
-    }
-    if (type === 'CommandExecution') {
-      const parent = this.commandExecution(item);
-      return this.itemBased ? this.nestedCommand(item, p, parent, base) : [];
-    }
-    const callId = asString(item?.id);
-    if (!callId) return [];
-    const status = asString(item?.status);
-    const applied = status === undefined || status === 'completed';
-    const changes = fileChangesFrom(item?.changes, applied);
-    if (changes.length === 0) return [];
+    if (thread && thread !== this.ctx.providerSessionId && !this.isReviewing) return [];
     const turnId = asString(p.turn_id);
-    const withTurn: BaseFn = turnId ? (id) => ({ ...base(id), turnId }) : base;
-    return this.patchApplied(callId, changes, !applied, withTurn);
+    const base: BaseFn = turnId ? (id) => ({ ...inRunningTurn(id), turnId }) : inRunningTurn;
+    const id = asString(item.id);
+    const name = id ?? lineNo;
+    /** Codex wrote one of the older events for each text of an item. */
+    const each = (texts: string[], tell: (text: string, name: LineName) => CanonicalEvent[]) =>
+      texts.flatMap((text, i) => tell(text, i === 0 ? name : `${name}:${i}`));
+    switch (item.type) {
+      case 'UserMessage':
+        return this.asked(requestInItem(item), turnId ?? this.currentTurnId, ITEM, base, name);
+      case 'AgentMessage':
+        if (turnId && turnId === this.reviewedIn) this.review = outputText(item.content);
+        return each(textsOf(item.content), (text, as) =>
+          this.said(text, item.phase, ITEM, base, as),
+        );
+      case 'Reasoning':
+        return each(textsOf(item.summary_text), (text, as) => this.thought(text, ITEM, base, as));
+      case 'ContextCompaction':
+        return [{ ...base(makeEventId(this.ctx.sessionId, 'compact', name)), kind: 'compaction' }];
+      case 'EnteredReviewMode':
+        this.isReviewing = true;
+        return [];
+      case 'ExitedReviewMode':
+        this.isReviewing = false;
+        this.reviewedIn = turnId;
+        return [];
+      case 'Plan':
+      case 'plan':
+        return this.planItem(item, base, id ?? `item-${lineNo}`, lineNo);
+      case 'CommandExecution': {
+        const parent = this.commandExecution(item);
+        return this.itemBased ? this.nestedCommand(item, p, parent, base) : [];
+      }
+      case 'FileChange':
+        return this.fileChange(item, base);
+      default:
+        return [];
+    }
+  }
+
+  private planItem(
+    item: Record<string, unknown>,
+    base: BaseFn,
+    planId: string,
+    lineNo: LineName,
+  ): CanonicalEvent[] {
+    const rawText = asString(item.text) ?? outputText(item.content);
+    if (!rawText.trim()) return [];
+    const parsed = parseMarkdownPlan(rawText, 'plan');
+    if (!parsed || parsed.items.length === 0) return [];
+    const sig = JSON.stringify(parsed);
+    if (sig === this.lastProposedPlanSignature) return [];
+    this.lastProposedPlanSignature = sig;
+    return [
+      {
+        ...base(this.ownId(lineNo, 'plan', planId)),
+        kind: 'plan.updated',
+        mode: 'replace',
+        items: parsed.items,
+        explanation: parsed.explanation,
+      },
+    ];
+  }
+
+  /**
+   * An applied patch. Builds since 0.144 no longer persist `patch_apply_end`, so without this item
+   * a rollout says nothing about the files a session changed; only a hook, when one ran, reported
+   * the paths, with no lines. There is one per patch, with the same `changes` map. Its id is the
+   * call id of a direct `apply_patch`, and for a patch applied inside a code-mode `exec` cell it is
+   * the `exec-<uuid>` id that Codex's hook reports for the nested call, so the hook's zero-line
+   * placeholder and this record reduce to one activity.
+   */
+  private fileChange(item: Record<string, unknown>, base: BaseFn): CanonicalEvent[] {
+    const callId = asString(item.id);
+    if (!callId) return [];
+    const status = asString(item.status);
+    const applied = status === undefined || status === 'completed';
+    const changes = fileChangesFrom(item.changes, applied);
+    if (changes.length === 0) return [];
+    return this.patchApplied(callId, changes, !applied, base);
   }
 
   /**
@@ -969,7 +1091,6 @@ export class CodexRolloutParser implements RecordParser {
     const command = shellCommand(item.command);
     if (!callId?.startsWith('exec-') || !command) return [];
     const sid = this.ctx.sessionId;
-    const turnId = asString(p.turn_id);
     // The record's own time bounds the item's: a start or end after it, or one no date can hold,
     // is not used, so an item cannot date a session into the future or fail the record.
     const recorded = Date.parse(base('').ts);
@@ -979,7 +1100,6 @@ export class CodexRolloutParser implements RecordParser {
         : undefined;
     const started = at(p.started_at_ms);
     const completed = at(p.completed_at_ms);
-    const withTurn = (id: string) => ({ ...base(id), ...(turnId ? { turnId } : {}) });
     const code = item.exit_code;
     const exit =
       typeof code === 'number' && Number.isInteger(code)
@@ -993,7 +1113,7 @@ export class CodexRolloutParser implements RecordParser {
         : durationOf(item.duration);
     return [
       {
-        ...withTurn(makeEventId(sid, 'tool', callId, 'call', 'item')),
+        ...base(makeEventId(sid, 'tool', callId, 'call', 'item')),
         ...(started ? { ts: started } : {}),
         kind: 'tool.called',
         callId,
@@ -1003,7 +1123,7 @@ export class CodexRolloutParser implements RecordParser {
         ...(parentCallId ? { parentCallId } : {}),
       },
       {
-        ...withTurn(makeEventId(sid, 'tool', callId, 'result')),
+        ...base(makeEventId(sid, 'tool', callId, 'result')),
         kind: 'tool.completed',
         callId,
         toolName: 'exec_command',
@@ -1094,7 +1214,7 @@ export class CodexRolloutParser implements RecordParser {
   private interAgentMessage(
     p: Record<string, unknown>,
     base: BaseFn,
-    lineNo: number,
+    lineNo: LineName,
   ): CanonicalEvent[] {
     const author = asString(p.author);
     if (!author) return [];
@@ -1145,7 +1265,7 @@ export class CodexRolloutParser implements RecordParser {
    * The id of what can come again under the same name: a subagent that gets more work ends again, and
    * Codex names each plan of a turn after the turn. The first keeps the id that older stores know.
    */
-  private ownId(lineNo: number, ...parts: string[]): string {
+  private ownId(lineNo: LineName, ...parts: string[]): string {
     const short = makeEventId(this.ctx.sessionId, ...parts);
     if (this.shortIds.has(short)) return makeEventId(this.ctx.sessionId, ...parts, lineNo);
     this.shortIds.add(short);
@@ -1468,6 +1588,12 @@ function shellCommand(argv: unknown): string | undefined {
 
 function recordHash(line: string): string {
   return `sha256:${createHash('sha256').update(line).digest('hex')}`;
+}
+
+/** The texts of an item, each in a part of its own or as it is. */
+function textsOf(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  return v.map((part) => asString(part) ?? asString(asObject(part)?.text) ?? '');
 }
 
 function outputText(v: unknown): string {

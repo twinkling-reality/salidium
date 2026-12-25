@@ -120,6 +120,30 @@ describe('the record of a long request that a hook delivered', () => {
     });
   });
 
+  it('is found as an item, which names its turn', async () => {
+    const asked = long('Show the price.', 'With the tax.');
+    const said = (turn_id: string, type: string, words: string) =>
+      JSON.stringify({
+        timestamp: AT,
+        type: 'event_msg',
+        payload: {
+          type: 'item_completed',
+          thread_id: 's',
+          turn_id,
+          item: { type, id: `${type}-${turn_id}`, content: [{ type: 'text', text: words }] },
+        },
+      });
+    const path = file('rollout.jsonl', [
+      said('p0', 'UserMessage', asked),
+      said('p1', 'AgentMessage', asked),
+      said('p1', 'UserMessage', asked),
+    ]);
+    const read = vi.fn(eventsIn);
+    expect(await findRequest(hooked('codex', asked), [path], read)).toMatchObject({ line: 2 });
+    // The words of the agent are not even parsed.
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
   it('is not the one of an earlier request that differs only where the stored one is cut', async () => {
     const [first, second] = [long('Start it.', 'Port 8080.'), long('Start it.', 'Port 9090.')];
     const event = hooked('claude-code', second, 'p2');

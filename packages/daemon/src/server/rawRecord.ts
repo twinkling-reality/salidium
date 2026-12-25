@@ -270,7 +270,7 @@ function isSuppressedRecord(event: CanonicalEvent): boolean {
 /** An adapter stores a request up to this length whole. */
 const WHOLE_REQUEST = 5_000;
 /** One of these stands in every record that can hold a request. */
-const REQUESTS = ['"user"', '"user_message"', '"queued_command"'];
+const REQUESTS = ['"user"', '"user_message"', '"UserMessage"', '"queued_command"'];
 /** So much of the begin or of the end has to be the same in a request of the same turn. */
 const SAME_LETTERS = 200;
 /** A program can write a request down a moment before its hook has arrived, and not much earlier. */

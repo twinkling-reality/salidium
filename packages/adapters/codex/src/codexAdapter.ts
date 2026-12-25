@@ -17,9 +17,12 @@ import {
 } from './hookPayloads.ts';
 import { CodexRolloutParser } from './rolloutParser.ts';
 
-/** ~/.codex/sessions/YYYY/MM/DD/rollout-<ts>-<threadId>.jsonl or ~/.codex/archived_sessions/rollout-…jsonl */
+/**
+ * ~/.codex/sessions/YYYY/MM/DD/rollout-<ts>-<threadId>.jsonl or ~/.codex/archived_sessions/rollout-…jsonl.
+ * When a turn is taken back, the thread goes on in a new file with `_<uuid>` behind its id.
+ */
 const ROLLOUT =
-  /\/(?:sessions\/\d{4}\/\d{2}\/\d{2}|archived_sessions)\/rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-([0-9a-f-]{36})\.jsonl$/;
+  /\/(?:sessions\/\d{4}\/\d{2}\/\d{2}|archived_sessions)\/rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-([0-9a-f-]{36})(?:_[0-9a-f-]{36})?\.jsonl$/;
 
 /**
  * Codex homes read beside the default one, for a local tool that runs Codex in homes of its own.
