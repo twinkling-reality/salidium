@@ -47,7 +47,11 @@ export default defineConfig({
         extends: true,
         test: {
           name: 'suite',
-          include: ['packages/**/src/**/*.test.ts', 'packages/**/src/**/*.test.tsx'],
+          include: [
+            'packages/**/src/**/*.test.ts',
+            'packages/**/src/**/*.test.tsx',
+            'tests/sentences/*.test.ts',
+          ],
           exclude: [...NOT_SOURCE, ...TIMED],
         },
       },
