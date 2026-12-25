@@ -233,6 +233,20 @@ describe('renderReport control characters', () => {
       expect(earlier).not.toContain('LAST ANSWER');
     });
 
+    it('keeps wide letters inside the box', () => {
+      const wide = said('値段を丸めました。'.repeat(20), 0, '値段を丸めてください。'.repeat(12));
+      const columns = (line: string) =>
+        [...line].reduce(
+          (n, c) => n + (/[\p{Script=Han}\p{Script=Hiragana}。]/u.test(c) ? 2 : 1),
+          0,
+        );
+      for (const out of [renderReport(wide, opts), shown(wide)]) {
+        const boxed = out.split('\n').filter((line) => /^[│┌└]/.test(line));
+        expect(boxed.length).toBeGreaterThan(4);
+        expect(new Set(boxed.map(columns)).size).toBe(1);
+      }
+    });
+
     it('leaves a long request short in both reports, and says where the whole one is', () => {
       const long = said(ANSWER, 0, REQUEST);
       for (const out of [renderReport(long, opts), shown(long)]) {

@@ -51,25 +51,49 @@ export function plainLine(text: string): string {
   return text.replace(CONTROL, ' ');
 }
 
+/** Letters and signs that a terminal draws two columns wide. */
+const WIDE =
+  /[\p{Script=Han}\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}\u3000-\u303e\uff01-\uff60\uffe0-\uffe6\p{Emoji_Presentation}]/u;
+const NONE = /[\p{Mn}\p{Me}\p{Cf}]/u;
+const ASCII = /^[ -~]*$/;
+
+function columns(text: string): number {
+  if (ASCII.test(text)) return text.length;
+  let n = 0;
+  for (const c of text) n += NONE.test(c) ? 0 : WIDE.test(c) ? 2 : 1;
+  return n;
+}
+
+/** Splits a text into parts of at most so many columns, and no letter in two. */
+function chunks(text: string, width: number): string[] {
+  const out: string[] = [];
+  let part = '';
+  let used = 0;
+  for (const c of text) {
+    const w = columns(c);
+    if (used + w > width) {
+      out.push(part);
+      part = '';
+      used = 0;
+    }
+    part += c;
+    used += w;
+  }
+  return [...out, part];
+}
+
 /**
  * Word wrap that also hard-breaks a token longer than the line. Without that a single long path
  * runs straight through the right-hand border and the box stops being a box.
  */
 function wrap(raw: string, width: number): string[] {
   const out: string[] = [];
-  const push = (line: string) => {
-    let rest = line;
-    while (rest.length > width) {
-      out.push(rest.slice(0, width));
-      rest = rest.slice(width);
-    }
-    out.push(rest);
-  };
+  const push = (line: string) => out.push(...chunks(line, width));
   for (const paragraph of raw.split('\n')) {
     let line = '';
     for (const word of plainLine(paragraph).split(/\s+/).filter(Boolean)) {
       if (line.length === 0) line = word;
-      else if (line.length + 1 + word.length <= width) line += ` ${word}`;
+      else if (columns(line) + 1 + columns(word) <= width) line += ` ${word}`;
       else {
         push(line);
         line = word;
@@ -84,7 +108,7 @@ function wrap(raw: string, width: number): string[] {
 function asWritten(text: string, width: number): string[] {
   return text.split('\n').flatMap((raw) => {
     const line = plainLine(raw.replace(/\t/g, '    ')).trimEnd();
-    if (line.length <= width) return [line];
+    if (columns(line) <= width) return [line];
     const indent = /^ */.exec(line)?.[0].slice(0, width >> 1) ?? '';
     return wrap(line, width - indent.length).map((part) => indent + part);
   });
@@ -95,7 +119,11 @@ function box(title: string, body: string[], width: number, lay = wrap): string[]
   const inner = width - 4;
   const head = `┌─ ${title} ${H.repeat(Math.max(0, width - title.length - 5))}┐`;
   const lines = body.flatMap((l) => lay(l, inner));
-  return [head, ...lines.map((l) => `│ ${l.padEnd(inner)} │`), `└${H.repeat(width - 2)}┘`];
+  return [
+    head,
+    ...lines.map((l) => `│ ${l}${' '.repeat(Math.max(0, inner - columns(l)))} │`),
+    `└${H.repeat(width - 2)}┘`,
+  ];
 }
 
 /** A vertical chain, drawn the way a terminal can draw it. */
