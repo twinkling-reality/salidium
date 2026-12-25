@@ -52,6 +52,19 @@ interface Item {
   isReport?: true;
 }
 
+/** What comes of this work, unless it is given up first. A drive that is away never answers. */
+export async function orGivenUp<T>(work: T | Promise<T>, signal?: AbortSignal): Promise<T> {
+  const { promise: givenUp, reject } = Promise.withResolvers<never>();
+  const giveUp = () => reject(signal?.reason);
+  signal?.addEventListener('abort', giveUp, { once: true });
+  if (signal?.aborted) giveUp();
+  try {
+    return await Promise.race([work, givenUp]);
+  } finally {
+    signal?.removeEventListener('abort', giveUp);
+  }
+}
+
 /** What stands in a cut text where its middle was, see `excerpt` of the adapters. */
 const GAP = /\n… \[(\d+) chars omitted by Salidium\] …\n/;
 /** So much of the last words of a turn tells whether they stand there already. No cut leaves less. */
@@ -209,7 +222,11 @@ export async function conversationText(
   let compacted: Item | undefined;
   const whole = async (event: StoredEvent, kept: string) =>
     (GAP.test(kept) && recordOf
-      ? wholeText(await recordOf(event), kept, event.kind === 'turn.started' ? promptIn : undefined)
+      ? wholeText(
+          await orGivenUp(recordOf(event), signal),
+          kept,
+          event.kind === 'turn.started' ? promptIn : undefined,
+        )
       : undefined) ?? kept;
   const say = async (event: StoredEvent, kind: string, kept: string, isLast?: true) => {
     if (!kept.trim()) return;
@@ -326,7 +343,8 @@ export async function conversationText(
     reports.push(begin);
     return true;
   };
-  // What a hook tells comes in earlier than what stands in the provider's record.
+  // What a hook tells comes in earlier than what stands in the provider's record. OpenCode gives the
+  // words before a call the time of the whole step, a later one: mend that before it is offered.
   items.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
   const told: Item[] = [];
   for (const item of items) {

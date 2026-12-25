@@ -506,6 +506,19 @@ describe('a request that was cut', () => {
     expect(text).toBe(`[1] 10:00:01 person says\n${asked}\n`);
   });
 
+  it('is not waited for any more when its record never comes', async () => {
+    const stop = new AbortController();
+    const never = conversationText(
+      [at('10:00:01', 'turn.started', { prompt: kept })],
+      () => {
+        queueMicrotask(() => stop.abort());
+        return new Promise(() => {});
+      },
+      stop.signal,
+    );
+    await expect(never).rejects.toThrow('aborted');
+  });
+
   it('stays cut, with how much is missing, when no text or more than one fits', async () => {
     const cut = `[1] 10:00:01 person says\n${kept}\n`;
     expect(await read(undefined)).toBe(cut);
