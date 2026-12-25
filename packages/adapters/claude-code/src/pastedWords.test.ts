@@ -1,10 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { promptIn } from './prompts.ts';
 import { replay, WAYS } from './testing/recording.ts';
-
-/** As Claude Code gives a paste to the agent: between two marks that have the same short id. */
-const paste = (id: string, words: string) =>
-  `\n<pasted_content id="${id}">\n${words}\n</pasted_content id="${id}">\n`;
+import { pasted as paste } from './testing/syntheticTranscript.ts';
 
 describe('words that the person pasted', () => {
   it.each(WAYS)('stand in the request and in the name of the session as they are (%s)', (way) => {

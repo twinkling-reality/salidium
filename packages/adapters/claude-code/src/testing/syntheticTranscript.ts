@@ -420,6 +420,53 @@ export function buildSyntheticTranscript(opts: SyntheticOptions = {}): {
   return { sessionId, lines: [...lines.map((l) => JSON.stringify(l)), '{not json', ''], ids };
 }
 
+const REFUSED =
+  "The user doesn't want to proceed with this tool use. The tool use was rejected (...).";
+const CUT = '[Tool call interrupted: the session ended ...]';
+const BY_THE_PERSON = {
+  words: REFUSED,
+  beside: 'User rejected tool use',
+  toolDenialKind: 'user-rejected',
+};
+const failed = (words: string) => ({ words, beside: `Error: ${words}` });
+const NO_RULE = { decision: 'reject', reasonCode: 'bashMiss:no-rule-match' };
+/**
+ * What the line of a result says of a call that did not end by itself. The words are the same for one
+ * that the person stopped and for one that never began: only the fields beside them tell which.
+ */
+const NOT_ENDED = {
+  stopped: { ...BY_THE_PERSON, toolCallEnded: 'stopped_during_run' },
+  refused: { ...BY_THE_PERSON, toolDenialBeforeRun: true },
+  /** Beside one that was refused, in the same message. */
+  'not begun': {
+    ...BY_THE_PERSON,
+    toolCallEnded: 'stopped_before_run',
+    toolDenialBeforeRun: true,
+  },
+  'refused with words': {
+    ...failed(`${REFUSED} To tell you how to proceed, the user said:\nNot now.`),
+    toolDenialKind: 'user-rejected',
+    permissionDecision: { ...NO_RULE, source: 'user_reject' },
+  },
+  'nobody there to allow it': {
+    ...failed('This command requires approval'),
+    toolDenialKind: 'user-rejected',
+    permissionDecision: { ...NO_RULE, source: 'config' },
+  },
+  'blocked by a hook': {
+    ...failed('PreToolUse:Bash hook error: [exit 2]: Not here.\n'),
+    toolDenialKind: 'permission-rule',
+    permissionDecision: {
+      decision: 'reject',
+      source: 'hook',
+      reasonType: 'hook',
+      reasonCode: 'hook:PreToolUse',
+    },
+  },
+  'cut by the end of the program': { words: CUT, beside: CUT, toolDenialKind: 'interrupted' },
+};
+export type NotEnded = keyof typeof NOT_ENDED;
+
 /**
  * Single lines of a record in the forms of versions 2.1.300 and 2.1.346, for a test that needs a few
  * of them. From 2.1.300 on a line that begins a turn counts it, and from 2.1.346 on it names it too.
@@ -448,6 +495,12 @@ export function syntheticLines({
     ...(patch >= 346 ? { turnPromptId: `p${turns}` } : {}),
     ...(patch >= 300 ? { turnPosition: { promptIndex: turns, turnIndex: turns } } : {}),
   });
+  /** What came back of a call, with what the program says of it beside: of a failed one its words. */
+  const result = (id: string, content: string, toolUseResult: unknown, fields: object = {}) => {
+    const is_error = typeof toolUseResult === 'string';
+    const block = { type: 'tool_result', tool_use_id: id, content, is_error };
+    return user([block], { toolUseResult, ...fields });
+  };
   return {
     asked(text: string) {
       turns += 1;
@@ -458,11 +511,12 @@ export function syntheticLines({
       agent({ type: 'text', text }, stop_reason, id),
     called: (id: string, name: string, input: object) =>
       agent({ type: 'tool_use', id, name, input }, 'tool_use'),
-    /** What came back of a call, with what the program says of it beside: of a failed one its words. */
-    result: (id: string, content: string, toolUseResult: unknown, fields: object = {}) => {
-      const is_error = typeof toolUseResult === 'string';
-      const block = { type: 'tool_result', tool_use_id: id, content, is_error };
-      return user([block], { toolUseResult, ...fields });
+    result,
+    notEnded(id: string, how: NotEnded) {
+      const { words, beside, ...fields } = NOT_ENDED[how];
+      // Older versions do not tell whether it had begun.
+      const older = { toolCallEnded: undefined, toolDenialBeforeRun: undefined };
+      return result(id, words, beside, { ...fields, ...(patch < 346 ? older : {}) });
     },
     stopped: () => user([{ type: 'text', text: '[Request interrupted by user]' }]),
     /** A command typed after `!`, and what it printed. `begins`: the agent is asked about it. */
@@ -480,5 +534,39 @@ export function syntheticLines({
         ),
       ];
     },
+    /** The call of a helper comes back at once, also when the agent wanted to wait for the helper. */
+    launched: (id: string, agentId: string) =>
+      result(id, `Async agent launched successfully. (...)\nagentId: ${agentId} (...)`, {
+        isAsync: true,
+        status: 'async_launched',
+        agentId,
+      }),
+    /** Its report comes as a turn of its own. One that it gives later on names no call. */
+    reported(agentId: string, report: string, id?: string) {
+      turns += 1;
+      const lines = [
+        ...['<task-notification>', `<task-id>${agentId}</task-id>`],
+        ...(id ? [`<tool-use-id>${id}</tool-use-id>`] : []),
+        ...['<status>completed</status>', `<result>${report}</result>`, '</task-notification>'],
+      ];
+      return user(lines.join('\n'), { origin: { kind: 'task-notification' }, ...turn() });
+    },
+    /**
+     * With `--fork-session` a session goes on in a copy. Before the first request of its own it has
+     * these lines: a snapshot for each request, and the whole record once more, in which every request
+     * has the id of the one that is about to come.
+     */
+    copied(lines: readonly string[]) {
+      const all = lines.map((one) => JSON.parse(one));
+      const asked = [...all.filter(({ origin }) => origin).map(({ uuid }) => uuid), `r${n + 1}`];
+      return [
+        ...asked.map((messageId) => ({ type: 'file-history-snapshot', messageId })),
+        ...all.map((one) => (one.promptId ? { ...one, promptId: `p${turns + 1}` } : one)),
+      ].map((one) => JSON.stringify(one));
+    },
   };
 }
+
+/** As Claude Code gives a paste to the agent: between two marks that have the same short id. */
+export const pasted = (id: string, words: string) =>
+  `\n<pasted_content id="${id}">\n${words}\n</pasted_content id="${id}">\n`;
