@@ -305,8 +305,15 @@ export interface SalidiumStore {
   wipeFreePages?(): boolean;
   /** Whether no page can hold bytes of what was removed or replaced. */
   pagesAreClean?(): boolean;
-  /** Writes the file anew. False when it is too large or there is no room. */
-  rebuildPages?(maxBytes?: number): boolean;
+  /**
+   * Writes the file anew beside other work. False when it is too large or there is no room. Until it
+   * is done every other write fails at once, as while another program holds the store.
+   */
+  rebuildPagesAside?(maxBytes?: number): Promise<boolean>;
+  /** Resolves when the store takes writes, at once unless its file is written anew. */
+  whenWritable?(): Promise<void>;
+  /** Whether its file is written anew at this moment. */
+  isRebuilding?(): boolean;
   /** Empties the write-ahead log; false while a reader still needs it. */
   truncateLog?(): boolean;
   usageBackfillProgress?(): UsageBackfillProgress;

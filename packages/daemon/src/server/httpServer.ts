@@ -980,6 +980,7 @@ export function createHttpServer(deps: HttpServerDeps): Server {
       if (sessionId === undefined) return badEncoding(res);
       const rest = m[2] ?? '';
       if (req.method === 'DELETE' && rest === '') {
+        await registry.whenWritable();
         const leftBehind = [...registry.forget(sessionId)];
         const erased = await registry.eraseForgotten().catch(() => false);
         if (!erased) leftBehind.push(REST_IS_ERASED_LATER);

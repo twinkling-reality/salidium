@@ -30,7 +30,7 @@ export interface HistoryCleaningOptions {
    * events. False when something of it is still unwritten, and then it is asked again.
    */
   release: (sessionId: string) => boolean;
-  /** Whether this is a moment to write the whole file anew, which holds the daemon for seconds. */
+  /** Whether this is a moment to write the whole file anew, while nothing can be written for seconds. */
   isQuiet: () => boolean;
   /** Text of the session outside the store can go too. */
   onChanged?: (sessionId: string) => void;
@@ -61,7 +61,7 @@ type CleaningStore = SalidiumStore &
       | 'rewriteSessionText'
       | 'wipeFreePages'
       | 'pagesAreClean'
-      | 'rebuildPages'
+      | 'rebuildPagesAside'
       | 'truncateLog'
     >
   >;
@@ -69,7 +69,7 @@ type CleaningStore = SalidiumStore &
 /** How many sessions that could not be cleaned are remembered for the next start. */
 const MAX_RETRIES = 1000;
 
-/** A larger store would hold the daemon too long. `salidium storage compact` does the same for it. */
+/** A larger store would take no writes for too long. `salidium storage compact` does the same for it. */
 const MAX_REBUILD_BYTES = 2 * 1024 * 1024 * 1024;
 
 const AFTER_EVERY_ID = '\u{10ffff}';
@@ -234,11 +234,11 @@ export class HistoryCleaning {
         if (this.stopped) return;
         await this.rest(this.opts.pausePollMs);
       }
-      const rebuilt = await this.whenFree(() => {
+      const rebuilt = await this.whenFree(async () => {
         try {
-          whole = store.rebuildPages(MAX_REBUILD_BYTES);
+          whole = await store.rebuildPagesAside(MAX_REBUILD_BYTES);
         } catch (error) {
-          // Something else took the room meanwhile. Another try would hold the daemon as long again.
+          // Something else took the room meanwhile. Another try would take as long again.
           if (!diskIsFull(error)) throw error;
         }
       });
@@ -545,7 +545,7 @@ export class HistoryCleaning {
   private async whenFree(write: () => unknown): Promise<boolean> {
     while (!this.stopped) {
       try {
-        const isDone = write() !== false;
+        const isDone = (await write()) !== false;
         this.diskWasFull = false;
         if (isDone) return true;
         await this.rest(this.opts.pausePollMs);

@@ -70,6 +70,7 @@ import {
   SCHEMA_VERSION,
 } from './sqliteSchema.ts';
 import { sessionsWithUnreadWork } from './unreadWork.ts';
+import { vacuumAside } from './vacuumAside.ts';
 import { writeFailure } from './writeFailure.ts';
 
 export {
@@ -168,6 +169,7 @@ export class SqliteStore implements SalidiumStore {
   private readonly eventsHaveRowid: boolean;
   /** An older version wrote to this store, and there was no room to note it. See `doubtPages`. */
   private isInDoubt = false;
+  private rebuilding: Promise<boolean> | undefined;
   private readonly stmts;
   private pageTables: PageTables | undefined;
   /** Forgotten sessions of which records are still in the file, read from it at the first use. */
@@ -2229,6 +2231,7 @@ export class SqliteStore implements SalidiumStore {
    * the pages as they were before a deletion. Returns false while a reader still needs the log.
    */
   truncateLog(): boolean {
+    if (this.rebuilding) return false;
     this.db.exec('PRAGMA busy_timeout = 50;');
     try {
       const row = this.db.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get() as
@@ -2308,6 +2311,38 @@ export class SqliteStore implements SalidiumStore {
     this.vacuum();
     this.trustPages();
     return true;
+  }
+
+  /** As above, on another thread, so that this one goes on reading and answering. */
+  rebuildPagesAside(maxBytes = Number.POSITIVE_INFINITY): Promise<boolean> {
+    this.rebuilding ??= this.rebuildAside(maxBytes).finally(() => {
+      this.rebuilding = undefined;
+    });
+    return this.rebuilding;
+  }
+
+  private async rebuildAside(maxBytes: number): Promise<boolean> {
+    const path = this.db.location();
+    if (!path) return this.rebuildPages();
+    if (statSync(path).size > maxBytes || compactionShortage(path)) return false;
+    this.ownTimes();
+    // A write would wait for the other thread, and everything else for that write.
+    this.db.exec('PRAGMA busy_timeout = 0');
+    try {
+      await vacuumAside(path);
+    } finally {
+      this.db.exec('PRAGMA busy_timeout = 1000');
+    }
+    this.trustPages();
+    return true;
+  }
+
+  isRebuilding(): boolean {
+    return this.rebuilding !== undefined;
+  }
+
+  async whenWritable(): Promise<void> {
+    while (this.rebuilding) await this.rebuilding.catch(() => {});
   }
 
   /** In memory, the temporary copy would take as much of it as the store has bytes. */

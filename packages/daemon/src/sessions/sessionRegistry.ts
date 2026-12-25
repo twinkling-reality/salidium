@@ -829,18 +829,25 @@ export class SessionRegistry {
     }
   }
 
+  /** Resolves when the store takes writes. While its file is written anew it takes none. */
+  async whenWritable(): Promise<void> {
+    await this.store.whenWritable?.();
+  }
+
   /** Returns what outside the store could not be removed. */
   forget(sessionId: string): readonly string[] {
     const c = this.live.get(sessionId);
     const stored = c?.summary ?? this.store.getSession(sessionId);
     const userSession = stored ? isUserSession(stored) : true;
+    // When the store refuses this, the session and what waits to be written of it have to stay.
+    const wasStored = this.store.forgetSession(sessionId);
     if (c) {
       c.discard();
       this.live.delete(sessionId);
     }
     this.lastTouched.delete(sessionId);
     this.readCache.delete(sessionId);
-    if (!this.store.forgetSession(sessionId)) return [];
+    if (!wasStored) return [];
     if (userSession) this.notifyRemoved(sessionId);
     return this.onRemoved?.([sessionId]) ?? [];
   }
@@ -858,6 +865,7 @@ export class SessionRegistry {
     try {
       for (;;) {
         await new Promise<void>((resolve) => setImmediate(resolve));
+        await this.whenWritable();
         if (this.closed) return false;
         if (this.store.eraseForgotten?.({ sliceMs: ERASE_SLICE_MS }) ?? true) return true;
       }

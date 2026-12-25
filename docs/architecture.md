@@ -489,7 +489,9 @@ where it stopped after a restart. Only the text of an event is replaced. The che
 and title derived from a changed session are dropped or redacted with it. Then free pages are
 overwritten, the write-ahead log is emptied, and a store that was written before deleted bytes were
 overwritten (`secure_delete`) is written anew once, when nothing has been recorded for 30 seconds
-and the store is not larger than 2 GB.
+and the store is not larger than 2 GB. Another thread does that, so the daemon goes on answering.
+Until it is done the store takes no writes: what is read from transcripts waits in memory, a hook is
+kept in the spool, and a deletion waits.
 
 General redaction then replaces recognized secrets with stable placeholders so a
 repeated secret remains recognizable without revealing it. Provider records are not copied into a

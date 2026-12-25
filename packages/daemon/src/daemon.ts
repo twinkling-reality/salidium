@@ -147,7 +147,12 @@ import { inspectStoreLayout, removeStaleStoreCopies } from './storage/optimizeSt
 import type { SalidiumStoreFactory } from './storage/salidiumStore.ts';
 import { createSqliteStore, SCHEMA_VERSION } from './storage/sqliteStore.ts';
 import { tellDamage } from './storage/storeDamage.ts';
-import { diskIsFull, type WriteFailure, writeFailure } from './storage/writeFailure.ts';
+import {
+  diskIsFull,
+  storeIsLocked,
+  type WriteFailure,
+  writeFailure,
+} from './storage/writeFailure.ts';
 
 export interface DaemonHandle {
   config: DaemonConfig;
@@ -475,6 +480,10 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
   };
   let saidUnwritable = false;
   registry.onPersistError = (sessionId, err) => {
+    if (store.isRebuilding?.() && storeIsLocked(err)) {
+      void store.whenWritable?.().then(() => registry.flush(sessionId));
+      return;
+    }
     log.warn('persist failed; will retry', { sessionId, err: String(err) });
     if (saidUnwritable || !writeFailure(err)) return;
     // Said now and not with the next sample, but not from inside the write that failed.
@@ -590,7 +599,8 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
   });
   const git = new GitSnapshotEnricher(registry, log);
   // A pause of the collection holds only what is recorded. This work reads and writes the store.
-  const backgroundWorkIsPaused = () => maintenanceRuns(config.home);
+  const backgroundWorkIsPaused = () =>
+    maintenanceRuns(config.home) || store.isRebuilding?.() === true;
   // After a reducer upgrade, stored sessions are re-derived in the background rather than on
   // first open.
   // What agents did since the last start is read before both. Each file that is looked at then would
@@ -660,9 +670,10 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
         ? (checked + renewal.updated) / 2
         : renewal.updated;
     const waits =
-      backgroundWorkIsPaused() ||
+      maintenanceRuns(config.home) ||
       cleaning?.diskIsFull ||
-      (startIsRead && renewal?.state === 'paused');
+      // While the store is written anew, the update is at work and only its other half waits.
+      (startIsRead && renewal?.state === 'paused' && !store.isRebuilding?.());
     return {
       state: waits ? 'paused' : 'running',
       sessionsUpdated: Math.floor(isDone),
@@ -1084,12 +1095,20 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
       inspectQueue: (limit: number) => {
         return inspectQueue(config.home, { entryLimit: limit });
       },
-      drainQueue: () => runQueueDrainMaintenance(config.home, () => hooks.drainSpool()),
+      drainQueue: () => {
+        const drained = runQueueDrainMaintenance(config.home, () => hooks.drainSpool());
+        // Whoever sees an empty queue stops the daemon next, and that would take until this is done.
+        const after = store.isRebuilding?.()
+          ? { ...drained.after, totalFiles: null }
+          : drained.after;
+        return { ...drained, after };
+      },
       acknowledgeAlert: (id: string) => acknowledgeLocalAlert(config.home, id),
       storageComposition: () => composition,
       analyzeStorage,
       previewStorageDeletion: (scope) => registry.previewDeletion(scope),
       deleteStorage: async (scope, expectedSessions) => {
+        await registry.whenWritable();
         const outcome = registry.deleteSessions(scope, expectedSessions);
         if (outcome.status !== 'deleted') return outcome;
         if (scope.kind === 'retention') {
@@ -1131,6 +1150,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
           usageBackfillWorker = undefined;
           await running.terminate();
         }
+        await registry.whenWritable();
         registry.flushAll();
         let beforeBytes = 0;
         let afterBytes = 0;
@@ -1418,6 +1438,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     const applyRetention = () => {
       if (stopped || !initialBackfillComplete || store.usageBackfillProgress?.().complete === false)
         return;
+      if (store.isRebuilding?.()) return void registry.whenWritable().then(applyRetention);
       try {
         settleRetention();
         if (store.retentionPolicy() === 'forever') return;
@@ -1525,7 +1546,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
         const snapshot = operationsSnapshot();
         const effective = operationalConfig();
         try {
-          retainHealthSample(store, snapshot, effective);
+          if (!store.isRebuilding?.()) retainHealthSample(store, snapshot, effective);
           sampleFailure = undefined;
         } catch (error) {
           sampleFailure = writeFailure(error);
