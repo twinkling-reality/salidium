@@ -214,6 +214,7 @@ function example({
   });
   const steps = all.flatMap(({ way }) => stepsOf(way));
   const [first, last] = [steps[0], steps.at(-1)];
+  const ran = facts?.runs?.length || facts?.started?.length || facts?.apart?.length;
   const page: SessionPage = {
     format: PAGE_FORMAT,
     version: '1',
@@ -236,7 +237,13 @@ function example({
     requests,
     turns: all.map(({ turn }) => turn),
     facts: {
-      known: facts?.runs?.length ? 'runs' : 'no-check',
+      known: ran
+        ? 'runs'
+        : !steps.length
+          ? 'nothing'
+          : steps.some((one) => one.command)
+            ? 'no-check'
+            : 'no-command',
       runs: [],
       more: 0,
       after: facts?.runs?.length ? [heldAfter] : [],
@@ -250,7 +257,10 @@ function example({
       ...facts,
     },
     files: { sum, list, more: 0, perhaps, wrote: [], ...files },
-    way: { steps: steps.length, ...(first && last ? { from: first.at, to: last.end } : {}) },
+    way: {
+      steps: steps.length,
+      ...(first && last ? { from: first.at, to: last.end ?? last.at } : {}),
+    },
   };
   return {
     shows,
@@ -366,13 +376,13 @@ const payTests = run('python -m unittest', '10:20', 'failed', {
     {
       name: 'test_next_holiday',
       reason: 'AssertionError: the table ends on 2026-10-03',
-      at: at('10:20'),
-      step: 'pay-3',
+      at: at('10:23'),
+      step: 'pay-5',
     },
   ],
   printed: {
-    text: 'FAIL: test_next_holiday (test_holidays.HolidayTest)\nAssertionError: the table ends on 2026-10-03\n\nRan 42 tests in 0.31s\nFAILED (failures=1)',
-    more: false,
+    text: 'FAIL: test_next_holiday (test_holidays.HolidayTest)\n\nRan 42 tests in 0.31s\nFAILED (failures=1)',
+    more: true,
   },
 });
 const payTypes = run('mypy .', '10:22', 'passed', { step: 'pay-4' });
@@ -399,7 +409,7 @@ const failed: Sketch = {
           'pay-3',
           '10:20',
           'Run the tests',
-          { command: 'python -m unittest' },
+          { command: 'python -m unittest | tee build/test.log | tail -4' },
           {
             how: 'failed',
             exit: 1,
@@ -413,6 +423,13 @@ const failed: Sketch = {
           'Check the types',
           { command: 'mypy .' },
           { runs: [short(payTypes)] },
+        ),
+        step(
+          'pay-5',
+          '10:23',
+          'Look for the reason',
+          { command: 'tail -20 build/test.log' },
+          printed('AssertionError: the table ends on 2026-10-03'),
         ),
       ],
     },
@@ -608,7 +625,6 @@ const talk: Sketch = {
       },
     },
   ],
-  facts: { known: 'nothing' },
   ask: { can: 'copy', because: 'no-program', file: `${HOME}/.claude/projects/ledger/talk.jsonl` },
   row: {
     first: 'Which way of rounding should the ledger use for half cents?',
@@ -646,6 +662,16 @@ const questions: Sketch = {
       file('ledger/entry.py', '23 15:20', hunk(5, [' amount: Decimal', "+currency: str = 'EUR'"]), {
         step: 'entry-1',
       }),
+    ],
+  },
+  facts: {
+    others: [
+      {
+        path: 'ledger/entry.py',
+        at: at('23 16:40'),
+        session: 'claude-code:example-talk',
+        tree: 'same',
+      },
     ],
   },
   row: {
@@ -746,7 +772,6 @@ const waitsAgain: Sketch = {
       way: [step('berth-1', '15:01', 'Read the assignment', { path: 'src/berths/assign.ts' })],
     },
   ],
-  facts: { known: 'no-command' },
   row: {
     first: 'Explain how berths are assigned.',
     waits: { for: 'person', since: at('15:11'), words: 'Claude is waiting for your input' },
@@ -796,7 +821,6 @@ const atWork: Sketch = {
   state: 'works',
   turns: [atlasTurn],
   facts: {
-    known: 'runs',
     started: [{ label: 'npm test', at: at('15:57'), step: 'atlas-2' }],
     plan: { done: 2, all: 5, open: ['Split the check', 'Split the writing', 'Run it once'] },
   },
@@ -953,7 +977,6 @@ const stopped: Sketch = {
       ],
     },
   ],
-  facts: { known: 'no-command' },
   files: { list: [file('schema.sql', '12:13', [1, 1], { step: 'tide-1' })] },
   row: {
     first: 'Rename every table to singular names.',
@@ -974,7 +997,6 @@ const error: Sketch = {
       end: { how: 'error', at: at('12:32'), error: 'API Error: 529 The service is overloaded.' },
     },
   ],
-  facts: { known: 'nothing' },
   row: {
     first: 'Add the phases of the moon to the calendar.',
     end: { how: 'error', at: at('12:32'), error: 'API Error: 529 The service is overloaded.' },
@@ -1019,7 +1041,6 @@ const silent: Sketch = {
     },
   ],
   facts: {
-    known: 'runs',
     started: [{ label: 'npm run test:export', at: at('12:04'), step: 'night-1' }],
   },
   row: {
@@ -1036,7 +1057,6 @@ const blank: Sketch = {
   span: ['22 08:00', '22 08:00'],
   state: 'ended',
   turns: [{ end: { how: 'silent' } }],
-  facts: { known: 'nothing' },
   row: { state: 'blank', end: { how: 'silent' } },
 };
 
@@ -1206,7 +1226,7 @@ const trial: Sketch = {
       ],
     },
   ],
-  facts: { known: 'runs', apart: trials },
+  facts: { apart: trials },
   row: { first: 'Do the tests of the card size catch a wrong rounding?', apart: trials[0] },
 };
 
@@ -1265,7 +1285,6 @@ const openCode: Sketch = {
       way: [step('notes-1', '22 14:06', 'Edit README.md', { path: 'README.md' }, { files: 1 })],
     },
   ],
-  facts: { known: 'no-command' },
   files: {
     list: [file('README.md', '22 14:06', [0, 0], { step: 'notes-1', least: true })],
   },
@@ -1388,13 +1407,23 @@ const dropped: WayHelper = {
   at: at('23 09:14'),
   steps: [step('help-2', '23 09:15', 'Read the guide', { path: 'docs/sync.md' })],
 };
-const longTests = run('npm test', '23 09:50', 'passed', {
+const longRequest = [
+  'Replace the old client of the sync service everywhere and keep the tests green.',
+  'The old client opens a connection for each call. The new one keeps one connection open and sends the calls through it one after the other.',
+  ...['accounts', 'invoices', 'orders', 'parcels', 'returns', 'stock'].map(
+    (name) =>
+      `In the folder \`src/sync/${name}\` every call goes through the new client, also the calls that only read, and no file there imports the old one any more.`,
+  ),
+  'The names of our own functions stay as they are.',
+].join('\n\n');
+const longTests = run('npm test', '23 09:40', 'passed', {
   counts: { passed: 310 },
-  step: 'sync-9',
+  step: 'sync-5',
 });
 const longFiles = Array.from({ length: 24 }, (_, index) =>
   file(`src/sync/part-${String(index + 1).padStart(2, '0')}.ts`, '23 09:44', [3 + index, index], {
     step: 'sync-3',
+    late: 'npm test',
   }),
 );
 const long: Sketch = {
@@ -1406,7 +1435,7 @@ const long: Sketch = {
   turns: [
     {
       at: at('23 09:02'),
-      asked: 'Replace the old client of the sync service everywhere and keep the tests green.',
+      asked: longRequest,
       added: [{ at: at('23 09:20'), text: 'Leave the folder `legacy/` alone.' }],
       answer: {
         at: at('23 09:58'),
@@ -1432,6 +1461,13 @@ const long: Sketch = {
           { how: 'not-applied' },
         ),
         step(
+          'sync-5',
+          '23 09:40',
+          'Run the tests',
+          { command: 'npm test' },
+          { runs: [short(longTests)], ...printed('ℹ pass 310\nℹ fail 0', 48_210) },
+        ),
+        step(
           'sync-3',
           '23 09:44',
           'Replace the client in all files',
@@ -1445,17 +1481,20 @@ const long: Sketch = {
           { command: 'rg oldClient src' },
           { how: 'failed', exit: 2, ...printed('rg: src/legacy: Permission denied') },
         ),
-        step(
-          'sync-9',
-          '23 09:50',
-          'Run the tests',
-          { command: 'npm test' },
-          { runs: [short(longTests)], ...printed('ℹ pass 310\nℹ fail 0', 48_210) },
-        ),
       ],
     },
   ],
-  facts: { runs: [longTests], more: 52, after: [heldAfter] },
+  facts: {
+    runs: [longTests],
+    more: 52,
+    after: [
+      {
+        ...nothingLater,
+        changed: longFiles.slice(0, 5).map(({ path, at, kind }) => ({ path, at, kind })),
+        more: 319,
+      },
+    ],
+  },
   files: {
     list: longFiles,
     sum: { ...sumOf(longFiles), files: 324, added: 4_120, removed: 3_960 },
@@ -1465,9 +1504,17 @@ const long: Sketch = {
     first: 'Replace the old client of the sync service everywhere and keep the tests green.',
     run: short(longTests),
     more: 52,
+    late: {
+      names: [
+        { name: 'part-01.ts', kind: 'code' },
+        { name: 'part-02.ts', kind: 'code' },
+      ],
+      more: 322,
+      check: 'npm test',
+    },
   },
   more: {
-    files: [file('src/sync/part-25.ts', '23 09:44', [2, 2], { step: 'sync-3' })],
+    files: [file('src/sync/part-25.ts', '23 09:44', [2, 2], { step: 'sync-3', late: 'npm test' })],
     more: 299,
   },
 };
