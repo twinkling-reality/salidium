@@ -14,7 +14,6 @@ import { cleanModelLabel } from '../lib/sessionHygiene.ts';
 import { useAppStore } from '../store/appStore.ts';
 import { Icon } from './Icon.tsx';
 import { Loading } from './Loading.tsx';
-import { PersonalizationSettings } from './Personalization.tsx';
 
 const STOPS: Array<{ value: ExplainerCadence; name: string }> = [
   { value: 'off', name: EXPLANATION_MODE_COPY.off.label },
@@ -177,21 +176,63 @@ function UsageLedger({
   );
 }
 
+/** The terms of the person's own that Salidium once explained in. They are only here to be deleted. */
+export function SavedTerms() {
+  const settings = useAppStore((state) => state.personalization);
+  const load = useAppStore((state) => state.loadPersonalization);
+  const remove = useAppStore((state) => state.deletePersonalization);
+  const [said, setSaid] = useState<'deleted' | 'not deleted'>();
+  const line = useRef<HTMLParagraphElement>(null);
+
+  useEffect(() => load(), [load]);
+
+  const isSaved = settings !== undefined && settings.revision !== 'none';
+  if (!isSaved && !said) return null;
+  return (
+    <section className="mu-section" aria-label="Saved terms">
+      <div className="mu-meta">
+        <p className="mu-save-state" role="status" tabIndex={-1} ref={line}>
+          {said === 'deleted'
+            ? 'Saved terms deleted.'
+            : said === 'not deleted'
+              ? 'Not deleted. Try again.'
+              : 'Your saved terms are no longer used.'}
+        </p>
+        {isSaved && (
+          <button
+            className="btn mu-clear"
+            type="button"
+            onClick={() => {
+              // The button goes with the terms, so the keyboard goes to what is said about them.
+              void remove().then(
+                () => {
+                  setSaid('deleted');
+                  line.current?.focus();
+                },
+                () => setSaid('not deleted'),
+              );
+            }}
+          >
+            <Icon name="trash" />
+            Delete saved terms
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
 /** One compact ledger for the models, controls and token usage that can consume provider quota. */
 export function ExplanationSettings({
   provider,
   workModel,
   sessionUsage,
   generatedModel,
-  sessionId,
-  hasCurrentPresentation,
 }: {
   provider?: ProviderId;
   workModel?: string;
   sessionUsage?: ExplainerUsage;
   generatedModel?: string;
-  sessionId?: string;
-  hasCurrentPresentation?: boolean;
 }) {
   const api = useAppStore((state) => state.api);
   const explainer = useAppStore((state) => state.explainer);
@@ -560,16 +601,7 @@ export function ExplanationSettings({
         ) : null}
       </section>
 
-      <section className="mu-section" aria-labelledby="mu-style">
-        <h3 className="mu-title" id="mu-style">
-          Personalization
-        </h3>
-        <PersonalizationSettings
-          sessionId={sessionId}
-          hasCurrentPresentation={hasCurrentPresentation}
-          autoFocus={false}
-        />
-      </section>
+      <SavedTerms />
 
       <section className="mu-section" aria-labelledby="mu-usage">
         <h3 className="mu-title" id="mu-usage">

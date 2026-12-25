@@ -8,29 +8,22 @@ import { SheetPresence } from './SheetSurface.tsx';
 import { StudioSheet, type StudioSheetTab } from './StudioSheet.tsx';
 
 /**
- * Unified app-level floating Settings sheet hosting Appearance, Models (including global
- * explanation style), and Ingest & Storage. Works identically across SessionView, ExplorerPage,
- * and FirstRun while leaving 70%+ of the live workspace visible beside it.
+ * The one sheet of Settings, with Appearance, Models, and Ingest & Storage. It stands beside every
+ * page of the program and leaves most of the page in sight.
  */
-export function SettingsSheet(props: { now: number; canInspectCanvas: boolean }) {
+export function SettingsSheet() {
   const settingsOpen = useAppStore((s) => s.settingsOpen);
-  return <SheetPresence>{settingsOpen ? <OpenSettingsSheet {...props} /> : null}</SheetPresence>;
+  return <SheetPresence>{settingsOpen ? <OpenSettingsSheet /> : null}</SheetPresence>;
 }
 
 /** Everything the sheet reads, so that a closed sheet reads nothing. */
-function OpenSettingsSheet({ now, canInspectCanvas }: { now: number; canInspectCanvas: boolean }) {
+function OpenSettingsSheet() {
   const settingsTab = useAppStore((s) => s.settingsTab);
   const openSettings = useAppStore((s) => s.openSettings);
   const closeSettings = useAppStore((s) => s.closeSettings);
-  const setCanvasInspectorOpen = useAppStore((s) => s.setCanvasInspectorOpen);
   const authRealm = useAppStore((s) => s.authRealm);
   const rawOpen = useAppStore((s) => s.rawOpen);
-  const selectedId = useAppStore((s) => s.selectedId);
   const liveSession = useAppStore((s) => (s.selectedId ? s.live[s.selectedId] : undefined));
-  const personalization = useAppStore((s) => s.personalization);
-  const personalizedPresentation = useAppStore((s) =>
-    s.selectedId ? s.personalized[s.selectedId] : undefined,
-  );
   const closeButtonRef = useRef<HTMLButtonElement>(null);
 
   const isCompanion = authRealm === 'companion-readonly';
@@ -40,8 +33,8 @@ function OpenSettingsSheet({ now, canInspectCanvas }: { now: number; canInspectC
   const liveRevision = liveSession?.revision ?? 0;
   // biome-ignore lint/correctness/useExhaustiveDependencies: liveState is mutated in place by the reducer, so revision tracks updates.
   const activeView = useMemo(
-    () => (liveState ? projectSession(liveState, now) : undefined),
-    [liveState, liveRevision, now],
+    () => (liveState ? projectSession(liveState, Date.now()) : undefined),
+    [liveState, liveRevision],
   );
 
   // Focus close control when Storage opens to keep keyboard navigation predictable for E2E & a11y.
@@ -88,14 +81,6 @@ function OpenSettingsSheet({ now, canInspectCanvas }: { now: number; canInspectC
         ? 'Hide Ingest & Storage'
         : 'Close settings (Esc)';
 
-  const hasCurrentPresentation = Boolean(
-    activeView?.explained &&
-      personalization?.enabled &&
-      personalizedPresentation &&
-      personalizedPresentation.profileRevision === personalization.revision &&
-      personalizedPresentation.basedOnSeq === activeView.explained.basedOnSeq,
-  );
-
   return (
     <StudioSheet
       id={activeTab === 'storage' ? 'ingest-storage-inspector' : 'settings-studio-sheet'}
@@ -112,15 +97,7 @@ function OpenSettingsSheet({ now, canInspectCanvas }: { now: number; canInspectC
       escapeEnabled={rawOpen === undefined}
       onClose={closeSettings}
     >
-      {activeTab === 'appearance' && (
-        <AppearanceSettings
-          canInspectCanvas={canInspectCanvas}
-          onOpenCanvasInspector={() => {
-            setCanvasInspectorOpen(true);
-            closeSettings();
-          }}
-        />
-      )}
+      {activeTab === 'appearance' && <AppearanceSettings />}
       {activeTab === 'models' && (
         <div className="models-usage-body scroll-fade">
           <ExplanationSettings
@@ -128,8 +105,6 @@ function OpenSettingsSheet({ now, canInspectCanvas }: { now: number; canInspectC
             workModel={activeView?.strip.model}
             sessionUsage={activeView?.usage}
             generatedModel={activeView?.explained?.model}
-            sessionId={selectedId}
-            hasCurrentPresentation={hasCurrentPresentation}
           />
         </div>
       )}
