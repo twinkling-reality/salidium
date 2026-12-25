@@ -17,6 +17,13 @@ export function waysOf(e: StoredEvent, ...parts: string[]): Way[] {
   return way === 'hook' && e.id === makeEventId(e.sessionId, ...parts) ? ['hook', 'record'] : [way];
 }
 
+/** When each way told one thing: a hook when it arrived, the record when it happened. */
+export type Told = Partial<Record<Way, string>>;
+
+/** The nearest that is known. Neither of the two can be from before it happened. */
+export const earliest = ({ hook, record }: Told): string | undefined =>
+  hook && record && hook < record ? hook : (record ?? hook);
+
 /** So much of a long text tells it from others. */
 const BEGINNING = 200;
 

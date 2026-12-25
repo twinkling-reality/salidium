@@ -123,6 +123,9 @@ export function msBetween(a: string, b: string): number | undefined {
   return t2 - t1;
 }
 
+export const byStart = (a: { startedAt: string }, b: { startedAt: string }): number =>
+  a.startedAt < b.startedAt ? -1 : a.startedAt > b.startedAt ? 1 : 0;
+
 export function maxTs(a: string | undefined, b: string): string {
   if (!a) return b;
   return b > a ? b : a;

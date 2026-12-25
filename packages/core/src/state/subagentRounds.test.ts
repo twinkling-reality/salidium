@@ -146,8 +146,8 @@ describe('a subagent that is sent on', () => {
   });
 
   it('shows nothing on the page of how its ends are told apart', () => {
-    const { lane, view } = read(sentOn);
-    const told = ['startedBy', 'sentOnAt', 'ends'];
+    const { lane, view } = read([...sentOn, works(25, 'x')]);
+    const told = ['rounds', 'newestCall'];
     expect(Object.keys(lane ?? {})).toEqual(expect.arrayContaining(told));
     const shown = Object.keys(view.subagents[0] ?? {});
     expect(shown).toContain('lastMessage');
@@ -212,6 +212,176 @@ describe('a subagent that is over', () => {
   it('keeps a short report apart from a longer one that begins like it', () => {
     const events = [end(hook, 10, 'Done.'), end(record, 31, 'Done. Three tests fail.')];
     expect(read([...start, ...events]).lane?.lastMessage).toBe('Done. Three tests fail.');
+  });
+});
+
+describe('a subagent of which each way tells late, or not at all', () => {
+  const starts = (seconds: number, tell = hook) => tell(seconds, 'subagent.started', a);
+  const ends = (seconds: number, lastMessage?: string, tell = hook) =>
+    tell(seconds, 'subagent.ended', { ...a, lastMessage });
+  /** The record tells so that a message sent it on. */
+  const isSentOn = (seconds: number) =>
+    record(seconds, 'subagent.started', a, `subagent:a:start:message:${seconds}`);
+  const stops = (seconds: number) => record(seconds, 'turn.ended', { outcome: 'interrupted' });
+  const fails = (seconds: number, callId: string) =>
+    record(seconds, 'tool.failed', { callId, toolName: 'Agent', cause: 'error', errorExcerpt: '' });
+  const ONE = 'Three tests fail.';
+  const TWO = 'Two files.';
+  const waited = [
+    ...begin(),
+    calls(1, 'one'),
+    starts(1.3),
+    ends(8, ONE),
+    cameBack(8.1, 'one', { summaryExcerpt: ONE }, record),
+  ];
+  const old = (seconds: number, kind: Kind, part: string, rest = {}) =>
+    hook(seconds, kind, { ...a, ...rest }, `subagent:a:${part}`);
+
+  it.each<[what: string, events: StoredEvent[], endedAt: number, report?: string]>([
+    [
+      'is over with the turn that waited for it a second time',
+      [...waited, calls(10, 'two'), starts(10.2), works(12, 'x'), stops(18)],
+      18,
+      ONE,
+    ],
+    [
+      'is over with the second call when that one failed',
+      [...waited, calls(10, 'two'), starts(10.2), works(12, 'x'), fails(18, 'two')],
+      18,
+      ONE,
+    ],
+    [
+      'is over with the turn when only a call of its own showed that it was sent on',
+      [
+        ...begin(record),
+        calls(1, 'one', record),
+        cameBack(8, 'one', { summaryExcerpt: ONE }, record),
+        calls(10, 'two', record),
+        works(12, 'x', record),
+        stops(18),
+      ],
+      18,
+      ONE,
+    ],
+    [
+      'is over when it was stopped without words after a report whose hook came late',
+      [
+        ...begin(),
+        calls(1, 'one'),
+        starts(1.3),
+        cameBack(8.1, 'one', { summaryExcerpt: ONE }, record),
+        ends(8.4, ONE),
+        isSentOn(10.1),
+        starts(10.2),
+        ends(20.3, undefined, record),
+      ],
+      20.3,
+      ONE,
+    ],
+    [
+      'has the report that the record tells after the turn had closed it',
+      [
+        ...begin(),
+        calls(1, 'one'),
+        old(1.3, 'subagent.started', 'start'),
+        old(8, 'subagent.ended', 'end', { lastMessage: ONE }),
+        cameBack(8.1, 'one', { summaryExcerpt: ONE }, record),
+        works(35, 'x'),
+        hook(36, 'tool.completed', {
+          agentId: 'a',
+          callId: 'x',
+          toolName: 'Bash',
+          result: {
+            kind: 'command',
+            outputExcerpt: '',
+            exit: { observation: 'inferred-success' },
+          },
+          isError: false,
+        }),
+        hook(42, 'turn.ended', { outcome: 'completed' }),
+        isSentOn(30),
+        ends(40.2, TWO, record),
+      ],
+      40.2,
+      TWO,
+    ],
+    [
+      'is over when the hook of its second start comes after that end',
+      [...waited, ends(12.2, TWO), starts(14.2)],
+      12.2,
+      TWO,
+    ],
+    [
+      'is over when the hook of its second start comes after both accounts of that end',
+      [...waited, isSentOn(10.1), ends(12.2, TWO), ends(12.4, TWO, record), starts(14.2)],
+      12.2,
+      TWO,
+    ],
+    [
+      'is over when the hook of its last call comes after the end, and the record tells its time',
+      [...waited, starts(10.2), ends(12.2, TWO), works(12.9, 'x'), works(11.8, 'x', record)],
+      12.2,
+      TWO,
+    ],
+    [
+      'is over with the turn when the hook of the call came after its first line',
+      [...begin(), starts(1.2, record), starts(1.55), calls(1.6, 'one'), stops(18)],
+      18,
+    ],
+    [
+      'is over with a failed call whose hook came after its first line',
+      [...begin(), starts(1.55), calls(1.6, 'one'), starts(1.2, record), fails(8, 'one')],
+      8,
+    ],
+    [
+      'is over with the turn when only its first line and the late hook of the call were read',
+      [...begin(), starts(1.2, record), calls(1.6, 'one'), stops(18)],
+      18,
+    ],
+  ])('%s', (_, events, endedAt, report) => {
+    const { lane, view } = read(events, 3600);
+    expect(lane?.endedAt).toBe(at(endedAt));
+    expect(lane?.lastMessage).toBe(report);
+    expect(view.subagents).toMatchObject([{ endedAt: at(endedAt) }]);
+  });
+
+  it('is at work again when a message sends it on more than a moment after its end', () => {
+    const { lane } = read([...waited, ends(9, 'Tested too.'), starts(20)]);
+    expect(lane?.endedAt).toBeUndefined();
+    expect(read([...waited, ends(9, 'Tested too.'), isSentOn(10)]).lane?.endedAt).toBeUndefined();
+  });
+
+  it('is the one that began next to the call, and not one that was sent on later', () => {
+    const b = { subagentId: 'b' };
+    const events = [
+      ...waited,
+      hook(2, 'subagent.started', b),
+      hook(5, 'subagent.ended', { ...b, lastMessage: 'Read.' }),
+      starts(37.2),
+      calls(37.5, 'two'),
+      hook(47, 'subagent.started', b),
+      stops(43.8),
+    ];
+    const { state, lane } = read(events);
+    expect(lane?.endedAt).toBe(at(43.8));
+    expect(state.subagents.b?.endedAt).toBeUndefined();
+  });
+
+  it('gets one line for each end and for each time that it is sent on', () => {
+    const { log } = read([
+      ...waited,
+      isSentOn(10.1),
+      starts(10.2),
+      ends(12.2, TWO),
+      ends(12.4, TWO, record),
+    ]);
+    const about = log.filter((line) => /^(Subagent|Delegated)/.test(line));
+    expect(about).toEqual([
+      'Delegated to subagent: a',
+      'Subagent finished: a',
+      'Subagent works again: Build it',
+      'Subagent finished: Build it',
+    ]);
   });
 });
 

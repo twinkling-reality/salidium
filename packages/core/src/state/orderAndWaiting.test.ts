@@ -676,13 +676,11 @@ describe('rule 23: ended, and gone on', () => {
       turnId: 'p1',
       prompt: 'Also the docs',
     });
-    const twice = b.raw({
+    const twice: StoredEvent = {
+      ...added,
       id: 'copy',
       source: { provider: 'claude-code', channel: 'hook' },
-      kind: 'turn.started',
-      turnId: 'p1',
-      prompt: 'Also the docs',
-    });
+    };
     const { state } = read([...start, added, twice]);
     expect(state.turns).toHaveLength(1);
     expect(state.turns[0]).toMatchObject({
