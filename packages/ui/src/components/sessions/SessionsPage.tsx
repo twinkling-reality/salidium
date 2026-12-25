@@ -131,6 +131,10 @@ function useSamePlace(main: RefObject<HTMLElement | null>, isReady: boolean): vo
     // Whoever came to search has the keyboard in the field already.
     if (!keyboardIsIn('.sp-find')) (link || box).focus({ preventScroll: true });
     if (link) link.scrollIntoView({ block: 'nearest' });
+    // The browser tells later that somebody scrolled. Who leaves before that comes back here too.
+    return () => {
+      scrolled.page = box.scrollTop;
+    };
   }, [main, isReady]);
 }
 
