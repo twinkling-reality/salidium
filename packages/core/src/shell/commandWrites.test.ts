@@ -91,6 +91,7 @@ describe('files a command changes, read from its words', () => {
     ['echo a > "$1/a.js"', ['a redirection']],
     ['cd "$X" && echo a > a.js', ['a redirection']],
     ['cd - && rm a.js', ['rm']],
+    ['F="a.js b.js"; rm $F', ['rm']],
     ["python3 - <<'EOF'\nimport sys\nopen(sys.argv[1], 'w').write('x')\nEOF", ['a python script']],
   ])('says that %s writes files it does not name', (command, expected) => {
     expect(files(command)).toEqual([]);

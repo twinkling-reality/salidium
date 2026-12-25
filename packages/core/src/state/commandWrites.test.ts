@@ -486,6 +486,7 @@ describe('a file of the session that a command moves or removes', () => {
     [`git rm -q --ignore-unmatch ${TOTAL}; ls`, 'src', 0, 'open'],
     // It is gone when the test does not find it, too.
     [`[ -f ${TOTAL} ] && ${REMOVE}; ls`, 'src', 0, 'gone'],
+    [`F="${TOTAL} src/b.ts"; rm $F; ls`, 'src', 0, 'open'],
     [`for f in ${TOTAL} src/b.ts; do rm "$f"; done`, '', 0, 'open'],
   ])('is gone only when the record proves it: %s, %s', (run, prints, code, expected) => {
     expect(fate({ run, prints, ...(code ? { exit: code } : {}) })).toBe(expected);

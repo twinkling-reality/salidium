@@ -92,8 +92,9 @@ const VAR = mark(4);
 const END = mark(5);
 const LOST = mark(6);
 const SET = mark(7);
+const BARE = mark(8);
 
-const TO_EXPAND = new RegExp(`[${LOST}${VAR}${OPEN}]`);
+const TO_EXPAND = new RegExp(`[${LOST}${VAR}${BARE}${OPEN}]`);
 const MARKS = new RegExp(`[${STAR}${SET}${OPEN}${CLOSE}${COMMA}]`);
 
 interface Word {
@@ -200,7 +201,7 @@ function steps(command: string): Step[] {
   };
   let at = 0;
   /** `$name`, `${name}`, `$(...)` and what the shell puts there, or nothing when it is a plain `$`. */
-  const variable = (): boolean => {
+  const variable = (sign = VAR): boolean => {
     const rest = /\$(?:([A-Za-z_]\w*|[0-9@*#?])|\{([A-Za-z_]\w*)\}|(\{))/y;
     rest.lastIndex = at;
     const m = rest.exec(command);
@@ -210,7 +211,7 @@ function steps(command: string): Step[] {
         text += LOST;
         at = end < 0 ? command.length : end + 1;
       } else {
-        text += `${VAR}${m[1] ?? m[2]}${END}`;
+        text += `${sign}${m[1] ?? m[2]}${END}`;
         at += m[0].length;
       }
       return true;
@@ -263,7 +264,7 @@ function steps(command: string): Step[] {
       at += 1;
     } else if (char === '$') {
       begin(at);
-      if (!variable()) {
+      if (!variable(BARE)) {
         text += char;
         at += 1;
       }
@@ -416,10 +417,11 @@ function expand(word: string, variables: Variables): string[] | undefined {
   while (at < word.length) {
     const char = word[at] ?? '';
     if (char === LOST) return undefined;
-    if (char === VAR) {
+    if (char === VAR || char === BARE) {
       const end = word.indexOf(END, at);
       const values = variables.get(word.slice(at + 1, end));
-      if (!values) return undefined;
+      // Without quotes one shell takes `a b` for two names, and another for one.
+      if (!values || (char === BARE && values.some((value) => /\s/.test(value)))) return undefined;
       put(values);
       at = end + 1;
       continue;
@@ -436,7 +438,7 @@ function expand(word: string, variables: Variables): string[] | undefined {
       }
     }
     let end = at + 1;
-    while (end < word.length && ![LOST, VAR, OPEN].includes(word[end] ?? '')) end += 1;
+    while (end < word.length && ![LOST, VAR, BARE, OPEN].includes(word[end] ?? '')) end += 1;
     put([word.slice(at, end)]);
     at = end;
   }
