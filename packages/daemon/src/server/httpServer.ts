@@ -275,11 +275,14 @@ const MAX_SETTINGS_BODY_BYTES = 4 * 1024;
 const DELTA_FORMS =
   'delta must be since-last-pass, latest-turn, turn:N, subagent, subagent:ID or since-seq:N';
 
-/** Null when the session has no such part yet, and 'unknown' when the text names no part at all. */
+/**
+ * Null when the session has no such part yet, and an error when the text names no part at all or
+ * one that the session does not have, which would read as a turn that changed nothing.
+ */
 function resolveDeltaQueryParam(
   rawDelta: string | null,
   view: SessionView,
-): SessionDeltaScope | null | 'unknown' {
+): SessionDeltaScope | null | { error: string } {
   const wanted = rawDelta?.trim();
   if (!wanted) return null;
   if (wanted === 'since-last-pass' || wanted === 'since-pass') return { kind: 'since-last-pass' };
@@ -292,11 +295,20 @@ function resolveDeltaQueryParam(
     return first ? { kind: 'subagent', subagentId: first.id } : null;
   }
   const [, kind, value = ''] = /^(turn|subagent|since-seq):\s*(\S.*)$/.exec(wanted) ?? [];
-  if (kind === 'subagent') return { kind, subagentId: value };
+  if (kind === 'subagent')
+    return view.subagents.some((agent) => agent.id === value)
+      ? { kind, subagentId: value }
+      : { error: `this session has no subagent ${value}` };
   const n = /^\d+$/.test(value) ? Number(value) : Number.NaN;
-  if (kind === 'turn' && n >= 1) return { kind, turnIndex: n - 1 };
+  if (kind === 'turn' && n >= 1) {
+    if (view.turns.some((turn) => turn.index === n - 1)) return { kind, turnIndex: n - 1 };
+    const last = view.turns.at(-1);
+    return {
+      error: `this session has no turn ${n}, ${last ? `its last is ${last.index + 1}` : 'it has none yet'}`,
+    };
+  }
   if (kind === 'since-seq' && n >= 0) return { kind, sinceSeq: n };
-  return 'unknown';
+  return { error: DELTA_FORMS };
 }
 
 function isPrivateOrTailscaleIpv4(hostname: string): boolean {
@@ -1156,7 +1168,8 @@ export function createHttpServer(deps: HttpServerDeps): Server {
             ? evaluateCanvasViewQuery(view, parseCanvasViewQuery(rawQuery, view), links)
             : null;
           const explicitDeltaScope = resolveDeltaQueryParam(url.searchParams.get('delta'), view);
-          if (explicitDeltaScope === 'unknown') return json(res, 400, { error: DELTA_FORMS });
+          if (explicitDeltaScope && 'error' in explicitDeltaScope)
+            return json(res, 400, explicitDeltaScope);
           const effectiveDeltaScope = explicitDeltaScope ?? viewAlgebra?.inferredDeltaScope ?? null;
           const delta = effectiveDeltaScope
             ? computeSessionDelta(view, effectiveDeltaScope, links)
