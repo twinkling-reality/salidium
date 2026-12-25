@@ -470,7 +470,9 @@ value when the daemon restarts, or the history of the session is cleaned, betwee
 result and no hook repeats the command; a value that a command makes itself (`openssl rand`), repeats in a
 harmless step or that a later command prints stays, and so does one that a command in the background
 printed, in the step that fetches that output; the original record of a long output can show a value that
-the stored excerpt leaves out. Recognizing printing commands from a
+the stored excerpt leaves out; and in history of version 0.9.0, which could hide a value in a command and
+not in its output, the value stays in the output where it stands without the name of its setting.
+Recognizing printing commands from a
 list of readers is the weaker design; an allowlist of commands known not to print files would be
 stronger.
 
