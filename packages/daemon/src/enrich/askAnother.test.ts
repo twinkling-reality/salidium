@@ -535,6 +535,22 @@ describe('when it is not offered', () => {
       rmSync(join(dir, 'settings.json'));
     }
   });
+
+  it.each([
+    ['claude-opus-4-5-20251101', false],
+    ['claude-sonnet-5-6[1m]', false],
+    ['claude-3-5-sonnet-20241022', false],
+    ['<synthetic>', false],
+    [undefined, false],
+    ['us.anthropic.claude-sonnet-4-5-20250929-v1:0', true],
+    ['anthropic.claude-3-haiku-20240307-v1:0', true],
+    ['arn:aws:bedrock:us-east-2:000000000000:application-inference-profile/made-up', true],
+    ['claude-opus-4-5@20251101', true],
+    ['anthropic/claude-sonnet-4.5', true],
+    ['our-model', true],
+  ])('takes %s for the name of a model of another service: %s', (model, other) => {
+    expect(reason({ model })).toBe(other ? 'other-service' : undefined);
+  });
 });
 
 describe('the files that it cannot see', () => {

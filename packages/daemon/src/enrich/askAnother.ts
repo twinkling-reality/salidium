@@ -92,6 +92,8 @@ export interface AskedSession {
   folder?: string;
   /** The folder in which it was started, when that is another one. */
   startedIn?: string;
+  /** The model it named last, as it is recorded. */
+  model?: string;
   /** Whether anything of the conversation is recorded. */
   recorded: boolean;
 }
@@ -166,6 +168,14 @@ function choosesService(path: string): boolean {
   }
 }
 
+/**
+ * Whether the recorded name of a model is one of another service, such as `us.anthropic.claude-...`
+ * of Bedrock, an `arn:...` or `claude-...@20251101` of Vertex. So a service that was chosen in a
+ * shell alone shows as well. A name in `<...>` stands at words of the program itself.
+ */
+const isOfOtherService = (model: string | undefined) =>
+  !!model && !/^(?:claude-[\w.-]+(?:\[\w+\])?|<\w+>)$/.test(model);
+
 function filesIn(folder: string): string[] {
   try {
     return readdirSync(folder).map((name) => join(folder, name));
@@ -195,7 +205,7 @@ function settingsFiles(folders: string[], { userHome, environment }: Computer): 
 
 /** The reason why no other agent is started for this session, or nothing. */
 export function notOffered(
-  { provider, folder, startedIn = folder, recorded }: AskedSession,
+  { provider, folder, startedIn = folder, model, recorded }: AskedSession,
   computer: Computer,
   asked: { paired?: boolean; localOnly?: boolean } = {},
 ): NotOffered | undefined {
@@ -209,7 +219,10 @@ export function notOffered(
   const program = askProgram(computer.environment, folder);
   if (!program) return 'no-program';
   if (withoutLock.has(fileMark(program))) return 'no-lock';
-  if (settingsFiles([folder, startedIn ?? folder], computer).some(choosesService))
+  if (
+    isOfOtherService(model) ||
+    settingsFiles([folder, startedIn ?? folder], computer).some(choosesService)
+  )
     return 'other-service';
   return undefined;
 }
