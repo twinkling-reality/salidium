@@ -1,6 +1,7 @@
 import type { FileSum, Heard, PageTurn, Said } from '@salidium/protocol';
 import { ownEntry } from '../state/keyedRecord.ts';
 import type { Activity, FileState, RunState, Turn } from '../state/runState.ts';
+import { pausedAfter } from './pauses.ts';
 import { lessOf, most, type room } from './size.ts';
 import {
   type Around as AroundRuns,
@@ -148,6 +149,24 @@ function endOf(last: Turn | undefined): PageTurn['end'] {
 }
 
 /**
+ * When recording was paused, when nothing of this request came after that, up to the next one. Its end
+ * can have been in the pause, and so can its answer.
+ */
+function pausedIn(state: RunState, request: Request, around: Around): string | undefined {
+  const last = request.turns.at(-1);
+  const next = last && state.turns[state.turns.indexOf(last) + 1]?.startedAt;
+  const signs = callsOf(state, request).flatMap((call) => [call.startedAt, call.endedAt ?? '']);
+  for (const { id, startedAt, added = [] } of request.turns)
+    signs.push(startedAt, around.spoke?.get(id)?.at ?? '', ...added.map(({ at }) => at));
+  if (!next) signs.push(state.lastEventAt ?? '');
+  const paused = pausedAfter(
+    signs.reduce((a, b) => (a > b ? a : b), ''),
+    around,
+  );
+  return next && paused && paused > next ? undefined : paused;
+}
+
+/**
  * What came after the last account of a request, when the agent went on and never came to an end of
  * it: it was stopped, broke off or fell silent. Without words or a step of its own behind that
  * account nothing was left open, except by a turn that failed at once.
@@ -254,6 +273,12 @@ export function turnOf(
     MOST,
   );
   const [at, asked] = [first?.startedAt ?? state.startedAt, first?.prompt.trim()];
+  const ends: Pick<PageTurn, 'answer' | 'end' | 'spoke'> = answer
+    ? { answer, ...brokenOff(state, turns, said.at(-1) ?? answer, spoke) }
+    : { end: endOf(last), ...(spoke ? { spoke } : {}) };
+  // An end without a time is only a record that goes no further.
+  const isOpen = ends.end?.how === 'silent' && !ends.end.at;
+  const paused = isOpen ? pausedIn(state, request, around) : undefined;
   return {
     id,
     n,
@@ -263,9 +288,8 @@ export function turnOf(
       at,
       ...wordsOf(text, around.requests?.get(text)),
     })),
-    ...(answer
-      ? { answer, ...brokenOff(state, turns, said.at(-1) ?? answer, spoke) }
-      : { end: endOf(last), ...(spoke ? { spoke } : {}) }),
+    ...ends,
+    ...(paused ? { end: { how: 'silent', paused } } : {}),
     later: later.list,
     ...(heard ? { heard } : {}),
     did: {

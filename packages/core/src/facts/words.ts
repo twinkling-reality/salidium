@@ -369,6 +369,7 @@ type Plain =
   | 'counts'
   | 'why'
   | 'since'
+  | 'paused'
   | 'among'
   | 'amongMore'
   | 'amongStep'
@@ -504,11 +505,20 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
   /** Of one that was only called nobody knows whether it began, or waits for a yes. */
   const openSince = (from: string, shown?: Shown, called?: true) =>
     `${called ? 'No result' : 'Running'} since ${moment(from, shown)}`;
-  const started = (from: string, working: boolean, shown?: Shown, called?: true) =>
-    working
-      ? `${openSince(from, shown, called)}.`
-      : `${called ? 'Called' : 'Started'} ${at(from, shown)}. No completion is recorded.`;
-  type Lost = Pick<ShortRun, 'why' | 'at' | 'since' | 'counts'>;
+  const pausedAt = (paused: string, shown?: Shown) => `recording was paused ${at(paused, shown)}`;
+  /** Something without an end in the record. After a pause nobody knows whether it still runs. */
+  const started = (
+    { at: from, called, paused }: Pick<Facts['started'][number], 'at' | 'called' | 'paused'>,
+    working: boolean,
+    shown?: Shown,
+  ) => {
+    if (working && !paused) return `${openSince(from, shown, called)}.`;
+    const lost = paused
+      ? `Its result is not known: ${pausedAt(paused, shown)}.`
+      : 'No completion is recorded.';
+    return `${called ? 'Called' : 'Started'} ${at(from, shown)}. ${lost}`;
+  };
+  type Lost = Pick<ShortRun, 'why' | 'at' | 'since' | 'counts' | 'paused'>;
   /** Why a run has no result, in the list, at an earlier request and at a step. */
   const why = (run: Lost, working: boolean, shown?: Shown): string | undefined => {
     // Beside numbers `partly` says it.
@@ -517,7 +527,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       case undefined:
         return undefined;
       case 'open':
-        return started(run.since ?? run.at, working, shown);
+        return started({ at: run.since ?? run.at, paused: run.paused }, working, shown);
       case 'empty':
         return 'No tests ran.';
       case 'absent':
@@ -548,13 +558,14 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       'no-command': 'No commands are recorded.',
       nothing: 'No commands and no changes are recorded.',
     })[known];
-  const ended = ({ how, at: when, error }: End, shown?: Shown, last?: string) => {
+  const ended = ({ how, at: when, error, paused }: End, shown?: Shown, last?: string) => {
     const moment = when ? ` ${at(when, shown)}` : '';
     // With a reason beside it, its program did.
     if (how === 'stopped')
       return `${error ? 'The agent was stopped' : 'You stopped the agent'}${moment}.`;
     if (how === 'error') return `The agent stopped with an error${moment}.`;
-    return last && lastEntry(last, shown);
+    const pause = paused && `Recording was paused ${at(paused, shown)}.`;
+    return [last && lastEntry(last, shown), pause].filter(Boolean).join(' ') || undefined;
   };
   const lastEntry = (last: string, shown?: Shown) =>
     `The last recorded activity was ${at(last, shown)}.`;
@@ -626,7 +637,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       return why(run, working) ? [{ text: s(`${cut(run.command, 40)}: `) }, ...line] : line;
     }
     if (begun) {
-      const says = started(begun.at, working, shown, begun.called);
+      const says = started(begun, working, shown);
       return [{ text: s(`${cut(begun.label, 40)}: ${says}`) }];
     }
     const text = apart ? tried(apart, shown) : none(known);
@@ -819,8 +830,8 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       n
         ? s(`${many(n, 'long command')} ${n === 1 ? 'is' : 'are'} recorded only in part.`)
         : undefined,
-    started: (page: SessionPage, one: { at: string; called?: true }) =>
-      s(started(one.at, page.state === 'works', shownOn(page), one.called)),
+    started: (page: SessionPage, one: Facts['started'][number]) =>
+      s(started(one, page.state === 'works', shownOn(page))),
     /** Helpers and commands that went on beside the agent and have no end in the record. */
     background({ background, less }: Facts) {
       if (!background) return undefined;
@@ -1248,7 +1259,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
      * How a step ended, when it did not simply end. Of a command that is no check the exit code says
      * it, because a search without a hit has one too.
      */
-    how: ({ how, called, exit, runs }: WayStep, working: boolean) =>
+    how: ({ how, called, exit, runs, paused }: WayStep, working: boolean, shown?: Shown) =>
       maybe(
         {
           done: undefined,
@@ -1256,7 +1267,13 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
           failed: exit && !runs.length ? undefined : 'failed',
           refused: 'not permitted',
           'not-applied': 'not applied',
-          open: working ? (called ? 'no result yet' : 'running') : 'no completion recorded',
+          open: paused
+            ? `result not known, ${pausedAt(paused, shown)}`
+            : working
+              ? called
+                ? 'no result yet'
+                : 'running'
+              : 'no completion recorded',
         }[how],
       ),
     helper: ({ what, kind }: WayHelper) =>

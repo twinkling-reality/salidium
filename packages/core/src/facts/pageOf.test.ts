@@ -1211,6 +1211,94 @@ describe('the state of a session', () => {
       ]);
     });
 
+    describe('when recording was paused after that', () => {
+      const pause = { from: '2026-08-16T10:31:00.000Z', to: '2026-08-16T10:36:00.000Z' };
+      const behind = '2026-08-16T10:40:00.000Z';
+      /** What the page, the row and the step say a minute behind these entries. */
+      const seen = (tell: Tell, after: Tell = () => []) => {
+        const all: Tell = (b) => [
+          ...[b.turnStarted('Test it'), ...tell(b)],
+          ...after(b)
+            .flat()
+            .map((event) => ({ ...event, ts: behind })),
+        ];
+        const told = sessionFrom(all, { pauses: [pause] }, Date.parse(behind) + 60_000);
+        const { page, row, state, events, around } = told;
+        const [turn] = page.turns;
+        const step = wayOf(state, events, around, turn?.id ?? '')?.entries.find(
+          (one) => one.is === 'step',
+        );
+        const top = [say.works(page), say.waits(page), turn && say.ended(page, turn)];
+        return {
+          states: [page.state, row.state],
+          top: top.filter(Boolean).join(' '),
+          open: page.facts.started.map((one) => `${one.label}: ${say.started(page, one)}`),
+          row: say.fact(row, page.last ?? ''),
+          step: step && say.how(step, page.state === 'works', say.shownAt(step)),
+        };
+      };
+      const LOST = 'Its result is not known: recording was paused at 10:31.';
+
+      it('says that nobody knows how it stands', () => {
+        const top = 'The last recorded activity was at 10:30. Recording was paused at 10:31.';
+        const step = 'result not known, recording was paused at 10:31';
+        const run = `vitest run: Started at 10:30. ${LOST}`;
+        const [states, bench] = [['ended', 'ended'], `npm run bench: Started at 10:30. ${LOST}`];
+        const check = seen((b) => [begins(b, 'c1', 'npx vitest run')]);
+        expect(check).toEqual({ states, top, open: [run], row: run, step });
+        const other = seen((b) => [begins(b, 'c1', 'npm run bench')]);
+        expect(other).toEqual({ states, top, open: [bench], row: bench, step });
+        // Without a hook nobody knows either that it began.
+        const called = seen((b) => [began(b, 'c1', 'npx vitest run')]);
+        expect(called.open).toEqual([`vitest run: Called at 10:30. ${LOST}`]);
+      });
+
+      it('believes an entry behind the pause, and only about what it is an entry of', () => {
+        const run: Tell = (b) => [begins(b, 'c1', 'npx vitest run')];
+        const LATELY = 'The agent is working. The last recorded activity was at 10:40.';
+        const over = seen(run, (b) => [ends(b, 'c1')]);
+        expect(over).toMatchObject({ states: ['works', 'works'], top: LATELY, open: [] });
+        expect(over.step).toBeUndefined();
+        // The agent went on. Whether this run did is still not known.
+        const wrote = seen(run, (b) => [b.message('I go on.')]);
+        expect(wrote).toMatchObject({ states: ['works', 'works'], top: LATELY });
+        expect(wrote.open).toEqual([`vitest run: Started at 10:30. ${LOST}`]);
+        const bench = seen(
+          (b) => [begins(b, 'c1', 'npm run bench')],
+          (b) => [b.toolCalled('s1', 'WebSearch', { kind: 'other', summary: 'Look for it' })],
+        );
+        expect(bench.top).toBe(LATELY);
+        // One that began behind the pause runs, as always.
+        const next = seen(
+          () => [],
+          (b) => [begins(b, 'c1', 'npx vitest run')],
+        );
+        expect(next.open).toEqual(['vitest run: Running since 10:40.']);
+      });
+
+      it('does not say that the agent still waits for the person', () => {
+        const asks: Tell = (b) => [
+          began(b, 'c1', 'npx vitest run'),
+          b.permission('Bash', 'npx vitest run'),
+        ];
+        expect(seen(asks)).toMatchObject({
+          states: ['ended', 'ended'],
+          top: expect.stringMatching(
+            /^The agent asked for your permission at 10:30, and no answer is recorded /,
+          ),
+        });
+      });
+
+      it('says it at an earlier request whose answer can have been in the pause', () => {
+        const next: Tell = (b) => [b.turnStarted('And now?'), b.turnEnded('It is done.')];
+        expect(seen((b) => [b.message('I look.')], next).top).toBe(
+          'Recording was paused at 10:31.',
+        );
+        const answered: Tell = (b) => [b.turnEnded('All tests pass now.')];
+        expect(seen(answered, next).top).toBe('');
+      });
+    });
+
     it('names of commands that were called together the one at which the agent is', () => {
       const both = (b: EventBuilder) => [
         began(b, 'c1', 'npm run bench'),

@@ -37,7 +37,7 @@ const hasResult = (run: ShortRun) =>
 export function marksOf(step: WayStep, working: boolean): Mark[][] {
   const { runs, exit, ...others } = step;
   const known = runs.filter(hasResult);
-  const how = say.how(step, working);
+  const how = say.how(step, working, say.shownAt(step));
   // The result of a failed run says that it failed.
   const told = step.how === 'failed' && known.some((run) => run.end === 'failed');
   return [

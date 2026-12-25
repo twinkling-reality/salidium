@@ -1078,6 +1078,46 @@ describe('the row', () => {
     }
   });
 
+  it('says after a pause no more that the agent works, and neither does a step', () => {
+    vi.useFakeTimers();
+    try {
+      const own = new SessionPages(registry, { now: () => NOW, clock: () => Date.now() });
+      closers.push(() => own.close());
+      own.follow();
+      registry.ingest(A, [starts(A, 110, HOME), asks(A, 111, 't1', 'Show the price')]);
+      registry.ingest(A, runs(A, 112, 't1', 'c1').slice(0, 1));
+      vi.advanceTimersByTime(11_000);
+      expect(rowOf(A)).toMatchObject({ state: 'works', started: { label: 'npm test' } });
+      const step = () => {
+        const way = own.steps(A, { step: 'c1' });
+        return [own.step(A, 'c1'), ...(typeof way === 'object' ? way.entries : [])];
+      };
+      expect(step()).toMatchObject([{ how: 'open' }, { how: 'open' }]);
+      expect(JSON.stringify(step())).not.toContain('paused');
+
+      const paused = minute(113);
+      registry.pausedIntervals = [{ from: paused, to: minute(115) }];
+      own.askAgain();
+      vi.advanceTimersByTime(11_000);
+      expect(rowOf(A)).toMatchObject({ state: 'ended', started: { paused }, end: { paused } });
+      expect(step()).toMatchObject([{ paused }, { paused }]);
+      expect(own.page(A)).toMatchObject({ state: 'ended', facts: { started: [{ paused }] } });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('says after a pause no more that the agent waits, however long it had waited', () => {
+    const asked = { kind: 'permission.requested', toolName: 'Bash', summary: 'npm test' };
+    registry.ingest(A, [starts(A, 0, HOME), asks(A, 1, 't1'), event(A, minute(2), asked)]);
+    expect(must(pages.page(A)).state).toBe('waits');
+    registry.pausedIntervals = [{ from: minute(60), to: minute(70) }];
+    expect(must(pages.page(A)).state).toBe('ended');
+    // One of the time before it says nothing about that.
+    registry.pausedIntervals = [{ from: minute(1.2), to: minute(1.5) }];
+    expect(must(pages.page(A)).state).toBe('waits');
+  });
+
   it('comes with the page that somebody looks at, also while the agent works', async () => {
     vi.useFakeTimers();
     try {

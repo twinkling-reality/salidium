@@ -8,6 +8,7 @@ export {
   moreFiles,
   moreTurns,
   pageOf,
+  WAITS_AT_MOST_MS,
   wholeTurn,
 } from './pageOf.ts';
 export * from './rowOf.ts';

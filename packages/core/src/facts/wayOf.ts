@@ -16,6 +16,7 @@ import { keptReport } from '../state/subagentRounds.ts';
 import { compareRuns } from '../verification/judgeRuns.ts';
 import { cut, inOneLine } from './answerText.ts';
 import { onlyCalled } from './background.ts';
+import { lostSight, type Paused } from './pauses.ts';
 import { endsOf, most } from './size.ts';
 import { allRuns, byTime, type Checked, commandOf, isRefused, pathIn, shortRun } from './today.ts';
 import {
@@ -43,12 +44,12 @@ const LISTED = { command: 4_000, printed: 4_000, together: 200_000, least: 200 }
 /** What the events of a request tell of its steps. */
 interface Seen {
   state: RunState;
-  told: Told;
+  told: Told & Paused;
   printed: Map<string, string>;
   runs: Map<string, Checked[]>;
 }
 
-function seenIn(state: RunState, events: readonly StoredEvent[], told: Told): Seen {
+function seenIn(state: RunState, events: readonly StoredEvent[], told: Told & Paused): Seen {
   const printed = new Map<string, string>();
   for (const event of events) {
     if (event.kind !== 'tool.completed' && event.kind !== 'tool.failed') continue;
@@ -147,7 +148,9 @@ function stepOf(call: Activity, seen: Seen, longest?: number): WayStep {
     ...(command ? { command: isLong ? `${command.slice(0, LISTED.command)}…` : command } : {}),
     ...('path' in input && input.path ? { path: pathIn(state, input.path) } : {}),
     how: howOf(call),
-    ...(call.status === 'running' ? onlyCalled(call, told) : {}),
+    ...(call.status === 'running'
+      ? { ...onlyCalled(call, told), ...lostSight(call.beganAt ?? call.startedAt, told) }
+      : {}),
     ...(exit?.code ? { exit: exit.code } : {}),
     runs: (runs.get(callId) ?? []).map((run) => shortRun(state, run, told)),
     files: filesOf(call),
@@ -223,7 +226,7 @@ interface Placed {
 export function wayOf(
   state: RunState,
   events: readonly StoredEvent[],
-  told: Told,
+  told: Told & Paused,
   request: string,
   { after, step }: { after?: string; step?: string } = {},
 ): PageWay | undefined {
@@ -313,9 +316,10 @@ export function wholeStep(
   state: RunState,
   events: readonly StoredEvent[],
   step: string,
+  { pauses }: Paused = {},
 ): WayStep | undefined {
   const call = ownEntry(state.activities, step);
-  return call && stepOf(call, seenIn(state, events, toldIn(events)));
+  return call && stepOf(call, seenIn(state, events, { ...toldIn(events), pauses }));
 }
 
 /** All lines of the last change of a file, out of the event of its last step. */

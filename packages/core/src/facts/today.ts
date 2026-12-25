@@ -36,6 +36,7 @@ import { isAddedUp } from './addedUp.ts';
 import { cut, type Here, isAbsolute, near, visible } from './answerText.ts';
 import { onlyCalled, stoppedIn } from './background.ts';
 import { PRINTED } from './outputs.ts';
+import { lostSight, type Paused } from './pauses.ts';
 import { type PutBack, putBack } from './putBack.ts';
 import { endsOf, lessOf, most } from './size.ts';
 import { theirsOf } from './theirs.ts';
@@ -66,9 +67,7 @@ import {
 // lines, the commands that may have written, paths and times stay.
 
 /** What only the daemon knows about a session. */
-export interface Around extends Told {
-  /** Times in which the person had paused Salidium. */
-  pauses?: Facts['pauses'];
+export interface Around extends Told, Paused {
   /** Files that other sessions changed in the same folder. */
   others?: OtherChange[];
 }
@@ -415,7 +414,7 @@ const shownCommand = (command: string, longest: number): Pick<ShortRun, 'command
 export function shortRun(
   state: RunState,
   one: Checked,
-  told: Told,
+  told: Told & Paused,
   { tries = [], longest = SHORT }: { tries?: readonly Checked[]; longest?: number } = {},
 ): ShortRun {
   const { is, end, counts, why, among, broke } = one;
@@ -443,6 +442,7 @@ export function shortRun(
     ...(again?.why ? { again: { times: tries.length, at: again.is.at, why: again.why } } : {}),
     ...(why ? { why } : {}),
     ...(why === 'open' ? { since: is.startedAt ?? is.at } : {}),
+    ...(why === 'open' ? lostSight(is.startedAt ?? is.at, told) : {}),
     ...(is.method === 'design' ? { tool: true } : {}),
   };
 }
@@ -556,7 +556,7 @@ function printedBy(
 function wholeRun(
   state: RunState,
   { run, tries }: LastRun,
-  told: Told,
+  told: Told & Paused,
   longest: number,
 ): Omit<Run, 'after'> {
   const { is } = run;
@@ -761,13 +761,17 @@ function wasSkipped(
 }
 
 /** Checks that began and have no end in the record, the newest first. */
-function startedChecks(state: RunState, runs: readonly Checked[], told: Told): Facts['started'] {
+function startedChecks(
+  state: RunState,
+  runs: readonly Checked[],
+  told: Told & Paused,
+): Facts['started'] {
   const known = new Set(runs.map(({ is }) => is.callId));
-  const open = runs.flatMap((run) =>
-    run.why === 'open'
-      ? [{ label: nameOfRun(run), at: run.is.startedAt ?? run.is.at, step: run.is.callId }]
-      : [],
-  );
+  const open = runs.flatMap((run) => {
+    const at = run.is.startedAt ?? run.is.at;
+    if (run.why !== 'open') return [];
+    return [{ label: nameOfRun(run), at, step: run.is.callId, ...lostSight(at, told) }];
+  });
   const calls = Object.values(state.activities).flatMap((call) => {
     const { callId, input, endedAt, status, result, beganAt, startedAt } = call;
     if (input.kind !== 'command' || known.has(callId) || callId === state.waiting?.callId)
@@ -775,7 +779,9 @@ function startedChecks(state: RunState, runs: readonly Checked[], told: Told): F
     if (isRefused(call) || (endedAt && !(status === 'unknown' && !result))) return [];
     const label = checkIn(state, call);
     const at = beganAt ?? startedAt;
-    return label ? [{ label: named(label), at, step: callId, ...onlyCalled(call, told) }] : [];
+    if (!label) return [];
+    const marks = { ...onlyCalled(call, told), ...lostSight(at, told) };
+    return [{ label: named(label), at, step: callId, ...marks }];
   });
   return [...open, ...calls].sort((a, b) => byTime(b.at, a.at));
 }

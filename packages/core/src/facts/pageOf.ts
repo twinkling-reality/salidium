@@ -16,6 +16,7 @@ import type { Activity, FileState, RunState } from '../state/runState.ts';
 import { waitingEpistemic } from '../state/runState.ts';
 import { blocks, cut, inOneLine, opening, plain, replaced, sentences } from './answerText.ts';
 import { brokenOffIn, inBackground, onlyCalled, runningNow } from './background.ts';
+import { lostSight, pausedAfter } from './pauses.ts';
 import { bytesOf, endsOf, lessOf, most, room } from './size.ts';
 import { theirsOf } from './theirs.ts';
 import {
@@ -133,7 +134,7 @@ function clockAt(now: number): Clock {
 const atWorkUntil = ({ lastEventAt = '' }: RunState) => Date.parse(lastEventAt) + WORKING_STALE_MS;
 
 /** So long an agent counts as one that waits for the person, when nothing more is recorded of it. */
-const WAITS_AT_MOST_MS = 3 * 24 * 60 * 60 * 1_000;
+export const WAITS_AT_MOST_MS = 3 * 24 * 60 * 60 * 1_000;
 
 /** What was recorded before this computer was started came from a program that is not there any more. */
 const isBeforeStart = ({ lastEventAt = '' }: RunState, { bootedAt = '' }: Around): boolean =>
@@ -144,7 +145,9 @@ const hasAsked = ({ status, waiting }: RunState): boolean =>
   status === 'waiting' && waiting !== undefined && waitingEpistemic(waiting) === 'observed';
 
 function stateOf({ state, around }: Read, clock: Clock, answered: boolean): State {
-  if (!isBeforeStart(state, around)) {
+  // In a pause that came after the last entry the agent can have ended, and the person answered it.
+  const isLost = pausedAfter(state.lastEventAt ?? '', around) !== undefined;
+  if (!isLost && !isBeforeStart(state, around)) {
     const waitsUntil = Date.parse(state.lastEventAt ?? '') + WAITS_AT_MOST_MS;
     if (hasAsked(state) && !clock.isOver(waitsUntil)) return 'waits';
     const isAtWork = state.status === 'working' && !awaitsProgram(state);
@@ -303,7 +306,10 @@ const nameOfCommand = (call: Activity, around: Around) =>
 /** The command at which the agent is. A check has its own line. */
 function nowOf({ state, around }: Read, { started }: Facts): Pick<SessionPage, 'now'> {
   const checks = new Set(started.map(({ step }) => step));
-  const call = runningNow(state, around).find(({ callId }) => !checks.has(callId));
+  const call = runningNow(state, around).find(
+    ({ callId, beganAt, startedAt }) =>
+      !checks.has(callId) && !pausedAfter(beganAt ?? startedAt, around),
+  );
   const command = call && nameOfCommand(call, around);
   if (!command) return {};
   return { now: { command, since: call.beganAt ?? call.startedAt, ...onlyCalled(call, around) } };
@@ -315,7 +321,8 @@ function brokenOff({ state, around }: Read, checks: Facts['started'], status: St
   const known = new Set(checks.map(({ step }) => step));
   return brokenOffIn(state, around).flatMap((call): Facts['started'] => {
     const label = known.has(call.callId) ? undefined : nameOfCommand(call, around);
-    return label ? [{ label, at: call.beganAt ?? call.startedAt, step: call.callId }] : [];
+    const at = call.beganAt ?? call.startedAt;
+    return label ? [{ label, at, step: call.callId, ...lostSight(at, around) }] : [];
   });
 }
 

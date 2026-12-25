@@ -72,9 +72,10 @@ const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 const oneLine = (text: string) => plain(text).replace(/\s+/g, ' ').trim();
 
 type Started = NonNullable<SessionRow['started']>;
-const startedIn = ({ label, at, called }: Started): Started => ({
+const startedIn = ({ label, at, called, paused }: Started): Started => ({
   ...{ label: cut(label, 60), at },
   ...(called ? { called } : {}),
+  ...(paused ? { paused } : {}),
 });
 
 /** Nothing. A field that a value has and its type does not makes this an error. */
@@ -151,8 +152,8 @@ function lateIn({ facts }: SessionPage): Pick<SessionRow, 'late'> {
 }
 
 /**
- * Whether files may have changed after the run that stands in the row. Its page says which. A pause
- * of Salidium is not in it, because the daemon makes the row of a stored session without them.
+ * Whether files may have changed after the run that stands in the row. Its page says which, and names
+ * the pauses of Salidium, which alone are no doubt here.
  */
 function mayBeLate({ facts }: SessionPage): Pick<SessionRow, 'perhaps'> {
   const after = facts.after[facts.runs[0]?.after ?? -1];
