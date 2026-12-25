@@ -22,7 +22,7 @@ import { closePages, openPages } from '../../testing/openPages.tsx';
 import { eventBetween } from './Aloud.tsx';
 import { Parts, read, startOf } from './Answer.tsx';
 import { FileLines } from './FileLines.tsx';
-import { AroundPages, Soft, say } from './parts.tsx';
+import { AroundPages, placeOf, Soft, say, useSought } from './parts.tsx';
 import { Quoting, quotesOf } from './Quoted.tsx';
 import { atNow, pace, useSessionPage } from './useSessionPage.ts';
 
@@ -566,6 +566,58 @@ describe('what the page leaves out', () => {
       expect(text).toContain(say.andMore(n, what));
     for (const left of [1_021, 1_022]) expect(text).toContain(say.left({ text: '', left }));
     expect(text).toContain(say.uncompared({ ...page.facts, uncompared: 23 }));
+  });
+});
+
+describe('the name of a changed file that did not come with the page', () => {
+  const { page, more } = examplePages.long;
+  const file = more?.files?.at(-1);
+
+  /** Presses the name. Gives the places to which the page went, and what it said then. */
+  async function press(answer: () => Response) {
+    const [first] = page.facts.after;
+    if (!file || !first) throw new Error('the example leaves out no file');
+    const { path, at, kind } = file;
+    const facts = { ...page.facts, after: [{ ...first, changed: [{ path, at, kind }] }] };
+    const shown = await openPages(
+      address(page),
+      [{ ...examplePages.long, page: { ...page, facts } }],
+      { other: (asked) => (asked.endsWith('/page/more') ? answer() : undefined) },
+    );
+    const went: (string | null)[] = [];
+    const section = shown.findByAttr('id', placeOf.changed);
+    vi.stubGlobal('HTMLDetailsElement', section?.constructor);
+    Object.assign(Object.getPrototypeOf(section), {
+      scrollIntoView(this: { getAttribute(name: string): string | null }) {
+        went.push(this.getAttribute('id'));
+      },
+    });
+    expect(shown.findByAttr('id', placeOf.file(path)) === undefined).toBe(true);
+    const name = path.slice(path.lastIndexOf('/') + 1);
+    const button = shown.findButtonByText(`${name}, ${LABELS.toFile}`);
+    if (!button) throw new Error(`no press says ${name}`);
+    await act(async () => button.dispatchClick());
+    while (useSought.getState().place)
+      await act(() => new Promise<void>((done) => setTimeout(done)));
+    const text = textOf(shown.html());
+    await shown.unmount();
+    return { went, text };
+  }
+
+  it('leads there, once it is loaded', async () => {
+    const { went } = await press(() => Response.json(more));
+    expect(went).toEqual([placeOf.changed, placeOf.file(file?.path ?? '')]);
+  });
+
+  it('leads to the changed files when it does not come, and says so', async () => {
+    const { went, text } = await press(() => new Response(null, { status: 500 }));
+    expect(went).toEqual([placeOf.changed]);
+    expect(text).toContain(say.notDone('part', 'error'));
+  });
+
+  it('leads to the changed files when it is not among them any more', async () => {
+    const { went } = await press(() => Response.json({ files: [], more: 0 }));
+    expect(went).toEqual([placeOf.changed]);
   });
 });
 

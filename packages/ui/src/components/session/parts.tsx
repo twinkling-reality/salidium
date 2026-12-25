@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { create } from 'zustand';
 import { ApiError } from '../../api/client.ts';
 import type { PageClient } from '../../api/pageClient.ts';
 import { copyText } from '../../lib/copy.ts';
@@ -125,11 +126,23 @@ export const Unseen = ({ children }: { children: string }) => (
 /** Behind the words of a press: where it leads, or what it closes. */
 export const Ending = ({ children }: { children: string }) => <Unseen>{`, ${children}`}</Unseen>;
 
+const isFile = (place: string) => place.startsWith(placeOf.file(''));
+
 function endingOf(place: string): string {
   if (place === placeOf.way) return LABELS.toWay;
   if (place === placeOf.changed) return LABELS.toFiles;
   if (place === placeOf.earlier) return LABELS.toEarlier;
-  return place.startsWith(placeOf.file('')) ? LABELS.toFile : LABELS.toPart;
+  return isFile(place) ? LABELS.toFile : LABELS.toPart;
+}
+
+/** A file to which a press leads and that the page left out. The list of files loads it and goes on. */
+export const useSought = create<{ place?: string }>(() => ({}));
+
+/** Goes to a place, and to one that is not there yet as far as it can. */
+function lead(to: string): void {
+  if (goTo(to) || !isFile(to)) return;
+  goTo(placeOf.changed);
+  useSought.setState({ place: to });
 }
 
 /** A press that leads to another place on the page. `down`: an arrow shows that it stands below. */
@@ -143,7 +156,7 @@ export function Go({
   children: ReactNode;
 }) {
   return (
-    <button type="button" className="sp-go" onClick={() => goTo(to)}>
+    <button type="button" className="sp-go" onClick={() => lead(to)}>
       {children}
       {down && <i aria-hidden="true">{'\u00a0↓'}</i>}
       <Ending>{endingOf(to)}</Ending>

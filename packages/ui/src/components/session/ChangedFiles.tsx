@@ -6,6 +6,7 @@ import {
   Absent,
   Ending,
   Fold,
+  goTo,
   notDone,
   Path,
   placeOf,
@@ -13,6 +14,7 @@ import {
   Soft,
   say,
   useAround,
+  useSought,
 } from './parts.tsx';
 import { isOpen } from './Step.tsx';
 import { openStep } from './Way.tsx';
@@ -226,7 +228,14 @@ function useFiles({ id, files: { list, more } }: SessionPage) {
   const { client, tell } = useAround();
   /** So many of the further files are wanted. */
   const [wanted, setWanted] = useState({ count: 0 });
-  const [loaded, setLoaded] = useState({ behind: list, files: [] as ChangedFile[], isAll: true });
+  /** This one too, because a press on its name leads to it. */
+  const sought = useSought((s) => s.place);
+  const [loaded, setLoaded] = useState<{
+    behind: typeof list;
+    files: readonly ChangedFile[];
+    isAll: boolean;
+    sought?: string;
+  }>({ behind: list, files: [], isAll: true });
   const stood = useRef<readonly ChangedFile[]>([]);
   const isOfList = loaded.behind === list;
   const further = isOfList ? loaded.files : [];
@@ -246,7 +255,9 @@ function useFiles({ id, files: { list, more } }: SessionPage) {
     const open = pathsOf(kept.filter(({ path }) => isOpen(placeOf.file(path))));
     const load = async () => {
       let [all, left] = [further, more - further.length];
-      while (left > 0 && (all.length < wanted.count || open.size > 0)) {
+      const isMissing = () =>
+        sought !== undefined && !all.some(({ path }) => placeOf.file(path) === sought);
+      while (left > 0 && (all.length < wanted.count || open.size > 0 || isMissing())) {
         const { files: next = [], more: rest } = await client.more(
           id,
           'files',
@@ -258,15 +269,24 @@ function useFiles({ id, files: { list, more } }: SessionPage) {
         left = next.length ? rest : 0;
         setLoaded({ behind: list, files: all, isAll: false });
       }
-      if (all.length || kept.length) setLoaded({ behind: list, files: all, isAll: true });
+      if (all.length || kept.length || sought)
+        setLoaded({ behind: list, files: all, isAll: true, sought });
     };
     load().catch((error) => {
-      if (!isLate) tell({ text: notDone('part', error) });
+      if (isLate) return;
+      tell({ text: notDone('part', error) });
+      useSought.setState({ place: undefined });
     });
     return () => {
       isLate = true;
     };
-  }, [client, id, list, wanted]);
+  }, [client, id, list, wanted, sought]);
+  useEffect(() => {
+    if (!sought || loaded.sought !== sought) return;
+    goTo(sought);
+    useSought.setState({ place: undefined });
+  }, [sought, loaded]);
+  useEffect(() => () => useSought.setState({ place: undefined }), []);
   return {
     files,
     more: Math.max(0, list.length + more - files.length),
