@@ -833,7 +833,7 @@ const RUNS_SHELL =
 /** Programs that hand on what they are given. */
 const PASSES_ON = /^(?:cat|tee|echo|printf|print|envsubst|g?sed)$/;
 const OF_DATA =
-  /^(?:git|gh|glab|hub|psql|mysql|mariadb|sqlite3|mongosh|redis-cli|jq|yq|curl|wget|[efgz]?grep|rg|g?awk|pbcopy|mail|sendmail|diff|sort|uniq|wc|head|tail|cut|tr)$/;
+  /^(?:apply_patch|patch|git|gh|glab|hub|psql|mysql|mariadb|sqlite3|mongosh|redis-cli|jq|yq|curl|wget|[efgz]?grep|rg|g?awk|pbcopy|mail|sendmail|diff|sort|uniq|wc|head|tail|cut|tr)$/;
 const SHELL_FILE =
   /\.(?:sh|bash|zsh|ksh|fish|command|bats)$|(?:^|\/)\.(?:(?:bash|zsh|sh)?(?:rc|_?profile|login|_aliases)|zshenv)$|(?:^|\/)(?:\.husky|hooks)\/[\w-]+$/;
 const FILE_OF_COMMANDS =
@@ -981,6 +981,8 @@ interface Found {
   texts: Array<{ from: number; to: number }>;
 }
 
+const NOTHING: Readonly<Found> = { edits: [], uses: [], writes: false, texts: [] };
+
 /** Who reads a text, and which interpreter. */
 interface Read {
   reader: Reader;
@@ -1049,7 +1051,7 @@ function ofWord(
  * into a sensitive file.
  */
 function edits(command: string, depth = 0, quotes = `'"`, prints = false): Found {
-  if (!prints && !MAY_WRITE.test(command)) return { edits: [], uses: [], writes: false, texts: [] };
+  if (!prints && !MAY_WRITE.test(command)) return NOTHING;
   const { stages, functions, leftOpen } = read(command);
   const out: Edit[] = [];
   const mark = `${quotes.slice(0, 1)}${SUPPRESSED}${quotes.slice(0, 1)}`;
@@ -1138,7 +1140,8 @@ function edits(command: string, depth = 0, quotes = `'"`, prints = false): Found
         return { reader: 'shell' };
       if (!PASSES_ON.test(executable))
         return { reader: OF_DATA.test(executable) ? 'nothing' : 'commands' };
-      const files = executable === 'tee' ? args.map((arg) => arg.text) : [];
+      const files =
+        executable === 'tee' ? args.filter((arg) => !isOption(arg)).map((arg) => arg.text) : [];
       const reader = readerOfFile(
         [...outputs, ...files].flatMap((name) => namesAt(n, name)),
         text,
@@ -1284,6 +1287,15 @@ function patchedLines(command: string, texts: Array<{ from: number; to: number }
   const out: Edit[] = [];
   let kind: 'patch' | 'diff' | undefined;
   let sensitive = false;
+  /** What the patch sets in a file with commands, which can write a sensitive one themselves. */
+  let script = { name: '', from: 0, text: '' };
+  const endScript = () => {
+    const { name, from, text } = script;
+    const reader = name === '' || text === '' ? 'nothing' : readerOfFile([name], text);
+    if (reader !== 'nothing' && MAY_WRITE.test(text))
+      out.push(...moved(surely(edits(text, 1).edits, reader), from));
+    script = { name: '', from: 0, text: '' };
+  };
   let last: Edit | undefined;
   let next = 0;
   let t = 0;
@@ -1300,9 +1312,13 @@ function patchedLines(command: string, texts: Array<{ from: number; to: number }
     if (patched.length > 0) {
       sensitive = patched.some(isSensitivePath) || (sensitive && line.includes('Move to: '));
       kind = 'patch';
+      endScript();
+      if (!sensitive) script.name = patched.at(-1) ?? '';
     } else if (diff && kind !== 'patch') {
       sensitive = isSensitivePath(diff[1] ?? '') || (sensitive && line.startsWith('+'));
       kind = 'diff';
+      endScript();
+      if (!sensitive) script.name = diff[1] ?? '';
     } else if (
       kind === 'patch'
         ? line.startsWith('*** End')
@@ -1316,9 +1332,15 @@ function patchedLines(command: string, texts: Array<{ from: number; to: number }
         out.push(last);
       }
       continue;
+    } else if (kind && script.name) {
+      // Its first letter only says whether the line is set or taken out.
+      if (script.text === '') script.from = from;
+      script.text += ` ${line.slice(1)}\n`;
     }
+    if (!kind) endScript();
     last = undefined;
   }
+  endScript();
   return out;
 }
 
@@ -1338,8 +1360,9 @@ const triesFor = (command: string): number => Math.max(8, Math.min(200, 400_000 
  */
 export function withoutSensitiveWrites(command: string): string {
   if (!MAY_WRITE.test(command)) return command;
-  const found = edits(command);
-  const texts = found.texts.sort((a, b) => a.from - b.from);
+  const isPatch = command.trimStart().startsWith('*** Begin Patch');
+  const found = isPatch ? NOTHING : edits(command);
+  const texts = [...found.texts].sort((a, b) => a.from - b.from);
   const all = [...found.edits, ...patchedLines(command, texts)];
   if (all.length === 0) return command;
   const facts = factsOfCommand(command);
