@@ -54,6 +54,24 @@ describe('the branch of a commit', () => {
   });
 });
 
+it('stands at its time when the record of a helper is read after that of the session', () => {
+  const b = new EventBuilder();
+  const made = (sha: string, words: string) => [
+    b.toolCalled(sha, 'Bash', { kind: 'command', command: `git commit ${words}; git push -q` }),
+    b.toolCompleted(sha, 'Bash', ran(`[main ${sha}] x\n   1a2b3c4..${sha}  main -> main`)),
+  ];
+  const quiet = [
+    b.toolCalled('c1', 'Bash', { kind: 'command', command: 'git commit -qm x; ls' }),
+    b.toolCompleted('c1', 'Bash', ran('')),
+  ];
+  const helper = [...quiet, ...made('1111111', '-m x'), ...made('2222222', '--amend -m y')];
+  const own = made('3333333', '-m z');
+  const git = gitOf([...own, ...helper].map((event, index) => ({ ...event, seq: index + 1 })));
+  expect(git.commits.map(({ sha }) => sha)).toEqual(['2222222', '3333333']);
+  expect(git.pushes.map(({ callId }) => callId)).toEqual(['1111111', '2222222', '3333333']);
+  expect(git.head).toBe('3333333');
+});
+
 describe('a commit in a command that failed', () => {
   const MADE = '[main 1234567] Round it\n 1 file changed\n';
   const REFUSED = " ! [rejected]  main -> main\nerror: failed to push some refs to '../r.git'";

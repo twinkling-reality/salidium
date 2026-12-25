@@ -81,6 +81,11 @@ function pushedIn(output: string): { branch?: string } | undefined {
 
 type Commit = RunState['git']['commits'][number];
 
+/** Puts one at its time. The record of a helper is read after the whole record of the session. */
+function putAtItsTime<T extends { at: string }>(list: T[], one: T): void {
+  list.splice(list.findLastIndex(({ at }) => at <= one.at) + 1, 0, one);
+}
+
 /**
  * The commit and the push in a command. Git's own line tells of them, else the end of the whole
  * command. What neither tells is kept as not known. A better record of the same call can tell it
@@ -110,7 +115,8 @@ export function recordGitWork(
   };
   if (git.unsure) git.unsure = git.unsure.filter((one) => one.callId !== callId);
   const keepUnsure = (what: 'commit' | 'push') => {
-    git.unsure = [...(git.unsure ?? []), { what, at: e.ts, callId }];
+    git.unsure ??= [];
+    putAtItsTime(git.unsure, { what, at: e.ts, callId });
   };
   if (op && isNew(git.operations)) git.operations.push({ op, at: e.ts, callId });
   if (isNew(git.commits)) {
@@ -130,22 +136,25 @@ export function recordGitWork(
     const pushed = op?.push ?? pushedIn(output);
     const made = op?.push || (work.push && wasMade('push', pushed !== undefined, NOT_PUSHED));
     const folder = work.folders?.push;
-    if (made) git.pushes.push({ branch: pushed?.branch, at: e.ts, callId, folder });
+    if (made) putAtItsTime(git.pushes, { branch: pushed?.branch, at: e.ts, callId, folder });
     else if (work.push && made === undefined) keepUnsure('push');
   }
 }
 
 function recordCommit(state: RunState, log: ChangeLog, commit: Commit): void {
   const { git } = state;
-  const { sha, kind } = commit;
+  const { sha, kind, at } = commit;
   const otherFolder = ({ folder }: Commit) => (isElsewhere(state, folder) ? folder : undefined);
   // An amended commit takes the place of the one before it in the same project.
   if (/^amend/.test(kind ?? '')) {
-    const before = git.commits.findLastIndex((one) => otherFolder(one) === otherFolder(commit));
+    const before = git.commits.findLastIndex(
+      (one) => one.at <= at && otherFolder(one) === otherFolder(commit),
+    );
     if (before >= 0) git.commits.splice(before, 1);
   }
-  git.commits.push(commit);
-  if (sha && otherFolder(commit) === undefined) git.head = sha;
+  putAtItsTime(git.commits, commit);
+  if (sha && git.commits.findLast((one) => otherFolder(one) === undefined) === commit)
+    git.head = sha;
   log.add('what', sha ? `Committed ${shortSha(sha)}` : 'Committed', sha ? 'observed' : 'inferred', {
     sha: sha || undefined,
   });
