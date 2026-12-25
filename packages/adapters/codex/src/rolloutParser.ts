@@ -158,6 +158,8 @@ export class CodexRolloutParser implements RecordParser {
   /** Turns for which a `turn.started` with the canonical id has been emitted. */
   private readonly startedTurns = new Set<string>();
   private currentTurnId: string | undefined;
+  /** The turn that the agent is at work on, until the record tells its end. */
+  private openTurnId: string | undefined;
   /** The folder in which the turn works. */
   private folder = '';
   private modelSeen: string | undefined;
@@ -358,6 +360,7 @@ export class CodexRolloutParser implements RecordParser {
         const turnId = asString(p.turn_id);
         if (turnId && turnId !== this.currentTurnId) this.lastProposedPlanSignature = undefined;
         if (turnId) this.currentTurnId = turnId;
+        this.openTurnId = this.currentTurnId;
         this.ahead.clear();
         return [];
       }
@@ -369,6 +372,7 @@ export class CodexRolloutParser implements RecordParser {
         return this.thought(asString(p.text) ?? '', EVENT, base, lineNo);
       case 'task_complete': {
         const turnId = asString(p.turn_id) ?? this.currentTurnId;
+        this.openTurnId = undefined;
         if (!turnId) return [];
         // The end of a review names no last message.
         const last =
@@ -387,6 +391,7 @@ export class CodexRolloutParser implements RecordParser {
       }
       case 'turn_aborted': {
         const turnId = asString(p.turn_id) ?? this.currentTurnId;
+        this.openTurnId = undefined;
         if (!turnId) return [];
         return [
           {
@@ -929,9 +934,11 @@ export class CodexRolloutParser implements RecordParser {
       case 'Plan':
       case 'plan':
         return this.planItem(item, base, id ?? `item-${lineNo}`, lineNo);
-      case 'CommandExecution':
+      case 'CommandExecution': {
         if (id?.startsWith('exec-')) this.itemBased = true;
-        return this.nestedCommand(item, p, this.commandExecution(item), base);
+        const code = this.exitCode(item, turnId);
+        return this.nestedCommand(item, p, code, this.commandExecution(item, code), base);
+      }
       case 'FileChange':
         return this.fileChange(item, base);
       default:
@@ -982,6 +989,18 @@ export class CodexRolloutParser implements RecordParser {
   }
 
   /**
+   * The code with which a process ended. Codex writes -1 where it knows none. When it ends itself,
+   * it ends what still runs, and writes these items after the last turn: nobody saw their result.
+   * A process that failed to start has -1 as well, and the reason as its output.
+   */
+  private exitCode(item: Record<string, unknown>, turnId: string | undefined): number | undefined {
+    const code = item.exit_code;
+    if (typeof code !== 'number' || !Number.isInteger(code)) return undefined;
+    const isSeen = turnId === this.openTurnId && outputOf(item) !== '';
+    return code === -1 && !isSeen ? undefined : code;
+  }
+
+  /**
    * The exit code Codex recorded for one process, held until the command it belongs to completes.
    *
    * Item-based rollouts record every process a command tool started as a `CommandExecution` item
@@ -990,15 +1009,16 @@ export class CodexRolloutParser implements RecordParser {
    * code-mode cell the id is `exec-<uuid>`: the code is filed under the one open cell whose script
    * names exactly this command, and nowhere when none or several do, and that cell is returned as
    * the parent `nestedCommand` names. In a rollout from before 0.149, or with no version, the
-   * item produces no event of its own and the cell remains the command. A missing `exit_code` is
-   * not a result.
+   * item produces no event of its own and the cell remains the command. A process without a code
+   * has no result.
    */
-  private commandExecution(item: Record<string, unknown>): string | undefined {
-    const code = item.exit_code;
-    if (typeof code !== 'number' || !Number.isInteger(code)) return undefined;
+  private commandExecution(
+    item: Record<string, unknown>,
+    code: number | undefined,
+  ): string | undefined {
     const id = asString(item.id);
     if (id && (this.calls.get(id)?.input.kind === 'command' || this.isPending(id))) {
-      this.callExits.set(id, [...(this.callExits.get(id) ?? []), code]);
+      if (code !== undefined) this.callExits.set(id, [...(this.callExits.get(id) ?? []), code]);
       return undefined;
     }
     const command = shellCommand(item.command);
@@ -1010,7 +1030,7 @@ export class CodexRolloutParser implements RecordParser {
     const [match] = cells;
     if (!match || cells.length > 1) return undefined;
     const [cellId, cell] = match;
-    cell.exits.set(command, [...(cell.exits.get(command) ?? []), code]);
+    if (code !== undefined) cell.exits.set(command, [...(cell.exits.get(command) ?? []), code]);
     return cellId;
   }
 
@@ -1101,6 +1121,7 @@ export class CodexRolloutParser implements RecordParser {
   private nestedCommand(
     item: Record<string, unknown>,
     p: Record<string, unknown>,
+    code: number | undefined,
     parentCallId: string | undefined,
     base: BaseFn,
   ): CanonicalEvent[] {
@@ -1117,12 +1138,11 @@ export class CodexRolloutParser implements RecordParser {
         : undefined;
     const started = at(p.started_at_ms);
     const completed = at(p.completed_at_ms);
-    const code = item.exit_code;
     const exit =
-      typeof code === 'number' && Number.isInteger(code)
-        ? { code, observation: 'explicit' as const }
-        : { observation: 'unknown' as const };
-    const output = asString(item.aggregated_output) ?? asString(item.stdout) ?? '';
+      code === undefined
+        ? { observation: 'unknown' as const }
+        : { code, observation: 'explicit' as const };
+    const output = outputOf(item);
     const ex = excerpt(output);
     const durationMs =
       started && completed
@@ -1675,6 +1695,9 @@ export function writesCommandItems(version: unknown): boolean {
   const major = Number(match[1]);
   return major > 0 || Number(match[2]) >= 149;
 }
+
+const outputOf = (item: Record<string, unknown>) =>
+  asString(item.aggregated_output) ?? asString(item.stdout) ?? '';
 
 function durationOf(value: unknown): number | undefined {
   const d = asObject(value);

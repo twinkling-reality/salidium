@@ -317,6 +317,49 @@ describe('the processes of a code cell', () => {
   });
 });
 
+describe('a process that still ran when Codex ended', () => {
+  const results = (lines: string[]) =>
+    parse(lines).flatMap((e) =>
+      e.kind === 'tool.completed' && e.result.kind === 'command'
+        ? [[e.isError, e.result.exit]]
+        : [],
+    );
+  const unseen = [false, { observation: 'unknown' }];
+  const left = (turn: string, more: Payload = {}) =>
+    item(turn, {
+      type: 'CommandExecution',
+      id: 'exec-1',
+      command: ['/bin/zsh', '-lc', 'npm test'],
+      status: 'failed',
+      aggregated_output: '',
+      exit_code: -1,
+      ...more,
+    });
+
+  it('has no result, and still names the cell that started it', () => {
+    const lines = recorded('codex-0.151-left-running');
+    expect(lines.at(-1)).toContain('"exit_code":-1');
+    expect(results(lines)).toEqual([unseen]);
+    const [cell, run] = parse(lines).filter((e) => e.kind === 'tool.called');
+    expect(run).toMatchObject({ parentCallId: cell?.callId, input: { command: 'npm test' } });
+  });
+
+  it('has none after its turn, whatever it printed, and none where it printed nothing', () => {
+    const end = { type: 'task_complete', turn_id: 't1' };
+    const printed = { aggregated_output: '# pass 3' };
+    expect(results(written(begin('t1'), end, left('t1', printed)))).toEqual([unseen]);
+    expect(results(written(begin('t1'), end, begin('t2'), left('t1', printed)))).toEqual([unseen]);
+    expect(results(written(begin('t1'), left('t1')))).toEqual([unseen]);
+  });
+
+  it('is not one that failed in its turn: that has a code, or the reason why it never ran', () => {
+    const failed = (code: number) => [true, { code, observation: 'explicit' }];
+    const why = { aggregated_output: 'Failed to create unified exec process' };
+    expect(results(written(begin('t1'), left('t1', why)))).toEqual([failed(-1)]);
+    expect(results(written(begin('t1'), left('t1', { exit_code: 137 })))).toEqual([failed(137)]);
+  });
+});
+
 describe('folders and files that stand as addresses', () => {
   it('are told as paths, so that a run is in the folder of the session', () => {
     const [meta, run] = parse(
