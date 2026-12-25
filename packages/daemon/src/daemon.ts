@@ -913,19 +913,10 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     designChecksCount: () => scanRecentSessionVerifications().designChecks,
     visualCapturesCount: () => scanRecentSessionVerifications().visualCaptures,
   });
-  let sessionLinksRef: ReturnType<ReturnType<typeof createSessionLinks>['handler']> | undefined;
   const consumer = createConsumerRoutes({
     registry,
     credentials: consumerCredentials,
     discovery,
-    sessionLinks: (req) =>
-      sessionLinksRef
-        ? sessionLinksRef(req)
-        : Promise.resolve({
-            status: 404 as const,
-            error: 'not-found' as const,
-            message: 'session not found',
-          }),
     ...(overrides.now ? { now: overrides.now } : {}),
     log,
   });
@@ -944,7 +935,6 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     log,
     ...(overrides.now ? { now: overrides.now } : {}),
   }).handler({ maps });
-  sessionLinksRef = sessionLinks;
   const projectMap = createProjectMapRoutes({
     maps,
     credentials: consumerCredentials,
@@ -1277,16 +1267,11 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
         }
         try {
           let links: Parameters<typeof askSessionWithBackend>[2]['links'];
-          if (sessionLinksRef) {
-            const linksResult = await sessionLinksRef({
-              sessionId,
-              query: new URLSearchParams(),
-            });
-            if ('body' in linksResult) {
-              links = linksResult.body as unknown as NonNullable<
-                Parameters<typeof askSessionWithBackend>[2]['links']
-              >;
-            }
+          const linksResult = await sessionLinks({ sessionId, query: new URLSearchParams() });
+          if ('body' in linksResult) {
+            links = linksResult.body as unknown as NonNullable<
+              Parameters<typeof askSessionWithBackend>[2]['links']
+            >;
           }
           return await askSessionWithBackend(snapshot.state as RunState, request, {
             cadence,

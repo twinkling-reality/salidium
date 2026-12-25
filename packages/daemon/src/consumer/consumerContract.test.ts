@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -17,6 +25,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { type DaemonHandle, startDaemon } from '../daemon.ts';
 import {
+  ConsumerCredentialVerifier,
   consumerCredentialPath,
   createConsumerCredential,
   listConsumerCredentials,
@@ -120,7 +129,6 @@ function matchesReleased(value: unknown): void {
     let validator = releasedValidators.get(key);
     if (!validator) {
       const file = new URL(`${version}/${name}.schema.json`, releasedRoot);
-      if (!existsSync(file)) continue;
       validator = z.fromJSONSchema(JSON.parse(readFileSync(file, 'utf8')));
       releasedValidators.set(key, validator);
     }
@@ -152,7 +160,7 @@ describe('consumer discovery', () => {
       {
         name: 'salidium.consumer',
         major: 1,
-        minor: 2,
+        minor: 1,
         baseUrl: `http://127.0.0.1:${daemon.port}/consumer/v1`,
       },
     ]);
@@ -359,6 +367,34 @@ describe('consumer credential boundary', () => {
     ]);
   });
 
+  it('accepts a token as 0.9.0 made and stored it, and no other prefix before the same secret', async () => {
+    const older = mkdtempSync(join(tmpdir(), 'salidium-consumer-older-'));
+    const [id, secret] = ['0123456789ab', '0123456789abcdef'.repeat(4)];
+    writeFileSync(
+      consumerCredentialPath(older),
+      `{
+  "version": 1,
+  "credentials": [
+    {
+      "id": "${id}",
+      "label": "made by 0.9.0",
+      "createdAt": "2026-11-12T09:00:00.000Z",
+      "scopes": [
+        "reports:read"
+      ],
+      "secretSha256": "a8ae6e6ee929abea3afcfc5258c8ccd6f85273e0d4626d26c7279f3250f77c8e"
+    }
+  ]
+}
+`,
+      { mode: 0o600 },
+    );
+    const verifier = new ConsumerCredentialVerifier(older);
+    expect(verifier.verify(`salidium_consumer_${id}_${secret}`)?.label).toBe('made by 0.9.0');
+    expect(verifier.verify(`salc_${id}_${secret}`)).toBeUndefined();
+    rmSync(older, { recursive: true, force: true });
+  });
+
   it('refuses a request with no credential, a malformed one, or a guessed one', async () => {
     const guessed = token.replace(/.$/, (c) => (c === '0' ? '1' : '0'));
     for (const credential of [null, 'nope', guessed, `${token}0`, token.toUpperCase()]) {
@@ -376,6 +412,18 @@ describe('consumer credential boundary', () => {
       headers: { Authorization: `Bearer ${daemon.token}` },
     });
     expect(owner.status).toBe(200);
+  });
+
+  it('has no execution brief, which no published version of the contract names', async () => {
+    const { provider, sessionId } = SCENARIO_SESSIONS.verified;
+    for (const path of [
+      `/consumer/v1/sessions/${encodeURIComponent(VERIFIED_ID)}/brief`,
+      `/consumer/v1/executions/${provider}/${sessionId}/brief`,
+    ]) {
+      const response = await get(path);
+      expect(response.status, path).toBe(404);
+      expect(exactly(ConsumerErrorSchema, response.body).error).toBe('not-found');
+    }
   });
 
   it('opens nothing outside the consumer contract', async () => {

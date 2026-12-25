@@ -4,7 +4,6 @@ import {
   type ConsumerDiscovery,
   ConsumerDiscoverySchema,
   type ConsumerError,
-  ExecutionBriefDocumentSchema,
   type FeedMessage,
   FeedMessageSchema,
   NativeSessionIdSchema,
@@ -17,24 +16,9 @@ import {
   SessionLookupSchema,
   SessionReportSchema,
 } from '@salidium/consumer-contract';
-import {
-  type CanvasLinksInput,
-  compileSteeringBrief,
-  composeCanvasBrief,
-  computeSessionDelta,
-  evaluateCanvasViewQuery,
-  parseCanvasViewQuery,
-  parseSteeringCommand,
-  projectSession,
-  type RunState,
-  type SessionDeltaScope,
-  type SessionView,
-  type SteeringIntent,
-} from '@salidium/core';
-import type { SessionLinksHandler } from '@salidium/project-map';
+import { projectSession } from '@salidium/core';
 import {
   makeSessionId,
-  type PersonalizedExplanation,
   type ProviderId,
   parseSessionId,
   type SessionSummary,
@@ -45,19 +29,12 @@ import { startSse } from '../server/sse.ts';
 import { isUserSession, type SessionRegistry } from '../sessions/sessionRegistry.ts';
 import type { ConsumerCredential, ConsumerCredentialVerifier } from './credentials.ts';
 import {
-  type ConsumerText,
   currentStatus,
   MAX_CONSUMER_PATH,
   redactedDocument,
   toSessionEntry,
   toSessionReport,
-  workingHeadline,
 } from './report.ts';
-
-export interface ConsumerBriefContext {
-  links?: CanvasLinksInput;
-  personalized?: PersonalizedExplanation;
-}
 
 export interface ConsumerRouteDeps {
   registry: SessionRegistry;
@@ -65,11 +42,6 @@ export interface ConsumerRouteDeps {
   discovery: () => ConsumerDiscovery;
   now?: () => number;
   log: Logger;
-  sessionLinks?: SessionLinksHandler;
-  resolveBriefContext?: (session: {
-    state: RunState;
-    summary: SessionSummary;
-  }) => Promise<ConsumerBriefContext> | ConsumerBriefContext;
 }
 
 export const DEFAULT_CONSUMER_LIST_LIMIT = 200;
@@ -219,23 +191,9 @@ export function createConsumerRoutes(deps: ConsumerRouteDeps) {
   }
 
   /** Every response under `/consumer`, failures included, is a contract document. */
-  function handle(
-    req: IncomingMessage,
-    res: ServerResponse,
-    url: URL,
-  ): Promise<undefined> | undefined {
+  function handle(req: IncomingMessage, res: ServerResponse, url: URL): undefined {
     try {
-      const result = route(req, res, url);
-      if (result instanceof Promise) {
-        return result.catch((error) => {
-          log.warn('consumer request failed', { path: url.pathname, err: String(error) });
-          if (!res.headersSent)
-            return fail(res, 500, 'internal', 'the request could not be completed');
-          res.destroy();
-          return undefined;
-        });
-      }
-      return result;
+      return route(req, res, url);
     } catch (error) {
       log.warn('consumer request failed', { path: url.pathname, err: String(error) });
       if (!res.headersSent) return fail(res, 500, 'internal', 'the request could not be completed');
@@ -244,11 +202,7 @@ export function createConsumerRoutes(deps: ConsumerRouteDeps) {
     }
   }
 
-  function route(
-    req: IncomingMessage,
-    res: ServerResponse,
-    url: URL,
-  ): Promise<undefined> | undefined {
+  function route(req: IncomingMessage, res: ServerResponse, url: URL): undefined {
     res.setHeader('Cache-Control', 'no-store');
     const path = url.pathname;
     if (req.method !== 'GET') {
@@ -278,12 +232,6 @@ export function createConsumerRoutes(deps: ConsumerRouteDeps) {
     if (path === `${CONSUMER_BASE_PATH}/feed`) return feed(res, credential);
     const report = /^\/consumer\/v1\/sessions\/([^/]+)\/report$/.exec(path);
     if (report?.[1]) return sessionReport(res, report[1]);
-    const sessionBriefMatch = /^\/consumer\/v1\/sessions\/([^/]+)\/brief$/.exec(path);
-    if (sessionBriefMatch?.[1]) return sessionBriefById(res, sessionBriefMatch[1], url);
-    const execBriefMatch = /^\/consumer\/v1\/executions\/([^/]+)\/([^/]+)\/brief$/.exec(path);
-    if (execBriefMatch?.[1] && execBriefMatch?.[2]) {
-      return executionBrief(res, execBriefMatch[1], execBriefMatch[2], url);
-    }
     return fail(res, 404, 'not-found', 'no such consumer endpoint');
   }
 
@@ -384,205 +332,6 @@ export function createConsumerRoutes(deps: ConsumerRouteDeps) {
     if (!checked(SessionReportSchema, body, read.summary.id))
       return fail(res, 404, 'not-found', 'no such session');
     json(res, 200, body);
-  }
-
-  function resolveConsumerDeltaScope(
-    rawDelta: string | null,
-    view: SessionView,
-  ): SessionDeltaScope | null {
-    if (!rawDelta) return null;
-    const trimmed = rawDelta.trim();
-    if (!trimmed) return null;
-    if (trimmed === 'last-pass' || trimmed === 'since-last-pass' || trimmed === 'since-pass') {
-      return { kind: 'since-last-pass' };
-    }
-    if (trimmed === 'prev-turn' || trimmed === 'latest-turn') {
-      if (view.turns.length > 0) {
-        const last = view.turns[view.turns.length - 1];
-        if (last) return { kind: 'turn', turnIndex: last.index };
-      }
-      return { kind: 'since-last-pass' };
-    }
-    if (trimmed === 'baseline') {
-      return { kind: 'since-seq', sinceSeq: 0 };
-    }
-    if (/^\d+$/.test(trimmed)) {
-      const seq = Number.parseInt(trimmed, 10);
-      if (Number.isFinite(seq) && seq >= 0) {
-        return { kind: 'since-seq', sinceSeq: seq };
-      }
-    }
-    if (trimmed.startsWith('since-seq:')) {
-      const seq = Number.parseInt(trimmed.slice('since-seq:'.length), 10);
-      if (Number.isFinite(seq) && seq >= 0) {
-        return { kind: 'since-seq', sinceSeq: seq };
-      }
-    }
-    if (trimmed.startsWith('turn:')) {
-      const n = Number.parseInt(trimmed.slice('turn:'.length), 10);
-      if (Number.isFinite(n) && n >= 1) {
-        return { kind: 'turn', turnIndex: n - 1 };
-      }
-    }
-    if (trimmed === 'subagent' && view.subagents[0]) {
-      return { kind: 'subagent', subagentId: view.subagents[0].id };
-    }
-    if (trimmed.startsWith('subagent:')) {
-      const subId = trimmed.slice('subagent:'.length).trim();
-      if (subId) return { kind: 'subagent', subagentId: subId };
-    }
-    return { kind: 'since-last-pass' };
-  }
-
-  function sessionBriefById(
-    res: ServerResponse,
-    encodedId: string,
-    url: URL,
-  ): Promise<undefined> | undefined {
-    let sessionId: string;
-    try {
-      sessionId = decodeURIComponent(encodedId);
-    } catch {
-      return fail(res, 400, 'bad-request', 'the session id is not valid percent-encoding');
-    }
-    return serveConsumerBrief(res, sessionId, url);
-  }
-
-  function executionBrief(
-    res: ServerResponse,
-    encodedProvider: string,
-    encodedSessionId: string,
-    url: URL,
-  ): Promise<undefined> | undefined {
-    let rawProvider: string;
-    let rawSessionId: string;
-    try {
-      rawProvider = decodeURIComponent(encodedProvider);
-      rawSessionId = decodeURIComponent(encodedSessionId);
-    } catch {
-      return fail(res, 400, 'bad-request', 'the execution path is not valid percent-encoding');
-    }
-    const provider = ProviderIdSchema.safeParse(rawProvider);
-    const nativeSessionId = NativeSessionIdSchema.safeParse(rawSessionId);
-    if (!provider.success || !nativeSessionId.success) {
-      return fail(
-        res,
-        400,
-        'bad-request',
-        'provider and sessionId are required: the provider id and its own session id',
-      );
-    }
-    const fullId = makeSessionId(provider.data as ProviderId, nativeSessionId.data);
-    return serveConsumerBrief(res, fullId, url, rawSessionId);
-  }
-
-  async function serveConsumerBrief(
-    res: ServerResponse,
-    sessionId: string,
-    url: URL,
-    fallbackSessionId?: string,
-  ): Promise<undefined> {
-    const read =
-      registry.readSession(sessionId) ??
-      (fallbackSessionId ? registry.readSession(fallbackSessionId) : undefined);
-    const at = now();
-    if (
-      !read ||
-      !isUserSession(read.summary) ||
-      !ProviderIdSchema.safeParse(read.summary.provider).success ||
-      !NativeSessionIdSchema.safeParse(read.summary.providerSessionId).success ||
-      read.summary.id.length > MAX_SESSION_ID ||
-      redactedDocument((t) => t.exact(read.summary.cwd)).length > MAX_CONSUMER_PATH
-    ) {
-      return fail(res, 404, 'not-found', 'no such session');
-    }
-
-    const rawView = projectSession(read.state, at);
-    const view = minimizeConsumerBriefView(read.state, rawView);
-    let links: CanvasLinksInput | undefined;
-    if (deps.resolveBriefContext) {
-      const ctx = await deps.resolveBriefContext(read);
-      links = ctx.links;
-    } else if (deps.sessionLinks) {
-      const linksResult = await deps.sessionLinks({
-        sessionId: read.state.sessionId,
-        query: new URLSearchParams(),
-      });
-      if ('body' in linksResult) {
-        links = linksResult.body as unknown as CanvasLinksInput;
-      }
-    }
-
-    const rawQuery = url.searchParams.get('query');
-    const viewMatch = evaluateCanvasViewQuery(
-      view,
-      parseCanvasViewQuery(rawQuery ?? '', view),
-      links,
-    );
-
-    const explicitDeltaScope = resolveConsumerDeltaScope(url.searchParams.get('delta'), view);
-    const effectiveDeltaScope: SessionDeltaScope = explicitDeltaScope ??
-      viewMatch.inferredDeltaScope ?? { kind: 'since-last-pass' };
-    const delta = computeSessionDelta(view, effectiveDeltaScope, links);
-
-    const steerParams = url.searchParams.getAll('steer');
-    const steeringIntents: SteeringIntent[] = [];
-    for (const rawSteer of steerParams) {
-      if (rawSteer === '1' || rawSteer === 'true' || rawSteer === '0' || rawSteer === 'false') {
-        continue;
-      }
-      for (const segment of rawSteer
-        .split(';')
-        .map((s) => s.trim())
-        .filter(Boolean)) {
-        const parsed = parseSteeringCommand(segment, view, links);
-        if (parsed) steeringIntents.push(parsed);
-      }
-    }
-    const steerDisabled = steerParams.some((s) => s === '0' || s === 'false');
-    const steeringBrief = steerDisabled
-      ? null
-      : compileSteeringBrief(view, steeringIntents, {
-          sessionId: read.state.sessionId,
-          links,
-          delta,
-        });
-
-    const brief = composeCanvasBrief(view, {
-      links,
-      explanation: view.explained,
-      delta,
-      ...(links?.crossLaneOverlaps ? { crossLaneOverlaps: links.crossLaneOverlaps } : {}),
-      ...(links?.freshness ? { freshness: links.freshness } : {}),
-    });
-
-    const status = currentStatus(read.summary, at) ?? 'unknown';
-    const body = redactedDocument((text) => ({
-      format: 'salidium.execution-brief' as const,
-      version: 1 as const,
-      contract: { name: 'salidium.consumer' as const, major: 1 as const, minor: 2 as const },
-      generatedAt: new Date(at).toISOString(),
-      execution: {
-        executionId: (read.state as { sessionId?: string }).sessionId ?? read.summary.id,
-        provider: (read.state as { provider?: string }).provider ?? read.summary.provider,
-        sessionId:
-          read.state.providerSessionId ||
-          read.summary.providerSessionId ||
-          (read.state as { sessionId?: string }).sessionId ||
-          read.summary.id,
-        status,
-      },
-      brief: redactStructuredStrings(brief, text),
-      grounding: redactStructuredStrings(view.grounding, text),
-      freshness: links?.freshness ? redactStructuredStrings(links.freshness, text) : null,
-      delta: redactStructuredStrings(delta, text),
-      viewMatch: redactStructuredStrings(viewMatch, text),
-      steeringBrief: steeringBrief ? redactStructuredStrings(steeringBrief, text) : null,
-    }));
-
-    return checked(ExecutionBriefDocumentSchema, body, read.summary.id)
-      ? json(res, 200, body)
-      : unservable(res);
   }
 
   function feed(res: ServerResponse, credential: ConsumerCredential): undefined {
@@ -711,185 +460,4 @@ function fail(
 ): undefined {
   const body: ConsumerError = { format: 'salidium.consumer-error', version: 1, error, message };
   return json(res, status, body);
-}
-
-function safeVerificationMethodLabel(row: { method: string; runner?: string }): string {
-  return row.runner ? `${row.method} (${row.runner})` : row.method;
-}
-
-/**
- * Minimizes `SessionView` before composing the consumer brief, delta, view-algebra match, and
- * steering brief so raw command lines, command output (`failureExcerpt`), user prompts, subagent
- * delegation briefs, and non-headline final-message paragraphs never enter the consumer surface.
- */
-function minimizeConsumerBriefView(state: RunState, view: SessionView): SessionView {
-  const sanitizeRun = <R extends SessionView['verified']['runs'][number]>(r: R): R => {
-    const { failureExcerpt: _fe, check: _check, folder: _folder, visualObservation, ...rest } = r;
-    const cleanVisual = visualObservation
-      ? {
-          ...(visualObservation.captureId !== undefined
-            ? { captureId: visualObservation.captureId }
-            : {}),
-          ...(visualObservation.target !== undefined ? { target: visualObservation.target } : {}),
-          ...(visualObservation.dimensions !== undefined
-            ? { dimensions: visualObservation.dimensions }
-            : {}),
-          ...(visualObservation.hasOcrOrAx !== undefined
-            ? { hasOcrOrAx: visualObservation.hasOcrOrAx }
-            : {}),
-        }
-      : undefined;
-    return {
-      ...rest,
-      command: safeVerificationMethodLabel(r),
-      ...(cleanVisual ? { visualObservation: cleanVisual } : {}),
-    } as R;
-  };
-
-  const finalBodyClaimIds = new Set(
-    state.claims.filter((c) => c.phase === 'final' && c.id.includes('::')).map((c) => c.id),
-  );
-  const retainedGroundingClaims = view.grounding.claims.filter((c) => !finalBodyClaimIds.has(c.id));
-  const groundingCounts = {
-    corroborated: 0,
-    staticChecked: 0,
-    implementedUnverified: 0,
-    announcedOnly: 0,
-    contradicted: 0,
-    superseded: 0,
-  };
-  for (const item of [...view.grounding.planItems, ...retainedGroundingClaims]) {
-    switch (item.grounding) {
-      case 'corroborated':
-        groundingCounts.corroborated += 1;
-        break;
-      case 'static-checked':
-        groundingCounts.staticChecked += 1;
-        break;
-      case 'implemented-unverified':
-        groundingCounts.implementedUnverified += 1;
-        break;
-      case 'announced-only':
-        groundingCounts.announcedOnly += 1;
-        break;
-      case 'contradicted':
-        groundingCounts.contradicted += 1;
-        break;
-      case 'superseded':
-        groundingCounts.superseded += 1;
-        break;
-      case 'unverifiable':
-        break;
-    }
-  }
-
-  const sanitizedByMethod = view.verified.byMethod
-    ? (Object.fromEntries(
-        Object.entries(view.verified.byMethod).map(([method, entry]) => [
-          method,
-          entry && typeof entry === 'object'
-            ? {
-                ...entry,
-                ...('command' in entry && entry.command !== undefined ? { command: method } : {}),
-              }
-            : entry,
-        ]),
-      ) as NonNullable<SessionView['verified']['byMethod']>)
-    : undefined;
-
-  return {
-    ...view,
-    verdict: {
-      ...view.verdict,
-      headline:
-        view.verdict.tone === 'working'
-          ? workingHeadline(state, view.verdict.refs[0])
-          : view.verdict.headline,
-    },
-    strip: {
-      ...view.strip,
-      ...(view.strip.activeTitle ? { activeTitle: 'Working' } : {}),
-      ...(view.strip.latestVerification
-        ? { latestVerification: sanitizeRun(view.strip.latestVerification) }
-        : {}),
-    },
-    report: {
-      ...view.report,
-      whatNow:
-        view.report.whatNow?.epistemic === 'reported' && view.report.whatNow.author !== 'user'
-          ? view.report.whatNow
-          : undefined,
-      ask:
-        view.report.ask?.epistemic === 'reported' && view.report.ask.author !== 'user'
-          ? view.report.ask
-          : undefined,
-    },
-    changes: {
-      ...view.changes,
-      files: view.changes.files.map((f) => ({
-        ...f,
-        reason:
-          f.reason?.epistemic === 'reported' && f.reason.author !== 'user' ? f.reason : undefined,
-      })),
-      commands: view.changes.commands.map(({ description: _desc, ...cmd }) => ({
-        ...cmd,
-        command: 'command',
-      })),
-    },
-    verified: {
-      ...view.verified,
-      runs: view.verified.runs.map(sanitizeRun),
-      summary: view.verified.summary.map(sanitizeRun),
-      ...(sanitizedByMethod ? { byMethod: sanitizedByMethod } : {}),
-      claims: view.verified.claims.filter(
-        (line) => line.epistemic === 'reported' && line.author !== 'user',
-      ),
-    },
-    turns: view.turns.map(({ lastMessage: _msg, ...turn }) => ({
-      ...turn,
-      prompt: '',
-      verifications: turn.verifications.map(sanitizeRun),
-      activities: turn.activities.map((a) => ({
-        ...a,
-        title: a.kind === 'command' ? 'Running a command' : a.title,
-      })),
-      claims: turn.claims.filter((line) => line.epistemic === 'reported' && line.author !== 'user'),
-    })),
-    subagents: view.subagents.map(({ description: _desc, lastMessage: _msg, ...sub }) => sub),
-    grounding: {
-      planItems: view.grounding.planItems,
-      claims: retainedGroundingClaims,
-      stalePlan: view.grounding.stalePlan,
-      counts: groundingCounts,
-    },
-  };
-}
-
-const PROSE_KEY_LIMITS: Readonly<Record<string, number>> = {
-  plainText: 600,
-  headline: 300,
-  rationale: 600,
-  summaryText: 600,
-  summaryLabel: 300,
-  detail: 80,
-};
-
-function redactStructuredStrings<T>(value: T, text: ConsumerText, key?: string): T {
-  if (typeof value === 'string') {
-    const limit = key ? PROSE_KEY_LIMITS[key] : undefined;
-    return (limit !== undefined ? text(value, limit) : text.exact(value)) as unknown as T;
-  }
-  if (Array.isArray(value)) {
-    return value.map((item) => redactStructuredStrings(item, text)) as unknown as T;
-  }
-  if (value !== null && typeof value === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value)) {
-      if (v === undefined) continue;
-      const cleanKey = key === 'driftByPath' ? text.exact(k) : k;
-      out[cleanKey] = redactStructuredStrings(v, text, k);
-    }
-    return out as T;
-  }
-  return value;
 }

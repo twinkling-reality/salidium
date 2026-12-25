@@ -90,7 +90,7 @@ const ACTIVITY: Record<ToolKind, string> = {
   other: 'Working',
 };
 
-export function workingHeadline(state: RunState, callId: string | undefined): string {
+function workingHeadline(state: RunState, callId: string | undefined): string {
   const activity = callId ? ownEntry(state.activities, callId) : undefined;
   if (!activity) return 'Working';
   const input = activity.input;

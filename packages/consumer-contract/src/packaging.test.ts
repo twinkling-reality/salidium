@@ -69,12 +69,7 @@ describe('published package manifest', () => {
     expect(existsSync(fileURLToPath(new URL('schema/v1', packageRoot)))).toBe(true);
   });
 
-  /*
-   * Expected to fail: discovery announces 1.2, which added the execution brief, while the package
-   * is still 1.1.0. Whether the brief stays in the contract is decided together with the engine it
-   * reads from. Settling it either way makes this pass, and vitest then asks for `.fails` to go.
-   */
-  it.fails('is versioned as the contract its runtime announces', () => {
+  it('is versioned as the contract its runtime announces', () => {
     const [major, minor] = manifest.version.split('.').map(Number);
     expect({ major, minor }).toEqual({
       major: CONSUMER_CONTRACT.major,
