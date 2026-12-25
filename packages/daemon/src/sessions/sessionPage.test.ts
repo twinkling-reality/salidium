@@ -73,8 +73,15 @@ const ends = (id: string, at: number, turnId: string, lastMessage = 'Done.') =>
   event(id, minute(at), { kind: 'turn.ended', turnId, outcome: 'completed', lastMessage });
 const says = (id: string, at: number, turnId: string, text: string) =>
   event(id, minute(at), { kind: 'agent.message', turnId, text });
-function runs(id: string, at: number, turnId: string, callId: string, output = 'ok', more = {}) {
-  const command = 'npm test';
+function runs(
+  id: string,
+  at: number,
+  turnId: string,
+  callId: string,
+  output = 'ok',
+  more = {},
+  command = 'npm test',
+) {
   return [
     event(id, minute(at), {
       kind: 'tool.called',
@@ -397,6 +404,20 @@ describe('other sessions of the same project', () => {
     program.pages.page(A);
     await program.pages.settled();
     expect(program.pages.page(A)).toEqual(page);
+  });
+
+  it('looks behind the last run of a check in each folder', async () => {
+    // The same check ran in one folder before the other session worked, and in another one after.
+    registry.ingest(A, [
+      asks(A, 32, 't2'),
+      ...runs(A, 50, 't2', 'c2', 'ok', {}, 'cd web && npm test'),
+    ]);
+    changesIn(other(1), 40, HOME, mail);
+    pages.page(A);
+    await pages.settled();
+    const { facts } = must(pages.page(A));
+    const others = facts.runs.map(({ at, after }) => [at, facts.after[after]?.others.length]);
+    expect(Object.fromEntries(others)).toEqual({ [minute(30)]: 1, [minute(50)]: 0 });
   });
 
   it('looks at once at one that is at work, and sends no page back to ask for it', async () => {

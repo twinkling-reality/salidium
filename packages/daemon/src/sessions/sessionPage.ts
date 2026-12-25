@@ -122,8 +122,9 @@ const WRITTEN: Record<ExplanationStatus, SessionPage['written']['state']> = {
 /** The moment after which the changes of others count: the oldest of the last runs, or of the files. */
 function comparedSince({ verifications, files }: RunState): string | undefined {
   const last = new Map<string, string>();
-  for (const { check, command, startedAt, at } of verifications) {
-    const [key, began] = [check ?? command, startedAt ?? at];
+  for (const { check, command, folder, startedAt, at } of verifications) {
+    // The same check in two folders is two checks.
+    const [key, began] = [JSON.stringify([check ?? command, folder]), startedAt ?? at];
     if (began > (last.get(key) ?? '')) last.set(key, began);
   }
   const moments = last.size
