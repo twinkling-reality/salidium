@@ -735,7 +735,12 @@ export function loadRepoPeerSessionsSync(
 
       if (!summaryMatchesRepo) continue;
 
-      const state = rehydrateRunStateFromOpenStore(store, summary.id, summary);
+      let state: RunState | undefined;
+      try {
+        state = rehydrateRunStateFromOpenStore(store, summary.id, summary);
+      } catch {
+        // One with a damaged entry does not take the answer away from the others.
+      }
       if (!state) continue;
 
       const roots = inferSessionRoots(state, optedInRepos);

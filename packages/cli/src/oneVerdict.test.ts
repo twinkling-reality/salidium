@@ -384,6 +384,23 @@ describe('check-session', () => {
     expect(lines).toContainEqual(expect.stringContaining('This check failed and has not passed'));
   });
 
+  it.each(READERS)('answers beside a session that is damaged: %s', async (name, ask) => {
+    const beside = `claude-code:damaged beside ${name}`;
+    const b = new EventBuilder(beside);
+    record(beside, [b.sessionStarted(root), b.turnStarted('Add it'), ...A(b)]);
+    const db = new DatabaseSync(daemonPaths(home).db);
+    db.prepare("UPDATE events SET json = '{broken' WHERE session_id = ? AND seq = 1").run(beside);
+    db.close();
+    try {
+      const id = `claude-code:whole ${name}`;
+      const c = new EventBuilder(id);
+      record(id, [c.sessionStarted(root), c.turnStarted('Add it'), ...A(c), ...FAILED(c)]);
+      expect(await ask(id)).toContain('This check failed and has not passed since');
+    } finally {
+      store.forgetSession(beside);
+    }
+  });
+
   it('prints no control and no direction character of a session', async () => {
     const id = 'claude-code:hostile';
     const turned = String.fromCharCode(0x202e);
