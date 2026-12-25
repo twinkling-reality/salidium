@@ -427,6 +427,18 @@ describe('a record that tells less', () => {
     expect(saysOf(`cat a.md; ${check}; cat b.md`, 0, output)).toBe('passed or failed');
   });
 
+  it('looks for the line of a step where a line ends, because the next one begins behind it', () => {
+    const command = 'npx tsc --noEmit && echo OK; ls';
+    expect(saysOf(command, 0, 'OK, no more')).toBe('failed');
+    // A step before it may have left its line open, as `printf` does.
+    expect(saysOf(command, 0, 'types: OK')).toBe('passed or failed');
+    // Another step prints that whole line.
+    const both = 'npx tsc --noEmit; echo "exit $?"; npx eslint .; echo "lint exit $?"';
+    expect(saysOf(both, 0, 'exit 0\nlint exit 1')).toBe('passed, failed');
+    // It is a rule of a table.
+    expect(saysOf('npx tsc --noEmit && echo ---; ls', 0, '-------\n---')).toBe('passed');
+  });
+
   it('says nothing of a command that it could not have been', () => {
     expect(saysOf('npx tsc --noEmit; echo A; exit 0', 1, 'A')).toBeUndefined();
   });
@@ -511,6 +523,8 @@ describe('a long command', () => {
     ['steps', (n) => 'npx tsc --noEmit && echo ok; '.repeat(n), () => 'ok'],
     ['lines', () => 'npx tsc --noEmit && echo ok', (n) => 'some words\n'.repeat(n * 50)],
     ['loops', (n) => 'for p in a b; do npx tsc --noEmit || break; done; '.repeat(n), () => ''],
+    ['words in a line', () => 'npx tsc --noEmit; echo "$a x $a x $b y"', (n) => 'x '.repeat(n * 50)],
+    ['signs in a line', () => 'npx tsc --noEmit; echo "$a x"', (n) => ' '.repeat(n * 500)],
   ])('of twice the %s takes at most two and a half times as long', (_, command, output) => {
     const ask = (n: number) => {
       const plan = planCommand(command(n), '/repo/shop');

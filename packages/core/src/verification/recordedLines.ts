@@ -154,21 +154,22 @@ export function readSigns(
     ({ says }) => says?.line ?? '',
   );
   if (forms.size > MAX_FORMS) return nothing();
-  for (const [form, group] of forms) {
-    const whole = new RegExp(`^${form}\\s*$`);
-    const part = new RegExp(form);
-    const found = [...lines.entries()].filter(([, line]) => part.test(line));
+  const texts = lines.map((line) => line.trimEnd());
+  const printers = [...forms].map(([form, group]) => ({ group, found: endsWith(form, texts) }));
+  /** Lines that one of the steps prints as they are. */
+  const whole = new Set(
+    printers.flatMap(({ found }) => found.filter(({ isWhole }) => isWhole).map(({ at }) => at)),
+  );
+  for (const { group, found } of printers) {
     // Printed behind other words, or by a step behind the shell, a line says nothing.
-    if (group.some(({ says }) => says?.behind) || !found.every(([, line]) => whole.test(line)))
-      continue;
+    const isOpen = found.some(({ at }) => !whole.has(at) && !A_RULE.test(texts[at] ?? ''));
+    if (group.some(({ says }) => says?.behind) || isOpen) continue;
     for (const step of group) {
       signs.prints.set(step, NONE);
       if (!complete || step.says?.shown !== 'all') signs.free.add(step);
     }
-    for (const [at, line] of found) {
-      const text = whole.exec(line)?.[1];
-      add(at, { steps: group, ...(text ? { number: Number(text) } : {}) });
-    }
+    for (const { at, isWhole, number } of found)
+      if (isWhole) add(at, { steps: group, ...(number ? { number: Number(number) } : {}) });
   }
 
   if (complete)
@@ -211,6 +212,36 @@ export function readSigns(
       }
     }
   return signs;
+}
+
+/** A rule under a table, as `-----`. Its end looks like the words of `echo ---`. */
+const A_RULE = /^(.)\1*$/;
+
+/**
+ * The lines that end with what a step prints. `form` is how the plan writes that, with `.*?` for words
+ * that nobody knows. Each part between them is looked for once, from the left: tried in every way, a
+ * long line with many of them would take for ever.
+ */
+function endsWith(
+  form: string,
+  lines: readonly string[],
+): Array<{ at: number; isWhole: boolean; number?: string | undefined }> {
+  const parts = form.split('.*?');
+  const forms = parts.map((part, i) => new RegExp(i < parts.length - 1 ? part : `${part}$`, 'g'));
+  return lines.flatMap((line, at) => {
+    let begin: number | undefined;
+    let number: string | undefined;
+    let from = 0;
+    for (const part of forms) {
+      part.lastIndex = from;
+      const found = part.exec(line);
+      if (!found) return [];
+      begin ??= found.index;
+      number ??= found[1];
+      from = part.lastIndex;
+    }
+    return { at, isWhole: begin === 0, number };
+  });
 }
 
 /** Steps that did not fail: their program says so when it does, and nobody complains. */
