@@ -230,10 +230,8 @@ function isSuppressedRecord(event: CanonicalEvent): boolean {
     if (r.kind === 'fileRead' && (r.suppressed || isSensitivePath(r.path))) return true;
     if (r.kind === 'command' && r.outputExcerpt.startsWith('[contents suppressed')) return true;
     if (r.kind === 'generic' && r.excerpt?.startsWith('[contents suppressed')) return true;
-    // The record of a command also holds the lines that it changed.
-    const changes =
-      r.kind === 'fileChanges' ? r.changes : r.kind === 'command' ? r.changed?.files : undefined;
-    return (changes ?? []).some(
+    if (r.kind !== 'fileChanges') return false;
+    return r.changes.some(
       (c) => isSensitivePath(c.path) || (c.movedFrom !== undefined && isSensitivePath(c.movedFrom)),
     );
   }
@@ -242,10 +240,12 @@ function isSuppressedRecord(event: CanonicalEvent): boolean {
 
 /** An adapter stores a request up to this length whole. */
 const WHOLE_REQUEST = 5_000;
+/** One of these stands in every record that can hold a request. */
+const REQUESTS = ['"user"', '"user_message"', '"queued_command"'];
 /** So much of the begin or of the end has to be the same in a request of the same turn. */
 const SAME_LETTERS = 200;
 /** A program can write a request down a moment before its hook has arrived, and not much earlier. */
-const BEFORE_HOOK_MS = 10_000;
+const BEFORE_HOOK_MS = 5_000;
 
 /** A record with its place, as it stood there when it was found. */
 interface FoundRecord {
@@ -259,7 +259,8 @@ interface FoundRecord {
  * once, without its line, and a long one without its middle. The record of the program has all of
  * it: it is known by its turn, and by how it begins and ends. Where a program names no turn in the
  * record, the same words nearest in time are taken, and none of an earlier request: that one can
- * differ in the part that the stored request lacks.
+ * differ in the part that the stored request lacks. For the same reason a request whose hook named
+ * no turn is not looked for among records that name theirs.
  */
 export async function findRequest(
   event: StoredEvent,
@@ -272,9 +273,10 @@ export async function findRequest(
   let nearest: (FoundRecord & { away: number }) | undefined;
   for (const path of paths)
     for await (const { line, bytes } of longLines(path)) {
-      // Most of a file is what tools gave back, and that is never parsed here. In a request that
-      // quotes these names a backslash stands before the quotation marks.
-      if (!bytes.includes('"user') || bytes.includes('"toolUseResult"')) continue;
+      // Most of a file is what the agent wrote and what tools gave back. That is not parsed here. In
+      // a request that quotes these names a backslash stands before the quotation marks.
+      if (!REQUESTS.some((name) => bytes.includes(name)) || bytes.includes('"toolUseResult"'))
+        continue;
       const source = { ...event.source, ref: { path, line } };
       const record = bytes.toString('utf8');
       for (const read of eventsIn({ ...event, source }, record)) {

@@ -86,16 +86,18 @@ describe('the record of a long request that a hook delivered', () => {
     expect(event).toMatchObject({ promptTruncated: true });
     expect(event.source.ref?.line).toBeUndefined();
     // Longer than what is read of a file at once, so a line begins in one part and ends in another.
+    const answered = { type: 'assistant', userType: 'external', message: { role: 'assistant' } };
     const path = file('s.jsonl', [
       claude('Short', 'p0'),
       printed(150_000),
+      JSON.stringify({ ...answered, text: 'x'.repeat(9_000) }),
       '',
       claude(asked, 'p2', 1),
       claude(asked, 'p1', 60),
       claude(asked, 'p3', 0),
     ]);
     const read = vi.fn(eventsIn);
-    expect(await findRequest(event, [path], read)).toMatchObject({ path, line: 4 });
+    expect(await findRequest(event, [path], read)).toMatchObject({ path, line: 5 });
     expect(read).toHaveBeenCalledTimes(2);
   });
 
@@ -124,7 +126,7 @@ describe('the record of a long request that a hook delivered', () => {
     expect(hooked('claude-code', first)).toMatchObject({ prompt: requestOf(event) });
     const path = file('s.jsonl', [claude(first, 'p1', -2)]);
     expect(await findRequest(event, [path], eventsIn)).toBeUndefined();
-    const rollout = file('rollout.jsonl', [codex(first, -2)]);
+    const rollout = file('rollout.jsonl', [codex(first, -0.1)]);
     expect(await findRequest(hooked('codex', second), [rollout], eventsIn)).toBeUndefined();
     // The program can write it a moment before the hook has arrived.
     const own = file('own.jsonl', [codex(first, -2), codex(second, -0.05)]);
