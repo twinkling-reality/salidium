@@ -20,6 +20,8 @@ type Step =
       completedWith?: number;
       /** What a hook of Codex reported before that, which knows no exit code. */
       hook?: true;
+      /** A hook of Claude Code told the same before its transcript did. */
+      twice?: true;
       stopped?: 'interrupted' | 'timedOut';
       refused?: true;
       /** The files the agent's own tool recorded, by their names in the project. */
@@ -83,6 +85,11 @@ function view(...steps: Step[]) {
             }
           : {}),
       };
+      if (step.twice) {
+        const first = b.toolCompleted(id, 'Bash', result, Boolean(code));
+        const source = { provider: 'claude-code' as const, channel: 'hook' as const };
+        events.push({ ...first, id: `${first.id}:hook`, source });
+      }
       events.push(b.toolCompleted(id, 'Bash', result, Boolean(code)));
     }
   });
@@ -953,6 +960,39 @@ describe('files the tool of the agent recorded for a command', () => {
     const seen = view({ edit: 'a.ts' }, { run: 'git merge main', recorded: ['b.ts', 'c.ts'] });
     expect(paths(seen)).toEqual(['a.ts']);
     expect(seen.changes.unread?.text).toContain('git merge');
+  });
+
+  const SED = "sed -i '' s/x/y/ src/a.ts";
+  const A = { recorded: ['src/a.ts'] };
+  const TWICE: Array<[string, Extract<Step, { run: string }>]> = [
+    ['one file', { run: SED, ...A }],
+    ['a check after it', { run: `${SED} && npx vitest run`, prints: PASS, ...A }],
+    ['a check before it', { run: `npx vitest run && ${SED}`, prints: PASS, ...A }],
+    ['a check that failed', { run: `${SED}; npx vitest run | tail -9`, prints: FAIL, ...A }],
+    ['no word about it', { run: 'python3 gen.py', recorded: ['src/a.ts', 'src/b.ts'] }],
+    ['a moved file', { run: 'git mv src/a.ts src/b.ts', recorded: ['src/a.ts', 'src/b.ts'] }],
+    ['a file outside of the project', { run: `${SED}; rm /work/other.ts`, ...A }],
+    [
+      'a removal that is left open beside a list that is cut',
+      { run: `${SED}; rm src/old.ts | cat`, ...A, changed: { complete: undefined, more: 2 } },
+    ],
+    ['other commands beside it', { run: 'npm run build', ...A, changed: { shared: true } }],
+  ];
+  it.each(TWICE)('count once when a hook told them before the transcript: %s', (_, step) => {
+    const seen = (twice?: true) => {
+      const { changes, story } = view(
+        { edit: 'src/a.ts' },
+        { edit: 'src/old.ts' },
+        { ...step, twice },
+      );
+      return {
+        story,
+        glance: changes.glance,
+        unread: changes.unread?.text,
+        files: changes.files.map(({ lastChangedAt, lastChangeSeq, ...file }) => file),
+      };
+    };
+    expect(seen(true)).toEqual(seen());
   });
 
   it('are counted without lines when other commands ran at the same time', () => {
