@@ -2071,8 +2071,9 @@ function leavesQuoteOpen(line: string): boolean {
  * name to missing it.
  */
 export function isCredentialDumpCommand(command: string): boolean {
-  // A command that could not be read is stored as this mark, and may have printed anything.
-  if (command === SUPPRESSED) return true;
+  // A command that could not be read is stored as this mark, also as one of several, and may have
+  // printed anything.
+  if (command.split(' && ').includes(SUPPRESSED)) return true;
   try {
     return withinSteps(command.length, () => printsCredentials(command));
   } catch {

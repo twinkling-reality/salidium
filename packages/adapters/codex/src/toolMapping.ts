@@ -287,16 +287,6 @@ const EXEC_CALL = /tools\.exec_command\s*\(\s*\{([\s\S]*?)\}\s*\)/g;
 const CMD_LITERAL =
   /(?:\bcmd|"cmd"|'cmd')\s*:\s*("(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|`(?:[^`\\]|\\[\s\S])*`)/;
 
-/** Whether a script only begins its command with a text, or fills in a part of it. */
-export function putsCommandTogether(script: string): boolean {
-  return [...script.matchAll(EXEC_CALL)].some(([, args = '']) => {
-    const found = CMD_LITERAL.exec(args);
-    if (!found) return false;
-    const after = args.slice(found.index + found[0].length);
-    return /^`[\s\S]*\$\{/.test(found[1] ?? '') || /^\s*[+.]/.test(after);
-  });
-}
-
 /** Best-effort extraction of shell commands from a code-mode JS cell. */
 export function extractCodeCellCommands(script: string): string[] {
   const out: string[] = [];
@@ -313,7 +303,10 @@ export function extractCodeCellCommands(script: string): string[] {
  * command from parts: `const file = ".env"`. For the rules about sensitive files only.
  */
 export function codeCellTexts(script: string): string[] {
-  return [...new Set([...extractCodeCellCommands(script), ...scriptTexts(script)])];
+  const texts = new Set([...extractCodeCellCommands(script), ...scriptTexts(script)]);
+  // Code in a gap of a template would be read as a part of the command, and hide what follows it.
+  for (const text of [...texts]) texts.add(text.replace(/\$\{(?:[^{}]|\{[^{}]*\})*\}/g, '_'));
+  return [...texts];
 }
 
 /** Paths named in an apply_patch payload ("*** Update File: path", "*** Add File:", "*** Delete File:"). */

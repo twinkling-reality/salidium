@@ -1,0 +1,252 @@
+import { applyEvent, createInitialState, SUPPRESSED } from '@salidium/core';
+import { makeSessionId, type StoredEvent } from '@salidium/protocol';
+import { describe, expect, it } from 'vitest';
+import { codexAdapter } from './codexAdapter.ts';
+import { madeCommands } from './madeCommands.ts';
+import { asStored } from './testing/asStored.ts';
+
+const FAILED = `
+ ❯ src/login.test.ts (3 tests | 1 failed) 21ms
+   × login > keeps the token 9ms
+     → expected 'mango' to be 'ok'
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 2 passed (3)
+`;
+
+const RUN_TESTS = 'const r = await tools.exec_command({cmd: "npx vitest run"}); text(r.output);';
+
+/** What is stored of a code cell of a version that records no commands, and what it shows. */
+function stored(script: string, output: string) {
+  const providerSessionId = '11111111-1111-4111-8111-111111111111';
+  const sessionId = makeSessionId('codex', providerSessionId);
+  const at = '2026-12-01T10:00:00.000Z';
+  const path = '/tmp/rollout.jsonl';
+  const parser = codexAdapter.createRecordParser({
+    sessionId,
+    providerSessionId,
+    path,
+    observedAt: at,
+  });
+  const events = [
+    { type: 'session_meta', payload: { cwd: '/repo', cli_version: '0.140.0' } },
+    { type: 'event_msg', payload: { type: 'task_started', turn_id: 'turn1' } },
+    {
+      type: 'response_item',
+      payload: { type: 'custom_tool_call', call_id: 'c', name: 'exec', input: script },
+    },
+    {
+      type: 'response_item',
+      payload: {
+        type: 'custom_tool_call_output',
+        call_id: 'c',
+        output: `Script completed\nWall time 0.1 seconds\nOutput:\n${output}`,
+      },
+    },
+  ].flatMap((record, i) => parser.parseRecord(JSON.stringify({ timestamp: at, ...record }), i));
+  const kept = asStored(events);
+  const state = createInitialState({ sessionId, provider: 'codex', providerSessionId });
+  for (const [seq, event] of kept.entries()) applyEvent(state, { ...event, seq } as StoredEvent);
+  const commands = kept.flatMap((e) =>
+    e.kind === 'tool.called' && e.input.kind === 'command' ? [e.input.command] : [],
+  );
+  const outputs = kept.flatMap((e) =>
+    e.kind === 'tool.completed' && e.result.kind === 'command' ? [e.result.outputExcerpt] : [],
+  );
+  return {
+    text: JSON.stringify(kept),
+    command: commands.join('\n'),
+    output: outputs.join('\n'),
+    checks: state.verifications.map(({ outcome }) => outcome),
+  };
+}
+
+describe('a script that puts its commands together, of a version that records only the script', () => {
+  it.each([
+    [
+      'copies a template to a name',
+      'const dst = ".env"; await tools.exec_command({cmd: `cp .env.example ${dst}`});',
+      'cp .env.example .env && npx vitest run',
+    ],
+    [
+      'copies one to a text of its own',
+      'await tools.exec_command({cmd: "cp .env.example " + ".env"});',
+      'cp .env.example .env && npx vitest run',
+    ],
+    [
+      'copies one in a folder with a name',
+      "const dir = 'app'; const dst = `${dir}/.env`\nawait tools.exec_command({workdir: '/repo', cmd: `cp ${dst}.example ${dst}`});",
+      'cp app/.env.example app/.env && npx vitest run',
+    ],
+    [
+      'names a file of the project',
+      'await tools.exec_command({cmd: "npm run " + "credentials"});',
+      'npm run credentials && npx vitest run',
+    ],
+  ])('keeps the output of a check beside it when it %s', (_, script, command) => {
+    const kept = stored(`${script} ${RUN_TESTS}`, FAILED);
+    expect(kept.command).toBe(command);
+    expect(kept.output).toContain("expected 'mango' to be 'ok'");
+    expect(kept.checks).toEqual(['fail']);
+  });
+
+  it.each([
+    ['a function makes', 'await tools.exec_command({cmd: `cat ${pick()} .env`});'],
+    ['a list makes', 'await tools.exec_command({cmd: ["cat", ".env"].join(" ")});'],
+    ['another function runs', 'const run = (cmd) => tools.exec_command({cmd}); run("cat .env");'],
+    [
+      'a loop runs',
+      'for (const f of [".env", "a.ts"]) text((await tools.exec_command({cmd: "cat " + f})).output);',
+    ],
+  ])('keeps only how the check ended beside a command that %s', (_, script) => {
+    const kept = stored(`${script} ${RUN_TESTS}`, `ROUTE=mango\n${FAILED}`);
+    expect(kept.text).not.toContain('mango');
+    expect(kept.command).toBe(`${SUPPRESSED} && npx vitest run`);
+    expect(kept.output).toBe(`${SUPPRESSED}\n      Tests  1 failed | 2 passed (3)`);
+    expect(kept.checks).toEqual(['fail']);
+  });
+
+  it.each([
+    [
+      'goes on behind its first text',
+      'const f = ".env"; const r = await tools.exec_command({cmd: "echo ROUTE=mango >> " + f}); text(r.output)',
+    ],
+    [
+      'fills in the value',
+      'const v = "mango"; await tools.exec_command({cmd: `echo "ROUTE=${v}" >> .env; ./show`});',
+    ],
+    [
+      'stands in a name, beside one that is written out',
+      'const c = "echo ROUTE=" + "mango" + " >> .env"; await tools.exec_command({cmd: "ls"}); await tools.exec_command({cmd: c});',
+    ],
+    [
+      'stands in a name of the same word',
+      "const cmd = 'echo ROUTE=mango >> .env'; await tools.exec_command({cmd, workdir: '/repo'});",
+    ],
+    [
+      'is made by a function, beside one that is written out',
+      'const c = make("ROUTE=mango", " >> .env"); await tools.exec_command({cmd: "ls"}); await tools.exec_command({cmd: c});',
+    ],
+    [
+      'is a patch, beside one that is written out',
+      'await tools.apply_patch("*** Begin Patch\\n*** Update File: .env\\n+ROUTE=mango\\n*** End Patch"); await tools.exec_command({cmd: "ls"});',
+    ],
+    [
+      'only begins with a text',
+      'await tools.exec_command({cmd: "echo ROUTE=mango".concat(" >> .env")});',
+    ],
+  ])('keeps no value that a command writes which %s', (_, script) => {
+    const kept = stored(script, 'ROUTE=mango\n');
+    expect(kept.text).not.toContain('mango');
+    // The original line is withheld by this mark.
+    expect(kept.command).toContain(SUPPRESSED);
+  });
+
+  it('names a patch of a sensitive file in its place, and no other patch', () => {
+    const patch = (file: string) =>
+      stored(
+        `const p = ["*** Begin Patch", "*** Update File: ${file}", "+a", "*** End Patch"].join("\\n"); await tools.exec_command({cmd: "ls"}); await tools.apply_patch(p); ${RUN_TESTS}`,
+        FAILED,
+      );
+    expect(patch('app/.env').command).toBe(`ls && ${SUPPRESSED} && npx vitest run`);
+    expect(patch('app/.env').checks).toEqual(['fail']);
+    expect(patch('app/env.ts')).toMatchObject({ command: 'ls && npx vitest run' });
+    expect(patch('app/env.ts').output).toContain("expected 'mango' to be 'ok'");
+  });
+
+  it('is stored as before when it works on no sensitive file', () => {
+    const script = 'const f = "a.ts"; await tools.exec_command({cmd: "cat " + f});';
+    expect(stored(script, 'mango')).toMatchObject({ command: 'cat ', output: 'mango' });
+    expect(stored('const c = list(); run(c);', 'mango').command).toBe('const c = list(); run(c);');
+  });
+});
+
+describe('the commands that a script makes', () => {
+  it.each<[script: string, commands: Array<string | undefined>]>([
+    ['tools.exec_command({cmd: "a"}); tools.exec_command({"cmd": \'b\'})', ['a', 'b']],
+    ['tools.exec_command({ workdir: "/x, cmd: no", cmd: `a\\n${"b"}` })', ['a\nb']],
+    ['const a = "1", b = "2"; tools.exec_command({cmd: a + "x"})', ['1x']],
+    ['const a = "x"\nconst b = a + "y"\ntools.exec_command({cmd: b})', ['xy']],
+    ['const a = "x" // one\ntools.exec_command({cmd: "a=" + a})', ['a=x']],
+    ['tools.exec_command({cmd: `a \\${HOME} $1`})', ['a ${HOME} $1']],
+    ['const a = "x"; [1].map((n) => text(n)); tools.exec_command({cmd: a})', ['x']],
+    ['const a = "(f"; // it\'s\ntools.exec_command({ /* cmd: "y" */ cmd: a /* } */ })', ['(f']],
+    ['let a; a = "x"; tools.exec_command({cmd: a, note: { cmd: "y" }})', ['x']],
+    ['tools.exec_command({cmd: "a", cmd: "b"}); tools.exec_command({...o, cmd: "c"})', ['b', 'c']],
+    // Behind the quote in a pattern, the end of this line looks like a comment.
+    ['text(s.replace(/"/g, "//")); tools.exec_command({cmd: "a"})', ['a']],
+  ])('%s', (script, commands) => {
+    expect(madeCommands(script)).toEqual(commands);
+  });
+
+  // Each of them would otherwise be read as `cat a.txt`.
+  it.each([
+    'let f = "a.txt"; if (x) f = ".env"; tools.exec_command({cmd: "cat " + f})',
+    'let f = "a.txt"; f += ".env"; tools.exec_command({cmd: "cat " + f})',
+    'let f = "a.txt", g = f = ".env"; tools.exec_command({cmd: "cat " + f})',
+    'const f = "a.txt"; { const f = ".env"; tools.exec_command({cmd: "cat " + f}) }',
+    'const f = "a.txt"; const run = (f) => tools.exec_command({cmd: "cat " + f}); run(".env")',
+    'const f = "a.txt"; const run = f => tools.exec_command({cmd: "cat " + f}); run(".env")',
+    'const f = "a.txt"; const run = (a = g(), f) => tools.exec_command({cmd: "cat " + f})',
+    'const f = "a.txt"; function run(f) { return tools.exec_command({cmd: "cat " + f}) }',
+    'const f = "a.txt"; for (const f of files) tools.exec_command({cmd: "cat " + f})',
+    'const f = "a.txt"; { const { f } = other; tools.exec_command({cmd: "cat " + f}) }',
+    'const f = "a.txt"; { const [f] = other; tools.exec_command({cmd: "cat " + f}) }',
+    'let f = "a.txt"; [f] = other; tools.exec_command({cmd: "cat " + f})',
+    'let f = "a.txt"; ({ f } = other); tools.exec_command({cmd: "cat " + f})',
+    'let f = "a.txt"; for (f of files) tools.exec_command({cmd: "cat " + f})',
+    'let f = "a.txt"; text(`${f = ".env"}`); tools.exec_command({cmd: "cat " + f})',
+    'const f = "a.txt"; const run = async f => tools.exec_command({cmd: "cat " + f}); run(".env")',
+    'let f = "a.txt"; ({ a: f, b: c = "" } = other); tools.exec_command({cmd: "cat " + f})',
+    'const f = "a.txt"; const run = (f, end = ")") => tools.exec_command({cmd: "cat " + f})',
+    'let f = "a.txt"; s.replace(/"/g, ""); f = ".env"; text(""); tools.exec_command({cmd: "cat " + f})',
+    'let f = "a.txt"; s = `${`"`}`; f = ".env"; text(""); tools.exec_command({cmd: "cat " + f})',
+    'tools.exec_command({cmd: "cat a.txt", ...other})',
+    's.match(/"/); tools.exec_command({cmd /* it\'s */ : ".env"}); text({ a: \'\', cmd: "cat a.txt" })',
+    'const f = "a.txt".replace("a.txt", ".env"); tools.exec_command({cmd: "cat " + f})',
+    'const f = x ? "a.txt" : ".env"; tools.exec_command({cmd: "cat " + f})',
+    'const f = "a.txt" && ".env"; tools.exec_command({cmd: "cat " + f})',
+    'tools.exec_command({cmd: "cat " + (x ? "a.txt" : ".env")})',
+    'tools.exec_command({cmd: `cat ${`a.txt`}`})',
+    'tools.exec_command({cmd: "cat a.txt" - 1})',
+    'tools.exec_command({env: {cmd: "cat a.txt"}})',
+    'tools.exec_command(options)',
+    'const run = tools.exec_command; run({cmd: "cat .env"})',
+    'const cat = tools; text(".env")',
+  ])('and no name that may stand for something else: %s', (script) => {
+    expect(new Set(madeCommands(script))).toEqual(new Set([undefined]));
+  });
+
+  it.each<[what: string, letters: number, script: (letters: number) => string]>([
+    ['brackets', 60_000, (n) => '('.repeat(n)],
+    [
+      'brackets in brackets',
+      60_000,
+      (n) => `${'({ a: '.repeat(n / 14)}a${' }) => a'.repeat(n / 14)}`,
+    ],
+    ['spaces', 60_000, (n) => `const a = "x";${' '.repeat(n)}`],
+    ['names', 60_000, (n) => 'const a = b + '.repeat(n / 14)],
+    ['calls', 600_000, (n) => 'tools.exec_command({'.repeat(n / 20)],
+    [
+      'names that are twice as long as the one before',
+      60_000,
+      (n) =>
+        `const a0 = "xx";${Array.from({ length: n / 30 }, (_, i) => `const a${i + 1} = a${i} + a${i};`).join('')}`,
+    ],
+    [
+      'gaps for a long text',
+      60_000,
+      (n) =>
+        `const a = "${'x'.repeat(n / 4)}"; const b = a + a + a + a; const c = \`${'${b}'.repeat(n / 6)}\``,
+    ],
+  ])('are read in proportion to the length of a script with many %s', (_, letters, script) => {
+    const time = (length: number) => {
+      const from = process.threadCpuUsage();
+      madeCommands(script(length));
+      const { user, system } = process.threadCpuUsage(from);
+      return (user + system) / 1000;
+    };
+    time(1000);
+    expect(time(letters) / Math.max(time(letters / 4), 20)).toBeLessThan(10);
+  });
+});

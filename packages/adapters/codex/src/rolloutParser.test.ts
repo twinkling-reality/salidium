@@ -12,6 +12,7 @@ import { describe, expect, it } from 'vitest';
 import { codexAdapter } from './codexAdapter.ts';
 import { parseCodexHookPayload } from './hookPayloads.ts';
 import { writesCommandItems } from './rolloutParser.ts';
+import { asStored } from './testing/asStored.ts';
 import { buildSyntheticRollout } from './testing/syntheticRollout.ts';
 import {
   codeCellTexts,
@@ -1426,6 +1427,12 @@ describe('the texts of a script, for the rules about sensitive files', () => {
     expect(codeCellTexts(script)).toContain('cat .env');
   });
 
+  it('are also read with one word for each gap of a template', () => {
+    expect(codeCellTexts('const c = `cat ${pick((a) => { return a })} .env`')).toContain(
+      'cat _ .env',
+    );
+  });
+
   it('are read in time proportional to a text that never ends', () => {
     const from = performance.now();
     codeCellTexts(`${'\\`'.repeat(100_000)}\``);
@@ -1528,15 +1535,11 @@ describe('a code cell that may print what a command on a sensitive file printed'
   ])(
     'keeps neither text nor output where an older version put it together with %s',
     (_, script) => {
-      const kept = JSON.stringify(
-        read([cell('old', script), printed('old', 'REGION=mango')], '0.140.0'),
-      );
-      expect(kept).not.toContain('mango');
-      expect(JSON.stringify(read([cell('old', script)], '0.140.0'))).toContain('tool.called');
-      const harmless = script.replace('.env', 'notes.md');
-      expect(
-        JSON.stringify(read([cell('new', harmless), printed('new', 'REGION=mango')], '0.140.0')),
-      ).toContain('REGION=mango');
+      const kept = (made: string) =>
+        asStored(read([cell('old', made), printed('old', 'REGION=mango')], '0.140.0'));
+      expect(JSON.stringify(kept(script))).not.toContain('mango');
+      expect(kept(script).map(({ kind }) => kind)).toContain('tool.called');
+      expect(JSON.stringify(kept(script.replace('.env', 'notes.md')))).toContain('REGION=mango');
     },
   );
 

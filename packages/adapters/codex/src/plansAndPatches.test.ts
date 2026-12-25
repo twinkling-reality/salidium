@@ -3,6 +3,7 @@ import { type CanonicalEvent, makeSessionId, type StoredEvent } from '@salidium/
 import { describe, expect, it } from 'vitest';
 import { codexAdapter } from './codexAdapter.ts';
 import { parseCodexHookPayload } from './hookPayloads.ts';
+import { asStored } from './testing/asStored.ts';
 import { extractCodeCellPlanUpdates } from './toolMapping.ts';
 
 const THREAD = '01a00001-0000-7000-8000-000000000009';
@@ -313,15 +314,17 @@ describe('a session that hooks and the rollout both report', () => {
 
 describe('a code cell of a version that names no commands', () => {
   const stored = (script: string, printed: string) =>
-    parse([
-      custom('c1', 'exec', script),
-      output('c1', `Script running with cell ID 7\nWall time 1 seconds\nOutput:\n${printed}`),
-      [
-        'response_item',
-        { type: 'function_call', call_id: 'w', name: 'wait', arguments: '{"cell_id":"7"}' },
-      ],
-      ['response_item', { type: 'function_call_output', call_id: 'w', output: DONE + printed }],
-    ]);
+    asStored(
+      parse([
+        custom('c1', 'exec', script),
+        output('c1', `Script running with cell ID 7\nWall time 1 seconds\nOutput:\n${printed}`),
+        [
+          'response_item',
+          { type: 'function_call', call_id: 'w', name: 'wait', arguments: '{"cell_id":"7"}' },
+        ],
+        ['response_item', { type: 'function_call_output', call_id: 'w', output: DONE + printed }],
+      ]),
+    );
   const script = (file: string) =>
     [
       'const title = "MANGO";',

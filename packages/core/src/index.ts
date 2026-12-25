@@ -85,7 +85,12 @@ export type { RedactionContext } from './redaction/redactEvent.ts';
 export { redactEvent } from './redaction/redactEvent.ts';
 export type { RedactionFinding, RedactionResult, Redactor } from './redaction/redactText.ts';
 export { createRedactor, redactAlways, shannonEntropy } from './redaction/redactText.ts';
-export { literalValue, scriptTexts, TEXT_LITERAL } from './redaction/scriptTexts.ts';
+export {
+  literalValue,
+  scriptTexts,
+  TEXT_LITERAL,
+  withoutComments,
+} from './redaction/scriptTexts.ts';
 export {
   isCredentialDumpCommand,
   isRefusedRead,

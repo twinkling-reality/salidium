@@ -26,6 +26,7 @@ import {
   makeEventId,
   type ToolInput,
 } from '@salidium/protocol';
+import { madeCommands } from './madeCommands.ts';
 import {
   codeCellPoll,
   codeCellTexts,
@@ -38,7 +39,6 @@ import {
   parseShellFunctionArgs,
   patchPaths,
   polledHandles,
-  putsCommandTogether,
   type RunningHandle,
   runningHandleFromArgs,
   runningHandleKey,
@@ -149,8 +149,6 @@ export class CodexRolloutParser implements RecordParser {
    * older rollouts.
    */
   private itemBased = false;
-  /** Code cells stored as commands whose script works on a sensitive file. */
-  private readonly withheldCells = new Set<string>();
 
   constructor(ctx: RecordParserContext) {
     this.ctx = ctx;
@@ -597,10 +595,10 @@ export class CodexRolloutParser implements RecordParser {
             });
             return [];
           }
-          const cmds = extractCodeCellCommands(input);
-          if (this.itemBased) return this.codeCellCalled(callId, input, cmds, plans, base);
+          const written = extractCodeCellCommands(input);
+          if (this.itemBased) return this.codeCellCalled(callId, input, written, plans, base);
           if (
-            cmds.length === 0 &&
+            written.length === 0 &&
             updates.length > 0 &&
             !/tools\s*\.\s*(?:write_stdin|wait|apply_patch)\s*\(/.test(input)
           ) {
@@ -612,24 +610,24 @@ export class CodexRolloutParser implements RecordParser {
             });
             return [];
           }
-          // A script can put a value into a name first and build its command from that.
-          const isWithheld =
-            (cmds.length === 0 || putsCommandTogether(input)) &&
-            touchesSensitiveText(codeCellTexts(input));
-          if (isWithheld) this.withheldCells.add(callId);
-          // The mark says that a file may have changed, and the original line is withheld by it.
-          const command = cmds.length
-            ? cmds.join(' && ')
-            : isWithheld
-              ? SUPPRESSED
-              : (input.trim().split('\n')[0] ?? 'code cell');
+          // A script can put a command together. One that works on a sensitive file is judged by what
+          // it makes. The mark stands for a command that nobody can tell: it says that a file may have
+          // changed, and by it the output and the original line are withheld.
+          const made = madeCommands(input);
+          const isMade =
+            made.length !== written.length || made.some((one, i) => one !== written[i]);
+          const cmds =
+            isMade && touchesSensitiveText(codeCellTexts(input))
+              ? made.map((one) => one ?? SUPPRESSED)
+              : written;
+          const [first] = cmds.filter((one) => one !== SUPPRESSED);
           const call: ToolInput = {
             kind: 'command',
-            command,
+            command: cmds.join(' && ') || (input.trim().split('\n')[0] ?? 'code cell'),
             description:
               cmds.length > 1
                 ? `Code cell with ${cmds.length} commands`
-                : cmds.length === 0
+                : first === undefined
                   ? 'Code cell'
                   : undefined,
           };
@@ -640,9 +638,10 @@ export class CodexRolloutParser implements RecordParser {
             ...plans,
           });
           if (cmds.length) this.openCells.set(callId, { commands: cmds, exits: new Map() });
-          const title = cmds.length
-            ? `Run: ${excerpt(cmds[0] ?? '', 120, 0).text}${cmds.length > 1 ? ` (+${cmds.length - 1} more)` : ''}`
-            : 'Code cell';
+          const title =
+            first === undefined
+              ? 'Code cell'
+              : `Run: ${excerpt(first, 120, 0).text}${cmds.length > 1 ? ` (+${cmds.length - 1} more)` : ''}`;
           return [
             {
               ...base(makeEventId(sid, 'tool', callId, 'call')),
@@ -1295,7 +1294,7 @@ export class CodexRolloutParser implements RecordParser {
       result: {
         kind: 'command',
         exit: parsed.exit,
-        outputExcerpt: this.withheldCells.has(callId) ? SUPPRESSED : ex.text,
+        outputExcerpt: ex.text,
         outputChars: parsed.body.length,
         truncated: ex.truncated || parsed.truncated,
       },

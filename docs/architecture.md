@@ -446,6 +446,13 @@ withheld. Nothing is run, so a text that cannot be followed, or whose file is no
 as well. The types of TypeScript are left out for this. In a script of Ruby, Perl or PHP that writes the file no text is followed, and all of them
 are withheld. `packages/core/src/redaction/oneWriteInScript.test.ts` asks this of made-up scripts.
 
+Versions of Codex before 0.149 record the script of a code cell and none of its commands. A script can
+put a command together, so in one that works on a sensitive file the texts, and the names that are given
+a value once, are joined first (`packages/adapters/codex/src/madeCommands.ts`), and what comes out is
+judged like any command. A command that cannot be finished in this way, and a patch, count as one that
+nobody can read: of the output only the lines that say how a step ended stay, and the original record is
+withheld.
+
 A command nested so deep that reading it fails, or one that a rule cannot read for another reason, is
 stored as a step without its text and without its output. The steps beside it stay.
 
