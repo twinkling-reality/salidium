@@ -237,7 +237,9 @@ the last 14 days.
 **Search all sessions** covers every stored session. It looks in names, projects, requests, answers,
 steps, commands, their results, file names and changed lines. For this, Salidium keeps up to 60 KB of text
 for each session in its store, about 65 MB for 1,000 long sessions. The text is made from what is stored
-already and is erased with the session. The search cannot be turned off.
+already and is erased with the session. The search cannot be turned off. Only part of a very long session
+can be searched, and the newest entries of any session may not be searchable yet. The page says how many
+sessions were searched only in part. On the page of a session, `Enter` shows the results in the list.
 
 **Archive** removes a session from the list and deletes nothing. The session returns when new activity
 is recorded. Archived sessions stand at the end of the list, where you can restore them.

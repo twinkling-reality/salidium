@@ -97,6 +97,7 @@ export const REFERENCE_PAGES: RawPage[] = [
         ["Overview", "Whether Salidium collects, what waits to be read, and the size of the store."],
         ["Storage breakdown", "Choose Analyze storage to see what uses the space, by project. Compact gives freed space back to the disk. Clear history deletes every session after a question."],
         ["Collection & agents", "Pause collection, and connect or disconnect Claude Code and Codex."],
+        ["Background service", "The process, its address, the folder of your data, and the command that starts Salidium at login."],
         ["Alerts", "What needs a look, such as a store over its limit. Put one aside and it stays away until it is over."],
         ["Retention & alerts", "How long sessions are kept, when to warn, and which agents are read."],
         ["Collection gaps", "Times in which something was not recorded, and why."],
