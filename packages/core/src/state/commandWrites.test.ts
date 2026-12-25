@@ -482,6 +482,12 @@ describe('a file of the session that a command moves or removes', () => {
       1,
       'open',
     ],
+    // A later step may have made the file again.
+    [`${REMOVE} && npm run gen`, '', 0, 'open'],
+    [`git rm -q ${TOTAL}; git reset --hard; ls`, 'src', 0, 'open'],
+    [`${REMOVE} && npm run build`, '', 0, 'gone'],
+    [`npm run gen && ${REMOVE}`, '', 0, 'gone'],
+    [`git mv ${TOTAL} src/sum.ts && npm run gen`, '', 0, 'gone'],
     // `rm` can stand for `rm -i`, which asks, and nobody answers.
     [`${REMOVE}; ls`, `remove ${TOTAL}? src`, 0, 'open'],
     [`yes | rm -i ${TOTAL}; ls`, `remove ${TOTAL}? src`, 0, 'open'],

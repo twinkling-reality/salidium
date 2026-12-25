@@ -117,6 +117,14 @@ export function applyCommandWrites(
     );
   named = named.filter((write) => !isTaken(write));
   let open = (writes?.unread ?? []).filter(ran).filter(mayWrite);
+  // A step behind it may have made the file again, as an install does with its lock file.
+  const makes = (a.writes?.unread ?? []).filter(mayWrite);
+  for (const write of named) {
+    const mayUndo = ({ what }: UnreadWrite) =>
+      write.movedFrom ? BY_GIT.test(what) : write.change === 'delete' && !MAKES_NOTHING.test(what);
+    if (write.did === 'yes' && makes.some((one) => one.place > write.place && mayUndo(one)))
+      write.did = 'open';
+  }
   named = named.flatMap((write) => {
     const inside = write.movedFrom ? insideOfFolder(state, write, changed) : [];
     if (inside.length > 0 || !mayBeFolder(write)) return inside.length > 0 ? inside : write;
@@ -450,6 +458,9 @@ function asLateAs(
   const places = [lastStep, ...alike.map(({ place }) => place)].filter((one) => one !== undefined);
   return places.length > 0 ? Math.max(...places) : undefined;
 }
+
+/** It changes or removes what is there, or writes into a folder of its own. */
+const MAKES_NOTHING = /\b(?:build|clean|delete|rm|sed|fix|write|format|fmt|lint)\b|^a command /;
 
 /** Work whose files are Git's and not the agent's. A patch is the agent's. */
 const BY_GIT = /^git (?!rm|restore|apply)/;
