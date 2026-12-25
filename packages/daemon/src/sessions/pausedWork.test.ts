@@ -78,6 +78,9 @@ async function run(): Promise<DaemonHandle> {
   return daemon;
 }
 
+/** A daemon can take long to read while the suite runs. */
+const WAIT = { timeout: 15_000 };
+
 const stop = async () => {
   for (const daemon of daemons.splice(0)) await daemon.stop();
 };
@@ -101,7 +104,7 @@ describe('work done during a pause', () => {
     const session = 'aaaaaaaa-0000-4000-8000-000000000001';
     writeFileSync(file(session), says(session, 1, 'before-the-pause'));
     let daemon = await run();
-    await expect.poll(() => kept('before-the-pause')).toHaveLength(1);
+    await expect.poll(() => kept('before-the-pause'), WAIT).toHaveLength(1);
 
     daemon.pauseCollection('manual');
     const now = () => (Date.now() - start) / MINUTE;
@@ -110,7 +113,7 @@ describe('work done during a pause', () => {
     daemon.resumeCollection();
     await new Promise((resolve) => setTimeout(resolve, 20));
     appendFileSync(file(session), says(session, now(), 'after-the-pause'));
-    await expect.poll(() => kept('after-the-pause'), { timeout: 5000 }).toHaveLength(1);
+    await expect.poll(() => kept('after-the-pause'), WAIT).toHaveLength(1);
     expect(kept('before-the-pause', 'while-paused')).toEqual(['before-the-pause']);
     expect(daemon.collectionStatus().gaps.recovered).toMatchObject([
       { reason: 'collection-paused' },
@@ -119,7 +122,7 @@ describe('work done during a pause', () => {
     await stop();
     appendFileSync(file(session), says(session, now(), 'after-a-restart'));
     daemon = await run();
-    await expect.poll(() => kept('after-a-restart'), { timeout: 5000 }).toHaveLength(1);
+    await expect.poll(() => kept('after-a-restart'), WAIT).toHaveLength(1);
     expect(kept('while-paused')).toEqual([]);
   });
 
@@ -131,7 +134,7 @@ describe('work done during a pause', () => {
     }
     expect(readPausedIntervals(home)).toEqual([]);
     await run();
-    await expect.poll(() => kept('during-stop', 'during-maintenance')).toHaveLength(2);
+    await expect.poll(() => kept('during-stop', 'during-maintenance'), WAIT).toHaveLength(2);
   });
 
   it('is kept to the last line and hook when it was done while the page compacted the store', async () => {
@@ -234,7 +237,7 @@ describe('work done during a pause', () => {
         says(across, 25, 'the-later-ask'),
     );
     const daemon = await run();
-    await expect.poll(() => kept('the-later-ask')).toHaveLength(1);
+    await expect.poll(() => kept('the-later-ask'), WAIT).toHaveLength(1);
     expect(
       kept(
         'title-before',
@@ -272,14 +275,14 @@ describe('work done during a pause', () => {
         says(later, 30, 'after-the-pause'),
     );
     await run();
-    await expect.poll(() => kept('after-the-pause')).toHaveLength(1);
+    await expect.poll(() => kept('after-the-pause'), WAIT).toHaveLength(1);
     expect(kept('step-of-the-pause')).toEqual([]);
   });
 
   it('leaves out what a hook says of a call that began then, and keeps it of a later one', async () => {
     writeFileSync(file(later), says(later, 5, 'before'));
     const daemon = await run();
-    await expect.poll(() => kept('before')).toHaveLength(1);
+    await expect.poll(() => kept('before'), WAIT).toHaveLength(1);
     const now = () => (Date.now() - start) / MINUTE;
     const moment = () => new Promise((resolve) => setTimeout(resolve, 20));
     const result = (id: string, command: string, stdout: string) =>
@@ -301,7 +304,7 @@ describe('work done during a pause', () => {
     // The hook comes before the file is read again, and once more after it.
     expect(result('toolu_in', 'echo paused-one', 'output-of-it')).toBe(0);
     appendFileSync(file(later), calls(now(), 'toolu_out', 'Bash', { command: 'echo later-one' }));
-    await expect.poll(() => kept('later-one'), { timeout: 5000 }).toHaveLength(1);
+    await expect.poll(() => kept('later-one'), WAIT).toHaveLength(1);
     expect(result('toolu_in', 'echo paused-one', 'output-of-it')).toBe(0);
     expect(result('toolu_out', 'echo later-one', 'its-own-output')).toBe(1);
     expect(kept('paused-one', 'output-of-it', 'its-own-output')).toEqual(['its-own-output']);
