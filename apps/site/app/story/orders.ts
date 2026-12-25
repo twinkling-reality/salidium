@@ -73,6 +73,8 @@ export function createOrders(scene: Scene) {
       if (wanted !== state.key && (!wanted || (twice !== null && motion.clock - twice > 0.8))) turn(wanted);
       else if (wanted !== state.key) motion.busy = true;
     }
+    // The page can open in the middle of this part, after a reload or a jump.
+    if (!orders.length) due ??= motion.clock + 0.3;
     if (due === null) return;
     motion.busy = true;
     if (motion.clock < due) return;
