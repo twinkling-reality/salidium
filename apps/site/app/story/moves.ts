@@ -5,8 +5,5 @@ export const MOVES = "(prefers-reduced-motion: no-preference) and (min-height: 4
 export const canMove = () =>
   "roundRect" in CanvasRenderingContext2D.prototype && CSS.supports("height", "1svh");
 
-/**
- * The same two questions while the page is read, so the track has its height before the first paint.
- * What stands in the track is shown two frames later. The first screen does not wait for it.
- */
-export const SAYS_IF_IT_MOVES = `if(matchMedia("${MOVES}").matches&&"roundRect"in CanvasRenderingContext2D.prototype&&CSS.supports("height","1svh")){const r=document.documentElement.dataset;r.motion="soon";requestAnimationFrame(()=>requestAnimationFrame(()=>{if(r.motion==="soon")r.motion="on"}))}`;
+/** The same two questions while the page is read, so the track has its height before the first paint. */
+export const SAYS_IF_IT_MOVES = `if(matchMedia("${MOVES}").matches&&"roundRect"in CanvasRenderingContext2D.prototype&&CSS.supports("height","1svh"))document.documentElement.dataset.motion="on"`;
