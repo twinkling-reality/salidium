@@ -331,8 +331,8 @@ base.describe('Session Q&A & Session <-> Engine Structural Loop (E2E + WCAG AA)'
       expect(await beyond('.session-content, .flow-label, .masthead-verdict')).toEqual([]);
     }
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.locator('#session-view-tab-system').click();
-    await page.locator(`[title$="${long}"]`).first().click();
+    await page.locator('#session-view-tab-brief').click();
+    await page.locator(`button[title$="${long}"]`).first().click();
     await expect(page.locator('.ev-popover-title')).toBeVisible();
     expect(await beyond('.ev-popover-title')).toEqual([]);
   });
