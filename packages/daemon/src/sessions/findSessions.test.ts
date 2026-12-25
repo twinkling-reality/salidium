@@ -605,7 +605,7 @@ describe('the home folder', () => {
     ran('login', '/srv/auth', { request: 'Let a user log in as mia' }),
     ran('server', `${HOME}/ops`, { request: 'Look at /home/deploy/app' }),
     ran('home', HOME, {}, `Empty ${HOME}/old`),
-    ran('elsewhere', '/srv/app', { answer: `See ${file}` }),
+    ran('elsewhere', '/srv/app', { answer: `See ${file} beside ${HOME}/` }),
     { ...ran('tree', '/tmp/one', {}), mainRoot: `${HOME}/dev/till` },
     { ...ran('link', '/tmp/two', {}), repoRoot: `${HOME}/dev/till` },
   ];
@@ -627,10 +627,43 @@ describe('the home folder', () => {
     [`[total.ts](${file}:3)`, ['shop']],
     [`${HOME}/dev/`, ['shop', 'notes', 'tree', 'link', 'elsewhere']],
     [`${HOME}/dev/notes/a.md`, ['notes']],
-    [`${HOME}/`, ['shop', 'notes', 'server', 'home', 'tree', 'link']],
+    [`${HOME}/`, ['shop', 'notes', 'server', 'home', 'tree', 'link', 'elsewhere']],
     ['/home/deploy/app', ['server']],
+    [`beside ${HOME}/`, ['elsewhere']],
   ])('is no hindrance when a path is typed in full: %s', async (typed, ids) => {
     expect(await found(typed)).toEqual(ids);
+  });
+
+  it('is no hindrance for any words of a text, wherever its session ran', async () => {
+    const random = numbers(5);
+    const one = (of: string[]): string => of[random(of.length)] ?? '';
+    const homes = [HOME, `${HOME}2`, '/home/deploy', 'C:\\Users\\mia', '/srv'];
+    const ends = ['/dev/shop', '/dev/shop/src/a.ts', '/a.ts:12', '', '/'];
+    const said = [
+      'look',
+      '(see',
+      'it)',
+      '"now"',
+      'user',
+      '&&',
+      'done.',
+      'mia',
+      '`ls`',
+      '[x](',
+      '*',
+    ];
+    for (let round = 0; round < 150; round += 1) {
+      const parts = Array.from({ length: 8 }, () =>
+        random(2) ? one(said) : `${one(homes)}${one(ends)}`,
+      );
+      const [cwd, text] = [`${one(homes)}/dev/shop`, parts.join(' ')];
+      const session = ran('one', cwd, random(2) ? { request: text } : { command: `echo ${text}` });
+      const from = random(parts.length);
+      const typed = parts.slice(from, from + 1 + random(4)).join(' ');
+      const { hits } = await find([ran('two', `${one(homes)}/dev/x`, {}), session], typed);
+      const ids = hits.map((hit) => hit.id);
+      expect(ids, `${typed} in ${text}, ran in ${cwd}`).toContain('one');
+    }
   });
 
   it('is no hindrance for a phrase', async () => {
@@ -645,7 +678,10 @@ describe('the home folder', () => {
   it('is shown in short', async () => {
     const texts = async (typed: string) =>
       (await find(made, typed)).hits.map((hit) => `${hit.in}: ${hit.text}`);
-    expect(await texts('dev/shop')).toEqual(['project: ~/dev/shop', `answer: See ${file}`]);
+    expect(await texts('dev/shop')).toEqual([
+      'project: ~/dev/shop',
+      `answer: See ${file} beside ${HOME}/`,
+    ]);
     expect((await texts('total.ts'))[0]).toBe('file: ~/dev/shop/src/total.ts');
     expect(await texts('read')).toEqual(['name: Read ~/dev/notes/a.md']);
     expect(await texts('deploy')).toEqual(['request: Look at /home/deploy/app']);
