@@ -294,9 +294,12 @@ export function SessionsBeside({ current, now }: { current: string; now: number 
       className="side is-open sp-beside"
       aria-label={LABELS.sessions}
       ref={list}
-      onScroll={({ currentTarget: { scrollTop } }) => {
+      onScroll={({ currentTarget: { scrollTop, scrollHeight, clientHeight } }) => {
         scrolled.beside = scrollTop;
-        if (scrollTop !== scrolled.put) isTheirs.current = true;
+        // When the list gets shorter the browser moves it to its new end. Nobody scrolled then.
+        const last = scrollHeight - clientHeight;
+        const isMoved = (scrolled.put ?? 0) > last && scrollTop > last - 1;
+        if (scrollTop !== scrolled.put && !isMoved) isTheirs.current = true;
       }}
     >
       <FindFromHere />
