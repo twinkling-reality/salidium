@@ -132,6 +132,12 @@ const HISTORY_CLEANING_KEY = 'history_cleaning';
 const PAGES_CLEAN_KEY = 'pages_clean';
 /** The reason in `session_tombstones` for an agent that Salidium itself started. */
 const HELPER = 'helper';
+/**
+ * How this version ends the time at which it wrote or removed a session. Version 0.9.0 ends it with
+ * `Z`, which says the same time, so its end tells who wrote it, whatever the clock said.
+ */
+const OWN_ZONE = '+00:00';
+const ownTime = (time: string) => time.replace(/Z$/, OWN_ZONE);
 const HASHES_TIDY_KEY = 'hashes_tidy';
 const TIDY_ROWS = 200;
 const WIPE_TABLE = 'wipe_free_pages';
@@ -152,8 +158,6 @@ const ERASED_BY_ROWS = [
 export class SqliteStore implements SalidiumStore {
   private readonly db: DatabaseSync;
   private readonly eventsHaveRowid: boolean;
-  /** Whether this version has the store to itself, and is not a helper beside another program. */
-  private isWriter = false;
   private readonly stmts;
   private pageTables: PageTables | undefined;
   /** Forgotten sessions of which records are still in the file, read from it at the first use. */
@@ -312,7 +316,6 @@ export class SqliteStore implements SalidiumStore {
     this.stmts.setMeta.run('schema_version', String(SCHEMA_VERSION));
     if (!hadLegacyTables) this.stmts.setMeta.run(PAGES_CLEAN_KEY, new Date().toISOString());
     else this.doubtPages();
-    this.isWriter = true;
     if (hasOptimizedStorageLayout(this.db))
       this.stmts.setMeta.run('storage_layout_version', String(STORAGE_LAYOUT_VERSION));
     this.stmts.pruneFingerprintConflicts.run(MAX_RAW_FINGERPRINT_CONFLICTS - 1);
@@ -856,7 +859,7 @@ export class SqliteStore implements SalidiumStore {
   }
 
   upsertSession(summary: SessionSummary): void {
-    const updatedAt = new Date().toISOString();
+    const updatedAt = ownTime(new Date().toISOString());
     const internal = isOwnSummary(summary) ? 1 : 0;
     this.stmts.upsertSession.run(
       summary.id,
@@ -1531,7 +1534,7 @@ export class SqliteStore implements SalidiumStore {
       | undefined;
     if (!row) return undefined;
     return {
-      deletedAt: row.deleted_at,
+      deletedAt: row.deleted_at.replace(OWN_ZONE, 'Z'),
       cutoff: row.cutoff,
       expired: row.reason.startsWith('retention:'),
       ...(row.reason === HELPER ? { helper: true as const } : {}),
@@ -1540,7 +1543,7 @@ export class SqliteStore implements SalidiumStore {
 
   refuseHelper(sessionId: string): void {
     const at = new Date().toISOString();
-    this.stmts.insertTombstone.run(sessionId, at, at, HELPER);
+    this.stmts.insertTombstone.run(sessionId, ownTime(at), at, HELPER);
   }
 
   /**
@@ -1660,7 +1663,7 @@ export class SqliteStore implements SalidiumStore {
   /** Takes sessions out of every list for good. What they recorded follows in `eraseForgotten`. */
   private takeOut(ids: readonly string[], deletedAt: string, cutoff: string, reason: string): void {
     for (const id of ids) {
-      this.stmts.insertTombstone.run(id, deletedAt, cutoff, reason);
+      this.stmts.insertTombstone.run(id, ownTime(deletedAt), cutoff, reason);
       this.stmts.deleteSessionUsage.run(id);
       this.stmts.deleteSessionRetained.run(id);
       this.stmts.unpinSession.run(id);
@@ -2203,37 +2206,50 @@ export class SqliteStore implements SalidiumStore {
    * inside pages that are in use, where a row once was before the page was split.
    */
   pagesAreClean(): boolean {
-    return this.pagesCleanUntil() !== undefined;
-  }
-
-  private pagesCleanUntil(): string | undefined {
-    return (this.stmts.getMeta.get(PAGES_CLEAN_KEY) as { value: string } | undefined)?.value;
+    return this.stmts.getMeta.get(PAGES_CLEAN_KEY) !== undefined;
   }
 
   /**
    * Version 0.9.0 opens the store too, and leaves what it deletes readable in the pages. It says
-   * nothing of itself, but it wrote or removed a session after this version did its last work.
-   * After removals alone the cleaning has no session to read, so only its last part is due again.
+   * nothing of itself, but it wrote or removed a session then. This has to be noted before this
+   * version writes a session again, since then the row no longer tells.
    */
   private doubtPages(): void {
-    const clean = this.pagesCleanUntil();
-    if (clean === undefined) return;
+    if (this.stmts.getMeta.get(PAGES_CLEAN_KEY) === undefined) return;
+    const isOfOlder = (table: string, column: string) =>
+      this.db.prepare(`SELECT 1 FROM ${table} WHERE ${column} GLOB '*Z' LIMIT 1`).get() !==
+      undefined;
+    if (!isOfOlder('sessions', 'updated_at') && !isOfOlder('session_tombstones', 'deleted_at'))
+      return;
     const record = this.historyCleaning();
-    const own = record?.ownUntil && record.ownUntil > clean ? record.ownUntil : clean;
-    const newer = (rows: string) =>
-      this.db.prepare(`SELECT 1 FROM ${rows} > ? LIMIT 1`).get(own) !== undefined;
-    const wrote = newer('sessions WHERE updated_at');
-    // Only this version starts helpers, and nothing of one was ever stored.
-    if (!wrote && !newer(`session_tombstones WHERE reason <> '${HELPER}' AND deleted_at`)) return;
-    this.transaction(() => {
+    this.atomically(() => {
       this.db.prepare('DELETE FROM meta WHERE key = ?').run(PAGES_CLEAN_KEY);
-      if (!wrote && record?.phase === 'done')
-        this.saveHistoryCleaning({
-          ...record,
-          phase: 'pages',
-          since: own,
-          ownUntil: new Date().toISOString(),
-        });
+      if (record?.phase !== 'done') return;
+      // After removals alone the cleaning has no session to read, so only its last part is due again.
+      const since = record.ownUntil ?? '';
+      if (this.sessionToClean('', since)) return;
+      const ownUntil = new Date().toISOString();
+      this.saveHistoryCleaning({ ...record, phase: 'pages', since, ownUntil });
+    });
+  }
+
+  /** Notes that every page is clean, and that no session was written by an older version since. */
+  private trustPages(): void {
+    this.stmts.setMeta.run(PAGES_CLEAN_KEY, new Date().toISOString());
+  }
+
+  /** Before the file is written anew, or the longer times would split its full pages again. */
+  private ownTimes(): void {
+    this.transaction(() => {
+      for (const [table, column] of [
+        ['sessions', 'updated_at'],
+        ['session_tombstones', 'deleted_at'],
+      ])
+        this.db
+          .prepare(
+            `UPDATE ${table} SET ${column} = replace(${column}, 'Z', ?) WHERE ${column} GLOB '*Z'`,
+          )
+          .run(OWN_ZONE);
     });
   }
 
@@ -2245,8 +2261,9 @@ export class SqliteStore implements SalidiumStore {
   rebuildPages(maxBytes = Number.POSITIVE_INFINITY): boolean {
     const path = this.db.location();
     if (path && (statSync(path).size > maxBytes || compactionShortage(path))) return false;
+    this.ownTimes();
     this.vacuum();
-    this.stmts.setMeta.run(PAGES_CLEAN_KEY, new Date().toISOString());
+    this.trustPages();
     return true;
   }
 
@@ -2293,9 +2310,10 @@ export class SqliteStore implements SalidiumStore {
     const before = integrity();
     if (before !== 'ok') throw new Error(`refusing to compact a store that failed integrity_check`);
     const beforeBytes = fileBytes();
+    this.ownTimes();
     this.db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
     this.vacuum();
-    this.stmts.setMeta.run(PAGES_CLEAN_KEY, new Date().toISOString());
+    this.trustPages();
     const after = integrity();
     if (after !== 'ok') throw new Error(`compacted store failed integrity_check`);
     // VACUUM writes the whole new store into the log, which would stay as large beside it.
@@ -2416,13 +2434,6 @@ export class SqliteStore implements SalidiumStore {
   }
 
   close(): void {
-    try {
-      // Up to here this version did all the writing, see `doubtPages`.
-      if (this.isWriter && this.db.isOpen && this.pagesAreClean())
-        this.stmts.setMeta.run(PAGES_CLEAN_KEY, new Date().toISOString());
-    } catch {
-      // Then the pages are only written anew once more than they had to be.
-    }
     this.db.close();
   }
 }

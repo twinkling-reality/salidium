@@ -431,6 +431,8 @@ describe('what a deletion leaves readable in the file', () => {
     expect(next.historyCleaning()).toEqual(done);
     write(next, 10, 12);
     next.forgetSession('s1');
+    // As the daemon does it at its end.
+    next.saveHistoryCleaning({ ...done, ownUntil: new Date().toISOString() });
     next.close();
     new SqliteStore(path, { readOnly: true }).close();
     // Nor is an agent that it started itself, also when it was killed after that.
@@ -440,7 +442,7 @@ describe('what a deletion leaves readable in the file', () => {
     vi.useRealTimers();
     next = new SqliteStore(path);
     expect(next.pagesAreClean()).toBe(true);
-    expect(next.historyCleaning()).toEqual(done);
+    expect(next.historyCleaning()?.phase).toBe('done');
     next.close();
     killed.close();
 
@@ -460,6 +462,41 @@ describe('what a deletion leaves readable in the file', () => {
     next = new SqliteStore(path);
     expect(next.pagesAreClean()).toBe(false);
     expect(next.historyCleaning()).toEqual(done);
+    // Written anew once, and not again at each start until that time has come.
+    next.rebuildPages();
+    next.close();
+    next = new SqliteStore(path);
+    expect(next.pagesAreClean()).toBe(true);
+    next.close();
+  });
+
+  it('is nothing after a crash, or after a clock that was ahead, when only this version wrote', () => {
+    const { store, close } = open();
+    write(store, 0, 3);
+    close();
+    // Neither is closed, as after `kill -9`.
+    const killed = new SqliteStore(path);
+    write(killed, 3, 5);
+    killed.forgetSession('s0');
+    const ahead = new SqliteStore(path);
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2099-01-01T00:00:00.000Z') });
+    write(ahead, 5, 7);
+    ahead.forgetSession('s1');
+    vi.useRealTimers();
+    expect(ahead.sessionTombstone('s1')?.deletedAt).toBe('2099-01-01T00:00:00.000Z');
+
+    const next = new SqliteStore(path);
+    expect(next.pagesAreClean()).toBe(true);
+    for (const one of [next, ahead, killed]) one.close();
+  });
+
+  it('is seen also when the clock of the older version was behind', () => {
+    const { store, close } = open();
+    write(store, 0, 3);
+    close();
+    forgetAsOlder([1], '2020-01-01T00:00:00.000Z');
+    const next = new SqliteStore(path);
+    expect(next.pagesAreClean()).toBe(false);
     next.close();
   });
 });
