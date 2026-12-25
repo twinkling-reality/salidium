@@ -75,6 +75,19 @@ function storeOf(made: Made[], unreadable: string[] = []) {
   return { store, reads };
 }
 
+/** The same store. Whenever words were read, something happens as soon as other work has its turn. */
+const meanwhile = (store: SearchedStore, happens: (read: number) => void): SearchedStore => {
+  let reads = 0;
+  return {
+    ...store,
+    words: (ids) => {
+      reads += 1;
+      setImmediate(happens, reads);
+      return store.words(ids);
+    },
+  };
+};
+
 const find = async (made: Made[], typed: string): Promise<Found> => {
   const found = await findSessions(storeOf(made).store, typed);
   if (!found) throw new Error('stopped');
@@ -678,10 +691,33 @@ describe('a search that is no longer wanted', () => {
     expect(Math.max(...reads)).toBeLessThanOrEqual(5);
   });
 
-  it('reads no words when it was stopped before', async () => {
-    const { store, reads } = storeOf(made);
+  it('reads nothing when it was stopped before, also when the names hold the word', async () => {
+    const { store, reads } = storeOf(made.map((one) => ({ ...one, title: 'Mango' })));
+    const sessions = vi.spyOn(store, 'sessions');
     expect(await findSessions(store, 'mango', { signal: AbortSignal.abort() })).toBeUndefined();
+    expect(sessions).not.toHaveBeenCalled();
     expect(reads).toEqual([]);
+  });
+
+  it.each([1, 200 / 5])('gives no answer when it is stopped after %i readings', async (last) => {
+    const stop = new AbortController();
+    const store = meanwhile(storeOf(made).store, (read) => {
+      if (read === last) stop.abort();
+    });
+    expect(await findSessions(store, 'apple', { signal: stop.signal })).toBeUndefined();
+  });
+
+  it('lets other work have its turn also while it compares the names of many', async () => {
+    const { store } = storeOf(Array.from({ length: 3_000 }, (_, i) => ({ id: `s${i}` })));
+    let [turns, isOver] = [0, false];
+    const work = (): void => {
+      turns += 1;
+      if (!isOver) setImmediate(work);
+    };
+    setImmediate(work);
+    expect(await findSessions(store, 'mango')).toMatchObject({ waiting: 3_000 });
+    isOver = true;
+    expect(turns).toBeGreaterThanOrEqual(3_000 / 500);
   });
 });
 
