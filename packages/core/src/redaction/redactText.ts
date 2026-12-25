@@ -139,6 +139,8 @@ function keyPattern(start: string, name: string): RegExp {
 const CREDENTIAL_WORD =
   'passw(?:or)?d|passphrase|[_-]pass|[_-]pwd|secret(?:[_-]?key)?|token|credentials?|client[_-]?secret|auth[_-]?token|(?:api|access|private|encryption|signing|master|account)[_-]?key';
 const NAMES_CREDENTIAL = new RegExp(`(?:${CREDENTIAL_WORD})$`, 'i');
+/** Keys whose value is one half of a login, also where it is a UUID and the key is not quoted. */
+const NAMES_LOGIN = /(?:secret[_-]?id|password|passwd|client[_-]?secret)$/i;
 /** An environment variable's name, as in `.env` files, `export`, and compose `environment:` maps. */
 const ENV_NAME = /^[A-Z][A-Z0-9_]*$/;
 /** Header names whose value is a credential. `Authorization` alone may also carry a scheme. */
@@ -789,12 +791,14 @@ function keyedValue(
   }
   const secret = unescapeValue(raw, depth);
   if (secret.length < (strong ? 6 : 12)) return undefined;
+  // Some random UUIDs are under the bar for randomness, since they have few different characters.
+  const login = UUID.test(secret) && NAMES_LOGIN.test(name);
   return {
     start,
     end: start + raw.length,
     secret,
-    entropy: strong ? 2 : 3.5,
-    named: strong,
+    entropy: strong || login ? 2 : 3.5,
+    named: strong || login,
     wordsCount:
       strong && envStyle && key[4] === '=' && isEnvLine(text, key.index, start + raw.length),
   };

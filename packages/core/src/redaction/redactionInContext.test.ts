@@ -664,6 +664,39 @@ describe('the secret id of a Vault role', () => {
     const text = `VAULT_TOKEN=\nVAULT_ROLE_ID=${id}`;
     expect(redact(text)).toBe(text);
   });
+
+  const low = '4b1f4d1b-44bf-4b1d-bf41-d14b1f4b4d1f';
+  it.each([
+    `secret_id=${id}`,
+    `export VAULT_SECRET_ID=${id}`,
+    `{"role_id":"r1","secret_id":"${id}"}`,
+    `{\\"secret_id\\":\\"${id}\\"}`,
+    `vault write auth/approle/login role_id=ci secret_id=${id}`,
+    `password=${id}`,
+    `password: ${id}`,
+    `spring.datasource.password=${id}`,
+    `client_secret=${id}`,
+    `curl -d "client_id=web&client_secret=${id}&scope=all" https://a.test/token`,
+    `clientSecret: '${id}'`,
+    `secret_id=${low}`,
+  ])('is hidden, like a password that is one: %s', (text) => {
+    const out = redact(text);
+    expect(out).toContain('#1]');
+    expect(out).not.toContain(id.slice(9));
+    expect(out).not.toContain(low.slice(9));
+  });
+
+  it.each([
+    `role_id=${id}`,
+    `client_id=${id}`,
+    `secret_id_accessor=${id}`,
+    `password_id: ${id}`,
+    `token_request: ${id}`,
+    `const passwordResetId = "${id}"`,
+    `secret_id=00000000-0000-0000-0000-000000000000`,
+  ])('is not what stands behind another key: %s', (text) => {
+    expect(redact(text)).toBe(text);
+  });
 });
 
 describe('a full stop after a token', () => {
