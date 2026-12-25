@@ -17,7 +17,7 @@ import { CWD } from './session.ts';
  * Every old place that says something about checks or changed files. The new page takes the place of
  * most of them, so each is one block with its own imports, and one deletion takes it out:
  *
- *   delete the block with its comment and the empty line behind it, and nothing else.
+ *   delete the block with its comment and one empty line beside it, and nothing else.
  *
  * Types, Biome and the test stay green then. The numbers of the block stay behind in
  * `ceilings.json`, where nobody reads them any more, until somebody runs the test with `LOWER=1`.
