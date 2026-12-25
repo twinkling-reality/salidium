@@ -332,6 +332,49 @@ describe('a question that is kept open', () => {
   });
 });
 
+describe('the question for another agent', () => {
+  const own = (id: string) => join(dir, 'projects', `${id}.jsonl`);
+  const answered = [starts(A, 0, HOME), asks(A, 1, 't1'), ends(A, 2, 't1')];
+
+  it('can be copied from every page with an answer, and names the file while it is there', () => {
+    mkdirSync(join(dir, 'projects'));
+    // The file of a subagent is no conversation with the person.
+    registry.ingest(A, answered);
+    registry.flushAll();
+    for (const name of ['sub-1', 'a']) {
+      writeFileSync(own(name), '');
+      store.upsertSource({
+        path: own(name),
+        sessionId: A,
+        provider: 'claude-code',
+        byteOffset: 0,
+        lineNo: 0,
+      });
+    }
+    expect(must(pages.page(A)).ask).toEqual({ can: 'copy', file: own('a') });
+    registry.ingest(A, [asks(A, 3, 't2')]);
+    expect(must(pages.page(A)).ask).toEqual({ can: 'none' });
+    registry.ingest(A, [ends(A, 4, 't2')]);
+    rmSync(own('a'));
+    expect(must(pages.page(A)).ask).toEqual({ can: 'copy' });
+  });
+
+  it('renews the row for an answer, which brings no entry', async () => {
+    registry.ingest(A, answered);
+    registry.flushAll();
+    pages.follow();
+    const row = () => registry.pages.row(A)?.json;
+    pages.renewRowLater(A);
+    await vi.waitFor(() => expect(row()).toBeDefined());
+    const heard = { at: minute(9), seconds: 3, program: 'Claude Code', text: 'One thing is open.' };
+    registry.pages.writeAnswer(A, { ...heard, turnId: 't1', seq: 2, rules: 1 });
+    expect(row()).not.toContain('One thing is open.');
+    pages.renewRowLater(A);
+    await vi.waitFor(() => expect(row()).toContain('One thing is open.'), { timeout: 10_000 });
+    pages.renewRowLater('claude-code:nobody');
+  });
+});
+
 describe('what stands beside the entries', () => {
   it('counts the changed files in the project that another agent cannot open', () => {
     const paths = [

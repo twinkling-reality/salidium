@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { basename } from 'node:path';
 import { createRedactor, effectiveStatus, type RunState } from '@salidium/core';
 import {
   type Around,
@@ -33,14 +35,14 @@ import {
 } from '@salidium/protocol';
 import { isUserSession, type SessionRegistry } from './sessionRegistry.ts';
 
-/** What stands behind "Ask another agent". Without it nothing can be asked from here. */
+/** What stands behind "Ask another agent". Without it the question can only be copied. */
 export interface AnotherAgent {
   /** Whether it can be asked about this session, or why not, and what is going on. At once, from what is known. */
   ask(page: SessionPage): Ask;
   /** Begins, or says why not. */
   start(sessionId: string): Promise<NonNullable<Ask['because']> | undefined>;
-  /** Ends the one that looks at this session. Nothing happens when none does. */
-  stop(sessionId: string): void;
+  /** Ends the one that looks at this session, or at any. Nothing happens when none does. */
+  stop(sessionId?: string): void;
   /** Whether it cannot open this file, by its name. The path begins at the folder of the project. */
   isClosed(path: string): boolean;
 }
@@ -64,7 +66,9 @@ const digest = (value: unknown): string =>
   createHash('sha1').update(JSON.stringify(value)).digest('base64url');
 
 type Place = Pick<SessionSummary, 'worktree' | 'repoRoot'> & { cwd?: string | undefined };
-const rootOf = ({ worktree, repoRoot, cwd }: Place) => worktree?.root ?? repoRoot ?? cwd ?? '';
+/** The top of the working tree, or the folder in which the session was started. */
+export const rootOf = ({ worktree, repoRoot, cwd }: Place) =>
+  worktree?.root ?? repoRoot ?? cwd ?? '';
 const mainOf = ({ worktree, repoRoot, cwd }: Place) => worktree?.mainRoot ?? repoRoot ?? cwd ?? '';
 /** Of a path that begins at a folder when it lies in it. */
 const isOutside = (below: string) => /^(?:[\\/]|[A-Za-z]:)/.test(below);
@@ -110,6 +114,15 @@ interface RowKept {
   status?: string;
   due?: number;
   timer?: NodeJS.Timeout;
+}
+
+/** The file of the program with the conversation itself, not with that of a subagent. */
+export function recordPath(
+  registry: Pick<SessionRegistry, 'sourcePaths'>,
+  { id, providerSessionId }: Pick<SessionSummary, 'id' | 'providerSessionId'>,
+): string | undefined {
+  const own = registry.sourcePaths(id).filter((path) => basename(path).includes(providerSessionId));
+  return own.find((path) => existsSync(path)) ?? own[0];
 }
 
 /** The answer has no place in the page any more behind which it could go on. */
@@ -293,8 +306,8 @@ export class SessionPages {
       this.kept.delete(oldest);
     }
     // The state of the question changes without an entry, so it is asked each time.
-    const canAsk = kept.page.state === 'answered' && this.another;
-    const ask: Ask = canAsk ? canAsk.ask(kept.page) : { can: 'none' };
+    const { state: now, ask: byHand } = kept.page;
+    const ask: Ask = (now === 'answered' && this.another?.ask(kept.page)) || byHand;
     return { ...kept.page, ask, version: digest([kept.body, ask]) };
   }
 
@@ -317,7 +330,9 @@ export class SessionPages {
     }
     const { state, summary } = read;
     const away = this.awayOf(summary);
+    const file = recordPath(this.registry, summary);
     const around: Around = {
+      ask: { can: 'copy', ...(file && existsSync(file) ? { file } : {}) },
       pauses: this.pausesOf(state),
       heard: this.heardOf(sessionId),
       ...this.compared(state),
@@ -605,6 +620,12 @@ export class SessionPages {
         if (isUserSession(summary)) this.rowLater(summary);
       }),
     );
+  }
+
+  /** After a change that brings no entry, as the answer of another agent. */
+  renewRowLater(sessionId: string): void {
+    const summary = this.following && this.registry.summaryOf(sessionId);
+    if (summary) this.rowLater(summary);
   }
 
   private rowLater({ id, status }: SessionSummary): void {

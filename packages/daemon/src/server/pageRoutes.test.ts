@@ -582,7 +582,7 @@ describe('the page over HTTP', () => {
     const another: AnotherAgent = {
       ask: () => ({ can: 'start', file: '/made-up/s.jsonl' }),
       start: async (id) => void pressed.push(id),
-      stop: (id) => void pressed.push(id),
+      stop: (id = '') => void pressed.push(id),
       isClosed: () => false,
     };
     const pages = new SessionPages(registry);
@@ -610,7 +610,7 @@ describe('the page over HTTP', () => {
     };
     const askIn = async () =>
       ((await (await fetch(of(base, 'page'), as(TOKEN))).json()) as SessionPage).ask;
-    expect(await askIn()).toEqual({ can: 'none' });
+    expect(await askIn()).toEqual({ can: 'copy' });
     expect((await press('POST'))[0]).toBe(409);
     expect((await press('DELETE'))[0]).toBe(204);
 
