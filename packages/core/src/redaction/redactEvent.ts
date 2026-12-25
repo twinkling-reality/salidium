@@ -95,6 +95,16 @@ function storedCommand(command: string, redactor: Redactor): RedactionResult {
   return { text: `cat '${SUPPRESSED}/.env'; ${text}`, findings };
 }
 
+/**
+ * Versions up to 0.9.0 took the reader of a file away with a secret before it, so that
+ * `TOKEN=x&&cat .env` stands as `TOKEN=[SECRET#1] .env` in an old session.
+ */
+function lostItsReader(command: string): boolean {
+  return [...command.matchAll(/\w=\S*\[[A-Z_]+#\d+\]['"]?[ \t]+([^\s;&|]+)/g)].some(([, file]) =>
+    isSensitivePath(file ?? ''),
+  );
+}
+
 /** Ids that versions up to 0.9.0 made of the words of an item, often lowercased. */
 const WORDS_AS_ID = /^(?:todo:|plan:|task-)(?![0-9a-f]{16}(?:#\d+)?$)/;
 
@@ -237,7 +247,7 @@ export function redactEvent(
           const dump =
             command === undefined
               ? event.source.channel === 'hook'
-              : isCredentialDumpCommand(command);
+              : isCredentialDumpCommand(command) || lostItsReader(command);
           const outputExcerpt = dump ? SUPPRESSED : r(result.outputExcerpt);
           const { changed } = result;
           const kept = changed && {
@@ -294,7 +304,7 @@ export function redactEvent(
       const command = context.commandForCall?.(event.callId);
       const input = context.inputForCall?.(event.callId);
       if (
-        (command !== undefined && isCredentialDumpCommand(command)) ||
+        (command !== undefined && (isCredentialDumpCommand(command) || lostItsReader(command))) ||
         touchesSensitiveFile(input) ||
         (command === undefined && input === undefined && event.source.channel === 'hook')
       )

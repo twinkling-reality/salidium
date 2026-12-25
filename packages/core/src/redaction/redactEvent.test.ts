@@ -490,6 +490,33 @@ describe('calls that touch a sensitive file', () => {
     });
   });
 
+  const printed = (command: string, outputExcerpt: string): string => {
+    const event = {
+      ...base,
+      kind: 'tool.completed',
+      toolName: 'Bash',
+      isError: false,
+      result: {
+        kind: 'command',
+        exit: { observation: 'explicit', code: 0 },
+        outputExcerpt,
+        outputChars: outputExcerpt.length,
+        truncated: false,
+      },
+    } as CanonicalEvent;
+    const context = { commandForCall: () => command };
+    const stored = redactEvent(event, createRedactor(), context).event as typeof event;
+    // Stored history is cleaned with every new version of the rules.
+    expect(redactEvent(stored, createRedactor(), context).event).toEqual(stored);
+    return (stored as unknown as { result: { outputExcerpt: string } }).result.outputExcerpt;
+  };
+
+  it('withholds what a reader printed that 0.9.0 took out of the command with a secret', () => {
+    for (const command of ['TOKEN=[SECRET#1] .env', "export KEY='sk-[OPENAI_KEY#2]' app/.env; ls"])
+      expect(printed(command, WORDS)).not.toContain(WORDS);
+    expect(printed('TOKEN=[SECRET#1] npm start', WORDS)).toBe(WORDS);
+  });
+
   it('is not taken by a secret before it, and takes no secret apart', () => {
     const body = 'MIIEowIBAAKCAQEAu1SU1LfVLPHCozMxH2Mo4lgOEePzNm0tRgeLezV6ffAt0gun';
     const key = `-----BEGIN RSA PRIVATE KEY-----\n${body}\n${body}\n-----END RSA PRIVATE KEY-----`;
