@@ -71,6 +71,7 @@ describe('a file that Git may have put back', () => {
     'cd src && git restore .',
     'git restore "*.mjs"',
     'git stash',
+    'git stash -q > /dev/null 2>&1',
     'git stash -uq',
     '(git stash)',
     'git stash push -m "src/other.mjs"',
@@ -376,6 +377,61 @@ describe('a new file that a later command may have put back', () => {
     // The commit before this one does not have it either.
     expect(wordsOf(write('n1'), commit, 'git reset --hard HEAD~1')).toEqual(REMOVED);
     expect(after(write('n1'), 'git clean -fd').sum).toBe('3 files, 1 new, 1 possibly removed');
+  });
+
+  it('is said to be removed when it was staged, because Git knows it then', () => {
+    for (const command of [
+      'git add -A && git stash',
+      'git add . && git stash push -m "Half done"',
+      'git add src/new.mjs; git stash --staged',
+      'git add -A > /dev/null 2>&1; git stash',
+      'for one in src/new.mjs; do git add "$one"; done; git stash',
+      'cd src && git add new.mjs && git stash',
+      'git -C /repo/app stage src && git reset --hard',
+      'git add --all && git checkout -f main',
+      'git add -A && git switch -f main',
+      'git add -A && git restore --staged --worktree .',
+      'git add src/*.mjs && git restore -s HEAD src',
+      'git add -A && git reset && git add src && git stash',
+      'git add src/new.mjs && git stash push src/new.mjs',
+    ])
+      expect(wordsOf(write('n1'), command), command).toEqual(REMOVED);
+    expect(wordsOf(write('n1'), 'git add -A', 'git stash')).toEqual(REMOVED);
+    expect(wordsOf(write('n1'), 'git add -A', write('n2', 'update'), 'git stash')).toEqual(REMOVED);
+    expect(after(write('n1'), 'git add -A && git stash').sum).toBe(
+      '3 files, 1 new, 2 possibly put back, 1 possibly removed',
+    );
+  });
+
+  it('stays when Git does not know it, or keeps what is staged', () => {
+    for (const command of [
+      'git stash',
+      'git stash && git add -A',
+      'git add -u && git stash',
+      'git add test && git stash',
+      'cd test && git add . && git stash',
+      'git add --dry-run . && git stash',
+      'git add -A && git stash -k',
+      'git add -A && git reset && git stash',
+      'git add -A && git reset HEAD src/new.mjs && git stash',
+      'git add -A && git restore --staged . && git stash',
+      'git add -A && git rm --cached src/new.mjs && git stash',
+      'git add -A && git checkout .',
+      'git add -A && git checkout HEAD -- .',
+      'git add -A && git restore .',
+      'git add -A && git stash && npx vitest run && git stash pop',
+      'echo "git add -A" && git stash',
+    ])
+      expect(wordsOf(write('n1'), command), command).toEqual(['new', undefined]);
+    // It was staged before it was there.
+    expect(wordsOf('git add -A', write('n1'), 'git stash')).toEqual(['new', undefined]);
+  });
+
+  it('is put back when an earlier state of it was staged or committed', () => {
+    const [first, last] = [write('n1'), write('n2', 'update')];
+    for (const command of ['git stash', 'git reset --hard', 'git checkout .', 'git restore src'])
+      expect(wordsOf(first, commit, last, command), command).toEqual(BACK);
+    expect(wordsOf(first, 'git add -A', last, 'git checkout .')).toEqual(BACK);
   });
 
   it('is put back when an earlier state of it was committed', () => {
