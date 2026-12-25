@@ -1,0 +1,284 @@
+import { runsNoScript } from './checkTable.ts';
+import type { CommandPlan, Plan, Step } from './planCommand.ts';
+
+/*
+ * Some lines of a record were printed by the steps of the command themselves: `echo done`,
+ * `echo "exit $?"`, the header under which npm begins a script. They cut the record into pieces, and
+ * a walk through the command has to come past them in their order. This file says where a run can
+ * stand between them, and which step can have printed which.
+ */
+
+declare const places: unique symbol;
+/**
+ * A set of places in the record. Place 0 stands before the first of these lines, place 1 behind it,
+ * and so on. Each place is one bit, because a loop asks for the same sets again and again. The type
+ * keeps them apart from the numbers of lines: only the functions below may put sets together.
+ */
+export type Places = number & { readonly [places]: true };
+
+export const NOWHERE = 0 as Places;
+export const ANYWHERE = -1 as Places;
+/** The one place behind so many lines. */
+export const behindLines = (lines: number) => (1 << lines) as Places;
+export const union = (a: Places, b: Places) => (a | b) as Places;
+export const common = (a: Places, b: Places) => (a & b) as Places;
+/** Where a run comes to that prints the next line. */
+export const overLine = (from: Places) => (from << 1) as Places;
+/** Where a run stood that came here by printing a line. */
+export const beforeLine = (to: Places) => (to >>> 1) as Places;
+
+/** The first place of a set and all behind it: a step printed any number of lines. */
+export function onward(from: Places): Places {
+  let out: number = from;
+  for (let by = 1; by < 32; by *= 2) out |= out << by;
+  return out as Places;
+}
+
+/** The last place of a set and all before it. */
+export function backward(to: Places): Places {
+  let out: number = to;
+  for (let by = 1; by < 32; by *= 2) out |= out >>> by;
+  return out as Places;
+}
+
+/** Places, by the status with which a run stands there: whether the step before it ended well. */
+export interface Fits {
+  ok: Places;
+  bad: Places;
+  /** The status of what stands here is lost behind it, by this. */
+  why?: Hider;
+}
+
+/** What keeps the status of a check from being the end of its command. */
+export type Hider = 'pipe' | 'fallback' | 'next-command' | 'background' | 'negation';
+
+export const NONE: Fits = { ok: NOWHERE, bad: NOWHERE };
+export const OK: Fits = { ok: ANYWHERE, bad: NOWHERE };
+export const BAD: Fits = { ok: NOWHERE, bad: ANYWHERE };
+/** The places of both, whatever the status is. */
+export const some = ({ ok, bad }: Fits) => union(ok, bad);
+export const both = (a: Fits, b: Fits): Fits => ({
+  ...a,
+  ok: common(a.ok, b.ok),
+  bad: common(a.bad, b.bad),
+});
+export const either = (a: Fits, b: Fits): Fits => ({
+  ok: union(a.ok, b.ok),
+  bad: union(a.bad, b.bad),
+});
+/** The same places with either status. */
+export const all = (at: Places, why?: Hider): Fits => ({
+  ok: at,
+  bad: at,
+  ...(why ? { why } : {}),
+});
+
+/**
+ * How far the lines are believed. Order: each stands where the steps put it. Words: another program
+ * may have printed the same line, so only that a line is there counts. None: the end alone counts.
+ */
+export type Trust = 'order' | 'words' | 'none';
+
+/** What a check said about itself. */
+export interface Said {
+  /** How it ended. */
+  end?: 'ok' | 'bad' | undefined;
+  /** Where in the output it said so. */
+  line?: number | undefined;
+}
+
+/** What the lines say about the steps. */
+export interface Signs {
+  /** Steps that ended well, because they would have complained of a failure. */
+  well: Set<Plan>;
+  /**
+   * Before which of the lines a step can have stood that it printed, by the status that it found. A
+   * step that is not in here prints none of them.
+   */
+  prints: Map<Plan, Fits>;
+  /** Steps whose line may be missing, because a program cuts the output. */
+  free: Set<Plan>;
+  /** The status that a step found and kept, or had, where a printed number tells it. */
+  statuses: Map<number, Fits>;
+  /** How checks ended by their own words. */
+  ends: ReadonlyMap<number, 'ok' | 'bad'>;
+  /** The numbers of these lines in the output. */
+  lines: number[];
+  trust: Trust;
+}
+
+/** With more of these lines, or of steps that print one, the end alone counts. */
+const MAX_LINES = 30;
+const MAX_FORMS = 100;
+
+/** A program or the shell complains: `cp: x: No such file`, `(eval):cd:1: no such file`. */
+const COMPLAINT = /^(?:(?:\(eval\)|\S*(?:zsh|bash|sh)):(?: line)? ?(?:\d+: )?)?(\w+)(?::\d+)?: /;
+const BY_GIT = /^(?:fatal|error|usage): /;
+
+/** Which steps can have printed a line, and the status that stands in it. */
+interface Printer {
+  steps: readonly Step[];
+  number?: number;
+}
+
+export function readSigns(
+  plan: CommandPlan,
+  steps: readonly Step[],
+  { lines, complete }: { lines: readonly string[]; complete: boolean },
+  trust: Trust,
+  said: ReadonlyMap<number, Said>,
+): Signs {
+  const signs: Signs = {
+    ends: new Map([...said].flatMap(([index, { end }]) => (end ? [[index, end]] : []))),
+    well: new Set(),
+    prints: new Map(),
+    free: new Set(),
+    statuses: new Map(),
+    lines: [],
+    trust,
+  };
+  if (trust === 'none') return signs;
+  const nothing = () => readSigns(plan, steps, { lines, complete }, 'none', said);
+  if (complete) signs.well = withoutComplaint(plan, steps, lines);
+  /** For each line that a step printed, by its number. */
+  const printed = new Map<number, Printer[]>();
+  const add = (at: number, printer: Printer) =>
+    printed.set(at, [...(printed.get(at) ?? []), printer]);
+
+  const forms = Map.groupBy(
+    steps.filter(({ says }) => says),
+    ({ says }) => says?.line ?? '',
+  );
+  if (forms.size > MAX_FORMS) return nothing();
+  for (const [form, group] of forms) {
+    const whole = new RegExp(`^${form}\\s*$`);
+    const part = new RegExp(form);
+    const found = [...lines.entries()].filter(([, line]) => part.test(line));
+    // Printed behind other words, or by a step behind the shell, a line says nothing.
+    if (group.some(({ says }) => says?.behind) || !found.every(([, line]) => whole.test(line)))
+      continue;
+    for (const step of group) {
+      signs.prints.set(step, NONE);
+      if (!complete || step.says?.shown !== 'all') signs.free.add(step);
+    }
+    for (const [at, line] of found) {
+      const text = whole.exec(line)?.[1];
+      add(at, { steps: group, ...(text ? { number: Number(text) } : {}) });
+    }
+  }
+
+  if (complete)
+    for (const { step, at } of headersOf(steps, lines)) {
+      if (at !== undefined && printed.has(at)) continue;
+      signs.prints.set(step, NONE);
+      if (at !== undefined) add(at, { steps: [step] });
+    }
+
+  // A check that printed a result ran.
+  if (trust === 'order') {
+    const byCheck = Map.groupBy(steps, ({ check = -1 }) => check);
+    for (const [index, { line }] of said) {
+      const [step, another] = byCheck.get(index) ?? [];
+      if (line === undefined || !step || another || plan.checks[index]?.again) continue;
+      if (signs.prints.has(step)) continue;
+      signs.prints.set(step, NONE);
+      printed.set(line, [{ steps: [step] }]);
+    }
+  }
+
+  signs.lines = [...printed.keys()].sort((a, b) => a - b);
+  if (signs.lines.length > MAX_LINES) return nothing();
+  for (const [index, at] of signs.lines.entries())
+    for (const { steps: group, number } of printed.get(at) ?? []) {
+      const here = behindLines(index);
+      for (const step of group) {
+        const status = step.says?.status;
+        const kept = typeof status === 'object' ? ('of' in status ? status.of : status.kept) : -1;
+        const isLast = status === 'last' && number !== undefined;
+        const fits = isLast ? both(all(here), number === 0 ? OK : BAD) : all(here);
+        signs.prints.set(step, either(signs.prints.get(step) ?? NONE, fits));
+        // One step with these words, or the same number each time.
+        if (kept >= 0 && number !== undefined)
+          signs.statuses.set(
+            kept,
+            either(signs.statuses.get(kept) ?? NONE, number === 0 ? OK : BAD),
+          );
+      }
+    }
+  return signs;
+}
+
+/** Steps that did not fail: their program says so when it does, and nobody complains. */
+function withoutComplaint(
+  { told }: CommandPlan,
+  steps: readonly Step[],
+  lines: readonly string[],
+): Set<Plan> {
+  const complaints = new Set(lines.map((line) => COMPLAINT.exec(line)?.[1]));
+  if (lines.some((line) => BY_GIT.test(line))) complaints.add('git');
+  for (const program of told ?? []) complaints.delete(program);
+  return new Set(steps.filter(({ loud, ends }) => loud && ends !== 'bad' && !complaints.has(loud)));
+}
+
+/**
+ * Steps that run a script under a header of their package manager, with the line where it stands. One
+ * whose header is not there never began, unless none has one or the script was not found.
+ */
+function headersOf(
+  steps: readonly Step[],
+  lines: readonly string[],
+): Array<{ step: Step; at?: number }> {
+  const scripts = steps.flatMap((step) => {
+    if (!step.begins) return [];
+    const form = new RegExp(`^${step.begins.line}\\s*$`);
+    return { step, found: lines.flatMap((line, at) => (form.test(line) ? [at] : [])) };
+  });
+  if (scripts.length > MAX_LINES || scripts.every(({ found }) => found.length === 0)) return [];
+  const isMissing = lines.some((line) => /missing script/i.test(line));
+  return scripts.flatMap(({ step, found: [at, another] }) => {
+    if (at === undefined) return isMissing ? [] : { step };
+    // Only what ran before it can have printed the same line, and it runs no script.
+    const isIts = step.begins?.behind?.every((form) => ranNoScript(form, lines));
+    return isIts && another === undefined ? { step, at } : [];
+  });
+}
+
+/** Whether a script ran once, by its header, and its text below that runs no other script. */
+function ranNoScript(form: string, lines: readonly string[]): boolean {
+  const begins = new RegExp(`^${form}\\s*$`);
+  const at = lines.findIndex((line) => begins.test(line));
+  const isOnce =
+    at >= 0 &&
+    !lines.some((line, i) => (i > at && begins.test(line)) || /^> \S+@\S+ post/.test(line));
+  const text = lines[at + 1] ?? '';
+  return isOnce && text.startsWith('> ') && runsNoScript(text.slice(2));
+}
+
+/** All steps of a plan, in their order. */
+export function* stepsIn(plan: Plan): Generator<Step> {
+  if (plan.is === 'step') yield plan;
+  else for (const part of partsOf(plan)) yield* stepsIn(part);
+}
+
+function partsOf(plan: Plan): Plan[] {
+  switch (plan.is) {
+    case 'list':
+      return plan.items.map((item) => item.plan);
+    case 'pipe':
+      return plan.parts;
+    case 'case':
+      return plan.arms;
+    case 'if':
+      return [
+        ...plan.arms.flatMap(({ test, body }) => [test, body]),
+        ...(plan.other ? [plan.other] : []),
+      ];
+    case 'loop':
+      return plan.test ? [plan.test, plan.body] : [plan.body];
+    case 'step':
+    case 'leave':
+      return [];
+    default:
+      return [plan.body];
+  }
+}

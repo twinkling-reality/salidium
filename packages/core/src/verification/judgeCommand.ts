@@ -10,8 +10,6 @@ import {
   type Ending,
   NOBODY,
   type Open,
-  type Said,
-  stepsIn,
 } from './concludeChecks.ts';
 import {
   absentProgram,
@@ -24,6 +22,7 @@ import {
   stripAnsi,
 } from './parseRunnerOutput.ts';
 import { type CommandPlan, planCommand, type Work } from './planCommand.ts';
+import { ANYWHERE, NOWHERE, type Said, stepsIn } from './recordedLines.ts';
 import { saysItFailed } from './signsOfFailure.ts';
 import { ALWAYS_SAYS, endsWell, hasFailures, saysItBroke, showsEnd } from './whoPrinted.ts';
 
@@ -317,7 +316,7 @@ function runsOf(
       ? -1
       : checks.findIndex(({ check }) => namesProgram(check, absent.name ?? ''));
   const first: Conclusion = concludeChecks(plan, ending) ?? {
-    checks: checks.map(() => ({ ...UNKNOWN, at: -1, begins: 0 })),
+    checks: checks.map(() => ({ ...UNKNOWN, at: ANYWHERE, begins: 0 })),
     works: plan.works.map(() => ({ ...UNKNOWN, ends: 0, after: checks.length - 1 })),
     whoFailed: () => NOBODY,
     own: [],
@@ -550,7 +549,7 @@ function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: Ending): P
   );
   /** Between which two of the lines that steps printed themselves it ran. */
   const pieceOf = (index: number) => {
-    const at = can[index]?.at ?? 0;
+    const at = can[index]?.at ?? NOWHERE;
     const isOne = at > 0 && (at & (at - 1)) === 0;
     return isOne && checks[index]?.shown !== 'later' && can[index]?.why !== 'background'
       ? Math.log2(at)
