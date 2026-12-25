@@ -464,10 +464,16 @@ describe('a session that was used after Salidium last read it', () => {
       .replaceAll('"uuid":"', `"uuid":"${name}-`)
       .replaceAll('"parentUuid":"', `"parentUuid":"${name}-`)
       .replaceAll('"msg_', `"msg_${name}_`);
+  /** Runs Salidium until it has read what there is and has applied the limit. */
   const run = async (historyDays: number) => {
+    const started = Date.now();
+    const readUntil = () =>
+      Date.parse(JSON.parse(readFileSync(join(home, 'collection-read-until.json'), 'utf8')).at);
     const daemon = await start({ providers: ['claude-code'], historyDays });
     try {
-      await new Promise((done) => setTimeout(done, 400));
+      await vi.waitFor(() => expect(readUntil()).toBeGreaterThanOrEqual(started), {
+        timeout: 10_000,
+      });
     } finally {
       await daemon.stop();
     }
