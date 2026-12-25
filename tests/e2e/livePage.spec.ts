@@ -115,6 +115,52 @@ test('what is read and what is open stays while the agent goes on', async ({ pag
   await expect(read).toBeHidden();
 });
 
+test.describe('what the person opened last keeps its place', () => {
+  test.skip(({ viewport }) => viewport?.width !== 1440, 'each test sets its own width');
+
+  for (const width of [1440, 390])
+    test(`at ${width}, while the agent changes further files`, async ({ page, daemon }) => {
+      await page.setViewportSize({ width, height: 900 });
+      const id = `claude-code:live-opened-${width}`;
+      const change = (...parts: number[]) =>
+        daemon.record(id, (agent) =>
+          parts.flatMap((n) =>
+            agent.edit(`part-${n}`, `/repo/example/src/part${n}.ts`, 1, 1, ROUNDED),
+          ),
+        );
+      daemon.record(id, (agent) => agent.turnStarted('Round every price.'));
+      change(1, 2, 3, 4);
+      daemon.record(id, (agent) =>
+        agent.command('tests', 'npm test', 'Tests  12 passed (12)', { exitCode: 0 }),
+      );
+      await openAddress(page, pageAddress(daemon, id));
+      /** Opens it in the middle of the window, and gives its place. */
+      const open = async (line: Locator) => {
+        await line.evaluate((one) => one.scrollIntoView({ block: 'center' }));
+        await line.click();
+        await expect(line.locator('xpath=..')).toHaveAttribute('open', '');
+        return () => line.evaluate((one) => one.getBoundingClientRect().top);
+      };
+      const files = main(page).locator('#changed');
+
+      const file = await open(files.locator('summary').filter({ hasText: 'part3.ts' }));
+      const before = await file();
+      // They stand under a title of their own, above those that the tests have seen.
+      change(5, 6, 7);
+      await expect(files).toContainText('part7.ts');
+      expect(Math.abs((await file()) - before)).toBeLessThan(2);
+
+      await main(page).locator('#way summary').first().click();
+      const step = await open(
+        main(page).locator('.sp-step > summary').filter({ hasText: 'npm test' }),
+      );
+      const there = await step();
+      change(8, 9);
+      await expect(files).toContainText('part9.ts');
+      expect(Math.abs((await step()) - there)).toBeLessThan(2);
+    });
+});
+
 test('the four things that count are told aloud, and nothing of what the agent does', async ({
   page,
   daemon,

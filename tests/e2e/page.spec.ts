@@ -94,6 +94,11 @@ test('what is open stays open when the page changes', async ({ page, daemon }) =
   await expect(main(page)).toContainText('another-branch');
   await expect(name).toHaveAttribute('aria-expanded', 'true');
   await expect(lines).toBeVisible();
+
+  // What was opened holds its place, but at the top of the page it never hides that the agent waits.
+  daemonAnswers.show(changed(passed, { state: 'waits', waits: question.page.waits }));
+  await expect(main(page).getByText(question.page.waits?.words ?? '')).toBeInViewport();
+  await expect(lines).toBeVisible();
 });
 
 test('a session that is deleted while its page is open says so', async ({ page, daemon }) => {
@@ -193,6 +198,7 @@ test('a new request waits while the keyboard stands on something, and not after 
   daemonAnswers.show(newRequest);
   await expect(main(page)).toContainText(asked?.asked?.text ?? '');
   await expect(line).toHaveCount(0);
+  expect(await main(page).evaluate((pane) => pane.scrollTop)).toBe(0);
 });
 
 test('the keyboard stays on the same thing when a new page takes its place', async ({
