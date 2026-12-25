@@ -29,6 +29,8 @@ const BEFORE = 40;
 const AFTER = 100;
 /** So many letters of a text are compared at once when a hit is looked up in it. */
 const STRETCH = 1_000;
+/** An id is not looked for by less. Two of its letters, as "db" and "12", stand in every tenth one. */
+const SHORTEST_OF_ID = 4;
 
 /** A session as the search knows it before it reads its words. */
 export interface SearchedSession {
@@ -197,7 +199,10 @@ function* namesOf(session: SearchedSession, ways: Typed[][]): Generator<Place> {
   // With the program in front only when more than that was typed: it begins the id of each of its
   // sessions.
   const isWhole = typed.some(({ word }) => /:./.test(word) && fold(id).startsWith(word));
-  yield { in: 'id', text: isWhole ? id : providerSessionId };
+  const own = fold(providerSessionId);
+  if (isWhole) yield { in: 'id', text: id };
+  else if (typed.some(({ word }) => word.length >= SHORTEST_OF_ID && own.includes(word)))
+    yield { in: 'id', text: providerSessionId };
 }
 
 /** A session beside what was typed. */
