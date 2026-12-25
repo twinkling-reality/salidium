@@ -164,6 +164,39 @@ describe('the reader of an answer', () => {
     ]);
   });
 
+  it('takes the stars of code that has no marks for none', () => {
+    const calls = 'It calls f(**kw) and g(**kw), then h(a, **kw) or h(a,**kw).';
+    expect(pieces(calls)).toEqual([{ kind: 'text', text: calls }]);
+    const bold = (text: string) =>
+      pieces(text).flatMap((part) => (part.kind === 'bold' ? [part.inside] : []));
+    expect(bold('So f(**kw) is **slow** here')).toEqual([[{ kind: 'text', text: 'slow' }]]);
+    expect(bold('It takes f(**kw) and 2**10 steps')).toEqual([]);
+    expect(bold('**`**kwargs`**: passes them on')).toEqual([[{ kind: 'code', text: '**kwargs' }]]);
+    expect(bold('**P**lan, **D**o, **Note:**this and **`tide`**s')).toHaveLength(4);
+    // A beginning that has no end takes nothing from the next.
+    expect(bold('**a **b**')).toEqual([[{ kind: 'text', text: 'b' }]]);
+    expect(plain('~~a ~~b~~ and [c [d](e.ts)')).toBe('~~a b and [c d');
+  });
+
+  it('reads thousands of marks without an end at once', () => {
+    const size = 60_000;
+    const fill = (unit: string) => unit.repeat(size / unit.length);
+    const ticks = Array.from({ length: 340 }, (_, n) => `${'`'.repeat(n + 1)}a`).join('');
+    const passages = [
+      ...['[ERROR ', '[a](b ', '**a ', 'f(**a ', '**`a** ', '~~a ', '*a ', '_a '].map(fill),
+      ...['<https://a', '`` ` ', '`**a '].map(fill),
+      ...['`', '*', '~'].map((sign) => `${sign.repeat(size / 2)}${'a'.repeat(size / 2)}`),
+      ...['.', ')'].map((sign) => `https://a.example/${sign.repeat(size)}b${sign.repeat(size)}`),
+      ticks,
+    ];
+    for (const passage of passages) {
+      const before = process.cpuUsage();
+      pieces(passage);
+      const { user } = process.cpuUsage(before);
+      expect([passage.slice(0, 9), user < 500_000]).toEqual([passage.slice(0, 9), true]);
+    }
+  });
+
   it('keeps an empty line of a quote empty', () => {
     expect(textBlocks('> Shall I push?\n>\n> Or wait?')).toEqual([
       { kind: 'quote', text: 'Shall I push?\n\nOr wait?' },

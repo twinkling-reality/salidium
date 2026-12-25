@@ -169,9 +169,38 @@ export type Piece =
   | { kind: 'link'; text: string; href?: string; to: string }
   | { kind: 'bold' | 'slanted' | 'struck'; inside: Piece[] };
 
+// Each search below ends at the next mark that begins the same thing. So one that has no end costs no
+// more than the way to the next, also in a passage of many thousands of them.
+
+/** Two stars that begin bold words. */
+const BEGINS = /(?<![\w/*])\*\*(?=[^\s*/])/.source;
+/** Two that end them. Before a word, behind an opening bracket, they do not, as in f(**kw), nor in 2**10. */
+const ENDS_BOLD = /(?<=[^\s*])\*\*(?!(?<=[([{,=]\*\*)\w|(?<=\d\*\*)\d)/.source;
+/** What stands between them: code as a whole, with the stars in it, and no other beginning. */
+const IN_BOLD = `(?:${/`[^`\n]*`|`(?![^`\n]*`)/.source}|(?!${BEGINS})[^\`\\n])+?`;
+
 /** Code, **bold**, ~~struck~~, *slanted*, links and bare addresses. A star or a low line inside a name is none. */
-const PIECE =
-  /(`+)(?!`)(.+?)(?<!`)\1(?!`)|(?<![\w/*])\*\*(?=[^\s*/])(.+?)(?<=[^\s*])\*\*|~~(?=\S)(.+?)(?<=\S)~~|(?<=^|[\s(["“])\*(?=[^\s*])([^*\n]+?)(?<=[^\s*])\*(?=$|[\s.,;:!?)\]"”])|(?<=^|[\s(["“])_(?=[^\s_])([^_\n]+?)(?<=[^\s_])_(?=$|[\s.,;:!?)\]"”])|(?<![\w)\]])\[([^\]\n]+)\]\(([^()\s]+)\)|<(https?:\/\/[^>\s]+)>|(https?:\/\/[^\s<>"“”„`]+)/g;
+const PIECE = new RegExp(
+  [
+    /(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)/.source,
+    `${BEGINS}(${IN_BOLD})${ENDS_BOLD}`,
+    /~~(?=\S)((?:(?!(?<=\s)~~\S).)+?)(?<=\S)~~/.source,
+    /(?<=^|[\s(["“])\*(?=[^\s*])([^*\n]+?)(?<=[^\s*])\*(?=$|[\s.,;:!?)\]"”])/.source,
+    /(?<=^|[\s(["“])_(?=[^\s_])([^_\n]+?)(?<=[^\s_])_(?=$|[\s.,;:!?)\]"”])/.source,
+    /(?<![\w)\]])\[([^[\]\n]+)\]\(([^()\s]+)\)/.source,
+    /<(https?:\/\/[^<>\s]+)>/.source,
+    /(https?:\/\/[^\s<>"“”„`]+)/.source,
+  ].join('|'),
+  'g',
+);
+
+/** An address as it stands in a sentence. A full stop or a bracket behind it belongs to the sentence. */
+function addressIn(text: string): string {
+  const behind = `.,;:!?'’*${text.includes('(') ? '' : ')'}`;
+  let end = text.length;
+  while (end > 0 && behind.includes(text[end - 1] ?? ' ')) end -= 1;
+  return text.slice(0, end);
+}
 
 /** What stands in one passage, in its order. */
 export function pieces(passage: string): Piece[] {
@@ -180,10 +209,7 @@ export function pieces(passage: string): Piece[] {
   let from = 0;
   for (const match of text.matchAll(PIECE)) {
     const [all, , code, bold, struck, star, low, label, to, angle, bare] = match;
-    // A full stop or a bracket behind an address belongs to the sentence.
-    let address = bare ?? '';
-    while (/[.,;:!?'’*]$/.test(address) || (address.endsWith(')') && !address.includes('(')))
-      address = address.slice(0, -1);
+    const address = addressIn(bare ?? '');
     const end = match.index + (bare === undefined ? all.length : address.length);
     if (match.index > from) out.push({ kind: 'text', text: text.slice(from, match.index) });
     if (code !== undefined) out.push({ kind: 'code', text: code });
