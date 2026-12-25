@@ -172,22 +172,26 @@ export function sameFacts(before: Facts, after: Facts): boolean {
 
 function same(before: unknown, after: unknown): boolean {
   if (Object.is(before, after)) return true;
-  if (typeof before === 'string' && typeof after === 'string') {
-    const parts = after.split(HIDDEN);
-    if (parts.length === 1) return false;
-    let from = 0;
-    for (const [i, part] of parts.entries()) {
-      const at = i === parts.length - 1 ? before.length - part.length : before.indexOf(part, from);
-      if (at < from || !before.startsWith(part, at) || (i === 0 && at > 0)) return false;
-      from = at + part.length;
-    }
-    return true;
-  }
+  if (typeof before === 'string' && typeof after === 'string')
+    return samePart(before.replace(/\s+/g, ' '), after.replace(/\s+/g, ' '));
   if (typeof before !== 'object' || typeof after !== 'object' || !before || !after) return false;
   const names = new Set([...Object.keys(before), ...Object.keys(after)]);
   return [...names].every((name) =>
     same((before as Record<string, unknown>)[name], (after as Record<string, unknown>)[name]),
   );
+}
+
+/** Whether a name is the same apart from what is hidden in it. The name of a check has other gaps. */
+function samePart(before: string, after: string): boolean {
+  const parts = after.split(HIDDEN);
+  if (parts.length === 1) return false;
+  let from = 0;
+  for (const [i, part] of parts.entries()) {
+    const at = i === parts.length - 1 ? before.length - part.length : before.indexOf(part, from);
+    if (at < from || !before.startsWith(part, at) || (i === 0 && at > 0)) return false;
+    from = at + part.length;
+  }
+  return true;
 }
 
 /** Whether a word is a part of the name of a file that the facts tell, which a page shows anyway. */
