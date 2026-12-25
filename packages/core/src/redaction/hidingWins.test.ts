@@ -157,6 +157,27 @@ it('gives a check no pass by its exit code when its output takes too many steps 
   });
 }, 30_000);
 
+it.each([
+  [
+    'cut -d= -f2 .env | tr "\\n" " "; rm gone.ts',
+    'x test:48213 rm: gone.ts: No such file or directory',
+  ],
+  ['mv a.ts $(cat .env)', 'mv: rename a.ts to test:48213: Permission denied'],
+  ['source .env; npm test', '.env:3: command not found: test:48213\n Tests  1 failed (1)'],
+  ['cat .env; npx tsc', 'src/a.ts(3,1): error TS2322: TS48213 4821h test(48213,3377) is not.'],
+])('hides a login that looks like a place in a file: %s', (command, output) => {
+  const kept = stored(command, `${output}\n`, 1).output;
+  expect(kept).not.toMatch(/48213|4821h/);
+  expect(kept).toMatch(/gone\.ts|a\.ts|1 failed|TS2322/);
+});
+
+it('reads a word without an end in no time', () => {
+  const output = `A=${'qa:'.repeat(60_000)}zsh:1: command not found: pytest\n`;
+  const from = process.cpuUsage().user;
+  expect(stored('cat .env; pytest', output, 127).output).toContain('command not found: pytest');
+  expect((process.cpuUsage().user - from) / 1e6).toBeLessThan(5);
+}, 60_000);
+
 describe('the word that a shell quotes from a sensitive file', () => {
   const line = '.env: line 3: quiet-herons: command not found';
   const hidden = `.env: line 3: ${PART} command not found`;
@@ -180,6 +201,11 @@ describe('the word that a shell quotes from a sensitive file', () => {
     });
     expect(redact({ kind: 'tool.failed', errorExcerpt: line, cause: 'error' })).toMatchObject({
       errorExcerpt: hidden,
+    });
+    // A code cell can print the whole result of its command.
+    const cell = (output: string) => JSON.stringify({ exit_code: 1, output: `${output}\nTests 1` });
+    expect(redact({ ...around, result: { kind: 'generic', excerpt: cell(line) } })).toMatchObject({
+      result: { excerpt: cell(hidden) },
     });
   });
 });

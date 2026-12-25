@@ -44,11 +44,16 @@ const ESCAPE = String.fromCharCode(27);
 
 /** A number alone, a time, and a place in a file or a script, as programs print them. */
 const PRINTED_NUMBER =
-  /^[^\p{L}\p{N}'"`]*(?:\d{1,3}(?:\.\d{1,2})?|\d{1,4}(?:\.\d{1,3})?(?:ms|s|m|h|%))[^\p{L}\p{N}'"`]*$/u;
-const PLACE = /(?::\d{1,5}){1,2}:?$|\(\d{1,5},\d{1,5}\):?$|(?<=^TS)\d{4,5}:?$/;
+  /^[^\p{L}\p{N}'"`]*\d{1,3}(?:\.\d{1,2}|(?:\.\d{1,3})?(?:ms|s|m|h|%))?[^\p{L}\p{N}'"`]*$/u;
+/** Behind the name of a file or a shell, or `test:48213:` could be a login. */
+const PLACE =
+  /^(.*?(?:[./].*|(?:\b(?:ba|da|k|z)?sh|\(eval\))(?::\w+)?))(?:(?::\d{1,5}){1,2}|\(\d{1,5},\d{1,5}\)):$/;
+const NAMED_ERROR = /^TS\d{4,5}:$/;
 /** `FAILED (failures=1, errors=2)`. In a `.env` no such line has a bracket. */
 const NAMED_COUNT = /^\(?(?:errors|failures|skipped|successes)=\d{1,4}[,)]+$/;
-const COUNT = /^[^\p{L}\p{N}'"`]*\d{4,5}[^\p{L}\p{N}'"`]*$/u;
+const COUNT = /^[^\p{L}\p{N}'"`]*(?:\d{4,5}|\d{4}(?:\.\d{1,3})?m?s)[^\p{L}\p{N}'"`]*$/u;
+/** No program prints a longer word of its own. */
+const LONGEST = 200;
 
 /** How a program colours its words, which hides nothing and says nothing. */
 const COLOURS = new RegExp(`${ESCAPE}\\[(?:\\d{1,3};?){0,5}m`, 'g');
@@ -64,15 +69,15 @@ function usualIn(command: string): Usual {
     const words = chunk.split(/[^\p{L}\p{N}_]+/u).filter((word) => word !== '');
     // Only signs: a line of them, or a mark such as `✓` or `>>>`.
     if (words.length === 0) return chunk.length < 4 || new Set(chunk).size === 1;
+    if (named.has(bare(chunk))) return true;
+    if (chunk.length > LONGEST) return false;
     if (
       words.every(isWord) ||
-      named.has(bare(chunk)) ||
-      PRINTED_NUMBER.test(chunk) ||
-      NAMED_COUNT.test(chunk)
+      [PRINTED_NUMBER, NAMED_COUNT, NAMED_ERROR].some((form) => form.test(chunk))
     )
       return true;
-    const place = PLACE.exec(chunk);
-    return place !== null && (chunk.startsWith('TS') || isUsual(chunk.slice(0, place.index)));
+    const [, name] = PLACE.exec(chunk) ?? [];
+    return name !== undefined && isUsual(name);
   };
   return { is: isUsual, isCount: (chunk) => COUNT.test(chunk.replace(COLOURS, '')) };
 }
@@ -117,7 +122,9 @@ export function withheld(
 }
 
 /** `.env: line 3: `, `.env:3: ` and `.env:source:3: `, as a shell that reads a file complains of it. */
-const LINE_OF_A_FILE = /(?:^|\s)([^\s:]{1,1000}):(?:source:)?(?: line )?\d+: /;
+const LINE_OF_A_FILE = /(?:^|[\s"'`])([^\s:"'`]{1,1000}):(?:source:)?(?: line )?\d+: /;
+/** The end of a line, also in a text that is written in quotes, as in JSON. */
+const LINE_END = /(\n|(?<!\\)\\n)/;
 
 /**
  * What a command printed, without what is quoted from a sensitive file that it read line by line, as
@@ -126,7 +133,7 @@ const LINE_OF_A_FILE = /(?:^|\s)([^\s:]{1,1000}):(?:source:)?(?: line )?\d+: /;
 export function withoutQuotedLines(command: string, output: string): string {
   let usual: Usual | undefined;
   return output
-    .split('\n')
+    .split(LINE_END)
     .map((line) => {
       const [found, path = ''] = LINE_OF_A_FILE.exec(line) ?? [];
       if (found === undefined || !isSensitivePath(path)) return line;
@@ -137,7 +144,7 @@ export function withoutQuotedLines(command: string, output: string): string {
         unusual(line, usual).filter(({ at }) => at >= from),
       );
     })
-    .join('\n');
+    .join('');
 }
 
 const joined = (lines: readonly string[]) =>
@@ -255,8 +262,9 @@ const BEGINS_A_MESSAGE = new RegExp(
 
 /** Where in a word that is glued together the part begins that a program printed. */
 function messageIn(chunk: string, usual: Usual): number | undefined {
-  for (const { index } of chunk.matchAll(BEGINS_A_MESSAGE))
-    if (index > 0 && usual.is(chunk.slice(index))) return index;
+  const from = Math.max(0, chunk.length - LONGEST);
+  for (const { index } of chunk.slice(from).matchAll(BEGINS_A_MESSAGE))
+    if (from + index > 0 && usual.is(chunk.slice(from + index))) return from + index;
   return undefined;
 }
 
