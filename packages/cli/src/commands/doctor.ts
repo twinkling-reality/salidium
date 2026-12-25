@@ -22,7 +22,7 @@ import {
   HOOK_TRUST_NOT_ASKED,
   localExplanationState,
   observeProviders,
-  presenceOf,
+  presenceSoon,
   queueLabel,
   readEffectiveOperationalConfig,
   readOperationsOverview,
@@ -50,7 +50,7 @@ export async function doctorCommand(options: {
     if (validation.level === 'attention') problems++;
   }
   const d = readDaemonJson(salidiumHome);
-  const presence = await presenceOf(d);
+  const presence = await presenceSoon(d, 'writer');
   lines.push(
     d && presence === 'reachable'
       ? `daemon running on ${d.port}`

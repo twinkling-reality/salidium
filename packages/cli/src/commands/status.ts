@@ -42,6 +42,7 @@ import {
   type ProviderObservation,
   personalPauseUntil,
   presenceOf,
+  presenceSoon,
   readOperationsOverview,
   salidiumHome,
   sayPauseGoesOn,
@@ -175,7 +176,7 @@ export async function statusCommand(options: {
   try {
     do {
       const daemon = readDaemonJson(salidiumHome);
-      const presence = await presenceOf(daemon);
+      const presence = await presenceSoon(daemon, 'writer');
       const explanations = await currentExplanationState(daemon, presence);
       if (Date.now() >= nextProviderInspectionAt) {
         providers = await observeProviders();

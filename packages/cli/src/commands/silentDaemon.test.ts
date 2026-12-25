@@ -119,13 +119,71 @@ describe('beside a process that has the number of the daemon and is silent', () 
 
   it.each([
     ['status', status],
-    ['doctor', () => doctorCommand({ ...quietly, bundle: false, dryRun: false })],
+    ['doctor', () => doctor()],
   ])('%s says what is known', async (_, run) => {
     recorded();
     await run();
     // The alert below it is written by the daemon's own code.
     expect(printed.split('Alerts:')[0]).toContain(OTHER);
     expect(printed.split('Alerts:')[0]).not.toMatch(/is running|catching up|importing/);
+  });
+});
+
+const doctor = () => doctorCommand({ ...quietly, bundle: false, dryRun: false });
+const REPORTS: Array<[string, () => Promise<number>, RegExp]> = [
+  ['status', status, /^Daemon: .*running/im],
+  ['doctor', doctor, /^daemon running on \d+$/m],
+];
+
+describe('beside a daemon on a computer that is slow', () => {
+  /** All requests of this process that still wait, and after how long each gives up. */
+  const waiting: Array<{ ms: number; end: AbortController }> = [];
+  beforeEach(() => {
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const end = new AbortController();
+      waiting.push({ ms, end });
+      return end.signal;
+    });
+  });
+  afterEach(() => {
+    waiting.length = 0;
+  });
+
+  /** The writer of the history. It knows its name, and says so once `before` is over. */
+  async function writer(before: () => void) {
+    const server = createServer(({ url }, response) => {
+      if (url !== '/api/info') response.writeHead(404).end();
+      else {
+        before();
+        response.end(JSON.stringify({ pid: process.pid }));
+      }
+    }).listen(0, '127.0.0.1');
+    closers.push(() => {
+      server.closeAllConnections();
+      server.close();
+    });
+    await once(server, 'listening');
+    recorded((server.address() as AddressInfo).port);
+    closers.push(claimHistory(home) as () => void);
+  }
+
+  it.each(REPORTS)('%s waits some seconds for its name', async (_, run, runs) => {
+    await writer(() => {
+      // Four seconds pass.
+      for (const { ms, end } of waiting) if (ms <= 4_000) end.abort(new Error('too late'));
+    });
+    await run();
+    expect(printed).toMatch(runs);
+    expect(printed).not.toMatch(/did not answer|not answering|Critical/i);
+  });
+
+  it.each(REPORTS)('%s asks the writer of the history again', async (_, run, runs) => {
+    await writer(() => {});
+    // The first question finds a port that nobody listens on yet.
+    vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(new TypeError('fetch failed'));
+    await run();
+    expect(printed).toMatch(runs);
+    expect(printed).not.toMatch(/did not answer|not answering|Critical/i);
   });
 });
 

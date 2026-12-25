@@ -666,11 +666,21 @@ export function explanationStateLabel(state: ExplanationState): string {
   return `${mode.label}${state.envOff && state.stored !== 'off' ? ' (forced by environment)' : ''} · ${mode.detail}`;
 }
 
-export async function alive(d: DaemonJson): Promise<boolean> {
+/**
+ * How long a daemon has to say who it is. Over one second passes on a computer where agents run tests,
+ * with nothing wrong. A port that nobody listens on is told at once, however long this is.
+ */
+const NAME_WAIT_MS = 5_000;
+
+export async function alive(
+  d: DaemonJson,
+  // Its port can belong to another program by now, and that one need not answer.
+  withinMs = gone(d.pid) ? 1_000 : NAME_WAIT_MS,
+): Promise<boolean> {
   try {
     const res = await fetch(`http://127.0.0.1:${d.port}/api/info`, {
       headers: { Authorization: `Bearer ${d.token}` },
-      signal: AbortSignal.timeout(1000),
+      signal: AbortSignal.timeout(withinMs),
     });
     if (!res.ok) return false;
     const info = (await res.json()) as { pid?: unknown };
@@ -684,8 +694,8 @@ export async function alive(d: DaemonJson): Promise<boolean> {
  * What `daemon.json` describes, as three states rather than two.
  *
  * `alive` answers one question, whether the tokened endpoint confirms this PID, and inside that
- * answer a timeout is indistinguishable from an absence. The probe allows a second; a daemon
- * importing a history does not reply inside it. So every caller that read `false` as "there is
+ * answer a timeout is indistinguishable from an absence. The probe allows some seconds; a daemon
+ * importing a history may not reply inside them. So every caller that read `false` as "there is
  * nothing there" was wrong for exactly the stretch a first run occupies: `doctor` reported no
  * daemon while one was listening on the port it had just named, and the offline-maintenance guards
  * would have let a store be rewritten under a live writer.
@@ -718,11 +728,17 @@ export async function presenceOf(d: DaemonJson | undefined): Promise<Presence> {
 /**
  * The same for a command that prints a page. Right after its start a daemon can be busy for some
  * seconds, so one that is there and silent is asked again. Who may write into the store is asked
- * with `presenceOf`.
+ * with `presenceOf`. `status` and `doctor` ask again only the process that writes the history: any
+ * other can be another program, and they have an answer without it.
  */
-export async function presenceSoon(d: DaemonJson | undefined, forMs = 5_000): Promise<Presence> {
-  const until = Date.now() + forMs;
+export async function presenceSoon(
+  d: DaemonJson | undefined,
+  ask: 'any' | 'writer' = 'any',
+): Promise<Presence> {
+  const until = Date.now() + NAME_WAIT_MS;
   let presence = await presenceOf(d);
+  if (ask === 'writer' && presence === 'unresponsive' && historyHolder(salidiumHome) !== d?.pid)
+    return presence;
   while (presence === 'unresponsive' && Date.now() < until) {
     await sleep(200);
     presence = await presenceOf(d);
@@ -898,7 +914,7 @@ export async function ensureDaemon(): Promise<DaemonJson> {
   let existing = readDaemonJson(salidiumHome);
   let presence = await presenceOf(existing);
   /*
-   * A present but silent daemon is usually a busy one, and the probe's second is shorter than a
+   * A present but silent daemon is usually a busy one, and the probe's seconds are shorter than a
    * large import. Waiting briefly is what stops a first run from spawning a replacement into the
    * port the busy daemon is already holding, which surfaced as `daemon did not start`.
    *
@@ -949,7 +965,7 @@ export async function ensureDaemon(): Promise<DaemonJson> {
     for (let i = 0; i < 100; i++) {
       await sleep(100);
       const launched = readDaemonJson(salidiumHome);
-      if (launched && (await alive(launched))) return launched;
+      if (launched && (await alive(launched, 1_000))) return launched;
     }
     throw new Error(
       `The login service was asked to start Salidium, which has not answered yet. Look again in a minute: npx salidium status. If it is stopped then, the reason is in ${daemonPaths(salidiumHome).startupLogFile}`,
@@ -988,7 +1004,7 @@ export async function ensureDaemon(): Promise<DaemonJson> {
         `daemon ${childFailure} before it became ready: ${startupFailureReason(paths.startupLogFile)}`,
       );
     const d = readDaemonJson(salidiumHome);
-    if (d && d.pid === child.pid && (await alive(d))) return d;
+    if (d && d.pid === child.pid && (await alive(d, 1_000))) return d;
   }
   // Its process is still there. A busy computer can take longer than this to start one.
   throw new Error(
