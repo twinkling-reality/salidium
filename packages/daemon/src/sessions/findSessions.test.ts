@@ -606,6 +606,8 @@ describe('the home folder', () => {
     ran('server', `${HOME}/ops`, { request: 'Look at /home/deploy/app' }),
     ran('home', HOME, {}),
     ran('elsewhere', '/srv/app', { answer: `See ${file}` }),
+    { ...ran('tree', '/tmp/one', {}), mainRoot: `${HOME}/dev/till` },
+    { ...ran('link', '/tmp/two', {}), repoRoot: `${HOME}/dev/till` },
   ];
   const found = async (typed: string) => (await find(made, typed)).hits.map((hit) => hit.id);
 
@@ -623,9 +625,9 @@ describe('the home folder', () => {
     ['~/dev/shop/src/total.ts', ['shop', 'elsewhere']],
     [`cd ${HOME}/dev/shop && pnpm test`, ['shop']],
     [`[total.ts](${file}:3)`, ['shop']],
-    [`${HOME}/dev/`, ['shop', 'notes', 'elsewhere']],
+    [`${HOME}/dev/`, ['shop', 'notes', 'tree', 'link', 'elsewhere']],
     [`${HOME}/dev/notes/a.md`, ['notes']],
-    [`${HOME}/`, ['shop', 'notes', 'server']],
+    [`${HOME}/`, ['shop', 'notes', 'server', 'tree', 'link']],
     ['/home/deploy/app', ['server']],
   ])('is no hindrance when a path is typed in full: %s', async (typed, ids) => {
     expect(await found(typed)).toEqual(ids);
