@@ -17,7 +17,7 @@ export function isCovered(control: Span, sheet: Span): boolean {
 }
 
 /**
- * Keeps Tab from stopping on a control of the report that an open sheet hides. Those are inert
+ * Keeps Tab from stopping on a control of the page that an open sheet hides. Those are inert
  * from the key press on, read again at every press, and all handed back when the sheet closes.
  */
 export function useSkipCovered(active: boolean, sheetRef: RefObject<HTMLElement | null>): void {

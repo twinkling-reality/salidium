@@ -25,11 +25,8 @@ export function ToolButton({
    * Present for anything that opens or hides content or takes the reader somewhere, absent for the
    * chrome and the settings.
    *
-   * That is the whole rule, and the toolbar broke it in one place: Evidence, Rewind and History
-   * named themselves while Models & usage (which is the same kind of thing, a body of content it
-   * shows and hides) was a bar-chart glyph and a tooltip. The list fold and the theme are icons
-   * because they act on the window rather than on the session, and because their glyphs are the
-   * two everyone already knows.
+   * That is the whole rule. The theme is an icon because it acts on the window rather than on what
+   * the window shows, and because everyone already knows its glyph.
    *
    * The clause about going somewhere was added for `ToolLink` below. A destination has the same
    * claim on a name as a panel does, and a stronger one on a touch device, where the `title` that
@@ -344,21 +341,8 @@ export function ThemeToggle() {
 }
 
 /**
- * Whether Salidium is still receiving events, and nothing else.
- *
- * It printed "live" whenever the stream was open, which is to say on every session including ones
- * that ended days ago. The word read as a claim about the *session*, whose actual state is in the
- * masthead beside its title. A healthy connection is the expected case and says nothing worth a
- * slot on the toolbar, so only the exceptions print.
- *
- * Shared, because the session view and the session list both report this and only one of them was
- * doing it in words: the list printed the connection state's own name, so a reader was shown
- * `closed` with no tooltip and nothing to make of it, four lines of code away from a badge that
- * said "disconnected" and why.
- *
- * The advice is still a `title`, which a touch device never shows. Saying it in text costs a line
- * of the panel head, and the sentence a reader needs once the daemon has actually stopped is on
- * the session error screen, which is where they arrive next.
+ * Whether Salidium is still receiving events, and nothing else. A healthy connection is the expected
+ * case and says nothing worth a place in the bar, so only the exceptions print.
  */
 export function ConnectionBadge({ status }: { status: string }) {
   if (status === 'connecting')
