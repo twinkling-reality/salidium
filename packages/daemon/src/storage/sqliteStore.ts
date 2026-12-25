@@ -109,8 +109,7 @@ const KNOWN = `SELECT id, provider_session_id AS providerSessionId, title,
        json_extract(summary_json, '$.worktree.mainRoot') AS mainRoot,
        repo_root AS repoRoot, cwd, last_event_at AS lastEventAt, latest_seq AS latestSeq,
        activity_at AS at
-  FROM sessions
- WHERE ${REAL_SESSION}`;
+  FROM sessions`;
 
 /*
  * Salidium's own helpers run in a folder called explainer. An older version also took a person's
@@ -436,8 +435,13 @@ export class SqliteStore implements SalidiumStore {
           ORDER BY activity_at DESC, id DESC
           LIMIT ?`,
       ),
-      everySession: this.db.prepare(`${KNOWN} ORDER BY activity_at DESC, id DESC`),
-      knownSessions: this.db.prepare(`${KNOWN} AND id IN (SELECT value FROM json_each(?))`),
+      everySession: this.db.prepare(
+        `${KNOWN} WHERE ${REAL_SESSION} ORDER BY activity_at DESC, id DESC`,
+      ),
+      // The plus keeps SQLite from going through all sessions of the person along the other index.
+      knownSessions: this.db.prepare(
+        `${KNOWN} WHERE id IN (SELECT value FROM json_each(?)) AND +${REAL_SESSION}`,
+      ),
       /** The same search predicate, counted rather than windowed: what the list is a window of. */
       countSearchSessions: this.db.prepare(
         `SELECT COUNT(*) AS n FROM sessions WHERE ${REAL_SESSION} AND ${MATCHES_TERMS}`,
