@@ -512,6 +512,21 @@ test('the edges of the search field and of the open row are strong enough to be 
   }
 });
 
+test('what is round is drawn round', async ({ page, daemon }) => {
+  await answerWith(page, daemon, [failed]);
+  await openAddress(page, pageAddress(daemon, failed.page.id));
+  await isOpen(page, failed);
+  const shapes = await page.evaluate(() =>
+    Array.from(document.querySelectorAll('.sp, .sp *')).flatMap((one) =>
+      ['', '::before', '::after'].map((part) =>
+        getComputedStyle(one, part).getPropertyValue('corner-top-left-shape'),
+      ),
+    ),
+  );
+  // Not every browser knows another shape.
+  expect([...new Set(shapes)].join(', ')).toMatch(/^(round|superellipse\(1\))?$/);
+});
+
 test('every stop of the keyboard has a frame', async ({ page, daemon }) => {
   const table = '| Path | Prices |\n| --- | --- |\n| src/cart.ts | 12 |\n| src/invoice.ts | 3 |';
   const wide = changed(numbers, {
