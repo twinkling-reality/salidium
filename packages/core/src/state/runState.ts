@@ -140,6 +140,8 @@ export interface Turn {
   error?: string;
   /** True when the end was inferred from the next turn starting rather than an explicit end event. */
   endInferred?: boolean;
+  /** Its record told the end, and it tells one only, after all work of the turn. */
+  isOver?: true;
 }
 
 export type ActivityStatus = 'running' | 'completed' | 'failed' | 'unknown';

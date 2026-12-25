@@ -110,6 +110,8 @@ function codex() {
     return parser.parseRecord(JSON.stringify(entry), line);
   };
   const run = { tool_use_id: 'c', tool_name: 'Bash', tool_input: { command: 'pnpm lint' } };
+  // The record names no call that sets the steps or that looks at a picture. Only its hooks do.
+  const quiet = { tool_use_id: 'q', tool_name: 'view_image', tool_input: { path: 'a.png' } };
   return {
     ask: hook('UserPromptSubmit', 0, { prompt: 'Fix it' }),
     E1: hook('Stop', 10, { last_assistant_message: DONE }),
@@ -118,8 +120,11 @@ function codex() {
       ...hook('PostToolUse', 14, { ...run, tool_response: 'ok' }),
     ],
     E2: hook('Stop', 20, { last_assistant_message: AGAIN }),
+    late: hook('Stop', 21, { last_assistant_message: DONE }),
     e2: record(20.1, { type: 'task_complete', turn_id: 'p1', last_agent_message: AGAIN }),
     x: record(20, { type: 'turn_aborted', turn_id: 'p1', reason: 'interrupted' }),
+    Q: hook('PreToolUse', 20.3, quiet),
+    R: hook('PostToolUse', 20.4, { ...quiet, tool_response: 'ok' }),
   };
 }
 
@@ -279,4 +284,25 @@ describe('a turn that went on after its end was told', () => {
   ])('is told right by Codex too: %s', (_, order, seen) => {
     expect(play(order, codex())).toEqual(seen);
   });
+
+  // Codex writes the end of a turn once, after all of its work. A hook can be seconds late.
+  const stoppedAgain = `interrupted: ${AGAIN}`;
+  it.each([
+    ['a call after both ends', 'ask E2 e2 | Q | R', [overAgain, overAgain, overAgain]],
+    ['a call between the ends', 'ask E2 Q | e2 | R', ['at work', overAgain, overAgain]],
+    ['a call before the record of the end', 'ask E2 Q R | e2', ['at work', overAgain]],
+    ['a call after a stop', 'ask E1 C x | Q', [stopped, stopped]],
+    ['its first end after the last', 'ask C late | e2', [over, overAgain]],
+    ['its end before the record of a stop', 'ask E2 | x', [overAgain, stoppedAgain]],
+    [
+      'its end after the record of a stop',
+      'ask C x | E2',
+      ['interrupted: undefined', stoppedAgain],
+    ],
+  ])(
+    'is over for good when the record of Codex says so, and a hook is late with %s',
+    (_, order, seen) => {
+      expect(play(order, codex())).toEqual(seen);
+    },
+  );
 });

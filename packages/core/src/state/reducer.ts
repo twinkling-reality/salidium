@@ -441,22 +441,27 @@ function onTurnEnded(state: RunState, e: StoredEventOf<'turn.ended'>, log: Chang
   }
   if (!turn) return;
   const { id } = turn;
+  // Codex writes one end of a turn, after all of its work. Each hook tells when it arrived, which can
+  // be seconds after that.
+  const isLast = e.source.channel === 'rollout';
   // The agent went back to work after this end, and that was read first.
-  if (!turn.endedAt && e.outcome === 'completed' && workedAfter(state, turn, e.ts)) return;
-  // Without new work it does not end well after that. A hook that says so arrived late.
-  const wasStopped = turn.outcome === 'interrupted' && !turn.endInferred;
+  if (!turn.endedAt && !isLast && e.outcome === 'completed' && workedAfter(state, turn, e.ts))
+    return;
+  // Without new work it does not end well after a stop. A hook that says so arrived late.
+  const staysSo = turn.isOver || (turn.outcome === 'interrupted' && !turn.endInferred);
+  if (isLast) turn.isOver = true;
   // The agent went on after the first end: after an error, or sent back by a stop hook.
   const wentOn =
     turn.endedAt !== undefined &&
     e.outcome !== turn.outcome &&
-    !wasStopped &&
-    (e.ts > turn.endedAt || (e.ts === turn.endedAt && e.outcome === 'completed'));
+    (isLast ||
+      (!staysSo && (e.ts > turn.endedAt || (e.ts === turn.endedAt && e.outcome === 'completed'))));
   if (wentOn) state.issues = state.issues.filter((issue) => issue.id !== `turn-failed:${id}`);
   if (turn.endedAt && !turn.endInferred && !wentOn) {
     const before = turn.lastMessage;
     const same = !e.lastMessage || !before || sameAccount(e.lastMessage, before);
     // A stop hook can send the agent back to work: the last account counts, not the first.
-    if (same || wasStopped || e.ts <= turn.endedAt) {
+    if (same || staysSo || (!isLast && e.ts <= turn.endedAt)) {
       if (same && (e.lastMessage?.length ?? 0) > (before?.length ?? 0) && e.lastMessage) {
         turn.lastMessage = e.lastMessage;
         recordClaim(state, e, e.lastMessage, 'final', log, turn);
@@ -724,6 +729,10 @@ function onToolCalled(state: RunState, e: StoredEventOf<'tool.called'>, log: Cha
   if (lane) {
     lane.toolCalls += 1;
     if (lane.endedAt && e.ts > lane.endedAt) lane.endedAt = undefined;
+  } else if (!e.agentId && turn?.isOver && turn.endedAt) {
+    // Its hook was late. The call began before that end, and nobody has to tell its result any more.
+    if (e.ts > turn.endedAt) activity.startedAt = turn.endedAt;
+    endRunningCalls(state, turn.endedAt, (a) => a === activity);
   } else if (turn && !e.agentId && turn.endedAt && !turn.endInferred && e.ts > turn.endedAt) {
     // The agent went back to work on the same request, so the turn is not over.
     if (state.turns.at(-1) === turn) {
