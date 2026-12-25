@@ -1,0 +1,27 @@
+import { expect, it } from 'vitest';
+import { replay, WAYS } from './testing/recording.ts';
+
+/*
+ * With `--fork-session` a session goes on in a copy. Its record repeats all that was asked before,
+ * and each of these requests then has the id of the one that was made in the copy.
+ */
+const EACH = ['2.1.300', '2.1.346'].flatMap((version) =>
+  WAYS.map((way) => [version, way] as const),
+);
+
+it.each(EACH)(
+  'keeps the requests of a copy apart, each with its answer (%s, %s)',
+  (version, way) => {
+    const { turns } = replay(`${version}-copied-and-gone-on`, way).page;
+    const requests = turns.map(({ asked, answer, did, added, later }) => [
+      ...[asked?.text, answer?.text, did.steps],
+      ...[...added, ...later].map(({ text }) => text),
+    ]);
+    expect(requests).toEqual([
+      ['Request one: longer labels.', 'One.', 1],
+      ['Request two: test it.', 'Two, resumed.', 1],
+      ['Request three: only talk.', 'Three, continued.', 0],
+      ['Request four: in a fork.', 'Four, in the fork.', 1],
+    ]);
+  },
+);

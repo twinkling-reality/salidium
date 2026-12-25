@@ -69,6 +69,8 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
   private readonly helpers = new Map<string, string | undefined>();
   /** The short ids that are given already. */
   private readonly shortIds = new Set<string>();
+  /** The requests before which the files were kept, as far as they have not come yet. */
+  private snapshotsOf: string[] = [];
 
   constructor(ctx: RecordParserContext) {
     this.ctx = ctx;
@@ -84,6 +86,8 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
       ];
     const type = asString(record.type);
     const own = normalizeProviderTimestamp(record.timestamp);
+    const kept = type === 'file-history-snapshot' ? asString(record.messageId) : undefined;
+    if (kept) this.snapshotsOf.push(kept);
     // A name given with /rename is written without an instant: it was given after the record before.
     const ts = own ?? (type === 'custom-title' ? this.lastTs : undefined);
     this.lastTs = own ?? this.lastTs;
@@ -252,7 +256,9 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     // A session that goes on in a copy has one prompt id in all that was copied. A request names its
     // turn beside it, and what follows up to the next request belongs to that one.
     const named =
-      asString(record.turnPromptId) ?? (promptId === this.currentPromptId ? undefined : promptId);
+      asString(record.turnPromptId) ??
+      this.turnInCopy(asString(record.uuid), promptId) ??
+      (promptId === this.currentPromptId ? undefined : promptId);
     if (named) this.currentTurnId = named;
     if (promptId) this.currentPromptId = promptId;
     const turnId = this.currentTurnId;
@@ -676,6 +682,19 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     if (this.shortIds.has(short)) return makeEventId(this.ctx.sessionId, ...parts, recordId);
     this.shortIds.add(short);
     return short;
+  }
+
+  /**
+   * The turn of a request in a version that does not name it. Of all requests in a copied session
+   * only the last one was made there, and the hooks know it by the id that all of them have. The
+   * files were kept before each request, and a copy begins with these records of all of them: so a
+   * request was copied when that of a later one is there already.
+   */
+  private turnInCopy(recordId: string | undefined, promptId: string | undefined) {
+    const at = recordId ? this.snapshotsOf.indexOf(recordId) : -1;
+    if (at < 0) return undefined;
+    this.snapshotsOf = this.snapshotsOf.slice(at + 1);
+    return this.snapshotsOf.length ? recordId : promptId;
   }
 
   /** What a notice says about work that went on after its call came back. */
