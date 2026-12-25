@@ -1,85 +1,26 @@
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
-import { readFile } from "node:fs/promises";
-import { createRequire } from "node:module";
-import { extname, normalize } from "node:path";
 import test, { after, before } from "node:test";
+import { openSite, skip } from "./built-site.mjs";
 
 /*
  * Opening the docs from the landing page must not move anything that both pages carry. This
  * measures the built site in a real browser, because the edges come out of the cascade and no
  * reading of the markup proves where they land.
- *
- * The browser is the repository's own Playwright, so nothing is added to this package. Where the
- * root dependencies are not installed the test says so and skips. In CI it fails instead, because
- * a skipped test there would look like a passed one.
  */
 const WIDTHS = [390, 820, 1280, 1440, 1728, 1920];
 const PAGES = ["/", "/docs", "/docs/quickstart", "/no-such-page", "/docs/no-such-guide"];
-const TYPES = {
-  ".css": "text/css",
-  ".js": "text/javascript",
-  ".svg": "image/svg+xml",
-  ".png": "image/png",
-  ".gif": "image/gif",
-  ".webp": "image/webp",
-  ".woff2": "font/woff2",
-};
 
-const client = new URL("../dist/client/", import.meta.url);
-
-let chromium;
-try {
-  ({ chromium } = createRequire(new URL("../../../package.json", import.meta.url))("@playwright/test"));
-} catch (error) {
-  // On a laptop this is reported as the skip reason below.
-  if (process.env.CI) throw error;
-}
-const skip = chromium ? false : "the repository's Playwright is not installed";
-
+let site;
 let browser;
-let server;
 let base;
 
 before(async () => {
   if (skip) return;
-  const { default: worker } = await import(new URL("../dist/server/index.js", import.meta.url).href);
-  const asset = async (path) => {
-    const safe = normalize(path).replace(/^(\.\.[/\\])+/, "").replace(/^\//, "");
-    const body = await readFile(new URL(safe, client));
-    return new Response(body, {
-      headers: { "content-type": TYPES[extname(safe)] ?? "application/octet-stream" },
-    });
-  };
-  const ASSETS = {
-    fetch: (request) =>
-      asset(new URL(request.url).pathname).catch(() => new Response("Not found", { status: 404 })),
-  };
-  server = createServer(async (req, res) => {
-    const url = `http://localhost${req.url}`;
-    const path = new URL(url).pathname;
-    const answer =
-      extname(path) in TYPES
-        ? await ASSETS.fetch(new Request(url))
-        : await worker.fetch(
-            new Request(url, { headers: { accept: "text/html" } }),
-            { ASSETS },
-            { waitUntil() {}, passThroughOnException() {} },
-          );
-    res.writeHead(answer.status, Object.fromEntries(answer.headers));
-    res.end(Buffer.from(await answer.arrayBuffer()));
-  });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  base = `http://127.0.0.1:${server.address().port}`;
-  // Scroll bars stay visible: the site draws its own, and one page having a bar while the next
-  // has none is one of the ways an edge moves.
-  browser = await chromium.launch({ ignoreDefaultArgs: ["--hide-scrollbars"] });
+  site = await openSite();
+  ({ browser, base } = site);
 });
 
-after(async () => {
-  await browser?.close();
-  server?.close();
-});
+after(() => site?.close());
 
 function measure() {
   const edge = (value) => Math.round(value * 10) / 10;
