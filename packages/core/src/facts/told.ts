@@ -29,9 +29,14 @@ export interface Told {
   wordless?: Set<string>;
   /** The branches that the record names, in their order. */
   branches?: Named[];
+  /** The models that answered, in the order of their last use. */
+  models?: Set<string>;
   /** The newest turn, to which an entry without a turn belongs. */
   turn?: string;
 }
+
+/** So Claude Code marks its own messages, for example after an error. No model wrote them. */
+export const NO_MODEL = '<synthetic>';
 
 /** The state keeps so many characters of a command. */
 const KEPT = 1_200;
@@ -156,6 +161,7 @@ export function toldIn(events: Iterable<StoredEvent>, told: Told = { ends: undef
   told.commands ??= new Map();
   told.requests ??= new Map();
   told.branches ??= [];
+  told.models ??= new Set();
   for (const event of events) {
     if (event.kind === 'tool.called') {
       const { input, callId } = event;
@@ -171,6 +177,11 @@ export function toldIn(events: Iterable<StoredEvent>, told: Told = { ends: undef
         if (before && event.kind === 'session.updated') before.left = true;
         told.branches.push({ name, from: event.ts });
       }
+    }
+    // At its start a session names the model that is set, and that one may never answer.
+    if (event.kind === 'session.updated' && event.model && event.model !== NO_MODEL) {
+      told.models.delete(event.model);
+      told.models.add(event.model);
     }
     if (event.kind === 'turn.started') {
       told.turn = event.turnId ?? told.turn;

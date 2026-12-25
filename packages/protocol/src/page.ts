@@ -388,7 +388,10 @@ export interface SessionPage {
   switched?: true;
   program: string;
   app?: string;
+  /** The last one. */
   model?: string;
+  /** When more than one answered: each once, in the order of its last use. */
+  models?: string[];
   /** When the record begins, how far it goes, and the time of the last entry. */
   from?: string;
   to?: string;

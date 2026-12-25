@@ -160,6 +160,17 @@ describe('what the events tell beyond the state', () => {
     expect(toldIn([start('6', 'main'), start('7', 'feature')]).branches?.[0]?.left).toBe(undefined);
   });
 
+  it('has the models that answered, the last one at the end', () => {
+    const b = new EventBuilder();
+    const now = (id: string, model: string) => b.raw({ id, kind: 'session.updated', model });
+    const told = toldIn([
+      b.sessionStarted('/repo/app', 'only-set'),
+      ...[now('1', 'opus'), now('2', 'haiku'), now('3', 'opus'), now('4', '<synthetic>')],
+      { ...now('5', 'sonnet'), agentId: 'h1' },
+    ]);
+    expect([...(told.models ?? [])]).toEqual(['haiku', 'opus']);
+  });
+
   it('keeps commands that are too long for the state, and no others', () => {
     const b = new EventBuilder();
     const long = `npm test ${'a'.repeat(1_300)}`;

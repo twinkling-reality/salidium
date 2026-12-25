@@ -836,6 +836,19 @@ it('calls a step failed only when it is a check, or gave an error in the place o
   expect(say.seen({ ...step, files: 0, exit: 1 }).map(({ text }) => text)).toEqual(['exit code 1']);
 });
 
+it('names all models that answered, or how many they were', () => {
+  const agent = (models?: string[]) =>
+    say.agent({ ...examplePages.passed.page, app: undefined, model: 'd', models });
+  expect([agent(), agent(['c', 'd']), agent(['b', 'c', 'd']), agent(['a', 'b', 'c', 'd'])]).toEqual(
+    [
+      'Claude Code, d',
+      'Claude Code, c, then d',
+      'Claude Code, b, then c, then d',
+      'Claude Code, 4 models, last d',
+    ],
+  );
+});
+
 /** With an ordinary space between a number and its word. */
 const plain = (text: string) => text.replaceAll('\u00a0', ' ');
 const spoken = (place: Place, name: ExampleName) =>

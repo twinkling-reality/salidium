@@ -36,7 +36,7 @@ import {
   workOf,
   writers,
 } from './today.ts';
-import { isCut, isWithheld, outputOf, readable, wentOn, wordsOf } from './told.ts';
+import { isCut, isWithheld, NO_MODEL, outputOf, readable, wentOn, wordsOf } from './told.ts';
 import {
   type Around as AroundTurns,
   awaitsProgram,
@@ -110,8 +110,6 @@ function stateOf(state: RunState, now: number, answered: boolean): State {
 }
 
 const WAITS = { permission: 'permission', question: 'answer', input: 'person' } as const;
-/** What Claude Code writes in the place of a model at the messages that it made itself. */
-const NO_MODEL = '<synthetic>';
 
 /** So much of a command that waits stands on the page: its beginning, and what it does at last. */
 const SHOWN = { start: 3_000, end: 1_000 } as const;
@@ -426,6 +424,8 @@ function pageIn(from: Read, now: number, size: Size): SessionPage {
   const ended = steps.reduce((end, { startedAt, endedAt = startedAt }) => {
     return endedAt > end ? endedAt : end;
   }, '');
+  const models = [...(from.around.models ?? [])];
+  const model = models.at(-1) ?? state.model;
   const home = /^\/(?:Users|home)\/[^/]+/.exec(state.cwd)?.[0];
   return {
     format: PAGE_FORMAT,
@@ -440,7 +440,8 @@ function pageIn(from: Read, now: number, size: Size): SessionPage {
     ...(home ? { home } : {}),
     program: state.provider,
     ...(state.entrypoint ? { app: state.entrypoint } : {}),
-    ...(state.model && state.model !== NO_MODEL ? { model: state.model } : {}),
+    ...(model && model !== NO_MODEL ? { model } : {}),
+    ...(models.length > 1 ? { models } : {}),
     ...(state.startedAt ? { from: state.startedAt } : {}),
     ...(state.lastEventAt ? { to: state.lastEventAt, last: state.lastEventAt } : {}),
     state: status,

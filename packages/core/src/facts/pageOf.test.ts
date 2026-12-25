@@ -1573,6 +1573,20 @@ describe('the branch', () => {
   });
 });
 
+describe('the model', () => {
+  it('is the last one, and all of them stand in their order when there were several', () => {
+    const now = (b: EventBuilder, id: string, model: string) =>
+      b.raw({ id, kind: 'session.updated', model });
+    const one = pageFrom(doing((b) => [now(b, '1', 'opus')]));
+    expect([one.model, one.models]).toEqual(['opus', undefined]);
+    const two = pageFrom(doing((b) => [now(b, '1', 'opus'), now(b, '2', 'haiku')]));
+    expect([two.model, two.models]).toEqual(['haiku', ['opus', 'haiku']]);
+    // The last message was one of Claude Code itself.
+    const own = pageFrom(doing((b) => [now(b, '1', 'opus'), now(b, '2', '<synthetic>')]));
+    expect([own.model, own.models]).toEqual(['opus', undefined]);
+  });
+});
+
 describe('the list of the agent', () => {
   it('is no step when it is marked, but a plan that the agent shows is one', () => {
     const plan = (b: EventBuilder, id: string, tool: string) =>

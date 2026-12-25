@@ -639,9 +639,12 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
           : `Recorded by Salidium, ${span(from, to, shownOn(page))}`,
       );
     },
-    agent: ({ program, model, app }: SessionPage) => {
+    agent: ({ program, model, models = [], app }: SessionPage) => {
       const name = appName(app);
-      return s([programName(program), model, name && `in ${name}`].filter(Boolean).join(', '));
+      const used =
+        models.length > 3 ? `${models.length} models, last ${model}` : models.join(', then ');
+      const parts = [programName(program), used || model, name && `in ${name}`];
+      return s(parts.filter(Boolean).join(', '));
     },
 
     // Runs
