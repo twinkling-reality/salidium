@@ -476,6 +476,8 @@ export function prepareMacOSService(options: MacOSServiceOptions = {}): MacOSSer
         resolved.nodeExecutable,
         '--cli',
         resolved.paths.runtime,
+        '--node-gone',
+        nodeGoneSentence(resolved.nodeExecutable),
       ]),
       { encoding: 'utf8', mode: 0o700 },
     );
@@ -709,12 +711,16 @@ export function inspectMacOSService(options: MacOSServiceOptions = {}): MacOSSer
   };
 }
 
+/** The commands say it, and the menu bar gets it at the installation, so that both say the same. */
+const nodeGoneSentence = (node: string): string =>
+  `Always-on mode cannot start Salidium any more, because its Node.js is gone (${node}). \`npx salidium service install\` repairs it.`;
+
 /** What to say and to do when the Node.js of the login items is gone, or nothing when it is not. */
 export function missingNodeAdvice(
   state: Pick<MacOSServiceState, 'nodeExecutable' | 'nodeMissing'>,
 ): string | undefined {
-  return state.nodeMissing
-    ? `Always-on mode cannot start Salidium any more, because its Node.js is gone (${state.nodeExecutable}). \`npx salidium service install\` repairs it.`
+  return state.nodeMissing && state.nodeExecutable !== null
+    ? nodeGoneSentence(state.nodeExecutable)
     : undefined;
 }
 

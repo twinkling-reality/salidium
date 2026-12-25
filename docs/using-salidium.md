@@ -96,8 +96,9 @@ the active login service if the compiler is unavailable; install Xcode Command L
 in that case. Re-run `salidium service install` after upgrading Salidium to replace the stable copy.
 The service starts with the Node.js of that installation. If you remove that Node.js, for example an
 old version in nvm, Salidium cannot start any more after the next login; `salidium status`,
-`salidium service status` and `salidium doctor` then say so, and `npx salidium service install`
-repairs it. What your agents did in the meantime is read at that start, if it was in the last 7 days.
+`salidium service status`, `salidium doctor` and the menu then say so, and
+`npx salidium service install` repairs it. What your agents did in the meantime is read at that
+start, if it was in the last 7 days.
 LaunchAgent files contain only executable and state-directory paths, never the daemon bearer token.
 Supported `SALIDIUM_*` environment overrides that are present during installation are copied into
 the private LaunchAgent so login startup has the same policy; re-run installation after changing an

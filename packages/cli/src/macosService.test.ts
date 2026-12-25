@@ -23,6 +23,7 @@ import {
   MACOS_DAEMON_LABEL,
   MACOS_MENU_LABEL,
   macOSServicePaths,
+  missingNodeAdvice,
   prepareMacOSService,
   renderLaunchAgent,
   resolveMacOSServiceSources,
@@ -32,6 +33,10 @@ import {
   whyServiceCannotStart,
 } from './macosService.ts';
 
+const menuBarSource = readFileSync(
+  join(import.meta.dirname, '..', 'native', 'SalidiumMenuBar.swift'),
+  'utf8',
+);
 const temporaryDirectories: string[] = [];
 
 function temporaryDirectory(): string {
@@ -600,6 +605,40 @@ describe('menu bar byte rendering', () => {
       else expect(body).toContain(form);
     }
     expect(body).not.toContain('ByteCountFormatter');
+  });
+
+  /*
+   * What the menu says and does then is seen in the walk on a real Mac. Here is only what the walk
+   * cannot see: that both take the sentence from one place, and that the times fit together.
+   */
+  it('gives the menu bar the sentence of the commands for a Node.js that is gone', () => {
+    const value = fixture();
+    const node = join(value.root, "o'brien node");
+    writeFileSync(node, 'runtime');
+    const options = {
+      home: value.home,
+      userHome: value.userHome,
+      platform: 'darwin' as const,
+      uid: 501,
+      nodeExecutable: node,
+      swiftc: value.swiftc,
+      sources: value.sources,
+      run: launchctlRunner(value.swiftc).run,
+    };
+    const paths = prepareMacOSService(options);
+    rmSync(node);
+    const sentence = missingNodeAdvice(inspectMacOSService(options)) ?? 'no sentence';
+    const quoted = `'${sentence.replaceAll("'", `'\\''`)}'`;
+    expect(readFileSync(paths.menuLauncher, 'utf8')).toContain(`'--node-gone' ${quoted} `);
+    expect(menuBarSource).toContain('values["--node-gone"]');
+  });
+
+  it('lets the menu bar wait longer for a start than the command itself waits', () => {
+    const limit = /runCLI\(\["start"\][^)]*limit: (\d+)/.exec(menuBarSource)?.[1];
+    const shared = readFileSync(join(import.meta.dirname, 'commands', 'shared.ts'), 'utf8');
+    const busy = /BUSY_WAIT_MS = ([\d_]+)/.exec(shared)?.[1]?.replaceAll('_', '');
+    // A minute for a busy Salidium, then ten seconds for the new one.
+    expect(Number(limit) * 1000).toBeGreaterThan(Number(busy) + 10_000);
   });
 
   it('hosts a native WKWebView window with regular activation while open and releases it on close while keeping Open in Browser', () => {
