@@ -579,60 +579,18 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ operationsPending: 'storage-delete', operationsActionError: undefined });
     try {
       const result = await api.deleteStorage(scope, expectedSessions);
-      const [operations, list] = await Promise.all([api.operations(), api.sessions()]);
-      if (request === operationsLoadGeneration && api === get().api) {
-        set({ operationsActionError: notRemoved(result) });
-        if (scope.kind === 'all') {
-          set({
-            sessions: {},
-            sessionOrder: [],
-            sessionSearch: undefined,
-            live: {},
-            liveErrors: {},
-            personalized: {},
-            selectedId: undefined,
-            rawOpen: undefined,
-            operations,
-            operationsPending: undefined,
-          });
-        } else {
-          const sessions = merged({}, list);
-          const sessionOrder = sortIds(sessions);
-          const live = Object.fromEntries(
-            Object.entries(get().live).filter(([id]) => Boolean(sessions[id])),
-          );
-          const liveErrors = Object.fromEntries(
-            Object.entries(get().liveErrors).filter(([id]) => Boolean(sessions[id])),
-          );
-          const personalized = Object.fromEntries(
-            Object.entries(get().personalized).filter(([id]) => Boolean(sessions[id])),
-          );
-          const prevSearch = get().sessionSearch;
-          const sessionSearch = prevSearch
-            ? {
-                ...prevSearch,
-                ids: prevSearch.ids?.filter((id) => Boolean(sessions[id])),
-              }
-            : undefined;
-          const prevRaw = get().rawOpen;
-          const rawOpen = prevRaw && sessions[prevRaw.sessionId] ? prevRaw : undefined;
-          const currentSelected = get().selectedId;
-          const selectedId =
-            currentSelected && sessions[currentSelected] ? currentSelected : sessionOrder[0];
-          set({
-            sessions,
-            sessionOrder,
-            sessionSearch,
-            live,
-            liveErrors,
-            personalized,
-            rawOpen,
-            selectedId,
-            operations,
-            operationsPending: undefined,
-          });
-        }
-      }
+      const operations = await api.operations();
+      // The stream tells the list which sessions are gone. Of all of them it need not hear.
+      const none = { sessions: {}, sessionOrder: [], live: {}, liveErrors: {}, personalized: {} };
+      if (request === operationsLoadGeneration && api === get().api)
+        set({
+          operations,
+          operationsPending: undefined,
+          operationsActionError: notRemoved(result),
+          ...(scope.kind === 'all'
+            ? { ...none, sessionSearch: undefined, selectedId: undefined, rawOpen: undefined }
+            : {}),
+        });
       return result;
     } catch (error) {
       if (request === operationsLoadGeneration && api === get().api)

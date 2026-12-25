@@ -312,6 +312,22 @@ describe('operations store lifecycle', () => {
     }
   });
 
+  it('leaves the list to the stream when a part of the sessions is deleted', async () => {
+    const stays = { id: 'stays', cwd: '/other', row: { v: 1 }, away: '2026-08-24T12:00:00.000Z' };
+    const { row: _row, away: _away, ...plain } = stays;
+    const api = {
+      deleteStorage: async () => ({ removedSessions: 1 }),
+      operations: async () => operations(1, 30),
+      sessions: async () => [plain],
+    } as unknown as ApiClient;
+    useAppStore.setState({ api, sessions: { stays } as never, sessionOrder: ['stays'] });
+
+    await useAppStore.getState().deleteStorage({ kind: 'project', project: '/repo' });
+
+    expect(useAppStore.getState().sessions).toEqual({ stays });
+    expect(useAppStore.getState().operationsPending).toBeUndefined();
+  });
+
   it('keeps an action failure visible after a successful background refresh', async () => {
     const api = {
       acknowledgeAlert: async () => {
