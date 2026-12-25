@@ -1645,6 +1645,15 @@ describe('the changed files', () => {
     expect(floor).toMatchObject([{ made: true, added: 40, least: true }]);
   });
 
+  it('lack only the lines of the last change, when an earlier one has them', () => {
+    const says = (tell: Tell) => pageFrom(doing(tell)).files.list.map((one) => say.noLines(one));
+    const unknown = changing('e2', a, { linesUnknown: true });
+    expect(says((b) => [b.edit('e1', a, 2, 1), unknown(b)])).toEqual([
+      'lines of the last change not recorded',
+    ]);
+    expect(says((b) => [unknown(b)])).toEqual(['changed lines not recorded']);
+  });
+
   it('call a moved file moved, without new lines', () => {
     const { list } = pageFrom(
       doing((b) => [
