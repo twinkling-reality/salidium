@@ -805,6 +805,14 @@ describe('a run', () => {
     ]);
   });
 
+  it('blames no check when another step of the command may have failed', () => {
+    const failed: Run = { ...run, end: 'failed', counts: undefined, among: [] };
+    expect(say.among(failed)).toBe(
+      'The command ran other steps too. The record does not show which of them failed.',
+    );
+    expect(say.among(run)).toBeUndefined();
+  });
+
   it('says that several runs were added up also when nobody knows how many', () => {
     expect(say.sum({ ...run, sum: 1 })).toBe('Combined numbers of several runs.');
   });

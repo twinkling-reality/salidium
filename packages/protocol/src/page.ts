@@ -64,7 +64,10 @@ export interface ShortRun {
   /** With `counts` and 'unknown', a part of the output is missing: the numbers are not the result. */
   end: 'passed' | 'failed' | 'unknown';
   counts?: Counts;
-  /** The other checks of this command: one of them all failed, and the record does not say which. */
+  /**
+   * The command failed, and the record does not say whether this check did: one of these others may
+   * have, or, when none is named, another step of the command.
+   */
   among?: string[];
   why?: Why;
   /** With 'open': when it began. */

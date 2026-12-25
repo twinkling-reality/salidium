@@ -322,11 +322,12 @@ export function wordsIn(zone: string | undefined) {
   const sum = ({ sum: n }: Run) =>
     n ? s(`Combined numbers of ${n > 1 ? n : 'several'} runs.`) : undefined;
   const among = ({ check, among: others }: ShortRun) =>
-    others?.length
-      ? s(
-          `One of these checks failed: ${both([check, ...others])}. The record does not show which one.`,
-        )
-      : undefined;
+    others &&
+    s(
+      others.length
+        ? `One of these checks failed: ${both([check, ...others])}. The record does not show which one.`
+        : 'The command ran other steps too. The record does not show which of them failed.',
+    );
   const conflict = (run: Run) =>
     run.conflict && s('The records of this run contradict each other.');
   const part = (run: Run) => run.part && s('This run covered only a part of the tests.');
