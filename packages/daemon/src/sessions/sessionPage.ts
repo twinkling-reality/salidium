@@ -269,8 +269,13 @@ export class SessionPages {
 
   /** The page as it stands now. It is made again only when something in it can have changed. */
   page(sessionId: string): SessionPage | undefined {
+    return this.pageAndState(sessionId)?.page;
+  }
+
+  /** The page with the state that it was made of, for a program that judges the state as well. */
+  pageAndState(sessionId: string): { page: SessionPage; state: RunState } | undefined {
     const seen = this.lookAt(sessionId);
-    return seen && this.made(seen);
+    return seen && { page: this.made(seen), state: seen.state };
   }
 
   /**

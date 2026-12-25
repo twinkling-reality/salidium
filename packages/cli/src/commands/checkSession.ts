@@ -253,6 +253,7 @@ export function rehydrateRunStateFromOpenStore(
       sessionId: targetId,
       provider: summary?.provider ?? 'claude-code',
       providerSessionId: summary?.providerSessionId ?? targetId,
+      cwd: summary?.cwd,
     });
   }
   const events = store.eventsAfter(targetId, afterSeq);
@@ -273,35 +274,36 @@ export class SeveralSessionsError extends Error {
   }
 }
 
-export function loadRunStateFromStore(
-  home: string,
-  requestedId?: string,
-  /** `idOnly` keeps the words of a name or a path from finding a session. */
-  options: { cwd?: string; idOnly?: boolean } = {},
-): RunState | undefined {
-  const paths = daemonPaths(home);
-  if (!existsSync(paths.db)) return undefined;
-  const store = new SqliteStore(paths.db, { readOnly: true });
+function readStore<T>(home: string, read: (store: SqliteStore) => T): T | undefined {
+  const { db } = daemonPaths(home);
+  if (!existsSync(db)) return undefined;
+  const store = new SqliteStore(db, { readOnly: true });
   try {
-    let targetId = requestedId;
-    let summaryHint: SessionSummary | undefined;
-    if (!targetId) {
-      const summaries = store.listSessions(SESSIONS_READ);
-      const selected = selectSessionForCwd(summaries, options.cwd);
-      targetId = selected?.id;
-      summaryHint = selected;
-    } else {
-      const pick = findStoredSession(store, targetId);
-      if (pick.kind === 'none' || (options.idOnly && pick.by === 'words')) return undefined;
-      if (pick.kind === 'several') throw new SeveralSessionsError(targetId, pick.sessions);
-      targetId = pick.session.id;
-    }
-    if (!targetId) return undefined;
-    return rehydrateRunStateFromOpenStore(store, targetId, summaryHint);
+    return read(store);
   } finally {
     store.close();
   }
 }
+
+/** `idOnly` keeps the words of a name or a path from finding a session. */
+type Wanted = { cwd?: string; idOnly?: boolean };
+
+/** The stored session that was asked for. Without an id it is the newest one of the folder. */
+export const findSessionId = (
+  home: string,
+  requestedId?: string,
+  { cwd, idOnly }: Wanted = {},
+): string | undefined =>
+  readStore(home, (store) => {
+    if (!requestedId) return selectSessionForCwd(store.listSessions(SESSIONS_READ), cwd)?.id;
+    const pick = findStoredSession(store, requestedId);
+    if (pick.kind === 'none' || (idOnly && pick.by === 'words')) return undefined;
+    if (pick.kind === 'several') throw new SeveralSessionsError(requestedId, pick.sessions);
+    return pick.session.id;
+  });
+
+export const loadRunState = (home: string, id: string): RunState | undefined =>
+  readStore(home, (store) => rehydrateRunStateFromOpenStore(store, id));
 
 export function safeListOptedInRepositories(home: string): OptedInRepoRecord[] {
   try {
@@ -1138,9 +1140,11 @@ export async function runCheckSessionCommand(
 
   // Fast path: evaluate directly from SQLite store in <10ms if present.
   let state: RunState | undefined;
-  let unstored: SessionPage | undefined;
+  let page: SessionPage | undefined;
   try {
-    state = loadRunStateFromStore(home, requestedId, { cwd });
+    const id = findSessionId(home, requestedId, { cwd });
+    if (id && jsonOutput) state = loadRunState(home, id);
+    else if (id) ({ state, page } = (await storedPage(home, id)) ?? {});
   } catch (error) {
     if (!(error instanceof SeveralSessionsError)) throw error;
     io.err(`${error.message}\n`);
@@ -1196,7 +1200,7 @@ export async function runCheckSessionCommand(
             ) as RunState;
             state = reviveState(rawState);
             // An older daemon has no page. The rest of the answer stands without it.
-            if (!jsonOutput) unstored = await daemonPage(d, sessionId).catch(() => undefined);
+            if (!jsonOutput) page = await daemonPage(d, sessionId).catch(() => undefined);
           }
         }
       } catch {
@@ -1214,8 +1218,6 @@ export async function runCheckSessionCommand(
     return 1;
   }
 
-  // Read right after the state, so that a session at work is told as of the same moment.
-  const page = jsonOutput ? undefined : ((await storedPage(home, state.sessionId)) ?? unstored);
   const understanding = resolveLocalSessionUnderstanding(home, state);
 
   const result = evaluateSessionDriftFromState(state, {

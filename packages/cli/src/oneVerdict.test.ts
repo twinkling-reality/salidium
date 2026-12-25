@@ -24,7 +24,7 @@ const home = vi.hoisted(() => {
   return path;
 });
 const {
-  loadRunStateFromStore,
+  loadRunState,
   resolveLocalSessionUnderstanding,
   runCheckSessionCommand,
   selectSessionForCwd,
@@ -206,8 +206,9 @@ describe('without a daemon', () => {
   });
 
   it.each(ALL)('says the sentences of the page and names the reasons: %s', async (_name, id) => {
-    const page = await storedPage(home, id);
-    if (!page) throw new Error('not stored');
+    const read = await storedPage(home, id);
+    if (!read) throw new Error('not stored');
+    const { page } = read;
     const plain = await checkSession(id);
     const strict = await checkSession(id, '--fail-on-drift');
     const json = await checkSession(id, '--fail-on-drift', '--json');
@@ -233,7 +234,7 @@ describe('without a daemon', () => {
     'keeps the fields of the answer for scripts: %s: %s',
     async (_name, says, words, i) => {
       const id = `claude-code:s${i}`;
-      const read = loadRunStateFromStore(home, id);
+      const read = loadRunState(home, id);
       if (!read) throw new Error('not stored');
 
       const { verdict, ...view } = projectSession(read);
@@ -270,7 +271,7 @@ describe('beside a daemon', () => {
       historyDays: 0,
       logLevel: 'silent',
     });
-  });
+  }, 60_000);
   afterAll(() => daemon.stop());
 
   async function show(id: string) {
@@ -285,8 +286,9 @@ describe('beside a daemon', () => {
   }
 
   it.each(ALL)('says the same words as out of the store: %s', async (_name, id) => {
-    const page = await storedPage(home, id);
-    if (!page) throw new Error('not stored');
+    const read = await storedPage(home, id);
+    if (!read) throw new Error('not stored');
+    const { page } = read;
     const { code, printed } = await show(id);
     expect(code).toBe(0);
     expect(leftOut(page, printed)).toEqual([]);
@@ -331,6 +333,25 @@ describe('check-session', () => {
       1,
       'No session is recorded for this folder. Name one with its id.\n',
     ]);
+  });
+
+  /** Both ways to the same answer, each with the word for a reason that it uses. */
+  const READERS = [
+    ['the command', (id: string) => checkSession(id, '--fail-on-drift').then((a) => a.printed)],
+    ['the tool', (id: string) => askAgent(id).then((a) => a.text)],
+  ] as const;
+
+  it.each(READERS)('tells one moment when a run ends while it is made: %s', async (name, ask) => {
+    const id = `claude-code:racing ${name}`;
+    const b = new EventBuilder(id);
+    record(id, [b.sessionStarted(root), b.turnStarted('Add it'), ...A(b), ...TESTS(b)]);
+    const answer = ask(id);
+    // The first part of the answer is read. It now waits for the other sessions of the project.
+    store.insertEvents(FAILED(b));
+    const text = await answer;
+    expect(text).toContain('10 passed, 2 failed');
+    expect(text).toContain('This check failed and has not passed since: npx vitest run');
+    expect(text).not.toContain('found none of these');
   });
 
   it('prints no control and no direction character of a session', async () => {

@@ -19,6 +19,7 @@ import { SessionRegistry } from './sessionRegistry.ts';
 import { storedPage } from './storedPage.ts';
 
 const now = () => Date.parse(EXAMPLE_NOW);
+const pageOf = async (id = '') => (await storedPage(home, id, now))?.page;
 let home: string;
 let explainerCadence: ExplainerCadence;
 
@@ -59,7 +60,7 @@ describe('the page of a session without a daemon', () => {
     expect(sent).toHaveLength(names.length);
     for (const page of sent) {
       expect(page.facts.uncompared).toBeUndefined();
-      const stored = await storedPage(home, page.id, now);
+      const stored = await pageOf(page.id);
       expect({ ...stored, ask: undefined, version: '' }).toEqual({
         ...page,
         ask: undefined,
@@ -74,7 +75,7 @@ describe('the page of a session without a daemon', () => {
     resumeCollection(home, new Date(to + 120_000));
     const [page] = await record('passed');
     expect(page?.facts.pauses).toHaveLength(1);
-    const stored = await storedPage(home, examplePages.passed.page.id, now);
+    const stored = await pageOf(examplePages.passed.page.id);
     expect(stored?.facts.pauses).toEqual(page?.facts.pauses);
   });
 
@@ -82,7 +83,7 @@ describe('the page of a session without a daemon', () => {
     explainerCadence = 'session';
     updateOperationalConfig(home, { explainer: { cadence: explainerCadence } });
     const [page] = await record('noCheck');
-    const read = async () => (await storedPage(home, page?.id ?? '', now))?.written;
+    const read = async () => (await pageOf(page?.id))?.written;
     expect(await read()).toEqual(page?.written);
     expect(await read()).toEqual({ state: 'none' });
     updateOperationalConfig(home, { explainer: { cadence: 'off' } });
@@ -102,7 +103,7 @@ describe('the page of a session without a daemon', () => {
     for (const table of ['put_away', 'rows', 'answers', 'words'])
       db.exec(`DROP TABLE session_${table}`);
     db.close();
-    const stored = await storedPage(home, examplePages.passed.page.id, now);
+    const stored = await pageOf(examplePages.passed.page.id);
     expect(stored?.turns).toEqual(page?.turns);
     expect(stored?.facts).toEqual(page?.facts);
   });

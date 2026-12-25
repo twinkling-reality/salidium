@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
-import { composeCanvasSpec, isUnchecked, projectSession, type RunState } from '@salidium/core';
+import { composeCanvasSpec, isUnchecked, projectSession } from '@salidium/core';
 import {
   DaemonProjectMapService,
   daemonPaths,
@@ -22,9 +22,10 @@ import type { SessionStatus } from '@salidium/protocol';
 import {
   collectDirtyWorktreeCandidatesSync,
   evaluateSessionDriftFromState,
+  findSessionId,
   loadCachedProjectMapSync,
   loadRepoPeerSessionsSync,
-  loadRunStateFromStore,
+  loadRunState,
   normalizeComparePath,
   pathsMatchOrContain,
   readHeadCommitSync,
@@ -796,14 +797,17 @@ function sessionAskedFor(
   rawArgs: Record<string, unknown>,
   home: string,
   cwd: string,
-): { state: RunState; since: string | undefined } | { missing: string } {
+): { id: string; since: string | undefined; none: string } | { missing: string } {
   const given = (value: unknown) => (typeof value === 'string' && value.trim()) || undefined;
   const sessionId = given(rawArgs.sessionId);
+  const none = sessionId
+    ? `No session has the id ${sessionId}, or an id that starts or ends with it.`
+    : 'No session is recorded for this folder. Name one with sessionId.';
   try {
     // By id only, and ids alone in the answer: an agent asks about the work it is in, and the
     // names and folders of other work are not for it.
-    const state = loadRunStateFromStore(home, sessionId, { cwd, idOnly: true });
-    if (state) return { state, since: given(rawArgs.since) };
+    const id = findSessionId(home, sessionId, { cwd, idOnly: true });
+    return id ? { id, since: given(rawArgs.since), none } : { missing: none };
   } catch (error) {
     if (!(error instanceof SeveralSessionsError)) throw error;
     const ids = error.sessions.slice(0, 5).map((session) => session.id);
@@ -811,11 +815,6 @@ function sessionAskedFor(
       missing: `More than one session has such an id. Name one of these: ${ids.join(', ')}.`,
     };
   }
-  return {
-    missing: sessionId
-      ? `No session has the id ${sessionId}, or an id that starts or ends with it.`
-      : 'No session is recorded for this folder. Name one with sessionId.',
-  };
 }
 
 const notFound = (req: JsonRpcRequest, text: string) =>
@@ -825,11 +824,11 @@ async function answerCheckSession(req: JsonRpcRequest, home: string, options: Ha
   const rawArgs = (req.params?.arguments ?? {}) as Record<string, unknown>;
   const asked = sessionAskedFor(rawArgs, home, folderOf(rawArgs, options));
   if ('missing' in asked) return notFound(req, asked.missing);
-  const { state, since } = asked;
-  // Read right after the state, so that a session at work is told as of the same moment.
-  const page = await storedPage(home, state.sessionId);
+  const read = await storedPage(home, asked.id);
+  if (!read) return notFound(req, asked.none);
+  const { state, page } = read;
   const { links } = resolveLocalSessionUnderstanding(home, state);
-  const result = evaluateSessionDriftFromState(state, { since, links });
+  const result = evaluateSessionDriftFromState(state, { since: asked.since, links });
   const text = checkText(page, result, {
     outcome: { drift: 'hasDrift is true', none: 'hasDrift is false' },
   });
@@ -981,10 +980,11 @@ function handleMcpRequest(
     if (toolName === 'salidium_get_brief') {
       const asked = sessionAskedFor(rawArgs, home, effectiveCwd);
       if ('missing' in asked) return notFound(req, asked.missing);
-      const { state, since } = asked;
+      const state = loadRunState(home, asked.id);
+      if (!state) return notFound(req, asked.none);
       const understanding = resolveLocalSessionUnderstanding(home, state);
       const driftResult = evaluateSessionDriftFromState(state, {
-        since,
+        since: asked.since,
         links: understanding.links,
       });
 

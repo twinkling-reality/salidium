@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import type { RunState } from '@salidium/core';
 import type { SessionPage } from '@salidium/protocol';
 import { daemonPaths } from '../config/daemonConfig.ts';
 import { readPausedIntervals } from '../ingest/collectionState.ts';
@@ -10,14 +11,15 @@ import { SessionRegistry } from './sessionRegistry.ts';
 
 /**
  * The page of a session for a program that runs beside the daemon or without one, read from the
- * store alone. It answers once, so it waits until the other sessions of the project are compared.
- * Undefined when the store does not hold this session.
+ * store alone, and the state that it was made of. While a session is at work, a state that was read
+ * apart from it can be older than the page. It answers once, so it waits until the other sessions
+ * of the project are compared. Undefined when the store holds no entry of this session.
  */
 export async function storedPage(
   home: string,
   sessionId: string,
   now: () => number = Date.now,
-): Promise<SessionPage | undefined> {
+): Promise<{ page: SessionPage; state: RunState } | undefined> {
   const { db } = daemonPaths(home);
   if (!existsSync(db)) return undefined;
   const store = new SqliteStore(db, { readOnly: true });
@@ -34,7 +36,8 @@ export async function storedPage(
     try {
       if (!pages.page(sessionId)) return undefined;
       await pages.settled();
-      return pages.page(sessionId);
+      const read = pages.pageAndState(sessionId);
+      return read && read.state.latestSeq >= 0 ? read : undefined;
     } finally {
       pages.close();
       registry.close();
