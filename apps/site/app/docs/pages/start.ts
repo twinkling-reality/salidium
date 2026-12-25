@@ -100,7 +100,7 @@ export const START_PAGES: RawPage[] = [
         "The Salidium page asking for a token, with the command salidium open to copy and a field for pasting a token.",
       ),
       p(
-        "Run `npx salidium open`. It opens the page with the new token attached. You can also paste the token, or the whole address that contains it, into the field and choose Connect.",
+        "Run `npx salidium open`. It opens the page with the new token attached. Other open tabs in the same browser then go on by themselves. You can also paste the token, or the whole address that contains it, into the field and choose Connect.",
       ),
       h("Stop it"),
       command("npx salidium stop"),

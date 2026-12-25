@@ -230,16 +230,18 @@ Sessions that need your attention come first, in this order:
 | **Files changed after a check** | Code changed after the last run of a check. |
 | **Working** | The agent is at work. Its last activity is less than 15 minutes old. |
 
-The other sessions follow by day. **By project** groups the list by project instead, and the browser
+The other sessions follow by day. After seven days without activity, a session stands there too, unless
+it waits for you. **By project** groups the list by project instead, and the browser
 remembers that choice. The list holds the 500 most recent sessions, and more when there are more from
 the last 14 days.
 
 **Search all sessions** covers every stored session. It looks in names, projects, requests, answers,
 steps, commands, their results, file names and changed lines. For this, Salidium keeps up to 60 KB of text
 for each session in its store, about 65 MB for 1,000 long sessions. The text is made from what is stored
-already and is erased with the session. The search cannot be turned off. Only part of a very long session
-can be searched, and the newest entries of any session may not be searchable yet. The page says how many
-sessions were searched only in part. On the page of a session, `Enter` shows the results in the list.
+already and is erased with the session. The search cannot be turned off. Of long results and of earlier changes
+to a file, only part is kept for the search. The page says how many sessions were searched only in part,
+because a request, an answer, a file name or a command is missing from the search, or because the session
+has just changed. On the page of a session, `Enter` shows the results in the list.
 
 **Archive** removes a session from the list and deletes nothing. The session returns when new activity
 is recorded. Archived sessions stand at the end of the list, where you can restore them.
@@ -292,6 +294,9 @@ says why none is known.
 - **At least +12 lines**: more lines may have changed, because the record of some changes has none.
 - **Possibly 2 more**, and **Whether it was changed is not recorded**: a command names these files, and
   no record shows whether it changed them.
+- **Possibly put back**: a later Git command may have restored the file, and no record shows whether it did.
+- **Still running in the background**, or **Started in the background, no completion recorded**: subagents
+  and commands that went on beside the agent.
 - **Changed while another command or session was also at work**: the change is recorded, and who made
   it is not.
 - **May have modified more files**: a command or a tool that can write files ran, and nothing lists

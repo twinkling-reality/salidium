@@ -24,7 +24,7 @@ export const CORE_PAGES: RawPage[] = [
         ],
       ),
       p(
-        "The other sessions follow by day. Choose By project to group the list by project instead. Your browser remembers the choice.",
+        "The other sessions follow by day. After seven days without activity, a session stands there too, unless it waits for you. Choose By project to group the list by project instead. Your browser remembers the choice.",
       ),
       h("What a line says"),
       p(
@@ -41,7 +41,7 @@ export const CORE_PAGES: RawPage[] = [
         "In the list, results appear while you type, and Enter opens the first one. On the page of a session, press Enter to see the results in the list.",
       ),
       p(
-        "Only part of a very long session can be searched, and the newest entries of any session may not be searchable yet. The page says how many sessions were searched only in part.",
+        "Of long results and of earlier changes to a file, only part is kept for the search. The page says how many sessions were searched only in part, because a request, an answer, a file name or a command is missing from the search, or because the session has just changed.",
       ),
       p(
         "After an update, Salidium prepares stored sessions for the search in the background. Until that is done, the page says how many are not searchable yet, and finds those by their name, project and folder. [Privacy](/docs/privacy) says what is kept for the search.",
@@ -85,6 +85,7 @@ export const CORE_PAGES: RawPage[] = [
         ["Checks", "The last run of each test, build, type check or linter that Salidium recognizes, with its numbers. Failed ones stand first, with the names of the failed tests and the output."],
         ["What changed afterwards", "The files that changed after that run. Its result does not cover those changes."],
         ["Changes and Git", "How many files changed, the branch, the commits, and whether they were pushed."],
+        ["What runs in the background", "Subagents and commands that still run, or whose completion is not recorded."],
         ["Plan", "How many steps of its own plan the agent marked as complete."],
       ]),
       p(
@@ -98,6 +99,7 @@ export const CORE_PAGES: RawPage[] = [
         ["The records of this run contradict each other", "Do not rely on the result. Run the check again."],
         ["Salidium could not determine the result", "The output holds no result that Salidium can read."],
         ["May have modified files", "A later command can write files, and nothing lists which ones it wrote."],
+        ["Possibly put back", "A later Git command may have restored the file. No record shows whether it did."],
         ["Whether it was changed is not recorded", "A command names this file, and no record shows a change."],
       ]),
       p("Numbers with at least or possibly are lower limits. More may have changed than was recorded."),
