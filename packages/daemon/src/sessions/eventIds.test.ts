@@ -57,6 +57,13 @@ const hook = (adapter: ProviderAdapter, name: string, payload: object, when = 0,
       { receivedAt: at(when), ...(run ? { run } : {}) },
     ),
   );
+const parserOf = (adapter: ProviderAdapter) =>
+  adapter.createRecordParser({
+    sessionId: sessionOf(adapter),
+    providerSessionId: ID,
+    path: '/t/record.jsonl',
+    observedAt: at(0),
+  });
 const stored = (adapter: ProviderAdapter, kind: CanonicalEvent['kind']) =>
   store.eventsAfter(sessionOf(adapter), -1).filter((event) => event.kind === kind);
 const stateOf = (adapter: ProviderAdapter) => {
@@ -177,12 +184,7 @@ describe.each([claudeCodeAdapter, codexAdapter])(
         { receivedAt: at(when), run: `1-${when}-aa` },
       );
     const told = () => {
-      const parser = adapter.createRecordParser({
-        sessionId: sessionOf(adapter),
-        providerSessionId: ID,
-        path: '/t/record.jsonl',
-        observedAt: at(0),
-      });
+      const parser = parserOf(adapter);
       const line = (n: number, type: string, content: object) =>
         parser.parseRecord(
           JSON.stringify({ timestamp: at(n), uuid: `u${n}`, type, ...content }),
@@ -233,6 +235,70 @@ describe.each([claudeCodeAdapter, codexAdapter])(
     });
   },
 );
+
+/** The hook and the record can each tell a step with an event of their own, in any order. */
+describe('the steps that an agent sets', () => {
+  it.each([
+    'H0 R0 H1 H2 R2',
+    'H0 H1 R0 H2 R2',
+    'R0 R2 H0 H1 H2',
+    // This one waited in the spool.
+    'H0 H2 H1 R0 R2',
+  ])('never go back to an older list, set by scripts of Codex: %s', (order) => {
+    const lists = [
+      ['in_progress', 'pending'],
+      ['completed', 'in_progress'],
+      ['completed', 'completed'],
+    ].map(([look, repair]) => [
+      { step: 'Look', status: look },
+      { step: 'Repair', status: repair },
+    ]);
+    const parser = parserOf(codexAdapter);
+    const script = (n: number, set: object[]) => {
+      const input = set.map((plan) => `await tools.update_plan(${JSON.stringify({ plan })});`);
+      const output = 'Script completed\nWall time 0.1 seconds\nOutput:\n\n';
+      return [
+        { type: 'custom_tool_call', call_id: `x${n}`, name: 'exec', input: input.join('\n') },
+        { type: 'custom_tool_call_output', call_id: `x${n}`, output },
+      ].flatMap((payload, i) => {
+        const line = { timestamp: at(n * 5 + i), type: 'response_item', payload };
+        return parser.parseRecord(JSON.stringify(line), n * 2 + i);
+      });
+    };
+    let newest = 0;
+    for (const name of order.split(' ')) {
+      const n = Number(name[1]);
+      const call = { tool_name: 'update_plan', tool_use_id: `exec-${n}` };
+      if (name[0] === 'H')
+        hook(codexAdapter, 'PreToolUse', { ...call, tool_input: { plan: lists[n] } }, n * 5);
+      // The second script sets two lists, and the record tells both of them at its end.
+      else take(script(n, n === 0 ? lists.slice(0, 1) : lists.slice(1)));
+      newest = Math.max(newest, n);
+      const { items } = stateOf(codexAdapter).plan;
+      expect(items.map(({ status }) => status)).toEqual(lists[newest]?.map(({ status }) => status));
+    }
+  });
+
+  it('stay done when a hook tells later that they were made', () => {
+    for (const [tool_name, tool_input, tool_response] of [
+      ['TaskCreate', { subject: 'Look' }, { task: { id: '1', subject: 'Look' } }],
+      ['TaskUpdate', { taskId: '1', status: 'completed' }, { success: true, taskId: '1' }],
+    ]) {
+      const call = { tool_name, tool_use_id: tool_name, tool_input, tool_response };
+      hook(claudeCodeAdapter, 'PostToolUse', call, 2);
+    }
+    for (const [task_id, task_subject] of [
+      ['1', 'Look'],
+      ['2', 'Repair'],
+    ])
+      hook(claudeCodeAdapter, 'TaskCreated', { task_id, task_subject }, 1);
+    const { items } = stateOf(claudeCodeAdapter).plan;
+    expect(items.map(({ text, status }) => `${text}: ${status}`)).toEqual([
+      'Look: completed',
+      'Repair: pending',
+    ]);
+  });
+});
 
 describe('a request that Claude Code writes down in other words than its hook tells', () => {
   const picture = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: '' } };
