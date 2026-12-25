@@ -1210,10 +1210,11 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
 
     // What is copied
     /** Where nobody knows which step of a command failed, no check of it did. */
-    copyFailed({ cwd, branch }: SessionPage, run: Run) {
+    copyFailed({ cwd, branch, switched }: SessionPage, run: Run) {
       const isAll = isOfCommand(run);
       const [what, where] = isAll ? ['command', run.began] : ['check', run.where];
-      const [home, on] = [inOneLine(cwd), branch ? `, on branch ${branch}` : ''];
+      // On which of several branches it was is not recorded.
+      const [home, on] = [inOneLine(cwd), branch && !switched ? `, on branch ${branch}` : ''];
       const place = !where
         ? home
         : !where.name
@@ -1228,15 +1229,18 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
         ? s(`${printed(text)}${text.tail ? '' : ', as far as it was recorded'}:`)
         : undefined,
     /** Over what another agent gets to go on with. It orders nothing. */
-    forAgent({ cwd, branch, turns }: SessionPage) {
+    forAgent({ cwd, branch, switched, state, turns }: SessionPage) {
       const last = turns.at(-1);
+      const goesOn = state === 'works' || state === 'waits';
+      const on = branch ? `on branch ${branch}` : '';
+      const place = switched ? (goesOn ? `most recently ${on}` : `${on} at the end`) : on;
       const below = [
         ...(last?.asked || last?.added.length ? ['the last request'] : []),
         ...(last?.answer ? [last.asked ? 'its answer' : 'the last answer'] : []),
         'what Salidium recorded',
       ];
       return s(
-        `An AI agent worked in ${inOneLine(cwd)}${branch ? `, on branch ${branch}` : ''}. Below ${below.length > 1 ? 'are' : 'is'} ${both(below)}.`,
+        `An AI agent worked in ${[inOneLine(cwd), place].filter(Boolean).join(', ')}. Below ${below.length > 1 ? 'are' : 'is'} ${both(below)}.`,
       );
     },
     /**

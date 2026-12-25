@@ -20,6 +20,8 @@ export interface Told {
   requests?: Map<string, string>;
   /** Requests without words, as one that is only a picture. A turn that a notice opened is none. */
   wordless?: Set<string>;
+  /** The branches that the record names. */
+  branches?: Set<string>;
   /** The newest turn, to which an entry without a turn belongs. */
   turn?: string;
 }
@@ -138,7 +140,7 @@ export function isSameAccount(a: Words, b: Words): boolean {
 
 /**
  * Reads events into what is told already. Only the ends of turns, the words of the agent, cut
- * requests and long commands count. The words of an agent that was stopped are no answer.
+ * requests, long commands and branches count. The words of an agent that was stopped are no answer.
  */
 export function toldIn(events: Iterable<StoredEvent>, told: Told = { ends: undefined }): Told {
   told.ends ??= new Map();
@@ -146,6 +148,7 @@ export function toldIn(events: Iterable<StoredEvent>, told: Told = { ends: undef
   told.spoke ??= new Map();
   told.commands ??= new Map();
   told.requests ??= new Map();
+  told.branches ??= new Set();
   for (const event of events) {
     if (event.kind === 'tool.called') {
       const { input, callId } = event;
@@ -153,6 +156,8 @@ export function toldIn(events: Iterable<StoredEvent>, told: Told = { ends: undef
         told.commands.set(callId, input.command);
     }
     if (event.agentId) continue;
+    if (event.kind === 'session.started' || event.kind === 'session.updated')
+      if (event.gitBranch) told.branches.add(event.gitBranch);
     if (event.kind === 'turn.started') {
       told.turn = event.turnId ?? told.turn;
       const asked = event.prompt.trim();

@@ -1442,6 +1442,34 @@ describe('calls of one message', () => {
   });
 });
 
+describe('the branch', () => {
+  it('is the last one, and the page knows when there was another', () => {
+    const now = (b: EventBuilder, id: string, gitBranch: string) =>
+      b.raw({ id, kind: 'session.updated', gitBranch });
+    const one = pageFrom(doing((b) => [now(b, '1', 'main')]));
+    expect([one.branch, one.switched]).toEqual(['main', undefined]);
+    const two = pageFrom(doing((b) => [now(b, '1', 'main'), now(b, '2', 'later')]));
+    expect([two.branch, two.switched]).toEqual(['later', true]);
+    // Claude Code writes this of a detached head.
+    const none = pageFrom(doing((b) => [now(b, '1', 'main'), now(b, '2', 'HEAD')]));
+    expect([none.branch, none.switched]).toEqual([undefined, undefined]);
+    const back = pageFrom(doing((b) => [now(b, '1', 'HEAD'), now(b, '2', 'main')]));
+    expect([back.branch, back.switched]).toEqual(['main', true]);
+  });
+
+  it('is also compared with the one that git named when the session began', () => {
+    const look = (b: EventBuilder, trigger: 'session.started' | 'turn.ended', branch: string) =>
+      b.raw({ id: trigger, kind: 'git.snapshot', trigger, repoRoot: '/repo/app', branch });
+    const { state } = sessionFrom((b) => [
+      ...[look(b, 'session.started', 'main'), b.turnStarted('Do it'), b.turnEnded('Done.')],
+      look(b, 'turn.ended', 'later'),
+    ]);
+    expect(pageOf(state, Date.parse(LATER), NOTHING_TOLD)).toMatchObject({
+      ...{ branch: 'later', switched: true },
+    });
+  });
+});
+
 describe('the list of the agent', () => {
   it('is no step when it is marked, but a plan that the agent shows is one', () => {
     const plan = (b: EventBuilder, id: string, tool: string) =>

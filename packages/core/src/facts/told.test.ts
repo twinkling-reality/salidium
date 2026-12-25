@@ -141,6 +141,17 @@ describe('what the events tell beyond the state', () => {
     expect([...(told.spoke?.keys() ?? [])]).toEqual(['p9']);
   });
 
+  it('has the branches that the session names, and not those of a helper', () => {
+    const b = new EventBuilder();
+    const now = (id: string, gitBranch?: string) =>
+      b.raw({ id, kind: 'session.updated', gitBranch });
+    const told = toldIn([
+      ...[b.sessionStarted(), now('1', 'main'), now('2', 'feature'), now('3', 'main'), now('4')],
+      { ...now('5', 'other'), agentId: 'h1' },
+    ]);
+    expect([...(told.branches ?? [])]).toEqual(['main', 'feature']);
+  });
+
   it('keeps commands that are too long for the state, and no others', () => {
     const b = new EventBuilder();
     const long = `npm test ${'a'.repeat(1_300)}`;

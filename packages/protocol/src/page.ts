@@ -366,6 +366,8 @@ export interface SessionPage {
   cwd: string;
   home?: string;
   branch?: string;
+  /** The record shows another branch too. `branch` is the last one. */
+  switched?: true;
   program: string;
   app?: string;
   model?: string;

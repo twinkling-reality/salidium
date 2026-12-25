@@ -396,7 +396,11 @@ function pageIn(from: Read, now: number, size: Size): SessionPage {
     return endedAt > end ? endedAt : end;
   }, '');
   const home = /^\/(?:Users|home)\/[^/]+/.exec(state.cwd)?.[0];
-  const branch = state.worktree?.branch ?? state.gitBranch ?? state.git.branch;
+  const named = state.worktree?.branch ?? state.gitBranch ?? state.git.branch;
+  // So Claude Code names a detached head. It is no branch, but it is another place than one.
+  const branch = named === 'HEAD' ? undefined : named;
+  const branches = [...(from.around.branches ?? []), state.git.atStart?.branch];
+  const isSwitched = branch && branches.some((one) => one && one !== branch);
   return {
     format: PAGE_FORMAT,
     version: String(state.revision),
@@ -409,6 +413,7 @@ function pageIn(from: Read, now: number, size: Size): SessionPage {
     cwd: state.cwd,
     ...(home ? { home } : {}),
     ...(branch ? { branch } : {}),
+    ...(isSwitched ? { switched: true } : {}),
     program: state.provider,
     ...(state.entrypoint ? { app: state.entrypoint } : {}),
     ...(state.model && state.model !== NO_MODEL ? { model: state.model } : {}),

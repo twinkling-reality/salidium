@@ -1,5 +1,6 @@
 import type { OtherChange, PageTurn, Run, SessionPage } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
+import type { EventBuilder } from '../testing/eventBuilders.ts';
 import { type ExampleName, examplePages } from '../testing/examplePages.ts';
 import { sessionFrom } from '../testing/examplePagesBuilder.ts';
 import {
@@ -383,6 +384,45 @@ describe('what another agent gets to go on with', () => {
     const { page } = sessionFrom((b) => [b.command('c1', 'ls', '', { exitCode: 0 })]);
     expect(say.forAgent(page)).toBe(
       'An AI agent worked in /repo/app. Below is what Salidium recorded.',
+    );
+  });
+
+  it('names a branch as the place of the work only when there was no other', () => {
+    const branch = (b: EventBuilder, id: string, gitBranch: string) =>
+      b.raw({ id, kind: 'session.updated', gitBranch });
+    const texts = (names: string[], now?: number) => {
+      const { page } = sessionFrom(
+        (b) => [
+          ...[b.turnStarted('Do it'), branch(b, 'b0', names[0] ?? '')],
+          b.command('c1', 'npx vitest run', FAILED, { exitCode: 1 }),
+          ...names.slice(1).map((name, at) => branch(b, `b${at + 1}`, name)),
+          ...(now ? [] : [b.turnEnded('One test fails.')]),
+        ],
+        {},
+        now,
+      );
+      const [run] = page.facts.runs;
+      if (!run) throw new Error('A run');
+      return [copiedFailure(say, page, run), copiedForAgent(say, page)].map(
+        (text) => text.split(/:\n|\. /)[0],
+      );
+    };
+    const failed = 'This check failed in /repo/app';
+    expect(texts(['main'])).toEqual([
+      `${failed}, on branch main, on 16 August, 10:30`,
+      'An AI agent worked in /repo/app, on branch main',
+    ]);
+    // Back on the first branch, the run was perhaps on the other one.
+    for (const names of [
+      ['feature', 'main'],
+      ['main', 'feature', 'main'],
+    ])
+      expect(texts(names)).toEqual([
+        `${failed}, on 16 August, 10:30`,
+        'An AI agent worked in /repo/app, on branch main at the end',
+      ]);
+    expect(texts(['main', 'feature'], Date.parse('2026-08-16T10:31:00.000Z'))[1]).toBe(
+      'An AI agent worked in /repo/app, most recently on branch feature',
     );
   });
 
