@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,7 +7,9 @@ import { codexAdapter } from '@salidium/adapter-codex';
 import { createRedactor, redactEvent } from '@salidium/core';
 import type { StoredEvent } from '@salidium/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { type EventsInRecord, findRequest } from './rawRecord.ts';
+import { SessionRegistry } from '../sessions/sessionRegistry.ts';
+import { SqliteStore } from '../storage/sqliteStore.ts';
+import { type EventsInRecord, findRequest, RawRecords } from './rawRecord.ts';
 
 const AT = '2026-08-20T12:00:00.000Z';
 let dir: string;
@@ -139,4 +142,59 @@ describe('the record of a long request that a hook delivered', () => {
     expect(await findRequest(event, [path], read)).toBeUndefined();
     expect(read).toHaveBeenCalledTimes(1);
   });
+});
+
+it('gives the whole record of such a request, cleaned, and none that is not of this session', async () => {
+  const store = new SqliteStore(join(dir, 'salidium.db'));
+  const registry = new SessionRegistry(store);
+  const records = new RawRecords({ registry, eventsInRecord: eventsIn });
+  // Put together here, so that no file holds something that looks like a key.
+  const letters = createHash('sha512').update('made up').digest('base64url');
+  const key = ['sk', 'ant', 'api03', letters].join('-');
+  const asked = long('Show the price.', `With the tax. The key is ${key}.`);
+  const { seq: _, ...event } = hooked('claude-code', asked);
+  registry.ingest(event.sessionId, [event]);
+  registry.flush(event.sessionId);
+  const stored = registry.eventById(event.sessionId, event.id);
+  if (!stored) throw new Error('not stored');
+  const nothing = {
+    event: stored,
+    raw: null,
+    reason: 'no provider record (hook or derived event)',
+  };
+  expect(await records.read(event.sessionId, event.id)).toEqual(nothing);
+  expect(await records.recordOf(stored)).toBeUndefined();
+
+  const path = file('s.jsonl', [claude('Short', 'p0'), claude(asked, 'p1')]);
+  // The file of another session holds the same words.
+  expect(await records.read(event.sessionId, event.id)).toEqual(nothing);
+  store.upsertSource({
+    path,
+    sessionId: event.sessionId,
+    provider: 'claude-code',
+    inode: 1,
+    byteOffset: 0,
+    lineNo: 2,
+  });
+  const found = await records.read(event.sessionId, event.id);
+  expect(found).toMatchObject({ event: stored, path, line: 1 });
+  expect(await records.recordOf(stored)).toEqual(found?.raw);
+  const text = JSON.stringify(found?.raw);
+  expect(text).toContain('With the tax. The key is ');
+  expect(text).not.toContain(key);
+  expect(await records.read(event.sessionId, 'nothing')).toBeUndefined();
+
+  // The middle, which the stored request lacks, holds what is withheld everywhere else.
+  const patch = ['*** Begin Patch', '*** Update File: .env', '+PORT=1', '*** End Patch'].join('\n');
+  const pasted = long('Look at this.', `\n${patch}\n`);
+  const { seq: __, ...second } = hooked('claude-code', pasted, 'p2');
+  registry.ingest(second.sessionId, [second]);
+  registry.flush(second.sessionId);
+  file('s.jsonl', [claude('Short', 'p0'), claude(asked, 'p1'), claude(pasted, 'p2')]);
+  expect(await records.read(second.sessionId, second.id)).toMatchObject({
+    raw: null,
+    reason: 'suppressed: sensitive file contents or credential dump',
+  });
+  registry.close();
+  store.close();
 });

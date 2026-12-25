@@ -1,39 +1,28 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { timingSafeEqual } from 'node:crypto';
 import { createReadStream, existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
-import { basename, extname, join, normalize, resolve, sep } from 'node:path';
+import { extname, join, normalize, resolve, sep } from 'node:path';
 import { pipeline, Readable } from 'node:stream';
-import type { StoreRawRecord } from '@salidium/adapter-kit';
 import {
   type CanvasLinksInput,
   compileSteeringBrief,
   composeCanvasBrief,
   computeSessionDelta,
-  createRedactor,
   evaluateCanvasViewQuery,
-  isCredentialDumpCommand,
-  isSensitiveMcpFileRead,
-  isSensitivePath,
-  isSensitiveUri,
   parseCanvasViewQuery,
   parseSteeringCommand,
-  patchesSensitiveFile,
   projectSession,
-  redactEvent,
   type SessionDeltaScope,
   type SessionView,
   type SteeringIntent,
-  SUPPRESSED,
 } from '@salidium/core';
 import type { SessionLinksHandler } from '@salidium/project-map';
 import type {
-  CanonicalEvent,
   CollectionControlRequest,
   CollectionStatus,
   DaemonInfo,
   EffectiveOperationalConfig,
-  EventSource,
   ExplainerSettings,
   ExplainerSettingsRequest,
   LocalAlertState,
@@ -82,6 +71,7 @@ import { isUserSession, type SessionRegistry } from '../sessions/sessionRegistry
 import { REST_IS_ERASED_LATER } from '../storage/eraseOutside.ts';
 import type { AppliedStorageDeletion } from '../storage/salidiumStore.ts';
 import { PageRoutes } from './pageRoutes.ts';
+import { type RawRecordDeps, RawRecords } from './rawRecord.ts';
 import { startSse } from './sse.ts';
 
 export type AuthRealm = 'owner' | 'companion-readonly';
@@ -180,16 +170,8 @@ export interface HttpServerDeps {
    * `settings`; without it those paths are simply not found.
    */
   consumer?: ReturnType<typeof createConsumerRoutes>;
-  /**
-   * Raw records of providers whose durable record is a database. `read` answers undefined when the
-   * provider is not enabled, and then nothing is read, even for events already stored.
-   */
-  storeRecords?: {
-    isStoreProvider: (provider: string) => boolean;
-    read: (provider: string, ref: NonNullable<EventSource['ref']>) => StoreRawRecord | undefined;
-  };
-  /** The events one line of a provider file stands for, read on their own. */
-  eventsInRecord?: (event: StoredEvent, line: string) => CanonicalEvent[];
+  storeRecords?: RawRecordDeps['storeRecords'];
+  eventsInRecord?: RawRecordDeps['eventsInRecord'];
   /**
    * The experimental project map under `/project-map/v0`, read with a consumer credential.
    * Optional for the same reason as `consumer`.
@@ -483,7 +465,7 @@ export function checkHostOrigin(
 export function createHttpServer(deps: HttpServerDeps): Server {
   const { registry, hooks, token, log, companion } = deps;
   const tokenBuf = Buffer.from(token);
-  const redactor = createRedactor();
+  const records = new RawRecords(deps);
   const pageRoutes = new PageRoutes(registry, undefined, deps.pages);
   const fallbackTriadBridge = deps.triadBridge ?? new TriadBridge();
 
@@ -1274,7 +1256,8 @@ export function createHttpServer(deps: HttpServerDeps): Server {
         case rest.startsWith('raw/'): {
           const eventId = decodeSegment(rest.slice(4));
           if (eventId === undefined) return badEncoding(res);
-          return rawRecord(res, sessionId, eventId);
+          const record = await records.read(sessionId, eventId);
+          return record ? json(res, 200, record) : json(res, 404, { error: 'unknown event' });
         }
         default:
           return json(res, 404, { error: 'not found' });
@@ -1399,174 +1382,6 @@ export function createHttpServer(deps: HttpServerDeps): Server {
     res.on('close', unsub);
     catchUp();
     heartbeat(res, catchUp);
-  }
-
-  async function rawRecord(res: ServerResponse, sessionId: string, eventId: string): Promise<void> {
-    const asked = registry.eventById(sessionId, eventId);
-    if (!asked) return json(res, 404, { error: 'unknown event' });
-    // A hook has no record to show. What it saw first may since have been read from the session file.
-    const recorded = eventId.endsWith(':hook')
-      ? registry.eventById(sessionId, eventId.slice(0, -':hook'.length))
-      : undefined;
-    const event = recorded ?? asked;
-    if (isSuppressedRecord(asked) || isSuppressedRecord(event))
-      return json(res, 200, {
-        event,
-        raw: null,
-        reason: 'suppressed: sensitive file contents or credential dump',
-      });
-    const ref = event.source.ref;
-    if (deps.storeRecords?.isStoreProvider(event.source.provider)) {
-      if (!ref?.path || !ref.recordId)
-        return json(res, 200, { event, raw: null, reason: 'no provider record (derived event)' });
-      const read = deps.storeRecords.read(event.source.provider, ref);
-      if (!read)
-        return json(res, 200, {
-          event,
-          raw: null,
-          reason: 'this provider is not enabled in Salidium, so its store is not read',
-        });
-      if (read.raw === undefined) return json(res, 200, { event, raw: null, reason: read.reason });
-      // The source names the paths and commands in what it returned; suppress as for events.
-      if (
-        read.paths.some(isSensitivePath) ||
-        read.uris?.some(isSensitiveUri) ||
-        read.commands.some(isCredentialDumpCommand)
-      )
-        return json(res, 200, {
-          event,
-          raw: null,
-          reason: 'suppressed: sensitive file contents or credential dump',
-        });
-      let record: unknown;
-      try {
-        record = JSON.parse(redactor.redact(read.raw).text);
-      } catch {
-        record = redactor.redact(read.raw).text;
-      }
-      return json(res, 200, { event, raw: record, path: ref.path, recordId: ref.recordId });
-    }
-    if (!ref?.path || ref.line === undefined)
-      return json(res, 200, {
-        event,
-        raw: null,
-        reason: 'no provider record (hook or derived event)',
-      });
-    // An archived Codex session moves with its name. The hash below says whether it is the record.
-    const { path: readFrom } = ref;
-    const path = existsSync(readFrom)
-      ? readFrom
-      : registry
-          .sourcePaths(sessionId)
-          .find((source) => basename(source) === basename(readFrom) && existsSync(source));
-    if (!path)
-      return json(res, 200, { event, raw: null, reason: 'provider file no longer on disk' });
-    const read = await readLine(path, ref.line, MAX_INGEST_PAYLOAD_BYTES);
-    if (read.oversized)
-      return json(res, 200, {
-        event,
-        raw: null,
-        reason: `provider record exceeds ${MAX_INGEST_PAYLOAD_BYTES} bytes; raw suppressed`,
-      });
-    const line = read.line;
-    if (line === undefined)
-      return json(res, 200, { event, raw: null, reason: 'record not found at recorded line' });
-    const sidecar = ref.recordHash
-      ? undefined
-      : registry.rawFingerprint(sessionId, eventId, ref.path, ref.line);
-    const expectedHash = ref.recordHash ?? sidecar?.recordHash;
-    if (expectedHash && recordHash(line.trim()) !== expectedHash)
-      return json(res, 200, {
-        event,
-        raw: null,
-        reason: 'provider record changed since ingestion',
-      });
-    // Codex rollout rows historically had no stable provider record id. Without an ingestion-time
-    // hash, reading the current line would present mutable file contents as historical evidence.
-    if (!expectedHash && event.source.provider === 'codex')
-      return json(res, 200, {
-        event,
-        raw: null,
-        reason: 'raw fingerprint unavailable; re-ingest this session to verify the provider line',
-      });
-    if (!expectedHash && ref.recordId && providerRecordId(line) !== ref.recordId)
-      return json(res, 200, {
-        event,
-        raw: null,
-        reason: 'provider record changed since ingestion',
-      });
-    if (!expectedHash && !ref.recordId)
-      return json(res, 200, {
-        event,
-        raw: null,
-        reason: 'raw record identity unavailable; re-ingest this session',
-      });
-    // A patch is one step with the name of its first file; the record holds them all.
-    if (sharesSuppressedRecord(event, line) || patchesSensitiveFile(line))
-      return json(res, 200, {
-        event,
-        raw: null,
-        reason: 'suppressed: sensitive file contents or credential dump',
-      });
-    let record: unknown;
-    try {
-      record = JSON.parse(redactor.redact(line).text);
-    } catch {
-      record = redactor.redact(line).text;
-    }
-    return json(res, 200, {
-      event,
-      raw: record,
-      path: ref.path,
-      line: ref.line,
-      ...(sidecar
-        ? { fingerprint: { capturedAt: sidecar.capturedAt, origin: sidecar.origin } }
-        : {}),
-    });
-  }
-
-  /**
-   * One provider record can stand for several events: a tool call and the usage of the message it
-   * was in, or two calls. The whole record is shown, so it is withheld when any of them is. The
-   * record is read again for its events, and what was stored for each, or beside this one from the
-   * same line, is asked too: a result does not say which file it came from, its stored event does.
-   */
-  function sharesSuppressedRecord(event: StoredEvent, line: string): boolean {
-    const ref = event.source.ref;
-    const beside = registry
-      .eventsAfter(event.sessionId, event.seq - 64, event.seq + 64, 128)
-      .filter(
-        (other) => other.source.ref?.path === ref?.path && other.source.ref?.line === ref?.line,
-      );
-    if (beside.some(isSuppressedRecord)) return true;
-    // The notice that a command in the background ended can repeat the whole command.
-    const call = /^(.*):(?:result|failed):final$/.exec(event.id)?.[1];
-    const called = call && registry.eventById(event.sessionId, `${call}:call`);
-    if (called && isSuppressedRecord(called)) return true;
-    return (deps.eventsInRecord?.(event, line) ?? []).some((read) => {
-      const stored = registry.eventById(event.sessionId, read.id);
-      return (
-        isSuppressedRecord(redactEvent(read, createRedactor()).event) ||
-        (stored !== undefined && isSuppressedRecord(stored))
-      );
-    });
-  }
-
-  function recordHash(line: string): string {
-    return `sha256:${createHash('sha256').update(line).digest('hex')}`;
-  }
-
-  function providerRecordId(line: string): string | undefined {
-    try {
-      const parsed = JSON.parse(line) as { uuid?: unknown; id?: unknown };
-      return typeof parsed.uuid === 'string'
-        ? parsed.uuid
-        : typeof parsed.id === 'string'
-          ? parsed.id
-          : undefined;
-    } catch {
-      return undefined;
-    }
   }
 
   function serveStatic(res: ServerResponse, dist: string, pathname: string): void {
@@ -1696,44 +1511,6 @@ function isShellNavigation(req: IncomingMessage, url: URL): boolean {
   );
 }
 
-/**
- * The ingest layer structurally suppresses reads of credential files and env dumps; the raw
- * drill-through must not reopen them from disk. Regex redaction alone cannot cover a whole .env.
- */
-function isSuppressedRecord(event: CanonicalEvent): boolean {
-  // Whatever ingest withheld, in any field: a command that writes `.env`, a failed edit of it.
-  if (JSON.stringify(event).includes(SUPPRESSED)) return true;
-  if (event.kind === 'tool.called') {
-    const i = event.input;
-    if (
-      (i.kind === 'fileRead' || i.kind === 'fileWrite' || i.kind === 'fileEdit') &&
-      isSensitivePath(i.path)
-    )
-      return true;
-    if (i.kind === 'command' && isCredentialDumpCommand(i.command)) return true;
-    if (i.kind === 'other' && i.sensitive) return true;
-    if (i.kind === 'mcp' && isSensitiveMcpFileRead(i)) return true;
-    if (i.kind === 'search' && i.path !== undefined && isSensitivePath(i.path)) return true;
-    return false;
-  }
-  if (event.kind === 'tool.failed') return event.errorExcerpt.startsWith('[contents suppressed');
-  if (event.kind === 'tool.completed') {
-    const r = event.result;
-    if (r.kind === 'fileRead' && (r.suppressed || isSensitivePath(r.path))) return true;
-    if (r.kind === 'command' && r.outputExcerpt.startsWith('[contents suppressed')) return true;
-    if (r.kind === 'generic' && r.excerpt?.startsWith('[contents suppressed')) return true;
-    if (
-      r.kind === 'fileChanges' &&
-      r.changes.some(
-        (c) =>
-          isSensitivePath(c.path) || (c.movedFrom !== undefined && isSensitivePath(c.movedFrom)),
-      )
-    )
-      return true;
-  }
-  return false;
-}
-
 function json(res: ServerResponse, status: number, body: unknown): void {
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -1779,62 +1556,5 @@ function readBody(req: IncomingMessage, limit: number): Promise<string> {
     });
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
     req.on('error', reject);
-  });
-}
-
-/**
- * Reads the Nth `\n`-delimited line (same splitting as the tailer, so line numbers agree) without
- * buffering preceding records and with the same hostile-record ceiling as ingest.
- */
-function readLine(
-  path: string,
-  lineNo: number,
-  limit: number,
-): Promise<{ line?: string; oversized?: true }> {
-  return new Promise((resolve, reject) => {
-    const stream = createReadStream(path);
-    let current = 0;
-    let size = 0;
-    const parts: Buffer[] = [];
-    let settled = false;
-    const finish = (result: { line?: string; oversized?: true }) => {
-      if (settled) return;
-      settled = true;
-      stream.destroy();
-      resolve(result);
-    };
-    stream.on('data', (chunk: Buffer | string) => {
-      const data = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
-      let start = 0;
-      while (start < data.length) {
-        const nl = data.indexOf(0x0a, start);
-        const end = nl === -1 ? data.length : nl;
-        if (current === lineNo && end > start) {
-          const piece = data.subarray(start, end);
-          size += piece.length;
-          if (size > limit) {
-            finish({ oversized: true });
-            return;
-          }
-          parts.push(Buffer.from(piece));
-        }
-        if (nl === -1) return;
-        if (current === lineNo) {
-          finish({ line: Buffer.concat(parts, size).toString('utf8') });
-          return;
-        }
-        current++;
-        start = nl + 1;
-      }
-    });
-    stream.on('end', () => {
-      if (settled) return;
-      resolve(
-        current === lineNo && size ? { line: Buffer.concat(parts, size).toString('utf8') } : {},
-      );
-    });
-    stream.on('error', (err) => {
-      if (!settled) reject(err);
-    });
   });
 }
