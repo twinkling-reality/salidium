@@ -10,8 +10,9 @@ import {
   SUPPRESSED,
   stripAnsi,
 } from '@salidium/core';
-import type { CanonicalEvent, Found, ToolInput, ToolResult } from '@salidium/protocol';
+import type { CanonicalEvent, FileChange, Found, ToolInput, ToolResult } from '@salidium/protocol';
 import type { StoredWords } from '../storage/pageTables.ts';
+import { WithheldSteps } from './withheldSteps.ts';
 
 /** So much is kept of one session, in UTF-8. */
 const MOST_BYTES = 60 * 1024;
@@ -164,28 +165,27 @@ const fileOf = (input: ToolInput): string | undefined =>
     ? input.path
     : undefined;
 
+function changesIn(result: ToolResult | undefined): FileChange[] {
+  if (result?.kind === 'fileChanges') return result.changes;
+  return (result?.kind === 'command' && result.changed?.files) || [];
+}
+
 function printedIn(result: ToolResult | undefined): string | undefined {
   if (result?.kind === 'command') return result.outputExcerpt;
   if (result?.kind === 'generic') return result.excerpt;
   return result?.kind === 'subagent' ? result.summaryExcerpt : undefined;
 }
 
+const stepsOf = (state: RunState): Activity[] =>
+  state.activityOrder.flatMap((callId) => ownEntry(state.activities, callId) ?? []);
+
 /**
- * The texts of each part, the newest first. They come one by one, so that the cleaning stops where
- * the room ends.
- *
- * All of them go once more through the rules for secrets. A state can be read from what an older
- * Salidium stored, which knew fewer rules, before the cleaning of the history has come to it. The
- * rules that look at one step are here. A file that one step read and another one printed, only that
- * cleaning finds.
+ * Takes the texts of a state once more through the rules for secrets. The state can be read from what
+ * an older Salidium stored, which knew fewer rules, before the cleaning of the history has come to
+ * it. Only that cleaning sees the whole of a text that the state holds shortened.
  */
-function textsOf(
-  state: RunState,
-  /** Something is recorded that is not among the texts. */
-  isMissing: () => void,
-): Record<WordPart, () => Iterable<string>> {
+function cleanerOf(state: RunState) {
   const redactor = createRedactor();
-  const clean = (text: string | undefined): string => (text ? redactor.redact(text).text : '');
   const envelope = {
     id: '',
     sessionId: state.sessionId,
@@ -193,43 +193,88 @@ function textsOf(
     tsSource: 'provider',
     source: { provider: state.provider, channel: 'transcript' },
   } as const;
-  const cleaned = (event: CanonicalEvent, context?: RedactionContext): CanonicalEvent =>
-    redactEvent(event, redactor, context).event;
+  /** As such an event is cleaned when it is recorded, which never changes its kind. */
+  const cleaned = <E extends CanonicalEvent>(event: E, context?: RedactionContext): E =>
+    redactEvent(event, redactor, context).event as E;
 
+  const steps = stepsOf(state);
+  /** Knows the steps that show what another one read of a sensitive file, by the order of all. */
+  const withheld = new WithheldSteps();
+  const events = steps.flatMap(({ callId, toolName, title, input, result, ...step }) => {
+    const own = { ...envelope, callId, toolName };
+    const call: CanonicalEvent = { ...own, kind: 'tool.called', title, input };
+    const end: CanonicalEvent = {
+      ...own,
+      kind: 'tool.completed',
+      result: result ?? { kind: 'generic' },
+      isError: step.isError,
+    };
+    return [
+      { seq: step.seqCalled, event: call },
+      { seq: step.seqCompleted ?? Number.MAX_VALUE, event: end },
+    ];
+  });
+  for (const { event } of events.sort((a, b) => a.seq - b.seq)) withheld.read(event);
+
+  /** Files that were moved out of a sensitive one. Their changed lines can be lines of that one. */
+  const movedOut = new Set<string>();
+  const isSensitive = (path: string): boolean => isSensitivePath(path) || movedOut.has(path);
+  for (const { result } of steps)
+    for (const { path, movedFrom } of changesIn(result))
+      if (movedFrom && isSensitive(movedFrom)) movedOut.add(path);
+
+  return {
+    isSensitive,
+    text: (text: string | undefined): string => (text ? redactor.redact(text).text : ''),
+    lines: (lines: string[]): string[] => redactor.redactLines(lines).lines,
+    request: (prompt: string): string =>
+      cleaned({ ...envelope, kind: 'turn.started', prompt }).prompt,
+    input: ({ callId, toolName, title, input }: Activity): ToolInput =>
+      cleaned({ ...envelope, kind: 'tool.called', callId, toolName, title, input }).input,
+    /** Undefined: nobody can say that it holds nothing of a sensitive file. */
+    output: (step: Activity | undefined, text: string): string | undefined => {
+      // Only the whole command tells that. Of a long one the state holds the beginning, and a result
+      // can come without its call.
+      if (!step || step.reading || step.callFidelity === 0) return undefined;
+      const { callId, toolName, input } = step;
+      if (withheld.has(callId, toolName, input)) return undefined;
+      // The colours of a terminal are signs in the middle of words.
+      const errorExcerpt = stripAnsi(text);
+      return cleaned(
+        { ...envelope, kind: 'tool.failed', callId, toolName, errorExcerpt, cause: 'error' },
+        {
+          commandForCall: () => (input.kind === 'command' ? input.command : undefined),
+          inputForCall: () => input,
+        },
+      ).errorExcerpt;
+    },
+  };
+}
+
+/**
+ * The texts of each part, the newest first. They come one by one, so that the cleaning stops where
+ * the room ends.
+ */
+function textsOf(
+  state: RunState,
+  /** Something is recorded that is not among the texts. */
+  isMissing: () => void,
+): Record<WordPart, () => Iterable<string>> {
+  const clean = cleanerOf(state);
   const turns = state.turns.toReversed();
   const files = Object.values(state.files).sort((a, b) => b.lastChangeSeq - a.lastChangeSeq);
+  const steps = stepsOf(state).toReversed();
   const stepOf = (callId: string) => ownEntry(state.activities, callId);
-  const steps = state.activityOrder.toReversed().flatMap((callId) => stepOf(callId) ?? []);
-
-  const givenToStep = ({ callId, toolName, title, input }: Activity): string[] => {
-    const event = cleaned({ ...envelope, kind: 'tool.called', callId, toolName, title, input });
-    return event.kind === 'tool.called' ? givenTo(event.input).flatMap((text) => text ?? []) : [];
-  };
 
   const printedBy = (step: Activity | undefined, text: string | undefined): string => {
-    if (!text) return '';
-    // Only the whole command says whether it printed a sensitive file. Of a long one the state holds
-    // the beginning, and a result can come without its call.
-    if (!step || step.reading || step.callFidelity === 0) {
-      isMissing();
-      return '';
-    }
-    const { callId, toolName, input } = step;
-    // The colours of a terminal are signs in the middle of words.
-    const errorExcerpt = stripAnsi(text);
-    const event = cleaned(
-      { ...envelope, kind: 'tool.failed', callId, toolName, errorExcerpt, cause: 'error' },
-      {
-        commandForCall: () => (input.kind === 'command' ? input.command : undefined),
-        inputForCall: () => input,
-      },
-    );
-    return event.kind === 'tool.failed' ? event.errorExcerpt : '';
+    const output = text ? clean.output(step, text) : '';
+    if (output === undefined) isMissing();
+    return output ?? '';
   };
 
   let read = 0;
   function* changedLines({ path, lastHunks = [] }: FileState): Generator<string> {
-    if (isSensitivePath(path)) return;
+    if (clean.isSensitive(path)) return;
     for (const hunk of lastHunks) {
       const lines: string[] = [];
       for (const line of hunk.lines) {
@@ -239,8 +284,7 @@ function textsOf(
         lines.push(most);
         read += most.length;
       }
-      const plain = redactor.redactLines(lines.map((line) => line.slice(1))).lines;
-      for (const [i, line] of plain.entries())
+      for (const [i, line] of clean.lines(lines.map((line) => line.slice(1))).entries())
         if (/^[+-]/.test(lines[i] ?? ''))
           yield line.length > LONGEST_LINE ? `${line.slice(0, LONGEST_LINE)}…` : line;
     }
@@ -249,32 +293,31 @@ function textsOf(
   return {
     *request() {
       for (const { prompt, added = [] } of turns) {
-        for (const { text } of added.toReversed()) yield clean(text);
-        yield clean(prompt);
+        for (const { text } of added.toReversed()) yield clean.request(text);
+        yield clean.request(prompt);
       }
     },
     *answer() {
       for (const { lastMessage, latest, activityIds } of turns) {
         // Of a message that did not end its request the state holds the first line.
         if (!lastMessage && latest) isMissing();
-        yield clean(lastMessage || latest);
+        yield clean.text(lastMessage || latest);
         for (const callId of activityIds.toReversed()) {
           const input = stepOf(callId)?.input;
-          if (input?.kind === 'question') yield* input.questions.map(clean);
+          if (input?.kind === 'question') yield* input.questions.map(clean.text);
         }
       }
     },
     *file() {
-      for (const { path } of files) yield clean(path);
+      for (const { path } of files) yield clean.text(path);
       for (const { input, result } of steps) {
-        yield clean(fileOf(input));
+        yield clean.text(fileOf(input));
         // The list of files knows one that was moved by its new name alone.
-        if (result?.kind === 'fileChanges')
-          for (const { movedFrom } of result.changes) yield clean(movedFrom);
+        for (const { movedFrom } of changesIn(result)) yield clean.text(movedFrom);
       }
     },
     *command() {
-      for (const step of steps) yield* givenToStep(step);
+      for (const step of steps) for (const text of givenTo(clean.input(step))) yield text ?? '';
     },
     *line() {
       for (const file of files) {
@@ -290,11 +333,11 @@ function textsOf(
     },
     *printed() {
       // What went wrong first, then what other agents reported, then all the rest.
-      for (const { error } of turns) yield clean(error);
+      for (const { error } of turns) yield clean.text(error);
       for (const { callId, failureExcerpt } of state.verifications.toReversed())
         yield printedBy(stepOf(callId), failureExcerpt);
       for (const { lastMessage } of Object.values(state.subagents).reverse())
-        yield clean(lastMessage);
+        yield clean.text(lastMessage);
       for (const step of steps) yield printedBy(step, step.errorExcerpt ?? printedIn(step.result));
     },
   };
