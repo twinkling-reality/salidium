@@ -111,6 +111,10 @@ it('finds the words of all old sessions once they are up to date', async () => {
   const hasRead = await start();
   // Names are searched from the beginning on, and the answer says what is not read yet.
   expect(await find()).toMatchObject({ hits: [], waiting: IDS.length });
+  // One is in memory when its turn comes, because somebody looks at it.
+  const [opened = ''] = IDS;
+  daemon?.registry.snapshot(opened);
+  expect(daemon?.registry.peek(opened)).toBeDefined();
   hasRead();
   await expect.poll(async () => (await find()).waiting, { timeout: 15_000 }).toBe(0);
   const { of, part, hits } = await find();

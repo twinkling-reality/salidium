@@ -584,6 +584,18 @@ describe('other sessions of the same project', () => {
     expect(program.pages.page(A)).toEqual(page);
   });
 
+  it('shows no secret in the name of one that was stored before a rule knew it', async () => {
+    changesIn(other(1), 40, HOME, mail);
+    registry.flushAll();
+    const title = 'Deploy with DB_PASSWORD=plum-harbor-41';
+    store.upsertSession({ ...must(store.getSession(other(1))), title, titleSource: 'provider' });
+    pages.page(A);
+    await pages.settled();
+    const [first] = must(must(pages.page(A)).facts.after[0]).others;
+    expect(first?.name).toMatch(/^Deploy with DB_PASSWORD=./);
+    expect(first?.name).not.toContain('plum-harbor');
+  });
+
   it('counts them however many newer sessions other projects have', async () => {
     for (let n = 1; n <= 45; n += 1) changesIn(other(n), 40, HOME, mail);
     registry.flushAll();

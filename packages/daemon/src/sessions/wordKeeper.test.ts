@@ -144,6 +144,15 @@ it('writes nothing of a session that is deleted, nor of a helper of Salidium', (
   expect(db.prepare('SELECT session_id FROM session_words').all()).toEqual([]);
 });
 
+it('does not look for a session any more that was deleted while its agent was at work', () => {
+  comes(b.sessionStarted(), b.turnStarted('Paint the harbour'));
+  vi.advanceTimersByTime(SOON);
+  const read = vi.spyOn(registry, 'readSession');
+  registry.forget(ID);
+  vi.advanceTimersByTime(60 * MINUTE);
+  expect(read).not.toHaveBeenCalled();
+});
+
 it('leaves to the next start what a stop left unwritten', () => {
   comes(b.sessionStarted(), b.turnStarted('Paint the harbour'), b.turnEnded('Done.'));
   keeper.close();
