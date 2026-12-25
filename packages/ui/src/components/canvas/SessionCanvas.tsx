@@ -2,6 +2,7 @@ import {
   compileSteeringBrief,
   computeSessionDelta,
   evaluateCanvasViewQuery,
+  failingCheckText,
   parseCanvasViewQuery,
   parseSteeringCommand,
   type SessionDeltaScope,
@@ -1435,7 +1436,9 @@ export function SessionCanvas(props: SessionCanvasProps) {
             <div className="canvas-delta-badges">
               {activeDelta.counts.regressed > 0 && (
                 <span className="ev-word-drift" data-tone="bad">
-                  {activeDelta.counts.regressed} regressed
+                  {activeDelta.counts.regressed}{' '}
+                  {activeDelta.counts.regressed === 1 ? 'file' : 'files'}{' '}
+                  {failingCheckText(activeDelta)}
                 </span>
               )}
               {activeDelta.counts.invalidated > 0 && (

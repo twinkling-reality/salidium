@@ -23,7 +23,7 @@ import {
 } from '../lib/visualPresets.ts';
 import { useAppStore } from '../store/appStore.ts';
 import { LastExchange } from './AgentText.tsx';
-import { InlineEvidencePopover } from './canvas/InlineEvidencePopover.tsx';
+import { DRIFT_BADGE_META, InlineEvidencePopover } from './canvas/InlineEvidencePopover.tsx';
 import { EvidenceSheet } from './EvidenceSheet.tsx';
 import { RepoAccessCard } from './RepoAccessCard.tsx';
 import { SessionCanvas } from './SessionCanvas.tsx';
@@ -2206,6 +2206,48 @@ describe('SessionCanvas', () => {
     );
 
     expect(htmlWithoutBriefLead).not.toContain('ev-brief-lead-card');
+  });
+
+  it('says that a check fails now, and that it passed before only when it did', () => {
+    const view = makeSessionView();
+    const [file] = view.changes.files;
+    const [test] = view.verified.runs;
+    if (!file || !test) throw new Error('the view has a file and a run');
+    const failed = {
+      ...test,
+      callId: 'f',
+      turnIndex: 2,
+      at: '2026-04-01T13:00:00.000Z',
+      outcome: 'fail' as const,
+    };
+    const shown = (runs: SessionView['verified']['runs'], lens: 'system' | 'sequence') =>
+      renderToStaticMarkup(
+        <SessionCanvas
+          view={{ ...view, verified: { ...view.verified, runs } }}
+          sessionId="sess-1"
+          provider="claude-code"
+          cwd="/repo"
+          displayedExplanation={undefined}
+          showingPersonalized={false}
+          hasAlternate={false}
+          personalizerOpen={false}
+          onClosePersonalizer={() => {}}
+          hasCurrentPresentation={false}
+          explanationStatus="disabled"
+          explanationCadence="off"
+          lens={lens}
+          initialDeltaScope={{ kind: 'turn', turnIndex: 2 }}
+          onRef={() => {}}
+        />,
+      );
+    expect(shown([failed], 'system')).toContain('changed, and a check fails now');
+    expect(shown([failed, test], 'system')).toContain(
+      'changed, and a check that passed before fails now',
+    );
+    expect(shown([failed], 'sequence')).toContain('check fails');
+    for (const lens of ['system', 'sequence'] as const)
+      expect(shown([failed], lens)).not.toMatch(/regressed/i);
+    expect(DRIFT_BADGE_META.regressed.label).toBe('A check fails now');
   });
 
   it('renders epistemic Delta Scope bar, invalidated (✓→?) drift badges, Checks lens tab, and InlineEvidencePopover', () => {

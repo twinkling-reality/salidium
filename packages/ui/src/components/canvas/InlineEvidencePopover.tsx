@@ -31,7 +31,7 @@ export const DRIFT_BADGE_META: Record<
 > = {
   regressed: {
     short: 'FAIL',
-    label: 'Regressed check after edit',
+    label: 'A check fails now',
     tone: 'bad',
   },
   invalidated: {

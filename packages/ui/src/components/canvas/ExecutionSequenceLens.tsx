@@ -29,7 +29,7 @@ const DRIFT_SHORT_LABELS: Record<
   string,
   { short: string; tone: 'bad' | 'warn' | 'good' | 'accent' }
 > = {
-  regressed: { short: 'regressed', tone: 'bad' },
+  regressed: { short: 'check fails', tone: 'bad' },
   invalidated: { short: '✓→?', tone: 'warn' },
   'blast-expanded': { short: '+caller', tone: 'warn' },
   'newly-proven': { short: '?→✓', tone: 'good' },
