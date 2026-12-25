@@ -154,6 +154,16 @@ describe('a paired device', () => {
   });
 });
 
+describe('the time of a run', () => {
+  it('stands there with its day when no request above names one', async () => {
+    const { page } = examplePages.named;
+    const [run] = page.facts.runs;
+    expect(page.turns.at(-1)?.asked).toBeUndefined();
+    if (!run) throw new Error('the example has no run');
+    expect((await print(examplePages.named)).text).toContain(say.moment(run.at));
+  });
+});
+
 describe('a command that cannot be run again', () => {
   const copies = async (more: Partial<Run>) => {
     const { page } = examplePages.changedAfter;

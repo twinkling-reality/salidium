@@ -53,7 +53,7 @@ export function Step({
 }
 
 function RunFacts({ page, run }: { page: SessionPage; run: Run }) {
-  const shown = page.turns.at(-1)?.at;
+  const shown = say.shown(page);
   // Numbers and failures stand large. A run that passed without numbers is one small line, and so
   // is one without a result.
   // When one of several checks failed and nobody knows which, a sentence says so and nothing is red.
@@ -142,7 +142,7 @@ export function Theirs({
   if (!list.length) return null;
   return (
     <>
-      <p className="sp-label">{say.other(list, page.turns.at(-1)?.at)}</p>
+      <p className="sp-label">{say.other(list, say.shown(page))}</p>
       <Some list={list} most={3} less={less} more={(n) => say.andMore(n, 'file')}>
         {(some) => (
           <Names>

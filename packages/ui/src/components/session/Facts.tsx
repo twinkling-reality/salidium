@@ -74,7 +74,7 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 /** What Salidium recorded, always at this place and in this order, also when there is nothing. */
 export function Facts({ page }: { page: SessionPage }) {
   const { facts, files, way } = page;
-  const shown = page.turns.at(-1)?.at;
+  const shown = say.shown(page);
   const [none, cutOff, sum, maybe, plan] = [
     say.none(facts),
     say.cutOff(facts),
