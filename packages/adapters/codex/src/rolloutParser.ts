@@ -1264,12 +1264,11 @@ export class CodexRolloutParser implements RecordParser {
 
   /** Whether a script fetches what a command on a sensitive file may have printed. */
   private fetchesSensitive(script: string): boolean {
-    const polled = polledHandles(script).map(runningHandleKey);
-    if (polled.some((key) => this.sensitive.has(key))) return true;
-    if (!/\bwrite_stdin\b/.test(script)) return false;
-    // A number that the script does not write out can be any.
-    if (polled.length === 0) return this.sensitiveUnnamed || this.sensitive.size > 0;
-    return this.sensitiveUnnamed && polled.some((key) => !this.harmless.has(key));
+    const polled = polledHandles(script)?.map(runningHandleKey);
+    if (!polled) return this.sensitiveUnnamed || this.sensitive.size > 0;
+    return polled.some(
+      (key) => this.sensitive.has(key) || (this.sensitiveUnnamed && !this.harmless.has(key)),
+    );
   }
 
   /** Remembers a command whose call yielded while still running, keyed by its poll handle. */

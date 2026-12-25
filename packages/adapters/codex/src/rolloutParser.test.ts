@@ -1517,6 +1517,100 @@ describe('a code cell that may print what a command on a sensitive file printed'
     expect(withheld(ended)).toEqual(['dev']);
   });
 
+  describe('while such commands go on', () => {
+    // The number of the first is known, that of the second is not.
+    const goOn = [
+      cell('dev', run()),
+      printed('dev', names(3)),
+      cell('api', run('r.session_id')),
+      printed('api', '4'),
+      cell('lint', run(undefined, 'pnpm lint')),
+      printed('lint', names(5)),
+    ];
+    const isWithheld = (script: string) =>
+      withheld([...goOn, cell('later', script)]).includes('later');
+    const start = 'let r = await tools.exec_command({cmd: "pnpm test", yield_time_ms: 1000});';
+    const wait = 'r = await tools.write_stdin({session_id: r.session_id, chars: ""});';
+
+    it.each([
+      ['in a loop', `${start}\nwhile (r.session_id !== undefined) ${wait}\ntext(r.output);`],
+      ['once', `${start} if (r?.session_id) { ${wait} } text(JSON.stringify(r));`],
+      [
+        'with quoted names',
+        `${start} while (r.session_id) r = await tools.write_stdin({"session_id":r.session_id,"chars":""});`,
+      ],
+      [
+        'in a function for several commands',
+        `const run = async (cmd) => { let r = await tools.exec_command({cmd}); while (r.session_id) ${wait} return r.output; };
+        for (const cmd of ["pnpm lint", "pnpm test"]) text(await run(cmd));`,
+      ],
+      [
+        'in a function that is given its result',
+        `const end = async (r) => { while (r.session_id) ${wait} return r.output; };
+        text(await end(await tools.exec_command({cmd: "pnpm test"})));`,
+      ],
+      [
+        'after it started several',
+        `const all = await Promise.all(["pnpm lint", "pnpm test"].map((cmd) => tools.exec_command({cmd})));
+        for (let r of all) { while (r.session_id) ${wait} text(r.output); }`,
+      ],
+      [
+        'as one of several',
+        `const all = await Promise.all(["pnpm lint", "pnpm test"].map((cmd) => tools.exec_command({cmd})));
+        text(await tools.write_stdin({session_id: all[1].session_id}));`,
+      ],
+      [
+        'and tells the number of one that still runs',
+        `${start} ${wait} text(\`session_id: \${r.session_id}\`); text({session_id: r.session_id});`,
+      ],
+      ['and one with a harmless command', `${start} ${wait} ${poll(5)}`],
+      [
+        'and names such numbers in a command',
+        `${start.replace('pnpm test', "curl -d '{session_id: 3}' localhost")} ${wait}`,
+      ],
+    ])('is not one that polls its own command %s', (_, script) => {
+      expect(isWithheld(script)).toBe(false);
+    });
+
+    it('is not one that writes such a number out and polls nothing', () => {
+      const curl = `curl -d '{"session_id": 3}' localhost`;
+      expect(isWithheld(`await tools.exec_command({cmd: \`${curl}\`})`)).toBe(false);
+    });
+
+    it.each([
+      ['a number that nobody named', `${start} ${wait} ${poll(4)}`],
+      ['a number that it works out', `${start} ${wait} ${poll('2 + 1')}`],
+      ['a number in a text', `${start} ${wait} ${poll('Number("3")')}`],
+      ['a number in a variable', `const id = 3; ${start} ${wait} ${poll('id')}`],
+      ['a number of its store', `${start} ${wait} ${poll('load("dev")')}`],
+      ['a number put into its own result', `${start} r.session_id = 3; ${wait}`],
+      ['a number for a result without one', `${start} r.session_id ??= 3; ${wait}`],
+      [
+        'the numbers of a list',
+        'for (const session_id of [3, 4]) text(await tools.write_stdin({session_id}))',
+      ],
+      ['a result of its store', `let r = load("dev"); ${wait}`],
+      ['every result of its store', `for (let r of ["dev", "api"].map(load)) ${wait}`],
+      [
+        'a result that it reads from a file',
+        `let r = JSON.parse((await tools.exec_command({cmd: "cat dev.json"})).output); ${wait}`,
+      ],
+      ['with arguments that it does not show', `${start} ${wait} await tools.write_stdin(...args)`],
+    ])('is one that polls %s', (_, script) => {
+      expect(isWithheld(script)).toBe(true);
+    });
+  });
+
+  it('is one that waits for a cell whose number is in a variable', () => {
+    expect(
+      withheld([
+        cell('dev', run()),
+        printed('dev', '', 'Script running with cell ID 7'),
+        cell('later', 'const id = 7; text(await tools.wait({cell_id: id}))'),
+      ]),
+    ).toEqual(['dev', 'later']);
+  });
+
   it('is told by one word, however many commands went on before', () => {
     const steps = Array.from({ length: 300 }, (_, i) => [
       cell(`run-${i}`, run(undefined, `pnpm test src/part-${i}.test.ts`)),
