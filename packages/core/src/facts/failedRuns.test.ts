@@ -317,7 +317,7 @@ describe('what stands behind a check and cannot have failed in its place', () =>
     ] as const) {
       const { after } = ran('npm test && node scripts/make.mjs', output, exitCode).page.facts;
       expect(after.flatMap(({ wrote }) => wrote.map(({ what }) => what))).toEqual([
-        'node scripts/make.mjs',
+        'scripts/make.mjs',
       ]);
     }
   });

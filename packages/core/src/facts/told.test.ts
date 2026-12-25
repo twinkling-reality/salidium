@@ -160,7 +160,7 @@ describe('what the events tell beyond the state', () => {
     expect(toldIn([start('6', 'main'), start('7', 'feature')]).branches?.[0]?.left).toBe(undefined);
   });
 
-  it('has the models that answered, the last one at the end', () => {
+  it('has the models that answered in the order of their first use, and the last one', () => {
     const b = new EventBuilder();
     const now = (id: string, model: string) => b.raw({ id, kind: 'session.updated', model });
     const told = toldIn([
@@ -168,7 +168,17 @@ describe('what the events tell beyond the state', () => {
       ...[now('1', 'opus'), now('2', 'haiku'), now('3', 'opus'), now('4', '<synthetic>')],
       { ...now('5', 'sonnet'), agentId: 'h1' },
     ]);
-    expect([...(told.models ?? [])]).toEqual(['haiku', 'opus']);
+    expect([[...(told.models ?? [])], told.model]).toEqual([['opus', 'haiku'], 'opus']);
+  });
+
+  it('counts the model of the start when it answered before the first change', () => {
+    const b = new EventBuilder();
+    const now = (id: string, model: string) => b.raw({ id, kind: 'session.updated', model });
+    const begins = [b.sessionStarted('/repo/app', 'small'), b.turnStarted('Do it')];
+    const told = toldIn([...begins, b.message('Done.'), now('1', 'large')]);
+    expect([[...(told.models ?? [])], told.model]).toEqual([['small', 'large'], 'large']);
+    // Without words of the agent nobody knows that.
+    expect([...(toldIn([...begins, now('2', 'large')]).models ?? [])]).toEqual(['large']);
   });
 
   it('keeps commands that are too long for the state, and no others', () => {

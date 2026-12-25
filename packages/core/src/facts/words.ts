@@ -641,8 +641,14 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     },
     agent: ({ program, model, models = [], app }: SessionPage) => {
       const name = appName(app);
-      const used =
-        models.length > 3 ? `${models.length} models, last ${model}` : models.join(', then ');
+      // One that came back stands where it was used first.
+      const used = !models.length
+        ? ''
+        : models.length > 3
+          ? `${models.length} models, last ${model}`
+          : models.at(-1) === model
+            ? models.join(', then ')
+            : `${both(models)}, last ${model}`;
       const parts = [programName(program), used || model, name && `in ${name}`];
       return s(parts.filter(Boolean).join(', '));
     },

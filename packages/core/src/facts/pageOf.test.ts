@@ -863,7 +863,7 @@ describe('after the last run', () => {
     ];
     const all = { sessions: 20, at: minute(19), trees: ['same', 'other'] };
 
-    it('names each file once with its newest time, first those of this session, and five', () => {
+    it('names each file once with its newest time here, first those of this session, and five', () => {
       const list = [theirs('src/mine.ts', 3), ...others];
       const { after } = pageFrom(
         doing((b) => [...mine(b), passes(b)]),
@@ -871,7 +871,7 @@ describe('after the last run', () => {
       ).facts;
       expect(after).toHaveLength(1);
       expect(after[0]?.others.map(({ path, at }) => [path, at])).toEqual([
-        ['package.json', minute(19)],
+        ['package.json', minute(18)],
         ['src/mine.ts', minute(3)],
         ['src/other-19/a.ts', minute(19)],
         ['src/other-19/b.ts', minute(19)],
@@ -881,10 +881,23 @@ describe('after the last run', () => {
       expect(after[0]).toMatchObject({ less: { others: 42 - 5 }, otherSum: all });
     });
 
+    it('names the change in the same folder before a later one in another working tree', () => {
+      // The one at minute 5 was made in another tree.
+      const list = [theirs('src/mine.ts', 4), theirs('src/mine.ts', 5)];
+      const [after] = pageFrom(
+        doing((b) => [...mine(b), passes(b)]),
+        { others: list },
+      ).facts.after;
+      expect(after?.others.map(({ session, tree }) => [session, tree])).toEqual([
+        ['claude-code:other-4', 'same'],
+      ]);
+      expect(after?.otherSum).toEqual({ sessions: 2, at: minute(5), trees: ['same', 'other'] });
+    });
+
     it('does so without any run too, there only for the files of this session', () => {
       const { facts } = pageFrom(doing(mine), { others });
       expect(facts.others.map(({ path, at }) => [path, at])).toEqual([
-        ['package.json', minute(19)],
+        ['package.json', minute(18)],
       ]);
       expect([facts.less, facts.otherSum]).toEqual([undefined, all]);
     });
@@ -1564,6 +1577,29 @@ describe('the branch', () => {
     expect(found.facts.runs.map(({ branch }) => branch)).toEqual([undefined]);
   });
 
+  it('is not told of a run whose command went to another one', () => {
+    // The record names the new one with what came back of the command.
+    const started = (b: EventBuilder, id: string, command: string) =>
+      b.toolCalled(id, 'Bash', { kind: 'command', command });
+    const ended = (b: EventBuilder, id: string) =>
+      b.toolCompleted(id, 'Bash', {
+        ...{ kind: 'command', exit: { code: 0, observation: 'explicit' } },
+        ...{ outputExcerpt: PASSED, outputChars: PASSED.length, truncated: false },
+      });
+    const { runs } = branches((b) => [
+      ...[now(b, '1', 'main'), started(b, 'c1', first), now(b, '2', 'later'), ended(b, 'c1')],
+      ...[now(b, '3', 'main'), started(b, 'c2', `gh pr checkout 12 && ${second}`), ended(b, 'c2')],
+      ...[now(b, '4', 'pr-12'), test(b, 'c3', `git switch main && ${third}; git switch -`)],
+      test(b, 'c4', 'git checkout main -- src/a.ts && npm run typecheck'),
+    ]);
+    expect(runs).toEqual({
+      [first]: undefined,
+      [second]: undefined,
+      [third]: undefined,
+      'npm run typecheck': 'pr-12',
+    });
+  });
+
   it('is not told of a run by another agent, which may have gone to one of its own', () => {
     const { runs } = branches((b) => [
       ...[now(b, '1', 'main'), now(b, '2', 'later')],
@@ -1581,6 +1617,10 @@ describe('the model', () => {
     expect([one.model, one.models]).toEqual(['opus', undefined]);
     const two = pageFrom(doing((b) => [now(b, '1', 'opus'), now(b, '2', 'haiku')]));
     expect([two.model, two.models]).toEqual(['haiku', ['opus', 'haiku']]);
+    const back = pageFrom(
+      doing((b) => [now(b, '1', 'opus'), now(b, '2', 'haiku'), now(b, '3', 'opus')]),
+    );
+    expect([back.model, back.models]).toEqual(['opus', ['opus', 'haiku']]);
     // The last message was one of Claude Code itself.
     const own = pageFrom(doing((b) => [now(b, '1', 'opus'), now(b, '2', '<synthetic>')]));
     expect([own.model, own.models]).toEqual(['opus', undefined]);

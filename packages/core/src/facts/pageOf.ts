@@ -315,7 +315,14 @@ function factsOf(from: Read, size: Size): Facts {
   };
 }
 
-/** The branch at the end. When the session was on several, each run gets the one on which it began. */
+/** A command that goes to another branch itself. With `--` it only takes files from there. */
+const GOES_TO_BRANCH =
+  /\bgit\s(?:[^;&|\n]{0,200}\s)?(?:checkout|switch)(?![^;&|\n]{0,200}\s--\s)\s|\bgh\s+pr\s+checkout\b/;
+
+/**
+ * The branch at the end. When the session was on several, each run gets the one on which it began.
+ * Not when it was changed in that time: nobody knows whether that was before the check.
+ */
 function onBranches(
   { state, around: { branches = [] } }: Read,
   facts: Facts,
@@ -329,8 +336,12 @@ function onBranches(
     const call = state.activities[run.step ?? ''];
     const one = call && branches.findLast(({ from }) => from <= call.startedAt);
     const isKnown = one?.left || (one === branches.at(-1) && one?.name === last);
+    const wentOn =
+      call &&
+      ((call.input.kind === 'command' && GOES_TO_BRANCH.test(call.input.command)) ||
+        branches.some(({ from }) => from > call.startedAt && from <= (call.endedAt ?? from)));
     // To which one another agent went by itself does not stand in the entries of this one.
-    return isKnown && !call?.agentId ? { ...run, ...on(one?.name) } : run;
+    return isKnown && !wentOn && !call?.agentId ? { ...run, ...on(one?.name) } : run;
   });
   return { ...on(last), switched: true, facts: { ...facts, runs } };
 }
@@ -425,7 +436,7 @@ function pageIn(from: Read, now: number, size: Size): SessionPage {
     return endedAt > end ? endedAt : end;
   }, '');
   const models = [...(from.around.models ?? [])];
-  const model = models.at(-1) ?? state.model;
+  const model = from.around.model ?? state.model;
   const home = /^\/(?:Users|home)\/[^/]+/.exec(state.cwd)?.[0];
   return {
     format: PAGE_FORMAT,

@@ -839,14 +839,15 @@ it('calls a step failed only when it is a check, or gave an error in the place o
 it('names all models that answered, or how many they were', () => {
   const agent = (models?: string[]) =>
     say.agent({ ...examplePages.passed.page, app: undefined, model: 'd', models });
-  expect([agent(), agent(['c', 'd']), agent(['b', 'c', 'd']), agent(['a', 'b', 'c', 'd'])]).toEqual(
-    [
-      'Claude Code, d',
-      'Claude Code, c, then d',
-      'Claude Code, b, then c, then d',
-      'Claude Code, 4 models, last d',
-    ],
-  );
+  const lists = [undefined, ['c', 'd'], ['b', 'c', 'd'], ['d', 'c'], ['b', 'd', 'c']];
+  expect([...lists, ['a', 'b', 'c', 'd']].map(agent)).toEqual([
+    'Claude Code, d',
+    'Claude Code, c, then d',
+    'Claude Code, b, then c, then d',
+    'Claude Code, d and c, last d',
+    'Claude Code, b, d and c, last d',
+    'Claude Code, 4 models, last d',
+  ]);
 });
 
 /** With an ordinary space between a number and its word. */
