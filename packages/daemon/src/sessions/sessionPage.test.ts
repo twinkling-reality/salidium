@@ -1,0 +1,627 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { EXAMPLE_NOW, type ExampleName, examplePages } from '@salidium/core/testing/examplePages';
+import {
+  type CanonicalEvent,
+  CanonicalEventSchema,
+  type PageMore,
+  type PageWay,
+  type SessionPage,
+} from '@salidium/protocol';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { exampleEvents } from '../../../core/src/testing/examplePagesEvents.ts';
+import { SqliteStore } from '../storage/sqliteStore.ts';
+import { pauseAfter, SessionPages } from './sessionPage.ts';
+import { SessionRegistry } from './sessionRegistry.ts';
+
+const NOW = Date.parse(EXAMPLE_NOW);
+
+let dir: string;
+let store: SqliteStore;
+let registry: SessionRegistry;
+let pages: SessionPages;
+const closers: Array<() => void> = [];
+
+function open(readOnly = false, options = {}): { registry: SessionRegistry; pages: SessionPages } {
+  const own = new SqliteStore(join(dir, 'test.db'), readOnly ? { readOnly } : {});
+  const list = new SessionRegistry(own, { now: () => NOW });
+  const made = new SessionPages(list, { now: () => NOW, ...options });
+  closers.push(() => {
+    made.close();
+    list.close();
+    own.close();
+  });
+  return { registry: list, pages: made };
+}
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'salidium-session-page-'));
+  store = new SqliteStore(join(dir, 'test.db'));
+  registry = new SessionRegistry(store, { now: () => NOW });
+  pages = new SessionPages(registry, { now: () => NOW });
+});
+
+afterEach(() => {
+  for (const close of closers.splice(0)) close();
+  pages.close();
+  registry.close();
+  store.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+let count = 0;
+const event = (sessionId: string, ts: string, more: object): CanonicalEvent =>
+  CanonicalEventSchema.parse({
+    id: `e${count++}`,
+    sessionId,
+    ts,
+    tsSource: 'provider',
+    source: { provider: sessionId.split(':')[0], channel: 'transcript' },
+    ...more,
+  });
+
+const minute = (n: number) => new Date(NOW - 120 * 60_000 + n * 60_000).toISOString();
+
+const starts = (id: string, at: number, cwd: string, more = {}) =>
+  event(id, minute(at), { kind: 'session.started', cwd, ...more });
+const asks = (id: string, at: number, turnId: string, prompt = 'Go on') =>
+  event(id, minute(at), { kind: 'turn.started', turnId, prompt });
+const ends = (id: string, at: number, turnId: string, lastMessage = 'Done.') =>
+  event(id, minute(at), { kind: 'turn.ended', turnId, outcome: 'completed', lastMessage });
+const says = (id: string, at: number, turnId: string, text: string) =>
+  event(id, minute(at), { kind: 'agent.message', turnId, text });
+function runs(id: string, at: number, turnId: string, callId: string, output = 'ok', more = {}) {
+  const command = 'npm test';
+  return [
+    event(id, minute(at), {
+      kind: 'tool.called',
+      turnId,
+      callId,
+      toolName: 'Bash',
+      title: 'Run the tests',
+      input: { kind: 'command', command },
+      ...more,
+    }),
+    event(id, minute(at), {
+      kind: 'tool.completed',
+      turnId,
+      callId,
+      toolName: 'Bash',
+      isError: false,
+      result: {
+        kind: 'command',
+        exit: { code: 0, observation: 'explicit' },
+        outputExcerpt: output,
+        truncated: false,
+        outputChars: output.length,
+      },
+      ...more,
+    }),
+  ];
+}
+function edits(id: string, at: number, turnId: string, callId: string, path: string) {
+  return [
+    event(id, minute(at), {
+      kind: 'tool.called',
+      turnId,
+      callId,
+      toolName: 'Edit',
+      title: `Edit ${path}`,
+      input: { kind: 'fileEdit', path },
+    }),
+    event(id, minute(at), {
+      kind: 'tool.completed',
+      turnId,
+      callId,
+      toolName: 'Edit',
+      isError: false,
+      result: {
+        kind: 'fileChanges',
+        changes: [
+          {
+            path,
+            change: 'update',
+            linesAdded: 1,
+            linesRemoved: 1,
+            applied: true,
+            hunks: [
+              {
+                oldStart: 1,
+                oldLines: 1,
+                newStart: 1,
+                newLines: 1,
+                lines: ['-const a = 1;', '+const a = 2;'],
+              },
+            ],
+          },
+        ],
+      },
+    }),
+  ];
+}
+
+const must = <T>(value: T | undefined): T => {
+  if (value === undefined) throw new Error('nothing came');
+  return value;
+};
+
+/** What only the judges to come can say, and what this test does not play. */
+function comparable(page: SessionPage): SessionPage {
+  const { facts } = page;
+  return {
+    ...page,
+    version: '',
+    ask: { can: 'none' },
+    written: page.written.state === 'ready' ? page.written : { state: 'none' },
+    facts: {
+      ...facts,
+      uncompared: undefined,
+      apart: [],
+      others: [],
+      after: facts.after.map(({ held: _, ...after }) => ({ ...after, others: [] })),
+      runs: facts.runs.map(({ sum: _, failed: __, ...run }) => run),
+    },
+  } as SessionPage;
+}
+const { trial: _, ...examples } = examplePages;
+const names = Object.keys(examples) as ExampleName[];
+
+function play(name: ExampleName): string {
+  const { page } = examplePages[name];
+  registry.pausedIntervals = page.facts.pauses;
+  registry.ingest(
+    page.id,
+    exampleEvents(name).map(({ seq: _, ...one }) => one as CanonicalEvent),
+  );
+  registry.flushAll();
+  for (const { id, heard } of page.turns)
+    if (heard) registry.pages.writeAnswer(page.id, { ...heard, turnId: id, rules: 1 });
+  if (page.away) registry.pages.putAway(page.id, page.away, page.last);
+  return page.id;
+}
+
+describe('the page of a session', () => {
+  it.each(names)('says what the example says, from memory and from the store: %s', (name) => {
+    const id = play(name);
+    const page = must(pages.page(id));
+    expect(comparable(page)).toEqual(comparable(examplePages[name].page));
+    for (const [index, turn] of page.turns.entries())
+      expect(pages.steps(id, { turn: turn.id })).toEqual(examplePages[name].ways[index]);
+
+    // A program that only opens the store, while the daemon still has the session in memory.
+    const other = open(true);
+    other.registry.pausedIntervals = registry.pausedIntervals;
+    expect(other.pages.page(id)).toEqual(page);
+  });
+});
+
+const A = 'claude-code:a';
+const HOME = '/made-up/shop';
+
+describe('a question that is kept open', () => {
+  /** A clock that only moves when somebody waits for it. */
+  function timed() {
+    const pauses: number[] = [];
+    let time = 0;
+    let during = () => {};
+    const made = new SessionPages(registry, {
+      now: () => NOW,
+      clock: () => time,
+      wait: async (ms) => {
+        pauses.push(ms);
+        during();
+        time += ms;
+      },
+    });
+    closers.push(() => made.close());
+    return { made, pauses, meanwhile: (work: () => void) => (during = work) };
+  }
+
+  beforeEach(() => {
+    registry.ingest(A, [
+      starts(A, 0, HOME),
+      asks(A, 1, 't1', 'Show the price'),
+      ...runs(A, 2, 't1', 'c1'),
+    ]);
+  });
+
+  it('answers with the page, and then with nothing until something changes', async () => {
+    const { made, pauses } = timed();
+    const first = must(await made.answer(A, undefined));
+    expect(first).toMatchObject({ id: A, state: 'ended' });
+    expect(await made.answer(A, (first as SessionPage).version)).toBe('same');
+    expect(await made.answer(A, 'another')).toEqual(first);
+    expect(pauses).toEqual([]);
+  });
+
+  it('waits for the end of the pause and never misses the end of a request', async () => {
+    const { made, pauses, meanwhile } = timed();
+    const { version } = (await made.answer(A, undefined)) as SessionPage;
+    registry.ingest(A, [says(A, 3, 't1', 'Almost there.')]);
+    // The end comes while the question about the entry before it is still open.
+    meanwhile(() => {
+      if (pauses.length === 1) registry.ingest(A, [ends(A, 4, 't1', 'The price is shown.')]);
+    });
+    const next = (await made.answer(A, version)) as SessionPage;
+    expect(pauses).toEqual([1_000]);
+    expect(next.turns[0]?.answer?.text).toBe('The price is shown.');
+    expect(await made.answer(A, next.version)).toBe('same');
+  });
+
+  it('ends with its reader', async () => {
+    const waiting = new SessionPages(registry, { now: () => NOW, clock: () => 0 });
+    closers.push(() => waiting.close());
+    const { version } = (await waiting.answer(A, undefined)) as SessionPage;
+    registry.ingest(A, [says(A, 3, 't1', 'Almost there.')]);
+    const reader = new AbortController();
+    const answer = waiting.answer(A, version, reader.signal);
+    reader.abort();
+    expect(await answer).toBeUndefined();
+  });
+
+  it('pauses for 20 times the last cost, between 1 and 5 seconds', () => {
+    expect([1, 50, 100, 5_000].map(pauseAfter)).toEqual([1_000, 1_000, 2_000, 5_000]);
+  });
+
+  it('has a new version for all that changes without an entry', async () => {
+    let before = must(pages.page(A)).version;
+    const changes = (work: () => void) => {
+      work();
+      const { version } = must(pages.page(A));
+      expect(version).not.toBe(before);
+      before = version;
+    };
+    changes(() => registry.ingest(A, [ends(A, 4, 't1')]));
+    registry.flush(A);
+    changes(() => registry.pages.putAway(A, minute(5), minute(4)));
+    changes(() => registry.pages.restore(A));
+    changes(() => registry.setExplainerCadence('turn'));
+    changes(() => {
+      registry.pausedIntervals = [{ from: minute(5), to: minute(6) }];
+    });
+    changes(() => {
+      const answer = {
+        turnId: 't1',
+        seq: 4,
+        at: minute(9),
+        seconds: 3,
+        program: 'claude',
+        text: 'All is done.',
+        rules: 1,
+      };
+      registry.pages.writeAnswer(A, answer);
+    });
+    changes(() => {
+      pages.another = {
+        ask: () => ({ can: 'start', state: 'looking', since: minute(9) }),
+        start: async () => undefined,
+        stop: () => {},
+      };
+    });
+  });
+});
+
+describe('what stands beside the entries', () => {
+  it('names only the pauses in which the session could go on', () => {
+    registry.ingest(A, [starts(A, 10, HOME), asks(A, 11, 't1'), ends(A, 20, 't1')]);
+    const pause = (from: number, to: number) => ({ from: minute(from), to: minute(to) });
+    registry.pausedIntervals = [
+      pause(1, 5),
+      pause(8, 10.5),
+      pause(12, 13),
+      pause(30, 90),
+      pause(36, 99),
+    ];
+    expect(must(pages.page(A)).facts.pauses).toEqual([
+      pause(8, 10.5),
+      pause(12, 13),
+      pause(30, 90),
+    ]);
+  });
+
+  it('says how it stands with the explanation', () => {
+    registry.ingest(A, [starts(A, 0, HOME), asks(A, 1, 't1'), ends(A, 2, 't1')]);
+    expect(must(pages.page(A)).written).toEqual({ state: 'off' });
+  });
+
+  it('brings a session back from the archive with its next entry', () => {
+    registry.ingest(A, [starts(A, 0, HOME), asks(A, 1, 't1'), ends(A, 2, 't1')]);
+    registry.flush(A);
+    registry.pages.putAway(A, minute(3), minute(2));
+    expect(must(pages.page(A)).away).toBe(minute(3));
+    registry.ingest(A, [asks(A, 5, 't2')]);
+    expect(must(pages.page(A)).away).toBeUndefined();
+  });
+});
+
+describe('other sessions of the same project', () => {
+  const mail = `${HOME}/src/mail.ts`;
+  const other = (n: number) => `claude-code:other-${n}`;
+  function changesIn(id: string, at: number, cwd: string, path: string, more = {}): void {
+    registry.ingest(id, [
+      starts(id, 0, cwd, more),
+      asks(id, 1, 'x1'),
+      ...edits(id, at, 'x1', `${id}:edit`, path),
+      ends(id, at, 'x1'),
+    ]);
+  }
+  beforeEach(() => {
+    registry.ingest(A, [
+      starts(A, 0, HOME),
+      asks(A, 1, 't1'),
+      ...edits(A, 2, 't1', 'mine', mail),
+      ...runs(A, 30, 't1', 'c1'),
+      ends(A, 31, 't1'),
+    ]);
+  });
+
+  it('counts one that was not read yet, reads it, and asks the page to come again', async () => {
+    changesIn(other(1), 40, HOME, mail);
+    registry.ingest(other(1), [
+      event(other(1), minute(41), { kind: 'session.updated', title: 'Mails' }),
+    ]);
+    changesIn(other(2), 20, HOME, mail);
+    changesIn(other(3), 50, '/made-up/elsewhere', '/made-up/elsewhere/src/mail.ts');
+    const announced: string[] = [];
+    registry.subscribeAnnouncements(({ id }) => announced.push(id));
+
+    const first = must(pages.page(A));
+    expect(first.facts.uncompared).toBe(1);
+    expect(first.facts.after[0]?.others).toEqual([]);
+    await pages.settled();
+    expect(announced).toEqual([A]);
+    const page = must(pages.page(A));
+    expect(page.version).not.toBe(first.version);
+    expect(page.facts.uncompared).toBeUndefined();
+    expect(page.facts.after[0]?.others).toEqual([
+      { path: 'src/mail.ts', at: minute(40), session: other(1), name: 'Mails', tree: 'same' },
+    ]);
+    // Nothing is read again, and no page asks in a circle.
+    await pages.settled();
+    expect(announced).toEqual([A]);
+  });
+
+  it('gives a name only when the session was given one, and finds its file in another tree', async () => {
+    const root = `${HOME}/.claude/worktrees/mails`;
+    const path = `${root}/src/mail.ts`;
+    changesIn(other(1), 40, root, path);
+    changesIn(other(2), 41, HOME, '/made-up/elsewhere/src/mail.ts');
+    const located = (id: string, file: string, repository: object) =>
+      registry.ingest(id, [
+        event(id, minute(41), { kind: 'file.located', files: [{ path: file, repository }] }),
+      ]);
+    located(other(1), path, { root, path: 'src/mail.ts', mainRoot: HOME });
+    // A file of another project says nothing about this one.
+    located(other(2), '/made-up/elsewhere/src/mail.ts', {
+      root: '/made-up/elsewhere',
+      path: 'src/mail.ts',
+    });
+    pages.page(A);
+    await pages.settled();
+    const { after, uncompared } = must(pages.page(A)).facts;
+    expect(uncompared).toBeUndefined();
+    expect(after[0]?.others).toEqual([
+      { path: 'src/mail.ts', at: minute(40), session: other(1), tree: 'other' },
+    ]);
+  });
+
+  it('compares the 40 newest and counts the rest', async () => {
+    for (let n = 0; n < 43; n++) changesIn(other(n), 40 + n, HOME, `${HOME}/src/${n}.ts`);
+    pages.page(A);
+    await pages.settled();
+    const { uncompared, after } = must(pages.page(A)).facts;
+    expect(uncompared).toBe(3);
+    expect(after[0]?.others.map(({ session }) => session)).toEqual(
+      Array.from({ length: 40 }, (_, n) => other(42 - n)),
+    );
+  });
+
+  it('counts one whose record cannot be read', async () => {
+    changesIn(other(1), 40, HOME, mail);
+    const read = registry.readSession.bind(registry);
+    vi.spyOn(registry, 'readSession').mockImplementation((id, options) => {
+      if (id === other(1)) throw new Error('a damaged record');
+      return read(id, options);
+    });
+    pages.page(A);
+    await pages.settled();
+    expect(must(pages.page(A)).facts.uncompared).toBe(1);
+  });
+});
+
+describe('what comes on a press', () => {
+  const idsIn = (way: unknown) => (way as PageWay).entries.map(({ id }) => id);
+
+  it('goes on behind an entry of a long request, and says when that is gone', () => {
+    const calls = Array.from({ length: 450 }, (_, n) => runs(A, 2 + n / 100, 't1', `c${n}`)).flat();
+    registry.ingest(A, [starts(A, 0, HOME), asks(A, 1, 't1'), ...calls, ends(A, 9, 't1')]);
+    const first = pages.steps(A, { turn: 't1' }) as PageWay;
+    expect([first.entries.length, first.more]).toEqual([200, 250]);
+    const last = must(first.entries.at(-1)).id;
+    const second = pages.steps(A, { turn: 't1', after: last }) as PageWay;
+    expect([idsIn(second)[0], second.entries.length, second.more]).toEqual(['c200', 200, 50]);
+    const third = pages.steps(A, { turn: 't1', after: 'c399' }) as PageWay;
+    expect([idsIn(third)[0], third.entries.length, third.more]).toEqual(['c400', 50, 0]);
+    expect(pages.steps(A, { turn: 't1', after: 'c449' })).toMatchObject({ entries: [], more: 0 });
+    expect(pages.steps(A, { turn: 't1', after: 'nowhere' })).toBe('gone');
+    expect(pages.steps(A, { turn: 'nowhere' })).toBeUndefined();
+    expect(pages.steps(A, { step: 'nowhere' })).toBeUndefined();
+    expect(idsIn(pages.steps(A, { step: 'c420' }))).toContain('c420');
+  });
+
+  it('goes on inside another agent', () => {
+    const agentId = 'helper';
+    const calls = Array.from({ length: 250 }, (_, n) =>
+      runs(A, 3 + n / 100, 't1', `h${n}`, 'ok', { agentId }),
+    ).flat();
+    registry.ingest(A, [
+      starts(A, 0, HOME),
+      asks(A, 1, 't1'),
+      event(A, minute(2), { kind: 'subagent.started', turnId: 't1', subagentId: agentId }),
+      ...calls,
+      ends(A, 9, 't1'),
+    ]);
+    const [helper] = (pages.steps(A, { turn: 't1' }) as PageWay).entries;
+    expect(helper).toMatchObject({ is: 'helper', more: 50 });
+    const next = pages.steps(A, { turn: 't1', after: 'h199' }) as PageWay;
+    expect(next.entries).toMatchObject([{ is: 'helper', id: helper?.id }]);
+    const [entry] = next.entries;
+    expect(entry?.is === 'helper' && [entry.steps[0]?.id, entry.steps.length, entry.more]).toEqual([
+      'h200',
+      50,
+      undefined,
+    ]);
+  });
+
+  it('has the whole output of a step, also when it ended in a later request', () => {
+    const [call, end] = runs(A, 2, 't1', 'c1', `begin ${'x'.repeat(3_000)} end`);
+    registry.ingest(A, [
+      starts(A, 0, HOME),
+      asks(A, 1, 't1', 'Build it'),
+      must(call),
+      ends(A, 3, 't1', 'It is being built.'),
+      asks(A, 4, 't2', 'And now?'),
+      ...runs(A, 5, 't2', 'c2', 'second'),
+      { ...must(end), turnId: 't2', ts: minute(6) } as CanonicalEvent,
+      ends(A, 7, 't2', 'It is built.'),
+    ]);
+    const way = pages.steps(A, { turn: 't1' }) as PageWay;
+    expect(way.entries).toMatchObject([{ id: 'c1', printed: { of: 3_010 } }]);
+    expect(idsIn(pages.steps(A, { turn: 't2' }))).toEqual(['c2']);
+    expect(pages.steps(A, { step: 'c1' })).toMatchObject({ turn: 't1' });
+    expect(pages.step(A, 'c1')?.printed?.text).toMatch(/^begin x{3000} end$/);
+    expect(pages.step(A, 'nowhere')).toBeUndefined();
+    expect(pages.step(A, 'constructor')).toBeUndefined();
+  });
+
+  it('gives older requests and further files behind the last one that is there', () => {
+    const events = [starts(A, 0, HOME)];
+    for (let n = 1; n <= 80; n++)
+      events.push(asks(A, n, `t${n}`, `Request ${n}`), ends(A, n, `t${n}`, `Answer ${n}`));
+    events.push(asks(A, 81, 't81', 'Write the files'));
+    for (let n = 0; n < 320; n++)
+      events.push(...edits(A, 82, 't81', `f${n}`, `${HOME}/src/${n}.ts`));
+    registry.ingest(A, [...events, ends(A, 83, 't81')]);
+    const page = must(pages.page(A));
+    expect(page.turns.map(({ n }) => n)).toEqual(Array.from({ length: 20 }, (_, i) => 62 + i));
+
+    const older = pages.more(A, 'turns', must(page.turns[0]).id) as PageMore;
+    expect([older.turns?.[0]?.n, older.turns?.at(-1)?.n, older.more]).toEqual([12, 61, 11]);
+    const oldest = pages.more(A, 'turns', 't12') as PageMore;
+    expect([oldest.turns?.[0]?.n, oldest.turns?.at(-1)?.n, oldest.more]).toEqual([1, 11, 0]);
+    expect(pages.more(A, 'turns', 'nowhere')).toBe('gone');
+
+    expect([page.files.list.length, page.files.more]).toEqual([300, 20]);
+    const rest = pages.more(A, 'files', must(page.files.list.at(-1)).path) as PageMore;
+    expect([rest.files?.length, rest.more]).toEqual([20, 0]);
+    const known = new Set(page.files.list.map(({ path }) => path));
+    expect(rest.files?.some(({ path }) => known.has(path))).toBe(false);
+    expect(pages.more(A, 'files', must(rest.files?.at(-1)).path)).toEqual({ files: [], more: 0 });
+    expect(pages.more(A, 'files', 'nowhere')).toBe('gone');
+    expect(pages.turn(A, 't5')?.answer?.text).toBe('Answer 5');
+    expect(pages.lines(A, 'src/7.ts')).toMatchObject([
+      { lines: ['-const a = 1;', '+const a = 2;'] },
+    ]);
+    expect(pages.lines(A, 'nowhere')).toBeUndefined();
+  });
+});
+
+describe('the row', () => {
+  const SECRET = `ghp_${'a1B2'.repeat(9)}`;
+  const rowOf = (id: string) => {
+    const stored = registry.pages.row(id);
+    return stored && { seq: stored.seq, ...JSON.parse(stored.json) };
+  };
+
+  it('comes at the end of a request, when waiting begins, and otherwise in its rhythm', () => {
+    vi.useFakeTimers();
+    try {
+      let made = 0;
+      const own = new SessionPages(registry, { now: () => NOW, clock: () => Date.now() });
+      closers.push(() => own.close());
+      own.follow();
+      registry.subscribeAnnouncements(() => (made += 1));
+      const now = (n: number) => 120 + n / 60;
+      registry.ingest(A, [starts(A, now(0), HOME), asks(A, now(0), 't1', 'Show the price')]);
+      vi.advanceTimersByTime(200);
+      expect([made, rowOf(A)]).toMatchObject([1, { state: 'works', first: 'Show the price' }]);
+
+      // At work it does not come again before 10 s are over, whatever happens.
+      registry.ingest(A, runs(A, now(1), 't1', 'c1'));
+      vi.advanceTimersByTime(9_000);
+      expect(rowOf(A)).toMatchObject({ known: 'nothing' });
+      vi.advanceTimersByTime(1_500);
+      expect(rowOf(A)).toMatchObject({ known: 'runs', state: 'works' });
+
+      registry.ingest(A, [ends(A, now(12), 't1', 'The price is shown.')]);
+      vi.advanceTimersByTime(1_200);
+      expect(rowOf(A)).toMatchObject({
+        state: 'answered',
+        seq: registry.readSession(A)?.state.latestSeq,
+      });
+      const before = made;
+      vi.advanceTimersByTime(60_000);
+      expect(made).toBe(before);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('is cleaned once more while it is made, and stays small', () => {
+    registry.ingest(A, [
+      starts(A, 0, HOME),
+      asks(A, 1, 't1', 'Put the key into the settings '.repeat(200)),
+      ends(A, 2, 't1'),
+    ]);
+    const { state } = must(registry.readSession(A));
+    // As a session stands in the store that an older rule for secrets went over.
+    must(state.turns[0]).prompt = `Use ${SECRET} for it. ${'word '.repeat(400)}`;
+    pages.renewRow(state);
+    const { json } = must(registry.pages.row(A));
+    expect(json).not.toContain(SECRET);
+    expect(json).toContain('Use ');
+    expect(Buffer.byteLength(json)).toBeLessThanOrEqual(1_536);
+  });
+
+  it('is announced only when it says something else', () => {
+    registry.ingest(A, [starts(A, 0, HOME), asks(A, 1, 't1'), ends(A, 2, 't1')]);
+    const announced: string[] = [];
+    registry.subscribeAnnouncements(({ id }) => announced.push(id));
+    const { state } = must(registry.readSession(A));
+    pages.renewRow(state);
+    pages.renewRow(state);
+    expect(announced).toEqual([A]);
+  });
+
+  it('writes nothing in a program that only opens the store', () => {
+    registry.ingest(A, [starts(A, 0, HOME), asks(A, 1, 't1'), ends(A, 2, 't1')]);
+    registry.flushAll();
+    expect(must(open(true).pages.page(A)).state).toBe('answered');
+    expect(registry.pages.row(A)).toBeUndefined();
+  });
+});
+
+describe('a page that lies open', () => {
+  it('spares its session from the limit in days for a day', async () => {
+    const day = 24 * 60 * 60_000;
+    let now = NOW;
+    const late = new SessionRegistry(store, { now: () => now });
+    const own = new SessionPages(late, { now: () => now });
+    closers.push(() => {
+      own.close();
+      late.close();
+    });
+    for (const id of [A, 'claude-code:b']) {
+      late.ingest(id, [starts(id, 0, HOME), asks(id, 1, 't1'), ends(id, 2, 't1')]);
+      late.release(id);
+    }
+    store.setRetentionPolicy(30);
+    now = NOW + 40 * day;
+    await own.answer(A, undefined);
+    late.applyRetention(new Date(now));
+    expect([late.summaryOf(A)?.id, late.summaryOf('claude-code:b')]).toEqual([A, undefined]);
+    late.applyRetention(new Date(now + day));
+    expect(late.summaryOf(A)).toBeUndefined();
+  });
+});

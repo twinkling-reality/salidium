@@ -1,4 +1,6 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
+import type { StoredEvent } from '@salidium/protocol';
+import { decodeEventJson, type EncodedJson } from './sqliteEncoding.ts';
 
 /** What the person put away, and the last entry it had then: a newer one brings it back. */
 export interface PutAway {
@@ -97,13 +99,70 @@ export class PageTables {
   }
 
   private on(table: PageTable, sql: string): StatementSync | undefined {
-    if (!this.has(table)) return undefined;
+    return this.has(table) ? this.statement(sql) : undefined;
+  }
+
+  private statement(sql: string): StatementSync {
     let statement = this.prepared.get(sql);
     if (!statement) {
       statement = this.db.prepare(sql);
       this.prepared.set(sql, statement);
     }
     return statement;
+  }
+
+  private events(sql: string, ...values: Array<string | number>): StoredEvent[] {
+    const rows = this.statement(sql).all(...values) as Array<{ json: EncodedJson }>;
+    return rows.map(({ json }) => decodeEventJson(json));
+  }
+
+  /**
+   * What was asked, said and called in a session up to an entry. What the calls gave back is left
+   * out: that is most of a record, and it is not decoded for this.
+   */
+  said(sessionId: string, untilSeq: number): StoredEvent[] {
+    return this.events(
+      `SELECT json FROM events WHERE session_id = ? AND seq <= ?
+         AND kind IN ('turn.started', 'turn.ended', 'agent.message', 'tool.called') ORDER BY seq`,
+      sessionId,
+      untilSeq,
+    );
+  }
+
+  /** Entries of some turns, and some by their number, that lie outside of a range. */
+  outside(
+    sessionId: string,
+    range: { from: number; until: number },
+    turns: readonly string[],
+    seqs: readonly number[],
+  ): StoredEvent[] {
+    return this.events(
+      `SELECT json FROM events WHERE session_id = ? AND NOT seq BETWEEN ? AND ?
+         AND (turn_id IN (SELECT value FROM json_each(?)) OR seq IN (SELECT value FROM json_each(?)))
+       ORDER BY seq`,
+      sessionId,
+      range.from,
+      range.until,
+      JSON.stringify(turns),
+      JSON.stringify(seqs),
+    );
+  }
+
+  /**
+   * Sessions without a row of this version, or whose row knows fewer entries than they have, the
+   * newest first. Only those that the present reducer has read, and none of Salidium's own.
+   */
+  withoutRow(version: number, reducerVersion: string, limit: number, since = ''): string[] {
+    const rows = this.on(
+      'session_rows',
+      `SELECT s.id FROM sessions s LEFT JOIN session_rows r ON r.session_id = s.id
+       WHERE s.internal = 0 AND s.latest_seq >= 0 AND ifnull(s.last_event_at, '') >= ?
+         AND (r.v IS NULL OR r.v <> ? OR r.seq < s.latest_seq)
+         AND EXISTS (SELECT 1 FROM checkpoints c
+                     WHERE c.session_id = s.id AND c.reducer_version = ?)
+       ORDER BY s.last_event_at DESC, s.id LIMIT ?`,
+    )?.all(since, version, reducerVersion, limit) as Array<{ id: string }> | undefined;
+    return rows?.map(({ id }) => id) ?? [];
   }
 
   /** False when there is no such session. */

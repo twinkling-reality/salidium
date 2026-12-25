@@ -1,0 +1,620 @@
+import { createHash } from 'node:crypto';
+import { createRedactor, effectiveStatus, type RunState } from '@salidium/core';
+import {
+  type Around,
+  allLines,
+  moreFiles,
+  moreTurns,
+  pageOf,
+  pathIn,
+  type Request,
+  requestOfStep,
+  requestsOf,
+  rowOf,
+  type Told,
+  toldIn,
+  wayOf,
+  wholeStep,
+  wholeTurn,
+} from '@salidium/core/facts';
+import {
+  type Ask,
+  type ExplanationStatus,
+  type Hunk,
+  type PageMore,
+  type PageTurn,
+  type PageWay,
+  ROW_VERSION,
+  type SessionPage,
+  type SessionRow,
+  type SessionSummary,
+  type StoredEvent,
+  type WayStep,
+} from '@salidium/protocol';
+import { isUserSession, type SessionRegistry } from './sessionRegistry.ts';
+
+/** What stands behind "Ask another agent". Without it nothing can be asked from here. */
+export interface AnotherAgent {
+  /** Whether it can be asked about this session, or why not, and what is going on. At once, from what is known. */
+  ask(page: SessionPage): Ask;
+  /** Begins, or says why not. */
+  start(sessionId: string): Promise<NonNullable<Ask['because']> | undefined>;
+  /** Ends the one that looks at this session. Nothing happens when none does. */
+  stop(sessionId: string): void;
+}
+
+/** So many pages stay in memory, */
+const KEPT = 8;
+/** and the changed files of so many other sessions. */
+const KEPT_CHANGES = 400;
+/** The changes of so many other sessions are compared, the newest first. */
+const COMPARED = 40;
+/** A pause counts when it began while the agent could still be at work, as for its state. */
+const SILENT_MS = 15 * 60_000;
+/** So long a row waits while the agent works, and so many times what the last one cost. */
+const ROW_MS = 10_000;
+const ROW_COSTS = 50;
+
+/** Between two makings of a page: 20 times what the last one cost, 1 s at least and 5 s at most. */
+export const pauseAfter = (cost: number): number => Math.min(5_000, Math.max(1_000, 20 * cost));
+
+const digest = (value: unknown): string =>
+  createHash('sha1').update(JSON.stringify(value)).digest('base64url');
+
+type Place = Pick<SessionSummary, 'worktree' | 'repoRoot'> & { cwd?: string | undefined };
+const rootOf = ({ worktree, repoRoot, cwd }: Place) => worktree?.root ?? repoRoot ?? cwd ?? '';
+const mainOf = ({ worktree, repoRoot, cwd }: Place) => worktree?.mainRoot ?? repoRoot ?? cwd ?? '';
+
+/** Another session, as far as its summary tells. */
+interface Neighbour {
+  id: string;
+  main: string;
+  last: string;
+  seq: number;
+  name?: string;
+}
+
+/** The files that a session changed, each below the root of its working tree. None: not readable. */
+interface Changes {
+  seq: number;
+  files?: Array<{ root: string; below: string; at: string }>;
+}
+
+/** What a page is made from. `look` changes with any of it. */
+interface Seen {
+  state: RunState;
+  summary: SessionSummary;
+  around: Around;
+  away?: string | undefined;
+  look: string;
+}
+
+interface Kept {
+  /** What the page was made from, and what it was made to. */
+  look: string;
+  page: SessionPage;
+  body: string;
+  madeAt: number;
+  cost: number;
+}
+
+interface RowKept {
+  madeAt: number;
+  cost: number;
+  status?: string;
+  due?: number;
+  timer?: NodeJS.Timeout;
+}
+
+/** The answer has no place in the page any more behind which it could go on. */
+export const GONE = 'gone';
+
+const WRITTEN: Record<ExplanationStatus, SessionPage['written']['state']> = {
+  generating: 'writing',
+  generated: 'none',
+  disabled: 'off',
+  unavailable: 'failed',
+  failed: 'failed',
+};
+
+/** The moment after which the changes of others count: the oldest of the last runs, or of the files. */
+function comparedSince({ verifications, files }: RunState): string | undefined {
+  const last = new Map<string, string>();
+  for (const { check, command, startedAt, at } of verifications) {
+    const [key, began] = [check ?? command, startedAt ?? at];
+    if (began > (last.get(key) ?? '')) last.set(key, began);
+  }
+  const moments = last.size
+    ? [...last.values()]
+    : Object.values(files).map((file) => file.lastChangedAt);
+  return moments.length ? moments.reduce((a, b) => (a < b ? a : b)) : undefined;
+}
+
+const redactor = createRedactor();
+/** The texts of a row go through the rules for secrets once more: those of its session may be older. */
+function cleaned<T>(value: T): T {
+  if (typeof value === 'string') return redactor.redact(value).text as T;
+  if (Array.isArray(value)) return value.map(cleaned) as T;
+  if (!value || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value).map(([key, one]) => [key, cleaned(one)])) as T;
+}
+
+/** The row of a page as it is stored. */
+export const storedRow = (page: SessionPage, seq: number) => ({
+  v: ROW_VERSION,
+  seq,
+  json: JSON.stringify(cleaned<SessionRow>(rowOf(page))),
+});
+
+export interface SessionPagesOptions {
+  /** The time of day. */
+  now?: () => number;
+  /** A clock that only runs forward, in milliseconds. */
+  clock?: () => number;
+  /** Resolves after so long, or sooner when the reader goes. */
+  wait?: (ms: number, gone?: AbortSignal) => Promise<void>;
+}
+
+/** A pause that does not keep the program running, and ends with the reader. */
+function rested(ms: number, gone?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (gone?.aborted) return resolve();
+    const end = () => {
+      clearTimeout(timer);
+      gone?.removeEventListener('abort', end);
+      resolve();
+    };
+    const timer = setTimeout(end, ms);
+    timer.unref?.();
+    gone?.addEventListener('abort', end, { once: true });
+  });
+}
+
+const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+/**
+ * The page of a session, its row and what a press on the page asks for. All of it comes out of what
+ * the registry reads, from memory or from the store, so a program without a daemon gets the same.
+ * Nothing is written unless `follow` was called.
+ */
+export class SessionPages {
+  /** Set by the part that can start another agent. */
+  another: AnotherAgent | undefined;
+
+  private readonly registry: SessionRegistry;
+  private readonly now: () => number;
+  private readonly clock: () => number;
+  private readonly wait: (ms: number, gone?: AbortSignal) => Promise<void>;
+  private readonly kept = new Map<string, Kept>();
+  /** Goes with the state it was read for, so that a session that is read again is read whole. */
+  private readonly told = new WeakMap<RunState, { told: Told; seq: number }>();
+  private neighbours: Map<string, Neighbour> | undefined;
+  private readonly changes = new Map<string, Changes>();
+  /** Sessions whose changes are read next, and the pages that wait for them. */
+  private readonly wanted = new Map<string, Set<string>>();
+  private comparing: Promise<void> | undefined;
+  private readonly rows = new Map<string, RowKept>();
+  private readonly unsubscribe: Array<() => void> = [];
+  private following = false;
+  private closed = false;
+
+  constructor(registry: SessionRegistry, options: SessionPagesOptions = {}) {
+    this.registry = registry;
+    this.now = options.now ?? Date.now;
+    this.clock = options.clock ?? (() => performance.now());
+    this.wait = options.wait ?? rested;
+    const heard = (summary: SessionSummary) => {
+      if (this.neighbours && isUserSession(summary)) this.know(summary);
+    };
+    this.unsubscribe.push(
+      registry.subscribeSummaries(heard),
+      registry.subscribeAnnouncements(heard),
+      registry.subscribeRemovals((id) => this.forget(id)),
+    );
+  }
+
+  /** The person paused or went on. The pages that somebody looks at ask once more. */
+  pausesChanged(): void {
+    for (const id of [...this.kept.keys()]) this.registry.announce(id);
+  }
+
+  close(): void {
+    this.closed = true;
+    for (const end of this.unsubscribe.splice(0)) end();
+    for (const { timer } of this.rows.values()) clearTimeout(timer);
+    this.rows.clear();
+    this.wanted.clear();
+  }
+
+  // ---- The page
+
+  /** The page as it stands now. It is made again only when something in it can have changed. */
+  page(sessionId: string): SessionPage | undefined {
+    const seen = this.lookAt(sessionId);
+    return seen && this.made(seen);
+  }
+
+  /**
+   * Answers a reader that has the version `have`: with the page, or with 'same'. While the last
+   * making is not long ago the answer waits, so that the end of a request is never missed and a
+   * session at work is not read all the time. Undefined: no such session, or the reader has gone.
+   */
+  async answer(
+    sessionId: string,
+    have: string | undefined,
+    gone?: AbortSignal,
+  ): Promise<SessionPage | 'same' | undefined> {
+    for (;;) {
+      if (gone?.aborted || this.closed) return undefined;
+      const seen = this.lookAt(sessionId);
+      if (!seen) return undefined;
+      this.registry.isLookedAt(sessionId);
+      const kept = this.kept.get(sessionId);
+      const pause = kept ? kept.madeAt + pauseAfter(kept.cost) - this.clock() : 0;
+      if (pause > 0 && seen.look !== kept?.look) {
+        await this.wait(pause, gone);
+        continue;
+      }
+      const page = this.made(seen);
+      // The row costs next to nothing now, and the one that is stored may know less.
+      if (this.following && seen.look !== kept?.look) this.rowLater(seen.summary);
+      return page.version === have ? 'same' : page;
+    }
+  }
+
+  private made(seen: Seen): SessionPage {
+    const { state, summary, around, away, look } = seen;
+    const { sessionId } = state;
+    let kept = this.kept.get(sessionId);
+    if (kept?.look !== look) {
+      const began = this.clock();
+      const page = pageOf(state, this.now(), { ...around, ...this.toldOf(state) });
+      if (page.written.state === 'none' && summary.explanationStatus)
+        page.written = { state: WRITTEN[summary.explanationStatus] };
+      if (away) page.away = away;
+      const ended = this.clock();
+      page.version = '';
+      kept = { look, page, body: digest(page), madeAt: ended, cost: ended - began };
+    }
+    this.kept.delete(sessionId);
+    this.kept.set(sessionId, kept);
+    for (const oldest of this.kept.keys()) {
+      if (this.kept.size <= KEPT) break;
+      this.kept.delete(oldest);
+    }
+    // The state of the question changes without an entry, so it is asked each time.
+    const canAsk = kept.page.state === 'answered' && this.another;
+    const ask: Ask = canAsk ? canAsk.ask(kept.page) : { can: 'none' };
+    return { ...kept.page, ask, version: digest([kept.body, ask]) };
+  }
+
+  private lookAt(sessionId: string): Seen | undefined {
+    const read = this.registry.readSession(sessionId);
+    if (!read) {
+      this.kept.delete(sessionId);
+      return undefined;
+    }
+    const { state, summary } = read;
+    const away = this.awayOf(summary);
+    const around: Around = {
+      pauses: this.pausesOf(state),
+      heard: this.heardOf(sessionId),
+      ...this.compared(state),
+    };
+    const look = digest([
+      state.latestSeq,
+      state.revision,
+      effectiveStatus(state, this.now()),
+      summary.explanationStatus,
+      away,
+      { ...around, heard: [...(around.heard ?? [])] },
+    ]);
+    return { state, summary, away, around, look };
+  }
+
+  /** Work brings an archived session back. What Salidium itself records does not move `lastEventAt`. */
+  awayOf({ id, lastEventAt = '' }: Pick<SessionSummary, 'id' | 'lastEventAt'>): string | undefined {
+    const away = this.registry.pages.putAwayOf(id);
+    return away && lastEventAt <= (away.lastEventAt ?? '') ? away.at : undefined;
+  }
+
+  /** What other agents answered, by request. */
+  private heardOf(sessionId: string): NonNullable<Around['heard']> {
+    const answers = this.registry.pages.answers(sessionId);
+    return new Map(
+      answers.map(({ turnId, model = '', rules: _, ...answer }) => [turnId, { ...answer, model }]),
+    );
+  }
+
+  private pausesOf({ startedAt = '', lastEventAt }: RunState): NonNullable<Around['pauses']> {
+    if (!lastEventAt) return [];
+    const silent = new Date(Date.parse(lastEventAt) + SILENT_MS).toISOString();
+    return this.registry.pausedIntervals
+      .filter(({ from, to }) => to > startedAt && from < silent)
+      .map(({ from, to }) => ({ from, to }));
+  }
+
+  private toldOf(state: RunState): Told {
+    const { sessionId, latestSeq } = state;
+    const kept = this.told.get(state);
+    if (kept?.seq === latestSeq) return kept.told;
+    this.registry.flush(sessionId);
+    const told = kept
+      ? toldIn(this.registry.eventsAfter(sessionId, kept.seq, latestSeq), kept.told)
+      : toldIn(this.registry.pages.said(sessionId, latestSeq));
+    this.told.set(state, { told, seq: latestSeq });
+    return told;
+  }
+
+  // ---- Other sessions of the same project
+
+  private know(summary: SessionSummary): void {
+    const { id, lastEventAt, latestSeq, title, titleSource } = summary;
+    this.neighbours?.set(id, {
+      id,
+      main: mainOf(summary),
+      last: lastEventAt ?? '',
+      seq: latestSeq,
+      ...(titleSource === 'provider' && title ? { name: redactor.redact(title).text } : {}),
+    });
+  }
+
+  private forget(sessionId: string): void {
+    this.neighbours?.delete(sessionId);
+    this.kept.delete(sessionId);
+    this.changes.delete(sessionId);
+    clearTimeout(this.rows.get(sessionId)?.timer);
+    this.rows.delete(sessionId);
+  }
+
+  /**
+   * What other sessions changed since the last runs of this one. The first answer does not wait for
+   * a session that was not read yet: that one is counted, read afterwards, and then the page is
+   * announced. Of one that went on meanwhile the changes known so far are taken.
+   */
+  private compared(state: RunState): Pick<Around, 'others' | 'uncompared'> {
+    const since = comparedSince(state);
+    if (!since) return {};
+    if (!this.neighbours) {
+      this.neighbours = new Map();
+      for (const summary of this.registry.listSessions()) this.know(summary);
+    }
+    const [main, root] = [mainOf(state), rootOf(state)];
+    const later = [...this.neighbours.values()]
+      .filter((one) => one.id !== state.sessionId && one.main === main && one.last > since)
+      .sort((a, b) => (a.last < b.last ? 1 : a.last > b.last ? -1 : 0));
+    let uncompared = Math.max(0, later.length - COMPARED);
+    const others: NonNullable<Around['others']> = [];
+    for (const { id, seq, name } of later.slice(0, COMPARED)) {
+      const known = this.changes.get(id);
+      if (known?.seq !== seq) this.compareLater(id, state.sessionId);
+      if (!known?.files) uncompared += 1;
+      for (const { root: there, below, at } of known?.files ?? []) {
+        if (at <= since) continue;
+        others.push({
+          path: pathIn(state, `${root}/${below}`),
+          at,
+          session: id,
+          ...(name ? { name } : {}),
+          tree: there === root ? 'same' : 'other',
+        });
+      }
+    }
+    others.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+    return { others, ...(uncompared ? { uncompared } : {}) };
+  }
+
+  private compareLater(sessionId: string, page: string): void {
+    const pages = this.wanted.get(sessionId) ?? new Set();
+    this.wanted.set(sessionId, pages.add(page));
+    this.comparing ??= this.compareAll().finally(() => {
+      this.comparing = undefined;
+    });
+  }
+
+  private async compareAll(): Promise<void> {
+    for (;;) {
+      await nextTurn();
+      const [next] = this.wanted;
+      if (!next || this.closed) return;
+      const [id, waiting] = next;
+      this.changes.delete(id);
+      this.changes.set(id, this.changesOf(id));
+      for (const oldest of this.changes.keys()) {
+        if (this.changes.size <= KEPT_CHANGES) break;
+        this.changes.delete(oldest);
+      }
+      this.wanted.delete(id);
+      for (const page of waiting)
+        if (![...this.wanted.values()].some((pages) => pages.has(page)))
+          this.registry.announce(page);
+    }
+  }
+
+  private changesOf(sessionId: string): Changes {
+    const seq = this.neighbours?.get(sessionId)?.seq ?? -1;
+    try {
+      const state = this.registry.readSession(sessionId, { keep: false })?.state;
+      if (!state) return { seq };
+      const [main, own] = [mainOf(state), rootOf(state)];
+      const files = Object.values(state.files).flatMap(({ path, lastChangedAt: at, ...file }) => {
+        // Only what is sure, and no file that came and went with its session.
+        if (file.inferred || (file.made && file.gone)) return [];
+        const place = Object.hasOwn(state.fileLocations, path) && state.fileLocations[path];
+        if (place) {
+          const { root, mainRoot = root } = place;
+          return mainRoot === main ? [{ root, below: place.path, at }] : [];
+        }
+        const below = pathIn({ cwd: own }, path);
+        return /^(?:[\\/]|[A-Za-z]:)/.test(below) ? [] : [{ root: own, below, at }];
+      });
+      return { seq, files };
+    } catch {
+      return { seq };
+    }
+  }
+
+  /** Resolves when no session is waiting to be compared. For a program that asks only once. */
+  async settled(): Promise<void> {
+    while (this.comparing) await this.comparing;
+  }
+
+  // ---- What comes on a press
+
+  /** What the page left out: the requests before one, or the files behind one. */
+  more(
+    sessionId: string,
+    of: 'turns' | 'files',
+    after: string,
+  ): PageMore | typeof GONE | undefined {
+    const seen = this.lookAt(sessionId);
+    if (!seen) return undefined;
+    const { state } = seen;
+    const around: Around = { ...seen.around, ...this.toldOf(state) };
+    if (of === 'turns') {
+      const last = requestsOf(state).find(({ id }) => id === after);
+      return last ? moreTurns(state, last.n, around) : GONE;
+    }
+    for (let skip = 0; ; ) {
+      const { files = [], more } = moreFiles(state, skip, around);
+      const place = files.findIndex(({ path }) => path === after);
+      if (place >= 0) return moreFiles(state, skip + place + 1, around);
+      if (!more || !files.length) return GONE;
+      skip += files.length;
+    }
+  }
+
+  /** One request with all of its words. */
+  turn(sessionId: string, turn: string): PageTurn | undefined {
+    const seen = this.lookAt(sessionId);
+    return seen && wholeTurn(seen.state, turn, { ...seen.around, ...this.toldOf(seen.state) });
+  }
+
+  /** The steps of a request, those behind an entry, or as far as one step stands. */
+  steps(
+    sessionId: string,
+    of: { turn: string; after?: string } | { step: string },
+  ): PageWay | typeof GONE | undefined {
+    const state = this.registry.readSession(sessionId)?.state;
+    if (!state) return undefined;
+    const requests = requestsOf(state);
+    const turn = 'turn' in of ? of.turn : requestOfStep(state, of.step)?.id;
+    const request = requests.find(({ id }) => id === turn);
+    if (!request) return undefined;
+    const next = requests.find(({ n }) => n === request.n + 1);
+    const events = this.eventsOf(state, request, next);
+    return wayOf(state, events, request.id, 'step' in of ? { step: of.step } : of) ?? GONE;
+  }
+
+  /**
+   * The entries of one request: all from its beginning to the next one, and those that were recorded
+   * later, as the result of a command that ran on in the background.
+   */
+  private eventsOf(state: RunState, request: Request, next: Request | undefined): StoredEvent[] {
+    const { sessionId } = state;
+    this.registry.flush(sessionId);
+    const from = request.n === 1 ? 0 : (request.turns[0]?.startSeq ?? 0);
+    const until = Math.max(from, (next?.turns[0]?.startSeq ?? state.latestSeq + 1) - 1);
+    const range = this.registry.eventsAfter(sessionId, from - 1, until);
+    const ends = request.turns.flatMap(({ activityIds }) =>
+      activityIds.flatMap((id) => state.activities[id]?.seqCompleted ?? []),
+    );
+    const outside = this.registry.pages.outside(
+      sessionId,
+      { from, until },
+      request.turns.map(({ id }) => id),
+      ends.filter((seq) => seq < from || seq > until),
+    );
+    return outside.length ? [...outside, ...range].sort((a, b) => a.seq - b.seq) : range;
+  }
+
+  /** One step with its whole command and all recorded output. */
+  step(sessionId: string, step: string): WayStep | undefined {
+    const state = this.registry.readSession(sessionId)?.state;
+    return state && wholeStep(state, this.eventsOfCall(state, step), step);
+  }
+
+  /** All lines of the last change of a file. */
+  lines(sessionId: string, path: string): Hunk[] | undefined {
+    const state = this.registry.readSession(sessionId)?.state;
+    const file =
+      state && Object.values(state.files).find((one) => pathIn(state, one.path) === path);
+    return file && allLines(state, this.eventsOfCall(state, file.lastCallId), path);
+  }
+
+  private eventsOfCall(state: RunState, callId: string): StoredEvent[] {
+    const call = Object.hasOwn(state.activities, callId) ? state.activities[callId] : undefined;
+    return (call?.eventIds ?? []).flatMap(
+      (id) => this.registry.eventById(state.sessionId, id) ?? [],
+    );
+  }
+
+  // ---- The row
+
+  /**
+   * Keeps the rows of the sessions in which something happens. At the end of a request, and when it
+   * begins or ends to wait for the person, the row comes at once, else in the rhythm of the limits.
+   */
+  follow(): void {
+    this.following = true;
+    this.unsubscribe.push(
+      this.registry.subscribeSummaries((summary) => {
+        if (isUserSession(summary)) this.rowLater(summary);
+      }),
+    );
+  }
+
+  private rowLater({ id, status }: SessionSummary): void {
+    const own = this.rows.get(id) ?? { madeAt: Number.NEGATIVE_INFINITY, cost: 0 };
+    this.rows.set(id, own);
+    const isAtWork = status === 'working' && own.status === status;
+    const pause = isAtWork ? Math.max(ROW_MS, ROW_COSTS * own.cost) : pauseAfter(own.cost);
+    const due = own.madeAt + pause;
+    if (own.timer && (own.due ?? 0) <= due) return;
+    clearTimeout(own.timer);
+    own.due = due;
+    own.timer = setTimeout(() => this.writeRow(id), Math.max(0, due - this.clock()));
+    own.timer.unref?.();
+  }
+
+  private writeRow(sessionId: string): void {
+    const own = this.rows.get(sessionId) ?? { madeAt: 0, cost: 0 };
+    delete own.timer;
+    const began = this.clock();
+    try {
+      const read = this.registry.readSession(sessionId);
+      if (this.closed || !read) return;
+      own.status = read.summary.status;
+      // A page that somebody looks at is made anyway. A row needs less, no other session above all.
+      const seen = this.kept.has(sessionId) ? this.lookAt(sessionId) : undefined;
+      this.storeRow(read.state, seen ? this.made(seen) : this.bare(read.state, true));
+    } catch {
+      // A full disk or a record that cannot be read. The next entry tries again, or the next start.
+    } finally {
+      own.madeAt = this.clock();
+      own.cost = own.madeAt - began;
+    }
+  }
+
+  /** The row of a session that is not loaded, out of its state alone: no entry of it is read. */
+  renewRow(state: RunState): void {
+    this.storeRow(state, this.bare(state, false));
+  }
+
+  private bare(state: RunState, isRead: boolean): SessionPage {
+    const heard = this.heardOf(state.sessionId);
+    return pageOf(state, this.now(), { heard, ...(isRead ? this.toldOf(state) : {}) });
+  }
+
+  /** Announced only when the row says something else. */
+  private storeRow({ sessionId, latestSeq }: RunState, page: SessionPage): void {
+    const { pages } = this.registry;
+    const before = pages.row(sessionId);
+    const row = storedRow(page, latestSeq);
+    const isSame = before?.v === row.v && before.json === row.json;
+    if (isSame && before.seq === row.seq) return;
+    // The row goes with its session, so that one has to be in the store first.
+    if (!this.registry.flush(sessionId)) return;
+    if (pages.writeRow(sessionId, row) && !isSame) this.registry.announce(sessionId);
+  }
+}
