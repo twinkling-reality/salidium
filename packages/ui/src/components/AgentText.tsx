@@ -19,12 +19,11 @@ function Words({ text }: { text: string }) {
         </strong>
       );
     // The address stands in the text and opens nothing: an agent wrote it.
-    if (part.kind === 'link' && /^https?:/.test(part.to) && part.to !== part.text)
-      return `${part.text} (${part.to})`;
     if (part.kind === 'link')
       return (
-        <span key={key} title={part.to}>
+        <span key={key}>
           <Words text={part.text} />
+          {part.to !== part.text && ` (${part.to})`}
         </span>
       );
     return part.text;
