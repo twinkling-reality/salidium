@@ -44,6 +44,46 @@ describe('PageClient', () => {
     ]);
   });
 
+  it('asks for a whole request only when some of its texts were left out', async () => {
+    const turn = page.turns[0];
+    if (!turn?.answer) throw new Error('this example has an answer');
+    const whole = { ...turn, answer: { ...turn.answer, text: 'All of it.' } };
+    const { client, asked } = asking(() => Response.json(whole));
+    expect(await client.whole('x', turn)).toBe(turn);
+    expect(asked).not.toHaveBeenCalled();
+    expect(await client.whole('x', { ...turn, answer: { ...turn.answer, left: 9 } })).toEqual(
+      whole,
+    );
+    expect(asked.mock.calls[0]?.[0]).toBe(
+      `/api/sessions/x/page/turn?id=${encodeURIComponent(turn.id)}`,
+    );
+  });
+
+  it('asks for the sessions that changed since it last asked', async () => {
+    const lines = { version: 'a 2', total: 1, waiting: 0, ids: ['x'], sessions: [] };
+    const { client, asked } = asking(() => Response.json(lines));
+    expect(await client.rows('a 1')).toEqual(lines);
+    expect(asked.mock.calls[0]?.[0]).toBe('/api/sessions/rows?have=a+1');
+    const same = asking(() => new Response(null, { status: 204 }));
+    expect(await same.client.rows('a 2')).toBeUndefined();
+  });
+
+  it('shows hidden signs, keeps the place of a hole, and asks for a file by its real name', async () => {
+    const turned = String.fromCharCode(0x202e);
+    const path = `src/${turned}ts.txt`;
+    const words = { text: `a${turned}b and the rest`, gap: { at: 3, n: 40 } };
+    const { client, asked } = asking(() => Response.json({ files: [{ path }], asked: words }));
+    const answer = (await client.turn('x', 't')) as unknown;
+    expect(answer).toEqual({
+      files: [{ path: 'src/[U+202E]ts.txt' }],
+      asked: { text: 'a[U+202E]b and the rest', gap: { at: 'a[U+202E]b'.length, n: 40 } },
+    });
+    await client.lines('x', 'src/[U+202E]ts.txt');
+    expect(asked.mock.calls[1]?.[0]).toBe(
+      `/api/sessions/x/page/lines?${new URLSearchParams({ path })}`,
+    );
+  });
+
   it('says that its key was refused', async () => {
     const { client, refused } = asking(() => new Response(null, { status: 401 }));
     await expect(client.steps('x', { turn: 'turn-1' })).rejects.toMatchObject({ status: 401 });
