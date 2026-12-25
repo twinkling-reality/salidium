@@ -10,14 +10,16 @@ import { treesOf } from './trees.ts';
 
 /** What a step of Git does with the files that were changed before it. */
 interface Does {
-  /** 'aside': until a later step brings them back. */
-  does: 'back' | 'aside' | 'brings';
+  /** 'aside': until a later step brings them back. 'patches': each file can be in that patch. */
+  does: 'back' | 'aside' | 'brings' | 'patches';
   /** The files and folders that it names. Absent: all of the repository. */
   names?: readonly string[];
   /** The commit that it takes them from. Absent: the last one. */
   from?: string | undefined;
   /** It takes files that Git does not know yet: those too, or no others. */
   fresh?: 'too' | 'only';
+  /** What Git has staged stays as it is, so a later step can take the files from there. */
+  keepsStaged?: true;
 }
 
 interface GitStep extends Does {
@@ -50,8 +52,11 @@ const DOES: Record<string, (words: readonly string[]) => Does | undefined> = {
     has(words, /^(?:-f|--force|--discard-changes)$/) ? { does: 'back' } : undefined,
   restore(words) {
     const at = words.findIndex((word) => /^(?:-s|--source)(?:=|$)/.test(word));
-    const from = at < 0 ? undefined : (words[at]?.split('=')[1] ?? words[at + 1]);
-    return taken(from, namesIn(words, '-s', '--source'));
+    const isStaged = has(words, /^(?:-\w*S\w*|--staged)$/);
+    const last = isStaged ? 'HEAD' : undefined;
+    const from = at < 0 ? last : (words[at]?.split('=')[1] ?? words[at + 1]);
+    const found = taken(from, namesIn(words, '-s', '--source'));
+    return found && !isStaged ? { ...found, keepsStaged: true } : found;
   },
   // With "--keep" it stops where a change would be lost.
   reset: (words) =>
@@ -74,6 +79,12 @@ const DOES: Record<string, (words: readonly string[]) => Does | undefined> = {
       ...(has(words, /^(?:-\w*[ua]\w*|--include-untracked|--all)$/) ? { fresh: 'too' } : {}),
     };
   },
+  apply: (words) =>
+    has(words, /^(?:-R|--(?:reverse|check|stat|numstat|summary|cached))$/)
+      ? undefined
+      : { does: 'patches' },
+  am: (words) =>
+    has(words, /^--(?:abort|quit|skip|show-current-patch\b.*)$/) ? undefined : { does: 'patches' },
 };
 
 /** A longer command is not read again, and of others so many steps and names. */
@@ -84,7 +95,8 @@ const NAMES = 200;
 /**
  * The steps of Git at these places of a command that put files back, each with the folder in which it
  * runs. One more step that writes a file is put before each of them. So the reader hands out the words
- * of all steps, and says where that file is.
+ * of all steps, and says where that file is. The state has only the last step for a file. So one
+ * between these places counts too when it takes files from another commit.
  */
 function stepsAt(command: string, all: readonly number[], from: string): GitStep[] {
   if (!command.includes('git') || command.length > LONGEST) return [];
@@ -96,18 +108,25 @@ function stepsAt(command: string, all: readonly number[], from: string): GitStep
   );
   const folders = new Map(files.map(({ path }) => [path.replace(/^.*\//, ''), path] as const));
   const last = steps.findLastIndex(({ program }) => program);
-  return steps.flatMap(({ program, words }, n) => {
+  let next: { place: number; here: string } | undefined;
+  const found = steps.toReversed().flatMap(({ program, words }, back) => {
+    const n = steps.length - 1 - back;
     const mark = steps[n - 1]?.words[1] ?? '';
-    const [place, file] = [places[Number(mark.slice(3))], folders.get(mark)];
+    const [at, file] = [places[Number(mark.slice(3))], folders.get(mark)];
+    const isMarked = at !== undefined && file !== undefined;
+    if (isMarked) next = { place: at, here: file.slice(0, -mark.length - 1) };
     const name = program.slice('git '.length);
-    const at = words.indexOf(name, 1);
-    const does = program.startsWith('git ') && DOES[name]?.(words.slice(at + 1));
-    if (!does || place === undefined || !file) return [];
+    const verb = words.indexOf(name, 1);
+    const does = program.startsWith('git ') && DOES[name]?.(words.slice(verb + 1));
+    if (!does || !next || !(isMarked || (does.names && does.from))) return [];
+    const { place, here } = next;
     const other = words.indexOf('-C') + 1;
-    const here = file.slice(0, -mark.length - 1);
-    const folder = other && other < at ? resolveFolder(here, words[other] ?? '') : here;
-    return folder ? [{ ...does, place, folder, isLast: n === last }] : [];
+    const folder = other && other < verb ? resolveFolder(here, words[other] ?? '') : here;
+    return folder
+      ? [{ ...does, place: isMarked ? place : place - 1, folder, isLast: n === last }]
+      : [];
   });
+  return found.reverse();
 }
 
 /** Whether names in a command are a file or a folder over it. Of a pattern both ends count. */
@@ -151,6 +170,13 @@ function hasCommitted({ input, result, reading, isError }: Activity): boolean {
   const { outputExcerpt } = result;
   return COMMITTED.test(outputExcerpt) || !(isError || NOTHING_COMMITTED.test(outputExcerpt));
 }
+
+const LAST = /^(?:HEAD|@)$/;
+
+/** Whether a step takes a file from the last commit, after the step `by` took it from another. */
+const isFromLast = ({ does, names, from, fresh }: Does, by: Does): boolean =>
+  fresh !== 'only' &&
+  (does === 'aside' || (from ? LAST.test(from) : !names || by.keepsStaged === true));
 
 /**
  * By the path of a file: the call of the command after its last change that may have put it back.
@@ -202,23 +228,25 @@ export function putBack(
     let by: (typeof steps)[number] | undefined;
     for (const step of steps) {
       const { does, callId, place, seq, names, from, fresh } = step;
-      if (by?.does === 'back') break;
-      // Only what was put aside can be brought back.
-      if ((does === 'brings') !== (by !== undefined)) continue;
       const isLater =
         callId !== lastCallId
           ? seq > lastChangeSeq
           : place > lastChangePlace || (place === lastChangePlace && changeCount > 1);
       if (!isLater || !step.isMeant(path)) continue;
-      if (by) {
-        by = undefined;
-        continue;
+      const isCommitted = commits.some((one) => one >= lastChangeSeq && one <= (by ?? step).seq);
+      if (does === 'brings' || does === 'patches') {
+        // From a stash comes only what was put aside.
+        if (does === 'patches' || by?.does === 'aside') by = undefined;
+      } else if (by) {
+        // The last commit is still the one that holds the change.
+        const isSame = by.names && !commits.some((one) => one > (by?.seq ?? 0) && one <= seq);
+        if (isCommitted && isSame && isFromLast(step, by)) by = undefined;
+      } else {
+        // What is committed goes only with that commit, and what Git does not know stays.
+        const isSafe = isCommitted ? !from || LAST.test(from) : made && !fresh;
+        const isNamed = names !== undefined && step.isNamed(path);
+        if (!(fresh === 'only' && !made) && (isNamed || !isSafe)) by = step;
       }
-      const isCommitted = commits.some((one) => one >= lastChangeSeq && one <= seq);
-      // What is committed goes only with that commit, and what Git does not know stays.
-      const isSafe = isCommitted ? !from || /^(?:HEAD|@)$/.test(from) : made && !fresh;
-      const isNamed = names !== undefined && step.isNamed(path);
-      if (!(fresh === 'only' && !made) && (isNamed || !isSafe)) by = step;
     }
     if (by) back.set(path, by.callId);
   }

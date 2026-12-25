@@ -181,6 +181,60 @@ describe('a file that Git may have put back', () => {
       });
   });
 
+  describe('after the change was taken away only for a trial', () => {
+    const commit: Told = (b) =>
+      b.command('g', 'git commit -am "Longer"', '[main 1a2b3c4] Longer\n', { exitCode: 0 });
+    const old = 'git checkout HEAD~1 -- src/label.mjs';
+
+    it.each<string[]>(
+      [
+        [old, 'npm test', 'git checkout HEAD -- src/label.mjs'],
+        [old, 'npm test', 'git checkout @ -- src'],
+        [old, 'npm test', 'git restore --source HEAD src/label.mjs'],
+        [old, 'npm test', 'git restore -SW src/label.mjs'],
+        [old, 'npm test', 'git reset --hard'],
+        [old, 'npm test', 'git stash'],
+        [`${old} && npm test; git checkout HEAD -- src/label.mjs`],
+        ['git restore --source HEAD~1 src/label.mjs', 'npm test', 'git restore src/label.mjs'],
+        ['git restore -s main~1 src/label.mjs && npm test; git checkout -- src/label.mjs'],
+      ].map((commands) => [commands.join(' THEN '), ...commands]),
+    )('is none when it came back from the last commit: %s', (_, ...commands) => {
+      expect(after(commit, ...commands).back).toEqual({});
+    });
+
+    it('is still one when that commit does not hold it, or something else came from there', () => {
+      const last = { 'src/label.mjs': 'c2' };
+      // Without the word HEAD the file comes from what is staged, and that is the old one too.
+      expect(after(commit, old, 'npm test', 'git checkout -- src/label.mjs').back).toEqual(last);
+      expect(after(commit, old, 'git checkout HEAD -- src/other.mjs').back).toMatchObject(last);
+      expect(after(commit, old, 'git clean -fd').back).toEqual(last);
+      const second: Told = (b) =>
+        b.command('g2', 'git commit -am "Old"', '[main 5d6e7f8] Old\n', { exitCode: 0 });
+      const back = 'git checkout HEAD -- src/label.mjs';
+      expect(after(commit, old, second, back).back).toEqual(last);
+      expect(after(commit, 'git reset --hard HEAD~1', back).back).toMatchObject(last);
+      expect(after(old, 'npm test', back).back).toEqual(ONE);
+    });
+
+    it('is none when a patch brought it back', () => {
+      const away = 'git diff > ../p.patch; git checkout .';
+      expect(after(away, 'npm test', 'git apply ../p.patch').back).toEqual({});
+      expect(after(`${away} && npm test; git apply ../p.patch`).back).toEqual({});
+      expect(after('git stash', 'npm test', 'git am < ../p.patch').back).toEqual({});
+      for (const other of [
+        'git apply --check ../p.patch',
+        'git apply -R ../p.patch',
+        'git am --abort',
+      ])
+        expect(after(away, 'npm test', other).back).toEqual(BOTH);
+      const failed: Told = (b) =>
+        b.command('c2', 'git apply ../p.patch', 'error: patch failed: src/label.mjs:1\n', {
+          exitCode: 1,
+        });
+      expect(after(away, failed).back).toEqual(BOTH);
+    });
+  });
+
   it('is one whose lines the program listed again when the command had put them back', () => {
     const listed = (command: string, ...paths: string[]): Told => {
       const files = paths.map((path) => ({
