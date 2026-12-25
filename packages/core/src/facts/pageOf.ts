@@ -1,125 +1,100 @@
 import {
-  type CanonicalEvent,
   type ChangedFile,
   type Facts,
   type Files,
-  type Heard,
   PAGE_FORMAT,
+  type PageMore,
   type PageTurn,
-  type PageWay,
-  type Said,
   type SessionPage,
   type State,
-  type StoredEvent,
-  type WayEntry,
-  type WayHelper,
-  type WaySaid,
-  type WayStep,
-  type Words,
+  type Waits,
 } from '@salidium/protocol';
+import { readCheckClaim } from '../claims/checkClaims.ts';
 import { effectiveStatus } from '../projections/summarizeSession.ts';
-import type { Activity, FileState, RunState, Turn } from '../state/runState.ts';
+import type { FileState, RunState } from '../state/runState.ts';
 import { waitingEpistemic } from '../state/runState.ts';
-import { compareRuns } from '../verification/judgeRuns.ts';
-import { opening, plain, replaced } from './answerText.ts';
+import { blocks, cut, opening, plain, replaced, sentences } from './answerText.ts';
+import { bytesOf, lessOf, most, room } from './size.ts';
 import {
-  type Around as AroundRuns,
   allRuns,
   type Checked,
   changedFile,
-  changedFiles,
+  commandOf,
+  type LastRun,
   lastRuns,
-  lessOf,
-  MOST,
-  most,
+  lateFiles,
+  linesOf,
+  nameOf,
   pathIn,
   runFacts,
-  short,
+  type Size as SizeOfRuns,
   sumOf,
+  type Work,
+  workOf,
   writers,
 } from './today.ts';
+import { isCut, readable, wordsOf } from './told.ts';
+import {
+  type Around as AroundTurns,
+  type Request,
+  requestsOf,
+  shortened,
+  stepsOf,
+  turnOf,
+} from './turnOf.ts';
 
-// The page out of the state of a session. What only the daemon knows comes with `Around`. The daemon
-// adds `version`, `ask`, `away` and, while there is no explanation, the state of `written`.
+// The page out of the state of a session, and what a press on it asks for. What only the daemon
+// knows comes with `Around`. The daemon adds `version`, `away` and, while there is no explanation,
+// the state of `written`.
 
-export interface Around extends AroundRuns {
+export interface Around extends AroundTurns {
   /** Where no agent can be asked, and where one can: worked out by the daemon. */
   ask?: SessionPage['ask'];
-  /** What other agents answered, by request. */
-  heard?: ReadonlyMap<string, Heard>;
-  /** The last words of the agent on the way, by request, out of the events (`spokeIn`). */
-  spoke?: ReadonlyMap<string, Said & { id: string }>;
+  /** So many later sessions of this project were not compared. */
+  uncompared?: number;
 }
 
-/** The limits of one answer, in characters, entries and bytes. */
-const LIMITS = {
-  page: 256 * 1024,
-  words: 64 * 1024,
-  lines: 64 * 1024,
-  files: 300,
-  turns: 20,
-  whole: 4,
-  short: 150,
-  steps: 200,
-  printed: 4_000,
-} as const;
+/** The limits of one answer: entries, and the bytes of the words and of the changed lines. */
+interface Size extends SizeOfRuns {
+  words: number;
+  lines: number;
+  files: number;
+}
+/** A page may have so many bytes. One that is larger is made again with the next size. */
+const PAGE = 256 * 1024;
+const SIZES: readonly Size[] = [
+  { runs: 40, commands: 40_000, list: 50, words: 64 * 1024, lines: 64 * 1024, files: 300 },
+  { runs: 40, commands: 20_000, list: 50, words: 64 * 1024, lines: 0, files: 300 },
+  { runs: 40, commands: 8_000, list: 5, words: 48 * 1024, lines: 0, files: 50 },
+  { runs: 10, commands: 2_000, list: 2, words: 16 * 1024, lines: 0, files: 10 },
+];
+/** The last request and three more are whole, 16 have their first words, 50 come on a press. */
+const TURNS = { whole: 4, listed: 20, press: 50, short: 150 } as const;
 
-/** The size of a text in UTF-8, without the tools of a browser or of Node. */
-export function bytesOf(text: string): number {
-  let bytes = 0;
-  for (let index = 0; index < text.length; index += 1) {
-    const code = text.charCodeAt(index);
-    // Half of a pair counts two of the four bytes that the pair has.
-    bytes += code < 0x80 ? 1 : code < 0x800 || (code >= 0xd800 && code < 0xe000) ? 2 : 3;
-  }
-  return bytes;
+/** What page and presses read out of a state, once. */
+interface Read {
+  state: RunState;
+  around: Around;
+  runs: Checked[];
+  last: LastRun[];
+  work: Work;
+  requests: Request[];
+  /** The check after whose last run a file changed. */
+  late: Map<string, string>;
+  /** The files as they are left out from the end: late ones first, then the newest. */
+  ranked: FileState[];
 }
 
-/** The recorder cuts the middle out of a long text and writes how much it was. */
-const HOLE = /\n?… \[(\d+) chars omitted by Salidium\] …\n?/;
-
-/** Recorded words, with their hole as a number instead of a mark in the text. */
-export function wordsOf(text: string, raw?: string): Words {
-  const hole = HOLE.exec(text);
-  if (!hole) return { text };
-  const [mark, n] = hole;
-  return {
-    text: text.slice(0, hole.index) + text.slice(hole.index + mark.length),
-    gap: { at: hole.index, n: Number(n), ...(raw ? { raw } : {}) },
-  };
-}
-
-/** Takes as much of each text as there is room for, and says how much is left. */
-function room(bytes: number) {
-  let free = bytes;
-  return <T extends Words>(words: T, longest = Number.POSITIVE_INFINITY): T => {
-    const wanted = words.text.slice(0, longest);
-    const text = bytesOf(wanted) <= free ? wanted : wanted.slice(0, Math.floor(free / 4));
-    free -= bytesOf(text);
-    const left = words.text.length - text.length;
-    if (!left) return words;
-    const { gap, ...rest } = words;
-    return { ...rest, text, left, ...(gap && gap.at <= text.length ? { gap } : {}) } as T;
-  };
-}
-
-/**
- * The requests of a session. A turn without words of the person is none: the program of the agent
- * told it something, as a rule that a command in the background has ended. It belongs to the request
- * before. A record whose beginning is missing has steps and no request, and still gets a page.
- */
-interface Request {
-  id: string;
-  turns: Turn[];
-}
-export function requestsOf({ turns }: Pick<RunState, 'turns'>): Request[] {
-  const out: Request[] = [];
-  for (const turn of turns) {
-    const last = out.at(-1);
-    if (last && !turn.prompt.trim() && !turn.added?.length) last.turns.push(turn);
-    else out.push({ id: turn.id, turns: [turn] });
-  }
-  return out.length ? out : [{ id: 'start', turns: [] }];
+function read(state: RunState, around: Around): Read {
+  const runs = allRuns(state);
+  const last = lastRuns(runs);
+  const work = workOf(state);
+  const late = lateFiles(last.slice(0, SIZES[0]?.runs), work);
+  const ranked = work.sure.toSorted(
+    (a, b) =>
+      Number(late.has(b.path)) - Number(late.has(a.path)) || b.lastChangeSeq - a.lastChangeSeq,
+  );
+  return { state, around, runs, last, work, requests: requestsOf(state), late, ranked };
 }
 
 function stateOf(state: RunState, now: number, answered: boolean): State {
@@ -133,60 +108,26 @@ function stateOf(state: RunState, now: number, answered: boolean): State {
 
 const WAITS = { permission: 'permission', question: 'answer', input: 'person' } as const;
 
-function turnOf(
-  state: RunState,
-  { id, turns }: Request,
-  n: number,
-  files: readonly FileState[],
-  runs: readonly Checked[],
-): PageTurn {
-  const [first, last] = [turns[0], turns.at(-1)];
-  const mine = new Set(turns.map((turn) => turn.id));
-  const said = turns.flatMap(({ lastMessage, endedAt }) =>
-    lastMessage?.trim() && endedAt ? [{ at: endedAt, ...wordsOf(lastMessage.trim()) }] : [],
-  );
-  const [answer, ...later] = said;
-  const added = most(first?.added ?? []);
-  const own = lastRuns(runs);
-  const commits = most(
-    state.git.commits.filter(({ callId }) =>
-      mine.has(state.activities[callId ?? '']?.turnId ?? ''),
-    ),
-  );
-  const [at, asked] = [first?.startedAt ?? state.startedAt, first?.prompt.trim()];
-  const over = last?.endedAt ? { at: last.endedAt } : {};
-  const end: PageTurn['end'] =
-    last?.outcome === 'interrupted' && !last.endInferred
-      ? { how: 'stopped', ...over }
-      : last?.outcome === 'failed'
-        ? { how: 'error', ...over, ...(last.error ? { error: last.error } : {}) }
-        : { how: 'silent', ...over };
-  return {
-    id,
-    n,
-    ...(at ? { at } : {}),
-    ...(asked ? { asked: wordsOf(asked) } : {}),
-    added: added.list.map((one) => ({ at: one.at, ...wordsOf(one.text) })),
-    ...(answer ? { answer } : { end }),
-    later: most(later).list,
-    did: {
-      steps: turns.length
-        ? turns.reduce((sum, turn) => sum + turn.activityIds.length, 0)
-        : state.activityOrder.length,
-      runs: own.slice(0, 3).map(({ run }) => short({ ...run, after: 0, late: 0 })),
-      more: Math.max(0, own.length - 3),
-      files: sumOf(
-        turns.length ? files.filter((file) => file.turnIds.some((one) => mine.has(one))) : files,
-        0,
-      ),
-      commits: commits.list.map(({ sha, at }) => ({
-        ...(sha ? { sha: sha.slice(0, 7) } : {}),
-        at,
-      })),
-    },
-    ...lessOf({ added: added.left, later: most(later).left, commits: commits.left }),
+/** What the agent waits for. The question itself is answered in the program where it runs. */
+function waitsFor({ state, around }: Read): Pick<SessionPage, 'waits'> {
+  const { waiting } = state;
+  if (!waiting) return {};
+  const call = state.activities[waiting.callId ?? ''];
+  const command = readable((call && commandOf(call, around)) ?? '');
+  const more = call?.input.kind === 'question' ? call.input.questions.length - 1 : 0;
+  const waits: Waits = {
+    for: WAITS[waiting.kind],
+    since: waiting.since,
+    ...(waiting.summary ? { words: waiting.summary } : {}),
+    ...(command
+      ? { command: command.length > 4_000 ? `${command.slice(0, 4_000)}…` : command }
+      : {}),
+    ...(more > 0 ? { more } : {}),
   };
+  return { waits };
 }
+
+// ---- The facts beside the answer
 
 const TEST_FILE = /(?:^|[/._-])(?:tests?|specs?|__tests__)(?:[/._-]|$)|_test\.\w+$/i;
 /** The title of a test in the languages that are met most. */
@@ -222,47 +163,171 @@ function gitOf(state: RunState, files: readonly FileState[]): Facts['git'] {
   const { commits, pushes } = state.git;
   const last = commits.at(-1);
   const pushed = pushes.at(-1)?.at;
-  const seq = state.activities[last?.callId ?? '']?.seqCompleted ?? 0;
+  if (!last) return { commits: 0, ...(pushed ? { pushed } : {}) };
+  const { sha, at, callId } = last;
+  const seq = state.activities[callId ?? '']?.seqCompleted ?? 0;
   const later = files.filter(
-    ({ lastChangedAt: at, lastChangeSeq }) =>
-      last && (at > last.at || (at === last.at && lastChangeSeq > seq)),
+    ({ lastChangedAt, lastChangeSeq }) =>
+      lastChangedAt > at || (lastChangedAt === at && lastChangeSeq > seq),
   );
   return {
     commits: commits.length,
-    ...(last
-      ? {
-          last: {
-            ...(last.sha ? { sha: last.sha.slice(0, 7) } : {}),
-            at: last.at,
-            changedAfter: later.length,
-          },
-        }
-      : {}),
+    last: { ...(sha ? { sha: sha.slice(0, 7) } : {}), at, changedAfter: later.length },
     ...(pushed ? { pushed } : {}),
   };
 }
 
 function planOf({ plan }: RunState): Pick<Facts, 'plan'> {
   const items = plan.items.filter(({ status }) => status !== 'cancelled');
-  const open = items.filter(({ status }) => status !== 'completed').map(({ text }) => text);
-  return items.length
-    ? { plan: { done: items.length - open.length, all: items.length, open: open.slice(0, 3) } }
-    : {};
+  const open = items.filter(({ status }) => status !== 'completed');
+  if (!items.length) return {};
+  return {
+    plan: {
+      done: items.length - open.length,
+      all: items.length,
+      open: open.slice(0, 3).map(({ text }) => cut(text, 200)),
+    },
+  };
 }
 
-/** The sentence with which the agent reports passing tests, when no run passed in the record. */
+/** The sentence with which the agent reports passing tests, when no run in the record may have. */
 function claimOf(state: RunState, runs: readonly Checked[]): Pick<Facts, 'claim'> {
-  if (runs.some(({ run }) => run.end === 'passed')) return {};
+  if (runs.some(({ end, counts }) => end === 'passed' || (end === 'unknown' && counts))) return {};
   const open = state.review.find(
     ({ rule, resolvedSeq }) => rule === 'claim-without-evidence' && resolvedSeq === undefined,
   );
-  const claim =
-    open &&
-    state.claims.findLast(
-      ({ turnId, kind, agentId }) =>
-        kind === 'verification' && !agentId && open.id.endsWith(`:${turnId}`),
-    );
-  return claim ? { claim: { quote: claim.text, at: claim.ts } } : {};
+  const turn = open && state.turns.find(({ id }) => open.id.endsWith(`:${id}`));
+  const said = blocks(wordsOf(turn?.lastMessage ?? ''))
+    .flatMap((block) => ('text' in block && block.kind !== 'code' ? sentences(block.text) : []))
+    .map((one) => plain(one).trim());
+  const reports = (text: string) => readCheckClaim(text).passes;
+  // "I ran the tests. All pass." says it in two sentences.
+  for (const [at, one] of said.entries())
+    for (const quote of [one, `${said[at - 1] ?? ''} ${one}`.trim()])
+      if (open && reports(quote))
+        return { claim: { quote: cut(quote, 300), at: turn?.endedAt ?? open.createdAt } };
+  return {};
+}
+
+function factsOf(from: Read, size: Size): Facts {
+  const { state, around, runs, last, work } = from;
+  const { sure } = work;
+  const { list: n } = size;
+  const facts = runFacts(state, runs, last, work, around, size);
+  const calls = state.activityOrder.flatMap((id) => state.activities[id] ?? []);
+  const commands = calls.flatMap((call) => {
+    const command = commandOf(call, around);
+    // One that only the state has cut was read as a whole before.
+    const isKnown = call.reading && !around.commands?.has(call.callId);
+    return command === undefined ? [] : [{ isCut: !isKnown && isCut(command) }];
+  });
+  const hasRun = last.length > 0;
+  const changed = new Map(sure.map((file) => [pathIn(state, file.path), file.lastChangedAt]));
+  const others = hasRun
+    ? []
+    : (around.others ?? []).filter(({ path, at }) => (changed.get(path) ?? at) < at);
+  const all = changedNumbers(state, sure);
+  // A line that does not fit is counted and not cut, because the number may stand in the rest.
+  const numbers = most(
+    all.filter(({ before, now }) => before.length + now.length <= 600),
+    n,
+  );
+  const [started, taken, pauses] = [
+    most(facts.started, n),
+    most(others, n),
+    most(around.pauses ?? [], n),
+  ];
+  return {
+    known:
+      hasRun || facts.started.length
+        ? 'runs'
+        : commands.length
+          ? 'no-check'
+          : calls.length || sure.length
+            ? 'no-command'
+            : 'nothing',
+    ...facts,
+    started: started.list,
+    // Trials and runs beside `git stash` wait for the new judges.
+    apart: [],
+    others: taken.list,
+    ...(around.uncompared ? { uncompared: around.uncompared } : {}),
+    cut: hasRun ? 0 : commands.filter((one) => one.isCut).length,
+    numbers: numbers.list,
+    git: gitOf(state, sure),
+    pauses: pauses.list,
+    ...planOf(state),
+    ...claimOf(state, runs),
+    ...lessOf({
+      started: started.left,
+      others: taken.left,
+      numbers: all.length - numbers.list.length,
+      pauses: pauses.left,
+    }),
+  };
+}
+
+// ---- The changed files
+
+/** So many files from this place on, in the order in which they changed first, with their lines. */
+function listed({ state, work, late, ranked }: Read, from: number, size: Size): ChangedFile[] {
+  let free = size.lines;
+  const shown = new Map(
+    ranked.slice(from, from + size.files).map((file) => {
+      const { hunks, ...one } = changedFile(state, file, late.get(file.path));
+      const bytes = (hunks ?? []).reduce(
+        (sum, { lines }) => sum + bytesOf(lines.join('\n')) + 60,
+        0,
+      );
+      if (!hunks) return [file, one];
+      if (bytes > free) return [file, { ...one, left: hunks.length }];
+      free -= bytes;
+      const left = one.left ? { left: one.left } : {};
+      return [file, { ...one, hunks, ...left }];
+    }),
+  );
+  return work.sure.flatMap((file) => shown.get(file) ?? []);
+}
+
+function filesOf(from: Read, size: Size): Files {
+  const { state, work, ranked, around } = from;
+  const { sure, perhaps, beyond } = work;
+  const named = most(
+    perhaps.map((file) => pathIn(state, file.path)),
+    size.list,
+  );
+  const wrote = most(writers(state, work.unread, around), size.list);
+  const isMore = (state.counters.unreadChanges ?? 0) > (state.unreadChanges?.length ?? 0);
+  return {
+    sum: sumOf(
+      sure.map((file) => ({ ...file, ...linesOf(file) })),
+      perhaps.length,
+    ),
+    list: listed(from, 0, size),
+    more: Math.max(0, ranked.length - size.files),
+    perhaps: named.list,
+    wrote: wrote.list,
+    ...lessOf({ perhaps: named.left, wrote: wrote.left }),
+    ...(isMore ? { wroteMore: true as const } : {}),
+    ...(beyond.files ? { outside: { ...beyond, paths: beyond.paths.slice(0, size.list) } } : {}),
+  };
+}
+
+// ---- The page
+
+const turnIn = ({ state, runs, work, around }: Read, request: Request) =>
+  turnOf(state, request, runs, work, around);
+
+/** The newest requests, the last ones whole. They get their words from the last one back. */
+function turnsOf(from: Read, size: Size): PageTurn[] {
+  const take = room(size.words);
+  return from.requests
+    .slice(-TURNS.listed)
+    .toReversed()
+    .map((one, back) =>
+      shortened(turnIn(from, one), take, back < TURNS.whole ? undefined : TURNS.short),
+    )
+    .toReversed();
 }
 
 function writtenOf({ explained }: RunState): SessionPage['written'] {
@@ -271,142 +336,31 @@ function writtenOf({ explained }: RunState): SessionPage['written'] {
   return { state: 'ready', at, model, what, why, how, approachChange };
 }
 
-/** Keeps the lines of the newest changes, as many as there is room for. */
-function withLines(files: ChangedFile[]): ChangedFile[] {
-  let free: number = LIMITS.lines;
-  return files.map((file) => {
-    if (!file.hunks) return file;
-    const size = file.hunks.reduce((sum, { lines }) => sum + bytesOf(lines.join('\n')) + 60, 0);
-    if (size <= free) {
-      free -= size;
-      return file;
-    }
-    const { hunks, ...rest } = file;
-    return { ...rest, left: hunks.length };
-  });
-}
-
-/** A page that is still too large gives up lines first, then the ends of its longest lists. */
-function fitting(page: SessionPage): SessionPage {
-  const fits = (one: SessionPage) => bytesOf(JSON.stringify(one)) <= LIMITS.page;
-  if (fits(page)) return page;
-  const list = page.files.list.map(({ hunks, ...file }) =>
-    hunks ? { ...file, left: hunks.length } : file,
-  );
-  const bare = { ...page, files: { ...page.files, list } };
-  if (fits(bare)) return bare;
-  const after = page.facts.after.map((one) => ({
-    ...one,
-    changed: one.changed.slice(0, 5),
-    more: (one.more ?? 0) + Math.max(0, one.changed.length - 5),
-    perhaps: one.perhaps.slice(0, 5),
-    wrote: one.wrote.slice(0, 5),
-    others: one.others.slice(0, 5),
-    ...lessOf({
-      perhaps: (one.less?.perhaps ?? 0) + Math.max(0, one.perhaps.length - 5),
-      wrote: (one.less?.wrote ?? 0) + Math.max(0, one.wrote.length - 5),
-      others: (one.less?.others ?? 0) + Math.max(0, one.others.length - 5),
-    }),
-  }));
-  return {
-    ...bare,
-    facts: { ...page.facts, after },
-    files: {
-      ...page.files,
-      list: list.slice(0, MOST),
-      more: page.files.more + Math.max(0, list.length - MOST),
-    },
-  };
-}
-
-export function pageOf(state: RunState, now: number, around: Around = {}): SessionPage {
-  const files = changedFiles(state);
-  const { sure, perhaps, beyond } = files;
-  const runs = allRuns(state);
-  const facts = runFacts(state, files, around);
-  const all = requestsOf(state);
-  const byRequest = new Map<string, Checked[]>();
-  const requestOf = new Map(all.flatMap(({ id, turns }) => turns.map((turn) => [turn.id, id])));
-  for (const run of runs) {
-    const id = requestOf.get(run.is.turnId ?? '') ?? 'start';
-    byRequest.set(id, [...(byRequest.get(id) ?? []), run]);
-  }
-  const take = room(LIMITS.words);
-  const kept = all.slice(-LIMITS.turns);
-  const turns = kept
-    .map((one, index) => {
-      const n = all.length - kept.length + index + 1;
-      const turn = turnOf(state, one, n, sure, byRequest.get(one.id) ?? []);
-      const [spoke, heard] = [around.spoke?.get(one.id), around.heard?.get(one.id)];
-      return {
-        ...turn,
-        ...(spoke && !turn.answer ? { spoke } : {}),
-        ...(heard ? { heard } : {}),
-      };
-    })
-    .toReversed()
-    .map((turn, back): PageTurn => {
-      const longest = back < LIMITS.whole ? undefined : LIMITS.short;
-      const { asked, answer, spoke, added, later } = turn;
-      return {
-        ...turn,
-        ...(asked ? { asked: take(asked, longest) } : {}),
-        ...(answer ? { answer: take(answer, longest) } : {}),
-        ...(spoke ? { spoke: take(spoke, longest) } : {}),
-        added: added.map((one) => take(one, longest)),
-        later: later.map((one) => take(one, longest)),
-      };
-    })
-    .toReversed();
-  const [first, last] = [all[0]?.turns[0]?.prompt.trim(), turns.at(-1)];
+function pageIn(from: Read, now: number, size: Size): SessionPage {
+  const { state, around, requests } = from;
+  const { usage } = state;
+  const turns = turnsOf(from, size);
+  const last = turns.at(-1);
   const status = stateOf(state, now, Boolean(last?.answer));
-  const open = status === 'works' || status === 'waits';
-  if (last && open) delete last.end;
+  if (last && (status === 'works' || status === 'waits')) delete last.end;
+  const first = requests[0]?.turns[0]?.prompt.trim();
   const given = (state.title ?? '').replace(/\s+/g, ' ').trim();
   const begins = (first ?? '').replace(/\s+/g, ' ').toLowerCase();
-  const steps = state.activityOrder.flatMap((id) => state.activities[id] ?? []);
-  const commands = steps.flatMap(({ input }) => (input.kind === 'command' ? [input.command] : []));
-  const list = most(sure, LIMITS.files);
-  const named = most(perhaps.map((file) => pathIn(state, file.path)));
-  const wrote = most(writers(state.unreadChanges ?? []));
-  const numbers = most(changedNumbers(state, sure));
-  const pauses = most(around.pauses ?? []);
-  const started = most(facts.started);
-  const taken = most(
-    facts.runs.length
-      ? []
-      : (around.others ?? []).filter((one) =>
-          sure.some((file) => pathIn(state, file.path) === one.path && file.lastChangedAt < one.at),
-        ),
-  );
-  const { waiting, usage } = state;
-  const command = waiting?.callId ? state.activities[waiting.callId]?.input : undefined;
-  const home = /^\/(?:Users|home)\/[^/]+/.exec(state.cwd)?.[0];
-  const root = state.worktree?.mainRoot ?? state.repoRoot ?? state.cwd;
-  const branch = state.worktree?.branch ?? state.gitBranch ?? state.git.branch;
-  const ended = steps.reduce((end, step) => {
-    const at = step.endedAt ?? step.startedAt;
-    return at > end ? at : end;
+  const steps = stepsOf(state, state.activityOrder);
+  const ended = steps.reduce((end, { startedAt, endedAt = startedAt }) => {
+    return endedAt > end ? endedAt : end;
   }, '');
-  const files_: Files = {
-    sum: sumOf(sure, perhaps.length),
-    list: withLines(list.list.map((file) => changedFile(state, file, facts.late.get(file.path)))),
-    more: list.left,
-    perhaps: named.list,
-    wrote: wrote.list,
-    ...lessOf({ perhaps: named.left, wrote: wrote.left }),
-    ...((state.counters.unreadChanges ?? 0) > (state.unreadChanges?.length ?? 0)
-      ? { wroteMore: true as const }
-      : {}),
-    ...(beyond.files ? { outside: { ...beyond, paths: beyond.paths.slice(0, MOST) } } : {}),
-  };
-  return fitting({
+  const home = /^\/(?:Users|home)\/[^/]+/.exec(state.cwd)?.[0];
+  const branch = state.worktree?.branch ?? state.gitBranch ?? state.git.branch;
+  return {
     format: PAGE_FORMAT,
     version: String(state.revision),
     id: state.sessionId,
-    ...(given && !begins.startsWith(given.replace(/…$/, '').toLowerCase()) ? { name: given } : {}),
-    ...(first ? { first: plain(opening(wordsOf(first).text)) } : {}),
-    project: root.slice(root.lastIndexOf('/') + 1),
+    ...(given && !begins.startsWith(given.replace(/…$/, '').toLowerCase())
+      ? { name: cut(given, 300) }
+      : {}),
+    ...(first ? { first: cut(plain(opening(wordsOf(first).text)), 300) } : {}),
+    project: nameOf(state.worktree?.mainRoot ?? state.repoRoot ?? state.cwd),
     cwd: state.cwd,
     ...(home ? { home } : {}),
     ...(branch ? { branch } : {}),
@@ -416,52 +370,12 @@ export function pageOf(state: RunState, now: number, around: Around = {}): Sessi
     ...(state.startedAt ? { from: state.startedAt } : {}),
     ...(state.lastEventAt ? { to: state.lastEventAt, last: state.lastEventAt } : {}),
     state: status,
-    ...(status === 'waits' && waiting
-      ? {
-          waits: {
-            for: WAITS[waiting.kind],
-            since: waiting.since,
-            ...(waiting.summary ? { words: waiting.summary } : {}),
-            ...(command?.kind === 'command' ? { command: command.command } : {}),
-          },
-        }
-      : {}),
-    requests: all.length,
+    ...(status === 'waits' ? waitsFor(from) : {}),
+    requests: requests.length,
     turns,
-    facts: {
-      known:
-        facts.runs.length || facts.started.length
-          ? 'runs'
-          : commands.length
-            ? 'no-check'
-            : steps.length || sure.length
-              ? 'no-command'
-              : 'nothing',
-      runs: facts.runs,
-      more: facts.more,
-      after: facts.after,
-      started: started.list,
-      // Trials and runs beside `git stash` wait for the new judges.
-      apart: [],
-      others: taken.list,
-      cut: facts.runs.length ? 0 : commands.filter((one) => one.endsWith('…')).length,
-      numbers: numbers.list,
-      git: gitOf(state, sure),
-      pauses: pauses.list,
-      ...planOf(state),
-      ...claimOf(state, runs),
-      ...lessOf({
-        started: started.left,
-        others: taken.left,
-        numbers: numbers.left,
-        pauses: pauses.left,
-      }),
-    },
-    files: files_,
-    way: {
-      steps: steps.length,
-      ...(steps[0] ? { from: steps[0].startedAt, to: ended } : {}),
-    },
+    facts: factsOf(from, size),
+    files: filesOf(from, size),
+    way: { steps: steps.length, ...(steps[0] ? { from: steps[0].startedAt, to: ended } : {}) },
     written: writtenOf(state),
     ask: status === 'answered' ? (around.ask ?? { can: 'none' }) : { can: 'none' },
     ...(usage.messages
@@ -475,114 +389,41 @@ export function pageOf(state: RunState, now: number, around: Around = {}): Sessi
           },
         }
       : {}),
-  });
-}
-
-// ---- The steps of one request
-
-type Message = Extract<CanonicalEvent, { kind: 'agent.message' }>;
-const isWords = (event: StoredEvent): event is StoredEvent & Message =>
-  event.kind === 'agent.message' && !event.agentId && Boolean(event.text.trim());
-
-/** What the agent said on the way, out of the events of a request. */
-function saidIn(events: readonly StoredEvent[], answer: string | undefined): WaySaid[] {
-  return events.flatMap((event) =>
-    isWords(event) && event.text.trim() !== answer
-      ? [{ is: 'said', id: event.id, at: event.ts, ...wordsOf(event.text.trim(), event.id) }]
-      : [],
-  );
-}
-
-/** Its last words in a request that has no answer. */
-export function spokeIn(events: readonly StoredEvent[]): (Said & { id: string }) | undefined {
-  const last = saidIn(events, undefined).at(-1);
-  if (!last) return undefined;
-  const { is: _, ...said } = last;
-  return said;
-}
-
-const HOW: Record<Activity['status'], WayStep['how']> = {
-  running: 'open',
-  completed: 'done',
-  failed: 'failed',
-  unknown: 'unknown',
-};
-
-function stepOf(state: RunState, call: Activity, runs: readonly Checked[]): WayStep {
-  const { input, result, status, failureCause, exit } = call;
-  const raw = call.eventIds.at(-1);
-  const refused = failureCause === 'rejected' || failureCause === 'denied';
-  const isEdit = input.kind === 'fileEdit' || input.kind === 'fileWrite';
-  const text = result?.kind === 'command' ? result.outputExcerpt : call.errorExcerpt;
-  const of = result?.kind === 'command' ? result.outputChars : (text?.length ?? 0);
-  const files =
-    result?.kind === 'command'
-      ? (result.changed?.files.length ?? 0)
-      : result?.kind === 'fileChanges'
-        ? result.changes.length
-        : 0;
-  const commit = state.git.commits.find(({ callId }) => callId === call.callId);
-  const description = 'description' in input ? input.description : undefined;
-  return {
-    is: 'step',
-    id: call.callId,
-    ...(raw ? { raw } : {}),
-    at: call.startedAt,
-    ...(call.endedAt ? { end: call.endedAt } : {}),
-    ...(description ? { title: description } : {}),
-    ...(input.kind === 'command' ? { command: input.command } : {}),
-    ...('path' in input && input.path ? { path: pathIn(state, input.path) } : {}),
-    how: refused ? 'refused' : status === 'failed' && isEdit ? 'not-applied' : HOW[status],
-    ...(exit?.code ? { exit: exit.code } : {}),
-    runs: runs.map(({ run }) => short({ ...run, after: 0, late: 0 })),
-    files,
-    ...(commit ? { commit: commit.sha ? { sha: commit.sha.slice(0, 7) } : {} } : {}),
-    ...(text ? { printed: { text: text.slice(0, LIMITS.printed), of } } : {}),
   };
 }
 
-/**
- * The steps of one request with what the agent said between them, in their order. `events`: those of
- * the request. The steps of another agent stand together, with its report.
- */
-export function wayOf(
-  state: RunState,
-  events: readonly StoredEvent[],
-  request: string,
-  skip = 0,
-): PageWay {
-  const { turns } = requestsOf(state).find(({ id }) => id === request) ?? { turns: [] };
-  const ids = turns.length ? turns.flatMap((turn) => turn.activityIds) : state.activityOrder;
-  const calls = ids.flatMap((id) => state.activities[id] ?? []);
-  const checked = new Map<string, Checked[]>();
-  for (const run of allRuns(state).toSorted((a, b) => compareRuns(a.is, b.is)))
-    checked.set(run.is.callId, [...(checked.get(run.is.callId) ?? []), run]);
-  const step = (call: Activity) => stepOf(state, call, checked.get(call.callId) ?? []);
-  const answer = turns.find((turn) => turn.lastMessage?.trim())?.lastMessage?.trim();
-  const helpers = Object.values(state.subagents).flatMap((one): WayHelper[] => {
-    const own = calls.filter((call) => call.agentId === one.id);
-    const mine = events.some((event) => event.id === one.eventId);
-    if (!own.length && !mine) return [];
-    const steps = most(own, LIMITS.steps);
-    const report = one.lastMessage?.trim();
-    return [
-      {
-        is: 'helper',
-        id: one.id,
-        at: one.startedAt,
-        ...((one.description ?? one.agentType) ? { what: one.description ?? one.agentType } : {}),
-        ...(report ? { report: wordsOf(report) } : {}),
-        steps: steps.list.map(step),
-        ...(steps.left ? { more: steps.left } : {}),
-      },
-    ];
-  });
-  const known = new Set(helpers.map(({ id }) => id));
-  const entries: WayEntry[] = [
-    ...saidIn(events, answer),
-    ...helpers,
-    ...calls.filter((call) => !known.has(call.agentId ?? '')).map(step),
-  ].sort((a, b) => a.at.localeCompare(b.at));
-  const shown = most(entries.slice(skip), LIMITS.steps);
-  return { turn: request, entries: shown.list, more: shown.left };
+export function pageOf(state: RunState, now: number, around: Around = {}): SessionPage {
+  const from = read(state, around);
+  let page: SessionPage | undefined;
+  for (const size of SIZES) {
+    page = pageIn(from, now, size);
+    if (bytesOf(JSON.stringify(page)) <= PAGE) break;
+  }
+  return page as SessionPage;
+}
+
+/** What a page left out: the requests before the one with the number `before`, the newest of them. */
+export function moreTurns(state: RunState, before: number, around: Around = {}): PageMore {
+  const from = read(state, around);
+  const older = from.requests.filter(({ n }) => n < before);
+  const take = room(SIZES[0]?.words ?? 0);
+  const turns = older
+    .slice(-TURNS.press)
+    .map((one) => shortened(turnIn(from, one), take, TURNS.short));
+  return { turns, more: older.length - turns.length };
+}
+
+/** The changed files after the first `skip`, which the page has already. */
+export function moreFiles(state: RunState, skip: number, around: Around = {}): PageMore {
+  const from = read(state, around);
+  const [size] = SIZES;
+  const files = size ? listed(from, skip, size) : [];
+  return { files, more: Math.max(0, from.ranked.length - skip - files.length) };
+}
+
+/** One request with all of its words. */
+export function wholeTurn(state: RunState, id: string, around: Around = {}): PageTurn | undefined {
+  const from = read(state, around);
+  const request = from.requests.find((one) => one.id === id);
+  return request && turnIn(from, request);
 }

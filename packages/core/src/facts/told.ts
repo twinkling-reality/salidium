@@ -1,0 +1,140 @@
+import type { Said, StoredEvent, Words } from '@salidium/protocol';
+import { SUPPRESSED } from '../redaction/sensitivePaths.ts';
+import { stripAnsi } from '../verification/parseRunnerOutput.ts';
+
+// What the events of a session hold and its state does not keep, and the marks that a recorder
+// leaves in a text. None of these marks may stand on the page as if somebody had written it.
+
+/** What the events tell beyond the state. The daemon reads them once and then only the new ones. */
+export interface Told {
+  /** Each account with which the agent ended a turn, in their order. The state has only the last. */
+  ends?: Map<string, Said[]>;
+  /** The last words of the agent in a turn, whether it had ended or not. */
+  spoke?: Map<string, Said & { id: string }>;
+  /** Commands that are too long for the state, whole, by the id of their call. */
+  commands?: Map<string, string>;
+  /** The entry that holds a request, or what was added to it, by its words. Only for cut ones. */
+  requests?: Map<string, string>;
+  /** The newest turn, to which an entry without a turn belongs. */
+  turn?: string;
+}
+
+/** The state keeps so many characters of a command. */
+const KEPT = 1_200;
+
+/** The recorder cuts the middle out of a long text and writes how much it was. */
+const HOLE = /\n?… \[(\d+) chars omitted by Salidium\] …\n?/;
+
+/** Recorded words, with their hole as a number instead of a mark in the text. */
+export function wordsOf(text: string, raw?: string): Words {
+  const hole = HOLE.exec(text);
+  if (!hole) return { text };
+  const [mark, n] = hole;
+  return {
+    text: text.slice(0, hole.index) + text.slice(hole.index + mark.length),
+    gap: { at: hole.index, n: Number(n), ...(raw ? { raw } : {}) },
+  };
+}
+
+/** Whether only a part of a command is here. */
+export const isCut = (command: string): boolean => command.endsWith('…') || HOLE.test(command);
+
+/** What stands in a stored text in the place of a password or a key. */
+const SECRET = /\[[A-Z_]+#\d+\]/;
+
+/** Whether a command is here as it was typed. Else it cannot run again. */
+export const isWhole = (command: string): boolean =>
+  !isCut(command) && !command.includes(SUPPRESSED) && !SECRET.test(command);
+
+/** A command to read: three dots stand where the recorder left something out. */
+export const readable = (command: string): string =>
+  command.replace(HOLE, ' … ').replaceAll(SUPPRESSED, '…');
+
+/** What the program of the agent writes in the place of an output while the command goes on. */
+const GOES_ON = /^Command running in background/i;
+export const isOutput = (text: string): boolean => !GOES_ON.test(text);
+
+/** Whether the recorder kept nothing of an output, because of what the command read. */
+export const isWithheld = (output: string | undefined): boolean => output?.trim() === SUPPRESSED;
+
+/** What a program printed, without colours and without the line that its caller put over it. */
+const printed = (output: string) => stripAnsi(output).replace(/^Exit code \d+\s*/, '');
+
+/** The beginning of what was printed, up to the first hole. */
+export const firstPrinted = (output: string): string => printed(output).split(HOLE)[0] ?? '';
+
+/** All of it that is recorded. */
+export const allPrinted = (output: string): Words => wordsOf(printed(output));
+
+/** The end of what was printed, from the last hole on. `cut`: it begins in the middle of a line. */
+export function lastPrinted(output: string, cut: boolean): string {
+  const text = printed(output);
+  const hole = HOLE.exec(text);
+  const after = hole ? text.slice(hole.index + hole[0].length) : text;
+  if (hole && !after.trim()) return text.slice(0, hole.index);
+  const line = after.indexOf('\n') + 1;
+  return cut && !hole && line < 200 ? after.slice(line) : after;
+}
+
+/** The events of some turns. One without a turn belongs to the turn that began last. */
+export function eventsOf(events: readonly StoredEvent[], turns: ReadonlySet<string>) {
+  let turn: string | undefined;
+  return events.filter((event) => {
+    if (event.kind === 'turn.started') turn = event.turnId ?? turn;
+    const own = event.turnId ?? turn;
+    return !turns.size || own === undefined || turns.has(own);
+  });
+}
+
+/**
+ * The same account that came in twice: the program and its record both tell the end, and a long
+ * message is written down in pieces, each with all that was said so far.
+ */
+function isSame(a: Words, b: Words): boolean {
+  const [x = '', y = ''] = [a, b].map(({ text }) => text.replace(/\s+/g, ' ').slice(0, 1_000));
+  return x.startsWith(y) || y.startsWith(x);
+}
+
+/**
+ * Reads events into what is told already. Only the ends of turns, the words of the agent, cut
+ * requests and long commands count. The words of an agent that was stopped are no answer.
+ */
+export function toldIn(events: Iterable<StoredEvent>, told: Told = {}): Told {
+  told.ends ??= new Map();
+  told.spoke ??= new Map();
+  told.commands ??= new Map();
+  told.requests ??= new Map();
+  for (const event of events) {
+    if (event.kind === 'tool.called') {
+      const { input, callId } = event;
+      if (input.kind === 'command' && input.command.length > KEPT)
+        told.commands.set(callId, input.command);
+    }
+    if (event.agentId) continue;
+    if (event.kind === 'turn.started') {
+      told.turn = event.turnId ?? told.turn;
+      const asked = event.prompt.trim();
+      if (HOLE.test(asked)) told.requests.set(asked, event.id);
+    }
+    const turn = event.turnId ?? told.turn ?? '';
+    const said = { at: event.ts };
+    if (event.kind === 'agent.message' && event.text.trim()) {
+      const last = told.spoke.get(turn);
+      if (!last || last.at <= event.ts)
+        told.spoke.set(turn, { ...said, id: event.id, ...wordsOf(event.text.trim(), event.id) });
+    }
+    if (event.kind !== 'turn.ended' || event.outcome !== 'completed') continue;
+    const text = event.lastMessage?.trim();
+    if (!text) continue;
+    const words = wordsOf(text, event.id);
+    const ends = told.ends.get(turn) ?? [];
+    const before = ends.find((one) => isSame(one, words));
+    if (!before) ends.push({ ...said, ...words });
+    else if (before.text.length < words.text.length) Object.assign(before, words);
+    told.ends.set(
+      turn,
+      ends.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)),
+    );
+  }
+  return told;
+}

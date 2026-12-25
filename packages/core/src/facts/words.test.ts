@@ -176,6 +176,7 @@ const WITHOUT_A_PLACE: Array<keyof Say> = [
   'andMore',
   'document',
   'line',
+  'atLine',
   'batch',
   'help',
   'group',
@@ -208,11 +209,11 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
       talk: 'You asked on 23 December, 17:02',
     },
   },
-  added: { long: 'You added at 09:20', requests: 'You added at 16:33' },
+  added: { long: 'You added at 09:20', requests: 'You added at 16:53' },
   noRequest: { blank: 'No request is recorded.', named: 'No request is recorded.' },
   nth: {
     newRequest: ['request 1 of 2', 'request 2 of 2'],
-    requests: [3, 4, 5, 6, 7, 8].map((n) => `request ${n} of 8`),
+    requests: Array.from({ length: 20 }, (_, n) => `request ${n + 3} of 22`),
   },
   answered: {
     not: ['permission', 'question', 'atWork', 'atWorkLater', 'stopped', 'error', 'silent', 'blank'],
@@ -245,7 +246,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
     stopped: 'You stopped the agent at 12:14.',
     error: 'The agent stopped with an error at 12:32.',
     silent: 'The last recorded activity was at 12:04.',
-    blank: 'The last recorded activity was on 22 December, 08:00.',
+    blank: 'The last recorded activity was at 08:00.',
     // The last entry of the session says nothing about an earlier request.
     requests: 'You stopped the agent at 15:52.',
   },
@@ -290,7 +291,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
     on: {
       passed: 'Last run',
       failed: 'Last run of each of these 2 commands',
-      long: 'Last run of each of these 53 commands',
+      long: 'Last run of each of these 45 commands',
     },
   },
   result: {
@@ -324,7 +325,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   conflict: { odd: 'The records of this run contradict each other.' },
   sum: { odd: 'Combined numbers of 3 runs.' },
   partly: { odd: 'The recorded output is incomplete, so these numbers are not the final result.' },
-  broke: { odd: 'The command itself exited with an error.' },
+  broke: { odd: 'The command itself reported an error.' },
   place: {
     odd: [
       'Run in the folder “tools”.',
@@ -340,8 +341,8 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
       'No tests ran.',
       'The run exceeded its time limit.',
       'The run was interrupted before it finished.',
-      'The check did not start. Its script or program was not found.',
       'The output was not kept, because the command read a file that can hold credentials.',
+      'The check did not start. Its script or program was not found.',
     ],
     odd: 'Salidium could not determine the result of this run, go test ./... at 08:53. The results above are not affected.',
     withheld: 'The output was not kept, because the command read a file that can hold credentials.',
@@ -349,14 +350,13 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   whyShort: {
     whichFailed:
       'A program that the command needs was not found. The result of the check is not known.',
-    atWork: 'Running since 15:57.',
-    silent: 'Started at 12:04. No completion is recorded.',
     blind: [
       'The output was not kept, because the command read a file that can hold credentials.',
       'The check did not start. Its script or program was not found.',
       'The run was interrupted before it finished.',
       'The run exceeded its time limit.',
       'No tests ran.',
+      ...Array(2).fill('The run exceeded its time limit.'),
       'Salidium could not determine the result.',
     ],
     odd: 'Salidium could not determine the result.',
@@ -398,7 +398,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   after: {
     changedAfter: 'Changed after this run',
     atWorkLater: 'Changed after this run',
-    long: 'Changed after this run',
+    long: 'Changed after these runs',
   },
   gone: { changedAfter: 'Deleted after this run' },
   perhaps: {
@@ -406,9 +406,12 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
       'Referenced by a later command. Whether it was changed is not recorded.',
       'Referenced by commands. Whether it was changed is not recorded.',
     ],
+    noCheck: 'Referenced by commands. Whether it was changed is not recorded.',
   },
   wrote: {
     changedAfter: ['Executed later and may have modified files.', 'May have modified files.'],
+    whichFailed: 'May have modified files.',
+    noCheck: 'May have modified files.',
     numbers: 'May have modified files.',
   },
   other: {
@@ -481,11 +484,13 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
       'openCode',
       'withheld',
     ],
-    on: { passed: '+6 −1 lines', changedAfter: '+4 −45 lines', questions: '+1 lines' },
+    on: { passed: '+6 −1 lines', changedAfter: '+9 −48 lines', questions: '+1 lines' },
   },
   maybe: {
     changedAfter: '1 command may have modified more files.',
-    numbers: 'At least 2 commands may have modified more files.',
+    whichFailed: '1 command may have modified more files.',
+    noCheck: '1 command may have modified more files.',
+    numbers: '3 commands may have modified more files.',
   },
   branch: { not: ['openCode'], on: { passed: 'Branch main.' } },
   commits: {
@@ -514,6 +519,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
     changedAfter: 'Commit 9be01d4, 11:15.',
     newRequest: 'Commit 4f2c1ab, 09:52.',
     requests: 'Commit c07a9e2, 13:04.',
+    numbers: ['A commit, 11:41.', 'A commit, 11:42.'],
     heard: 'Commit 4f2c1ab, 09:52.',
     looking: 'Commit 4f2c1ab, 09:52.',
     askFailed: 'Commit 4f2c1ab, 09:52.',
@@ -524,7 +530,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
     requests: '1 file changed after this commit.',
   },
   pushed: { numbers: 'Pushed at 11:43.' },
-  hole: { named: 'You paused recording: 24 December, 11:46 to 11:55.' },
+  hole: { named: 'You paused recording: 11:46 to 11:55.' },
   plan: {
     atWork:
       'The agent marked 2 of the 5 steps in its plan as complete. Not marked: “Split the check”, “Split the writing” and “Run it once”.',
@@ -595,9 +601,9 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   older: { requests: '2 earlier requests' },
   answer: { newRequest: 'Full answer, 43 words', requests: 'Full answer, 26 words' },
   late: {
-    changedAfter: Array(3).fill('Changed after the last run of vitest'),
+    changedAfter: Array(3).fill('Changed after the last vitest run'),
     atWorkLater: 'Changed after the last run of npm test',
-    long: Array(24).fill('Changed after the last run of npm test'),
+    long: Array(300).fill('Changed after the last run of npm test'),
   },
   earlier: { changedAfter: 'Changed before that run', atWorkLater: 'Changed before that run' },
   yours: { numbers: 'You had edited this file before the agent changed it.' },
@@ -617,7 +623,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
     noCheck: 'changed lines not recorded',
     openCode: 'changed lines not recorded',
     numbers: Array(5).fill('changed lines not recorded'),
-    long: Array(24).fill('changed lines not recorded'),
+    long: Array(300).fill('changed lines not recorded'),
     requests: 'changed lines not recorded',
     withheld: 'changed lines not recorded',
     named: 'changed lines not recorded',
@@ -647,8 +653,10 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   how: {
     failed: 'failed',
     permission: 'no completion recorded',
+    question: 'no completion recorded',
     atWork: 'running',
-    blind: Array(6).fill('failed'),
+    silent: 'no completion recorded',
+    blind: Array(4).fill('failed'),
     whichFailed: ['failed', 'failed'],
     odd: 'failed',
     long: ['not permitted', 'not applied', 'failed'],
@@ -656,11 +664,8 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   },
   helper: { long: ['Subagent: Find every use of the old client', 'Subagent'] },
   noReport: { long: 'no report is recorded' },
-  cutReport: { long: 'Only the beginning of this report is recorded.' },
-  printed: {
-    failed: 'the first 51 of 1,153 characters',
-    long: 'the first 19 of 48,210 characters',
-  },
+  cutReport: { long: 'Only a part of this report is recorded.' },
+  printed: { long: 'the first 44 of 48,210 characters' },
   writing: {
     not: names.filter(
       (name) =>
@@ -702,11 +707,11 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
     blank: 'The last recorded activity was at 08:00.',
   },
   changedAfter: {
-    changedAfter: 'stripe.ts, charge.ts and 1 more changed after the last run of vitest',
+    changedAfter: 'stripe.ts, charge.ts and 1 more changed after the last vitest run',
     atWorkLater: 'check.ts changed after the last run of npm test',
-    long: 'part-01.ts, part-02.ts and 322 more changed after the last run of npm test',
+    long: 'part-001.ts, part-002.ts and 322 more changed after the last run of npm test',
   },
-  latest: { newRequest: '2 requests, most recently:', requests: '8 requests, most recently:' },
+  latest: { newRequest: '2 requests, most recently:', requests: '22 requests, most recently:' },
   ends: {
     talk: 'The answer ends with “Still open” (2 points)',
     numbers: 'The answer ends with “Open points” (1 point)',
@@ -935,6 +940,27 @@ describe('what was done', () => {
     );
   });
 
+  it('calls a tool that may have written files no command', () => {
+    const files = examplePages.numbers.page.files;
+    const wrote = [{ what: 'github: create_file', times: 1, tool: true as const }];
+    expect(say.maybe({ ...files, wrote })).toBe('1 step may have modified more files.');
+    const many = { ...files, wrote: [...wrote, { what: 'make', times: 2 }] };
+    expect(say.maybe({ ...many, wroteMore: true })).toBe(
+      'At least 3 steps may have modified more files.',
+    );
+  });
+
+  it('counts the characters of an output that has a hole', () => {
+    const [entry] = examplePages.passed.ways[0]?.entries.filter((one) => one.is === 'step') ?? [];
+    const step = { ...(entry as WayStep), printed: { text: 'abcd', of: 1_204 } };
+    expect(say.printed(step)).toBe('the first 4 of 1,204 characters');
+    const gap = { at: 2, n: 1_200 };
+    expect(say.printed({ ...step, printed: { ...step.printed, gap } })).toBe(
+      '4 of 1,204 characters',
+    );
+    expect(say.printed({ ...step, printed: { text: 'abcd', of: 4 } })).toBeUndefined();
+  });
+
   it('puts files of one command together from four on', () => {
     expect([say.batch(3), say.batch(4)]).toEqual([undefined, '4 files, changed by one command']);
   });
@@ -1015,6 +1041,8 @@ describe('small texts', () => {
     ]);
     expect([say.goesOn(0), say.goesOn(2)]).toEqual([undefined, 'The answer continues']);
     expect([say.line('before'), say.line('now')]).toEqual(['before', 'now']);
+    const hunk = { oldStart: 40, oldLines: 2, newStart: 42, newLines: 2, lines: [] };
+    expect(say.atLine(hunk)).toBe('line 42');
   });
 
   it('tells how to read the page, and of the underlined names only where there are some', () => {

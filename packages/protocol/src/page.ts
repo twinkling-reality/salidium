@@ -72,7 +72,7 @@ export interface ShortRun {
   why?: Why;
   /** With 'open': when it began. */
   since?: string;
-  /** Only the beginning of the command is recorded, so it cannot be run again from here. */
+  /** The command is not here to its end, or was not kept whole, so it cannot be run again from here. */
   half?: true;
   /** The check of a tool. `command` is its name and no command line. */
   tool?: true;
@@ -114,9 +114,12 @@ export interface OtherChange {
 
 /** A command that may have written files that nobody listed. */
 export interface Wrote {
+  /** The name of its program, as `npm run build`, or how the command begins. */
   what: string;
   times: number;
   step?: string;
+  /** It is the name of a tool and no command. */
+  tool?: true;
 }
 
 /** What came after a run. */
@@ -204,7 +207,7 @@ export interface ChangedFile {
   yours?: true;
   /** It holds credentials, so its lines were never kept. */
   withheld?: true;
-  /** The lines of the last change. Absent: not recorded. `left`: so many pieces come on a press. */
+  /** The lines of the last change. Absent: not recorded. `left`: at least so many pieces come on a press. */
   hunks?: Hunk[];
   left?: number;
 }
@@ -379,7 +382,8 @@ export interface WayStep {
   runs: ShortRun[];
   files: number;
   commit?: { sha?: string };
-  printed?: { text: string; of: number; withheld?: true };
+  /** `of`: so many characters were printed. */
+  printed?: Words & { of: number; withheld?: true };
 }
 
 /** Another agent that did a part of the work, with its report and its steps. */

@@ -1,7 +1,9 @@
 import type {
   After,
   ChangedFile,
+  Counts,
   Facts,
+  FileChange,
   FileSum,
   OtherChange,
   Run,
@@ -9,44 +11,42 @@ import type {
   Why,
   Wrote,
 } from '@salidium/protocol';
+import { unseenChanges } from '../projections/unseenChanges.ts';
 import { isSensitivePath } from '../redaction/sensitivePaths.ts';
-import { groupOf } from '../state/fileGroups.ts';
-import type { FileState, RunState, Verification } from '../state/runState.ts';
-import { plannedChecks } from '../verification/classifyCommand.ts';
+import { groupOf, scratchFiles } from '../state/fileGroups.ts';
+import type {
+  Activity,
+  FileState,
+  RunState,
+  UnreadChange,
+  Verification,
+} from '../state/runState.ts';
+import { type PlannedCheck, plannedChecks } from '../verification/classifyCommand.ts';
+import { isWithinFolder, pathBelow } from '../verification/folders.ts';
 import { beganAfter, closes, compareRuns } from '../verification/judgeRuns.ts';
-import { judgeSession } from '../verification/judgeSession.ts';
+import { essenceOf } from '../verification/sameCheck.ts';
+import { cut } from './answerText.ts';
+import { lessOf, most } from './size.ts';
+import { isCut, isWhole, isWithheld, lastPrinted, readable, type Told } from './told.ts';
 
-// What the judges of today say, in the shape of the page. This file goes when they do. It decides
-// nothing about a command itself: where today's judges do not know something, it stays unsaid.
+// What the judges of today say, in the shape of the page. This file goes when they do. It judges no
+// command itself: where today's judges do not know something, it stays unsaid.
 
 /** What only the daemon knows about a session. */
-export interface Around {
+export interface Around extends Told {
   /** Times in which the person had paused Salidium. */
   pauses?: Facts['pauses'];
   /** Files that other sessions changed in the same folder. */
   others?: OtherChange[];
 }
 
-/** So many entries of a list are in a page. The rest is counted. */
-export const MOST = 50;
-const RUNS = 40;
-
-/** The first entries of a list, and how many were left out. */
-export const most = <T>(list: readonly T[], n = MOST) => ({
-  list: list.slice(0, n),
-  left: Math.max(0, list.length - n),
-});
-/** The numbers of what was left out, without the lists that are whole. */
-export function lessOf<List extends string>(left: Record<List, number>) {
-  const some = Object.entries<number>(left).filter(([, n]) => n > 0);
-  return some.length ? { less: Object.fromEntries(some) as Partial<Record<List, number>> } : {};
-}
-
 export const pathIn = ({ cwd }: Pick<RunState, 'cwd'>, path: string): string =>
-  cwd && path.startsWith(`${cwd}/`) ? path.slice(cwd.length + 1) : path;
-const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1);
-/** The recorder keeps the beginning of a long command and puts this sign behind it. */
-const isCut = (command: string) => command.endsWith('…');
+  cwd && isWithinFolder(cwd, path) ? pathBelow(cwd, path) : path;
+export const nameOf = (path: string): string => path.split(/[\\/]/).findLast(Boolean) ?? path;
+/** Earlier first. Times are texts of one form, so they compare as such. */
+export const byTime = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+// ---- Runs
 
 const WHY: Array<[caveat: string, why: Why]> = [
   ['still-running', 'open'],
@@ -59,159 +59,417 @@ const WHY: Array<[caveat: string, why: Why]> = [
   ['not-finished', 'broken'],
 ];
 
-/** A run as the page shows it, with the record from which it was made. */
+/** A run of a check, with how it ended. `why`: no result is known, and no numbers were printed. */
 export interface Checked {
   is: Verification;
-  run: Omit<Run, 'after' | 'late'>;
+  end: ShortRun['end'];
+  counts?: Counts;
+  why?: Why;
 }
 
-function checkedBy(state: RunState) {
-  const of = new Map<string, number>();
-  for (const { callId } of state.verifications) of.set(callId, (of.get(callId) ?? 0) + 1);
-  return (is: Verification): Checked => {
-    const call = state.activities[is.callId];
-    const whole = call?.input.kind === 'command' ? call.input.command : is.command;
-    const check = is.check ?? is.command;
-    const counts = Object.fromEntries(
-      (['passed', 'failed', 'skipped'] as const).flatMap((kind) =>
-        is.counts?.[kind] ? [[kind, is.counts[kind]]] : [],
-      ),
-    );
-    const numbers = Object.keys(counts).length > 0;
+/** Whether nothing of what a call printed was kept. */
+function keptNothing(call: Activity | undefined): boolean {
+  const { errorExcerpt, result } = call ?? {};
+  if (result?.kind === 'command') return isWithheld(result.outputExcerpt);
+  return isWithheld(result?.kind === 'generic' ? result.excerpt : errorExcerpt);
+}
+
+export function allRuns({ verifications, activities }: RunState): Checked[] {
+  return verifications.map((is) => {
+    const kinds = (['passed', 'failed', 'skipped'] as const).filter((kind) => is.counts?.[kind]);
+    const counts = Object.fromEntries(kinds.map((kind) => [kind, is.counts?.[kind]])) as Counts;
     const end = is.outcome === 'unknown' ? 'unknown' : is.outcome === 'fail' ? 'failed' : 'passed';
-    const why = WHY.find(([caveat]) => is.caveats.includes(caveat))?.[1] ?? 'unread';
-    const where =
-      is.folder === null
-        ? { name: '', inside: false }
-        : is.folder && is.folder !== state.cwd
-          ? is.folder.startsWith(`${state.cwd}/`)
-            ? { name: pathIn(state, is.folder), inside: true }
-            : { name: nameOf(is.folder), inside: false }
-          : undefined;
-    const raw = call?.eventIds.at(-1);
+    // Two records that contradict each other leave no result, and nothing broke the run off.
+    const known = is.caveats.includes('source-conflict')
+      ? 'unread'
+      : WHY.find(([caveat]) => is.caveats.includes(caveat))?.[1];
+    const why = known ?? (keptNothing(activities[is.callId]) ? 'withheld' : 'unread');
     return {
       is,
-      run: {
-        check,
-        // Of several checks in one command each has its own name. One alone stands as it was typed.
-        command: (of.get(is.callId) ?? 0) > 1 ? check : whole,
-        at: is.at,
-        end,
-        ...(numbers ? { counts } : {}),
-        ...(is.outcome === 'fail' && is.caveats.includes('failure-not-attributed')
-          ? { among: (is.others ?? []).flatMap((one) => one.check ?? []) }
-          : {}),
-        ...(end === 'unknown' && !numbers ? { why } : {}),
-        ...(end === 'unknown' && why === 'open' ? { since: is.startedAt ?? is.at } : {}),
-        ...(isCut(whole) ? { half: true as const } : {}),
-        ...(is.method === 'design' ? { tool: true as const } : {}),
-        step: is.callId,
-        ...(raw ? { raw } : {}),
-        ...(is.outcome === 'partial' ? { broke: true as const } : {}),
-        ...(is.caveats.includes('source-conflict') ? { conflict: true as const } : {}),
-        ...(is.scope === 'partial' ? { part: true as const } : {}),
-        ...(where ? { where } : {}),
-        ...(is.outcome === 'fail' && is.failureExcerpt
-          ? { printed: { text: is.failureExcerpt, more: whole.trim() !== check } }
-          : {}),
-      },
+      end,
+      ...(kinds.length ? { counts } : {}),
+      ...(end === 'unknown' && !kinds.length ? { why } : {}),
     };
-  };
-}
-
-export const allRuns = (state: RunState): Checked[] => state.verifications.map(checkedBy(state));
-
-/** Whether a later run is another try of an earlier one, whatever came out of it. */
-const repeats = (later: Checked, earlier: Checked) =>
-  closes({ ...later.is, outcome: 'pass' }, earlier.is);
-
-/** The newest run of each check: those that no later one repeats. Newest first. */
-function newestOfEach(runs: readonly Checked[]): Checked[] {
-  const kept: Checked[] = [];
-  for (const one of runs.toSorted((a, b) => compareRuns(b.is, a.is)))
-    if (!kept.some((later) => repeats(later, one))) kept.push(one);
-  return kept;
-}
-
-const rank = ({ run, is }: Checked) =>
-  (run.end === 'failed' ? 0 : 2) + (is.method === 'test' ? 0 : 1);
-
-/**
- * The last run of each check: failed ones first, tests before the rest, then the newest. Later tries
- * without a result stand at the run that they repeat. A run without a result stands alone only when
- * no other run of its check has one.
- */
-export function lastRuns(runs: readonly Checked[]): Array<Checked & { last: Checked }> {
-  const ended = runs.filter(({ run }) => run.why !== 'open');
-  const known = newestOfEach(ended.filter(({ run }) => !run.why));
-  const lost = ended.filter(({ run }) => run.why).toSorted((a, b) => compareRuns(a.is, b.is));
-  const tries = new Map<Checked, Checked[]>();
-  const alone: Checked[] = [];
-  for (const one of lost) {
-    const repeated = known.filter((run) => repeats(one, run));
-    for (const run of repeated) tries.set(run, [...(tries.get(run) ?? []), one]);
-    if (!repeated.length && !known.some((run) => repeats(run, one))) alone.push(one);
-  }
-  const order = (a: Checked, b: Checked) =>
-    rank(a) - rank(b) ||
-    (a.is.callId === b.is.callId ? (a.is.place ?? 0) - (b.is.place ?? 0) : compareRuns(b.is, a.is));
-  return [...known.sort(order), ...newestOfEach(alone).sort(order)].map((one) => {
-    const list = tries.get(one) ?? [];
-    const last = list.at(-1);
-    const why = last?.run.why;
-    return last && why
-      ? { ...one, last, run: { ...one.run, again: { times: list.length, at: last.run.at, why } } }
-      : { ...one, last: one };
   });
 }
 
-export function short({ check, command, at, end, counts, among, why, since, half, tool }: Run) {
-  const all: ShortRun = { check, command, at, end, counts, among, why, since, half, tool };
-  return JSON.parse(JSON.stringify(all)) as ShortRun;
+/** The judge joins the names of runs that he cannot tell apart. */
+const partsOf = ({ check, command }: Verification) => (check ?? command).split(' + ');
+/** What a check is called on the page. Some name a hundred files. */
+const named = (check: string) => cut(check, 200);
+const nameOfRun = ({ is }: Checked) => named(is.check ?? is.command);
+
+/** A command as far as it is recorded: from its event when it is too long for the state. */
+export function commandOf({ input, callId }: Activity, { commands }: Told): string | undefined {
+  if (input.kind !== 'command') return undefined;
+  return input.command.endsWith('…') ? (commands?.get(callId) ?? input.command) : input.command;
 }
 
-/** Files that this session changed for sure, and those of which only the words of a command tell. */
-export function changedFiles(state: RunState) {
-  const { scratch } = judgeSession(state);
-  const root = state.worktree?.root ?? state.repoRoot ?? state.cwd;
-  const inside = ({ path }: FileState) => !path.startsWith('/') || path.startsWith(`${root}/`);
-  const all = Object.values(state.files).sort((a, b) => b.lastChangeSeq - a.lastChangeSeq);
-  const kept = all.filter((file) => inside(file) && !scratch.has(file.path));
-  const beyond = all.filter((file) => !inside(file) && !file.inferred);
+/** The checks of a run in its command, where the judge finds them. */
+function placesOf(state: RunState, { is }: Checked, around: Told) {
+  const call = state.activities[is.callId];
+  const whole = call && commandOf(call, around);
+  if (call?.input.kind !== 'command' || whole === undefined) return undefined;
+  const all = call.reading?.checks ?? plannedChecks(whole, call.input.cwd ?? state.cwd, true);
+  const last = all.find(({ place }) => place === is.place);
+  const parts = partsOf(is);
+  const own = all.filter(
+    (one) =>
+      last && one.place <= last.place && one.method === last.method && parts.includes(one.check),
+  );
+  return { whole, all, own };
+}
+
+/**
+ * The piece of a command that holds a run, as it was typed. The judge says where a check begins and
+ * names it without its wrappers, so the piece goes on to the last of his words. He has to find the
+ * same checks in the piece alone, else the whole command stands there.
+ */
+function pieceOf({ whole, own }: { whole: string; own: readonly PlannedCheck[] }): string {
+  const [first, last] = [own[0], own.at(-1)];
+  if (!first || !last) return whole;
+  let end = last.place;
+  for (const word of last.check.split(/\s+/)) {
+    const at = whole.indexOf(word, end);
+    if (at < 0) return whole;
+    end = at + word.length;
+  }
+  // A name between quotes loses them, and the one behind it belongs to the piece.
+  const quote = whole[end];
+  if (quote === '"' || quote === "'")
+    if (whole.slice(last.place, end).split(quote).length % 2 === 0) end += 1;
+  const piece = whole.slice(first.place, end);
+  const found = plannedChecks(piece, undefined, true);
+  const isSame =
+    found.length === own.length && own.every((one, at) => one.check === found[at]?.check);
+  return isSame ? piece : whole;
+}
+
+/** The other checks of a failed command, when the record does not say which one failed. */
+const amongOf = ({ is }: Checked): string[] | undefined =>
+  is.outcome === 'fail' && is.caveats.includes('failure-not-attributed')
+    ? (is.others ?? []).flatMap(({ check }) => (check ? [named(check)] : []))
+    : undefined;
+
+/** So many characters of a command stand at a step, at an earlier request and in a row. */
+const SHORT = 300;
+
+/** A command to show and to run again. `half`: it is not here to its end, or not as it was. */
+const shownCommand = (command: string, longest: number): Pick<ShortRun, 'command' | 'half'> => {
+  const text = readable(command);
+  const isLong = text.length > longest;
   return {
-    sure: kept.filter((file) => !file.inferred),
+    command: isLong ? `${text.slice(0, longest)}…` : text,
+    ...(isLong || !isWhole(command) ? { half: true } : {}),
+  };
+};
+
+export function shortRun(
+  state: RunState,
+  one: Checked,
+  around: Told,
+  longest: number = SHORT,
+): ShortRun {
+  const { is, end, counts, why } = one;
+  const places = placesOf(state, one, around);
+  const among = amongOf(one);
+  // Where another step of the command may have failed, all of it has to run again.
+  const isShared = among || why === 'missing';
+  const command = isShared ? places?.whole : places && pieceOf(places);
+  return {
+    check: nameOfRun(one),
+    ...shownCommand(command ?? is.command, longest),
+    at: is.at,
+    end,
+    ...(counts ? { counts } : {}),
+    ...(among ? { among } : {}),
+    ...(why ? { why } : {}),
+    ...(why === 'open' ? { since: is.startedAt ?? is.at } : {}),
+    ...(is.method === 'design' ? { tool: true } : {}),
+  };
+}
+
+/** Where a run took place, when that was not the folder of the session. */
+function whereOf({ cwd }: RunState, { folder }: Verification): Pick<Run, 'where'> {
+  if (folder === undefined || folder === cwd) return {};
+  if (folder === null) return { where: { name: '', inside: false } };
+  if (!cwd || !isWithinFolder(cwd, folder))
+    return { where: { name: nameOf(folder), inside: false } };
+  const name = pathBelow(cwd, folder);
+  return name ? { where: { name, inside: true } } : {};
+}
+
+/** What a failed run printed: the last 800 characters, which is what the judge keeps. */
+function printedBy(state: RunState, one: Checked, around: Told): Pick<Run, 'printed'> {
+  const { is } = one;
+  if (is.outcome !== 'fail') return {};
+  const { own = [], all = [], whole = '' } = placesOf(state, one, around) ?? {};
+  const later = own.at(-1)?.hiddenBy;
+  const more =
+    !own.length ||
+    isCut(whole) ||
+    all.length > own.length ||
+    Boolean(own[0]?.afterOtherWork) ||
+    (later !== undefined && later !== 'pipe' && later !== 'negation');
+  if (keptNothing(state.activities[is.callId]))
+    return { printed: { text: '', more, withheld: true } };
+  const text = lastPrinted(is.failureExcerpt ?? '', (is.failureExcerpt?.length ?? 0) >= 800);
+  return text.trim() ? { printed: { text, more: is.method !== 'design' && more } } : {};
+}
+
+function wholeRun(
+  state: RunState,
+  one: Checked,
+  around: Told,
+  longest: number,
+): Omit<Run, 'after' | 'late'> {
+  const { is } = one;
+  const raw = state.activities[is.callId]?.eventIds.at(-1);
+  return {
+    ...shortRun(state, one, around, longest),
+    step: is.callId,
+    ...(raw ? { raw } : {}),
+    ...(is.outcome === 'partial' ? { broke: true } : {}),
+    ...(is.caveats.includes('source-conflict') ? { conflict: true } : {}),
+    // Of a run without a result nobody knows what it covered.
+    ...(is.scope === 'partial' && is.method === 'test' && !one.why ? { part: true } : {}),
+    ...whereOf(state, is),
+    ...printedBy(state, one, around),
+  };
+}
+
+/** Whether a later run is another try of one check of an earlier one, whatever came out of it. */
+const triesAgain = ({ is: later }: Checked, { is: earlier }: Checked, check: string) =>
+  partsOf(later).some((part) =>
+    closes({ ...later, check: part, outcome: 'pass' }, { ...earlier, check }),
+  );
+
+/** Runs by what can be compared with them, because comparing all with all holds everything else up. */
+class Known {
+  readonly #same = new Map<string, Checked[]>();
+  readonly #whole: Checked[] = [];
+
+  constructor(runs: readonly Checked[] = []) {
+    for (const run of runs) this.add(run);
+  }
+
+  add(run: Checked): void {
+    const { is } = run;
+    for (const check of partsOf(is)) {
+      const key = essenceOf({ method: is.method, check });
+      this.#same.set(key, [...(this.#same.get(key) ?? []), run]);
+    }
+    if (is.scope !== 'partial') this.#whole.push(run);
+  }
+
+  /** Whether each check of this run ran again later. */
+  repeat(run: Checked): boolean {
+    const { is } = run;
+    return partsOf(is).every((check) => {
+      const same = this.#same.get(essenceOf({ method: is.method, check })) ?? [];
+      return [...same, ...this.#whole].some((later) => triesAgain(later, run, check));
+    });
+  }
+}
+
+/** Of runs in their order, the newest first, those that no later one repeats. */
+function lastOfEach(runs: readonly Checked[]): Checked[] {
+  const known = new Known();
+  return runs.filter((run) => {
+    if (known.repeat(run)) return false;
+    known.add(run);
+    return true;
+  });
+}
+
+/** Failed ones first. Where a step that is no check may have failed instead, that says less. */
+const rank = (run: Checked) =>
+  (run.end !== 'failed' ? 4 : amongOf(run)?.length === 0 ? 2 : 0) +
+  (run.is.method === 'test' ? 0 : 1);
+/** Then tests before the rest, then the newest, and in one command as they ran. */
+const inOrder = (a: Checked, b: Checked) =>
+  rank(a) - rank(b) ||
+  (a.is.callId === b.is.callId ? (a.is.place ?? 0) - (b.is.place ?? 0) : compareRuns(b.is, a.is));
+const newestFirst = (a: Checked, b: Checked) => compareRuns(b.is, a.is);
+
+/** The last run of a check, and its later tries without a result, the newest first. */
+export interface LastRun {
+  run: Checked;
+  tries: Checked[];
+}
+
+/**
+ * The last run of each check. Later tries without a result stand at the run that they repeat, and for
+ * themselves only when no run of their check has a result. One that is still open is no run yet.
+ */
+export function lastRuns(runs: readonly Checked[]): LastRun[] {
+  const newest = runs.toSorted(newestFirst);
+  const known = lastOfEach(newest.filter(({ why }) => !why));
+  const all = new Known(known);
+  const tries = new Map<Checked, Checked[]>();
+  const alone: Checked[] = [];
+  const alike = new Map<string, Checked[]>();
+  for (const run of newest) {
+    const { is, why } = run;
+    if (!why || why === 'open') continue;
+    const key = [is.check ?? is.command, is.folder, is.method, is.scope].join('\0');
+    alike.set(key, [...(alike.get(key) ?? []), run]);
+  }
+  for (const list of alike.values()) {
+    const [last] = list;
+    if (!last) continue;
+    const before = known.filter((run) =>
+      partsOf(run.is).every((check) => triesAgain(last, run, check)),
+    );
+    for (const run of before) {
+      const later = list.filter((one) => compareRuns(one.is, run.is) > 0);
+      tries.set(run, [...(tries.get(run) ?? []), ...later]);
+    }
+    if (!before.length && !all.repeat(last)) alone.push(last);
+  }
+  return [...known.sort(inOrder), ...lastOfEach(alone.sort(newestFirst)).sort(inOrder)].map(
+    (run) => ({ run, tries: (tries.get(run) ?? []).sort(newestFirst) }),
+  );
+}
+
+/** Checks that began and have no end in the record, the newest first. */
+function startedChecks(state: RunState, runs: readonly Checked[]): Facts['started'] {
+  const known = new Set(runs.map(({ is }) => is.callId));
+  const open = runs.flatMap((run) =>
+    run.why === 'open'
+      ? [{ label: nameOfRun(run), at: run.is.startedAt ?? run.is.at, step: run.is.callId }]
+      : [],
+  );
+  const calls = Object.values(state.activities).flatMap((call) => {
+    const { callId, input, endedAt, status, result, startedAt, reading } = call;
+    if (input.kind !== 'command' || known.has(callId) || callId === state.waiting?.callId)
+      return [];
+    if (endedAt && !(status === 'unknown' && !result)) return [];
+    const checks = reading?.checks ?? plannedChecks(input.command, input.cwd ?? state.cwd);
+    const label = checks.find((check) => !check.script)?.check;
+    return label ? [{ label: named(label), at: startedAt, step: callId }] : [];
+  });
+  return [...open, ...calls].sort((a, b) => byTime(b.at, a.at));
+}
+
+// ---- Files
+
+/** What a session changed, for sure and perhaps. */
+export interface Work {
+  /** Files of the project, in the order in which they changed first. */
+  sure: FileState[];
+  /** Of these only the words of a command tell. */
+  perhaps: FileState[];
+  /** Changed outside of the project, `scratch` of them in folders for temporary files. */
+  beyond: { files: number; scratch: number; paths: string[] };
+  /** Commands and tools that may have written more. With a path: that file. */
+  unread: Array<
+    Pick<UnreadChange, 'what' | 'callId' | 'path' | 'place' | 'at' | 'seq'> & { tool?: true }
+  >;
+}
+
+export function workOf(state: RunState): Work {
+  const scratch = scratchFiles(state);
+  const root = state.worktree?.root ?? state.repoRoot ?? state.cwd;
+  const isInside = ({ path }: FileState) =>
+    !root || isWithinFolder(root, path) || !/^(?:[\\/]|[A-Za-z]:)/.test(path);
+  const all = Object.values(state.files).sort((a, b) => byTime(a.firstChangedAt, b.firstChangedAt));
+  const kept = all.filter((file) => isInside(file) && !scratch.has(file.path));
+  const sure = kept.filter((file) => !file.inferred);
+  const beyond = all.filter((file) => !isInside(file) && !file.inferred);
+  const unread = state.unreadChanges ?? [];
+  const known = new Set(unread.map(({ callId }) => callId));
+  // That no code changed is said of all that ran, so there each command counts that may write.
+  const noCode = sure.every((file) => kindOf(state, file) === 'text');
+  const unseen = unseenChanges(state).flatMap(({ what, callId, tool }) => {
+    const call = state.activities[callId];
+    if (!call || known.has(callId) || !(tool || noCode)) return [];
+    const [at, seq] = [call.endedAt ?? call.startedAt, call.seqCompleted ?? call.seqCalled];
+    return [{ what, callId, at, seq, place: 0, ...(tool ? { tool } : {}) }];
+  });
+  return {
+    sure,
     perhaps: kept.filter((file) => file.inferred),
     beyond: {
       files: beyond.length,
       scratch: beyond.filter((file) => scratch.has(file.path)).length,
       paths: beyond.map((file) => file.path),
     },
+    unread: [...unread, ...unseen],
   };
 }
-type Changed = ReturnType<typeof changedFiles>;
 
-export function sumOf(files: readonly FileState[], perhaps: number): FileSum {
-  const total = (of: (file: FileState) => number) => files.reduce((sum, one) => sum + of(one), 0);
+const isFloor = (file: FileState) => Boolean(file.linesUnknown || file.linesRemovedUnknown);
+/** Of a file that is new here the lines count as it stands now, of others those of each change. */
+export const linesOf = (file: FileState) => ({
+  ...(file.made && !file.gone && !isFloor(file)
+    ? { added: Math.max(0, file.linesAdded - file.linesRemoved), removed: 0 }
+    : { added: file.linesAdded, removed: file.linesRemoved }),
+  ...(isFloor(file) ? { least: true as const } : {}),
+});
+
+export function sumOf(
+  files: ReadonlyArray<{
+    made?: boolean;
+    gone?: boolean;
+    added: number;
+    removed: number;
+    least?: true;
+  }>,
+  perhaps: number,
+): FileSum {
   return {
     files: files.length,
-    made: total((one) => (one.made && !one.gone ? 1 : 0)),
-    gone: total((one) => (one.gone ? 1 : 0)),
+    made: files.filter((one) => one.made && !one.gone).length,
+    gone: files.filter((one) => one.gone).length,
     perhaps,
-    added: total((one) => one.linesAdded),
-    removed: total((one) => one.linesRemoved),
-    ...(files.some((one) => one.linesUnknown || one.linesRemovedUnknown)
-      ? { least: true as const }
-      : {}),
+    added: files.reduce((sum, one) => sum + one.added, 0),
+    removed: files.reduce((sum, one) => sum + one.removed, 0),
+    ...(files.some((one) => one.least) ? { least: true as const } : {}),
   };
 }
 
 const kindOf = (state: RunState, file: FileState) =>
   groupOf(state, file) === 'document' ? ('text' as const) : ('code' as const);
 
+/** What a call changed, as far as its record lists it. The state keeps no lines here. */
+export const changesOf = ({ result }: Activity): FileChange[] => {
+  if (result?.kind === 'fileChanges') return result.changes.filter((change) => change.applied);
+  return result?.kind === 'command' ? (result.changed?.files ?? []) : [];
+};
+
+/** The state keeps so many pieces of the last change of a file. */
+const PIECES = 20;
+
+/**
+ * The lines of the last change. The state keeps those of an earlier one when the last came without
+ * lines, so their number has to be the one that the last change has.
+ */
+function lastLines(
+  file: FileState,
+  call: Activity | undefined,
+): Pick<ChangedFile, 'hunks' | 'left'> {
+  const { lastHunks: hunks = [], path } = file;
+  const last = call && changesOf(call).findLast((change) => change.path === path);
+  if (!hunks.length || !last || last.linesUnknown) return {};
+  const lines = hunks.flatMap((hunk) => hunk.lines);
+  const missing = (sign: '+' | '-', of: number) =>
+    of - lines.filter((one) => one[0] === sign).length;
+  const removed = last.linesRemovedUnknown ? 0 : missing('-', last.linesRemoved);
+  const rest = [missing('+', last.linesAdded), removed];
+  if (rest.every((n) => n === 0)) return { hunks };
+  const isCut = hunks.length === PIECES && rest.every((n) => n >= 0);
+  return isCut ? { hunks, left: 1 } : {};
+}
+
 export function changedFile(state: RunState, file: FileState, late?: string): ChangedFile {
   const call = state.activities[file.lastCallId];
   const raw = call?.eventIds.at(-1);
-  const from = call?.writes?.files.find((one) => one.path === file.path)?.movedFrom;
+  const isFile = ({ path }: { path: string }) => path === file.path;
+  const from =
+    (call && changesOf(call).find(isFile)?.movedFrom) ??
+    call?.writes?.files.find(isFile)?.movedFrom;
+  const isSecret = isSensitivePath(file.path);
   return {
     path: pathIn(state, file.path),
     at: file.lastChangedAt,
@@ -221,58 +479,88 @@ export function changedFile(state: RunState, file: FileState, late?: string): Ch
     ...(file.made && !file.gone ? { made: true } : {}),
     ...(file.gone ? { gone: true } : {}),
     ...(from ? { from: pathIn(state, from) } : {}),
-    added: file.linesAdded,
-    removed: file.linesRemoved,
-    ...(file.linesUnknown || file.linesRemovedUnknown ? { least: true } : {}),
+    ...linesOf(file),
     changes: file.changeCount,
     ...(late ? { late } : {}),
     ...(file.userModifiedBefore ? { yours: true } : {}),
-    ...(isSensitivePath(file.path) ? { withheld: true } : {}),
-    ...(file.lastHunks?.length && !isSensitivePath(file.path) ? { hunks: file.lastHunks } : {}),
+    ...(isSecret ? { withheld: true } : {}),
+    ...(isSecret ? {} : lastLines(file, call)),
   };
 }
 
-/** Commands that may have written files that nobody listed, each once. */
-export function writers(list: NonNullable<RunState['unreadChanges']>): Wrote[] {
+/** Commands and tools that may have written files that nobody listed, each once. */
+export function writers(state: RunState, list: Work['unread'], around: Told): Wrote[] {
   const out = new Map<string, Wrote>();
-  for (const { what, callId, path } of list) {
+  for (const { what, callId, path, tool } of list) {
     if (path !== undefined) continue;
-    out.set(what, { what, times: (out.get(what)?.times ?? 0) + 1, step: callId });
+    // Where core has no name for the program it says "a script". Then the command stands for itself.
+    const call = what.startsWith('a ') ? state.activities[callId] : undefined;
+    const name = cut(readable((call && commandOf(call, around)) ?? what), 80);
+    const times = (out.get(name)?.times ?? 0) + 1;
+    out.set(name, { what: name, times, step: callId, ...(tool ? { tool } : {}) });
   }
   return [...out.values()];
 }
 
-/** What came after a run, as far as today's judges and the daemon know it. */
-export function cameAfter(
+// ---- What came after a run
+
+/** The limits of one answer, in entries. */
+export interface Size {
+  /** Checks, and characters of their commands together. */
+  runs: number;
+  commands: number;
+  /** Entries of each list that has no limit of its own. */
+  list: number;
+}
+
+function cameAfter(
   state: RunState,
   { is }: Checked,
-  { sure, perhaps }: Changed,
-  { pauses = [], others = [] }: Around,
+  work: Work,
+  around: Around,
+  size: Size,
 ): After {
-  const later = sure.filter((file) => !beganAfter(is, file));
-  const unread = (state.unreadChanges ?? []).filter((one) =>
+  const { pauses = [], others = [] } = around;
+  const later = work.sure.filter((file) => !beganAfter(is, file));
+  const unread = work.unread.filter((one) =>
     one.callId === is.callId
       ? one.place > (is.place ?? 0)
       : one.at > is.at || (one.at === is.at && one.seq > is.seq),
   );
-  const named = new Set([
-    ...perhaps.filter((file) => !beganAfter(is, file)).map((file) => file.path),
-    ...unread.flatMap((one) => one.path ?? []),
-  ]);
-  for (const { path } of later) named.delete(path);
-  const changed = most(later);
-  const guessed = most([...named].map((path) => pathIn(state, path)));
-  const wrote = most(writers(unread));
-  const theirs = most(others.filter((one) => one.at > (is.startedAt ?? is.at)));
+  const told = new Set(unread.map((one) => one.path));
+  const guessed = most(
+    [
+      ...work.sure.filter((file) => told.has(file.path) && beganAfter(is, file)),
+      ...work.perhaps.filter((file) => told.has(file.path) || !beganAfter(is, file)),
+    ],
+    size.list,
+  );
+  // Code first, because a text says nothing against the run. Then in their order again.
+  const kinds = new Map(later.map((file) => [file, kindOf(state, file)]));
+  const changed = most(
+    [
+      ...later.filter((file) => kinds.get(file) === 'code'),
+      ...later.filter((file) => kinds.get(file) !== 'code'),
+    ],
+    size.list,
+  );
+  const shown = new Set(changed.list);
+  const wrote = most(writers(state, unread, around), size.list);
+  const theirs = most(
+    others.filter((one) => one.at > (is.startedAt ?? is.at)),
+    size.list,
+  );
   return {
-    changed: changed.list.map((file) => ({
-      path: pathIn(state, file.path),
-      at: file.lastChangedAt,
-      kind: kindOf(state, file),
-      ...(file.gone ? { gone: true as const } : {}),
-    })),
+    changed: later
+      .filter((file) => shown.has(file))
+      .map((file) => ({
+        path: pathIn(state, file.path),
+        at: file.lastChangedAt,
+        kind: kinds.get(file) ?? 'code',
+        ...(file.gone ? { gone: true as const } : {}),
+      })),
     ...(changed.left ? { more: changed.left } : {}),
-    perhaps: guessed.list,
+    perhaps: guessed.list.map((file) => pathIn(state, file.path)),
     wrote: wrote.list,
     others: theirs.list,
     ...lessOf({ perhaps: guessed.left, wrote: wrote.left, others: theirs.left }),
@@ -280,47 +568,47 @@ export function cameAfter(
   };
 }
 
-/** Checks that began and have no end in the record. */
-function startedChecks(state: RunState, runs: readonly Checked[]): Facts['started'] {
-  const known = new Set(runs.map(({ is }) => is.callId));
-  const open = runs
-    .filter(({ run }) => run.why === 'open')
-    .map(({ run }) => ({ label: run.check, at: run.since ?? run.at, step: run.step }));
-  const others = Object.values(state.activities).flatMap((call) => {
-    const { callId, input, endedAt, status, result, startedAt } = call;
-    if (input.kind !== 'command' || known.has(callId) || callId === state.waiting?.callId)
-      return [];
-    if (endedAt && !(status === 'unknown' && !result)) return [];
-    const [check] = plannedChecks(input.command, input.cwd ?? state.cwd);
-    return check ? [{ label: check.check, at: startedAt, step: callId }] : [];
-  });
-  return [...open, ...others]
-    .map(({ step, ...one }) => ({ ...one, ...(step ? { step } : {}) }))
-    .sort((a, b) => b.at.localeCompare(a.at));
+/** The check after whose last run each file changed: the first one in the order of the page. */
+export function lateFiles(list: readonly LastRun[], { sure }: Work): Map<string, string> {
+  const late = new Map<string, string>();
+  for (const { run, tries } of list)
+    for (const file of sure)
+      if (!late.has(file.path) && !beganAfter((tries[0] ?? run).is, file))
+        late.set(file.path, nameOfRun(run));
+  return late;
 }
 
-/** The runs of a session, with what came after them, and what is known when there are none. */
-export function runFacts(state: RunState, files: Changed, around: Around) {
-  const runs = allRuns(state);
-  const all = lastRuns(runs);
-  const shown = most(all, RUNS);
+/** The runs of a session with what came after them. Runs with the same later changes share those. */
+export function runFacts(
+  state: RunState,
+  runs: readonly Checked[],
+  last: readonly LastRun[],
+  work: Work,
+  around: Around,
+  size: Size,
+): Pick<Facts, 'runs' | 'more' | 'after' | 'started'> {
+  const shown = most(last, size.runs);
   const after: After[] = [];
   const places = new Map<string, number>();
   const placeOf = (run: Checked) => {
-    const came = cameAfter(state, run, files, around);
+    const came = cameAfter(state, run, work, around, size);
     const key = JSON.stringify(came);
     const place = places.get(key) ?? after.push(came) - 1;
     places.set(key, place);
     return place;
   };
-  const list = shown.list.map(({ run, last, is }): Run => {
-    const place = placeOf({ run, is });
-    return { ...run, after: place, late: last.is === is ? place : placeOf(last) };
+  let free = size.commands;
+  const list = shown.list.map(({ run, tries }): Run => {
+    const [again] = tries;
+    const place = placeOf(run);
+    const whole = wholeRun(state, run, around, Math.max(SHORT, free));
+    free -= whole.command.length;
+    return {
+      ...whole,
+      ...(again?.why ? { again: { times: tries.length, at: again.is.at, why: again.why } } : {}),
+      after: place,
+      late: again ? placeOf(again) : place,
+    };
   });
-  // A file is late for the first check of the page after whose last run it changed.
-  const late = new Map<string, string>();
-  for (const { run, last } of shown.list)
-    for (const file of files.sure)
-      if (!late.has(file.path) && !beganAfter(last.is, file)) late.set(file.path, run.check);
-  return { runs: list, more: shown.left, after, late, started: startedChecks(state, runs) };
+  return { runs: list, more: shown.left, after, started: startedChecks(state, runs) };
 }

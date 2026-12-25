@@ -7,6 +7,7 @@ import type {
   FileSum,
   Files,
   Found,
+  Hunk,
   OtherChange,
   PageTurn,
   Run,
@@ -58,6 +59,8 @@ export const programName = (program: string): string => PROGRAMS[program] ?? pro
 const appName = (app = '') =>
   APPS.find(([part]) => app.toLowerCase().replace(/[_ ]/g, '-').includes(part))?.[1];
 
+/** `vitest run` says itself that it is a run. */
+const runOf = (check: string) => cut(check.endsWith(' run') ? check : `run of ${check}`, 38);
 const many = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 const both = (list: readonly string[]) =>
   list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list.join('');
@@ -116,6 +119,15 @@ const labels = {
   allLines: 'Show all changed lines',
   reload: 'Reload the page',
   skip: 'Skip to the session',
+  loading: 'Loading session',
+  /** The mark of a paired device. */
+  readOnly: 'Companion, read-only',
+  // Said to those who hear the page instead of seeing it
+  bar: 'This page',
+  another: 'Another agent',
+  recorded: 'Recorded',
+  table: 'Table',
+  toCopy: 'The text to copy',
   // Behind More
   more: 'More',
   light: 'Switch between light and dark',
@@ -331,7 +343,7 @@ export function wordsIn(zone: string | undefined) {
   const conflict = (run: Run) =>
     run.conflict && s('The records of this run contradict each other.');
   const part = (run: Run) => run.part && s('This run covered only a part of the tests.');
-  const broke = (run: Run) => run.broke && s('The command itself exited with an error.');
+  const broke = (run: Run) => run.broke && s('The command itself reported an error.');
   const place = ({ where }: Run) => {
     if (!where) return undefined;
     if (where.inside) return s(`Run in the folder “${where.name}”.`);
@@ -546,6 +558,8 @@ export function wordsIn(zone: string | undefined) {
           )
         : undefined,
     line: (which: 'before' | 'now') => s(which),
+    /** Over quoted lines: where the first of them stands in the file. */
+    atLine: ({ newStart }: Hunk) => s(`line ${newStart}`),
     files({ files, made, gone, perhaps }: FileSum) {
       if (!files) return perhaps ? s(`possibly ${many(perhaps, 'file')}`) : undefined;
       const of = (n: number, word: string) => n && (files === 1 ? word : `${n} ${word}`);
@@ -571,9 +585,9 @@ export function wordsIn(zone: string | undefined) {
         : undefined,
     maybe({ wrote, wroteMore: more }: Files) {
       const n = wrote.reduce((sum, one) => sum + one.times, 0);
-      return n
-        ? s(`${more ? 'At least ' : ''}${many(n, 'command')} may have modified more files.`)
-        : undefined;
+      // A tool is no command.
+      const steps = many(n, wrote.some((one) => one.tool) ? 'step' : 'command');
+      return n ? s(`${more ? 'At least ' : ''}${steps} may have modified more files.`) : undefined;
     },
     branch: ({ branch }: SessionPage) => (branch ? s(`Branch ${branch}.`) : undefined),
     commits(page: SessionPage) {
@@ -681,7 +695,7 @@ export function wordsIn(zone: string | undefined) {
     answer: ({ answer }: PageTurn, parts: readonly AnswerPart[]) =>
       answer && parts.length > 1 ? s(`Full answer, ${countWords(answer.text)} words`) : undefined,
     late: ({ late }: ChangedFile) =>
-      late ? s(`Changed after the last run of ${cut(late, 30)}`) : undefined,
+      late ? s(`Changed after the last ${runOf(late)}`) : undefined,
     /** Words, lines or an output that Salidium did not keep, because of where they came from. */
     withheld: (one: { withheld?: true }) =>
       one.withheld && s('Not kept, because the file or the command can hold credentials.'),
@@ -758,10 +772,12 @@ export function wordsIn(zone: string | undefined) {
     helper: ({ what }: WayHelper) => s(what ? `Subagent: ${what}` : 'Subagent'),
     noReport: ({ report }: WayHelper) => (report ? undefined : s('no report is recorded')),
     cutReport: ({ report }: WayHelper) =>
-      report?.gap ? s('Only the beginning of this report is recorded.') : undefined,
+      report?.gap ? s('Only a part of this report is recorded.') : undefined,
     printed: ({ printed: text }: WayStep) =>
       text && !text.withheld && text.of > text.text.length
-        ? s(`the first ${text.text.length} of ${text.of.toLocaleString('en-GB')} characters`)
+        ? s(
+            `${text.gap ? '' : 'the first '}${text.text.length.toLocaleString('en-GB')} of ${text.of.toLocaleString('en-GB')} characters`,
+          )
         : undefined,
     explained(page: SessionPage) {
       const { state, at: when, model, why, how } = page.written;
@@ -834,7 +850,7 @@ export function wordsIn(zone: string | undefined) {
         kind === 'text' ? `the document ${name}` : name,
       );
       return s(
-        `${both([...names, ...(late.more ? [`${late.more} more`] : [])])} ${late.gone ? 'deleted' : 'changed'} after the last run of ${cut(late.check, 30)}`,
+        `${both([...names, ...(late.more ? [`${late.more} more`] : [])])} ${late.gone ? 'deleted' : 'changed'} after the last ${runOf(late.check)}`,
       );
     },
     latest: ({ requests, latest }: SessionRow) =>

@@ -1,5 +1,13 @@
 export * from './answerText.ts';
 export * from './copied.ts';
-export * from './pageOf.ts';
+export {
+  type Around,
+  moreFiles,
+  moreTurns,
+  pageOf,
+  wholeTurn,
+} from './pageOf.ts';
 export * from './rowOf.ts';
+export { type Told, toldIn } from './told.ts';
+export { allLines, requestOfStep, wayOf, wholeStep } from './wayOf.ts';
 export * from './words.ts';

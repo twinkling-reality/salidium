@@ -1,0 +1,286 @@
+import type {
+  Hunk,
+  PageWay,
+  StoredEvent,
+  ToolResult,
+  WayEntry,
+  WayHelper,
+  WaySaid,
+  WayStep,
+  Words,
+} from '@salidium/protocol';
+import { isSensitivePath } from '../redaction/sensitivePaths.ts';
+import { ownEntry } from '../state/keyedRecord.ts';
+import type { Activity, RunState, SubagentState } from '../state/runState.ts';
+import { compareRuns } from '../verification/judgeRuns.ts';
+import { most } from './size.ts';
+import { allRuns, byTime, type Checked, commandOf, pathIn, shortRun } from './today.ts';
+import {
+  allPrinted,
+  eventsOf,
+  isOutput,
+  isWithheld,
+  readable,
+  type Told,
+  toldIn,
+  wordsOf,
+} from './told.ts';
+import { callsOf, type Request, requestsOf, saidAtEnd } from './turnOf.ts';
+
+// The steps of one request, on a press. Words and outputs come from its events, because the state
+// keeps only how they begin.
+
+/** Steps and words on one press, and as many steps inside one subagent. */
+const STEPS = 200;
+/** Characters of one command and of one output while they stand in a list. A step alone is whole. */
+const LISTED = { command: 4_000, printed: 4_000, together: 200_000, least: 200 } as const;
+
+/** What the events of a request tell of its steps. */
+interface Seen {
+  state: RunState;
+  told: Told;
+  printed: Map<string, string>;
+  runs: Map<string, Checked[]>;
+}
+
+const outputOf = (result: ToolResult | undefined) =>
+  result?.kind === 'command' && isOutput(result.outputExcerpt) ? result.outputExcerpt : undefined;
+
+function seenIn(state: RunState, events: readonly StoredEvent[]): Seen {
+  const printed = new Map<string, string>();
+  for (const event of events) {
+    if (event.kind !== 'tool.completed' && event.kind !== 'tool.failed') continue;
+    const result = event.kind === 'tool.completed' ? event.result : undefined;
+    const text = event.kind === 'tool.failed' ? event.errorExcerpt : outputOf(result);
+    if (text === undefined) continue;
+    const before = printed.get(event.callId);
+    // One of two records can come before its command is known. Then its output is withheld.
+    if (
+      before === undefined ||
+      isWithheld(before) ||
+      (!isWithheld(text) && text.length > before.length)
+    )
+      printed.set(event.callId, text);
+  }
+  const runs = new Map<string, Checked[]>();
+  for (const run of allRuns(state).sort((a, b) => compareRuns(a.is, b.is)))
+    runs.set(run.is.callId, [...(runs.get(run.is.callId) ?? []), run]);
+  return { state, told: toldIn(events), printed, runs };
+}
+
+const HOW: Record<Activity['status'], WayStep['how']> = {
+  running: 'open',
+  completed: 'done',
+  failed: 'failed',
+  unknown: 'unknown',
+};
+
+function howOf({ failureCause, status, input }: Activity): WayStep['how'] {
+  if (failureCause === 'rejected' || failureCause === 'denied') return 'refused';
+  const isEdit = input.kind === 'fileEdit' || input.kind === 'fileWrite';
+  return status === 'failed' && isEdit ? 'not-applied' : HOW[status];
+}
+
+/** What a step printed, up to so many characters. `of` counts all that the program printed. */
+function printedBy(call: Activity, seen: Seen, longest?: number): Pick<WayStep, 'printed'> {
+  const { result, errorExcerpt } = call;
+  const kept = outputOf(result) ?? errorExcerpt;
+  const text = seen.printed.get(call.callId) ?? kept;
+  if (!text) return {};
+  const chars = result?.kind === 'command' ? result.outputChars : 0;
+  if (isWithheld(text)) return { printed: { text: '', of: chars, withheld: true } };
+  // Without its event only the beginning is known, with the sign that the state puts behind it.
+  const isCut = !seen.printed.has(call.callId) && text.endsWith('…');
+  const words = allPrinted(isCut ? text.slice(0, -1) : text);
+  const of = Math.max(words.text.length + (words.gap?.n ?? 0), isCut ? chars : 0);
+  if (longest === undefined) return { printed: { ...words, of } };
+  const first = words.text.slice(0, Math.min(longest, words.gap?.at ?? longest));
+  return first.trim() ? { printed: { text: first, of } } : {};
+}
+
+/** How many files a step changed, as far as a record lists them. */
+function filesOf({ result }: Activity): number {
+  if (result?.kind === 'command')
+    return (result.changed?.files.length ?? 0) + (result.changed?.more ?? 0);
+  return result?.kind === 'fileChanges'
+    ? result.changes.filter(({ applied }) => applied).length
+    : 0;
+}
+
+/** `longest`: so many characters of its output. Without it the step is whole. */
+function stepOf(call: Activity, seen: Seen, longest?: number): WayStep {
+  const { state, told, runs } = seen;
+  const { input, exit, callId } = call;
+  const raw = call.eventIds.at(-1);
+  const command = readable(commandOf(call, told) ?? '');
+  const isLong = longest !== undefined && command.length > LISTED.command;
+  const commit = state.git.commits.find((one) => one.callId === callId);
+  // Of a command the agent says itself what it is for. Other steps have a name from their record.
+  const title = input.kind === 'command' ? input.description : call.title;
+  return {
+    is: 'step',
+    id: callId,
+    ...(raw ? { raw } : {}),
+    at: call.startedAt,
+    ...(call.endedAt ? { end: call.endedAt } : {}),
+    ...(title ? { title } : {}),
+    ...(command ? { command: isLong ? `${command.slice(0, LISTED.command)}…` : command } : {}),
+    ...('path' in input && input.path ? { path: pathIn(state, input.path) } : {}),
+    how: howOf(call),
+    ...(exit?.code ? { exit: exit.code } : {}),
+    runs: (runs.get(callId) ?? []).map((run) => shortRun(state, run, told)),
+    files: filesOf(call),
+    ...(commit ? { commit: commit.sha ? { sha: commit.sha.slice(0, 7) } : {} } : {}),
+    ...printedBy(call, seen, longest),
+  };
+}
+
+/** What the agent said on the way. The account at the end stands on the page already. */
+function saidIn(events: readonly StoredEvent[], ends: readonly Words[]): Array<WaySaid & Placed> {
+  const over = new Set(
+    events.flatMap((event) => (event.kind === 'turn.ended' && !event.agentId ? [event.ts] : [])),
+  );
+  return events.flatMap((event) => {
+    if (event.kind !== 'agent.message' || event.agentId || !event.text.trim()) return [];
+    const words = wordsOf(event.text.trim(), event.id);
+    // A long account is written down in pieces, each at the moment at which the request ends.
+    const isEnd = ends.some(
+      ({ text }) =>
+        text === words.text || (over.has(event.ts) && text.includes(words.text.slice(0, 200))),
+    );
+    return isEnd ? [] : [{ is: 'said', id: event.id, at: event.ts, ...words, seq: event.seq }];
+  });
+}
+
+/**
+ * The report of another agent, as whole as an event holds it. The state keeps 600 characters of it,
+ * and the last words of that agent are the same report when they begin like that.
+ */
+function reportOf({ id, lastMessage }: SubagentState, events: readonly StoredEvent[]) {
+  const texts = events.flatMap((event): Array<[text: string, raw: string]> => {
+    if (event.kind === 'subagent.ended' && event.subagentId === id && event.lastMessage)
+      return [[event.lastMessage.trim(), event.id]];
+    if (event.kind === 'agent.message' && event.agentId === id)
+      return [[event.text.trim(), event.id]];
+    const result = event.kind === 'tool.completed' ? event.result : undefined;
+    if (result?.kind === 'subagent' && result.agentId === id && result.summaryExcerpt)
+      return [[result.summaryExcerpt.trim(), event.id]];
+    return [];
+  });
+  const kept = lastMessage?.trim().replace(/…$/, '');
+  const begins = (kept ?? '').replace(/\s+/g, ' ').slice(0, 80);
+  if (!kept) return {};
+  const [longest] = texts
+    .filter(([text]) => text.replace(/\s+/g, ' ').startsWith(begins))
+    .sort(([a], [b]) => b.length - a.length);
+  if (longest && longest[0].length >= kept.length)
+    return { report: wordsOf(longest[0], longest[1]) };
+  const isCut = lastMessage?.trim().endsWith('…');
+  const words = wordsOf(kept);
+  return { report: isCut && !words.gap ? { ...words, gap: { at: kept.length, n: 0 } } : words };
+}
+
+/** Where an entry stands among those of the same moment. It does not leave this file. */
+interface Placed {
+  seq: number;
+}
+
+/**
+ * The steps of one request with what the agent said between them, in their order. `events`: those of
+ * the request, others do no harm. The steps of another agent stand together, with its report. `skip`:
+ * so many entries are there already. `step`: the answer goes on as far as this step stands.
+ */
+export function wayOf(
+  state: RunState,
+  events: readonly StoredEvent[],
+  request: string,
+  { skip = 0, step }: { skip?: number; step?: string } = {},
+): PageWay {
+  const asked = requestsOf(state).find(({ id }) => id === request);
+  if (!asked) return { turn: request, entries: [], more: 0 };
+  const own = eventsOf(events, new Set(asked.turns.map(({ id }) => id)));
+  const seen = seenIn(state, events);
+  const calls = callsOf(state, asked);
+  let free: number = LISTED.together;
+  const listed = (call: Activity) => {
+    const one = stepOf(call, seen, Math.min(LISTED.printed, Math.max(LISTED.least, free)));
+    free -= (one.printed?.text.length ?? 0) + (one.command?.length ?? 0);
+    return one;
+  };
+  const upTo = (index: number) => STEPS * Math.max(1, Math.ceil((index + 1) / STEPS));
+  const helpers = Object.values(state.subagents).flatMap((lane): Array<Placed & HelperToBe> => {
+    const steps = calls.filter((call) => call.agentId === lane.id);
+    const start = own.find((one) => one.kind === 'subagent.started' && one.subagentId === lane.id);
+    if (!steps.length && !start) return [];
+    return [{ lane, steps, at: lane.startedAt, seq: start?.seq ?? steps[0]?.seqCalled ?? 0 }];
+  });
+  const known = new Set(helpers.map(({ lane }) => lane.id));
+  const all = [
+    ...saidIn(own, saidAtEnd(asked, seen.told)),
+    ...helpers,
+    ...calls
+      .filter((call) => !known.has(call.agentId ?? ''))
+      .map((call) => ({ call, at: call.startedAt, seq: call.seqCalled })),
+  ].sort((a, b) => byTime(a.at, b.at) || a.seq - b.seq);
+  const wanted = all.findIndex((one) => {
+    if ('call' in one) return one.call.callId === step;
+    return 'lane' in one && one.steps.some(({ callId }) => callId === step);
+  });
+  const shown = most(all.slice(skip), upTo(wanted - skip));
+  const entries = shown.list.map((one): WayEntry => {
+    if ('call' in one) return listed(one.call);
+    if (!('lane' in one)) {
+      const { seq: _, ...said } = one;
+      return said;
+    }
+    const { lane } = one;
+    const steps = most(one.steps, upTo(one.steps.findIndex(({ callId }) => callId === step)));
+    const what = lane.description ?? lane.agentType;
+    const helper: WayHelper = {
+      is: 'helper',
+      id: lane.id,
+      at: lane.startedAt,
+      ...(what ? { what } : {}),
+      ...reportOf(lane, events),
+      steps: steps.list.map(listed),
+      ...(steps.left ? { more: steps.left } : {}),
+    };
+    return helper;
+  });
+  return { turn: request, entries, more: shown.left };
+}
+interface HelperToBe {
+  lane: SubagentState;
+  steps: Activity[];
+  at: string;
+}
+
+/** The request that holds a step. A run or a file knows only its step. */
+export function requestOfStep(state: RunState, step: string): Request | undefined {
+  const requests = requestsOf(state);
+  return requests.find((one) => callsOf(state, one).some(({ callId }) => callId === step));
+}
+
+/** One step with its whole command and all recorded output. `events`: its own are enough. */
+export function wholeStep(
+  state: RunState,
+  events: readonly StoredEvent[],
+  step: string,
+): WayStep | undefined {
+  const call = ownEntry(state.activities, step);
+  return call && stepOf(call, seenIn(state, events));
+}
+
+/** All lines of the last change of a file, out of the event of its last step. */
+export function allLines(state: RunState, events: readonly StoredEvent[], path: string): Hunk[] {
+  const file = Object.values(state.files).find((one) => pathIn(state, one.path) === path);
+  if (!file || isSensitivePath(file.path)) return [];
+  const changes = events.flatMap((event) => {
+    if (event.kind !== 'tool.completed' || event.callId !== file.lastCallId) return [];
+    const { result } = event;
+    if (result.kind === 'fileChanges') return result.changes;
+    return result.kind === 'command' ? (result.changed?.files ?? []) : [];
+  });
+  const last = changes.findLast((one) => one.hunks && pathIn(state, one.path) === path);
+  return last?.hunks ?? file.lastHunks ?? [];
+}

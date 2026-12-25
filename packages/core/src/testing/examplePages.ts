@@ -43,7 +43,7 @@ export const EXAMPLE_NOW = '2026-12-24T16:00:00.000Z';
 const HOME = '/Users/sam';
 
 /** '09:41' on 24 December, or '23 09:41' on another day. */
-function at(moment: string): string {
+export function at(moment: string): string {
   const [day, time] = moment.includes(' ') ? moment.split(' ') : ['24', moment];
   return `2026-12-${day}T${time}:00.000Z`;
 }
@@ -55,20 +55,24 @@ const said = (id: string, moment: string, text: string): WaySaid => ({
   text,
 });
 
+/** The entry in the log with which a step ended, or began when it is still open. */
+const rawOf = (step: string, how?: WayStep['how']) =>
+  `${step}:${how === 'open' ? 'call' : 'result'}`;
+
 /** A step of the agent: a command, or a file that it read or edited. */
 function step(
   id: string,
   moment: string,
   title: string,
-  what: { command: string } | { path: string },
+  what: { command?: string; path?: string },
   more: Partial<WayStep> = {},
 ): WayStep {
   return {
     is: 'step',
     id,
-    raw: `${id}:result`,
+    raw: rawOf(id, more.how),
     at: at(moment),
-    end: at(moment),
+    ...(more.how === 'open' ? {} : { end: at(moment) }),
     title,
     ...what,
     how: 'done',
@@ -79,6 +83,9 @@ function step(
 }
 
 const printed = (text: string, of = text.length) => ({ printed: { text, of } });
+/** What the test runner of Node prints at its end. */
+const tests = (passed: number, failed = 0) =>
+  printed(`ℹ tests ${passed + failed}\nℹ pass ${passed}\nℹ fail ${failed}`);
 
 /** Words out of which `n` characters were cut when they were recorded. 0: nobody counted them. */
 const cutWords = (before: string, after: string, n: number, raw?: string) => ({
@@ -109,6 +116,7 @@ function file(
     removed,
     changes: 1,
     ...(Array.isArray(lines) ? {} : { hunks: [lines] }),
+    ...(more.step ? { raw: rawOf(more.step) } : {}),
     ...more,
   };
 }
@@ -134,7 +142,16 @@ const run = (
   moment: string,
   end: ShortRun['end'],
   more: Partial<Run> = {},
-): Run => ({ check, command: check, at: at(moment), end, after: 0, late: 0, ...more });
+): Run => ({
+  check,
+  command: check,
+  at: at(moment),
+  end,
+  after: 0,
+  late: 0,
+  ...(more.step ? { raw: rawOf(more.step) } : {}),
+  ...more,
+});
 
 /** The same run as it stands in a row, at a step and at an earlier request. */
 function short({ check, command, at, end, counts, among, why, since }: Run): ShortRun {
@@ -340,7 +357,7 @@ const mailTurn: Asked = {
       '09:50',
       'Run the tests',
       { command: 'npm test' },
-      { runs: [short(mailTests)], ...printed('ℹ tests 48\nℹ pass 48\nℹ fail 0') },
+      { runs: [short(mailTests)], ...tests(48) },
     ),
     step(
       'mail-5',
@@ -369,10 +386,12 @@ const passed: Sketch = {
   },
 };
 
-const payTests = run('python -m unittest', '10:20', 'failed', {
+const payOutput =
+  'FAIL: test_next_holiday (test_holidays.HolidayTest)\n\nRan 42 tests in 0.31s\nFAILED (failures=1)';
+const payTests = run('unittest', '10:20', 'failed', {
+  command: 'python -m unittest',
   counts: { passed: 41, failed: 1 },
   step: 'pay-3',
-  raw: 'pay-3:result',
   failed: [
     {
       name: 'test_next_holiday',
@@ -381,10 +400,7 @@ const payTests = run('python -m unittest', '10:20', 'failed', {
       step: 'pay-5',
     },
   ],
-  printed: {
-    text: 'FAIL: test_next_holiday (test_holidays.HolidayTest)\n\nRan 42 tests in 0.31s\nFAILED (failures=1)',
-    more: true,
-  },
+  printed: { text: payOutput, more: true },
 });
 const payTypes = run('mypy .', '10:22', 'passed', { step: 'pay-4' });
 const failed: Sketch = {
@@ -410,13 +426,8 @@ const failed: Sketch = {
           'pay-3',
           '10:20',
           'Run the tests',
-          { command: 'python -m unittest | tee build/test.log | tail -4' },
-          {
-            how: 'failed',
-            exit: 1,
-            runs: [short(payTests)],
-            ...printed('FAIL: test_next_holiday (test_holidays.HolidayTest)', 1_153),
-          },
+          { command: 'python -m compileall -q rota && python -m unittest | tee build/test.log' },
+          { how: 'failed', exit: 1, runs: [short(payTests)], ...printed(payOutput) },
         ),
         step(
           'pay-4',
@@ -458,12 +469,15 @@ const failed: Sketch = {
   },
 };
 
-const cartTests = run('vitest', '11:10', 'passed', {
+const cartTests = run('vitest run', '11:10', 'passed', {
   command: 'npx vitest run',
   counts: { passed: 31, skipped: 2 },
   step: 'cart-1',
 });
 const cartFiles = [
+  file('src/cart.ts', '11:02', hunk(1, ["+export const currency = 'EUR';", ' ']), {
+    step: 'cart-0',
+  }),
   file(
     'src/stripe.ts',
     '11:18',
@@ -474,15 +488,12 @@ const cartFiles = [
       '   { idempotencyKey: order.id },',
       ' );',
     ]),
-    { step: 'cart-2', late: 'vitest', changes: 3 },
+    { step: 'cart-2', late: 'vitest run', changes: 3, added: 6, removed: 4 },
   ),
-  file('src/old/charge.ts', '11:20', [0, 44], { step: 'cart-3', gone: true, late: 'vitest' }),
+  file('src/old/charge.ts', '11:20', [0, 44], { step: 'cart-3', gone: true, late: 'vitest run' }),
   file('README.md', '11:24', hunk(3, [' # Checkout', '+', '+Charges need a currency.']), {
     step: 'cart-4',
-    late: 'vitest',
-  }),
-  file('src/cart.ts', '11:02', hunk(1, ["+export const currency = 'EUR';", ' ']), {
-    step: 'cart-0',
+    late: 'vitest run',
   }),
 ];
 const changedAfter: Sketch = {
@@ -501,32 +512,37 @@ const changedAfter: Sketch = {
       did: { runs: [short(cartTests)], commits: [{ sha: '9be01d4', at: at('11:15') }] },
       way: [
         step('cart-0', '11:02', 'Edit src/cart.ts', { path: 'src/cart.ts' }, { files: 1 }),
+        step('cart-a', '11:04', 'Edit src/stripe.ts', { path: 'src/stripe.ts' }, { files: 1 }),
+        step('cart-b', '11:06', 'Edit src/stripe.ts', { path: 'src/stripe.ts' }, { files: 1 }),
         step(
           'cart-1',
           '11:10',
           'Run the tests',
           { command: 'npx vitest run' },
-          { runs: [short(cartTests)] },
+          {
+            runs: [short(cartTests)],
+            ...printed(' Test Files  6 passed (6)\n      Tests  31 passed | 2 skipped (33)'),
+          },
         ),
         step(
           'cart-c',
           '11:15',
           'Commit',
           { command: 'git commit -am Currency' },
-          { commit: { sha: '9be01d4' } },
+          { commit: { sha: '9be01d4' }, ...printed('[main 9be01d4] Currency') },
         ),
         step('cart-2', '11:18', 'Edit src/stripe.ts', { path: 'src/stripe.ts' }, { files: 1 }),
         step(
           'cart-3',
           '11:20',
-          'Remove the old charge code',
-          { command: 'rm src/old/charge.ts' },
+          'Delete src/old/charge.ts',
+          { path: 'src/old/charge.ts' },
           { files: 1 },
         ),
         step('cart-4', '11:24', 'Edit README.md', { path: 'README.md' }, { files: 1 }),
-        step('cart-5', '11:28', 'Build the project', { command: 'npm run build' }),
+        step('cart-5', '11:28', 'Write the client again', { command: 'npm run generate' }),
         step('cart-6', '11:29', 'Set the limits', {
-          command: 'node scripts/limits.js config/limits.json',
+          command: 'jq .limits config/all.json > config/limits.json',
         }),
       ],
     },
@@ -542,7 +558,7 @@ const changedAfter: Sketch = {
           { path: 'README.md', at: at('11:24'), kind: 'text' },
         ],
         perhaps: ['config/limits.json'],
-        wrote: [{ what: 'npm run build', times: 1, step: 'cart-5' }],
+        wrote: [{ what: 'npm run generate', times: 1, step: 'cart-5' }],
         others: [
           {
             path: 'src/cart.ts',
@@ -566,7 +582,7 @@ const changedAfter: Sketch = {
   files: {
     list: cartFiles,
     perhaps: ['config/limits.json'],
-    wrote: [{ what: 'npm run build', times: 1, step: 'cart-5' }],
+    wrote: [{ what: 'npm run generate', times: 1, step: 'cart-5' }],
   },
   written: {
     state: 'ready',
@@ -607,7 +623,7 @@ const changedAfter: Sketch = {
         { name: 'charge.ts', kind: 'code' },
       ],
       more: 1,
-      check: 'vitest',
+      check: 'vitest run',
     },
   },
 };
@@ -717,7 +733,7 @@ const permission: Sketch = {
           '15:52',
           'Delete the old export folder',
           { command: 'rm -r build/export' },
-          { how: 'open', end: undefined },
+          { how: 'open' },
         ),
       ],
     },
@@ -728,33 +744,27 @@ const permission: Sketch = {
   },
 };
 
+const asksFor = 'Should a refund keep the number of the invoice or get its own?';
 const question: Sketch = {
   shows: 'The agent asked with the tool that its program has for questions.',
   id: 'question',
   project: 'checkout',
   span: ['15:20', '15:33'],
   state: 'waits',
-  waits: {
-    for: 'answer',
-    since: at('15:33'),
-    words: 'Should a refund keep the number of the invoice or get its own?',
-    more: 2,
-  },
+  waits: { for: 'answer', since: at('15:33'), words: asksFor, more: 2 },
   turns: [
     {
       at: at('15:20'),
       asked: 'Add refunds.',
-      way: [step('refund-1', '15:24', 'Read the invoice code', { path: 'src/invoice.ts' })],
+      way: [
+        step('refund-1', '15:24', 'Read the invoice code', { path: 'src/invoice.ts' }),
+        step('refund-2', '15:33', `Ask: ${asksFor}`, {}, { how: 'open' }),
+      ],
     },
   ],
   row: {
     first: 'Add refunds.',
-    waits: {
-      for: 'answer',
-      since: at('15:33'),
-      words: 'Should a refund keep the number of the invoice or get its own?',
-      more: 2,
-    },
+    waits: { for: 'answer', since: at('15:33'), words: asksFor, more: 2 },
   },
 };
 
@@ -794,26 +804,7 @@ const atlasTurn: Asked = {
     said('atlas-m1', '15:45', 'I split the reading of the file off first.'),
     step('atlas-1', '15:49', 'Edit jobs/import.ts', { path: 'jobs/import.ts' }, { files: 1 }),
     said('atlas-m2', '15:56', 'The first two steps are split. I run the tests before I go on.'),
-    step(
-      'atlas-2',
-      '15:57',
-      'Run the tests',
-      { command: 'npm test' },
-      {
-        how: 'open',
-        end: undefined,
-        runs: [
-          {
-            check: 'npm test',
-            command: 'npm test',
-            at: at('15:57'),
-            end: 'unknown',
-            why: 'open',
-            since: at('15:57'),
-          },
-        ],
-      },
-    ),
+    step('atlas-2', '15:57', 'Run the tests', { command: 'npm test' }, { how: 'open' }),
   ],
 };
 const atWork: Sketch = {
@@ -864,7 +855,7 @@ const atWorkLater: Sketch = {
           '15:58',
           'Run the tests',
           { command: 'npm test' },
-          { at: at('15:57'), runs: [short(atlasTests)] },
+          { at: at('15:57'), runs: [short(atlasTests)], ...tests(12) },
         ),
         step('atlas-3', '15:59', 'Edit jobs/check.ts', { path: 'jobs/check.ts' }, { files: 1 }),
         said('atlas-m3', '15:59', 'All 12 pass. Next is the check of the rows.'),
@@ -920,7 +911,7 @@ const newRequest: Sketch = {
   },
 };
 
-const slowTests = run('pytest', '13:20', 'passed', { counts: { passed: 230 }, step: 'slow-2' });
+const slowTests = run('pytest', '13:20', 'passed', { step: 'slow-2' });
 const spokeLater: Sketch = {
   shows:
     'The agent added something after its answer, because a command in the background had ended.',
@@ -951,7 +942,7 @@ const spokeLater: Sketch = {
           '13:20',
           'Run all tests',
           { command: 'pytest' },
-          { runs: [short(slowTests)] },
+          { at: at('13:10'), runs: [short(slowTests)] },
         ),
       ],
     },
@@ -1026,20 +1017,7 @@ const silent: Sketch = {
           '12:04',
           'Test the export',
           { command: 'npm run test:export' },
-          {
-            how: 'unknown',
-            end: undefined,
-            runs: [
-              {
-                check: 'npm run test:export',
-                command: 'npm run test:export',
-                at: at('12:04'),
-                end: 'unknown',
-                why: 'open',
-                since: at('12:04'),
-              },
-            ],
-          },
+          { how: 'open' },
         ),
       ],
     },
@@ -1060,7 +1038,7 @@ const blank: Sketch = {
   project: 'harbor',
   span: ['22 08:00', '22 08:00'],
   state: 'ended',
-  turns: [{ end: { how: 'silent' } }],
+  turns: [{ id: 'start', at: at('22 08:00'), end: { how: 'silent' } }],
   row: { state: 'blank', end: { how: 'silent' } },
 };
 
@@ -1076,15 +1054,45 @@ const blindRuns = [
   run('npm run lint', '08:12', 'passed', {
     step: 'blind-1',
     again: { times: 2, at: at('08:40'), why: 'timeout' },
-    late: 1,
   }),
-  unknownRun('npm test', '08:44', 'unread', { step: 'blind-7', after: 1, late: 1 }),
-  unknownRun('npm run test:unit', '08:36', 'empty', { step: 'blind-6', after: 1, late: 1 }),
-  unknownRun('pytest', '08:32', 'timeout', { step: 'blind-5', after: 1, late: 1 }),
-  unknownRun('npm run test:e2e', '08:28', 'broken', { step: 'blind-4', after: 1, late: 1 }),
-  unknownRun('npm run check', '08:24', 'absent', { step: 'blind-3', after: 1, late: 1 }),
-  unknownRun('make verify', '08:20', 'withheld', { step: 'blind-2', after: 1, late: 1 }),
+  unknownRun('npm test', '08:44', 'unread', { step: 'blind-7' }),
+  unknownRun('npm run test:unit', '08:36', 'empty', { step: 'blind-6' }),
+  unknownRun('pytest', '08:32', 'timeout', { step: 'blind-5' }),
+  unknownRun('npm run test:e2e', '08:28', 'broken', { step: 'blind-4' }),
+  unknownRun('make test', '08:20', 'withheld', { step: 'blind-2' }),
+  unknownRun('npm run check', '08:24', 'absent', { step: 'blind-3' }),
 ];
+const lintAgain = [
+  unknownRun('npm run lint', '08:38', 'timeout', { step: 'blind-8' }),
+  unknownRun('npm run lint', '08:40', 'timeout', { step: 'blind-9' }),
+];
+const timedOut = { how: 'failed' as const, ...printed('Command timed out after 2m 0s') };
+/** What a step shows beside its run, when that is not all. */
+const blindSteps: Record<string, Partial<WayStep>> = {
+  'blind-2': {
+    command: 'cat .env && make test | tail -5',
+    printed: { text: '', of: 2_210, withheld: true },
+  },
+  'blind-3': { how: 'failed', exit: 1, ...printed('npm error Missing script: "check"') },
+  'blind-5': timedOut,
+  'blind-6': printed('No test files found, exiting with code 0'),
+  'blind-7': { command: 'npm test | tail -1', ...printed('Done in 4.21s.') },
+  'blind-8': timedOut,
+  'blind-9': timedOut,
+};
+/** The steps of some runs, in their order. */
+const stepsFor = (runs: readonly Run[], begins: string, more: Record<string, Partial<WayStep>>) =>
+  runs
+    .toSorted((a, b) => a.at.localeCompare(b.at))
+    .map((one) =>
+      step(
+        one.step ?? '',
+        one.at.slice(11, 16),
+        `${begins} ${one.check}`,
+        { command: one.command },
+        { runs: [short(one)], ...more[one.step ?? ''] },
+      ),
+    );
 const blind: Sketch = {
   shows: 'Runs without a known result, each with another reason.',
   id: 'blind',
@@ -1099,23 +1107,10 @@ const blind: Sketch = {
         text: 'Only the linter ran through. Each of the others stopped before it had a result.',
       },
       did: { runs: blindRuns.slice(0, 3).map(short), more: 4 },
-      way: blindRuns
-        .toSorted((a, b) => a.at.localeCompare(b.at))
-        .map((one) =>
-          step(
-            one.step ?? '',
-            one.at.slice(11, 16),
-            `Try ${one.check}`,
-            { command: one.command },
-            { runs: [short(one)], how: one.end === 'passed' ? 'done' : 'failed' },
-          ),
-        ),
+      way: stepsFor([...blindRuns, ...lintAgain], 'Try', blindSteps),
     },
   ],
-  facts: {
-    runs: blindRuns,
-    after: [nothingLater, heldAfter],
-  },
+  facts: { runs: blindRuns },
   row: {
     first: 'Which of our checks still work?',
     run: blindRuns[0] && short(blindRuns[0]),
@@ -1123,13 +1118,13 @@ const blind: Sketch = {
   },
 };
 
-const oneFailed = run('npm run lint', '10:41', 'failed', {
-  command: 'npm run lint && npm run typecheck && npm test',
-  among: ['npm run typecheck', 'npm test'],
+const noBuild = unknownRun('npm run build', '10:41', 'missing', {
+  command: 'npm run build && npx vitest run',
   step: 'which-1',
 });
-const noBuild = unknownRun('vitest', '10:44', 'missing', {
-  command: 'npm run build && npx vitest run',
+const oneFailed = run('npm run lint', '10:44', 'failed', {
+  command: 'npm run lint && npm run typecheck && npm test',
+  among: ['npm run typecheck', 'npm test'],
   step: 'which-2',
 });
 const whichFailed: Sketch = {
@@ -1143,25 +1138,14 @@ const whichFailed: Sketch = {
       asked: 'Is the branch ready to merge?',
       answer: { at: at('10:46'), text: 'No. The checks stop, and the build tool is missing here.' },
       did: { runs: [short(oneFailed), short(noBuild)] },
-      way: [
-        step(
-          'which-1',
-          '10:41',
-          'Run all checks',
-          { command: oneFailed.command },
-          { how: 'failed', exit: 1, runs: [short(oneFailed)] },
-        ),
-        step(
-          'which-2',
-          '10:44',
-          'Build, then run the tests',
-          { command: noBuild.command },
-          { how: 'failed', exit: 127, runs: [short(noBuild)] },
-        ),
-      ],
+      way: stepsFor([noBuild, oneFailed], 'Run', {
+        'which-1': { how: 'failed', exit: 127, ...printed('sh: esbuild: command not found') },
+        'which-2': { how: 'failed', exit: 1 },
+      }),
     },
   ],
   facts: { runs: [oneFailed, noBuild] },
+  files: { wrote: [{ what: 'npm run build', times: 1, step: 'which-1' }] },
   row: { first: 'Is the branch ready to merge?', run: short(oneFailed), more: 1 },
 };
 
@@ -1172,8 +1156,7 @@ const oddRuns = [
     step: 'odd-6',
   }),
   run('pnpm -r test', '09:01', 'passed', { counts: { passed: 210 }, sum: 3, step: 'odd-5' }),
-  run('pytest', '08:59', 'passed', {
-    command: 'pytest tests/test_read.py',
+  run('pytest tests/test_read.py', '08:59', 'passed', {
     counts: { passed: 6 },
     part: true,
     where: { name: 'tools', inside: true },
@@ -1188,6 +1171,21 @@ const oddRuns = [
     step: 'odd-1',
   }),
 ];
+const packages = [70, 80, 60].map((passed) => `      Tests  ${passed} passed (${passed})`);
+const oddSteps: Record<string, Partial<WayStep>> = {
+  'odd-1': { command: 'cd ../gateway && go test ./...', how: 'unknown' },
+  'odd-2': { command: 'cd "$ROOT" && tsc --noEmit' },
+  'odd-3': {
+    command: 'cargo test | head -40',
+    ...printed('test result: ok. 40 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out'),
+  },
+  'odd-4': {
+    command: 'cd tools && pytest tests/test_read.py',
+    ...printed('===== 6 passed in 0.12s ====='),
+  },
+  'odd-5': printed(packages.join('\n')),
+  'odd-6': { how: 'failed', exit: 1, ...printed('      Tests  120 passed | 2 skipped (122)') },
+};
 const odd: Sketch = {
   shows: 'Runs whose numbers need a remark: a sum, a part, another folder, an end with an error.',
   id: 'odd',
@@ -1199,17 +1197,7 @@ const odd: Sketch = {
       asked: 'Run everything once and tell me what it says.',
       answer: { at: at('09:05'), text: 'Everything ran. The details are in the output above.' },
       did: { runs: oddRuns.slice(0, 3).map(short), more: 3 },
-      way: oddRuns
-        .toReversed()
-        .map((one) =>
-          step(
-            one.step ?? '',
-            one.at.slice(11, 16),
-            `Run ${one.check}`,
-            { command: one.command },
-            { runs: [short(one)], ...(one.broke ? { how: 'failed' as const, exit: 1 } : {}) },
-          ),
-        ),
+      way: stepsFor(oddRuns, 'Run', oddSteps),
     },
   ],
   facts: { runs: oddRuns },
@@ -1260,14 +1248,14 @@ const trial: Sketch = {
             command:
               "sed -i '' 's/Math.round/Math.floor/' src/size.ts; npm test; sed -i '' 's/Math.floor/Math.round/' src/size.ts",
           },
-          { runs: trials.slice(0, 1).map((one) => one.run) },
+          { runs: trials.slice(0, 1).map((one) => one.run), ...tests(9, 2) },
         ),
         step(
           'size-2',
           '09:24',
           'Run the tests without my changes',
           { command: 'git stash && npm test && git stash pop' },
-          { runs: trials.slice(1).map((one) => one.run) },
+          { runs: trials.slice(1).map((one) => one.run), ...tests(11) },
         ),
       ],
     },
@@ -1291,13 +1279,9 @@ const noCheck: Sketch = {
       },
       way: [
         step('photo-1', '22 10:12', 'Write rename.rb', { path: 'rename.rb' }, { files: 1 }),
-        step(
-          'photo-2',
-          '22 10:16',
-          'Copy the samples',
-          { command: `mkdir -p try && ${'cp samples/a.jpg try/ && '.repeat(3)}…` },
-          { files: 0 },
-        ),
+        step('photo-2', '22 10:16', 'Copy the samples', {
+          command: `mkdir -p try && ${'cp samples/a.jpg try/ && '.repeat(3)}…`,
+        }),
         step('photo-3', '22 10:19', 'Try the script', { command: 'ruby try/run.rb' }),
       ],
     },
@@ -1309,7 +1293,11 @@ const noCheck: Sketch = {
       at: at('22 10:21'),
     },
   },
-  files: { list: [file('rename.rb', '22 10:12', [38, 0], { step: 'photo-1', made: true })] },
+  files: {
+    list: [file('rename.rb', '22 10:12', [38, 0], { step: 'photo-1', made: true })],
+    perhaps: ['try/a.jpg'],
+    wrote: [{ what: 'try/run.rb', times: 1, step: 'photo-3' }],
+  },
   ask: { can: 'copy', because: 'no-lock', file: `${HOME}/.claude/projects/photos/a.jsonl` },
   row: { first: 'Write a script that names the photos after the day on which they were taken.' },
 };
@@ -1346,6 +1334,11 @@ const parcelTests = run('npm test', '23 11:40', 'passed', {
   step: 'cent-3',
 });
 const parcelFiles = [
+  file('src/price.ts', '23 11:14', [12, 9], { step: 'cent-1', yours: true, changes: 2 }),
+  file('src/money/cents.ts', '23 11:14', hunk(1, ['+export type Cents = number;']), {
+    step: 'cent-1',
+    from: 'src/cents.ts',
+  }),
   file(
     'test/partner.test.ts',
     '23 11:22',
@@ -1357,11 +1350,6 @@ const parcelFiles = [
     ]),
     { step: 'cent-2' },
   ),
-  file('src/price.ts', '23 11:14', [12, 9], { step: 'cent-1', yours: true, changes: 2 }),
-  file('src/money/cents.ts', '23 11:14', hunk(1, ['+export type Cents = number;']), {
-    step: 'cent-1',
-    from: 'src/cents.ts',
-  }),
   ...['kram', 'nordlicht', 'werkbank', 'zahlen'].map((name) =>
     file(`snapshots/${name}.json`, '23 11:30', [2, 2], { step: 'cent-4', least: true }),
   ),
@@ -1380,13 +1368,23 @@ const numbers: Sketch = {
         at: at('23 11:44'),
         text: 'All prices are whole cents now.\n\n**What changed**\n\n- `src/price.ts` calculates in cents.\n- The four snapshots are written again.\n\n**Open points**\n\n- The total of the billing partner in `test/partner.test.ts` was stale, I corrected it.',
       },
-      did: { runs: [short(parcelTests)] },
+      did: {
+        runs: [short(parcelTests)],
+        commits: [{ at: at('23 11:41') }, { at: at('23 11:42') }],
+      },
       way: [
+        step(
+          'cent-0',
+          '23 11:12',
+          'Calculate in cents',
+          { command: 'node codemod.mjs src/price.ts' },
+          { files: 1 },
+        ),
         step(
           'cent-1',
           '23 11:14',
-          'Calculate in cents',
-          { command: 'node codemod.mjs' },
+          'Give the cents a type of their own',
+          { command: 'node codemod.mjs src' },
           { files: 2 },
         ),
         step(
@@ -1403,13 +1401,31 @@ const numbers: Sketch = {
           { command: 'npm run snapshots' },
           { files: 4 },
         ),
+        step('cent-8', '23 11:32', 'Write /tmp/old.json', { path: '/tmp/old.json' }, { files: 1 }),
+        step('cent-9', '23 11:33', 'Write /tmp/new.json', { path: '/tmp/new.json' }, { files: 1 }),
+        step('cent-10', '23 11:36', 'Edit .npmrc', { path: `${HOME}/.npmrc` }, { files: 1 }),
         step(
           'cent-3',
           '23 11:40',
           'Run the tests',
           { command: 'npm test' },
-          { runs: [short(parcelTests)] },
+          { runs: [short(parcelTests)], ...tests(65) },
         ),
+        step(
+          'cent-5',
+          '23 11:41',
+          'Commit the prices',
+          { command: 'git commit -m Cents src' },
+          { commit: {} },
+        ),
+        step(
+          'cent-6',
+          '23 11:42',
+          'Commit the rest',
+          { command: 'git commit -am Snapshots' },
+          { commit: {} },
+        ),
+        step('cent-7', '23 11:43', 'Push', { command: 'git push' }),
       ],
     },
   ],
@@ -1428,9 +1444,11 @@ const numbers: Sketch = {
   },
   files: {
     list: parcelFiles,
-    wrote: [{ what: 'node codemod.mjs', times: 2, step: 'cent-1' }],
-    wroteMore: true,
-    outside: { files: 3, scratch: 2, paths: [`${HOME}/.npmrc`, '/tmp/old.json', '/tmp/new.json'] },
+    wrote: [
+      { what: 'codemod.mjs', times: 2, step: 'cent-1' },
+      { what: 'npm run snapshots', times: 1, step: 'cent-4' },
+    ],
+    outside: { files: 3, scratch: 2, paths: ['/tmp/old.json', '/tmp/new.json', `${HOME}/.npmrc`] },
   },
   row: {
     first: 'Keep all prices in whole cents instead of floats.',
@@ -1444,7 +1462,12 @@ const looks: WayHelper = {
   id: 'agent-look',
   at: at('23 09:12'),
   what: 'Find every use of the old client',
-  report: cutWords('The old client is used in 14 files, most of them below src/sync.', '', 0),
+  report: cutWords(
+    'The old client is used in 324 files below src/sync.',
+    '\n\nThe folder legacy/ has a client of its own.',
+    5_240,
+    'agent-look:end',
+  ),
   steps: [step('help-1', '23 09:13', 'Search the old client', { command: 'rg oldClient -l' })],
 };
 const dropped: WayHelper = {
@@ -1466,12 +1489,18 @@ const longTests = run('npm test', '23 09:40', 'passed', {
   counts: { passed: 310 },
   step: 'sync-5',
 });
-const longFiles = Array.from({ length: 24 }, (_, index) =>
-  file(`src/sync/part-${String(index + 1).padStart(2, '0')}.ts`, '23 09:44', [3 + index, index], {
-    step: 'sync-3',
-    late: 'npm test',
-  }),
+const part = (index: number) => `src/sync/part-${String(index + 1).padStart(3, '0')}.ts`;
+const longFiles = Array.from({ length: 324 }, (_, index) =>
+  file(part(index), '23 09:44', [3 + (index % 5), index % 4], { step: 'sync-3', late: 'npm test' }),
 );
+/** One for each of the first files. The newest stands first. */
+const longLints = Array.from({ length: 44 }, (_, index) =>
+  run(`eslint ${part(index)}`, '23 09:41', 'passed', {
+    command: `npx eslint ${part(index)}`,
+    step: `lint-${index + 1}`,
+  }),
+).toReversed();
+const longRuns = [longTests, ...longLints];
 const long: Sketch = {
   shows:
     'Many steps, files and checks: every way in which a step can end, helpers, and what is left out.',
@@ -1487,7 +1516,7 @@ const long: Sketch = {
         at: at('23 09:58'),
         text: 'The new client is used everywhere except in `legacy/`.\n\nAll 310 tests pass.',
       },
-      did: { runs: [short(longTests)] },
+      did: { runs: longRuns.slice(0, 3).map(short), more: 42 },
       way: [
         said('sync-m1', '23 09:11', 'Two helpers look for the places first.'),
         looks,
@@ -1511,8 +1540,22 @@ const long: Sketch = {
           '23 09:40',
           'Run the tests',
           { command: 'npm test' },
-          { runs: [short(longTests)], ...printed('ℹ pass 310\nℹ fail 0', 48_210) },
+          {
+            runs: [short(longTests)],
+            ...printed('▶ sync\n  ✔ keeps one connection open (1.2ms)', 48_210),
+          },
         ),
+        ...longLints
+          .toReversed()
+          .map((one) =>
+            step(
+              one.step ?? '',
+              '23 09:41',
+              `Lint ${one.check.slice('eslint '.length)}`,
+              { command: one.command },
+              { runs: [short(one)] },
+            ),
+          ),
         step(
           'sync-3',
           '23 09:44',
@@ -1531,49 +1574,57 @@ const long: Sketch = {
     },
   ],
   facts: {
-    runs: [longTests],
-    more: 52,
+    runs: longRuns.slice(0, 40),
+    more: 5,
     after: [
       {
         ...nothingLater,
-        changed: longFiles.slice(0, 5).map(({ path, at, kind }) => ({ path, at, kind })),
-        more: 319,
+        changed: longFiles.slice(0, 50).map(({ path, at, kind }) => ({ path, at, kind })),
+        more: 274,
       },
     ],
   },
-  files: {
-    list: longFiles,
-    sum: { ...sumOf(longFiles), files: 324, added: 4_120, removed: 3_960 },
-    more: 300,
-  },
+  files: { list: longFiles.slice(0, 300), sum: sumOf(longFiles), more: 24 },
   row: {
     first: 'Replace the old client of the sync service everywhere and keep the tests green.',
     run: short(longTests),
-    more: 52,
+    more: 44,
     late: {
       names: [
-        { name: 'part-01.ts', kind: 'code' },
-        { name: 'part-02.ts', kind: 'code' },
+        { name: 'part-001.ts', kind: 'code' },
+        { name: 'part-002.ts', kind: 'code' },
       ],
       more: 322,
       check: 'npm test',
     },
   },
-  more: {
-    files: [file('src/sync/part-25.ts', '23 09:44', [2, 2], { step: 'sync-3', late: 'npm test' })],
-    more: 299,
-  },
+  more: { files: longFiles.slice(300), more: 0 },
 };
 
-const earlierTests = run('npm test', '22 16:20', 'failed', { counts: { passed: 20, failed: 3 } });
+const earlierTests = run('npm test', '22 16:45', 'failed', { counts: { passed: 20, failed: 3 } });
 const laterTests = run('npm test', '23 13:30', 'passed', { counts: { passed: 24 }, step: 'req-7' });
+const countries = [
+  'Norway',
+  'Sweden',
+  'Denmark',
+  'Finland',
+  'Iceland',
+  'Ireland',
+  'Portugal',
+  'Spain',
+  'France',
+  'Italy',
+  'Greece',
+  'Austria',
+  'Poland',
+  'Estonia',
+];
 const requests: Sketch = {
-  shows:
-    'Eight requests over two days: earlier ones, shortened ones, and two that come on a press.',
+  shows: '22 requests over two days: earlier ones, shortened ones, and two that come on a press.',
   id: 'requests',
   project: 'almanac',
   span: ['22 15:00', '23 13:34'],
-  requests: 8,
+  requests: 22,
   turns: [
     {
       at: at('22 15:40'),
@@ -1592,31 +1643,41 @@ const requests: Sketch = {
         left: 640,
       },
     },
+    ...countries.map(
+      (name, index): Asked => ({
+        at: at(`22 16:${10 + 2 * index}`),
+        asked: `Add the holidays of ${name}.`,
+        answer: {
+          at: at(`22 16:${11 + 2 * index}`),
+          text: `The holidays of ${name} stand in the calendar.`,
+        },
+      }),
+    ),
     {
-      at: at('22 16:06'),
+      at: at('22 16:42'),
       asked: 'Run the tests.',
       answer: {
-        at: at('22 16:21'),
+        at: at('22 16:46'),
         text: 'Three of 23 tests fail.\n\nAll three expect a year that begins with week 1. That is not so in 2027, which begins with week 53.',
       },
-      did: { runs: [short(earlierTests)], steps: 1 },
+      did: { runs: [short(earlierTests)] },
       way: [
         step(
           'req-3',
-          '22 16:20',
+          '22 16:45',
           'Run the tests',
           { command: 'npm test' },
-          { runs: [short(earlierTests)], how: 'failed', exit: 1 },
+          { runs: [short(earlierTests)], how: 'failed', exit: 1, ...tests(20, 3) },
         ),
       ],
     },
     {
-      at: at('22 16:30'),
+      at: at('22 16:50'),
       asked: 'Correct the tests, then.',
-      added: [{ at: at('22 16:33'), text: 'Take the years 2020 to 2030.' }],
-      answer: { at: at('22 16:48'), text: 'The tests cover the years 2020 to 2030.' },
+      added: [{ at: at('22 16:53'), text: 'Take the years 2020 to 2030.' }],
+      answer: { at: at('22 16:58'), text: 'The tests cover the years 2020 to 2030.' },
       heard: {
-        at: at('22 16:50'),
+        at: at('22 17:00'),
         seq: 90,
         seconds: 31,
         program: 'claude-code',
@@ -1627,7 +1688,7 @@ const requests: Sketch = {
       way: [
         step(
           'req-4',
-          '22 16:41',
+          '22 16:56',
           'Edit test/week.test.ts',
           { path: 'test/week.test.ts' },
           { files: 1 },
@@ -1645,7 +1706,7 @@ const requests: Sketch = {
           '23 13:04',
           'Commit',
           { command: 'git commit -am Weeks' },
-          { commit: { sha: 'c07a9e2' } },
+          { commit: { sha: 'c07a9e2' }, ...printed('[main c07a9e2] Weeks') },
         ),
       ],
     },
@@ -1670,7 +1731,7 @@ const requests: Sketch = {
           '23 13:30',
           'Run the tests',
           { command: 'npm test' },
-          { runs: [short(laterTests)] },
+          { runs: [short(laterTests)], ...tests(24) },
         ),
       ],
     },
@@ -1714,10 +1775,7 @@ const requests: Sketch = {
   },
 };
 
-const secretRun = unknownRun('npm run test:env', '14:20', 'withheld', {
-  step: 'key-3',
-  raw: 'key-3:result',
-});
+const secretRun = unknownRun('npm run test:env', '14:20', 'withheld', { step: 'key-3' });
 const withheld: Sketch = {
   shows:
     'Lines and output that were never kept, and long texts that were cut when they were recorded.',
@@ -1756,7 +1814,7 @@ const withheld: Sketch = {
           'key-3',
           '14:20',
           'Test with the new key',
-          { command: 'npm run test:env' },
+          { command: 'cat .env && npm run test:env | tail -20' },
           { runs: [short(secretRun)], printed: { text: '', of: 1_904, withheld: true } },
         ),
       ],
@@ -1776,6 +1834,7 @@ const named: Sketch = {
   away: at('12:30'),
   turns: [
     {
+      at: at('11:40'),
       asked: undefined,
       answer: { at: at('11:58'), text: 'The total is the sum of the rounded lines.' },
       did: { runs: [short(namedTests)] },
@@ -1786,7 +1845,7 @@ const named: Sketch = {
           '11:44',
           'Run the tests',
           { command: 'npm test' },
-          { runs: [short(namedTests)] },
+          { runs: [short(namedTests)], ...tests(31) },
         ),
       ],
     },
