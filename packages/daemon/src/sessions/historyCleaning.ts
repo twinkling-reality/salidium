@@ -66,6 +66,8 @@ const MAX_RETRIES = 1000;
 /** A larger store would hold the daemon too long. `salidium storage compact` does the same for it. */
 const MAX_REBUILD_BYTES = 2 * 1024 * 1024 * 1024;
 
+const AFTER_EVERY_ID = '\u{10ffff}';
+
 /** Names and places in a summary, which link a session to its files and are never text. */
 const SUMMARY_LINKS = new Set(['id', 'provider', 'providerSessionId', 'cwd', 'repoRoot']);
 
@@ -156,7 +158,9 @@ export class HistoryCleaning {
     this.sliceStart = this.opts.now();
     if (record.phase === 'sessions') {
       for (;;) {
-        this.reached = record.since === undefined ? record.afterSession : undefined;
+        if (record.since === undefined) this.reached = record.afterSession;
+        // What was written meanwhile is gone over once more, after every session was.
+        else if (this.reached !== undefined) this.reached = AFTER_EVERY_ID;
         if (!(await this.breathe())) return;
         const next = store.sessionToClean(record.afterSession, record.since, record.retry);
         if (!next) {

@@ -466,10 +466,19 @@ describe('cleaning stored history with the current redaction rules', () => {
     expect(store.historyCleaning()?.phase).toBe('sessions');
     older(9001);
     expect(text()).toContain(TOKEN);
-    const second = clean(store);
+    const checked = new Set<number | undefined>();
+    const second = clean(store, {
+      sliceMs: -1,
+      yieldToLoop: async () => {
+        const inSessions = store.historyCleaning()?.phase === 'sessions';
+        if (inSessions) checked.add(second.progress()?.checked);
+      },
+    });
     second.start();
     await second.settled();
     second.leave();
+    // Also while the one that was written meanwhile is gone over once more.
+    expect([...checked]).toEqual([0, 1, 2, 3]);
     expect(text()).not.toContain(TOKEN);
     older(9002);
     const third = clean(store);
