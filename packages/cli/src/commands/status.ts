@@ -31,6 +31,7 @@ import {
   collectionStatusLabel,
   configuredHookPresent,
   currentExplanationState,
+  daemonLeft,
   ensureDaemon,
   explanationStateLabel,
   gapLines,
@@ -418,7 +419,8 @@ async function whileStopped(
     if (!interruption.signal.aborted) {
       await setCollectionState('pause', 'maintenance');
       const stopped = await stopDaemon();
-      if (!stopped?.signaled || !stopped.exited) throw new Error('the daemon did not stop cleanly');
+      if (!stopped?.exited)
+        throw new Error(daemonLeft(stopped, '') ?? 'Salidium ended by itself meanwhile');
     }
     if (!interruption.signal.aborted) {
       worker = spawn(
@@ -448,7 +450,9 @@ async function whileStopped(
       if (resume && personalPauseUntil() === undefined) await setCollectionState('resume');
       else if (resume && !options.quiet) sayPauseGoesOn();
     } catch (error) {
-      process.stderr.write(`maintenance finished, but daemon restart failed: ${String(error)}\n`);
+      process.stderr.write(
+        `The storage work is over, but Salidium was not started again: ${error instanceof Error ? error.message : String(error)}\n`,
+      );
       exitCode = 2;
     }
     for (const signal of signals) process.off(signal, interrupt);

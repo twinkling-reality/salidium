@@ -48,24 +48,40 @@ it('still knows the daemon it asked to end, after that has stopped answering', a
   const closed = once(child.stdout, 'data');
   const { pid } = child;
   record(pid, port);
-  const { stopDaemon } = await import('./shared.ts');
-  const { daemonLeft } = await import('./uninstall.ts');
+  const { daemonLeft, stopDaemon } = await import('./shared.ts');
 
   const asked = { pid, exited: false, signaled: true };
-  expect(await stopDaemon(200)).toEqual(asked);
+  expect(await stopDaemon('', 200)).toEqual(asked);
   await closed;
   // `salidium uninstall` asks once with the login service, and once for a daemon without one.
-  const again = await stopDaemon(200);
+  const again = await stopDaemon('', 200);
   expect(again).toEqual(asked);
-  expect(daemonLeft(again, home)).toContain('was asked to stop');
+  expect(daemonLeft(again)).toContain('was asked to stop');
 
   // The next command cannot know that, so it names both.
   vi.resetModules();
   const next = await import('./shared.ts');
-  const left = daemonLeft(await next.stopDaemon(200), home);
+  const left = next.daemonLeft(await next.stopDaemon('', 200));
   expect(left).toContain('did not answer as Salidium');
   expect(left).toContain('still ending');
 }, 30_000);
+
+it('gives the daemon that it asked a minute to end, and says why it waits', async () => {
+  const child = spawn(process.execPath, ['-e', STAND_IN], { stdio: ['ignore', 'pipe', 'ignore'] });
+  standIn = child;
+  record(child.pid, Number((await once(child.stdout, 'data'))[0]));
+  const said = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+  const began = Date.now();
+  let looks = 0;
+  vi.spyOn(Date, 'now').mockImplementation(() => began + 1_000 * looks++);
+  const { stopDaemon } = await import('./shared.ts');
+  expect(await stopDaemon()).toEqual({ pid: child.pid, exited: false, signaled: true });
+  expect(looks).toBeGreaterThanOrEqual(60);
+  expect(said.mock.calls).toEqual([
+    ['Salidium is still busy and ends as soon as it can. Waiting for that, up to a minute.\n'],
+  ]);
+  expect(process.listenerCount('SIGINT')).toBe(0);
+}, 60_000);
 
 it('waits a minute for the process that writes the history, and then says that it is busy', async () => {
   record(process.pid, 1);

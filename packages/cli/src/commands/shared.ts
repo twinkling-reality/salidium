@@ -740,7 +740,10 @@ export async function storeHasWriter(d: DaemonJson | undefined): Promise<boolean
   return (await presenceOf(d)) !== 'absent' || historyIsClaimed(salidiumHome);
 }
 
-/** Writing the store file anew after an upgrade takes the daemon some 20 seconds on a busy computer. */
+/**
+ * How long a busy daemon has to answer, and one that was asked to stop to end. Writing the store file
+ * anew after an upgrade takes some 20 seconds on a busy computer.
+ */
 const BUSY_WAIT_MS = 60_000;
 
 /**
@@ -771,8 +774,69 @@ export const stillBusy = (pid: number): string =>
 export const leftAlone = (pid: number): string =>
   `Process ${pid} did not answer as Salidium, so it was left alone. See what it is with: ps -p ${pid}.`;
 
+/** What a person does next when a command could not start Salidium again, because the old one still ends. */
+export const START_IT_THEN =
+  'When it has ended, nothing runs. To start Salidium then: npx salidium start';
+export const RUN_THIS_AGAIN = 'Then run this command again.';
+
+/** A daemon that did not end in the time that it had. Nothing was started beside it. */
+export const stillEnding = (pid: number, next: string): string =>
+  `Salidium (process ${pid}) was asked to stop a minute ago and is still ending. Give it a few minutes; if that process is still there then, end it.${next && ` ${next}`}`;
+
+/** Why `stopDaemon` left a process running, for a command that needs it gone. */
+export function daemonLeft(
+  stopped: Awaited<ReturnType<typeof stopDaemon>>,
+  next = RUN_THIS_AGAIN,
+  home = salidiumHome,
+): string | undefined {
+  if (!stopped || stopped.exited) return undefined;
+  const { pid } = stopped;
+  if (stopped.busy) return `${stillBusy(pid)}.`;
+  if (stopped.signaled) return stillEnding(pid, next);
+  // After a crash the number in the record can belong to any program, which nobody asked anything.
+  return `${leftAlone(pid)} A Salidium that is still ending needs a moment: run this again. If it is another program, delete ${daemonPaths(home).daemonJson} first.`;
+}
+
 /** The process that this command asked to end. It closes its port first, so it no longer answers. */
-let asked: number | undefined;
+let asked: { pid: number; at: number } | undefined;
+
+/** Below this a person need not hear why the command waits. */
+const SAY_THAT_IT_ENDS_AFTER_MS = 3_000;
+
+/** Asks a daemon to end, once, and says whether it did within `waitMs` of that. */
+async function endDaemon(pid: number, waitMs: number, next: string): Promise<boolean> {
+  // Without a word, Ctrl+C here would leave a Salidium that ends a moment later and stays away.
+  const interrupted = () => {
+    process.stderr.write(
+      `\nInterrupted. Salidium (process ${pid}) was asked to stop and ends by itself.${next && ` ${next}`}\n`,
+    );
+    process.exit(130);
+  };
+  // Storage work has an answer of its own, and starts Salidium again.
+  const isOurs = process.listenerCount('SIGINT') === 0;
+  if (isOurs) process.once('SIGINT', interrupted);
+  let said = false;
+  try {
+    if (asked?.pid !== pid) {
+      process.kill(pid, 'SIGTERM');
+      asked = { pid, at: Date.now() };
+    }
+    while (!gone(pid)) {
+      const waited = Date.now() - asked.at;
+      if (waited >= waitMs) return false;
+      if (!said && waited >= SAY_THAT_IT_ENDS_AFTER_MS) {
+        said = true;
+        process.stderr.write(
+          'Salidium is still busy and ends as soon as it can. Waiting for that, up to a minute.\n',
+        );
+      }
+      await sleep(100);
+    }
+    return true;
+  } finally {
+    if (isOurs) process.off('SIGINT', interrupted);
+  }
+}
 
 /**
  * Ask the running daemon to stop, and wait until its process is actually gone.
@@ -780,17 +844,22 @@ let asked: number | undefined;
  * `undefined` if there was nothing running. Otherwise the pid, whether it was safely signaled, and
  * whether it left. A PID is not identity: it is signaled only after the tokened endpoint confirms
  * that the same PID belongs to the daemon described by daemon.json. One that is busy gets the time
- * to confirm it, and `busy` says that it did not.
+ * to confirm it, and `busy` says that it did not. It gets as long to end: a signal cannot be taken
+ * back, so whoever leaves earlier leaves a computer on which nothing runs a moment later.
+ *
+ * `next` is what a person who presses Ctrl+C meanwhile has to do.
  */
 export async function stopDaemon(
-  waitMs = 5_000,
+  next = '',
+  waitMs = BUSY_WAIT_MS,
 ): Promise<{ pid: number; exited: boolean; signaled: boolean; busy?: true } | undefined> {
   let d = readDaemonJson(salidiumHome);
   if (!d || gone(d.pid)) return undefined;
   // A stale daemon.json must never turn an arbitrary live PID into a signal target. The tokened
   // endpoint identifies both the daemon secret and its PID; if either check fails, fail closed.
   let answers = await alive(d);
-  if (!answers && asked !== d.pid) {
+  if (!answers && gone(d.pid)) return undefined;
+  if (!answers && asked?.pid !== d.pid) {
     const after = await answerOfBusyDaemon(d);
     if (after.presence === 'busy')
       return { pid: d.pid, exited: false, signaled: false, busy: true };
@@ -798,15 +867,8 @@ export async function stopDaemon(
     d = after.daemon;
     answers = after.presence === 'reachable';
   }
-  if (answers) {
-    process.kill(d.pid, 'SIGTERM');
-    asked = d.pid;
-  } else if (asked !== d.pid) return { pid: d.pid, exited: false, signaled: false };
-  for (let waited = 0; waited < waitMs; waited += 100) {
-    if (gone(d.pid)) return { pid: d.pid, exited: true, signaled: true };
-    await sleep(100);
-  }
-  return { pid: d.pid, exited: gone(d.pid), signaled: true };
+  if (!answers && asked?.pid !== d.pid) return { pid: d.pid, exited: false, signaled: false };
+  return { pid: d.pid, exited: await endDaemon(d.pid, waitMs, next), signaled: true };
 }
 
 /** Signal 0 checks for the process without touching it; it throws ESRCH once there is none. */
@@ -871,15 +933,9 @@ export async function ensureDaemon(): Promise<DaemonJson> {
       throw new Error(
         `daemon ${oldVersion} is newer than this CLI (${VERSION}); run \`npx salidium@latest\``,
       );
-    const stopped = await stopDaemon();
-    if (!stopped?.signaled)
-      throw new Error(
-        `daemon ${oldVersion} is older than this CLI (${VERSION}) and could not be authenticated for restart`,
-      );
-    if (!stopped.exited)
-      throw new Error(
-        `daemon ${oldVersion} is older than this CLI (${VERSION}) and did not stop; run \`npx salidium restart\``,
-      );
+    // One that ended by itself meanwhile is gone too, and then the new one starts all the same.
+    const left = daemonLeft(await stopDaemon(START_IT_THEN), START_IT_THEN);
+    if (left) throw new Error(left);
     const reason =
       oldVersion !== VERSION
         ? `${oldVersion} to ${VERSION}`

@@ -66,10 +66,12 @@ import {
   openedAddress,
   printedUrl,
   queueLabel,
+  START_IT_THEN,
   salidiumHome,
   sayPauseGoesOn,
   setCollectionState,
   stillBusy,
+  stillEnding,
   stopDaemon,
   uiUrl,
   VERSION,
@@ -419,7 +421,9 @@ async function main(argv: string[]): Promise<number> {
     case 'stop': {
       const collection = await setCollectionState('pause', 'stop');
       const stopped = await stopDaemon();
-      process.stdout.write(
+      const stays = stopped !== undefined && !stopped.exited;
+      // The menu bar shows a person what is written here when the command fails.
+      process[stays ? 'stderr' : 'stdout'].write(
         stopped === undefined
           ? 'daemon is not running\n'
           : stopped.busy
@@ -428,7 +432,7 @@ async function main(argv: string[]): Promise<number> {
               ? `${leftAlone(stopped.pid)} If it is another program, Salidium is not running. If it is Salidium, end that process.\n`
               : stopped.exited
                 ? `stopped daemon (pid ${stopped.pid})\n`
-                : `daemon (pid ${stopped.pid}) was asked to stop and is still running\n`,
+                : `${stillEnding(stopped.pid, '')}\n`,
       );
       const storedMode = readSettings(salidiumHome).explainerCadence;
       if (storedMode !== 'off') {
@@ -448,7 +452,7 @@ async function main(argv: string[]): Promise<number> {
       process.stdout.write(
         `${later} Received and not read yet: ${queueLabel(collection)}.${paused ? '' : ' To leave a time out for good, use `npx salidium pause`.'}\n`,
       );
-      return stopped === undefined || (stopped.signaled && stopped.exited) ? 0 : 1;
+      return stays ? 1 : 0;
     }
     case 'pause': {
       const status = await setCollectionState('pause', 'manual');
@@ -488,7 +492,7 @@ async function main(argv: string[]): Promise<number> {
      */
     case 'restart': {
       checkDaemonCanStart();
-      const stopped = await stopDaemon();
+      const stopped = await stopDaemon(START_IT_THEN);
       if (stopped && !stopped.signaled) {
         process.stderr.write(
           stopped.busy
@@ -498,9 +502,7 @@ async function main(argv: string[]): Promise<number> {
         return 1;
       }
       if (stopped && !stopped.exited) {
-        process.stderr.write(
-          `daemon (pid ${stopped.pid}) did not stop; not starting another on the same port\n`,
-        );
+        process.stderr.write(`${stillEnding(stopped.pid, START_IT_THEN)}\n`);
         return 1;
       }
       if (stopped) process.stdout.write(`stopped daemon (pid ${stopped.pid})\n`);

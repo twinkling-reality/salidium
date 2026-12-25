@@ -15,7 +15,8 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { providerIntegrations } from '../integrations.ts';
 import { installMcpClientConfigs } from './mcpInstall.ts';
-import { type BackgroundParts, daemonLeft, runUninstallCommand } from './uninstall.ts';
+import { daemonLeft } from './shared.ts';
+import { type BackgroundParts, runUninstallCommand } from './uninstall.ts';
 
 const roots: string[] = [];
 const daemons: ChildProcess[] = [];
@@ -243,13 +244,16 @@ describe('salidium uninstall', () => {
 
     const left = { pid: 7, exited: false, signaled: false };
     // The number in daemon.json can belong to another program by now, which was never asked.
-    expect(daemonLeft(left, '/s')).toMatch(/^process 7 did not answer as Salidium, .*left alone/);
-    expect(daemonLeft(left, '/s')).toContain(join('/s', 'daemon.json'));
-    expect(daemonLeft({ ...left, signaled: true }, '/s')).toBe(
-      'process 7 was asked to stop and is still running',
+    expect(daemonLeft(left, '', '/s')).toMatch(
+      /^Process 7 did not answer as Salidium, .*left alone/,
     );
-    expect(daemonLeft({ ...left, signaled: true, exited: true }, '/s')).toBeUndefined();
-    expect(daemonLeft(undefined, '/s')).toBeUndefined();
+    expect(daemonLeft(left, '', '/s')).toContain(join('/s', 'daemon.json'));
+    expect(daemonLeft({ ...left, signaled: true }, '')).toBe(
+      'Salidium (process 7) was asked to stop a minute ago and is still ending. Give it a few minutes; if that process is still there then, end it.',
+    );
+    expect(daemonLeft({ ...left, busy: true })).toContain('Salidium (process 7) is running but');
+    expect(daemonLeft({ ...left, signaled: true, exited: true })).toBeUndefined();
+    expect(daemonLeft(undefined)).toBeUndefined();
   });
 
   it('still finds the hooks when the Salidium folder was deleted first', async () => {

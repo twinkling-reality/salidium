@@ -41,17 +41,20 @@ import {
   changeLiveConfig,
   changeNotAnswered,
   currentExplanationState,
+  daemonLeft,
   type ExplanationState,
   ensureDaemon,
   essentialValidations,
   explanationStateFromApi,
   explanationStateLabel,
+  gone,
   implicitlyResumeCollection,
   isTimeout,
   localExplanationState,
   openBrowser,
   presenceOf,
   printedUrl,
+  RUN_THIS_AGAIN,
   readEffectiveOperationalConfig,
   salidiumHome,
   sayPauseGoesOn,
@@ -403,11 +406,10 @@ export async function serviceCommand(
   if (command === 'install') {
     validateDaemonEnvironment();
     prepareMacOSService(serviceOptions);
-    const stopped = await stopDaemon();
-    if (stopped && (!stopped.signaled || !stopped.exited)) {
-      process.stderr.write(
-        `the existing daemon (pid ${stopped.pid}) could not be stopped safely; the login service was prepared but not activated\n`,
-      );
+    const stopped = await stopDaemon(RUN_THIS_AGAIN);
+    const left = daemonLeft(stopped);
+    if (left) {
+      process.stderr.write(`The login service was prepared but not activated. ${left}\n`);
       return 1;
     }
     await implicitlyResumeCollection();
@@ -439,11 +441,10 @@ export async function serviceCommand(
       process.stderr.write(`${advice}\n`);
       return 1;
     }
-    const stopped = await stopDaemon();
-    if (stopped && (!stopped.signaled || !stopped.exited)) {
-      process.stderr.write(
-        `the existing daemon (pid ${stopped.pid}) could not be stopped safely; always-on mode was not enabled\n`,
-      );
+    const stopped = await stopDaemon(RUN_THIS_AGAIN);
+    const left = daemonLeft(stopped);
+    if (left) {
+      process.stderr.write(`Always-on mode was not enabled. ${left}\n`);
       return 1;
     }
     await implicitlyResumeCollection();
@@ -470,26 +471,31 @@ export async function serviceCommand(
     return 0;
   }
   if (existsSync(salidiumHome)) await setCollectionState('pause', 'stop');
-  const stopped = await stopDaemon();
+  const stopped = await stopDaemon(RUN_THIS_AGAIN);
   if (command === 'disable') {
     disableMacOSService(serviceOptions);
+    // Taking it out of the login service can have ended it too.
+    const left = stopped && gone(stopped.pid) ? undefined : daemonLeft(stopped, '');
+    if (!options.quiet && left) process.stderr.write(`${left}\n`);
     if (!options.quiet)
       process.stdout.write(
         options.json
-          ? `${JSON.stringify({ installed: true, enabled: false, daemonStopped: stopped?.exited ?? true })}\n`
-          : `Always-on mode disabled. Salidium and its menu bar are stopped; reports and settings remain in ${salidiumHome}.\nEnable again: npx salidium service enable\n`,
+          ? `${JSON.stringify({ installed: true, enabled: false, daemonStopped: !left })}\n`
+          : `Always-on mode disabled. ${left ? 'The menu bar is' : 'Salidium and its menu bar are'} stopped; reports and settings remain in ${salidiumHome}.\nEnable again: npx salidium service enable\n`,
       );
-    return stopped && (!stopped.signaled || !stopped.exited) ? 1 : 0;
+    return left ? 1 : 0;
   }
 
   const paths = uninstallMacOSService(serviceOptions);
+  const left = stopped && gone(stopped.pid) ? undefined : daemonLeft(stopped, '');
+  if (!options.quiet && left) process.stderr.write(`${left}\n`);
   if (!options.quiet)
     process.stdout.write(
       options.json
         ? `${JSON.stringify({ installed: false, removed: true, dataHome: salidiumHome })}\n`
         : `Always-on service files removed from ${paths.root}. Reports and settings were kept in ${salidiumHome}.\n`,
     );
-  return stopped && (!stopped.signaled || !stopped.exited) ? 1 : 0;
+  return left ? 1 : 0;
 }
 
 async function confirmSetup(question: string, color: boolean): Promise<boolean> {
