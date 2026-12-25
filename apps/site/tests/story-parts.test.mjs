@@ -11,6 +11,7 @@ import { slipIn } from "../app/story/numbers.ts";
 import { restOf, statusAt, strokes, track } from "../app/story/recordLayout.ts";
 import { CHANGED_FILES, CLAIM, TESTS, TESTED_AFTER, counts } from "../app/story/session.ts";
 import { shapeAt } from "../app/story/shape.ts";
+import { writeSpaced } from "../app/story/spaced.ts";
 import { handleAt, LENGTH, PLAY, REST, sentencesAt, stopAt } from "../app/story/timeline.ts";
 
 /*
@@ -192,6 +193,17 @@ test("a line of a letter at the edge of the stage stays where the letter is", ()
   assert.equal(slipIn(9, 330, 22, 358, 14), 0);
   assert.equal(slipIn(40, 300, 22, 358, 14), 22);
   assert.equal(slipIn(-40, 20, 22, 358, 14), -6);
+});
+
+test("letters that are placed one by one keep the distance that the font asks for", () => {
+  const placed = [];
+  const g = {
+    // Each letter is 10 wide, and a quotation mark moves 6 over the stop before it.
+    measureText: (text) => ({ width: text.length * 10 - (text.includes(".\u201d") ? 6 : 0) }),
+    fillText: (letter, x) => placed.push([letter, x]),
+  };
+  writeSpaced(g, "s.\u201d", 100, 0, -1);
+  assert.deepEqual(placed, [["s", 100], [".", 109], ["\u201d", 112]]);
 });
 
 test("the card holds the three lines with the key at every width", () => {

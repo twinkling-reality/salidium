@@ -25,6 +25,8 @@ export type CutType = { readonly image: HTMLCanvasElement; density: number; rows
 export type TextLine = { text: string; x: number; y: number };
 
 const SMALLER = 0.5;
+/** The edge of a letter reaches this far beyond the row that was found. */
+const SOFT = 2;
 export const density = () => Math.min(2, devicePixelRatio || 1);
 
 function draw(lines: TextLine[], w: number, h: number, scale: number, font: string, spacing: number, ink: Colour) {
@@ -98,7 +100,7 @@ export function drawRow(
   stretch = 0,
 ) {
   const piece = (top: number, h: number) =>
-    g.drawImage(image, row.x * d, row.y * d, row.w * d, row.h * d, x, top, row.w, h);
+    g.drawImage(image, (row.x - SOFT) * d, row.y * d, (row.w + 2 * SOFT) * d, row.h * d, x - SOFT, top, row.w + 2 * SOFT, h);
   if (Math.abs(1 - held) < 0.006 && !stretch) return piece(y, row.h);
   const share = clamp(held);
   const solid = smooth((share - 0.42) / 0.14);
