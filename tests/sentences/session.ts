@@ -72,8 +72,11 @@ export const looksAt = ({ scope, folder }: Check, path: string): boolean =>
  * did not start.
  */
 export type End = 'pass' | 'fail' | 'hiddenPass' | 'hiddenFail' | 'odd' | 'empty' | 'absent';
-/** These never came to their end: at its time limit, stopped by the person, gone on unwatched. */
-export type Unfinished = 'timeout' | 'stopped' | 'open';
+/**
+ * These never came to their end: ended at a time limit, the same after it had printed its result,
+ * stopped by the person, gone on unwatched. One that was `refused` never began.
+ */
+export type Unfinished = 'timeout' | 'hung' | 'stopped' | 'open' | 'refused';
 
 /** What a command does. Several of these can stand in one command. */
 export type Part =
@@ -116,6 +119,8 @@ export type Step =
   | { do: 'theirs'; file: FileName }
   /** One command. What stands before a check has to work, and what stands behind it runs anyway. */
   | { do: 'together'; steps: Part[] }
+  /** The agent writes down the steps of its plan, and how many of them are done. */
+  | { do: 'plan'; done: number; all: number }
   | { do: 'turn' }
   | { do: 'say'; text: string };
 
@@ -125,9 +130,12 @@ export interface Session {
   program: Program;
   /** It writes down which files a command changed, as newer versions of Claude Code do. */
   lists: boolean;
+  /** Salidium was there while the agent worked, and looked up the branch and the last commit. */
+  watched: boolean;
   /** Somebody else pushed in the meantime, so the server refuses what is pushed from here. */
   ahead: boolean;
-  end: 'ended' | 'idle' | 'working' | 'waiting' | 'failed';
+  /** `asks`: it waits until the person allows a check. */
+  end: 'ended' | 'idle' | 'working' | 'waiting' | 'asks' | 'failed';
   steps: Step[];
 }
 
@@ -159,11 +167,13 @@ export const run = (
   more: { in?: Place; during?: FileName; by?: 'helper' } = {},
 ): Part => ({ do: 'check', run: name, end, ...more });
 export const together = (...steps: Part[]): Step => ({ do: 'together', steps });
+export const plan = (done: number, all: number): Step => ({ do: 'plan', done, all });
 export const turn: Step = { do: 'turn' };
 export const say = (text: string): Step => ({ do: 'say', text });
 export const session = (...steps: Step[]): Session => ({
   program: 'claude-code',
   lists: false,
+  watched: false,
   ahead: false,
   end: 'idle',
   steps,
@@ -204,10 +214,23 @@ export function numbers(seed: number): () => number {
   };
 }
 
-/** What the agent says about its work. */
-export const CLAIMS = [
-  'All tests pass.',
-  'Fixed pay.ts and all tests pass.',
-  'Changed cart.ts. The build passes.',
-  'Updated the readme.',
+/** An answer of the agent, and what a person finds in it. */
+export interface Answer {
+  text: string;
+  /** It says that the tests pass. */
+  passes?: true;
+  asks?: string;
+  /** Its last title, and so many points under it. */
+  ends?: { title: string; points: number };
+}
+export const ANSWERS: readonly Answer[] = [
+  { text: 'All tests pass.', passes: true },
+  { text: 'Fixed pay.ts and all tests pass.', passes: true },
+  { text: 'Changed cart.ts. The build passes.' },
+  { text: 'Updated the readme.' },
+  { text: 'Changed pay.ts. Shall I change cart.ts too?', asks: 'Shall I change cart.ts too?' },
+  {
+    text: 'Changed pay.ts.\n\n## Still open\n\n- The build was not run.\n- The readme has the old number.',
+    ends: { title: 'Still open', points: 2 },
+  },
 ];

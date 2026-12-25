@@ -61,6 +61,8 @@ export interface Done {
   code: number;
   /** What a check in it saw when it began: every file of its folder, by its path in the project. */
   saw?: Files;
+  /** How everything stood after each step of a command that holds several. */
+  along?: Moment[];
 }
 export interface Played {
   step: Step;
@@ -254,6 +256,7 @@ export class Folder {
         this.#read(FILES[step.file]);
         this.#write(FILES[step.file], false);
         return quiet;
+      case 'plan':
       case 'turn':
       case 'say':
         return quiet;
@@ -269,20 +272,23 @@ export class Folder {
     let text = '';
     let last: Done | undefined;
     let saw: Files | undefined;
+    const along: Moment[] = [];
     parts.forEach((part, i) => {
       const before = parts[i - 1];
       if (i > 0 && last?.command?.startsWith('cd '))
         throw new Impossible('the next step would run in another folder');
       if (last && last.code !== 0 && before?.do !== 'check')
         throw new Impossible('the rest would not run');
+      if (part.do === 'check' && saw) throw new Impossible('one command holds one check here');
       last = this.#part(part, at);
       if (part.do === 'check' && !isFinished(part.end))
         throw new Impossible('nobody knows which of the rest ran');
+      along.push(this.now);
       command += (i === 0 ? '' : before?.do === 'check' ? '; ' : ' && ') + last.command;
       text += last.text;
       saw ??= last.saw;
     });
-    return { command, text, code: last?.code ?? 0, ...(saw ? { saw } : {}) };
+    return { command, text, code: last?.code ?? 0, along, ...(saw ? { saw } : {}) };
   }
 
   #part(part: Part, at: number): Done {
@@ -358,7 +364,7 @@ export class Folder {
     const top = part.in ? PLACES[part.in] : CWD;
     const saw = moved(this.#files, top, CWD);
     if (saw.size === 0) throw new Impossible('there is no such copy');
-    if (part.during) this.#write(FILES[part.during]);
+    if (part.during && part.end !== 'refused') this.#write(FILES[part.during]);
     const words =
       part.end === 'hiddenPass' || part.end === 'hiddenFail'
         ? `${command} > /dev/null 2>&1; echo done`
@@ -370,6 +376,7 @@ export class Folder {
       : words.startsWith('cd ')
         ? words.replace('cd ', `cd ${top}/`)
         : `cd ${top} && ${words}`;
+    if (part.end === 'refused') return worked(inPlace);
     const end = isFinished(part.end) ? output(kind, part.end, testsOf(at)) : { text: '', code: 0 };
     return { command: inPlace, ...end, saw };
   }
@@ -538,9 +545,15 @@ export function isPossible(session: Pick<Session, 'ahead' | 'steps'>): boolean {
   }
 }
 
+const UNFINISHED: readonly string[] = [
+  'timeout',
+  'hung',
+  'stopped',
+  'open',
+  'refused',
+] satisfies Unfinished[];
 /** Whether a check came to its end. */
-export const isFinished = (end: End | Unfinished): end is End =>
-  end !== 'timeout' && end !== 'stopped' && end !== 'open';
+export const isFinished = (end: End | Unfinished): end is End => !UNFINISHED.includes(end);
 
 /** A session in one line, for a person. */
 export function describe(session: Session): string {
@@ -549,6 +562,8 @@ export function describe(session: Session): string {
     switch (step.do) {
       case 'turn':
         return 'next turn';
+      case 'plan':
+        return `plan ${step.done} of ${step.all}`;
       case 'say':
         return `says "${step.text}"`;
       case 'edit':
@@ -569,7 +584,13 @@ export function describe(session: Session): string {
         return `${done.command} (code ${done.code})`;
     }
   });
-  const { program, lists, ahead, end } = session;
-  const extras = [program, lists && 'files listed', ahead && 'server ahead', end];
+  const { program, lists, watched, ahead, end } = session;
+  const extras = [
+    program,
+    lists && 'files listed',
+    watched && 'watched',
+    ahead && 'server ahead',
+    end,
+  ];
   return `${steps.join(' THEN ')} [${extras.filter(Boolean).join(', ')}]`;
 }

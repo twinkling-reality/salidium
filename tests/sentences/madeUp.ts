@@ -1,10 +1,10 @@
 import { Impossible, isPossible, standing } from './folderModel.ts';
 import {
+  ANSWERS,
   apply,
   bring,
   CHECKS,
   type CheckName,
-  CLAIMS,
   commit,
   copy,
   type End,
@@ -18,6 +18,7 @@ import {
   type Part,
   type Place,
   type Program,
+  plan,
   pop,
   push,
   remove,
@@ -46,11 +47,14 @@ export function madeUp(seed: number): Session {
   const chance = (part: number) => next() < part;
   const pick = <T>(list: readonly T[]): T => list[Math.floor(next() * list.length)] as T;
   const program = pick<Program>(['claude-code', 'claude-code', 'codex', 'opencode']);
+  /** Only its record names a helper, and a command that the person did not allow. */
+  const isClaude = program === 'claude-code';
   const made: Session = {
     program,
-    lists: program === 'claude-code' && chance(0.6),
+    lists: isClaude && chance(0.6),
+    watched: chance(0.5),
     ahead: chance(0.25),
-    end: pick(['ended', 'idle', 'idle', 'idle', 'working', 'waiting', 'failed']),
+    end: pick(['ended', 'idle', 'idle', 'idle', 'idle', 'working', 'waiting', 'asks', 'failed']),
     steps: [],
   };
   const grow = (...steps: Step[]) => {
@@ -96,11 +100,13 @@ export function madeUp(seed: number): Session {
           isGood ? 'odd' : 'absent',
           ...(kind === 'test' ? ['empty' as const] : []),
           ...(isAlone ? (['timeout', 'stopped', 'open'] as const) : []),
+          ...(isAlone && isGood && kind === 'test' ? (['hung'] as const) : []),
+          ...(isAlone && isClaude ? (['refused'] as const) : []),
         ]);
     return run(name, end, {
       ...(place ? { in: place } : {}),
       ...(isAlone && chance(0.06) ? { during: code() } : {}),
-      ...(isAlone && chance(0.05) ? { by: 'helper' as const } : {}),
+      ...(isAlone && isClaude && chance(0.05) ? { by: 'helper' as const } : {}),
     });
   };
   const name = () =>
@@ -134,7 +140,7 @@ export function madeUp(seed: number): Session {
   const work = () => {
     for (let left = pick([1, 1, 2, 3]); left > 0; left -= 1) {
       const file = any();
-      const by = chance(0.1) ? 'helper' : undefined;
+      const by = isClaude && chance(0.15) ? 'helper' : undefined;
       const hit = chance(0.3) ? 'unseen' : code();
       grow(
         pick<() => Step>([
@@ -205,7 +211,8 @@ export function madeUp(seed: number): Session {
     save,
     () => grow(push(pick([undefined, undefined, 'piped', 'dry']))),
     () => grow(theirs(code())),
-    () => grow(say(pick(CLAIMS))),
+    () => grow(say(pick(ANSWERS).text)),
+    () => grow(plan(pick([0, 1, 2]), pick([2, 5]))),
   ] as (() => void)[];
   const turns = pick([1, 1, 2, 2, 3, 4]);
   for (let i = 0; i < turns; i += 1) {
