@@ -34,6 +34,7 @@ import {
   visible,
 } from './answerText.ts';
 import type { RowGroup } from './rowOf.ts';
+import { cameLater } from './runGroups.ts';
 import { sumOfOthers } from './theirs.ts';
 
 declare const made: unique symbol;
@@ -292,16 +293,9 @@ const because = ({ because, file }: SessionPage['ask']): string => {
 export const isOfCommand = ({ among, broke }: Pick<Run, 'among' | 'broke'>): boolean =>
   among !== undefined || broke === 'command';
 
-/** Runs that share what came after them stand together: once each, then once what came after. */
-export function runGroups({ runs, after }: Facts): Array<{ runs: Run[]; after: After }> {
-  const out: Array<{ runs: Run[]; after: After; at: number }> = [];
-  for (const run of runs) {
-    const [last, later] = [out.at(-1), after[run.after]];
-    if (last?.at === run.after) last.runs.push(run);
-    else if (later) out.push({ runs: [run], after: later, at: run.after });
-  }
-  return out.map(({ runs, after }) => ({ runs, after }));
-}
+/** What came later than the runs that stand above it. */
+const since = (runs: number) => (runs > 1 ? `after these ${num(runs)} runs` : 'later');
+const sinceRun = (runs: number) => (runs > 1 ? since(runs) : 'after this run');
 
 const missing = (n: number) =>
   n
@@ -687,6 +681,15 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
         .map((note) => note(run))
         .concat(whyHere(page, run))
         .filter((one) => one !== undefined),
+    /** What limits several runs that passed, once for all. `mixed`: others stand among them. */
+    ofAll(runs: readonly Run[], mixed = false): Sentence[] {
+      const [run] = runs;
+      const these = `These ${num(runs.length)} ${mixed ? 'passed ' : ''}runs`;
+      return [
+        run?.part && `${these} covered only a part of the tests.`,
+        run?.where && `${these} took place ${inFolder(run.where)}.`,
+      ].flatMap((one) => (one ? s(one) : []));
+    },
     /** The same at a step. */
     whyShort: (run: ShortRun, working: boolean, shown?: Shown) => maybe(why(run, working, shown)),
     /** A run at an earlier request or at a step, to print one piece after the other. */
@@ -741,67 +744,72 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
         ? s(`${many(n, 'later session')} of this project ${n === 1 ? 'was' : 'were'} not compared.`)
         : undefined,
 
-    // After the last run. `runs`: so many share these lines.
+    // What came after so many runs, or with `false` what is true of the session.
     after: ({ changed }: After, runs: number) =>
-      changed.some((one) => !one.gone)
-        ? s(`Changed after ${runs > 1 ? 'these runs' : 'this run'}`)
-        : undefined,
+      changed.some((one) => !one.gone) ? s(`Changed ${sinceRun(runs)}`) : undefined,
     gone: ({ changed }: After, runs: number) =>
-      changed.some((one) => one.gone)
-        ? s(`Deleted after ${runs > 1 ? 'these runs' : 'this run'}`)
-        : undefined,
+      changed.some((one) => one.gone) ? s(`Deleted ${sinceRun(runs)}`) : undefined,
     /** Before the names of texts for people. */
     document: (n: number) => (n ? s(n > 1 ? 'the documents' : 'the document') : undefined),
-    /** Only the words of a command name these files. After a run, or `later` false for the session. */
-    perhaps: ({ length }: readonly string[], later: boolean) =>
+    /** Only the words of a command name these files. */
+    perhaps({ length }: readonly string[], runs: number | false) {
+      if (!length) return undefined;
+      const by = runs === 1 ? 'a later command' : runs ? `a command ${since(runs)}` : 'commands';
+      const was = length === 1 ? 'it was' : 'they were';
+      return s(`Referenced by ${by}. Whether ${was} changed is not recorded.`);
+    },
+    /** Files whose change is recorded, and not who made it. */
+    shared: ({ length }: readonly string[] = [], runs: number | false) =>
       length
         ? s(
-            `Referenced by ${later ? 'a later command' : 'commands'}. Whether ${length === 1 ? 'it was' : 'they were'} changed is not recorded.`,
+            `Changed ${runs ? `${since(runs)}, ` : ''}while another command or session was also at work. Which of them changed ${length === 1 ? 'it' : 'them'} is not recorded.`,
           )
         : undefined,
-    /** Files whose change is recorded, and not who made it. After a run, or for the session. */
-    shared: ({ length }: readonly string[] = [], later: boolean) =>
+    wrote: ({ length }: readonly Wrote[], runs: number | false) =>
       length
-        ? s(
-            `Changed ${later ? 'later, ' : ''}while another command or session was also at work. Which of them changed ${length === 1 ? 'it' : 'them'} is not recorded.`,
-          )
-        : undefined,
-    wrote: ({ length }: readonly Wrote[], later: boolean) =>
-      length
-        ? s(later ? 'Executed later and may have modified files.' : 'May have modified files.')
+        ? s(`${runs ? `Executed ${since(runs)} and may` : 'May'} have modified files.`)
         : undefined,
     /** Over the files that other sessions changed. `sum`: of all changes, when some are left out. */
-    other(list: readonly OtherChange[], shown?: Shown, sum = sumOfOthers(list)) {
+    other(list: readonly OtherChange[], shown?: Shown, sum = sumOfOthers(list), runs = 1) {
       if (!list.length) return undefined;
       const { sessions: by, trees } = sum;
       const where = trees.map((tree) =>
         tree === 'same' ? 'in this folder' : 'in another working tree of this repository',
       );
       return s(
-        `Changed later by ${by > 1 ? `${num(by)} other sessions` : 'another session'} ${where.join(' and ')}, most recently ${at(sum.at, shown)}.`,
+        `Changed ${since(runs)} by ${by > 1 ? `${num(by)} other sessions` : 'another session'} ${where.join(' and ')}, most recently ${at(sum.at, shown)}.`,
       );
     },
     /**
-     * On the press that copies what runs the checks of one group again. `entire`: more than the piece
-     * that stands on the page. `some` of its `checks` have a command that is known.
+     * On the press that copies what runs checks again: so many commands for so many checks. `entire`:
+     * the command is more than the piece that stands on the page. `some`: the commands of so many of
+     * the checks are known. `oldest`: nothing changed after the other runs.
      */
-    repeat(
-      { changed, perhaps, shared = [], wrote }: After,
-      {
-        entire = false,
-        some = 1,
-        checks = some,
-      }: { entire?: boolean; some?: number; checks?: number } = {},
-    ) {
-      const doubts = perhaps.length + shared.length + wrote.length;
-      if (!(doubts || changed.some((one) => one.kind === 'code'))) return undefined;
-      const what = `Copy the ${entire ? 'entire ' : ''}command`;
-      if (checks === 1) return s(`${what} to run it again`);
-      const these = `${some < checks ? `${num(some)} of ` : ''}these ${num(checks)} checks`;
-      return s(`${what}${some > 1 ? 's' : ''} to run ${these} again`);
+    repeat({
+      commands,
+      checks,
+      some = checks,
+      entire = false,
+      oldest = false,
+    }: {
+      commands: number;
+      checks: number;
+      some?: number;
+      entire?: boolean;
+      oldest?: boolean;
+    }) {
+      const one = commands === 1;
+      const old = oldest ? 'oldest ' : '';
+      const what = (name: string) =>
+        `Copy the ${one ? '' : `${num(commands)} `}${name}command${one ? '' : 's'} to run`;
+      const whole = one && entire ? 'entire ' : '';
+      if (some === checks && commands === checks)
+        return s(`${what(old + whole)} ${one ? 'it' : 'them'} again`);
+      const these = `${old ? 'the' : 'these'} ${num(checks)} ${old}checks`;
+      return s(`${what(whole)} ${some < checks ? `${num(some)} of ` : ''}${these} again`);
     },
-    held: ({ held, changed, perhaps, shared = [], wrote, others, pauses }: After) =>
-      held && ![changed, perhaps, shared, wrote, others].some((list) => list.length) && !pauses
+    held: (after: After) =>
+      after.held && !cameLater(after) && !after.pauses
         ? s('No later changes are recorded in this session.')
         : undefined,
 

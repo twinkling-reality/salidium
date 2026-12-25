@@ -1,7 +1,6 @@
-import { blocks, LABELS, near, plain } from '@salidium/core/facts';
+import { blocks, copiedCommands, LABELS, near, plain } from '@salidium/core/facts';
 import { type ExamplePage, examplePages } from '@salidium/core/testing/examplePages';
 import {
-  type After,
   type ChangedFile,
   type Hunk,
   OPERATIONS_CONTRACT_VERSION,
@@ -249,7 +248,7 @@ describe('what is left out', () => {
         files: { ...page.files, shared },
       },
     });
-    for (const isLater of [true, false]) expect(text).toContain(say.shared(shared, isLater));
+    for (const runs of [1, false] as const) expect(text).toContain(say.shared(shared, runs));
     expect(text.split('shared.ts')).toHaveLength(3);
   });
 });
@@ -263,7 +262,7 @@ describe('a command that cannot be run again', () => {
       page: { ...page, facts: { ...page.facts, runs } },
     };
     const shown = await openPages(address(page), [example]);
-    const press = shown.findButtonByText(say.repeat({ ...page.facts.after[0] } as After) ?? '');
+    const press = shown.findButtonByText(copiedCommands(say, page.facts)?.label ?? '');
     await shown.unmount();
     return press !== undefined;
   };

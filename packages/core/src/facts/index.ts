@@ -9,6 +9,7 @@ export {
   wholeTurn,
 } from './pageOf.ts';
 export * from './rowOf.ts';
+export { cameLater, type RunGroup, type RunSet, runGroups } from './runGroups.ts';
 export { pathIn } from './today.ts';
 export { type Told, toldIn } from './told.ts';
 export { type Request, requestsOf } from './turnOf.ts';

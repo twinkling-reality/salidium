@@ -10,7 +10,7 @@ import {
   copiedRecord,
   recordedLines,
 } from './copied.ts';
-import { runGroups, textOf, wordsIn } from './words.ts';
+import { textOf, wordsIn } from './words.ts';
 
 const say = wordsIn('UTC');
 const pages = Object.entries(examplePages).map(([name, { page }]) => ({
@@ -128,8 +128,7 @@ describe('a failed run', () => {
 });
 
 describe('the commands to run checks again', () => {
-  const press = (page: SessionPage) =>
-    runGroups(page.facts).map((group) => copiedCommands(say, group));
+  const press = (page: SessionPage) => copiedCommands(say, page.facts);
 
   it.each([
     ['npx vitest run'],
@@ -137,9 +136,10 @@ describe('the commands to run checks again', () => {
     ['npx vitest run 2>&1 | tail -20', 'npx vitest run'],
     ['npx vitest run && ls', 'npx vitest run'],
   ])('hold what was typed when nothing stands before it: %s', (command, piece = command) => {
-    expect(press(ran([command, PASSED]))).toEqual([
-      { label: 'Copy the command to run it again', text: piece },
-    ]);
+    expect(press(ran([command, PASSED]))).toEqual({
+      label: 'Copy the command to run it again',
+      text: piece,
+    });
   });
 
   // Alone, the check would run in another folder or without what it needs.
@@ -150,9 +150,10 @@ describe('the commands to run checks again', () => {
     '(cd web && npx vitest run)',
     'source .venv/bin/activate && pytest',
   ])('hold all of the command when something stands before it: %s', (command) => {
-    expect(press(ran([command, PASSED]))).toEqual([
-      { label: 'Copy the entire command to run it again', text: command },
-    ]);
+    expect(press(ran([command, PASSED]))).toEqual({
+      label: 'Copy the entire command to run it again',
+      text: command,
+    });
   });
 
   // Nobody may deploy because they wanted to see a test again.
@@ -176,31 +177,32 @@ describe('the commands to run checks again', () => {
     ],
   ])('end behind the check: %s', (command, text) => {
     for (const exitCode of [0, 1])
-      expect(press(ran([command, PASSED, exitCode]))).toEqual([
-        { label: 'Copy the command to run it again', text },
-      ]);
+      expect(press(ran([command, PASSED, exitCode]))).toEqual({
+        label: 'Copy the command to run it again',
+        text,
+      });
   });
 
   it('end behind a check that may have failed, and behind the last of several', () => {
-    expect(press(ran(['npx tsc --noEmit && git push --force', '', 1]))).toEqual([
-      { label: 'Copy the command to run it again', text: 'npx tsc --noEmit' },
-    ]);
-    expect(press(ran(['npm run lint && npm test && git push', '', 1]))).toEqual([
-      { label: 'Copy the command to run it again', text: 'npm run lint && npm test' },
-    ]);
+    expect(press(ran(['npx tsc --noEmit && git push --force', '', 1]))).toEqual({
+      label: 'Copy the command to run it again',
+      text: 'npx tsc --noEmit',
+    });
+    expect(press(ran(['npm run lint && npm test && git push', '', 1]))).toEqual({
+      label: 'Copy the command to run it again',
+      text: 'npm run lint && npm test',
+    });
     expect(
       press(ran(['cd web && npx tsc --noEmit && npx vitest run && git push', PASSED])),
-    ).toEqual([
-      {
-        label: 'Copy the commands to run these 2 checks again',
-        text: 'cd web && npx tsc --noEmit && npx vitest run',
-      },
-    ]);
-    // What was deployed between them may have changed files, so each is a group of its own.
-    expect(press(ran(['npx tsc --noEmit && npm run deploy && npx vitest run', PASSED]))).toEqual([
-      undefined,
-      { label: 'Copy the command to run it again', text: 'npx tsc --noEmit' },
-    ]);
+    ).toEqual({
+      label: 'Copy the command to run these 2 checks again',
+      text: 'cd web && npx tsc --noEmit && npx vitest run',
+    });
+    // The second check has a deployment before it.
+    expect(press(ran(['npx tsc --noEmit && npm run deploy && npx vitest run', PASSED]))).toEqual({
+      label: 'Copy the command to run 1 of these 2 checks again',
+      text: 'npx tsc --noEmit',
+    });
   });
 
   // It would write old lines over new ones, take work away or send it, all for a check.
@@ -214,43 +216,52 @@ describe('the commands to run checks again', () => {
     'npx vitest run & npm run deploy',
     'for part in a b; do (cd $part && npx vitest run); done',
   ])('are not offered when something else would run with them: %s', (command) => {
-    expect(press(ran([command, PASSED]))).toEqual([undefined]);
+    expect(press(ran([command, PASSED]))).toBeUndefined();
   });
 
-  it('run each check of a group, and a command that holds two of them once', () => {
-    expect(press(ran(['npx tsc --noEmit'], ['npx vitest run', PASSED]))).toEqual([
-      {
-        label: 'Copy the commands to run these 2 checks again',
-        text: 'npx vitest run\nnpx tsc --noEmit',
-      },
-    ]);
+  it('run each check, and a command that holds two of them once', () => {
+    expect(press(ran(['npx tsc --noEmit'], ['npx vitest run', PASSED]))).toEqual({
+      label: 'Copy the 2 commands to run them again',
+      text: 'npx vitest run\nnpx tsc --noEmit',
+    });
     const both = 'npx tsc --noEmit && npx vitest run';
-    expect(press(ran([both, PASSED]))).toEqual([
-      { label: 'Copy the entire commands to run these 2 checks again', text: both },
-    ]);
+    expect(press(ran([both, PASSED]))).toEqual({
+      label: 'Copy the entire command to run these 2 checks again',
+      text: both,
+    });
+    expect(press(ran([both, PASSED], ['npm run lint']))?.label).toBe(
+      'Copy the 2 commands to run these 3 checks again',
+    );
     // The second one has to begin in the folder of the session again.
-    expect(press(ran(['npm run lint'], ['cd web && npx vitest run', PASSED]))).toEqual([
-      {
-        label: 'Copy the entire commands to run these 2 checks again',
-        text: '(\ncd web && npx vitest run\n)\nnpm run lint',
-      },
-    ]);
+    expect(press(ran(['npm run lint'], ['cd web && npx vitest run', PASSED]))).toEqual({
+      label: 'Copy the 2 commands to run them again',
+      text: '(\ncd web && npx vitest run\n)\nnpm run lint',
+    });
   });
 
   it('leave out what is not recorded as a whole, and say so', () => {
     const secret = 'npm test -- --token=[SECRET#1]';
-    expect(press(ran([secret, PASSED]))).toEqual([undefined]);
-    expect(press(ran([secret, PASSED], ['npm run lint']))).toEqual([
-      { label: 'Copy the command to run 1 of these 2 checks again', text: 'npm run lint' },
-    ]);
+    expect(press(ran([secret, PASSED]))).toBeUndefined();
+    expect(press(ran([secret, PASSED], ['npm run lint']))).toEqual({
+      label: 'Copy the command to run 1 of these 2 checks again',
+      text: 'npm run lint',
+    });
   });
 
-  it('are offered only when something changed after the runs', () => {
-    const { page } = sessionFrom((b) => [
-      b.turnStarted('Do it'),
-      b.command('c1', 'npx vitest run', PASSED, { exitCode: 0 }),
+  it('are offered only when something changed after the runs, and no text for people alone', () => {
+    const after = (...paths: string[]) =>
+      press(
+        sessionFrom((b) => [
+          b.turnStarted('Do it'),
+          b.command('c1', 'npx vitest run', PASSED, { exitCode: 0 }),
+          ...paths.map((path, at) => b.edit(`e${at}`, `/repo/app/${path}`, 1, 1)),
+        ]).page,
+      )?.text;
+    expect([after(), after('README.md'), after('README.md', 'src/a.ts')]).toEqual([
+      undefined,
+      undefined,
+      'npx vitest run',
     ]);
-    expect(press(page)).toEqual([undefined]);
   });
 
   it('lead to the folder in which the command began', () => {
@@ -268,7 +279,7 @@ describe('the commands to run checks again', () => {
           }),
           b.edit('e1', '/repo/app/src/cart.ts', 1, 1),
         ]).page,
-      )[0]?.text;
+      )?.text;
     expect(from('/repo/app')).toBe('npx vitest run');
     expect(from('/repo/app/web')).toBe('cd web && npx vitest run');
     expect(from('/repo/shared')).toBe('cd /repo/shared && npx vitest run');

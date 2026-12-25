@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { SUPPRESSED } from '../redaction/sensitivePaths.ts';
 import type { EventBuilder } from '../testing/eventBuilders.ts';
 import { sessionFrom, type Tell } from '../testing/examplePagesBuilder.ts';
-import { recordedLines } from './copied.ts';
+import { copiedCommands, recordedLines } from './copied.ts';
 import { type Around, moreFiles, moreTurns, pageOf, wholeTurn } from './pageOf.ts';
 import { rowGroup, rowOf } from './rowOf.ts';
 import { bytesOf } from './size.ts';
@@ -969,11 +969,11 @@ describe('files that changed while something else worked here too', () => {
   it('make the run before them doubtful, and offer it again', () => {
     const [after] = page.facts.after;
     expect(row.perhaps).toBe(true);
+    expect(copiedCommands(say, page.facts)?.label).toBe('Copy the 2 commands to run them again');
     expect(say.fact(row, page.last ?? '')).toBe('11\u00a0passed. Files may have changed since.');
-    expect(after && say.repeat(after)).toBe('Copy the command to run it again');
     expect(after && say.held({ ...after, wrote: [], held: 'record' })).toBeUndefined();
     expect(recordedLines(say, page)).toContain(
-      'Changed later, while another command or session was also at work. Which of them changed it is not recorded: src/a.ts',
+      'Changed after these 2 runs, while another command or session was also at work. Which of them changed it is not recorded: src/a.ts',
     );
   });
 });

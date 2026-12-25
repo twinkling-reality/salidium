@@ -105,9 +105,9 @@ describe.each(sessions)('the session %s', (_name, { page, row, ways, now }) => {
     const after = facts.after[first?.after ?? -1];
     const isKnown = after?.changed.some(({ kind }) => kind === 'code');
     const told = after && [
-      say.perhaps(after.perhaps, true),
-      say.shared(after.shared, true),
-      say.wrote(after.wrote, true),
+      say.perhaps(after.perhaps, 1),
+      say.shared(after.shared, 1),
+      say.wrote(after.wrote, 1),
     ];
     const isOpen = !isKnown && Boolean(told?.some(Boolean));
     expect(Boolean(row.perhaps)).toBe(isOpen);

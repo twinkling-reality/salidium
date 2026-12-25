@@ -1,14 +1,15 @@
-import type { After, OtherChange, OtherSum, PageTurn, Run, SessionPage } from '@salidium/protocol';
+import type {
+  After,
+  Facts,
+  OtherChange,
+  OtherSum,
+  PageTurn,
+  Run,
+  SessionPage,
+} from '@salidium/protocol';
 import { inOneLine, isAbsolute, near, visible } from './answerText.ts';
-import {
-  isOfCommand,
-  LABELS,
-  reportOf,
-  runGroups,
-  type Say,
-  type Sentence,
-  textOf,
-} from './words.ts';
+import { type RunGroup, runGroups } from './runGroups.ts';
+import { isOfCommand, LABELS, reportOf, type Say, type Sentence, textOf } from './words.ts';
 
 // What a press copies: quoted words, recorded facts and the sentences of words.ts, nothing else.
 // No hidden sign gets into it, and no recorded name or command can look like a line of its own.
@@ -36,17 +37,25 @@ export function copiedFailure(say: Say, page: SessionPage, run: Run): string {
   ]);
 }
 
+/** Whether what came later can change the result of a run. A text for people cannot. */
+const isOutdated = ({ changed, perhaps, shared = [], wrote }: After) =>
+  perhaps.length + shared.length + wrote.length > 0 || changed.some(({ kind }) => kind === 'code');
+
 /**
- * What a press copies to run the checks of one group again, and what the press is called. It holds
- * those whose command is known, and a command that holds several of them once. Among several, one
- * that is more than its check stands in brackets, so that the next begins in the folder of the
- * session too.
+ * What a press copies to run again all checks after which something changed, and what the press is
+ * called. It holds those whose command is known, and a command that holds several of them once. Among
+ * several, one that is more than its check stands in brackets, so that the next begins in the folder
+ * of the session too.
  */
 export function copiedCommands(
   say: Say,
-  { runs, after }: ReturnType<typeof runGroups>[number],
+  { runs, after }: Facts,
 ): { label: Sentence; text: string } | undefined {
-  const known = runs.flatMap(({ rerun, command, step }) =>
+  const outdated = runs.filter((run) => {
+    const later = after[run.after];
+    return later && isOutdated(later);
+  });
+  const known = outdated.flatMap(({ rerun, command, step }) =>
     rerun ? [{ ...rerun, step, isAlone: !rerun.entire && rerun.command === command }] : [],
   );
   // Each begins where its command does, so the longest of a step runs the checks of the others too.
@@ -60,12 +69,14 @@ export function copiedCommands(
       .filter((one) => !known.some((other) => isIn(one, other)))
       .map(({ command, isAlone }) => [command, isAlone]),
   );
-  const label = say.repeat(after, {
-    entire: known.some(({ entire }) => entire),
+  if (!texts.size) return undefined;
+  const label = say.repeat({
+    commands: texts.size,
+    checks: outdated.length,
     some: known.length,
-    checks: runs.length,
+    entire: known.some(({ entire }) => entire),
+    oldest: outdated.length < runs.length,
   });
-  if (!label || !texts.size) return undefined;
   const text = [...texts].map(([command, isAlone]) =>
     isAlone || texts.size === 1 ? command : `(\n${command}\n)`,
   );
@@ -92,20 +103,20 @@ export function recordedLines(say: Say, page: SessionPage): string[] {
       : [];
   const ended = (text: string | undefined) => text && `${text}.`;
   // Another agent gets these lines too. Of other work it learns no name, and only files of this folder.
-  const theirs = ({ others, otherSum, less }: Theirs) => {
+  const theirs = ({ others, otherSum, less }: Theirs, runs = 1) => {
     const inside = others.map((one) => one.path).filter((path) => !isAbsolute(path));
     const more = (less?.others ?? 0) + others.length - inside.length;
     return named(
-      say.other(others, shown, otherSum),
+      say.other(others, shown, otherSum, runs),
       inside,
       inside.length ? say.andMore(more, 'file') : say.many(more, 'file'),
     );
   };
   const andMore = (...rest: Parameters<Say['andMore']>) =>
     [say.andMore(...rest)].flatMap((text) => text ?? []);
-  const run = (one: Run) => [
+  const run = (one: Run, quiet: boolean) => [
     `${inOneLine(one.command)}, ${say.moment(one.at, shown)}: ${say.result(one)}`,
-    ...say.notes(page, one),
+    ...(quiet ? [] : say.notes(page, one)),
     // What a test printed is set in, so that it does not look like a line of its own.
     ...(one.failed ?? []).flatMap((test) =>
       say
@@ -126,23 +137,28 @@ export function recordedLines(say: Say, page: SessionPage): string[] {
       after.changed.filter((one) => one.gone).map((one) => one.path),
     ),
     ...named(
-      say.perhaps(after.perhaps, true),
+      say.perhaps(after.perhaps, runs),
       after.perhaps,
       say.andMore(after.less?.perhaps ?? 0, 'file'),
     ),
     ...named(
-      say.shared(after.shared, true),
+      say.shared(after.shared, runs),
       after.shared ?? [],
       say.andMore(after.less?.shared ?? 0, 'file'),
     ),
     ...named(
-      say.wrote(after.wrote, true),
+      say.wrote(after.wrote, runs),
       after.wrote.map((one) => near(one.what, page)),
       say.andMore(after.less?.wrote ?? 0, after.wrote.some((one) => one.tool) ? 'step' : 'command'),
     ),
-    ...theirs(after),
+    ...theirs(after, runs),
     ...[say.held(after)].flatMap((text) => text ?? []),
   ];
+  const group = ({ runs, sets, after }: RunGroup) => [
+    ...sets.flatMap((set) => [...set.runs.flatMap((one) => run(one, set.quiet)), ...set.notes]),
+    ...later(after, runs.length),
+  ];
+  const { shown: groups, all } = runGroups(say, page, Number.POSITIVE_INFINITY);
   const row = (label: string, ...values: Array<string | undefined>) => {
     const text = values.filter(Boolean).join(' ');
     return text ? [`${label}: ${text}`] : [];
@@ -152,18 +168,9 @@ export function recordedLines(say: Say, page: SessionPage): string[] {
     ...facts.pauses.map((one) => say.hole(page, one)),
     ...andMore(facts.less?.pauses ?? 0, 'pause'),
     ...[say.none(facts), say.claim(facts), say.lastRun(facts)].flatMap((text) => text ?? []),
-    ...runGroups(facts).flatMap((group) => [
-      ...group.runs.flatMap(run),
-      ...later(group.after, group.runs.length),
-    ]),
+    ...groups.flatMap(group),
+    ...(all ? [...all.notes, ...later(all.after, all.runs.length)] : []),
     ...andMore(facts.more, 'check'),
-    ...facts.started.map((one) => `${inOneLine(one.label)}: ${say.started(page, one)}`),
-    ...andMore(facts.less?.started ?? 0, 'check'),
-    ...facts.apart.map((one) => say.tried(one, shown)),
-    ...andMore(facts.less?.apart ?? 0, 'check'),
-    ...theirs(facts),
-    ...[say.uncompared(facts)].flatMap((text) => text ?? []),
-    ...[say.cutOff(facts)].flatMap((text) => text ?? []),
     ...facts.numbers.flatMap((one, index) => [
       ...(index ? [] : [say.numbers(facts) ?? '']),
       inOneLine(`${one.path}${one.test ? `, ${one.test}` : ''}`),
@@ -171,6 +178,13 @@ export function recordedLines(say: Say, page: SessionPage): string[] {
       `${say.line('now')}: ${inOneLine(one.now)}`,
     ]),
     ...andMore(facts.less?.numbers ?? 0, 'number'),
+    ...facts.started.map((one) => `${inOneLine(one.label)}: ${say.started(page, one)}`),
+    ...andMore(facts.less?.started ?? 0, 'check'),
+    ...facts.apart.map((one) => say.tried(one, shown)),
+    ...andMore(facts.less?.apart ?? 0, 'check'),
+    ...theirs(facts),
+    ...[say.uncompared(facts)].flatMap((text) => text ?? []),
+    ...[say.cutOff(facts)].flatMap((text) => text ?? []),
     ...row(
       LABELS.changed,
       ended(

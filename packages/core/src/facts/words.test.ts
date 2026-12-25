@@ -19,7 +19,9 @@ import {
   unreadableSummary,
 } from '../testing/examplePages.ts';
 import { blocks, parts } from './answerText.ts';
-import { LABELS, type Mark, runGroups, type Say, wordsIn } from './words.ts';
+import { copiedCommands } from './copied.ts';
+import { runGroups } from './runGroups.ts';
+import { LABELS, type Mark, type Say, wordsIn } from './words.ts';
 
 // The only test that writes the sentences out. Every other one asks words.ts for them.
 
@@ -42,7 +44,10 @@ const turns = (f: (page: SessionPage, turn: PageTurn) => Said | Said[]) =>
 const runs = (f: (run: Run, page: SessionPage) => Said | Said[]) =>
   page((x) => x.facts.runs.flatMap((run) => f(run, x)));
 const later = (f: (after: After, runs: number) => Said) =>
-  page((x) => runGroups(x.facts).map((group) => f(group.after, group.runs.length)));
+  page((x) => {
+    const { shown, rest, all } = runGroups(say, x);
+    return [...shown, ...rest, ...(all ? [all] : [])].map((one) => f(one.after, one.runs.length));
+  });
 const files = (f: (file: ChangedFile) => Said) => page((x) => x.files.list.map(f));
 const entries =
   (f: (entry: WayEntry, turn: PageTurn, page: SessionPage) => Said | Said[]): Place =>
@@ -99,20 +104,23 @@ const places = {
   started: page((x) => x.facts.started.map((one) => say.started(x, one))),
   after: later(say.after),
   gone: later(say.gone),
-  perhaps: page((x) => [
-    ...runGroups(x.facts).map(({ after }) => say.perhaps(after.perhaps, true)),
-    say.perhaps(x.files.perhaps, false),
-  ]),
-  wrote: page((x) => [
-    ...runGroups(x.facts).map(({ after }) => say.wrote(after.wrote, true)),
-    say.wrote(x.files.wrote, false),
-  ]),
-  other: page((x) => [
-    ...runGroups(x.facts).map(({ after }) => say.other(after.others, shown(x))),
-    say.other(x.facts.others, shown(x)),
-  ]),
+  perhaps: (example) => [
+    ...later((after, runs) => say.perhaps(after.perhaps, runs))(example),
+    say.perhaps(example.page.files.perhaps, false),
+  ],
+  wrote: (example) => [
+    ...later((after, runs) => say.wrote(after.wrote, runs))(example),
+    say.wrote(example.page.files.wrote, false),
+  ],
+  other: (example) => {
+    const day = shown(example.page);
+    return [
+      ...later((after, runs) => say.other(after.others, day, undefined, runs))(example),
+      say.other(example.page.facts.others, day),
+    ];
+  },
   uncompared: page((x) => say.uncompared(x.facts)),
-  repeat: later((after) => say.repeat(after)),
+  repeat: page((x) => copiedCommands(say, x.facts)?.label),
   held: later(say.held),
   numbers: page((x) => say.numbers(x.facts)),
   files: page((x) => say.files(x.files.sum)),
@@ -192,6 +200,7 @@ const WITHOUT_A_PLACE: Array<keyof Say> = [
   'goesOn',
   'results',
   'notes',
+  'ofAll',
   'andMore',
   'document',
   'line',
@@ -432,7 +441,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   after: {
     changedAfter: 'Changed after this run',
     atWorkLater: 'Changed after this run',
-    long: 'Changed after these runs',
+    long: 'Changed after these 40 runs',
   },
   gone: { changedAfter: 'Deleted after this run' },
   perhaps: {
@@ -457,7 +466,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   repeat: {
     changedAfter: 'Copy the command to run it again',
     atWorkLater: 'Copy the command to run it again',
-    long: 'Copy the command to run it again',
+    long: 'Copy the 40 commands to run them again',
   },
   held: Object.fromEntries(
     [
@@ -1159,10 +1168,16 @@ describe('after a run', () => {
         { path: 'b.ts', at, kind: 'code', gone: true },
       ],
     };
-    expect(say.after(after, 3)).toBe('Changed after these runs');
-    expect(say.gone(after, 3)).toBe('Deleted after these runs');
-    expect(say.perhaps(['a.ts', 'b.ts'], true)).toBe(
+    expect(say.after(after, 3)).toBe('Changed after these 3 runs');
+    expect(say.gone(after, 3)).toBe('Deleted after these 3 runs');
+    const names = ['a.ts', 'b.ts'];
+    expect([1, 3].map((runs) => say.perhaps(names, runs))).toEqual([
       'Referenced by a later command. Whether they were changed is not recorded.',
+      'Referenced by a command after these 3 runs. Whether they were changed is not recorded.',
+    ]);
+    expect(say.shared(names, 3)).toMatch(/^Changed after these 3 runs, while another command/);
+    expect(say.wrote([{ what: 'make', times: 1 }], 3)).toBe(
+      'Executed after these 3 runs and may have modified files.',
     );
   });
 
@@ -1177,11 +1192,12 @@ describe('after a run', () => {
     expect(say.other([one], day, { ...sum, trees: [...sum.trees] })).toBe(
       'Changed later by 20 other sessions in this folder and in another working tree of this repository, most recently at 10:40.',
     );
+    expect(say.other([one], day, undefined, 3)).toBe(
+      'Changed after these 3 runs by another session in this folder, most recently at 09:50.',
+    );
   });
 
-  it('offers no command to repeat when only texts for people changed', () => {
-    const text: After = { ...nothing, changed: [{ path: 'README.md', at, kind: 'text' }] };
-    expect(say.repeat(text)).toBeUndefined();
+  it('names the documents apart', () => {
     expect([say.document(0), say.document(1), say.document(2)]).toEqual([
       undefined,
       'the document',
