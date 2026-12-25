@@ -33,3 +33,14 @@ export async function askDaemon(
     clearTimeout(timer);
   }
 }
+
+/** The daemon answered with a number that says no. `sessionId` is the one it was asked for. */
+export class RefusedError extends Error {
+  readonly status: number;
+  readonly sessionId: string | undefined;
+  constructor(what: string, status: number, sessionId?: string) {
+    super(`${what}: ${status}`);
+    this.status = status;
+    this.sessionId = sessionId;
+  }
+}

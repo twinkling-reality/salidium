@@ -1,5 +1,5 @@
 import { PAGE_FORMAT, type SessionPage } from '@salidium/protocol';
-import { askDaemon } from './daemonAnswer.ts';
+import { askDaemon, RefusedError } from './daemonAnswer.ts';
 
 const OTHER_VERSION =
   'the daemon that runs is another version of Salidium than this command; run `npx salidium restart`';
@@ -24,7 +24,7 @@ export async function daemonPage(
       const { error } = (await answer.json().catch(() => ({}))) as { error?: string };
       throw new Error(error === 'unknown session' ? `no session ${sessionId}` : OTHER_VERSION);
     }
-    if (!answer.ok) throw new Error(`the page of ${sessionId}: ${answer.status}`);
+    if (!answer.ok) throw new RefusedError(`the page of ${sessionId}`, answer.status, sessionId);
     const page = (await answer.json()) as SessionPage;
     if (page.format !== PAGE_FORMAT) throw new Error(OTHER_VERSION);
     return page;

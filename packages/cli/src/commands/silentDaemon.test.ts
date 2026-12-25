@@ -1,12 +1,13 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:http';
+import { closeSync, mkdirSync, openSync, rmSync, writeFileSync, writeSync } from 'node:fs';
+import { createServer, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { applyEvent, createInitialState, summarizeSession } from '@salidium/core';
 import { EventBuilder } from '@salidium/core/testing';
-import { claimHistory, SqliteStore } from '@salidium/daemon';
+import { claimHistory, SqliteStore, startDaemon } from '@salidium/daemon';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // The commands read their home once, when they are imported.
@@ -128,11 +129,11 @@ describe('beside a process that has the number of the daemon and is silent', () 
   });
 });
 
-/** A daemon that says who it is and then answers nothing. */
-async function onlyItsName(asked: string[] = []) {
-  const server = createServer((request, response) => {
-    asked.push(`${request.method} ${request.url}`);
-    if (request.url === '/api/info') response.end(JSON.stringify({ pid: process.pid }));
+/** A daemon that says who it is. All the rest is up to `rest`. */
+async function answering(rest: (path: string, response: ServerResponse, method: string) => void) {
+  const server = createServer(({ url = '', method = '' }, response) => {
+    if (url === '/api/info') response.end(JSON.stringify({ pid: process.pid }));
+    else rest(url, response, method);
   }).listen(0, '127.0.0.1');
   closers.push(() => {
     server.closeAllConnections();
@@ -141,6 +142,9 @@ async function onlyItsName(asked: string[] = []) {
   await once(server, 'listening');
   recorded((server.address() as AddressInfo).port);
 }
+
+const onlyItsName = (asked: string[] = []) =>
+  answering((path, _, method) => asked.push(`${method} ${path}`));
 
 describe('beside a daemon that is too busy for more than its name', () => {
   it('status and config show read the settings from the file', async () => {
@@ -186,6 +190,53 @@ describe('beside a daemon that is too busy for more than its name', () => {
     expect(asked.at(-1)).toBe('DELETE /api/operations/config?key=history.days');
     expect(printed).toBe(
       'Salidium is busy and has not answered yet, so the change may be made already. `npx salidium config show` says what is set.\n',
+    );
+  }, 60_000);
+});
+
+describe('show, when the daemon fails at its answer', () => {
+  it.each([[[]], [['--brief']]])(
+    'names a damaged store and what to do: %j',
+    async (options) => {
+      const db = join(home, 'salidium.db');
+      const file = new DatabaseSync(db);
+      file.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+      const entries = file
+        .prepare("SELECT pageno, pgsize FROM dbstat WHERE name = 'events' AND pagetype = 'leaf'")
+        .all() as Array<{ pageno: number; pgsize: number }>;
+      file.close();
+      const bytes = openSync(db, 'r+');
+      for (const { pageno, pgsize } of entries)
+        writeSync(bytes, 'x'.repeat(pgsize), (pageno - 1) * pgsize);
+      closeSync(bytes);
+      const daemon = await startDaemon({
+        home,
+        userHome: join(home, 'user'),
+        port: 0,
+        providers: [],
+        gitEnrichment: false,
+        historyDays: 0,
+        logLevel: 'silent',
+      });
+      try {
+        expect(await runShowCommand(ID, [ID, ...options])).toBe(1);
+      } finally {
+        await daemon.stop();
+      }
+      expect(printed).toBe(
+        `A part of the store cannot be read, and what is in it is missing: ${db}. Stop Salidium first. Then put a copy of it back, or move the file away: Salidium then starts a new store from the recent session files of your agents.\n`,
+      );
+    },
+    60_000,
+  );
+
+  it('names the file with the reason when the store is not damaged', async () => {
+    await answering((_, response) => {
+      response.writeHead(500).end('{"error":"internal error"}');
+    });
+    expect(await runShowCommand(undefined, [])).toBe(1);
+    expect(printed).toBe(
+      `Salidium could not answer because of an error of its own (/api/sessions: 500). The reason is in ${join(home, 'daemon.log')}.\n`,
     );
   }, 60_000);
 });

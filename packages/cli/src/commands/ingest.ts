@@ -16,6 +16,7 @@ import {
   retentionInForce,
   runRetentionCompactionMaintenance,
   SqliteStore,
+  storeDamage,
   storeFileSizes,
 } from '@salidium/daemon';
 import {
@@ -26,7 +27,7 @@ import {
   type StorageDeletionScope,
 } from '@salidium/protocol';
 import { auditClaims, renderAudit } from '../auditClaims.ts';
-import { askDaemon } from '../daemonAnswer.ts';
+import { askDaemon, RefusedError } from '../daemonAnswer.ts';
 import { daemonPage } from '../daemonPage.ts';
 import { pageText } from '../pageText.ts';
 import { type BriefPayload, plainLine, renderBriefReport } from '../render.ts';
@@ -46,11 +47,39 @@ import {
   salidiumHome,
   settingsFileProblem,
   silentDaemon,
+  storeDamageAdvice,
   storeHasWriter,
 } from './shared.ts';
 import { maintenanceCommand } from './status.ts';
 
+/** Why the daemon failed at an answer, and what to do. What it could not read is read here again. */
+function whyItFailed({ message, sessionId }: RefusedError): string {
+  const { db, logFile } = daemonPaths(salidiumHome);
+  try {
+    const store = new SqliteStore(db, { readOnly: true });
+    try {
+      if (sessionId) store.eventsAfter(sessionId, -1);
+      else store.listSessions();
+    } finally {
+      store.close();
+    }
+  } catch (error) {
+    if (storeDamage(error)) return storeDamageAdvice(true);
+  }
+  return `Salidium could not answer because of an error of its own (${message}). The reason is in ${logFile}.`;
+}
+
 export async function runShowCommand(arg: string | undefined, argv: string[]): Promise<number> {
+  try {
+    return await showSession(arg, argv);
+  } catch (error) {
+    if (!(error instanceof RefusedError) || error.status < 500) throw error;
+    process.stderr.write(`${whyItFailed(error)}\n`);
+    return 1;
+  }
+}
+
+async function showSession(arg: string | undefined, argv: string[]): Promise<number> {
   const d = readDaemonJson(salidiumHome);
   const presence = await presenceSoon(d);
   if (!d || presence !== 'reachable') {
@@ -63,9 +92,9 @@ export async function runShowCommand(arg: string | undefined, argv: string[]): P
   }
   const flag = (name: string) =>
     argv.find((a) => a.startsWith(`--${name}=`))?.split('=')[1] ?? undefined;
-  const api = async <T>(path: string): Promise<T> => {
+  const api = async <T>(path: string, sessionId?: string): Promise<T> => {
     const res = await askDaemon(d, path);
-    if (!res.ok) throw new Error(`${path}: ${res.status}`);
+    if (!res.ok) throw new RefusedError(path, res.status, sessionId);
     return (await res.json()) as T;
   };
   type Summary = {
@@ -158,13 +187,14 @@ export async function runShowCommand(arg: string | undefined, argv: string[]): P
       process.stderr.write(`${error}\n`);
       return 2;
     }
-    if (!response.ok) throw new Error(`the brief of ${picked.id}: ${response.status}`);
+    if (!response.ok)
+      throw new RefusedError(`the brief of ${picked.id}`, response.status, picked.id);
     const briefPayload = (await response.json()) as BriefPayload;
     if (argv.includes('--json')) {
       process.stdout.write(`${JSON.stringify(briefPayload, null, 2)}\n`);
       return 0;
     }
-    const view = await api<never>(`/api/sessions/${encodeURIComponent(picked.id)}/view`);
+    const view = await api<never>(`/api/sessions/${encodeURIComponent(picked.id)}/view`, picked.id);
     const daemonInfo = await api<DaemonInfo>('/api/info');
     process.stdout.write(
       renderBriefReport(view, briefPayload, {
