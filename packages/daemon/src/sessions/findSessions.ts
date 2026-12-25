@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import type { DatabaseSync } from 'node:sqlite';
 import { basename, createRedactor } from '@salidium/core';
 import type { Found } from '@salidium/protocol';
-import { PageTables, type StoredWords } from '../storage/pageTables.ts';
+import type { StoredWords } from '../storage/pageTables.ts';
 import {
   bare,
   cleanCut,
@@ -60,43 +59,6 @@ export interface SearchedStore {
   words(ids: readonly string[]): Array<StoredWords & { id: string }>;
   /** Whether the record of a session could not be read. Then its words will never come. */
   isUnreadable(id: string): boolean;
-}
-
-/*
- * Proposed for the store, which reads names only with the whole summaries, and words of one session
- * at a time. The first statement is for sqliteStore.ts, the other two are for pageTables.ts.
- */
-export const ALL_SESSIONS = `
-SELECT id, provider_session_id AS providerSessionId, title,
-       json_extract(summary_json, '$.worktree.mainRoot') AS mainRoot, repo_root AS repoRoot, cwd,
-       activity_at AS at, latest_seq AS latestSeq
-  FROM sessions
- WHERE internal = 0 AND (?1 IS NULL OR id IN (SELECT value FROM json_each(?1)))
- ORDER BY activity_at DESC, id DESC`;
-export const SESSIONS_WITH_WORDS = 'SELECT session_id AS id FROM session_words';
-export const WORDS_OF_SESSIONS = `
-SELECT session_id AS id, seq, words FROM session_words
- WHERE session_id IN (SELECT value FROM json_each(?))`;
-
-export function storeToSearch(
-  db: DatabaseSync,
-  isUnreadable: SearchedStore['isUnreadable'] = () => false,
-): SearchedStore {
-  const pages = new PageTables(db);
-  // A store can lack the table, see `PageTables`. Then names are found.
-  const kept = (sql: string, ...values: string[]): unknown[] =>
-    pages.has('session_words') ? db.prepare(sql).all(...values) : [];
-  return {
-    sessions: (ids) =>
-      db
-        .prepare(ALL_SESSIONS)
-        .all(ids ? JSON.stringify(ids) : null) as unknown as SearchedSession[],
-    withWords: () =>
-      new Set((kept(SESSIONS_WITH_WORDS) as Array<{ id: string }>).map(({ id }) => id)),
-    words: (ids) =>
-      kept(WORDS_OF_SESSIONS, JSON.stringify(ids)) as Array<StoredWords & { id: string }>,
-    isUnreadable,
-  };
 }
 
 /**

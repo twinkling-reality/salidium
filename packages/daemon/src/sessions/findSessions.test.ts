@@ -6,17 +6,10 @@ import { createInitialState, type RunState, replayEvents } from '@salidium/core'
 import { EventBuilder } from '@salidium/core/testing';
 import type { Found, SessionSummary } from '@salidium/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PageTables, type StoredWords } from '../storage/pageTables.ts';
+import type { StoredWords } from '../storage/pageTables.ts';
 import { SqliteStore } from '../storage/sqliteStore.ts';
-import {
-  ALL_SESSIONS,
-  findSessions,
-  SESSIONS_WITH_WORDS,
-  type SearchedSession,
-  type SearchedStore,
-  storeToSearch,
-  WORDS_OF_SESSIONS,
-} from './findSessions.ts';
+import { findSessions, type SearchedSession, type SearchedStore } from './findSessions.ts';
+import { SessionRegistry } from './sessionRegistry.ts';
 import { letterAt, sessionWords } from './sessionWords.ts';
 
 /** What happened in a made-up session. Its words are made of a real state. */
@@ -1019,18 +1012,18 @@ describe('a search that is no longer wanted', () => {
   });
 });
 
-describe('the statements for the store', () => {
+describe('the store that is searched', () => {
   let dir: string;
   let store: SqliteStore;
-  let db: DatabaseSync;
+  let registry: SessionRegistry;
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'salidium-find-'));
     store = new SqliteStore(join(dir, 'test.db'));
-    db = new DatabaseSync(join(dir, 'test.db'));
+    registry = new SessionRegistry(store);
   });
   afterEach(() => {
-    db.close();
+    registry.close();
     store.close();
     rmSync(dir, { recursive: true, force: true });
   });
@@ -1049,11 +1042,11 @@ describe('the statements for the store', () => {
       counts: { ...counts, reviewOpen: 0, remaining: 0 },
       ...over,
     } as SessionSummary);
-    if (state) new PageTables(db).writeWords(`claude-code:${id}`, sessionWords(state));
+    if (state) store.pages.writeWords(`claude-code:${id}`, sessionWords(state));
   }
   const ids = (found: Found | undefined) => found?.hits.map((hit) => hit.id.slice(12));
 
-  it('give the sessions of the person, the newest first, with their places and their words', async () => {
+  it('gives the sessions of the person, the newest first, with their places and their words', async () => {
     const [root, mainRoot] = ['/trees/cents', '/dev/mango'];
     add('old', { lastEventAt: '2026-08-02T00:00:00.000Z' }, { request: 'A mango' });
     add('new', { lastEventAt: '2026-08-04T00:00:00.000Z' }, { answer: 'Grüße 👩‍💻, mango' });
@@ -1061,7 +1054,7 @@ describe('the statements for the store', () => {
     add('tree', { cwd: `${root}/src`, repoRoot: root, worktree, latestSeq: -1 });
     add('own', { internal: true, title: 'Mango' });
     add('later');
-    const searched = storeToSearch(db, (id) => id === 'claude-code:later');
+    const searched = registry.toSearch();
     expect(searched.sessions()).toMatchObject([
       { id: 'claude-code:new', at: '2026-08-04T00:00:00.000Z', mainRoot: null },
       { id: 'claude-code:old', at: '2026-08-02T00:00:00.000Z', cwd: '/dev/shop' },
@@ -1072,23 +1065,28 @@ describe('the statements for the store', () => {
     const found = await findSessions(searched, 'mango');
     expect(ids(found)).toEqual(['tree', 'new', 'old']);
     expect(found?.hits[1]?.text).toBe('Grüße 👩‍💻, mango');
-    expect(found).toMatchObject({ of: 4, part: 1, waiting: 0 });
-    expect(await findSessions(storeToSearch(db), 'mango')).toMatchObject({ of: 3, waiting: 1 });
+    expect(found).toMatchObject({ of: 3, waiting: 1 });
+    registry.setUnreadable('claude-code:later');
+    expect(await findSessions(searched, 'mango')).toMatchObject({ of: 4, part: 1, waiting: 0 });
   });
 
-  it('give nothing more of a session that is deleted while the search goes on', async () => {
+  it('gives nothing more of a session that is deleted while the search goes on', async () => {
     for (let i = 0; i < 6; i += 1) add(`later${i}`, {}, { request: 'mango' });
     const early = { startedAt: '2026-07-01T00:00:00.000Z' };
     add('gone', { ...early, title: 'Private mango' }, { request: 'mango' });
     add('gone too', early, { request: 'the mango plan' });
-    const searched = storeToSearch(db);
+    const searched = registry.toSearch();
     const gone = ['gone', 'gone too'].map((id) => `claude-code:${id}`);
     const changing = meanwhile(searched, (read) => {
       if (read === 1) for (const id of gone) store.forgetSession(id);
     });
     const answers = await findAll(changing, 'mango');
-    // Their words are erased later.
-    expect(searched.words(gone)).toHaveLength(2);
+    // Their words are erased later, and nobody gets them until then.
+    expect(gone.map((id) => store.pages.words(id)?.seq)).toEqual([
+      expect.any(Number),
+      expect.any(Number),
+    ]);
+    expect(searched.words(gone)).toEqual([]);
     expect(answers).toHaveLength(1);
     expect(answers[0]).toMatchObject({ of: 6, part: 0, waiting: 0 });
     expect(new Set(ids(answers[0]))).toEqual(
@@ -1096,36 +1094,56 @@ describe('the statements for the store', () => {
     );
   });
 
-  it('find nothing of a session whose words were dropped or that was deleted', async () => {
+  it('finds nothing of a session whose words were dropped or that was deleted', async () => {
     add('cleaned', {}, { request: 'mango' });
     add('deleted', {}, { request: 'mango' });
-    const searched = storeToSearch(db);
+    const searched = registry.toSearch();
     expect(ids(await findSessions(searched, 'mango'))).toEqual(['deleted', 'cleaned']);
-    new PageTables(db).dropDerived('claude-code:cleaned');
+    store.pages.dropDerived('claude-code:cleaned');
     store.forgetSession('claude-code:deleted');
     expect(await findSessions(searched, 'mango')).toMatchObject({ hits: [], of: 0, waiting: 1 });
   });
 
-  it('find the names in a store that has no table for words', async () => {
+  it('finds the names in a store that has no table for words', async () => {
     add('named', { title: 'Mango' });
     add('other');
+    const db = new DatabaseSync(join(dir, 'test.db'));
     db.exec('DROP TABLE session_words');
-    const found = await findSessions(storeToSearch(db), 'mango');
+    db.close();
+    const found = await findSessions(registry.toSearch(), 'mango');
     expect(ids(found)).toEqual(['named']);
     expect(found).toMatchObject({ of: 1, waiting: 1 });
   });
 
-  it('read along an index and sort nothing', () => {
-    const plan = (sql: string, ...values: string[]) =>
-      db
+  it('reads along an index and sorts nothing', () => {
+    const prepare = vi.spyOn(DatabaseSync.prototype, 'prepare');
+    const own = new SqliteStore(join(dir, 'test.db'));
+    const searched = new SessionRegistry(own).toSearch();
+    searched.withWords();
+    searched.words([]);
+    const read = prepare.mock.calls.map(([sql]) => sql);
+    prepare.mockRestore();
+    own.close();
+    const db = new DatabaseSync(join(dir, 'test.db'));
+    const planOf = (...parts: string[]) => {
+      const sql = read.find((one) => parts.every((part) => one.includes(part)));
+      const rows = db
         .prepare(`EXPLAIN QUERY PLAN ${sql}`)
-        .all(...values)
-        .map((row) => String(row.detail));
-    const all = [ALL_SESSIONS, SESSIONS_WITH_WORDS].map((sql) => plan(sql).join());
-    expect(all[0]).toMatch(/^SEARCH sessions USING INDEX sessions_internal_activity/);
-    expect(all[1]).toMatch(/^SCAN session_words USING COVERING INDEX/);
-    const some = plan(WORDS_OF_SESSIONS, '[]');
-    expect([...all, ...some].filter((step) => /TEMP B-TREE/.test(step))).toEqual([]);
-    expect(some.filter((step) => /SCAN (?!json_each)/.test(step))).toEqual([]);
+        .all(...(sql?.includes('?') ? ['[]'] : []));
+      return rows.map((row) => String(row.detail));
+    };
+    const plans = [
+      planOf('AS providerSessionId', 'ORDER BY activity_at'),
+      planOf('AS providerSessionId', 'json_each(?)'),
+      planOf('SELECT session_id AS id FROM session_words'),
+      planOf('words FROM session_words', 'json_each(?)'),
+    ];
+    db.close();
+    const [all, some, withWords, words] = plans.map((steps) => steps.join('\n'));
+    expect(all).toMatch(/^SEARCH sessions USING INDEX sessions_internal_activity/);
+    expect(some).toMatch(/^SEARCH sessions USING INDEX sqlite_autoindex_sessions_1/);
+    expect(withWords).toMatch(/^SCAN session_words USING COVERING INDEX/);
+    expect(words).toMatch(/^SEARCH session_words USING INDEX/);
+    expect(plans.flat().filter((step) => /TEMP B-TREE/.test(step))).toEqual([]);
   });
 });
