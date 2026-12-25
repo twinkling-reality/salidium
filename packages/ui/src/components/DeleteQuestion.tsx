@@ -1,6 +1,7 @@
 import { formatBytes } from '@salidium/core';
 import type { StorageDeletionPreview } from '@salidium/protocol';
 import { useEffect, useState } from 'react';
+import { isUnanswered } from '../api/client.ts';
 import { useAppStore } from '../store/appStore.ts';
 import { Panel, PanelPresence } from './Panel.tsx';
 import { asSentence, between, Press, Presses } from './panelParts.tsx';
@@ -47,7 +48,11 @@ function Question({ sessionId, title, onClose, onDeleted }: Asked) {
     setError(undefined);
     forget(sessionId).then(onDeleted, (reason) => {
       setIsDeleting(false);
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(
+        isUnanswered(reason)
+          ? 'Salidium did not answer, so it is not known whether the session was deleted.'
+          : `The session was not deleted. ${asSentence(reason instanceof Error ? reason.message : String(reason))}`,
+      );
     });
   };
   const range = preview && between(preview.oldestAt, preview.newestAt);
@@ -79,7 +84,7 @@ function Question({ sessionId, title, onClose, onDeleted }: Asked) {
           on.
         </p>
       </div>
-      {error !== undefined && <p role="alert">The session was not deleted. {asSentence(error)}</p>}
+      {error !== undefined && <p role="alert">{error}</p>}
       <Presses>
         <Press off={isDeleting} act={remove}>
           {isDeleting ? 'Deleting…' : 'Delete session'}

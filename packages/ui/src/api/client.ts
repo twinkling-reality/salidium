@@ -209,6 +209,8 @@ export class ApiClient {
         scope,
         ...(expectedSessions !== undefined ? { expectedSessions } : {}),
       }),
+    }).catch(() => {
+      throw new ApiError(SILENT, 0);
     });
     if (res.status === 401) {
       this.onUnauthorized?.();
@@ -228,7 +230,9 @@ export class ApiClient {
       );
     }
     if (!res.ok) throw new ApiError(reported(res.status), res.status);
-    return StorageDeletionResultSchema.parse(await res.json());
+    const answer = StorageDeletionResultSchema.safeParse(await res.json().catch(() => undefined));
+    if (!answer.success) throw new ApiError(SILENT, 0);
+    return answer.data;
   }
 
   async compactStorage(): Promise<StorageCompactResult> {
@@ -532,6 +536,9 @@ export class ApiError extends Error {
 /** What went wrong, where the answer does not say it better, or where none came. */
 export const reported = (status: number) => `Salidium reported an error (${status})`;
 export const SILENT = 'Salidium did not respond';
+
+/** No whole answer came, so it is not known whether Salidium did what it was asked to. */
+export const isUnanswered = (error: unknown) => error instanceof ApiError && error.status === 0;
 
 export type AuthRealm = 'owner' | 'companion-readonly';
 
