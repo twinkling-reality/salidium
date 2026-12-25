@@ -1,6 +1,7 @@
 import { blocks, inOneLine, LABELS, type NotDone, near } from '@salidium/core/facts';
 import type { SessionPage as Page, PageTurn, SessionSummary } from '@salidium/protocol';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import '../../styles/page.css';
 import { usePageMemory } from '../../lib/pageMemory.ts';
 import { usePublishedHeight } from '../../lib/usePublishedHeight.ts';
@@ -33,6 +34,9 @@ import { Request } from './Request.tsx';
 import { useNeighbours } from './useNeighbours.ts';
 import { KEYS, usePageKeys } from './usePageKeys.ts';
 import { useSessionPage } from './useSessionPage.ts';
+
+/** There the list stands beside the page. In a narrower window it has a page of its own. */
+const hasRoom = () => window.matchMedia('(min-width: 1100px)').matches;
 
 const folderName = ({ repoRoot, cwd }: SessionSummary) =>
   (repoRoot ?? cwd).split('/').filter(Boolean).at(-1) ?? cwd;
@@ -310,15 +314,25 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
       const one = by === 1 ? around.next : around.previous;
       if (one) goTo(one);
     },
-    // Where there is no room for the list beside the page, it has a page of its own.
-    list: () => (window.matchMedia('(min-width: 1100px)').matches ? toggleList() : goTo(undefined)),
+    list: () => (hasRoom() ? toggleList() : goTo(undefined)),
     putAway: () => {
       if (at() === id) press();
     },
+    // The field has the keyboard before the next letter comes, or the letters of a word would be keys.
     find: () => {
-      const field = document.querySelector<HTMLElement>('.sp-beside input[type="search"]');
-      if (field?.offsetParent) field.focus();
-      else goTo(undefined);
+      flushSync(() => {
+        if (hasRoom()) {
+          if (!useAppStore.getState().sidebarOpen) toggleList();
+          return;
+        }
+        goTo(undefined);
+        // The browser tells of the new address only later.
+        window.dispatchEvent(new HashChangeEvent('hashchange'));
+      });
+      const field = document.querySelector<HTMLInputElement>('.sp-find input');
+      field?.focus();
+      // The word of an earlier search makes way for the new one.
+      field?.select();
     },
   });
   return (

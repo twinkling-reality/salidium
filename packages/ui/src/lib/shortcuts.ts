@@ -15,7 +15,9 @@ export function modalIsOpen(): boolean {
  * Whether the keyboard is in a surface like this one. A floating sheet and a tool in the dock can
  * be open side by side, and both listen for Escape: the one that holds the keyboard closes first.
  */
-export function keyboardIsIn(surface: '.studio-sheet' | '.session-docked-panel'): boolean {
+export function keyboardIsIn(
+  surface: '.studio-sheet' | '.session-docked-panel' | '.sp-find',
+): boolean {
   return document.activeElement?.closest(surface) != null;
 }
 
