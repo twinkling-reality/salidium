@@ -235,12 +235,11 @@ describe.each(all)('below the answer of the example %s', (_, example) => {
     }
   });
 
-  it('says what a model wrote, and when, or why nothing was written', async () => {
+  it('says what a model wrote, and when, and nothing where there is no explanation', async () => {
     const shown = await open(example);
     const { what, why, how, approachChange: other } = page.written;
     for (const sentence of [
       say.explained(page),
-      say.writing(page),
       say.dropped(page),
       say.chosen(page),
       what?.summary,
@@ -253,8 +252,10 @@ describe.each(all)('below the answer of the example %s', (_, example) => {
       other?.why,
     ])
       if (sentence) expect(shown.text()).toContain(sentence);
-    const isThere = page.written.state !== 'none';
-    expect(shown.text().includes(LABELS.why)).toBe(isThere);
+    const { state } = page.written;
+    expect(shown.text().includes(LABELS.why)).toBe(state === 'ready' || state === 'writing');
+    const missing = say.writing(page);
+    if (missing) expect(shown.text().includes(missing)).toBe(state === 'writing');
   });
 });
 

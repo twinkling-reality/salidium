@@ -17,16 +17,15 @@ const Points = ({ list }: { list: readonly string[] }) => (
  */
 export function Written({ page }: { page: SessionPage }) {
   const { state, what, why, how, approachChange: other } = page.written;
-  const missing = say.writing(page);
-  if (state !== 'ready')
+  // Without an explanation there is nothing to say here. Settings tells how to turn them on.
+  if (state === 'writing')
     return (
-      missing && (
-        <section className="sp-why">
-          <h2>{LABELS.why}</h2>
-          <p className="sp-note">{missing}</p>
-        </section>
-      )
+      <section className="sp-why">
+        <h2>{LABELS.why}</h2>
+        <p className="sp-note">{say.writing(page)}</p>
+      </section>
     );
+  if (state !== 'ready') return null;
   if (!what && !why && !how) return null;
   const lanes = why?.lanes ?? [];
   return (
