@@ -484,13 +484,56 @@ describe('a subagent of which each way tells late, or not at all', () => {
       'is over with its call that failed, beside one that is over already',
       [
         ...begin(),
-        hook(0.5, 'subagent.started', b),
         calls(1, 'one'),
+        hook(1.2, 'subagent.started', b),
         starts(1.3),
         hook(3, 'subagent.ended', b),
         fails(5, 'one'),
       ],
       { endedAt: at(5) },
+    ],
+    [
+      'is over with its call that failed, when the hook of that came after its first line',
+      [...begin(), starts(1.2, record), calls(1.6, 'one'), fails(5, 'one')],
+      { endedAt: at(5) },
+    ],
+    [
+      'is over with its call that failed, when both hooks came together, beside an older one',
+      [
+        ...begin(),
+        hook(1, 'subagent.started', b),
+        starts(3.55),
+        calls(3.6, 'one'),
+        fails(5, 'one'),
+      ],
+      { endedAt: at(5) },
+    ],
+    [
+      'goes on when another one began during the call that failed, because it can be either',
+      [...begin(), calls(1, 'one'), starts(1.3), hook(1.4, 'subagent.started', b), fails(5, 'one')],
+      { endedAt: undefined },
+    ],
+    [
+      'goes on when the hooks say that another one began next to the call that failed',
+      [
+        ...begin(),
+        record(1.2, 'subagent.started', b),
+        calls(1.6, 'one'),
+        hook(1.7, 'subagent.started', b),
+        starts(3),
+        fails(5, 'one'),
+      ],
+      { endedAt: undefined },
+    ],
+    [
+      'goes on when a call failed before it began',
+      [...begin(), calls(1, 'one'), calls(6, 'two'), starts(6.3), fails(5, 'one')],
+      { endedAt: undefined },
+    ],
+    [
+      'is at work again when the end before comes after the message, and before the hook of its start',
+      [...launched, isSentOn(20.1), starts(20.5), ends(20.3, ONE)],
+      { endedAt: undefined, lastMessage: ONE },
     ],
     [
       'goes on after a stop when its call says that nobody waits for it',
@@ -536,11 +579,6 @@ describe('a subagent of which each way tells late, or not at all', () => {
       'is waited for when a second call sent it on',
       [...launched, ends(8, ONE), calls(10, 'two'), starts(10.2)],
       { endedAt: undefined, background: undefined },
-    ],
-    [
-      'stays in the background when the hook of an earlier call comes after the message',
-      [...waited, isSentOn(10), starts(10.1), cameBack(10.6, 'one', { summaryExcerpt: ONE })],
-      { endedAt: undefined, background: true },
     ],
     [
       'went on when a call that was read before all else began after the end',

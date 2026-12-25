@@ -358,7 +358,7 @@ export function onSubagentResult(
   }
   const round = roundOfCall(lane, a);
   round.returned = true;
-  if (round === lastRound(lane)) lane.background = result.status === 'launched';
+  lane.background = result.status === 'launched';
   if (result.status === 'launched') judge(state, lane);
   else endRound(state, lane, round, { record: e.ts }, e, result.summaryExcerpt);
 }
