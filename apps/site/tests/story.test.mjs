@@ -141,7 +141,7 @@ const still = async (page) => {
     assert.ok(pictures[0].text.includes(`${file.name} +${added} -${removed}`), `${file.name} with its counts`);
   }
   for (const words of ["Charged twice", "Charged once"]) assert.ok(pictures[1].text.includes(words), words);
-  for (const words of ["All tests", "118 tests", "2 files changed since"])
+  for (const words of ["All tests", "118 tests", "2 files changed after the tests"])
     assert.ok(pictures[2].text.includes(words), words);
   const { over, pin, name } = await page.evaluate(() => ({
     over: document.documentElement.scrollWidth - document.documentElement.clientWidth,
@@ -213,9 +213,9 @@ for (const [kind, viewport] of Object.entries({ desktop: DESKTOP, phone: PHONE, 
     await sees(page, ".story-sentences .story-line", [SENTENCES[2]]);
     await says(page, "before the tests");
     await goTo(page, 5.85);
-    await says(page, "after 118 tests, all passed, nothing changed since");
+    await says(page, "all 118 tests passed, no file changed after them");
     await goTo(page, LENGTH);
-    await says(page, "after 118 tests, two files changed since");
+    await says(page, "all 118 tests passed, two files changed after the tests");
     await goTo(page, 3.5);
     await sees(page, ".story-result", ["Charged", "Charged again"]);
     await goTo(page, 0.1);
@@ -244,7 +244,7 @@ story("turning the key by hand counts more than the scroll", {}, async (page) =>
   await sees(page, ".story-result", ["Charged", "Charged again"]);
   await page.click(".story-switch");
   await sees(page, ".story-result", ["Charged once"]);
-  assert.equal(await page.textContent("[data-outcome]"), "With the key: charged once.");
+  assert.equal(await page.textContent("[data-outcome]"), "With the key, the customer is charged once.");
   await page.click(".story-switch");
   await goTo(page, 4.1);
   await sees(page, ".story-result", ["Charged", "Charged again"]);
@@ -270,7 +270,7 @@ story("the keyboard reaches every part in the order of the story", {}, async (pa
   assert.equal(await press("Tab"), "story-handle");
   await sees(page, ".story-sentences .story-line", [SENTENCES[2]]);
   await press("End");
-  await says(page, "after 118 tests, two files changed since");
+  await says(page, "all 118 tests passed, two files changed after the tests");
   await press("Home");
   await says(page, "before the tests");
   const ring = await page.evaluate(() => getComputedStyle(document.activeElement, "").outlineStyle + getComputedStyle(document.activeElement.firstElementChild).outlineStyle);
@@ -301,14 +301,14 @@ story("the switch and the slider can be hit with a finger", { viewport: PHONE },
     );
   await hits(".story-switch", 27, 22);
   await goTo(page, 5.85);
-  await says(page, "after 118 tests, all passed, nothing changed since");
+  await says(page, "all 118 tests passed, no file changed after them");
   await hits(".story-handle", 0, 43);
 });
 
 story("a finger that scrolls does not take the handle, one that goes sideways does", { viewport: PHONE }, async (page) => {
   await come(page);
   await goTo(page, 5.85);
-  await says(page, "after 118 tests, all passed, nothing changed since");
+  await says(page, "all 118 tests passed, no file changed after them");
   const drag = (steps) =>
     page.evaluate((steps) => {
       const stage = document.querySelector(".story-stage");
@@ -330,7 +330,7 @@ story("a finger that scrolls does not take the handle, one that goes sideways do
   });
   await drag([[30, 300], [32, 280], [34, 240]]);
   await drag([[180, 500], [200, 501], [330, 502]]);
-  await says(page, "after 118 tests, two files changed since");
+  await says(page, "all 118 tests passed, two files changed after the tests");
   const words = await page.evaluate(() => window.words);
   assert.ok(words.every((word) => word.startsWith("after 118 tests")), `the handle went back: ${words}`);
 });
@@ -414,7 +414,7 @@ for (const [viewport, deviceScaleFactor] of [[DESKTOP, 1], [PHONE, 3]]) {
     await come(page);
     const foot = () => page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
     await goTo(page, LENGTH);
-    await says(page, "after 118 tests, two files changed since");
+    await says(page, "all 118 tests passed, two files changed after the tests");
     await foot();
     await page.waitForSelector(".story-page[data-landing]", { state: "attached" });
     // Once they are there, the word is real text again.

@@ -123,9 +123,9 @@ test("the record says what is true at every place of its handle", () => {
     assert.equal(statusAt(restOf(line), line, all).text, "118 of 118 passed");
     assert.equal(say(3, 0).tone, "ok", `${width}: nothing changed yet`);
     // The document changed: the record says so, and no line of code is broken by it.
-    assert.deepEqual([say(3, 1).text, say(3, 1).broken], ["1 file changed since", 0]);
-    assert.deepEqual([statusAt(1, line, all).text, statusAt(1, line, all).broken], ["2 files changed since", 12]);
-    assert.equal(statusAt(1, line, all).spoken, "after 118 tests, two files changed since");
+    assert.deepEqual([say(3, 1).text, say(3, 1).broken], ["1 file changed after the tests", 0]);
+    assert.deepEqual([statusAt(1, line, all).text, statusAt(1, line, all).broken], ["2 files changed after the tests", 12]);
+    assert.equal(statusAt(1, line, all).spoken, "all 118 tests passed, two files changed after the tests");
   }
 });
 

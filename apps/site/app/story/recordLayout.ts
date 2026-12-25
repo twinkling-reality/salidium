@@ -97,7 +97,7 @@ export type Status = {
   tone: Tone | "muted";
 };
 
-const WORDS = ["No", "One", "Two"];
+const WORDS = ["no", "one", "two"];
 
 /** What the record says with the handle at `position`, 0 to 1. */
 export function statusAt(position: number, line: Track, all: readonly Stroke[]): Status {
@@ -121,7 +121,7 @@ export function statusAt(position: number, line: Track, all: readonly Stroke[]):
       passed,
       broken,
       text: `${passed} of ${TESTS} passed`,
-      spoken: `during the tests, ${passed} of ${TESTS} passed`,
+      spoken: `${passed} of ${TESTS} tests passed`,
       tone: "ok",
     };
   if (!changed)
@@ -129,15 +129,15 @@ export function statusAt(position: number, line: Track, all: readonly Stroke[]):
       passed,
       broken,
       text: `${TESTS} of ${TESTS} passed`,
-      spoken: `after ${TESTS} tests, all passed, nothing changed since`,
+      spoken: `all ${TESTS} tests passed, no file changed after them`,
       tone: "ok",
     };
-  const files = `${changed === 1 ? "file" : "files"} changed since`;
+  const files = `${changed === 1 ? "file" : "files"} changed after the tests`;
   return {
     passed,
     broken,
     text: `${changed} ${files}`,
-    spoken: `after ${TESTS} tests, ${WORDS[changed].toLowerCase()} ${files}`,
+    spoken: `all ${TESTS} tests passed, ${WORDS[changed]} ${files}`,
     tone: "warn",
   };
 }

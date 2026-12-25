@@ -27,7 +27,7 @@ export function Story() {
         </h2>
       </section>
 
-      <section className="story site-frame" id="story" aria-label="One session, from its code to its claim">
+      <section className="story site-frame" id="story" aria-label="An example session">
         <script dangerouslySetInnerHTML={{ __html: SAYS_IF_IT_MOVES }} />
         <StageFrame />
         <Stills />

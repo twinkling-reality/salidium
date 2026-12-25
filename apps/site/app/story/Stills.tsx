@@ -107,7 +107,7 @@ function ChargePicture() {
       </ul>
       <div className="still-card">
         <Code
-          name="The charge with its key"
+          name="The Stripe call with the idempotency key"
           lines={service.lines
             .slice(key - 1, key + 2)
             .map((line, n) => `${n === 1 ? "+" : " "} ${line.slice(5)}`)}

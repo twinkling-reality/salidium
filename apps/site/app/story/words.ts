@@ -6,10 +6,10 @@ export const SENTENCES = ["See what changed.", "See why it changed.", "Check wha
 
 /** What each part shows, for a reader who does not see it. */
 export const TOLD = [
-  "Source code goes past too fast to read. Four files have changed. RetryWorker.ts loses its own charge, and ChargeService.ts now sends a key with every charge.",
-  `Checkout and the retry worker both send order ${ORDER} to Stripe. Without the key the customer is charged twice. With the same key for the same order, once.`,
-  `The agent said: All tests pass. ${TESTS} tests passed after the first two files. Then payments.md and stripe.ts changed, and no test has run since.`,
+  "Source code scrolls past, too fast to read. Then the four changed files open. RetryWorker.ts no longer calls Stripe itself, and ChargeService.ts now sends an idempotency key with every charge.",
+  `Checkout and the retry worker both send order ${ORDER} to Stripe. Without the idempotency key, the customer is charged twice. With it, the customer is charged once.`,
+  `The agent reported that all tests pass. ${TESTS} tests passed after the first two files were changed. Then payments.md and stripe.ts changed, and the tests did not run again.`,
 ] as const;
 
 export const SENDERS = ["from checkout", "from the retry worker"] as const;
-export const SWITCH = "Send the same key for the same order";
+export const SWITCH = "Send the idempotency key";

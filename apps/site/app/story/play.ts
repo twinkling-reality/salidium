@@ -94,7 +94,7 @@ export async function play(track: HTMLElement): Promise<() => void> {
   };
   const turnKey = () => {
     orders.turn(!orders.state.key);
-    props.told.textContent = orders.state.key ? "With the key: charged once." : "Without the key: charged twice.";
+    props.told.textContent = orders.state.key ? "With the key, the customer is charged once." : "Without the key, the customer is charged twice.";
     wake();
   };
   const listen = <K extends keyof HTMLElementEventMap>(

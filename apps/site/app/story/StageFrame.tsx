@@ -53,7 +53,7 @@ export function StageFrame() {
             className="story-handle"
             role="slider"
             tabIndex={0}
-            aria-label="Place in the record of the session"
+            aria-label="Position in the session"
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={0}
