@@ -424,6 +424,22 @@ story("the stage takes the size of a window that changes", {}, async (page) => {
   }
 });
 
+// A page of 320 px: the scroll bar of this browser takes 15 that a phone gives to the page.
+story("the smallest phone cuts no name and breaks no result", { viewport: { width: 335, height: 568 } }, async (page) => {
+  await come(page);
+  await goTo(page, 2.2);
+  await sees(page, ".story-note", [CHANGES[0]]);
+  // The file is still opening. Once it is open, its name has room beside the counts.
+  await page.waitForFunction(() => {
+    const name = document.querySelector('.story-file[aria-expanded="true"]');
+    return name.scrollWidth <= name.clientWidth;
+  });
+  await goTo(page, 3.5);
+  await sees(page, ".story-result", ["Charged", "Charged again"]);
+  const [one, two] = await page.$$eval(".story-result", (all) => all.map((result) => result.offsetHeight));
+  assert.equal(two, one, "the longer result takes a second line");
+});
+
 story("whoever turns the phone stays at the same part of the story", { viewport: PHONE }, async (page) => {
   await come(page);
   const isSeen = (n) =>

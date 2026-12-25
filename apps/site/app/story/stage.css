@@ -254,6 +254,7 @@
 
   .story-result {
     font-size: 1.1875rem;
+    text-align: center;
     transform-origin: 50% 0;
   }
 
@@ -273,9 +274,21 @@
   }
 }
 
-/* Two names side by side need this on the smallest phones. */
+/* Two names side by side, and a file with its counts, need this on the smallest phones. */
 @media (max-width: 360px) {
   .story-sender {
     font-size: 0.8125rem;
+  }
+
+  .story-result {
+    font-size: 1.0625rem;
+  }
+
+  .story-file {
+    font-size: 0.71875rem;
+  }
+
+  .story-file i {
+    margin-left: 8px;
   }
 }
