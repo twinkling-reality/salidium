@@ -51,3 +51,44 @@ test('the ninth window shows its session, and the first one still archives', asy
   await turn(second, 'visible');
   await expect(press(second, LABELS.takeBack)).toBeVisible();
 });
+
+test('a list that nobody saw for a while stands in order when it is seen again', async ({
+  page,
+  daemon,
+}) => {
+  const ids = ['a', 'b', 'c'].map((one) => `claude-code:order-${one}`) as [string, string, string];
+  const [a, b, c] = ids;
+  const goesOn = (id: string, words: string) =>
+    daemon.record(id, (agent) => [agent.turnStarted(words), agent.turnEnded('Done.')]);
+  const row = (id: string) => page.locator(`[data-session="${id}"]`);
+  const order = () =>
+    page
+      .locator('[data-session^="claude-code:order-"]')
+      .evaluateAll((all) => all.map((one) => (one as HTMLElement).dataset.session));
+  for (const id of ids) goesOn(id, `Begin with ${id}.`);
+  await page.clock.install();
+  await openAddress(page, pageAddress(daemon));
+  await expect.poll(order).toEqual([c, b, a]);
+
+  // Somebody looks at it, with the keyboard on a row.
+  await row(c).locator('> a').focus();
+  goesOn(a, 'Go on before the eyes of the person.');
+  await expect(row(a)).toContainText('before the eyes');
+  expect(await order()).toEqual([c, b, a]);
+  await turn(page, 'hidden');
+  await expect.poll(order).toEqual([a, c, b]);
+
+  // Later it does not even hear what happens.
+  await page.clock.fastForward(11_000);
+  goesOn(b, 'Go on while nobody looks.');
+  // The clock stands, so that a slow computer does not make a late answer of the first one.
+  await page.clock.pauseAt(Date.now() + 60_000);
+  await turn(page, 'visible');
+  await expect(row(b)).toContainText('while nobody looks');
+  expect(await order()).toEqual([b, a, c]);
+  await expect(row(c).locator('> a')).toBeFocused();
+  await page.clock.resume();
+  goesOn(c, 'Go on before the eyes again.');
+  await expect(row(c)).toContainText('the eyes again');
+  expect(await order()).toEqual([b, a, c]);
+});

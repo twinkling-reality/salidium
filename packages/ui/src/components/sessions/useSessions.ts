@@ -89,6 +89,11 @@ const GATHER = 50;
 const READING = 5_000;
 /** A window that nobody sees any more keeps its stream so long, for a quick look at another one. */
 const UNSEEN = 10_000;
+/**
+ * So long after it is seen again the list may still put itself in order. Up to a second is part of
+ * coming back (Nielsen, Usability Engineering, 1993), and later somebody may read or point at a row.
+ */
+const COMING_BACK = 1_000;
 
 /**
  * Follows the list. The stream tells each session that changes, and at each connection the daemon
@@ -121,6 +126,12 @@ export function followLines(
   let told: Told = new Map();
   /** The same since the last question. It is newer than the answer to it. */
   let since: Told = new Map();
+  /** Until then the person is only coming back, unless the first answer is there before. */
+  let backAt = 0;
+  /** No row moves before the eyes of somebody. While nobody looks, all go where they belong. */
+  const order = () => {
+    if (seen.visibilityState === 'hidden' || Date.now() < backAt) places = new Map();
+  };
 
   const show = () => {
     clearTimeout(gathering);
@@ -133,6 +144,7 @@ export function followLines(
     if (oldest && useList.getState().hidden > 0)
       for (const [id, one] of told)
         if (one && !sessions[id] && (lastOf(one) ?? '') < (lastOf(oldest) ?? '')) told.delete(id);
+    order();
     take(told);
     told = new Map();
   };
@@ -163,10 +175,12 @@ export function followLines(
     if (lines) {
       version = lines.version;
       told = new Map();
+      order();
       take(new Map([...lines.sessions.map((one) => [one.id, one] as const), ...since]), lines.ids);
       const { waiting, total, ids } = lines;
       useList.setState({ waiting, hidden: Math.max(0, total - ids.length) });
     }
+    backAt = 0;
     useAppStore.getState().setDaemonError(undefined);
     if (useList.getState().waiting > 0) askLater();
   };
@@ -199,8 +213,17 @@ export function followLines(
   };
   const look = () => {
     clearTimeout(leaving);
-    if (seen.visibilityState === 'hidden') leaving = setTimeout(() => close?.(), UNSEEN);
-    else if (!close) connect();
+    if (seen.visibilityState === 'hidden') {
+      leaving = setTimeout(() => close?.(), UNSEEN);
+      order();
+      useList.setState({ held: {} });
+      return;
+    }
+    backAt = Date.now() + COMING_BACK;
+    if (!close) return connect();
+    // It heard everything meanwhile, and the last of it may not be shown yet.
+    show();
+    backAt = 0;
   };
   look();
   // Opened behind another window it reads the list once, so that it stands there when it is seen.

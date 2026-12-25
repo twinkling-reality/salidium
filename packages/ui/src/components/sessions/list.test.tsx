@@ -16,7 +16,7 @@ import { mountWithMiniDom } from '../../testing/miniDom.ts';
 import { Pages } from '../Pages.tsx';
 import { say } from '../session/parts.tsx';
 import { twoLines } from './Row.tsx';
-import { followLines, scrolled, useList } from './useSessions.ts';
+import { followLines, scrolled, useGroups, useList } from './useSessions.ts';
 
 vi.mock('../../store/sessionStoreHelpers.ts', async (load) => {
   const real = await load<typeof import('../../store/sessionStoreHelpers.ts')>();
@@ -740,6 +740,75 @@ describe('how the list follows the daemon', () => {
     await act(async () => useList.setState({ held: {} }));
     expect(orderOf('atWork')).toEqual(['a', 'b']);
     expect(orderOf('waiting')).toEqual(['c']);
+  });
+
+  it('puts itself in order while nobody looks, and moves no row before the eyes of somebody', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], now: NOW });
+    onTestFinished(() => void vi.useRealTimers());
+    const at = (id: string, minutes: number) =>
+      example(id, { lastEventAt: new Date(NOW - minutes * 60_000).toISOString() });
+    const Order = () => useGroups(NOW).flatMap(({ list }) => list.map(({ session }) => session.id));
+    const shown = await mountWithMiniDom(<Order />);
+    close = shown.unmount;
+    const order = () => textOf(shown.html());
+    const { seen, turn } = windowThatIs('visible');
+    let answers: Array<(sessions: SessionSummary[]) => void> = [];
+    let tell: (message: StreamMessage) => void = () => undefined;
+    const stop = followLines(
+      {
+        rows: () =>
+          new Promise((done) =>
+            answers.push((sessions) => {
+              const ids = ['a', 'b', 'c'];
+              done({ version: 'some', total: 3, waiting: 0, ids, sessions });
+            }),
+          ),
+        stream: (_, onMessage, onStatus) => {
+          tell = onMessage;
+          onStatus('open');
+          return () => undefined;
+        },
+      },
+      seen,
+    );
+    onTestFinished(stop);
+    const after = (ms: number, what: () => void = () => undefined) =>
+      act(async () => {
+        what();
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    const answer = (...sessions: SessionSummary[]) => {
+      for (const one of answers) one(sessions);
+      answers = [];
+    };
+    const goesOn = (id: string, minutes: number) =>
+      tell({ type: 'session', summary: at(id, minutes) });
+    await after(0, () => answer(at('a', 9), at('b', 8), at('c', 7)));
+    expect(order()).toBe('cba');
+    await after(100, () => goesOn('a', 6));
+    expect(order()).toBe('cba');
+    await after(0, () => turn('hidden'));
+    expect(order()).toBe('acb');
+    await after(100, () => goesOn('b', 5));
+    expect(order()).toBe('bac');
+    // The last that it heard is shown with the first look.
+    await after(0, () => {
+      goesOn('c', 4);
+      turn('visible');
+    });
+    expect(order()).toBe('cba');
+    await after(100, () => goesOn('a', 3));
+    expect(order()).toBe('cba');
+
+    // After a longer while the answer puts it in order, but not when it comes late.
+    await after(11_000, () => turn('hidden'));
+    await after(500, () => turn('visible'));
+    await after(0, () => answer(at('b', 2)));
+    expect(order()).toBe('bac');
+    await after(11_000, () => turn('hidden'));
+    await after(1_500, () => turn('visible'));
+    await after(0, () => answer(at('c', 1)));
+    expect(order()).toBe('bac');
   });
 
   it('leaves out what Salidium itself ran, also a row that came before that was known', async () => {
