@@ -142,8 +142,8 @@ const PAGES_CLEAN_KEY = 'pages_clean';
 /** The reason in `session_tombstones` for an agent that Salidium itself started. */
 const HELPER = 'helper';
 /**
- * How this version ends the time at which it wrote or removed a session. Version 0.9.0 ends it with
- * `Z`, which says the same time, so its end tells who wrote it, whatever the clock said.
+ * How this version ends the time at which it wrote or removed a session or read a file. Version 0.9.0
+ * ends it with `Z`, which says the same time, so its end tells who wrote it, whatever the clock said.
  */
 const OWN_ZONE = '+00:00';
 const ownTime = (time: string) => time.replace(/Z$/, OWN_ZONE);
@@ -458,6 +458,9 @@ export class SqliteStore implements SalidiumStore {
         ON CONFLICT(path) DO UPDATE SET session_id=excluded.session_id, provider=excluded.provider, agent_id=excluded.agent_id, inode=excluded.inode, byte_offset=excluded.byte_offset, line_no=excluded.line_no, updated_at=excluded.updated_at`),
       source: this.db.prepare(
         'SELECT path, session_id, provider, agent_id, inode, byte_offset, line_no FROM sources WHERE path = ?',
+      ),
+      nextReadByOlder: this.db.prepare(
+        "SELECT path FROM sources WHERE provider = ? AND path > ? AND updated_at GLOB '*Z' ORDER BY path LIMIT 1",
       ),
       sourcesForSession: this.db.prepare(
         'SELECT path, session_id, provider, agent_id, inode, byte_offset, line_no FROM sources WHERE session_id = ?',
@@ -2444,6 +2447,11 @@ export class SqliteStore implements SalidiumStore {
     }));
   }
 
+  nextReadByOlder(provider: string, afterPath: string): SourceCursor | undefined {
+    const row = this.stmts.nextReadByOlder.get(provider, afterPath) as { path: string } | undefined;
+    return row && this.getSource(row.path);
+  }
+
   /** Cursor rows first; event provenance fills only paths whose cursor was historically lost. */
   reingestSources(): SourceCursor[] {
     const byPath = new Map(this.allSources().map((source) => [source.path, source]));
@@ -2461,7 +2469,7 @@ export class SqliteStore implements SalidiumStore {
       c.inode ?? null,
       c.byteOffset,
       c.lineNo,
-      new Date().toISOString(),
+      ownTime(new Date().toISOString()),
     );
   }
 

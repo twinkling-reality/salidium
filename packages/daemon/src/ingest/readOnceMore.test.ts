@@ -1,0 +1,247 @@
+import { mkdirSync, mkdtempSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { codexAdapter } from '@salidium/adapter-codex';
+import type { ProviderAdapter } from '@salidium/adapter-kit';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { buildSyntheticRollout } from '../../../adapters/codex/src/testing/syntheticRollout.ts';
+import { createLogger } from '../logging/logger.ts';
+import { SessionRegistry } from '../sessions/sessionRegistry.ts';
+import { SqliteStore } from '../storage/sqliteStore.ts';
+import { TranscriptTailer } from './transcriptTailer.ts';
+
+const THREAD = '01a00b4a-d527-75c2-bb45-000000000001';
+const LATER = '01a00b4a-d527-75c2-bb45-000000000002';
+const ASKED = [
+  'Fix the flaky retry test and make the suite pass',
+  'Also add a regression test for the timeout path',
+  'And keep the retry cap at 5',
+];
+
+/** Files that were read from their first line on since the last start. */
+let read: string[];
+
+const codex: ProviderAdapter = {
+  ...codexAdapter,
+  createRecordParser(context) {
+    const parser = codexAdapter.createRecordParser(context);
+    return {
+      parseRecord(line, no) {
+        if (no === 0) read.push(context.path);
+        return parser.parseRecord(line, no);
+      },
+    };
+  },
+};
+
+/** Codex as version 0.9.0 reads its newest form: without what was asked and said. */
+const older: ProviderAdapter = {
+  ...codexAdapter,
+  createRecordParser(context) {
+    const parser = codexAdapter.createRecordParser(context);
+    return {
+      parseRecord: (line, no) =>
+        parser
+          .parseRecord(line, no)
+          .filter(({ kind }) => kind !== 'turn.started' && kind !== 'agent.message'),
+    };
+  },
+};
+
+let home: string;
+let store: SqliteStore;
+let registry: SessionRegistry;
+let tailer: TranscriptTailer;
+
+const fileOf = (thread: string) =>
+  join(home, '.codex/sessions/2026/08/16', `rollout-2026-08-16T15-57-00-${thread}.jsonl`);
+
+function write(history: 'legacy' | 'paginated', threadId = THREAD): void {
+  const { lines } = buildSyntheticRollout({ threadId, history });
+  writeFileSync(fileOf(threadId), `${lines.join('\n')}\n`);
+}
+
+function open(adapter = codex): void {
+  read = [];
+  store = new SqliteStore(join(home, 'db.sqlite'));
+  registry = new SessionRegistry(store);
+  tailer = new TranscriptTailer({
+    adapters: [adapter],
+    registry,
+    store,
+    log: createLogger('silent'),
+  });
+}
+
+function close(): void {
+  tailer.stop();
+  registry.close();
+  store.close();
+}
+
+async function start(): Promise<void> {
+  open();
+  await tailer.start(home, 30);
+}
+
+async function restart(): Promise<void> {
+  close();
+  await start();
+}
+
+/** Version 0.9.0 reads what is new to the end of each file, and leaves the store as it does. */
+async function readByOlder(): Promise<void> {
+  open(older);
+  await tailer.start(home, 30);
+  close();
+  const db = new DatabaseSync(join(home, 'db.sqlite'));
+  db.exec("UPDATE sources SET updated_at = replace(updated_at, '+00:00', 'Z')");
+  db.close();
+}
+
+const events = (thread = THREAD) => registry.eventsAfter(`codex:${thread}`, -1);
+const asked = (thread = THREAD) =>
+  events(thread).flatMap((e) => (e.kind === 'turn.started' ? [e.prompt] : []));
+
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), 'salidium-read-once-more-'));
+  mkdirSync(join(home, '.codex/sessions/2026/08/16'), { recursive: true });
+});
+
+afterEach(() => {
+  close();
+  rmSync(home, { recursive: true, force: true });
+});
+
+describe('a session of the newest Codex that version 0.9.0 read without its words', () => {
+  it('gets them after the update, once, and nothing twice', async () => {
+    write('paginated');
+    await readByOlder();
+    open();
+    const known = events().map(({ id }) => id);
+    expect(asked()).toEqual([]);
+    expect(known.length).toBeGreaterThan(10);
+
+    await restart();
+    expect(asked()).toEqual(ASKED);
+    const ids = events().map(({ id }) => id);
+    expect(ids.slice(0, known.length)).toEqual(known);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(read).toEqual([fileOf(THREAD)]);
+
+    await restart();
+    expect(read).toEqual([]);
+    expect(events()).toHaveLength(ids.length);
+  });
+
+  it('gets them also when the person went back to 0.9.0 for a while', async () => {
+    write('paginated');
+    await start();
+    expect(asked()).toEqual(ASKED);
+    close();
+
+    write('paginated', LATER);
+    await readByOlder();
+    await start();
+    expect(asked(LATER)).toEqual(ASKED);
+  });
+
+  it('stays deleted when the person deleted it', async () => {
+    write('paginated');
+    await readByOlder();
+    open();
+    registry.forget(`codex:${THREAD}`);
+    await restart();
+    expect(read).toEqual([]);
+    expect(store.getSession(`codex:${THREAD}`)).toBeUndefined();
+  });
+
+  it('is the only one that is read again: not an older form, and none that is new', async () => {
+    write('legacy');
+    await readByOlder();
+    write('paginated', LATER);
+    await start();
+    expect(asked(LATER)).toEqual(ASKED);
+    expect(read).toEqual([fileOf(LATER)]);
+    // Nor is the older form looked at again at the next start.
+    expect(store.nextReadByOlder('codex', '')).toBeUndefined();
+  });
+
+  it('comes after a session that is new, because it is mostly over', async () => {
+    write('paginated');
+    await readByOlder();
+    write('paginated', LATER);
+    // The newest of the two on the disk is the one that is known already.
+    utimesSync(fileOf(LATER), new Date(), new Date(Date.now() - 60_000));
+    await start();
+    expect(read).toEqual([fileOf(LATER), fileOf(THREAD)]);
+  });
+
+  it('waits for a start that reads, when Salidium is paused at the first one', async () => {
+    write('paginated');
+    await readByOlder();
+    open();
+    tailer.pause();
+    await tailer.start(home, 30);
+    expect(asked()).toEqual([]);
+
+    await restart();
+    expect(asked()).toEqual(ASKED);
+  });
+
+  it('is read at the next start, when Salidium ends in the middle of it', async () => {
+    write('paginated');
+    await readByOlder();
+    // Older than the days that a start looks back on its own.
+    utimesSync(fileOf(THREAD), 0, 0);
+    open({
+      ...codex,
+      createRecordParser(context) {
+        tailer.stop();
+        return codex.createRecordParser(context);
+      },
+    });
+    await tailer.start(home, 30);
+    expect(asked()).toEqual([]);
+
+    await restart();
+    expect(asked()).toEqual(ASKED);
+  });
+
+  it('leaves a turn for other work after each file, so that the page gets its answers', async () => {
+    write('paginated');
+    write('paginated', LATER);
+    await readByOlder();
+    let turn = 0;
+    const next = () => {
+      turn += 1;
+      counting = setImmediate(next);
+    };
+    let counting = setImmediate(next);
+    const turns: number[] = [];
+    open({
+      ...codex,
+      createRecordParser(context) {
+        turns.push(turn);
+        return codex.createRecordParser(context);
+      },
+    });
+    await tailer.start(home, 30);
+    clearImmediate(counting);
+    expect(turns).toHaveLength(2);
+    expect(turns[1]).toBeGreaterThan(turns[0] ?? 0);
+  });
+
+  it('waits for its file, when that cannot be reached at the first start', async () => {
+    write('paginated');
+    await readByOlder();
+    renameSync(join(home, '.codex'), join(home, 'away'));
+    await start();
+    expect(asked()).toEqual([]);
+
+    renameSync(join(home, 'away'), join(home, '.codex'));
+    await restart();
+    expect(asked()).toEqual(ASKED);
+  });
+});

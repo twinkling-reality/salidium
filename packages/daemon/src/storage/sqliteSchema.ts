@@ -18,7 +18,7 @@ import {
 export const SCHEMA_VERSION = 8;
 
 /** Parser contract written into durable re-ingestion jobs. Bump when record interpretation changes. */
-export const INGEST_PARSER_REVISION = '2026-08-19.1';
+export const INGEST_PARSER_REVISION = '2026-12-25.1';
 
 export function existingSchemaVersion(db: DatabaseSync): number | undefined {
   try {

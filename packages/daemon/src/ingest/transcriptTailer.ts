@@ -68,6 +68,26 @@ function isSalidiumExplainerPath(path: string): boolean {
 }
 
 /**
+ * Whether Codex tells the requests and answers of a session by items only, as its first line says.
+ * Nothing for a file that cannot be read now.
+ */
+function tellsByItems(path: string): boolean | undefined {
+  try {
+    const fd = openSync(path, 'r');
+    try {
+      const start = Buffer.alloc(CHUNK);
+      const read = readSync(fd, start, 0, CHUNK, 0);
+      const [header = ''] = start.toString('utf8', 0, read).split('\n', 1);
+      return header.includes('"history_mode":"paginated"');
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Tails provider session files by byte offset. Splits records on `\n` bytes only (matching the
  * writers), tolerates partial trailing lines, detects truncation/rotation via inode and size,
  * persists cursors so a restart resumes exactly, and yields to the event loop during backfills
@@ -163,6 +183,33 @@ export class TranscriptTailer {
   private async startBackfill(historyDays: number): Promise<void> {
     await this.processReingestJobs();
     if (!this.stopped && !this.paused) await this.scanRoots(historyDays, true);
+    // Mostly sessions that are over, so whatever is new comes first.
+    if (await this.queueHalfRead()) await this.processReingestJobs();
+  }
+
+  /**
+   * A file that was read to its end is not opened again until it grows. Version 0.9.0 and older did
+   * not see the requests and answers in the items of Codex, so a file that one of them read last is
+   * read once more when it holds such items, and is noted as read by this version otherwise. True
+   * when there is one to read.
+   */
+  private async queueHalfRead(): Promise<boolean> {
+    let isAny = false;
+    let after = '';
+    while (!this.stopped && !this.paused) {
+      const source = this.store.nextReadByOlder('codex', after);
+      if (!source) return isAny;
+      after = source.path;
+      // The place in the file of a removed session is still known. That session stays removed.
+      const isHalfRead =
+        this.store.getSession(source.sessionId) !== undefined && tellsByItems(source.path);
+      if (isHalfRead) {
+        this.store.enqueueReingest(source);
+        isAny = true;
+      } else if (isHalfRead === false) this.store.upsertSource(source);
+      await yieldToLoop();
+    }
+    return false;
   }
 
   /**
@@ -526,6 +573,8 @@ export class TranscriptTailer {
         complete ? 'completed' : 'failed',
         complete ? undefined : 'read or persistence failed; retry on next daemon start',
       );
+      // After an update these can be hundreds of small files, and the page waits for its answers.
+      await yieldToLoop();
     }
   }
 

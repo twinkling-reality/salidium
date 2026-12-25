@@ -333,6 +333,8 @@ export interface SalidiumStore {
   getSource(path: string): SourceCursor | undefined;
   upsertSource(cursor: SourceCursor): void;
   allSources(): SourceCursor[];
+  /** The next file of a provider, in order of the paths, that version 0.9.0 or older read last. */
+  nextReadByOlder(provider: string, afterPath: string): SourceCursor | undefined;
   /**
    * Every provider file Salidium can durably ask an adapter to re-read. This includes ordinary
    * tail cursors and historical file references embedded in events whose old cursor row is gone.
