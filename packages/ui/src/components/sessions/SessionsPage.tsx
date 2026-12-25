@@ -141,7 +141,7 @@ function useSamePlace(main: RefObject<HTMLElement | null>, isReady: boolean): vo
 function List({ now, main }: { now: number; main: RefObject<HTMLElement | null> }) {
   const groups = useGroups(now);
   const { waiting, hidden } = useList();
-  const { answer, why, isRunning, shown } = useFound();
+  const { answer, why, isRunning, isSlow, shown } = useFound();
   const listed = useAppStore((s) => s.sessionOrder.length);
   const [byProject, setByProject] = useState(isByProject);
   const choose = (to: boolean) => {
@@ -158,9 +158,11 @@ function List({ now, main }: { now: number; main: RefObject<HTMLElement | null> 
     before.current = of;
   }, [main, of]);
   const all = listed + hidden;
-  const count = answer
-    ? say.found(answer)
-    : isRunning
+  // Until there is an answer, or it takes long, the page goes on to say what the rows below are.
+  const known = answer ?? (isRunning && !isSlow ? shown?.all : undefined);
+  const count = known
+    ? say.found(known)
+    : isSlow
       ? say.searching(0, all)
       : why
         ? say.unfound(listed, all)
@@ -168,7 +170,7 @@ function List({ now, main }: { now: number; main: RefObject<HTMLElement | null> 
   const isWhole = answer?.next === undefined;
   const unsearched = answer && isWhole ? say.unsearched(answer) : undefined;
   // Over the rows stands only what explains why there are none, or why more are still to come.
-  const over = answer && !isWhole ? say.searching(answer.of, all) : unsearched;
+  const over = answer && !isWhole ? (why || isSlow) && say.searching(answer.of, all) : unsearched;
   const isOver = !isWhole || answer?.hits.length === 0;
   const notes = shown
     ? [say.andMore(shown.all.more ?? 0, 'session'), isOver ? undefined : unsearched]
