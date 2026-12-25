@@ -1,0 +1,582 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { createInitialState, type RunState, replayEvents } from '@salidium/core';
+import { EventBuilder } from '@salidium/core/testing';
+import type { Found, SessionSummary } from '@salidium/protocol';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { PageTables } from '../storage/pageTables.ts';
+import { SqliteStore } from '../storage/sqliteStore.ts';
+import {
+  ALL_SESSIONS,
+  findSessions,
+  type SearchedSession,
+  type SearchedStore,
+  storeToSearch,
+  WORDS_OF_SESSIONS,
+} from './findSessions.ts';
+import { letterAt, sessionWords } from './sessionWords.ts';
+
+/** What happened in a made-up session. Its words are made of a real state. */
+interface Texts {
+  request?: string;
+  answer?: string;
+  file?: string;
+  command?: string;
+  line?: string;
+  printed?: string;
+}
+function stateOf({ request = 'Begin', answer, file, command, line, printed }: Texts): RunState {
+  const b = new EventBuilder();
+  const change = file ?? (line === undefined ? undefined : '/x.ts');
+  const events = [
+    b.sessionStarted(),
+    b.turnStarted(request),
+    change ? b.edit('e', change, 1, 0, [`+${line ?? ''}`]) : [],
+    command || printed ? b.command('c', command ?? 'ls', printed ?? '') : [],
+    b.turnEnded(answer),
+  ];
+  const [provider, providerSessionId] = ['claude-code' as const, 'test'];
+  const state = createInitialState({ sessionId: b.sessionId, provider, providerSessionId });
+  return replayEvents(state, events.flat()).state;
+}
+
+type Made = Partial<SearchedSession> & { id: string; texts?: Texts; seq?: number };
+
+/** A store that holds these sessions, the newest first, and counts how often it is read. */
+function storeOf(made: Made[], unreadable: string[] = []) {
+  const kept = new Map(
+    made.flatMap(({ id, texts, seq = 9 }) =>
+      texts ? [[id, { ...sessionWords(stateOf(texts)), id, seq }] as const] : [],
+    ),
+  );
+  const reads: number[] = [];
+  const store: SearchedStore = {
+    sessions: () =>
+      made.map(({ texts, seq, ...own }, i) => ({
+        providerSessionId: own.id,
+        title: null,
+        mainRoot: null,
+        repoRoot: null,
+        cwd: null,
+        at: new Date(Date.UTC(2026, 7, 1) - i * 1000).toISOString(),
+        latestSeq: 9,
+        hasWords: Number(kept.has(own.id)),
+        ...own,
+      })),
+    words: (ids) => {
+      reads.push(ids.length);
+      return ids.flatMap((id) => kept.get(id) ?? []);
+    },
+    isUnreadable: (id) => unreadable.includes(id),
+  };
+  return { store, reads, kept };
+}
+
+const find = async (made: Made[], typed: string): Promise<Found> => {
+  const found = await findSessions(storeOf(made).store, typed);
+  if (!found) throw new Error('stopped');
+  return found;
+};
+/** The text that is shown when a session with this request is found, or undefined. */
+const shown = async (request: string, typed: string): Promise<string | undefined> =>
+  (await find([{ id: '#', texts: { request } }], typed)).hits[0]?.text;
+
+/** Follows `next` to the end. */
+async function findAll(store: SearchedStore, typed: string): Promise<Found[]> {
+  const answers: Found[] = [];
+  for (let after: string | undefined; answers.length < 100; ) {
+    const found = await findSessions(store, typed, { after });
+    if (!found) throw new Error('stopped');
+    answers.push(found);
+    after = found.next;
+    if (after === undefined) return answers;
+  }
+  throw new Error('no end');
+}
+const sum = (answers: Found[], of: (found: Found) => number | undefined): number =>
+  answers.reduce((all, found) => all + (of(found) ?? 0), 0);
+
+describe('the letters of a search', () => {
+  it.each([
+    ['uber', 'Über den Wolken'],
+    ['ÜBER', 'uber'],
+    ['strasse', 'Hauptstraße 5'],
+    ['Straße', 'STRASSE'],
+    ['istanbul', 'İSTANBUL'],
+    ['isparta', 'ısparta'],
+    ['résumé', 're\u0301sume\u0301'],
+    ['resume', 'résumé'],
+    ['οδοσ', 'Οδός'],
+    ['日本', '今日は日本語で'],
+    ['語', '今日は日本語で'],
+    ['プログラム', 'フ\u309aロク\u3099ラム'],
+    ['한국', '한국어'],
+    ['abc123', 'ＡＢＣ１２３'],
+    ["don't", 'I don’t know'],
+    ['"total"', 'the “total” is'],
+    ['well-known', 'a well\u2011known one'],
+    ['1-3', 'lines 1\u20133'],
+    ['password', 'pass\u200bword'],
+    ['cooperate', 'co\u00adoperate'],
+    ['wait...', 'wait…'],
+    ['🧪', 'the 🧪 of it'],
+    ['❤️', 'a ❤ for it'],
+    ['art', 'restarted'],
+  ])('%s finds %s', async (typed, text) => {
+    expect(await shown(text, typed)).toBe(text);
+  });
+
+  it.each([
+    ['が', 'か'],
+    ['tokyo', '東京'],
+    ['a.c', 'abc'],
+    ['a_c', 'abc'],
+    ['%', 'abc'],
+    ['total', 'to tal'],
+  ])('%s does not find %s', async (typed, text) => {
+    expect(await shown(text, typed)).toBeUndefined();
+  });
+});
+
+describe('what was typed', () => {
+  const session: Made = {
+    id: 'one',
+    title: 'Cents and totals',
+    mainRoot: '/Users/me/dev/shop',
+    cwd: '/Users/me/worktrees/cents',
+    texts: {
+      request: 'Round the\n  cents',
+      command: 'pnpm vitest run src/total.test.ts',
+      file: '/Users/me/dev/shop/src/total.ts',
+      line: 'const [a, b] = rows.map((r) => r->x);',
+      answer: 'Every sum is rounded now.',
+    },
+  };
+
+  it.each([
+    ['rounded', 'a word'],
+    ['x', 'a letter'],
+    ['now every', 'words in another order'],
+    ['shop pnpm sum', 'words in the name of a project, a command and an answer'],
+    ['cents rounded', 'a word that also stands in a name'],
+    ['the cents', 'a phrase over the end of a line'],
+    ['  the \n\t cents ', 'spaces and line ends'],
+    ['/Users/me/dev/shop/src/total.ts', 'a whole path'],
+    ['~/dev/shop/src/total.ts', 'a path below the home folder'],
+    ['…/shop', 'the folder of a project as the page writes it'],
+    ['src/total.ts', 'a path in a project'],
+    ['./src/total.test.ts', 'a path from where one stands'],
+    ['shop/src', 'the middle of a path'],
+    ['[a, b] = rows.map((r) => r->x);', 'a piece of code'],
+  ])('is found: %s (%s)', async (typed) => {
+    expect((await find([session], typed)).hits).toHaveLength(1);
+  });
+
+  it.each([
+    ['rounded mango', 'one of the words stands nowhere'],
+    ['r=>', 'the signs stand otherwise'],
+    ['claude-code', 'the name of a program, which begins the id of each session'],
+  ])('is not found: %s (%s)', async (typed) => {
+    const own = { ...session, id: 'claude-code:77aa', providerSessionId: '77aa' };
+    const { hits, of, more } = await find([own], typed);
+    expect({ hits, of, more }).toEqual({ hits: [], of: 1, more: undefined });
+  });
+
+  it.each(['', ' \n ', '\u200b'])('is nothing, and nothing is read: %j', async (typed) => {
+    const { store, reads } = storeOf([session]);
+    const found = await findSessions(store, typed);
+    expect(found).toEqual({ word: typed.trim(), of: 0, hits: [], part: 0, waiting: 0 });
+    expect(reads).toEqual([]);
+  });
+
+  it('is named in the answer as it was looked for: on one line, and only its beginning', async () => {
+    expect((await find([session], ' the\n cents ')).word).toBe('the cents');
+    const family = '👨‍👩‍👧‍👦';
+    const { word, hits } = await find(
+      [{ id: 'one', texts: { request: `${family.repeat(40)} and more` } }],
+      `${family.repeat(40)} but not this`,
+    );
+    expect(word).toBe(family.repeat(18));
+    expect(hits).toHaveLength(1);
+  });
+});
+
+describe('the text around a hit', () => {
+  const words = Array.from({ length: 60 }, (_, i) => `word${i}`).join(' ');
+
+  it.each([
+    ['is whole when it is short', 'Round the cents', 'the', 'Round the cents'],
+    [
+      'begins and ends with a whole word',
+      `${words} mango ${words}`,
+      'mango',
+      '…word54 word55 word56 word57 word58 word59 mango word0 word1 word2 word3 word4 word5 word6 ' +
+        'word7 word8 word9 word10 word11 word12 word13 word14…',
+    ],
+    [
+      'does so where words have no space between them',
+      '今日は日本語でテストを書いて、全部のセッションから言葉を探せるようにしました。それから、mangoという言葉',
+      'mango',
+      '…日本語でテストを書いて、全部のセッションから言葉を探せるようにしました。それから、mangoという言葉',
+    ],
+    [
+      'does so in a path',
+      `/Users/me/${'folder/'.repeat(9)}src/mango.ts`,
+      'mango',
+      `…${'/folder'.repeat(5)}/src/mango.ts`,
+    ],
+    [
+      'ends right behind a hit that is longer than all it would show',
+      `${words} ${'mango'.repeat(30)}, end`,
+      'mango'.repeat(30),
+      `…word54 word55 word56 word57 word58 word59 ${'mango'.repeat(30)}…`,
+    ],
+    [
+      'begins and ends with a whole letter in a word without end',
+      `${'e\u0301'.repeat(100)}mango${'e\u0301'.repeat(80)}`,
+      'mango',
+      `…${'e\u0301'.repeat(20)}mango${'e\u0301'.repeat(47)}…`,
+    ],
+    ['holds the whole of a letter that was found by a part', 'a ﬃ z', 'f', 'a ﬃ z'],
+  ])('%s', async (_, request, typed, text) => {
+    expect(await shown(request, typed)).toBe(text);
+  });
+
+  it('keeps to these rules in any text', async () => {
+    let seed = 1;
+    const random = (n: number): number => {
+      seed = (seed * 48_271) % 2_147_483_647;
+      return seed % n;
+    };
+    // None of these is compared as another one, so what was typed has to stand in what is shown.
+    const letters = ['a', 'b', 'c', 'ß', 'ﬁ', '字', 'が', 'ó', 'e\u0301', '…', '𝐃', '👍🏽', '👩‍💻'];
+    const signs = [...letters, ...letters, ' ', ' ', '/'];
+    let hits = 0;
+    for (let round = 0; round < 400; round += 1) {
+      const text = Array.from({ length: 5 + random(200) }, () => signs[random(signs.length)])
+        .join('')
+        .replace(/ +/g, ' ')
+        .trim();
+      const typed = letters[random(letters.length)] ?? '';
+      const at = text.indexOf(typed);
+      const found = await shown(text, typed);
+      expect(found === undefined, `${typed} in ${text}`).toBe(at < 0);
+      if (found === undefined) continue;
+      hits += 1;
+      // The sign at an end says that the text goes on there, or is one of the text itself, or both.
+      const ends = [found, found.slice(1), found.slice(0, -1), found.slice(1, -1)];
+      const inside = ends.find((one) => text.includes(one)) ?? '';
+      const place = text.indexOf(inside);
+      const before = inside.indexOf(typed);
+      const says = `${JSON.stringify(typed)} in ${JSON.stringify(text)}: ${JSON.stringify(found)}`;
+      expect(before, says).toBeGreaterThanOrEqual(0);
+      expect([letterAt(text, place).index, before + place], says).toEqual([place, at]);
+      expect(before, says).toBeGreaterThanOrEqual(Math.min(at, 39));
+      expect(before, says).toBeLessThanOrEqual(40 + 50 + 1);
+      expect(inside.length - before, says).toBeGreaterThanOrEqual(Math.min(text.length - at, 49));
+      expect(inside.length - before, says).toBeLessThanOrEqual(100 + 1);
+    }
+    expect(hits).toBeGreaterThan(300);
+  });
+});
+
+describe('the place that is named', () => {
+  const everywhere: Made = {
+    id: 'one',
+    title: 'mango 1',
+    mainRoot: '/mango/2',
+    providerSessionId: 'mango-3',
+    texts: {
+      request: 'mango 4',
+      answer: 'mango 5',
+      file: '/a/mango-6.ts',
+      command: 'mango 7',
+      line: 'mango 8',
+      printed: 'mango 9',
+    },
+  };
+
+  it('is the one where a person would look for the word', async () => {
+    const { texts = {} } = everywhere;
+    const without = (...parts: Array<keyof Texts>): Made => ({
+      id: 'one',
+      texts: Object.fromEntries(
+        Object.entries(texts).filter(([part]) => !parts.includes(part as never)),
+      ),
+    });
+    const cases: Made[] = [
+      everywhere,
+      { ...everywhere, title: null },
+      { ...everywhere, title: null, mainRoot: null },
+      without(),
+      without('request'),
+      without('request', 'answer'),
+      without('request', 'answer', 'file'),
+      without('request', 'answer', 'file', 'command'),
+      without('request', 'answer', 'file', 'command', 'line'),
+    ];
+    const places = await Promise.all(cases.map(async (made) => (await find([made], 'mango')).hits));
+    expect(places.map(([hit]) => `${hit?.in}: ${hit?.text}`)).toEqual([
+      'name: mango 1',
+      'project: /mango/2',
+      'id: mango-3',
+      'request: mango 4',
+      'answer: mango 5',
+      'file: /a/mango-6.ts',
+      'command: mango 7',
+      'line: mango 8',
+      'printed: mango 9',
+    ]);
+  });
+
+  it('is the one where the words make a phrase, or else where most of them stand together', async () => {
+    const texts: Texts = {
+      request: `The search ${'goes on and '.repeat(20)} finds the total`,
+      answer: 'It is the total of the search',
+      command: 'search total',
+    };
+    const [phrase] = (await find([{ id: 'one', texts }], 'search total')).hits;
+    expect(phrase).toMatchObject({ in: 'command', text: 'search total' });
+    const [near] = (await find([{ id: 'one', texts }], 'search of total')).hits;
+    expect(near).toMatchObject({ in: 'answer', text: 'It is the total of the search' });
+  });
+
+  it('is one for the words that the names do not hold', async () => {
+    const made: Made = { id: 'one', mainRoot: '/dev/shop', texts: { answer: 'A sum, rounded' } };
+    const [hit] = (await find([made], 'shop sum')).hits;
+    expect(hit).toMatchObject({ in: 'answer', text: 'A sum, rounded', project: 'shop' });
+  });
+
+  it('comes with the title, the project and the time, for a session that is not in the list', async () => {
+    const at = '2026-08-01T10:00:00.000Z';
+    const places = { mainRoot: '/dev/shop', repoRoot: '/trees/cents', cwd: '/trees/cents/src' };
+    const texts = { request: 'mango' };
+    const { hits } = await find(
+      [
+        { id: 'one', at, title: 'Cents', ...places, texts },
+        { id: 'two', at: '', ...places, mainRoot: null, texts },
+        { id: 'three', at, cwd: '/tmp/', texts },
+      ],
+      'mango',
+    );
+    const hit = { in: 'request', text: 'mango' };
+    expect(hits).toEqual([
+      { id: 'one', ...hit, title: 'Cents', project: 'shop', last: at },
+      { id: 'two', ...hit, project: 'cents' },
+      { id: 'three', ...hit, project: '', last: at },
+    ]);
+  });
+});
+
+describe('the numbers of an answer', () => {
+  const long = { printed: 'word '.repeat(100) };
+
+  it('tell apart what was searched, only in part, and not yet', async () => {
+    const { store } = storeOf(
+      [
+        { id: 'found', texts: { request: 'mango' } },
+        { id: 'found in a part', texts: { request: 'mango', ...long } },
+        { id: 'found by name, not read yet', title: 'Mango' },
+        { id: 'whole', texts: { request: 'apple' } },
+        { id: 'in part', texts: long },
+        { id: 'at work', latestSeq: 10, texts: { request: 'apple' } },
+        { id: 'not read yet' },
+        { id: 'unreadable' },
+        { id: 'without an entry', latestSeq: -1 },
+      ],
+      ['unreadable'],
+    );
+    const found = await findSessions(store, 'mango');
+    expect(found?.hits.map(({ id }) => id)).toEqual([
+      'found by name, not read yet',
+      'found',
+      'found in a part',
+    ]);
+    expect({ ...found, hits: 3 }).toEqual({ word: 'mango', of: 8, hits: 3, part: 3, waiting: 1 });
+  });
+
+  it('count what is found and not listed', async () => {
+    const made = Array.from({ length: 70 }, (_, i) => ({
+      id: `s${i}`,
+      texts: { request: 'mango' },
+    }));
+    const found = await find(made, 'mango');
+    expect(found.hits.map(({ id }) => id)).toEqual(made.slice(0, 50).map(({ id }) => id));
+    expect(found).toMatchObject({ of: 70, more: 20 });
+    expect(found.next).toBeUndefined();
+  });
+
+  it('look at the words only when the names have not filled the answer', async () => {
+    const made: Made[] = Array.from({ length: 120 }, (_, i) =>
+      i % 2 ? { id: `s${i}`, title: 'Mango' } : { id: `s${i}`, texts: { request: 'mango' } },
+    );
+    const { store, reads } = storeOf(made);
+    const first = await findSessions(store, 'mango');
+    expect(first).toMatchObject({ of: 60, more: 10 });
+    expect(reads).toEqual([]);
+    const second = await findSessions(store, 'mango', { after: first?.next });
+    expect(second).toMatchObject({ of: 60, more: 10 });
+    expect(second?.hits[0]?.id).toBe('s0');
+    expect(second?.next).toBeUndefined();
+  });
+});
+
+describe('an answer that goes on', () => {
+  const at = (i: number) =>
+    i > 580 ? '' : new Date(Date.UTC(2026, 7, 1) - (i >> 2)).toISOString();
+  const id = (i: number) => `s${String(999 - i)}`;
+  /** Of each kind some, and four at a time have the same time. */
+  const made: Made[] = Array.from({ length: 620 }, (_, i) => ({
+    id: id(i),
+    at: at(i),
+    ...(i % 11 === 0 ? { title: 'Mango' } : {}),
+    ...(i % 7 === 0 ? {} : { texts: { request: i % 3 ? 'mango' : 'apple' } }),
+  }));
+
+  it('looks at each session once, and its numbers add up', async () => {
+    const { store, reads } = storeOf(made);
+    const answers = await findAll(store, 'mango');
+    const holds = made.filter(({ title, texts }) => title || texts?.request === 'mango').length;
+    const waiting = made.filter(({ title, texts }) => !title && !texts).length;
+    const ids = answers.flatMap(({ hits }) => hits.map((hit) => hit.id));
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids.length + sum(answers, ({ more }) => more)).toBe(holds);
+    expect(sum(answers, ({ of }) => of) + waiting).toBe(made.length);
+    expect(answers.map((found) => found.waiting)).toEqual(answers.map(() => waiting));
+    expect(sum(answers, ({ part }) => part)).toBe(0);
+    expect(Math.max(...answers.slice(1).map(({ of }) => of))).toBe(250);
+    expect(reads.reduce((a, b) => a + b)).toBe(made.length - waiting - Math.ceil(620 / 11));
+  });
+
+  it('goes on behind a session that is gone', async () => {
+    const { store } = storeOf(made);
+    const [, second, third] = await findAll(store, 'mango');
+    const gone = second?.next?.split('!')[1];
+    expect(made.some((one) => one.id === gone)).toBe(true);
+    const { store: less } = storeOf(made.filter((one) => one.id !== gone));
+    expect(await findSessions(less, 'mango', { after: second?.next })).toEqual(third);
+  });
+
+  it('begins anew when nobody knows where', async () => {
+    const { store } = storeOf(made);
+    const unknown = await findSessions(store, 'apple', { after: 'somewhere' });
+    const first = await findSessions(store, 'apple', { after: '' });
+    expect(unknown?.hits).toEqual(first?.hits);
+    expect(first?.hits).toHaveLength(50);
+  });
+});
+
+describe('a search that is no longer wanted', () => {
+  const made = Array.from({ length: 200 }, (_, i) => ({
+    id: `s${i}`,
+    texts: { request: 'apple' },
+  }));
+
+  it('stops, and lets other work go first', async () => {
+    const { store, reads } = storeOf(made);
+    const stop = new AbortController();
+    const search = findSessions(store, 'mango', { signal: stop.signal });
+    let turns = 0;
+    const work = (): void => {
+      turns += 1;
+      if (reads.length < 3) setImmediate(work);
+      else stop.abort();
+    };
+    setImmediate(work);
+    expect(await search).toBeUndefined();
+    expect(turns).toBeGreaterThanOrEqual(3);
+    expect(reads.length).toBeLessThanOrEqual(4);
+    expect(Math.max(...reads)).toBeLessThanOrEqual(5);
+  });
+
+  it('reads no words when it was stopped before', async () => {
+    const { store, reads } = storeOf(made);
+    expect(await findSessions(store, 'mango', { signal: AbortSignal.abort() })).toBeUndefined();
+    expect(reads).toEqual([]);
+  });
+});
+
+describe('the statements for the store', () => {
+  let dir: string;
+  let store: SqliteStore;
+  let db: DatabaseSync;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'salidium-find-'));
+    store = new SqliteStore(join(dir, 'test.db'));
+    db = new DatabaseSync(join(dir, 'test.db'));
+  });
+  afterEach(() => {
+    db.close();
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const counts = { turns: 1, toolCalls: 0, filesChanged: 0, linesAdded: 0, linesRemoved: 0 };
+  function add(id: string, over: Partial<SessionSummary> = {}, texts?: Texts): void {
+    const state = texts && stateOf(texts);
+    store.upsertSession({
+      id: `claude-code:${id}`,
+      provider: 'claude-code',
+      providerSessionId: id,
+      cwd: '/dev/shop',
+      status: 'ended',
+      startedAt: '2026-08-01T00:00:00.000Z',
+      latestSeq: state?.latestSeq ?? 3,
+      counts: { ...counts, reviewOpen: 0, remaining: 0 },
+      ...over,
+    } as SessionSummary);
+    if (state) new PageTables(db).writeWords(`claude-code:${id}`, sessionWords(state));
+  }
+  const ids = (found: Found | undefined) => found?.hits.map((hit) => hit.id.slice(12));
+
+  it('give the sessions of the person, the newest first, with their places and their words', async () => {
+    const worktree = { root: '/trees/cents', mainRoot: '/dev/mango', name: 'cents' };
+    add('old', { lastEventAt: '2026-08-02T00:00:00.000Z' }, { request: 'A mango' });
+    add('new', { lastEventAt: '2026-08-04T00:00:00.000Z' }, { answer: 'Grüße 👩‍💻, mango' });
+    add('tree', { cwd: worktree.root, repoRoot: worktree.root, worktree, latestSeq: -1 });
+    add('own', { internal: true, title: 'Mango' });
+    add('later');
+    const searched = storeToSearch(db, (id) => id === 'claude-code:later');
+    expect(searched.sessions()).toMatchObject([
+      { id: 'claude-code:new', at: '2026-08-04T00:00:00.000Z', hasWords: 1, mainRoot: null },
+      { id: 'claude-code:old', at: '2026-08-02T00:00:00.000Z', hasWords: 1, cwd: '/dev/shop' },
+      { id: 'claude-code:tree', latestSeq: -1, hasWords: 0, ...worktreePlaces(worktree) },
+      { id: 'claude-code:later', latestSeq: 3, hasWords: 0, title: null },
+    ]);
+    const found = await findSessions(searched, 'mango');
+    expect(ids(found)).toEqual(['tree', 'new', 'old']);
+    expect(found?.hits[1]?.text).toBe('Grüße 👩‍💻, mango');
+    expect(found).toMatchObject({ of: 4, part: 1, waiting: 0 });
+    expect(await findSessions(storeToSearch(db), 'mango')).toMatchObject({ of: 3, waiting: 1 });
+  });
+
+  it('find nothing of a session whose words were dropped or that was deleted', async () => {
+    add('cleaned', {}, { request: 'mango' });
+    add('deleted', {}, { request: 'mango' });
+    const searched = storeToSearch(db);
+    expect(ids(await findSessions(searched, 'mango'))).toEqual(['deleted', 'cleaned']);
+    new PageTables(db).dropDerived('claude-code:cleaned');
+    store.forgetSession('claude-code:deleted');
+    expect(await findSessions(searched, 'mango')).toMatchObject({ hits: [], of: 0, waiting: 1 });
+  });
+
+  it('read along an index and sort nothing', () => {
+    const plan = (sql: string, ...values: string[]) =>
+      db
+        .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+        .all(...values)
+        .map((row) => String(row.detail));
+    const all = [...plan(ALL_SESSIONS), ...plan(WORDS_OF_SESSIONS, '[]')];
+    expect(all[0]).toMatch(/^SEARCH sessions USING INDEX sessions_internal_activity/);
+    expect(all.filter((step) => /TEMP B-TREE|SCAN (?!json_each)/.test(step))).toEqual([]);
+  });
+});
+
+const worktreePlaces = ({ root, mainRoot }: { root: string; mainRoot: string }) => ({
+  mainRoot,
+  repoRoot: root,
+  cwd: root,
+});
