@@ -5,6 +5,13 @@ import { stripAnsi } from '../verification/parseRunnerOutput.ts';
 // What the events of a session hold and its state does not keep, and the marks that a recorder
 // leaves in a text. None of these marks may stand on the page as if somebody had written it.
 
+/** A branch that the record names, since then. `left`: until it names the next one. */
+export interface Named {
+  name: string;
+  from: string;
+  left?: true;
+}
+
 /** What the events tell beyond the state. The daemon reads them once and then only the new ones. */
 export interface Told {
   /**
@@ -20,8 +27,8 @@ export interface Told {
   requests?: Map<string, string>;
   /** Requests without words, as one that is only a picture. A turn that a notice opened is none. */
   wordless?: Set<string>;
-  /** The branches that the record names. */
-  branches?: Set<string>;
+  /** The branches that the record names, in their order. */
+  branches?: Named[];
   /** The newest turn, to which an entry without a turn belongs. */
   turn?: string;
 }
@@ -148,7 +155,7 @@ export function toldIn(events: Iterable<StoredEvent>, told: Told = { ends: undef
   told.spoke ??= new Map();
   told.commands ??= new Map();
   told.requests ??= new Map();
-  told.branches ??= new Set();
+  told.branches ??= [];
   for (const event of events) {
     if (event.kind === 'tool.called') {
       const { input, callId } = event;
@@ -156,8 +163,15 @@ export function toldIn(events: Iterable<StoredEvent>, told: Told = { ends: undef
         told.commands.set(callId, input.command);
     }
     if (event.agentId) continue;
-    if (event.kind === 'session.started' || event.kind === 'session.updated')
-      if (event.gitBranch) told.branches.add(event.gitBranch);
+    if (event.kind === 'session.started' || event.kind === 'session.updated') {
+      const [before, name] = [told.branches.at(-1), event.gitBranch];
+      if (name && name !== before?.name) {
+        // Only a program that names its branch with every entry reports a change. One that names it
+        // at each start may have left it long before.
+        if (before && event.kind === 'session.updated') before.left = true;
+        told.branches.push({ name, from: event.ts });
+      }
+    }
     if (event.kind === 'turn.started') {
       told.turn = event.turnId ?? told.turn;
       const asked = event.prompt.trim();

@@ -306,6 +306,26 @@ function factsOf(from: Read, size: Size): Facts {
   };
 }
 
+/** The branch at the end. When the session was on several, each run gets the one on which it began. */
+function onBranches(
+  { state, around: { branches = [] } }: Read,
+  facts: Facts,
+): Pick<SessionPage, 'branch' | 'switched' | 'facts'> {
+  const last = state.worktree?.branch ?? state.gitBranch ?? state.git.branch;
+  // So Claude Code names a detached head, which is on no branch.
+  const on = (name?: string) => (name && name !== 'HEAD' ? { branch: name } : {});
+  const others = [...branches.map(({ name }) => name), state.git.atStart?.branch];
+  if (!others.some((name) => name && name !== last)) return { ...on(last), facts };
+  const runs = facts.runs.map((run) => {
+    const call = state.activities[run.step ?? ''];
+    const one = call && branches.findLast(({ from }) => from <= call.startedAt);
+    const isKnown = one?.left || (one === branches.at(-1) && one?.name === last);
+    // To which one another agent went by itself does not stand in the entries of this one.
+    return isKnown && !call?.agentId ? { ...run, ...on(one?.name) } : run;
+  });
+  return { ...on(last), switched: true, facts: { ...facts, runs } };
+}
+
 // ---- The changed files
 
 /** So many files from this place on, in the order in which they changed first, with their lines. */
@@ -396,11 +416,6 @@ function pageIn(from: Read, now: number, size: Size): SessionPage {
     return endedAt > end ? endedAt : end;
   }, '');
   const home = /^\/(?:Users|home)\/[^/]+/.exec(state.cwd)?.[0];
-  const named = state.worktree?.branch ?? state.gitBranch ?? state.git.branch;
-  // So Claude Code names a detached head. It is no branch, but it is another place than one.
-  const branch = named === 'HEAD' ? undefined : named;
-  const branches = [...(from.around.branches ?? []), state.git.atStart?.branch];
-  const isSwitched = branch && branches.some((one) => one && one !== branch);
   return {
     format: PAGE_FORMAT,
     version: String(state.revision),
@@ -412,8 +427,6 @@ function pageIn(from: Read, now: number, size: Size): SessionPage {
     project: nameOf(state.worktree?.mainRoot ?? state.repoRoot ?? state.cwd),
     cwd: state.cwd,
     ...(home ? { home } : {}),
-    ...(branch ? { branch } : {}),
-    ...(isSwitched ? { switched: true } : {}),
     program: state.provider,
     ...(state.entrypoint ? { app: state.entrypoint } : {}),
     ...(state.model && state.model !== NO_MODEL ? { model: state.model } : {}),
@@ -423,7 +436,7 @@ function pageIn(from: Read, now: number, size: Size): SessionPage {
     ...(status === 'waits' ? waitsFor(from) : {}),
     requests: requests.length,
     turns,
-    facts: factsOf(from, size),
+    ...onBranches(from, factsOf(from, size)),
     files: filesOf(from, size),
     way: {
       steps: steps.length,

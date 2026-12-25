@@ -108,6 +108,8 @@ export interface Run extends ShortRun {
    * which it began, when that was not the one of the session. `where` is the folder of the check.
    */
   began?: ShortRun['where'];
+  /** The branch on which it began. Only in a session that was on several, and when it is recorded. */
+  branch?: string;
   /**
    * What runs this check again when it is pasted in the folder of the session, with the folder, the
    * variables, the brackets and the checks that its command has before it. It ends behind the check.
@@ -365,8 +367,9 @@ export interface SessionPage {
   project: string;
   cwd: string;
   home?: string;
+  /** The one at the end. */
   branch?: string;
-  /** The record shows another branch too. `branch` is the last one. */
+  /** The record names another one before. Then `Run.branch` is that of a run, and not `branch`. */
   switched?: true;
   program: string;
   app?: string;

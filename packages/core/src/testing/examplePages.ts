@@ -157,7 +157,8 @@ const run = (
 const notAgain = ({ rerun, ...one }: Run): Run => one;
 
 /** The same run as it stands in a row and at a request, without what only the page shows. */
-function short({ step, raw, began, rerun, failed, printed, after, ...run }: Run): ShortRun {
+function short(whole: Run): ShortRun {
+  const { step, raw, began, branch, rerun, failed, printed, after, ...run } = whole;
   return run;
 }
 /** The same at its step. What came later stands there at the later steps. */

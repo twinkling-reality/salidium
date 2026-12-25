@@ -1443,30 +1443,59 @@ describe('calls of one message', () => {
 });
 
 describe('the branch', () => {
-  it('is the last one, and the page knows when there was another', () => {
-    const now = (b: EventBuilder, id: string, gitBranch: string) =>
-      b.raw({ id, kind: 'session.updated', gitBranch });
-    const one = pageFrom(doing((b) => [now(b, '1', 'main')]));
-    expect([one.branch, one.switched]).toEqual(['main', undefined]);
-    const two = pageFrom(doing((b) => [now(b, '1', 'main'), now(b, '2', 'later')]));
-    expect([two.branch, two.switched]).toEqual(['later', true]);
-    // Claude Code writes this of a detached head.
-    const none = pageFrom(doing((b) => [now(b, '1', 'main'), now(b, '2', 'HEAD')]));
-    expect([none.branch, none.switched]).toEqual([undefined, undefined]);
-    const back = pageFrom(doing((b) => [now(b, '1', 'HEAD'), now(b, '2', 'main')]));
-    expect([back.branch, back.switched]).toEqual(['main', true]);
+  const now = (b: EventBuilder, id: string, gitBranch: string) =>
+    b.raw({ id, kind: 'session.updated', gitBranch });
+  const test = (b: EventBuilder, id: string, check: string) =>
+    b.command(id, check, PASSED, { exitCode: 0 });
+  const branches = (tell: Tell) => {
+    const { branch, switched, facts } = pageFrom(doing(tell));
+    const runs = facts.runs.map((run) => [run.check, run.branch]);
+    return { branch, switched, runs: Object.fromEntries(runs) };
+  };
+  const [first, second, third] = ['npm test', 'npm run lint', 'npm run build'];
+
+  it('is the last one, and each run has its own when there were several', () => {
+    expect(branches((b) => [now(b, '1', 'main'), test(b, 'c1', first)])).toEqual({
+      ...{ branch: 'main', switched: undefined },
+      runs: { [first]: undefined },
+    });
+    const there = branches((b) => [
+      ...[now(b, '1', 'main'), test(b, 'c1', first), now(b, '2', 'later'), test(b, 'c2', second)],
+      ...[now(b, '3', 'main'), test(b, 'c3', third)],
+    ]);
+    expect(there).toEqual({
+      ...{ branch: 'main', switched: true },
+      runs: { [first]: 'main', [second]: 'later', [third]: 'main' },
+    });
   });
 
-  it('is also compared with the one that git named when the session began', () => {
+  it('is not told of a run when the record names it only now and then', () => {
+    // A program that names its branch when it is started, and was started twice.
+    const starts = (b: EventBuilder, id: string, gitBranch: string) =>
+      b.raw({ id, kind: 'session.started', cwd: '/repo/app', gitBranch });
+    const { runs } = branches((b) => [
+      ...[starts(b, '1', 'main'), test(b, 'c1', first)],
+      ...[starts(b, '2', 'later'), test(b, 'c2', second)],
+    ]);
+    expect(runs).toEqual({ [first]: undefined, [second]: 'later' });
+
+    // Another one was found by a look with git at the end of the request.
     const look = (b: EventBuilder, trigger: 'session.started' | 'turn.ended', branch: string) =>
       b.raw({ id: trigger, kind: 'git.snapshot', trigger, repoRoot: '/repo/app', branch });
-    const { state } = sessionFrom((b) => [
-      ...[look(b, 'session.started', 'main'), b.turnStarted('Do it'), b.turnEnded('Done.')],
-      look(b, 'turn.ended', 'later'),
+    const found = pageFrom((b) => [
+      ...[starts(b, '1', 'main'), look(b, 'session.started', 'main'), b.turnStarted('Do it')],
+      ...[test(b, 'c1', first), b.turnEnded('Done.'), look(b, 'turn.ended', 'later')],
     ]);
-    expect(pageOf(state, Date.parse(LATER), NOTHING_TOLD)).toMatchObject({
-      ...{ branch: 'later', switched: true },
-    });
+    expect(found).toMatchObject({ branch: 'later', switched: true });
+    expect(found.facts.runs.map(({ branch }) => branch)).toEqual([undefined]);
+  });
+
+  it('is not told of a run by another agent, which may have gone to one of its own', () => {
+    const { runs } = branches((b) => [
+      ...[now(b, '1', 'main'), now(b, '2', 'later')],
+      ...test(b, 'c1', first).map((event) => ({ ...event, agentId: 'h1' }) as StoredEvent),
+    ]);
+    expect(runs).toEqual({ [first]: undefined });
   });
 });
 

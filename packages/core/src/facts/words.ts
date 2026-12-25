@@ -1213,13 +1213,15 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     copyFailed({ cwd, branch, switched }: SessionPage, run: Run) {
       const isAll = isOfCommand(run);
       const [what, where] = isAll ? ['command', run.began] : ['check', run.where];
-      // On which of several branches it was is not recorded.
-      const [home, on] = [inOneLine(cwd), branch && !switched ? `, on branch ${branch}` : ''];
+      const home = inOneLine(cwd);
+      // A folder outside of the project can be on another branch.
+      const named = !where || where.inside ? (switched ? run.branch : branch) : undefined;
       const place = !where
         ? home
         : !where.name
           ? 'a folder that is not recorded'
           : `the folder “${where.name}”${where.inside ? ` of ${home}` : `, outside ${home}`}`;
+      const on = named ? `, on branch ${named}` : '';
       return s(`This ${what} failed in ${place}${on}, ${at(run.at)}:`);
     },
     copyTest: ({ name, reason }: { name: string; reason?: string }) =>
@@ -1232,8 +1234,8 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     forAgent({ cwd, branch, switched, state, turns }: SessionPage) {
       const last = turns.at(-1);
       const goesOn = state === 'works' || state === 'waits';
-      const on = branch ? `on branch ${branch}` : '';
-      const place = switched ? (goesOn ? `most recently ${on}` : `${on} at the end`) : on;
+      const on = branch && `on branch ${branch}`;
+      const place = on && switched ? (goesOn ? `most recently ${on}` : `${on} at the end`) : on;
       const below = [
         ...(last?.asked || last?.added.length ? ['the last request'] : []),
         ...(last?.answer ? [last.asked ? 'its answer' : 'the last answer'] : []),

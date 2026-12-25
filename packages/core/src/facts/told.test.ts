@@ -149,7 +149,15 @@ describe('what the events tell beyond the state', () => {
       ...[b.sessionStarted(), now('1', 'main'), now('2', 'feature'), now('3', 'main'), now('4')],
       { ...now('5', 'other'), agentId: 'h1' },
     ]);
-    expect([...(told.branches ?? [])]).toEqual(['main', 'feature']);
+    expect(told.branches?.map(({ name, left }) => [name, left])).toEqual([
+      ['main', true],
+      ['feature', true],
+      ['main', undefined],
+    ]);
+    // A program that names its branch only at a start may have been on others in between.
+    const start = (id: string, gitBranch: string) =>
+      b.raw({ id, kind: 'session.started', cwd: '/repo/app', gitBranch });
+    expect(toldIn([start('6', 'main'), start('7', 'feature')]).branches?.[0]?.left).toBe(undefined);
   });
 
   it('keeps commands that are too long for the state, and no others', () => {

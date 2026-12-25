@@ -50,7 +50,8 @@ const factsOf = ({ command, check, among, where, half, ...facts }: ShortRun) => 
   inside: where?.inside,
 });
 /** The same without what only the page adds to a short run. */
-const shortOf = ({ step, raw, began, rerun, failed, printed, after, ...short }: Run) => short;
+const shortOf = ({ step, raw, began, branch, rerun, failed, printed, after, ...short }: Run) =>
+  short;
 
 /**
  * What a run holds that its line does not say: without it, the line would be the same. The command

@@ -387,14 +387,14 @@ describe('what another agent gets to go on with', () => {
     );
   });
 
-  it('names a branch as the place of the work only when there was no other', () => {
+  it('names the branch on which the check began, and the last one as the end of the work', () => {
     const branch = (b: EventBuilder, id: string, gitBranch: string) =>
       b.raw({ id, kind: 'session.updated', gitBranch });
-    const texts = (names: string[], now?: number) => {
+    const texts = (names: string[], now?: number, command = 'npx vitest run') => {
       const { page } = sessionFrom(
         (b) => [
           ...[b.turnStarted('Do it'), branch(b, 'b0', names[0] ?? '')],
-          b.command('c1', 'npx vitest run', FAILED, { exitCode: 1 }),
+          b.command('c1', command, FAILED, { exitCode: 1 }),
           ...names.slice(1).map((name, at) => branch(b, `b${at + 1}`, name)),
           ...(now ? [] : [b.turnEnded('One test fails.')]),
         ],
@@ -412,17 +412,23 @@ describe('what another agent gets to go on with', () => {
       `${failed}, on branch main, on 16 August, 10:30`,
       'An AI agent worked in /repo/app, on branch main',
     ]);
-    // Back on the first branch, the run was perhaps on the other one.
-    for (const names of [
-      ['feature', 'main'],
-      ['main', 'feature', 'main'],
-    ])
-      expect(texts(names)).toEqual([
-        `${failed}, on 16 August, 10:30`,
-        'An AI agent worked in /repo/app, on branch main at the end',
-      ]);
+    expect(texts(['feature', 'main'])).toEqual([
+      `${failed}, on branch feature, on 16 August, 10:30`,
+      'An AI agent worked in /repo/app, on branch main at the end',
+    ]);
+    // Claude Code writes HEAD of a detached head.
+    expect(texts(['main', 'HEAD'])).toEqual([
+      `${failed}, on branch main, on 16 August, 10:30`,
+      'An AI agent worked in /repo/app',
+    ]);
+    expect(texts(['HEAD', 'main'])[0]).toBe(`${failed}, on 16 August, 10:30`);
     expect(texts(['main', 'feature'], Date.parse('2026-08-16T10:31:00.000Z'))[1]).toBe(
       'An AI agent worked in /repo/app, most recently on branch feature',
+    );
+    // A folder outside of the project can be on any branch.
+    const outside = 'cd /repo/shared && npx vitest run';
+    expect(texts(['main'], undefined, outside)[0]).toBe(
+      'This check failed in the folder “shared”, outside /repo/app, on 16 August, 10:30',
     );
   });
 
