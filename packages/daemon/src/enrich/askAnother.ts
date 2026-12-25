@@ -553,7 +553,12 @@ export function createAnotherAgent(hands: AskHands): AnotherAgent {
       });
       return undefined;
     } finally {
-      rmSync(own, { recursive: true, force: true });
+      try {
+        rmSync(own, { recursive: true, force: true });
+      } catch (error) {
+        // The answer stays good. The next start of the daemon removes the text.
+        warn('the conversation for another agent could not be removed', error);
+      }
     }
   }
 

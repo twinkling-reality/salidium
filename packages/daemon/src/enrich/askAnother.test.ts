@@ -480,6 +480,26 @@ describe('asking', () => {
     expect(hands.warned).toEqual(['another agent could not be asked: SQLITE_FULL']);
   });
 
+  it('keeps an answer also when the text for it could not be removed', async () => {
+    const asked = join(root, 'home', '.salidium', 'asked');
+    const { writeAnswer } = hands;
+    hands.writeAnswer = (...all) => {
+      writeAnswer(...all);
+      chmodSync(asked, 0o500);
+    };
+    try {
+      expect(await ask('answers')).toEqual({ can: 'start' });
+      expect(hands.answers).toHaveLength(1);
+      // Whoever runs this as root may remove it all the same.
+      if (kept().length > 0)
+        expect(hands.warned).toEqual([
+          'the conversation for another agent could not be removed: EACCES',
+        ]);
+    } finally {
+      chmodSync(asked, 0o700);
+    }
+  });
+
   it('leaves nothing behind after a daemon that was killed while it looked', async () => {
     const script = join(root, 'daemon.mts');
     writeFileSync(
