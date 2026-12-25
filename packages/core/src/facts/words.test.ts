@@ -733,7 +733,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
     long: ['not permitted', 'not applied'],
     requests: 'failed',
   },
-  helper: { long: ['Subagent: Find every use of the old client', 'Subagent'] },
+  helper: { long: ['Subagent (Explore): Find every use of the old client', 'Subagent'] },
   noReport: { long: 'no report is recorded' },
   cutReport: { long: 'Only a part of this report is recorded.' },
   printed: { long: '63 of 48,210 characters' },

@@ -260,8 +260,9 @@ class Tape {
     return entry;
   }
   starts(id: string, at: string): this {
-    const description = this.#helper(id).what;
-    return this.notes(`${id}:start`, at, { kind: 'subagent.started', subagentId: id, description });
+    const { what: description, kind: agentType } = this.#helper(id);
+    const started = { kind: 'subagent.started', subagentId: id } as const;
+    return this.notes(`${id}:start`, at, { ...started, description, agentType });
   }
   reports(id: string, at: string): this {
     const { report } = this.#helper(id);

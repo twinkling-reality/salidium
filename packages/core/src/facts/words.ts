@@ -1240,7 +1240,8 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
           open: working ? 'running' : 'no completion recorded',
         }[how],
       ),
-    helper: ({ what }: WayHelper) => s(what ? `Subagent: ${what}` : 'Subagent'),
+    helper: ({ what, kind }: WayHelper) =>
+      s(`Subagent${kind ? ` (${kind})` : ''}${what ? `: ${what}` : ''}`),
     noReport: ({ report }: WayHelper) => (report ? undefined : s('no report is recorded')),
     cutReport: ({ report }: WayHelper) =>
       report?.gap ? s('Only a part of this report is recorded.') : undefined,

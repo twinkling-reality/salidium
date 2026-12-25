@@ -1504,6 +1504,7 @@ const looks: WayHelper = {
   id: 'agent-look',
   at: at('23 09:12'),
   what: 'Find every use of the old client',
+  kind: 'Explore',
   report: cutWords(
     'The old client is used in 324 files below src/sync.',
     '\n\nThe folder legacy/ has a client of its own.',

@@ -12,6 +12,7 @@ import { isSensitivePath } from '../redaction/sensitivePaths.ts';
 import { ownEntry } from '../state/keyedRecord.ts';
 import type { Activity, RunState, SubagentState } from '../state/runState.ts';
 import { compareRuns } from '../verification/judgeRuns.ts';
+import { cut, inOneLine } from './answerText.ts';
 import { endsOf, most } from './size.ts';
 import { allRuns, byTime, type Checked, commandOf, isRefused, pathIn, shortRun } from './today.ts';
 import {
@@ -270,12 +271,13 @@ export function wayOf(
     const { lane } = one;
     const next = one.steps.slice(one.steps.findIndex(({ callId }) => callId === after) + 1);
     const steps = most(next, upTo(next.findIndex(({ callId }) => callId === step)));
-    const what = lane.description ?? lane.agentType;
+    const { description: what, agentType: kind } = lane;
     const helper: WayHelper = {
       is: 'helper',
       id: lane.id,
       at: lane.startedAt,
       ...(what ? { what } : {}),
+      ...(kind ? { kind: cut(inOneLine(kind), 60) } : {}),
       ...reportOf(lane, events),
       steps: steps.list.map(listed),
       ...(steps.left ? { more: steps.left } : {}),

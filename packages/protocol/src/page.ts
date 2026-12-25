@@ -547,6 +547,8 @@ export interface WayHelper {
   id: string;
   at: string;
   what?: string;
+  /** Which of its agents the program took, by the name that it has there. */
+  kind?: string;
   report?: Words;
   steps: WayStep[];
   /** So many of its steps were left out. */

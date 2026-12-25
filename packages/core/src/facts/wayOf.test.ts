@@ -401,6 +401,24 @@ describe('another agent', () => {
     expect(entries).toHaveLength(2);
   });
 
+  it('has its kind beside what it was asked, when the program gives one', () => {
+    const line = (agentType?: string, description?: string) => {
+      const start = { id: 'h1:start', kind: 'subagent.started', subagentId: 'h1' } as const;
+      const found = way((b) => [
+        b.turnStarted('Look for it'),
+        b.raw({ ...start, agentType, description }),
+      ]);
+      const helper = helperIn(found);
+      return helper && wordsIn('UTC').helper(helper);
+    };
+    expect(line('Explore', 'Find every caller')).toBe('Subagent (Explore): Find every caller');
+    expect(line('Explore')).toBe('Subagent (Explore)');
+    expect(line(undefined, 'Find every caller')).toBe('Subagent: Find every caller');
+    expect(line('', '')).toBe('Subagent');
+    // The name of one that the person wrote can be anything.
+    expect(line(`my\nown ${'agent '.repeat(20)}`)).toMatch(/^Subagent \(my ⏎ own (?:agent ?)+…\)$/);
+  });
+
   it('has its last words as its report, and not the longest thing that it said', () => {
     const found = way((b) => [
       b.turnStarted('Look for it'),
