@@ -45,6 +45,18 @@ async function print(example: ExamplePage) {
   return { html, text: textOf(html) };
 }
 
+/**
+ * The daemon answers so from now on. The promise is kept when it is asked, so a test waits for that
+ * and not for a while: a loaded machine takes its time.
+ */
+const whenAsked = (answer: typeof fetch) =>
+  new Promise<void>((done) => {
+    vi.stubGlobal('fetch', (...request: Parameters<typeof fetch>) => {
+      done();
+      return answer(...request);
+    });
+  });
+
 afterEach(closePages);
 
 describe.each(all)('the page of the example %s', (_, example) => {
@@ -882,11 +894,10 @@ describe('an open page that could not be renewed', () => {
   it('says so over what it knew last', async () => {
     const { page } = examplePages.passed;
     const shown = await openPages(address(page), [examplePages.passed]);
-    const asked = vi.fn(async () => new Response(null, { status: 500 }));
-    vi.stubGlobal('fetch', asked);
+    const asked = whenAsked(async () => new Response(null, { status: 500 }));
     await act(async () => {
       useAppStore.setState({ listConnection: 'open' });
-      await vi.waitFor(() => expect(asked).toHaveBeenCalled());
+      await asked;
     });
     expect(textOf(shown.html())).toContain(say.notDone('page', 'error'));
     expect(textOf(shown.html())).toContain(say.recorded(page));
@@ -901,13 +912,12 @@ describe('an open page that could not be renewed', () => {
     const { page } = examplePages.passed;
     for (const authRealm of ['owner', 'companion-readonly'] as const) {
       const shown = await openPages(address(page), [examplePages.passed]);
-      const asked = vi.fn(() => Promise.reject(new TypeError('Failed to fetch')));
-      vi.stubGlobal('fetch', asked);
+      const asked = whenAsked(() => Promise.reject(new TypeError('Failed to fetch')));
       const how = say.restart(CLI, authRealm !== 'owner');
       expect(textOf(shown.html())).not.toContain(how);
       await act(async () => {
         useAppStore.setState({ authRealm, listConnection: 'reconnecting' });
-        await vi.waitFor(() => expect(asked).toHaveBeenCalled());
+        await asked;
       });
       expect(textOf(shown.html())).toContain(`${say.offline()} ${how}`);
       expect(textOf(shown.html())).toContain(say.recorded(page));
@@ -934,13 +944,11 @@ describe('a session that is deleted while its page is open', () => {
     const shown = await openPages(address(page), examples);
     expect(textOf(shown.html())).toContain(say.recorded(page));
     examples.pop();
-    const asked = vi.fn(fetch);
-    vi.stubGlobal('fetch', asked);
     for (const listConnection of ['open', 'reconnecting', 'open'] as const) {
-      asked.mockClear();
+      const asked = whenAsked(fetch);
       await act(async () => {
         useAppStore.setState({ listConnection });
-        await vi.waitFor(() => expect(asked).toHaveBeenCalled());
+        await asked;
       });
       expect(textOf(shown.html()), listConnection).toContain(say.deleted());
     }
@@ -967,11 +975,10 @@ describe('a session that is deleted while its page is open', () => {
       const { [id]: _, ...sessions } = useAppStore.getState().sessions;
       const listConnection =
         useAppStore.getState().listConnection === 'open' ? 'reconnecting' : 'open';
-      const asked = vi.fn(fetch);
-      vi.stubGlobal('fetch', asked);
+      const asked = whenAsked(fetch);
       await act(async () => {
         useAppStore.setState({ sessions, listConnection });
-        await vi.waitFor(() => expect(asked).toHaveBeenCalled());
+        await asked;
       });
     };
     const before = next();
