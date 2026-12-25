@@ -89,6 +89,7 @@ function Field({ value, type }: { value: string; type(text: string): void }) {
   return (
     <input
       type="search"
+      enterKeyHint="search"
       placeholder={LABELS.find}
       aria-label={LABELS.find}
       value={value}
@@ -136,7 +137,10 @@ export function Find() {
   );
 }
 
-/** The search beside a session. It leads to the page of the list, where there is room for what is found. */
+/**
+ * The search beside a session. It leads to the page of the list, where there is room for what is
+ * found. So nothing is searched while somebody types, and a press under the field says what does it.
+ */
 export function FindFromHere() {
   const { to } = useAround();
   const [word, setWord] = useState('');
@@ -150,6 +154,12 @@ export function FindFromHere() {
     <search className="sp-find">
       <form onSubmit={go}>
         <Field value={word} type={setWord} />
+        {wordOf(word) && (
+          // The field keeps the keyboard, because the press goes when nobody is in the search.
+          <button type="submit" onMouseDown={(event) => event.preventDefault()}>
+            {LABELS.find} <kbd>Enter</kbd>
+          </button>
+        )}
       </form>
     </search>
   );

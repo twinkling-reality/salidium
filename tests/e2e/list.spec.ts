@@ -671,23 +671,41 @@ test.describe('beside a session', () => {
     expect(await others.count()).toBeGreaterThan(0);
   });
 
-  test('its search leads to the list with what was found', async ({ page, daemon }) => {
-    const answers = await openList(page, daemon, summaries, { at: passed.page.id });
-    answers.found = {
-      word: 'cent',
-      of: 28,
-      hits: [{ id: failed.page.id, in: 'answer', text: 'half a cent', project: 'ledger' }],
-      part: 0,
-      waiting: 0,
-    };
-    await page.keyboard.press('/');
-    await expect(page.locator('.sp-beside').getByRole('searchbox')).toBeFocused();
-    await page.keyboard.type('cent');
-    await page.keyboard.press('Enter');
-    await expect(page.locator('.sp-list')).toBeVisible();
-    await expect(field(page)).toHaveValue('cent');
-    await expect(rows(page)).toHaveCount(1);
-    // The word goes to the daemon only. The address, which the browser remembers, does not hold it.
-    expect(page.url()).not.toContain('cent');
-  });
+  for (const by of ['Enter', 'a press'])
+    test(`its search leads to the list with what was found, with ${by}`, async ({
+      page,
+      daemon,
+    }) => {
+      const answers = await openList(page, daemon, summaries, { at: passed.page.id });
+      answers.found = {
+        word: 'cent',
+        of: 28,
+        hits: [{ id: failed.page.id, in: 'answer', text: 'half a cent', project: 'ledger' }],
+        part: 0,
+        waiting: 0,
+      };
+      await page.keyboard.press('/');
+      const search = page.locator('.sp-beside').getByRole('search');
+      const typed = search.getByRole('searchbox');
+      const go = search.getByRole('button', { name: LABELS.find });
+      await expect(typed).toBeFocused();
+      await expect(go).toHaveCount(0);
+      const before = await topOf(rows(page).first());
+      await page.keyboard.type('cent');
+      // While a word stands there a press says what searches, and no row moves for it.
+      await expect(go).toBeVisible();
+      await expect(go).toContainText('Enter');
+      expect(await topOf(rows(page).first())).toBe(before);
+      expect(answers.searched).toEqual([]);
+      await typed.blur();
+      await expect(go).toBeHidden();
+      await typed.focus();
+      if (by === 'Enter') await page.keyboard.press('Enter');
+      else await go.click();
+      await expect(page.locator('.sp-list')).toBeVisible();
+      await expect(field(page)).toHaveValue('cent');
+      await expect(rows(page)).toHaveCount(1);
+      // The word goes to the daemon only. The address, which the browser remembers, does not hold it.
+      expect(page.url()).not.toContain('cent');
+    });
 });
