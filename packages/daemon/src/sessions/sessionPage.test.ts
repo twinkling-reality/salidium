@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EXAMPLE_NOW, type ExampleName, examplePages } from '@salidium/core/testing/examplePages';
 import {
+  type Ask,
   type CanonicalEvent,
   CanonicalEventSchema,
   type PageMore,
@@ -14,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { exampleEvents } from '../../../core/src/testing/examplePagesEvents.ts';
 import { type DaemonHandle, startDaemon } from '../daemon.ts';
 import { SqliteStore } from '../storage/sqliteStore.ts';
-import { pauseAfter, SessionPages } from './sessionPage.ts';
+import { type AnotherAgent, pauseAfter, SessionPages } from './sessionPage.ts';
 import { SessionRegistry } from './sessionRegistry.ts';
 
 const NOW = Date.parse(EXAMPLE_NOW);
@@ -190,9 +191,18 @@ function play(name: ExampleName): string {
   return page.id;
 }
 
+/** Another agent that never begins, and that opens no file with this name. */
+const agent = (ask: Ask = { can: 'start' }): AnotherAgent => ({
+  ask: () => ask,
+  start: async () => undefined,
+  stop: () => {},
+  isClosed: (path) => /(?:^|\/)(?:\.env|credentials)(?:\/|$)/.test(path),
+});
+
 describe('the page of a session', () => {
   it.each(names)('says what the example says, from memory and from the store: %s', (name) => {
     const id = play(name);
+    pages.another = agent();
     const page = must(pages.page(id));
     expect(comparable(page)).toEqual(comparable(examplePages[name].page));
     for (const [index, turn] of page.turns.entries())
@@ -201,6 +211,7 @@ describe('the page of a session', () => {
     // A program that only opens the store, while the daemon still has the session in memory.
     const other = open(true);
     other.registry.pausedIntervals = registry.pausedIntervals;
+    other.pages.another = agent();
     expect(other.pages.page(id)).toEqual(page);
   });
 });
@@ -302,16 +313,35 @@ describe('a question that is kept open', () => {
       registry.pages.writeAnswer(A, answer);
     });
     changes(() => {
-      pages.another = {
-        ask: () => ({ can: 'start', state: 'looking', since: minute(9) }),
-        start: async () => undefined,
-        stop: () => {},
-      };
+      pages.another = agent({ can: 'start', state: 'looking', since: minute(9) });
     });
   });
 });
 
 describe('what stands beside the entries', () => {
+  it('counts the changed files in the project that another agent cannot open', () => {
+    const paths = [
+      `${HOME}/src/mail.ts`,
+      `${HOME}/web/.env`,
+      `${HOME}/src/credentials/index.ts`,
+      // Outside of the project, which is said on its own.
+      '/made-up/elsewhere/.env',
+    ];
+    registry.ingest(A, [
+      starts(A, 0, `${HOME}/web`),
+      event(A, minute(0), { kind: 'git.snapshot', repoRoot: HOME }),
+      asks(A, 1, 't1'),
+      ...paths.flatMap((path, n) => edits(A, 2 + n, 't1', `e${n}`, path)),
+      ends(A, 9, 't1'),
+    ]);
+    // Without one nobody has to know.
+    expect(must(pages.page(A)).files).not.toHaveProperty('closed');
+    pages.close();
+    pages = new SessionPages(registry, { now: () => NOW });
+    pages.another = agent();
+    expect(must(pages.page(A)).files).toMatchObject({ closed: 2, outside: { files: 1 } });
+  });
+
   it('names only the pauses in which the session could go on', () => {
     registry.ingest(A, [starts(A, 10, HOME), asks(A, 11, 't1'), ends(A, 20, 't1')]);
     const pause = (from: number, to: number) => ({ from: minute(from), to: minute(to) });

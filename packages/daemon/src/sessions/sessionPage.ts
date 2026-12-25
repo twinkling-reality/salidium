@@ -41,6 +41,8 @@ export interface AnotherAgent {
   start(sessionId: string): Promise<NonNullable<Ask['because']> | undefined>;
   /** Ends the one that looks at this session. Nothing happens when none does. */
   stop(sessionId: string): void;
+  /** Whether it cannot open this file, by its name. The path begins at the folder of the project. */
+  isClosed(path: string): boolean;
 }
 
 /** So many pages stay in memory, */
@@ -64,6 +66,8 @@ const digest = (value: unknown): string =>
 type Place = Pick<SessionSummary, 'worktree' | 'repoRoot'> & { cwd?: string | undefined };
 const rootOf = ({ worktree, repoRoot, cwd }: Place) => worktree?.root ?? repoRoot ?? cwd ?? '';
 const mainOf = ({ worktree, repoRoot, cwd }: Place) => worktree?.mainRoot ?? repoRoot ?? cwd ?? '';
+/** Of a path that begins at a folder when it lies in it. */
+const isOutside = (below: string) => /^(?:[\\/]|[A-Za-z]:)/.test(below);
 
 /** Another session, as far as its summary tells. */
 interface Neighbour {
@@ -271,7 +275,8 @@ export class SessionPages {
     let kept = this.kept.get(sessionId);
     if (kept?.look !== look) {
       const began = this.clock();
-      const page = pageOf(state, this.now(), { ...around, ...this.toldOf(state) });
+      const closed = this.closedOf(state);
+      const page = pageOf(state, this.now(), { ...around, ...this.toldOf(state), closed });
       if (page.written.state === 'none') page.written = { state: written };
       if (away) page.away = away;
       const ended = this.clock();
@@ -288,6 +293,17 @@ export class SessionPages {
     const canAsk = kept.page.state === 'answered' && this.another;
     const ask: Ask = canAsk ? canAsk.ask(kept.page) : { can: 'none' };
     return { ...kept.page, ask, version: digest([kept.body, ask]) };
+  }
+
+  /** So many files that this session changed in its project are closed to another agent. */
+  private closedOf(state: RunState): number {
+    const { another } = this;
+    if (!another) return 0;
+    const cwd = rootOf(state);
+    return Object.values(state.files).filter(({ path, inferred, made, gone }) => {
+      const below = pathIn({ cwd }, path);
+      return !inferred && !(made && gone) && !isOutside(below) && another.isClosed(below);
+    }).length;
   }
 
   private lookAt(sessionId: string): Seen | undefined {
@@ -466,7 +482,7 @@ export class SessionPages {
           return mainRoot === main ? [{ root, below: place.path, at }] : [];
         }
         const below = pathIn({ cwd: own }, path);
-        return /^(?:[\\/]|[A-Za-z]:)/.test(below) ? [] : [{ root: own, below, at }];
+        return isOutside(below) ? [] : [{ root: own, below, at }];
       });
       return { seq, files };
     } catch {

@@ -583,6 +583,7 @@ describe('the page over HTTP', () => {
       ask: () => ({ can: 'start', file: '/made-up/s.jsonl' }),
       start: async (id) => void pressed.push(id),
       stop: (id) => void pressed.push(id),
+      isClosed: () => false,
     };
     const pages = new SessionPages(registry);
     pages.another = another;
@@ -622,6 +623,7 @@ describe('the page over HTTP', () => {
         return because;
       },
       stop: (id) => void calls.push(`stop ${id}`),
+      isClosed: () => false,
     };
     expect(await askIn()).toEqual({ can: 'start', file: `/made-up/${S}.jsonl` });
     expect(await press('POST')).toEqual([202, undefined]);
