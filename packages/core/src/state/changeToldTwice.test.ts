@@ -1,3 +1,4 @@
+import { relative } from 'node:path';
 import type { FileChange, StoredEvent } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
 import { EventBuilder } from '../testing/eventBuilders.ts';
@@ -99,6 +100,19 @@ describe('a patch that the hook names before the record tells it', () => {
     });
     const all = [...patch, edit('kept.ts', 4, 1)];
     expect(read([...begin, ...hookOf('p', 2, ...all), ...recordOf('p', 2, ...all)])).toEqual(alone);
+  });
+
+  it('counts a file once whose name version 0.9.0 stored as it stands in the patch', () => {
+    const beside = { ...edit('', 2, 0), path: '/repo/lib/price.ts' };
+    const all = [...patch, edit('routes/$id.ts', 4, 1), beside];
+    const inShort = hookOf('p', 2, ...all).map((e) => {
+      if (e.kind !== 'tool.completed' || e.result.kind !== 'fileChanges') return e;
+      const changes = e.result.changes.map((c) => ({ ...c, path: `./${relative(ROOT, c.path)}` }));
+      return { ...e, result: { ...e.result, changes } };
+    });
+    const alone = read([...begin, ...recordOf('p', 2, ...all)]);
+    expect(alone.counters.filesChanged).toBe(5);
+    expect(read([...begin, ...inShort, ...recordOf('p', 2, ...all)])).toEqual(alone);
   });
 
   it('does so for files that the session had changed before', () => {

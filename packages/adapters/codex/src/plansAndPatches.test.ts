@@ -212,7 +212,7 @@ describe('a patch', () => {
 
   it('that a hook saw fail and the rollout saw go in is a change', () => {
     const state = reduce([
-      ...hook('src/a.ts', 'apply_patch failed'),
+      ...hook('src/a.ts', 'apply_patch failed', '/repo'),
       ...parse([
         [
           'event_msg',
@@ -225,7 +225,7 @@ describe('a patch', () => {
         ],
       ]),
     ]);
-    expect(state.files['src/a.ts']).toMatchObject({ linesAdded: 1, linesRemoved: 1 });
+    expect(state.files['/repo/src/a.ts']).toMatchObject({ linesAdded: 1, linesRemoved: 1 });
     expect(state.issues).toEqual([]);
   });
 });
