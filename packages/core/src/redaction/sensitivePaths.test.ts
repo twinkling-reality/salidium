@@ -828,6 +828,8 @@ describe('a command after a change of folder', () => {
     'cd ~ && cd .kube; head config',
     '(cd ~/.ssh && cat *)',
     'cd ~/.aws && rg key',
+    'cd .aws/sso && ls; cd ..; cat config',
+    'cd .aws && ls; cd ../.aws; cat config',
     'pushd ~/.docker && jq . < config.json',
     '(cd /tmp && ls); (cd ~/.aws && (cd sso && ls); cat config)',
     'cd ~/.aws && pushd /tmp && ls && popd && cat config',
@@ -841,6 +843,8 @@ describe('a command after a change of folder', () => {
   it.each([
     'cd app && cat config',
     'cd ~/.aws && ls',
+    'cd .aws && ls; cd ..; cat config',
+    'cd infra/.aws && ./render.sh && cd ../.. && cat config',
     'cd ~/.aws && cat ~/notes.txt /tmp/x',
     'cd ~/.kube && cat cache.json',
     'cd app && rg key',
