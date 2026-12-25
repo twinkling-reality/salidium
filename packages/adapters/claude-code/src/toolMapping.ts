@@ -271,6 +271,7 @@ export function mapToolResult(
         hunks: hunks.length ? hunks : undefined,
         linesAdded,
         linesRemoved,
+        ...(toolName === 'NotebookEdit' ? countCell({ ...input, ...s }) : {}),
         applied: true,
         userModifiedBefore: s?.userModified === true ? true : undefined,
       };
@@ -324,6 +325,25 @@ export function mapToolResult(
       };
     }
   }
+}
+
+/** The lines of a cell that differ: those between what stands first and what stands last in both. */
+function countCell(cell: Record<string, unknown>) {
+  const linesOf = (text = '') => (text ? text.replace(/\n$/, '').split('\n') : []);
+  const before = cell.edit_mode === 'insert' ? '' : asString(cell.old_source);
+  const old = linesOf(before);
+  const now = linesOf(cell.edit_mode === 'delete' ? '' : asString(cell.new_source));
+  const least = Math.min(old.length, now.length);
+  let same = 0;
+  while (same < least && old[same] === now[same]) same += 1;
+  const first = same;
+  while (same < least && old.at(first - same - 1) === now.at(first - same - 1)) same += 1;
+  return {
+    linesAdded: now.length - same,
+    linesRemoved: old.length - same,
+    // Older versions do not tell what stood there.
+    ...(before === undefined ? { linesRemovedUnknown: true as const } : {}),
+  };
 }
 
 function toHunks(v: unknown): Hunk[] {
