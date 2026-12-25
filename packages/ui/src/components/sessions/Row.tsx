@@ -148,6 +148,38 @@ function Recorded({ row, last }: { row: SessionRow; last: string }) {
   );
 }
 
+/** So many letters of a project's name fit into a line of its column. */
+const LINE = 15;
+
+/**
+ * The name of a project in two lines at most. It breaks where a word of it ends, if both lines have
+ * room then, and of a longer one the middle is left out.
+ */
+export function twoLines(name: string): [first: string, second: string] {
+  const all = [...name];
+  const part = (from: number, to?: number) => all.slice(from, to).join('');
+  if (all.length <= LINE) return [name, ''];
+  if (all.length > 2 * LINE) return [`${part(0, LINE - 1)}…`, part(-LINE)];
+  for (let at = LINE; at >= all.length - LINE; at--)
+    if (/[-_./ ]/.test(all[at - 1] ?? '')) return [part(0, at), part(at)];
+  return [part(0, LINE), part(LINE)];
+}
+
+function Project({ name }: { name: string }) {
+  const [first, second] = twoLines(inOneLine(name));
+  return (
+    <b title={first + second === name ? undefined : name}>
+      {first}
+      {second && (
+        <>
+          <wbr />
+          {second}
+        </>
+      )}
+    </b>
+  );
+}
+
 /** The project, the time and the program, as far as nothing above the row says them already. */
 function When({
   project,
@@ -164,9 +196,7 @@ function When({
     <p className="sp-meta">
       {project && (
         <>
-          <b>
-            <Soft text={project} />
-          </b>{' '}
+          <Project name={project} />{' '}
         </>
       )}
       {last && (
