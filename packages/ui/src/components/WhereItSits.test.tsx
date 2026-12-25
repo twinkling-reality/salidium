@@ -317,20 +317,12 @@ describe('the project map in the program', () => {
     vi.unstubAllGlobals();
   });
 
-  it('opens the Project Map in the past with a sentence, and with the map again in the present', async () => {
+  it('asks for the map as soon as it is opened', async () => {
     const sessionLinks = vi.fn(() => new Promise<never>(() => {}));
     useAppStore.setState({ api: { sessionLinks } as unknown as ApiClient, panel: 'where' });
-    const said = async (past: boolean) => {
-      const panel = await mountWithMiniDom(
-        <WhereItSitsPanel sessionId="sess-1" changedKey="1" past={past} />,
-      );
-      const html = panel.html();
-      await panel.unmount();
-      return html;
-    };
-    expect(await said(true)).toContain('covers the whole session');
-    expect(sessionLinks).not.toHaveBeenCalled();
-    expect(await said(false)).toContain('Loading project map');
+    const panel = await mountWithMiniDom(<WhereItSitsPanel sessionId="sess-1" changedKey="1" />);
+    expect(panel.html()).toContain('Loading project map');
+    await panel.unmount();
     expect(sessionLinks).toHaveBeenCalledTimes(1);
   });
 
