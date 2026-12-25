@@ -70,20 +70,50 @@ async function openList(
   };
   await page.clock.setFixedTime(EXAMPLE_NOW);
   await answerWith(page, daemon, examples);
+  // The page reads its stream by `fetch`, and in Safari by `XMLHttpRequest`.
   await page.addInitScript(() => {
+    const isStream = (path: unknown) => String(path).startsWith('/api/stream?rows=1');
+    const toList = (take: (line: string) => void) =>
+      Object.assign(window, {
+        tellList: (message: unknown) => take(`data: ${JSON.stringify(message)}\n\n`),
+      });
     const real = window.fetch;
     window.fetch = (input, init) => {
-      if (!String(input).startsWith('/api/stream?rows=1')) return real(input, init);
+      if (!isStream(input)) return real(input, init);
       const body = new ReadableStream<Uint8Array>({
-        start(stream) {
-          Object.assign(window, {
-            tellList: (message: unknown) =>
-              stream.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(message)}\n\n`)),
-          });
-        },
+        start: (stream) => toList((line) => stream.enqueue(new TextEncoder().encode(line))),
       });
       return Promise.resolve(new Response(body));
     };
+    const { open, setRequestHeader, send, abort } = XMLHttpRequest.prototype;
+    const streams = new WeakSet<XMLHttpRequest>();
+    Object.assign(XMLHttpRequest.prototype, {
+      open(this: XMLHttpRequest, method: string, path: string) {
+        if (isStream(path)) streams.add(this);
+        else open.call(this, method, path, true);
+      },
+      setRequestHeader(this: XMLHttpRequest, name: string, value: string) {
+        if (!streams.has(this)) setRequestHeader.call(this, name, value);
+      },
+      send(this: XMLHttpRequest, body?: XMLHttpRequestBodyInit) {
+        if (!streams.has(this)) return send.call(this, body);
+        let text = '';
+        Object.defineProperties(this, {
+          status: { value: 200 },
+          readyState: { value: XMLHttpRequest.LOADING },
+          responseText: { get: () => text },
+        });
+        this.dispatchEvent(new Event('readystatechange'));
+        toList((line) => {
+          text += line;
+          this.dispatchEvent(new ProgressEvent('progress'));
+        });
+      },
+      abort(this: XMLHttpRequest) {
+        if (streams.has(this)) this.dispatchEvent(new ProgressEvent('abort'));
+        else abort.call(this);
+      },
+    });
   });
   await page.route(/\/api\/sessions\/rows/, (route) =>
     route.fulfill({
