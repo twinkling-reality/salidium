@@ -29,6 +29,8 @@ export interface ScriptText {
   isSilent: boolean;
   /** One text for each time that the script began. A manager of several packages prints it shorter. */
   texts: string[];
+  /** The lines in which it began. */
+  begins: number[];
 }
 
 /** What stands in these lines of the script that the words run. */
@@ -38,11 +40,12 @@ export function scriptTextOf(words: string, lines: readonly string[]): ScriptTex
   const sign = name.replaceAll('.', '\\.');
   const begins = new RegExp(`^> (?:\\S*@[^\\s@]* )?${sign}(?: /.*)?$`);
   const inPackage = new RegExp(`^\\S+ ${sign}\\$ (.+)$`);
-  const texts = lines.flatMap((line, i) => {
-    if (begins.test(line)) return /^> (.+)$/.exec(lines[i + 1] ?? '')?.[1] ?? '';
-    return inPackage.exec(line)?.[1] ?? [];
+  const found = lines.flatMap((line, at) => {
+    if (begins.test(line)) return { at, text: /^> (.+)$/.exec(lines[at + 1] ?? '')?.[1] ?? '' };
+    const text = inPackage.exec(line)?.[1];
+    return text === undefined ? [] : { at, text };
   });
-  return { isSilent, texts };
+  return { isSilent, texts: found.map(({ text }) => text), begins: found.map(({ at }) => at) };
 }
 
 const SAYS = /(?:echo|printf|exit|true|:)(?:\s+(?:"[^"]*"|'[^']*'|[^\s"'&|;<>()`$]+))*/.source;

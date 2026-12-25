@@ -955,7 +955,7 @@ function inRow(plans: readonly Plan[]): Plan {
 
 /** What two of them may tell. In a text that was written before stands an old result, if any. */
 const both = (one: Teller | undefined, other: Teller | undefined) =>
-  one === 'text' ? one : (other ?? one);
+  (['record', 'text', 'program'] as const).find((tells) => tells === one || tells === other);
 
 /** The names with one more, or without one. */
 function noted<T>(names: ReadonlyMap<string, T>, name: string, value: T | undefined) {

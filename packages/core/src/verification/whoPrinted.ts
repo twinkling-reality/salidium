@@ -27,6 +27,8 @@ import { type Filter, gitWords, type Started, startedBy } from './checkTable.ts'
 export type Teller =
   /** It shows what was written before: a file, an address, the history. */
   | 'text'
+  /** The same, and it may be what a run printed: a log, or a file whose name does not tell. */
+  | 'record'
   /** Nobody knows what it runs, and whatever that is runs now. */
   | 'program';
 
@@ -114,9 +116,8 @@ export function mayTell(
     .replace(/^(?:g(?=(?:sed|awk)$)|[efz](?=grep$))/, '');
   const words = args.map(({ text }) => plain(text));
   if (SILENT.has(name) || (words.length === 1 && has(words, ONLY_ABOUT_ITSELF))) return undefined;
-  if (SHOWS_TEXT.test(name)) return 'text';
-  if (Object.hasOwn(SHOWS_FILES, name))
-    return showsFiles(name, args, given, reports) ? 'text' : undefined;
+  if (SHOWS_TEXT.test(name)) return 'record';
+  if (Object.hasOwn(SHOWS_FILES, name)) return showsFiles(name, args, given, reports);
   if (INTERPRETER.test(name)) {
     if (name === 'perl' && has(words, IN_PLACE)) return undefined;
     if (script === undefined) return 'program';
@@ -158,7 +159,7 @@ export function mayTell(
       return onlyLooks(`${name} ${blanked(args)}`) ? undefined : 'program';
   }
   // `heroku logs` and the like.
-  return has(words.slice(0, 2), /^logs?$/) ? 'text' : 'program';
+  return has(words.slice(0, 2), /^logs?$/) ? 'record' : 'program';
 }
 
 /** Whether a program prints the lines of the files that it is given. */
@@ -173,19 +174,23 @@ const NAMES_NOTHING = /^-[a-zA-Z]*?h|^--no-filename/;
 /** With these the pattern or the script stands behind an option, and every other word is a file. */
 const GIVES_ITS_SCRIPT = /^(?:-[a-zA-Z]*[ef]|--(?:expression|regexp|file|from-file)(?:=.*)?)$/;
 
+/** Code, data and what describes a project. Nobody keeps there what a run printed. */
+const OF_THE_PROJECT =
+  /\.(?:[cm]?[jt]sx?|py|rb|go|rs|java|kts?|swift|cs|php|exs?|vue|svelte|sql|(?:ba|z)?sh|awk|jsonc?|ya?ml|toml|cfg|conf|ini|lock|mod|sum|csv|tsv|html?|s?css|svg|snap|tmpl|md|patch|diff|example)$|(?:^|\/)(?:Makefile|Dockerfile|Gemfile|Rakefile|\.[\w-]+)$/;
+
 /** Whether one of the programs above shows lines of a text that no check of the command printed. */
 function showsFiles(
   name: string,
   args: readonly Word[],
   { input, documents }: Pick<Node, 'input' | 'documents'>,
   reports: ReadonlySet<string>,
-): boolean {
+): 'text' | 'record' | undefined {
   const words = args.map(({ text }) => plain(text));
-  if (name === 'sed' && has(words, IN_PLACE)) return false;
+  if (name === 'sed' && has(words, IN_PLACE)) return undefined;
   if (/^(?:grep|rg)$/.test(name)) {
     // Then no line begins as a runner writes it.
     const isMarked = has(words, NAMES_LINES) && !has(words, NAMES_NOTHING);
-    if (isMarked || has(words, NUMBERS_LINES)) return false;
+    if (isMarked || has(words, NUMBERS_LINES)) return undefined;
   }
   const [before, valued] = SHOWS_FILES[name] ?? [0, ''];
   const files = withoutValues(args, valued)
@@ -193,7 +198,9 @@ function showsFiles(
     // `-` is what comes before it in the pipe, and `+5` a line.
     .filter(({ text }) => !/^(?:-|\+\d+)$/.test(text));
   if (input) files.push(input);
-  return documents.length > 0 || files.some(({ text }) => !reports.has(nameOfReport(text)));
+  const others = files.filter(({ text }) => !reports.has(nameOfReport(text)));
+  if (others.some(({ text }) => !OF_THE_PROJECT.test(plain(text)))) return 'record';
+  return others.length + documents.length > 0 ? 'text' : undefined;
 }
 
 /** A file as it is named: `./a.log` and `a.log` are one. */

@@ -12,7 +12,7 @@ import {
   withoutPackagePrefix,
   withoutWords,
 } from './parseRunnerOutput.ts';
-import type { CommandPlan } from './planCommand.ts';
+import { type CommandPlan, planCommand, type Step } from './planCommand.ts';
 import {
   backward,
   behindLines,
@@ -23,6 +23,7 @@ import {
   type Said,
   stepsIn,
 } from './recordedLines.ts';
+import { type ScriptText, scriptTextOf } from './scriptText.ts';
 import { saysItFailed } from './signsOfFailure.ts';
 import { ALWAYS_SAYS, endsWell, hasFailures, saysItBroke, showsEnd } from './whoPrinted.ts';
 import { cutsAway, linesLeft, mayHideLimit, missedCoverage, saysAbove } from './wordsOfRunners.ts';
@@ -69,9 +70,11 @@ interface Teller {
   place: number;
   /** Between which of the recorded lines it ran. */
   at: Places;
-  /** It shows a text that was written before. */
-  isText: boolean;
+  /** What it shows. */
+  tells: Step['tells'];
 }
+
+const isText = ({ tells }: Teller) => tells === 'text' || tells === 'record';
 
 /** What a step prints besides the results of its checks. */
 interface Beside {
@@ -107,7 +110,7 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
     shown !== 'none' && (can[index]?.pass || can[index]?.fail) ? [index] : [],
   );
   const beside = besideOf(plan, conclusion);
-  const hasText = beside.tellers.some(({ isText }) => isText);
+  const hasText = beside.tellers.some(isText);
   // Of a script called `check` nobody knows what it prints. It gets what no other can have printed.
   const isAnything = (index: number) =>
     checks[index]?.method === 'other' || checks[index]?.script === true;
@@ -176,7 +179,8 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
             ],
             isLoop,
           ),
-        hasText: tellers.some(({ isText }) => isText),
+        hasText: tellers.some(isText),
+        hasRecord: tellers.some(({ tells }) => tells === 'record'),
         ...(isScripts
           ? { not: (one) => known.some((index) => mayPrint(checks[index], one)) }
           : {
@@ -267,7 +271,7 @@ function besideOf({ body, checks }: CommandPlan, { told }: Conclusion): Beside {
       order.set(step.check, place);
       prints[place] = checks[step.check]?.check ?? '';
     } else if (at) {
-      tellers.push({ place, at, isText: step.tells === 'text' });
+      tellers.push({ place, at, tells: step.tells });
       prints[place] = `${step.by} `;
     }
   }
@@ -446,7 +450,10 @@ interface Around {
   isAlone: boolean;
   /** Where other steps stand that may have printed a result there, or one of this runner. */
   others: (runner?: string) => Others | undefined;
+  /** One of them shows a text that was written before. */
   hasText: boolean;
+  /** One of them may show what a run printed. */
+  hasRecord: boolean;
   /** Whether a script beside them may run the same tests and print a result of this runner. */
   mayRunTests?: (runner: string) => boolean;
   /** Nothing but these scripts, which are checks too, may have printed it instead. */
@@ -630,10 +637,18 @@ function isOwn(
     summaries: readonly RunnerSummary[];
   },
   { lines }: Ending,
-  { hasText, mayRunTests }: Around,
+  { hasText, hasRecord, mayRunTests }: Around,
 ): boolean {
   const [{ runner } = { runner: '' }] = mine;
   const scripts = group.filter((index) => !isDirect(checks[index] as PlannedCheck));
+  // A script may check in its own way and print no result at all, and then this is another one's.
+  const isIts = (index: number) => {
+    const check = checks[index] as PlannedCheck;
+    const said = whatItSays(check, runner, lines, others);
+    if (said === 'no' || !hasRecord) return said !== 'no';
+    return said === 'yes' || (said === 'cut away' && isWithin(check, runner, text, others));
+  };
+  if (!scripts.every(isIts)) return false;
   // One run of a runner prints one result. A script may have printed the others too.
   if (scripts.length > 0 && summaries.some((one) => one.outcome === 'fail' && !mine.includes(one)))
     return false;
@@ -648,6 +663,46 @@ function isOwn(
     return false;
   if (mine[0]?.outcome === 'fail' && mine.length === 1) return true;
   return !saysItBroke(whereItWouldSay(text, others, hasResult));
+}
+
+/**
+ * Whether the lines that npm prints before a script show that a result of this runner is the one of
+ * the script. All that it prints stands below them.
+ */
+function whatItSays(
+  { check }: PlannedCheck,
+  runner: string,
+  lines: readonly string[],
+  others: Others,
+): 'yes' | 'no' | 'maybe' | 'cut away' {
+  const { isSilent, texts, begins } = scriptTextOf(check, lines) ?? NO_TEXT;
+  const [first] = begins;
+  if (first === undefined) return isSilent ? 'maybe' : 'cut away';
+  if (summariesOf(runner, lines.slice(first).join('\n')).length === 0) return 'no';
+  const isAlone = others === 'before';
+  return isAlone || texts.some((text) => startsItself(text, runner)) ? 'yes' : 'maybe';
+}
+const NO_TEXT: ScriptText = { isSilent: true, texts: [], begins: [] };
+
+const startsItself = (script: string, runner: string) =>
+  planCommand(script, undefined, []).checks.some(
+    (check) => hasOwnForm(check) && check.runner === runner,
+  );
+
+/** Whether a result stands in the lines that a `tail` shows of a check, of which more was cut away. */
+function isWithin(
+  { through }: PlannedCheck,
+  runner: string,
+  text: string,
+  others: Others,
+): boolean {
+  const kept = linesLeft(through);
+  if (!Number.isFinite(kept) || (others !== 'before' && others !== 'after')) return false;
+  const lines = text.split('\n');
+  // Fewer than that, and it was not a `tail` that took the line away.
+  if (lines.length < kept) return false;
+  const its = others === 'before' ? lines.slice(-kept) : lines.slice(0, kept);
+  return summariesOf(runner, its.join('\n')).length > 0;
 }
 
 /**

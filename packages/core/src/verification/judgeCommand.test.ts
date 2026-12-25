@@ -951,6 +951,69 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ],
   ],
   [
+    'B3: a script may check in its own way, so a result beside a log is its own only with a proof',
+    [
+      'npm test; cat last-run.log',
+      0,
+      { output: script('node check.js') + vitest(3) },
+      'npm test: unknown (result-shared) 3/0',
+    ],
+    [
+      'npm test; cat last-run.log',
+      0,
+      { output: script('node check.js') + vitest(2, 1) },
+      'npm test: unknown (result-shared) 2/1',
+    ],
+    // What a run printed does not stand in a file of code.
+    [
+      'npm test; cat src/a.ts',
+      0,
+      { output: script('node check.js') + vitest(3) },
+      'npm test: pass (exit-hidden) 3/0',
+    ],
+    // Make would have said that it failed. Whose numbers these are is not known.
+    ['make test; cat src/a.ts', 0, { output: vitest(3) }, 'make test: pass 3/0'],
+    [
+      'make test; cat last-run.log',
+      0,
+      { output: vitest(3) },
+      'make test: pass (result-shared) 3/0',
+    ],
+    // Npm says that it runs this runner.
+    [
+      'npm test; cat last-run.log',
+      0,
+      { output: script('vitest run') + vitest(3) },
+      'npm test: pass (exit-hidden) 3/0',
+    ],
+    // What stands above the line with which npm begins is not of the script, and what stands below is.
+    [
+      'cat last-run.log; npm test 2>&1 | tail -8',
+      0,
+      { output: vitest(3) + script('node check.js') },
+      'npm test: unknown (result-shared) 3/0',
+    ],
+    [
+      'cat last-run.log; npm test 2>&1 | tail -9',
+      0,
+      { output: vitest(3) + script('node check.js') + vitest(4) },
+      'npm test: pass (exit-hidden) 4/0',
+    ],
+    // That line is not there, so the script printed more than these sixteen.
+    [
+      'npm test 2>&1 | tail -16; cat last-run.log',
+      0,
+      { output: PAGE + vitest(3) + vitest(2) },
+      'npm test: pass (exit-hidden) 3/0',
+    ],
+    [
+      'npm test --silent 2>&1 | tail -16; cat last-run.log',
+      0,
+      { output: PAGE + vitest(3) },
+      'npm test --silent: unknown (result-shared) 3/0',
+    ],
+  ],
+  [
     'B3: a script may have printed each of the results, so a failure above its last one is a doubt',
     [
       'cat notes.md; npm test 2>&1 | tail -40; ls',

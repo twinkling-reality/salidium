@@ -38,10 +38,35 @@ const tellerIn = (command: string, taken?: Record<string, Teller>) => questionOf
 
 describe('a step that shows a text which was written before', () => {
   it.each([
+    'cat <<< "12 passed"',
+    'jq -r .text report.json',
+    'git show HEAD:notes.md',
+    'git show --stat',
+    'git --no-pager log -3',
+    'git log --stat',
+    'git log --oneline -p',
+    'git diff',
+    'git -C api diff HEAD~1 -- docs',
+    'git stash show -p',
+    'git grep -h passed',
+    'diff -u a.txt b.txt',
+    'python3 -c "print(open(\'old.log\').read())"',
+    'python3 - <<\'E\'\nfrom pathlib import Path\nprint(Path("a.md").read_text())\nE',
+    "node -e \"console.log(require('fs').readFileSync('old.log', 'utf8'))\"",
+    'node -p "require(\'./report.json\').text"',
+    "cat > /tmp/a.py <<'E'\nprint(open('old.log').read())\nE\npython3 /tmp/a.py",
+    'cat src/a.ts README.md',
+    'cat .env.example a.patch Makefile',
+    'head -20 tests/test_a.py',
+    'grep passed src/*.ts',
+  ])('%s', (command) => {
+    expect(tellerIn(command)).toBe('text');
+  });
+
+  it.each([
     'cat old.log',
     'cat run.log old.log',
     'cat < old.log',
-    'cat <<< "12 passed"',
     'head -5 old.log',
     'tail -n 20 old.log',
     'tail -n +5 old.log',
@@ -53,7 +78,6 @@ describe('a step that shows a text which was written before', () => {
     'sed -n -e 1,5p old.log',
     "awk -F , '{print $1}' old.log",
     'gawk 1 old.log',
-    'jq -r .text report.json',
     'tr a b < old.log',
     'grep passed old.log',
     'grep -A 3 -e passed old.log',
@@ -61,33 +85,20 @@ describe('a step that shows a text which was written before', () => {
     'grep -rh passed logs',
     'rg passed old.log',
     'paste old.log new.log',
-    'git show HEAD:notes.md',
-    'git show --stat',
-    'git --no-pager log -3',
-    'git log --stat',
-    'git log --oneline -p',
-    'git diff',
-    'git -C api diff HEAD~1 -- docs',
-    'git stash show -p',
-    'git grep -h passed',
     'curl -s https://a.b/c',
     'gh run view 12 --log',
     'docker logs web',
     'kubectl logs web',
     'ssh host cat a.log',
-    'diff -u a.txt b.txt',
     "find . -name '*.log' -exec cat {} +",
     'ls *.log | xargs cat',
     'command cat old.log',
     'time cat old.log',
     'heroku logs -n 200',
-    'python3 -c "print(open(\'old.log\').read())"',
-    'python3 - <<\'E\'\nfrom pathlib import Path\nprint(Path("a.md").read_text())\nE',
-    "node -e \"console.log(require('fs').readFileSync('old.log', 'utf8'))\"",
-    'node -p "require(\'./report.json\').text"',
-    "cat > /tmp/a.py <<'E'\nprint(open('old.log').read())\nE\npython3 /tmp/a.py",
-  ])('%s', (command) => {
-    expect(tellerIn(command)).toBe('text');
+    'cat src/a.ts last-run.txt',
+    'cat out/*',
+  ])('it may be what a run printed: %s', (command) => {
+    expect(tellerIn(command)).toBe('record');
   });
 
   // biome-ignore lint/suspicious/noTemplateCurlyInString: a variable of the shell is the subject.
