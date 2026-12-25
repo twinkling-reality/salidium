@@ -1037,13 +1037,16 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
         ...(exit && !runs.length ? [{ text: s(`exit code ${exit}`) }] : []),
       ];
     },
-    /** How a step ended, when it did not simply end. */
-    how: ({ how }: WayStep, working: boolean) =>
+    /**
+     * How a step ended, when it did not simply end. Of a command that is no check the exit code says
+     * it, because a search without a hit has one too.
+     */
+    how: ({ how, exit, runs }: WayStep, working: boolean) =>
       maybe(
         {
           done: undefined,
           unknown: undefined,
-          failed: 'failed',
+          failed: exit && !runs.length ? undefined : 'failed',
           refused: 'not permitted',
           'not-applied': 'not applied',
           open: working ? 'running' : 'no completion recorded',

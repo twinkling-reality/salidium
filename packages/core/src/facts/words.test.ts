@@ -4,6 +4,7 @@ import type {
   PageTurn,
   Run,
   SessionPage,
+  ShortRun,
   WayEntry,
   WaySaid,
   WayStep,
@@ -702,7 +703,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
     blind: Array(4).fill('failed'),
     whichFailed: ['failed', 'failed'],
     odd: 'failed',
-    long: ['not permitted', 'not applied', 'failed'],
+    long: ['not permitted', 'not applied'],
     requests: 'failed',
   },
   helper: { long: ['Subagent: Find every use of the old client', 'Subagent'] },
@@ -819,6 +820,19 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   },
   copyText: { failed: 'Output of the entire command, as far as it was recorded:' },
 };
+
+it('calls a step failed only when it is a check, or gave an error in the place of an exit code', () => {
+  const step = { how: 'failed', runs: [] as ShortRun[] } as WayStep;
+  const run: ShortRun = { check: 'npm test', command: 'npm test', at: '', end: 'failed' };
+  const how = (more: Partial<WayStep>) => say.how({ ...step, ...more }, false);
+  expect([
+    how({ exit: 1 }),
+    how({}),
+    how({ exit: 1, runs: [run] }),
+    how({ exit: 1, runs: [{ ...run, end: 'passed', broke: 'command' }] }),
+  ]).toEqual([undefined, 'failed', 'failed', 'failed']);
+  expect(say.seen({ ...step, files: 0, exit: 1 }).map(({ text }) => text)).toEqual(['exit code 1']);
+});
 
 /** With an ordinary space between a number and its word. */
 const plain = (text: string) => text.replaceAll('\u00a0', ' ');
