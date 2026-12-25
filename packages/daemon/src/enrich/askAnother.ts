@@ -285,9 +285,7 @@ export function notOffered(
   if (!recorded) return 'no-file';
   if (!folder || !lookAt(folder)?.isDirectory()) return 'no-folder';
   if (isWide(folder, computer)) return 'wide-folder';
-  // The shape of the page does not name this reason yet.
-  if ([folder, computer.home].some((path) => HELD_BACK.test(realPath(path))))
-    return 'held-back' as NotOffered;
+  if ([folder, computer.home].some((path) => HELD_BACK.test(realPath(path)))) return 'held-back';
   const program = askProgram(computer.environment, folder);
   const mark = program && fileMark(program);
   if (!mark) return 'no-program';
