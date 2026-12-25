@@ -169,7 +169,7 @@ export const START_PAGES: RawPage[] = [
           ["History, with its filter and the count of new entries", "Activity. It has no filter. Search all sessions finds words inside a session."],
           ["Rewind", "Gone. The page always shows the present state. Earlier requests holds each request with the answer it got."],
           ["Personalize terms", "Gone. Words that not everybody knows are explained under the answer. Delete saved terms in Settings, Models, removes the terms you saved."],
-          ["Customize, for your own colors and spacing in the drawings", "Gone. Settings, Appearance has light and dark, the theme, the colors and the density."],
+          ["Customize, for your own colors and spacing in the drawings", "Gone. Settings, Appearance has light, dark and higher contrast. The theme, the colors and the density there are for the Explorer."],
           ["Export and Delete Session in the toolbar", "Save as a file and Delete this session, both under More."],
           ["Project Map in the toolbar", "Project map, under More."],
           ["Models & Usage and Ingest & Storage in the toolbar", "The tabs Models and Storage in Settings."],

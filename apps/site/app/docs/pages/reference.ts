@@ -87,11 +87,12 @@ export const REFERENCE_PAGES: RawPage[] = [
       table(
         ["Tab", "What it holds"],
         [
-          ["Appearance", "Light or dark, the theme, also with higher contrast, the colors, the density and the single-key shortcuts. Saved in this browser."],
+          ["Appearance", "Light or dark, higher contrast and the single-key shortcuts. The theme, the colors and the density are for the Explorer. They do not change the list or the page of a session. Saved in this browser."],
           ["Models", "The coding model and its tokens, without prices, and who writes explanations and when. See [Explanations](/docs/explanations)."],
           ["Storage", "What is collected, how much space it takes, how long it is kept, alerts and gaps."],
         ],
       ),
+      p("For larger text, use the zoom or the font size of your browser."),
       h("Storage"),
       terms([
         ["Overview", "Whether Salidium collects, what waits to be read, and the size of the store."],

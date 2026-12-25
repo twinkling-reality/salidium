@@ -314,9 +314,13 @@ failure** copies a failed check with its output, ready to paste.
   no records of the agent's program. Its field names are those of version 0.9.0, such as `verdict`.
 - **Delete this session**. See [Deleting what Salidium recorded](#deleting-what-salidium-recorded).
 
-**Settings** has three tabs. **Appearance** holds light and dark, the theme with **Higher contrast**,
-the colors, the density and the keyboard. **Models** holds the explanations and the token counts.
-**Storage** holds what the menu bar calls **Ingest & Storage**. Appearance is saved in your browser.
+**Settings** has three tabs:
+
+- **Appearance** holds light and dark, **Higher contrast** and the keyboard. The theme, the colors and the
+  density are for the Explorer. They do not change the list or the page of a session. All of it is saved
+  in your browser. For larger text, use the zoom or the font size of your browser.
+- **Models** holds the explanations and the token counts.
+- **Storage** holds what the menu bar calls **Ingest & Storage**.
 
 ### Keys
 
