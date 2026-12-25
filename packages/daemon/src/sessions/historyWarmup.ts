@@ -32,7 +32,7 @@ export interface HistoryWarmupOptions {
   makeLiveRow?: (sessionId: string) => void;
   /** The record of a session cannot be read. */
   onUnreadable?: (sessionId: string) => void;
-  /** Collection pause or maintenance: no work until it ends. */
+  /** Maintenance, or the first reading after the start: no work until it ends. */
   isPaused: () => boolean;
   /** Events replayed between yields to the event loop, and the time one slice may take. */
   sliceEvents?: number;

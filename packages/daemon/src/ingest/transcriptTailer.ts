@@ -253,7 +253,8 @@ export class TranscriptTailer {
     if (existing) return;
     const t = setTimeout(() => {
       this.pokeTimers.delete(path);
-      // A timer is a turn of its own, so a few new lines are read and kept without a pause.
+      // A turn of its own, so a few new lines are read and kept without a pause. Only files that are
+      // reported in the same moment share one.
       this.heldSince = performance.now();
       void this.readNow(path);
     }, delayMs);
