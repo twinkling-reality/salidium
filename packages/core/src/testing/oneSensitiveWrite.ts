@@ -69,6 +69,15 @@ export function oneSensitiveWrite(seed: number, bodies: readonly Body[]): OneWri
       () => `put() { echo "$1" >> ${to}; }\nput "ROUTE=${a}"`,
       () => `jq -n '{"route": "${a}"}' > credentials.json`,
       () => `if ! grep -q ROUTE ${to}; then echo "ROUTE=${a}" >> ${to}; fi`,
+      () => `tee -a ${to} <<< "ROUTE=${a}"`,
+      () => `mytool --set "ROUTE=${a}" --quiet > ${to}`,
+      () => `ROUTE="${a}"\ncat > ${to} <<${end}\nROUTE=$ROUTE\n${end}`,
+      () => `sh -c 'echo "$1" >> .env' _ "ROUTE=${a}"`,
+      () => `awk -v r="${a}" '/^ROUTE=/ {print "ROUTE=" r; next} {print}' .env.example > ${to}`,
+      () =>
+        `node <<'${end}'\nconst fs = require('node:fs');\nconst lines = ['ROUTE=${a}', 'PLACE=${value()}'];\nfs.writeFileSync('.env', lines.join('\\n'));\n${end}`,
+      () =>
+        `python3 - <<'${end}'\nfrom pathlib import Path\nvalues = {"ROUTE": "${a}", "PLACE": "${value()}"}\nwith Path(".env").open("a") as f:\n    for name, one in values.items():\n        f.write(f"{name}={one}\\n")\n${end}`,
     ])();
   };
 
@@ -107,6 +116,11 @@ export function oneSensitiveWrite(seed: number, bodies: readonly Body[]): OneWri
       () => `ssh box <<'${end}'\ncd /srv/app\necho "it = up" > state.txt\n${end}`,
       () => 'cp .env.example .env',
       () => 'grep -n "ROUTE=" .env',
+      () => `grep -v "^OLD_FLAG=" .env > .env.tmp && mv .env.tmp .env`,
+      () => `awk '!/^OLD_FLAG=/' .env > .env.tmp && mv .env.tmp .env`,
+      () => `sed -i '/^OLD_FLAG=/d' .env`,
+      () =>
+        `python3 - <<'${end}'\ntext = open('.gitignore').read()\nfor line in ['.env', 'node_modules']:\n    if line not in text:\n        text += line + '\\n'\nopen('.gitignore', 'w').write(text + '# made here')\n${end}`,
       () => 'npm test 2>&1 | tail -20',
       () => 'cat .env.example',
       () => 'mkdir -p dist',
