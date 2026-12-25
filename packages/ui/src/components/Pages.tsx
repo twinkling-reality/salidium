@@ -2,6 +2,8 @@ import { type ComponentProps, useEffect, useMemo, useState } from 'react';
 import type { NextPages } from '../App.tsx';
 import { PageClient } from '../api/pageClient.ts';
 import { useAppStore } from '../store/appStore.ts';
+import { Explorer } from './explorer/Explorer.tsx';
+import { isExplorer } from './explorer/place.ts';
 import { RawDrawer } from './RawDrawer.tsx';
 import { SettingsSheet } from './SettingsSheet.tsx';
 import { AroundPages, type Notice, useEscape } from './session/parts.tsx';
@@ -78,6 +80,7 @@ function Sessions({ hash, now, replace }: ComponentProps<NextPages['Page']>) {
 function Pages({ hash, now, replace }: ComponentProps<NextPages['Page']>) {
   useFollowedSessions();
   const api = useAppStore((s) => s.api);
+  const paired = useAppStore((s) => s.authRealm === 'companion-readonly');
   /** It stays for the page on which it came up, and goes with the next one. */
   const [notice, setNotice] = useState<Notice & { at: string }>();
   useEffect(() => {
@@ -96,7 +99,11 @@ function Pages({ hash, now, replace }: ComponentProps<NextPages['Page']>) {
   if (!around) return null;
   return (
     <AroundPages value={around}>
-      <Sessions hash={hash} now={now} replace={replace} />
+      {isExplorer(hash) && !paired ? (
+        <Explorer now={now} />
+      ) : (
+        <Sessions hash={hash} now={now} replace={replace} />
+      )}
       <SettingsSheet />
       <RawDrawer />
       <Told notice={notice} close={() => setNotice(undefined)} />
