@@ -128,7 +128,7 @@ test('a session that is deleted while its page is open says so', async ({ page, 
 test('an address without a session leads back to the sessions', async ({ page, daemon }) => {
   await answerWith(page, daemon, [passed]);
   await openAddress(page, pageAddress(daemon, 'claude-code:nobody'));
-  await main(page).getByRole('button', { name: 'Back to sessions' }).click();
+  await main(page).getByRole('button', { name: LABELS.sessions, exact: true }).click();
   await expect(page.getByRole('link', { name: passed.page.first })).toBeVisible();
   expect(new URL(page.url()).hash).toBe('#/');
 });
@@ -419,7 +419,7 @@ test('the project map and the settings open over the page, and Esc closes only t
   await answerWith(page, daemon, [passed]);
   await openAddress(page, pageAddress(daemon, passed.page.id));
   await expect(main(page)).toContainText(say.recorded(passed.page));
-  const sheet = page.locator('.studio-sheet');
+  const sheet = page.locator('.sp-panel');
   for (const name of [LABELS.map, LABELS.settings]) {
     await press(page, LABELS.more).press('Enter');
     await page.getByRole('menuitem', { name }).press('Enter');
