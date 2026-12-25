@@ -78,14 +78,14 @@ describe('a number that was changed in a test', () => {
       runs: [run('npm test', 0)],
       after: [nothing],
       numbers: [{ path: 'test/edi.test.js', before: 'is(1353)', now: 'is(1352)' }],
-      started: [{ label: 'npx tsc --watch', at: first.at }],
+      started: [{ label: 'npm start', at: first.at }],
       others: [{ path: 'src/a.ts', session: 'other', name: 'Another', at: first.at, tree: 'same' }],
       cut: 1,
     });
     const at = [
       'npm test',
       'A number in a test file was changed',
-      'npx tsc --watch',
+      'npm start',
       'src/a.ts',
       '1 long command is recorded only in part.',
     ].map((line) => lines.indexOf(line));

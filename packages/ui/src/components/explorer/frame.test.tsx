@@ -60,7 +60,7 @@ describe('the way into the Explorer', () => {
     const first = await openPages('', []);
     expect(first.html()).toContain('first-run');
     await act(async () => first.findButtonByText(LABELS.more)?.dispatchClick());
-    expect(first.findButtonByText(LABELS.keys)).toBeDefined();
+    expect(first.findButtonByText(`${LABELS.keys}✓`)).toBeDefined();
     expect(first.findButtonByText(LABELS.explorer)).toBeUndefined();
     await first.unmount();
   });

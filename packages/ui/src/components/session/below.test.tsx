@@ -323,11 +323,11 @@ describe('changed files', () => {
     await shown.press('locales/*.json');
     const earlier = shown.place(placeOf.earlier);
     const ways = earlier?.findAll(
-      ({ tagName, textContent }) => tagName === 'BUTTON' && textContent.endsWith('.json locales'),
+      ({ tagName, textContent }) => tagName === 'BUTTON' && textContent.includes('.json locales'),
     );
     expect(ways?.map(({ textContent }) => textContent)).toEqual([
-      'de.json locales',
-      'fr.json locales',
+      `de.json locales, ${LABELS.toFile}`,
+      `fr.json locales, ${LABELS.toFile}`,
     ]);
   });
 
