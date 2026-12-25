@@ -14,6 +14,7 @@ import {
 } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { PAGE_TABLES_DDL } from './pageTables.ts';
 import {
   decodeCheckpointValue,
   decodeEventJsonValue,
@@ -449,11 +450,15 @@ function otherProcessRuns(pid: number): boolean {
  * An attempt that was called off before the swap has taken the store out of WAL mode, and so has a
  * tool that copied it. In any other mode a commit of the copy also has to lock the attached source,
  * which is being read, and SQLite refuses. The daemon opens every store this way.
+ *
+ * The tables of the page came without a new version of the store, so a store that only 0.9.0 has
+ * written to lacks them, and the copy would not have the same tables.
  */
-function useWriteAheadLog(path: string): void {
+function prepareSource(path: string): void {
   const db = new DatabaseSync(path);
   try {
-    db.exec('PRAGMA journal_mode = WAL');
+    db.exec('PRAGMA busy_timeout = 1000; PRAGMA journal_mode = WAL');
+    db.exec(PAGE_TABLES_DDL);
   } finally {
     db.close();
   }
@@ -508,7 +513,7 @@ export function optimizeStoreLayout(
     throw new Error(
       `storage optimization needs ${requiredFreeBytes} free bytes; ${availableBytes} are available`,
     );
-  useWriteAheadLog(path);
+  prepareSource(path);
 
   const suffix = `${process.pid}-${Date.now()}`;
   const targetPath = `${path}.optimizing-${suffix}`;

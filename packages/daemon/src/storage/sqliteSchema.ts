@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { ProviderIdSchema, SessionSummarySchema, StoredEventWireSchema } from '@salidium/protocol';
+import { PAGE_TABLES_DDL } from './pageTables.ts';
 import type { SourceCursor } from './salidiumStore.ts';
 import {
   canonicalizeTimestamp,
@@ -166,7 +167,7 @@ CREATE TABLE IF NOT EXISTS usage_rollups (
   cache_read_tokens INTEGER NOT NULL DEFAULT 0,
   cache_write_tokens INTEGER NOT NULL DEFAULT 0
 );
-`;
+${PAGE_TABLES_DDL}`;
 
 /**
  * Schema 6 is deliberately separate from the local evidence DDL. Existing stores create these
