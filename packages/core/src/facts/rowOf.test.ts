@@ -14,7 +14,7 @@ describe('the group of a row', () => {
       waiting: ['permission', 'question', 'waitsAgain'],
       holds: ['questions'],
       unanswered: ['stopped', 'error', 'silent'],
-      red: ['failed'],
+      red: ['failed', 'whichFailed'],
       behindRun: ['changedAfter', 'long'],
       atWork: ['atWork', 'atWorkLater', 'newRequest'],
       blank: ['blank'],

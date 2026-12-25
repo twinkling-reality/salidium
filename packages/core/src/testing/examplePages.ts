@@ -137,13 +137,14 @@ const run = (
 ): Run => ({ check, command: check, at: at(moment), end, after: 0, late: 0, ...more });
 
 /** The same run as it stands in a row, at a step and at an earlier request. */
-function short({ check, command, at, end, counts, why, since }: Run): ShortRun {
+function short({ check, command, at, end, counts, among, why, since }: Run): ShortRun {
   return {
     check,
     command,
     at,
     end,
     ...(counts ? { counts } : {}),
+    ...(among ? { among } : {}),
     ...(why ? { why } : {}),
     ...(since ? { since } : {}),
   };
@@ -736,6 +737,7 @@ const question: Sketch = {
     for: 'answer',
     since: at('15:33'),
     words: 'Should a refund keep the number of the invoice or get its own?',
+    more: 2,
   },
   turns: [
     {
@@ -750,6 +752,7 @@ const question: Sketch = {
       for: 'answer',
       since: at('15:33'),
       words: 'Should a refund keep the number of the invoice or get its own?',
+      more: 2,
     },
   },
 };
@@ -1119,6 +1122,48 @@ const blind: Sketch = {
   },
 };
 
+const oneFailed = run('npm run lint', '10:41', 'failed', {
+  command: 'npm run lint && npm run typecheck && npm test',
+  among: ['npm run typecheck', 'npm test'],
+  step: 'which-1',
+});
+const noBuild = unknownRun('vitest', '10:44', 'missing', {
+  command: 'npm run build && npx vitest run',
+  step: 'which-2',
+});
+const whichFailed: Sketch = {
+  shows: 'One of three checks in a command failed, and the record does not say which.',
+  id: 'which-failed',
+  project: 'tidepool',
+  span: ['10:40', '10:46'],
+  turns: [
+    {
+      at: at('10:40'),
+      asked: 'Is the branch ready to merge?',
+      answer: { at: at('10:46'), text: 'No. The checks stop, and the build tool is missing here.' },
+      did: { runs: [short(oneFailed), short(noBuild)] },
+      way: [
+        step(
+          'which-1',
+          '10:41',
+          'Run all checks',
+          { command: oneFailed.command },
+          { how: 'failed', exit: 1, runs: [short(oneFailed)] },
+        ),
+        step(
+          'which-2',
+          '10:44',
+          'Build, then run the tests',
+          { command: noBuild.command },
+          { how: 'failed', exit: 127, runs: [short(noBuild)] },
+        ),
+      ],
+    },
+  ],
+  facts: { runs: [oneFailed, noBuild] },
+  row: { first: 'Is the branch ready to merge?', run: short(oneFailed), more: 1 },
+};
+
 const oddRuns = [
   run('npm test', '09:03', 'passed', {
     counts: { passed: 120, skipped: 2 },
@@ -1264,7 +1309,7 @@ const noCheck: Sketch = {
     },
   },
   files: { list: [file('rename.rb', '22 10:12', [38, 0], { step: 'photo-1', made: true })] },
-  ask: { can: 'copy', because: 'wide-folder', file: `${HOME}/.claude/projects/photos/a.jsonl` },
+  ask: { can: 'copy', because: 'no-lock', file: `${HOME}/.claude/projects/photos/a.jsonl` },
   row: { first: 'Write a script that names the photos after the day on which they were taken.' },
 };
 
@@ -1788,7 +1833,7 @@ const askFailed: Sketch = {
   ...passed,
   shows: 'The other agent gave no answer. It can be asked again.',
   id: 'ask-failed',
-  ask: { can: 'start', state: 'failed', since: at('15:50') },
+  ask: { can: 'start', state: 'failed', since: at('15:50'), failed: 'time' },
 };
 const paired: Sketch = {
   ...passed,
@@ -1815,6 +1860,7 @@ export const examplePages = {
   silent: example(silent),
   blank: example(blank),
   blind: example(blind),
+  whichFailed: example(whichFailed),
   odd: example(odd),
   trial: example(trial),
   noCheck: example(noCheck),
@@ -1880,13 +1926,20 @@ export const exampleFound: Record<'some' | 'none', Found> = {
         id: 'claude-code:example-numbers',
         in: 'request',
         text: 'Keep all prices in whole cents instead of floats.',
+        title: 'Keep all prices in whole cents instead of floats.',
+        project: 'parcel',
+        last: at('23 11:44'),
       },
       {
         id: 'claude-code:example-talk',
         in: 'answer',
         text: 'I would round half cents to the even cent.',
+        title: 'Explain how half cents are rounded.',
+        project: 'ledger',
+        last: at('23 17:04'),
       },
     ],
+    next: 'claude-code:example-talk',
     part: 1,
     waiting: 12,
   },

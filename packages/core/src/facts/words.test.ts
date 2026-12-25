@@ -7,6 +7,7 @@ import type {
   WayEntry,
   WaySaid,
   WayStep,
+  Words,
 } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
 import { type ExampleName, type ExamplePage, examplePages } from '../testing/examplePages.ts';
@@ -20,6 +21,10 @@ type Said = string | undefined;
 type Place = (example: ExamplePage) => Said[];
 
 const shown = (page: SessionPage) => page.turns.at(-1)?.at;
+const words = ({ turns }: SessionPage): Words[] =>
+  turns.flatMap(({ asked, added, answer, later, spoke }) =>
+    [asked, ...added, answer, ...later, spoke].filter((one) => one !== undefined),
+  );
 const page =
   (f: (page: SessionPage) => Said | Said[]): Place =>
   (example) =>
@@ -62,9 +67,12 @@ const places = {
   agent: page(say.agent),
   lastRun: page((x) => say.lastRun(x.facts)),
   result: runs(say.result),
+  among: runs(say.among),
   sum: runs(say.sum),
   partly: runs(say.partly),
+  part: runs(say.part),
   broke: runs(say.broke),
+  conflict: runs(say.conflict),
   place: runs(say.place),
   why: runs((run, x) => say.why(x, run)),
   whyShort: steps((step, x) =>
@@ -75,6 +83,7 @@ const places = {
   output: runs(say.output),
   tried: page((x) => x.facts.apart.map((one) => say.tried(one, shown(x)))),
   none: page((x) => say.none(x.facts)),
+  claim: page((x) => say.claim(x.facts)),
   cutOff: page((x) => say.cutOff(x.facts)),
   started: page((x) => x.facts.started.map((one) => say.started(x, one))),
   after: later(say.after),
@@ -97,7 +106,7 @@ const places = {
   files: page((x) => say.files(x.files.sum)),
   noFiles: page(say.noFiles),
   lines: page((x) => say.lines(x.files.sum, true)),
-  maybe: page((x) => say.maybe(x.files.wrote)),
+  maybe: page((x) => say.maybe(x.files)),
   branch: page(say.branch),
   commits: page(say.commits),
   commit: turns((_page, turn) => turn.did.commits.map((one) => say.commit(one, turn.at))),
@@ -118,16 +127,25 @@ const places = {
   ),
   late: files(say.late),
   earlier: page((x) => say.earlier(x.files.list)),
+  yours: files(say.yours),
+  outside: page((x) => say.outside(x.files)),
+  withheld: page((x) =>
+    [...x.files.list, ...x.facts.runs.flatMap((run) => run.printed ?? [])].map(say.withheld),
+  ),
+  gap: page((x) => words(x).flatMap((one) => (one.gap ? say.gap(one.gap) : undefined))),
+  left: page((x) => words(x).map(say.left)),
   noLines: files(say.noLines),
   lastOf: files(say.lastOf),
   way: page(say.way),
   whose: page(say.whose),
   above: entries((entry, turn) => (entry.is === 'said' ? say.above(turn, entry) : undefined)),
   seen: steps((step) => say.seen(step).map((one) => one.text)),
+  how: steps((step, x) => say.how(step, x.state === 'works')),
   helper: entries((entry) => (entry.is === 'helper' ? say.helper(entry) : undefined)),
   noReport: entries((entry) => (entry.is === 'helper' ? say.noReport(entry) : undefined)),
   cutReport: entries((entry) => (entry.is === 'helper' ? say.cutReport(entry) : undefined)),
   printed: steps(say.printed),
+  writing: page(say.writing),
   explained: page(say.explained),
   dropped: page(say.dropped),
   chosen: page(say.chosen),
@@ -166,8 +184,16 @@ const WITHOUT_A_PLACE: Array<keyof Say> = [
   'putAway',
   'notCopied',
   'found',
+  'unsearched',
+  'busy',
+  'newest',
+  'reading',
+  'asksNow',
+  'offline',
+  'deleted',
 ];
 
+const names = Object.keys(examplePages) as ExampleName[];
 type On = Partial<Record<ExampleName, string | string[]>>;
 /** `not`: it stands on every example but these, and `on` writes only a few of them out. */
 const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }> = {
@@ -191,19 +217,19 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   },
   addedLater: { spokeLater: 'The agent added at 13:21' },
   waits: {
-    permission: 'The agent waits for your permission, since 15:52',
-    question: 'The agent asks you, since 15:33',
-    waitsAgain: 'The agent waits for you, since 15:11',
+    permission: 'The agent has been waiting for your permission since 15:52',
+    question: 'The agent has been waiting for your answer since 15:33',
+    waitsAgain: 'The agent has been waiting for your input since 15:11',
   },
   there: {
-    permission: 'Answer it in Claude Code.',
-    question: 'Answer it in Claude Code.',
-    waitsAgain: 'Answer it in Claude Code.',
+    permission: 'Respond in Claude Code.',
+    question: 'Respond in Claude Code.',
+    waitsAgain: 'Respond in Claude Code.',
   },
   works: {
-    atWork: 'The agent is at work. The last entry is from 15:57.',
-    atWorkLater: 'The agent is at work. The last entry is from 15:59.',
-    newRequest: 'The agent is at work. The last entry is from 15:58.',
+    atWork: 'The agent is working. The last recorded activity was at 15:57.',
+    atWorkLater: 'The agent is working. The last recorded activity was at 15:59.',
+    newRequest: 'The agent is working. The last recorded activity was at 15:58.',
   },
   silent: {
     stopped: 'No answer is recorded.',
@@ -214,9 +240,9 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   },
   ended: {
     stopped: 'You stopped the agent at 12:14.',
-    error: 'It ended with an error at 12:32.',
-    silent: 'The last entry is from 12:04.',
-    blank: 'The last entry is from 22 December, 08:00.',
+    error: 'The agent stopped with an error at 12:32.',
+    silent: 'The last recorded activity was at 12:04.',
+    blank: 'The last recorded activity was on 22 December, 08:00.',
     // The last entry of the session says nothing about an earlier request.
     requests: 'You stopped the agent at 15:52.',
   },
@@ -287,69 +313,84 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
       withheld: 'no result recorded',
     },
   },
-  sum: { odd: 'The numbers of 3 runs, added up.' },
-  partly: { odd: 'Only a part of the printed text is recorded.' },
-  broke: { odd: 'The command itself ended with an error.' },
+  among: {
+    whichFailed:
+      'One of these checks failed: npm run lint, npm run typecheck and npm test. The record does not show which one.',
+  },
+  part: { odd: 'This run covered only a part of the tests.' },
+  conflict: { odd: 'The records of this run contradict each other.' },
+  sum: { odd: 'Combined numbers of 3 runs.' },
+  partly: { odd: 'The recorded output is incomplete, so these numbers are not the final result.' },
+  broke: { odd: 'The command itself exited with an error.' },
   place: {
     odd: [
-      'In the folder “tools”.',
-      'In which folder is not recorded.',
-      'In another folder, “gateway”.',
+      'Run in the folder “tools”.',
+      'The folder in which it ran is not recorded.',
+      'Run in another folder, “gateway”.',
     ],
   },
   why: {
+    whichFailed:
+      'A program that the command needs was not found. The result of the check is not known.',
     blind: [
-      'Salidium could not read the result of this one run, npm test at 08:44. The result above is known.',
-      'It found no tests to run.',
-      'It ran out of time.',
-      'It was cut off before its end.',
-      'It did not start. There is no such script or program.',
-      'Salidium could not read the result.',
+      'Salidium could not determine the result of this run, npm test at 08:44. The result above is not affected.',
+      'No tests ran.',
+      'The run exceeded its time limit.',
+      'The run was interrupted before it finished.',
+      'The check did not start. Its script or program was not found.',
+      'The output was not kept, because the command read a file that can hold credentials.',
     ],
-    odd: 'Salidium could not read the result of this one run, go test ./... at 08:53. The results above are known.',
-    withheld: 'Salidium could not read the result.',
+    odd: 'Salidium could not determine the result of this run, go test ./... at 08:53. The results above are not affected.',
+    withheld: 'The output was not kept, because the command read a file that can hold credentials.',
   },
   whyShort: {
+    whichFailed:
+      'A program that the command needs was not found. The result of the check is not known.',
     atWork: 'Running since 15:57.',
-    silent: 'Started at 12:04. No end is recorded.',
+    silent: 'Started at 12:04. No completion is recorded.',
     blind: [
-      'Salidium could not read the result.',
-      'It did not start. There is no such script or program.',
-      'It was cut off before its end.',
-      'It ran out of time.',
-      'It found no tests to run.',
-      'Salidium could not read the result.',
+      'The output was not kept, because the command read a file that can hold credentials.',
+      'The check did not start. Its script or program was not found.',
+      'The run was interrupted before it finished.',
+      'The run exceeded its time limit.',
+      'No tests ran.',
+      'Salidium could not determine the result.',
     ],
-    odd: 'Salidium could not read the result.',
-    withheld: 'Salidium could not read the result.',
+    odd: 'Salidium could not determine the result.',
+    withheld: 'The output was not kept, because the command read a file that can hold credentials.',
   },
   again: {
-    blind: 'The same check ran 2 more times, the last time at 08:40. It ran out of time.',
+    blind:
+      'The same check ran 2 more times, most recently at 08:40. The run exceeded its time limit.',
   },
-  reason: { failed: 'printed at 10:23' },
-  output: { failed: 'What the whole command printed' },
+  reason: { failed: 'from the output at 10:23' },
+  output: { failed: 'Output of the entire command' },
   tried: {
     trial: [
-      'A trial at 09:20 in src/size.ts, made on purpose and taken back. With “Math.floor” in place of “Math.round”: 9 passed, 2 failed.',
-      'npm test ran at 09:24 while changes were put aside with git stash: 11 passed.',
+      'Temporary change at 09:20 in src/size.ts, reverted afterwards. With “Math.floor” instead of “Math.round”: 9 passed, 2 failed.',
+      'npm test ran at 09:24 while the changes were stashed (git stash): 11 passed.',
     ],
   },
   none: {
-    talk: 'No command and no change is recorded.',
-    error: 'No command and no change is recorded.',
-    blank: 'No command and no change is recorded.',
-    questions: 'Salidium knows none of the recorded commands as a test or other check.',
-    permission: 'Salidium knows none of the recorded commands as a test or other check.',
-    noCheck: 'Salidium knows none of the recorded commands as a test or other check.',
-    question: 'No command is recorded.',
-    waitsAgain: 'No command is recorded.',
-    stopped: 'No command is recorded.',
-    openCode: 'No command is recorded.',
+    talk: 'No commands and no changes are recorded.',
+    error: 'No commands and no changes are recorded.',
+    blank: 'No commands and no changes are recorded.',
+    questions: 'Salidium recognizes none of the recorded commands as a test or other check.',
+    permission: 'Salidium recognizes none of the recorded commands as a test or other check.',
+    noCheck: 'Salidium recognizes none of the recorded commands as a test or other check.',
+    question: 'No commands are recorded.',
+    waitsAgain: 'No commands are recorded.',
+    stopped: 'No commands are recorded.',
+    openCode: 'No commands are recorded.',
   },
-  cutOff: { noCheck: 'Of 1 long command only the beginning is recorded.' },
+  claim: {
+    noCheck:
+      'The agent reports passing tests: “I tried it on the twelve sample photos, and all tests pass.” No passing run is recorded in this session.',
+  },
+  cutOff: { noCheck: '1 long command is recorded only in part.' },
   started: {
     atWork: 'Running since 15:57.',
-    silent: 'Started at 12:04. No end is recorded.',
+    silent: 'Started at 12:04. No completion is recorded.',
   },
   after: {
     changedAfter: 'Changed after this run',
@@ -359,22 +400,23 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   gone: { changedAfter: 'Deleted after this run' },
   perhaps: {
     changedAfter: [
-      'Named in a later command. Whether it changed is not recorded.',
-      'Named in commands. Whether it changed is not recorded.',
+      'Referenced by a later command. Whether it was changed is not recorded.',
+      'Referenced by commands. Whether it was changed is not recorded.',
     ],
   },
   wrote: {
-    changedAfter: ['Ran later, and may have changed files.', 'Ran, and may have changed files.'],
-    numbers: 'Ran, and may have changed files.',
+    changedAfter: ['Executed later and may have modified files.', 'May have modified files.'],
+    numbers: 'May have modified files.',
   },
   other: {
-    changedAfter: 'Changed later by another session in this folder, the last time at 11:40.',
-    questions: 'Changed later by another session in this folder, the last time at 16:40.',
+    changedAfter:
+      'Changed later by another session in this folder and in another working tree of this repository, most recently at 11:40.',
+    questions: 'Changed later by another session in this folder, most recently at 16:40.',
   },
   repeat: {
-    changedAfter: 'Copy the command, to run it again',
-    atWorkLater: 'Copy the command, to run it again',
-    long: 'Copy the command, to run it again',
+    changedAfter: 'Copy the command to run it again',
+    atWorkLater: 'Copy the command to run it again',
+    long: 'Copy the command to run it again',
   },
   held: Object.fromEntries(
     [
@@ -383,6 +425,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
       'newRequest',
       'spokeLater',
       'blind',
+      'whichFailed',
       'odd',
       'requests',
       'withheld',
@@ -390,7 +433,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
       'looking',
       'askFailed',
       'paired',
-    ].map((name) => [name, 'No later change is recorded in this session.']),
+    ].map((name) => [name, 'No later changes are recorded in this session.']),
   ),
   numbers: { numbers: 'A number in a test file was changed' },
   files: {
@@ -403,20 +446,20 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
       'silent',
       'blank',
       'blind',
+      'whichFailed',
       'odd',
       'trial',
     ],
     on: {
       passed: '2 files',
       failed: '1 file',
-      changedAfter: '4 files, 1 deleted, perhaps 1 more',
+      changedAfter: '4 files, 1 deleted, possibly 1 more',
     },
   },
   noFiles: Object.fromEntries(
-    ['permission', 'question', 'waitsAgain', 'silent', 'blind', 'odd', 'trial'].map((name) => [
-      name,
-      'No changed file is recorded.',
-    ]),
+    ['permission', 'question', 'waitsAgain', 'silent', 'blind', 'whichFailed', 'odd', 'trial'].map(
+      (name) => [name, 'No file changes are recorded.'],
+    ),
   ),
   lines: {
     not: [
@@ -428,6 +471,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
       'silent',
       'blank',
       'blind',
+      'whichFailed',
       'odd',
       'trial',
       'openCode',
@@ -436,8 +480,8 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
     on: { passed: '+6 −1 lines', changedAfter: '+4 −45 lines', questions: '+1 lines' },
   },
   maybe: {
-    changedAfter: '1 command may have changed more.',
-    numbers: '2 commands may have changed more.',
+    changedAfter: '1 command may have modified more files.',
+    numbers: 'At least 2 commands may have modified more files.',
   },
   branch: { not: ['openCode'], on: { passed: 'Branch main.' } },
   commits: {
@@ -450,6 +494,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
       'silent',
       'blank',
       'blind',
+      'whichFailed',
       'odd',
       'trial',
     ],
@@ -470,14 +515,17 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
     askFailed: 'Commit 4f2c1ab, 09:52.',
     paired: 'Commit 4f2c1ab, 09:52.',
   },
-  behind: { changedAfter: '3 files changed after it.', requests: '1 file changed after it.' },
-  pushed: { numbers: 'Pushed 11:43.' },
-  hole: { named: 'Not recorded: 24 December, 11:46 to 11:55. You had paused Salidium.' },
+  behind: {
+    changedAfter: '3 files changed after this commit.',
+    requests: '1 file changed after this commit.',
+  },
+  pushed: { numbers: 'Pushed at 11:43.' },
+  hole: { named: 'You paused recording: 24 December, 11:46 to 11:55.' },
   plan: {
     atWork:
-      'The agent ticked off 2 of its own 5 steps, not “Split the check”, “Split the writing” and “Run it once”.',
+      'The agent marked 2 of the 5 steps in its plan as complete. Not marked: “Split the check”, “Split the writing” and “Run it once”.',
     atWorkLater:
-      'The agent ticked off 2 of its own 5 steps, not “Split the check”, “Split the writing” and “Run it once”.',
+      'The agent marked 2 of the 5 steps in its plan as complete. Not marked: “Split the check”, “Split the writing” and “Run it once”.',
   },
   apart: {
     not: [
@@ -497,7 +545,8 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
       'paired',
     ],
     on: {
-      passed: 'Neither this page nor passed tests show if something you asked for is missing.',
+      passed:
+        'Neither the recorded facts nor passing tests establish whether your request was completed in full.',
     },
   },
   offer: {
@@ -516,44 +565,57 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
     ],
     on: {
       passed:
-        'Another agent looks in the files for each thing you asked for, and writes here what is missing or still open. In our trials it took less than a minute. It changes nothing. It can be wrong. It counts as your own use, like a question in a new chat.',
-      talk: 'No other agent can be started from here. Paste the question into a new chat in the folder “ledger”. The agent there looks in the files for each thing you asked for. It can be wrong. Take Opus or Sonnet: in our trials the small model Haiku made things up.',
+        'Another agent compares the files with each part of your request and reports here what is missing or still open. It only reads. In our trials it took less than a minute. Its answer can be wrong. Each question counts toward your own usage, like one in a new chat.',
+      talk: 'Claude Code was not found on this computer, so no other agent can be started from here. Paste the question into a new chat in the folder “ledger”. The agent there compares the files with each part of your request. Its answer can be wrong. Use Opus or Sonnet. In our trials the smaller model Haiku reported problems that did not exist.',
       openCode:
-        'Salidium knows no file of this conversation, so it cannot start another agent. Paste the question into a new chat in the folder “notes”. The agent there looks in the files for each thing you asked for. It can be wrong. Take a large model: in our trials a small one made things up.',
+        'Salidium can start another agent only for sessions of Claude Code. Paste the question into a new chat in the folder “notes”. The agent there compares the files with each part of your request. Its answer can be wrong. Use a large model. In our trials a small one reported problems that did not exist.',
     },
   },
-  looking: { looking: 'It is looking. This can take a minute or longer.' },
-  failure: { askFailed: 'No answer came.' },
+  looking: {
+    looking:
+      'The agent is comparing the files with your request. This can take a minute or longer.',
+  },
+  failure: { askFailed: 'No answer was received within the time limit.' },
   came: {
     heard: 'Another agent answered after 26 seconds, claude-opus-5',
     requests: 'Another agent answered after 31 seconds, claude-opus-5',
   },
   limit: {
     heard:
-      'One look by an agent that only read and ran nothing. It can be wrong. It can also miss something, even when it says that nothing is missing.',
+      'A single review by an agent that read files and ran nothing. It can be wrong, and it can overlook something even when it reports that nothing is missing.',
     requests:
-      'One look by an agent that only read and ran nothing. It can be wrong. It can also miss something, even when it says that nothing is missing.',
+      'A single review by an agent that read files and ran nothing. It can be wrong, and it can overlook something even when it reports that nothing is missing.',
   },
-  whole: { long: 'The whole request, 212 words' },
-  older: { requests: '2 older requests' },
-  answer: { newRequest: 'The whole answer, 43 words', requests: 'The whole answer, 26 words' },
+  whole: { long: 'Full request, 212 words' },
+  older: { requests: '2 earlier requests' },
+  answer: { newRequest: 'Full answer, 43 words', requests: 'Full answer, 26 words' },
   late: {
-    changedAfter: Array(3).fill('Changed after the last vitest'),
-    atWorkLater: 'Changed after the last npm test',
-    long: Array(24).fill('Changed after the last npm test'),
+    changedAfter: Array(3).fill('Changed after the last run of vitest'),
+    atWorkLater: 'Changed after the last run of npm test',
+    long: Array(24).fill('Changed after the last run of npm test'),
   },
-  earlier: { changedAfter: 'Changed before that', atWorkLater: 'Changed before that' },
+  earlier: { changedAfter: 'Changed before that run', atWorkLater: 'Changed before that run' },
+  yours: { numbers: 'You had edited this file before the agent changed it.' },
+  outside: { numbers: '3 files outside the project, 2 of them in temporary folders' },
+  withheld: { withheld: 'Not kept, because the file or the command can hold credentials.' },
+  gap: {
+    withheld: [
+      '21,480 characters are missing here in the record.',
+      '3,200 characters are missing here in the record.',
+    ],
+  },
+  left: { requests: ['Show 212 more characters', 'Show 640 more characters'] },
   noLines: {
-    changedAfter: 'lines not recorded',
-    spokeLater: 'lines not recorded',
-    stopped: 'lines not recorded',
-    noCheck: 'lines not recorded',
-    openCode: 'lines not recorded',
-    numbers: Array(5).fill('lines not recorded'),
-    long: Array(24).fill('lines not recorded'),
-    requests: 'lines not recorded',
-    withheld: 'lines not recorded',
-    named: 'lines not recorded',
+    changedAfter: 'changed lines not recorded',
+    spokeLater: 'changed lines not recorded',
+    stopped: 'changed lines not recorded',
+    noCheck: 'changed lines not recorded',
+    openCode: 'changed lines not recorded',
+    numbers: Array(5).fill('changed lines not recorded'),
+    long: Array(24).fill('changed lines not recorded'),
+    requests: 'changed lines not recorded',
+    withheld: 'changed lines not recorded',
+    named: 'changed lines not recorded',
   },
   lastOf: { changedAfter: 'The last of 3 changes' },
   way: {
@@ -563,32 +625,55 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   whose: {
     not: ['talk', 'error', 'blank'],
     on: {
-      passed: 'The sentences and the titles of the steps are the agent’s. The rest was recorded.',
+      passed:
+        'Comments and step titles are the agent’s own words. The rest was recorded by Salidium.',
     },
   },
   above: Object.fromEntries(
     ['permission', 'atWork', 'atWorkLater', 'stopped', 'silent'].map((name) => [
       name,
-      'The last words stand at the top of the page.',
+      'The agent’s last message is shown at the top of the page.',
     ]),
   ),
   seen: {
     not: ['talk', 'permission', 'question', 'waitsAgain', 'error', 'silent', 'blank'],
     on: { passed: ['1 file', '1 file', '48 passed', 'commit 4f2c1ab'] },
   },
-  helper: { long: ['Helper: Find every use of the old client', 'Helper'] },
+  how: {
+    failed: 'failed',
+    permission: 'no completion recorded',
+    atWork: 'running',
+    blind: Array(6).fill('failed'),
+    whichFailed: ['failed', 'failed'],
+    odd: 'failed',
+    long: ['not permitted', 'not applied', 'failed'],
+    requests: 'failed',
+  },
+  helper: { long: ['Subagent: Find every use of the old client', 'Subagent'] },
   noReport: { long: 'no report is recorded' },
   cutReport: { long: 'Only the beginning of this report is recorded.' },
   printed: {
     failed: 'the first 51 of 1,153 characters',
     long: 'the first 19 of 48,210 characters',
   },
+  writing: {
+    not: names.filter(
+      (name) =>
+        !['off', 'failed', 'writing', 'not-here'].includes(examplePages[name].page.written.state),
+    ),
+    on: {
+      passed: 'Generated explanations are turned off. You can turn them on in Settings.',
+      failed: 'The explanation could not be generated.',
+      atWork: 'An explanation is being generated.',
+      openCode: 'Explanations are generated only on the computer where Salidium runs.',
+    },
+  },
   explained: {
     changedAfter:
-      'Written later from this record by claude-haiku-5, 11:33, not by the agent that did the work. It can be wrong.',
+      'Generated from this record by claude-haiku-5 at 11:33, not by the agent that did the work. It can be wrong.',
   },
-  dropped: { changedAfter: 'A way that was given up' },
-  chosen: { changedAfter: 'What was done instead' },
+  dropped: { changedAfter: 'Abandoned approach' },
+  chosen: { changedAfter: 'Approach used instead' },
   words: {
     passed: 'commit',
     changedAfter: 'idempotency key',
@@ -600,42 +685,43 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
     paired: 'commit',
   },
   needs: {
-    permission: 'It asks for your permission:',
-    question: 'It asks:',
-    waitsAgain: 'It waits for you:',
+    permission: 'Permission request:',
+    question: 'Question:',
+    waitsAgain: 'Waiting for your input:',
   },
   rowEnded: {
     stopped: 'You stopped the agent at 12:14.',
-    error: 'It ended with an error at 12:32.',
-    silent: 'The last entry is from 12:04.',
+    error: 'The agent stopped with an error at 12:32.',
+    silent: 'The last recorded activity was at 12:04.',
     // The row shows its day, so the sentence does not repeat it.
-    blank: 'The last entry is from 08:00.',
+    blank: 'The last recorded activity was at 08:00.',
   },
   changedAfter: {
-    changedAfter: 'stripe.ts, charge.ts and 1 more changed after the last vitest',
-    atWorkLater: 'check.ts changed after the last npm test',
-    long: 'part-01.ts, part-02.ts and 322 more changed after the last npm test',
+    changedAfter: 'stripe.ts, charge.ts and 1 more changed after the last run of vitest',
+    atWorkLater: 'check.ts changed after the last run of npm test',
+    long: 'part-01.ts, part-02.ts and 322 more changed after the last run of npm test',
   },
-  latest: { newRequest: '2 requests, the last:', requests: '8 requests, the last:' },
+  latest: { newRequest: '2 requests, most recently:', requests: '8 requests, most recently:' },
   ends: {
-    talk: 'The answer ends with “Still open”, 2 points',
-    numbers: 'The answer ends with “Open points”, 1 point',
+    talk: 'The answer ends with “Still open” (2 points)',
+    numbers: 'The answer ends with “Open points” (1 point)',
   },
   open: {
     heard:
-      'Another agent: “I found nothing missing from what you asked for.” But it names 2 points.',
+      'Another agent: “I found nothing missing from what you asked for.” But it lists 2 points.',
   },
   fact: {
     not: [],
     on: {
       passed: '48 passed',
       failed: '41 passed, 1 failed',
-      talk: 'No command and no change is recorded.',
+      talk: 'No commands and no changes are recorded.',
       atWork: 'npm test: Running since 15:57.',
-      silent: 'npm run test:export: Started at 12:04. No end is recorded.',
-      withheld: 'npm run test:env: Salidium could not read the result.',
+      silent: 'npm run test:export: Started at 12:04. No completion is recorded.',
+      withheld:
+        'npm run test:env: The output was not kept, because the command read a file that can hold credentials.',
       trial:
-        'A trial at 09:20 in src/size.ts, made on purpose and taken back. With “Math.floor” in place of “Math.round”: 9 passed, 2 failed.',
+        'Temporary change at 09:20 in src/size.ts, reverted afterwards. With “Math.floor” instead of “Math.round”: 9 passed, 2 failed.',
     },
   },
   copyFailed: {
@@ -644,10 +730,9 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   copyTest: {
     failed: 'Failed: test_next_holiday\nAssertionError: the table ends on 2026-10-03',
   },
-  copyText: { failed: 'What the whole command printed, as far as it was recorded:' },
+  copyText: { failed: 'Output of the entire command, as far as it was recorded:' },
 };
 
-const names = Object.keys(examplePages) as ExampleName[];
 const spoken = (place: Place, name: ExampleName) =>
   place(examplePages[name]).flatMap((one) => (one ? [one.replaceAll('\u00a0', ' ')] : []));
 
@@ -716,25 +801,32 @@ describe('a run', () => {
   });
 
   it('says that several runs were added up also when nobody knows how many', () => {
-    expect(say.sum({ ...run, sum: 1 })).toBe('The numbers of several runs, added up.');
+    expect(say.sum({ ...run, sum: 1 })).toBe('Combined numbers of several runs.');
   });
 
   it('lists its notes in one order', () => {
-    const odd = examplePages.odd.page;
-    expect(odd.facts.runs.map((one) => say.notes(odd, one).length)).toEqual(
-      odd.facts.runs.map(
-        (one) =>
-          [one.sum, one.broke, one.where, one.why, one.end === 'unknown' && one.counts].filter(
-            Boolean,
-          ).length,
-      ),
-    );
+    const { page: odd } = examplePages.odd;
+    const all: Run = {
+      ...run,
+      end: 'unknown',
+      counts: { passed: 3 },
+      among: ['vitest'],
+      sum: 2,
+      part: true,
+      broke: true,
+      conflict: true,
+      where: { name: 'tools', inside: true },
+      why: 'empty',
+    };
+    const own = [say.among, say.sum, say.partly, say.part, say.broke, say.conflict, say.place];
+    expect(say.notes(odd, all)).toEqual([...own.map((note) => note(all)), say.why(odd, all)]);
+    expect(say.notes(passed, run)).toEqual([]);
   });
 
   it('counts one further try as once more', () => {
     const again = { times: 1, at: '2026-12-24T09:50:00.000Z', why: 'broken' as const };
     expect(say.again({ ...run, again }, turn.at)).toBe(
-      'The same check ran once more at 09:50. It was cut off before its end.',
+      'The same check ran once more at 09:50. The run was interrupted before it finished.',
     );
   });
 
@@ -754,7 +846,7 @@ describe('after a run', () => {
   it('says that nothing changed only when that is known, and nothing speaks against it', () => {
     expect(say.held(nothing)).toBeUndefined();
     const held: After = { ...nothing, held: 'record' };
-    expect(say.held(held)).toBe('No later change is recorded in this session.');
+    expect(say.held(held)).toBe('No later changes are recorded in this session.');
     for (const against of [
       { changed: [{ path: 'a.ts', at, kind: 'code' as const }] },
       { perhaps: ['a.ts'] },
@@ -776,7 +868,7 @@ describe('after a run', () => {
     expect(say.after(after, 3)).toBe('Changed after these runs');
     expect(say.gone(after, 3)).toBe('Deleted after these runs');
     expect(say.perhaps(['a.ts', 'b.ts'], true)).toBe(
-      'Named in a later command. Whether they changed is not recorded.',
+      'Referenced by a later command. Whether they were changed is not recorded.',
     );
   });
 
@@ -798,15 +890,16 @@ describe('what was done', () => {
     const one = { ...sum, files: 1, made: 1, gone: 0, perhaps: 0 };
     expect(say.files(one)).toBe('1 file, new');
     expect(say.files({ ...one, files: 5, made: 2, gone: 1, perhaps: 3 })).toBe(
-      '5 files, 2 new, 1 deleted, perhaps 3 more',
+      '5 files, 2 new, 1 deleted, possibly 3 more',
     );
-    expect(say.files({ ...one, files: 0, made: 0, perhaps: 2 })).toBe('perhaps 2 files');
+    expect(say.files({ ...one, files: 0, made: 0, perhaps: 2 })).toBe('possibly 2 files');
     expect(say.files({ ...one, files: 0, made: 0 })).toBeUndefined();
   });
 
   it('says that lines are missing in a number', () => {
-    expect(say.lines({ ...sum, least: true }, true)).toBe('+6 −1 lines, not all recorded');
-    expect(say.lines({ ...sum, least: true })).toBe('+6 −1, not all lines recorded');
+    expect(say.lines({ ...sum, least: true }, true)).toBe('at least +6 −1 lines');
+    expect(say.lines({ ...sum, least: true })).toBe('at least +6 −1');
+    expect(say.lines({ ...sum, added: 0 })).toBe('−1');
     expect(say.lines({ ...sum, added: 0, removed: 0 })).toBeUndefined();
   });
 
@@ -822,15 +915,15 @@ describe('what was done', () => {
   it('names three open steps of a plan and counts the others', () => {
     const plan = { done: 1, all: 7, open: ['a', 'b', 'c'] };
     expect(say.plan({ ...passed.facts, plan })).toBe(
-      'The agent ticked off 1 of its own 7 steps, not “a”, “b”, “c” and 3 more.',
+      'The agent marked 1 of the 7 steps in its plan as complete. Not marked: “a”, “b”, “c” and 3 more.',
     );
     expect(say.plan({ ...passed.facts, plan: { done: 1, all: 1, open: [] } })).toBe(
-      'The agent ticked off 1 of its own 1 step.',
+      'The agent marked 1 of the 1 step in its plan as complete.',
     );
   });
 
   it('puts files of one command together from four on', () => {
-    expect([say.batch(3), say.batch(4)]).toEqual([undefined, '4 files, by one command']);
+    expect([say.batch(3), say.batch(4)]).toEqual([undefined, '4 files, changed by one command']);
   });
 
   it('keeps the exit code to itself when the result of a run is not known', () => {
@@ -838,7 +931,7 @@ describe('what was done', () => {
     const step = { ...(entry as WayStep), exit: 1, files: 0, commit: undefined };
     const lost = { ...run, end: 'unknown' as const, counts: undefined, why: 'unread' as const };
     expect(say.seen({ ...step, runs: [lost] })).toEqual([]);
-    expect(say.seen({ ...step, runs: [] })).toEqual([{ text: 'exit 1' }]);
+    expect(say.seen({ ...step, runs: [] })).toEqual([{ text: 'exit code 1' }]);
   });
 });
 
@@ -854,18 +947,18 @@ describe('the list', () => {
       check: 'vitest',
     };
     expect(say.changedAfter({ ...row, late })).toBe(
-      'a.ts and the document README.md changed after the last vitest',
+      'a.ts and the document README.md changed after the last run of vitest',
     );
     expect(
       say.changedAfter({ ...row, late: { ...late, names: late.names.slice(0, 1), gone: true } }),
-    ).toBe('a.ts deleted after the last vitest');
+    ).toBe('a.ts deleted after the last run of vitest');
   });
 
   it('gives the first sentence of the other agent, and a number of points only when there is one', () => {
     const { row } = examplePages.heard;
     const asked = { first: 'Two of three are done.', points: 1 };
     expect(say.open({ ...row, asked })).toBe(
-      'Another agent: “Two of three are done.” It also names 1 point.',
+      'Another agent: “Two of three are done.” It also lists 1 point.',
     );
     expect(say.open({ ...row, asked: { ...asked, points: 0 } })).toBe(
       'Another agent: “Two of three are done.”',
@@ -879,17 +972,17 @@ describe('the list', () => {
       ),
     ).toEqual([
       'Waiting for you',
-      'A question in the answer',
+      'The answer contains a question',
       'Ended without an answer',
       'A check failed',
-      'Files changed after a check',
-      'At work',
-      'Put away, nothing is deleted',
+      'Files changed after the last check',
+      'Working',
+      'Archived, nothing is deleted',
     ]);
     expect([say.blank(0), say.blank(1), say.blank(3)]).toEqual([
       undefined,
-      '1 session with nothing recorded',
-      '3 sessions with nothing recorded',
+      '1 session without recorded activity',
+      '3 sessions without recorded activity',
     ]);
     expect(say.lost(['a', 'b'])).toBe('2 records could not be read: a and b.');
   });
@@ -903,25 +996,28 @@ describe('small texts', () => {
       'and 1 more file',
       'and 9 more checks',
     ]);
-    expect([say.goesOn(0), say.goesOn(2)]).toEqual([undefined, 'The answer goes on']);
+    expect([say.goesOn(0), say.goesOn(2)]).toEqual([undefined, 'The answer continues']);
     expect([say.line('before'), say.line('now')]).toEqual(['before', 'now']);
   });
 
   it('tells how to read the page, and of the underlined names only where there are some', () => {
     expect([say.help(true).length, say.help(false).length]).toEqual([3, 2]);
-    expect(say.help(true)[1]).toBe('Press an underlined name to see its changed lines.');
+    expect(say.help(true)[1]).toBe('Select an underlined file name to see its changed lines.');
   });
 
   it('answers a press', () => {
     expect(say.putAway('Add a limit')).toBe(
-      'Put away: “Add a limit”. Nothing is deleted. It comes back when something new is recorded in it.',
+      'Archived: “Add a limit”. Nothing is deleted. The session returns to the list when new activity is recorded.',
     );
-    expect(say.notCopied()).toBe('The browser refused to copy. Here is the text.');
+    expect(say.notCopied()).toBe('The browser did not allow copying. The text is shown here.');
     const found = { word: 'limit', of: 8, part: 0, waiting: 0 };
-    const hit = { id: 'a', in: 'answer' as const, text: 'the limit' };
-    expect(say.found({ ...found, hits: [hit] })).toBe('“limit” stands in 1 of 8 sessions.');
+    const hit = { id: 'a', in: 'answer' as const, text: 'the limit', project: 'atlas' };
+    expect(say.found({ ...found, hits: [hit] })).toBe('“limit” occurs in 1 of 8 sessions.');
+    expect(say.found({ ...found, hits: [hit], more: 4 })).toBe(
+      '“limit” occurs in 5 of 8 sessions.',
+    );
     expect(say.found({ ...found, hits: [] })).toBe(
-      '“limit” stands in none of 8 sessions. Searched were names, requests, answers, steps, commands, results, files and changed lines.',
+      '“limit” occurs in none of 8 sessions. The search covered names, projects, requests, answers, steps, commands, results, files and changed lines.',
     );
   });
 
@@ -932,6 +1028,91 @@ describe('small texts', () => {
         ?.list.map((one) => one.word);
     expect(with_('Two mocks went, and the test is flaky.')).toEqual(['mock', 'flaky']);
     expect(with_('See `src/mock.ts`, mock/server and package.json.')).toBeUndefined();
+  });
+});
+
+describe('what is said while a page or the list is open', () => {
+  it('names what the search and the list leave out', () => {
+    const found = { word: 'limit', of: 8, hits: [], part: 0, waiting: 0 };
+    expect(say.unsearched(found)).toBeUndefined();
+    expect(say.unsearched({ ...found, part: 2, waiting: 1 })).toBe(
+      'The output of 2 sessions was searched only in part. 1 session is not searchable yet.',
+    );
+    expect([say.newest(500, 500), say.newest(500, 5000)]).toEqual([
+      undefined,
+      'The 500 most recent of 5,000 sessions. The search covers all of them.',
+    ]);
+    expect([say.reading(0), say.reading(1), say.reading(12)]).toEqual([
+      undefined,
+      '1 earlier session is still being read.',
+      '12 earlier sessions are still being read.',
+    ]);
+  });
+
+  it('tells what happened to the session or the connection', () => {
+    expect(say.asksNow('2026-12-24T10:04:00.000Z')).toBe('You made a new request at 10:04.');
+    expect(say.offline()).toBe(
+      'The connection to Salidium was lost. The page shows the last known state.',
+    );
+    expect(say.deleted()).toBe('This session was deleted.');
+  });
+
+  it('names the window in which to respond, or else the program', () => {
+    const { page: waiting } = examplePages.permission;
+    expect(say.there({ ...waiting, app: 'claude-vscode' })).toBe('Respond in VS Code.');
+    expect(say.there({ ...waiting, app: undefined, program: 'codex' })).toBe('Respond in Codex.');
+  });
+});
+
+describe('the press for another agent', () => {
+  const reasons = [
+    'no-file',
+    'no-program',
+    'no-lock',
+    'wide-folder',
+    'no-folder',
+    'local-only',
+    'not-this-program',
+    'not-here',
+  ] as const;
+
+  it('gives each reason for which only the question can be copied', () => {
+    const said = reasons.map((because) => {
+      const [reason] = (
+        say.offer({ ...passed, ask: { can: 'copy', because, file: 'a.jsonl' } }) ?? ''
+      ).split(` Paste the question into a new chat in the folder “${passed.project}”.`);
+      return reason;
+    });
+    expect(said).toEqual([
+      'This conversation is not stored in a file that another agent could read.',
+      'Claude Code was not found on this computer, so no other agent can be started from here.',
+      'The installed version of Claude Code cannot be restricted to reading, so no other agent is started from here.',
+      'The session worked in your home folder or above it, so no other agent is started there.',
+      'The folder of this session was not found, so no other agent can be started there.',
+      'Salidium is set to use local models only, so no other agent is started from here.',
+      'Salidium can start another agent only for sessions of Claude Code.',
+      'Salidium cannot start another agent on this operating system.',
+    ]);
+  });
+
+  it('says why no answer came, as far as it is known', () => {
+    const said = (failed?: 'time' | 'ended' | 'too-long' | 'login' | 'stopped') =>
+      say.failure({ ...passed, ask: { can: 'start', state: 'failed', ...(failed && { failed }) } });
+    expect([said(), said('time'), said('ended'), said('too-long'), said('login')]).toEqual([
+      'No answer was received.',
+      'No answer was received within the time limit.',
+      'The agent ended without an answer.',
+      'The answer exceeded the size limit and was not kept.',
+      'No answer was received, because the agent’s program is not signed in.',
+    ]);
+    expect(said('stopped')).toBe('You stopped the agent before it answered.');
+  });
+
+  it('is blocked while another question is being answered, and says so', () => {
+    expect(say.busy(passed)).toBeUndefined();
+    expect(say.busy({ ...passed, ask: { can: 'start', because: 'busy' } })).toBe(
+      'Another question is being answered. You can ask this one when it is finished.',
+    );
   });
 });
 
@@ -965,6 +1146,19 @@ describe('the question to another agent', () => {
   });
 });
 
+const TERMS =
+  'idempotency key, EDI, dedup, compaction, stderr, mock, snapshot, flaky, skipped, baseline, end-to-end, float, gitignored, changelog, dependencies, JSON, CSV, commit';
+
+it('explains eighteen terms', () => {
+  const page = { ...passed, turns: [{ ...turn, answer: { at: '', text: TERMS } }] };
+  expect(
+    say
+      .words(page)
+      ?.list.map((one) => one.word)
+      .join(', '),
+  ).toBe(TERMS);
+});
+
 describe('no sentence', () => {
   const all = [
     ...names.flatMap((name) => Object.values(places).flatMap((place) => spoken(place, name))),
@@ -973,6 +1167,11 @@ describe('no sentence', () => {
     say.notCopied(),
     say.putAway(''),
     say.found({ word: '', of: 1, hits: [], part: 0, waiting: 0 }),
+    say.offline(),
+    say.deleted(),
+    ...(
+      say.words({ ...passed, turns: [{ ...turn, answer: { at: '', text: TERMS } }] })?.list ?? []
+    ).map((one) => one.meaning),
   ];
 
   it('holds a long dash', () => {
@@ -983,7 +1182,7 @@ describe('no sentence', () => {
     const judging =
       /verified|untrue|not true|\bwrong\b|\bsafe\b|all is|everything|percent|score|green|nothing found|next focus|\bnoted\b/i;
     // That another agent can be wrong is the one use of the word.
-    const own = all.map((one) => one.replaceAll('It can be wrong.', ''));
+    const own = all.map((one) => one.replaceAll(/\b(?:It|Its answer) can be wrong\b/g, ''));
     expect(own.filter((one) => judging.test(one))).toEqual([]);
   });
 });

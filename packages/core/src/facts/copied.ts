@@ -80,7 +80,7 @@ export function recordedLines(say: Say, page: SessionPage): string[] {
       LABELS.changed,
       say.files(files.sum) ?? say.noFiles(page),
       say.lines(files.sum, true),
-      say.maybe(files.wrote),
+      say.maybe(files),
     ),
     ...row(LABELS.git, say.branch(page), say.commits(page), say.behind(facts), say.pushed(page)),
     ...row(LABELS.steps, page.way.steps ? String(page.way.steps) : undefined),

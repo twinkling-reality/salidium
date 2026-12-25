@@ -36,11 +36,23 @@ export interface Counts {
   skipped?: number;
 }
 
+/** How many entries of a list were left out. A list that is not named here is whole. */
+export type Less<List extends string> = Partial<Record<List, number>>;
+
 /**
- * Why no result is known. 'withheld': its output was not kept, because the command read a sensitive
- * file. A reader takes a value that it does not know for 'unread'.
+ * Why no result is known. 'absent': the check itself did not start. 'missing': another program of
+ * its command was not found. 'withheld': its output was not kept, because the command read a
+ * sensitive file. A reader takes a value that it does not know for 'unread'.
  */
-export type Why = 'unread' | 'empty' | 'absent' | 'timeout' | 'broken' | 'open' | 'withheld';
+export type Why =
+  | 'unread'
+  | 'empty'
+  | 'absent'
+  | 'missing'
+  | 'timeout'
+  | 'broken'
+  | 'open'
+  | 'withheld';
 
 /** One run in few words: for the row of the list, for an earlier request and for a step. */
 export interface ShortRun {
@@ -52,9 +64,15 @@ export interface ShortRun {
   /** With `counts` and 'unknown', a part of the output is missing: the numbers are not the result. */
   end: 'passed' | 'failed' | 'unknown';
   counts?: Counts;
+  /** The other checks of this command: one of them all failed, and the record does not say which. */
+  among?: string[];
   why?: Why;
   /** With 'open': when it began. */
   since?: string;
+  /** Only the beginning of the command is recorded, so it cannot be run again from here. */
+  half?: true;
+  /** The check of a tool. `command` is its name and no command line. */
+  tool?: true;
 }
 
 export interface Run extends ShortRun {
@@ -107,6 +125,7 @@ export interface After {
   perhaps: string[];
   wrote: Wrote[];
   others: OtherChange[];
+  less?: Less<'perhaps' | 'wrote' | 'others'>;
   pauses: number;
   /** Nothing changed after it: read from the steps, or seen by a look at the files. */
   held?: 'record' | 'files';
@@ -146,6 +165,7 @@ export interface Facts {
   plan?: { done: number; all: number; open: string[] };
   /** The sentence in which the agent says that tests pass, when no passed run is recorded. */
   claim?: { quote: string; at: string };
+  less?: Less<'started' | 'apart' | 'others' | 'numbers' | 'pauses'>;
 }
 
 export interface FileSum {
@@ -190,6 +210,7 @@ export interface Files {
   more: number;
   perhaps: string[];
   wrote: Wrote[];
+  less?: Less<'perhaps' | 'wrote'>;
   /** More commands may have written than Salidium keeps. */
   wroteMore?: true;
   /** Changed outside of the project; `scratch` of them in folders for temporary files. */
@@ -234,6 +255,7 @@ export interface PageTurn {
     files: FileSum;
     commits: Array<{ sha?: string; at: string }>;
   };
+  less?: Less<'added' | 'later' | 'commits'>;
 }
 
 /** The one question to another agent, about the last request. Its answer stands there as `heard`. */
@@ -249,11 +271,14 @@ export interface Ask {
     | 'local-only'
     | 'paired'
     | 'not-this-program'
+    | 'not-here'
     | 'busy';
   /** The file of the conversation, for the question to copy. */
   file?: string;
   state?: 'looking' | 'failed';
   since?: string;
+  /** Why no answer came, as far as it is known. */
+  failed?: 'time' | 'ended' | 'too-long' | 'login' | 'stopped';
 }
 
 export type State = 'waits' | 'works' | 'answered' | 'ended';
@@ -263,6 +288,8 @@ export interface Waits {
   since: string;
   words?: string;
   command?: string;
+  /** So many more questions were asked together with this one. */
+  more?: number;
 }
 
 export interface SessionPage {
@@ -358,6 +385,8 @@ export interface WayHelper {
   what?: string;
   report?: Words;
   steps: WayStep[];
+  /** So many of its steps were left out. */
+  more?: number;
 }
 
 /** A row of the list, made out of the page and of nothing else. */
@@ -393,16 +422,24 @@ export interface SessionRow {
   asked?: { first: string; points: number };
 }
 
-/** The answer of the search in all sessions. */
+/** The answer of the search in all sessions, for as many of them as one answer looks at. */
 export interface Found {
   word: string;
   /** So many sessions were searched. */
   of: number;
+  /** With what the list may not hold: its title, its project and the time of its last entry. */
   hits: Array<{
     id: string;
-    in: 'name' | 'request' | 'answer' | 'command' | 'file' | 'line' | 'printed';
+    in: 'name' | 'project' | 'id' | 'request' | 'answer' | 'command' | 'file' | 'line' | 'printed';
     text: string;
+    title?: string;
+    project: string;
+    last?: string;
   }>;
+  /** So many more sessions hold the word than are listed. */
+  more?: number;
+  /** Where the next answer goes on. Absent: all sessions were searched. */
+  next?: string;
   /** Sessions of which only a part is searched, and sessions that are not read yet. */
   part: number;
   waiting: number;
