@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { basename } from '@salidium/core';
 import type { Found } from '@salidium/protocol';
-import type { StoredWords } from '../storage/pageTables.ts';
+import { PageTables, type StoredWords } from '../storage/pageTables.ts';
 import { cutAt, isOnlyAPart, letterAt, onOneLine, piecesOf } from './sessionWords.ts';
 
 /** So many sessions one answer looks into, besides comparing the names of all. */
@@ -29,14 +29,14 @@ export interface SearchedSession {
   at: string;
   /** The number of its last entry, and -1 before the first one. */
   latestSeq: number;
-  /** 1 when its words are kept. */
-  hasWords: number;
 }
 
 /** What the search asks for. */
 export interface SearchedStore {
   /** All sessions of the person, the newest first. */
   sessions(): SearchedSession[];
+  /** The ids of those whose words are kept. */
+  withWords(): ReadonlySet<string>;
   /** The kept words of some sessions. One that has none is not among them. */
   words(ids: readonly string[]): Array<StoredWords & { id: string }>;
   /** Whether the record of a session could not be read. Then its words will never come. */
@@ -45,16 +45,16 @@ export interface SearchedStore {
 
 /*
  * Proposed for the store, which reads names only with the whole summaries, and words of one session
- * at a time. The first statement is for sqliteStore.ts, the second one for pageTables.ts.
+ * at a time. The first statement is for sqliteStore.ts, the other two are for pageTables.ts.
  */
 export const ALL_SESSIONS = `
 SELECT id, provider_session_id AS providerSessionId, title,
        json_extract(summary_json, '$.worktree.mainRoot') AS mainRoot, repo_root AS repoRoot, cwd,
-       activity_at AS at, latest_seq AS latestSeq,
-       EXISTS (SELECT 1 FROM session_words WHERE session_id = sessions.id) AS hasWords
+       activity_at AS at, latest_seq AS latestSeq
   FROM sessions
  WHERE internal = 0
  ORDER BY activity_at DESC, id DESC`;
+export const SESSIONS_WITH_WORDS = 'SELECT session_id AS id FROM session_words';
 export const WORDS_OF_SESSIONS = `
 SELECT session_id AS id, seq, words FROM session_words
  WHERE session_id IN (SELECT value FROM json_each(?))`;
@@ -63,12 +63,16 @@ export function storeToSearch(
   db: DatabaseSync,
   isUnreadable: SearchedStore['isUnreadable'] = () => false,
 ): SearchedStore {
-  const sessions = db.prepare(ALL_SESSIONS);
-  const words = db.prepare(WORDS_OF_SESSIONS);
+  const pages = new PageTables(db);
+  // A store can lack the table, see `PageTables`. Then names are found.
+  const kept = (sql: string, ...values: string[]): unknown[] =>
+    pages.has('session_words') ? db.prepare(sql).all(...values) : [];
   return {
-    sessions: () => sessions.all() as unknown as SearchedSession[],
+    sessions: () => db.prepare(ALL_SESSIONS).all() as unknown as SearchedSession[],
+    withWords: () =>
+      new Set((kept(SESSIONS_WITH_WORDS) as Array<{ id: string }>).map(({ id }) => id)),
     words: (ids) =>
-      words.all(JSON.stringify(ids)) as unknown as Array<StoredWords & { id: string }>,
+      kept(WORDS_OF_SESSIONS, JSON.stringify(ids)) as Array<StoredWords & { id: string }>,
     isUnreadable,
   };
 }
@@ -209,6 +213,9 @@ export async function findSessions(
     else found.more = (found.more ?? 0) + 1;
   };
 
+  const withWords = store.withWords();
+  const isWaiting = ({ id, latestSeq }: SearchedSession): boolean =>
+    latestSeq >= 0 && !withWords.has(id) && !store.isUnreadable(id);
   /** What is not found by its names, with the words that these do not hold. */
   const rest: Array<{ session: SearchedSession; missing: string[] }> = [];
   for (const session of store.sessions()) {
@@ -218,7 +225,7 @@ export async function findSessions(
       if (after) continue;
       found.of += 1;
       count(session, () => bestOf(namesOf(session), words));
-    } else if (!session.hasWords && session.latestSeq >= 0 && !store.isUnreadable(session.id)) {
+    } else if (isWaiting(session)) {
       found.waiting += 1;
     } else if (placeOf(session) < (after || BEFORE_ALL)) {
       rest.push({ session, missing });

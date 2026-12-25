@@ -11,6 +11,7 @@ import { SqliteStore } from '../storage/sqliteStore.ts';
 import {
   ALL_SESSIONS,
   findSessions,
+  SESSIONS_WITH_WORDS,
   type SearchedSession,
   type SearchedStore,
   storeToSearch,
@@ -62,9 +63,9 @@ function storeOf(made: Made[], unreadable: string[] = []) {
         cwd: null,
         at: new Date(Date.UTC(2026, 7, 1) - i * 1000).toISOString(),
         latestSeq: 9,
-        hasWords: Number(kept.has(own.id)),
         ...own,
       })),
+    withWords: () => new Set(kept.keys()),
     words: (ids) => {
       reads.push(ids.length);
       return ids.flatMap((id) => kept.get(id) ?? []);
@@ -581,11 +582,12 @@ describe('the statements for the store', () => {
     add('later');
     const searched = storeToSearch(db, (id) => id === 'claude-code:later');
     expect(searched.sessions()).toMatchObject([
-      { id: 'claude-code:new', at: '2026-08-04T00:00:00.000Z', hasWords: 1, mainRoot: null },
-      { id: 'claude-code:old', at: '2026-08-02T00:00:00.000Z', hasWords: 1, cwd: '/dev/shop' },
+      { id: 'claude-code:new', at: '2026-08-04T00:00:00.000Z', mainRoot: null },
+      { id: 'claude-code:old', at: '2026-08-02T00:00:00.000Z', cwd: '/dev/shop' },
       { id: 'claude-code:tree', latestSeq: -1, mainRoot, repoRoot: root, cwd: `${root}/src` },
-      { id: 'claude-code:later', latestSeq: 3, hasWords: 0, title: null },
+      { id: 'claude-code:later', latestSeq: 3, title: null },
     ]);
+    expect(searched.withWords()).toEqual(new Set(['claude-code:new', 'claude-code:old']));
     const found = await findSessions(searched, 'mango');
     expect(ids(found)).toEqual(['tree', 'new', 'old']);
     expect(found?.hits[1]?.text).toBe('Grüße 👩‍💻, mango');
@@ -603,14 +605,26 @@ describe('the statements for the store', () => {
     expect(await findSessions(searched, 'mango')).toMatchObject({ hits: [], of: 0, waiting: 1 });
   });
 
+  it('find the names in a store that has no table for words', async () => {
+    add('named', { title: 'Mango' });
+    add('other');
+    db.exec('DROP TABLE session_words');
+    const found = await findSessions(storeToSearch(db), 'mango');
+    expect(ids(found)).toEqual(['named']);
+    expect(found).toMatchObject({ of: 1, waiting: 1 });
+  });
+
   it('read along an index and sort nothing', () => {
     const plan = (sql: string, ...values: string[]) =>
       db
         .prepare(`EXPLAIN QUERY PLAN ${sql}`)
         .all(...values)
         .map((row) => String(row.detail));
-    const all = [...plan(ALL_SESSIONS), ...plan(WORDS_OF_SESSIONS, '[]')];
+    const all = [ALL_SESSIONS, SESSIONS_WITH_WORDS].map((sql) => plan(sql).join());
     expect(all[0]).toMatch(/^SEARCH sessions USING INDEX sessions_internal_activity/);
-    expect(all.filter((step) => /TEMP B-TREE|SCAN (?!json_each)/.test(step))).toEqual([]);
+    expect(all[1]).toMatch(/^SCAN session_words USING COVERING INDEX/);
+    const some = plan(WORDS_OF_SESSIONS, '[]');
+    expect([...all, ...some].filter((step) => /TEMP B-TREE/.test(step))).toEqual([]);
+    expect(some.filter((step) => /SCAN (?!json_each)/.test(step))).toEqual([]);
   });
 });
