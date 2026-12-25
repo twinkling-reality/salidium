@@ -182,15 +182,21 @@ export const test = base.extend<object, WorkerFixtures>({
 export { expect };
 
 /**
- * Opens an address with a key in it. The page takes the key out of its address while it is loading,
- * and in Firefox `goto` then sometimes waits in vain for the end of that, so the page is asked.
+ * Opens an address and waits until the page itself says that it is there. Salidium's page asks for a
+ * window of its own (Cross-Origin-Opener-Policy). When Firefox makes that change, `goto` often does
+ * not hear of it and waits for nothing, although the page was complete after 0.3 seconds.
  */
 export async function openAddress(
   page: import('@playwright/test').Page,
   address: string,
 ): Promise<void> {
-  await page.goto(address, { waitUntil: 'commit' });
-  await expect.poll(() => page.evaluate(() => document.readyState)).toBe('complete');
+  void page.goto(address, { waitUntil: 'commit' }).catch(() => undefined);
+  const { origin } = new URL(address);
+  const state = () =>
+    page
+      .evaluate((wanted) => location.origin === wanted && document.readyState, origin)
+      .catch(() => 'between two pages');
+  await expect.poll(state).toBe('complete');
 }
 
 export async function openSalidium(
