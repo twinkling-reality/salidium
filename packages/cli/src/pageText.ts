@@ -91,8 +91,9 @@ const missing = (characters: number) =>
   `${characters.toLocaleString('en-GB')} more ${characters === 1 ? 'character' : 'characters'}: ${WHOLE}`;
 
 /**
- * One that is not said is left out. A sentence is broken to the width of the terminal, and a
- * command is not, so that it can be read and copied as it would run.
+ * One that is not said is left out. A sentence is broken to the width of the terminal. A command is
+ * not, so that a copy of it has no line break that was not there. The command of a check can be a
+ * part of the one that ran.
  */
 type Lines = Array<string | { command: string } | undefined>;
 
@@ -100,22 +101,29 @@ type Lines = Array<string | { command: string } | undefined>;
 function quoted(say: Say, words: Words, width: number, most: number) {
   const { gap, left = 0 } = words;
   const [before, behind] = [words.text.slice(0, gap?.at), gap ? words.text.slice(gap.at) : ''];
+  const hole = gap && `[${say.gap(gap)}]`;
   const text = visible(
-    gap ? `${before.trimEnd()}\n\n[${say.gap(gap)}]\n\n${behind.trimStart()}` : before,
+    hole ? `${before.trimEnd()}\n\n${hole}\n\n${behind.trimStart()}` : before,
   ).trim();
   const inner = width - IN.length;
-  const rows = text
-    .split('\n')
-    .flatMap((line, at) => fold(line, inner).map((row, part) => ({ at, part, row })));
+  const written = text.split('\n');
+  const rows = written.flatMap((line, at) =>
+    fold(line, inner).map((row, part) => ({ at, part, row })),
+  );
   const isWhole = rows.length <= most + NEARLY;
   const shown = isWhole ? rows : rows.slice(0, most);
-  const letters = (list: typeof rows) => list.reduce((sum, { row }) => sum + row.trim().length, 0);
-  const rest = left + letters(rows) - letters(shown);
+  const hidden = rows.slice(shown.length);
+  const unshown = hidden.filter(({ at }) => written[at] !== hole);
+  const rest = unshown.reduce((sum, { row }) => sum + row.trim().length, left);
   const lines = shown.map(({ row }) => (row ? IN + row : ''));
   return {
     rows: lines,
     /** With what is missing below them. */
-    lines: [...lines, ...(rest > 0 ? [IN + missing(rest)] : [])],
+    lines: [
+      ...lines,
+      ...(rest > 0 ? [IN + missing(rest)] : []),
+      ...(gap && unshown.length < hidden.length ? [IN + say.gap(gap)] : []),
+    ],
     /** The same words in the lines in which they were written. */
     shown: shown
       .map(({ at, part, row }) => (part ? ` ${row.trim()}` : at ? `\n${row}` : row))

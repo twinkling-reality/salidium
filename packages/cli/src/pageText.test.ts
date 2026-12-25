@@ -150,6 +150,25 @@ describe('a session as text', () => {
       expect(text(cut)).toContain('  1,200 more characters: npx salidium open');
     });
 
+    it('tells a hole in the part that is not shown apart from the rest of that part', () => {
+      const cutAfter = (n: number, width = 80) => {
+        const gap = { at: lines.slice(0, n).join('\n').length, n: 14_451 };
+        return text(withTurn({ answer: { text: lines.join('\n'), gap, at } }), { width });
+      };
+      const rest = lines.slice(40).join('').length.toLocaleString('en-GB');
+      const hole = '14,451 characters are missing here in the record.';
+      for (const width of [48, 80])
+        expect(flat(cutAfter(80, width))).toContain(
+          `${rest} more characters: npx salidium open ${hole}`,
+        );
+      // One that is in sight stands at its place, and only there.
+      const [before, after, ...more] = cutAfter(3).split(`  [${hole}]\n`);
+      expect(before).toMatch(/number 3\.\n\n$/);
+      expect(after).toMatch(/^\n {2}The point with the number 4\./);
+      expect(more).toEqual([]);
+      expect(after).not.toContain('14,451');
+    });
+
     it('is shown to its end when only a few lines are left', () => {
       const printed = text(withTurn({ answer: { text: lines.slice(0, 44).join('\n'), at } }));
       expect(printed).toContain('with the number 44.');
