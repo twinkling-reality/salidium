@@ -31,6 +31,8 @@ export interface HistoryWarmupOptions {
   /** Events replayed between yields to the event loop, and the time one slice may take. */
   sliceEvents?: number;
   sliceMs?: number;
+  /** How many sessions one search asks for. */
+  sessionsAtOnce?: number;
   /** Lets the event loop run between slices. A test can count or delay it. */
   yieldToLoop?: () => Promise<void>;
   /** How long to wait while paused before looking again. */
@@ -68,6 +70,7 @@ export class HistoryWarmup {
   > &
     Pick<HistoryWarmupOptions, 'yieldToLoop'> & { now: () => number; reducerVersion: string };
   private readonly failed = new Set<string>();
+  private waiting: SessionNeedingReplay[] = [];
   private stopped = false;
   private running: Promise<void> | undefined;
   private total = 0;
@@ -79,6 +82,7 @@ export class HistoryWarmup {
     this.opts = {
       sliceEvents: 2000,
       sliceMs: 150,
+      sessionsAtOnce: 500,
       pausePollMs: 1000,
       fullPollMs: FULL_DISK_POLL_MS,
       now: Date.now,
@@ -134,9 +138,7 @@ export class HistoryWarmup {
         continue;
       }
       this.paused = false;
-      const next = store
-        .sessionsNeedingReplay(reducerVersion, this.failed.size + 16)
-        .find((s) => !this.failed.has(s.sessionId) && !this.opts.isLive(s.sessionId));
+      const next = this.next();
       // Nothing left but sessions a coordinator holds, which write their own checkpoints, and
       // ones that failed here, which their first open will replay as before.
       if (!next) break;
@@ -158,6 +160,19 @@ export class HistoryWarmup {
     }
     this.finished = true;
     if (!this.stopped) this.opts.log.info('session history is up to date', { reducerVersion });
+  }
+
+  /** Asks for many at once, because the search walks past every session that is done. */
+  private next(): SessionNeedingReplay | undefined {
+    const isOurs = ({ sessionId }: SessionNeedingReplay) =>
+      !this.failed.has(sessionId) && !this.opts.isLive(sessionId);
+    this.waiting = this.waiting.filter(isOurs);
+    for (let limit = this.opts.sessionsAtOnce; this.waiting.length === 0; limit *= 4) {
+      const found = this.opts.store.sessionsNeedingReplay?.(this.opts.reducerVersion, limit) ?? [];
+      this.waiting = found.filter(isOurs);
+      if (found.length < limit) break;
+    }
+    return this.waiting.shift();
   }
 
   private refreshCounts(): void {

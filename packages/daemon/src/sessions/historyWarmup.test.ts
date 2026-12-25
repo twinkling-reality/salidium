@@ -188,6 +188,30 @@ describe('session history warm-up after a reducer upgrade', () => {
     store.close();
   });
 
+  it('does not search the whole list again after every session', async () => {
+    const store = createSqliteStore(storePath());
+    for (let i = 0; i < 30; i++) seedOldSession(store, `s${i}`, 1);
+    const search = vi.spyOn(store, 'sessionsNeedingReplay');
+    const w = warmup(store);
+    w.start();
+    await w.settled();
+    expect(store.countSessionsNeedingReplay?.(REDUCER_VERSION)).toBe(0);
+    expect(search.mock.calls.length).toBeLessThan(4);
+    store.close();
+  });
+
+  it('goes on past any number of newer sessions that are open', async () => {
+    const store = createSqliteStore(storePath());
+    seedOldSession(store, 'old', 1, '2026-08-01T10:00:00.000Z');
+    for (let i = 0; i < 20; i++) seedOldSession(store, `open${i}`, 1);
+    const w = warmup(store, { isLive: (id) => id.includes('open'), sessionsAtOnce: 4 });
+    w.start();
+    await w.settled();
+    expect(store.latestCheckpoint('claude-code:old', REDUCER_VERSION)).toBeDefined();
+    expect(store.countSessionsNeedingReplay?.(REDUCER_VERSION)).toBe(20);
+    store.close();
+  });
+
   it('waits while the disk is full, and then renews every session', async () => {
     const store = createSqliteStore(storePath());
     for (const id of ['a', 'b', 'c']) seedOldSession(store, id, 40);
