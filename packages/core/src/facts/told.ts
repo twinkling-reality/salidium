@@ -16,11 +16,19 @@ export interface Named {
 /** The kinds of entries that `toldIn` reads. The daemon takes no others out of its store for it. */
 export const TOLD_KINDS = [
   ...(['session.started', 'session.updated', 'session.ended'] as const),
-  ...(['turn.started', 'turn.ended', 'agent.message', 'tool.called'] as const),
+  ...(['turn.started', 'turn.ended', 'agent.message'] as const),
+  ...(['tool.called', 'permission.requested'] as const),
 ] satisfies Array<StoredEvent['kind']>;
 type ToldKind = (typeof TOLD_KINDS)[number];
 const isTold = (event: StoredEvent): event is StoredEventOf<ToldKind> =>
   (TOLD_KINDS as readonly string[]).includes(event.kind);
+
+/** That a program asked the person for a yes. Without `mark` nobody knows for which call it did. */
+interface Asked {
+  at: number;
+  agentId?: string;
+  mark?: string;
+}
 
 /** What the events tell beyond the state. The daemon reads them once and then only the new ones. */
 export interface Told {
@@ -55,6 +63,10 @@ export interface Told {
   begunAt?: string;
   /** When the program of the agent was closed last. */
   closedAt?: string;
+  /** All that a program asked the person for. No entry has the answer. */
+  asked?: Asked[];
+  /** The marks of the calls. A hook of the person can change a call before the program asks. */
+  marks?: Set<string>;
   /** The newest turn, to which an entry without a turn belongs. */
   turn?: string;
 }
@@ -198,13 +210,21 @@ export function toldIn(events: Iterable<StoredEvent>, told: Told = { ends: undef
   told.requests ??= new Map();
   told.branches ??= [];
   told.models ??= new Set();
+  told.asked ??= [];
+  told.marks ??= new Set();
   for (const event of events) {
     // A kind that is missing in the list does not compile below.
     if (!isTold(event)) continue;
     if (event.kind === 'tool.called') {
-      const { input, callId } = event;
+      const { input, callId, inputMark: mark } = event;
       if (input.kind === 'command' && input.command.length > KEPT)
         told.commands.set(callId, input.command);
+      if (mark) told.marks.add(mark);
+    }
+    if (event.kind === 'permission.requested') {
+      const { ts, agentId, inputMark: mark } = event;
+      const of = mark && told.marks.has(mark) ? { mark } : {};
+      told.asked.push({ at: Date.parse(ts), ...(agentId ? { agentId } : {}), ...of });
     }
     if (event.agentId) continue;
     if (event.kind === 'session.started' || event.kind === 'session.updated') {

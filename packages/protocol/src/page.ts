@@ -10,7 +10,7 @@ import type { CanonicalEvent, Hunk } from './events.ts';
  */
 export const PAGE_FORMAT = 1;
 /** Rows that were made by another version count as missing and are made again. */
-export const ROW_VERSION = 5;
+export const ROW_VERSION = 6;
 
 type ExplanationEvent = Extract<CanonicalEvent, { kind: 'salidium.explanation' }>;
 
@@ -216,7 +216,10 @@ export interface Facts {
   runs: Run[];
   more: number;
   after: After[];
-  /** Checks that were started and have no end in the record. `called`: as in `WayStep`. */
+  /**
+   * Checks that were started and have no end in the record, and at the end the command at which the
+   * agent was when nothing more came. `called`: as in `WayStep`.
+   */
   started: Array<{ label: string; at: string; step?: string; called?: true }>;
   /**
    * What else went on beside the agent and has no end in the record. `lately`: the last entry is so
@@ -531,7 +534,7 @@ export interface WayStep {
   command?: string;
   path?: string;
   how: 'done' | 'failed' | 'refused' | 'not-applied' | 'open' | 'unknown';
-  /** With 'open': only its call is recorded and no hook told that it began, so it may wait for a yes. */
+  /** With 'open': only its call is recorded and nobody knows that it began. It may wait for a yes. */
   called?: true;
   exit?: number;
   /** Also a run without a result, so that its exit code never stands there alone. */

@@ -760,7 +760,7 @@ function wasSkipped(
 }
 
 /** Checks that began and have no end in the record, the newest first. */
-function startedChecks(state: RunState, runs: readonly Checked[]): Facts['started'] {
+function startedChecks(state: RunState, runs: readonly Checked[], told: Told): Facts['started'] {
   const known = new Set(runs.map(({ is }) => is.callId));
   const open = runs.flatMap((run) =>
     run.why === 'open'
@@ -774,7 +774,7 @@ function startedChecks(state: RunState, runs: readonly Checked[]): Facts['starte
     if (isRefused(call) || (endedAt && !(status === 'unknown' && !result))) return [];
     const label = checkIn(state, call);
     const at = beganAt ?? startedAt;
-    return label ? [{ label: named(label), at, step: callId, ...onlyCalled(call) }] : [];
+    return label ? [{ label: named(label), at, step: callId, ...onlyCalled(call, told) }] : [];
   });
   return [...open, ...calls].sort((a, b) => byTime(b.at, a.at));
 }
@@ -1272,5 +1272,5 @@ export function runFacts(
     free -= whole.command.length + (whole.rerun?.command.length ?? 0);
     return { ...whole, after: placeOf(one.run) };
   });
-  return { runs: list, more: shown.left, after, started: startedChecks(state, runs) };
+  return { runs: list, more: shown.left, after, started: startedChecks(state, runs, around) };
 }

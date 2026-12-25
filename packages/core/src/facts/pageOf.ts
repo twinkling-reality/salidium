@@ -15,7 +15,7 @@ import { WORKING_STALE_MS } from '../projections/summarizeSession.ts';
 import type { Activity, FileState, RunState } from '../state/runState.ts';
 import { waitingEpistemic } from '../state/runState.ts';
 import { blocks, cut, inOneLine, opening, plain, replaced, sentences } from './answerText.ts';
-import { inBackground, onlyCalled, runningNow } from './background.ts';
+import { brokenOffIn, inBackground, onlyCalled, runningNow } from './background.ts';
 import { bytesOf, endsOf, lessOf, most, room } from './size.ts';
 import { theirsOf } from './theirs.ts';
 import {
@@ -305,7 +305,16 @@ function nowOf({ state, around }: Read, { started }: Facts): Pick<SessionPage, '
   const call = runningNow(state, around).find(({ callId }) => !checks.has(callId));
   const command = call && nameOfCommand(call, around);
   if (!command) return {};
-  return { now: { command, since: call.beganAt ?? call.startedAt, ...onlyCalled(call) } };
+  return { now: { command, since: call.beganAt ?? call.startedAt, ...onlyCalled(call, around) } };
+}
+
+/** The command at which the agent was, once it no longer counts as at work. A check has its line. */
+function brokenOff({ state, around }: Read, checks: Facts['started'], status: State) {
+  if (status !== 'ended') return [];
+  const known = new Set(checks.map(({ step }) => step));
+  const call = brokenOffIn(state, around).find(({ callId }) => !known.has(callId));
+  const label = call && nameOfCommand(call, around);
+  return label ? [{ label, at: call.beganAt ?? call.startedAt, step: call.callId }] : [];
 }
 
 /** So many commands in the background are named. */
@@ -369,7 +378,7 @@ function factsOf(from: Read, clock: Clock, size: Size, status: State): Facts {
                 ? 'no-command'
                 : 'nothing',
     ...facts,
-    started: started.list,
+    started: [...started.list, ...brokenOff(from, facts.started, status)],
     ...(background ? { background } : {}),
     // Trials and runs beside `git stash` wait for the new judges.
     apart: [],

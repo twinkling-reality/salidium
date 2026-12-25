@@ -71,22 +71,38 @@ export function inBackground(
   };
 }
 
-/**
- * Of a call without a result: whether nobody knows that it began. A hook tells it. Without one the
- * program may still ask the person for a yes, because no record has its question.
- */
-export const onlyCalled = ({ beganAt, result }: Activity): { called?: true } =>
-  beganAt === undefined && !result ? { called: true } : {};
+/** Hooks that come together are read in any order. */
+const TOGETHER_MS = 200;
 
 /**
- * The commands for which an agent waits, those of the main agent first. One answer of an agent can
- * hold several calls, and some of them wait for the others: hooks tell which began, and without them
- * it is at the first that has no end. Where an agent went on, by its words or by a call that came
- * after a later result, the end was only not recorded.
+ * Whether a call surely began. Without a hook nobody knows it, because no record has the question
+ * of a program that asks the person for a yes. A hook tells it before that question, and no entry
+ * has the answer, so it is not sure either once the program asked for this call.
  */
-export function runningNow(state: RunState, { spoke }: Told): Activity[] {
-  const { activities, running, subagents, turns } = state;
-  if (!running.length) return [];
+function hasBegun({ beganAt, agentId, inputMark }: Activity, { asked = [] }: Told): boolean {
+  if (beganAt === undefined) return false;
+  const from = Date.parse(beganAt) - TOGETHER_MS;
+  return !asked.some(
+    (one) =>
+      one.at >= from &&
+      (one.agentId === undefined || one.agentId === agentId) &&
+      (one.mark === undefined || inputMark === undefined || one.mark === inputMark),
+  );
+}
+
+/** Of a call without a result: whether nobody knows that it began. */
+export const onlyCalled = (call: Activity, told: Told): { called?: true } =>
+  call.result || hasBegun(call, told) ? {} : { called: true };
+
+/**
+ * The commands among these calls for which an agent waits, those of the main agent first. One answer
+ * of an agent can hold several calls, and some of them wait for the others: hooks tell which began,
+ * and without them it is at the first that has no end. Where an agent went on, by its words or by a
+ * call that came after a later result, the end was only not recorded.
+ */
+function waitedFor(state: RunState, { spoke }: Told, without: readonly Activity[]): Activity[] {
+  if (!without.length) return [];
+  const { activities, subagents, turns } = state;
   const calls = Object.values(activities);
   const [lastCall, lastEnd] = [new Map<string, number>(), new Map<string, number>()];
   const later = (of: Map<string, number>, { agentId = '' }: Activity, seq: number) =>
@@ -97,8 +113,7 @@ export function runningNow(state: RunState, { spoke }: Told): Activity[] {
     if (seqCompleted < (lastCall.get(agentId) ?? -1)) later(lastEnd, call, seqCompleted);
   }
   const said = spoke?.get(turns.at(-1)?.id ?? NO_TURN)?.at ?? '';
-  const open = running
-    .flatMap((id) => activities[id] ?? [])
+  const open = without
     .filter(({ agentId, seqCalled, startedAt }) => {
       if (seqCalled < (lastEnd.get(agentId ?? '') ?? -1)) return false;
       return agentId === undefined ? startedAt >= said : !subagents[agentId]?.endedAt;
@@ -113,4 +128,23 @@ export function runningNow(state: RunState, { spoke }: Told): Activity[] {
     ...commands.filter(({ agentId }) => agentId === undefined),
     ...commands.filter(({ agentId }) => agentId !== undefined),
   ];
+}
+
+/** The commands at which an agent is now. */
+export const runningNow = (state: RunState, told: Told): Activity[] =>
+  waitedFor(
+    state,
+    told,
+    state.running.flatMap((id) => state.activities[id] ?? []),
+  );
+
+/** The commands at which an agent was when nothing more came. They began, and have no end. */
+export function brokenOffIn(state: RunState, told: Told): Activity[] {
+  const turn = state.turns.at(-1)?.id;
+  const open = Object.values(state.activities).filter((call) => {
+    const { status, result, failureCause } = call;
+    const hasNoEnd = status === 'running' || (status === 'unknown' && !failureCause);
+    return call.turnId === turn && hasNoEnd && !result && hasBegun(call, told);
+  });
+  return waitedFor(state, told, open);
 }

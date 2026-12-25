@@ -765,7 +765,7 @@ const permission: Sketch = {
           '15:52',
           'Delete the old export folder',
           { command: 'rm -r build/export' },
-          { how: 'open' },
+          { how: 'open', called: true },
         ),
       ],
     },

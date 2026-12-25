@@ -3,6 +3,7 @@ import type {
   OtherChange,
   SessionPage,
   StoredEvent,
+  StoredEventOf,
   ToolResult,
 } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
@@ -1202,6 +1203,92 @@ describe('the state of a session', () => {
         began(b, 'c2', 'npm run seed'),
       ];
       expect(says(next)).toBe('The agent is working. No result since 10:30: npm run seed.');
+    });
+
+    describe('and no longer, after a quarter of an hour', () => {
+      const STARTED = 'npm run bench: Started at 10:30. No completion is recorded.';
+      const NONE = 'Salidium recognizes none of the recorded commands as a test or other check.';
+      const bench: Tell = (b) => [begins(b, 'c1', 'npm run bench')];
+      const asks = (b: EventBuilder, more = {}): StoredEvent => ({
+        ...b.permission('Bash', 'Measure'),
+        ...more,
+      });
+      const seen = (tell: Tell, minutes = 16) => {
+        const asked: Tell = (b) => [b.turnStarted('Measure it'), ...tell(b)];
+        const last = Date.parse(sessionFrom(asked).state.lastEventAt ?? '');
+        const { page, row } = sessionFrom(asked, {}, last + minutes * 60_000);
+        const { started } = page.facts;
+        return [
+          page.state,
+          started.map((one) => `${one.label}: ${say.started(page, one)}`).join(),
+          say.fact(row, page.last ?? ''),
+        ];
+      };
+
+      it('names the command that began and has no end, as it names a check', () => {
+        expect(seen(bench, 14)).toEqual(['works', '', NONE]);
+        expect(seen(bench)).toEqual(['ended', STARTED, STARTED]);
+        // Its program was closed, or the agent was stopped, and nobody told what became of it.
+        expect(seen((b) => [...bench(b), b.sessionEnded()])).toEqual(['ended', STARTED, STARTED]);
+        expect(seen((b) => [...bench(b), b.turnEnded(undefined, 'interrupted')])).toEqual([
+          ...['ended', STARTED, STARTED],
+        ]);
+        const helper: Tell = (b) => [
+          b.toolCalled('h1', 'Agent', { kind: 'subagent', description: 'Measure it' }),
+          b.raw({ id: 'h1:start', kind: 'subagent.started', subagentId: 'h1' }),
+          { ...begins(b, 'c1', 'npm run bench'), agentId: 'h1' },
+        ];
+        expect(seen(helper)[1]).toBe(STARTED);
+        // A check stands first, and is not named twice.
+        const both: Tell = (b) => [begins(b, 'c2', 'npx vitest run'), ...bench(b)];
+        expect(seen(both)).toEqual([
+          'ended',
+          `vitest run: Started at 10:30. No completion is recorded.,${STARTED}`,
+          'vitest run: Started at 10:30. No completion is recorded.',
+        ]);
+        expect(pageFrom(both).facts.known).toBe('runs');
+        expect(pageFrom(bench).facts.known).toBe('no-check');
+      });
+
+      it('names none that has an end, or after which the agent went on', () => {
+        expect(seen((b) => [...bench(b), ends(b, 'c1')])).toEqual(['ended', '', NONE]);
+        expect(seen((b) => [...bench(b), b.message('Now the next one.')])[1]).toBe('');
+        expect(seen((b) => [...bench(b), b.turnEnded('Done.')])).toEqual(['answered', '', NONE]);
+        expect(seen((b) => [...bench(b), b.turnStarted('Another thing')])[1]).toBe('');
+      });
+
+      it('names none of which nobody knows that it began', () => {
+        expect(seen((b) => [began(b, 'c1', 'npm run bench')])).toEqual(['ended', '', NONE]);
+        // The program asked for a yes, and no record says that it came.
+        const asked: Tell = (b) => [...bench(b), asks(b)];
+        expect(seen(asked, 4 * 24 * 60)).toEqual(['ended', '', NONE]);
+        expect(seen((b) => [...asked(b), b.sessionEnded()])).toEqual(['ended', '', NONE]);
+      });
+
+      it('knows for which of the commands the program asked', () => {
+        const marked = (b: EventBuilder, id: string, command: string): StoredEvent => ({
+          ...(begins(b, id, command) as StoredEventOf<'tool.called'>),
+          inputMark: `of ${id}`,
+        });
+        const both: Tell = (b) => [
+          ...[marked(b, 'c1', 'npm run bench'), marked(b, 'c2', 'git push')],
+        ];
+        const after = (more: object) =>
+          seen((b) => [...both(b), asks(b, more), b.sessionEnded()]).slice(1);
+        expect(after({ inputMark: 'of c2' })).toEqual([STARTED, STARTED]);
+        expect(after({ agentId: 'h1' })).toEqual([STARTED, STARTED]);
+        const PUSHED = 'git push: Started at 10:30. No completion is recorded.';
+        expect(after({ inputMark: 'of c1' })).toEqual([PUSHED, PUSHED]);
+        // A hook of the person changed the command, or an older record has no marks.
+        expect(after({ inputMark: 'of neither' })).toEqual(['', NONE]);
+        expect(after({})).toEqual(['', NONE]);
+      });
+
+      it('says of a check that was only asked for that it was called', () => {
+        const CALLED = 'vitest run: Called at 10:30. No completion is recorded.';
+        const tell: Tell = (b) => [begins(b, 'c1', 'npx vitest run'), asks(b), b.sessionEnded()];
+        expect(seen(tell)).toEqual(['ended', CALLED, CALLED]);
+      });
     });
 
     it('names the command of a subagent for which the agent waits', () => {

@@ -145,7 +145,7 @@ function stepOf(call: Activity, seen: Seen, longest?: number): WayStep {
     ...(command ? { command: isLong ? `${command.slice(0, LISTED.command)}…` : command } : {}),
     ...('path' in input && input.path ? { path: pathIn(state, input.path) } : {}),
     how: howOf(call),
-    ...(call.status === 'running' ? onlyCalled(call) : {}),
+    ...(call.status === 'running' ? onlyCalled(call, told) : {}),
     ...(exit?.code ? { exit: exit.code } : {}),
     runs: (runs.get(callId) ?? []).map((run) => shortRun(state, run, told)),
     files: filesOf(call),
