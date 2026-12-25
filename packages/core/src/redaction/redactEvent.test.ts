@@ -417,6 +417,36 @@ describe('calls that touch a sensitive file', () => {
     expect(failed({ kind: 'fileEdit', path: '/repo/src/a.ts' })).toContain(WORDS);
   });
 
+  it('withholds the lines that Codex did not find in it, whatever file its patch names first', () => {
+    const missing = (path: string) =>
+      `apply_patch verification failed: Failed to find expected lines in ${path}:\n${WORDS}`;
+    const context = (path: string) => `Failed to find context '${WORDS}' in ${path}`;
+    const refused = (input: ToolInput, errorExcerpt: string) => {
+      const command = input.kind === 'command' ? input.command : undefined;
+      const context = { inputForCall: () => input, commandForCall: () => command };
+      const failed = { ...base, kind: 'tool.failed', toolName: 'apply_patch', cause: 'error' };
+      const result = {
+        kind: 'command',
+        exit: { observation: 'explicit', code: 1 },
+        outputExcerpt: errorExcerpt,
+        outputChars: errorExcerpt.length,
+        truncated: false,
+      };
+      const ended = { ...base, kind: 'tool.completed', toolName: 'shell', isError: true, result };
+      return [{ ...failed, errorExcerpt }, ...(command ? [ended] : [])]
+        .map((event) => redactEvent(event as CanonicalEvent, createRedactor(), context).event)
+        .map((event) => JSON.stringify(event));
+    };
+    const patch: ToolInput = { kind: 'fileEdit', path: 'src/title.ts' };
+    for (const input of [patch, { kind: 'command', command: 'apply_patch < a.diff' } as const])
+      for (const said of [missing, context]) {
+        for (const path of ['/repo/my shop/.env', '.env'])
+          for (const event of refused(input, said(path))) expect(event).not.toContain(WORDS);
+        for (const event of refused(input, said('/repo/src/title.ts')))
+          expect(event).toContain(WORDS);
+      }
+  });
+
   it('withholds the arguments of an MCP write to it, and keeps those of another write', () => {
     const write = (path: string) =>
       called({

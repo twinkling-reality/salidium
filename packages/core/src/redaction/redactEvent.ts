@@ -116,6 +116,26 @@ function lostItsReader(command: string): boolean {
 }
 
 /**
+ * Whether Codex refused a patch at a sensitive file. It then prints the lines that it did not find,
+ * and a patch of several files is stored with the name of its first one only.
+ */
+function refusesSensitiveFile(output: string): boolean {
+  return output.split('\n').some((line) => {
+    if (!/Failed to find (?:expected lines|context) /.test(line)) return false;
+    const at = line.lastIndexOf(' in ');
+    return (
+      at >= 0 &&
+      isSensitivePath(
+        line
+          .slice(at + 4)
+          .trim()
+          .replace(/:$/, ''),
+      )
+    );
+  });
+}
+
+/**
  * An output that is withheld. The lines stay that say how a check or a change of the command ended,
  * as few as it takes, or a failed test would be one whose result nobody knows.
  */
@@ -318,6 +338,7 @@ export function redactEvent(
           // say what the command printed.
           const dump =
             context.isWithheld?.(event.callId) ||
+            refusesSensitiveFile(result.outputExcerpt) ||
             (command === undefined
               ? event.source.channel === 'hook'
               : isCredentialDumpCommand(command) || lostItsReader(command));
@@ -381,6 +402,7 @@ export function redactEvent(
       const input = context.inputForCall?.(event.callId);
       const dump =
         context.isWithheld?.(event.callId) ||
+        refusesSensitiveFile(event.errorExcerpt) ||
         (command === undefined
           ? touchesSensitiveFile(input) || (!input && event.source.channel === 'hook')
           : isCredentialDumpCommand(command) || lostItsReader(command));

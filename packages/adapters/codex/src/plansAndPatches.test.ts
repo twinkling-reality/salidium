@@ -130,6 +130,21 @@ describe('a patch', () => {
     expect(state.files).toEqual({});
   });
 
+  it('that Codex refused at a sensitive file leaves no line of it, and keeps the reason elsewhere', () => {
+    const patch =
+      '*** Begin Patch\n*** Update File: src/a.ts\n@@\n-a\n+b\n*** Update File: .env\n@@\n-MANGO\n*** End Patch';
+    const refused = (text: string) =>
+      parse([custom('p1', 'apply_patch', patch), output('p1', text)]).flatMap((event) =>
+        event.kind === 'tool.failed' ? [event.errorExcerpt] : [],
+      );
+    const failed = 'apply_patch verification failed: ';
+    const hidden = ['[contents suppressed: sensitive file or credential dump]'];
+    expect(refused(`${failed}Failed to find expected lines in /repo/.env:\nMANGO`)).toEqual(hidden);
+    expect(refused(`${failed}invalid hunk at line 9, 'MANGO' is not a valid hunk`)).toEqual(hidden);
+    const other = `${failed}Failed to find expected lines in /repo/src/a.ts:\na`;
+    expect(refused(other)).toEqual([other]);
+  });
+
   it('that went in is not failed by its text', () => {
     const state = reduce(
       parse([

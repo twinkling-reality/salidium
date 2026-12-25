@@ -11,7 +11,13 @@ import {
   pathArgumentMetadata,
   safeJson,
 } from '@salidium/adapter-kit';
-import { givesSensitiveCommand, SUPPRESSED, touchesSensitiveText } from '@salidium/core';
+import {
+  givesSensitiveCommand,
+  isSensitivePath,
+  patchesSensitiveFile,
+  SUPPRESSED,
+  touchesSensitiveText,
+} from '@salidium/core';
 import {
   type CanonicalEvent,
   type EventSource,
@@ -43,6 +49,8 @@ interface RememberedCall {
   turnId?: string;
   /** For `wait` / `write_stdin`: the cell/session this call polls. */
   polls?: RunningHandle;
+  /** The harmless files of a patch that also names a sensitive one. */
+  besideSensitive?: string[];
   /** A code-mode cell in an item-based rollout: a step whose processes are reported as items. */
   codeCell?: boolean;
   /** How many commands such a cell starts, by the calls that its script writes out. */
@@ -551,6 +559,9 @@ export class CodexRolloutParser implements RecordParser {
             toolName: 'apply_patch',
             input: call,
             turnId: this.currentTurnId,
+            ...(patchesSensitiveFile(input)
+              ? { besideSensitive: paths.filter((path) => !isSensitivePath(path)) }
+              : {}),
           });
           return [
             {
@@ -665,13 +676,16 @@ export class CodexRolloutParser implements RecordParser {
           // A patch Codex refused before it began has no such record, only this text.
           const refused = patchRefusal(output);
           if (!refused) return [];
+          // It quotes lines of the patch or of a file, and only its first line can say of which.
+          const [said = ''] = refused.split('\n', 1);
+          const isHarmless = call.besideSensitive?.some((path) => said.includes(path)) ?? true;
           return [
             {
               ...base(makeEventId(sid, 'tool', callId, 'failed')),
               kind: 'tool.failed',
               callId,
               toolName: 'apply_patch',
-              errorExcerpt: excerpt(refused, 600, 200).text,
+              errorExcerpt: isHarmless ? excerpt(refused, 600, 200).text : SUPPRESSED,
               cause: 'error',
             },
           ];
