@@ -182,7 +182,7 @@ function isWide(folder: string, computer: Computer): boolean {
     ...openCodeStorePaths(userHome, environment),
   ];
   // Where Claude Code keeps what the commands of every project printed. Projects lie in it as well.
-  const temporary = ['/tmp', environment.CLAUDE_CODE_TMPDIR ?? '/tmp'].map((dir) =>
+  const temporary = ['/tmp', environment.CLAUDE_CODE_TMPDIR || '/tmp'].map((dir) =>
     join(realPath(dir), `claude-${userInfo().uid}`),
   );
   const real = realPath(folder);

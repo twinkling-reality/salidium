@@ -191,7 +191,8 @@ const isError = (event: StoredEventOf<'tool.completed'>) =>
  * Writes the stored events of a session as the text with which the question was measured. Only the
  * main conversation: what a helper of the agent did stands there as the number of its steps. What
  * the person asked for, approved or answered, and what the agent said, comes whole out of its record
- * when it was cut. Where that is gone, the line that says how much was left out stays. Returns up to which entry the record went.
+ * when it was cut. Where that is gone, the line that says how much was left out stays. Returns up to
+ * which entry the record went.
  */
 export async function conversationText(
   eventsAfter: EventsAfter,

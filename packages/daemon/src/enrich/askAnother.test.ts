@@ -594,6 +594,9 @@ describe('when it is not offered', () => {
       undefined,
     ]);
     expect(reason({ folder: '/tmp' })).toBe('wide-folder');
+    // An empty one is none, and not the folder of the daemon.
+    const environment = { ...hands.computer.environment, CLAUDE_CODE_TMPDIR: '' };
+    expect(reason({ folder: process.cwd() }, {}, { environment })).not.toBe('wide-folder');
   });
 
   it('keeps out of the conversations in every other folder that Salidium reads', () => {
