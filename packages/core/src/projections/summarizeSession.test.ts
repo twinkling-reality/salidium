@@ -1,7 +1,39 @@
 import { SessionSummarySchema } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
 import { createInitialState } from '../state/createInitialState.ts';
+import { applyEvent } from '../state/reducer.ts';
 import { summarizeSession } from './summarizeSession.ts';
+
+describe('the title of a session that got none', () => {
+  const titled = (...prompts: string[]) => {
+    const state = createInitialState({
+      sessionId: 'codex:s1',
+      provider: 'codex',
+      providerSessionId: 's1',
+      cwd: '/repo',
+    });
+    const at = '2026-05-01T12:00:00.000Z';
+    for (const [index, prompt] of prompts.entries())
+      applyEvent(state, {
+        id: `e${index}`,
+        seq: index,
+        sessionId: state.sessionId,
+        ts: at,
+        tsSource: 'provider',
+        source: { provider: 'codex', channel: 'transcript' },
+        kind: 'turn.started',
+        turnId: `t${index}`,
+        prompt,
+      });
+    return summarizeSession(state, Date.parse(at)).title;
+  };
+
+  it.each(['[image]', '[audio]'])('is the first request with words, not %s', (attached) => {
+    expect(titled(attached, 'Add a dark mode switch')).toBe('Add a dark mode switch');
+    expect(titled('Move the menu', attached)).toBe('Move the menu');
+    expect(titled(attached)).toBe(attached);
+  });
+});
 
 describe('summarizeSession trust summary', () => {
   it('groups repeated review items into distinct warningGroups and prefers specific warnings', () => {

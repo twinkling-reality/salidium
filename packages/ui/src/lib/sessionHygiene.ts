@@ -439,7 +439,7 @@ const RAW_PATH_ACTION =
   /^(read|inspect|open|check|review|edit|update|fix|run)\s+((?:\/(?:Users|home|private|var|tmp)|~)\/[^\s]+)/i;
 const SCRATCH_STAMP = /^scratch-(\d{4}-\d{2}-\d{2})(?:-(.+))?$/i;
 const RAW_URL_TITLE = /^https?:\/\/(?:www\.)?([^/\s]+)/i;
-const RAW_IMAGE_TITLE = /^\[image(?:\s*#?\d+)?\]$/i;
+const RAW_ATTACHED_TITLE = /^\[(image|audio)(?:\s*#?\d+)?\]$/i;
 
 function formatFilesCount(counts: SessionSummary['counts']): string {
   return countOfFiles(counts.filesChanged, counts.filesAtLeast);
@@ -516,12 +516,11 @@ export function resolveSidebarTitle(
   }
 
   if (hasRealTitle) {
-    if (RAW_IMAGE_TITLE.test(cleaned)) {
+    const attached = RAW_ATTACHED_TITLE.exec(cleaned)?.[1]?.toLowerCase();
+    if (attached) {
+      const title = attached === 'audio' ? 'Audio prompt' : 'Image prompt';
       return {
-        title:
-          s.counts.filesChanged > 0
-            ? `Image prompt · ${formatFilesCount(s.counts)}`
-            : 'Image prompt',
+        title: s.counts.filesChanged > 0 ? `${title} · ${formatFilesCount(s.counts)}` : title,
         subtitle: isDistinctWorktree ? worktree : undefined,
         rawTitle: cleaned,
       };

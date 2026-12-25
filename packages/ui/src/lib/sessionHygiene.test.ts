@@ -310,6 +310,9 @@ describe('sessionHygiene', () => {
       insideProjectGroup: true,
     });
     expect(imgTitle.title).toBe('Image prompt · 2 files');
+    expect(resolveSidebarTitle({ ...base, title: '[audio]' }, false, inside).title).toBe(
+      'Audio prompt · 2 files',
+    );
 
     const urlTitle = resolveSidebarTitle(
       { ...base, title: 'https://www.example.com/gallery/1234567' },
