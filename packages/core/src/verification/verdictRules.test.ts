@@ -2,11 +2,11 @@ import type { StoredEvent } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
 import { projectSession } from '../projections/projectSession.ts';
 import { summarizeSession } from '../projections/summarizeSession.ts';
-import { querySession } from '../query/querySession.ts';
 import { createInitialState } from '../state/createInitialState.ts';
 import { applyEvent } from '../state/reducer.ts';
 import { explainRun } from '../state/verificationReducer.ts';
 import { EventBuilder } from '../testing/eventBuilders.ts';
+import { recordText } from '../testing/recordText.ts';
 import { openFailures } from './judgeRuns.ts';
 
 /** The rules of the verdict, one row each. A step edits a file or runs a command with its output. */
@@ -690,12 +690,12 @@ describe('what limits the result of a run', () => {
     expect(explainRun({ outcome: 'pass', caveats: ['a-code-of-a-later-version'] })).toBeUndefined();
   });
 
-  it('answers a question about a check in words, never with a code', () => {
-    const { view } = session([{ run: 'npx tsc --noEmit | head -5' }]);
-    const { summary, detail, evidence } = querySession('What checks ran?', view);
-    const answer = [summary, detail, ...evidence.map((item) => item.detail)].join('\n');
-    expect(answer).toContain('the pipe hid its exit code');
-    expect(answer).not.toMatch(/exit-hidden|hidden-by/);
+  it('speaks of a check in words, never with a code', () => {
+    const { state, view } = session([{ run: 'npx tsc --noEmit | head -5' }]);
+    expect(view.verified.runs[0]?.note).toContain('the pipe hid its exit code');
+    const page = recordText(state);
+    expect(page).toContain('Salidium could not determine the result of this run');
+    expect(`${JSON.stringify(view.verdict)}${page}`).not.toMatch(/exit-hidden|hidden-by/);
   });
 });
 

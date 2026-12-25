@@ -1,10 +1,10 @@
 import type { StoredEvent } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
 import { composeCanvasBrief } from '../canvas/composeCanvasSpec.ts';
-import { querySession } from '../query/querySession.ts';
 import { createInitialState } from '../state/createInitialState.ts';
 import { applyEvent } from '../state/reducer.ts';
 import { EventBuilder } from '../testing/eventBuilders.ts';
+import { recordText } from '../testing/recordText.ts';
 import { byLines, projectSession, totalLines } from './projectSession.ts';
 
 const row = (path: string, linesAdded: number, linesUnknown?: true) => ({
@@ -25,7 +25,8 @@ function session(work: (b: EventBuilder) => StoredEvent[]) {
   });
   for (const event of [b.sessionStarted('/repo'), b.turnStarted('Rename the rate'), ...work(b)])
     applyEvent(state, event);
-  return projectSession(state, Date.parse('2026-12-20T12:00:00.000Z'));
+  const view = projectSession(state, Date.parse('2026-12-20T12:00:00.000Z'));
+  return { view, record: recordText(state) };
 }
 
 describe('lines that nobody counted', () => {
@@ -57,38 +58,30 @@ describe('lines that nobody counted', () => {
     expect(totalLines([row('a', 3)])).toEqual({ linesAdded: 3, linesRemoved: 0 });
   });
 
-  it('never answers with a count of zero for a file that a command changed', () => {
-    const view = session((b) =>
+  it('never gives a count of zero for a file that a command changed', () => {
+    const { view, record } = session((b) =>
       b.command('c1', "sed -i '' 's/old/new/' src/rate.ts src/tax.ts", '', { exitCode: 0 }),
     );
     expect(view.changes.files.map((f) => f.path)).toEqual([
       '/repo/src/rate.ts',
       '/repo/src/tax.ts',
     ]);
-    for (const asked of ['What changed?', 'What happened in rate.ts?', 'What did turn 1 do?']) {
-      const { summary, evidence } = querySession(asked, view, { cwd: '/repo' });
-      expect(JSON.stringify([summary, evidence])).not.toMatch(/\+0|-0/);
-    }
-    const [file] = querySession('What happened in rate.ts?', view, { cwd: '/repo' }).evidence;
-    expect(file).toMatchObject({ epistemic: 'inferred', meta: 'src/rate.ts' });
-    expect(file?.detail).toContain('named by a command');
+    expect(record).toContain('Changes: possibly 2 files.\n');
     expect(JSON.stringify(composeCanvasBrief(view).moves)).not.toMatch(/\+0|"additions":0/);
   });
 
   it('says "at least" for a turn and a session where a command changed one of the files', () => {
-    const view = session((b) => [
+    const { view, record } = session((b) => [
       ...b.edit('e1', '/repo/src/pay.ts', 12, 3),
       ...b.command('c1', "sed -i '' 's/old/new/' src/rate.ts", '', { exitCode: 0 }),
     ]);
     expect(view.turns[0]).toMatchObject({ linesAdded: 12, linesUnknown: true });
-    expect(querySession('What changed?', view, { cwd: '/repo' }).summary).toContain(
-      '2 files (at least +12 -3)',
-    );
+    expect(record).toContain('Changes: 1 file, possibly 1 more, +12 −3 lines.\n');
   });
 
   it('names a recorded change of unknown size in the brief before a small one, a guess after it', () => {
     const named = (file: { recorded: boolean }) => {
-      const view = session((b) => [
+      const { view } = session((b) => [
         ...b.edit('e1', '/repo/src/large.ts', 90, 30),
         ...b.edit('e2', '/repo/src/small.ts', 2, 1),
         ...b.edit('e3', '/repo/src/tiny.ts', 1, 0),
@@ -104,16 +97,13 @@ describe('lines that nobody counted', () => {
   });
 
   it('counts a file that only a command names neither as checked nor as unchecked', () => {
-    const view = session((b) => [
+    const { view, record } = session((b) => [
       ...b.edit('e1', '/repo/src/pay.ts', 12, 3),
       ...b.command('t', 'npx vitest run', 'Tests  5 passed (5)', { exitCode: 0 }),
       ...b.command('c1', 'echo a > src/tax.ts', '', { exitCode: 0 }),
     ]);
-    const changed = querySession('What changed?', view, { cwd: '/repo' });
-    expect(changed.summary).toContain('Edited at least 2 files');
-    expect(changed.summary).toContain('1 of 1 verified');
-    const tax = querySession('What happened in tax.ts?', view, { cwd: '/repo' });
-    expect([tax.tone, tax.evidence[0]?.tone]).toEqual(['neutral', 'neutral']);
+    expect(record).toContain('Whether it was changed is not recorded: src/tax.ts\n');
+    expect(record).toContain('Changes: 1 file, possibly 1 more, ');
     expect(composeCanvasBrief(view).move3Verification).toMatchObject({
       verifiedCount: 1,
       unverifiedCount: 0,

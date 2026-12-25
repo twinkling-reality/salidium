@@ -7,7 +7,6 @@ import { applyEvent } from '../state/reducer.ts';
 import type { RunState } from '../state/runState.ts';
 import { EventBuilder } from '../testing/eventBuilders.ts';
 import { extractFileReferents, groundSessionClaimsAndPlan } from './groundSessionClaims.ts';
-import { saidAndRecorded } from './saidAndRecorded.ts';
 
 function buildState(events: StoredEvent[], sessionId = 'claude-code:grounding'): RunState {
   const state = createInitialState({
@@ -100,7 +99,6 @@ describe('groundSessionClaimsAndPlan', () => {
     const state = buildState(events, 'claude-code:plan-reading');
     const view = projectSession(state, Date.parse('2026-11-20T10:05:00.000Z'));
     expect(view.grounding.planItems[0]?.reason?.startsWith('No edit ')).toBe(asked);
-    expect(saidAndRecorded(view).rows).toHaveLength(asked ? 1 : 0);
   });
 
   it('distinguishes implemented-unverified, static-checked, and corroborated across plan items and claims', () => {

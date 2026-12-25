@@ -1,11 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  applyEvent,
-  createInitialState,
-  projectSession,
-  querySession,
-  type SessionView,
-} from '../index.ts';
+import { applyEvent, createInitialState, projectSession, type SessionView } from '../index.ts';
 import { EventBuilder } from '../testing/eventBuilders.ts';
 import { computeSessionDelta } from './computeSessionDelta.ts';
 import { compileSteeringBrief } from './viewAlgebraAndSteering.ts';
@@ -70,14 +64,7 @@ describe('what the brief says of a check that fails', () => {
     );
   });
 
-  it('is answered on the page in the same words', () => {
-    const answer = (...steps: Step[]) =>
-      querySession('Did anything drift?', session(...steps)).summary;
-    expect(answer('edit', ['npx vitest run', FAILED, 1])).toBe(
-      'Since the session began: 1 file changed, and a check fails now.',
-    );
-    expect(answer('edit', 'edit')).toBe(
-      'Since the session began: 2 files changed, and no check covers them.',
-    );
+  it('speaks of no check that passed or fails when none ran', () => {
+    expect(said('edit', 'edit')).toBeUndefined();
   });
 });

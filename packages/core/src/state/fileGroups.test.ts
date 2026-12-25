@@ -1,9 +1,10 @@
 import type { CommandChanges, FileChange, StoredEvent } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
-import { composeCanvasBrief, querySession } from '../index.ts';
+import { composeCanvasBrief } from '../index.ts';
 import { projectSession } from '../projections/projectSession.ts';
 import { summarizeSession } from '../projections/summarizeSession.ts';
 import { EventBuilder } from '../testing/eventBuilders.ts';
+import { recordText } from '../testing/recordText.ts';
 import { markShared } from './commandWrites.ts';
 import { createInitialState } from './createInitialState.ts';
 import { applyEvent } from './reducer.ts';
@@ -307,27 +308,24 @@ describe('a document', () => {
         aside: true,
         verifiedAfter: false,
       });
-      const answer = querySession('Is everything verified?', view, {});
-      expect([answer.tone, answer.summary]).toEqual([
-        'good',
-        `The edited file was verified by passing checks after the last edit. ${name} changed later.`,
-      ]);
+      expect(recordText(state)).toContain(`Changed after this run: ${path}\n`);
       expect(JSON.stringify(composeCanvasBrief(view).moves)).not.toContain('lack a');
     },
   );
 
   it('is not the only one named when more changed later', () => {
-    const answer = (...later: string[]) => {
-      const { view } = session(PAY, TESTS, ...later);
-      return [view.verdict.because, querySession('Is everything verified?', view, {}).summary];
-    };
-    const both = 'CHANGELOG.md and README.md changed later.';
-    expect(answer('README.md', 'CHANGELOG.md')).toEqual([
-      `Ran after the last code change. ${both}`,
-      `The edited file was verified by passing checks after the last edit. ${both}`,
-    ]);
-    for (const text of answer('docs/a.md', 'README.md', 'CHANGELOG.md'))
-      expect(text).toContain('CHANGELOG.md, README.md and 1 more changed later.');
+    const two = session(PAY, TESTS, 'README.md', 'CHANGELOG.md');
+    expect(two.view.verdict.because).toBe(
+      'Ran after the last code change. CHANGELOG.md and README.md changed later.',
+    );
+    expect(recordText(two.state)).toContain('Changed after this run: README.md, CHANGELOG.md\n');
+    const three = session(PAY, TESTS, 'docs/a.md', 'README.md', 'CHANGELOG.md');
+    expect(three.view.verdict.because).toContain(
+      'CHANGELOG.md, README.md and 1 more changed later.',
+    );
+    expect(recordText(three.state)).toContain(
+      'Changed after this run: docs/a.md, README.md, CHANGELOG.md\n',
+    );
   });
 
   it.each(['src/page.mdx', 'requirements.txt', 'package.json', 'src/docs.ts'])(

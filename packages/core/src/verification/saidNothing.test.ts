@@ -3,10 +3,10 @@ import { describe, expect, it } from 'vitest';
 import { composeCanvasSpec } from '../canvas/composeCanvasSpec.ts';
 import { projectSession } from '../projections/projectSession.ts';
 import { summarizeSession } from '../projections/summarizeSession.ts';
-import { querySession } from '../query/querySession.ts';
 import { createInitialState } from '../state/createInitialState.ts';
 import { applyEvent } from '../state/reducer.ts';
 import { EventBuilder } from '../testing/eventBuilders.ts';
+import { recordText } from '../testing/recordText.ts';
 import { plannedChecks } from './classifyCommand.ts';
 
 /** Checks that said nothing about the code, however their command ended. `records` is what Claude Code lists. */
@@ -60,6 +60,7 @@ function fold(events: readonly StoredEvent[]) {
   const view = projectSession(state, now);
   return {
     view,
+    record: recordText(state, events),
     summary: summarizeSession(state, now),
     trust: summarizeSession(state, now).trust?.state,
   };
@@ -535,8 +536,17 @@ describe('a number of files', () => {
 describe('what is said of a file that no check covered', () => {
   type Kind = 'document' | 'shared' | 'words' | 'scratch';
   const NAMES = { document: 'README.md', shared: 'other.ts', words: 'named.ts', scratch: 'try.ts' };
-  const CLAIMS =
-    /covering all|verified by passing|Verified after|Ran after the last (?:of|change that)|unverified edits are open\.$/;
+  const CLAIMS = /covering all|Verified after|Ran after the last (?:of|change that)/;
+  /** What the page says below a check of what came later. The script that was removed left no file. */
+  const LATER = {
+    document: 'Changed after this run: README.md',
+    shared:
+      'Changed later, while another command or session was also at work. Which of them changed it is not recorded: src/other.ts',
+    words: 'Referenced by a later command. Whether it was changed is not recorded: src/named.ts',
+    scratch: '',
+  };
+  const NO_CHECK =
+    /^(?:No commands are recorded\.|Salidium recognizes none of the recorded commands)/m;
 
   /** The page of a session that changed such a file, alone or beside a code file. */
   function page(kind: Kind, check: 'never' | 'before' | 'after', beside: boolean) {
@@ -566,7 +576,7 @@ describe('what is said of a file that no check covered', () => {
     }
     if (check === 'after') tests('t');
     events.push(b.turnEnded('Done.'));
-    const { view, trust } = fold(events);
+    const { view, trust, record } = fold(events);
     const said = {
       verdict: `${view.verdict.headline}. ${view.verdict.because ?? ''}`,
       brief: (composeCanvasSpec(view).brief?.moves ?? [])
@@ -574,31 +584,32 @@ describe('what is said of a file that no check covered', () => {
         .flatMap((move) => move.segments)
         .map((segment) => ('text' in segment ? segment.text : segment.label))
         .join(''),
-      open: querySession('what is not verified?', view).summary,
-      left: querySession('what is left?', view).summary,
     };
     const row = view.changes.files.find((file) => file.path.endsWith(NAMES[kind]));
-    return { ...said, trust, row, all: Object.values(said) };
+    return { ...said, record, trust, row, all: Object.values(said) };
   }
 
   const KINDS: Kind[] = ['document', 'shared', 'words', 'scratch'];
 
   it.each(KINDS)('claims no check when none ran, for one alone: %s', (kind) => {
-    const { all, trust, row } = page(kind, 'never', false);
+    const { all, record, trust, row } = page(kind, 'never', false);
     expect(row?.verifiedAfter ?? false).toBe(false);
     expect(trust).not.toBe('verified');
-    for (const sentence of all.slice(0, 3)) expect(sentence).not.toMatch(CLAIMS);
+    for (const sentence of all) expect(sentence).not.toMatch(CLAIMS);
+    expect(record).toMatch(NO_CHECK);
   });
 
   it.each(KINDS)('claims no check of one that changed after it, alone: %s', (kind) => {
-    const { all, trust, row } = page(kind, 'before', false);
+    const { all, record, trust, row } = page(kind, 'before', false);
     expect(row?.verifiedAfter ?? false).toBe(false);
     expect(trust).not.toBe('verified');
-    for (const sentence of all.slice(0, 3)) expect(sentence).not.toMatch(CLAIMS);
+    for (const sentence of all) expect(sentence).not.toMatch(CLAIMS);
+    expect(record).toContain(LATER[kind]);
   });
 
   it.each(KINDS)('counts it when the check came after it, alone: %s', (kind) => {
-    const { row, trust, brief } = page(kind, 'after', false);
+    const { row, trust, brief, record } = page(kind, 'after', false);
+    expect(record).not.toMatch(/later|after this run/);
     // What was made and removed again is no file of the session.
     if (kind === 'scratch') expect([row, trust]).toEqual([undefined, 'read-only']);
     else {
@@ -611,7 +622,8 @@ describe('what is said of a file that no check covered', () => {
     const none = page(kind, 'never', true);
     expect(none.trust).toBe('unchecked');
     for (const sentence of none.all) expect(sentence).not.toMatch(CLAIMS);
-    const { brief, open, left, trust, row } = page(kind, 'before', true);
+    expect(none.record).toMatch(NO_CHECK);
+    const { brief, record, trust, row } = page(kind, 'before', true);
     expect(trust).toBe('verified');
     expect(row?.verifiedAfter ?? false).toBe(false);
     if (kind === 'scratch') {
@@ -620,9 +632,7 @@ describe('what is said of a file that no check covered', () => {
     }
     expect(brief).toMatch(/covering 1 of 2 (?:known )?modified files/);
     expect(brief).toContain(NAMES[kind]);
-    expect(open).toMatch(/^The edited file was verified/);
-    expect(open).toContain(NAMES[kind]);
-    if (kind !== 'document') expect(left).toContain(`${NAMES[kind]}: `);
+    expect(record).toContain(`12 passed\n${LATER[kind]}\n`);
   });
 
   it('says of files that all changed beside another session that they did', () => {
@@ -634,32 +644,30 @@ describe('what is said of a file that no check covered', () => {
 
 describe('what the page says of a document that no check has to cover', () => {
   const words = (...steps: Step[]) => {
-    const { view } = session(...steps);
+    const { view, record } = session(...steps);
     const brief = (composeCanvasSpec(view).brief?.moves ?? [])
       .flatMap((move) => move.segments)
       .map((segment) => ('text' in segment ? segment.text : segment.label))
       .join('');
-    return { brief, answer: querySession('what is not verified?', view).summary };
+    return { brief, record };
   };
 
   it('does not count it as covered when it changed after the tests', () => {
-    const { brief, answer } = words(PAY, TESTS, 'README.md');
+    const { brief, record } = words(PAY, TESTS, 'README.md');
     expect(brief).toContain('covering 1 of 2 modified files');
     expect(brief).toContain('README.md changed later.');
-    expect(answer).toBe(
-      'The edited file was verified by passing checks after the last edit. README.md changed later.',
-    );
+    expect(record).toContain('Changed after this run: README.md\n');
   });
 
   it('claims no check for a session that changed nothing else', () => {
     const only = words('README.md');
     expect(only.brief).toContain('Only documents changed, and no check has to cover them.');
     expect(only.brief).not.toContain('so no recorded check covers');
-    expect(only.answer).toBe('Only documents changed, and no check has to cover them.');
+    expect(only.record).toContain('No commands are recorded.\n');
     const later = words(TESTS, 'README.md');
     expect(later.brief).not.toMatch(/covering|Verified after/);
     expect(later.brief).toContain('README.md changed later.');
-    expect(later.answer).toBe('A check passed earlier. README.md changed later.');
+    expect(later.record).toContain('Changed after this run: README.md\n');
   });
 
   /** Of a session whose commands may have changed code, nothing may say that no check is needed. */
@@ -681,7 +689,7 @@ describe('what the page says of a document that no check has to cover', () => {
     });
     expect(words('README.md', { run })).toMatchObject({
       brief: expect.stringContaining(known),
-      answer: known,
+      record: expect.stringContaining('1 command may have modified more files.'),
     });
   });
 
@@ -692,9 +700,10 @@ describe('what the page says of a document that no check has to cover', () => {
       [codegen, TESTS, 'README.md'],
       [TESTS, 'README.md', codegen],
     ] satisfies Step[][]) {
-      const { brief, answer } = words(...steps);
+      const { brief, record } = words(...steps);
       expect(brief).toContain(`README.md changed later. ${more}`);
-      expect(answer).toBe(`A check passed earlier. README.md changed later. ${more}`);
+      expect(record).toContain('Changed after this run: README.md\n');
+      expect(record).toContain('1 command may have modified more files.');
     }
     const because = (...steps: Step[]) => session(...steps).view.verdict.because;
     expect(because(codegen, TESTS, 'README.md')).toBe(
@@ -707,11 +716,11 @@ describe('what the page says of a document that no check has to cover', () => {
   });
 
   it('names a document that only the words of a command say was changed', () => {
-    const { brief, answer } = words('README.md', { run: "sed -i '' s/a/b/ docs/start.md" });
+    const { brief, record } = words('README.md', { run: "sed -i '' s/a/b/ docs/start.md" });
     const known =
       'Only documents are known to have changed. start.md: named by a command, and no recorded check covers it.';
     expect(brief).toContain(known);
-    expect(answer).toBe(known);
+    expect(record).toContain('Changes: 1 file, possibly 1 more, ');
   });
 
   it('calls no session read-only whose commands may have changed files', () => {
