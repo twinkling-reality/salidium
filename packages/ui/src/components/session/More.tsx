@@ -1,13 +1,12 @@
 import { copiedForAgent, copiedRecord, LABELS } from '@salidium/core/facts';
 import type { SessionPage } from '@salidium/protocol';
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { copyText } from '../../lib/copy.ts';
 import { downloadSessionExport } from '../../lib/sessionExport.ts';
 import { SETTINGS_KEY } from '../../lib/shortcuts.ts';
 import { useAppStore } from '../../store/appStore.ts';
 import { useResolvedPolarity } from '../AppearanceSettings.tsx';
 import { DOCS, useDismiss } from '../Controls.tsx';
-import { DeleteSessionDialog } from '../DeleteSessionDialog.tsx';
 import { openExplorer } from '../explorer/place.ts';
 import { ByHand, notDone, say, useAround, useEscape } from './parts.tsx';
 
@@ -19,13 +18,13 @@ export function More({
   id,
   page,
   title,
-  leave = () => {},
+  remove,
 }: {
   id?: string;
   page?: SessionPage;
   title?: string;
-  /** Goes on to another session, once this one is deleted. */
-  leave?: () => void;
+  /** Asks whether to delete the session. */
+  remove?: () => void;
 }) {
   const { client, tell } = useAround();
   const api = useAppStore((s) => s.api);
@@ -46,7 +45,6 @@ export function More({
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [byHand, setByHand] = useState<string>();
-  const [deleting, setDeleting] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const root = useDismiss(
     open,
@@ -62,8 +60,6 @@ export function More({
     leftAt = undefined;
     if (isBack) button.current?.focus({ preventScroll: true });
   }, []);
-  // The question whether to delete stands over the whole window, and so it would over the gate.
-  useLayoutEffect(() => () => setDeleting(false), []);
   useEffect(() => {
     if (!copied) return;
     const timer = setTimeout(() => setCopied(false), 2_000);
@@ -160,24 +156,15 @@ export function More({
           <a role="menuitem" href={DOCS} target="_blank" rel="noreferrer">
             {LABELS.documentation}
           </a>
-          {page && !paired && (
+          {page && !paired && remove && (
             <>
               <hr />
-              {item(LABELS.delete, () => setDeleting(true))}
+              {item(LABELS.delete, remove)}
             </>
           )}
         </div>
       )}
       {byHand !== undefined && <ByHand text={byHand} />}
-      {id && (
-        <DeleteSessionDialog
-          open={deleting}
-          onClose={() => setDeleting(false)}
-          sessionId={id}
-          openerRef={button}
-          onDeleted={leave}
-        />
-      )}
     </div>
   );
 }
