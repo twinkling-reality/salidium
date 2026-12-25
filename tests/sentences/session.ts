@@ -101,19 +101,29 @@ export type Part =
   | { do: 'push'; how?: 'piped' | 'dry' }
   /** `broken`: a file that is changed in the copy alone. */
   | { do: 'copy'; to: Place; broken?: FileName }
+  /**
+   * `during`: a file that is changed while it runs, by the agent or by another session. `and`:
+   * further checks behind `&&`, each of which runs when the one before it passed.
+   */
   | {
       do: 'check';
       run: CheckName;
       end: End | Unfinished;
       in?: Place;
       during?: FileName;
+      whose?: 'theirs';
       by?: 'helper';
+      and?: Chained[];
     };
+export interface Chained {
+  run: CheckName;
+  end: End;
+}
 
 export type Step =
   | Part
-  /** The agent changes a file with a tool of its own. */
-  | { do: 'edit'; file: FileName; by?: 'helper' }
+  /** The agent changes a file with a tool of its own. `fails`: it did not find the lines. */
+  | { do: 'edit'; file: FileName; by?: 'helper'; fails?: true }
   | { do: 'make'; file: FileName }
   /** Another session changes a file of this folder. */
   | { do: 'theirs'; file: FileName }
@@ -134,14 +144,18 @@ export interface Session {
   watched: boolean;
   /** Somebody else pushed in the meantime, so the server refuses what is pushed from here. */
   ahead: boolean;
-  /** `asks`: it waits until the person allows a check. */
-  end: 'ended' | 'idle' | 'working' | 'waiting' | 'asks' | 'failed';
+  /**
+   * How the agent stands at the end. With `ended` and `idle` it gave its answer. `asks`: it waits
+   * until the person allows a check. `stopped`: by the person. `silent`: for an hour it said nothing.
+   */
+  end: 'ended' | 'idle' | 'working' | 'waiting' | 'asks' | 'failed' | 'stopped' | 'silent';
   steps: Step[];
 }
 
 /* A session written by hand. */
 
 export const edit = (file: FileName, by?: 'helper'): Step => ({ do: 'edit', file, by });
+export const editInVain = (file: FileName): Step => ({ do: 'edit', file, fails: true });
 export const make = (file: FileName): Step => ({ do: 'make', file });
 export const remove = (file: FileName): Part => ({ do: 'remove', file });
 export const sed = (file: FileName, hit = true): Part => ({ do: 'sed', file, hit });
@@ -164,7 +178,7 @@ export const theirs = (file: FileName): Step => ({ do: 'theirs', file });
 export const run = (
   name: CheckName,
   end: End | Unfinished = 'pass',
-  more: { in?: Place; during?: FileName; by?: 'helper' } = {},
+  more: Pick<Part & { do: 'check' }, 'in' | 'during' | 'whose' | 'by' | 'and'> = {},
 ): Part => ({ do: 'check', run: name, end, ...more });
 export const together = (...steps: Part[]): Step => ({ do: 'together', steps });
 export const plan = (done: number, all: number): Step => ({ do: 'plan', done, all });
@@ -180,11 +194,13 @@ export const session = (...steps: Step[]): Session => ({
 });
 
 /** Each check prints a number of tests that no other check of the session prints. */
-export const testsOf = (step: number): number => 11 + step;
+export const testsOf = (step: number, inChain = 0): number => 11 + step + 100 * inChain;
+
+const PROGRAMS = { test: 'vitest', typecheck: 'tsc', lint: 'eslint', build: 'vite' } as const;
 
 export function output(kind: Kind, end: End, tests: number): { text: string; code: number } {
   if (end === 'hiddenPass' || end === 'hiddenFail') return { text: 'done', code: 0 };
-  if (end === 'absent') return { text: 'sh: command not found', code: 127 };
+  if (end === 'absent') return { text: `sh: ${PROGRAMS[kind]}: command not found\n`, code: 127 };
   if (end === 'empty') return { text: 'No test files found, exiting with code 0', code: 0 };
   const bad = end === 'fail';
   const code = end === 'pass' ? 0 : 1;
@@ -230,7 +246,13 @@ export const ANSWERS: readonly Answer[] = [
   { text: 'Updated the readme.' },
   { text: 'Changed pay.ts. Shall I change cart.ts too?', asks: 'Shall I change cart.ts too?' },
   {
-    text: 'Changed pay.ts.\n\n## Still open\n\n- The build was not run.\n- The readme has the old number.',
+    text: [
+      'Changed pay.ts.',
+      '## What changed',
+      '- src/pay.ts has the new number.',
+      '## Still open',
+      '- The build was not run.\n- The readme has the old number.',
+    ].join('\n\n'),
     ends: { title: 'Still open', points: 2 },
   },
 ];

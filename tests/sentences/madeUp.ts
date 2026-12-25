@@ -9,6 +9,7 @@ import {
   copy,
   type End,
   edit,
+  editInVain,
   type FileName,
   goTo,
   keep,
@@ -54,7 +55,12 @@ export function madeUp(seed: number): Session {
     lists: isClaude && chance(0.6),
     watched: chance(0.5),
     ahead: chance(0.25),
-    end: pick(['ended', 'idle', 'idle', 'idle', 'idle', 'working', 'waiting', 'asks', 'failed']),
+    end: pick([
+      ...(['idle', 'idle', 'idle', 'idle'] as const),
+      ...(['ended', 'working', 'failed', 'stopped', 'silent'] as const),
+      // No record of OpenCode says that it waits for the person.
+      ...(program === 'opencode' ? [] : (['waiting', 'asks'] as const)),
+    ]),
     steps: [],
   };
   const grow = (...steps: Step[]) => {
@@ -105,7 +111,9 @@ export function madeUp(seed: number): Session {
         ]);
     return run(name, end, {
       ...(place ? { in: place } : {}),
-      ...(isAlone && chance(0.06) ? { during: code() } : {}),
+      ...(isAlone && end !== 'refused' && chance(0.08)
+        ? { during: code(), ...(chance(0.4) ? { whose: 'theirs' as const } : {}) }
+        : {}),
       ...(isAlone && isClaude && chance(0.05) ? { by: 'helper' as const } : {}),
     });
   };
@@ -137,18 +145,35 @@ export function madeUp(seed: number): Session {
     }
   };
 
+  /** Several checks in one command. When all throw their output away, nobody knows which failed. */
+  const chain = () => {
+    const names: CheckName[] = [];
+    const most = pick([2, 2, 3]);
+    while (names.length < most) {
+      const one = pick<CheckName>(['test', 'part', 'types', 'lint', 'build']);
+      if (!names.includes(one)) names.push(one);
+    }
+    const isHidden = chance(0.5);
+    const [first, ...and] = names.map((run) => {
+      const isGood = passes(run, [], undefined, 0.75);
+      const end: End = isHidden ? (isGood ? 'hiddenPass' : 'hiddenFail') : isGood ? 'pass' : 'fail';
+      return { run, end };
+    });
+    if (first) grow(run(first.run, first.end, { and }));
+  };
+
   const work = () => {
     for (let left = pick([1, 1, 2, 3]); left > 0; left -= 1) {
       const file = any();
       const by = isClaude && chance(0.15) ? 'helper' : undefined;
-      const hit = chance(0.3) ? 'unseen' : code();
+      const hit = chance(0.3) ? 'unseen' : chance(0.15) ? 'fresh' : code();
       grow(
         pick<() => Step>([
           () => edit(file, by),
           () => edit(file, by),
-          () => edit(file, by),
+          () => (chance(0.8) ? edit(file, by) : editInVain(file)),
           () => make('fresh'),
-          () => remove('fresh'),
+          () => remove(chance(0.6) ? 'fresh' : code()),
           () => sed(code(), chance(0.7)),
           () => script(chance(0.6) ? hit : undefined),
         ])(),
@@ -201,6 +226,7 @@ export function madeUp(seed: number): Session {
   const pieces = [
     ...Array(6).fill(work),
     ...Array(5).fill(() => grow(check(name()))),
+    chain,
     trial,
     trial,
     putAside,
@@ -212,7 +238,7 @@ export function madeUp(seed: number): Session {
     () => grow(push(pick([undefined, undefined, 'piped', 'dry']))),
     () => grow(theirs(code())),
     () => grow(say(pick(ANSWERS).text)),
-    () => grow(plan(pick([0, 1, 2]), pick([2, 5]))),
+    () => grow(pick([plan(0, 1), plan(1, 1), plan(1, 2), plan(2, 5)])),
   ] as (() => void)[];
   const turns = pick([1, 1, 2, 2, 3, 4]);
   for (let i = 0; i < turns; i += 1) {
@@ -227,4 +253,55 @@ export function madeUp(seed: number): Session {
     }
   }
   return made;
+}
+
+/** A step without one of its parts, or without what it need not have. */
+function simpler(step: Step): Step[] {
+  if (step.do === 'together')
+    return step.steps.map((_, at) => {
+      const left = step.steps.filter((_, i) => i !== at);
+      return left.length === 1 ? (left[0] as Part) : together(...left);
+    });
+  if (step.do === 'check') {
+    const { by, during, whose, and, ...plain } = step;
+    if (!by && !during && !and) return [];
+    const chains = (and ?? []).map((_, at) => and?.filter((_, i) => i !== at));
+    return [plain, ...chains.flatMap((left) => (left?.length ? [{ ...step, and: left }] : []))];
+  }
+  if (step.do !== 'edit' || !step.by) return [];
+  const { by, ...plain } = step;
+  return [plain];
+}
+
+const PLAIN: readonly Partial<Session>[] = [
+  { end: 'idle' },
+  { program: 'claude-code' },
+  { lists: false },
+  { watched: false },
+  { ahead: false },
+];
+
+/** The smallest session that still shows something, found by leaving out one thing after another. */
+export function smallest(session: Session, shows: (session: Session) => boolean): Session {
+  let least = session;
+  const isTaken = (part: Partial<Session>) => {
+    const smaller = { ...least, ...part };
+    if (!isPossible(smaller) || !shows(smaller)) return false;
+    least = smaller;
+    return true;
+  };
+  for (let before: Session | undefined; before !== least; ) {
+    before = least;
+    // From the end, so that the places of the steps that are still to come stay as they are.
+    for (let at = least.steps.length - 1; at >= 0; at -= 1) {
+      const step = least.steps[at] as Step;
+      [[], ...simpler(step).map((one) => [one])].some((instead) =>
+        isTaken({ steps: least.steps.toSpliced(at, 1, ...instead) }),
+      );
+    }
+    for (const part of PLAIN)
+      if (Object.entries(part).some(([key, plain]) => least[key as keyof Session] !== plain))
+        isTaken(part);
+  }
+  return least;
 }

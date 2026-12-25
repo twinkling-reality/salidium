@@ -28,6 +28,12 @@ const PROGRAMS = {
   opencode: { provider: 'salidium/opencode', command: 'shell', edit: 'edit', write: 'write' },
 } as const;
 
+/** The words of the person, and of the agent when a step gives it no others. */
+export const ASKED = 'Work on the shop';
+export const ASKED_AGAIN = 'Go on';
+export const SAID = 'Done.';
+export const FAILED = 'API error';
+
 /** Each event has a minute of its own, so that a time in a sentence names one event. */
 const BEGIN = Date.parse('2026-08-16T08:00:00.000Z');
 const minute = (n: number) => new Date(BEGIN + n * 60_000).toISOString();
@@ -38,19 +44,19 @@ export interface Recorded {
   times: ReadonlyArray<{ from: string; to: string }>;
   /** What another session changed in this folder. No event says it, the daemon compares. */
   others: OtherChange[];
-  /** A minute after the last event. */
+  /** When the page is read: a minute after the last event, or an hour when the agent is silent. */
   now: number;
 }
 
 type CommandResult = Extract<ToolResult, { kind: 'command' }>;
 
 /** The call of a step. The number in it is the place of the step in the session. */
-export const callOf = (step: number) => `c${step}`;
+const callOf = (step: number) => `c${step}`;
 export const stepOf = (call: string | undefined) => Number(/^c(\d+)/.exec(call ?? '')?.[1] ?? -1);
 
 const linesOf = (text = '') => text.split('\n').slice(0, -1);
 
-export function fileChange({ path, before, after }: Change): FileChange {
+function fileChange({ path, before, after }: Change): FileChange {
   const [old, now] = [linesOf(before), linesOf(after)];
   const whole = { path, linesAdded: now.length, linesRemoved: old.length, applied: true };
   if (before === undefined) return { ...whole, change: 'add' };
@@ -99,8 +105,20 @@ export function record(session: Session): Recorded {
     const tool = isNew ? tools.write : tools.edit;
     const isWrite = isNew && session.program !== 'codex';
     push(
-      b.toolCalled(call, tool, { kind: isWrite ? 'fileWrite' : 'fileEdit', path }),
+      b.toolCalled(call, tool, { kind: isWrite ? 'fileWrite' : 'fileEdit', path }, `Edit ${path}`),
       b.toolCompleted(call, tool, { kind: 'fileChanges', changes: [fileChange(change)] }),
+    );
+  };
+
+  /** Codex names the patch that it could not apply. The others say that the tool failed. */
+  const editInVain = (call: string, path: string) => {
+    const lines = { linesAdded: 1, linesRemoved: 1 };
+    const changes: FileChange[] = [{ path, change: 'update', ...lines, applied: false }];
+    push(
+      b.toolCalled(call, tools.edit, { kind: 'fileEdit', path }, `Edit ${path}`),
+      session.program === 'codex'
+        ? b.toolCompleted(call, tools.edit, { kind: 'fileChanges', changes }, true)
+        : b.toolFailed(call, tools.edit, 'String to replace not found in file.'),
     );
   };
 
@@ -200,14 +218,15 @@ export function record(session: Session): Recorded {
     }
   };
 
-  const called = (call: string, command: string) =>
-    push(
-      b.toolCalled(call, tools.command, {
-        kind: 'command',
-        command,
-        ...(isClaude ? {} : { cwd: CWD }),
-      }),
-    );
+  const called = (call: string, command: string) => {
+    const input = { kind: 'command', command, ...(isClaude ? {} : { cwd: CWD }) } as const;
+    push(b.toolCalled(call, tools.command, input, `Run: ${command}`));
+  };
+  /** A question for permission names no call. Its words are those of the call that waits. */
+  const waits = (command: string) => {
+    called('waits', command);
+    push(b.permission(tools.command, `Run: ${command}`));
+  };
 
   const start = b.raw({
     id: 'session:start',
@@ -218,30 +237,35 @@ export function record(session: Session): Recorded {
   });
   push(start);
   look('session.started', steps[0]?.before);
-  push(b.turnStarted('Work on the shop'));
-  let said = 'Done.';
+  push(b.turnStarted(ASKED));
+  let said = SAID;
   let branch: string | undefined = 'main';
   const endTurn = (at: Moment | undefined) => {
     push(b.turnEnded(said));
     look('turn.ended', at);
-    said = 'Done.';
+    said = SAID;
+  };
+
+  /** Another session changed these files. No event of this one says it. */
+  const byOther = (changed: readonly Change[]) => {
+    clock += 1;
+    for (const { path } of changed) {
+      const below = path.slice(CWD.length + 1);
+      others.set(below, { path: below, at: minute(clock), session: 'other', tree: 'same' });
+    }
   };
 
   const times = steps.map((one, i) => {
     const { step, done, before, after } = one;
-    const from = clock + 1;
     const call = callOf(i);
     const helper = 'by' in step && step.by ? `h${i}` : undefined;
     if (helper) push(b.subagentStarted(helper, 'general', 'Help with the shop'));
+    const from = clock + 1;
     const own = events.length;
     const changed = changes(before.files, after.files);
     switch (step.do) {
       case 'theirs':
-        clock += 1;
-        for (const { path } of changed) {
-          const below = path.slice(CWD.length + 1);
-          others.set(below, { path: below, at: minute(clock), session: 'other', tree: 'same' });
-        }
+        byOther(changed);
         break;
       case 'plan':
         push(
@@ -256,16 +280,18 @@ export function record(session: Session): Recorded {
         break;
       case 'turn':
         endTurn(before);
-        push(b.turnStarted('Go on'));
+        push(b.turnStarted(ASKED_AGAIN));
         break;
       case 'say':
         said = step.text;
         break;
       default:
-        if (done.command === undefined) for (const change of changed) edit(call, change);
+        if (step.do === 'edit' && step.fails) editInVain(call, FILES[step.file]);
+        else if (done.command === undefined) for (const change of changed) edit(call, change);
         else {
           called(call, done.command);
-          if (step.do === 'check' && step.during) {
+          if (step.do === 'check' && step.whose) byOther(changed);
+          else if (step.do === 'check' && step.during) {
             const path = FILES[step.during];
             for (const change of changed) if (change.path === path) edit(`${call}d`, change);
           }
@@ -273,12 +299,22 @@ export function record(session: Session): Recorded {
           else push(ended(call, one));
         }
     }
+    const to = clock;
     if (helper) {
       const list = events.splice(own).map((event) => ({ ...event, agentId: helper }));
       events.push(...(list as StoredEvent[]));
       push(b.subagentEnded(helper, 'Helped.'));
     }
-    const to = clock;
+    // The daemon compares the lists of commands with what other sessions changed in that time.
+    if (step.do === 'check' && step.whose && listed(one))
+      push(
+        b.raw({
+          id: `shared:${call}`,
+          kind: 'file.located',
+          files: [],
+          shared: { callId: call, paths: changed.map(({ path }) => path) },
+        }),
+      );
     if (isClaude && after.branch !== branch) {
       branch = after.branch;
       // The lines of its record name the branch, and without one they say HEAD.
@@ -292,21 +328,25 @@ export function record(session: Session): Recorded {
   const last = steps.at(-1)?.after;
   switch (session.end) {
     case 'waiting':
-      push(b.permission(tools.command, 'npm publish'));
+      waits('npm publish');
       break;
     case 'asks':
-      called('asks', CHECKS.test.command);
-      push(b.permission(tools.command, CHECKS.test.command));
+      waits(CHECKS.test.command);
       break;
     case 'working':
+    case 'silent':
       push(b.message(said));
       break;
+    case 'stopped':
+      push(b.turnEnded(undefined, 'interrupted'));
+      break;
     case 'failed':
-      push(b.turnEnded(undefined, 'failed', 'API error'));
+      push(b.turnEnded(undefined, 'failed', FAILED));
       break;
     default:
       endTurn(last);
       if (session.end === 'ended') push(b.sessionEnded());
   }
-  return { events, times, others: [...others.values()], now: Date.parse(minute(clock + 1)) };
+  const later = session.end === 'silent' ? 60 : 1;
+  return { events, times, others: [...others.values()], now: Date.parse(minute(clock + later)) };
 }

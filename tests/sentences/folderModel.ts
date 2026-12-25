@@ -1,6 +1,7 @@
 import { basename, relative } from 'node:path/posix';
 import {
   CHECKS,
+  type Chained,
   CWD,
   type End,
   FILES,
@@ -63,6 +64,8 @@ export interface Done {
   saw?: Files;
   /** How everything stood after each step of a command that holds several. */
   along?: Moment[];
+  /** So many of the checks behind `&&` ran. */
+  ran?: number;
 }
 export interface Played {
   step: Step;
@@ -245,6 +248,7 @@ export class Folder {
     switch (step.do) {
       case 'edit':
       case 'make':
+        if (step.do === 'edit' && step.fails) return quiet;
         if (step.do === 'make' && this.#files.has(FILES[step.file]))
           throw new Impossible(`${step.file} is there`);
         this.#write(FILES[step.file]);
@@ -279,7 +283,8 @@ export class Folder {
         throw new Impossible('the next step would run in another folder');
       if (last && last.code !== 0 && before?.do !== 'check')
         throw new Impossible('the rest would not run');
-      if (part.do === 'check' && saw) throw new Impossible('one command holds one check here');
+      if (part.do === 'check' && (saw || part.and))
+        throw new Impossible('this model has one check beside other steps');
       last = this.#part(part, at);
       if (part.do === 'check' && !isFinished(part.end))
         throw new Impossible('nobody knows which of the rest ran');
@@ -303,7 +308,12 @@ export class Folder {
       case 'undo':
         return worked(sedOf(FILES[part.file], ...this.#takeBack(FILES[part.file])));
       case 'script':
-        if (part.hit) this.#write(part.hit === 'unseen' ? UNSEEN : FILES[part.hit]);
+        if (part.hit === 'unseen') this.#write(UNSEEN);
+        else if (part.hit) {
+          // It may make the new file, and changes any other.
+          if (part.hit !== 'fresh') this.#read(FILES[part.hit]);
+          this.#write(FILES[part.hit]);
+        }
         return worked('python3 scripts/rename.py');
       case 'remove': {
         const path = FILES[part.file];
@@ -360,11 +370,13 @@ export class Folder {
   }
 
   #check(part: Part & { do: 'check' }, at: number): Done {
+    if (part.and) return this.#chain([part as Chained, ...part.and], at);
     const { kind, command } = CHECKS[part.run];
     const top = part.in ? PLACES[part.in] : CWD;
     const saw = moved(this.#files, top, CWD);
     if (saw.size === 0) throw new Impossible('there is no such copy');
-    if (part.during && part.end !== 'refused') this.#write(FILES[part.during]);
+    if (part.during && part.end === 'refused') throw new Impossible('it never ran');
+    if (part.during) this.#write(FILES[part.during], !part.whose);
     const words =
       part.end === 'hiddenPass' || part.end === 'hiddenFail'
         ? `${command} > /dev/null 2>&1; echo done`
@@ -379,6 +391,28 @@ export class Folder {
     if (part.end === 'refused') return worked(inPlace);
     const end = isFinished(part.end) ? output(kind, part.end, testsOf(at)) : { text: '', code: 0 };
     return { command: inPlace, ...end, saw };
+  }
+
+  /** Checks behind `&&`. One that throws its output away still tells by its code how it ended. */
+  #chain(checks: readonly Chained[], at: number): Done {
+    const ends = checks.map(({ run, end }, i) => {
+      if (CHECKS[run].folder !== CWD) throw new Impossible('the next would run in another folder');
+      if (end === 'hiddenPass' || end === 'hiddenFail')
+        return { text: '', code: end === 'hiddenPass' ? 0 : 1 };
+      return output(CHECKS[run].kind, end, testsOf(at, i));
+    });
+    const failed = ends.findIndex(({ code }) => code !== 0);
+    const ran = failed < 0 ? ends : ends.slice(0, failed + 1);
+    const command = checks
+      .map(({ run, end }) => CHECKS[run].command + (/hidden/.test(end) ? ' > /dev/null 2>&1' : ''))
+      .join(' && ');
+    return {
+      command,
+      text: ran.map(({ text }) => text).join(''),
+      code: ran.at(-1)?.code ?? 0,
+      saw: moved(this.#files, CWD, CWD),
+      ran: ran.length,
+    };
   }
 
   #stash(what: 'new' | FileName | undefined): Done {
@@ -569,11 +603,11 @@ export function describe(session: Session): string {
       case 'edit':
       case 'make':
       case 'undo':
-        return `${step.do} ${step.file}${by}`;
+        return `${step.do} ${step.file}${'fails' in step && step.fails ? ' in vain' : ''}${by}`;
       case 'theirs':
         return `another session edits ${step.file}`;
       case 'check':
-        return `${done.command} (${step.end}${step.during ? `, ${step.during} edited meanwhile` : ''})${by}`;
+        return `${done.command} (${[step, ...(step.and ?? [])].map((one) => one.end).join(', ')}${step.during ? `, ${step.during} edited meanwhile${step.whose ? ' by another session' : ''}` : ''})${by}`;
       case 'together':
         return `${done.command} (${step.steps.map((one) => (one.do === 'check' ? one.end : '')).join('')})`;
       case 'sed':
