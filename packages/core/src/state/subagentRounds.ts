@@ -110,7 +110,7 @@ function roundOfStart(lane: SubagentState, way: Way, ts: string, byMessage: bool
   const told = lane.rounds.findLastIndex(({ start }) => start[way]);
   const from = Math.max(told + 1, byMessage ? 1 : 0);
   const earliestEnd = way === 'hook' ? before(ts, LATE_MS) : ts;
-  const canBe = (round: Round) => !round.end || (overAt(round) ?? '') >= earliestEnd;
+  const canBe = (round: Round) => (overAt(round) ?? earliestEnd) >= earliestEnd;
   return lane.rounds.find((round, i) => i >= from && canBe(round)) ?? nextRound(lane);
 }
 
