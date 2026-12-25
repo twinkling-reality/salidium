@@ -438,6 +438,20 @@ describe('the installed hook relay', () => {
     },
   );
 
+  // To an agent the 2 of dash means that its step must not run.
+  it.each(SHELLS)('ends with 0 when no process can be started, in %s', (shell) => {
+    const root = mkdtempSync(join(tmpdir(), 'salidium-relay-full-'));
+    try {
+      const relay = writeRelayScript(join(root, 'hooks'), root);
+      const limited = join(root, 'limited.sh');
+      writeFileSync(limited, `ulimit -u 1\nexec ${shell} '${relay}' codex PreToolUse retain`);
+      const result = spawnSync('/bin/bash', [limited], { env: {}, input: '{"own":1}' });
+      expect(result.status).toBe(0);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('cuts an oversized hook short before it hands it to the sender', async () => {
     const root = mkdtempSync(join(tmpdir(), 'salidium-relay-oversized-'));
     try {

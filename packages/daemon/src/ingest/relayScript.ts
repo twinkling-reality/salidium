@@ -50,7 +50,10 @@ export function writeRelayScript(
   const script = `#!/bin/sh
 # Salidium hook relay, installed by \`salidium install-hooks\`. Use uninstall-hooks to disconnect it.
 # Reads the hook JSON from stdin, then hands off to a detached child so the agent's process
-# teardown (e.g. \`claude -p\`) can never cut the delivery short. Always exits 0.
+# teardown (e.g. \`claude -p\`) can never cut the delivery short. Always exits 0, also when the
+# computer has no room for one more process: a shell then ends with 2 or 128, and to an agent 2 means
+# that its step must not run.
+trap 'exit 0' EXIT
 umask 077
 # Package runners prepend project-owned node_modules bins. Relay commands run only from the
 # absolute, sanitized installation PATH captured when this script is written.
