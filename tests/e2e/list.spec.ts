@@ -595,9 +595,13 @@ test.describe('beside a session', () => {
       return nav.scrollTop;
     });
     expect(moved).toBeLessThan(before);
-    await page.evaluate(() => document.fonts.dispatchEvent(new Event('loadingdone')));
+    await page.evaluate(async () => {
+      const late = new FontFace('Late', 'url(/fonts/ibm-plex-mono-400-latin.woff2)');
+      document.fonts.add(late);
+      await late.load();
+    });
+    await expect.poll(() => cutOff(page)).toEqual([]);
     await expect(current).toBeInViewport({ ratio: 1 });
-    expect(await cutOff(page)).toEqual([]);
   });
 
   test('the open session stays in sight when what is known of it comes after the list', async ({

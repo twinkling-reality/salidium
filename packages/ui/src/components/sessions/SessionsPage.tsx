@@ -296,12 +296,20 @@ export function SessionsBeside({ current, now }: { current: string; now: number 
     const from = scrolled.beside;
     isTheirs.current = false;
     bringIntoSight(box, from);
-    // With their own letters the rows have other heights. Some browsers begin to load them only later.
+    // With their own letters the rows have other heights. Some browsers begin to load them only later,
+    // and Safari says when that begins but not when it is done.
+    let isLeft = false;
     const again = () => {
-      if (!isTheirs.current) bringIntoSight(box, from);
+      if (!isLeft && !isTheirs.current) bringIntoSight(box, from);
     };
-    document.fonts?.addEventListener('loadingdone', again);
-    return () => document.fonts?.removeEventListener('loadingdone', again);
+    const { fonts } = document;
+    const onLoading = () => void fonts.ready.then(again);
+    fonts?.addEventListener('loading', onLoading);
+    if (fonts) onLoading();
+    return () => {
+      isLeft = true;
+      fonts?.removeEventListener('loading', onLoading);
+    };
   }, [open, isLoaded, current]);
   // The session goes to another group, for example when what is known of it comes after the list.
   // biome-ignore lint/correctness/useExhaustiveDependencies: new groups are what moves the rows.
