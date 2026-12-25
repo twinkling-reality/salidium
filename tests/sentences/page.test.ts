@@ -1,26 +1,30 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { LABELS, type Say, wordsIn } from '../../packages/core/src/facts/index.ts';
+import { LABELS, rowOf, type Say, wordsIn } from '../../packages/core/src/facts/index.ts';
 import { holdToCeilings, readCeilings } from '../../packages/core/src/testing/ceilings.ts';
 import type { SessionPage } from '../../packages/protocol/src/index.ts';
 import { describe as inWords } from './folderModel.ts';
 import { madeUp, smallest } from './madeUp.ts';
-import { isSame } from './pageJudge.ts';
+import { isSame, standing } from './pageJudge.ts';
 import { KNOWN } from './pageKnown.ts';
 import { DOUBTED, FORMS, faultsIn, LABELS_THAT_TELL, REACHED, ROWS, UNSAID } from './pageRows.ts';
 import { type Judged, judged } from './pageSurface.ts';
 import type { PageTruth, Way } from './pageTruth.ts';
 import {
   ANSWERS,
+  apply,
+  bring,
   commit,
   copy,
   edit,
   FILES,
   type FileName,
   goTo,
+  keep,
   make,
   pop,
   print,
   remove,
+  restore,
   run,
   type Session,
   type Step,
@@ -83,10 +87,8 @@ const FINDING_6: Readonly<Record<string, (truth: PageTruth) => boolean>> = {
           ),
       ),
   // One command broke something, ran a check and repaired it.
-  'calls a check failed that ran on a change that was taken back': (truth) =>
-    truth.runs.some(
-      (one) => !one.isAlone && truth.shows(one) === 'failed' && truth.asideOf(one) === 'undone',
-    ),
+  'calls a check failed that ran on a change that its own command took back': (truth) =>
+    truth.runs.some((one) => truth.shows(one) === 'failed' && truth.asideOf(one) === 'tried'),
 };
 
 /** For forms that few made-up sessions have, so that no other choice of steps loses them. */
@@ -117,6 +119,10 @@ const firstRun = ({ facts }: SessionPage) => [facts.runs[0]];
 const itsNotes = (page: SessionPage) => [page, page.facts.runs[0]];
 const itsAfter = ({ facts }: SessionPage) => [facts.after[0]];
 const asApart = ({ facts }: SessionPage) => [{ run: facts.runs[0] }];
+/** The row of the list when no other run of the session is left. */
+const rowApart = (page: SessionPage) => [
+  { ...rowOf(page), run: undefined, apart: { run: page.facts.runs[0] } },
+];
 const firstFile = ({ files }: SessionPage) => [files.list[0]];
 const failed = run('test', 'fail');
 const EXAMPLES: ReadonlyArray<
@@ -137,6 +143,9 @@ const EXAMPLES: ReadonlyArray<
     'says that nothing changed later, and a file did',
   ],
   [session(together(sed('pay'), failed, undo('pay'))), 'tried', TRIED, asApart],
+  [session(edit('pay'), failed, restore('pay')), 'tried', TRIED, asApart],
+  // It stays true when the file changes once more.
+  [session(together(sed('pay'), failed, undo('pay')), edit('pay')), 'tried', TRIED, asApart],
   [
     session(sed('pay'), failed),
     'tried',
@@ -146,6 +155,7 @@ const EXAMPLES: ReadonlyArray<
   ],
   [session(edit('pay'), stash(), failed, pop), 'tried', PUT_ASIDE, asApart],
   [session(edit('pay'), stash(), failed), 'tried', PUT_ASIDE, asApart],
+  [session(edit('pay'), stash(), failed, pop, edit('pay')), 'fact', PUT_ASIDE, rowApart],
   [
     session(edit('pay'), stash(), pop, failed),
     'tried',
@@ -374,7 +384,30 @@ describe('what the page of a session says is true', () => {
   });
 });
 
-describe('what a run was worth', () => {
+const listed = (...steps: Step[]): Session => ({ ...session(...steps), lists: true });
+
+describe('what a page may say of a run', () => {
+  it.each<[about: string, last: Step[], isMissing: boolean]>([
+    ['one after a change', [edit('pay'), run('test')], true],
+    ['one after a stash came back', [edit('pay'), stash(), apply, run('test')], true],
+    ['one beside a stash', [edit('pay'), stash(), run('test'), pop, edit('pay')], false],
+    ['one on another commit', [goTo('before'), run('test'), goTo('main'), edit('cart')], false],
+    ['a trial', [together(sed('pay'), run('test'), undo('pay')), edit('pay')], false],
+  ])('it has to show %s, unless it may tell it apart', (_, last, isMissing) => {
+    const { seen } = judged(session(run('test'), ...last));
+    const { page, truth } = seen;
+    const [shown] = page.facts.runs;
+    const [first] = truth.runs;
+    if (!shown || !first) throw new Error('no run');
+    // The page without its last run, so that the one before stands in its place.
+    const before = { ...shown, step: `c${first.step}`, at: first.to };
+    const facts = { ...page.facts, runs: [before] };
+    const found = standing({ ...seen, page: { ...page, facts } }, before);
+    expect(found.some((one) => one?.why === 'leaves out a later run of the same check')).toBe(
+      isMissing,
+    );
+  });
+
   const names = new Map<string, string>(Object.entries(FILES).map(([name, path]) => [path, name]));
   it.each<[about: string, of: Session, others: { [name in FileName]?: Way }, aside?: Way]>([
     ['on the last change', session(edit('pay'), run('test')), {}],
@@ -394,10 +427,52 @@ describe('what a run was worth', () => {
       'undone',
     ],
     [
+      'on a change that Git took back',
+      session(edit('pay'), run('test'), restore('pay')),
+      { pay: 'restored' },
+      'restored',
+    ],
+    [
+      'on a change that its command took back with a copy',
+      session(together(keep('pay'), sed('pay'), run('test'), bring('pay'))),
+      { pay: 'tried' },
+      'tried',
+    ],
+    [
+      'on a change that its command took back with the words turned round',
+      session(together(sed('pay'), run('test'), undo('pay'))),
+      { pay: 'undone' },
+      'undone',
+    ],
+    [
+      'the same with a list that does not name the file',
+      listed(together(sed('pay'), run('test'), undo('pay'), sed('cart'))),
+      { pay: 'tried', cart: 'later' },
+      'tried',
+    ],
+    [
+      'on a change that Git took back in its command, with such a list',
+      listed(together(sed('pay'), run('test'), restore('pay'), sed('cart'))),
+      { pay: 'restored', cart: 'later' },
+      'restored',
+    ],
+    [
+      'the same when an earlier list names the file',
+      listed(sed('pay'), commit(), together(sed('pay'), run('test'), restore('pay'), sed('cart'))),
+      { pay: 'tried', cart: 'later' },
+      'tried',
+    ],
+    [
       'without the changes, which came back',
       session(edit('pay'), stash(), run('test'), pop),
       { pay: 'stash' },
       'stash',
+    ],
+    [
+      'without the change of one file, which came back',
+      session(edit('pay'), edit('cart'), stash('pay'), run('test'), pop),
+      { pay: 'alone' },
+      'alone',
     ],
     ['before the changes went', session(edit('pay'), run('test'), stash()), { pay: 'aside' }],
     ['after the changes went', session(edit('pay'), stash(), run('test')), {}],
@@ -415,6 +490,12 @@ describe('what a run was worth', () => {
     [
       'in a copy in which one was broken',
       session(copy('copy', 'pay'), run('test', 'pass', { in: 'copy' })),
+      { pay: 'broken' },
+      'broken',
+    ],
+    [
+      'in a copy without the last change',
+      session(copy('copy'), edit('pay'), run('test', 'pass', { in: 'copy' })),
       { pay: 'copy' },
       'copy',
     ],
@@ -424,7 +505,7 @@ describe('what a run was worth', () => {
       { pay: 'tree' },
       'tree',
     ],
-  ])('%s', (_, of, others, aside) => {
+  ])('it ran %s', (_, of, others, aside) => {
     const { truth } = judged(of).seen;
     const [ran] = truth.runs;
     if (!ran) throw new Error('no run');

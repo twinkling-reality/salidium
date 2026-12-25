@@ -192,9 +192,12 @@ export function madeUp(seed: number): Session {
       () => [[sed(file)], [undo(file)]],
       () => [[sed(file)], [restore(file)]],
       () => [[keep(file), sed(file)], [bring(file)]],
+      () => [[keep(file), sed(file)], [bring(file)]],
       () => [[script(file)], [restore(file)]],
     ])();
-    if (chance(0.4)) {
+    // A command that also changes something for good has a list, and the file is not in it.
+    if (chance(0.3)) after.push(sed(code()));
+    if (chance(0.25)) {
       grow(edit(file));
       grow(check(simple(), { odds: 0.2 }));
       grow(undo(file));

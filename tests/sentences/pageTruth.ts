@@ -16,6 +16,7 @@ import {
   type CheckName,
   CWD,
   type End,
+  FILES,
   looksAt,
   type Part,
   type Place,
@@ -33,16 +34,20 @@ import {
 
 /**
  * How a file came to have other bytes than a run saw. `later`: they are new, or the file was
- * `deleted`. In all other cases they are older than the run: the change that it saw was taken back,
- * or put `aside` for good, or the run looked at something that was there only for a while or in
- * another place.
+ * `deleted`. In all other cases they are older than the run, and it looked at something that was
+ * there only for a while or in another place. The kinds are those that the plan of the new judge
+ * tells apart. `tried`: the command of the run took its own change back, and its record proves it.
+ * `undone`, or `restored` by Git: a change was taken back in another way. `aside`: put aside for good,
+ * else as a whole `stash` or one file `alone`. `broken`: this session changed a file in that place.
  */
-export type Way = 'later' | 'deleted' | 'undone' | 'aside' | 'stash' | 'commit' | Place;
+export type Way =
+  | ('later' | 'deleted' | 'aside')
+  | ('tried' | 'undone' | 'restored' | 'stash' | 'alone' | 'commit' | 'broken' | Place);
 const FOR_GOOD: readonly Way[] = ['later', 'deleted', 'aside'];
 const WAYS: { readonly [step in Step['do']]?: Way } = {
   undo: 'undone',
   bring: 'undone',
-  restore: 'undone',
+  restore: 'restored',
   stash: 'aside',
   unstash: 'stash',
   switch: 'commit',
@@ -121,6 +126,8 @@ export class PageTruth {
   readonly written = new Map<string, Moved[]>();
   /** The files that a record names as changed, each with the steps. */
   readonly recorded = new Map<string, number[]>();
+  /** The commands with a list of the files that they changed. */
+  readonly #listed = new Set<number>();
 
   constructor(session: Session, { times, events, others }: Omit<Recorded, 'now'>) {
     this.session = session;
@@ -153,6 +160,7 @@ export class PageTruth {
       if (event.kind !== 'tool.completed') continue;
       const { result, callId } = event;
       const list = result.kind === 'command' ? result.changed?.files : undefined;
+      if (list) this.#listed.add(stepOf(callId));
       for (const { path, applied } of result.kind === 'fileChanges' ? result.changes : (list ?? []))
         if (applied) this.recorded.set(path, [...(this.recorded.get(path) ?? []), stepOf(callId)]);
     }
@@ -221,19 +229,76 @@ export class PageTruth {
     const stood = [this.begin, ...this.line.slice(0, ran.place).map(({ after }) => after)];
     if (now === undefined) return 'deleted';
     if (!stood.some(({ files }) => files.get(path) === now)) return 'later';
-    if (ran.in && ran.saw.get(path) !== this.before(ran.place).files.get(path)) return ran.in;
-    return this.#gotBack(path, ran.place) ?? 'later';
+    if (ran.in) return this.#isBroken(ran.in) ? 'broken' : ran.in;
+    if (this.#isProven(ran, path)) return 'tried';
+    const way = this.#gotBack(path, ran.place) ?? 'later';
+    if (way === 'stash' && this.#isAlone(ran, path)) return 'alone';
+    return way === 'commit' && !this.#isLeft(ran) ? 'restored' : way;
+  }
+
+  /** Whether a change that a run did not see had been put aside as one file and not as a whole. */
+  #isAlone({ place }: Ran, path: string): boolean {
+    const aside = this.before(place).asides.findLast(({ tracked }) => tracked.has(path));
+    const put = this.line.find(({ after }) => aside && after.asides.includes(aside))?.part;
+    return put?.do === 'stash' && !!put.what && put.what !== 'new';
+  }
+
+  /** Whether the commit on which it ran was left again for one from before. */
+  #isLeft({ place }: Ran): boolean {
+    const { head } = this.before(place);
+    const heads = [this.begin, ...this.line.slice(0, place).map(({ after }) => after)];
+    return this.line
+      .slice(place)
+      .some(
+        ({ part, after }) =>
+          part.do === 'switch' &&
+          after.head !== head &&
+          heads.some((one) => one.head === after.head),
+      );
+  }
+
+  #isBroken(place: Place): boolean {
+    return this.line.some(({ part }) => part.do === 'copy' && part.to === place && !!part.broken);
+  }
+
+  /** Whether the command of a run changed a file before it, and took that back behind it. */
+  isTried(ran: Ran, path: string): boolean {
+    const was = this.steps[ran.step]?.before.files.get(path);
+    const from = this.line.findIndex(({ step }) => step === ran.step);
+    const by = this.lastChange(path, from, ran.place - 1)?.part.do;
+    const isBack = this.line
+      .slice(ran.place + 1)
+      .some(({ step, after }) => step === ran.step && after.files.get(path) === was);
+    return !ran.in && ran.saw.get(path) !== was && isBack && !!by && WRITES.has(by);
+  }
+
+  /**
+   * The proofs that the plan takes, because words that look turned round often are not. A copy that
+   * the command made came back. Or `sed` did it, the command has a list of what it changed, and the
+   * file is not in it: then the words were turned round, or an earlier list shows that Git knows the
+   * file. A command that changed nothing in the end has no list.
+   */
+  #isProven(ran: Ran, path: string): boolean {
+    if (!this.isTried(ran, path)) return false;
+    const does = (what: Part['do']) =>
+      this.line.some(
+        ({ step, part }) =>
+          step === ran.step && part.do === what && 'file' in part && FILES[part.file] === path,
+      );
+    if (does('keep') && does('bring')) return true;
+    const lists = this.recorded.get(path)?.filter((step) => this.#listed.has(step)) ?? [];
+    const isLeftOut = this.#listed.has(ran.step) && !lists.includes(ran.step);
+    return isLeftOut && does('sed') && (does('undo') || lists.some((step) => step < ran.step));
   }
 
   /**
    * How a file got its last bytes, when a step gave it older ones. What Git takes away and brings
    * back is as it was, so then the step before that did it.
    */
-  #gotBack(path: string, from = 0, to = this.line.length - 1): Way | undefined {
+  #gotBack(path: string, from = 0): Way | undefined {
     const bytes = ({ files }: Moment) => files.get(path);
     const steps = this.line.filter(
-      ({ after }, place) =>
-        place >= from && place <= to && bytes(after) !== bytes(this.before(place)),
+      ({ after }, place) => place >= from && bytes(after) !== bytes(this.before(place)),
     );
     const last = steps.at(-1);
     const own = steps.findLast(({ part }) => WRITES.has(part.do));
@@ -247,9 +312,30 @@ export class PageTruth {
     return [...this.others(ran).values()].find((way) => !FOR_GOOD.includes(way));
   }
 
-  /** How a file that this session wrote got its old bytes again, between two places. */
-  wayBack(path: string, from?: number, to?: number): Way {
-    return this.#gotBack(path, from, to) ?? 'undone';
+  /** Whether a run saw the files without changes that lay in `git stash` then. */
+  isWithout({ place, saw }: Ran): boolean {
+    return this.before(place).asides.some(({ tracked, fresh }) =>
+      [...tracked, ...fresh].some(([path, text]) => saw.get(path) !== text),
+    );
+  }
+
+  /**
+   * Whether a page may tell a run apart: it looked at something that was there only for a while, or
+   * at another place. That holds as well when the files changed once more since.
+   */
+  mayStandApart(ran: Ran): boolean {
+    return (
+      !!ran.in ||
+      this.#isLeft(ran) ||
+      this.isWithout(ran) ||
+      this.asideOf(ran) !== undefined ||
+      [...ran.saw.keys()].some((path) => this.isTried(ran, path))
+    );
+  }
+
+  /** How a file that this session wrote got its old bytes again, from a place on. */
+  wayBack(path: string, from?: number): Way {
+    return this.#gotBack(path, from) ?? 'undone';
   }
 
   /** What a record shows of a result. Each of them is right, and the first says the most. */

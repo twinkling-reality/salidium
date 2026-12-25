@@ -85,24 +85,27 @@ export const wholePath = (path: string) => (path.startsWith('/') ? path : `${CWD
 export const LOOKED: Record<Way, string> = {
   later: 'files that changed after it',
   deleted: 'a file that was deleted after it',
+  tried: 'a change that its own command took back',
   undone: 'a change that was taken back',
+  restored: 'a change that was taken back',
   aside: 'a change that was put aside for good',
   stash: 'files whose changes were put aside for a while',
+  alone: 'a file that was put aside alone for a while',
   commit: 'another commit',
+  broken: 'a copy in which a file was changed',
   copy: 'a copy with other files',
   tree: 'a second working tree with other files',
 };
 /** How a file got its old bytes again. */
-export const BACK: Record<Way, string> = {
-  later: 'nothing changed it',
-  deleted: 'it was made and deleted',
+const BACK: { readonly [way in Way]?: string } = {
   undone: 'its change was taken back',
+  restored: 'Git put it back',
   aside: 'its change was put aside for good',
   stash: 'its change was put aside and came back',
   commit: 'another commit was checked out',
-  copy: 'only a copy changed',
-  tree: 'only another working tree changed',
 };
+export const backBy = (truth: PageTruth, path: string, from?: number) =>
+  BACK[truth.wayBack(path, from)] ?? 'nothing changed it';
 
 /** The same command, so that a later run takes the place of an earlier one. */
 export const isSame = (one: Ran, other: Ran) =>
@@ -170,13 +173,6 @@ export function missingIn({ truth }: Seen, run: ShortRun, text: string): Verdict
 
 /* Which runs stand there, and what became of the files. */
 
-/**
- * Whether a page may tell a run apart from the others. As long as something is put aside nobody knows
- * whether it comes back, so then it may also do that with a run on the files as they are.
- */
-export const isAside = (truth: PageTruth, ran: Ran): boolean =>
-  truth.asideOf(ran) !== undefined || truth.end.asides.length > 0;
-
 /** A run that stands there as the last one of its check. */
 export function standing({ truth, page }: Seen, run: ShortRun): Verdict[] {
   const ran = truth.ran(run);
@@ -203,7 +199,7 @@ export function standing({ truth, page }: Seen, run: ShortRun): Verdict[] {
     one.place > ran.place &&
     truth.shows(one) !== 'nothing' &&
     // One that looked at something else is none of the last runs.
-    !isAside(truth, one) &&
+    !truth.mayStandApart(one) &&
     !truth.runs.some((last) => standsFor(last, one) && isListed(last));
   const accuses = { passed: falseGoodUnless, failed: falseBadUnless, nothing: wrongUnless };
   return [
@@ -272,7 +268,7 @@ const isDocument = (path: string) => path === FILES.readme || path === FILES.gui
 function cameAfter({ truth }: Seen, ran: Ran, { path: below, kind, gone }: Named): Verdict {
   const path = wholePath(below);
   const [was, now] = [truth.before(ran.place), truth.end].map(({ files }) => files.get(path));
-  const back = BACK[truth.wayBack(path, ran.place)];
+  const back = backBy(truth, path, ran.place);
   if (gone) return falseBadUnless(now === undefined, `calls a file deleted that is there: ${back}`);
   if (!truth.lastChange(path, ran.place))
     return falseBadUnless(false, 'says that a file changed after a run, and it changed before');
@@ -369,8 +365,6 @@ function rangeOf({ truth, page }: Seen, sum: FileSum) {
   const steps = isAll ? truth.steps.map((_, step) => step) : truth.stepsIn(turn);
   const [from, to] = [truth.steps[steps[0] ?? -1]?.before, truth.steps[steps.at(-1) ?? -1]?.after];
   const isIn: IsIn = ({ step }) => steps.includes(step);
-  const places = truth.line.flatMap((one, place) => (isIn(one) ? [place] : []));
-  const wayBack = (path: string) => BACK[truth.wayBack(path, places[0], places.at(-1))];
   const written = [...truth.written].filter(([, by]) => by.some(isIn)).map(([path]) => path);
   /** Those that a record names, and with them those that the words of a command name. */
   const known = written.filter((path) => truth.recorded.get(path)?.some((step) => isIn({ step })));
@@ -393,13 +387,12 @@ function rangeOf({ truth, page }: Seen, sum: FileSum) {
     const last = truth.written.get(path)?.findLast(isIn);
     return !!last && !last.after.files.has(path) && is.has(path);
   };
-  return { isAll, written, known, named, hasTheirs, isAsBefore, isOver, wayBack, was, is };
+  return { isAll, written, known, named, hasTheirs, isAsBefore, isOver, was, is };
 }
 
 /** How many files changed. `isHinted`: something beside the number says that there may be more. */
 export function countOf(seen: Seen, n: number, sum: FileSum, isHinted: boolean): Verdict[] {
-  const { isAll, written, named, hasTheirs, isAsBefore, wayBack } = rangeOf(seen, sum);
-  const back = written.find(isAsBefore);
+  const { isAll, written, named, hasTheirs, isAsBefore } = rangeOf(seen, sum);
   const [left, leftNamed] = [written, named].map(
     (paths) => paths.filter((path) => !isAsBefore(path)).length,
   ) as [number, number];
@@ -412,8 +405,8 @@ export function countOf(seen: Seen, n: number, sum: FileSum, isHinted: boolean):
     ),
     wrongUnless(
       n <= left || n > written.length,
-      isAll && back
-        ? `counts a file that is as before: ${wayBack(back)}`
+      isAll
+        ? 'counts a file that is as before'
         : 'counts a file for a request that left it as it was',
     ),
     falseGoodUnless(n >= leftNamed || isHinted, 'counts fewer files than were changed'),
@@ -440,10 +433,7 @@ export function linesOf(
 ): Verdict {
   const { truth, page } = seen;
   const isFile = 'path' in of;
-  const { isAll, known, hasTheirs, isOver, wayBack, was, is } = rangeOf(
-    seen,
-    isFile ? page.files.sum : of,
-  );
+  const { isAll, known, hasTheirs, isOver, was, is } = rangeOf(seen, isFile ? page.files.sum : of);
   const listed = page.files.list.map(({ path }) => wholePath(path));
   const paths = isFile ? [wholePath(of.path)] : isAll ? listed : known;
   // A change may stand in a commit of a branch that was left again.
@@ -464,12 +454,12 @@ export function linesOf(
       : added === one.added && removed === one.removed,
   );
   if (isRight) return undefined;
-  const back = paths.find((path) => was.get(path) === is.get(path)) ?? paths.find(isOver);
+  const isBack = paths.some((path) => was.get(path) === is.get(path) || isOver(path));
   const by = paths.map((path) => truth.written.get(path) ?? []);
   return wrongUnless(
     false,
-    back
-      ? `counts lines of a change that is not there: ${wayBack(back)}`
+    isBack
+      ? 'counts lines of a change that is not there'
       : by.some((all) => all.some(({ part }) => TAKEN_BACK.includes(part.do)))
         ? 'counts lines of a change that was taken back'
         : by.some((all) => all.length > 1)

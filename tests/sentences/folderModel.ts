@@ -343,15 +343,14 @@ export class Folder {
       case 'restore': {
         const path = FILES[part.file];
         const text = this.#shop.head.files.get(path);
-        const command = `git checkout ${named(path)}`;
+        const command = `git checkout -- ${named(path)}`;
         if (text === undefined)
           return failed(
             command,
             `error: pathspec '${named(path)}' did not match any file(s) known to git\n`,
           );
-        const n = this.#files.get(path) === text ? 0 : 1;
         this.#files.set(path, text);
-        return worked(command, `Updated ${n} path${n === 1 ? '' : 's'} from the index\n`);
+        return worked(command);
       }
       case 'commit':
         return this.#commitAll(part.what);
@@ -383,6 +382,7 @@ export class Folder {
     const saw = moved(this.#files, top, CWD);
     if (saw.size === 0) throw new Impossible('there is no such copy');
     if (part.during && part.end === 'refused') throw new Impossible('it never ran');
+    if (part.during && part.whose) this.#read(FILES[part.during]);
     if (part.during) this.#write(FILES[part.during], !part.whose);
     const words =
       part.end === 'hiddenPass' || part.end === 'hiddenFail'

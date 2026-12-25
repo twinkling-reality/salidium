@@ -122,13 +122,16 @@ export function record(session: Session): Recorded {
     );
   };
 
-  /** Claude Code compares the repository before and after a command, unless Git moved files in it. */
+  /**
+   * Claude Code compares the repository before and after a command, but not when it puts changes
+   * aside or goes to another commit. One file that Git takes back is in the list.
+   */
   const listed = ({ step, done, before, after }: Played): CommandChanges | undefined => {
     const files = changes(before.files, after.files).filter(({ path }) =>
       path.startsWith(`${CWD}/`),
     );
     const isLeftOut =
-      ('by' in step && step.by) || /git (?:stash|switch|checkout)/.test(done.command ?? '');
+      ('by' in step && step.by) || /git (?:stash|switch|checkout (?!-- ))/.test(done.command ?? '');
     if (!session.lists || isLeftOut || files.length === 0) return undefined;
     return { files: files.map(fileChange), complete: true };
   };

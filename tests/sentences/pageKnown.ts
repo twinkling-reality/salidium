@@ -1,8 +1,10 @@
 import {
+  bring,
   commit,
   copy,
   edit,
   goTo,
+  keep,
   make,
   pop,
   push,
@@ -38,20 +40,13 @@ const listed = but({ lists: true });
 const refused = but({ ahead: true });
 const waiting = but({ end: 'waiting' });
 
-/** One command that changes a file, runs the tests and changes the file back. */
-const trial = (end: 'pass' | 'fail') => together(sed('pay'), run('test', end), undo('pay'));
+/** One command that changes a file, runs the tests and brings the copy back that it made before. */
+const trial = (end: 'pass' | 'fail') =>
+  together(keep('pay'), sed('pay'), run('test', end), bring('pay'));
+/** One file is put aside alone while a check runs. */
+const without = (end: 'pass' | 'fail') => [stash('pay'), run('test', end), pop];
 
 export const KNOWN = {
-  /** The new judge of checks. It knows scripts, and what a time limit ended. */
-  T2b: {
-    'calls a run of all tests a part of them': session(run('script')),
-    'says failed of a run that was cut off': inCodex(run('test', 'timeout')),
-    'calls a check failed that was cut off': inCodex(run('test', 'timeout')),
-    'says that the command reported an error, and a time limit ended it': inCodex(
-      run('test', 'hung'),
-    ),
-    'does not say that the numbers may not be the last ones': inCodex(run('test', 'hung')),
-  },
   /** Commits and pushes count only when they worked, and in this repository. */
   T3a: {
     'counts a commit of another project': session(edit('lib'), commit('other')),
@@ -60,7 +55,10 @@ export const KNOWN = {
     'names another branch': inCodex(goTo('later')),
     'names a branch, and none is checked out': inCodex(goTo('before')),
   },
-  /** What Git changed for a while, and runs in another place, stand apart from the other runs. */
+  /**
+   * What Git changed for a while stands apart: a whole stash that came back, and another commit when
+   * the way back is recorded. So does a run in another place in which this session changed nothing.
+   */
   T3b: {
     'takes a run on files whose changes were put aside for a while for the last one': session(
       edit('pay'),
@@ -102,11 +100,13 @@ export const KNOWN = {
       goTo('main'),
     ),
     'takes a run on a copy with other files for the last one': session(
-      copy('copy', 'pay'),
+      copy('copy'),
+      edit('pay'),
       run('test', 'pass', { in: 'copy' }),
     ),
     'calls a check failed that ran on a copy with other files': session(
-      copy('copy', 'pay'),
+      copy('copy'),
+      edit('pay'),
       run('test', 'fail', { in: 'copy' }),
     ),
     'takes a run on a second working tree with other files for the last one': session(
@@ -120,44 +120,31 @@ export const KNOWN = {
       run('test', 'fail', { in: 'tree' }),
     ),
   },
-  /** A change that the agent took back itself is a trial, and leaves no change behind. */
+  /** One command changed a file, ran a check and took the change back, and its record proves it. */
   T3c: {
-    'takes a run on a change that was taken back for the last one': session(trial('pass')),
+    'takes a run on a change that its own command took back for the last one': session(
+      trial('pass'),
+    ),
     // The second one in finding 6.
-    'calls a check failed that ran on a change that was taken back': session(trial('fail')),
-    'leaves out a failure of the files as they are, for a run on a change that was taken back':
-      session(run('test', 'fail'), edit('pay'), run('test'), undo('pay')),
-    'leaves out a pass of the files as they are, for a run on a change that was taken back':
-      session(run('test'), edit('pay'), run('test', 'fail'), undo('pay')),
-    'calls a file changed that is as the run saw it: its change was taken back': session(
-      run('test'),
-      edit('pay'),
-      undo('pay'),
+    'calls a check failed that ran on a change that its own command took back': session(
+      trial('fail'),
     ),
-    'calls a file deleted that is there: its change was taken back': listed(
-      remove('pay'),
-      restore('pay'),
-    ),
-    'counts a file that is as before: its change was taken back': session(edit('pay'), undo('pay')),
-    'counts a file for a request that left it as it was': session(edit('pay'), undo('pay'), turn),
-    'counts a file that is as in the commit: its change was taken back': session(
-      edit('pay'),
-      commit(),
-      edit('pay'),
-      undo('pay'),
-    ),
-    'counts lines of a change that is not there: its change was taken back': session(
-      edit('pay'),
-      undo('pay'),
-    ),
-    'counts lines of a change that was taken back': session(edit('pay'), edit('pay'), undo('pay')),
-    'says that a number changed that is the old one: its change was taken back': session(
-      edit('test'),
-      restore('test'),
+    'leaves out a failure of the files as they are, for a run on a change that its own command took back':
+      session(run('test', 'fail'), trial('pass')),
+    'leaves out a pass of the files as they are, for a run on a change that its own command took back':
+      session(run('test'), trial('fail')),
+    // The list of the command names only the other file.
+    'does not say that the run looked at a change that its own command took back': listed(
+      together(sed('pay'), run('test'), undo('pay'), sed('cart')),
     ),
   },
-  /** A stash that is still open has a sentence of its own. */
+  /** Words that the page does not have yet: put back by Git, still put aside, the scope of a script. */
   T4: {
+    'calls a file changed that is as the run saw it: Git put it back': session(
+      run('test'),
+      edit('pay'),
+      restore('pay'),
+    ),
     'calls a file changed that is as the run saw it: its change was put aside for good': session(
       run('test'),
       edit('pay'),
@@ -172,27 +159,17 @@ export const KNOWN = {
       remove('pay'),
       stash(),
     ),
-    'counts a file that is as before: its change was put aside for good': session(
-      edit('pay'),
-      stash(),
-    ),
-    'counts a file that is as in the commit: its change was put aside for good': session(
-      edit('pay'),
-      commit(),
-      edit('pay'),
-      stash(),
-    ),
-    'counts lines of a change that is not there: its change was put aside for good': session(
-      edit('pay'),
-      stash(),
-    ),
-    'says that a number changed that is the old one: its change was put aside for good': session(
-      edit('test'),
-      stash(),
-    ),
+    'calls a run of all tests a part of them': session(run('script')),
   },
-  /** No unit of that plan. The page can know it out of its record. */
-  page: {
+  /** No unit of that plan has it, and the record shows what is true. */
+  open: {
+    // Its first printed line says that the time was over. The new judge looks only for `timeout`.
+    'says failed of a run that was cut off': inCodex(run('test', 'timeout')),
+    'calls a check failed that was cut off': inCodex(run('test', 'timeout')),
+    'says that the command reported an error, and a time limit ended it': inCodex(
+      run('test', 'hung'),
+    ),
+    'does not say that the numbers may not be the last ones': inCodex(run('test', 'hung')),
     'counts a line again each time that it changed': session(edit('pay'), edit('pay')),
     'counts a change twice that two steps name': listed(run('test', 'pass', { during: 'pay' })),
     'says that the changed lines are not recorded, and they are': listed(
@@ -241,8 +218,66 @@ export const KNOWN = {
     ),
     'takes words about a build for words about tests': session(say('The build passes.')),
   },
-  /** The record does not show it, or no rule can tell it. */
+  /** The record does not prove it, or the plan leaves it as it is, so that a mistake hides nothing. */
   nobody: {
+    // A trial over several commands, and one without a proof: the run stays the last one.
+    'takes a run on a change that was taken back for the last one': session(
+      edit('pay'),
+      run('test'),
+      undo('pay'),
+    ),
+    'calls a check failed that ran on a change that was taken back': session(
+      edit('pay'),
+      run('test', 'fail'),
+      undo('pay'),
+    ),
+    'leaves out a failure of the files as they are, for a run on a change that was taken back':
+      session(run('test', 'fail'), edit('pay'), run('test'), undo('pay')),
+    'leaves out a pass of the files as they are, for a run on a change that was taken back':
+      session(run('test'), edit('pay'), run('test', 'fail'), undo('pay')),
+    'calls a file changed that is as the run saw it: its change was taken back': session(
+      run('test'),
+      edit('pay'),
+      undo('pay'),
+    ),
+    // The list of the command names only the other file, and no list before it named this one.
+    'does not say that the run looked at a change that was taken back': listed(
+      together(sed('pay'), run('test'), restore('pay'), sed('cart')),
+    ),
+    // With a path `git stash` puts aside something else than all, so T3b leaves it alone.
+    'takes a run on a file that was put aside alone for a while for the last one': session(
+      edit('pay'),
+      ...without('pass'),
+    ),
+    'calls a check failed that ran on a file that was put aside alone for a while': session(
+      edit('pay'),
+      ...without('fail'),
+    ),
+    'leaves out a failure of the files as they are, for a run on a file that was put aside alone for a while':
+      session(edit('pay'), run('test', 'fail'), ...without('pass')),
+    'leaves out a pass of the files as they are, for a run on a file that was put aside alone for a while':
+      session(edit('pay'), run('test'), ...without('fail')),
+    // T3b tells a run in another place apart only when this session changed no file there.
+    'takes a run on a copy in which a file was changed for the last one': session(
+      copy('copy', 'pay'),
+      run('test', 'pass', { in: 'copy' }),
+    ),
+    'calls a check failed that ran on a copy in which a file was changed': session(
+      copy('copy', 'pay'),
+      run('test', 'fail', { in: 'copy' }),
+    ),
+    // Files and lines are counted as they were changed, and not as they differ at the end.
+    'counts a file that is as before': session(edit('pay'), undo('pay')),
+    'counts a file for a request that left it as it was': session(edit('pay'), undo('pay'), turn),
+    'counts a file that is as in the commit': session(
+      edit('pay'),
+      commit(),
+      edit('pay'),
+      undo('pay'),
+    ),
+    'counts lines of a change that is not there': session(edit('pay'), undo('pay')),
+    'counts lines of a change that was taken back': session(edit('pay'), edit('pay'), undo('pay')),
+    'says that a number changed that is the old one': session(edit('test'), restore('test')),
     'calls a file changed that is as the run saw it: another commit was checked out': session(
       run('test'),
       edit('pay'),
@@ -251,15 +286,6 @@ export const KNOWN = {
     ),
     'calls a file deleted that is there: another commit was checked out': listed(
       run('test'),
-      remove('cart'),
-      goTo('next'),
-    ),
-    'counts a file that is as before: another commit was checked out': listed(
-      remove('cart'),
-      goTo('next'),
-      goTo('main'),
-    ),
-    'counts lines of a change that is not there: another commit was checked out': listed(
       remove('cart'),
       goTo('next'),
     ),

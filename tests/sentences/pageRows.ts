@@ -3,7 +3,7 @@ import { copiedCommands, type Say } from '../../packages/core/src/facts/index.ts
 import type { After, Run, ShortRun } from '../../packages/protocol/src/index.ts';
 import { changes } from './folderModel.ts';
 import {
-  BACK,
+  backBy,
   branchIs,
   cameAfterAll,
   cameAfterLast,
@@ -492,10 +492,15 @@ export const ROWS: Rows = {
     [
       'Temporary change @T in @X, reverted afterwards[. With “@X” instead of “@X”]: @X.',
       (seen, [, file = '', , , result = ''], { run }) => {
-        const ran = seen.truth.ran(run);
-        const changed = ran && [...seen.truth.others(ran)].find(([path]) => path.endsWith(file));
+        const { truth } = seen;
+        const ran = truth.ran(run);
+        const path = wholePath(file);
+        const isGone =
+          ran &&
+          (truth.isTried(ran, path) ||
+            /^(?:undone|restored)$/.test(truth.others(ran).get(path) ?? ''));
         return [
-          wrongUnless(changed?.[1] === 'undone', 'the run did not see a change that is gone'),
+          wrongUnless(!!isGone, 'the run did not see a change that is gone'),
           resultOf(seen, run, result),
         ];
       },
@@ -503,12 +508,9 @@ export const ROWS: Rows = {
     [
       '@X ran @T while the changes were stashed (git stash): @X.',
       (seen, [, , result = ''], { run }) => {
-        const { truth } = seen;
-        const ran = truth.ran(run);
-        // Of an entry that is still open the run saw the files as they are.
-        const isAside = ran && (truth.asideOf(ran) === 'stash' || truth.end.asides.length > 0);
+        const ran = seen.truth.ran(run);
         return [
-          wrongUnless(!!isAside, 'nothing was put aside when it ran'),
+          wrongUnless(!!ran && seen.truth.isWithout(ran), 'nothing was put aside when it ran'),
           resultOf(seen, run, result),
         ];
       },
@@ -741,7 +743,7 @@ export const ROWS: Rows = {
             ),
             wrongUnless(
               first !== last || truth.isSaved(path),
-              `says that a number changed that is the old one: ${BACK[truth.wayBack(path)]}`,
+              'says that a number changed that is the old one',
             ),
             wrongUnless(
               first === last || last === now,
@@ -770,7 +772,7 @@ export const ROWS: Rows = {
       ({ truth }, _, { path }) =>
         falseBadUnless(
           !truth.end.files.has(wholePath(path)),
-          `calls a file deleted that is there: ${BACK[truth.wayBack(wholePath(path))]}`,
+          `calls a file deleted that is there: ${backBy(truth, wholePath(path))}`,
         ),
     ],
   ],
@@ -837,10 +839,9 @@ export const ROWS: Rows = {
         const later = [...truth.written].filter(([, by]) =>
           by.some((one) => truth.line.indexOf(one) > last.place),
         );
-        const isBack = ([path]: (typeof later)[number]) =>
-          since?.get(path) === truth.end.files.get(path);
-        const back = later.find(isBack);
-        const left = later.filter((one) => !isBack(one)).length;
+        const left = later.filter(
+          ([path]) => since?.get(path) !== truth.end.files.get(path),
+        ).length;
         return [
           wrongUnless(
             number(n) <= later.length,
@@ -849,8 +850,8 @@ export const ROWS: Rows = {
               : 'counts more files than were changed',
           ),
           wrongUnless(
-            number(n) <= left || !back,
-            `counts a file that is as in the commit: ${BACK[truth.wayBack(back?.[0] ?? '')]}`,
+            number(n) <= left || number(n) > later.length,
+            'counts a file that is as in the commit',
           ),
           falseGoodUnless(
             number(n) >= left || page.files.wrote.length > 0 || page.files.perhaps.length > 0,
@@ -1144,7 +1145,7 @@ export const ROWS: Rows = {
       '@X',
       (seen, [text = ''], row) => {
         const { truth, page } = seen;
-        const { run, started, late } = row;
+        const { run, started, apart, late } = row;
         // A reason alone does not say which check it is about, so its command stands before it.
         const [command = '', reason] = text.split(/: (.*)/);
         const isNamed = (whole: string) => whole.startsWith(command.replace(/…$/, ''));
@@ -1164,7 +1165,9 @@ export const ROWS: Rows = {
         const outside = /^(.*) @N files? changed outside the project\.$/;
         const line = outside.exec(text.replace(/[\d,]+(?= files? changed outside)/, '@N'))?.[1];
         return [
-          ...judge(seen, 'none', line ?? text, [page.facts]),
+          ...(apart
+            ? judge(seen, 'tried', line ?? text, [apart])
+            : judge(seen, 'none', line ?? text, [page.facts])),
           wrongUnless(!line || row.outside === truth.outside.length, 'counts other files outside'),
         ];
       },
@@ -1256,7 +1259,7 @@ export const FORMS: readonly string[] = [
   ...NOTES.map(([says]) => `notes: ${says}`),
 ];
 
-/** The forms that no page here has, and why. The units are those that repair faults in `KNOWN`. */
+/** The forms that no page here has, and why. The units are those of the plan that `KNOWN` names. */
 export const UNSAID: Readonly<Record<string, string>> = {
   'sum: @X': 'no judge adds up the numbers of several runs before T2b',
   'notes: Combined numbers of {@N|several} runs.': 'the same',
