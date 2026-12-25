@@ -62,14 +62,20 @@ export function askArguments(helperId: string, conversationFolder: string): stri
 /** What a Claude Code around the daemon left in its environment. How it signs in stays. */
 const OF_ANOTHER_RUN = /^CLAUDE(?:CODE$|_CODE_(?!USE_|SKIP_|OAUTH_|CLIENT_|CERT_))/;
 
-export function askEnvironment(environment: NodeJS.ProcessEnv, folder: string): NodeJS.ProcessEnv {
-  const own = Object.entries(helperEnvironment(environment, [process.cwd(), folder]));
+export function askEnvironment(
+  environment: NodeJS.ProcessEnv,
+  folder: string,
+  own: string,
+): NodeJS.ProcessEnv {
+  const all = Object.entries(helperEnvironment(environment, [process.cwd(), folder]));
   return {
-    ...Object.fromEntries(own.filter(([name]) => !OF_ANOTHER_RUN.test(name))),
+    ...Object.fromEntries(all.filter(([name]) => !OF_ANOTHER_RUN.test(name))),
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
     DISABLE_TELEMETRY: '1',
     DISABLE_ERROR_REPORTING: '1',
     DISABLE_AUTOUPDATER: '1',
+    // It always reads the place there of its project, where other sessions leave notes and outputs.
+    CLAUDE_CODE_TMPDIR: own,
     // With its own number of attempts a refused key takes three minutes.
     CLAUDE_CODE_MAX_RETRIES: '2',
   };
@@ -129,9 +135,13 @@ function isWide(folder: string, { userHome, home, environment }: Computer): bool
   const claude = [claudeCodeConfigDir(userHome, environment), ...extraClaudeDirs(environment)];
   const codex = environment.CODEX_HOME || join(userHome, '.codex');
   const records = [home, join(codex, 'sessions'), ...claude.map((dir) => join(dir, 'projects'))];
+  // Where Claude Code keeps what the commands of every project printed. Projects lie in it as well.
+  const temporary = ['/tmp', environment.CLAUDE_CODE_TMPDIR ?? '/tmp'].map((dir) =>
+    join(realPath(dir), `claude-${userInfo().uid}`),
+  );
   const real = realPath(folder);
   return (
-    [userHome, codex, ...claude, ...records].some(
+    [userHome, codex, ...claude, ...temporary, ...records].some(
       (path) => wayInto(real, realPath(path)) !== undefined,
     ) || records.some((path) => wayInto(realPath(path), real) !== undefined)
   );
@@ -435,7 +445,7 @@ export function createAnotherAgent(hands: AskHands): AnotherAgent {
         command,
         args: askArguments(helperId, own),
         cwd: folder,
-        environment: askEnvironment(computer.environment, folder),
+        environment: askEnvironment(computer.environment, folder, own),
         input: askQuestion(page, file, unseen, turns),
         timeoutMs: hands.timeoutMs ?? ASK_TIMEOUT_MS,
         maxOutputBytes: MAX_REPORT_BYTES,

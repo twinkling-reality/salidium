@@ -12,7 +12,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { refusedReads } from '@salidium/core';
 import type { Heard, SessionPage, StoredEvent } from '@salidium/protocol';
@@ -221,9 +221,11 @@ describe('the command line', () => {
         CLAUDE_CODE_ENTRYPOINT: 'cli',
         CLAUDE_CODE_OAUTH_TOKEN: 'made-up',
         CLAUDE_CONFIG_DIR: '/h/c',
+        CLAUDE_CODE_TMPDIR: '/of/all',
         DISABLE_TELEMETRY: '0',
       },
       folder,
+      '/own/asked/1',
     );
     expect(environment).toEqual({
       PATH: join(root, 'bin'),
@@ -236,6 +238,7 @@ describe('the command line', () => {
       DISABLE_ERROR_REPORTING: '1',
       DISABLE_AUTOUPDATER: '1',
       CLAUDE_CODE_MAX_RETRIES: '2',
+      CLAUDE_CODE_TMPDIR: '/own/asked/1',
     });
   });
 });
@@ -253,7 +256,7 @@ describe('asking', () => {
     expect(call.cwd).toBe(folder);
     expect(call.environment).toMatchObject({
       SALIDIUM_INTERNAL: '1',
-      CLAUDE_CODE_MAX_RETRIES: '2',
+      CLAUDE_CODE_TMPDIR: own,
     });
     expect(own.startsWith(join(root, 'home', '.salidium', 'asked'))).toBe(true);
     expect(call.mode).toBe(0o700);
@@ -499,6 +502,23 @@ describe('when it is not offered', () => {
     expect(reason({ folder: inside('code') })).toBeUndefined();
     expect(reason({ folder: inside('.codex', 'worktrees', '1') })).toBeUndefined();
     expect(reason({ folder: inside('.codex', 'sessions', '2026') })).toBe('wide-folder');
+  });
+
+  it('keeps out of the folder in which the program keeps the outputs of every project', () => {
+    const CLAUDE_CODE_TMPDIR = join(root, 'temporary');
+    const at = (path: string) => {
+      const environment = { ...hands.computer.environment, CLAUDE_CODE_TMPDIR };
+      return reason({ folder: path }, {}, { environment });
+    };
+    const outputs = join(CLAUDE_CODE_TMPDIR, `claude-${userInfo().uid}`);
+    const project = join(outputs, '-a-project', '1', 'scratchpad', 'mine');
+    mkdirSync(project, { recursive: true });
+    expect([CLAUDE_CODE_TMPDIR, outputs, project].map(at)).toEqual([
+      'wide-folder',
+      'wide-folder',
+      undefined,
+    ]);
+    expect(reason({ folder: '/tmp' })).toBe('wide-folder');
   });
 
   it('takes no program out of the folder that it would look at', () => {
