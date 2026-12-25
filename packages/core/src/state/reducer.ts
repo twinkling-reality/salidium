@@ -113,7 +113,8 @@ export function applyEvent(state: RunState, event: StoredEvent): SemanticChange[
         state.gitBranch = event.gitBranch;
         if (state.worktree) state.worktree.branch = event.gitBranch;
       }
-      if (event.cwd) state.cwd = event.cwd;
+      // A hook tells where the shell of the agent went. The session stays in its folder.
+      if (event.cwd && event.source.channel !== 'hook') state.cwd = event.cwd;
       break;
     case 'session.ended':
       if (state.lastWorkAt && event.ts < state.lastWorkAt) break;
@@ -249,7 +250,8 @@ function onSessionStarted(state: RunState, e: StoredEventOf<'session.started'>, 
   } else if (EXPLAINER_CWD.test(e.cwd) && !state.ranElsewhere) state.internal = true;
   const resumed = e.reason === 'resume';
   if (!state.startedAt || !resumed) state.startedAt = state.startedAt ?? e.ts;
-  if (e.cwd) state.cwd = e.cwd;
+  // A compaction starts nothing, and the shell may have gone elsewhere before it.
+  if (e.cwd && (e.reason !== 'compact' || !state.cwd)) state.cwd = e.cwd;
   if (e.model) state.model = e.model;
   if (e.entrypoint) state.entrypoint = e.entrypoint;
   if (e.gitBranch) {

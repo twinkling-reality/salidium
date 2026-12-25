@@ -727,6 +727,23 @@ describe('reducer: revision anchors and file locations', () => {
   });
 });
 
+describe('reducer: the folder of a session', () => {
+  it('stays when a hook tells that the shell of the agent went elsewhere', () => {
+    const b = new EventBuilder();
+    const elsewhere = '/repo/app/src';
+    const begun = b.sessionStarted('/repo/app');
+    const source = { provider: 'claude-code', channel: 'hook' } as const;
+    const moved = { ...b.raw({ id: 'm', kind: 'session.updated', cwd: elsewhere }), source };
+    const compacted = b.raw({
+      ...{ id: 'c', kind: 'session.started', cwd: elsewhere, reason: 'compact' },
+    });
+    expect(run([begun, moved]).state.cwd).toBe('/repo/app');
+    expect(run([begun, compacted]).state.cwd).toBe('/repo/app');
+    // Where Salidium was started later than the session, it knows no other folder.
+    expect(run([compacted], { ...fresh(), cwd: '' }).state.cwd).toBe(elsewhere);
+  });
+});
+
 describe('reducer: a better record of a command that already finished', () => {
   it('derives its check once, however many records of the call arrive', () => {
     const b = new EventBuilder('codex:t');
