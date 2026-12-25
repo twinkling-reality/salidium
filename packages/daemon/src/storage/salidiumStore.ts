@@ -164,6 +164,11 @@ export interface HistoryCleaningRecord {
    * written by a version that may not know the current rules.
    */
   ownUntil?: string;
+  /**
+   * The reducer version for which every session is renewed after this pass, so that both are counted
+   * as one update, also after a restart. A later version has another one and counts from its start.
+   */
+  renewalTo?: string;
 }
 
 export interface SessionToClean {

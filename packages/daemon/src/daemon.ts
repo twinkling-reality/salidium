@@ -580,11 +580,13 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     isLive: (sessionId) => registry.peek(sessionId) !== undefined,
     isPaused: updateHasToWait,
   });
+  if (overrides.historyWarmup !== false) historyWarmup.count();
   // Comes before the replay above, which would otherwise derive every changed session twice.
   const historyCleaning = new HistoryCleaning({
     store,
     log,
     isPaused: updateHasToWait,
+    ...(historyWarmup.progress() ? { renewalTo: REDUCER_VERSION } : {}),
     release: (sessionId) => registry.release(sessionId),
     isQuiet: () => Date.now() - lastRecordedAt > QUIET_BEFORE_REBUILD_MS,
     onChanged: (sessionId) => {
@@ -598,28 +600,29 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
       }
     },
   });
-  const sessionsToRenew = store.countSessionsNeedingReplay?.(REDUCER_VERSION) ?? 0;
-  let wasCleanedToo = false;
   /** An update that goes over the sessions twice is half done after the first time. */
   const historyUpdate = (): HistoryUpdate | null => {
     const cleaning = historyCleaning.progress();
-    if (cleaning) {
-      wasCleanedToo = true;
-      const all = sessionsToRenew || cleaning.total;
-      const share = cleaning.checked / cleaning.total / (sessionsToRenew ? 2 : 1);
-      return {
-        state: cleaning.diskIsFull || backgroundWorkIsPaused() ? 'paused' : 'running',
-        sessionsUpdated: Math.floor(all * share),
-        sessionsTotal: all,
-        reducerVersion: REDUCER_VERSION,
-      };
-    }
     const renewal = historyWarmup.progress();
-    if (!renewal) return null;
-    const { updated, total, reducerVersion } = renewal;
-    const state = startIsRead || backgroundWorkIsPaused() ? renewal.state : 'running';
-    const sessionsUpdated = wasCleanedToo ? Math.floor((total + updated) / 2) : updated;
-    return { state, sessionsUpdated, sessionsTotal: total, reducerVersion };
+    const total = renewal?.total ?? cleaning?.total;
+    if (!total) return null;
+    const checked = cleaning ? (total * cleaning.checked) / cleaning.total : total;
+    const isSecondOfTwo = () => store.historyCleaning?.()?.renewalTo === REDUCER_VERSION;
+    const isDone = !renewal
+      ? checked
+      : cleaning || isSecondOfTwo()
+        ? (checked + renewal.updated) / 2
+        : renewal.updated;
+    const waits =
+      backgroundWorkIsPaused() ||
+      cleaning?.diskIsFull ||
+      (startIsRead && renewal?.state === 'paused');
+    return {
+      state: waits ? 'paused' : 'running',
+      sessionsUpdated: Math.floor(isDone),
+      sessionsTotal: total,
+      reducerVersion: REDUCER_VERSION,
+    };
   };
   const locations = new FileLocationEnricher(registry, log);
   const sharedFolders = new SharedFolderEnricher(registry, log);
