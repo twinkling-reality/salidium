@@ -1,4 +1,13 @@
-import { type ComponentType, lazy, Suspense, useEffect, useRef, useState } from 'react';
+import {
+  type ComponentType,
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import {
   type AuthRealm,
   getAuthRealm,
@@ -84,7 +93,31 @@ function useNarrowLayout(): boolean {
 export interface NextPages {
   /** Whether an address is one of theirs. */
   has(hash: string): boolean;
-  Page: ComponentType<{ hash: string; now: number }>;
+  Page: ComponentType<{ hash: string; now: number; replace(hash: string): void }>;
+}
+
+/** The address, once a key in it was taken out, and a way to put another in its place. */
+function useAddress(): [hash: string, replace: (hash: string) => void] {
+  const setToken = useAppStore((s) => s.setToken);
+  const [hash, setHash] = useState(() => window.location.hash);
+  // Before any page looks at the address, because a page writes its own and the key would be lost.
+  useLayoutEffect(() => {
+    const read = () => {
+      // On the way from one page to another the connection stays, unless a key came along.
+      const token = useAppStore.getState().api ? readTokenFromHash() : resolveToken();
+      if (token) setToken(token, getAuthRealm());
+      setHash(window.location.hash);
+    };
+    read();
+    // The terminal may hand over the key to a tab that is open already.
+    window.addEventListener('hashchange', read);
+    return () => window.removeEventListener('hashchange', read);
+  }, [setToken]);
+  const replace = useCallback((to: string) => {
+    history.replaceState(null, '', `${window.location.pathname}${to}`);
+    setHash(to);
+  }, []);
+  return [hash, replace];
 }
 
 /** Follows the list of sessions for today's page. The pages beside it do that for themselves. */
@@ -116,28 +149,14 @@ export function App({ next }: { next?: NextPages }) {
   const sideRef = useRef<HTMLElement>(null);
   const mobileSideTriggerRef = useRef<HTMLDivElement>(null);
   const narrow = useNarrowLayout();
+  const [hash, replace] = useAddress();
   /** The address, while it is one of the pages beside today's. */
-  const [nextHash, setNextHash] = useState(() =>
-    next?.has(window.location.hash) ? window.location.hash : undefined,
-  );
+  const nextHash = next?.has(hash) ? hash : undefined;
   const mobileSidebarOpen = narrow && sidebarOpen && nextHash === undefined;
   const now = useNow();
   const [exploreMode, setExploreMode] = useState<boolean>(() =>
     /^#\/explore(?:[?&]|$)/.test(window.location.hash),
   );
-
-  useEffect(() => {
-    const apply = () => {
-      const isKept = useAppStore.getState().api && next?.has(window.location.hash);
-      // On the way from one of the new pages to another the connection stays, unless a key came along.
-      const token = isKept ? readTokenFromHash() : resolveToken();
-      if (token) setToken(token, getAuthRealm());
-    };
-    apply();
-    // The CLI may deliver the token via a hash-only navigation on an already-open tab.
-    window.addEventListener('hashchange', apply);
-    return () => window.removeEventListener('hashchange', apply);
-  }, [next, setToken]);
 
   useEffect(() => {
     if (api) {
@@ -167,7 +186,6 @@ export function App({ next }: { next?: NextPages }) {
   useEffect(() => {
     const apply = () => {
       const hash = window.location.hash;
-      setNextHash(next?.has(hash) ? hash : undefined);
       if (next?.has(hash)) {
         setExploreMode(false);
         return;
@@ -281,7 +299,8 @@ export function App({ next }: { next?: NextPages }) {
   });
 
   if (!api) return <Gate authRejected={authRejected} onToken={setToken} />;
-  if (next && nextHash !== undefined) return <next.Page hash={nextHash} now={now} />;
+  if (next && nextHash !== undefined)
+    return <next.Page hash={nextHash} now={now} replace={replace} />;
 
   return (
     <div className={`app ${sidebarOpen ? '' : 'no-side'}`}>
