@@ -948,11 +948,12 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       ),
 
     // Looking things up
-    /** Only the words that are here can be counted. */
+    /** What comes on a press is recorded too, but only the words that are here can be counted. */
     whole({ text, gap, left }: Words) {
       const n = countWords(text);
-      const what = gap || left ? 'Recorded part of the request' : 'Full request';
-      return n > LONG_REQUEST ? s(`${what}, ${num(n)} words`) : undefined;
+      if (n <= LONG_REQUEST) return undefined;
+      const what = gap ? 'Recorded part of the request' : 'Full request';
+      return s(left ? what : `${what}, ${num(n)} words`);
     },
     older: (n: number) => (n > 0 ? s(many(n, 'earlier request')) : undefined),
     /** At an earlier answer that has more than its first part. */

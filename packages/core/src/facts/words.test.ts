@@ -1145,7 +1145,9 @@ it('calls a request whole only when nothing of it is missing', () => {
   const part = 'Recorded part of the request, 240 words';
   expect(say.whole({ text, gap: { at: 900, n: 24_000 } })).toBe(part);
   expect(say.whole({ text, gap: { at: 900, n: 0 } })).toBe(part);
-  expect(say.whole({ text, left: 7 })).toBe(part);
+  // The rest of it comes on a press, and nobody has counted its words.
+  expect(say.whole({ text, left: 7 })).toBe('Full request');
+  expect(say.whole({ text, left: 7, gap: { at: 900, n: 2 } })).toBe('Recorded part of the request');
 });
 
 describe('what was done', () => {
