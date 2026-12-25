@@ -188,6 +188,9 @@ describe('text on its way into a sensitive file', () => {
     const text = (line: string) =>
       `bash <<'E'\nnpm test 2>&1 | tail -20; psql -c "update a set b = 'c d' where id > 3"; jq -n '${line}' > credentials.json\nE`;
     expect(shown(text(`{"route": "${LINE}"}`))).toBe(text('[-]'));
+    const fed = (line: string) =>
+      `bash <<'E'\nnpx vitest run -t "a b" && tee .env <<< ${line} && git commit -m "x -> .env, so 'npm start' runs"\nE`;
+    expect(shown(fed(`"A=mango tango"`))).toBe(fed("'[-]'"));
   });
 
   it('goes even where a reader takes a line of it for a command', () => {
