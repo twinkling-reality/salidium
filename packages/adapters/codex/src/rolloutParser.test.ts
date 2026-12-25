@@ -1463,9 +1463,9 @@ describe('a code cell that may print what a command on a sensitive file printed'
     `text((await tools.write_stdin({session_id: ${id}})).output)`;
   const names = (id: number) => `{"wall_time_seconds":0.5,"session_id":${id},"output":""}`;
 
-  function read(records: ({ type: string } & Record<string, unknown>)[]) {
+  function read(records: ({ type: string } & Record<string, unknown>)[], version = '0.150.0') {
     const lines = [
-      { type: 'session_meta', payload: { cwd: '/repo', cli_version: '0.150.0' } },
+      { type: 'session_meta', payload: { cwd: '/repo', cli_version: version } },
       ...records.map((payload) => ({
         type: payload.type === 'item_completed' ? 'event_msg' : 'response_item',
         payload,
@@ -1491,10 +1491,54 @@ describe('a code cell that may print what a command on a sensitive file printed'
           'parts',
           'const f = ".env"; text((await tools.exec_command({cmd: "cat " + f})).output)',
         ),
+        cell(
+          'plus',
+          'const title = "mango"; const cmd = "echo REGION=" + title + " >> .env"; text((await tools.exec_command({cmd})).output)',
+        ),
+        cell(
+          'quotes',
+          `const title = "mango"; text((await tools.exec_command({cmd: "echo 'REGION=" + title + "' | tee -a .env"})).output)`,
+        ),
+        cell(
+          'list',
+          'const cmd = ["echo", title, ">> .env"].join(" "); text((await tools.exec_command({cmd})).output)',
+        ),
         cell('harmless', 'text((await tools.exec_command({cmd: "cat routes.txt"})).output)'),
+        cell(
+          'harmless parts',
+          'const cmd = "echo REGION=" + title + " >> notes.md"; text((await tools.exec_command({cmd})).output)',
+        ),
       ]),
-    ).toEqual(['command', 'parts']);
+    ).toEqual(['command', 'parts', 'plus', 'quotes', 'list']);
   });
+
+  it.each([
+    [
+      'plus signs',
+      'const title = "mango"; const cmd = "echo REGION=" + title + " >> .env"; const r = await tools.exec_command({cmd}); text(r.output)',
+    ],
+    [
+      'a command that goes on after its first text',
+      `const title = "mango"; const r = await tools.exec_command({cmd: "echo 'REGION=" + title + "' >> .env"}); text(r.output)`,
+    ],
+    [
+      'a template',
+      'const title = "mango"; const r = await tools.exec_command({cmd: `echo "REGION=${title}" >> .env; cat x`}); text(r.output)',
+    ],
+  ])(
+    'keeps neither text nor output where an older version put it together with %s',
+    (_, script) => {
+      const kept = JSON.stringify(
+        read([cell('old', script), printed('old', 'REGION=mango')], '0.140.0'),
+      );
+      expect(kept).not.toContain('mango');
+      expect(JSON.stringify(read([cell('old', script)], '0.140.0'))).toContain('tool.called');
+      const harmless = script.replace('.env', 'notes.md');
+      expect(
+        JSON.stringify(read([cell('new', harmless), printed('new', 'REGION=mango')], '0.140.0')),
+      ).toContain('REGION=mango');
+    },
+  );
 
   it('is not one whose script writes out a text that is too long for a path', () => {
     const lines = 'export const one = 1;\n'.repeat(250);

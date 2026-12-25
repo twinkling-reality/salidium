@@ -1,3 +1,5 @@
+import { isSensitivePath } from './sensitivePaths.ts';
+
 /*
  * The texts that a script writes out, for the rules about sensitive files. In what language it is
  * written is not always known, so what looks like a text in any of them is one.
@@ -11,7 +13,10 @@ const TEXT = new RegExp(`"""[\\s\\S]*?"""|'''[\\s\\S]*?'''|${TEXT_LITERAL.source
 /** As above, past the comments, since a quote in one of them hides the texts after it. */
 const TEXT_OUTSIDE_COMMENTS = new RegExp(`//[^\\n]*|/\\*[\\s\\S]*?\\*/|${TEXT.source}`, 'g');
 
-/** The value of every text of a script. */
+/** Where a command sends its output, also in a part of one: `"echo A=" + value + "' >> .env"`. */
+const SENT_TO = /(?:>\|?|\btee\b(?:[ \t]+-\w+)*)[ \t]*["']?([^\s"'`;&|<>()]+)/g;
+
+/** The value of every text of a script, and the sensitive files to which one sends something. */
 export function scriptTexts(script: string): string[] {
   const texts = new Set<string>();
   for (const pattern of [TEXT, TEXT_OUTSIDE_COMMENTS])
@@ -19,6 +24,8 @@ export function scriptTexts(script: string): string[] {
       const quotes = /^(?:"""|'''|["'`])/.exec(text)?.[0].length;
       if (quotes) texts.add(unescaped(text.slice(quotes, -quotes)));
     }
+  for (const text of [...texts])
+    for (const [, file = ''] of text.matchAll(SENT_TO)) if (isSensitivePath(file)) texts.add(file);
   return [...texts];
 }
 
