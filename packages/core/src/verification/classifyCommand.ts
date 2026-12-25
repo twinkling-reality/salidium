@@ -654,6 +654,8 @@ export function plannedChecks(command: string, from?: string, scripts = false): 
   let here: string | null | undefined = from || undefined;
   let afterOtherWork = false;
   let maybe = false;
+  /** The last segment so far with words in it, or in front of a `||`. */
+  let last = 0;
   /** How many brackets are open since a `||` before the first of them. */
   let group = 0;
   segments.forEach((segment, index) => {
@@ -664,10 +666,8 @@ export function plannedChecks(command: string, from?: string, scripts = false): 
       if (/pipefail/.test(masked)) pipefail = !/\+o\s+pipefail/.test(masked);
     }
     // What stands after `||` runs only when what is before it failed, and so does a group there.
-    let before = index - 1;
-    while (before > 0 && segments[before]?.joint !== '||' && !segments[before]?.masked.trim())
-      before -= 1;
-    const other = segments[before]?.joint === '||' && segment.masked.trim() !== '';
+    const other = index > 0 && segments[last]?.joint === '||' && segment.masked.trim() !== '';
+    if (segment.joint === '||' || segment.masked.trim() !== '') last = index;
     if (other || group === 0) maybe = other;
     if (group > 0 || (other && /^\s*[({]/.test(segment.masked)))
       group += count(segment.masked, /[({]/g) - count(segment.masked, /[)}]/g);
@@ -726,6 +726,15 @@ export function plannedChecks(command: string, from?: string, scripts = false): 
 }
 
 const isBlank = ({ masked }: CommandSegment) => masked.trim() === '';
+
+/** The next segment behind `at` with words in it, or -1. */
+function nextStep(segments: readonly CommandSegment[], at: number): number {
+  for (let i = at + 1; i < segments.length; i += 1) {
+    if (!isBlank(segments[i] as CommandSegment)) return i;
+  }
+  return -1;
+}
+
 const opened = (text: string) => count(text, /[({]/g) - count(text, /[)}]/g);
 
 /** The last segment of the command or bracket that begins at `from`. */
@@ -803,7 +812,7 @@ function blocksAround(segments: readonly CommandSegment[], index: number): Block
 function jointAfter(segments: readonly CommandSegment[], end: number): string {
   let at = end;
   while (segments[at]?.joint === '|') {
-    const next = segments.findIndex((segment, i) => i > at && !isBlank(segment));
+    const next = nextStep(segments, at);
     if (next < 0) break;
     at = unitEnd(segments, next);
   }
@@ -840,7 +849,7 @@ function hiding(
     const segment = segments[i];
     if (!segment) break;
     if (/(?:^|[^&>])&\s*$/.test(segment.masked)) return 'background';
-    const next = segments.findIndex((s, at) => at > i && !isBlank(s));
+    const next = nextStep(segments, i);
     if (next < 0) return undefined;
     const joint = segment.joint;
     if (joint === '|' && !pipefail) return 'pipe';

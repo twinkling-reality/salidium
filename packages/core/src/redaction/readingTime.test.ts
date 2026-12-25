@@ -1,5 +1,9 @@
+import type { CanonicalEvent } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
+import { plannedChecks } from '../verification/classifyCommand.ts';
 import { privateKeys } from './privateKeys.ts';
+import { redactEvent } from './redactEvent.ts';
+import { createRedactor } from './redactText.ts';
 import { isCredentialDumpCommand } from './sensitivePaths.ts';
 import { patchesSensitiveFile, withoutSensitiveWrites } from './sensitiveWrites.ts';
 
@@ -16,6 +20,24 @@ function best(run: () => void): number {
   }
   return least;
 }
+
+/** What is stored of an error, with the text that is stored of its command. */
+const failed = (command: string) =>
+  redactEvent(
+    {
+      id: 'a',
+      sessionId: 'claude-code:a',
+      ts: '2026-01-01T00:00:00.000Z',
+      source: { provider: 'claude-code', channel: 'transcript' },
+      kind: 'tool.failed',
+      callId: 'c',
+      toolName: 'Bash',
+      cause: 'error',
+      errorExcerpt: 'It failed.',
+    } as unknown as CanonicalEvent,
+    createRedactor(),
+    { commandForCall: () => command },
+  );
 
 describe('the time a rule takes grows with the text and not with its square', () => {
   it.each([
@@ -109,6 +131,9 @@ describe('the time a rule takes grows with the text and not with its square', ()
       (n) => isCredentialDumpCommand('pushd ab;(cd c;(ls;'.repeat(n / 19) + ')'.repeat(n / 9)),
     ],
     ['folder after folder', (n) => isCredentialDumpCommand('cd ab;cat c;'.repeat(n / 12))],
+    ['empty steps after a check', (n) => plannedChecks(`npm test\n${'; '.repeat(n / 2)}`)],
+    ['pipes to nothing after a check', (n) => plannedChecks(`npm test ${'| '.repeat(n / 2)}`)],
+    ['a setting made of settings', (n) => failed(`${'a='.repeat(n / 2)}[SECRET#1]`)],
     ['many writers', (n: number) => withoutSensitiveWrites(`${'echo a '.repeat(n / 7)}> .env`)],
   ])('for %s', (_name, read) => {
     const short = best(() => read(20_000));
@@ -116,6 +141,14 @@ describe('the time a rule takes grows with the text and not with its square', ()
     // In proportion is about 4, the square about 16. Below 5 ms a pause of the machine decides.
     expect(long / Math.max(short, 5)).toBeLessThan(10);
   });
+});
+
+it('a name of stars takes no more time than one of letters', () => {
+  const script = (letter: string) =>
+    `python3 <<'A'\na = '${letter.repeat(4000)}.md'\n${"open(a, 'w').write('b c')\n".repeat(60)}open('.env', 'w').write('a b')\nA`;
+  const letters = best(() => withoutSensitiveWrites(script('b')));
+  const stars = best(() => withoutSensitiveWrites(script('*')));
+  expect(stars / Math.max(letters, 5)).toBeLessThan(3);
 });
 
 describe('text that a command writes into a sensitive file', () => {

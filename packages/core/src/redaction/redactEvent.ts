@@ -124,9 +124,13 @@ function commandTitle(title: string, command: string, stored: string): string {
  * `TOKEN=x&&cat .env` stands as `TOKEN=[SECRET#1] .env` in an old session.
  */
 function lostItsReader(command: string): boolean {
-  return [...command.matchAll(/\w=\S*\[[A-Z_]+#\d+\]['"]?[ \t]+([^\s;&|]+)/g)].some(([, file]) =>
-    isSensitivePath(file ?? ''),
-  );
+  const words = command.split(/[ \t]+/);
+  return words.some((word, i) => {
+    const mark = /\[[A-Z_]+#\d+\]['"]?$/.exec(word);
+    const setting = mark && word.slice(0, mark.index).split(/\s/).at(-1);
+    const file = /^[^\s;&|]+/.exec(words[i + 1] ?? '')?.[0];
+    return !!setting && /\w=/.test(setting) && file !== undefined && isSensitivePath(file);
+  });
 }
 
 /**

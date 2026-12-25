@@ -936,7 +936,8 @@ export class ScriptFlow {
           known = inner;
         }
         // `glob("*")` finds any file.
-        if (/\*(?!.*\.\w+$)/.test(text)) known = undefined;
+        const star = text.indexOf('*');
+        if (star >= 0 && !/^.*\.\w+$/.test(text.slice(star))) known = undefined;
         if (known) files.add(text);
         continue;
       }

@@ -47,7 +47,8 @@ export function factsOfCommand(command: string, cwd = FOLDER): Facts {
       steps.flatMap(({ place, ...one }) => ['needs' in one ? (one.needs ?? place) : place, place]),
     ),
   ].sort((a, b) => a - b);
-  const nth = (place: unknown) => (typeof place === 'number' ? places.indexOf(place) : undefined);
+  const nths = new Map(places.map((place, nth) => [place, nth]));
+  const nth = (place: unknown) => (typeof place === 'number' ? nths.get(place) : undefined);
   return [
     ...steps.map((step) => ({
       ...step,
