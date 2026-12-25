@@ -1,7 +1,3 @@
-import { mkdtempSync, rmSync } from 'node:fs';
-import type { ServerResponse } from 'node:http';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import {
   applyEvent,
   createInitialState,
@@ -21,11 +17,11 @@ import { CWD } from './session.ts';
  * Every old place that says something about checks or changed files. The new page takes the place of
  * most of them, so each is one block with its own imports, and one deletion takes it out:
  *
- *   delete the block, from its comment to its closing bracket, and nothing else.
+ *   delete the block with its comment and the empty line behind it, and nothing else.
  *
  * Types, Biome and the test stay green then. The numbers of the block stay behind in
  * `ceilings.json`, where nobody reads them any more, until somebody runs the test with `LOWER=1`.
- * When the last block goes, this folder goes with `sentences.test.ts` beside it.
+ * When the last block goes, this folder goes, with `sentences.test.ts` beside it.
  *
  * A place is named by where its reader finds it, and gives its words whole, because a limit that is
  * named in the next sentence of the same text counts.
@@ -137,7 +133,7 @@ export const SURFACES = {
       end: (text: string) => {
         body = text;
       },
-    } as unknown as ServerResponse;
+    } as unknown as import('node:http').ServerResponse;
     const url = new URL(
       `http://localhost/consumer/v1/sessions/${encodeURIComponent(summary.id)}/brief`,
     );
@@ -247,6 +243,9 @@ export const SURFACES = {
 export const SLOW_SURFACES = {
   /** What the tool for agents answers, which reads a session from the store. */
   async getBrief({ events, summary }, { say }) {
+    const { mkdtempSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
     const { handleMcpRequestAsync } = await import('../../../packages/cli/src/commands/mcp.ts');
     const { daemonPaths } = await import('../../../packages/daemon/src/config/daemonConfig.ts');
     const { SqliteStore } = await import('../../../packages/daemon/src/storage/sqliteStore.ts');
