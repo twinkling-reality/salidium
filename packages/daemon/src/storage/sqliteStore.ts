@@ -1196,11 +1196,12 @@ export class SqliteStore implements SalidiumStore {
     return { sessions, matched, total };
   }
 
-  everySession(): KnownSession[] {
+  everySession(): Array<KnownSession & { activityAt: string }> {
     const rows = this.db
       .prepare(
         `SELECT id, provider_session_id AS providerSessionId, title, cwd, repo_root AS repoRoot,
                 started_at AS startedAt, last_event_at AS lastEventAt, latest_seq AS latestSeq,
+                activity_at AS activityAt,
                 json_extract(summary_json, '$.titleSource') AS titleSource,
                 json_extract(summary_json, '$.worktree.mainRoot') AS mainRoot
            FROM sessions WHERE ${REAL_SESSION} ORDER BY activity_at DESC, id DESC`,
@@ -1209,7 +1210,7 @@ export class SqliteStore implements SalidiumStore {
     return rows.map(({ mainRoot, ...row }) => {
       const known = Object.entries(row).filter(([, value]) => value !== null);
       return { ...Object.fromEntries(known), ...(mainRoot ? { worktree: { mainRoot } } : {}) };
-    }) as KnownSession[];
+    }) as Array<KnownSession & { activityAt: string }>;
   }
 
   listSessions(limit = SESSION_PAGE): SessionSummary[] {

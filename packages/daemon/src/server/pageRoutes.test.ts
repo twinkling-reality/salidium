@@ -3,9 +3,11 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { EventBuilder } from '@salidium/core/testing';
 import {
   type CanonicalEvent,
   type DaemonInfo,
+  type Found,
   ROW_VERSION,
   type SessionLines,
   SessionLinesSchema,
@@ -18,6 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HookIngress } from '../ingest/hookIngress.ts';
 import { type AnotherAgent, SessionPages } from '../sessions/sessionPage.ts';
 import { SessionRegistry } from '../sessions/sessionRegistry.ts';
+import { sessionWords } from '../sessions/sessionWords.ts';
 import { SqliteStore } from '../storage/sqliteStore.ts';
 import { createHttpServer, type HttpServerDeps } from './httpServer.ts';
 import { type PageAnswer, PageRoutes } from './pageRoutes.ts';
@@ -467,6 +470,152 @@ describe('over HTTP', () => {
         method,
       ).toBe(403);
     expect(lineOf('s0')).not.toHaveProperty('away');
+  });
+});
+
+describe('the search over HTTP', () => {
+  const HOME = '/made-up/harbour';
+  /** A session with one word of its own in each place, stored with its words. */
+  function put(name: string, over: { cwd?: string; prompt?: string; ts?: string } = {}): string {
+    const id = `claude-code:${name}`;
+    const b = new EventBuilder(id, over.ts ?? ago(DAY));
+    registry.ingest(id, [
+      b.sessionStarted(over.cwd ?? '/made-up/shop'),
+      b.turnStarted(over.prompt ?? 'Paint the pier'),
+      ...b.command('c1', 'npm run lanterns', 'three seagulls', { exitCode: 0 }),
+      ...b.edit('e1', `${over.cwd ?? '/made-up/shop'}/src/anchor.ts`, 1, 0, ['+const buoy = 1']),
+      b.turnEnded('The lighthouse shines.'),
+    ]);
+    registry.release(id);
+    return id;
+  }
+  function keepWords(id: string): void {
+    const read = registry.readSession(id, { keep: false });
+    if (!read) throw new Error(`${id} is not there`);
+    store.pages.writeWords(id, sessionWords(read.state));
+  }
+  const search = (q: string, more: Record<string, string> = {}, of = routes) =>
+    of.answer('GET', new URL(`http://x/api/sessions/find?${new URLSearchParams({ q, ...more })}`));
+  async function find(q: string, more: Record<string, string> = {}): Promise<Found> {
+    const answer = await search(q, more);
+    expect(answer?.status).toBe(200);
+    return answer?.body as Found;
+  }
+  const hits = (found: Found) => found.hits.map((hit) => [hit.id, hit.in]);
+
+  it('finds a word wherever it stands', async () => {
+    const id = put('4f1c-22', { cwd: `${HOME}/deck` });
+    // Its names are found before its words are there.
+    expect(await find('pier')).toMatchObject({ of: 1, hits: [{ id, in: 'name' }], waiting: 0 });
+    expect(hits(await find('harbour'))).toEqual([[id, 'project']]);
+    expect(hits(await find('4f1c'))).toEqual([[id, 'id']]);
+    expect(await find('seagulls')).toMatchObject({ of: 0, hits: [], waiting: 1 });
+    registry.setUnreadable(id);
+    expect(await find('seagulls')).toMatchObject({ of: 1, hits: [], part: 1, waiting: 0 });
+    expect(hits(await find('4f1c'))).toEqual([[id, 'id']]);
+
+    const other = put('b', {
+      prompt: `Look at the pier.\n\n${'And paint it. '.repeat(20)} Whale.`,
+    });
+    keepWords(other);
+    for (const [word, place] of [
+      ['whale', 'request'],
+      ['lighthouse', 'answer'],
+      ['lanterns', 'command'],
+      ['anchor', 'file'],
+      ['buoy', 'line'],
+      ['seagulls', 'printed'],
+    ] as const)
+      expect(hits(await find(word)), word).toEqual([[other, place]]);
+  });
+
+  it('goes on with the next sessions, and its numbers add up', async () => {
+    add('s', 300, DAY);
+    store.transaction(() => {
+      for (let i = 0; i < 300; i += 1)
+        store.pages.writeWords(`s${i}`, {
+          seq: 3,
+          words: i % 100 === 0 ? 'the anchor' : 'nothing',
+        });
+    });
+    const first = await find('anchor');
+    const second = await find('anchor', { after: first.next ?? '' });
+    expect([first.of, second.of, second.next]).toEqual([250, 50, undefined]);
+    expect([...first.hits, ...second.hits].map(({ id }) => id)).toEqual(['s200', 's100', 's0']);
+  });
+
+  it('tells the truth of a session that changes while the search goes on', async () => {
+    const ids = Array.from({ length: 12 }, (_, i) => put(`s${i}`, { ts: ago(DAY + i * 60_000) }));
+    for (const id of ids) keepWords(id);
+    const [gone = '', cleaned = '', named = '', wentOn = ''] = ids.slice(-4);
+    const answer = search('seagulls');
+    registry.forget(gone);
+    store.pages.dropDerived(cleaned);
+    registry.ingest(named, [
+      event(named, ago(0), { kind: 'session.updated', title: 'Seagulls', titleSource: 'provider' }),
+    ]);
+    registry.ingest(wentOn, [event(wentOn, ago(0), { kind: 'session.ended' })]);
+    registry.flushAll();
+    const found = (await answer)?.body as Found;
+    const left = ids.filter((id) => id !== gone && id !== cleaned);
+    expect(new Set(found.hits.map(({ id }) => id))).toEqual(new Set(left));
+    // None is counted that is not there any more, and none as searched that had no words then.
+    expect(found.of - found.part).toBe(left.length);
+    const again = await find('seagulls');
+    expect(again).toMatchObject({ of: left.length, part: 0, waiting: 1 });
+    expect(again.hits[0]).toMatchObject({ id: named, in: 'name', title: 'Seagulls' });
+  });
+
+  it('ends when its reader goes', async () => {
+    add('s', 200, DAY);
+    store.transaction(() => {
+      for (let i = 0; i < 200; i += 1)
+        store.pages.writeWords(`s${i}`, { seq: 3, words: 'nothing' });
+    });
+    const read = vi.spyOn(store.pages, 'wordsOf');
+    const base = await serve();
+    const reader = new AbortController();
+    read.mockImplementationOnce(() => {
+      reader.abort();
+      return [];
+    });
+    const url = `${base}/api/sessions/find?q=anchor`;
+    await expect(fetch(url, { ...as(TOKEN), signal: reader.signal })).rejects.toThrow('abort');
+    // The next question of the same person is answered, and the one before asks for nothing more.
+    expect((await fetch(url, as(TOKEN))).status).toBe(200);
+    const all = 200 / 5;
+    expect(read.mock.calls.length).toBeLessThan(all + all / 2);
+  });
+
+  it('says that it failed when the store does, and answers again', async () => {
+    keepWords(put('a'));
+    const base = await serve();
+    const url = `${base}/api/sessions/find?q=seagulls`;
+    const locked = Object.assign(new Error('database is locked'), { errcode: 5 });
+    for (const what of ['withWords', 'wordsOf'] as const) {
+      const broken = vi.spyOn(store.pages, what).mockImplementationOnce(() => {
+        throw locked;
+      });
+      expect((await fetch(url, as(TOKEN))).status, what).toBe(500);
+      broken.mockRestore();
+    }
+    const answer = await fetch(url, as(TOKEN));
+    expect([answer.status, ((await answer.json()) as Found).hits.length]).toEqual([200, 1]);
+  });
+
+  it('is open to a paired device, as the search in the names is', async () => {
+    keepWords(put('a'));
+    const base = await serve(WITH_DEVICE);
+    for (const [who, method, status] of [
+      [DEVICE, 'GET', 200],
+      [DEVICE, 'POST', 403],
+      ['nobody', 'GET', 401],
+    ] as const)
+      for (const what of ['find', 'search'])
+        expect(
+          (await fetch(`${base}/api/sessions/${what}?q=pier`, as(who, method))).status,
+          `${who} ${method} ${what}`,
+        ).toBe(status);
   });
 });
 

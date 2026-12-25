@@ -245,8 +245,11 @@ export interface SalidiumStore {
   changesRange(sessionId: string, afterSeq: number, untilSeq: number): SemanticChange[];
   searchSessions(terms: string[], limit?: number): SessionSearchResult;
   listSessions(limit?: number): SessionSummary[];
-  /** What names each session of the person, the newest first. No summary is read whole for it. */
-  everySession(): KnownSession[];
+  /**
+   * What names each session of the person, the newest first, with the time by which the list orders
+   * them. No summary is read whole for it.
+   */
+  everySession(): Array<KnownSession & { activityAt: string }>;
   getSession(id: string): SessionSummary | undefined;
   usageTotals(internal: boolean): UsageTotals | undefined;
   /** Optional for injected stores; SQLite reconstructs old usage cooperatively after startup. */
