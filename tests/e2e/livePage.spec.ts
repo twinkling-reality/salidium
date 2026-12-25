@@ -120,7 +120,8 @@ test.describe('what the person opened last keeps its place', () => {
 
   for (const width of [1440, 390])
     test(`at ${width}, while the agent changes further files`, async ({ page, daemon }) => {
-      await page.setViewportSize({ width, height: 900 });
+      // Lower than the page in every state, because a page that fits its window cannot hold anything.
+      await page.setViewportSize({ width, height: 500 });
       const id = `claude-code:live-opened-${width}`;
       const change = (...parts: number[]) =>
         daemon.record(id, (agent) =>
