@@ -222,6 +222,38 @@ describe('the last answer', () => {
   });
 });
 
+describe('the titles over an answer', () => {
+  const { page } = examplePages.talk;
+  const titled = (count: number): ExamplePage => ({
+    ...examplePages.talk,
+    page: {
+      ...page,
+      turns: page.turns.map((turn) => ({
+        ...turn,
+        answer: {
+          at: turn.answer?.at ?? '',
+          text: Array.from({ length: count }, (_, at) => `## Part ${at + 1}\n\nWords.`).join(
+            '\n\n',
+          ),
+        },
+      })),
+    },
+  });
+  const titlesOf = (html: string) =>
+    textOf(/<p class="sp-titles".*?<\/p>/s.exec(html)?.[0] ?? '').trim();
+
+  it('are six at most, and the rest comes on a press', async () => {
+    const shown = await openPages(address(page), [titled(25)]);
+    const more = say.andMore(19, 'title') ?? '';
+    expect(titlesOf(shown.html())).toBe(`Part 1· Part 2· Part 3· Part 4· Part 5· Part 6· ${more}`);
+    await act(async () => shown.findButtonByText(more)?.dispatchClick());
+    expect(titlesOf(shown.html())).toMatch(/^Part 1· .* Part 25$/);
+    expect(titlesOf(shown.html())).not.toContain(more);
+    await shown.unmount();
+    expect(titlesOf((await print(titled(6))).html)).toMatch(/Part 6$/);
+  });
+});
+
 describe('the points of an answer', () => {
   const { page } = examplePages.talk;
   /** The lists of an answer, with nothing but the words in them. */

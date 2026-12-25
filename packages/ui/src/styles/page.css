@@ -647,8 +647,22 @@
   margin-bottom: 14px;
 }
 
+.sp-titles span {
+  display: inline-flex;
+  max-width: 100%;
+  margin-inline-end: 3px;
+}
+
+/* The whole title stands over its part. */
+.sp-titles .sp-go {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .sp-titles i {
-  margin: 0 3px;
+  margin-inline-start: 6px;
   color: var(--sp-faint);
 }
 
