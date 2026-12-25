@@ -394,7 +394,7 @@ function addPrompt(
   const text = e.prompt.trim();
   const same = (known: string) => known.trim() === text;
   if (!text || same(turn.prompt) || turn.added?.some((a) => same(a.text))) return;
-  turn.added = [...(turn.added ?? []), { text: clip(text, 4000), at: e.ts, seq: e.seq }];
+  turn.added = [...(turn.added ?? []), { text, at: e.ts, seq: e.seq }];
   personAnswered(state, e.ts);
   log.add('why', `Added: ${headlineOf(text, 140)}`, 'reported', {
     author: 'user',

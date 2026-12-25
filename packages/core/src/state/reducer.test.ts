@@ -114,6 +114,15 @@ describe('the last request', () => {
     const { state } = run([b.sessionStarted(), turn('one', request), turn('two', 'Also the docs')]);
     expect(projectSession(state).report.ask?.text).toBe(`${request}\n\nAlso the docs`);
   });
+
+  it('keeps the end of a long message that came while the agent worked', () => {
+    const b = new EventBuilder();
+    const long = `${'Keep every number. '.repeat(250)}THE END`;
+    const turn = (id: string, prompt: string) =>
+      b.raw({ id, kind: 'turn.started', turnId: 'p1', prompt });
+    const { state } = run([b.sessionStarted(), turn('one', 'Move it'), turn('two', long)]);
+    expect(projectSession(state).report.ask?.text).toBe(`Move it\n\n${long}`);
+  });
 });
 
 describe('reducer: unverified claim and destructive commands', () => {
