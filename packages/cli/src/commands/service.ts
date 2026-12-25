@@ -237,7 +237,10 @@ export async function runConfigCommand(
   return effective.restartRequired.length > 0 ? 3 : 0;
 }
 
-export async function runExplanationsCommand(arg: string | undefined): Promise<number> {
+export async function runExplanationsCommand(
+  arg: string | undefined,
+  answerWithinMs = 10_000,
+): Promise<number> {
   const d = readDaemonJson(salidiumHome);
   const presence = await presenceOf(d);
   if (!arg) {
@@ -272,7 +275,7 @@ export async function runExplanationsCommand(arg: string | undefined): Promise<n
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({ cadence }),
-        signal: AbortSignal.timeout(2_000),
+        signal: AbortSignal.timeout(answerWithinMs),
       });
       if (!response.ok) {
         process.stderr.write(`daemon refused the explanation setting (${response.status})\n`);
@@ -280,8 +283,12 @@ export async function runExplanationsCommand(arg: string | undefined): Promise<n
       }
       const settings = ExplainerSettingsSchema.parse(await response.json());
       state = explanationStateFromApi(settings);
-    } catch {
-      process.stderr.write('daemon stopped answering; the explanation setting was not changed\n');
+    } catch (error) {
+      process.stderr.write(
+        error instanceof Error && error.name === 'TimeoutError'
+          ? 'Salidium is busy and has not answered yet, so the change may be made already. `npx salidium explanations` says what is set.\n'
+          : 'daemon stopped answering; the explanation setting was not changed\n',
+      );
       return 1;
     }
   } else {

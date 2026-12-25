@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -7,6 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { formatBytes } from '@salidium/core';
 import {
   claimHistory,
+  type DaemonJson,
   readDaemonJson,
   readOperationalConfig,
   SqliteStore,
@@ -21,7 +22,7 @@ const home = vi.hoisted(() => {
   return path;
 });
 const { runForgetCommand, runRetentionCommand, runStorageCommand } = await import('./ingest.ts');
-const { runConfigCommand } = await import('./service.ts');
+const { runConfigCommand, runExplanationsCommand } = await import('./service.ts');
 const { changeLiveConfig } = await import('./shared.ts');
 
 const userHome = mkdtempSync(join(tmpdir(), 'salidium-retention-user-'));
@@ -206,7 +207,8 @@ describe('a limit set while Salidium runs', () => {
 });
 
 describe('a change that a busy Salidium has not answered yet', () => {
-  it('is said to be made perhaps, not to have failed', async () => {
+  /** Everything goes through at once, only the answer to the change is late. */
+  const withSlowDaemon = async (run: (running: DaemonJson) => Promise<void>) => {
     const daemon = await startDaemon({
       home,
       userHome,
@@ -216,7 +218,6 @@ describe('a change that a busy Salidium has not answered yet', () => {
       historyDays: 0,
       logLevel: 'silent',
     });
-    // Everything goes through at once, only the answer to the change is late.
     const slow = createServer(async (request, response) => {
       const chunks: Buffer[] = [];
       for await (const chunk of request) chunks.push(chunk as Buffer);
@@ -235,18 +236,35 @@ describe('a change that a busy Salidium has not answered yet', () => {
       const { port } = slow.address() as AddressInfo;
       const running = readDaemonJson(home);
       if (!running) throw new Error('no daemon');
-      await expect(
-        changeLiveConfig({ ...running, port }, { retention: { days: 30 } }, 200),
-      ).rejects.toThrow(
-        'Salidium is busy and has not answered yet, so the change may be made already. `npx salidium config show` says what is set.',
-      );
-      expect(readOperationalConfig(home).stored.settings.retention).toEqual({ days: 30 });
+      await run({ ...running, port });
     } finally {
       slow.closeAllConnections();
       slow.close();
       await daemon.stop();
     }
-  });
+  };
+
+  it('is said to be made perhaps, not to have failed', () =>
+    withSlowDaemon(async (running) => {
+      await expect(changeLiveConfig(running, { retention: { days: 30 } }, 200)).rejects.toThrow(
+        'Salidium is busy and has not answered yet, so the change may be made already. `npx salidium config show` says what is set.',
+      );
+      expect(readOperationalConfig(home).stored.settings.retention).toEqual({ days: 30 });
+    }));
+
+  it('is not called unchanged when it is about explanations', () =>
+    withSlowDaemon(async (running) => {
+      let errors = '';
+      vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+        errors += String(chunk);
+        return true;
+      });
+      writeFileSync(join(home, 'daemon.json'), JSON.stringify(running), { mode: 0o600 });
+      expect(await runExplanationsCommand('each-reply', 200)).toBe(1);
+      expect(errors).toBe(
+        'Salidium is busy and has not answered yet, so the change may be made already. `npx salidium explanations` says what is set.\n',
+      );
+    }));
 });
 
 describe('a setting with a value it does not take', () => {
