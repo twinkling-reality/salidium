@@ -592,6 +592,38 @@ test.describe('at every width', () => {
     expect(low).toEqual([]);
   });
 
+  test('on a phone the names of files stand close, changed lines do not break apart, and a label stands at the first line', async ({
+    page,
+    daemon,
+  }) => {
+    const { changedAfter } = examplePages;
+    await page.setViewportSize({ width: 390, height: 844 });
+    await answerWith(page, daemon, [changedAfter]);
+    await openAddress(page, pageAddress(daemon, changedAfter.page.id));
+    const facts = main(page).locator('.sp-facts');
+    await expect(facts).toContainText(say.recorded(changedAfter.page));
+    const [first, second] = await facts
+      .locator('.sp-names a')
+      .evaluateAll((all) => all.map((one) => one.getBoundingClientRect().top));
+    expect((second ?? Number.NaN) - (first ?? Number.NaN)).toBeLessThan(36.5);
+    const lines = facts.locator('dl .sp-count');
+    expect(await lines.evaluate((one) => one.getClientRects().length)).toBe(1);
+
+    await page.setViewportSize({ width: 320, height: 844 });
+    const beside = await facts.locator('dl > div').evaluateAll((rows) => {
+      // The words alone: the room for a finger around what can be pressed begins higher.
+      const first = (part: Element | null) => {
+        const words = document.createRange();
+        const texts = document.createTreeWalker(part ?? document.body, NodeFilter.SHOW_TEXT);
+        words.selectNodeContents(texts.nextNode() ?? document.body);
+        return words.getClientRects()[0]?.top ?? Number.NaN;
+      };
+      return rows.map((row) => first(row.querySelector('dt')) - first(row.querySelector('dd')));
+    });
+    expect(beside.length).toBeGreaterThan(2);
+    for (const apart of beside) expect(Math.abs(apart)).toBeLessThan(6);
+  });
+
   test('the order for the keyboard is the order for the eye, also on a phone', async ({
     page,
     daemon,
