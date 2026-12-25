@@ -47,7 +47,8 @@ export function readTaskNotice(text: string): {
   return {
     callId: tag('tool-use-id'),
     taskId: tag('task-id'),
-    result: tag('result'),
+    // The program writes the report into the notice with these three signs escaped.
+    result: tag('result')?.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&'),
     exitCode: code === undefined ? undefined : Number(code),
     over: status !== undefined && status !== 'running',
   };

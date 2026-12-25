@@ -72,6 +72,59 @@ const P1 = { promptId: 'p1' };
 const NOTICE = (callId: string, status: string, summary: string, more = '') =>
   `<task-notification>\n<task-id>task1</task-id>\n<tool-use-id>${callId}</tool-use-id>\n<output-file>/tmp/task1.output</output-file>\n<status>${status}</status>\n<summary>${summary}</summary>${more}\n</task-notification>`;
 
+describe('the notices of a helper', () => {
+  const ends = (callId: string) =>
+    user(NOTICE(callId, 'completed', 'Agent "Build it" finished', '\n<result>Built.</result>'));
+  const launched = [
+    user('build it', P1),
+    call('c1', 'Agent', { description: 'Build it', prompt: 'Build it' }),
+    result('c1', 'ok', { status: 'async_launched', agentId: 'task1' }),
+  ];
+  const sends = (id: string, answer: object) => [
+    call(id, 'SendMessage', { to: 'task1', message: 'Test it too' }),
+    result(id, 'ok', { success: true, ...answer }),
+  ];
+  const resumes = (id: string) => sends(id, { resumedAgentId: 'task1' });
+  const told = (lines: string[]) =>
+    parse(lines).flatMap((e) =>
+      'subagentId' in e ? [[e.id.replace(`${SID}#subagent:task1:`, ''), e.turnId]] : [],
+    );
+  const uuid = (line = '') => (JSON.parse(line) as { uuid: string }).uuid;
+
+  it('are ends of their own, and the first is named as older versions did', () => {
+    // The last one names the call before, because a message was waiting for the helper.
+    const [first, second, third] = [ends('c1'), ends('c2'), ends('c2')];
+    const next = [user('and test it', { promptId: 'p2' }), ...resumes('c2')];
+    expect(told([...launched, first, ...next, second, third])).toEqual([
+      ['end', 'p1'],
+      ['start:c2', 'p2'],
+      [`end:${uuid(second)}`, 'p2'],
+      [`end:${uuid(third)}`, 'p2'],
+    ]);
+  });
+
+  it('are named by their lines in a record without other names', () => {
+    const nameless = (line: string) => JSON.stringify({ ...JSON.parse(line), uuid: undefined });
+    const lines = [...launched, nameless(ends('c1')), ...resumes('c2'), nameless(ends('c2'))];
+    expect(told(lines).map(([id]) => id)).toEqual(['end', 'start:c2', 'end:6']);
+  });
+
+  it('tell nothing of one that this session did not start', () => {
+    expect(told([user('build it', P1), ends('c9')])).toEqual([]);
+  });
+
+  it('do not follow a message to one that still works', () => {
+    expect(told([...launched, ...sends('c2', { message: 'Message queued' })])).toEqual([]);
+  });
+
+  it('bring the report as it was written', () => {
+    const report = '\n<result>`a &lt; b &amp;&amp; c &gt; d`, not &amp;lt;</result>';
+    const line = user(NOTICE('c1', 'completed', 'Agent "Build it" finished', report));
+    const end = parse([...launched, line]).at(-1);
+    expect(end).toMatchObject({ lastMessage: '`a < b && c > d`, not &lt;' });
+  });
+});
+
 describe('what the person asked', () => {
   it('is every request of a transcript that writes no prompt ids', () => {
     const state = reduce(parse([user('add dark mode'), said('Done.'), user('now the header')]));

@@ -21,6 +21,7 @@ import type {
   FileState,
   ReviewItem,
   RunState,
+  SubagentState,
   Turn,
   Verification,
   WaitingState,
@@ -56,6 +57,9 @@ export { looksLikeTask } from '../claims/classifyAgentMessage.ts';
 
 /** A running call older than this is not shown as the current activity. */
 export const ACTIVE_CALL_MAX_AGE_MS = 10 * 60_000;
+
+/** Since when a subagent is at work: one that was sent on began anew. */
+const beganAt = ({ sentOnAt, startedAt }: SubagentState) => sentOnAt ?? startedAt;
 
 /**
  * The one-line answer to "can I trust what happened here?", derived by the named rules in
@@ -444,7 +448,7 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
   const openSubagents =
     !activeCall && status === 'working'
       ? Object.values(state.subagents).filter(
-          (s) => !s.endedAt && now - Date.parse(s.startedAt) < ACTIVE_CALL_MAX_AGE_MS,
+          (s) => !s.endedAt && now - Date.parse(beganAt(s)) < ACTIVE_CALL_MAX_AGE_MS,
         )
       : [];
 
@@ -488,10 +492,10 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
           openSubagents.length > 1
             ? `${openSubagents.length} subagents active · ${subLabel}`
             : `Subagent: ${subLabel}`;
-        activeSince = latestOpen.startedAt;
+        activeSince = beganAt(latestOpen);
         verdictActive = {
           title: activeTitle,
-          startedAt: latestOpen.startedAt,
+          startedAt: beganAt(latestOpen),
           refs: [latestOpen.eventId],
         };
       }
@@ -610,14 +614,16 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
     },
     left,
     turns: state.turns.map((t) => toTurnRow(state, known, t, verificationRows)),
-    subagents: Object.values(state.subagents).map((s) => {
+    subagents: Object.values(state.subagents).map(({ startedBy, sentOnAt, ends, ...s }) => {
       const edited = known.editedBy.get(s.id);
       const filesChanged = files
         .filter((f) => f.lastAgentId === s.id || edited?.has(f.path))
         .map((f) => f.path);
       // Without a record of its end, it cannot have outlived the session.
       const over =
-        !s.endedAt && status !== 'working' && status !== 'waiting' && s.background !== true;
+        !s.endedAt &&
+        (status === 'ended' ||
+          (status !== 'working' && status !== 'waiting' && s.background !== true));
       return {
         ...s,
         ...(over ? { endedAt: state.endedAt ?? state.lastEventAt } : {}),
