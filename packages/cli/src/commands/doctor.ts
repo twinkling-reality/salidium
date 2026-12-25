@@ -26,9 +26,9 @@ import {
   queueLabel,
   readEffectiveOperationalConfig,
   readOperationsOverview,
-  retentionLabel,
   salidiumHome,
   storeDamageAdvice,
+  storeLabel,
   storeProblemNow,
   userHome,
   VERSION,
@@ -165,9 +165,8 @@ export async function doctorCommand(options: {
   const label = collectionStatusLabel(collection);
   lines.push(`collection ${label.charAt(0).toLowerCase()}${label.slice(1)}`);
   lines.push(`queue ${queueLabel(collection)}`);
-  lines.push(
-    `store ${collection.store.bytes === null ? 'unavailable' : formatBytes(collection.store.bytes)}, retention ${retentionLabel(collection.store.retention).toLowerCase()}, last ingest ${collection.store.lastIngestAt ?? 'unavailable'}`,
-  );
+  const store = storeLabel(collection.store);
+  lines.push(`store ${store.charAt(0).toLowerCase()}${store.slice(1)}`);
   const storeProblem = storeProblemNow();
   if (storeProblem) lines.push(`${storeProblem}. ${storeDamageAdvice()}`);
   lines.push(...gapLines(collection.gaps));

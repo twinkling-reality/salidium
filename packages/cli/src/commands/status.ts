@@ -42,12 +42,12 @@ import {
   personalPauseUntil,
   presenceOf,
   readOperationsOverview,
-  retentionLabel,
   salidiumHome,
   sayPauseGoesOn,
   setCollectionState,
   stopDaemon,
   storeDamageAdvice,
+  storeLabel,
   userHome,
 } from './shared.ts';
 
@@ -247,7 +247,7 @@ export async function statusCommand(options: {
             : `Queue: Unavailable · ${health.queue.reason ?? 'exact scan could not complete'}\n`,
         );
         process.stdout.write(
-          `Store (exact): ${health.store.totalBytes === null ? 'Unavailable' : formatBytes(health.store.totalBytes)}, retention ${retentionLabel(health.store.retention)}, last ingest ${health.store.lastIngestAt ?? 'Unavailable'}\n`,
+          `Store (exact): ${storeLabel({ ...health.store, bytes: health.store.totalBytes })}\n`,
         );
         /*
          * How fast the store is filling, and how much room is left before the warning.

@@ -341,6 +341,22 @@ export function retentionLabel(retention: CollectionStatus['store']['retention']
   return retention === 'forever' ? 'Forever' : `${retention} days`;
 }
 
+/**
+ * What the store holds, in one line. A home where Salidium has never run has no store, which is no
+ * fault, so it is not called unavailable like one that cannot be read.
+ */
+export function storeLabel(store: {
+  bytes: number | null;
+  retention: CollectionStatus['store']['retention'];
+  lastIngestAt?: string | null | undefined;
+}): string {
+  if (store.bytes === null && !existsSync(daemonPaths(salidiumHome).db))
+    return 'Not made yet; Salidium makes it at the first start';
+  // Without a limit that could be read, the store itself could not be read either.
+  const last = store.lastIngestAt ?? (store.retention === null ? 'unavailable' : 'none yet');
+  return `${store.bytes === null ? 'Unavailable' : formatBytes(store.bytes)}, retention ${retentionLabel(store.retention).toLowerCase()}, last ingest ${last}`;
+}
+
 export function collectionStatusLabel(status: CollectionStatus): string {
   if (!status.pause)
     return status.state === 'paused' ? 'Paused; until when cannot be read' : 'Active';
