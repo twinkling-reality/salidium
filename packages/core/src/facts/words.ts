@@ -677,7 +677,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     claim: ({ claim }: Facts) =>
       claim &&
       s(
-        `The agent reports passing tests: “${inOneLine(claim.quote)}” No passing run is recorded in this session.`,
+        `The agent reports passing tests: “${inOneLine(claim.quote)}” Salidium recognized no passing run in this session.`,
       ),
     cutOff: ({ cut: n }: Facts) =>
       n
@@ -846,7 +846,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       if (!plan) return undefined;
       const left = plan.all - plan.done - plan.open.length;
       const open = [
-        ...plan.open.map((one) => `“${inOneLine(one)}”`),
+        ...plan.open.map((one) => `“${inOneLine(one).replace(/\.$/, '')}”`),
         ...(left > 0 ? [`${num(left)} more`] : []),
       ];
       const rest = open.length ? ` Not marked: ${both(open)}.` : '';

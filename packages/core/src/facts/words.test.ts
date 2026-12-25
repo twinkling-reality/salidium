@@ -416,7 +416,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   },
   claim: {
     noCheck:
-      'The agent reports passing tests: “I tried it on the twelve sample photos, and all tests pass.” No passing run is recorded in this session.',
+      'The agent reports passing tests: “I tried it on the twelve sample photos, and all tests pass.” Salidium recognized no passing run in this session.',
   },
   cutOff: { noCheck: '1 long command is recorded only in part.' },
   started: {

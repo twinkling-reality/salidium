@@ -35,9 +35,10 @@ import {
   workOf,
   writers,
 } from './today.ts';
-import { isCut, isOutput, isWithheld, readable, wordsOf } from './told.ts';
+import { isCut, isWithheld, outputOf, readable, wentOn, wordsOf } from './told.ts';
 import {
   type Around as AroundTurns,
+  awaitsProgram,
   type Request,
   requestsOf,
   shortened,
@@ -106,7 +107,7 @@ function stateOf(state: RunState, now: number, answered: boolean): State {
   // A question that core only read out of the last answer is no waiting: it stands in the answer.
   if (status === 'waiting' && state.waiting && waitingEpistemic(state.waiting) === 'observed')
     return 'waits';
-  if (status === 'working') return 'works';
+  if (status === 'working' && !awaitsProgram(state)) return 'works';
   return answered ? 'answered' : 'ended';
 }
 
@@ -133,7 +134,12 @@ function waitsFor({ state, around }: Read): Pick<SessionPage, 'waits'> {
 
 // ---- The facts beside the answer
 
-const TEST_FILE = /(?:^|[/._-])(?:tests?|specs?|__tests__)(?:[/._-]|$)|_test\.\w+$/i;
+/** A file in a language that tests are written in. A list of settings can be called test.yml. */
+const SOURCE =
+  /\.(?:[cm]?[jt]sx?|vue|svelte|py|rb|go|rs|java|kts?|scala|groovy|swift|cs|fs|php|exs?|dart|cc?|cpp|hh?|hpp|mm?|sh|bats|lua|jl|r|pl|t|hs|cljs?|zig)$/i;
+/** One that its folder or its own name calls a test. */
+const OF_TESTS =
+  /(?:^|[/.])(?:tests?|specs?|__tests__)\/|(?:^|[/._-])(?:tests?|specs?)[._-][^/]*$|[a-z\d](?:Tests?|Specs?)\.\w+$/;
 /** The title of a test in the languages that are met most. */
 const TITLE =
   /\b(?:test|it|specify)(?:\.\w+)*\(\s*(['"`])(.+?)\1|\bdef (test_\w+)|\bfunc (Test\w+)|\bfn (\w+)\(/;
@@ -142,8 +148,11 @@ const TITLE =
 function changedNumbers(state: RunState, files: readonly FileState[]): Facts['numbers'] {
   const shape = (line: string) => line.replace(/[\d.]+/g, '#');
   const deep = (line: string) => line.slice(1).search(/\S|$/);
+  // The name of the project and of the folders over it says nothing about a file.
+  const cwd = state.worktree?.root ?? state.repoRoot ?? state.cwd;
+  const isTest = (path: string) => SOURCE.test(path) && OF_TESTS.test(pathIn({ cwd }, path));
   return files
-    .filter((file) => TEST_FILE.test(file.path) && !file.made && file.changeCount === 1)
+    .filter((file) => isTest(file.path) && !file.made && file.changeCount === 1)
     .flatMap((file) =>
       (file.lastHunks ?? []).flatMap(({ lines }) =>
         replaced(lines).flatMap(({ old, now, to }) => {
@@ -182,7 +191,10 @@ function gitOf(state: RunState, files: readonly FileState[]): Facts['git'] {
 }
 
 function planOf({ plan }: RunState): Pick<Facts, 'plan'> {
-  const items = plan.items.filter(({ status }) => status !== 'cancelled');
+  // The steps of a plan that was shown for a yes are no list. Nothing can mark them as complete.
+  const items = plan.items.filter(
+    ({ id, status }) => status !== 'cancelled' && !id.startsWith('plan:'),
+  );
   const open = items.filter(({ status }) => status !== 'completed');
   if (!items.length) return {};
   return {
@@ -197,18 +209,25 @@ function planOf({ plan }: RunState): Pick<Facts, 'plan'> {
 /** Whether the record does not hold what a command printed. It may have been a run that passed. */
 function isUnseen({ input, result, errorExcerpt = '' }: Activity): boolean {
   if (input.kind !== 'command') return false;
-  const [printed, isOver] =
-    result?.kind === 'command'
-      ? [result.outputExcerpt, result.exit.observation !== 'unknown']
-      : [errorExcerpt, errorExcerpt !== ''];
-  return !isOutput(printed) || isWithheld(printed) || !(printed.trim() || isOver);
+  if (result?.kind !== 'command') return isWithheld(errorExcerpt) || !errorExcerpt.trim();
+  const [printed, isOver] = [outputOf(result) ?? '', result.exit.observation !== 'unknown'];
+  // Of one that went on, what it had printed until then says nothing about its end.
+  if (wentOn(result)) return !(printed.trim() && isOver);
+  return isWithheld(printed) || !(printed.trim() || isOver);
+}
+
+/** Whether something of the session is not in the record: a pause, or an agent without its steps. */
+function hasGap({ activities, subagents }: RunState, { pauses = [] }: Around): boolean {
+  const known = new Set(Object.values(activities).map(({ agentId }) => agentId));
+  return pauses.length > 0 || Object.keys(subagents).some((id) => !known.has(id));
 }
 
 /** The sentence with which the agent reports passing tests, when no run in the record may have. */
-function claimOf(state: RunState, runs: readonly Checked[]): Pick<Facts, 'claim'> {
+function claimOf({ state, around, runs }: Read): Pick<Facts, 'claim'> {
   const mayHavePassed = ({ end, counts, why }: Checked) =>
     end === 'passed' || (end === 'unknown' && (counts || why === 'unread'));
   if (runs.some(mayHavePassed) || Object.values(state.activities).some(isUnseen)) return {};
+  if (hasGap(state, around)) return {};
   const open = state.review.find(
     ({ rule, resolvedSeq }) => rule === 'claim-without-evidence' && resolvedSeq === undefined,
   );
@@ -278,7 +297,7 @@ function factsOf(from: Read, size: Size): Facts {
     git: gitOf(state, sure),
     pauses: pauses.list,
     ...planOf(state),
-    ...claimOf(state, runs),
+    ...claimOf(from),
     ...lessOf({
       started: started.left,
       others: taken.left,
@@ -365,7 +384,8 @@ function pageIn(from: Read, now: number, size: Size): SessionPage {
   const last = turns.at(-1);
   const status = stateOf(state, now, Boolean(last?.answer && !last.end));
   if (last && (status === 'works' || status === 'waits')) delete last.end;
-  const first = requests[0]?.turns[0]?.prompt.trim();
+  // What was recorded before the first request has no words.
+  const first = requests.find(({ turns }) => turns.length)?.turns[0]?.prompt.trim();
   const given = (state.title ?? '').replace(/\s+/g, ' ').trim();
   const begins = (first ?? '').replace(/\s+/g, ' ').toLowerCase();
   const steps = stepsOf(state, state.activityOrder);

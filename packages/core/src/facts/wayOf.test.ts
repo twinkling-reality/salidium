@@ -190,6 +190,25 @@ describe('what a step printed', () => {
   it('is not what stands there while the command goes on', () => {
     const { state, events } = printing('Command running in background with ID: b1. Output is x');
     expect(stepsIn(wayOf(state, events, 'p1')?.entries)[0]?.printed).toBeUndefined();
+    // One that was moved there at its time limit had printed something before.
+    const moved = sessionFrom((b) => {
+      const outputExcerpt =
+        'building...\nCommand was moved to the background (ID: t1). Output is being written to: /tmp/t1';
+      return [
+        b.turnStarted('Build it'),
+        b.toolCalled('c1', 'Bash', { kind: 'command', command: 'make' }),
+        b.toolCompleted('c1', 'Bash', {
+          kind: 'command',
+          exit: { observation: 'unknown' },
+          outputExcerpt,
+          outputChars: outputExcerpt.length,
+          truncated: false,
+          background: true,
+        }),
+      ];
+    });
+    const [step] = stepsIn(wayOf(moved.state, moved.events, 'p1')?.entries);
+    expect(step?.printed?.text).toBe('building...');
   });
 
   it('is cut short when all together are too long, and each keeps its beginning', () => {

@@ -29,8 +29,9 @@ import { cut, visible } from './answerText.ts';
 import { lessOf, most } from './size.ts';
 import { isCut, isWhole, keptOf, lastPrinted, readable, type Told } from './told.ts';
 
-// What the judges of today say, in the shape of the page. This file goes when they do. It judges no
-// command itself: where today's judges do not know something, it stays unsaid.
+// What the judges of today say, in the shape of the page. It judges no command itself: where they do
+// not know something, it stays unsaid. What is about runs goes when they do. Changed files, their
+// lines, the commands that may have written, paths and times stay.
 
 /** What only the daemon knows about a session. */
 export interface Around extends Told {
@@ -111,9 +112,11 @@ function keptNothing(call: Activity | undefined): boolean {
 }
 
 export function allRuns(state: RunState, told: Told): Checked[] {
-  return state.verifications.flatMap((is): Checked[] => {
-    const call = state.activities[is.callId];
+  return state.verifications.flatMap((known): Checked[] => {
+    const call = state.activities[known.callId];
     if (call && isRefused(call)) return [];
+    // Calls of one message are written down together, and each begins when the one before it ended.
+    const is = call?.beganAt ? { ...known, startedAt: call.beganAt } : known;
     const kinds = (['passed', 'failed', 'skipped'] as const).filter((kind) => is.counts?.[kind]);
     const counts = kinds.length
       ? (Object.fromEntries(kinds.map((kind) => [kind, is.counts?.[kind]])) as Counts)

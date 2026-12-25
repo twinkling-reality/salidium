@@ -2,7 +2,6 @@ import type {
   Hunk,
   PageWay,
   StoredEvent,
-  ToolResult,
   WayEntry,
   WayHelper,
   WaySaid,
@@ -18,15 +17,15 @@ import { allRuns, byTime, type Checked, commandOf, isRefused, pathIn, shortRun }
 import {
   allPrinted,
   eventsOf,
-  isOutput,
   isWithheld,
   keptOf,
+  outputOf,
   readable,
   type Told,
   toldIn,
   wordsOf,
 } from './told.ts';
-import { callsOf, type Request, requestsOf, saidAtEnd } from './turnOf.ts';
+import { callsOf, idsOf, type Request, requestsOf, saidAtEnd } from './turnOf.ts';
 
 // The steps of one request, on a press. Words and outputs come from its events, because the state
 // keeps only how they begin.
@@ -43,9 +42,6 @@ interface Seen {
   printed: Map<string, string>;
   runs: Map<string, Checked[]>;
 }
-
-const outputOf = (result: ToolResult | undefined) =>
-  result?.kind === 'command' && isOutput(result.outputExcerpt) ? result.outputExcerpt : undefined;
 
 function seenIn(state: RunState, events: readonly StoredEvent[]): Seen {
   const printed = new Map<string, string>();
@@ -207,7 +203,7 @@ export function wayOf(
 ): PageWay | undefined {
   const asked = requestsOf(state).find(({ id }) => id === request);
   if (!asked) return undefined;
-  const own = eventsOf(events, new Set(asked.turns.map(({ id }) => id)));
+  const own = eventsOf(events, idsOf(asked));
   const seen = seenIn(state, events);
   const calls = callsOf(state, asked);
   let free: number = LISTED.together;

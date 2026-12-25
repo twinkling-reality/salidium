@@ -5,12 +5,14 @@ import {
   allPrinted,
   eventsOf,
   isCut,
-  isOutput,
   isWhole,
   isWithheld,
   lastPrinted,
+  NO_TURN,
+  outputOf,
   readable,
   toldIn,
+  wentOn,
   wordsOf,
 } from './told.ts';
 
@@ -55,9 +57,40 @@ describe('what was printed', () => {
     expect(lastPrinted(`one${mark(500)}`, false)).toEqual({ text: 'one' });
   });
 
-  it('is not what stands there while a command goes on, or in the place of secrets', () => {
-    expect(isOutput('Command running in background with ID: b1')).toBe(false);
-    expect(isOutput('3 files')).toBe(true);
+  it('is not what the program of the agent writes when a command goes on in the background', () => {
+    const printing = (outputExcerpt: string, background?: true) =>
+      ({
+        kind: 'command',
+        exit: { observation: 'unknown' },
+        outputExcerpt,
+        outputChars: outputExcerpt.length,
+        truncated: false,
+        ...(background ? { background } : {}),
+      }) as const;
+    const moved =
+      'Command did not complete within its 120s timeout and was moved to the background (ID: task1). Output is being written to: /tmp/task1.output.';
+    const all = [
+      printing('Command running in background with ID: b1. Output is being written to: /tmp/b1'),
+      printing(moved, true),
+      printing(`building...\n${moved}`, true),
+      printing('building...', true),
+      printing('3 files'),
+      // Only the record can say that a command goes on. Its program can print the same words.
+      printing(`log:\n${moved}`),
+    ];
+    expect(all.map(outputOf)).toEqual([
+      undefined,
+      undefined,
+      'building...',
+      'building...',
+      '3 files',
+      `log:\n${moved}`,
+    ]);
+    expect(all.map(wentOn)).toEqual([true, true, true, true, false, false]);
+    expect(outputOf({ kind: 'fileRead', path: 'a.ts' })).toBeUndefined();
+  });
+
+  it('is not what stands there in the place of secrets', () => {
     expect([SUPPRESSED, `${SUPPRESSED}\n`, 'x', undefined].map(isWithheld)).toEqual([
       true,
       true,
@@ -125,5 +158,7 @@ describe('the events of some turns', () => {
     const events = [...one, ...two, bare as (typeof one)[number]];
     expect(eventsOf(events, new Set(['p1']))).toEqual(one);
     expect(eventsOf(events, new Set(['p2']))).toEqual([...two, bare]);
+    // Those before the first turn have a name of their own.
+    expect(eventsOf([bare as (typeof one)[number], ...one], new Set([NO_TURN]))).toEqual([bare]);
   });
 });

@@ -1,4 +1,4 @@
-import type { Said, StoredEvent, Words } from '@salidium/protocol';
+import type { Said, StoredEvent, ToolResult, Words } from '@salidium/protocol';
 import { SUPPRESSED } from '../redaction/sensitivePaths.ts';
 import { stripAnsi } from '../verification/parseRunnerOutput.ts';
 
@@ -50,9 +50,26 @@ export const isWhole = (command: string): boolean =>
 export const readable = (command: string): string =>
   command.replace(HOLE, ' … ').replaceAll(SUPPRESSED, '…');
 
-/** What the program of the agent writes in the place of an output while the command goes on. */
-const GOES_ON = /^Command running in background/i;
-export const isOutput = (text: string): boolean => !GOES_ON.test(text);
+/**
+ * What Claude Code writes when a command goes on in the background: in the place of its output, or
+ * behind what was printed until then.
+ */
+const INSTEAD = /^Command running in background/i;
+const GOES_ON =
+  /^Command (?:running in background|[^\n]{0,80}\bbackground(?:ed)?\b[^\n]{0,40}\bID: \w+\)?\. Output is being written to: )[^\n]*/im;
+
+type CommandResult = Extract<ToolResult, { kind: 'command' }>;
+
+/** Whether a command still ran when its call came back. An older record has only the text to tell it by. */
+export const wentOn = ({ background, outputExcerpt }: CommandResult): boolean =>
+  background === true || INSTEAD.test(outputExcerpt);
+
+/** What a command printed, as far as it is recorded, without the words of the program that called it. */
+export function outputOf(result: ToolResult | undefined): string | undefined {
+  if (result?.kind !== 'command') return undefined;
+  if (!wentOn(result)) return result.outputExcerpt;
+  return result.outputExcerpt.replace(GOES_ON, '').trimEnd() || undefined;
+}
 
 /**
  * What was kept of an output. Where the command read a file that can hold credentials, the recorder
@@ -93,13 +110,15 @@ export function lastPrinted(output: string, cut: boolean): { text: string; tail?
   };
 }
 
+/** What was recorded before the first turn has none. Its entries stand under this name. */
+export const NO_TURN = '';
+
 /** The events of some turns. One without a turn belongs to the turn that began last. */
 export function eventsOf(events: readonly StoredEvent[], turns: ReadonlySet<string>) {
-  let turn: string | undefined;
+  let turn = NO_TURN;
   return events.filter((event) => {
     if (event.kind === 'turn.started') turn = event.turnId ?? turn;
-    const own = event.turnId ?? turn;
-    return !turns.size || own === undefined || turns.has(own);
+    return turns.has(event.turnId ?? turn);
   });
 }
 
@@ -133,7 +152,7 @@ export function toldIn(events: Iterable<StoredEvent>, told: Told = {}): Told {
       const asked = event.prompt.trim();
       if (HOLE.test(asked)) told.requests.set(asked, event.id);
     }
-    const turn = event.turnId ?? told.turn ?? '';
+    const turn = event.turnId ?? told.turn ?? NO_TURN;
     const said = { at: event.ts };
     if (event.kind === 'agent.message' && event.text.trim()) {
       const last = told.spoke.get(turn);

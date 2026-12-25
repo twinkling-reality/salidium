@@ -7,6 +7,7 @@ import { type Around, moreFiles, moreTurns, pageOf, wholeTurn } from './pageOf.t
 import { rowGroup, rowOf } from './rowOf.ts';
 import { bytesOf } from './size.ts';
 import { toldIn } from './told.ts';
+import { requestOfStep, wayOf } from './wayOf.ts';
 import { wordsIn } from './words.ts';
 
 // Short lists of events, and the page that each one gives. The first event is at 10:30:05.
@@ -49,6 +50,50 @@ const result = (more: Partial<Extract<ToolResult, { kind: 'command' }>>): ToolRe
 const began = (b: EventBuilder, id: string, command: string) =>
   b.toolCalled(id, 'Bash', { kind: 'command', command });
 const mark = (n: number) => `\n… [${n} chars omitted by Salidium] …\n`;
+
+describe('a command that the program answers itself', () => {
+  const work: Tell = (b) => [
+    b.turnStarted('Add a limit'),
+    b.command('c1', 'npx vitest run', PASSED, { exitCode: 0 }),
+    b.turnEnded('The upload stops at 10 MB.'),
+  ];
+  const soon = Date.parse('2026-08-16T10:32:00.000Z');
+
+  it.each(['/exit', '/model opus', '/clear', '/compact'])(
+    'is no request, and leaves the session as it was: %s',
+    (typed) => {
+      const { page, row } = sessionFrom((b) => [...work(b), b.turnStarted(typed)], {}, soon);
+      expect(page).toMatchObject({ state: 'answered', requests: 1, first: 'Add a limit' });
+      expect(page.turns.map(({ asked }) => asked?.text)).toEqual(['Add a limit']);
+      expect(rowGroup(row, page.last, soon)).toBe('day');
+      const before = sessionFrom((b) => [b.turnStarted(typed), ...work(b)]);
+      expect(before.page).toMatchObject({ requests: 1, first: 'Add a limit', state: 'answered' });
+    },
+  );
+
+  it('ends no work: an agent that has not come to an end goes on', () => {
+    const page = pageFrom(
+      (b) => [b.turnStarted('Add a limit'), b.message('I look.'), b.turnStarted('/model')],
+      {},
+      soon,
+    );
+    expect(page).toMatchObject({ state: 'works', requests: 1 });
+  });
+
+  it('is a request when the agent answered it, and all there is when nothing else was asked', () => {
+    const skill = pageFrom((b) => [...work(b), b.turnStarted('/ship'), b.turnStarted('/help me')]);
+    expect(skill.turns.map(({ asked }) => asked?.text)).toEqual(['Add a limit', '/ship']);
+    const answered = pageFrom((b) => [
+      ...work(b),
+      b.turnStarted('/memory'),
+      b.turnEnded('I noted it.'),
+    ]);
+    expect(answered.requests).toBe(2);
+    const alone = pageFrom((b) => [b.turnStarted('/model')], {}, soon);
+    expect(alone).toMatchObject({ requests: 1, state: 'ended' });
+    expect(alone.turns[0]?.asked?.text).toBe('/model');
+  });
+});
 
 describe('a finished request', () => {
   const { page, row } = sessionFrom((b) => [
@@ -1118,6 +1163,28 @@ describe('the changed files', () => {
   });
 });
 
+describe('calls of one message', () => {
+  it('begin one after the other, so a run sees the change that stands before it', () => {
+    const { page } = sessionFrom((b) => {
+      const hook = (one: StoredEvent): StoredEvent => ({
+        ...one,
+        source: { ...one.source, channel: 'hook' },
+      });
+      const start = b.turnStarted('Do it');
+      const [called, changed] = b.edit('e1', '/repo/app/src/a.ts', 1, 1);
+      const [begun, ended] = b.command('c1', 'npx vitest run', PASSED, { exitCode: 0 });
+      if (!called || !changed || !begun || !ended) throw new Error('Two calls');
+      // The record has both calls at the time of their message. A hook comes when one begins.
+      const written = { ...begun, id: `${begun.id}:written`, ts: called.ts };
+      return [start, called, written, hook(changed), hook(begun), hook(ended)].map(
+        (one, index) => ({ ...one, seq: index + 1 }),
+      );
+    });
+    expect(page.facts.runs).toMatchObject([{ end: 'passed' }]);
+    expect(page.facts.after[0]?.changed).toEqual([]);
+  });
+});
+
 describe('a number that was changed in a test', () => {
   const numbers = (lines: string[], path = '/repo/app/test/price.test.ts') =>
     pageFrom(doing((b) => [b.edit('e1', path, 1, 1, lines)])).facts.numbers;
@@ -1142,6 +1209,40 @@ describe('a number that was changed in a test', () => {
     expect(numbers(["-it('takes 2 files', () => {", "+it('takes 3 files', () => {"])).toEqual([]);
     expect(numbers([before, now], '/repo/app/src/price.ts')).toEqual([]);
     expect(numbers([before, '+  expect(sum).toBe(13);'])).toEqual([]);
+  });
+
+  it('is only one in a program that its folder or its own name calls a test', () => {
+    const at = (path: string, cwd = '/repo/app') =>
+      pageFrom((b) => [
+        b.sessionStarted(cwd),
+        b.turnStarted('Do it'),
+        b.edit('e1', `${cwd}/${path}`, 1, 1, [before, now]),
+      ]).facts.numbers.length > 0;
+    const tests = [
+      'test/price.ts',
+      'src/__tests__/price.tsx',
+      'src/price.spec.js',
+      'tests/test_price.py',
+      'price_test.go',
+      'test.ts',
+      'src/test/java/PriceIT.java',
+      'src/PriceTests.swift',
+    ];
+    expect(tests.filter((path) => !at(path))).toEqual([]);
+    const others = [
+      '.github/workflows/test.yml',
+      'docs/test-plan.md',
+      'spec/openapi.yaml',
+      'App.spec',
+      'src/ab-test/style.css',
+      'packages/speed-test/src/limits.ts',
+      'src/latest.ts',
+      'src/contest.py',
+    ];
+    expect(others.filter((path) => at(path))).toEqual([]);
+    // The name of the project says nothing.
+    expect(at('src/limits.ts', '/Users/me/test')).toBe(false);
+    expect(at('src/limits.ts', '/Users/me/my-test-app')).toBe(false);
   });
 });
 
@@ -1175,6 +1276,26 @@ describe('what the agent reports', () => {
     // One that printed something else, or nothing, is no such run.
     expect(ending('ls', { ...isOver, outputExcerpt: 'a.ts' })).toMatch(/all tests pass\.$/);
     expect(ending('mkdir out', isOver)).toMatch(/all tests pass\.$/);
+    // What a command had printed when it went on in the background is not its end.
+    const inBackground = { background: true, outputExcerpt: 'building...' } as const;
+    expect(ending('make verify', inBackground)).toBeUndefined();
+    expect(ending('make verify', { ...inBackground, ...isOver })).toMatch(/all tests pass\.$/);
+  });
+
+  it('is not held against a record with a gap in which the tests may have run', () => {
+    const says = (tell: Tell, around: Partial<Around> = {}) =>
+      pageFrom(
+        (b) => [b.turnStarted('Do it'), ...tell(b), b.turnEnded('It works. All tests pass.')],
+        around,
+      ).facts.claim?.quote;
+    const pauses = [{ from: '2026-08-16T10:30:20.000Z', to: '2026-08-16T10:45:00.000Z' }];
+    const helper = (b: EventBuilder) => b.subagentStarted('h1', 'general-purpose', 'Run the tests');
+    const its = (b: EventBuilder) =>
+      b.command('c1', 'ls', 'a.ts', { exitCode: 0 }).map((one) => ({ ...one, agentId: 'h1' }));
+    expect(says(() => [])).toBe('All tests pass.');
+    expect(says(() => [], { pauses })).toBeUndefined();
+    expect(says((b) => [helper(b)])).toBeUndefined();
+    expect(says((b) => [helper(b), its(b)])).toBe('All tests pass.');
   });
 
   it('is its plan, as far as it is still open', () => {
@@ -1185,6 +1306,9 @@ describe('what the agent reports', () => {
     }));
     const { plan } = pageFrom((b) => [b.turnStarted('Do it'), b.plan(items)]).facts;
     expect(plan).toEqual({ done: 1, all: 5, open: ['Change', 'Test', 'Write'] });
+    // The steps of a plan that waits for a yes are no such list. Nothing marks them as complete.
+    const shown = items.map((one) => ({ ...one, id: `plan:${one.id}` }));
+    expect(pageFrom((b) => [b.turnStarted('Do it'), b.plan(shown)]).facts.plan).toBeUndefined();
   });
 });
 
@@ -1195,6 +1319,42 @@ describe('a record that is not whole', () => {
     expect(checks([half], ['npm test', PASSED]).page.facts.cut).toBe(0);
     // One that is only too long for the state was read as a whole.
     expect(checks([`echo ${'a'.repeat(1_300)}`]).page.facts.cut).toBe(0);
+  });
+
+  it('has its first steps at a request of their own, where the words are missing', () => {
+    const { page, row, state, events } = sessionFrom((b) => [
+      b.message('I go on.'),
+      b.edit('e1', '/repo/app/src/a.ts', 1, 0),
+      b.edit('e2', '/repo/app/src/b.ts', 2, 0),
+      b.command('c1', 'npx vitest run', PASSED, { exitCode: 0 }),
+      b.turnStarted('Now the other one'),
+      b.edit('e3', '/repo/app/src/b.ts', 3, 0),
+      b.command('c2', 'git commit -m x', '[main 4f1c2aa] x', { exitCode: 0 }),
+      b.turnEnded('Done.'),
+    ]);
+    expect(page.turns).toMatchObject([
+      {
+        id: 'start',
+        n: 1,
+        spoke: { text: 'I go on.' },
+        did: { steps: 3, files: { files: 2, added: 3 }, runs: [{ end: 'passed' }], commits: [] },
+      },
+      {
+        n: 2,
+        asked: { text: 'Now the other one' },
+        did: { steps: 2, files: { files: 1, added: 3 }, runs: [] },
+      },
+    ]);
+    expect(page.turns[0]?.asked).toBeUndefined();
+    expect([page.requests, page.first, row.first]).toEqual([
+      2,
+      'Now the other one',
+      'Now the other one',
+    ]);
+    expect(requestOfStep(state, 'c1')?.id).toBe('start');
+    const ids = (request: string) => wayOf(state, events, request)?.entries.map(({ id }) => id);
+    expect(ids('start')).toEqual([expect.stringMatching(/#msg:/), 'e1', 'e2', 'c1']);
+    expect(ids('p1')).toEqual(['e3', 'c2']);
   });
 
   it('gets a page without its beginning', () => {

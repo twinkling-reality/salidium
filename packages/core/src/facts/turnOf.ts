@@ -14,7 +14,7 @@ import {
   sumOf,
   type Work,
 } from './today.ts';
-import { isSameAccount, type Told, wordsOf } from './told.ts';
+import { isSameAccount, NO_TURN, type Told, wordsOf } from './told.ts';
 
 /** What the page of a session needs beside its state. The daemon hands it in. */
 export interface Around extends AroundRuns {
@@ -23,9 +23,32 @@ export interface Around extends AroundRuns {
 }
 
 /**
+ * Commands that the program answers itself, so that the agent never sees them. Today's page has the
+ * same list. A skill is called in the same way, and is a request.
+ */
+const FOR_PROGRAM =
+  /^\/(?:add-dir|agents|clear|compact|config|context|copy|cost|doctor|effort|exit|export|fast|feedback|help|hooks|ide|login|logout|mcp|memory|model|permissions|plugin|quit|release-notes|rename|resume|rewind|status|statusline|theme|usage|vim)(?:\s|$)/;
+
+/** Whether the person only typed such a command, and nothing came of the agent. */
+const isForProgram = ({ prompt, added, latest, lastMessage, error, activityIds }: Turn) =>
+  FOR_PROGRAM.test(prompt.trim()) &&
+  !(added?.length || latest || lastMessage || error || activityIds.length);
+
+/**
+ * Whether only such a command stands open. Nobody tells its end, so the session seems to be at work,
+ * though the agent had come to an end before.
+ */
+export function awaitsProgram({ turns, running }: Pick<RunState, 'turns' | 'running'>): boolean {
+  const open = turns.at(-1);
+  if (!open || running.length || !isForProgram(open)) return false;
+  const last = turns.findLast((turn) => !isForProgram(turn));
+  return !last || (last.endedAt !== undefined && !last.endInferred);
+}
+
+/**
  * A request of the person. A turn without their words is none: the program of the agent told it
  * something, as a rule that a command in the background has ended. It belongs to the request before.
- * A record whose beginning is missing has steps and no request, and still gets a page.
+ * One without turns stands for what was recorded before the first of them: its beginning is missing.
  */
 export interface Request {
   id: string;
@@ -33,15 +56,27 @@ export interface Request {
   turns: Turn[];
 }
 
-export function requestsOf({ turns }: Pick<RunState, 'turns'>): Request[] {
+export function requestsOf({
+  turns,
+  activityOrder,
+  activities,
+}: Pick<RunState, 'turns' | 'activityOrder' | 'activities'>): Request[] {
   const out: Request[] = [];
-  for (const turn of turns) {
+  const asked = turns.filter((turn) => !isForProgram(turn));
+  if (!turns.length || activityOrder.some((id) => activities[id]?.turnId === undefined))
+    out.push({ id: 'start', n: 1, turns: [] });
+  // Where nothing else was asked, such a command is all that there is to show.
+  for (const turn of asked.length ? asked : turns) {
     const last = out.at(-1);
-    if (last && !turn.prompt.trim() && !turn.added?.length) last.turns.push(turn);
+    if (last?.turns.length && !turn.prompt.trim() && !turn.added?.length) last.turns.push(turn);
     else out.push({ id: turn.id, n: out.length + 1, turns: [turn] });
   }
-  return out.length ? out : [{ id: 'start', n: 1, turns: [] }];
+  return out;
 }
+
+/** The turns of a request by their names. The first one also has what was recorded before all turns. */
+export const idsOf = ({ n, turns }: Request): ReadonlySet<string> =>
+  new Set([...(n === 1 ? [NO_TURN] : []), ...turns.map(({ id }) => id)]);
 
 /**
  * The steps among some calls, those of other agents too. The call that started another agent is no
@@ -57,21 +92,26 @@ export function stepsOf({ activities, subagents }: RunState, ids: readonly strin
   });
 }
 
-export const callsOf = (state: RunState, { turns }: Request): Activity[] =>
-  stepsOf(state, turns.length ? turns.flatMap((turn) => turn.activityIds) : state.activityOrder);
+export function callsOf(state: RunState, { turns }: Request): Activity[] {
+  const { activities, activityOrder } = state;
+  const early = () => activityOrder.filter((id) => activities[id]?.turnId === undefined);
+  return stepsOf(state, turns.length ? turns.flatMap((turn) => turn.activityIds) : early());
+}
 
 /**
  * The accounts with which the agent ended a request, in their order: the first is its answer, the
  * others it added later. The state keeps one for each turn, the last.
  */
 export const saidAtEnd = ({ turns }: Request, { ends }: Told): Said[] =>
-  turns.flatMap(({ id, lastMessage, endedAt, outcome }) => {
-    const told = ends?.get(id);
-    if (told) return told;
-    const text = lastMessage?.trim();
-    const isOver = endedAt && (outcome ?? 'completed') === 'completed';
-    return text && isOver ? [{ at: endedAt, ...wordsOf(text) }] : [];
-  });
+  turns.length
+    ? turns.flatMap(({ id, lastMessage, endedAt, outcome }) => {
+        const told = ends?.get(id);
+        if (told) return told;
+        const text = lastMessage?.trim();
+        const isOver = endedAt && (outcome ?? 'completed') === 'completed';
+        return text && isOver ? [{ at: endedAt, ...wordsOf(text) }] : [];
+      })
+    : (ends?.get(NO_TURN) ?? []);
 
 /** How a request ended whose last work has no answer. */
 function endOf(last: Turn | undefined): PageTurn['end'] {
@@ -115,22 +155,24 @@ function brokenOff(
 
 /** What one request changed. In files that others changed too, the lines of its own steps count. */
 function changedIn(state: RunState, request: Request, { sure, perhaps, changes }: Work): FileSum {
-  const own = new Set(request.turns.map((turn) => turn.id));
-  const isMine = (file: FileState) => !own.size || file.turnIds.some((id) => own.has(id));
+  const own = idsOf(request);
+  const allOf = (file: FileState) => changes.get(pathIn(state, file.path)) ?? [];
+  // The state names only turns.
+  const turnsOf = (file: FileState) => {
+    const isEarly = !file.turnIds.length || allOf(file).some(({ turnId }) => !turnId);
+    return isEarly ? [NO_TURN, ...file.turnIds] : file.turnIds;
+  };
+  const isMine = (file: FileState) => turnsOf(file).some((id) => own.has(id));
   const guessed = perhaps.filter(isMine).length;
-  if (!own.size)
-    return sumOf(
-      sure.map((file) => ({ ...file, ...linesOf(file) })),
-      guessed,
-    );
   const lines = sure.filter(isMine).map((file) => {
-    if (file.turnIds.every((id) => own.has(id))) return { ...file, ...linesOf(file) };
-    const all = changes.get(pathIn(state, file.path)) ?? [];
-    const list = all.flatMap(({ turnId, change }) => (own.has(turnId ?? '') ? [change] : []));
+    if (turnsOf(file).every((id) => own.has(id))) return { ...file, ...linesOf(file) };
+    const list = allOf(file).flatMap(({ turnId, change }) =>
+      own.has(turnId ?? NO_TURN) ? [change] : [],
+    );
     const total = (of: 'linesAdded' | 'linesRemoved') =>
       list.reduce((sum, one) => sum + one[of], 0);
     const [added, removed] = [total('linesAdded'), total('linesRemoved')];
-    const made = file.made === true && own.has(file.turnIds[0] ?? '');
+    const made = file.made === true && own.has(turnsOf(file)[0] ?? NO_TURN);
     const isFloor = !list.length || list.some((one) => one.linesUnknown || one.linesRemovedUnknown);
     return {
       made,
@@ -157,20 +199,19 @@ export function turnOf(
 ): PageTurn {
   const { id, n, turns } = request;
   const [first, last] = [turns[0], turns.at(-1)];
-  const own = new Set(turns.map((turn) => turn.id));
+  const own = idsOf(request);
+  const isOwn = (turnId: string | undefined) => own.has(turnId ?? NO_TURN);
   const [answer, ...said] = saidAtEnd(request, around);
-  const spoke = turns
-    .flatMap((turn) => around.spoke?.get(turn.id) ?? [])
+  const spoke = [...own]
+    .flatMap((turn) => around.spoke?.get(turn) ?? [])
     .sort((a, b) => byTime(a.at, b.at))
     .at(-1);
   const heard = around.heard?.get(id);
   const added = most(first?.added ?? [], MOST);
   const later = most(said, MOST);
-  const checks = lastRuns(turns.length ? runs.filter(({ is }) => own.has(is.turnId ?? '')) : runs);
+  const checks = lastRuns(runs.filter(({ is }) => isOwn(is.turnId)));
   const commits = most(
-    state.git.commits.filter(
-      ({ callId }) => !turns.length || own.has(state.activities[callId ?? '']?.turnId ?? ''),
-    ),
+    state.git.commits.filter(({ callId }) => isOwn(state.activities[callId ?? '']?.turnId)),
     MOST,
   );
   const [at, asked] = [first?.startedAt ?? state.startedAt, first?.prompt.trim()];

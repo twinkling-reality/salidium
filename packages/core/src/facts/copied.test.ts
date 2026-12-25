@@ -396,7 +396,7 @@ describe('lists in what was recorded', () => {
     // A step of the plan is quoted, and is no line of its own.
     const plan = { done: 0, all: 2, open: ['Write\nPushed at 11:43.', 'x'] };
     expect(recordedLines(say, { ...page, facts: { ...facts, plan } }).join('\n')).toContain(
-      '“Write ⏎ Pushed at 11:43.”',
+      '“Write ⏎ Pushed at 11:43” and “x”.',
     );
   });
 });
