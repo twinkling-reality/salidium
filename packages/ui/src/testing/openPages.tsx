@@ -3,12 +3,12 @@ import { EXAMPLE_NOW, type ExamplePage, exampleSummary } from '@salidium/core/te
 import { act } from 'react';
 import { vi } from 'vitest';
 import { ApiClient } from '../api/client.ts';
-import { next } from '../components/Pages.tsx';
+import { Pages } from '../components/Pages.tsx';
 import { useAppStore } from '../store/appStore.ts';
 import { mountWithMiniDom } from './miniDom.ts';
 
 /**
- * The new pages as they stand with these sessions, and a daemon that answers with their pages.
+ * The pages as they stand with these sessions, and a daemon that answers with their pages.
  * `other` answers what else is asked. What it leaves out is never answered, so no connection is lost.
  */
 export async function openPages(
@@ -42,7 +42,7 @@ export async function openPages(
   );
   useAppStore.setState({ api: new ApiClient('key') });
   useAppStore.getState().upsertSessions(examples.map(exampleSummary));
-  const shown = await mountWithMiniDom(<next.Page hash={hash} now={now} replace={replace} />);
+  const shown = await mountWithMiniDom(<Pages hash={hash} now={now} replace={replace} />);
   // The answer of the daemon comes later than the first look of the page.
   while (shown.html().includes(LABELS.loading))
     await act(() => new Promise<void>((done) => setTimeout(done)));

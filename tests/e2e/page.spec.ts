@@ -3,7 +3,7 @@ import type { Locator, Page } from '@playwright/test';
 import { LABELS, wordsIn } from '../../packages/core/dist/facts/index.js';
 import { type ExamplePage, examplePages } from '../../packages/core/dist/testing/examplePages.js';
 import { OPERATIONS_CONTRACT_VERSION } from '../../packages/protocol/dist/index.js';
-import { answerWith, expect, openAddress, openSalidium, pageAddress, test } from './fixtures.ts';
+import { answerWith, expect, openAddress, pageAddress, test } from './fixtures.ts';
 
 const { passed, failed, newRequest, requests, heard, question, numbers } = examplePages;
 const say = wordsIn(undefined, Date.now());
@@ -24,7 +24,7 @@ const request = ({ page }: ExamplePage) => page.turns.at(-1)?.asked?.text ?? '';
 
 /** The address names this session, and its page stands there. */
 const isOpen = async (page: Page, example: ExamplePage) => {
-  const place = `#/next/s/${encodeURIComponent(example.page.id)}`;
+  const place = `#/s/${encodeURIComponent(example.page.id)}`;
   await expect.poll(() => new URL(page.url()).hash).toBe(place);
   await expect(main(page)).toContainText(say.recorded(example.page));
 };
@@ -60,25 +60,12 @@ test('the address of a session opens its page and keeps the address', async ({ p
   await answerWith(page, daemon, [passed, failed]);
   await openAddress(page, pageAddress(daemon, failed.page.id));
   await expect(main(page)).toContainText(request(failed));
-  expect(new URL(page.url()).hash).toBe(`#/next/s/${encodeURIComponent(failed.page.id)}`);
+  expect(new URL(page.url()).hash).toBe(`#/s/${encodeURIComponent(failed.page.id)}`);
   await expect(page).toHaveTitle(`${failed.page.first} · ${failed.page.project}`);
 
   await openAddress(page, pageAddress(daemon));
   await expect(page.getByRole('link', { name: passed.page.first })).toBeVisible();
-  expect(new URL(page.url()).hash).toBe('#/next');
-});
-
-test('no link of today leads to the new pages, and leaving them leads back', async ({
-  page,
-  daemon,
-}) => {
-  await openSalidium(page, daemon);
-  await expect(page.locator('a[href*="next"]')).toHaveCount(0);
-  await openAddress(page, pageAddress(daemon));
-  await page.evaluate(() => {
-    window.location.hash = '#/';
-  });
-  await expect(page.locator('h1.masthead-title')).toHaveText('Improve checkout safeguards');
+  expect(new URL(page.url()).hash).toBe('#/');
 });
 
 test('what somebody reads stays at its place when the page changes', async ({ page, daemon }) => {
@@ -123,7 +110,7 @@ test('an address without a session leads back to the sessions', async ({ page, d
   await openAddress(page, pageAddress(daemon, 'claude-code:nobody'));
   await main(page).getByRole('button', { name: 'Back to sessions' }).click();
   await expect(page.getByRole('link', { name: passed.page.first })).toBeVisible();
-  expect(new URL(page.url()).hash).toBe('#/next');
+  expect(new URL(page.url()).hash).toBe('#/');
 });
 
 test('a page that a newer daemon answers in another form asks to be loaded again', async ({
@@ -295,6 +282,7 @@ test('the project map and the settings open over the page, and Esc closes only t
     await expect(sheet).toBeInViewport({ ratio: 1 });
     await page.keyboard.press('Escape');
     await expect(sheet).toHaveCount(0);
+    await expect(press(page, LABELS.more)).toBeFocused();
     await expect(main(page)).toContainText(say.recorded(passed.page));
   }
 });

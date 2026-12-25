@@ -21,10 +21,13 @@ function useBehind(failed: Failed['kind'] | undefined): string | undefined {
 /** The bar over the pages: the way to the list, what stands here, and its presses. */
 export function Bar({
   title,
+  folder,
   failed,
   children,
 }: {
   title?: string;
+  /** Where the session worked, in full. The title has only the last part of it. */
+  folder?: string;
   /** What went wrong when the page below was asked for once more. */
   failed?: Failed['kind'];
   children: ReactNode;
@@ -39,7 +42,7 @@ export function Bar({
           <BrandMark size={18} decorative />
           <span>{LABELS.sessions}</span>
         </a>
-        <p>{title}</p>
+        <p title={folder}>{title}</p>
         {paired && (
           <span className="companion-realm-badge" data-testid="companion-realm-badge">
             {LABELS.readOnly}

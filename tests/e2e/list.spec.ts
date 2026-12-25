@@ -179,9 +179,7 @@ test('the keys go through the rows, open one, and stay out of the search field',
   await page.keyboard.press('j');
   const id = await rows(page).first().getAttribute('data-session');
   await page.keyboard.press('Enter');
-  await expect
-    .poll(() => new URL(page.url()).hash)
-    .toBe(`#/next/s/${encodeURIComponent(id ?? '')}`);
+  await expect.poll(() => new URL(page.url()).hash).toBe(`#/s/${encodeURIComponent(id ?? '')}`);
 });
 
 test('no single key does anything once they are turned off', async ({ page, daemon }) => {
