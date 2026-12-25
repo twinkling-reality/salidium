@@ -109,6 +109,22 @@ test('what is open stays open when the page changes', async ({ page, daemon }) =
   await expect(lines).toBeVisible();
 });
 
+test('a wait that has ended moves nothing that is open', async ({ page, daemon }) => {
+  const daemonAnswers = await answerWith(page, daemon, [passed]);
+  await openAddress(page, pageAddress(daemon, passed.page.id));
+  const name = main(page).locator('button.sp-name').first();
+  await name.click();
+  await expect(linesInAnswer(page)).toHaveCount(1);
+  const placeOf = () => name.evaluate((press) => press.getBoundingClientRect().top);
+  const before = await placeOf();
+
+  // It is said over everything else, but nobody has to answer it now.
+  const { waits } = question.page;
+  daemonAnswers.show(changed(passed, { state: 'ended', waits }));
+  await expect(main(page)).toContainText(waits?.words ?? '');
+  expect(Math.abs((await placeOf()) - before)).toBeLessThanOrEqual(1);
+});
+
 test('a session that is deleted while its page is open says so', async ({ page, daemon }) => {
   const daemonAnswers = await answerWith(page, daemon, [passed, failed]);
   await openAddress(page, pageAddress(daemon, passed.page.id));
