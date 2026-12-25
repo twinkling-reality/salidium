@@ -129,6 +129,39 @@ describe('CodexRolloutParser', () => {
     expect(state.verifications.filter((v) => v.callId === ids.exec1)).toHaveLength(1);
   });
 
+  it('keeps a request that is only a picture or a recording, so its answer stands with it', () => {
+    const turn = (turn_id: string, request: object, last_agent_message: string) => [
+      { type: 'task_started', turn_id },
+      { type: 'user_message', ...request },
+      { type: 'task_complete', turn_id, last_agent_message },
+    ];
+    const asked = (attached: object) => {
+      const records = [
+        ...turn('a', { message: 'Move the invoices.', images: [] }, 'Moved 120 invoices.'),
+        ...turn('b', { message: '', ...attached }, 'A blue form.'),
+      ].map((payload, i) =>
+        JSON.stringify({ timestamp: `2026-08-16T10:00:0${i}.000Z`, type: 'event_msg', payload }),
+      );
+      const state = createInitialState({
+        sessionId,
+        provider: 'codex',
+        providerSessionId: threadId,
+      });
+      parseAll(records, sessionId, threadId).forEach((e, seq) => {
+        applyEvent(state, { ...e, seq } as StoredEvent);
+      });
+      return state.turns.map((one) => [one.prompt, one.lastMessage]);
+    };
+    const first = ['Move the invoices.', 'Moved 120 invoices.'];
+    expect(asked({ images: ['data:image/png;base64,AA=='] })).toEqual([
+      first,
+      ['[image]', 'A blue form.'],
+    ]);
+    expect(asked({ images: [], local_images: ['/repo/form.png'] })[1]?.[0]).toBe('[image]');
+    expect(asked({ audio: [], local_audio: ['/repo/note.m4a'] })[1]?.[0]).toBe('[audio]');
+    expect(asked({ images: [], local_images: [] })[1]?.[0]).toBe('');
+  });
+
   it('matches rollout paths', () => {
     expect(
       codexAdapter.matchSessionFile(

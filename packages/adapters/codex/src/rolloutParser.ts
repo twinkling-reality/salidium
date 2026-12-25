@@ -67,6 +67,13 @@ interface PendingCommand {
 /** Envelope builder for one record: id in, everything but `kind` out. */
 type BaseFn = (id: string) => Omit<CanonicalEvent, 'kind'> & { turnId?: string };
 
+/** What stands for a request without words. Without it the answer would pass for one to the request before. */
+function attachedAlone(message: Record<string, unknown>): string | undefined {
+  const has = (key: string) => Array.isArray(message[key]) && message[key].length > 0;
+  if (has('images') || has('local_images')) return '[image]';
+  return has('audio') || has('local_audio') ? '[audio]' : undefined;
+}
+
 /**
  * Parses Codex rollout JSONL (`~/.codex/sessions/YYYY/MM/DD/rollout-<ts>-<threadId>.jsonl`).
  * Every line is `{timestamp, type, payload}`. The format is Codex-internal (types live in
@@ -258,8 +265,8 @@ export class CodexRolloutParser implements RecordParser {
         return [];
       }
       case 'user_message': {
-        const message = asString(p.message) ?? '';
-        if (!message.trim()) return [];
+        const message = asString(p.message)?.trim() ? asString(p.message) : attachedAlone(p);
+        if (!message) return [];
         const turnId = this.currentTurnId ?? `line${lineNo}`;
         if (!this.currentTurnId) this.currentTurnId = turnId;
         const ex = excerpt(message, 4000, 1000);
