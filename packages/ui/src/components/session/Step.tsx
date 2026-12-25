@@ -6,6 +6,7 @@ import { Line } from '../sessions/Row.tsx';
 import { Parts, read } from './Answer.tsx';
 import {
   Fold,
+  Gap,
   Left,
   notDone,
   Printed,
@@ -62,6 +63,17 @@ export function titleOf({ title, name, command, path }: WayStep, page: SessionPa
   return cut(near(first || path || command || '', page), 70);
 }
 
+/** A long output has its beginning and its end, and between them stands how much is missing. */
+function Output({ of: { text, gap, left } }: { of: NonNullable<WayStep['printed']> }) {
+  return (
+    <>
+      <Printed className="sp-out-text" text={text.slice(0, gap?.at)} />
+      {gap && <Gap gap={gap} left={left} />}
+      {gap && <Printed className="sp-out-text" text={text.slice(gap.at)} />}
+    </>
+  );
+}
+
 /** One step: its command, what it printed and its raw record. */
 export function Step({
   page,
@@ -109,10 +121,10 @@ export function Step({
       {withheld && <p className="sp-note">{withheld}</p>}
       {printed?.text && (
         <>
-          <Printed className="sp-out-text" text={printed.text} />
+          <Output of={printed} />
           {say.printed(step) && <p className="sp-note">{say.printed(step)}</p>}
           <Left
-            words={{ text: '', left: withheld ? 0 : Math.max(0, printed.of - printed.text.length) }}
+            words={printed}
             load={() => {
               client
                 .step(page.id, step.id)

@@ -1,5 +1,5 @@
 import { LABELS, near } from '@salidium/core/facts';
-import type { ChangedFile, Files, SessionPage, Wrote } from '@salidium/protocol';
+import type { ChangedFile, Files, Run, SessionPage, Wrote } from '@salidium/protocol';
 import { Fragment, type ReactNode, useState } from 'react';
 import { FileLines } from './FileLines.tsx';
 import { Absent, Fold, notDone, Path, placeOf, Recorded, Soft, say, useAround } from './parts.tsx';
@@ -25,10 +25,13 @@ interface Row {
  */
 function rowsOf(page: SessionPage, files: readonly ChangedFile[]): Row[] {
   const others = say.earlier(files);
-  const checks = page.facts.runs.map(({ check }) => check);
-  const place = ({ late, kind }: ChangedFile) => {
-    const at = late === undefined ? -1 : checks.indexOf(late);
-    const group = late === undefined ? checks.length + 1 : at < 0 ? checks.length : at;
+  const { runs } = page.facts;
+  const place = ({ late, lateWhere, kind }: ChangedFile) => {
+    // Two runs of one name took place in different folders.
+    const isIt = ({ check, where }: Run) =>
+      check === late && (!lateWhere || where?.name === lateWhere.name);
+    const at = late === undefined ? -1 : runs.findIndex(isIt);
+    const group = late === undefined ? runs.length + 1 : at < 0 ? runs.length : at;
     return group * 2 + (kind === 'code' ? 0 : 1);
   };
   const rows: Row[] = [];

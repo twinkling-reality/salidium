@@ -102,6 +102,7 @@ export function Facts({ page }: { page: SessionPage }) {
       {none && <p>{none}</p>}
       {claim && <p className="sp-note">{claim}</p>}
       <Runs page={page} />
+      <Numbers facts={facts} />
       {keyed(facts.started, (one) => one.label).map(([key, one]) => (
         <div className="sp-run" key={key}>
           <p className="sp-cmd">
@@ -128,7 +129,6 @@ export function Facts({ page }: { page: SessionPage }) {
       )}
       {uncompared && <p className="sp-note">{uncompared}</p>}
       {cutOff && <p className="sp-note">{cutOff}</p>}
-      <Numbers facts={facts} />
       <dl>
         {way.steps > 0 && (
           <Row label={LABELS.changed}>
