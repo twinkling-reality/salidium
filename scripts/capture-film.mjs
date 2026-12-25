@@ -15,7 +15,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { main, steady, THEMES, withDemo } from './capture-context.mjs';
+import { closeHints, main, steady, THEMES, withDemo } from './capture-context.mjs';
 import { SCENES, START } from './capture-scenes.mjs';
 
 if (!process.argv[2]) throw new Error('name the folder in which the film should be');
@@ -173,6 +173,7 @@ async function shoot(film) {
   const { page } = film;
   const [first, ...others] = SCENES;
   await first.there(page).first().waitFor();
+  await closeHints(page);
   await film.takes();
   const still = await page.screenshot({ scale: 'css' });
   await film.holds(950);

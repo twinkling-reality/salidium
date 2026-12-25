@@ -95,6 +95,14 @@ export const fold = (within, words) => within.locator('summary').filter({ hasTex
 export const press = (page, name) =>
   page.getByRole('button', { name, exact: true }).first().click();
 
+/** Closes the hints of a first visit, so that a picture shows the page as it is from then on. */
+export async function closeHints(page) {
+  const hints = page.getByRole('button', { name: LABELS.close, exact: true });
+  // Not with the pointer, which would bring a hint further down into view first.
+  for (let left = await hints.count(); left > 0; left -= 1)
+    await hints.first().dispatchEvent('click');
+}
+
 /** Opens an entry behind More. */
 export async function pressMore(page, name) {
   await press(page, LABELS.more);

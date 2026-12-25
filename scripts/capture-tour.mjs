@@ -14,7 +14,7 @@ import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { steady, THEMES, withDemo } from './capture-context.mjs';
+import { closeHints, steady, THEMES, withDemo } from './capture-context.mjs';
 import { SCENES } from './capture-scenes.mjs';
 
 const OUT = process.argv[2]
@@ -44,6 +44,7 @@ async function shoot(page, folder) {
   for (const { name, press, there } of SCENES) {
     await press?.(page).click();
     await there(page).first().waitFor();
+    if (!press) await closeHints(page);
     // The pointer is not in the picture, and nothing it lies on may look pressed.
     await page.mouse.move(0, 0);
     // Two dots for one would weigh four times as much, for the same size in the README.

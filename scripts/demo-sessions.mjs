@@ -119,9 +119,9 @@ const productImages = (is) =>
       'pnpm vitest run',
       `
  ❯ src/images/resolveUrl.test.ts (7 tests | 3 failed) 212ms
-   × signs the address of a private image
-   × lets a signed address expire after an hour
-   × refuses a private image without a signature
+   × signs a private address
+   × lets a signature expire
+   × refuses a missing signature
 
  Test Files  1 failed | 37 passed (38)
       Tests  3 failed | 208 passed (211)
@@ -135,9 +135,9 @@ Product images load from the CDN now, in three widths. Private images do not wor
 
 Three tests in \`src/images/resolveUrl.test.ts\` fail:
 
-- signs the address of a private image
-- lets a signed address expire after an hour
-- refuses a private image without a signature
+- signs a private address
+- lets a signature expire
+- refuses a missing signature
 
 The CDN needs its own signing key for private images, and this project has none. I left the tests as they are.
 `,

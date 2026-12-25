@@ -9,7 +9,16 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { facts, LABELS, main, part, steady, THEMES, withDemo } from './capture-context.mjs';
+import {
+  closeHints,
+  facts,
+  LABELS,
+  main,
+  part,
+  steady,
+  THEMES,
+  withDemo,
+} from './capture-context.mjs';
 
 const OUT = process.argv[2]
   ? `${resolve(process.argv[2])}/`
@@ -28,6 +37,7 @@ await withDemo(async (demo, open) => {
   for (const theme of THEMES) {
     const page = await open(demo.page(), { theme, viewport: { width: WIDE, height: 1000 } });
     await facts(page).getByText('118 passed').waitFor();
+    await closeHints(page);
     // The page of a session scrolls inside the window. So the window gets as high as it takes to
     // show it down to the changed files.
     const files = part(page, LABELS.files);
@@ -41,6 +51,7 @@ await withDemo(async (demo, open) => {
   // 1200 by 630 is the size in which other sites show a link. The list has no room there.
   const page = await open(demo.page(), { theme: 'light', viewport: { width: 1200, height: 630 } });
   await facts(page).getByText('118 passed').waitFor();
+  await closeHints(page);
   await main(page).press('l');
   await keep('card', await steady(page));
 });
