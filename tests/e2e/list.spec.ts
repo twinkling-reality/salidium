@@ -3,6 +3,7 @@ import type { Locator, Page } from '@playwright/test';
 import { LABELS, wordsIn } from '../../packages/core/dist/facts/index.js';
 import {
   EXAMPLE_NOW,
+  exampleFound,
   examplePages,
   exampleSummary,
   unreadableSummary,
@@ -60,6 +61,8 @@ async function openList(
     putAway: 204,
     pressed: [] as string[],
     found: undefined as Found | undefined,
+    /** The search answers only after this. */
+    searchedBy: Promise.resolve(),
     searched: [] as string[],
     tell: async (message: StreamMessage) => {
       // The rows can stand there before the page listens.
@@ -121,8 +124,9 @@ async function openList(
       json: { version: '1', total, waiting, ids: sessions.map(({ id }) => id), sessions },
     }),
   );
-  await page.route(/\/api\/sessions\/find/, (route) => {
+  await page.route(/\/api\/sessions\/find/, async (route) => {
     answers.searched.push(new URL(route.request().url()).searchParams.get('q') ?? '');
+    await answers.searchedBy;
     return route.fulfill(answers.found ? { json: answers.found } : { status: 500 });
   });
   await page.route(/\/put-away$/, (route) => {
@@ -132,6 +136,35 @@ async function openList(
   await openAddress(page, pageAddress(daemon, at));
   if (sessions.length > 0) await expect(rows(page).first()).toBeAttached();
   return answers;
+}
+
+/** Nothing stands out of the window, at every width and in every light. */
+async function fits(page: Page): Promise<void> {
+  for (const width of [320, 390, 900, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const over = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('.sp *'))
+        .filter((one) => {
+          const { left, right, width } = one.getBoundingClientRect();
+          return width > 0 && !one.closest('.sr-only') && (left < -1 || right > innerWidth + 1);
+        })
+        .map((one) => `${one.className} ${one.textContent?.slice(0, 40)}`),
+    );
+    expect(over, `${width} wide`).toEqual([]);
+    for (const [colorScheme, contrast] of [
+      ['light', 'no-preference'],
+      ['dark', 'no-preference'],
+      ['light', 'more'],
+      ['dark', 'more'],
+    ] as const) {
+      await page.emulateMedia({ colorScheme, contrast });
+      const { violations } = await new AxeBuilder({ page }).include('.sp').analyze();
+      expect(
+        violations.map(({ id, nodes }) => `${id}: ${nodes[0]?.html}`),
+        `${width} wide, ${colorScheme}, contrast ${contrast}`,
+      ).toEqual([]);
+    }
+  }
 }
 
 test('the list fits at every width with everything open, in every light', async ({
@@ -144,32 +177,51 @@ test('the list fits at every width with everything open, in every light', async 
     await press(page, byProject ? LABELS.byProject : LABELS.waitsFirst).click();
     for (const fold of await page.locator('.sp-list details:not([open]) > summary').all())
       await fold.click();
-    for (const width of [320, 390, 900, 1440]) {
-      await page.setViewportSize({ width, height: 900 });
-      const over = await page.evaluate(() =>
-        Array.from(document.querySelectorAll('.sp *'))
-          .filter((one) => {
-            const { left, right, width } = one.getBoundingClientRect();
-            return width > 0 && !one.closest('.sr-only') && (left < -1 || right > innerWidth + 1);
-          })
-          .map((one) => `${one.className} ${one.textContent?.slice(0, 40)}`),
-      );
-      expect(over, `${width} wide`).toEqual([]);
-      for (const [colorScheme, contrast] of [
-        ['light', 'no-preference'],
-        ['dark', 'no-preference'],
-        ['light', 'more'],
-        ['dark', 'more'],
-      ] as const) {
-        await page.emulateMedia({ colorScheme, contrast });
-        const { violations } = await new AxeBuilder({ page }).include('.sp').analyze();
-        expect(
-          violations.map(({ id, nodes }) => `${id}: ${nodes[0]?.html}`),
-          `${width} wide, ${colorScheme}, contrast ${contrast}`,
-        ).toEqual([]);
-      }
-    }
+    await fits(page);
   }
+});
+
+test('a long project name takes two lines, and the frame of the keyboard keeps off the words', async ({
+  page,
+  daemon,
+}) => {
+  const names = ['lane-understanding-b-e32bcc', 'WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW'];
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openList(
+    page,
+    daemon,
+    names.map((name, at) => session(name, at, { cwd: `/repo/${name}`, repoRoot: `/repo/${name}` })),
+  );
+  const [plain, wide] = names.map((name) => rowOf(page, name).locator('.sp-meta'));
+  for (const one of [plain, wide]) {
+    if (!one) throw new Error('no row');
+    const fits = await one.evaluate((box) => box.scrollWidth <= box.clientWidth);
+    expect(fits).toBe(true);
+  }
+  // One line can have several boxes.
+  const lines = await plain
+    ?.locator('b')
+    .evaluate((name) => new Set(Array.from(name.getClientRects(), ({ top }) => top)).size);
+  expect(lines).toBe(2);
+  await page.keyboard.press('j');
+  const [row, name] = [link(page, names[0] ?? ''), plain?.locator('b')];
+  await expect(row).toBeFocused();
+  const [frame, words] = [await row.boundingBox(), await name?.boundingBox()];
+  expect((words?.x ?? 0) - (frame?.x ?? 0)).toBeGreaterThanOrEqual(8);
+});
+
+test('the first start stands under the bar of the list and fits at every width, in every light', async ({
+  page,
+  daemon,
+}) => {
+  test.slow();
+  await openList(page, daemon, [], { waiting: 12 });
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(LABELS.noSessions);
+  await expect(page.locator('.sp-bar')).toContainText(LABELS.sessions);
+  await fits(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const one of await page.locator('.sp-begin :is(a, button)').all())
+    expect((await one.boundingBox())?.height).toBeGreaterThanOrEqual(36);
 });
 
 test('on a phone everything that is pressed is at least 36 high', async ({ page, daemon }) => {
@@ -210,15 +262,13 @@ test('the keys go through the rows, open one, and stay out of the search field',
   await page.keyboard.press('j');
   const id = await rows(page).first().getAttribute('data-session');
   await page.keyboard.press('Enter');
-  await expect
-    .poll(() => new URL(page.url()).hash)
-    .toBe(`#/next/s/${encodeURIComponent(id ?? '')}`);
+  await expect.poll(() => new URL(page.url()).hash).toBe(`#/s/${encodeURIComponent(id ?? '')}`);
 });
 
 test('no single key does anything once they are turned off', async ({ page, daemon }) => {
   const answers = await openList(page, daemon, summaries);
   await press(page, LABELS.more).click();
-  await page.getByRole('menuitem', { name: LABELS.keys }).click();
+  await page.getByRole('menuitemcheckbox', { name: LABELS.keys }).click();
   await expect(page.locator('.sp-keys')).toHaveCount(0);
   await link(page, passed.page.id).focus();
   await page.keyboard.press('j');
@@ -236,7 +286,7 @@ test('an archived session goes at once and comes back on a press', async ({ page
   await expect(rowOf(archive, 'b')).toBeVisible();
   // The place of the keyboard in the list stays, and the way back stands there.
   await expect(link(page, 'c')).toBeFocused();
-  const told = page.getByRole('status').filter({ hasText: say.putAway('Request of b') });
+  const told = page.locator('.sp-notice').filter({ hasText: say.putAway('Request of b') });
   await expect(told).toBeVisible();
   await told.getByRole('button', { name: LABELS.takeBack }).click();
   await expect(archive).toHaveCount(0);
@@ -346,6 +396,61 @@ test('the search shows where its word stands, and Esc brings everything back', a
   await expect(rows(page)).toHaveCount(2);
 });
 
+test('Enter opens a session only when it was found for the word in the field', async ({
+  page,
+  daemon,
+}) => {
+  const answers = await openList(page, daemon, summaries);
+  const status = page.locator('.sp-view [role="status"]');
+  const list = page.url();
+  const all = await rows(page).count();
+  const searchFor = async (word: string) => {
+    await field(page).fill(word);
+    await page.keyboard.press('Enter');
+  };
+  const nothingOpened = async () => {
+    await expect(field(page)).toBeFocused();
+    expect(page.url()).toBe(list);
+  };
+
+  // The search fails: these are all sessions, and none of them was found.
+  await searchFor('euro');
+  const { length } = summaries;
+  await expect(status).toHaveText(
+    `${say.notDone('search', 'error')} ${say.unfound(length, length)}`,
+  );
+  await expect(rows(page)).toHaveCount(all);
+  await nothingOpened();
+
+  answers.found = exampleFound.none;
+  await searchFor(exampleFound.none.word);
+  await expect(status).toHaveText(say.found(exampleFound.none));
+  await expect(rows(page)).toHaveCount(0);
+  await nothingOpened();
+
+  // Pressed before the answer is there, it waits for it.
+  await field(page).fill('');
+  await expect(rows(page)).toHaveCount(all);
+  let answer = () => {};
+  answers.searchedBy = new Promise((done) => {
+    answer = done;
+  });
+  answers.found = {
+    word: 'cent',
+    of: 28,
+    hits: [{ id: failed.page.id, in: 'command', text: 'grep -rn "cent" src', project: 'ledger' }],
+    part: 0,
+    waiting: 0,
+  };
+  await searchFor('cent');
+  await expect.poll(() => answers.searched).toContain('cent');
+  await expect(status).toHaveText(say.searching(0, summaries.length) ?? '');
+  await expect(rows(page)).toHaveCount(all);
+  await nothingOpened();
+  answer();
+  await expect(page).toHaveURL(new RegExp(encodeURIComponent(failed.page.id)));
+});
+
 test('going back leads to the place where one was', async ({ page, daemon }) => {
   const many = Array.from({ length: 40 }, (_, at) => session(`s${at}`, at));
   await openList(page, daemon, [...many, exampleSummary(failed)]);
@@ -446,17 +551,21 @@ test.describe('beside a session', () => {
     page,
     daemon,
   }) => {
+    test.slow();
     // In some of these windows a high row stands where the list would begin.
     const places = [passed, failed, questions, heard, named, noCheck].flatMap((one) =>
       [720, 900].map((height) => ({ one, height })),
     );
     for (const { one, height } of places) {
       await page.setViewportSize({ width: 1440, height });
+      // Otherwise the list stays where it was for the session before, when the next one is in sight.
+      await page.goto('about:blank');
       await openList(page, daemon, summaries, { at: one.page.id });
       const list = page.locator('.sp-beside');
       await expect(rowOf(list, one.page.id).locator('[aria-current]')).toHaveCount(1);
       await expect(list.locator('[aria-current="true"]')).toBeInViewport({ ratio: 1 });
-      expect(await cutOff(page), `${one.page.id} in a window ${height} high`).toEqual([]);
+      const what = `${one.page.id} in a window ${height} high`;
+      await expect.poll(() => cutOff(page), what).toEqual([]);
     }
   });
 
@@ -529,12 +638,31 @@ test.describe('beside a session', () => {
     }
   });
 
+  test('its rows keep a long link in one line', async ({ page, daemon }) => {
+    const { first } = examplePages.link.row;
+    const row = { ...passed.row, name: 'Check the export', first };
+    await openList(page, daemon, [session('linked', 1, { row })], { at: 'linked' });
+    const lines = page.locator('.sp-beside :is(.sp-latest, .sp-ends)');
+    await expect(lines.filter({ hasText: 'https://' }).first()).toBeAttached();
+    const heights = await lines.evaluateAll((all) =>
+      all
+        .filter((one) => one.checkVisibility())
+        .map((one) => one.clientHeight / Number.parseFloat(getComputedStyle(one).lineHeight)),
+    );
+    expect(heights.filter((of) => of > 1.5)).toEqual([]);
+  });
+
   test('a session that is folded away stands there opened', async ({ page, daemon }) => {
     const many = Array.from({ length: 40 }, (_, at) => session(`s${at}`, at));
     await openList(page, daemon, many, { at: 's30' });
     const current = page.locator('.sp-beside [aria-current="true"]');
     await expect(current).toContainText('Request of s30.');
     await expect(current).toBeInViewport({ ratio: 1 });
+    // What opens the others is high enough to be pressed.
+    const others = page.locator('.sp-beside .sp-others > summary');
+    for (const one of await others.all())
+      expect((await one.boundingBox())?.height).toBeGreaterThanOrEqual(24);
+    expect(await others.count()).toBeGreaterThan(0);
   });
 
   test('its search leads to the list with what was found', async ({ page, daemon }) => {

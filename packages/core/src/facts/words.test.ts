@@ -192,6 +192,7 @@ const WITHOUT_A_PLACE: Array<keyof Say> = [
   'clock',
   'day',
   'moment',
+  'listed',
   'shown',
   'shownOver',
   'shownAt',
@@ -219,6 +220,10 @@ const WITHOUT_A_PLACE: Array<keyof Say> = [
   'notDone',
   'found',
   'searching',
+  'unfound',
+  'begin',
+  'earlierLines',
+  'connect',
   'unsearched',
   'busy',
   'stillLooking',
@@ -317,6 +322,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   lastRun: {
     not: [
       'talk',
+      'link',
       'questions',
       'permission',
       'question',
@@ -339,6 +345,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   result: {
     not: [
       'talk',
+      'link',
       'questions',
       'permission',
       'question',
@@ -420,6 +427,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   },
   none: {
     talk: 'No commands and no changes are recorded.',
+    link: 'No commands and no changes are recorded.',
     error: 'No commands and no changes are recorded.',
     blank: 'No commands and no changes are recorded.',
     questions: 'Salidium recognizes none of the recorded commands as a test or other check.',
@@ -490,6 +498,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   files: {
     not: [
       'talk',
+      'link',
       'permission',
       'question',
       'waitsAgain',
@@ -515,6 +524,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   lines: {
     not: [
       'talk',
+      'link',
       'permission',
       'question',
       'waitsAgain',
@@ -540,6 +550,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   commits: {
     not: [
       'talk',
+      'link',
       'permission',
       'question',
       'waitsAgain',
@@ -659,7 +670,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   movedFrom: { numbers: 'Moved from src/cents.ts' },
   times: { numbers: 'ran 2 times' },
   noSteps: {
-    ...{ talk: NO_STEPS, error: NO_STEPS, blank: NO_STEPS },
+    ...{ talk: NO_STEPS, link: NO_STEPS, error: NO_STEPS, blank: NO_STEPS },
     requests: Array.from({ length: 16 }, () => NO_STEPS),
   },
   outside: { numbers: '3 files outside the project, 2 of them in temporary folders' },
@@ -683,13 +694,13 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
     withheld: 'changed lines not recorded',
     named: 'changed lines not recorded',
   },
-  lastOf: { changedAfter: 'The last of 3 changes' },
+  lastOf: { changedAfter: 'Lines of the last of 3 changes' },
   way: {
-    not: ['talk', 'error', 'blank'],
+    not: ['talk', 'link', 'error', 'blank'],
     on: { passed: '5 steps, 09:42 to 09:52', permission: '2 steps, 15:44 to 15:52' },
   },
   whose: {
-    not: ['talk', 'error', 'blank'],
+    not: ['talk', 'link', 'error', 'blank'],
     on: {
       passed:
         'Comments and the titles of commands are the agent’s own words. The rest was recorded by Salidium.',
@@ -703,7 +714,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
     ]),
   ),
   seen: {
-    not: ['talk', 'permission', 'question', 'waitsAgain', 'error', 'silent', 'blank'],
+    not: ['talk', 'link', 'permission', 'question', 'waitsAgain', 'error', 'silent', 'blank'],
     on: { passed: ['1 file', '1 file', '48 passed', 'commit 4f2c1ab'] },
   },
   how: {
@@ -795,6 +806,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
     not: [
       ...([
         'talk',
+        'link',
         'questions',
         'permission',
         'question',
@@ -894,6 +906,18 @@ describe('times', () => {
     expect(say.moment('2026-12-23T10:31:00.000Z', asked)).toBe('23 December, 10:31');
     expect(say.moment('2026-12-23T10:31:00.000Z')).toBe('23 December, 10:31');
     expect(say.day('2026-12-24T10:31:00.000Z')).toBe('Thursday 24 December');
+  });
+
+  it('names in a row of the list the month short, and of today the time alone', () => {
+    const now = Date.parse('2026-12-24T12:00:00.000Z');
+    const inJanuary = wordsIn('UTC', Date.parse('2027-01-02T10:00:00.000Z'));
+    const old = '2026-12-23T10:04:00.000Z';
+    expect(say.listed('2026-12-24T10:04:00.000Z', now)).toBe('10:04');
+    expect(say.listed(old, now)).toBe('23 Dec, 10:04');
+    expect(say.listed(old, now, '2026-12-23T18:00:00.000Z')).toBe('10:04');
+    expect(inJanuary.listed(old, Date.parse('2027-01-02T10:00:00.000Z'))).toBe(
+      '23 Dec 2026, 10:04',
+    );
   });
 
   it('names the day where no request with words stands over it', () => {
@@ -1442,6 +1466,25 @@ describe('small texts', () => {
     expect(say.help(true, false)).toEqual(say.help(true).slice(0, 2));
   });
 
+  it('tells before the first session what will stand there, and what helps when none comes', () => {
+    expect([LABELS.noSessions, LABELS.copySetup]).toEqual([
+      'No sessions yet',
+      'Copy the setup request',
+    ]);
+    expect(say.begin()).toBe(
+      'Start a session in Claude Code or Codex. It appears here with your requests, the agent’s answers, the checks that ran and the files that changed.',
+    );
+    expect(say.connect()).toBe(
+      'If a session does not appear, the agent may not be connected to Salidium. This request asks it to check the setup.',
+    );
+  });
+
+  it('tells in a step where the lines are that a later step changed again', () => {
+    expect(say.earlierLines()).toBe(
+      'The changed lines are not shown here. Changed files has the lines of the last change to this file.',
+    );
+  });
+
   it('answers a press', () => {
     expect(say.putAway('Add a limit')).toBe(
       'Archived: “Add a limit”. Nothing is deleted. The session returns to the list when new activity is recorded.',
@@ -1477,6 +1520,11 @@ describe('small texts', () => {
     expect(say.found({ ...found, hits: [] })).toBe(
       '“limit” occurs in none of 8 sessions. The search covered names, projects, requests, answers, steps, commands, results, files and changed lines.',
     );
+    expect([say.unfound(28, 28), say.unfound(1, 1), say.unfound(500, 5_000)]).toEqual([
+      'The list shows all 28 sessions.',
+      'The list shows the only session.',
+      'The list shows the 500 most recent of 5,000 sessions.',
+    ]);
   });
 
   it('explains a word only where it stands as a word, not in a path or a file name', () => {
@@ -1707,6 +1755,9 @@ describe('no sentence', () => {
     say.searching(1, 2) ?? '',
     say.putAway(''),
     say.found({ word: '', of: 1, hits: [], part: 0, waiting: 0 }),
+    say.unfound(1, 2),
+    say.begin(),
+    say.connect(),
     say.offline(),
     say.deleted(),
     ...(

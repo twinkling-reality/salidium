@@ -1,8 +1,19 @@
 import { LABELS, near } from '@salidium/core/facts';
-import type { ChangedFile, Files, SessionPage, Wrote } from '@salidium/protocol';
-import { Fragment, type ReactNode, useState } from 'react';
+import type { ChangedFile, Files, Run, SessionPage, Wrote } from '@salidium/protocol';
+import { Fragment, type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { FileLines } from './FileLines.tsx';
-import { Absent, Fold, notDone, Path, placeOf, Recorded, Soft, say, useAround } from './parts.tsx';
+import {
+  Absent,
+  Ending,
+  Fold,
+  notDone,
+  Path,
+  placeOf,
+  Recorded,
+  Soft,
+  say,
+  useAround,
+} from './parts.tsx';
 import { isGone, isOpen } from './Step.tsx';
 import { openStep } from './Way.tsx';
 
@@ -15,41 +26,50 @@ const folderOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/
 
 /** One line of the list: a file, or several that one command changed alike. */
 interface Row {
+  key: string;
   title?: string;
   files: ChangedFile[];
 }
 
 /**
  * Files that changed after the last run of a check come first, under the name of that check, and
- * texts for people behind the others. The order of the daemon stays within these groups.
+ * texts for people behind the others. The order of the daemon stays within these groups. An open file
+ * stays where it is, alone or among the `joined` ones, so that it does not close.
  */
-function rowsOf(page: SessionPage, files: readonly ChangedFile[]): Row[] {
+function rowsOf(
+  page: SessionPage,
+  files: readonly ChangedFile[],
+  joined: ReadonlySet<string>,
+): Row[] {
   const others = say.earlier(files);
-  const checks = page.facts.runs.map(({ check }) => check);
-  const place = ({ late, kind }: ChangedFile) => {
-    const at = late === undefined ? -1 : checks.indexOf(late);
-    const group = late === undefined ? checks.length + 1 : at < 0 ? checks.length : at;
+  const { runs } = page.facts;
+  const place = ({ late, lateWhere, kind }: ChangedFile) => {
+    // Two runs of one name took place in different folders.
+    const isIt = ({ check, where }: Run) =>
+      check === late && (!lateWhere || where?.name === lateWhere.name);
+    const at = late === undefined ? -1 : runs.findIndex(isIt);
+    const group = late === undefined ? runs.length + 1 : at < 0 ? runs.length : at;
     return group * 2 + (kind === 'code' ? 0 : 1);
   };
   const rows: Row[] = [];
   const alike = new Map<string, Row>();
   for (const file of files.toSorted((a, b) => place(a) - place(b))) {
     const title = say.late(file) ?? others;
-    // An open file keeps its own line, so that it does not close.
-    const own = file.step === undefined || isOpen(placeOf.file(file.path));
+    const own =
+      file.step === undefined || (isOpen(placeOf.file(file.path)) && !joined.has(file.path));
     const key = [title, file.step, folderOf(file.path), file.added, file.removed].join('\n');
     const known = own ? undefined : alike.get(key);
     if (known) {
       known.files.push(file);
       continue;
     }
-    const row = { title, files: [file] };
+    const row = { key, title, files: [file] };
     rows.push(row);
     if (!own) alike.set(key, row);
   }
   return rows.flatMap((row) =>
     row.files.length < ALIKE
-      ? row.files.map((file) => ({ title: row.title, files: [file] }))
+      ? row.files.map((file) => ({ key: file.path, title: row.title, files: [file] }))
       : [row],
   );
 }
@@ -113,12 +133,12 @@ function Batch({ page, files }: { page: SessionPage; files: readonly ChangedFile
 }
 
 function Rows({ page, rows, before }: { page: SessionPage; rows: readonly Row[]; before?: Row }) {
-  return rows.map(({ title, files }, at) => {
+  return rows.map(({ key, title, files }, at) => {
     const [first] = files;
     const above = at === 0 ? before?.title : rows[at - 1]?.title;
     const alone = files.length === 1;
     return (
-      <Fragment key={alone ? first?.path : `${first?.step} ${folderOf(first?.path ?? '')}`}>
+      <Fragment key={key}>
         {title && title !== above && <p className="sp-label">{title}</p>}
         {alone && first ? (
           <FileRow page={page} file={first} />
@@ -167,6 +187,7 @@ const Command = ({ page, one }: { page: SessionPage; one: Wrote }) => {
       {step ? (
         <button type="button" className="sp-go" onClick={() => openStep(step)}>
           {what}
+          <Ending>{LABELS.toStep}</Ending>
         </button>
       ) : (
         what
@@ -197,10 +218,16 @@ function Outside({ page, outside }: { page: SessionPage; outside: Files['outside
 export function ChangedFiles({ page }: { page: SessionPage }) {
   const { client, tell } = useAround();
   const [loaded, setLoaded] = useState<readonly ChangedFile[]>([]);
+  const joined = useRef<ReadonlySet<string>>(new Set());
   const { list, perhaps, shared = [], wrote, less, outside } = page.files;
   const known = new Set(list.map(({ path }) => path));
   const files = [...list, ...loaded.filter(({ path }) => !known.has(path))];
   const more = Math.max(0, list.length + page.files.more - files.length);
+  const rows = rowsOf(page, files, joined.current);
+  useLayoutEffect(() => {
+    const batches = rows.filter((row) => row.files.length > 1);
+    joined.current = new Set(batches.flatMap((row) => row.files.map(({ path }) => path)));
+  });
   if (![files, perhaps, shared, wrote].some((one) => one.length) && !outside) return null;
 
   const load = () => {
@@ -211,7 +238,6 @@ export function ChangedFiles({ page }: { page: SessionPage }) {
       (error) => (isGone(error) ? setLoaded([]) : tell({ text: notDone('part', error) })),
     );
   };
-  const rows = rowsOf(page, files);
   const shown = rows.filter((row, at) => at < ROWS || staysIn(row));
   const rest = rows.filter((row) => !shown.includes(row));
   const hidden = rest.reduce((sum, row) => sum + row.files.length, 0);

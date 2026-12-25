@@ -129,6 +129,8 @@ const labels = {
   steps: 'Steps',
   plan: 'Plan',
   agent: 'Agent',
+  /** A step whose command holds the text of a program, and nothing says what it does. */
+  script: 'Script',
   // Presses
   sessions: 'Sessions',
   next: 'Next',
@@ -139,6 +141,7 @@ const labels = {
   copyQuestion: 'Copy the question',
   copyAnswer: 'Copy the answer',
   copyFailure: 'Copy the failure',
+  copySetup: 'Copy the setup request',
   copied: 'Copied',
   close: 'Do not show this again',
   find: 'Search all sessions',
@@ -149,6 +152,7 @@ const labels = {
   skip: 'Skip to the session',
   loading: 'Loading session',
   loadingList: 'Loading sessions',
+  noSessions: 'No sessions yet',
   /** The mark of a paired device. */
   readOnly: 'Companion, read-only',
   // Said to those who hear the page instead of seeing it
@@ -156,12 +160,30 @@ const labels = {
   another: 'Another agent',
   recorded: 'Recorded',
   table: 'Table',
+  output: 'Output',
+  command: 'Command',
+  code: 'Code',
   toCopy: 'The text to copy',
+  // Behind the words of a press: where it leads. It is heard and not seen.
+  toStep: 'go to this step',
+  toWay: 'go to Activity',
+  toFile: 'go to its changed lines',
+  toFiles: 'go to Changed files',
+  toPart: 'go to this part of the answer',
+  toEarlier: 'go to Earlier requests',
+  toRaw: 'show the raw record',
+  // Behind "Do not show this again"
+  ofHelp: 'the note about shaded boxes',
+  ofWords: 'the explained terms',
   // Behind More
   more: 'More',
-  light: 'Switch between light and dark',
-  list: 'Show or hide the list',
-  keys: 'Turn keyboard shortcuts on or off',
+  // Each says what a press does now
+  light: 'Light',
+  dark: 'Dark',
+  showList: 'Show the list',
+  hideList: 'Hide the list',
+  /** With a mark while they are on. */
+  keys: 'Keyboard shortcuts',
   copyRecord: 'Copy the recorded facts',
   copyForAgent: 'Copy for an agent',
   raw: 'Raw record',
@@ -172,8 +194,8 @@ const labels = {
   explorer: 'Explorer',
   documentation: 'Documentation',
   // Keys
-  keyMove: 'next and previous session',
-  keyList: 'show or hide the list',
+  keyMove: 'next, previous',
+  keyList: 'list',
   keyAway: 'archive',
   keyOpenAll: 'expand all',
   keyClose: 'close',
@@ -410,9 +432,10 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
   const clock = format({ hour: '2-digit', minute: '2-digit' });
   const year = format({ year: 'numeric' });
   const thisYear = now === undefined ? undefined : year(now);
+  const ofYear = (iso: string) => (thisYear && year(iso) !== thisYear ? ` ${year(iso)}` : '');
   const dayAndMonth = format({ day: 'numeric', month: 'long' });
-  const day = (iso: string) =>
-    `${dayAndMonth(iso)}${thisYear && year(iso) !== thisYear ? ` ${year(iso)}` : ''}`;
+  const shortDay = format({ day: 'numeric', month: 'short' });
+  const day = (iso: string) => `${dayAndMonth(iso)}${ofYear(iso)}`;
   const weekday = format({ weekday: 'long' });
   const date = format({ dateStyle: 'short' });
   const sameDay = (one: string, other: string | undefined) =>
@@ -565,6 +588,13 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     clock: (iso: string) => s(clock(iso)),
     day: (iso: string) => s(`${weekday(iso)} ${day(iso)}`),
     moment: (iso: string, shown?: Shown) => s(moment(iso, shown)),
+    /** In a row of the list: short, and of today the time alone. `under`: the day in the title above. */
+    listed: (iso: string, today: string | number, under?: string) =>
+      s(
+        sameDay(iso, under) || date(iso) === date(today)
+          ? clock(iso)
+          : `${shortDay(iso)}${ofYear(iso)}, ${clock(iso)}`,
+      ),
     // The day that the reader sees already, for all that take `shown`
     /** Over the whole page. */
     shown: shownOn,
@@ -728,6 +758,8 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
         | 'pause'
         | 'session'
         | 'question'
+        /** Of the parts of an answer. */
+        | 'title'
         /** What the person added to a request, or the agent to its answer. */
         | 'message',
     ) => (n > 0 ? s(`and ${many(n, `more ${what}`)}`) : undefined),
@@ -1037,7 +1069,12 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       return s(inRecord ? 'New file. Its lines are in the original record.' : 'New file');
     },
     lastOf: ({ changes, hunks }: ChangedFile) =>
-      hunks?.length && changes > 1 ? s(`The last of ${num(changes)} changes`) : undefined,
+      hunks?.length && changes > 1 ? s(`Lines of the last of ${num(changes)} changes`) : undefined,
+    /** In a step that changed a file which a later one changed again. */
+    earlierLines: () =>
+      s(
+        'The changed lines are not shown here. Changed files has the lines of the last change to this file.',
+      ),
     /** Files of one folder that one command changed by the same number of lines. */
     batch: (files: number) =>
       files > 3 ? s(`${num(files)} files, changed by one command`) : undefined,
@@ -1329,6 +1366,16 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       }[what];
       return s(`${cause}, so ${effect}.`);
     },
+    /** Before the first session: what will stand here. */
+    begin: () =>
+      s(
+        'Start a session in Claude Code or Codex. It appears here with your requests, the agent’s answers, the checks that ran and the files that changed.',
+      ),
+    /** Over the press that copies the request to the agent. */
+    connect: () =>
+      s(
+        'If a session does not appear, the agent may not be connected to Salidium. This request asks it to check the setup.',
+      ),
     found: ({ word, of, hits: { length }, more }: Found) =>
       s(
         length
@@ -1338,6 +1385,15 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     /** While a search over many sessions goes on. */
     searching: (done: number, all: number) =>
       done < all ? s(`${num(done)} of ${many(all, 'session')} searched so far.`) : undefined,
+    /** Behind a search that failed, so that nobody takes the list for its result. */
+    unfound: (here: number, all: number) =>
+      s(
+        here < all
+          ? `The list shows the ${num(here)} most recent of ${many(all, 'session')}.`
+          : all === 1
+            ? 'The list shows the only session.'
+            : `The list shows all ${many(all, 'session')}.`,
+      ),
     /** What the search did not reach. */
     unsearched: ({ part, waiting }: Found) =>
       maybe(

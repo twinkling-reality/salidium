@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { basename, commonDir, dirname, durationMs, shortHome, shortPath } from './format.ts';
+import { basename, dirname, durationMs, shortHome } from './format.ts';
 
 describe('durationMs', () => {
   it('keeps the small units it always had', () => {
@@ -29,17 +29,11 @@ describe('durationMs', () => {
 });
 
 describe('portable display paths', () => {
-  it('shortens Windows paths relative to their working directory', () => {
-    expect(shortPath('C:\\Users\\Alice\\repo\\src\\file.ts', 'C:\\Users\\Alice\\repo')).toBe(
-      'src/file.ts',
-    );
-    expect(shortHome(shortPath('C:\\Users\\Alice\\repo'))).toBe('~/repo');
+  it('shortens the home directory of Windows too', () => {
+    expect(shortHome('C:\\Users\\Alice\\repo')).toBe('~\\repo');
   });
 
-  it('finds shared directories and names across separator styles', () => {
-    expect(
-      commonDir(['C:\\Users\\Alice\\repo\\src\\a.ts', 'C:\\Users\\Alice\\repo\\test\\a.test.ts']),
-    ).toBe('C:/Users/Alice/repo/');
+  it('finds directories and names across separator styles', () => {
     expect(basename('C:\\Users\\Alice\\repo\\src\\a.ts')).toBe('a.ts');
     expect(dirname('src\\nested\\a.ts')).toBe('src/nested');
   });

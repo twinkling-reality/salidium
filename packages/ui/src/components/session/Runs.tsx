@@ -14,6 +14,7 @@ import { Fragment, type ReactNode } from 'react';
 import { useAppStore } from '../../store/appStore.ts';
 import {
   CopyPress,
+  Ending,
   Fold,
   Go,
   goTo,
@@ -58,6 +59,7 @@ export function Step({
       }}
     >
       {children}
+      <Ending>{step ? LABELS.toStep : LABELS.toRaw}</Ending>
     </button>
   );
 }

@@ -2,7 +2,7 @@ import { LABELS } from '@salidium/core/facts';
 import type { SessionPage } from '@salidium/protocol';
 import { useEffect, useMemo } from 'react';
 import { usePageMemory, wordsToExplain } from '../../lib/pageMemory.ts';
-import { say } from './parts.tsx';
+import { Ending, say } from './parts.tsx';
 
 /** Words of the answers that not everybody knows, each in the first session that uses it. */
 export function ExplainedWords({ page }: { page: SessionPage }) {
@@ -28,6 +28,7 @@ export function ExplainedWords({ page }: { page: SessionPage }) {
       </dl>
       <button type="button" className="sp-press" onClick={switchWordsOff}>
         {LABELS.close}
+        <Ending>{LABELS.ofWords}</Ending>
       </button>
     </div>
   );

@@ -4,15 +4,17 @@ import {
   blocks,
   change,
   contents,
+  inOneLine,
   LABELS,
   pairs,
   parts,
   plain,
 } from '@salidium/core/facts';
 import type { ChangedFile, Hunk, Said, SessionPage, Words } from '@salidium/protocol';
-import { Fragment, type ReactNode } from 'react';
+import { Fragment, type ReactNode, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { Lines } from './FileLines.tsx';
-import { Gap, Go, keyed, Path, Printed, placeOf, Soft } from './parts.tsx';
+import { Gap, Go, keyed, Path, Printed, placeOf, Recorded, say, useTitles } from './parts.tsx';
 import { Passage, Quoted, written } from './Quoted.tsx';
 
 /** The changed lines that belong under a passage: it names what was and what is now. */
@@ -115,6 +117,69 @@ function Table({ block }: { block: Extract<AnswerBlock, { kind: 'table' }> }) {
   );
 }
 
+type Point = Extract<AnswerBlock, { kind: 'item' }>;
+const isNumbered = ({ mark }: Point) => /\d/.test(mark);
+
+/** Points that stand side by side make a list. One that stands further out, or that begins to count, makes another one. */
+function lists(points: readonly Point[]): Point[][] {
+  const out: Point[][] = [];
+  for (const one of points) {
+    const last = out.at(-1);
+    const [first] = last ?? [];
+    const goesOn =
+      first &&
+      (one.depth > first.depth ||
+        (one.depth === first.depth && isNumbered(one) === isNumbered(first)));
+    if (last && goesOn) last.push(one);
+    else out.push([one]);
+  }
+  return out;
+}
+
+/** The points of a part come together, and each other block stands alone. */
+function rows(body: readonly AnswerBlock[]): Array<AnswerBlock | Point[]> {
+  const out: Array<AnswerBlock | Point[]> = [];
+  for (const block of body) {
+    const last = out.at(-1);
+    if (block.kind !== 'item') out.push(block);
+    else if (Array.isArray(last)) last.push(block);
+    else out.push([block]);
+  }
+  return out;
+}
+
+/** Points as lists. What stands further in than a point belongs to the last one before it. */
+function Points({
+  list,
+  print,
+}: {
+  list: readonly Point[];
+  print: (point: Point) => ReactNode;
+}): ReactNode {
+  // biome-ignore-start lint/suspicious/noArrayIndexKey: the points of one answer have no name but their place.
+  return lists(list).map((points, nth) => {
+    const [first] = points;
+    if (!first) return null;
+    const List = isNumbered(first) ? 'ol' : 'ul';
+    const own: Point[][] = [];
+    for (const one of points)
+      if (one.depth > first.depth) own.at(-1)?.push(one);
+      else own.push([one]);
+    return (
+      // biome-ignore lint/a11y/noRedundantRoles: Safari takes a list without its own signs for none.
+      <List role="list" key={nth}>
+        {own.map(([point, ...inside], at) => (
+          <li key={at}>
+            {point && print(point)}
+            <Points list={inside} print={print} />
+          </li>
+        ))}
+      </List>
+    );
+  });
+  // biome-ignore-end lint/suspicious/noArrayIndexKey: as above.
+}
+
 function Block({ block, gap }: { block: AnswerBlock; gap: Words['gap'] }): ReactNode {
   switch (block.kind) {
     case 'heading':
@@ -127,7 +192,7 @@ function Block({ block, gap }: { block: AnswerBlock; gap: Words['gap'] }): React
       return (
         <>
           {block.name && <p className="sp-note">{block.name}</p>}
-          <Printed className="sp-code" text={block.text} />
+          <Printed className="sp-code" text={block.text} name={LABELS.code} />
         </>
       );
     case 'table':
@@ -150,9 +215,9 @@ function Block({ block, gap }: { block: AnswerBlock; gap: Words['gap'] }): React
       );
     case 'item': {
       const { done, mark, depth } = block;
-      const sign = done === undefined ? (/\d/.test(mark) ? mark : '') : done ? '☑' : '☐';
+      const sign = done === undefined ? (isNumbered(block) ? mark : '') : done ? '☑' : '☐';
       return (
-        <div className={`sp-point ${depth ? 'is-deep' : ''}`.trim()} {...written(block.text)}>
+        <div className={depth ? `sp-point is-${depth}` : 'sp-point'} {...written(block.text)}>
           <span className="sp-mark">{sign}</span>
           <p>
             <Quoted text={block.text} />
@@ -175,57 +240,79 @@ export function Parts({
   to?: number;
   named?: boolean;
 }) {
+  const { inside: Title } = useTitles();
+  const print = (block: AnswerBlock): ReactNode => {
+    const lines = under.get(block);
+    return (
+      <>
+        <Passage>
+          <Block block={block} gap={gap} />
+        </Passage>
+        {lines && (
+          <Recorded className="sp-piece" of={lines.file.path}>
+            <p className="sp-piece-head">
+              <Path path={lines.file.path} />
+            </p>
+            <Lines {...lines} />
+          </Recorded>
+        )}
+      </>
+    );
+  };
   return all.slice(from, to).map((part, at) => {
     const n = from + at;
     return (
       <div className="sp-part" key={n} id={named ? placeOf.part(n) : undefined}>
         {part.head && (
-          <h3 {...written(part.head)}>
+          <Title {...written(part.head)}>
             <Quoted text={part.head} />
-          </h3>
+          </Title>
         )}
-        {part.body.map((block, line) => {
-          const lines = under.get(block);
-          return (
-            // biome-ignore lint/suspicious/noArrayIndexKey: the blocks of one answer have no name but their place.
-            <Fragment key={line}>
-              <Passage>
-                <Block block={block} gap={gap} />
-              </Passage>
-              {lines && (
-                <div className="sp-piece">
-                  <p className="sp-piece-head">
-                    <Path path={lines.file.path} />
-                  </p>
-                  <Lines {...lines} />
-                </div>
-              )}
-            </Fragment>
-          );
-        })}
+        {rows(part.body).map((row, line) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: the blocks of one answer have no name but their place.
+          <Fragment key={line}>
+            {Array.isArray(row) ? <Points list={row} print={print} /> : print(row)}
+          </Fragment>
+        ))}
       </div>
     );
   });
 }
 
-/** The way through an answer, in the agent's own titles. A short title is never broken. */
+/** So many titles stand over an answer. More of them would push its first words out of sight. */
+const TITLES = 6;
+
+/** The way through an answer, in the agent's own titles. Each takes one line at most. */
 export function Titles({ of: { titles }, text }: { of: Read; text: string }) {
+  const [all, setAll] = useState(false);
   if (!titles.length) return null;
+  const shown = all ? titles : titles.slice(0, TITLES);
+  const more = say.andMore(titles.length - shown.length, 'title');
   return (
     <p className="sp-titles" dir={written(text).dir}>
-      {titles.map((title, at) => (
-        <Fragment key={title.part}>
-          {at > 0 && (
-            <>
-              {' '}
-              <i>·</i>{' '}
-            </>
-          )}
-          <Go to={placeOf.part(title.part)} className={title.text.length < 40 ? 'sp-whole' : ''}>
-            <Soft text={plain(title.text)} />
-          </Go>
+      {keyed(shown, (title) => title.text).map(([key, title], at) => (
+        <Fragment key={key}>
+          <span>
+            <Go to={placeOf.part(title.part)}>{inOneLine(plain(title.text))}</Go>
+            {/* It ends this title, so that no line begins with it. */}
+            {(at < shown.length - 1 || more) && <i aria-hidden="true">·</i>}
+          </span>{' '}
         </Fragment>
       ))}
+      {more && (
+        <button
+          type="button"
+          className="sp-press"
+          onClick={({ currentTarget }) => {
+            const line = currentTarget.parentElement;
+            flushSync(() => setAll(true));
+            // The press goes, and the keyboard goes on at the first title that came for it.
+            line?.querySelectorAll<HTMLElement>('.sp-go')[TITLES]?.focus({ preventScroll: true });
+          }}
+        >
+          {more}
+        </button>
+      )}
     </p>
   );
 }

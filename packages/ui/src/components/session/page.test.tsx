@@ -10,20 +10,24 @@ import {
   type Words,
 } from '@salidium/protocol';
 import { act, useRef, useState } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
+import { renderToStaticMarkup, renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../api/client.ts';
 import type { PageClient } from '../../api/pageClient.ts';
+import { CLI } from '../../lib/cli.ts';
+import { usePageMemory } from '../../lib/pageMemory.ts';
 import { useAppStore } from '../../store/appStore.ts';
 import { mountWithMiniDom } from '../../testing/miniDom.ts';
 import { closePages, openPages } from '../../testing/openPages.tsx';
-import { read, startOf } from './Answer.tsx';
+import { eventBetween } from './Aloud.tsx';
+import { Parts, read, startOf } from './Answer.tsx';
 import { FileLines } from './FileLines.tsx';
 import { AroundPages, Soft, say } from './parts.tsx';
+import { Quoting, quotesOf } from './Quoted.tsx';
 import { atNow, pace, useSessionPage } from './useSessionPage.ts';
 
 const all = Object.entries(examplePages);
-const address = (page: SessionPage) => `#/next/s/${encodeURIComponent(page.id)}`;
+const address = (page: SessionPage) => `#/s/${encodeURIComponent(page.id)}`;
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" };
 const textOf = (html: string) =>
@@ -108,6 +112,132 @@ describe.each(all)('the page of the example %s', (_, example) => {
   });
 });
 
+describe('those who hear the page', () => {
+  /** The titles and the named boxes, one after the other. */
+  const heard = (html: string) =>
+    [...html.matchAll(/<(h[1-3]|aside|\w+(?= role="group"))([^>]*)>/g)].map(
+      ([sign, tag = '', attributes = ''], _, all) => {
+        const title = (id: string) =>
+          new RegExp(` id="${id}"[^>]*>(.*?)</h2>`, 's').exec(html)?.[1];
+        const [by] = /(?<=aria-labelledby=")[^"]+/.exec(attributes) ?? [];
+        const [label] = /(?<=aria-label=")[^"]+/.exec(attributes) ?? [];
+        const at = (all[_]?.index ?? 0) + sign.length;
+        const text = tag.startsWith('h')
+          ? html.slice(at, html.indexOf(`</${tag}>`, at))
+          : (label ?? title(by ?? '') ?? '');
+        return [tag.startsWith('h') ? tag : 'box', textOf(text)];
+      },
+    );
+
+  it('hear of each press where it leads, and no arrow', async () => {
+    const { toStep, toWay, toFile, toFiles, toPart, toEarlier } = LABELS;
+    const heard = new Set<string>();
+    for (const [name, example] of all) {
+      const { html } = await print(example);
+      const said = html.replace(/<(i|span) aria-hidden="true">.*?<\/\1>/g, '');
+      expect(said, name).not.toContain('↓');
+      const { steps } = example.page.way;
+      if (steps) expect(textOf(said), name).toContain(`${say.many(steps, 'step')}, ${toWay}`);
+      for (const [press, inside = ''] of said.matchAll(
+        /<button[^>]*"sp-go".*?>(.*?)<\/button>/gs,
+      )) {
+        // The words in sight come first.
+        const [, seen, unseen] =
+          /^(.+)<span class="sr-only sp-unseen">, (.+)<\/span>$/s.exec(inside) ?? [];
+        expect(textOf(seen ?? ''), press).toMatch(/\S/);
+        heard.add(unseen ?? press);
+      }
+    }
+    expect([...heard].sort()).toEqual([toStep, toWay, toFile, toFiles, toPart, toEarlier].sort());
+  });
+
+  it('hear what each of two presses does that look the same', async () => {
+    const example = all
+      .map(([, one]) => one)
+      .find(({ page }) => (say.words(page)?.list.length ?? 0) > 0);
+    if (!example) throw new Error('no example explains a word');
+    usePageMemory.setState({ helpClosed: false });
+    const { text } = await print(example);
+    for (const what of [LABELS.ofHelp, LABELS.ofWords])
+      expect(text).toContain(`${LABELS.close}, ${what}`);
+  });
+
+  it('never hear the words of the agent as a part of the record', async () => {
+    const goesOn = say.goesOn(1) ?? '';
+    let long = 0;
+    for (const [name, example] of all) {
+      const { html } = await print(example);
+      if (!html.includes('class="sp-rest"') || !example.page.turns.at(-1)?.answer) continue;
+      const order = heard(html);
+      const facts = order.findIndex(([, words]) => words === say.recorded(example.page));
+      const [box, title, next] = order.slice(facts);
+      expect([box, title], name).toEqual([
+        ['box', say.recorded(example.page)],
+        ['h2', say.recorded(example.page)],
+      ]);
+      // Without a further part of the answer stands there only what the agent added to it.
+      if (next?.[0] === 'h3' || next?.[1] === goesOn) long += 1;
+      expect(next?.[0], name).not.toBe('h3');
+    }
+    expect(long).toBeGreaterThan(2);
+  });
+
+  it('hear a name for every shaded box', async () => {
+    for (const [name, example] of all) {
+      const { html } = await print(example);
+      const boxes = html.match(/<\w+(?=[^>]*class="[^"]*sp-(?:recorded|piece)\b)[^>]*>/g) ?? [];
+      expect(boxes.length, name).toBeGreaterThan(0);
+      for (const box of boxes) expect(box).toMatch(/aria-label(?:ledby)?="[^"]+"/);
+      expect(heard(html).filter(([, words]) => !words)).toEqual([]);
+    }
+  });
+});
+
+describe('what is told aloud while a page is open', () => {
+  const { atWork, atWorkLater, permission, question, newRequest, passed, stopped, silent } =
+    examplePages;
+  const last = (page: SessionPage) => page.turns.at(-1);
+
+  it('is that the agent waits, for what, and since when', () => {
+    expect(eventBetween(atWork.page, permission.page)).toBe(say.waits(permission.page));
+    expect(eventBetween(atWork.page, question.page)).toBe(say.waits(question.page));
+    expect(eventBetween(question.page, { ...question.page, branch: 'other' })).toBeUndefined();
+  });
+
+  it('is a new request of the person, and not a turn that the program began by itself', () => {
+    const { page } = newRequest;
+    expect(eventBetween(passed.page, page)).toBe(say.asksNow(last(page)?.at ?? ''));
+    const byItself = page.turns.map((turn) => ({ ...turn, asked: undefined }));
+    expect(eventBetween(passed.page, { ...page, turns: byItself })).toBeUndefined();
+  });
+
+  it('is how a request ended: with an answer, stopped by the person, or silent', () => {
+    for (const { page } of [passed, stopped, silent]) {
+      const turn = last(page);
+      if (!turn) throw new Error('the example has no request');
+      const before: SessionPage = { ...page, state: 'works', turns: [{ ...turn, end: undefined }] };
+      const told = eventBetween(before, page);
+      expect(told).toBe(
+        { [passed.page.id]: say.answered(turn), [stopped.page.id]: say.ended(page, turn) }[
+          page.id
+        ] ?? say.silent(turn),
+      );
+      expect(told).toMatch(/\w/);
+    }
+  });
+
+  it('is never a step, a run or a word of the agent', () => {
+    expect(eventBetween(atWork.page, atWorkLater.page)).toBeUndefined();
+    expect(eventBetween(passed.page, { ...passed.page, version: 'another' })).toBeUndefined();
+  });
+
+  it('stands in a line that is there from the start and says nothing at first', async () => {
+    const shown = await openPages(address(passed.page), [passed]);
+    expect(shown.html()).toMatch(/<p(?=[^>]*class="sr-only")(?=[^>]*role="status")[^>]*><\/p>/);
+    await shown.unmount();
+  });
+});
+
 describe('the last answer', () => {
   it('stands open, whatever its length', async () => {
     for (const example of [examplePages.long, examplePages.requests, examplePages.heard]) {
@@ -123,6 +253,84 @@ describe('the last answer', () => {
       );
       expect(inside, example.page.id).toEqual({ depth: 0, folded: false });
     }
+  });
+});
+
+describe('the titles over an answer', () => {
+  const { page } = examplePages.talk;
+  const titled = (count: number): ExamplePage => ({
+    ...examplePages.talk,
+    page: {
+      ...page,
+      turns: page.turns.map((turn) => ({
+        ...turn,
+        answer: {
+          at: turn.answer?.at ?? '',
+          text: Array.from({ length: count }, (_, at) => `## Part ${at + 1}\n\nWords.`).join(
+            '\n\n',
+          ),
+        },
+      })),
+    },
+  });
+  const titlesOf = (html: string) =>
+    textOf(
+      (/<p class="sp-titles".*?<\/p>/s.exec(html)?.[0] ?? '').replace(
+        /<span class="[^"]*sp-unseen">.*?<\/span>/g,
+        '',
+      ),
+    ).trim();
+
+  it('are six at most, and the rest comes on a press', async () => {
+    const shown = await openPages(address(page), [titled(25)]);
+    const more = say.andMore(19, 'title') ?? '';
+    expect(titlesOf(shown.html())).toBe(`Part 1· Part 2· Part 3· Part 4· Part 5· Part 6· ${more}`);
+    await act(async () => shown.findButtonByText(more)?.dispatchClick());
+    expect(titlesOf(shown.html())).toMatch(/^Part 1· .* Part 25$/);
+    expect(titlesOf(shown.html())).not.toContain(more);
+    await shown.unmount();
+    expect(titlesOf((await print(titled(6))).html)).toMatch(/Part 6$/);
+  });
+});
+
+describe('the points of an answer', () => {
+  const { page } = examplePages.talk;
+  /** The lists of an answer, with nothing but the words in them. */
+  const listsOf = (text: string) =>
+    renderToStaticMarkup(
+      <Quoting value={quotesOf(page)}>
+        <Parts of={read({ text })} />
+      </Quoting>,
+    )
+      .replace(/<(ul|ol) role="list">/g, '<$1>')
+      .replace(/<\/?(?:div|p|span)[^>]*>/g, '');
+
+  it('are lists, and a list in a list keeps its step, up to four', () => {
+    expect(listsOf('- a\n  - b\n    - c\n      - d\n- e')).toBe(
+      '<ul><li>a<ul><li>b<ul><li>c<ul><li>d</li></ul></li></ul></li></ul></li><li>e</li></ul>',
+    );
+    const steps = (text: string) =>
+      renderToStaticMarkup(
+        <Quoting value={quotesOf(page)}>
+          <Parts of={read({ text })} />
+        </Quoting>,
+      ).match(/sp-point[^"]*/g);
+    expect(steps('- a\n    - b\n        - c\n            - d')).toEqual([
+      'sp-point',
+      'sp-point is-1',
+      'sp-point is-2',
+      'sp-point is-3',
+    ]);
+  });
+
+  it('that are counted stand in a list of their own', () => {
+    expect(listsOf('- a\n- b\n1. c\n2. d')).toBe(
+      '<ul><li>a</li><li>b</li></ul><ol><li>1.c</li><li>2.d</li></ol>',
+    );
+    // A passage between two points belongs to the first one, and the second one stands further out.
+    expect(listsOf('1. a\n\n   More.\n\n   - b\n2. c')).toBe(
+      '<ol><li>1.a</li></ol>More.<ul><li>b</li></ul><ol><li>2.c</li></ol>',
+    );
   });
 });
 
@@ -537,8 +745,26 @@ describe('an open page that could not be renewed', () => {
     await shown.unmount();
   });
 
+  it('says how to start Salidium again when it does not answer', async () => {
+    const { page } = examplePages.passed;
+    for (const authRealm of ['owner', 'companion-readonly'] as const) {
+      const shown = await openPages(address(page), [examplePages.passed]);
+      const asked = vi.fn(() => Promise.reject(new TypeError('Failed to fetch')));
+      vi.stubGlobal('fetch', asked);
+      const how = say.restart(CLI, authRealm !== 'owner');
+      expect(textOf(shown.html())).not.toContain(how);
+      await act(async () => {
+        useAppStore.setState({ authRealm, listConnection: 'reconnecting' });
+        await vi.waitFor(() => expect(asked).toHaveBeenCalled());
+      });
+      expect(textOf(shown.html())).toContain(`${say.offline()} ${how}`);
+      expect(textOf(shown.html())).toContain(say.recorded(page));
+      await shown.unmount();
+    }
+  });
+
   it('says it also where the list could not be renewed', async () => {
-    const shown = await openPages('#/next', [examplePages.passed]);
+    const shown = await openPages('#/', [examplePages.passed]);
     await act(async () =>
       useAppStore.setState({ daemonError: { message: '500', unreachable: false } }),
     );
@@ -567,6 +793,67 @@ describe('a session that is deleted while its page is open', () => {
       expect(textOf(shown.html()), listConnection).toContain(say.deleted());
     }
     expect(shown.findButtonByText(LABELS.putAway)).toBeUndefined();
+    await shown.unmount();
+  });
+
+  it('still leads to the session that stood behind it, or to the one behind that', async () => {
+    const examples = [
+      examplePages.talk,
+      examplePages.passed,
+      examplePages.numbers,
+      examplePages.failed,
+    ];
+    const { page } = examplePages.passed;
+    const shown = await openPages(address(page), examples);
+    const next = () => /<a href="#\/s\/([^"]+)" class="sp-next"/.exec(shown.html())?.[1];
+    /** Takes a session out of the daemon and out of the list. */
+    const remove = async (id: string) => {
+      examples.splice(
+        examples.findIndex((one) => one.page.id === id),
+        1,
+      );
+      const { [id]: _, ...sessions } = useAppStore.getState().sessions;
+      const listConnection =
+        useAppStore.getState().listConnection === 'open' ? 'reconnecting' : 'open';
+      const asked = vi.fn(fetch);
+      vi.stubGlobal('fetch', asked);
+      await act(async () => {
+        useAppStore.setState({ sessions, listConnection });
+        await vi.waitFor(() => expect(asked).toHaveBeenCalled());
+      });
+    };
+    const before = next();
+    if (!before) throw new Error('no session stands behind it');
+    await remove(page.id);
+    expect(textOf(shown.html())).toContain(say.deleted());
+    expect(next()).toBe(before);
+    await remove(decodeURIComponent(before));
+    expect(next()).toBeDefined();
+    expect(next()).not.toBe(before);
+    await shown.unmount();
+  });
+});
+
+describe('the menu', () => {
+  it('says what a press does now, and whether the keys are on', async () => {
+    const shown = await openPages(address(examplePages.talk.page), [examplePages.talk]);
+    /** What stands behind More, and what of it is on. */
+    const behindMore = async (set: Partial<ReturnType<typeof useAppStore.getState>>) => {
+      await act(async () => useAppStore.setState(set));
+      await act(async () => shown.findButtonByText(LABELS.more)?.dispatchClick());
+      const [menu = ''] = /<div class="sp-menu.*?<\/div>/s.exec(shown.html()) ?? [];
+      await act(async () => shown.findButtonByText(LABELS.more)?.dispatchClick());
+      return { menu: textOf(menu), on: /aria-checked="(\w+)"/.exec(menu)?.[1] };
+    };
+    const light = await behindMore({ theme: 'light', sidebarOpen: true, singleKeyShortcuts: true });
+    expect(light.menu).toContain(LABELS.dark);
+    expect(light.menu).toContain(LABELS.hideList);
+    expect(light.on).toBe('true');
+    const dark = await behindMore({ theme: 'dark', sidebarOpen: false, singleKeyShortcuts: false });
+    expect(dark.menu).toContain(LABELS.light);
+    expect(dark.menu).toContain(LABELS.showList);
+    expect(dark.on).toBe('false');
+    useAppStore.setState({ theme: 'system', sidebarOpen: true, singleKeyShortcuts: true });
     await shown.unmount();
   });
 });
@@ -615,6 +902,15 @@ describe('a session that the list does not hold', () => {
   });
 });
 
+describe('the bar', () => {
+  it('names the project, and holds its whole folder for who points at it', async () => {
+    const { page } = examplePages.passed;
+    const shown = await openPages(address(page), [examplePages.passed]);
+    expect(shown.findByAttr('title', page.cwd)?.textContent).toContain(page.project);
+    await shown.unmount();
+  });
+});
+
 describe('a session that is not there', () => {
   const opened = async (status: number) => {
     const { page } = examplePages.passed;
@@ -633,11 +929,11 @@ describe('a session that is not there', () => {
   it('was deleted, or is not known, and leads to all sessions', async () => {
     const deleted = await opened(410);
     expect(deleted.text).toContain(say.deleted());
-    expect(deleted.at).toBe('#/next');
+    expect(deleted.at).toBe('#/');
     const unknown = await opened(404);
     expect(unknown.text).not.toContain(say.deleted());
     expect(unknown.text).toContain('This session is not in the store');
-    expect(unknown.at).toBe('#/next');
+    expect(unknown.at).toBe('#/');
   });
 });
 
@@ -794,6 +1090,19 @@ describe('a long name', () => {
       'convertMoney.ts',
     ]);
     expect(lines('src/mail.ts')).toEqual(['src/mail.ts']);
+  });
+
+  it('is the only thing that cuts running text, because some readers of the screen stop at each piece', () => {
+    const words = 'please look at the mail that goes out after an order '.repeat(6).trim();
+    // The printer sets a mark between two texts that stand side by side.
+    const printed = (text: string) => renderToString(<Soft text={text} />);
+    expect(printed(words)).toBe(words);
+    expect(printed('it is in getDayOfMail and in mail_day now')).toBe(
+      'it is in getDayOfMail and in mail_day now',
+    );
+    expect(printed('run node --test on src/mail.ts')).toBe(
+      'run node <span class="sp-whole">--test</span> on <span class="sp-whole">src/mail.ts</span>',
+    );
   });
 });
 

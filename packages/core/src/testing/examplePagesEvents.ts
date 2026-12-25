@@ -343,6 +343,7 @@ const stories: Record<ExampleName, Story> = {
       .answers('11:31')
       .explains('11:33'),
   talk: (tape) => tape.asks('23 17:02').answers('23 17:04'),
+  link: (tape) => tape.asks('23 16:20').answers('23 16:21'),
   questions: (tape) =>
     tape
       .asks('23 15:10')

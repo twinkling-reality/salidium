@@ -1,4 +1,4 @@
-import { inOneLine, type Mark, near, programName } from '@salidium/core/facts';
+import { inOneLine, LABELS, type Mark, near, programName } from '@salidium/core/facts';
 import type { Found, SessionRow, SessionSummary } from '@salidium/protocol';
 import { Fragment, memo, type ReactNode } from 'react';
 import { Soft, say, Time, useAround } from '../session/parts.tsx';
@@ -129,6 +129,7 @@ function Recorded({ row, last }: { row: SessionRow; last: string }) {
   const isLimited = plain && text(marks) !== plain && text(marks).startsWith(plain);
   return (
     <div className="sp-fact">
+      <span className="sr-only">{LABELS.recorded}: </span>
       {late && (
         <p className="sp-late">
           <Soft text={late} />
@@ -147,15 +148,49 @@ function Recorded({ row, last }: { row: SessionRow; last: string }) {
   );
 }
 
+/** So many letters of a project's name fit into a line of its column. */
+const LINE = 15;
+
+/**
+ * The name of a project in two lines at most. It breaks where a word of it ends, if both lines have
+ * room then, and of a longer one the middle is left out.
+ */
+export function twoLines(name: string): [first: string, second: string] {
+  const all = [...name];
+  const part = (from: number, to?: number) => all.slice(from, to).join('');
+  if (all.length <= LINE) return [name, ''];
+  if (all.length > 2 * LINE) return [`${part(0, LINE - 1)}…`, part(-LINE)];
+  for (let at = LINE; at >= all.length - LINE; at--)
+    if (/[-_./ ]/.test(all[at - 1] ?? '')) return [part(0, at), part(at)];
+  return [part(0, LINE), part(LINE)];
+}
+
+function Project({ name }: { name: string }) {
+  const [first, second] = twoLines(inOneLine(name));
+  return (
+    <b title={first + second === name ? undefined : name}>
+      {first}
+      {second && (
+        <>
+          <wbr />
+          {second}
+        </>
+      )}
+    </b>
+  );
+}
+
 /** The project, the time and the program, as far as nothing above the row says them already. */
 function When({
   project,
   last,
+  now,
   day,
   program,
 }: {
   project?: string;
   last?: string;
+  now: number;
   day?: string;
   program?: string;
 }) {
@@ -163,14 +198,10 @@ function When({
     <p className="sp-meta">
       {project && (
         <>
-          <b>
-            <Soft text={project} />
-          </b>{' '}
+          <Project name={project} />{' '}
         </>
       )}
-      {last && (
-        <Time at={last}>{say.moment(last, day ? say.shownAt({ at: day }) : undefined)}</Time>
-      )}
+      {last && <Time at={last}>{say.listed(last, now, day)}</Time>}
       {program && (
         <>
           {' '}
@@ -198,6 +229,7 @@ export const Row = memo(function Row({
   group,
   hit,
   word = '',
+  now,
   day,
   isNamed,
   mixed,
@@ -210,6 +242,7 @@ export const Row = memo(function Row({
   group?: Placed['group'];
   hit?: Hit;
   word?: string;
+  now: number;
   /** The day that the title over the row names. */
   day?: string;
   /** The title over the row names the project. */
@@ -237,6 +270,7 @@ export const Row = memo(function Row({
         <When
           project={isNamed ? undefined : project}
           last={last}
+          now={now}
           day={day}
           program={mixed ? session?.provider : undefined}
         />

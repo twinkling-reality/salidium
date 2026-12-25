@@ -1,7 +1,7 @@
 import { cut, LABELS } from '@salidium/core/facts';
 import type { Facts as Recordings, SessionPage } from '@salidium/protocol';
 import { Fragment, type ReactNode } from 'react';
-import { Absent, Go, keyed, placeOf, Recorded, Soft, Some, say } from './parts.tsx';
+import { Absent, Go, keyed, placeOf, Recorded, Soft, Some, say, Unseen } from './parts.tsx';
 import { Runs, Step, Theirs } from './Runs.tsx';
 
 const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1);
@@ -91,90 +91,84 @@ export function Facts({ page }: { page: SessionPage }) {
     Boolean,
   );
   return (
-    <aside className="sp-facts" aria-label={LABELS.recorded}>
-      <Recorded>
-        <h2>{say.recorded(page)}</h2>
-        {facts.pauses.map((pause) => (
-          <p className="sp-hole" key={pause.from}>
-            {say.hole(page, pause)}
+    <Recorded as="aside" className="sp-facts" by={placeOf.facts}>
+      <h2 id={placeOf.facts}>{say.recorded(page)}</h2>
+      {facts.pauses.map((pause) => (
+        <p className="sp-hole" key={pause.from}>
+          {say.hole(page, pause)}
+        </p>
+      ))}
+      <Absent n={facts.less?.pauses} what="pause" />
+      {none && <p>{none}</p>}
+      {claim && <p className="sp-note">{claim}</p>}
+      <Runs page={page} />
+      <Numbers facts={facts} />
+      {keyed(facts.started, (one) => one.label).map(([key, one]) => (
+        <div className="sp-run" key={key}>
+          <p className="sp-cmd">
+            <Step page={page} step={one.step}>
+              <code>
+                <Soft text={cut(one.label, 60)} />
+              </code>
+            </Step>
           </p>
-        ))}
-        <Absent n={facts.less?.pauses} what="pause" />
-        {none && <p>{none}</p>}
-        {claim && <p className="sp-note">{claim}</p>}
-        <Runs page={page} />
-        {facts.started.map((one) => (
-          <div className="sp-run" key={`${one.label} ${one.at}`}>
-            <p className="sp-cmd">
-              <Step page={page} step={one.step}>
-                <code>
-                  <Soft text={cut(one.label, 60)} />
-                </code>
-              </Step>
-            </p>
-            <p className="sp-note">{say.started(page, one)}</p>
-          </div>
-        ))}
-        <Absent n={facts.less?.started} what="check" />
-        {keyed(facts.apart, (one) => one.run.at).map(([key, one]) => (
-          <p className="sp-note sp-apart" key={key}>
-            {say.tried(one, shown)}
-          </p>
-        ))}
-        <Absent n={facts.less?.apart} what="check" />
-        {facts.others.length > 0 && (
-          <div className="sp-after">
-            <Theirs
-              page={page}
-              list={facts.others}
-              less={facts.less?.others}
-              sum={facts.otherSum}
-            />
-          </div>
-        )}
-        {uncompared && <p className="sp-note">{uncompared}</p>}
-        {cutOff && <p className="sp-note">{cutOff}</p>}
-        <Numbers facts={facts} />
-        <dl>
-          {way.steps > 0 && (
-            <Row label={LABELS.changed}>
-              {sum ? (
-                <>
-                  <Go to={placeOf.changed} className="is-down">
-                    {sum}
-                  </Go>{' '}
-                  <span className="sp-count">{say.lines(files.sum, true)}</span>
-                </>
-              ) : (
-                say.noFiles(page)
-              )}
-              {maybe && <p className="sp-note">{maybe}</p>}
-              {outside && <p className="sp-note">{outside}</p>}
-            </Row>
-          )}
-          {git.length > 0 && (
-            <Row label={LABELS.git}>
-              {git.map((one, at) => (
-                <Fragment key={one}>
-                  {at > 0 && ' '}
-                  {one}
-                </Fragment>
-              ))}
-            </Row>
-          )}
-          {way.steps > 0 && (
-            <Row label={LABELS.steps}>
-              <Go to={placeOf.way} className="is-down">
-                {way.steps}
-              </Go>
-            </Row>
-          )}
-          {plan && <Row label={LABELS.plan}>{plan}</Row>}
-          <Row label={LABELS.agent}>
-            <Soft text={say.agent(page)} />
+          <p className="sp-note">{say.started(page, one)}</p>
+        </div>
+      ))}
+      <Absent n={facts.less?.started} what="check" />
+      {keyed(facts.apart, (one) => one.run.at).map(([key, one]) => (
+        <p className="sp-note sp-apart" key={key}>
+          {say.tried(one, shown)}
+        </p>
+      ))}
+      <Absent n={facts.less?.apart} what="check" />
+      {facts.others.length > 0 && (
+        <div className="sp-after">
+          <Theirs page={page} list={facts.others} less={facts.less?.others} sum={facts.otherSum} />
+        </div>
+      )}
+      {uncompared && <p className="sp-note">{uncompared}</p>}
+      {cutOff && <p className="sp-note">{cutOff}</p>}
+      <dl>
+        {way.steps > 0 && (
+          <Row label={LABELS.changed}>
+            {sum ? (
+              <>
+                <Go to={placeOf.changed} down>
+                  {sum}
+                </Go>{' '}
+                <span className="sp-count">{say.lines(files.sum, true)}</span>
+              </>
+            ) : (
+              say.noFiles(page)
+            )}
+            {maybe && <p className="sp-note">{maybe}</p>}
+            {outside && <p className="sp-note">{outside}</p>}
           </Row>
-        </dl>
-      </Recorded>
-    </aside>
+        )}
+        {git.length > 0 && (
+          <Row label={LABELS.git}>
+            {git.map((one, at) => (
+              <Fragment key={one}>
+                {at > 0 && ' '}
+                {one}
+              </Fragment>
+            ))}
+          </Row>
+        )}
+        {way.steps > 0 && (
+          <Row label={LABELS.steps}>
+            <Go to={placeOf.way} down>
+              <span aria-hidden="true">{way.steps}</span>
+              <Unseen>{say.many(way.steps, 'step')}</Unseen>
+            </Go>
+          </Row>
+        )}
+        {plan && <Row label={LABELS.plan}>{plan}</Row>}
+        <Row label={LABELS.agent}>
+          <Soft text={say.agent(page)} />
+        </Row>
+      </dl>
+    </Recorded>
   );
 }

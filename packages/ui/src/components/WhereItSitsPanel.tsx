@@ -13,12 +13,9 @@ import { refetchDelay, WhereItSits } from './WhereItSits.tsx';
 export function WhereItSitsPanel({
   sessionId,
   changedKey,
-  past = false,
 }: {
   sessionId: string;
   changedKey: string;
-  /** The page shows an earlier moment. The map is of the whole session and would name later files. */
-  past?: boolean;
 }) {
   const api = useAppStore((s) => s.api);
   const open = useAppStore((s) => s.panel) === 'where';
@@ -78,7 +75,7 @@ export function WhereItSitsPanel({
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` and `refetches` are fetch triggers.
   useEffect(() => {
-    if (!open || past || !api) return;
+    if (!open || !api) return;
     const controller = new AbortController();
     lastFetch.current = Date.now();
     setState((current) => (current.kind === 'ready' ? current : { kind: 'loading' }));
@@ -89,7 +86,7 @@ export function WhereItSitsPanel({
         if (!controller.signal.aborted) setState({ kind: 'error' });
       });
     return () => controller.abort();
-  }, [open, past, api, sessionId, attempt, refetches]);
+  }, [open, api, sessionId, attempt, refetches]);
 
   const sheet = open ? (
     <StudioSheet
@@ -102,17 +99,8 @@ export function WhereItSitsPanel({
       onClose={closePanel}
     >
       <div className="where-sheet-scroll scroll-fade">
-        {past && (
-          <div className="where-empty">
-            <p className="sheet-empty">
-              The project map covers the whole session, so it is left out at an earlier moment.
-            </p>
-          </div>
-        )}
-        {!past && state.kind === 'loading' && (
-          <Loading label="Loading project map" size="md" block />
-        )}
-        {!past && state.kind === 'error' && (
+        {state.kind === 'loading' && <Loading label="Loading project map" size="md" block />}
+        {state.kind === 'error' && (
           <div className="where-empty">
             <p className="sheet-empty">Could not load the project map right now.</p>
             <button type="button" className="btn" onClick={retry}>
@@ -120,7 +108,7 @@ export function WhereItSitsPanel({
             </button>
           </div>
         )}
-        {!past && state.kind === 'ready' && (
+        {state.kind === 'ready' && (
           <WhereItSits
             links={state.links}
             widened={widened}

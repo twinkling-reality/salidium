@@ -87,6 +87,15 @@
   }
 }
 
+/* Round is round here. The rest of the program draws every corner a little squarer. */
+.sp,
+.sp *,
+.sp ::before,
+.sp ::after,
+.sp-notice {
+  corner-shape: round;
+}
+
 /* The frame: the bar, below it the list beside and the page. Only these two scroll. */
 .sp {
   display: grid;
@@ -133,12 +142,12 @@
 }
 
 /* What browsers and the rest of the program give to bare elements. */
-.sp :where(h1, h2, h3, p, ul, ol, dl, dd, pre, blockquote) {
+.sp :where(h1, h2, h3, h4, p, ul, ol, dl, dd, pre, blockquote) {
   margin: 0;
   padding: 0;
 }
 
-.sp :where(h1, h2, h3, b, dt, th) {
+.sp :where(h1, h2, h3, h4, b, dt, th) {
   font-size: inherit;
   font-weight: 500;
   letter-spacing: inherit;
@@ -160,7 +169,7 @@
   text-align: start;
 }
 
-.sp :where(p, li, dd, h2, h3) {
+.sp :where(p, li, dd, h2, h3, h4) {
   text-wrap: pretty;
 }
 
@@ -198,7 +207,8 @@
   border-radius: 4px;
 }
 
-.sp :where(main, section, [tabindex="-1"]):focus {
+/* What only a press or a new page can give the keyboard to, and Tab never. */
+.sp :where([tabindex="-1"]):focus {
   outline: 0;
 }
 
@@ -262,7 +272,8 @@
   font-variant-numeric: tabular-nums;
 }
 
-.sp time {
+.sp time,
+.sp-count {
   white-space: nowrap;
 }
 
@@ -290,6 +301,20 @@
 .sp-go {
   color: inherit;
   user-select: text;
+}
+
+.sp-go > i {
+  color: var(--sp-faint);
+  font-weight: 400;
+  user-select: none;
+}
+
+/* It stays at its place, where a reader of the screen frames it. */
+.sp .sp-unseen {
+  position: absolute;
+  top: auto;
+  left: auto;
+  user-select: none;
 }
 
 :is(.sp-go, .sp-press, .sp-names a):hover {
@@ -366,10 +391,6 @@
   font-size: 14px;
   line-height: 21px;
   transform: translateX(-50%);
-}
-
-.sp-notice:empty {
-  display: none;
 }
 
 .sp-notice button {
@@ -551,13 +572,15 @@
   column-gap: 48px;
 }
 
+/* It lies over the page, at the top of what is in sight, and takes no room: its margins are as high as it is. */
 .sp-fresh {
   position: sticky;
-  top: 0;
+  top: 8px;
   z-index: 1;
-  grid-column: 1 / 3;
+  grid-area: 1 / 1 / 6 / 3;
+  align-self: start;
   justify-self: center;
-  margin-bottom: 12px;
+  margin: -24px 0 -6px;
 }
 
 .sp-session > .main-empty {
@@ -625,9 +648,12 @@
   margin-bottom: 28px;
 }
 
+.sp-now .sp-piece {
+  margin-bottom: 8px;
+}
+
 .sp-now pre {
   max-height: 200px;
-  margin: 8px 0;
   overflow: auto;
 }
 
@@ -640,13 +666,38 @@
   margin-bottom: 14px;
 }
 
-.sp-titles i {
-  margin: 0 3px;
+.sp-titles > span {
+  display: inline-flex;
+  max-width: 100%;
+  margin-inline-end: 3px;
+}
+
+/* The whole title stands over its part. */
+.sp-titles .sp-go {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sp-titles > span > i {
+  margin-inline-start: 6px;
   color: var(--sp-faint);
 }
 
-.sp-goes {
-  display: none;
+/*
+ * Beside the facts the answer goes on where it stood. For those who hear the page it comes after them
+ * in every window, and without a title it would be heard as a part of the record.
+ */
+@media (min-width: 900px) {
+  .sp-goes {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
 .sp-part {
@@ -661,19 +712,19 @@
   margin-top: 8px;
 }
 
-.sp-part h3 {
+.sp-part :is(h3, h4) {
   margin-top: 20px;
 }
 
-:is(.sp-who:not(.sp-goes), .sp-titles) + .sp-part h3 {
+:is(.sp-who:not(.sp-goes), .sp-titles) + .sp-part :is(h3, h4) {
   margin-top: 0;
 }
 
-.sp-part h3 + p {
+.sp-part :is(h3, h4) + p {
   margin-top: 2px;
 }
 
-.sp-part h3 + .sp-point {
+.sp-part :is(h3, h4) + :is(ul, ol) > :first-child > .sp-point {
   margin-top: 4px;
 }
 
@@ -681,8 +732,16 @@
   position: relative;
 }
 
-.sp-point.is-deep {
+.sp-point.is-1 {
   margin-inline-start: 20px;
+}
+
+.sp-point.is-2 {
+  margin-inline-start: 40px;
+}
+
+.sp-point.is-3 {
+  margin-inline-start: 60px;
 }
 
 .sp-mark {
@@ -790,11 +849,11 @@
 }
 
 .sp-heard .sp-part:first-child,
-.sp-heard .sp-part h3 {
+.sp-heard .sp-part :is(h3, h4) {
   margin-top: 0;
 }
 
-.sp-heard .sp-part h3 {
+.sp-heard .sp-part :is(h3, h4) {
   font-weight: 400;
 }
 
@@ -817,7 +876,7 @@
   border-radius: 10px;
 }
 
-.sp-facts > .sp-recorded {
+.sp-facts {
   padding: 14px 20px 16px;
 }
 
@@ -988,12 +1047,6 @@
   font-weight: 400;
 }
 
-:is(.sp-facts .is-down, .sp-who .sp-go)::after {
-  color: var(--sp-faint);
-  font-weight: 400;
-  content: "\a0↓";
-}
-
 /* Changed lines that stand in the words. */
 .sp-piece {
   margin-top: 8px;
@@ -1069,6 +1122,13 @@
   }
 }
 
+/* A phone has no keys. */
+@media (max-width: 899px) and (hover: none) {
+  .sp-menu :is(kbd, [role="menuitemcheckbox"]) {
+    display: none;
+  }
+}
+
 /*
  * On a phone the record stands right after the first words of the answer. What can be pressed is 36
  * pixels high. In running text the pressed area reaches a little into the lines above and below.
@@ -1093,9 +1153,6 @@
 
   .sp-facts {
     margin: 16px -8px 0;
-  }
-
-  .sp-facts > .sp-recorded {
     padding: 12px 16px 14px;
   }
 
@@ -1107,12 +1164,13 @@
     margin-top: 20px;
   }
 
-  .sp-goes {
-    display: block;
+  .sp-fresh {
+    align-self: center;
+    margin: -8px 0 -32px;
   }
 
   .sp-goes + .sp-part,
-  .sp-goes + .sp-part h3 {
+  .sp-goes + .sp-part :is(h3, h4) {
     margin-top: 0;
   }
 
@@ -1184,9 +1242,14 @@
   }
 
   .sp-facts .sp-go,
-  .sp-names a,
   .sp-who .sp-go {
     padding: 9px 0;
+  }
+
+  .sp-names :is(a, .sp-go),
+  :is(.sp-piece-head, .sp-step .sp-note) .sp-go {
+    padding: 8px 0;
+    line-height: 20px;
   }
 
   .sp-facts :is(dl, .sp-note, .sp-cmd) .sp-go,
@@ -1199,7 +1262,6 @@
   }
 
   .sp-facts dl > div {
-    align-items: baseline;
     padding: 4px 0;
   }
 
@@ -1228,5 +1290,42 @@
   .sp-piece {
     margin-right: -8px;
     margin-left: -8px;
+  }
+}
+
+/*
+ * Where the system gives the colours it takes away the shadows and the grounds, and with them each edge
+ * and each point that they drew. Edges are lines there.
+ */
+@media (forced-colors: active) {
+  .sp-notice,
+  .sp :is(.sp-recorded, .sp-piece, .sp-report, .sp-fact, .sp-btn, .sp-skip, .sp-menu, kbd),
+  .sp :is(.sp-find input, .sp-byhand textarea, .sp-more-of > .sp-byhand) {
+    border: 1px solid;
+  }
+
+  .sp :is(.sp-lost, .sp-list .sp-row) {
+    border-top: 1px solid;
+  }
+
+  .sp .sp-bar {
+    border-bottom: 1px solid;
+  }
+
+  .sp .sp-beside {
+    border-right: 1px solid;
+  }
+
+  .sp .sp-row > a[aria-current] {
+    padding: 5px 6px 6px;
+    border: 2px solid Highlight;
+  }
+
+  .sp :is(.sp-mark:empty, .sp-lanes li, .sp-chain li)::before {
+    background: CanvasText;
+  }
+
+  .sp .sp-lanes .is-off li::before {
+    background: GrayText;
   }
 }

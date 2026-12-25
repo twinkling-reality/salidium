@@ -9,6 +9,7 @@ import { renderBriefReport } from '../../packages/cli/src/render.ts';
 import { pageOf, toldIn, wordsIn } from '../../packages/core/src/facts/index.ts';
 import {
   applyEvent,
+  buildSessionStarterQuestions,
   composeCanvasSpec,
   computeSessionDelta,
   createInitialState,
@@ -36,32 +37,7 @@ import type {
   SessionSummary,
   StoredEvent,
 } from '../../packages/protocol/src/index.ts';
-import {
-  buildAskFollowUpPrompt,
-  buildFixIssuesPrompt,
-  buildSessionHandoffPrompt,
-  buildSessionMarkdownSummary,
-  hasSessionOpenIssues,
-} from '../../packages/ui/src/lib/agentPrompts.ts';
-import {
-  checkResult,
-  fileVerificationBadge,
-  noteUnderResult,
-  stillFailing,
-} from '../../packages/ui/src/lib/outcome.ts';
 import { recordFacts } from '../../packages/ui/src/lib/recordFacts.ts';
-import {
-  partitionFiles,
-  resolveSessionTrust,
-  resolveSidebarTitle,
-  summarizeVerificationTruth,
-  uncoveredReason,
-} from '../../packages/ui/src/lib/sessionHygiene.ts';
-import {
-  answerSessionQuery,
-  getSessionStarterQuestions,
-} from '../../packages/ui/src/lib/sessionQuery.ts';
-import { pageText } from '../../packages/ui/src/testing/pageText.tsx';
 import { CWD } from './session.ts';
 
 /*
@@ -204,7 +180,7 @@ const verdictText = ({ headline, because }: { headline: string; because?: string
 const field = (name: string, files: readonly { path: string }[]) =>
   `${name}: ${files.map((file) => file.path).join(', ') || 'none'}.`;
 
-/** With `slow`, also the page and the tools for agents, which take longer than all the others. */
+/** With `slow`, also the tools for agents, which take longer than all the others. */
 export async function surfaces(events: readonly StoredEvent[], slow = true): Promise<Surfaces> {
   const { state, history } = fold(events);
   const now = Date.parse(events.at(-1)?.ts ?? '') + 1000;
@@ -292,42 +268,8 @@ export async function surfaces(events: readonly StoredEvent[], slow = true): Pro
   say('explainer', JSON.stringify(JSON.parse(buildEvidence(state)).checks));
   say('freshness', computeSessionFreshness(state, [], { now }).summary);
 
-  // The interface.
-  const { repoFiles } = partitionFiles(changes.files, CWD);
-  const truth = summarizeVerificationTruth(view, repoFiles);
-  say(
-    'page.truth',
-    `${truth.headline}. ${truth.sentence}`,
-    uncoveredReason(view, truth.repoUnverified),
-    stillFailing(view),
-    // The page lists every file beside it, and this one without a mark.
-    ...changes.files.filter((file) => file.aside).map((file) => file.path),
-  );
-  const trust = resolveSessionTrust(summary, now);
-  const { filesAtLeast, filesChanged } = summary.counts;
-  if (filesChanged > 0)
-    say('list', `${filesAtLeast ? 'At least ' : ''}${filesChanged} files changed`);
-  say(
-    'list.row',
-    `List: ${trust.label}`,
-    trust.warningSummary,
-    // The title of a session that has none, beside others of its project.
-    resolveSidebarTitle({ ...summary, title: undefined }, false, { insideProjectGroup: true })
-      .title,
-  );
-  for (const file of repoFiles)
-    say('page.badge', `${file.path}: ${fileVerificationBadge(file).title ?? ''}`);
-  for (const run of verified.runs)
-    say('page.run', run.label, checkResult(run), noteUnderResult(run));
-  const prompt = { sessionId: state.sessionId, title: 'Shop', cwd: CWD, view };
-  say('prompt.handoff', buildSessionHandoffPrompt(prompt));
-  say('prompt.summary', buildSessionMarkdownSummary(prompt));
-  if (hasSessionOpenIssues(view, null, CWD)) say('prompt.fix', buildFixIssuesPrompt(prompt));
-  if (slow) {
-    for (const [part, text] of Object.entries(pageText(view, CWD, history)))
-      say(`page.${part}`, text);
-    said.push(...(await toldToAgents(events, summary)));
-  }
+  if (slow) said.push(...(await toldToAgents(events, summary)));
+  // The raw record.
   for (const event of events)
     if (event.kind === 'tool.completed')
       say(
@@ -338,20 +280,13 @@ export async function surfaces(events: readonly StoredEvent[], slow = true): Pro
       );
 
   // Questions.
-  const starters = getSessionStarterQuestions(view, repoFiles);
+  const starters = buildSessionStarterQuestions(view, { files: changes.files });
   for (const starter of starters) say('starter', starter.label);
   for (const ask of [...QUESTIONS, ...starters.map((starter) => starter.query)]) {
-    const core = querySession(ask, view, { cwd: CWD });
-    const page = answerSessionQuery(ask, view, repoFiles, truth, CWD);
-    const details = core.evidence.map((one) => [one.label, one.detail].filter(Boolean).join(': '));
-    say(`answer.${core.intent}`, core.summary, core.detail);
-    if (page.summary !== core.summary) say(`page.answer.${core.intent}`, page.summary);
-    for (const detail of details) say(`answer.evidence.${core.intent}`, detail);
-    if (ask === QUESTIONS[0])
-      say(
-        'prompt.ask',
-        buildAskFollowUpPrompt({ ...prompt, question: ask, deterministicSummary: page.summary }),
-      );
+    const { intent, summary, detail, evidence } = querySession(ask, view, { cwd: CWD });
+    say(`answer.${intent}`, summary, detail);
+    for (const one of evidence)
+      say(`answer.evidence.${intent}`, [one.label, one.detail].filter(Boolean).join(': '));
   }
 
   // Rule: the report for other programs names a document as unchecked too, so it is not here.
@@ -377,12 +312,6 @@ export async function surfaces(events: readonly StoredEvent[], slow = true): Pro
         where: 'ask.packet',
         changed: packet.session.filesChanged,
         unchecked: packet.session.unverifiedFiles,
-      },
-      {
-        where: 'page.truth',
-        judged: truth.repoTotal,
-        checked: truth.repoVerified,
-        unchecked: truth.repoUnverified,
       },
       { where: 'check-session', unchecked: drift.unverifiedFiles.length },
     ],

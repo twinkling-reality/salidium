@@ -1,12 +1,5 @@
 import { useEffect, useState } from 'react';
 import {
-  type CanvasStyleConfig,
-  type ConnectorCurveStyle,
-  hasCustomCanvasLayout,
-  hasCustomCanvasPalette,
-  type SectionMarkerStyle,
-} from '../lib/visualPresets.ts';
-import {
   type AccentColor,
   type ColorExpression,
   type InterfaceDensity,
@@ -18,7 +11,8 @@ import { isDefaultAppearance } from '../store/storagePreferences.ts';
 import { FileLangMark, FileNameLabel } from './FileLangMark.tsx';
 import { Icon, type IconName } from './Icon.tsx';
 
-function useResolvedPolarity(theme: Theme): 'light' | 'dark' {
+/** Light or dark as it is now, also while it follows the system. */
+export function useResolvedPolarity(theme: Theme): 'light' | 'dark' {
   const [osDark, setOsDark] = useState<boolean>(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
     return window.matchMedia('(prefers-color-scheme: dark)').matches;
@@ -230,15 +224,6 @@ const DENSITIES: ReadonlyArray<{ value: InterfaceDensity; label: string; note: s
   },
 ];
 
-const CANVAS_SECTIONS: ReadonlyArray<readonly [keyof CanvasStyleConfig['sections'], string]> = [
-  ['briefLead', 'Executive brief'],
-  ['agentAndTools', 'Agent and tools'],
-  ['editedFilesSummary', 'Edited files card'],
-  ['checksAndReview', 'Checks and review'],
-  ['codeMap', 'Code map'],
-  ['coverageMeter', 'Coverage bar'],
-];
-
 function handleRadioKeyDown<T extends string>(
   event: React.KeyboardEvent,
   items: ReadonlyArray<{ value: T }>,
@@ -261,13 +246,7 @@ function handleRadioKeyDown<T extends string>(
   if (next) onSelect(next.value);
 }
 
-export function AppearanceSettings({
-  canInspectCanvas,
-  onOpenCanvasInspector,
-}: {
-  canInspectCanvas: boolean;
-  onOpenCanvasInspector: () => void;
-}) {
+export function AppearanceSettings() {
   const theme = useAppStore((s) => s.theme);
   const setTheme = useAppStore((s) => s.setTheme);
   const appearance = useAppStore((s) => s.appearance);
@@ -275,9 +254,6 @@ export function AppearanceSettings({
   const singleKeys = useAppStore((s) => s.singleKeyShortcuts);
   const setSingleKeys = useAppStore((s) => s.setSingleKeyShortcuts);
   const resetAppearance = useAppStore((s) => s.resetAppearance);
-  const canvasStyleConfig = useAppStore((s) => s.canvasStyleConfig);
-  const updateCanvasStyleConfig = useAppStore((s) => s.updateCanvasStyleConfig);
-  const resetCanvasPaletteConfig = useAppStore((s) => s.resetCanvasPaletteConfig);
 
   const polarity = useResolvedPolarity(theme);
   const systemMoreContrast = useSystemMoreContrast();
@@ -307,19 +283,7 @@ export function AppearanceSettings({
       note: 'Balanced studio rhythm for scanning lists and reading session briefs.',
     } as const);
 
-  const customPalette = hasCustomCanvasPalette(canvasStyleConfig);
-  const customLayout = hasCustomCanvasLayout(canvasStyleConfig);
-  const canReset =
-    theme !== 'system' || !isDefaultAppearance(appearance) || customPalette || customLayout;
-
-  const toggleSection = (key: keyof CanvasStyleConfig['sections']) => {
-    updateCanvasStyleConfig({
-      sections: {
-        ...canvasStyleConfig.sections,
-        [key]: !canvasStyleConfig.sections[key],
-      },
-    });
-  };
+  const canReset = theme !== 'system' || !isDefaultAppearance(appearance);
 
   return (
     <div className="appearance-body scroll-fade" data-testid="appearance-settings">
@@ -616,7 +580,7 @@ export function AppearanceSettings({
             </span>
             <span className="appearance-contrast-sub">
               {singleKeys
-                ? 'Keys such as H, F and 1 to 4 act on their own.'
+                ? 'Keys such as J, K and E act on their own.'
                 : 'Only shortcuts with Cmd or Ctrl act.'}
             </span>
           </div>
@@ -631,121 +595,6 @@ export function AppearanceSettings({
             <span className="appearance-switch-thumb" aria-hidden="true" />
           </button>
         </div>
-      </section>
-
-      {/* Section 7: Canvas layout (structural controls + decoupled advanced inspector) */}
-      <section className="appearance-section">
-        <details className="ops-disclosure appearance-disclosure">
-          <summary>
-            <span>Canvas layout</span>
-            <span className="appearance-meta">
-              {customPalette || customLayout ? 'Customized' : 'Default'}
-            </span>
-          </summary>
-          <div className="appearance-disclosure-body">
-            {customPalette && (
-              <div className="appearance-canvas-banner" role="status">
-                <span>Custom canvas colors are overriding the active theme.</span>
-                <button
-                  type="button"
-                  className="ops-btn is-compact"
-                  onClick={resetCanvasPaletteConfig}
-                >
-                  Use theme colors
-                </button>
-              </div>
-            )}
-
-            <div className="appearance-sub-group">
-              <span className="appearance-sub-label">Overview sections</span>
-              <div className="appearance-pill-wrap">
-                {CANVAS_SECTIONS.map(([key, label]) => {
-                  const active = canvasStyleConfig.sections[key];
-                  return (
-                    <button
-                      key={key}
-                      type="button"
-                      className={`canvas-pill ${active ? 'is-on' : ''}`}
-                      aria-pressed={active}
-                      onClick={() => toggleSection(key)}
-                    >
-                      {label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="appearance-sub-group">
-              <span className="appearance-sub-label">Connector curve</span>
-              <div className="appearance-seg">
-                {(
-                  [
-                    ['bezier', 'Bezier'],
-                    ['step', 'Step'],
-                    ['straight', 'Straight'],
-                  ] as ReadonlyArray<readonly [ConnectorCurveStyle, string]>
-                ).map(([value, label]) => {
-                  const active = canvasStyleConfig.connectorStyle === value;
-                  return (
-                    <button
-                      key={value}
-                      type="button"
-                      className={`appearance-seg-btn ${active ? 'is-on' : ''}`}
-                      aria-pressed={active}
-                      onClick={() => updateCanvasStyleConfig({ connectorStyle: value })}
-                    >
-                      {label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="appearance-sub-group">
-              <span className="appearance-sub-label">Section index</span>
-              <div className="appearance-seg">
-                {(
-                  [
-                    ['none', 'None'],
-                    ['square', 'Square'],
-                    ['number', 'Number'],
-                  ] as ReadonlyArray<readonly [SectionMarkerStyle, string]>
-                ).map(([value, label]) => {
-                  const active = canvasStyleConfig.sectionMarker === value;
-                  return (
-                    <button
-                      key={value}
-                      type="button"
-                      className={`appearance-seg-btn ${active ? 'is-on' : ''}`}
-                      aria-pressed={active}
-                      onClick={() => updateCanvasStyleConfig({ sectionMarker: value })}
-                    >
-                      {label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="appearance-advanced-row">
-              <button
-                type="button"
-                className="ops-btn is-compact"
-                disabled={!canInspectCanvas}
-                onClick={onOpenCanvasInspector}
-              >
-                <Icon name="sliders" />
-                <span>Advanced overrides</span>
-              </button>
-              {!canInspectCanvas && (
-                <span className="appearance-note">
-                  Open a session to edit per-canvas overrides.
-                </span>
-              )}
-            </div>
-          </div>
-        </details>
       </section>
 
       <footer className="appearance-foot">

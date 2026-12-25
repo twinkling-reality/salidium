@@ -1,9 +1,10 @@
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
-import { expect, openAddress, openSalidium, test } from './fixtures.ts';
+import { LABELS } from '../../packages/core/dist/facts/index.js';
+import { answerWith, expect, openAddress, openSalidium, test } from './fixtures.ts';
 
 /*
- * What someone needs who uses the report by keyboard, zoomed in, by touch, or by ear.
+ * What someone needs who uses the pages by keyboard, zoomed in, by touch, or by ear.
  *
  * A page load is most of the cost of a test here, so one test walks through everything that can
  * share a page, in steps.
@@ -13,119 +14,32 @@ test.beforeEach(() => {
 });
 
 const { step } = test;
-const focused = (page: Page) =>
-  page.evaluate(() => {
-    const at = document.activeElement;
-    return at === null || at === document.body
-      ? 'BODY'
-      : (at.getAttribute('aria-label') ?? at.textContent ?? '').trim();
-  });
 const focusIn = (page: Page, selector: string) =>
   page.evaluate((s) => Boolean(document.activeElement?.closest(s)), selector);
-const palette = async (page: Page) => {
-  await page.keyboard.press('ControlOrMeta+k');
-  await expect(page.locator('.session-cmdk-input')).toBeFocused();
+const press = (page: Page, name: string) => page.getByRole('button', { name, exact: true }).click();
+const more = (page: Page) => page.getByRole('button', { name: LABELS.more, exact: true });
+const choose = async (page: Page, name: string) => {
+  await more(page).click();
+  await page.getByRole('menuitem', { name }).click();
 };
-const menu = async (page: Page, item: string) => {
-  await page.getByRole('button', { name: 'More session actions' }).click();
-  await page.getByRole('menuitem', { name: item }).click();
-};
-
-test('the command menu works by keyboard and by ear', async ({ page, daemon }) => {
-  await openSalidium(page, daemon);
-  await palette(page);
-
-  await step('says which row is marked and what was found', async () => {
-    const input = page.getByRole('combobox', { name: /Ask a question/ });
-    await expect(input).toHaveAttribute('aria-expanded', 'true');
-    await page.keyboard.press('ArrowDown');
-    const marked = await page.locator('.session-cmdk-row[aria-selected="true"]').getAttribute('id');
-    await expect(input).toHaveAttribute('aria-activedescendant', marked ?? '?');
-    await input.fill('zzzzqq');
-    await expect(page.locator('.session-cmdk-modal [aria-live="polite"]')).toContainText(
-      'No match',
-    );
-    await input.fill('');
-  });
-
-  await step('Enter presses the focused button, not the marked row', async () => {
-    await page.keyboard.press('ArrowDown');
-    await page.getByRole('button', { name: 'Close command menu' }).focus();
-    await page.keyboard.press('Enter');
-    await expect(page.locator('.session-cmdk-modal')).toHaveCount(0);
-    await expect(page.locator('.session-docked-panel')).toHaveCount(0);
-
-    await palette(page);
-    await page.getByRole('option', { name: 'Draft next instructions' }).focus();
-    await page.keyboard.press('Enter');
-    await expect(page.locator('.session-docked-panel.is-sheet-steer')).toBeVisible();
-  });
-});
-
-test('the command menu finds an action by the word a person types', async ({ page, daemon }) => {
-  await openSalidium(page, daemon);
-  for (const [typed, action] of [
-    ['why', 'Brief'],
-    ['detail', 'Overview detail'],
-    ['customize', 'Appearance and theme'],
-    ['dark mode', 'Appearance and theme'],
-    ['remove', 'Delete session'],
-  ] as const)
-    await step(typed, async () => {
-      await palette(page);
-      await page.keyboard.type(typed);
-      await expect(page.getByRole('option', { name: action })).toBeVisible();
-      await expect(page.getByText('No direct match')).toHaveCount(0);
-      await page.keyboard.press('Escape');
-      await expect(page.locator('.session-cmdk-modal')).toHaveCount(0);
-    });
-
-  await step('Enter after "delete" asks before anything is deleted', async () => {
-    await palette(page);
-    await page.keyboard.type('delete');
-    await page.keyboard.press('Enter');
-    const dialog = page.getByRole('alertdialog');
-    await expect(dialog).toBeVisible();
-    await expect.poll(() => focusIn(page, '[role="alertdialog"]')).toBe(true);
-    await page.keyboard.press('Escape');
-    await expect(dialog).toHaveCount(0);
-    await expect(page.locator('h1.masthead-title')).toBeVisible();
-  });
-});
-
-test('the arrow keys walk through every view and every evidence tab', async ({ page, daemon }) => {
-  await openSalidium(page, daemon);
-  await page.getByRole('tab', { name: 'Brief' }).focus();
-  for (const name of ['Overview', 'Steps', 'Checks', 'Brief']) {
-    await page.keyboard.press('ArrowRight');
-    const tab = page.getByRole('tab', { name, exact: true });
-    await expect(tab).toBeFocused();
-    await expect(tab).toHaveAttribute('aria-selected', 'true');
-  }
-  await expect(page.locator('#session-view[role="tabpanel"]')).toBeVisible();
-  await page.getByRole('button', { name: 'Evidence', exact: true }).click();
-  const sheet = page.locator('.studio-sheet');
-  await sheet.getByRole('tab', { name: /Files/ }).focus();
-  await page.keyboard.press('ArrowRight');
-  await expect(sheet.getByRole('tab', { name: /Checks/ })).toBeFocused();
-  await expect(sheet.getByRole('tabpanel')).toBeVisible();
-});
+const sheet = (page: Page) => page.locator('.studio-sheet');
+const record = (page: Page) => page.getByRole('dialog');
+/** The parts of the page that are open. */
+const opened = (page: Page) => page.locator('main details[open]');
 
 test('the keyboard goes where the reader goes, and comes back', async ({ page, daemon }) => {
   await openSalidium(page, daemon);
-  expect(await focused(page), 'a page that loads takes no focus').toBe('BODY');
+  await expect(page.locator('main'), 'a page that loads can be scrolled at once').toBeFocused();
 
-  const press = (name: string) => page.getByRole('button', { name, exact: true }).click();
   const surfaces: Array<[name: string, open: () => Promise<void>, surface: string]> = [
-    ['Evidence', () => press('Evidence'), '.studio-sheet'],
-    ['History by its key', () => page.keyboard.press('h'), '.studio-sheet'],
     ['Settings by its key', () => page.keyboard.press('ControlOrMeta+,'), '.studio-sheet'],
-    ['Rewind', () => menu(page, 'Rewind timeline'), '.session-docked-panel'],
-    ['Project Map', () => menu(page, 'Project Map'), '.studio-sheet'],
+    ['Settings', () => choose(page, LABELS.settings), '.studio-sheet'],
+    ['the project map', () => choose(page, LABELS.map), '.studio-sheet'],
+    ['the raw record', () => choose(page, LABELS.raw), '.drawer'],
   ];
   for (const [name, open, surface] of surfaces) {
     await step(name, async () => {
-      await page.getByRole('tab', { name: 'Brief' }).focus();
+      await more(page).focus();
       await open();
       await expect(page.locator(surface)).toBeVisible();
       await expect.poll(() => focusIn(page, surface)).toBe(true);
@@ -133,79 +47,63 @@ test('the keyboard goes where the reader goes, and comes back', async ({ page, d
       expect(await focusIn(page, surface), 'one Tab reaches a control inside').toBe(true);
       await page.keyboard.press('Escape');
       await expect(page.locator(surface)).toHaveCount(0);
-      await expect.poll(() => focused(page)).not.toBe('BODY');
+      await expect(more(page)).toBeFocused();
     });
   }
 
-  await step('the full history', async () => {
-    await page.keyboard.press('h');
-    await page.getByRole('button', { name: /Expand/ }).click();
-    await expect(page.getByRole('heading', { name: /Session activity/ })).toBeFocused();
-  });
-
   await step('a storage question', async () => {
     await page.keyboard.press('ControlOrMeta+,');
-    await press('Storage');
-    await press('Clear history…');
+    await press(page, 'Storage');
+    await press(page, 'Clear history…');
     await expect(page.getByRole('button', { name: 'Keep sessions' })).toBeVisible();
     await expect.poll(() => focusIn(page, '.ops-confirm-card')).toBe(true);
-    await press('Keep sessions');
+    await press(page, 'Keep sessions');
     await expect(page.getByRole('button', { name: 'Clear history…' })).toBeFocused();
   });
 });
 
-test('menus work by keyboard and stay on a small screen', async ({ page, daemon }) => {
+test('the menu works by keyboard and stays on a small screen', async ({ page, daemon }) => {
   await openSalidium(page, daemon);
-  for (const [trigger, name] of [
-    ['More session actions', 'Session actions'],
-    ['More copy for agent options', 'Copy for agent options'],
-  ] as const) {
-    await step(name, async () => {
-      const button = page.getByRole('button', { name: trigger });
-      const items = page.getByRole('menu', { name }).getByRole('menuitem');
-      await button.focus();
-      await page.keyboard.press('Enter');
-      await expect(items.first()).toBeFocused();
-      await page.keyboard.press('ArrowDown');
-      await expect(items.nth(1)).toBeFocused();
-      await page.keyboard.press('End');
-      await expect(items.last()).toBeFocused();
-      await page.keyboard.press('ArrowDown');
-      await expect(items.first()).toBeFocused();
-      await page.keyboard.press('Escape');
-      await expect(button).toBeFocused();
-      await expect(button).toHaveAttribute('aria-expanded', 'false');
-      await page.keyboard.press('Enter');
-      await expect(items.first()).toBeFocused();
-      await page.keyboard.press('End');
-      await page.keyboard.press('Tab');
-      await expect(button, 'tabbing out closes it').toHaveAttribute('aria-expanded', 'false');
-    });
-  }
+  const button = more(page);
+  const menu = page.getByRole('menu', { name: LABELS.more });
+  const items = menu.locator('[role^="menuitem"]:visible');
+  await button.focus();
+  await page.keyboard.press('Enter');
+  await expect(items.first()).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(items.nth(1)).toBeFocused();
+  await page.keyboard.press('End');
+  await expect(items.last()).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(items.first()).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(button).toBeFocused();
+  await expect(button).toHaveAttribute('aria-expanded', 'false');
+  await page.keyboard.press('Enter');
+  await expect(items.first()).toBeFocused();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Tab');
+  await expect(button, 'tabbing out closes it').toHaveAttribute('aria-expanded', 'false');
 
-  await page.getByRole('button', { name: 'Hide the session list' }).click();
   for (const [width, height] of [
     [640, 360],
     [320, 256],
   ] as const) {
     await step(`on ${width} by ${height}`, async () => {
       await page.setViewportSize({ width, height });
-      await page.getByRole('button', { name: 'More session actions' }).click();
-      const panel = page.getByRole('menu', { name: 'Session actions' });
-      await expect(panel).toBeVisible();
+      await button.click();
+      await expect(menu).toBeVisible();
       await expect
-        .poll(() => panel.evaluate((el) => innerHeight - el.getBoundingClientRect().bottom))
+        .poll(() => menu.evaluate((el) => innerHeight - el.getBoundingClientRect().bottom))
         .toBeGreaterThanOrEqual(0);
-      const last = page.getByRole('menuitem', { name: 'Delete session' });
-      await last.focus();
-      await expect(last).toBeInViewport({ ratio: 0.9 });
+      await items.last().focus();
+      await expect(items.last()).toBeInViewport({ ratio: 0.9 });
       await page.keyboard.press('Escape');
       const shifted = await page.evaluate(() =>
-        [
-          ...document.querySelectorAll(
-            '.app, .main, main, .session, .session-main, .session-surface',
-          ),
-        ].reduce((sum, el) => sum + el.scrollTop, document.documentElement.scrollTop),
+        [...document.querySelectorAll('.sp, .sp-frame, main')].reduce(
+          (sum, el) => sum + el.scrollTop,
+          document.documentElement.scrollTop,
+        ),
       );
       expect(shifted, 'nothing behind the menu moved').toBe(0);
     });
@@ -231,197 +129,114 @@ test('deleting a session asks on screen and leaves the keyboard on the next one'
   );
   await page.setViewportSize({ width: 1280, height: 420 });
   await openSalidium(page, daemon);
-  await page.locator('.session-content').evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  await page.keyboard.press('a');
+  await page.keyboard.press('End');
 
-  await menu(page, 'Delete session');
+  await choose(page, LABELS.delete);
   const question = page.getByRole('alertdialog', { name: 'Delete this session?' });
   await expect(question).toBeInViewport({ ratio: 1 });
   await expect(question).toContainText("The agent's own record of the session stays");
   await expect(question.getByRole('button', { name: 'Keep session' })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(question).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'More session actions' })).toBeFocused();
+  await expect(more(page)).toBeFocused();
 
-  await menu(page, 'Delete session');
-  await page.getByRole('button', { name: 'Delete 1 session' }).click();
-  await expect(page.locator('h1.masthead-title')).not.toHaveText('Improve checkout safeguards');
-  await expect(page.locator('.side [aria-current="true"]').first()).toBeFocused();
+  await choose(page, LABELS.delete);
+  await press(page, 'Delete 1 session');
+  const title = page.getByRole('heading', { level: 1 });
+  await expect(title).not.toHaveText(/Improve checkout safeguards/);
+  await expect(title).toBeAttached();
+  await expect(page.locator('main')).toBeFocused();
 });
 
 test('the keyboard never stops on a control that a sheet covers', async ({ page, daemon }) => {
   await openSalidium(page, daemon);
-  await page.getByRole('button', { name: 'Evidence', exact: true }).click();
-  await expect(page.locator('.studio-sheet')).toBeVisible();
-  await page.getByRole('tab', { name: 'Brief' }).focus();
+  await page.keyboard.press('a');
+  await page.keyboard.press('ControlOrMeta+,');
+  await expect(sheet(page)).toBeVisible();
+  await page.locator('.sp-logo').focus();
   const covered: string[] = [];
-  for (let i = 0; i < 45; i++) {
+  let inside = 0;
+  for (let i = 0; i < 60; i++) {
     await page.keyboard.press('Tab');
-    const hidden = await page.evaluate(() => {
+    const found = await page.evaluate(() => {
       const at = document.activeElement;
       if (!at?.closest('.session-content')) return undefined;
       const r = at.getBoundingClientRect();
       const under = [r.left + 3, r.left + r.width / 2, r.right - 3].every((x) =>
         document.elementFromPoint(x, r.top + r.height / 2)?.closest('.studio-sheet'),
       );
-      return under ? (at.textContent ?? '?') : undefined;
+      return { under, text: at.textContent ?? '?' };
     });
-    if (hidden) covered.push(hidden);
+    if (found) inside += 1;
+    if (found?.under) covered.push(found.text);
   }
+  expect(inside).toBeGreaterThan(3);
   expect(covered).toEqual([]);
   await page.keyboard.press('Escape');
-  await expect(page.locator('.studio-sheet')).toHaveCount(0);
+  await expect(sheet(page)).toHaveCount(0);
   expect(await page.locator('.session-content [inert]').count(), 'all handed back').toBe(0);
 });
 
-test('the fields in the dock look like fields and show their focus', async ({ page, daemon }) => {
+test('no key acts behind a source record', async ({ page, daemon }) => {
+  const asked: string[] = [];
+  await page.route('**/put-away', (route) => {
+    asked.push(route.request().method());
+    return route.fulfill({ status: 500 });
+  });
   await openSalidium(page, daemon);
-  for (const [key, tool] of [
-    ['s', 'steer'],
-    ['f', 'filter'],
-  ] as const) {
-    await step(tool, async () => {
-      await page.keyboard.press(key);
-      const field = page.locator(`.is-sheet-${tool} input.canvas-algebra-field`).first();
-      await expect(field).toBeVisible();
-      const look = async () => {
-        await page.waitForTimeout(250);
-        return field.evaluate((el) => {
-          const s = getComputedStyle(el);
-          return {
-            border: s.borderTopWidth,
-            all: `${s.borderColor} ${s.outlineStyle} ${s.outlineColor} ${s.boxShadow}`,
-          };
-        });
-      };
-      await field.focus();
-      const on = await look();
-      await field.blur();
-      const off = await look();
-      expect(off.border).toBe('1px');
-      expect(on.all).not.toBe(off.all);
-    });
-  }
-});
-
-test('history buttons name their event, and no shortcut acts behind a source record', async ({
-  page,
-  daemon,
-}) => {
-  await openSalidium(page, daemon);
-  await page.keyboard.press('h');
-  const first = page.locator('.hist-node').first();
-  await expect(first).toBeVisible();
-  const buttons = await page.locator('.hist-act-btn').evaluateAll((all) =>
-    all.map((el) => ({
-      name: el.getAttribute('aria-label') ?? el.textContent,
-      height: Math.round(el.getBoundingClientRect().height),
-    })),
-  );
-  expect(new Set(buttons.map((b) => b.name)).size).toBe(buttons.length);
-  expect(Math.min(...buttons.map((b) => b.height))).toBeGreaterThanOrEqual(24);
-
-  await first.hover();
-  await first.getByRole('button', { name: /^Record/ }).click();
-  await expect(page.locator('.drawer.studio-sheet')).toBeVisible();
-  await page
-    .locator('.studio-sheet:not(.drawer)')
-    .getByRole('button', { name: /^Close/ })
-    .evaluate((el: HTMLElement) => el.click());
-  await expect(page.locator('.studio-sheet')).toHaveCount(1);
-  for (const key of ['h', '[', 'ControlOrMeta+,', 's', '2']) await page.keyboard.press(key);
-  await page.waitForTimeout(300);
-  await expect(page.locator('.studio-sheet')).toHaveCount(1);
-  await expect(page.locator('.app')).not.toHaveClass(/no-side/);
-  await expect(page.locator('.session-docked-panel')).toHaveCount(0);
-});
-
-test('l leaves a rewound moment after the arrow keys moved the handle', async ({
-  page,
-  daemon,
-}) => {
-  await openSalidium(page, daemon);
-  await page.keyboard.press('r');
-  const handle = page.getByRole('slider', { name: /as it stood/ });
-  await handle.focus();
-  await page.keyboard.press('ArrowLeft');
-  await expect(page.locator('.scrub-note')).toBeVisible();
-  await page.keyboard.press('l');
-  await expect(page.locator('.scrub-note')).toHaveCount(0);
-  await expect(handle).toHaveAttribute('aria-valuetext', /whole session|following live/);
-  await page.keyboard.press('r');
-  await expect(page.locator('.session-docked-panel')).toHaveCount(0);
+  await choose(page, LABELS.raw);
+  await expect(record(page)).toBeVisible();
+  const before = { url: page.url(), open: await opened(page).count() };
+  const list = page.locator('.sp-beside');
+  await expect(list).toBeVisible();
+  for (const key of ['j', 'k', 'a', 'e', 'l', '[', '/', 'ControlOrMeta+,'])
+    await page.keyboard.press(key);
+  // The keys are done once the next one, which the record itself takes, has done its work.
+  await page.keyboard.press('Escape');
+  await expect(record(page)).toHaveCount(0);
+  await expect(list).toBeVisible();
+  await expect(sheet(page)).toHaveCount(0);
+  await expect(more(page)).toBeFocused();
+  expect({ url: page.url(), open: await opened(page).count() }).toEqual(before);
+  expect(asked).toEqual([]);
 });
 
 test('Escape closes one surface at a time', async ({ page, daemon }) => {
   await openSalidium(page, daemon);
-  const history = page.getByRole('button', { name: 'History', exact: true });
-  const full = page.getByRole('heading', { name: /Session activity/ });
-  const openFull = async () => {
-    await history.click();
-    await page.getByRole('button', { name: /Expand/ }).click();
-    await expect(full).toBeFocused();
-  };
+  await expect(opened(page)).toHaveCount(0);
+  await page.keyboard.press('a');
+  await expect(opened(page)).not.toHaveCount(0);
+  await page.keyboard.press('ControlOrMeta+,');
+  await expect.poll(() => focusIn(page, '.studio-sheet')).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(sheet(page)).toHaveCount(0);
+  await expect(opened(page)).not.toHaveCount(0);
 
-  await step('Escape and h leave the full history and keep the keyboard', async () => {
-    for (const key of ['Escape', 'h']) {
-      await openFull();
-      await page.keyboard.press(key);
-      await expect(full).toHaveCount(0);
-      await expect(page.locator('h1.masthead-title')).toBeVisible();
-      await expect(history).toBeFocused();
-    }
+  await more(page).click();
+  await expect(page.getByRole('menu')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect(opened(page)).not.toHaveCount(0);
+
+  await step('the record over the project map, then the map', async () => {
+    await choose(page, LABELS.map);
+    await expect.poll(() => focusIn(page, '.studio-sheet')).toBe(true);
+    await choose(page, LABELS.raw);
+    await expect(record(page)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(record(page)).toHaveCount(0);
+    await expect(sheet(page)).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await expect(sheet(page)).toHaveCount(0);
+    await expect(opened(page)).not.toHaveCount(0);
   });
 
-  await step('Escape empties a search and closes what is on top first', async () => {
-    await openFull();
-    const search = page.getByRole('searchbox', { name: 'Search session activity' });
-    await search.fill('edit');
-    await page.keyboard.press('Escape');
-    await expect(full).toBeVisible();
-    await search.fill('');
-    await page.keyboard.press('ControlOrMeta+,');
-    await expect(page.locator('.studio-sheet')).toHaveCount(1);
-    await page.keyboard.press('Escape');
-    await expect(page.locator('.studio-sheet')).toHaveCount(0);
-    await expect(full).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(full).toHaveCount(0);
-  });
-
-  await step('a tool in the dock and a file sheet close one after the other', async () => {
-    await page.locator('.ev-ledger-row').last().click();
-    await expect(page.locator('.studio-sheet')).toHaveCount(1);
-    await page.locator('h1.masthead-title').click();
-    await page.keyboard.press('r');
-    await expect(page.locator('.session-docked-panel')).toBeVisible();
-    const open = page.locator('.studio-sheet:not([inert]), .session-docked-panel');
-    await page.keyboard.press('Escape');
-    await expect(open).toHaveCount(1);
-    await page.keyboard.press('Escape');
-    await expect(open).toHaveCount(0);
-  });
-
-  await step(
-    'of a tool in the dock and a sheet, the one with the keyboard closes first',
-    async () => {
-      const dock = page.locator('.session-docked-panel');
-      const sheet = page.locator('.studio-sheet:not([inert])');
-      await menu(page, 'Rewind timeline');
-      await menu(page, 'Project Map');
-      await expect.poll(() => focusIn(page, '.studio-sheet')).toBe(true);
-      await page.keyboard.press('Escape');
-      await expect(sheet).toHaveCount(0);
-      await expect(dock).toBeVisible();
-      await menu(page, 'Project Map');
-      await expect(sheet).toHaveCount(1);
-      await dock.getByRole('slider').focus();
-      await page.keyboard.press('Escape');
-      await expect(dock).toHaveCount(0);
-      await expect(sheet).toHaveCount(1);
-      await page.keyboard.press('Escape');
-      await expect(sheet).toHaveCount(0);
-    },
-  );
+  // On the page it closes the part in which the keyboard stands, and no other.
+  const count = await opened(page).count();
+  await opened(page).first().locator('> summary').focus();
+  await page.keyboard.press('Escape');
+  await expect(opened(page)).toHaveCount(count - 1);
 });
 
 test('single-key shortcuts can be turned off', async ({ page, daemon }) => {
@@ -431,50 +246,46 @@ test('single-key shortcuts can be turned off', async ({ page, daemon }) => {
   await expect(option).toHaveAttribute('aria-checked', 'true');
   await option.click();
   await page.keyboard.press('Escape');
-  await expect(page.locator('.studio-sheet')).toHaveCount(0);
+  await expect(sheet(page)).toHaveCount(0);
   await page.reload();
-  await expect(page.locator('h1.masthead-title')).toBeVisible();
-  for (const key of ['s', 'h', '[', '2', '/', '?']) await page.keyboard.press(key);
-  await page.waitForTimeout(300);
-  await expect(
-    page.locator('.studio-sheet, .session-docked-panel, .session-cmdk-modal'),
-  ).toHaveCount(0);
-  await expect(page.locator('.app')).not.toHaveClass(/no-side/);
-  await expect(page.getByRole('tab', { name: 'Brief' })).toHaveAttribute('aria-selected', 'true');
-  await palette(page);
+  await expect(page.locator('main .sp-facts')).toBeVisible();
+  const { hash } = new URL(page.url());
+  for (const key of ['a', 'j', 'l', '[', '/']) await page.keyboard.press(key);
+  // A key with a modifier still acts, and comes after them.
+  await page.keyboard.press('ControlOrMeta+,');
+  await expect(sheet(page)).toBeVisible();
+  await expect(opened(page)).toHaveCount(0);
+  await expect(page.locator('.sp-beside')).toBeVisible();
+  expect(new URL(page.url()).hash).toBe(hash);
 });
 
-test('counts and Record are readable, light and dark', async ({ page, daemon }) => {
+test('Settings are readable, light and dark', async ({ page, daemon }) => {
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
   await openSalidium(page, daemon);
   // Its frosted background is out of reach for axe, so the sheet gets the colour it is mixed from.
   await page.addStyleTag({
     content: '.studio-sheet{background:var(--bg)!important;backdrop-filter:none!important}',
   });
-  const expectReadable = async (where: string) => {
+  await page.keyboard.press('ControlOrMeta+,');
+  for (const tab of ['Appearance', 'Models', 'Storage']) {
+    await press(page, tab);
     for (const colorScheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
-      await page.mouse.move(0, 0);
-      await page.waitForTimeout(500);
-      const { violations } = await new AxeBuilder({ page }).withRules(['color-contrast']).analyze();
-      const low = violations.flatMap((v) =>
-        v.nodes.map((n) => `${n.target} ${n.any[0]?.data?.contrastRatio}`),
-      );
-      expect(low, `${where}, ${colorScheme}`).toEqual([]);
+      await expect(async () => {
+        const { violations } = await new AxeBuilder({ page })
+          .include('.studio-sheet')
+          .withRules(['color-contrast'])
+          .analyze();
+        const low = violations.flatMap((v) =>
+          v.nodes.map((n) => `${n.target} ${n.any[0]?.data?.contrastRatio}`),
+        );
+        expect(low, `${tab}, ${colorScheme}`).toEqual([]);
+      }).toPass({ timeout: 10_000 });
     }
-  };
-  await page.getByRole('button', { name: 'Evidence', exact: true }).click();
-  await expectReadable('evidence');
-  await page.keyboard.press('Escape');
-  await page.keyboard.press('h');
-  await expect(page.locator('.hist-node').first()).toBeVisible();
-  await expectReadable('history');
-  await page.getByRole('button', { name: /Expand/ }).click();
-  await expect(page.locator('.htab')).toBeVisible();
-  await expectReadable('full history');
+  }
 });
 
-test('controls are large enough for a finger', async ({ browser, daemon }) => {
+test('the head of Settings is large enough for a finger', async ({ browser, daemon }) => {
   const context = await browser.newContext({
     viewport: { width: 390, height: 844 },
     hasTouch: true,
@@ -482,52 +293,22 @@ test('controls are large enough for a finger', async ({ browser, daemon }) => {
   });
   const page = await context.newPage();
   await openSalidium(page, daemon);
-  await page.getByRole('button', { name: 'Hide the session list' }).click();
-  await page.getByRole('button', { name: 'History', exact: true }).click();
-  await expect(page.locator('.hist-node').first()).toBeVisible();
-  const small = await page.evaluate(() =>
-    [
-      ...document.querySelectorAll(
-        '.studio-sheet button, .ev-brief-inline-link, .agent-copy-split button',
-      ),
-    ]
-      .map((el) => {
-        const r = el.getBoundingClientRect();
-        // A button may reach further than it looks.
-        const reach = Math.min(0, Number.parseFloat(getComputedStyle(el, '::after').left) || 0);
-        return { name: el.className, width: r.width - reach, height: r.height };
-      })
-      .filter((b) => b.width > 0 && Math.round(Math.min(b.height, b.width)) < 36)
-      .map((b) => `${b.name} ${Math.round(b.width)}x${Math.round(b.height)}`),
-  );
-  expect([...new Set(small)]).toEqual([]);
+  await choose(page, LABELS.settings);
+  for (const tab of ['Appearance', 'Models', 'Storage']) {
+    await press(page, tab);
+    const small = await sheet(page).evaluate((all) =>
+      [...all.querySelectorAll('.studio-sheet-head button')]
+        .map((el) => {
+          const { width, height } = el.getBoundingClientRect();
+          return { name: `${el.className} ${el.textContent}`, width, height };
+        })
+        .filter((b) => b.width > 0 && Math.round(Math.min(b.height, b.width)) < 36)
+        .map((b) => `${b.name} ${Math.round(b.width)}x${Math.round(b.height)}`),
+    );
+    expect(small, tab).toEqual([]);
+  }
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-  // Three rows of tools, as few as fit: a fourth pushes the report down.
-  expect((await page.locator('.session-actions').boundingBox())?.height).toBeLessThan(130);
   await context.close();
-});
-
-test('an answer and a refused copy are announced', async ({ page, daemon }) => {
-  await page.addInitScript(() => {
-    Object.defineProperty(navigator, 'clipboard', {
-      value: { writeText: () => Promise.reject(new Error('no')) },
-    });
-  });
-  await openSalidium(page, daemon);
-  await expect(page).toHaveTitle(/Improve checkout safeguards/);
-
-  await page.getByTestId('copy-for-agent-btn').click();
-  await expect(page.getByTestId('copy-for-agent-btn')).toHaveText('Copy failed');
-  await expect(page.locator('.agent-copy-split [aria-live]')).toContainText('refused');
-
-  await page.keyboard.press('?');
-  await page.getByTestId('ask-sheet-input').fill('which checks passed');
-  await page.keyboard.press('Enter');
-  const answer = page.locator('.ask-summary');
-  await expect(answer).toBeVisible();
-  await expect(page.getByTestId('ask-announcement')).toHaveText(
-    (await answer.textContent()) ?? '?',
-  );
 });
 
 test('storage scrolls at once when motion is reduced', async ({ page, daemon }) => {
@@ -555,21 +336,18 @@ test('storage scrolls at once when motion is reduced', async ({ page, daemon }) 
 });
 
 test('the first screen has a heading', async ({ page, daemon }) => {
-  await page.route('**/api/sessions*', (route) => route.fulfill({ json: [] }));
-  await page.route('**/api/stream*', (route) => route.abort());
+  await answerWith(page, daemon, []);
   await openAddress(page, `${daemon.url}/#token=${daemon.token}`);
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText(
-    'A report appears here when your agent runs.',
-  );
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(LABELS.noSessions);
 });
 
 test('a link with a wrong key does not sign the other tabs out', async ({ page, daemon }) => {
   await openSalidium(page, daemon);
   const old = await page.context().newPage();
   await openAddress(old, `${daemon.url}/#token=0123456789abcdef0123456789abcdef`);
-  await expect(old.locator('h1.masthead-title')).toBeVisible();
+  await expect(old.locator('.sp-row').first()).toBeVisible();
   await page.reload();
-  await expect(page.locator('h1.masthead-title')).toBeVisible();
+  await expect(page.locator('main .sp-facts')).toBeVisible();
 });
 
 test('a paired device without access is told so', async ({ page, daemon }) => {

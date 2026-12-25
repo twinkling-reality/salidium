@@ -12,7 +12,7 @@ import {
   test,
 } from './fixtures.ts';
 
-const { changedAfter, long, numbers, passed, requests, withheld } = examplePages;
+const { changedAfter, failed, long, numbers, passed, requests, withheld } = examplePages;
 const say = wordsIn(undefined);
 const main = (page: Page) => page.locator('main');
 const at = (page: Page, place: string) => page.locator(`[id="${place}"]`);
@@ -126,6 +126,27 @@ test('on a phone everything below that is pressed is at least 36 high', async ({
   }
 });
 
+test('the keyboard stops at a printed text that scrolls, and at no other', async ({
+  page,
+  daemon,
+}) => {
+  const lines = Array.from({ length: 80 }, (_, n) => `line ${n + 1}`).join('\n');
+  const [way] = failed.ways;
+  const [first, second] = (way?.entries ?? []).filter((one) => one.is === 'step');
+  if (!way || !first || !second) throw new Error('two steps are needed');
+  const entries = [
+    { ...first, printed: { text: lines, of: lines.length } },
+    { ...second, printed: { text: 'line 1', of: 6 } },
+  ];
+  await openPage(page, daemon, { ...failed, ways: [{ ...way, entries }] });
+  await openAll(page);
+  const texts = page.locator('.sp-out-text');
+  await expect(texts).toHaveCount(2);
+  await expect(page.getByRole('group', { name: LABELS.output, exact: true })).toHaveCount(1);
+  await expect(texts.first()).toHaveAttribute('tabindex', '0');
+  await expect(texts.last()).not.toHaveAttribute('tabindex');
+});
+
 test('what is open stays open and at its place when the page changes', async ({ page, daemon }) => {
   // Without its step a file stands in a line of its own.
   const list = long.page.files.list.slice(0, 3).map((one) => ({ ...one, step: undefined }));
@@ -206,6 +227,27 @@ test('a step says in words that it failed, was refused or did not apply', async 
     const how = say.how(entry, false);
     await expect(step(page, entry.id).locator('> summary')).toContainText(how ?? '');
   }
+});
+
+test('a line that joins steps takes the keyboard along', async ({ page, daemon }) => {
+  const [way] = passed.ways;
+  const some = way?.entries.find((one) => one.is === 'step');
+  if (!way || some?.is !== 'step') throw new Error('no step');
+  const look = (n: number): WayStep => {
+    const { commit, exit, ...plain } = some;
+    return { ...plain, id: `look-${n}`, title: `Look ${n}`, how: 'done', runs: [], files: 0 };
+  };
+  const waysTo = (n: number) => [
+    { ...way, entries: Array.from({ length: n }, (_, at) => look(at + 1)) },
+  ];
+  const { answers, show } = await openPage(page, daemon, { ...passed, ways: waysTo(2) });
+  await page.locator('#way > details > summary').click();
+  await step(page, 'look-2').locator('> summary').focus();
+  answers.ways = waysTo(3);
+  await show(changed(passed, { version: 'three' }));
+  const line = page.locator('#way .sp-quiet > summary');
+  await expect(line).toContainText(say.many(3, 'step') ?? '');
+  await expect(line).toBeFocused();
 });
 
 test('the raw record of a step opens over the page', async ({ page, daemon }) => {
