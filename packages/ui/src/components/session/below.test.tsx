@@ -356,6 +356,16 @@ describe('An earlier request', () => {
 });
 
 describe('Activity', () => {
+  it('names no request any more that the page does not have', async () => {
+    const { page } = requests;
+    const shown = await open(requests);
+    await shown.toggle(wayFold(shown));
+    const gone = page.turns.at(-1)?.asked?.text ?? '';
+    expect(shown.text()).toContain(gone);
+    await shown.change({ requests: page.requests - 1, turns: page.turns.slice(0, -1) });
+    expect(shown.text()).not.toContain(gone);
+  });
+
   it('holds nothing open while it is closed itself', async () => {
     const shown = await open(newRequest);
     expect(shown.html()).not.toMatch(/<details[^>]* open/);

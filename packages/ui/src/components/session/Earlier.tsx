@@ -34,6 +34,10 @@ export function useRequests(page: SessionPage): Requests {
   const seen = useRef(new Map<string, PageTurn>());
   const turns = useMemo(() => {
     for (const turn of [...loaded, ...page.turns]) seen.current.set(turn.id, turn);
+    // From its first request on, the page says which ones there are.
+    const from = page.turns[0]?.n ?? 0;
+    for (const [id, { n }] of seen.current)
+      if (n >= from && !page.turns.some((turn) => turn.id === id)) seen.current.delete(id);
     const all = [...seen.current.values()].sort((a, b) => a.n - b.n);
     const hole = all.findLastIndex((turn, at) => at > 0 && all[at - 1]?.n !== turn.n - 1);
     return all.slice(Math.max(0, hole));
