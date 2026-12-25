@@ -21,7 +21,10 @@ export type Card = {
 };
 
 export function cardAt(width: number, height: number): Card {
-  const box = (x: number, w: number, h: number, pad: number, font: number, line: number) => ({
+  const box = (x: number, w: number, tall: number, pad: number, font: number, line: number) => {
+    // The names of the two senders stand above and below it, in a low window too.
+    const h = Math.min(tall, height - 150);
+    return {
     x,
     y: height / 2 - h / 2,
     w,
@@ -31,7 +34,8 @@ export function cardAt(width: number, height: number): Card {
     line,
     frame: { x: -pad * 0.57, w: w - 0.075 * w },
     lift: 0,
-  });
+    };
+  };
   if (width < 780)
     return {
       ...box(14, width - 28, 176, 16, 11.8, 27),
