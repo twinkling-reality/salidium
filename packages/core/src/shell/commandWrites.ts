@@ -1174,7 +1174,14 @@ class Reading {
 
   #copies(words: readonly Word[], options: readonly string[], program: string): void {
     const last = words.at(-1);
-    if (!last || words.length < 2) return;
+    if (!last) return;
+    if (words.length === 1) {
+      // `mv a.ts{,.bak}`
+      const names = (this.#values(last) ?? []).map((text) => ({ text, place: last.place }));
+      if (names.length === 2) this.#copies(names, options, program);
+      else if (names.length > 2) this.#lost(program);
+      return;
+    }
     const move = program === 'mv';
     const kept = options.some((option) =>
       /^-[a-zA-Z]*[iknu]|^--(?:no-clobber|update)/.test(option),

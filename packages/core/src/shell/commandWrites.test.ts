@@ -49,6 +49,7 @@ describe('files a command changes, read from its words', () => {
     ["trap 'rm a.js' EXIT; clean() { rm b.js; }; trap clean INT; ls", ['a.js', 'b.js']],
     ['X=$(rm a.js 2>&1); echo `mv b.js c.js`', ['a.js', 'c.js']],
     ['cd web | cat; rm a.js; builtin cd web && rm b.js', ['a.js', 'web/b.js']],
+    ['cp a.js{,.old}; mv src/{b,c}.js', ['a.js.old', 'src/c.js']],
     ['echo a > "$HOME/notes.md"', ['/Users/ada/notes.md']],
     ['F=src/a.js; sed -i s/a/b/ "$F"', ['src/a.js']],
     ['for f in a b; do echo x > "src/$f.js"; done', ['src/a.js', 'src/b.js']],
