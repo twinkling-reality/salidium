@@ -498,7 +498,7 @@ describe('a press on "Ask another agent"', () => {
     expect(calls()).toHaveLength(1);
   });
 
-  it('is switched off for now: the question can only be copied', async () => {
+  it('is offered by a daemon as it is shipped, and starts nothing until somebody presses', async () => {
     works(ONE, 'p1', 'Request number 1');
     vi.stubEnv('PATH', environment.PATH);
     vi.stubEnv('NOTES', environment.NOTES);
@@ -518,10 +518,8 @@ describe('a press on "Ask another agent"', () => {
       historyDays: 30,
       logLevel: 'silent',
     });
-    const { ask, files: changed } = await until(ONE, isAnswered(1));
-    expect(ask).toEqual({ can: 'copy', file: fileOf(ONE) });
-    expect(changed.closed).toBeUndefined();
-    expect((await press(ONE))[0]).toBe(409);
+    const { ask } = await until(ONE, isAnswered(1));
+    expect(ask).toEqual({ can: 'start', file: fileOf(ONE) });
     expect(await press(ONE, 'DELETE')).toEqual([204]);
     expect(calls()).toEqual([]);
   });

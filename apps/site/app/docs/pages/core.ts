@@ -68,10 +68,13 @@ export const CORE_PAGES: RawPage[] = [
         "Salidium cannot tell. An agent can rename 3 of 30 names, run the tests, which pass, and write that it is done. Each recorded fact is then correct, and the work is still incomplete. The page says: Neither the recorded facts nor passing tests establish whether your request was completed in full.",
       ),
       p(
-        "Another agent can compare. Choose Copy the question and paste the text into a new chat in the folder of the project. The agent there holds the files against each part of your request.",
+        "Another agent can compare. Ask another agent starts one in your own Claude Code. It reads the conversation and the files of the project, changes nothing, and writes on the page what is missing or still open. It starts only when you press the button and counts toward your own usage.",
+      ),
+      p(
+        "The button is there for sessions of Claude Code on a Mac, unless Salidium is set to Local only, which is the default, or to a local model. [Explanations](/docs/explanations) says how to change that. Where the button is missing, the page says why and offers Copy the question. Paste the text into a new chat in the folder of the project.",
       ),
       note(
-        "Its answer can be wrong. Use a large model, such as Opus or Sonnet in Claude Code. In our trials the smaller model Haiku reported problems that did not exist.",
+        "Its answer can be wrong. When you paste the question yourself, use a large model, such as Opus or Sonnet in Claude Code. In our trials the smaller model Haiku reported problems that did not exist.",
       ),
       h("Recorded by Salidium"),
       p("The shaded box beside the answer holds what was recorded, without a model:"),
@@ -131,10 +134,13 @@ export const CORE_PAGES: RawPage[] = [
       table(
         ["Setting", "What happens"],
         [
-          ["Local only", "No model calls. This is the default."],
-          ["When done", "A call after the session ends, or after 30 quiet minutes."],
-          ["Each reply", "A call after each reply of the agent."],
+          ["Local only", "No model calls. This is the default. The button Ask another agent is not there."],
+          ["When done", "A call after the session ends, or after 30 quiet minutes. The button is there."],
+          ["Each reply", "A call after each reply of the agent. The button is there."],
         ],
+      ),
+      p(
+        "With a local model the button is not there either, because that model cannot read files. The session page explains [the button](/docs/session-reports).",
       ),
       p("Choose it under Session summaries in Settings, Models, or in the terminal:"),
       command("npx salidium explanations when-done"),
@@ -172,7 +178,7 @@ export const CORE_PAGES: RawPage[] = [
       h("Turn it off"),
       command("npx salidium explanations off"),
       p(
-        "This also cancels an explanation that is being written. Text that was already written stays on its page. Stopping Salidium does not change this setting.",
+        "This also cancels an explanation that is being written, and takes the button Ask another agent off the pages. Text that was already written stays on its page. Stopping Salidium does not change this setting.",
       ),
       note(
         "The token count for explanations comes from what the agent's command leaves on disk, so it can be too low.",

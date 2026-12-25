@@ -215,7 +215,7 @@ them in again and reads recent work from the agents' own session files.
 
 Each run of an agent is a session. The interface has a list of all sessions and one page for each of
 them. Both update while the agent works. Nothing on them comes from a model, except the part titled
-**Explanation** when you turned it on.
+**Explanation** when you turned it on, and the answer of another agent when you asked for it.
 
 ### The list
 
@@ -249,10 +249,9 @@ From top to bottom, the page shows:
 - **What the agent waits for**, with the command that needs your permission. You answer in the agent's
   own program.
 - **Your last request** in full, and what you added while the agent worked.
-- **A question for another agent.** Salidium cannot tell whether a part of your request is missing.
-  **Copy the question** gives you a text for a new chat in the folder of the project. The agent there
-  compares the files with each part of your request. Its answer can be wrong. Use a large model: in our
-  trials, a small one reported problems that did not exist.
+- **Ask another agent.** Salidium cannot tell whether a part of your request is missing. Another agent
+  can compare the files with each part of it. Its answer stands on the page and can be wrong. See
+  [Ask another agent](#ask-another-agent).
 - **The agent's last answer** in full. Select the underlined name of a file to see its changed lines.
 - **Recorded by Salidium**, the shaded box beside the answer: the last run of each check with its
   result, what changed after that run, the changed files, the branch and the commits, and the steps in
@@ -297,6 +296,35 @@ says why none is known.
 
 **Copy the command to run it again** copies a check that no longer covers the files. **Copy the
 failure** copies a failed check with its output, ready to paste.
+
+### Ask another agent
+
+**Ask another agent** starts a second agent in your own Claude Code, only when you press it. It reads
+the conversation of the session and the files of the project, and writes on the page what is missing
+or still open. **Stop** ends it. It has five minutes at most.
+
+- It can read inside the project and nothing else. It cannot write, run commands or use other tools.
+  Files that by their name can hold credentials, such as `.env`, are closed to it, and the page says
+  which changed files it could not see.
+- The conversation goes to Anthropic with known kinds of secrets removed. The files that it reads go
+  there as they are. Each question counts toward your plan or credits, like one in a new chat.
+- Its answer is stored with the session and deleted with it.
+
+The button is there for sessions of Claude Code on a Mac. It also depends on **Session summaries** in
+**Settings**, **Models**:
+
+| Setting | Written explanations | **Ask another agent** |
+| --- | --- | --- |
+| **Local only**, the default | None. Salidium makes no model calls. | Not there |
+| **When done** | One call after the session ends | There, unless a local model writes |
+| **Each reply** | One call after each reply | There, unless a local model writes |
+
+It is missing too when the session worked in your home folder, when its folder is gone, and when Claude
+Code is set up for another service, such as Bedrock or a gateway.
+
+Where the button is missing, the page says why and offers **Copy the question**. Paste the text into a
+new chat in the folder of the project. Use a large model: in our trials, a small one reported problems
+that did not exist.
 
 ### Behind More
 

@@ -23,7 +23,7 @@ export const START_PAGES: RawPage[] = [
           ["What did the agent change", "Under Changed files on the same page, with the changed lines."],
           ["What did it do, and in what order", "Under Activity, which holds every step."],
           ["Why it was done this way", "Under Explanation, if you let a model write one. See [Explanations](/docs/explanations)."],
-          ["Is a part of the request missing", "Salidium cannot tell. The page gives you a question for another agent, which can compare."],
+          ["Is a part of the request missing", "Salidium cannot tell. Ask another agent on the page starts one that compares the files with your request."],
         ],
       ),
       h("What it works with"),
@@ -38,7 +38,7 @@ export const START_PAGES: RawPage[] = [
         "It does not need an account or an API key, and it sends no usage data.",
       ),
       p(
-        "The page is made without a model. Only an explanation of why and how the work was done calls one, and that is off until you turn it on. [Privacy](/docs/privacy) says what is sent when you do.",
+        "The page is made without a model. Two things call one: an explanation of why and how the work was done, and Ask another agent. Both are off until you turn explanations on. [Privacy](/docs/privacy) says what is sent when you do.",
       ),
       note(
         "Salidium is open source under the MIT license. Next: [Quickstart](/docs/quickstart). For what it cannot see, read [Keyboard and limits](/docs/limits).",

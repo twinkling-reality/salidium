@@ -527,6 +527,30 @@ Version 0.9.0 could rewrite an explanation in terms that the person had saved. T
 offer this any more. The saved terms stay in the owner-only file `personalization.json` until the
 person deletes them in Settings.
 
+### Another agent
+
+**Ask another agent** starts the installed Claude Code with the person's own login, in the top folder of
+the working tree of the session (`packages/daemon/src/enrich/askAnother.ts`). Only a press of the owner
+starts it. A paired device cannot, and one question runs at a time.
+
+- **What it gets.** The question, and one text with the conversation of the session. That text is made
+  from the stored events, so what the rules for secrets left out is not in it. It lies in an owner-only
+  folder and is removed when the question ends, at the latest at the next start.
+- **What it can do.** It has the tools `Read`, `Grep` and `Glob`, inside the project and the folder of
+  that text. Settings, hooks, MCP servers and instructions of the person and of the project do not apply,
+  and every name in the list of sensitive files is refused. The question names changed files that it
+  cannot open, so that it does not report them as missing. When the installed version does not know these
+  options, Salidium offers the question to copy.
+- **What comes back.** At most 16 KB of text, taken only when the program reports success, and cleaned by
+  the same rules for secrets. It is stored in `session_answers`, not as an event, and changes no recorded
+  fact. After five minutes the program is ended.
+- **What stays out.** The number of its session is written down before it starts, and ingest refuses that
+  session.
+
+It is not offered in **Local only** mode, with a local model, for sessions of other agents, outside of
+macOS, for a folder that holds the home folder or stored conversations, and where Claude Code is set up
+for another service.
+
 ## Local security boundary
 
 The daemon binds to `127.0.0.1`, always and whatever else is configured, and requires a random bearer

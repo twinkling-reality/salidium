@@ -186,7 +186,7 @@ export async function runFirstRunOnboarding(
   if (options.firstRun) {
     io.write(ui.section('Explanations'));
     io.write(ui.copy('The list and the page of each session are made on this machine.'));
-    io.write(ui.copy('Only a written explanation of why and how can call a model.'));
+    io.write(ui.copy('Local only makes no model calls. The other two also allow "Ask another agent".'));
     io.write(ui.spacer());
     let selectedIndex = 0;
     if (io.interactive && !options.assumeYes) {
