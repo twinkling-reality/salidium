@@ -10,7 +10,7 @@ import {
   type Words,
 } from '@salidium/protocol';
 import { act, useRef, useState } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
+import { renderToStaticMarkup, renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../api/client.ts';
 import type { PageClient } from '../../api/pageClient.ts';
@@ -897,6 +897,19 @@ describe('a long name', () => {
       'convertMoney.ts',
     ]);
     expect(lines('src/mail.ts')).toEqual(['src/mail.ts']);
+  });
+
+  it('is the only thing that cuts running text, because some readers of the screen stop at each piece', () => {
+    const words = 'please look at the mail that goes out after an order '.repeat(6).trim();
+    // The printer sets a mark between two texts that stand side by side.
+    const printed = (text: string) => renderToString(<Soft text={text} />);
+    expect(printed(words)).toBe(words);
+    expect(printed('it is in getDayOfMail and in mail_day now')).toBe(
+      'it is in getDayOfMail and in mail_day now',
+    );
+    expect(printed('run node --test on src/mail.ts')).toBe(
+      'run node <span class="sp-whole">--test</span> on <span class="sp-whole">src/mail.ts</span>',
+    );
   });
 });
 
