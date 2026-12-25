@@ -34,6 +34,9 @@ const ENV = [
   '.npmrc',
 ];
 
+/** Behind a text without a line end: a file that has none, or a question. */
+const GLUED = '\0';
+
 export function madeUpCommand(seed: number): MadeUp {
   const next = numbers(seed);
   const chance = (part: number) => next() < part;
@@ -86,6 +89,21 @@ export function madeUpCommand(seed: number): MadeUp {
   };
 
   const shown: string[] = [];
+  let code = 0;
+  /** A step that fails and says so, or that asks. */
+  const complaint = (): string => {
+    const [a, b] = [file(), file()];
+    const [command, text] = pick([
+      [`rm ${a}`, `rm: ${a}: No such file or directory`],
+      [`mv ${a} ${b}`, `mv: rename ${a} to ${b}: No such file or directory`],
+      [`git rm ${a}`, `fatal: pathspec '${a}' did not match any files`],
+      ['cd nowhere', '(eval):cd:1: no such file or directory: nowhere'],
+      [`rm -i ${a}`, `remove ${a}? ${GLUED}`],
+    ] as const);
+    shown.push(text);
+    code = text.endsWith(GLUED) ? 0 : 1;
+    return command;
+  };
   const intoSensitive = (): string => {
     const line = `${name()}=${secret()}`;
     const [q, to] = [quote(), env()];
@@ -112,6 +130,16 @@ export function madeUpCommand(seed: number): MadeUp {
         shown.push(line);
         return `cat ${to}`;
       },
+      () => {
+        shown.push(`${line}${GLUED}`);
+        return `cat ${to}; ${complaint()}`;
+      },
+      () => `${complaint()}; ${intoSensitive()}`,
+      () => {
+        const before = complaint();
+        shown.push(`${line}${chance(0.5) ? GLUED : ''}`);
+        return `${before}; cat ${to}`;
+      },
       () =>
         `git apply <<'EOF'\n--- a/.env\n+++ b/.env\n@@ -1 +1,2 @@\n PORT=3000\n+${line}\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-a\n+b\nEOF`,
       () => `if ! grep -q NOTE ${to}; then echo ${q}${line}${q} >> ${to}; fi`,
@@ -132,11 +160,11 @@ export function madeUpCommand(seed: number): MadeUp {
       () => `cd ${pick(['services/web', '~/.aws', 'infra/.aws', '..', '/work/project'])}`,
       () => 'git add -A && git commit -m "Set the port"',
       () => 'npx prettier --write src',
+      complaint,
       () => 'mkdir -p dist',
       () => 'set -e',
       () => 'ls -la',
     ])();
-  let code = 0;
   const check = (): string => {
     const failed = chance(0.4);
     const n = 3 + Math.floor(next() * 40);
@@ -188,7 +216,7 @@ export function madeUpCommand(seed: number): MadeUp {
   }
   return {
     command,
-    output: `${shown.filter(Boolean).join('\n')}\n`,
+    output: `${shown.filter(Boolean).join('\n')}\n`.replaceAll(`${GLUED}\n`, ''),
     code: chance(0.8) ? code : 1 - code,
     secrets,
   };

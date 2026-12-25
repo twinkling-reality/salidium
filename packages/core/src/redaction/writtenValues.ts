@@ -14,7 +14,7 @@ const ORDINARY =
   /^(?:[A-Za-z]?[a-z]{0,20}|[A-Z]{1,20}|\d{1,11}|[a-z]{1,4}\d{1,4}|\d{1,4}[a-z]{1,2}|[a-z]+(?:[A-Z][a-z]+){1,6})$/;
 
 /** What stands in a command that was stored before. */
-const MARKS = /\[contents suppressed: [^\]]*\]|\[[A-Z_]+#\d+\]/g;
+const MARKS = /\[contents suppressed(?:: [^\]]*)?\]|\[[A-Z_]+#\d+\]/g;
 
 const LEAST = 8;
 const LEAST_OF_CREDENTIAL = 6;

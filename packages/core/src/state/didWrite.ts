@@ -268,7 +268,7 @@ function readOutput(judged: readonly Judged[], { lines }: End): void {
 }
 
 /** Some shells call `rm -i` for `rm`. It asks, and what it was told is not in the record. */
-const ASKS = /^(?:\w+: )?(?:remove|overwrite|override|replace) .+?\? /;
+export const ASKS = /^(?:\w+: )?(?:remove|overwrite|override|replace) .+?\? /;
 
 /** Git tells each file that it removes, and the commit it made. */
 const GIT_DID = /^rm '(.+)'$|^\[[\w./-]+(?: \(root-commit\))? ([0-9a-f]{7,40})\] /;

@@ -1,6 +1,6 @@
 import type { CanonicalEvent, FileChange, ToolInput } from '@salidium/protocol';
 import { withinSteps } from '../shell/readingSteps.ts';
-import { factsOfCommand, mostThatKeeps, resultReader, sameFacts } from './facts.ts';
+import { factsOfCommand, resultReader, sameFacts } from './facts.ts';
 import { runsOnSensitiveFile } from './givenCommands.ts';
 import type { Redactor } from './redactText.ts';
 import {
@@ -10,10 +10,10 @@ import {
   namesSensitiveMcpFile,
   SUPPRESSED,
   withoutTeedValues,
-  withoutValues,
 } from './sensitivePaths.ts';
 import { commandEnds, withoutSensitiveWrites } from './sensitiveWrites.ts';
 import { withoutProgramValues } from './typedCommands.ts';
+import { withheld } from './withheldOutput.ts';
 import { withoutWrittenValues } from './writtenValues.ts';
 
 export interface RedactionContext {
@@ -156,41 +156,6 @@ function refusesSensitiveFile(output: string): boolean {
   });
 }
 
-/**
- * An output that is withheld. The lines stay that say how a check or a change of the command ended,
- * as few as it takes, or a failed test would be one whose result nobody knows.
- */
-function withheld(
-  output: string,
-  keepsFacts: (output: string) => boolean,
-  ...redactions: Array<(text: string) => string>
-): string {
-  if (keepsFacts(SUPPRESSED)) return SUPPRESSED;
-  const texts = redactions.flatMap((redact) => {
-    const text = redact(output.replace(SUPPRESSED, ''));
-    return [withoutValues(text), text];
-  });
-  for (const lines of texts.map((text) => text.split('\n'))) {
-    const without = (hidden: readonly number[]) => {
-      const left = new Set(hidden);
-      return [SUPPRESSED, ...lines.filter((line, i) => line !== '' && !left.has(i))].join('\n');
-    };
-    if (!keepsFacts(without([]))) continue;
-    let hidden: number[] = [];
-    for (let before = -1; before < hidden.length; ) {
-      before = hidden.length;
-      const taken = hidden;
-      const shown = [...lines.keys()].filter((i) => !taken.includes(i));
-      hidden = [
-        ...taken,
-        ...mostThatKeeps(shown, (some) => keepsFacts(without([...taken, ...some])), 1000),
-      ];
-    }
-    return without(hidden);
-  }
-  return SUPPRESSED;
-}
-
 /** Ids that versions up to 0.9.0 made of the words of an item, often lowercased. */
 const WORDS_AS_ID = /^(?:todo:|plan:|task-)(?![0-9a-f]{16}(?:#\d+)?$)/;
 
@@ -265,10 +230,9 @@ export function redactEvent(
     const input = context.inputForCall?.(callId);
     const cwd = input?.kind === 'command' ? input.cwd : undefined;
     const read = resultReader(command, cwd);
-    const facts = read(ended(output));
-    const keepsFacts = (one: string) => sameFacts(facts, read(ended(one)));
-    if (text !== undefined && keepsFacts(text)) return text;
-    return withheld(output, keepsFacts, (text) => r(unwritten(text) ?? text), r);
+    const factsWith = (one: string) => read(ended(one));
+    if (text !== undefined && sameFacts(factsWith(output), factsWith(text))) return text;
+    return withheld(command, output, factsWith, (text) => r(unwritten(text) ?? text), r);
   };
 
   switch (event.kind) {
