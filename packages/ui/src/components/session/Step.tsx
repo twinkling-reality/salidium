@@ -135,8 +135,8 @@ export function Step({
           />
         </>
       )}
-      {edited && <FileLines session={page.id} file={edited} />}
-      {!edited?.raw && <Raw id={step.raw} />}
+      {edited && <FileLines session={page.id} file={edited} inStep />}
+      <Raw id={step.raw} />
     </Fold>
   );
 }
