@@ -606,6 +606,20 @@ test.describe('beside a session', () => {
     }
   });
 
+  test('its rows keep a long link in one line', async ({ page, daemon }) => {
+    const { first } = examplePages.link.row;
+    const row = { ...passed.row, name: 'Check the export', first };
+    await openList(page, daemon, [session('linked', 1, { row })], { at: 'linked' });
+    const lines = page.locator('.sp-beside :is(.sp-latest, .sp-ends)');
+    await expect(lines.filter({ hasText: 'https://' }).first()).toBeAttached();
+    const heights = await lines.evaluateAll((all) =>
+      all
+        .filter((one) => one.checkVisibility())
+        .map((one) => one.clientHeight / Number.parseFloat(getComputedStyle(one).lineHeight)),
+    );
+    expect(heights.filter((of) => of > 1.5)).toEqual([]);
+  });
+
   test('a session that is folded away stands there opened', async ({ page, daemon }) => {
     const many = Array.from({ length: 40 }, (_, at) => session(`s${at}`, at));
     await openList(page, daemon, many, { at: 's30' });
