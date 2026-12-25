@@ -1,9 +1,9 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { examplePages } from '@salidium/core/testing/examplePages';
-import { afterEach, describe, expect, it } from 'vitest';
-import { closePages, openPages as open } from '../../testing/openPages.tsx';
-import { next } from './Next.tsx';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { closePages, openPages as open } from '../testing/openPages.tsx';
+import { next } from './Pages.tsx';
 
 const { passed, failed } = examplePages;
 
@@ -37,6 +37,21 @@ describe('the address of the new pages', () => {
     }
     await page.unmount();
   });
+
+  it('keeps nothing but the session', async () => {
+    const replaced = async (hash: string) => {
+      const replace = vi.fn();
+      const page = await open(hash, [passed], { replace });
+      await page.unmount();
+      return replace.mock.calls.flat();
+    };
+    const session = `#/next/s/${encodeURIComponent(passed.page.id)}`;
+    expect(await replaced(`${session}?lens=brief`)).toEqual([session]);
+    expect(await replaced('#/next/')).toEqual(['#/next']);
+    expect(await replaced(session)).toEqual([]);
+    // A link that was cut off in the middle of a sign.
+    expect(await replaced('#/next/s/%E0%A4')).toEqual(['#/next/s/%25E0%25A4']);
+  });
 });
 
 /*
@@ -44,7 +59,7 @@ describe('the address of the new pages', () => {
  * address is written in one file, and only the start of the program hands that file on.
  */
 describe('nothing in the program leads to the new pages', () => {
-  const packages = new URL('../../../../', import.meta.url).pathname;
+  const packages = new URL('../../../', import.meta.url).pathname;
   const sources = readdirSync(packages, { recursive: true, encoding: 'utf8' })
     .filter(
       (path) =>
@@ -56,17 +71,17 @@ describe('nothing in the program leads to the new pages', () => {
 
   it('has their address in one file', () => {
     expect(sources.length).toBeGreaterThan(300);
-    expect(having(/#\\?\/next/)).toEqual(['ui/src/components/session/Next.tsx']);
+    expect(having(/#\\?\/next/)).toEqual(['ui/src/components/Pages.tsx']);
   });
 
   it('loads that file only where the program starts', () => {
-    expect(having(/\/Next\.tsx'/)).toEqual(['ui/src/main.tsx']);
+    expect(having(/\/Pages\.tsx'/)).toEqual(['ui/src/main.tsx']);
   });
 });
 
 describe('the styles of the new pages', () => {
   it('name no value that nobody sets, because it would silently be nothing', () => {
-    const ui = new URL('../../', import.meta.url).pathname;
+    const ui = new URL('../', import.meta.url).pathname;
     const read = (path: string) => readFileSync(join(ui, path), 'utf8');
     const all = readdirSync(ui, { recursive: true, encoding: 'utf8' })
       .filter((path) => /\.(css|tsx?)$/.test(path) && !/\.test\.tsx?$/.test(path))

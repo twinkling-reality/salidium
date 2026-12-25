@@ -1,13 +1,13 @@
-import { useEffect, useMemo, useState } from 'react';
-import type { NextPages } from '../../App.tsx';
-import { PageClient } from '../../api/pageClient.ts';
-import { useAppStore } from '../../store/appStore.ts';
-import { RawDrawer } from '../RawDrawer.tsx';
-import { SettingsSheet } from '../SettingsSheet.tsx';
-import { SessionsPage } from '../sessions/SessionsPage.tsx';
-import { useFollowedSessions } from '../sessions/useSessions.ts';
-import { AroundPages, type Notice, useEscape } from './parts.tsx';
-import { SessionPage } from './SessionPage.tsx';
+import { type ComponentProps, useEffect, useMemo, useState } from 'react';
+import type { NextPages } from '../App.tsx';
+import { PageClient } from '../api/pageClient.ts';
+import { useAppStore } from '../store/appStore.ts';
+import { RawDrawer } from './RawDrawer.tsx';
+import { SettingsSheet } from './SettingsSheet.tsx';
+import { AroundPages, type Notice, useEscape } from './session/parts.tsx';
+import { SessionPage } from './session/SessionPage.tsx';
+import { SessionsPage } from './sessions/SessionsPage.tsx';
+import { useFollowedSessions } from './sessions/useSessions.ts';
 
 /**
  * Where the new page of a session and the new list stand until they take the place of today's.
@@ -60,7 +60,22 @@ function Told({ notice, close }: { notice?: Notice; close: () => void }) {
   );
 }
 
-function Page({ hash, now }: { hash: string; now: number }) {
+/** The list, or the page of the session that the address names. What else stands in it goes. */
+function Sessions({ hash, now, replace }: ComponentProps<NextPages['Page']>) {
+  const session = sessionIn(hash);
+  const address = to(session);
+  useEffect(() => {
+    if (hash !== address) replace(address);
+  }, [hash, address, replace]);
+  return session ? (
+    <SessionPage key={session} id={session} now={now} />
+  ) : (
+    <SessionsPage now={now} />
+  );
+}
+
+/** What stands around each of them. */
+function Pages({ hash, now, replace }: ComponentProps<NextPages['Page']>) {
   useFollowedSessions();
   const api = useAppStore((s) => s.api);
   /** It stays for the page on which it came up, and goes with the next one. */
@@ -79,10 +94,9 @@ function Page({ hash, now }: { hash: string; now: number }) {
     return { client: new PageClient(api.authToken, refused), to, at, tell };
   }, [api]);
   if (!around) return null;
-  const session = sessionIn(hash);
   return (
     <AroundPages value={around}>
-      {session ? <SessionPage key={session} id={session} now={now} /> : <SessionsPage now={now} />}
+      <Sessions hash={hash} now={now} replace={replace} />
       <SettingsSheet />
       <RawDrawer />
       <Told notice={notice} close={() => setNotice(undefined)} />
@@ -90,4 +104,4 @@ function Page({ hash, now }: { hash: string; now: number }) {
   );
 }
 
-export const next: NextPages = { has: (hash) => ADDRESS.test(hash), Page };
+export const next: NextPages = { has: (hash) => ADDRESS.test(hash), Page: Pages };
