@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isolateProviders, type ProviderIsolation } from '@salidium/adapter-kit/testing';
+import { localTime } from '@salidium/core';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 
 const folder = mkdtempSync(join(tmpdir(), 'salidium-daemon-launch-'));
@@ -239,9 +240,11 @@ describe('detached daemon launch failures', () => {
     const marker = join(home, 'hooks-paused');
     const { expiresAt } = JSON.parse(readFileSync(marker, 'utf8')) as { expiresAt: string };
     expect(run(home, ['status'], '0').stdout).toContain(
-      `Collection: Paused until ${expiresAt}, or until \`npx salidium resume\`\n`,
+      `Collection: Paused until ${localTime(expiresAt)}, or until \`npx salidium resume\`\n`,
     );
-    expect(run(home, ['doctor'], '0').stdout).toContain(`collection paused until ${expiresAt}`);
+    expect(run(home, ['doctor'], '0').stdout).toContain(
+      `collection paused until ${localTime(expiresAt)}`,
+    );
     run(home, ['storage'], '0');
     run(home, ['config', 'set', 'alerts.queueGrowthFiles', '101'], '0');
     expect(existsSync(marker)).toBe(true);

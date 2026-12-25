@@ -63,6 +63,7 @@ export {
 export { markdownShape, plainText } from './claims/markdown.ts';
 export { type SaidAndRecorded, saidAndRecorded } from './claims/saidAndRecorded.ts';
 export { byteLabelVectors, formatBytes } from './format/bytes.ts';
+export { localTime } from './format/localTime.ts';
 export { cloneState, replayEvents } from './history/replay.ts';
 export { type LastExchange, lastExchange } from './projections/lastExchange.ts';
 export * from './projections/projectSession.ts';

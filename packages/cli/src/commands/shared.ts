@@ -3,7 +3,7 @@ import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync } f
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { formatBytes } from '@salidium/core';
+import { formatBytes, localTime } from '@salidium/core';
 import {
   resumeCollection as clearCollectionPause,
   configurationStamp,
@@ -353,7 +353,8 @@ export function storeLabel(store: {
   if (store.bytes === null && !existsSync(daemonPaths(salidiumHome).db))
     return 'Not made yet; Salidium makes it at the first start';
   // Without a limit that could be read, the store itself could not be read either.
-  const last = store.lastIngestAt ?? (store.retention === null ? 'unavailable' : 'none yet');
+  const none = store.retention === null ? 'unavailable' : 'none yet';
+  const last = store.lastIngestAt ? localTime(store.lastIngestAt) : none;
   return `${store.bytes === null ? 'Unavailable' : formatBytes(store.bytes)}, retention ${retentionLabel(store.retention).toLowerCase()}, last ingest ${last}`;
 }
 
@@ -362,11 +363,11 @@ export function collectionStatusLabel(status: CollectionStatus): string {
     return status.state === 'paused' ? 'Paused; until when cannot be read' : 'Active';
   const until = personalPauseUntil();
   if (status.pause.reason === 'stop')
-    return `On hold until Salidium starts${until ? `. Your pause goes on until ${until}` : ''}`;
+    return `On hold until Salidium starts${until ? `. Your pause goes on until ${localTime(until)}` : ''}`;
   // Storage work sets one while it holds the store, and leaves it when it is killed.
   if (readCollectionPause(salidiumHome)?.manualFrom === null)
     return 'On hold for storage work, until Salidium starts';
-  return `Paused until ${status.pause.expiresAt}, or until \`npx salidium resume\``;
+  return `Paused until ${localTime(status.pause.expiresAt)}, or until \`npx salidium resume\``;
 }
 
 /** Until when a pause a person set goes on, or undefined when none does. A stop does not end it. */
@@ -380,7 +381,7 @@ export function sayPauseGoesOn(): void {
   const until = personalPauseUntil();
   if (until !== undefined)
     process.stderr.write(
-      `Your pause goes on until ${until}. End it with \`npx salidium resume\`.\n`,
+      `Your pause goes on until ${localTime(until)}. End it with \`npx salidium resume\`.\n`,
     );
 }
 
@@ -396,14 +397,14 @@ export function gapLines(gaps: CollectionStatus['gaps']): string[] {
     .sort()[0];
   if (gaps.active.length > 0)
     lines.push(
-      `Salidium cannot record everything ${since ? `since ${since}` : 'at the moment'}. Reports of that time may lack something.`,
+      `Salidium cannot record everything ${since ? `since ${localTime(since)}` : 'at the moment'}. Reports of that time may lack something.`,
     );
   const ended = gaps.recovered.filter(({ reason }) => reason !== REQUESTED_PAUSE);
   const last = ended.at(-1);
   if (last?.recoveredAt) {
     const when = last.firstDroppedAt
-      ? `from ${last.firstDroppedAt} to ${last.recoveredAt}`
-      : `until ${last.recoveredAt}`;
+      ? `from ${localTime(last.firstDroppedAt)} to ${localTime(last.recoveredAt)}`
+      : `until ${localTime(last.recoveredAt)}`;
     lines.push(
       ended.length === 1
         ? `Salidium could not record everything ${when}. Reports of that time may lack something.`

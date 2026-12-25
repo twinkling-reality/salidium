@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isolateProviders, type ProviderIsolation } from '@salidium/adapter-kit/testing';
+import { localTime } from '@salidium/core';
 import { pauseCollection } from '@salidium/daemon';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -81,14 +82,16 @@ describe('a pause a person set', () => {
     const { expiresAt } = JSON.parse(readFileSync(join(home, 'hooks-paused'), 'utf8')) as {
       expiresAt: string;
     };
-    const said = `Your pause goes on until ${expiresAt}. End it with \`npx salidium resume\`.\n`;
+    const said = `Your pause goes on until ${localTime(expiresAt)}. End it with \`npx salidium resume\`.\n`;
     expect(run('start').stderr).toBe(said);
     expect(paused()).toBe(true);
     // A stop on top of the pause ends with the next start, and the pause goes on.
     expect(run('stop').status).toBe(0);
     expect(run('status').stdout).toContain('Your pause');
     expect(run('restart', '--no-open').stderr).toBe(said);
-    expect(run('status').stdout).toContain(`Collection: Paused until ${expiresAt}, or until`);
+    expect(run('status').stdout).toContain(
+      `Collection: Paused until ${localTime(expiresAt)}, or until`,
+    );
     expect(run('resume').status).toBe(0);
     expect(paused()).toBe(false);
     expect(run('start').stderr).toBe('');
@@ -107,7 +110,9 @@ describe('a pause a person set', () => {
       const result = run('storage', command, '--yes');
       expect(result.stderr).toBe('');
       expect(result.status).toBe(0);
-      expect(run('status').stdout).toContain(`Collection: Paused until ${until}, or until`);
+      expect(run('status').stdout).toContain(
+        `Collection: Paused until ${localTime(until)}, or until`,
+      );
     },
     90_000,
   );
@@ -129,7 +134,7 @@ describe('a pause a person set', () => {
     await ended;
     expect(paused()).toBe(true);
     expect(said).toBe(
-      `Your pause goes on until ${manualUntil}. End it with \`npx salidium resume\`.\n`,
+      `Your pause goes on until ${localTime(String(manualUntil))}. End it with \`npx salidium resume\`.\n`,
     );
   }, 90_000);
 

@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { createSecureContext } from 'node:tls';
 import { isDeepStrictEqual } from 'node:util';
+import { localTime } from '@salidium/core';
 import {
   type CompanionConfig,
   type CompanionStatus,
@@ -585,10 +586,10 @@ export async function runCompanionCommand(
     }
     const idWidth = 12;
     io.out(
-      `${'ID'.padEnd(idWidth)}  ${'STATUS'.padEnd(10)}  ${'CREATED'.padEnd(24)}  NAME\n${credentials
+      `${'ID'.padEnd(idWidth)}  ${'STATUS'.padEnd(10)}  ${'CREATED'.padEnd(16)}  NAME\n${credentials
         .map((c) => {
           const status = c.revokedAt ? 'revoked' : 'active';
-          return `${c.id.padEnd(idWidth)}  ${status.padEnd(10)}  ${c.createdAt.padEnd(24)}  ${c.name}`;
+          return `${c.id.padEnd(idWidth)}  ${status.padEnd(10)}  ${localTime(c.createdAt).padEnd(16)}  ${c.name}`;
         })
         .join('\n')}\n`,
     );

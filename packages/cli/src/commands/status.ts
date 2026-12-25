@@ -2,7 +2,7 @@ import { type ChildProcess, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, statSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { formatBytes } from '@salidium/core';
+import { formatBytes, localTime } from '@salidium/core';
 import {
   acknowledgeLocalAlert,
   claimHistory,
@@ -221,7 +221,7 @@ export async function statusCommand(options: {
          */
         process.stdout.write(
           health.daemon.state === 'running'
-            ? `Daemon: Running · pid ${health.daemon.pid} · since ${health.daemon.startedAt}\n`
+            ? `Daemon: Running · pid ${health.daemon.pid}${health.daemon.startedAt ? ` · since ${localTime(health.daemon.startedAt)}` : ''}\n`
             : health.daemon.state === 'unresponsive'
               ? `Daemon: Not answering · pid ${health.daemon.pid}\n`
               : 'Daemon: Stopped\n',
@@ -243,7 +243,7 @@ export async function statusCommand(options: {
         process.stdout.write(`Collection: ${collectionStatusLabel(collection)}\n`);
         process.stdout.write(
           health.queue.availability === 'exact'
-            ? `Queue (exact): ${(health.queue.files ?? 0).toLocaleString()} files, ${formatBytes(health.queue.bytes ?? 0)}${health.queue.oldestAt ? `, oldest ${health.queue.oldestAt}` : ''}\n`
+            ? `Queue (exact): ${(health.queue.files ?? 0).toLocaleString()} files, ${formatBytes(health.queue.bytes ?? 0)}${health.queue.oldestAt ? `, oldest ${localTime(health.queue.oldestAt)}` : ''}\n`
             : `Queue: Unavailable · ${health.queue.reason ?? 'exact scan could not complete'}\n`,
         );
         process.stdout.write(
@@ -496,7 +496,7 @@ export async function maintenanceCommand(
           );
         for (const entry of queue.entries)
           process.stdout.write(
-            `${entry.queuedAt}  ${String(entry.provider ?? 'unknown').padEnd(12)} ${entry.state.padEnd(10)} ${formatBytes(entry.bytes)}  ${entry.id}\n`,
+            `${localTime(entry.queuedAt)}  ${String(entry.provider ?? 'unknown').padEnd(12)} ${entry.state.padEnd(10)} ${formatBytes(entry.bytes)}  ${entry.id}\n`,
           );
         if (queue.entriesTruncated)
           process.stdout.write('Older queue metadata omitted from this view.\n');

@@ -1,4 +1,5 @@
 import { isAbsolute, resolve } from 'node:path';
+import { localTime } from '@salidium/core';
 import {
   allowRepository,
   DaemonProjectMapService,
@@ -81,7 +82,7 @@ export async function runMapCommand(
       [
         result.added
           ? `Salidium may now map ${shown(root)}.`
-          : `${shown(root)} was already allowed (since ${result.repository.allowedAt}).`,
+          : `${shown(root)} was already allowed (since ${localTime(result.repository.allowedAt)}).`,
         `Maps read its committed objects from ${shown(gitDir)}.`,
         "Tools you've given a consumer credential can read this repository's committed structure.",
         `Stop with: npx salidium map revoke ${quote(shown(root))}`,
@@ -112,8 +113,8 @@ export async function runMapCommand(
       return 0;
     }
     io.out(
-      `${'ALLOWED'.padEnd(24)}  REPOSITORY\n${repositories
-        .map((r) => `${r.allowedAt.padEnd(24)}  ${shown(r.root)}`)
+      `${'ALLOWED'.padEnd(16)}  REPOSITORY\n${repositories
+        .map((r) => `${localTime(r.allowedAt).padEnd(16)}  ${shown(r.root)}`)
         .join('\n')}\n`,
     );
     return 0;

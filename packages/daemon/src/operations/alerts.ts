@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { formatBytes } from '@salidium/core';
+import { formatBytes, localTime } from '@salidium/core';
 import type {
   EffectiveOperationalConfig,
   LocalAlert,
@@ -272,7 +272,7 @@ function conditions(
 function pauseGoesOn(home: string, now: Date): string | undefined {
   const until = readCollectionPause(home)?.manualUntil;
   if (until && Date.parse(until) > now.getTime())
-    return `Your pause goes on: work done until ${until}, or until \`npx salidium resume\`, is not recorded, also not later.`;
+    return `Your pause goes on: work done until ${localTime(until)}, or until \`npx salidium resume\`, is not recorded, also not later.`;
   return undefined;
 }
 

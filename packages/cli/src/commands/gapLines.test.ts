@@ -1,3 +1,4 @@
+import { localTime } from '@salidium/core';
 import { describe, expect, it } from 'vitest';
 import { gapLines } from './shared.ts';
 
@@ -18,7 +19,7 @@ describe('a time in which Salidium did not record', () => {
     expect(
       gapLines({ active: [gap('hook-pressure', from, null)], recovered: [], omittedEpisodes: 0 }),
     ).toEqual([
-      `Salidium cannot record everything since ${from}. Reports of that time may lack something.`,
+      `Salidium cannot record everything since ${localTime(from)}. Reports of that time may lack something.`,
     ]);
     expect(
       gapLines({
@@ -32,7 +33,7 @@ describe('a time in which Salidium did not record', () => {
         omittedEpisodes: 3,
       }),
     ).toEqual([
-      `Salidium could not record everything at 2 times, the last from ${from} to ${to}. Reports of these times may lack something. All of them: npx salidium open --storage`,
+      `Salidium could not record everything at 2 times, the last from ${localTime(from)} to ${localTime(to)}. Reports of these times may lack something. All of them: npx salidium open --storage`,
       '3 older times are no longer listed.',
     ]);
   });

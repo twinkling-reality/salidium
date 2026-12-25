@@ -1,6 +1,6 @@
 import { existsSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { formatBytes, basename as pathBasename } from '@salidium/core';
+import { formatBytes, localTime, basename as pathBasename } from '@salidium/core';
 import {
   chooseRetentionPolicy,
   compactionShortage,
@@ -622,7 +622,7 @@ export async function runStorageCommand(
         } else {
           const range =
             preview.oldestAt && preview.newestAt
-              ? ` (${preview.oldestAt.slice(0, 10)} to ${preview.newestAt.slice(0, 10)})`
+              ? ` (${localTime(preview.oldestAt).slice(0, 10)} to ${localTime(preview.newestAt).slice(0, 10)})`
               : '';
           const targetLabel =
             scope.kind === 'all'

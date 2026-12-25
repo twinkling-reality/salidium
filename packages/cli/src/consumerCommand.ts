@@ -1,3 +1,4 @@
+import { localTime } from '@salidium/core';
 import {
   consumerCredentialPath,
   consumerDiscoveryPath,
@@ -91,10 +92,10 @@ export function runConsumerCommand(
     }
     const idWidth = 12;
     io.out(
-      `${'ID'.padEnd(idWidth)}  ${'CREATED'.padEnd(24)}  LABEL\n${credentials
+      `${'ID'.padEnd(idWidth)}  ${'CREATED'.padEnd(16)}  LABEL\n${credentials
         .map(
           (credential) =>
-            `${credential.id.padEnd(idWidth)}  ${credential.createdAt.padEnd(24)}  ${credential.label}`,
+            `${credential.id.padEnd(idWidth)}  ${localTime(credential.createdAt).padEnd(16)}  ${credential.label}`,
         )
         .join('\n')}\n`,
     );

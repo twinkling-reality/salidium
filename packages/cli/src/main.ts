@@ -3,6 +3,7 @@ import { resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parentPort } from 'node:worker_threads';
+import { localTime } from '@salidium/core';
 import {
   DEFAULT_OPERATIONAL_CONFIG,
   DEFAULT_PORT,
@@ -438,7 +439,7 @@ async function main(argv: string[]): Promise<number> {
         days <= 0
           ? 'What your agents do until Salidium starts again is not recorded, because reading earlier work is off (history.days is 0).'
           : paused
-            ? `Your pause goes on: work done until ${pausedUntil}, or until \`npx salidium resume\`, is not recorded, also not later. What your agents do after it is read from their own files at the next start.`
+            ? `Your pause goes on: work done until ${localTime(pausedUntil)}, or until \`npx salidium resume\`, is not recorded, also not later. What your agents do after it is read from their own files at the next start.`
             : 'What your agents do until Salidium starts again is read from their own files at that start.';
       process.stdout.write(
         `${later} Received and not read yet: ${queueLabel(collection)}.${paused ? '' : ' To leave a time out for good, use `npx salidium pause`.'}\n`,
@@ -451,7 +452,7 @@ async function main(argv: string[]): Promise<number> {
         if (jsonOutput) process.stdout.write(`${JSON.stringify(status)}\n`);
         else
           process.stdout.write(
-            `Collection paused until ${status.pause?.expiresAt ?? 'the pause is cleared'}. Work done until then, or until \`npx salidium resume\`, is not recorded, also not later. Received and not read yet: ${queueLabel(status)}.\n`,
+            `Collection paused until ${status.pause ? localTime(status.pause.expiresAt) : 'the pause is cleared'}. Work done until then, or until \`npx salidium resume\`, is not recorded, also not later. Received and not read yet: ${queueLabel(status)}.\n`,
           );
       }
       return 0;

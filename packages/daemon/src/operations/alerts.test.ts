@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync }
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { localTime } from '@salidium/core';
 import type { LocalAlert, OperationsHealthSnapshot } from '@salidium/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import { pauseCollection } from '../ingest/collectionState.ts';
@@ -288,7 +289,7 @@ describe('local alert policy transitions', () => {
     );
     pauseCollection(dir, 'stop', new Date('2026-09-04T11:30:00.000Z'));
     expect(await said('2026-09-04T12:00:00.000Z')).toBe(
-      'Salidium is not running. Your pause goes on: work done until 2026-09-05T11:00:00.000Z, or until `npx salidium resume`, is not recorded, also not later.',
+      `Salidium is not running. Your pause goes on: work done until ${localTime('2026-09-05T11:00:00.000Z')}, or until \`npx salidium resume\`, is not recorded, also not later.`,
     );
     expect(await said('2026-09-05T12:00:00.000Z')).toBe(
       'Salidium is not running. What your agents do meanwhile is read from their files when it starts again, if that is within 7 days.',
