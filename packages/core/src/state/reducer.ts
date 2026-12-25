@@ -9,8 +9,10 @@ import {
 import { extractClaims, headlineOf } from '../claims/classifyAgentMessage.ts';
 import { canBeHelperFolder, isOwnText } from '../redaction/ownSessions.ts';
 import { commandWrites } from '../shell/commandWrites.ts';
+import { nativePath } from '../shell/nativePath.ts';
 import { readCommand } from '../verification/classifyCommand.ts';
 import { deriveMcpVerification, deriveVerifications } from '../verification/deriveVerification.ts';
+import { resolveFolder } from '../verification/folders.ts';
 import { askedWords, basename, ChangeLog, clip, shortSha, unnumbered } from './changeLog.ts';
 import { applyCommandWrites, markShared } from './commandWrites.ts';
 import { deriveStatus } from './deriveStatus.ts';
@@ -717,15 +719,26 @@ function onAgentUsage(state: RunState, e: StoredEventOf<'agent.usage'>) {
   });
 }
 
+/**
+ * Up to 0.9.0 the folder of a Codex command was stored as Codex gives it, which can be an address or
+ * only the way from the folder of the session.
+ */
+function wholeFolder(given: string, cwd: string): string {
+  const folder = nativePath(given);
+  return /^(?:[\\/]|[a-z]:)/i.test(folder) ? folder : (resolveFolder(cwd, folder) ?? folder);
+}
+
 /** The input as the state keeps it. A long command is cut, so what it checks and writes is read first. */
-function keptInput(input: ToolInput, cwd: string): Pick<Activity, 'input' | 'reading' | 'writes'> {
-  if (input.kind !== 'command') return { input };
-  const found = commandWrites(input.command, input.cwd ?? (cwd || undefined));
+function keptInput(given: ToolInput, cwd: string): Pick<Activity, 'input' | 'reading' | 'writes'> {
+  if (given.kind !== 'command') return { input: given };
+  const input = given.cwd ? { ...given, cwd: wholeFolder(given.cwd, cwd) } : given;
+  const from = input.cwd ?? (cwd || undefined);
+  const found = commandWrites(input.command, from);
   const writes = found.files.length + found.unread.length > 0 ? { writes: found } : {};
   if (input.command.length <= 1200) return { input, ...writes };
   return {
     input: { ...input, command: `${input.command.slice(0, 1200)}…` },
-    reading: readCommand(input.command, input.cwd ?? (cwd || undefined), found),
+    reading: readCommand(input.command, from, found),
     ...writes,
   };
 }

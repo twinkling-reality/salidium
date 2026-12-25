@@ -13,6 +13,7 @@ import {
 } from '@salidium/adapter-kit';
 import {
   isSensitivePath,
+  nativePath,
   patchesSensitiveFile,
   SUPPRESSED,
   touchesSensitiveText,
@@ -26,7 +27,6 @@ import {
   type ToolInput,
 } from '@salidium/protocol';
 import { commandsOfCell } from './madeCommands.ts';
-import { nativePath } from './nativePath.ts';
 import {
   codeCellPoll,
   codeCellTexts,

@@ -113,6 +113,7 @@ export {
   withoutProgramValues,
 } from './redaction/typedCommands.ts';
 export { REDACTION_VERSION } from './redaction/version.ts';
+export { nativePath } from './shell/nativePath.ts';
 export { askedWords, basename, clip, shortSha, unnumbered } from './state/changeLog.ts';
 export { withoutPrivate } from './state/commandWrites.ts';
 export { createInitialState, REDUCER_VERSION, reviveState } from './state/createInitialState.ts';

@@ -12,10 +12,13 @@ export function nativePath(text: string): string {
   return /^\/[a-z]:(?:\/|$)/i.test(path) ? backslashed(path.slice(1)) : path;
 }
 
+const UTF8 = new TextDecoder('utf-8', { ignoreBOM: true });
+
 const backslashed = (path: string) => path.replaceAll('/', '\\');
 
 /** Read as bytes, because a file name need not be UTF-8. Codex writes such a name with the same sign. */
 const decoded = (text: string) =>
-  text.replace(/(?:%[0-9a-f]{2})+/gi, (bytes) =>
-    Buffer.from(bytes.replaceAll('%', ''), 'hex').toString(),
-  );
+  text.replace(/(?:%[0-9a-f]{2})+/gi, (signs) => {
+    const bytes = signs.slice(1).split('%');
+    return UTF8.decode(Uint8Array.from(bytes, (byte) => Number.parseInt(byte, 16)));
+  });

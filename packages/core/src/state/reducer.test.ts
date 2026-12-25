@@ -656,6 +656,23 @@ describe('reducer: a better record of a command that already finished', () => {
   });
 });
 
+describe('reducer: the folder of a command as 0.9.0 stored it for Codex', () => {
+  const command = 'echo open > door.txt';
+
+  it.each(['file:///repo/my%20app/till', 'till', '/repo/my app/till'])('%s', (given) => {
+    const b = new EventBuilder();
+    const { state } = run([
+      b.sessionStarted('/repo/my app'),
+      b.toolCalled('c1', 'exec_command', { kind: 'command', command, cwd: given }),
+    ]);
+    const cwd = '/repo/my app/till';
+    expect(state.activities.c1).toMatchObject({
+      input: { kind: 'command', command, cwd },
+      writes: { files: [{ path: `${cwd}/door.txt` }] },
+    });
+  });
+});
+
 describe('reducer: a removed line count that is unknown', () => {
   it('marks the file and the session for good, and never treats the count as exact again', () => {
     const b = new EventBuilder();
