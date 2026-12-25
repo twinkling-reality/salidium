@@ -52,6 +52,8 @@ function touchesSensitiveFile(input: ToolInput | undefined): boolean {
 }
 
 const MAX_SPLITS = 20;
+/** A port, also behind the rest of an IPv6 address. */
+const PORT = /^(?:[\da-f:.]*\]:?)?(?:\d{1,5}|\$\w+|\$\{[^}]*\})?$/i;
 
 const UNKNOWN: ExitStatus = { observation: 'unknown' };
 
@@ -62,11 +64,17 @@ const exitOf = (event: CanonicalEvent): ExitStatus =>
 
 /**
  * Redacts each command of a text alone where a secret would take the start of the next one with it,
- * as in `TOKEN=abc&&npm test`. A key has lines, so nothing else is read apart.
+ * as in `TOKEN=abc&&npm test`. A key has lines, so nothing else is read apart. The password of an
+ * address goes to its `@`, whatever sign it holds. Only a port ends before one, as in
+ * `curl http://localhost:3000;MAIL=a@b npm test`.
  */
 function redactApart(text: string, ends: number[], redactor: Redactor, depth = 0): string {
   const { text: hidden, findings } = redactor.redact(text);
-  const cuts = findings.flatMap(({ from, to }) => ends.find((at) => from < at && at < to) ?? []);
+  const cuts = findings.flatMap(({ ruleId, from, to }) => {
+    const end = ends.find((at) => from < at && at < to);
+    if (end === undefined) return [];
+    return ruleId !== 'url-credentials' || PORT.test(text.slice(from, end)) ? [end] : [];
+  });
   if (cuts.length === 0 || depth > MAX_SPLITS) return hidden;
   return [0, ...cuts]
     .map((from, i) => {

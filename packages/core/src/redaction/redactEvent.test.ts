@@ -608,6 +608,36 @@ describe('calls that touch a sensitive file', () => {
     }
   });
 
+  it.each([';', '&', '|', '&&', '$x;', '||'])(
+    'takes no password of an address apart that stands without quotes and has a %s in it',
+    (sign) => {
+      const address = `https://me:Hq8Lm2${sign}Rt5x@git.example.invalid/app.git`;
+      for (const command of [
+        `git remote set-url origin ${address}`,
+        `npm test; curl ${address} | tail -3; TOKEN=abc123xyz789q&&npm run lint`,
+      ]) {
+        const { input, title } = JSON.parse(called({ kind: 'command', command }));
+        expect(input.command + title, command).not.toMatch(/Hq8Lm2|Rt5x|abc123xyz789q/);
+        expect(input.command).toContain('@git.example.invalid/app.git');
+        expect(input.command.replace(/\[\w+#\d+\]/g, '')).toBe(
+          command.replace(/Hq8Lm2.*Rt5x|abc123xyz789q/g, ''),
+        );
+      }
+    },
+  );
+
+  it.each([
+    'curl http://localhost:3000;ssh me@build.example.invalid uptime',
+    'open http://localhost:5173&&npm i @types/node@22',
+    'curl -s http://localhost:8080/health|grep ok; git log --author=me@example.invalid',
+    'curl -s http://localhost:3000;MAIL=me@example.invalid npm test',
+    'curl -s http://[::1]:3000;MAIL=me@example.invalid npm test',
+    'curl -s http://localhost:$PORT||MAIL=me@example.invalid npm test',
+    'open http://localhost:${PORT:-3000}&&MAIL=me@example.invalid npm test',
+  ])('keeps the command behind an address without a password: %s', (command) => {
+    expect(JSON.parse(called({ kind: 'command', command })).input.command).toBe(command);
+  });
+
   it('redacts the paths of an MCP call and of a search', () => {
     const url = 'postgres://app:pwmcpurl77@db.example.invalid/x';
     const token = `ghp_${'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'}`;
