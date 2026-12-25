@@ -94,5 +94,3 @@ export function createStage(props: Props, canvas: HTMLCanvasElement, name: HTMLE
     end: LENGTH,
   };
 }
-
-export type Stage = ReturnType<typeof createStage>;

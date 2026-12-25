@@ -203,5 +203,3 @@ export function createFall(scene: Scene, record: Record, canvas: HTMLCanvasEleme
     },
   };
 }
-
-export type Fall = ReturnType<typeof createFall>;

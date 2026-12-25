@@ -47,7 +47,7 @@ export const WORKER = 1;
 const holds = (text: string) => (line: string) => line.includes(text);
 /** The three lines that send the key, and the line where the worker hands its charge over. */
 export const KEY_LINE = CHANGED_FILES[SERVICE].lines.findIndex(holds("stripe.charges.create(params"));
-export const WORKER_LINE = CHANGED_FILES[WORKER].lines.findIndex(holds("this.charges.charge(order)"));
+const WORKER_LINE = CHANGED_FILES[WORKER].lines.findIndex(holds("this.charges.charge(order)"));
 export const STOPS = [
   { file: WORKER, at: WORKER_LINE - 2.5 },
   { file: SERVICE, at: KEY_LINE + 1.5 },

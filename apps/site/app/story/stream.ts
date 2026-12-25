@@ -20,6 +20,7 @@ const HALF_LINE = 27;
 /** Seconds after the reader's last move until the stream stands still. */
 const FLOWS = 3.5;
 
+/** The beginnings of five files of Salidium itself, as they were in December 2026. Each names its path. */
 const SOURCES = code.map(({ path, lines }) => ({
   path,
   lines: lines.map((line) => ({ faint: isFaint(line), words: wordsOf(line) })),
