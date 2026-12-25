@@ -34,6 +34,21 @@ describe('the group of a row', () => {
     expect(rowGroup(row, page.last, last + WORKING_STALE_MS)).toBe('atWork');
     expect(rowGroup(row, page.last, last + WORKING_STALE_MS + 1)).toBe('behindRun');
   });
+
+  it('is its day when nothing came for more than seven days, unless it waits for the person', () => {
+    const week = 7 * 24 * 60 * 60 * 1000;
+    const groups = (name: ExampleName) => {
+      const { row, page } = examplePages[name];
+      const last = Date.parse(page.last ?? '');
+      return [week, week + 1].map((past) => rowGroup(row, page.last, last + past));
+    };
+    expect(groups('questions')).toEqual(['holds', 'day']);
+    expect(groups('silent')).toEqual(['unanswered', 'day']);
+    expect(groups('failed')).toEqual(['red', 'day']);
+    expect(groups('changedAfter')).toEqual(['behindRun', 'day']);
+    expect(groups('permission')).toEqual(['waiting', 'waiting']);
+    expect(groups('blank')).toEqual(['blank', 'blank']);
+  });
 });
 
 describe('the words in a row', () => {

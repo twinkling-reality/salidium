@@ -44,6 +44,9 @@ const hasFailed = ({ end, amongStep, broke, counts, conflict }: ShortRun) =>
   (end === 'failed' && !amongStep) ||
   (end === 'unknown' && Boolean(counts?.failed) && !conflict);
 
+/** What an older session leaves open stands in its row, and the row in its day. */
+const RECENT_MS = 7 * 24 * 60 * 60 * 1000;
+
 /**
  * Where a row stands: the first thing in it that waits for the person decides. `last`: the time of
  * the last entry.
@@ -51,7 +54,9 @@ const hasFailed = ({ end, amongStep, broke, counts, conflict }: ShortRun) =>
 export function rowGroup(row: SessionRow, last: string | undefined, now: number): RowGroup {
   if (row.state === 'waits') return 'waiting';
   if (row.state === 'blank') return 'blank';
-  if (row.state === 'works' && last && now - Date.parse(last) <= SILENT_AFTER_MS) return 'atWork';
+  const past = last ? now - Date.parse(last) : Number.POSITIVE_INFINITY;
+  if (row.state === 'works' && past <= SILENT_AFTER_MS) return 'atWork';
+  if (past > RECENT_MS) return 'day';
   if (row.questions) return 'holds';
   if (row.state === 'ended') return 'unanswered';
   if (row.run && hasFailed(row.run)) return 'red';
