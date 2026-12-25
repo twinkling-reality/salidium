@@ -87,6 +87,15 @@
   }
 }
 
+/* Round is round here. The rest of the program draws every corner a little squarer. */
+.sp,
+.sp *,
+.sp ::before,
+.sp ::after,
+.sp-notice {
+  corner-shape: round;
+}
+
 /* The frame: the bar, below it the list beside and the page. Only these two scroll. */
 .sp {
   display: grid;
