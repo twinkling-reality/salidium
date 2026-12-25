@@ -1,0 +1,108 @@
+import { LABELS } from '@salidium/core/facts';
+import type { PageTurn, SessionPage } from '@salidium/protocol';
+import { useMemo, useState } from 'react';
+import type { PageClient } from '../../api/pageClient.ts';
+import { Parts, read } from './Answer.tsx';
+import { CopyPress, say, useAround, Who } from './parts.tsx';
+import { Quoting, quotesOf, written } from './Quoted.tsx';
+
+/** All requests with their whole words: the question carries them when no file holds the conversation. */
+async function wholeTurns(client: PageClient, page: SessionPage): Promise<PageTurn[]> {
+  const turns = [...page.turns];
+  while (turns.length < page.requests) {
+    const { turns: older = [] } = await client.more(page.id, 'turns', turns[0]?.id ?? '');
+    if (!older.length) break;
+    turns.unshift(...older);
+  }
+  return Promise.all(turns.map((turn) => client.whole(page.id, turn)));
+}
+
+/** What another agent answered, quoted whole, without links and in one colour. */
+function Heard({ page, turn }: { page: SessionPage; turn: PageTurn }) {
+  const text = turn.heard?.text ?? '';
+  const quotes = useMemo(() => quotesOf(page, true), [page]);
+  const answer = useMemo(() => read({ text }), [text]);
+  return (
+    <>
+      <Who>{say.came(turn)}</Who>
+      <p className="sp-limit">{say.limit(turn)}</p>
+      <Quoting value={quotes}>
+        <div className="sp-heard" {...written(text)}>
+          <Parts of={answer} />
+        </div>
+      </Quoting>
+      <CopyPress text={text}>{LABELS.copyAnswer}</CopyPress>
+    </>
+  );
+}
+
+/**
+ * The one question to another agent, about the last request. It is asked by a press, never by
+ * itself, and its answer opens in the same place. Where no agent can be started, the question can
+ * be copied.
+ */
+export function Ask({ page, again }: { page: SessionPage; again: () => void }) {
+  const { client } = useAround();
+  /** The version of the page on which it was pressed: until another one comes, it is being asked. */
+  const [pressed, setPressed] = useState<string>();
+  const turn = page.turns.at(-1);
+  const { ask } = page;
+  if (!turn || (!turn.heard && ask.can === 'none')) return null;
+  const looking = ask.state === 'looking' || pressed === page.version;
+  const start = () => {
+    setPressed(page.version);
+    client.askAnother(page.id).then(
+      (because) => {
+        if (because) setPressed(undefined);
+        again();
+      },
+      () => setPressed(undefined),
+    );
+  };
+  const busy = say.busy(page);
+  const press = busy ? undefined : ask.can === 'start' ? (
+    <button type="button" className="sp-btn" onClick={start}>
+      {LABELS.ask}
+    </button>
+  ) : (
+    <CopyPress
+      text={
+        ask.file ? say.prompt(page) : async () => say.prompt(page, await wholeTurns(client, page))
+      }
+    >
+      {LABELS.copyQuestion}
+    </CopyPress>
+  );
+  return (
+    <section className="sp-ask" aria-live="polite" aria-label={LABELS.another}>
+      {turn.heard ? (
+        <Heard page={page} turn={turn} />
+      ) : looking ? (
+        <div className="sp-state">
+          <p>{say.looking({ ...page, ask: { ...ask, state: 'looking' } })}</p>
+          <button
+            type="button"
+            className="sp-btn"
+            onClick={() => {
+              setPressed(undefined);
+              client.stopAsking(page.id).then(again, () => undefined);
+            }}
+          >
+            {LABELS.stop}
+          </button>
+        </div>
+      ) : (
+        <>
+          <div className="sp-state">
+            <p>{say.failure(page) ?? say.apart(page)}</p>
+            {busy && <p className="sp-note">{busy}</p>}
+            {press}
+          </div>
+          <p className="sp-note">
+            {say.offer(page)} {say.unseen(page)}
+          </p>
+        </>
+      )}
+    </section>
+  );
+}

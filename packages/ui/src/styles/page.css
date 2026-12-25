@@ -9,9 +9,11 @@
 
 /*
  * One table of colours. Each has four values: light, dark, and both once more with higher contrast.
- * The two percentages choose, so that no colour is written down twice.
+ * The two percentages choose, so that no colour is written down twice. The line after a press stands
+ * beside the page and takes its colours from the same table.
  */
-.sp {
+.sp,
+.sp-notice {
   --sp-dark: 0%;
   --sp-high: 0%;
   --sp-page: color-mix(
@@ -64,22 +66,23 @@
   --sp-mark: color-mix(in srgb, var(--sp-text) calc(16% + var(--sp-high) * 0.1), transparent);
 }
 
-:root[data-contrast="high"] .sp {
+:root[data-contrast="high"] :is(.sp, .sp-notice) {
   --sp-high: 100%;
 }
 
-:root[data-theme="dark"] .sp {
+:root[data-theme="dark"] :is(.sp, .sp-notice) {
   --sp-dark: 100%;
 }
 
 @media (prefers-contrast: more) {
-  .sp {
+  .sp,
+  .sp-notice {
     --sp-high: 100%;
   }
 }
 
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .sp {
+  :root:not([data-theme="light"]) :is(.sp, .sp-notice) {
     --sp-dark: 100%;
   }
 }
@@ -88,9 +91,9 @@
 .sp {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
+  /* Without this a long title in the bar makes everything as wide as itself. */
+  grid-template-columns: minmax(0, 1fr);
   height: 100%;
-  padding: env(safe-area-inset-top, 0) env(safe-area-inset-right, 0) env(safe-area-inset-bottom, 0)
-    env(safe-area-inset-left, 0);
   background: var(--sp-page);
   color: var(--sp-text);
   font: 400 15px / 24px var(--font-sans);
@@ -108,8 +111,10 @@
   position: relative;
   grid-row: 2;
   min-width: 0;
-  padding: 32px 32px 48px;
+  padding: 32px max(32px, env(safe-area-inset-right, 0px))
+    calc(48px + env(safe-area-inset-bottom, 0px)) max(32px, env(safe-area-inset-left, 0px));
   overflow: hidden auto;
+  scroll-padding-top: 20px;
 }
 
 .sp-frame > .sp-main {
@@ -143,12 +148,48 @@
   list-style: none;
 }
 
+.sp :where(i) {
+  font-style: normal;
+}
+
 .sp :where(a) {
   color: inherit;
 }
 
+.sp :where(button) {
+  text-align: start;
+}
+
 .sp :where(p, li, dd, h2, h3) {
   text-wrap: pretty;
+}
+
+.sp :where(hr) {
+  margin: 18px 0;
+  border: 0;
+  border-top: 1px solid var(--sp-line);
+}
+
+.sp :where(code, pre) {
+  font-family: var(--font-mono);
+  font-weight: 400;
+}
+
+.sp :where(code) {
+  font-size: 0.88em;
+  unicode-bidi: isolate;
+}
+
+.sp :where(pre) {
+  font-size: 12.5px;
+  line-height: 19px;
+  white-space: pre-wrap;
+}
+
+.sp :where(mark) {
+  border-radius: 2px;
+  background: var(--sp-mark);
+  color: inherit;
 }
 
 .sp :where(:focus-visible) {
@@ -161,22 +202,49 @@
   outline: 0;
 }
 
-/* Shared parts. */
-.sp-who,
-.sp-note {
-  color: var(--sp-soft);
-  font-size: 12.5px;
-  line-height: 20px;
+/* Each of these languages has its own form of the same signs. */
+.sp :lang(ja) {
+  font-family: "Instrument Sans", "Hiragino Sans", "Yu Gothic", "Noto Sans JP", sans-serif;
 }
 
-.sp-recorded {
-  border-radius: 10px;
-  box-shadow: inset 0 0 0 1px var(--sp-line);
-  background: var(--sp-record);
+.sp :lang(ko) {
+  font-family:
+    "Instrument Sans", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif;
+}
+
+.sp :lang(zh) {
+  font-family: "Instrument Sans", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+}
+
+/* The small sizes: who wrote, remarks, and what can be pressed beside them. */
+.sp-who,
+.sp-note,
+.sp-label,
+.sp-titles,
+.sp-count,
+.sp-more,
+.sp-help,
+.sp-keys,
+.sp-press,
+.sp-others {
+  color: var(--sp-soft);
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 20px;
 }
 
 .sp-whole {
   white-space: nowrap;
+}
+
+.sp-bad {
+  color: var(--sp-bad);
+  font-weight: inherit;
+}
+
+.sp-path,
+.sp-name {
+  font-family: var(--font-mono);
 }
 
 .sp-path > span {
@@ -187,11 +255,137 @@
   font-weight: 400;
 }
 
-.sp time {
+.sp time,
+.sp-count,
+.sp-big,
+.sp-wide td {
   font-variant-numeric: tabular-nums;
+}
+
+.sp time {
   white-space: nowrap;
 }
 
+/* Presses. */
+.sp-btn {
+  flex: none;
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px var(--sp-edge);
+  background: var(--sp-page);
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.sp-btn:hover {
+  box-shadow: inset 0 0 0 1px var(--sp-text);
+}
+
+.sp .sp-press {
+  font-weight: 500;
+}
+
+.sp-go {
+  color: inherit;
+  user-select: text;
+}
+
+:is(.sp-go, .sp-press, .sp-names a):hover {
+  text-decoration: underline 1px;
+  text-underline-offset: 3px;
+}
+
+.sp-name {
+  font-size: 0.88em;
+  text-decoration: underline 1px var(--sp-stop);
+  text-underline-offset: 4px;
+  unicode-bidi: isolate;
+  user-select: text;
+}
+
+.sp-name:hover,
+.sp-name[aria-expanded="true"] {
+  text-decoration: underline 2px var(--sp-text);
+}
+
+.sp-out,
+.sp-titles .sp-go {
+  text-decoration: underline 1px var(--sp-edge);
+  text-underline-offset: 3px;
+}
+
+:is(.sp-out, .sp-titles .sp-go):hover {
+  text-decoration-color: currentcolor;
+}
+
+.sp-skip {
+  position: fixed;
+  top: -60px;
+  left: 12px;
+  z-index: calc(var(--z-topbar) + 1);
+  padding: 6px 14px;
+  border-radius: 6px;
+  box-shadow: 0 0 0 1px var(--sp-edge);
+  background: var(--sp-page);
+  font-weight: 500;
+}
+
+.sp-skip:focus {
+  top: 8px;
+}
+
+.sp-byhand {
+  margin-top: 8px;
+}
+
+.sp-byhand textarea {
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px var(--sp-edge);
+  background: var(--sp-page);
+  color: inherit;
+  font: 400 12.5px / 19px var(--font-mono);
+  resize: vertical;
+}
+
+.sp-notice {
+  position: fixed;
+  bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+  left: 50%;
+  z-index: var(--z-topbar);
+  width: max-content;
+  max-width: min(560px, 100vw - 32px);
+  padding: 10px 16px;
+  border-radius: 8px;
+  background: var(--sp-text);
+  color: var(--sp-page);
+  font-size: 14px;
+  line-height: 21px;
+  transform: translateX(-50%);
+}
+
+.sp-notice:empty {
+  display: none;
+}
+
+.sp-notice button {
+  color: inherit;
+  font-weight: 500;
+  text-decoration: underline 1px;
+  text-underline-offset: 3px;
+}
+
+/* Its ground is the text colour of the page, on which the colour of the frame would not show. */
+.sp-notice button:focus-visible {
+  outline: 2px solid currentcolor;
+  outline-offset: 2px;
+}
+
+/* What opens. */
 .sp-fold > summary {
   position: relative;
   list-style: none;
@@ -218,53 +412,821 @@
   transform: rotate(45deg);
 }
 
-.sp-btn {
-  height: 30px;
-  padding: 0 14px;
-  border-radius: 6px;
-  box-shadow: inset 0 0 0 1px var(--sp-edge);
+/* The bar and its menu. Sheets come up below it, and its menu opens over them. */
+.sp-bar {
+  position: relative;
+  z-index: var(--z-topbar);
+  padding-top: env(safe-area-inset-top, 0);
+  box-shadow: 0 1px 0 var(--sp-line);
   background: var(--sp-page);
   font-size: 14px;
-  font-weight: 500;
+}
+
+.sp-bar > div:first-child {
+  display: flex;
+  align-items: center;
+  height: 44px;
+  gap: 12px;
+  padding: 0 max(20px, env(safe-area-inset-right, 0px)) 0 max(20px, env(safe-area-inset-left, 0px));
+}
+
+.sp-bar p {
+  flex: 1 1 40px;
+  color: var(--sp-soft);
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.sp-btn:hover {
-  box-shadow: inset 0 0 0 1px var(--sp-text);
-}
-
-/* A press that stands in a text or under a list. */
-.sp-press {
-  color: var(--sp-soft);
-  font-size: 12.5px;
+.sp-logo {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
   font-weight: 500;
-  line-height: 20px;
-  text-align: start;
 }
 
-.sp-press:hover {
+.sp-bar nav {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 20px;
+  white-space: nowrap;
+}
+
+.sp-bar nav :is(a, button) {
+  font-weight: 500;
+}
+
+:is(.sp-bar nav > a, .sp-bar nav > button, .sp-more-of > button, .sp-logo span):hover {
   text-decoration: underline 1px;
   text-underline-offset: 3px;
 }
 
-.sp-byhand {
+.sp-next {
+  display: flex;
+  max-width: 260px;
+}
+
+.sp-next span {
+  color: var(--sp-soft);
+  font-weight: 400;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sp-lost {
+  padding: 4px 20px;
+  box-shadow: inset 0 1px 0 var(--sp-line);
+}
+
+.sp-lost .sp-press {
+  margin-left: 12px;
+  color: inherit;
+  font-size: inherit;
+}
+
+.sp-more-of {
+  position: relative;
+}
+
+.sp .sp-menu {
+  right: auto;
+  left: -12px;
+  min-width: 232px;
+  padding: 6px;
+  border: 0;
+  border-radius: 8px;
+  box-shadow:
+    0 0 0 1px var(--sp-edge),
+    0 10px 28px rgb(9 11 15 / 14%);
+  background: var(--sp-page);
+}
+
+.sp .sp-more-of:last-child .sp-menu {
+  right: 0;
+  left: auto;
+}
+
+.sp-menu :is(a, button) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 16px;
+  padding: 6px 10px;
+  border-radius: 4px;
+  font-weight: 400;
+}
+
+.sp-menu :is(a, button):hover {
+  background: var(--sp-record);
+}
+
+.sp-menu hr {
+  margin: 6px 10px;
+}
+
+.sp-more-of > .sp-byhand {
+  position: absolute;
+  top: 32px;
+  right: 0;
+  width: min(420px, 100vw - 32px);
+  padding: 12px;
+  border-radius: 8px;
+  box-shadow:
+    0 0 0 1px var(--sp-edge),
+    0 10px 28px rgb(9 11 15 / 14%);
+  background: var(--sp-page);
+  white-space: normal;
+}
+
+/* The page in two columns: the words, and beside them what was recorded. */
+.sp-session {
+  display: grid;
+  grid-template-columns: minmax(0, 600px) 344px;
+  grid-template-rows: auto auto auto auto 1fr;
+  align-content: start;
+  justify-content: center;
+  column-gap: 48px;
+}
+
+.sp-fresh {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  grid-column: 1 / 3;
+  justify-self: center;
+  margin-bottom: 12px;
+}
+
+.sp-session > .main-empty {
+  grid-column: 1 / 3;
+}
+
+.sp-top {
+  grid-area: 1 / 1;
+}
+
+.sp-start {
+  grid-area: 2 / 1;
+}
+
+.sp-rest {
+  grid-area: 3 / 1;
+}
+
+.sp-below {
+  grid-area: 4 / 1;
+}
+
+.sp-keys {
+  grid-area: 5 / 1;
+  margin-top: 56px;
+}
+
+/* It moves along. When it is higher than the window, its end stays in sight. */
+.sp-side {
+  position: sticky;
+  top: min(0px, 100dvh - var(--topbar-space, 44px) - var(--sp-side, 0px) - 52px);
+  grid-area: 1 / 2 / 6 / 3;
+  align-self: start;
+}
+
+/* What was written. */
+.sp-request {
+  margin-top: 2px;
+  font-size: 16px;
+  font-weight: 500;
+  letter-spacing: -0.006em;
+  line-height: 25px;
+}
+
+.sp-request ~ .sp-request,
+.sp-top div + div > .sp-request:first-child,
+.sp-piece + .sp-request {
+  margin-top: 10px;
+}
+
+.sp-long[open] > summary > .sp-request {
+  display: none;
+}
+
+.sp-more {
+  display: block;
+  margin-top: 4px;
+}
+
+.sp-added {
+  margin-top: 12px;
+}
+
+.sp-now {
+  margin-bottom: 28px;
+}
+
+.sp-now pre {
+  max-height: 200px;
+  margin: 8px 0;
+  overflow: auto;
+}
+
+.sp-start > .sp-who {
+  margin-top: 24px;
+  margin-bottom: 2px;
+}
+
+.sp-titles {
+  margin-bottom: 14px;
+}
+
+.sp-titles i {
+  margin: 0 3px;
+  color: var(--sp-faint);
+}
+
+.sp-goes {
+  display: none;
+}
+
+.sp-part {
+  margin-top: 14px;
+}
+
+:is(.sp-who:not(.sp-goes), .sp-titles) + .sp-part {
+  margin-top: 0;
+}
+
+.sp-part :is(p + p, .sp-point) {
   margin-top: 8px;
 }
 
-.sp-byhand textarea {
+.sp-part h3 {
+  margin-top: 20px;
+}
+
+:is(.sp-who:not(.sp-goes), .sp-titles) + .sp-part h3 {
+  margin-top: 0;
+}
+
+.sp-part h3 + p {
+  margin-top: 2px;
+}
+
+.sp-part h3 + .sp-point {
+  margin-top: 4px;
+}
+
+.sp-point {
+  position: relative;
+}
+
+.sp-point.is-deep {
+  margin-inline-start: 20px;
+}
+
+.sp-mark {
+  position: absolute;
+  color: var(--sp-faint);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  inset-inline-start: -18px;
+}
+
+.sp-mark:empty::before {
+  position: absolute;
+  top: 10px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--sp-faint);
+  content: "";
+  inset-inline-start: 4px;
+}
+
+.sp :is(blockquote, .sp-code) {
+  margin-top: 10px;
+  border-inline-start: 2px solid var(--sp-line);
+  padding-inline-start: 14px;
+}
+
+.sp s {
+  color: var(--sp-soft);
+}
+
+.sp-wide {
+  margin-top: 6px;
+  overflow-x: auto;
+}
+
+.sp-wide table {
   width: 100%;
-  padding: 8px 10px;
-  border: 0;
-  border-radius: 6px;
-  box-shadow: inset 0 0 0 1px var(--sp-edge);
-  background: var(--sp-page);
-  color: inherit;
+  border-collapse: collapse;
+  font-size: 14px;
+  line-height: 20px;
+  overflow-wrap: break-word;
+}
+
+.sp-wide :is(th, td) {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--sp-hair);
+  text-align: start;
+  vertical-align: top;
+}
+
+.sp-wide :is(th, td):first-child {
+  padding-inline-start: 0;
+}
+
+.sp-wide :is(th, td):last-child {
+  padding-inline-end: 0;
+}
+
+.sp-wide th {
+  color: var(--sp-soft);
+  font-weight: 400;
+}
+
+.sp-wide .is-number {
+  text-align: end;
+  white-space: nowrap;
+}
+
+/* The one question to another agent, directly under the request. */
+.sp-ask {
+  margin-top: 16px;
+  padding: 12px 0;
+  border: solid var(--sp-line);
+  border-width: 1px 0;
+}
+
+.sp-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 16px;
+}
+
+.sp-state + .sp-note {
+  margin-top: 4px;
+}
+
+.sp-state > .sp-byhand {
+  flex: 1 0 100%;
+}
+
+.sp-limit {
+  font-size: 14px;
+  line-height: 21px;
+}
+
+.sp-heard {
+  margin-top: 10px;
+}
+
+.sp-heard .sp-part {
+  margin-top: 10px;
+}
+
+.sp-heard .sp-part:first-child,
+.sp-heard .sp-part h3 {
+  margin-top: 0;
+}
+
+.sp-heard .sp-part h3 {
+  font-weight: 400;
+}
+
+.sp-heard + .sp-btn {
+  margin-top: 12px;
+}
+
+.sp-help {
+  margin: 28px 0 0 20px;
+}
+
+/* What was recorded. */
+.sp-recorded,
+.sp-piece {
+  box-shadow: inset 0 0 0 1px var(--sp-line);
+  background: var(--sp-record);
+}
+
+.sp-recorded {
+  border-radius: 10px;
+}
+
+.sp-facts > .sp-recorded {
+  padding: 14px 20px 16px;
+}
+
+.sp-facts h2 {
+  margin-bottom: 10px;
+  color: var(--sp-soft);
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 20px;
+}
+
+.sp-hole {
+  margin: -4px 0 12px;
+  font-size: 14px;
+  line-height: 21px;
+}
+
+.sp-big {
+  color: var(--sp-text);
+  font-size: 19px;
+  letter-spacing: -0.012em;
+  line-height: 26px;
+}
+
+.sp-big code {
+  font-size: 15px;
+  letter-spacing: 0;
+}
+
+.sp-cmd {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  color: var(--sp-soft);
+  font-size: 12.5px;
+  line-height: 20px;
+}
+
+.sp-cmd code {
+  font-size: inherit;
+}
+
+.sp-cmd > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.sp-cmd > :not(:first-child) {
+  flex: none;
+}
+
+.sp-run + .sp-run,
+.sp-after {
+  margin-top: 10px;
+}
+
+.sp-runs + .sp-runs,
+.sp-checks .sp-runs,
+.sp-runs + .sp-run {
+  margin-top: 18px;
+}
+
+.sp-run .sp-note {
+  margin-top: 4px;
+}
+
+.sp-failed {
+  margin-top: 6px;
+}
+
+.sp-failed code,
+.sp-names code {
+  font-size: 12.5px;
+  line-height: 20px;
+}
+
+.sp-reason {
+  color: var(--sp-soft);
   font: 400 12.5px / 19px var(--font-mono);
-  resize: vertical;
+}
+
+.sp-reason .sp-go {
+  display: block;
+  font-family: var(--font-sans);
+}
+
+.sp-after .sp-label {
+  margin-top: 8px;
+}
+
+.sp-after > .sp-label:first-child,
+.sp-after > div:first-child > .sp-label {
+  margin-top: 0;
+}
+
+.sp-after div + .sp-note,
+.sp-after div + div > .sp-big {
+  margin-top: 5px;
+}
+
+.sp-names > * {
+  display: block;
+}
+
+.sp-facts .sp-press {
+  display: block;
+  margin-top: 4px;
+}
+
+.sp-others {
+  margin-top: 2px;
+}
+
+.sp-others > summary {
+  padding-left: 14px;
+}
+
+.sp-others > summary::before {
+  left: 0;
+}
+
+.sp-checks,
+.sp-runs + .sp-note {
+  margin-top: 12px;
+}
+
+.sp-text pre {
+  max-height: 260px;
+  margin: 4px 0;
+  color: var(--sp-text);
+  overflow: auto;
+}
+
+.sp-apart,
+.sp-numbers {
+  margin-top: 14px;
+}
+
+.sp-swap {
+  font-size: 14px;
+  line-height: 21px;
+}
+
+.sp-swap + .sp-swap {
+  margin-top: 12px;
+}
+
+.sp-swap .sp-big + .sp-note {
+  margin-top: 5px;
+}
+
+.sp-facts dl {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--sp-line);
+  font-size: 14px;
+  line-height: 21px;
+}
+
+.sp-facts dl > div {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  padding: 1px 0;
+}
+
+.sp-facts dt {
+  color: var(--sp-soft);
+  font-weight: 400;
+}
+
+:is(.sp-facts .is-down, .sp-who .sp-go)::after {
+  color: var(--sp-faint);
+  font-weight: 400;
+  content: "\a0↓";
+}
+
+/* Changed lines that stand in the words. */
+.sp-piece {
+  margin-top: 8px;
+  padding: 8px 12px 10px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  line-height: 19px;
+}
+
+.sp-piece-head {
+  margin-bottom: 4px;
+}
+
+.sp-piece-head + .sp-piece-head {
+  margin-top: 0;
+}
+
+.sp-lines span {
+  display: block;
+  padding-left: 16px;
+  text-indent: -16px;
+}
+
+.sp-lines i {
+  display: inline-block;
+  width: 16px;
+  text-indent: 0;
+}
+
+.sp-lines .is-same {
+  color: var(--sp-faint);
+}
+
+.sp-lines .is-old {
+  color: var(--sp-soft);
+}
+
+.sp kbd {
+  padding: 1px 5px;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px var(--sp-edge);
+  font: 400 12.5px / 16px var(--font-mono);
+}
+
+.sp-keys span {
+  display: inline-block;
+  margin-right: 14px;
+}
+
+.sp-keys kbd + kbd {
+  margin-left: 4px;
+}
+
+@media (max-width: 1339px) {
+  .sp-main {
+    padding: 28px 24px 48px;
+  }
+
+  .sp-session {
+    grid-template-columns: minmax(0, 600px) 316px;
+    column-gap: 36px;
+  }
+
+  .sp-next {
+    max-width: 200px;
+  }
 }
 
 @media (max-width: 1099px) {
-  .sp-beside {
+  .sp-beside,
+  .sp-menu .sp-wide-only {
     display: none;
+  }
+}
+
+/*
+ * On a phone the record stands right after the first words of the answer. What can be pressed is 36
+ * pixels high. In running text the pressed area reaches a little into the lines above and below.
+ */
+@media (max-width: 899px) {
+  .sp-main {
+    padding: 16px max(20px, env(safe-area-inset-right, 0px))
+      calc(40px + env(safe-area-inset-bottom, 0px)) max(20px, env(safe-area-inset-left, 0px));
+    scroll-padding-top: 12px;
+  }
+
+  .sp-session {
+    display: flex;
+    flex-direction: column;
+    /* Centred, as the two columns are, its beginning would stand above the window. */
+    justify-content: flex-start;
+  }
+
+  .sp-side {
+    display: contents;
+  }
+
+  .sp-facts {
+    margin: 16px -8px 0;
+  }
+
+  .sp-facts > .sp-recorded {
+    padding: 12px 16px 14px;
+  }
+
+  .sp-help {
+    margin: 12px 0 0;
+  }
+
+  .sp-rest {
+    margin-top: 20px;
+  }
+
+  .sp-goes {
+    display: block;
+  }
+
+  .sp-goes + .sp-part,
+  .sp-goes + .sp-part h3 {
+    margin-top: 0;
+  }
+
+  .sp-bar > div:first-child {
+    gap: 10px;
+    padding: 0 max(16px, env(safe-area-inset-right, 0px)) 0
+      max(16px, env(safe-area-inset-left, 0px));
+  }
+
+  .sp-bar nav {
+    gap: 16px;
+  }
+
+  .sp-bar nav > :is(a, button),
+  .sp-more-of > button,
+  .sp-logo {
+    display: flex;
+    align-items: center;
+    min-height: 36px;
+  }
+
+  .sp-next span,
+  .sp-keys {
+    display: none;
+  }
+
+  .sp .sp-menu {
+    right: -60px;
+    left: auto;
+  }
+
+  .sp-menu :is(a, button) {
+    min-height: 36px;
+    padding: 9px 10px;
+  }
+
+  .sp-request,
+  .sp-part {
+    line-height: 26px;
+  }
+
+  .sp-start > .sp-who {
+    margin-top: 16px;
+  }
+
+  .sp-name,
+  .sp-out {
+    margin-block: -10px;
+    padding-block: 10px;
+  }
+
+  .sp-titles {
+    line-height: 28px;
+  }
+
+  .sp-titles .sp-go {
+    margin-block: -4px;
+    padding-block: 8px;
+  }
+
+  .sp-press,
+  .sp-facts .sp-press {
+    display: block;
+    min-height: 36px;
+  }
+
+  .sp-lost .sp-press {
+    margin-left: 0;
+  }
+
+  .sp-facts .sp-go,
+  .sp-names a,
+  .sp-who .sp-go {
+    padding: 9px 0;
+  }
+
+  .sp-facts :is(dl, .sp-note, .sp-cmd) .sp-go,
+  .sp-who .sp-go {
+    margin-block: -9px;
+  }
+
+  .sp-big .sp-go {
+    padding: 5px 0;
+  }
+
+  .sp-facts dl > div {
+    align-items: baseline;
+    padding: 4px 0;
+  }
+
+  .sp-btn {
+    height: 40px;
+  }
+
+  .sp-point,
+  .sp-fold > summary {
+    padding-inline-start: 16px;
+  }
+
+  .sp-mark {
+    inset-inline-start: -2px;
+  }
+
+  .sp-fold > summary {
+    padding-block: 8px;
+  }
+
+  .sp-fold > summary::before {
+    top: 17px;
+    left: 0;
+  }
+
+  .sp-piece {
+    margin-right: -8px;
+    margin-left: -8px;
   }
 }

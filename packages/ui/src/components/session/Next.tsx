@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { NextPages } from '../../App.tsx';
 import { PageClient } from '../../api/pageClient.ts';
 import { useAppStore } from '../../store/appStore.ts';
@@ -6,7 +6,7 @@ import { RawDrawer } from '../RawDrawer.tsx';
 import { SettingsSheet } from '../SettingsSheet.tsx';
 import { SessionsPage } from '../sessions/SessionsPage.tsx';
 import { useFollowedSessions } from '../sessions/useSessions.ts';
-import { AroundPages } from './parts.tsx';
+import { AroundPages, type Notice, useEscape } from './parts.tsx';
 import { SessionPage } from './SessionPage.tsx';
 
 /**
@@ -29,9 +29,39 @@ function named(part: string): string {
   }
 }
 
+/** A word at the edge of the window after a press, with one press beside it. */
+function Told({ notice, close }: { notice?: Notice; close: () => void }) {
+  useEscape(notice !== undefined, close);
+  return (
+    <div className="sp-notice" role="status">
+      {notice && (
+        <>
+          {notice.text}{' '}
+          {notice.act && (
+            <button
+              type="button"
+              onClick={() => {
+                notice.act?.run();
+                close();
+              }}
+            >
+              {notice.act.label}
+            </button>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 function Page({ hash, now }: { hash: string; now: number }) {
   useFollowedSessions();
   const api = useAppStore((s) => s.api);
+  /** It stays for the page on which it came up, and goes with the next one. */
+  const [notice, setNotice] = useState<Notice & { at: string }>();
+  useEffect(() => {
+    setNotice((last) => (last?.at === hash ? last : undefined));
+  }, [hash]);
   const around = useMemo(() => {
     if (!api) return undefined;
     // Several requests can be refused at once, so a late refusal must not hit the client after it.
@@ -39,7 +69,8 @@ function Page({ hash, now }: { hash: string; now: number }) {
       const { api: current, unauthorized } = useAppStore.getState();
       if (current === api) unauthorized();
     };
-    return { client: new PageClient(api.authToken, refused), to };
+    const tell = (one: Notice) => setNotice({ ...one, at: window.location.hash });
+    return { client: new PageClient(api.authToken, refused), to, tell };
   }, [api]);
   if (!around) return null;
   const session = ADDRESS.exec(hash)?.[1];
@@ -52,6 +83,7 @@ function Page({ hash, now }: { hash: string; now: number }) {
       )}
       <SettingsSheet now={now} canInspectCanvas={false} />
       <RawDrawer />
+      <Told notice={notice} close={() => setNotice(undefined)} />
     </AroundPages>
   );
 }

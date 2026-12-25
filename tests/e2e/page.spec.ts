@@ -1,13 +1,58 @@
-import { examplePages } from '../../packages/core/dist/testing/examplePages.js';
+import AxeBuilder from '@axe-core/playwright';
+import type { Locator, Page } from '@playwright/test';
+import { LABELS, wordsIn } from '../../packages/core/dist/facts/index.js';
+import { type ExamplePage, examplePages } from '../../packages/core/dist/testing/examplePages.js';
+import { OPERATIONS_CONTRACT_VERSION } from '../../packages/protocol/dist/index.js';
 import { answerWith, expect, openAddress, openSalidium, pageAddress, test } from './fixtures.ts';
 
-const { passed, failed } = examplePages;
+const { passed, failed, newRequest, requests, heard, question, numbers } = examplePages;
+const say = wordsIn(undefined, Date.now());
+const press = (page: Page | Locator, name: string) =>
+  page.getByRole('button', { name, exact: true });
+const main = (page: Page) => page.locator('main');
+
+/** The words of the last request. */
+const request = ({ page }: ExamplePage) => page.turns.at(-1)?.asked?.text ?? '';
+
+/*
+ * The daemon has sessions of its own, which come into the list at any time, and an example that a test
+ * has changed stands above all others from then on. So a test that goes from one session to the next
+ * takes `failed` and `numbers`, which no test changes: `numbers` is the next one after `failed`.
+ */
+
+/** A clipboard that keeps what it gets. For the real one only Chromium has a permission to give. */
+const keepCopied = (page: Page) =>
+  page.addInitScript(() => {
+    let kept = '';
+    const writeText = async (text: string) => {
+      kept = text;
+    };
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText, readText: async () => kept },
+    });
+  });
+
+/** The same page of a session, with something changed in it. */
+const changed = (example: ExamplePage, change: Partial<ExamplePage['page']>): ExamplePage => ({
+  ...example,
+  page: { ...example.page, ...change },
+});
+
+/** The example with an answer that is longer than any window, and a file to open in it. */
+const PARAGRAPHS = Array.from({ length: 40 }, (_, n) => `Passage ${n + 1} says what was done.`);
+const longAnswer = changed(passed, {
+  turns: passed.page.turns.map((turn) => ({
+    ...turn,
+    answer: { at: turn.answer?.at ?? '', text: PARAGRAPHS.join('\n\n') },
+  })),
+});
 
 test('the address of a session opens its page and keeps the address', async ({ page, daemon }) => {
   await answerWith(page, daemon, [passed, failed]);
   await openAddress(page, pageAddress(daemon, failed.page.id));
-  await expect(page.locator('main')).toContainText(failed.page.turns[0]?.asked?.text ?? '');
+  await expect(main(page)).toContainText(request(failed));
   expect(new URL(page.url()).hash).toBe(`#/next/s/${encodeURIComponent(failed.page.id)}`);
+  await expect(page).toHaveTitle(`${failed.page.first} · ${failed.page.project}`);
 
   await openAddress(page, pageAddress(daemon));
   await expect(page.getByRole('link', { name: passed.page.first })).toBeVisible();
@@ -25,4 +70,504 @@ test('no link of today leads to the new pages, and leaving them leads back', asy
     window.location.hash = '#/';
   });
   await expect(page.locator('h1.masthead-title')).toHaveText('Improve checkout safeguards');
+});
+
+test('what somebody reads stays at its place when the page changes', async ({ page, daemon }) => {
+  const daemonAnswers = await answerWith(page, daemon, [longAnswer]);
+  await openAddress(page, pageAddress(daemon, passed.page.id));
+  const read = main(page).getByText('Passage 20 says what was done.');
+  await read.evaluate((passage) => passage.scrollIntoView({ block: 'center' }));
+  const placeOf = (of: Locator) => of.evaluate((passage) => passage.getBoundingClientRect().top);
+  const before = await placeOf(read);
+
+  // The agent waits: a box with its question comes in above everything else.
+  daemonAnswers.show(changed(longAnswer, { state: 'waits', waits: question.page.waits }));
+  await expect(main(page)).toContainText(question.page.waits?.words ?? '');
+  expect(Math.abs((await placeOf(read)) - before)).toBeLessThanOrEqual(1);
+});
+
+test('what is open stays open when the page changes', async ({ page, daemon }) => {
+  const daemonAnswers = await answerWith(page, daemon, [passed]);
+  await openAddress(page, pageAddress(daemon, passed.page.id));
+  const name = main(page).locator('button.sp-name').first();
+  await name.click();
+  await expect(name).toHaveAttribute('aria-expanded', 'true');
+  const lines = main(page).locator('.sp-lines');
+  await expect(lines).toHaveCount(1);
+  daemonAnswers.show(changed(passed, { branch: 'another-branch' }));
+  await expect(main(page)).toContainText('another-branch');
+  await expect(name).toHaveAttribute('aria-expanded', 'true');
+  await expect(lines).toBeVisible();
+});
+
+test('a session that is deleted while its page is open says so', async ({ page, daemon }) => {
+  const daemonAnswers = await answerWith(page, daemon, [passed, failed]);
+  await openAddress(page, pageAddress(daemon, passed.page.id));
+  await expect(main(page)).toContainText(say.recorded(passed.page));
+  daemonAnswers.remove(passed);
+  await expect(main(page)).toContainText(say.deleted());
+  await expect(main(page)).not.toContainText(say.recorded(passed.page));
+});
+
+test('an address without a session leads back to the sessions', async ({ page, daemon }) => {
+  await answerWith(page, daemon, [passed]);
+  await openAddress(page, pageAddress(daemon, 'claude-code:nobody'));
+  await main(page).getByRole('button', { name: 'Back to sessions' }).click();
+  await expect(page.getByRole('link', { name: passed.page.first })).toBeVisible();
+  expect(new URL(page.url()).hash).toBe('#/next');
+});
+
+test('a page that a newer daemon answers in another form asks to be loaded again', async ({
+  page,
+  daemon,
+}) => {
+  const daemonAnswers = await answerWith(page, daemon, [passed]);
+  await openAddress(page, pageAddress(daemon, passed.page.id));
+  await expect(main(page)).toContainText(say.recorded(passed.page));
+  daemonAnswers.show(changed(passed, { format: 2 as 1 }));
+  await expect(page.getByRole('status').filter({ hasText: say.outdated() })).toBeVisible();
+  // What stood there can still be read.
+  await expect(main(page)).toContainText(say.recorded(passed.page));
+  daemonAnswers.show(passed);
+  await press(page, LABELS.reload).click();
+  await expect(main(page)).toContainText(say.recorded(passed.page));
+  await expect(page.getByText(say.outdated())).toHaveCount(0);
+});
+
+test('a new request comes at the top at once, and else waits for a press', async ({
+  page,
+  daemon,
+}) => {
+  const asked = newRequest.page.turns.at(-1);
+  const line = press(page, say.asksNow(asked?.at ?? ''));
+  const daemonAnswers = await answerWith(page, daemon, [longAnswer]);
+  await openAddress(page, pageAddress(daemon, passed.page.id));
+  const read = main(page).getByText('Passage 30 says what was done.');
+  await read.scrollIntoViewIfNeeded();
+  daemonAnswers.show(newRequest);
+  await expect(line).toBeVisible();
+  await expect(read).toBeInViewport();
+  await line.click();
+  await expect(main(page)).toContainText(asked?.asked?.text ?? '');
+  await expect(line).toHaveCount(0);
+  expect(await main(page).evaluate((pane) => pane.scrollTop)).toBe(0);
+
+  daemonAnswers.show(passed);
+  await expect(main(page)).toContainText(request(passed));
+  await expect(main(page)).not.toContainText(asked?.asked?.text ?? '');
+});
+
+test('a new request waits for a press while the lines of a file are open', async ({
+  page,
+  daemon,
+}) => {
+  const daemonAnswers = await answerWith(page, daemon, [passed]);
+  await openAddress(page, pageAddress(daemon, passed.page.id));
+  const name = main(page).locator('button.sp-name').first();
+  await name.click();
+  const asked = newRequest.page.turns.at(-1);
+  daemonAnswers.show(newRequest);
+  await expect(press(page, say.asksNow(asked?.at ?? ''))).toBeVisible();
+  await expect(name).toHaveAttribute('aria-expanded', 'true');
+  await expect(main(page)).not.toContainText(asked?.asked?.text ?? '');
+});
+
+test('a and Esc open and close, and Esc never leaves the page', async ({ page, daemon }) => {
+  await answerWith(page, daemon, [failed]);
+  await openAddress(page, pageAddress(daemon, failed.page.id));
+  const folds = main(page).locator('details');
+  await expect(folds.first()).toBeAttached();
+  const open = main(page).locator('details[open]');
+  await page.keyboard.press('a');
+  await expect(open).toHaveCount(await folds.count());
+  await page.keyboard.press('a');
+  await expect(open).toHaveCount(0);
+
+  await folds.first().locator('summary').press('Enter');
+  await expect(open).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await expect(open).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(main(page)).toContainText(request(failed));
+});
+
+test('the question is asked by a press, can be stopped, and says why it cannot be asked', async ({
+  page,
+  daemon,
+}) => {
+  const daemonAnswers = await answerWith(page, daemon, [passed]);
+  const sent: string[] = [];
+  let answer = { status: 202, json: {} };
+  await page.route(/\/another-agent$/, (route) => {
+    sent.push(route.request().method());
+    return route.fulfill(answer);
+  });
+  await openAddress(page, pageAddress(daemon, passed.page.id));
+  await expect(main(page)).toContainText(say.apart(passed.page) ?? '');
+  expect(sent).toEqual([]);
+
+  await press(page, LABELS.ask).click();
+  const looking = say.looking(examplePages.looking.page) ?? '';
+  await expect(main(page)).toContainText(looking);
+  await expect.poll(() => sent).toEqual(['POST']);
+  await press(page, LABELS.stop).click();
+  await expect(press(page, LABELS.ask)).toBeVisible();
+  await expect.poll(() => sent).toEqual(['POST', 'DELETE']);
+
+  answer = { status: 409, json: { because: 'busy' } };
+  daemonAnswers.show(changed(passed, { ask: { can: 'start', because: 'busy' } }));
+  await expect(main(page)).toContainText(
+    say.busy({ ...passed.page, ask: { can: 'start', because: 'busy' } }) ?? '',
+  );
+  await expect(press(page, LABELS.ask)).toHaveCount(0);
+
+  daemonAnswers.show(changed(passed, { turns: heard.page.turns, ask: heard.page.ask }));
+  await expect(press(page, LABELS.copyAnswer)).toBeVisible();
+});
+
+test('More opens, moves with the arrows, copies, and gives the keyboard back', async ({
+  page,
+  daemon,
+}) => {
+  await keepCopied(page);
+  await answerWith(page, daemon, [passed]);
+  await openAddress(page, pageAddress(daemon, passed.page.id));
+  await expect(main(page)).toContainText(say.recorded(passed.page));
+  const more = press(page, LABELS.more);
+  await more.press('Enter');
+  const menu = page.getByRole('menu', { name: LABELS.more });
+  await expect(menu.getByRole('menuitem').first()).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await expect(more).toBeFocused();
+  await more.press('Enter');
+  await menu.getByRole('menuitem', { name: LABELS.copyForAgent }).click();
+  await expect(press(page, LABELS.copied)).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(request(passed));
+});
+
+test('what goes to another agent holds the whole answer, also when the page holds a part', async ({
+  page,
+  daemon,
+}) => {
+  await keepCopied(page);
+  const [turn] = longAnswer.page.turns;
+  const part = { at: turn?.answer?.at ?? '', text: PARAGRAPHS[0] ?? '', left: 1_200 };
+  await answerWith(page, daemon, [
+    changed(passed, { turns: passed.page.turns.map((one) => ({ ...one, answer: part })) }),
+  ]);
+  await page.route(/\/page\/turn\?/, (route) => route.fulfill({ json: turn }));
+  await openAddress(page, pageAddress(daemon, passed.page.id));
+  await press(page, LABELS.more).click();
+  await page.getByRole('menuitem', { name: LABELS.copyForAgent }).click();
+  await expect(press(page, LABELS.copied)).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(PARAGRAPHS[39] ?? '');
+});
+
+test('the project map and the settings open over the page, and Esc closes only them', async ({
+  page,
+  daemon,
+}) => {
+  await answerWith(page, daemon, [passed]);
+  await openAddress(page, pageAddress(daemon, passed.page.id));
+  await expect(main(page)).toContainText(say.recorded(passed.page));
+  const sheet = page.locator('.studio-sheet');
+  for (const name of [LABELS.map, LABELS.settings]) {
+    await press(page, LABELS.more).press('Enter');
+    await page.getByRole('menuitem', { name }).press('Enter');
+    await expect(sheet).toBeVisible();
+    await expect(sheet).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press('Escape');
+    await expect(sheet).toHaveCount(0);
+    await expect(main(page)).toContainText(say.recorded(passed.page));
+  }
+});
+
+test('Archive goes on to the next session, and the line after it takes it back', async ({
+  page,
+  daemon,
+}) => {
+  await answerWith(page, daemon, [failed, numbers]);
+  const sent: string[] = [];
+  await page.route(/\/put-away$/, (route) => {
+    const session = new URL(route.request().url()).pathname.split('/')[3] ?? '';
+    sent.push(`${route.request().method()} ${decodeURIComponent(session)}`);
+    return route.fulfill({ status: 204 });
+  });
+  const { id, first = '' } = failed.page;
+  await openAddress(page, pageAddress(daemon, id));
+  await expect(main(page)).toContainText(say.recorded(failed.page));
+  await press(page, LABELS.putAway).click();
+  await expect(main(page)).toContainText(request(numbers));
+  const line = page.locator('.sp-notice');
+  await expect(line).toContainText(say.putAway(first.replace(/\.$/, '')));
+  const { violations } = await new AxeBuilder({ page }).include('.sp-notice').analyze();
+  expect(violations.flatMap((one) => one.nodes.map((n) => `${one.id} ${n.html}`))).toEqual([]);
+  await press(line, LABELS.takeBack).click();
+  await expect(line).toBeEmpty();
+  await expect.poll(() => sent).toEqual([`PUT ${id}`, `DELETE ${id}`]);
+});
+
+test('j and k go from session to session, e archives, and all three can be switched off', async ({
+  page,
+  daemon,
+}) => {
+  await answerWith(page, daemon, [failed, numbers]);
+  await page.route(/\/put-away$/, (route) => route.fulfill({ status: 204 }));
+  let connected = 0;
+  page.on('request', (one) => {
+    if (new URL(one.url()).pathname === '/api/stream') connected += 1;
+  });
+  const isOpen = ({ page: { id } }: ExamplePage) =>
+    expect.poll(() => new URL(page.url()).hash).toBe(`#/next/s/${encodeURIComponent(id)}`);
+  await openAddress(page, pageAddress(daemon, failed.page.id));
+  await expect(main(page)).toContainText(say.recorded(failed.page));
+  await page.keyboard.press('j');
+  await isOpen(numbers);
+  await page.keyboard.press('k');
+  await isOpen(failed);
+  await page.keyboard.press('e');
+  await isOpen(numbers);
+  // On the way from page to page the connection stays.
+  expect(connected).toBe(1);
+
+  await expect(main(page)).toContainText(LABELS.keyMove);
+  await press(page, LABELS.more).click();
+  await page.getByRole('menuitem', { name: LABELS.keys }).click();
+  await expect(main(page)).not.toContainText(LABELS.keyMove);
+  for (const key of ['k', 'e']) await page.keyboard.press(key);
+  await isOpen(numbers);
+});
+
+test('Delete asks before it deletes, and then goes on to the next session', async ({
+  page,
+  daemon,
+}) => {
+  await answerWith(page, daemon, [failed, numbers]);
+  const deleted: unknown[] = [];
+  await page.route('**/api/operations/storage/delete', (route) => {
+    const { scope } = route.request().postDataJSON() as { scope: unknown };
+    deleted.push(scope);
+    return route.fulfill({
+      json: {
+        contractVersion: OPERATIONS_CONTRACT_VERSION,
+        scope,
+        removedSessions: 1,
+        removedEvents: 5,
+        removedBytes: 100,
+        oldestAt: null,
+        newestAt: null,
+      },
+    });
+  });
+  await openAddress(page, pageAddress(daemon, failed.page.id));
+  await expect(main(page)).toContainText(say.recorded(failed.page));
+  const more = press(page, LABELS.more);
+  const ask = async () => {
+    await more.press('Enter');
+    await page.getByRole('menuitem', { name: LABELS.delete }).press('Enter');
+    await expect(page.getByRole('alertdialog')).toBeVisible();
+  };
+  await ask();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await expect(more).toBeFocused();
+  expect(deleted).toEqual([]);
+  await ask();
+  await page.getByRole('alertdialog').getByRole('button').first().click();
+  await expect(main(page)).toContainText(request(numbers));
+  expect(deleted).toEqual([{ kind: 'session', sessionId: failed.page.id }]);
+});
+
+test('a request and its answer stand there once, and nothing is fetched from elsewhere', async ({
+  page,
+  daemon,
+}) => {
+  const elsewhere: string[] = [];
+  page.on('request', (one) => {
+    if (!/^(data|blob):/.test(one.url()) && !one.url().startsWith(daemon.url))
+      elsewhere.push(one.url());
+  });
+  await answerWith(page, daemon, [longAnswer]);
+  await openAddress(page, pageAddress(daemon, passed.page.id));
+  for (const text of [request(passed), PARAGRAPHS[7] ?? ''])
+    await expect(main(page).locator('p').filter({ hasText: text })).toHaveCount(1);
+  expect(elsewhere).toEqual([]);
+});
+
+test('the name of a file opens its lines in place, and Esc gives the keyboard back', async ({
+  page,
+  daemon,
+}) => {
+  await answerWith(page, daemon, [passed]);
+  await openAddress(page, pageAddress(daemon, passed.page.id));
+  const name = main(page).locator('button.sp-name').first();
+  await name.press('Enter');
+  const lines = main(page).locator('.sp-lines');
+  await expect(lines).toHaveCount(1);
+  await main(page).focus();
+  await page.keyboard.press('Escape');
+  await expect(lines).toHaveCount(0);
+  await expect(name).toBeFocused();
+});
+
+test('a title over the answer leads to its part and takes the keyboard along', async ({
+  page,
+  daemon,
+}) => {
+  await answerWith(page, daemon, [numbers]);
+  await openAddress(page, pageAddress(daemon, numbers.page.id));
+  const last = main(page).locator('.sp-titles button').last();
+  const title = (await last.textContent()) ?? '';
+  await last.click();
+  const part = main(page).locator('.sp-part:focus');
+  await expect(part.locator('h3, p').first()).toHaveText(title);
+  await expect(part).toBeInViewport();
+});
+
+test('a text that the browser does not copy stands there to be copied by hand', async ({
+  page,
+  daemon,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: undefined });
+    document.execCommand = () => false;
+  });
+  await answerWith(page, daemon, [heard]);
+  await openAddress(page, pageAddress(daemon, heard.page.id));
+  await press(page, LABELS.copyAnswer).click();
+  await expect(main(page)).toContainText(say.notCopied());
+  await expect(main(page).locator('textarea')).toHaveValue(
+    heard.page.turns.at(-1)?.heard?.text ?? '',
+  );
+  await expect(press(page, LABELS.copied)).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(main(page).locator('textarea')).toHaveCount(0);
+});
+
+test('light and dark change with a press, and words keep their own direction', async ({
+  page,
+  daemon,
+}) => {
+  const hebrew = String.fromCodePoint(0x5e9, 0x5dc, 0x5d5, 0x5dd);
+  const turned = changed(passed, {
+    turns: passed.page.turns.map((turn) => ({
+      ...turn,
+      asked: { text: `${hebrew} ${hebrew} \`src/mail.ts\`` },
+    })),
+  });
+  await answerWith(page, daemon, [turned]);
+  await openAddress(page, pageAddress(daemon, passed.page.id));
+  const request = main(page).locator('.sp-request').first();
+  await expect(request).toHaveCSS('direction', 'rtl');
+  const ground = () => page.locator('.sp').evaluate((one) => getComputedStyle(one).backgroundColor);
+  const before = await ground();
+  await press(page, LABELS.more).click();
+  await page.getByRole('menuitem', { name: LABELS.light }).click();
+  await expect.poll(ground).not.toBe(before);
+});
+
+test.describe('at every width', () => {
+  test.skip(({ viewport }) => viewport?.width !== 1440, 'each test sets its own widths');
+
+  for (const mode of ['light', 'dark', 'higher contrast'] as const)
+    test(`the page is readable and usable, ${mode}`, async ({ page, daemon }) => {
+      test.slow();
+      await page.emulateMedia({
+        colorScheme: mode === 'dark' ? 'dark' : 'light',
+        contrast: mode === 'higher contrast' ? 'more' : 'no-preference',
+        reducedMotion: 'reduce',
+      });
+      // The list beside is looked at with the list.
+      const examples = [failed, numbers, requests, heard];
+      await answerWith(page, daemon, examples);
+      for (const width of [320, 390, 900, 1440]) {
+        await page.setViewportSize({ width, height: 800 });
+        for (const { page: one } of examples) {
+          await openAddress(page, pageAddress(daemon, one.id));
+          await expect(main(page)).toContainText(say.recorded(one));
+          await page.keyboard.press('a');
+          const { violations } = await new AxeBuilder({ page })
+            .include('.sp')
+            .exclude('.sp-beside')
+            .analyze();
+          const found = violations.flatMap(({ id, nodes }) =>
+            nodes.map((n) => `${id} ${n.target}`),
+          );
+          expect(found, `${one.id} at ${width}`).toEqual([]);
+          // The pane must not end outside of the window, and nothing in it may be wider than it.
+          const wider = await main(page).evaluate((pane) =>
+            Math.max(
+              pane.getBoundingClientRect().right - window.innerWidth,
+              pane.scrollWidth - pane.clientWidth,
+            ),
+          );
+          expect(wider, `${one.id} at ${width} is wider than the window`).toBeLessThanOrEqual(0);
+        }
+      }
+    });
+
+  test('a long session stays short, and says how much is behind each press', async ({
+    page,
+    daemon,
+  }) => {
+    const { long } = examplePages;
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await answerWith(page, daemon, [long]);
+    await openAddress(page, pageAddress(daemon, long.page.id));
+    const facts = main(page).locator('.sp-facts');
+    await expect(facts).toContainText(say.recorded(long.page));
+    const closed = await facts.evaluate((one) => one.getBoundingClientRect().height);
+    expect(closed).toBeLessThan(1_800);
+    const printed: unknown[] = long.page.facts.runs.map((run) => say.output(run));
+    for (const summary of await facts.locator('summary').allTextContents())
+      if (!printed.includes(summary)) expect(summary).toMatch(/\d/);
+  });
+
+  test('beside a long answer the facts move along', async ({ page, daemon }) => {
+    await page.setViewportSize({ width: 1440, height: 800 });
+    await answerWith(page, daemon, [longAnswer]);
+    await openAddress(page, pageAddress(daemon, passed.page.id));
+    await main(page).getByText('Passage 39 says what was done.').scrollIntoViewIfNeeded();
+    await expect(main(page).locator('.sp-facts dl')).toBeInViewport({ ratio: 1 });
+  });
+
+  test('on a phone the facts follow the first words, and what is pressed is 36 high', async ({
+    page,
+    daemon,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await answerWith(page, daemon, [longAnswer]);
+    await openAddress(page, pageAddress(daemon, passed.page.id));
+    const top = (of: Locator) => of.evaluate((one) => one.getBoundingClientRect().top);
+    expect(await top(main(page).getByRole('heading', { level: 2 }).first())).toBeGreaterThan(40);
+    const facts = await top(main(page).locator('.sp-facts'));
+    expect(facts).toBeGreaterThan(await top(main(page).getByText(PARAGRAPHS[0] ?? '')));
+    expect(facts).toBeLessThan(await top(main(page).getByText(PARAGRAPHS[39] ?? '')));
+    await expect(press(page, LABELS.ask)).toBeInViewport({ ratio: 1 });
+    const low = await page.locator('.sp').evaluate((all) =>
+      Array.from(all.querySelectorAll<HTMLElement>('button, a, summary'))
+        .filter((one) => one.checkVisibility() && !one.classList.contains('sp-skip'))
+        .filter((one) => one.getBoundingClientRect().height < 35.5)
+        .map((one) => `${one.textContent} ${one.getBoundingClientRect().height}`),
+    );
+    expect(low).toEqual([]);
+  });
+
+  test('the order for the keyboard is the order for the eye, also on a phone', async ({
+    page,
+    daemon,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await answerWith(page, daemon, [failed]);
+    await openAddress(page, pageAddress(daemon, failed.page.id));
+    await expect(main(page)).toContainText(say.recorded(failed.page));
+    const tops = await main(page).evaluate((pane) =>
+      Array.from(pane.querySelectorAll('button, a, summary'))
+        .filter((one) => one.checkVisibility())
+        .map((one) => Math.round(one.getBoundingClientRect().top / 40)),
+    );
+    expect(tops.length).toBeGreaterThan(5);
+    expect(tops).toEqual(tops.toSorted((a, b) => a - b));
+  });
 });

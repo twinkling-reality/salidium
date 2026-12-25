@@ -1,16 +1,49 @@
-import { createContext, Fragment, type ReactNode, useContext, useEffect, useState } from 'react';
+import { inOneLine, LABELS, type Mark, type NotDone, wordsIn } from '@salidium/core/facts';
+import type { Words } from '@salidium/protocol';
+import {
+  createContext,
+  Fragment,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
+import { ApiError } from '../../api/client.ts';
 import type { PageClient } from '../../api/pageClient.ts';
 import { copyText } from '../../lib/copy.ts';
+import { useAppStore } from '../../store/appStore.ts';
+
+/** All sentences of Salidium, with the times of this computer. No component writes one. */
+export const say = wordsIn(undefined, Date.now());
+
+/** Says that a press brought nothing, and why. */
+export function notDone(what: NotDone, error: unknown): string {
+  const status = error instanceof ApiError ? error.status : undefined;
+  // A part of a page or a search can be missing while the session is there.
+  const isGone = status === 404 && (what === 'archive' || what === 'restore');
+  return say.notDone(what, status === 0 ? 'offline' : isGone ? 'gone' : 'error');
+}
+
+/** A word after a press, with one press that takes it back. */
+export interface Notice {
+  text: string;
+  act?: { label: string; run(): void };
+}
 
 /** What the new pages get from outside. */
 interface Around {
   client: PageClient;
   /** The address of a session, or of the list. */
   to(session?: string): string;
+  tell(notice: Notice): void;
 }
 
 const AroundContext = createContext<Around | undefined>(undefined);
 export const AroundPages = AroundContext.Provider;
+/** The session whose page this is. */
+const SessionContext = createContext<string | undefined>(undefined);
+export const OfSession = SessionContext.Provider;
 
 export function useAround(): Around {
   const around = useContext(AroundContext);
@@ -18,9 +51,127 @@ export function useAround(): Around {
   return around;
 }
 
-/** The small line that says who wrote what follows, and when. */
-export function Who({ children }: { children: ReactNode }) {
-  return <p className="sp-who">{children}</p>;
+/** What is open and closes with Esc, the last one first. */
+const open: Array<() => void> = [];
+
+export function useEscape(isOpen: boolean, close: () => void): void {
+  const latest = useRef(close);
+  latest.current = close;
+  useEffect(() => {
+    if (!isOpen) return;
+    const one = () => latest.current();
+    open.push(one);
+    return () => {
+      open.splice(open.indexOf(one), 1);
+    };
+  }, [isOpen]);
+}
+
+export function closeLast(): boolean {
+  const last = open.at(-1);
+  last?.();
+  return last !== undefined;
+}
+
+/** The names of the places on the page to which a press leads. */
+export const placeOf = {
+  part: (at: number) => `part-${at}`,
+  file: (path: string) => `file-${encodeURIComponent(path)}`,
+  step: (id: string) => `step-${encodeURIComponent(id)}`,
+  earlier: 'earlier',
+  changed: 'changed',
+  way: 'way',
+};
+
+/** Opens everything around a place and goes there. False: it is not on the page. */
+export function goTo(place: string): boolean {
+  const target = document.getElementById(place);
+  if (!target) return false;
+  const inside = target.querySelector<HTMLElement>(':scope > details') ?? target;
+  for (let at: HTMLElement | null = inside; at; at = at.parentElement)
+    if (at instanceof HTMLDetailsElement) at.open = true;
+  const fold = target instanceof HTMLDetailsElement;
+  target.scrollIntoView({ block: fold ? 'center' : 'start' });
+  const stop = fold ? target.querySelector('summary') : target;
+  if (stop && stop.tabIndex < 0) stop.tabIndex = -1;
+  stop?.focus({ preventScroll: true });
+  return true;
+}
+
+/** A press that leads to another place on the page. */
+export function Go({
+  to,
+  className = '',
+  children,
+}: {
+  to: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <button type="button" className={`sp-go ${className}`.trim()} onClick={() => goTo(to)}>
+      {children}
+    </button>
+  );
+}
+
+/** The way to the raw record of one entry. */
+export function Raw({ id }: { id?: string }) {
+  const session = useContext(SessionContext);
+  const openRaw = useAppStore((s) => s.openRaw);
+  if (!id || !session) return null;
+  return (
+    <button type="button" className="sp-press" onClick={() => openRaw(session, id)}>
+      {LABELS.raw}
+    </button>
+  );
+}
+
+/** A hole in a recorded text: how much is missing, and the record that still holds it. */
+export function Gap({ gap }: { gap: NonNullable<Words['gap']> }) {
+  return (
+    <>
+      <p className="sp-note">{say.gap(gap)}</p>
+      <Raw id={gap.raw} />
+    </>
+  );
+}
+
+/** What the page did not take along of a text. It comes on a press. */
+export function Left({ words, load }: { words?: Words; load: () => void }) {
+  const more = words && say.left(words);
+  if (!more) return null;
+  return (
+    <button type="button" className="sp-press" onClick={load}>
+      {more}
+    </button>
+  );
+}
+
+/** Recorded text as it stands. A long one is scrolled, with the keyboard too. */
+export function Printed({ text, className }: { text: string; className?: string }) {
+  return (
+    // biome-ignore lint/a11y/noNoninteractiveTabindex: as above.
+    <pre className={className} tabIndex={0}>
+      {text}
+    </pre>
+  );
+}
+
+/** Marks, with a comma between them. The one colour of the page: what a run printed as failed. */
+export function Marks({ list, between = ', ' }: { list: readonly Mark[]; between?: string }) {
+  return list.map(({ text, bad }, at) => (
+    <Fragment key={text}>
+      {at > 0 && between}
+      {bad ? <b className="sp-bad">{text}</b> : text}
+    </Fragment>
+  ));
+}
+
+/** The small line that says who wrote what follows, and when. The main ones are titles of the page. */
+export function Who({ title = false, children }: { title?: boolean; children: ReactNode }) {
+  const Element = title ? 'h2' : 'p';
+  return <Element className="sp-who">{children}</Element>;
 }
 
 /** The shaded ground. Only what Salidium recorded stands on it. */
@@ -71,9 +222,12 @@ const pieces = (name: string): string[] =>
         : piece.split(/(?<=\w[_-])(?=[\w.[({])|(?<=[a-z0-9])(?=[A-Z][a-z])/),
     );
 
-/** Text in which a long name breaks at its joints, and a short one stays in one piece. */
+/**
+ * One line of text in which a long name breaks at its joints, and a short one stays in one piece.
+ * Hidden signs are shown, and a line break in a command or in a name too.
+ */
 export function Soft({ text }: { text: string }) {
-  return text
+  return inOneLine(text)
     .split(/(\s+)/)
     .flatMap((word) => {
       if (word.length > 22)
@@ -109,58 +263,116 @@ export function Path({ path }: { path: string }) {
   );
 }
 
+/** Entries with a key each, also when two of them have the same name: what is open stays at its own. */
+export function keyed<T>(list: readonly T[], nameOf: (one: T) => string): Array<[string, T]> {
+  const seen = new Map<string, number>();
+  return list.map((one) => {
+    const name = nameOf(one);
+    const before = seen.get(name) ?? 0;
+    seen.set(name, before + 1);
+    return [`${name} ${before}`, one];
+  });
+}
+
+/** The first of a list. The rest is one press away, and the press says how many there are. */
+export function Some<T>({
+  list,
+  most,
+  less = 0,
+  more,
+  children,
+}: {
+  list: readonly T[];
+  most: number;
+  /** So many more are not on the page at all. */
+  less?: number;
+  /** What stands on the press for so many more. */
+  more(n: number): ReactNode;
+  children(list: readonly T[]): ReactNode;
+}) {
+  const rest = list.slice(most);
+  const absent = less > 0 && <p className="sp-note">{more(less)}</p>;
+  return (
+    <>
+      {children(list.slice(0, most))}
+      {rest.length > 0 ? (
+        <Fold className="sp-others" summary={more(rest.length + less)}>
+          {children(rest)}
+          {absent}
+        </Fold>
+      ) : (
+        absent
+      )}
+    </>
+  );
+}
+
+/** So many more of a list are not on the page. */
+export function Absent({ n = 0, what }: { n?: number; what: Parameters<typeof say.andMore>[1] }) {
+  const more = say.andMore(n, what);
+  return more && <p className="sp-note">{more}</p>;
+}
+
 /** A moment, as the sentences write it. */
 export function Time({ at, children }: { at: string; children: ReactNode }) {
   return <time dateTime={at}>{children}</time>;
 }
 
 /**
- * Copies a text. It says "Copied" only when that happened, and only for a moment. When the browser
- * refuses, `refused` and the text itself stand there, to be copied by hand.
+ * Copies a text, or one that is still made. It says "Copied" only when that happened, and only for
+ * a moment. When the browser refuses, the text stands there, to be copied by hand.
  */
 export function CopyPress({
   text,
-  refused,
   className = 'sp-btn',
   children,
 }: {
-  text: string;
-  refused: ReactNode;
+  text: string | (() => string | Promise<string>);
   className?: string;
   children: ReactNode;
 }) {
-  const [end, setEnd] = useState<'copied' | 'refused'>();
+  const { tell } = useAround();
+  const [copied, setCopied] = useState(false);
+  const [byHand, setByHand] = useState<string>();
+  useEscape(byHand !== undefined, () => setByHand(undefined));
   useEffect(() => {
-    if (end !== 'copied') return;
-    const timer = setTimeout(() => setEnd(undefined), 2_000);
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 2_000);
     return () => clearTimeout(timer);
-  }, [end]);
+  }, [copied]);
+  const copy = async () => {
+    const words = typeof text === 'string' ? text : await text();
+    const done = (await copyText(words)) === 'copied';
+    setCopied(done);
+    setByHand(done ? undefined : words);
+  };
   return (
     <>
       <button
         type="button"
         className={className}
         onClick={() => {
-          void copyText(text).then(setEnd);
+          copy().catch((error) => tell({ text: notDone('part', error) }));
         }}
       >
-        <span aria-live="polite">{end === 'copied' ? 'Copied' : children}</span>
+        <span aria-live="polite">{copied ? LABELS.copied : children}</span>
       </button>
-      {end === 'refused' && (
-        <div className="sp-byhand">
-          <p className="sp-note">{refused}</p>
-          <textarea
-            readOnly
-            rows={6}
-            value={text}
-            aria-label="The text to copy"
-            ref={(field) => {
-              field?.focus();
-              field?.select();
-            }}
-          />
-        </div>
-      )}
+      {byHand !== undefined && <ByHand text={byHand} />}
     </>
+  );
+}
+
+/** A text that the browser did not copy, marked, so that the keyboard can. */
+export function ByHand({ text }: { text: string }) {
+  const field = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    field.current?.focus();
+    field.current?.select();
+  }, []);
+  return (
+    <div className="sp-byhand">
+      <p className="sp-note">{say.notCopied()}</p>
+      <textarea ref={field} readOnly rows={6} value={text} aria-label={LABELS.toCopy} />
+    </div>
   );
 }
