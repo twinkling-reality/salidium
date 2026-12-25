@@ -535,7 +535,7 @@ function onTurnEnded(state: RunState, e: StoredEventOf<'turn.ended'>, log: Chang
     (wait) =>
       wait.callId !== undefined && ownEntry(state.activities, wait.callId)?.endedAt !== undefined,
   );
-  closeSubagents(state, e.ts, turn.startedAt, goesOn);
+  closeSubagents(state, e.ts, goesOn);
 
   if (e.outcome === 'failed') {
     state.issues.push({
