@@ -1048,7 +1048,7 @@ describe('a session that the list does not hold', () => {
     await press(LABELS.delete);
     expect(shown.html()).toContain('Delete this session?');
     expect(window.location.hash).toBe(address(page));
-    await press('Delete 1 session');
+    await press('Delete session');
     await vi.waitFor(() => expect(window.location.hash).not.toBe(address(page)));
     useAppStore.setState({ openRaw: before });
     await shown.unmount();

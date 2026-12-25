@@ -142,7 +142,7 @@ test('deleting a session asks on screen and leaves the keyboard on the next one'
   await expect(more(page)).toBeFocused();
 
   await choose(page, LABELS.delete);
-  await press(page, 'Delete 1 session');
+  await press(page, 'Delete session');
   const title = page.getByRole('heading', { level: 1 });
   await expect(title).not.toHaveText(/Improve checkout safeguards/);
   await expect(title).toBeAttached();

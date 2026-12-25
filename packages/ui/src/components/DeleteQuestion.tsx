@@ -82,7 +82,7 @@ function Question({ sessionId, title, onClose, onDeleted }: Asked) {
       {error !== undefined && <p role="alert">The session was not deleted. {asSentence(error)}</p>}
       <Presses>
         <Press off={isDeleting} act={remove}>
-          {isDeleting ? 'Deleting…' : 'Delete 1 session'}
+          {isDeleting ? 'Deleting…' : 'Delete session'}
         </Press>
         <Press first off={isDeleting} act={onClose}>
           Keep session
