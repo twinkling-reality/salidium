@@ -1,0 +1,110 @@
+/* See why it changed: two orders, one card, what the customer pays. */
+.still-charge {
+  display: grid;
+  grid-template-columns: 1fr minmax(0, auto) 1fr;
+  align-items: center;
+  gap: 32px;
+  padding: 88px 40px;
+}
+
+/* The lanes: a line from each order to the card, and from the card to what comes of them. */
+.still-senders li,
+.still-results div {
+  position: relative;
+}
+
+.still-senders li::after,
+.still-results div::before {
+  content: "";
+  display: block;
+  height: 1px;
+  background: var(--border-strong);
+}
+
+.still-senders li::after {
+  margin: 10px -32px 0 0;
+}
+
+.still-results div::before {
+  margin: 0 0 10px -32px;
+}
+
+.still-senders {
+  display: grid;
+  gap: 72px;
+  color: var(--text-secondary);
+  font-size: 1.125rem;
+  letter-spacing: -0.022em;
+}
+
+.still-card {
+  padding: 32px 0;
+  border: 1px solid var(--window-border);
+  border-radius: 16px;
+  corner-shape: round;
+  background: var(--story-paper);
+  box-shadow: var(--window-shadow);
+}
+
+.still-card .still-code {
+  line-height: 2.4;
+}
+
+.still-results {
+  display: grid;
+  gap: 36px;
+}
+
+.still-results dt {
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+}
+
+.still-results dd {
+  margin: 0;
+  font-size: clamp(1.25rem, 2.4vw, 2.125rem);
+  font-weight: 450;
+  line-height: 1.25;
+  letter-spacing: -0.04em;
+}
+
+.still-stage .is-warn {
+  color: var(--story-warn);
+}
+
+.still-stage .is-ok {
+  color: var(--ok);
+}
+
+@media (max-width: 1100px) {
+  .still-charge {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    gap: 40px;
+    padding: 48px 20px;
+    text-align: center;
+  }
+
+  .still-senders,
+  .still-results {
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    gap: 40px;
+  }
+
+  .still-senders li::after,
+  .still-results div::before {
+    display: none;
+  }
+
+  .still-card {
+    max-width: 100%;
+  }
+}
+
+@media (max-width: 820px) {
+  .still-senders,
+  .still-results {
+    gap: 24px;
+  }
+}

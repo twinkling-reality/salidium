@@ -78,6 +78,14 @@
   text-decoration: line-through;
 }
 
+.still-senders,
+.still-results,
+.still-groups {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 /* See what changed: the open file as a page, the other three from afar. */
 .still-files {
   display: grid;
@@ -126,164 +134,6 @@
   stroke-width: 0.35;
 }
 
-/* See why it changed: two orders, one card, what the customer pays. */
-.still-charge {
-  display: grid;
-  grid-template-columns: 1fr minmax(0, auto) 1fr;
-  align-items: center;
-  gap: 32px;
-  padding: 88px 40px;
-}
-
-.still-senders,
-.still-results,
-.still-groups {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-/* The lanes: a line from each order to the card, and from the card to what comes of them. */
-.still-senders li,
-.still-results div {
-  position: relative;
-}
-
-.still-senders li::after,
-.still-results div::before {
-  content: "";
-  display: block;
-  height: 1px;
-  background: var(--border-strong);
-}
-
-.still-senders li::after {
-  margin: 10px -32px 0 0;
-}
-
-.still-results div::before {
-  margin: 0 0 10px -32px;
-}
-
-.still-senders {
-  display: grid;
-  gap: 72px;
-  color: var(--text-secondary);
-  font-size: 1.125rem;
-  letter-spacing: -0.022em;
-}
-
-.still-card {
-  padding: 32px 0;
-  border: 1px solid var(--window-border);
-  border-radius: 16px;
-  corner-shape: round;
-  background: var(--story-paper);
-  box-shadow: var(--window-shadow);
-}
-
-.still-card .still-code {
-  line-height: 2.4;
-}
-
-.still-results {
-  display: grid;
-  gap: 36px;
-}
-
-.still-results dt {
-  color: var(--text-secondary);
-  font-size: 0.875rem;
-}
-
-.still-results dd {
-  margin: 0;
-  font-size: clamp(1.25rem, 2.4vw, 2.125rem);
-  font-weight: 450;
-  line-height: 1.25;
-  letter-spacing: -0.04em;
-}
-
-.still-stage .is-warn {
-  color: var(--story-warn);
-}
-
-.still-stage .is-ok {
-  color: var(--ok);
-}
-
-/* Check what the agent said: the claim, and the record under it. */
-.still-record {
-  display: grid;
-  padding: 64px 60px 40px;
-}
-
-.still-claim {
-  margin: 0 0 40px;
-  font-size: clamp(3.25rem, 13vw, 12rem);
-  font-weight: 520;
-  line-height: 1.04;
-  letter-spacing: -0.042em;
-}
-
-/* The word that no longer holds is in the lines it is made of. */
-.still-claim span {
-  color: var(--story-warn);
-  -webkit-mask-image: repeating-linear-gradient(#000 0 0.026em, transparent 0.026em 0.042em);
-  mask-image: repeating-linear-gradient(#000 0 0.026em, transparent 0.026em 0.042em);
-}
-
-.still-status {
-  justify-self: end;
-  margin: 0 0 16px;
-  padding: 9px 20px;
-  border-radius: 99px;
-  corner-shape: round;
-  background: var(--story-paper);
-  box-shadow: var(--dock-shadow), 0 0 0 1px var(--border);
-  color: var(--story-warn);
-  font-size: 1.125rem;
-  font-weight: 480;
-  letter-spacing: -0.02em;
-}
-
-.still-strokes {
-  display: block;
-  width: 100%;
-  height: 128px;
-}
-
-.still-strokes path {
-  fill: none;
-  stroke-width: 2.2px;
-  vector-effect: non-scaling-stroke;
-}
-
-.still-strokes .is-ink {
-  stroke: var(--site-ink);
-}
-
-.still-strokes .is-ok {
-  stroke: var(--ok);
-}
-
-.still-strokes .is-warn {
-  stroke: var(--warn);
-}
-
-.still-groups {
-  position: relative;
-  height: 1.5rem;
-  margin-top: 16px;
-  font: 400 0.8125rem/1.45 var(--font-mono);
-  letter-spacing: -0.01em;
-}
-
-.still-groups li {
-  position: absolute;
-  white-space: nowrap;
-}
-
 @media (max-width: 1100px) {
   .still-files {
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -305,49 +155,6 @@
   .still-bars {
     height: 200px;
     min-height: 0;
-  }
-
-  .still-charge {
-    grid-template-columns: minmax(0, 1fr);
-    justify-items: center;
-    gap: 40px;
-    padding: 48px 20px;
-    text-align: center;
-  }
-
-  .still-senders,
-  .still-results {
-    grid-auto-flow: column;
-    grid-auto-columns: 1fr;
-    gap: 40px;
-  }
-
-  .still-senders li::after,
-  .still-results div::before {
-    display: none;
-  }
-
-  .still-card {
-    max-width: 100%;
-  }
-
-  .still-record {
-    padding: 48px 20px 32px;
-  }
-
-  .still-groups {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px 20px;
-    height: auto;
-  }
-
-  .still-groups li {
-    position: static;
-  }
-
-  .still-strokes path {
-    stroke-width: 1px;
   }
 }
 
@@ -386,14 +193,5 @@
 
   .still-column .still-file {
     font-size: 0.6875rem;
-  }
-
-  .still-senders,
-  .still-results {
-    gap: 24px;
-  }
-
-  .still-claim {
-    font-size: clamp(3.25rem, 21vw, 7rem);
   }
 }

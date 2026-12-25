@@ -1,6 +1,7 @@
 /*
  * The landing page below its first screen: the statement, the frame of the story, the two products
- * and the name. The still pictures are in `stills.css`, the stage that moves in `stage.css`.
+ * and the name. The still pictures are in the sheets whose names begin with `still`, the stage that
+ * moves in `stage.css` and `controls.css`.
  *
  * `data-motion` on the root says that the story moves. The script in the head sets it before the
  * first paint, so the long track has its height from the start and nothing jumps later. Without it,

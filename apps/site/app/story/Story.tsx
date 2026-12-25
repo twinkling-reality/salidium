@@ -5,7 +5,10 @@ import { StageFrame } from "./StageFrame";
 import { SAYS_IF_IT_MOVES } from "./moves";
 import "./story.css";
 import "./stills.css";
+import "./stillCharge.css";
+import "./stillRecord.css";
 import "./stage.css";
+import "./controls.css";
 
 /*
  * The landing page below its first screen. One session is told from the code that goes past to the
