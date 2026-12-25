@@ -277,13 +277,15 @@ export function parseClaudeCodeHookPayload(
     }
     case 'StopFailure': {
       if (!turnId) return [];
-      const error = [asString(p.error), asString(p.error_description)].filter(Boolean).join(': ');
+      // What the program showed, which its record tells as well. The rest is only the kind.
+      const shown = asString(p.last_assistant_message)?.trim();
+      const kind = [asString(p.error), asString(p.error_description)].filter(Boolean).join(': ');
       return [
         {
           ...base(makeEventId(sessionId, 'turn', turnId, 'end', 'hook', run)),
           kind: 'turn.ended',
           outcome: 'failed',
-          error: error || 'error',
+          error: shown ? excerpt(shown, 300, 0).text : kind || 'error',
         },
       ];
     }

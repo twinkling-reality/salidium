@@ -33,11 +33,12 @@ afterEach(() => {
 });
 
 const DONE = 'Done.';
+const FAILED = 'API Error: 400 messages: a made-up error';
 const AGAIN = 'The lint errors are fixed as well.';
 const common = { session_id: ID, cwd: '/w/shop' };
 
 /** What is told, by name: a hook tells the names in capitals, the record the others. */
-function claude() {
+function claude(failed = FAILED) {
   const hook = (name: string, seconds: number, payload: object = {}, arrived = seconds) =>
     claudeCodeAdapter.parseHookPayload(
       { ...common, prompt_id: 'p1', hook_event_name: name, ...payload },
@@ -79,7 +80,13 @@ function claude() {
     x: user(20, '[Request interrupted by user]'),
     e2: agent(19.9, { type: 'text', text: AGAIN }, 'end_turn'),
     E2: hook('Stop', 20, { last_assistant_message: AGAIN }),
-    F: hook('StopFailure', 20, { error: 'rate_limit' }),
+    F: hook('StopFailure', 20, { error: 'unknown', last_assistant_message: failed }),
+    K: hook('StopFailure', 20, { error: 'rate_limit' }),
+    f: record(19.9, {
+      type: 'assistant',
+      isApiErrorMessage: true,
+      message: { id: 'f', role: 'assistant', content: [{ type: 'text', text: failed }] },
+    }),
   };
 }
 type Told = Partial<Record<string, CanonicalEvent[]>>;
@@ -245,6 +252,24 @@ describe('a turn that went on after its end was told', () => {
 
   it('ends with an error after its end was told', () => {
     expect(play('ask E1 | C | F', claude())).toEqual([over, 'at work', `failed: ${DONE}`]);
+  });
+
+  it.each([
+    ['F f', FAILED],
+    ['f F', FAILED],
+    ['F', FAILED],
+    // Without those words the hook tells only which kind of error it was.
+    ['K', 'rate_limit'],
+  ])('ends with what the program said of an error: %s', (order, error) => {
+    play(`ask ${order}`, claude());
+    expect(state(`claude-code:${ID}`)?.turns[0]).toMatchObject({ outcome: 'failed', error });
+  });
+
+  it('tells a long error by the hook as the record does', () => {
+    const { F, f } = claude(`${FAILED} ${'and so on '.repeat(40)}`);
+    const errors = [...F, ...f].flatMap((e) => (e.kind === 'turn.ended' ? [e.error] : []));
+    expect(errors).toEqual([errors[0], errors[0]]);
+    expect(errors[0]).toContain('omitted by Salidium');
   });
 
   it.each([
