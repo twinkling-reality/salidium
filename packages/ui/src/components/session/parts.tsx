@@ -36,6 +36,8 @@ interface Around {
   client: PageClient;
   /** The address of a session, or of the list. */
   to(session?: string): string;
+  /** The session that the address names at this moment. Its page comes a little later. */
+  at(): string | undefined;
   tell(notice: Notice): void;
 }
 

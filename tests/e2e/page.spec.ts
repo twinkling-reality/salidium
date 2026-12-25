@@ -16,9 +16,16 @@ const request = ({ page }: ExamplePage) => page.turns.at(-1)?.asked?.text ?? '';
 
 /*
  * The daemon has sessions of its own, which come into the list at any time, and an example that a test
- * has changed stands above all others from then on. So a test that goes from one session to the next
- * takes `failed` and `numbers`, which no test changes: `numbers` is the next one after `failed`.
+ * has changed stands at its end from then on. So a test that goes from one session to the next takes
+ * `failed` and `numbers`, which no test changes: `numbers` is the next one after `failed`.
  */
+
+/** The address names this session, and its page stands there. */
+const isOpen = async (page: Page, example: ExamplePage) => {
+  const place = `#/next/s/${encodeURIComponent(example.page.id)}`;
+  await expect.poll(() => new URL(page.url()).hash).toBe(place);
+  await expect(main(page)).toContainText(say.recorded(example.page));
+};
 
 /** A clipboard that keeps what it gets. For the real one only Chromium has a permission to give. */
 const keepCopied = (page: Page) =>
@@ -318,16 +325,14 @@ test('j and k go from session to session, e archives, and all three can be switc
   page.on('request', (one) => {
     if (new URL(one.url()).pathname === '/api/stream') connected += 1;
   });
-  const isOpen = ({ page: { id } }: ExamplePage) =>
-    expect.poll(() => new URL(page.url()).hash).toBe(`#/next/s/${encodeURIComponent(id)}`);
   await openAddress(page, pageAddress(daemon, failed.page.id));
-  await expect(main(page)).toContainText(say.recorded(failed.page));
+  await isOpen(page, failed);
   await page.keyboard.press('j');
-  await isOpen(numbers);
+  await isOpen(page, numbers);
   await page.keyboard.press('k');
-  await isOpen(failed);
+  await isOpen(page, failed);
   await page.keyboard.press('e');
-  await isOpen(numbers);
+  await isOpen(page, numbers);
   // On the way from page to page the connection stays.
   expect(connected).toBe(1);
 
@@ -336,7 +341,31 @@ test('j and k go from session to session, e archives, and all three can be switc
   await page.getByRole('menuitem', { name: LABELS.keys }).click();
   await expect(main(page)).not.toContainText(LABELS.keyMove);
   for (const key of ['k', 'e']) await page.keyboard.press(key);
-  await isOpen(numbers);
+  await isOpen(page, numbers);
+});
+
+test('a key that comes before the next page stands goes on from there and archives nothing', async ({
+  page,
+  daemon,
+}) => {
+  await answerWith(page, daemon, [failed, numbers]);
+  const sent: string[] = [];
+  await page.route(/\/put-away$/, (route) => {
+    sent.push(route.request().url());
+    return route.fulfill({ status: 204 });
+  });
+  await openAddress(page, pageAddress(daemon, failed.page.id));
+  await isOpen(page, failed);
+  /** Both keys come before the program can draw anything. */
+  const together = (keys: string[]) =>
+    page.evaluate((pressed) => {
+      for (const key of pressed) window.dispatchEvent(new KeyboardEvent('keydown', { key }));
+    }, keys);
+  await together(['j', 'k']);
+  await isOpen(page, failed);
+  await together(['j', 'e']);
+  await isOpen(page, numbers);
+  expect(sent).toEqual([]);
 });
 
 test('Delete asks before it deletes, and then goes on to the next session', async ({

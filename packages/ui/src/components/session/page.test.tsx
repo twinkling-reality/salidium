@@ -453,7 +453,12 @@ describe('the lines of a file', () => {
     const client = { lines: async () => [hunk('one'), hunk('two')] };
     const shown = await mountWithMiniDom(
       <AroundPages
-        value={{ client: client as unknown as PageClient, to: () => '', tell: () => undefined }}
+        value={{
+          client: client as unknown as PageClient,
+          to: () => '',
+          at: () => undefined,
+          tell: () => undefined,
+        }}
       >
         <Shown />
       </AroundPages>,
