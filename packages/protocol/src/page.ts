@@ -462,6 +462,8 @@ export interface SessionPage {
    */
   state: State;
   waits?: Waits;
+  /** The command that runs while the agent works. A check that does stands in `facts.started`. */
+  now?: { command: string; since: string };
   /** All requests. `turns` holds the newest of them, the last one at the end. */
   requests: number;
   turns: PageTurn[];

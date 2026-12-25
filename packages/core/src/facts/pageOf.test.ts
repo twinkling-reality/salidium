@@ -1097,6 +1097,88 @@ describe('the state of a session', () => {
     });
   });
 
+  describe('at work', () => {
+    /** The same as a hook tells it, when the program begins the call. */
+    const begins = (b: EventBuilder, id: string, command: string) => ({
+      ...began(b, id, command),
+      source: { provider: 'claude-code' as const, channel: 'hook' as const },
+    });
+    const ends = (b: EventBuilder, id: string) =>
+      b.toolCompleted(id, 'Bash', result({ exit: { code: 0, observation: 'explicit' } }));
+    /** What stands at the top, half a minute after the last entry. */
+    const says = (tell: Tell) => {
+      const asked: Tell = (b) => [b.turnStarted('Measure it'), ...tell(b)];
+      const last = Date.parse(sessionFrom(asked).state.lastEventAt ?? '');
+      return say.works(sessionFrom(asked, {}, last + 30_000).page);
+    };
+    const LAST = 'The agent is working. The last recorded activity was at 10:30.';
+    const BENCH = 'The agent is working. Running since 10:30: npm run bench.';
+
+    it('names the command that runs now', () => {
+      expect(says((b) => [began(b, 'c1', 'npm run bench')])).toBe(BENCH);
+      expect(says((b) => [began(b, 'c1', 'npm run bench'), ends(b, 'c1')])).toBe(LAST);
+      // As among the facts: in one line, cut, and without the marks of the recorder.
+      const long = `cat ${SUPPRESSED}\nfor i in 1 2 3; do node bench/one.js --rounds 400; done`;
+      expect(says((b) => [began(b, 'c1', long)])).toBe(
+        'The agent is working. Running since 10:30: cat … ⏎ for i in 1 2 3; do node….',
+      );
+    });
+
+    it('does not name a check a second time', () => {
+      const tell: Tell = (b) => [b.turnStarted('Test it'), began(b, 'c1', 'npx vitest run')];
+      const { page } = sessionFrom(tell, {}, JUST_NOW);
+      expect(page.facts.started.map((one) => say.started(page, one))).toEqual([
+        'Running since 10:30.',
+      ]);
+      expect(says(tell)).toBe(LAST);
+    });
+
+    it('names of commands that were called together the one that surely runs', () => {
+      const both = (b: EventBuilder) => [
+        began(b, 'c1', 'npm run bench'),
+        began(b, 'c2', 'npm run seed'),
+      ];
+      expect(says((b) => [...both(b), ends(b, 'c2')])).toBe(BENCH);
+      // The second may wait for the first. A hook tells which one began, and when.
+      expect(says(both)).toBe(BENCH);
+      const hooks: Tell = (b) => [...both(b), begins(b, 'c1', 'npm run bench'), ends(b, 'c1')];
+      expect(says(hooks)).toBe(LAST);
+      const later: Tell = (b) => [
+        ...hooks(b),
+        ...Array.from({ length: 10 }, () => b.message('')),
+        begins(b, 'c2', 'npm run seed'),
+      ];
+      expect(says(later)).toBe('The agent is working. Running since 10:31: npm run seed.');
+      // Something else that has no end yet can hold up what was called after it.
+      const search: Tell = (b) => [
+        b.toolCalled('s1', 'WebSearch', { kind: 'other', summary: 'Look for it' }),
+        began(b, 'c1', 'npm run bench'),
+      ];
+      expect(says(search)).toBe(LAST);
+    });
+
+    it('names none when the agent went on without its end', () => {
+      const lost: Tell = (b) => [began(b, 'c1', 'npm run bench')];
+      expect(says((b) => [...lost(b), b.message('Now the next one.')])).toBe(LAST);
+      const next: Tell = (b) => [
+        ...lost(b),
+        ...b.edit('e1', '/repo/app/src/a.ts', 1, 1),
+        began(b, 'c2', 'npm run seed'),
+      ];
+      expect(says(next)).toBe('The agent is working. Running since 10:30: npm run seed.');
+    });
+
+    it('names the command of a subagent for which the agent waits', () => {
+      const helper: Tell = (b) => [
+        b.toolCalled('h1', 'Agent', { kind: 'subagent', description: 'Measure it' }),
+        b.raw({ id: 'h1:start', kind: 'subagent.started', subagentId: 'h1' }),
+        { ...began(b, 'c1', 'npm run bench'), agentId: 'h1' },
+      ];
+      expect(says(helper)).toBe(BENCH);
+      expect(says((b) => [...helper(b), b.subagentEnded('h1', 'Done.')])).toBe(LAST);
+    });
+  });
+
   describe('that waits for the person', () => {
     const HOUR = 60 * 60 * 1_000;
     const DAY = 24 * HOUR;

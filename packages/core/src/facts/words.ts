@@ -702,10 +702,18 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     /** In the program where the agent runs, by the name of its window when that is known. */
     there: ({ state, program, app }: SessionPage) =>
       state === 'waits' ? s(`Respond in ${appName(app) ?? programName(program)}.`) : undefined,
-    works: (page: SessionPage) =>
-      page.state === 'works'
-        ? s(`The agent is working.${page.last ? ` ${lastEntry(page.last, shownOn(page))}` : ''}`)
-        : undefined,
+    /** With the command that runs, so that one that hangs does not look like an agent that thinks. */
+    works(page: SessionPage) {
+      if (page.state !== 'works') return undefined;
+      const { now, last } = page;
+      const shown = shownOn(page);
+      const runs = now && `Running since ${moment(now.since, shown)}: ${cut(now.command, 40)}.`;
+      return s(
+        ['The agent is working.', runs ?? (last && lastEntry(last, shown))]
+          .filter(Boolean)
+          .join(' '),
+      );
+    },
     silent: ({ end, answer }: PageTurn) =>
       end && !answer ? s('No answer is recorded.') : undefined,
     /** How it ended without an answer, or after one. An error is quoted beside it. */

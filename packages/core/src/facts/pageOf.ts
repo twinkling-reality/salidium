@@ -15,7 +15,7 @@ import { WORKING_STALE_MS } from '../projections/summarizeSession.ts';
 import type { Activity, FileState, RunState } from '../state/runState.ts';
 import { waitingEpistemic } from '../state/runState.ts';
 import { blocks, cut, inOneLine, opening, plain, replaced, sentences } from './answerText.ts';
-import { inBackground } from './background.ts';
+import { inBackground, runningNow } from './background.ts';
 import { bytesOf, endsOf, lessOf, most, room } from './size.ts';
 import { theirsOf } from './theirs.ts';
 import {
@@ -295,6 +295,18 @@ function claimOf({ state, around, runs }: Read): Pick<Facts, 'claim'> {
   return {};
 }
 
+/** A command as the facts name one that runs. */
+const nameOfCommand = (call: Activity, around: Around) =>
+  inOneLine(readable(commandOf(call, around) ?? '')).slice(0, 200);
+
+/** The command at which the agent is. A check has its own line. */
+function nowOf({ state, around }: Read, { started }: Facts): Pick<SessionPage, 'now'> {
+  const checks = new Set(started.map(({ step }) => step));
+  const call = runningNow(state, around).find(({ callId }) => !checks.has(callId));
+  const command = call && nameOfCommand(call, around);
+  return command ? { now: { command, since: call.beganAt ?? call.startedAt } } : {};
+}
+
 /** So many commands in the background are named. */
 const NAMED = 3;
 
@@ -305,7 +317,7 @@ function backgroundOf({ state, around, runs }: Read, started: Facts['started'], 
   const others = commands.filter(({ callId }) => !checks.has(callId));
   if (!helpers.length && !others.length) return { left: 0 };
   const { list, left } = most(
-    others.map((call) => inOneLine(readable(commandOf(call, around) ?? '')).slice(0, 200)),
+    others.map((call) => nameOfCommand(call, around)),
     NAMED,
   );
   const isLate = isBeforeStart(state, around) || clock.isOver(atWorkUntil(state));
@@ -508,6 +520,7 @@ function pageIn(from: Read, clock: Clock, size: Size): SessionPage {
   }, '');
   const helpers = Object.keys(state.subagents).length;
   const hasSaid = !steps.length && requests.some((one) => saidOnTheWay(one, from.around));
+  const facts = factsOf(from, clock, size, status);
   const models = [...(from.around.models ?? [])];
   const model = from.around.model ?? state.model;
   return {
@@ -527,9 +540,10 @@ function pageIn(from: Read, clock: Clock, size: Size): SessionPage {
     ...(state.lastEventAt ? { to: state.lastEventAt, last: state.lastEventAt } : {}),
     state: status,
     ...(status === 'waits' || (status === 'ended' && hasAsked(state)) ? waitsFor(from) : {}),
+    ...(status === 'works' ? nowOf(from, facts) : {}),
     requests: requests.length,
     turns,
-    ...onBranches(from, factsOf(from, clock, size, status)),
+    ...onBranches(from, facts),
     files: filesOf(from, size),
     way: {
       steps: steps.length,

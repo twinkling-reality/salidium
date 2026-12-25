@@ -1,7 +1,7 @@
 import type { Activity, RunState, SubagentState } from '../state/runState.ts';
-import { type Told, wentOn } from './told.ts';
+import { NO_TURN, type Told, wentOn } from './told.ts';
 
-// What an agent started beside itself, and what of it goes on as far as the record tells.
+// What goes on as far as the record tells: what an agent started beside itself, and what it waits for.
 
 /** The tools with which an agent stops what it started. */
 const STOPS = new Set(['TaskStop', 'KillShell', 'KillBash']);
@@ -69,4 +69,41 @@ export function inBackground(
       (call) => isOf(call) && !call.agentId && isOpen(call) && !stopped.has(call.callId),
     ),
   };
+}
+
+/**
+ * The commands that run while the agent waits for them, those of the main agent first. One answer of
+ * an agent can hold several calls, and some of them wait for the others: hooks tell which began, and
+ * without them only the first that has no end is sure to run. Where an agent went on, by its words or
+ * by a call that came after a later result, the end was only not recorded.
+ */
+export function runningNow(state: RunState, { spoke }: Told): Activity[] {
+  const { activities, running, subagents, turns } = state;
+  if (!running.length) return [];
+  const calls = Object.values(activities);
+  const [lastCall, lastEnd] = [new Map<string, number>(), new Map<string, number>()];
+  const later = (of: Map<string, number>, { agentId = '' }: Activity, seq: number) =>
+    of.set(agentId, Math.max(seq, of.get(agentId) ?? -1));
+  for (const call of calls) later(lastCall, call, call.seqCalled);
+  for (const call of calls) {
+    const { agentId = '', seqCompleted = -1 } = call;
+    if (seqCompleted < (lastCall.get(agentId) ?? -1)) later(lastEnd, call, seqCompleted);
+  }
+  const said = spoke?.get(turns.at(-1)?.id ?? NO_TURN)?.at ?? '';
+  const open = running
+    .flatMap((id) => activities[id] ?? [])
+    .filter(({ agentId, seqCalled, startedAt }) => {
+      if (seqCalled < (lastEnd.get(agentId ?? '') ?? -1)) return false;
+      return agentId === undefined ? startedAt >= said : !subagents[agentId]?.endedAt;
+    })
+    .sort((a, b) => a.seqCalled - b.seqCalled);
+  const isHooked = calls.some(({ beganAt }) => beganAt);
+  const runs = open.filter((call) =>
+    isHooked ? call.beganAt : open.find(({ agentId }) => agentId === call.agentId) === call,
+  );
+  const commands = runs.filter(({ input }) => input.kind === 'command');
+  return [
+    ...commands.filter(({ agentId }) => agentId === undefined),
+    ...commands.filter(({ agentId }) => agentId !== undefined),
+  ];
 }
