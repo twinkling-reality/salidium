@@ -46,6 +46,29 @@ describe('the gaps in what was recorded', () => {
     expect(text).not.toContain('recovered');
   });
 
+  it.each([
+    [
+      'collection-paused',
+      'You paused collection',
+      'What your agents did during the pause was left out, as you asked',
+    ],
+    [
+      'session-forgotten',
+      'Deleted sessions were used again',
+      'A deleted session is not recorded again, so the new work in it is left out',
+    ],
+    [
+      'collection-pause-marker-invalid',
+      'A pause could not be read',
+      'What your agents did until it was lifted is not recorded',
+    ],
+  ])('say what was left out on purpose: %s', (reason, title, left) => {
+    const text = gap(reason);
+    expect(text).toContain(title);
+    expect(text).toContain(left);
+    expect(text).not.toMatch(/recovered|missing|captured/i);
+  });
+
   it('are called recovered when Salidium lost some events under load', () => {
     expect(gap('hook-pressure')).toContain('Capture gap recovered');
   });

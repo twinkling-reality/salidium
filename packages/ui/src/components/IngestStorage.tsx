@@ -956,7 +956,27 @@ function AlertsSection({ alerts }: { alerts: OperationsOverview['alerts'] }) {
 }
 
 /** Salidium was off for longer than it reads back, so what is missing never comes. */
-const TOO_OLD_TO_READ = 'collection-stopped-past-history';
+const TOO_OLD_TO_READ = {
+  title: 'Salidium was not recording',
+  left: 'Part of this time is too long ago to be read back, so it is not recorded',
+};
+/** Gaps that are no loss of events under load, each with what is not recorded because of it. */
+const GAP_WORDS: Record<string, { title: string; left: string }> = {
+  'collection-stopped': TOO_OLD_TO_READ,
+  'collection-stopped-past-history': TOO_OLD_TO_READ,
+  'collection-paused': {
+    title: 'You paused collection',
+    left: 'What your agents did during the pause was left out, as you asked',
+  },
+  'collection-pause-marker-invalid': {
+    title: 'A pause could not be read',
+    left: 'What your agents did until it was lifted is not recorded',
+  },
+  'session-forgotten': {
+    title: 'Deleted sessions were used again',
+    left: 'A deleted session is not recorded again, so the new work in it is left out',
+  },
+};
 
 export function LedgerSection({ health, now }: { health: OperationsHealthSnapshot; now: number }) {
   const entries = [
@@ -986,24 +1006,11 @@ export function LedgerSection({ health, now }: { health: OperationsHealthSnapsho
               />
               <div className="ops-ledger-copy">
                 <span className="ops-ledger-title">
-                  {entry.reason === 'collection-stopped'
-                    ? 'Collection stopped'
-                    : entry.reason === TOO_OLD_TO_READ
-                      ? 'Salidium was not recording'
-                      : entry.reason === 'collection-paused'
-                        ? 'Collection paused'
-                        : entry.reason === 'collection-pause-marker-invalid'
-                          ? 'Pause state recovered'
-                          : entry.active
-                            ? 'Active capture gap'
-                            : 'Capture gap recovered'}
+                  {GAP_WORDS[entry.reason]?.title ??
+                    (entry.active ? 'Active capture gap' : 'Capture gap recovered')}
                 </span>
                 <span className="ops-ledger-sub">
-                  {entry.reason === TOO_OLD_TO_READ
-                    ? 'Part of this time is too long ago to be read back, so it is not recorded'
-                    : entry.reason.startsWith('collection-')
-                      ? 'Live hook events were not captured during this window'
-                      : (entry.event ?? 'Some events may be missing')}
+                  {GAP_WORDS[entry.reason]?.left ?? entry.event ?? 'Some events may be missing'}
                   {entry.firstDroppedAt ? ` · ${relativeTime(entry.firstDroppedAt, now)}` : ''}
                 </span>
               </div>
