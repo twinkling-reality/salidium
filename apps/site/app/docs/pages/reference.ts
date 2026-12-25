@@ -54,7 +54,7 @@ export const REFERENCE_PAGES: RawPage[] = [
         "For a live session in a git repository, Salidium asks git for the folder, the commit and the branch. It uses only `git rev-parse`, which changes nothing. `SALIDIUM_NO_GIT=1` turns this off.",
       ),
       p(
-        "The project map is separate and experimental. It reads the committed files of a repository only after you allow that repository, and no model is used.",
+        "The project map is separate and experimental. After you allow a repository, Salidium reads its committed files, and on the page of a session also the files that the session changed and that are not committed yet. `check-session` and the tools for agents also read other source files that are changed or new. No model is used.",
       ),
       h("Delete sessions"),
       terms([
@@ -276,7 +276,7 @@ export const REFERENCE_PAGES: RawPage[] = [
       table(
         ["Command", "What it does"],
         [
-          ["`npx salidium map allow REPOSITORY`", "Lets Salidium read the committed files of a repository, to show where changed files sit."],
+          ["`npx salidium map allow REPOSITORY`", "Lets Salidium read a repository, to show where changed files sit."],
           ["`npx salidium map list`", "Lists the repositories you allowed."],
           ["`npx salidium map show REPOSITORY`", "Prints the map of a repository you allowed."],
           ["`npx salidium map revoke REPOSITORY`", "Takes the permission back."],

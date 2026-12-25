@@ -717,8 +717,10 @@ Salidium can map a repository at one commit: its tracked files, the modules its 
 `.csproj` and Unity `.asmdef` manifests declare, and the imports between its JavaScript, TypeScript,
 Python and Go files, each edge with the rule that resolved it and the line that states it. C# is read
 at assembly level only. An import that leads to no tracked file is listed as unresolved, never linked
-to something near it. The map is read from committed Git objects, never the working tree, and never
-with a model. It is built when something asks for it, never in the background, and only for a
+to something near it. The map is read from committed Git objects, and never with a model. On the page
+of a session, Salidium also reads the files that this session changed and that are not committed yet.
+`salidium check-session` and the tool `salidium_file_impact` also read other source files that are changed
+or new. `salidium map show` and `/project-map/v0` hold only what is committed. The map is built when something asks for it, never in the background, and only for a
 repository you allow:
 
 ```bash

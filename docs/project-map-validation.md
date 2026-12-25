@@ -23,7 +23,9 @@
 - Two public repositories at pinned revisions: Halcyonic at `3cbe884` (TypeScript control plane
   plus a C# Unity client) and Salidium at `0e9269a` (TypeScript). The indexer reads the committed
   tree through `git ls-tree` and `git cat-file`, never the working tree, so ignored, untracked and
-  uncommitted files cannot enter a map, and two runs at one revision read the same bytes.
+  uncommitted files cannot enter a map, and two runs at one revision read the same bytes. That holds for
+  the document of the map to this day. The page of a session has since added the uncommitted files that
+  the session changed.
 - Real recorded sessions on both repositories from the maintainer's own store, read through the
   real `/consumer/v1` report route of a throwaway daemon over a copy of that store, with no
   provider adapters, no git enrichment and `SALIDIUM_EXPLAINER=off`. Further Halcyonic sessions
