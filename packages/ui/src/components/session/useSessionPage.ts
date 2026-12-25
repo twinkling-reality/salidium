@@ -52,14 +52,14 @@ export function pace(ask: () => Promise<unknown>) {
   };
 }
 
-/** "At work" ends by the clock, also when no further entry comes. */
+/** "At work" ends by the clock, also when no further entry comes and no daemon answers. */
 export function atNow(page: SessionPage, now: number): SessionPage {
   if (page.state !== 'works' || !page.last) return page;
   if (now - Date.parse(page.last) <= WORKING_STALE_MS) return page;
-  const last = page.turns.at(-1);
-  if (!last || last.answer) return { ...page, state: last ? 'answered' : 'ended' };
-  const end = last.end ?? { how: 'silent' as const };
-  return { ...page, state: 'ended', turns: [...page.turns.slice(0, -1), { ...last, end }] };
+  const turns = page.turns.map((turn, at) =>
+    at === page.turns.length - 1 ? { ...turn, end: turn.end ?? { how: 'silent' as const } } : turn,
+  );
+  return { ...page, state: 'ended', turns };
 }
 
 const isNewRequest = (old: SessionPage, next: SessionPage) =>

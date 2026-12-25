@@ -180,8 +180,7 @@ describe('a command that cannot be run again', () => {
 
   it('has no press that copies it', async () => {
     expect(await copies({})).toBe(true);
-    expect(await copies({ half: true })).toBe(false);
-    expect(await copies({ tool: true })).toBe(false);
+    expect(await copies({ rerun: undefined })).toBe(false);
   });
 });
 
@@ -626,5 +625,42 @@ describe('an agent at work', () => {
     const later = atNow(page, last + 16 * 60_000);
     expect(later.state).toBe('ended');
     expect(later.turns.at(-1)?.end).toEqual({ how: 'silent' });
+  });
+
+  it('is asked for once more when that time is over, because the daemon knows more', async () => {
+    let asked = 0;
+    const shown = await openPages(address(page), [examplePages.atWork], {
+      now: last + 16 * 60_000,
+    });
+    const answer = globalThis.fetch;
+    vi.stubGlobal('fetch', async (path: string) => {
+      if (path.includes('/page')) asked += 1;
+      return answer(path);
+    });
+    await vi.waitFor(() => expect(asked).toBeGreaterThan(0));
+    await shown.unmount();
+  });
+});
+
+describe('an agent that went on after its answer', () => {
+  const { page } = examplePages.error;
+  const [turn] = page.turns.slice(-1);
+  const spoke = examplePages.stopped.page.turns.at(-1)?.spoke;
+  if (!turn?.end || !spoke) throw new Error('the examples have no end and no last words');
+  const answer = { at: page.from ?? '', text: 'Everything is in place now.' };
+
+  it('shows how that ended over the answer, and its last words below', async () => {
+    const both = { ...turn, answer, spoke };
+    const { text } = await print({ ...examplePages.error, page: { ...page, turns: [both] } });
+    const places = [
+      say.ended(page, both),
+      say.answered(both),
+      answer.text,
+      say.spoke(both),
+      spoke.text,
+    ].map((words) => text.indexOf(words ?? 'missing'));
+    expect(places).not.toContain(-1);
+    expect(places).toEqual(places.toSorted((a, b) => a - b));
+    expect(text).toContain(turn.end?.error?.slice(0, 30));
   });
 });
