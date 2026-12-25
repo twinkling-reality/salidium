@@ -16,15 +16,27 @@ import { Fold, goTo, notDone, placeOf, Recorded, Soft, say, Time, useAround } fr
 import { written } from './Quoted.tsx';
 import { Helper, isGone, isOpen, marksOf, Quiet, Step } from './Step.tsx';
 
-/** A step to which a press leads. The request that holds it may have to be loaded first. */
-const useWanted = create<{ step?: string; turn?: string }>(() => ({}));
+/**
+ * A step to which a press leads. The request that holds it may have to be loaded first. When another
+ * agent took it, `helper` has all steps of that agent as far as this one.
+ */
+const useWanted = create<{ step?: string; turn?: string; helper?: WayHelper }>(() => ({}));
+
+/** Takes another step in the place of the one before, or none. */
+const want = (step?: string) => useWanted.setState({ step }, true);
 
 /** Goes to a step. When its request was not opened yet, it is loaded first. */
 export function openStep(step: string): void {
   if (goTo(placeOf.step(step))) return;
   goTo(placeOf.way);
-  useWanted.setState({ step, turn: undefined });
+  want(step);
 }
+
+/** Another agent that took a step. */
+const tookOf =
+  (step: string) =>
+  (entry: WayEntry): entry is WayHelper =>
+    entry.is === 'helper' && entry.steps.some(({ id }) => id === step);
 
 interface Chunk {
   entries: WayEntry[];
@@ -180,11 +192,14 @@ function Items({
   turn,
   items,
   working,
+  sought,
 }: {
   page: SessionPage;
   turn: string;
   items: readonly Item[];
   working: boolean;
+  /** Another agent with the steps up to the one to which a press leads. */
+  sought?: WayHelper;
 }) {
   return (
     <Recorded className="sp-record">
@@ -192,7 +207,16 @@ function Items({
         if (Array.isArray(item))
           return <Quiet key={`${item[0]?.id} on`} page={page} steps={item} working={working} />;
         if (item.is === 'helper')
-          return <Helper key={item.id} page={page} turn={turn} helper={item} working={working} />;
+          return (
+            <Helper
+              key={item.id}
+              page={page}
+              turn={turn}
+              helper={item}
+              working={working}
+              sought={item.id === sought?.id ? sought : undefined}
+            />
+          );
         return <Step key={item.id} page={page} step={item} working={working} />;
       })}
     </Recorded>
@@ -216,6 +240,7 @@ function Steps({
 }) {
   const { entries, more, none, lost, load } = useSteps(page, turn, wanted, opened);
   const target = useWanted((s) => (s.turn === turn.id ? s.step : undefined));
+  const sought = useWanted((s) => (s.turn === turn.id ? s.helper : undefined));
   const working = page.state === 'works' && turn.n === page.requests;
   // What the person opened stays where it is: in its line, or in the line that joins it with others.
   const joined = useRef<ReadonlySet<string>>(new Set());
@@ -239,7 +264,7 @@ function Steps({
   // biome-ignore lint/correctness/useExhaustiveDependencies: each part that comes may hold it.
   useEffect(() => {
     if (!target || !entries.length) return;
-    if (goTo(placeOf.step(target)) || !more) useWanted.setState({ step: undefined });
+    if (goTo(placeOf.step(target)) || !more) want();
     else void load();
   }, [target, entries.length, more]);
 
@@ -256,7 +281,14 @@ function Steps({
           const [first] = line.items;
           const key = Array.isArray(first) ? first[0]?.id : first?.id;
           return (
-            <Items key={key} page={page} turn={turn.id} items={line.items} working={working} />
+            <Items
+              key={key}
+              page={page}
+              turn={turn.id}
+              items={line.items}
+              working={working}
+              sought={sought}
+            />
           );
         }
         const above = say.above(turn, line.one);
@@ -344,11 +376,11 @@ export function Way({ page, requests }: { page: SessionPage; requests: Requests 
     if (!step || turn) return;
     let late = false;
     client.steps(page.id, { step }).then(
-      (answer) => {
-        if (!late) useWanted.setState({ turn: answer.turn });
+      ({ turn, entries }) => {
+        if (!late) useWanted.setState({ turn, helper: entries.find(tookOf(step)) });
       },
       () => {
-        if (!late) useWanted.setState({ step: undefined });
+        if (!late) want();
       },
     );
     return () => {
@@ -359,9 +391,9 @@ export function Way({ page, requests }: { page: SessionPage; requests: Requests 
   useEffect(() => {
     if (!step || !turn || turns.some(({ id }) => id === turn)) return;
     if (older) load();
-    else useWanted.setState({ step: undefined });
+    else want();
   }, [step, turn, turns, older, load]);
-  useEffect(() => () => useWanted.setState({ step: undefined, turn: undefined }), []);
+  useEffect(() => () => want(), []);
 
   const what = say.way(page);
   if (!what) return null;

@@ -8,6 +8,7 @@ import type {
   PageWay,
   SessionPage,
   WayEntry,
+  WayHelper,
   WayStep,
 } from '@salidium/protocol';
 import { act, useState } from 'react';
@@ -873,6 +874,29 @@ describe('Activity', () => {
     await shown.press(say.andMore(1, 'step') ?? '');
     expect(shown.place(placeOf.step('help-1'))).toBeDefined();
     expect(shown.place(placeOf.step('help-9'))).toBeDefined();
+  });
+
+  it('loads the steps of a subagent as far as the one to which a press leads', async () => {
+    const [way] = long.ways;
+    const helper = way?.entries.find((one) => one.id === 'agent-look');
+    const [first] = helper?.is === 'helper' ? helper.steps : [];
+    if (!way || helper?.is !== 'helper' || !first) throw new Error('no subagent');
+    const far = { ...first, id: 'help-300', title: 'Run the last check' };
+    const answer = (one: WayHelper): PageWay => ({
+      ...way,
+      entries: way.entries.map((entry) => (entry.id === one.id ? one : entry)),
+    });
+    const whole = answer({ ...helper, steps: [...helper.steps, far] });
+    const shown = await open({ ...long, ways: [answer({ ...helper, more: 1 }), whole] });
+    const at = (id: string) => shown.place(placeOf.step(id)) as { open?: boolean } | undefined;
+    vi.stubGlobal('HTMLDetailsElement', shown.place(placeOf.way)?.constructor);
+    Object.assign(Object.getPrototypeOf(shown.place(placeOf.way)), { scrollIntoView() {} });
+    await shown.toggle(wayFold(shown));
+    expect(at(far.id) === undefined).toBe(true);
+    await act(async () => openStep(far.id));
+    await shown.settle();
+    expect(at(far.id)?.open).toBe(true);
+    expect(shown.text()).not.toContain(say.andMore(1, 'step'));
   });
 
   it('opens for a step of an earlier request, and loads that request first', async () => {

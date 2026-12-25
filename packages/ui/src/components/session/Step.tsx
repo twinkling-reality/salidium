@@ -159,15 +159,23 @@ export function Helper({
   turn,
   helper,
   working,
+  sought,
 }: {
   page: SessionPage;
   turn: string;
   helper: WayHelper;
   working: boolean;
+  /** The same agent with all steps up to one to which a press leads. */
+  sought?: WayHelper;
 }) {
   const { client, tell } = useAround();
   /** The steps that came on a press, and how many are still missing. */
   const [loaded, setLoaded] = useState<{ steps: WayStep[]; more: number }>();
+  const [taken, setTaken] = useState<WayHelper>();
+  if (sought && sought !== taken) {
+    setTaken(sought);
+    setLoaded({ steps: sought.steps, more: sought.more ?? 0 });
+  }
   const { report } = helper;
   const known = new Set(helper.steps.map(({ id }) => id));
   const steps = [...helper.steps, ...(loaded?.steps.filter(({ id }) => !known.has(id)) ?? [])];

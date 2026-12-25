@@ -2,7 +2,7 @@ import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
 import { LABELS, wordsIn } from '../../packages/core/dist/facts/index.js';
 import { type ExamplePage, examplePages } from '../../packages/core/dist/testing/examplePages.js';
-import type { WayStep } from '../../packages/protocol/dist/index.js';
+import type { WayHelper, WayStep } from '../../packages/protocol/dist/index.js';
 import {
   answerWith,
   type BrowserDaemon,
@@ -237,6 +237,31 @@ test('a run in the facts leads to its step, whose request is loaded first', asyn
   await isOpen(step(page, id));
   await expect(step(page, id).locator('> summary')).toBeFocused();
   expect(answers.asked).toContain(`steps?step=${id}`);
+});
+
+test('a run of a subagent leads to its step, however many stand before it', async ({
+  page,
+  daemon,
+}) => {
+  const [way] = long.ways;
+  const helper = way?.entries.find((one) => one.id === 'agent-look');
+  const [first] = helper?.is === 'helper' ? helper.steps : [];
+  if (!way || helper?.is !== 'helper' || !first) throw new Error('no subagent');
+  const far = { ...first, id: 'help-300' };
+  const answer = (one: WayHelper) => ({
+    ...way,
+    entries: way.entries.map((entry) => (entry.id === one.id ? one : entry)),
+  });
+  const runs = long.page.facts.runs.map((run) => ({ ...run, step: far.id }));
+  const whole = answer({ ...helper, steps: [...helper.steps, far] });
+  await openPage(page, daemon, {
+    ...changed(long, { facts: { ...long.page.facts, runs } }),
+    ways: [answer({ ...helper, more: 1 }), whole],
+  });
+  await page.locator('.sp-facts .sp-cmd button').first().click();
+  await isOpen(step(page, helper.id));
+  await isOpen(step(page, far.id));
+  await expect(step(page, far.id).locator('> summary')).toBeFocused();
 });
 
 test('older requests come on a press and stand before the others', async ({ page, daemon }) => {
