@@ -52,6 +52,9 @@ const CHANGED = 'provider record changed since ingestion';
 /** How each mark begins, for a whole text and for a part of a line. */
 const MARK = '[contents suppressed';
 
+/** The hook and the record of one happening are stored so close to each other. */
+const NEAR = 1_000;
+
 /** The records of the programs behind the stored events, read from their files when asked for. */
 export class RawRecords {
   private readonly deps: RawRecordDeps;
@@ -150,14 +153,24 @@ export class RawRecords {
   /**
    * What the session file tells of the same happening, for an event of a hook. A turn can end more
    * than once, and so can a helper, and the person can add to a request. There the id also names
-   * the hook, and the words say which one it is.
+   * the hook, and the words say which one it is. The id of the record can name its line, too.
    */
   private recorded(asked: StoredEvent): StoredEvent | undefined {
+    const { registry } = this.deps;
     const [, name, hook] = /^(.*):hook(:[\w-]+)?$/.exec(asked.id) ?? [];
-    const found = name ? this.deps.registry.eventById(asked.sessionId, name) : undefined;
-    if (!found || !hook) return found;
+    const found = name ? registry.eventById(asked.sessionId, name) : undefined;
+    if (!name || !hook) return found;
     const words = wordsOf(asked);
-    return words && wordsOf(found) === words ? found : undefined;
+    if (!words) return undefined;
+    if (found && wordsOf(found) === words) return found;
+    return registry
+      .eventsAfter(asked.sessionId, asked.seq - NEAR, undefined, 2 * NEAR)
+      .find(
+        (event) =>
+          event.source.channel !== 'hook' &&
+          event.id.startsWith(`${name}:`) &&
+          wordsOf(event) === words,
+      );
   }
 
   private cleaned(record: string): unknown {

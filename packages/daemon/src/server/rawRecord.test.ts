@@ -249,6 +249,21 @@ it('gives the record of the request or the end that a hook told, and none of ano
   // The person stopped the agent later. That is the end which has the short name here.
   const stopped = claude('[Request interrupted by user]', 'p1', 2);
   expect(await tell('claude-code', [ends('Done.')], stopped)).toEqual([null]);
+  // Its own end has the name of its line behind it.
+  const said = { id: 'm1', role: 'assistant', stop_reason: 'end_turn' };
+  const [next, over] = ['Not yet.', 'Shown.'].map((text, i) =>
+    JSON.stringify({
+      type: 'assistant',
+      uuid: `said-${i}`,
+      timestamp: minutes(4 + i),
+      message: { ...said, id: `m${i}`, content: [{ type: 'text', text }] },
+    }),
+  );
+  const both = [ends('Not yet.'), ends('Shown.')].map((one) => ({ ...one, prompt_id: 'p2' }));
+  const lines = [claude('Show it.', 'p2', 3), next ?? '', over ?? ''];
+  expect(await tell('claude-code', both, ...lines)).toEqual(
+    lines.slice(1).map((line) => JSON.parse(line)),
+  );
   registry.close();
   store.close();
 });
