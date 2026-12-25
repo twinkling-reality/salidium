@@ -402,6 +402,26 @@ function takeBack(state: RunState, callId: string, isWrong: (one: UnreadChange) 
 }
 
 /**
+ * The record of a command says that it ran in another folder than was known when its words were told,
+ * so the files that they name lie there. They are told once more with the result of that record.
+ */
+export function ranInOtherFolder(state: RunState, a: Activity): void {
+  if (!a.openWrites) return;
+  takeBack(state, a.callId, ({ path }) => path !== undefined);
+  for (const [path, file] of Object.entries(state.files)) {
+    const isOnlyHere = file.lastCallId === a.callId && file.firstChangedAt === file.lastChangedAt;
+    if (!file.inferred || !isOnlyHere) continue;
+    delete state.files[path];
+    state.counters.filesChanged -= 1;
+    for (const turn of state.turns)
+      turn.filesTouched = turn.filesTouched.filter((name) => name !== path);
+  }
+  judgeTurnsAgain(state);
+  judgeRunsAgain(state);
+  a.openWrites = [...(a.writes?.files ?? [])];
+}
+
+/**
  * With the first list it is known that this tool gives one. The commands of the same turn before it
  * had none, so what was guessed of them did not happen, as it is for those that come later.
  */

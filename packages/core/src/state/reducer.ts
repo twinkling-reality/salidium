@@ -14,7 +14,7 @@ import { readCommand } from '../verification/classifyCommand.ts';
 import { deriveMcpVerification, deriveVerifications } from '../verification/deriveVerification.ts';
 import { resolveFolder } from '../verification/folders.ts';
 import { askedWords, basename, ChangeLog, clip, shortSha, unnumbered } from './changeLog.ts';
-import { applyCommandWrites, markShared } from './commandWrites.ts';
+import { applyCommandWrites, markShared, ranInOtherFolder } from './commandWrites.ts';
 import { deriveStatus } from './deriveStatus.ts';
 import { noteEdit } from './editOrder.ts';
 import {
@@ -802,6 +802,9 @@ function onToolCalled(state: RunState, e: StoredEventOf<'tool.called'>, log: Cha
   }
 }
 
+const folderOf = (state: RunState, { input }: Activity) =>
+  (input.kind === 'command' && input.cwd) || state.cwd;
+
 /** Fills a result/failure-only placeholder when its earlier call record arrives later. */
 function upgradeLateToolCall(
   state: RunState,
@@ -826,7 +829,9 @@ function upgradeLateToolCall(
   a.toolName = e.toolName;
   a.kind = e.input.kind;
   a.title = clip(e.title, 200);
+  const folder = folderOf(state, a);
   Object.assign(a, keptInput(e.input, state.cwd));
+  if (folderOf(state, a) !== folder) ranInOtherFolder(state, a);
   a.startedAt = e.ts;
   if (!a.resultDurationExplicit && a.endedAt) a.durationMs = msBetween(e.ts, a.endedAt);
   a.seqCalled = e.seq;

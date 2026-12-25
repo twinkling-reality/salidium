@@ -1006,3 +1006,45 @@ describe('files the tool of the agent recorded for a command', () => {
     expect(seen.changes.files).toMatchObject([{ inferred: true, linesUnknown: true }]);
   });
 });
+
+describe('the folder of a command that its hook did not know', () => {
+  const FOLDERS = { hook: undefined, rollout: `${ROOT}/till` };
+
+  function seen(...channels: Array<keyof typeof FOLDERS>) {
+    const b = new EventBuilder('codex:folders');
+    const state = createInitialState({
+      sessionId: 'codex:folders',
+      provider: 'codex',
+      providerSessionId: 'folders',
+      cwd: ROOT,
+    });
+    const before = [
+      b.sessionStarted(ROOT),
+      b.turnStarted('Open the till'),
+      ...b.edit('c0', `${ROOT}/b.txt`, 3, 1),
+    ];
+    const command = 'echo 5 > a.txt; echo 6 >> a.txt; rm b.txt';
+    const events = channels.flatMap((channel) => {
+      const source = { provider: 'codex' as const, channel };
+      const printed = { outputExcerpt: '', outputChars: 0, truncated: false };
+      const result = { kind: 'command' as const, exit: { observation: 'unknown' as const } };
+      return [
+        b.toolCalled('c1', 'Bash', { kind: 'command', command, cwd: FOLDERS[channel] }),
+        b.toolCompleted('c1', 'Bash', { ...result, ...printed }),
+      ].map((event) => ({ ...event, id: `${event.id}:${channel}`, source }));
+    });
+    for (const event of [...before, ...events]) applyEvent(state, event);
+    return {
+      files: Object.keys(state.files).sort(),
+      count: state.counters.filesChanged,
+      touched: state.turns[0]?.filesTouched.toSorted(),
+      perhaps: (state.unreadChanges ?? []).map(({ path }) => path),
+    };
+  }
+
+  it('is where the files that it names are, as soon as the record gives it', () => {
+    const files = ['b.txt', 'till/a.txt', 'till/b.txt'].map((name) => `${ROOT}/${name}`);
+    expect(seen('rollout')).toMatchObject({ files, count: 3, touched: files });
+    expect(seen('hook', 'rollout')).toEqual(seen('rollout'));
+  });
+});
