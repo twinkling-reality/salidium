@@ -98,6 +98,11 @@ export class HistoryWarmup {
     });
   }
 
+  /** Counts what is to be done, so that it can be said while other work comes first. */
+  count(): void {
+    if (!this.running && this.opts.store.saveReplayedSession) this.refreshCounts();
+  }
+
   /** Stops after the current slice. Nothing half-replayed is written. */
   async stop(): Promise<void> {
     this.stopped = true;
@@ -111,7 +116,7 @@ export class HistoryWarmup {
 
   /** Null when there is nothing to update. */
   progress(): HistoryWarmupProgress | null {
-    if (!this.running || this.finished || this.remaining === 0) return null;
+    if (this.finished || this.remaining === 0) return null;
     return {
       state: this.diskWasFull || this.opts.isPaused() ? 'paused' : 'running',
       updated: Math.max(0, this.total - this.remaining),

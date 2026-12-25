@@ -41,6 +41,8 @@ export interface HistoryCleaningOptions {
   fullPollMs?: number;
   now?: () => number;
   redactionVersion?: string;
+  /** The reducer version for which every session is renewed afterwards, or empty. */
+  renewalTo?: string;
 }
 
 type CleaningStore = SalidiumStore &
@@ -104,6 +106,7 @@ export class HistoryCleaning {
       fullPollMs: FULL_DISK_POLL_MS,
       now: Date.now,
       redactionVersion: REDACTION_VERSION,
+      renewalTo: '',
       ...options,
     };
     this.sessionsCleaned = new Promise((resolve) => {
@@ -152,7 +155,8 @@ export class HistoryCleaning {
     const { log, redactionVersion } = this.opts;
     const store = this.opts.store as CleaningStore;
     if (!store.historyCleaning || !store.sessionToClean) return;
-    const begun = this.begin(store);
+    const saved = store.historyCleaning();
+    const begun = this.withRenewal(this.begin(store), saved);
     if (!begun || !(await this.whenFree(() => store.saveHistoryCleaning(begun)))) return;
     let record = begun;
     this.sliceStart = this.opts.now();
@@ -261,6 +265,18 @@ export class HistoryCleaning {
       ...(again ? { nextSince } : {}),
       ownUntil: now,
     };
+  }
+
+  /** Notes, or keeps, that the renewal after this pass belongs to the same update. */
+  private withRenewal(
+    begun: HistoryCleaningRecord | undefined,
+    saved: HistoryCleaningRecord | undefined,
+  ): HistoryCleaningRecord | undefined {
+    if (!begun) return undefined;
+    const goesOverAll = begun.phase === 'sessions' && begun.since === undefined;
+    const known = saved?.redactionVersion === begun.redactionVersion ? saved.renewalTo : undefined;
+    const renewalTo = (goesOverAll && this.opts.renewalTo) || known;
+    return renewalTo ? { ...begun, renewalTo } : begun;
   }
 
   /** The last write before the store is closed: up to here this version did all the writing. */

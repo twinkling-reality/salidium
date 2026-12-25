@@ -5,9 +5,10 @@ import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { REDUCER_VERSION } from '@salidium/core';
 import { EventBuilder } from '@salidium/core/testing';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { type DaemonHandle, startDaemon } from '../daemon.ts';
 import { TranscriptTailer } from '../ingest/transcriptTailer.ts';
+import type { HistoryCleaningRecord } from '../storage/salidiumStore.ts';
 import { SqliteStore } from '../storage/sqliteStore.ts';
 import { SessionRegistry } from './sessionRegistry.ts';
 
@@ -116,3 +117,41 @@ it('begins with the update after a while, also when the reading never ends', asy
   expect(store().historyCleaning()).toMatchObject({ phase: 'sessions', afterSession: '' });
   await isUpToDate();
 }, 20_000);
+
+describe('a restart in the second half of an update', () => {
+  /** Every session was cleaned, and one of the four is renewed. */
+  async function stoppedInTheSecondHalf(change: (record: HistoryCleaningRecord) => object) {
+    const path = oldStore();
+    (await start())();
+    await isUpToDate();
+    await daemon?.stop();
+    renewedBy('1.15.0', IDS.slice(1));
+    const stored = new SqliteStore(path);
+    const record = stored.historyCleaning();
+    if (!record) throw new Error('the stored text was not cleaned');
+    stored.saveHistoryCleaning({ ...record, ...change(record) });
+    stored.close();
+  }
+
+  it.each([
+    ['after a stop', () => ({})],
+    ['after a crash', () => ({ ownUntil: '2026-01-01T00:00:00.000Z' })],
+    ['before the file was written anew', () => ({ phase: 'pages' as const })],
+  ])(
+    'counts on %s',
+    async (_, change) => {
+      await stoppedInTheSecondHalf(change);
+      const hasRead = await start();
+      expect(update()).toMatchObject({ state: 'running', sessionsUpdated: 2, sessionsTotal: 4 });
+      hasRead();
+      await isUpToDate();
+    },
+    20_000,
+  );
+
+  it('counts from its start what a later version renews without a new pass over the text', async () => {
+    await stoppedInTheSecondHalf(() => ({ renewalTo: '1.15.0' }));
+    await start();
+    expect(update()).toMatchObject({ sessionsUpdated: 1, sessionsTotal: 4 });
+  }, 20_000);
+});
