@@ -83,7 +83,7 @@ export const REFERENCE_PAGES: RawPage[] = [
     title: "Settings and storage",
     summary: "The look, the models, how long sessions are kept, and what runs in the background.",
     blocks: [
-      p("Choose Settings under More, or press ⌘ and the comma. On Windows and Linux, press Ctrl and the comma. There are three tabs."),
+      p("Choose Settings under More, or press ⌘ and the comma. On Windows and Linux, press Ctrl and the comma. There are three tabs. A paired device has only the first one."),
       table(
         ["Tab", "What it holds"],
         [
@@ -334,7 +334,7 @@ export const REFERENCE_PAGES: RawPage[] = [
         [["⌘", ","], "Open or close Settings. On Windows and Linux, Ctrl and the comma."],
       ]),
       p(
-        "The single keys do nothing while you type in a field or hold a modifier key. To turn them off, choose Turn keyboard shortcuts on or off under More, or clear Single-key shortcuts in Settings, Appearance.",
+        "The single keys do nothing while you type in a field or hold a modifier key. To turn them off, choose Keyboard shortcuts under More, or clear Single-key shortcuts in Settings, Appearance. Esc and the keys with ⌘ or Ctrl stay on.",
       ),
       h("What Salidium cannot see"),
       terms([
