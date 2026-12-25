@@ -201,43 +201,6 @@
   color: var(--text-secondary);
 }
 
-/*
- * The stack the first screen holds: what this pane is, what puts something in it, and the way to
- * the documentation. It is narrow because it is centred rather than set in a column,
- * and centred prose past about forty characters stops being one shape and becomes a paragraph a
- * reader has to track back across.
- */
-.main-empty-first {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  max-width: 42ch;
-  padding: 0 var(--space-4);
-  text-align: center;
-}
-
-.main-empty-first p {
-  margin: 0;
-}
-
-/* A heading by role. It keeps the size of the line it was. */
-.main-empty-title {
-  margin: 0;
-  font: inherit;
-}
-
-.main-empty-first .link {
-  align-self: center;
-}
-
-.main-empty-actions {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  margin-top: 4px;
-}
-
 /* Shared subtle prompt-copy action across setup, permission, and maintenance cards */
 .agent-prompt-link {
   display: inline-flex;
@@ -267,28 +230,6 @@
   width: 13px;
   height: 13px;
   flex-shrink: 0;
-}
-
-.first-run {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
-  height: 100%;
-  overflow: hidden;
-}
-
-.first-run-main {
-  position: relative;
-}
-
-/* Both classes, to win over `.topbar`, which is sticky and would put this row in the flow. */
-.first-run-actions.topbar {
-  position: absolute;
-  top: 0;
-  right: 0;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  max-width: 100%;
 }
 
 /* ------------------------------------------------------- session rows */
@@ -358,30 +299,6 @@
   min-height: 0;
   overflow-y: auto;
   scrollbar-gutter: stable both-edges;
-}
-
-.topbar {
-  position: sticky;
-  top: 0;
-  z-index: var(--z-topbar);
-  display: flex;
-  align-items: center;
-  min-height: var(--topbar-h);
-  gap: var(--space-2);
-  padding: max(var(--space-1), env(safe-area-inset-top, 0px))
-    max(var(--space-4), env(safe-area-inset-right, 0px)) var(--space-1)
-    max(var(--space-4), env(safe-area-inset-left, 0px));
-  background: var(--bg);
-}
-
-.topbar .btn {
-  padding: 0 7px;
-  gap: 5px;
-  font-size: 12px;
-}
-
-.topbar .btn-icon {
-  padding: 0;
 }
 
 .companion-realm-badge {
@@ -526,58 +443,6 @@
   color: color-mix(in oklch, var(--tone-branch) 78%, var(--text-tertiary));
 }
 
-.triad-trigger {
-  gap: 5px;
-}
-
-.triad-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex-shrink: 0;
-  background: var(--text-tertiary);
-}
-
-.triad-dot.is-ok {
-  background: var(--ok);
-}
-
-.triad-pop {
-  min-width: 248px;
-  border-color: var(--border-strong);
-  background: var(--bg);
-  box-shadow: var(--shadow-float);
-}
-
-.triad-list {
-  display: grid;
-  gap: 6px;
-  margin: 0;
-  padding: 2px var(--space-2) var(--space-1);
-  list-style: none;
-}
-
-.triad-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  font-size: var(--text-xs);
-}
-
-.triad-row-name {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--text);
-  font-weight: 500;
-}
-
-.triad-row-detail {
-  color: var(--text-tertiary);
-  font-size: 11px;
-}
-
 /* -------------------------------------------------------------- visuals */
 
 .viz-foot {
@@ -675,7 +540,6 @@
    * place. The row starts clear of the trigger instead, which also makes
    * the one control drawn there read as the head of the row rather than as a mark laid over it.
    */
-  .app.no-side .first-run-actions,
   .app.no-side .ex-topbar {
     padding-left: calc(var(--space-2) + var(--control-h) + var(--space-2));
   }

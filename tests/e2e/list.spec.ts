@@ -138,6 +138,35 @@ async function openList(
   return answers;
 }
 
+/** Nothing stands out of the window, at every width and in every light. */
+async function fits(page: Page): Promise<void> {
+  for (const width of [320, 390, 900, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const over = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('.sp *'))
+        .filter((one) => {
+          const { left, right, width } = one.getBoundingClientRect();
+          return width > 0 && !one.closest('.sr-only') && (left < -1 || right > innerWidth + 1);
+        })
+        .map((one) => `${one.className} ${one.textContent?.slice(0, 40)}`),
+    );
+    expect(over, `${width} wide`).toEqual([]);
+    for (const [colorScheme, contrast] of [
+      ['light', 'no-preference'],
+      ['dark', 'no-preference'],
+      ['light', 'more'],
+      ['dark', 'more'],
+    ] as const) {
+      await page.emulateMedia({ colorScheme, contrast });
+      const { violations } = await new AxeBuilder({ page }).include('.sp').analyze();
+      expect(
+        violations.map(({ id, nodes }) => `${id}: ${nodes[0]?.html}`),
+        `${width} wide, ${colorScheme}, contrast ${contrast}`,
+      ).toEqual([]);
+    }
+  }
+}
+
 test('the list fits at every width with everything open, in every light', async ({
   page,
   daemon,
@@ -148,31 +177,7 @@ test('the list fits at every width with everything open, in every light', async 
     await press(page, byProject ? LABELS.byProject : LABELS.waitsFirst).click();
     for (const fold of await page.locator('.sp-list details:not([open]) > summary').all())
       await fold.click();
-    for (const width of [320, 390, 900, 1440]) {
-      await page.setViewportSize({ width, height: 900 });
-      const over = await page.evaluate(() =>
-        Array.from(document.querySelectorAll('.sp *'))
-          .filter((one) => {
-            const { left, right, width } = one.getBoundingClientRect();
-            return width > 0 && !one.closest('.sr-only') && (left < -1 || right > innerWidth + 1);
-          })
-          .map((one) => `${one.className} ${one.textContent?.slice(0, 40)}`),
-      );
-      expect(over, `${width} wide`).toEqual([]);
-      for (const [colorScheme, contrast] of [
-        ['light', 'no-preference'],
-        ['dark', 'no-preference'],
-        ['light', 'more'],
-        ['dark', 'more'],
-      ] as const) {
-        await page.emulateMedia({ colorScheme, contrast });
-        const { violations } = await new AxeBuilder({ page }).include('.sp').analyze();
-        expect(
-          violations.map(({ id, nodes }) => `${id}: ${nodes[0]?.html}`),
-          `${width} wide, ${colorScheme}, contrast ${contrast}`,
-        ).toEqual([]);
-      }
-    }
+    await fits(page);
   }
 });
 
@@ -200,6 +205,20 @@ test('a long project name takes two lines, and the frame of the keyboard keeps o
   await expect(row).toBeFocused();
   const [frame, words] = [await row.boundingBox(), await name?.boundingBox()];
   expect((words?.x ?? 0) - (frame?.x ?? 0)).toBeGreaterThanOrEqual(8);
+});
+
+test('the first start stands under the bar of the list and fits at every width, in every light', async ({
+  page,
+  daemon,
+}) => {
+  test.slow();
+  await openList(page, daemon, [], { waiting: 12 });
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(LABELS.noSessions);
+  await expect(page.locator('.sp-bar')).toContainText(LABELS.sessions);
+  await fits(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const one of await page.locator('.sp-begin :is(a, button)').all())
+    expect((await one.boundingBox())?.height).toBeGreaterThanOrEqual(36);
 });
 
 test('on a phone everything that is pressed is at least 36 high', async ({ page, daemon }) => {
