@@ -253,6 +253,7 @@ describe('what was typed', () => {
     ['rounded mango', 'one of the words stands nowhere'],
     ['r=>', 'the signs stand otherwise'],
     ['claude-code', 'the name of a program, which begins the id of each session'],
+    ['claude-code:', 'the same with its sign'],
     ['~/', 'the home folder alone'],
   ])('is not found: %s (%s)', async (typed) => {
     const own = { ...session, id: 'claude-code:77aa', providerSessionId: '77aa' };
@@ -506,6 +507,27 @@ describe('the place that is named', () => {
       { id: 'two', ...hit, project: 'cents' },
       { id: 'three', ...hit, project: '', last: at },
     ]);
+  });
+});
+
+describe('the id of a session', () => {
+  const made: Made[] = ['77aa', '88bb'].map((id) => ({
+    id: `claude-code:${id}`,
+    providerSessionId: id,
+    texts: { request: 'src:12' },
+  }));
+
+  it.each([
+    ['77aa', '77aa'],
+    ['claude-code:77aa', 'claude-code:77aa'],
+    ['Claude-Code:7', 'claude-code:77aa'],
+  ])('finds it, with the program in front or without: %s', async (typed, text) => {
+    const { hits } = await find(made, typed);
+    expect(hits).toMatchObject([{ id: 'claude-code:77aa', in: 'id', text }]);
+  });
+
+  it('is not meant by every word with such a sign', async () => {
+    expect((await find(made, 'src:12')).hits).toMatchObject([{ in: 'request' }, { in: 'request' }]);
   });
 });
 
