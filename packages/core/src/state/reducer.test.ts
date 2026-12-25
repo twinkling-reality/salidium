@@ -390,6 +390,19 @@ describe('reducer: waiting, interruption, failures', () => {
     expect(status).toBe('idle');
   });
 
+  it('keeps why a call did not finish', () => {
+    const b = new EventBuilder();
+    const { state } = run([
+      b.sessionStarted(),
+      b.turnStarted('Look it up'),
+      b.toolCalled('c1', 'WebFetch', { kind: 'other' }, 'Fetch example.com'),
+      { ...b.toolFailed('c1', 'WebFetch', '', undefined, true), maybeRefused: true } as StoredEvent,
+    ]);
+    expect(state.activities.c1).toMatchObject({ failureCause: 'interrupted', maybeRefused: true });
+    // Nobody has to look at it: the person ended it.
+    expect(state.issues).toEqual([]);
+  });
+
   it('derives verification from a failed tool with explicit exit code', () => {
     const b = new EventBuilder();
     const { state } = run([

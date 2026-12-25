@@ -1309,9 +1309,9 @@ function onToolFailedInner(state: RunState, e: StoredEventOf<'tool.failed'>, log
   a.status = 'failed';
   a.isError = true;
   a.errorExcerpt = e.errorExcerpt;
-  a.failureCause = e.cause;
+  noteCause(a, e);
   // By this mark a request for a permission is found, and that decides whether the call began.
-  if (e.maybeRefused) Object.assign(a, { maybeRefused: true, inputMark });
+  if (e.maybeRefused) a.inputMark = inputMark;
   a.resultFidelity = failureFidelity(e);
   a.resultDurationExplicit = e.durationMs !== undefined;
   a.durationMs = e.durationMs ?? msBetween(a.startedAt, e.ts);
@@ -1329,6 +1329,12 @@ function onToolFailedInner(state: RunState, e: StoredEventOf<'tool.failed'>, log
   }
   state.counters.toolFailures += 1;
   recordToolFailure(state, a, e, log);
+}
+
+function noteCause(a: Activity, e: StoredEventOf<'tool.failed'>): void {
+  a.failureCause = e.cause;
+  a.maybeRefused = e.maybeRefused;
+  a.byHook = e.byHook;
 }
 
 function upgradeFailedActivity(
@@ -1358,8 +1364,7 @@ function upgradeFailedActivity(
   a.status = e.cause === 'rejected' || e.cause === 'denied' ? 'unknown' : 'failed';
   a.isError = true;
   a.errorExcerpt = e.errorExcerpt;
-  a.failureCause = e.cause;
-  a.maybeRefused = e.maybeRefused;
+  noteCause(a, e);
   a.exit = e.exit;
   a.result = undefined;
   a.durationMs = e.durationMs ?? msBetween(a.startedAt, e.ts);

@@ -392,6 +392,8 @@ export const ToolFailedEventSchema = Base.extend({
    * was refused in the same words, so this one may be either.
    */
   maybeRefused: z.literal(true).optional(),
+  /** With 'denied': a hook kept it from beginning. */
+  byHook: z.literal(true).optional(),
   exit: ExitStatusSchema.optional(),
   interrupted: z.boolean().optional(),
   durationMs: z.number().int().nonnegative().optional(),

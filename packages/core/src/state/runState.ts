@@ -188,6 +188,8 @@ export interface Activity {
   byPerson?: true;
   /** As on its event: it was interrupted or refused, and the record does not show which. */
   maybeRefused?: true;
+  /** As on its event: a hook kept it from beginning. */
+  byHook?: true;
   exit?: ExitStatus;
   seqCalled: number;
   seqCompleted?: number;

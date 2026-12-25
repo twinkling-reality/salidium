@@ -401,6 +401,10 @@ export function recordToolFailure(
       return;
     }
   }
+  if (e.cause === 'interrupted') {
+    log.add('what', `Interrupted: ${a.title}`, 'observed');
+    return;
+  }
   state.issues.push({
     id: `tool:${e.id}`,
     kind: 'toolError',
