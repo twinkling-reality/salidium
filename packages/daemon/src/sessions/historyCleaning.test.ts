@@ -649,12 +649,13 @@ describe('cleaning stored history with the current redaction rules', () => {
     const store = new SqliteStore(oldStore(newHome()));
     const id = IDS[0] ?? '';
     const text = () => JSON.stringify(store.eventsAfter(id, -1));
-    /** What 0.9.0 does with a session that goes on: an event as it came, and the session row. */
+    const { db } = store as unknown as { db: DatabaseSync };
+    /** What 0.9.0 does with a session that goes on: an event as it came, and the row with its time. */
     const older = (seq: number) => {
       const said = { ...sessionEvents(id)[1], id: `${id}#late${seq}`, seq, prompt: `Now ${TOKEN}` };
       store.insertEvents([said as StoredEvent]);
-      const session = store.getSession(id);
-      if (session) store.upsertSession(session);
+      const at = new Date().toISOString();
+      db.prepare('UPDATE sessions SET updated_at = ? WHERE id = ?').run(at, id);
     };
     // Stopped after its first session, which an older version then goes on with.
     let sessions = 0;
@@ -679,11 +680,15 @@ describe('cleaning stored history with the current redaction rules', () => {
     });
     second.start();
     await second.settled();
-    second.leave();
     // Also while the one that was written meanwhile is gone over once more.
     expect([...checked]).toEqual([0, 1, 2, 3]);
     expect(text()).not.toContain(TOKEN);
+    second.leave();
+    // In the same millisecond, as on a fast machine.
+    const leftAt = store.historyCleaning()?.ownUntil ?? '';
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse(leftAt) });
     older(9002);
+    vi.useRealTimers();
     const third = clean(store);
     third.start();
     await third.settled();
