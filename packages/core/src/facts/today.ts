@@ -297,7 +297,7 @@ function errorOf(state: RunState, is: Verification, told: Told): Pick<Checked, '
   const printed = `${printedText(state.activities[callId])}\n${is.failureExcerpt ?? ''}`;
   const { all, whole } = places;
   // A script of the check itself can go to a folder too.
-  if (/\b(?:cd|pushd)\b/.test(whole) && wentNowhere(printed))
+  if (/\b(?:cd|pushd|popd)\b/.test(whole) && wentNowhere(printed))
     return { among: { checks, step: true } };
   // When it could not go to a folder, the last lines say so.
   const others = stepsBehind(whole, place).filter(

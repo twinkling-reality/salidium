@@ -139,7 +139,6 @@ describe('a command that failed, with another step behind its check', () => {
     ['npx jest', 'FAIL src/a.test.ts\nTest Suites: 1 failed, 1 total\nTests:       0 total\n'],
     ['npx jest --silent', 'npm ERR! Test failed.  See above for more details.\n'],
     ['pytest -q', 'F...\n=== FAILURES ===\n1 failed, 3 passed in 0.10s\n'],
-    ['ruff check .', 'a.py:1:8: F401 `os` imported but unused\nFound 1 error.\n'],
     ['mypy .', 'a.py:1: error: No\nFound 1 error in 1 file (checked 1 source file)\n'],
     ['./gradlew test', '> Task :test FAILED\n3 tests completed, 1 failed\nBUILD FAILED in 3s\n'],
     ['make test', 'assertion failed\nmake: *** [Makefile:4: test] Error 1\n'],
@@ -155,6 +154,7 @@ describe('a command that failed, with another step behind its check', () => {
     expect(ran(check, output)).toMatchObject({ group: 'red', line: 'failed' });
   });
 
+  const LINE = 'src/a.py:1:0: C0114: Missing module docstring (missing-module-docstring)\n';
   const PRETTIER =
     'Checking formatting...\n[warn] src/a.ts\n[warn] Code style issues found in the above file. Run Prettier with --write to fix.\n';
 
@@ -163,6 +163,13 @@ describe('a command that failed, with another step behind its check', () => {
     ['npx eslint .', PRETTIER, 'npx prettier --check .'],
     ['ruff check .', `All checks passed!\n${PRETTIER}`, 'npx prettier --check .'],
     ['ruff check .', 'Found 2 issues in the schema\n', 'python gen.py'],
+    ['ruff check .', 'a.py:1:8: F401 `os` imported but unused\nFound 1 error.\n', 'flake8 .'],
+    // Several linters print the same line for a fault, and one often runs behind another.
+    ['ruff check .', `All checks passed!\n${LINE}`, 'pylint src'],
+    ['npm run lint', LINE, 'pylint src'],
+    ['cargo clippy', './a.py:1:80: E501 line too long\n', 'flake8 .'],
+    ['npm run lint', '1 file inspected, 1 offense detected\n', 'bundle exec rubocop'],
+    ['npx eslint .', 'Oops! Something went wrong! :(\n', 'npm run lint:api'],
     [
       'go build ./...',
       'main.go:5:2: this value of err is never used (SA4006)\n',
@@ -205,8 +212,25 @@ describe('a command that failed, with another step behind its check', () => {
     ['npm test', 'AssertionError [ERR_ASSERTION]: 1 == 2\n'],
     ['npx eslint .', 'Oops! Something went wrong! :(\n'],
   ])('is that of %s when what stands behind it prints no such words', (check, output) => {
-    for (const next of ['ls -la dist', 'which node', 'git push'])
+    for (const next of ['ls -la dist', 'which node'])
       expect(ran(`${check} && ${next}`, output)).toMatchObject({ group: 'red', line: 'failed' });
+  });
+
+  it.each<[check: string, output: string, next: string]>([
+    ['npm run build', '[ERROR] The message must begin with a ticket.\n', 'git commit -m x'],
+    ['npm run build', 'remote: [ERROR] Names of branches begin with feature/\n', 'git push'],
+    ['npm test', 'AssertionError: no ticket in the name of the branch\n', 'git push'],
+    ['npm run build', '+throw new RollupError("x")\n', 'git diff --exit-code'],
+  ])('may be that of a hook or a server behind %s: %s', (check, output, next) => {
+    const { group, line } = ran(`${check} && ${next}`, output);
+    expect(group).toBe('day');
+    expect(line).toMatch(NOBODY_KNOWS);
+    expect(ran(check, output)).toMatchObject({ group: 'red', line: 'failed' });
+  });
+
+  it('is that of a build whose program names itself in the mark of the line', () => {
+    const output = '✘ [ERROR] Could not resolve "x"\n';
+    expect(ran('npm run build && git push', output)).toMatchObject({ group: 'red' });
   });
 
   it.each([
@@ -244,6 +268,10 @@ describe('a command that failed, with another step behind its check', () => {
     // Steps that only look, and that end with an error when there is nothing to see.
     ['npx tsc --noEmit && ls dist/index.js', 'ls: dist/index.js: No such file or directory\n'],
     ['npm test && which vitest', 'vitest not found\n'],
+    // Ways to a folder that did not work, in the words of zsh.
+    ['npm test && cd dist/a.js', '(eval):cd:1: not a directory: dist/a.js\n'],
+    ['npm test && cd a b', '(eval):cd:1: string not in pwd: a\n'],
+    ['npm test && popd', '(eval):popd:1: directory stack empty\n'],
     // A step before the check may have failed too.
     ['npm ci && pytest -q && git push', 'no matching version\n'],
   ])('leaves open who failed when nothing says it: %s', (command, output) => {
