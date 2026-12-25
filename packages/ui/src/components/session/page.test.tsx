@@ -164,6 +164,51 @@ describe('the time of a run', () => {
   });
 });
 
+describe('many checks', () => {
+  /** What stands there before anything is pressed. */
+  const atFirst = (html: string) => textOf(html.replace(/<details.*?<\/details>/gs, ''));
+  const { page } = examplePages.failed;
+  const [bad, good] = page.facts.runs;
+  if (!bad || !good) throw new Error('the example has too few runs');
+  const others = Array.from({ length: 6 }, (_, n) => ({ ...good, command: `npm run check-${n}` }));
+
+  it('stand as three that passed and a press for the others, and none is lost', async () => {
+    const { html, text } = await print({
+      ...examplePages.failed,
+      page: { ...page, facts: { ...page.facts, runs: [bad, ...others] } },
+    });
+    expect(text).toContain(say.andMore(3, 'check'));
+    for (const [n, { command }] of others.entries()) {
+      expect(text).toContain(command);
+      expect(atFirst(html).includes(command)).toBe(n < 3);
+    }
+  });
+
+  it('never hide one that failed, or one that has no result', async () => {
+    const [after] = page.facts.after;
+    if (!after) throw new Error('the example has nothing after its runs');
+    // Each has something else after it, so none stands in the group of another.
+    const alone = [bad, bad, bad, bad, bad].map((run, n) => ({
+      ...run,
+      command: `npm run bad-${n}`,
+      after: n,
+    }));
+    const lost = { ...good, command: 'npm run lost', end: 'unknown', why: 'empty' } as const;
+    const { html } = await print({
+      ...examplePages.failed,
+      page: {
+        ...page,
+        facts: {
+          ...page.facts,
+          runs: [...alone, ...[...others, lost].map((run) => ({ ...run, after: 4 }))],
+          after: alone.map(() => after),
+        },
+      },
+    });
+    for (const { command } of [...alone, lost]) expect(atFirst(html)).toContain(command);
+  });
+});
+
 describe('a command that cannot be run again', () => {
   const copies = async (more: Partial<Run>) => {
     const { page } = examplePages.changedAfter;
