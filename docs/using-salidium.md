@@ -104,6 +104,22 @@ in `~/.salidium`. Version 1 of this always-on layer is macOS-only; the CLI remai
 other operating systems.
 
 ### Upgrading from 0.3.0
+### Upgrading from 0.9.0
+
+Run `npx salidium@latest` once, or `npx salidium@latest service install` if you use always-on mode. It
+takes the place of the running version and keeps your sessions, your settings and the connection to
+your agents. An open page signs out, as at every start.
+
+Every stored session is then judged again with the new rules, in the background. Some that looked
+fine say "unverified" afterwards, because their checks did not cover the whole change.
+
+If you ever changed how long sessions are kept, run `salidium retention` and read the line "Policy".
+Version 0.9.0 could forget that choice at a restart, and an update cannot know which limit you meant.
+`salidium config set retention.days forever` changes it, or 30, 90, or 365 in place of `forever`.
+
+Version 0.9.0 can open the store again. Before you go back, let this version run once more after
+your last deletion: if it was stopped in the middle, 0.9.0 does not erase the rest.
+
 
 Install 0.4.x normally and keep the same `SALIDIUM_HOME`. The first 0.4.x daemon start upgrades the
 version 0.3.0 schema in one transaction before hooks or the HTTP listener start. It does not rewrite
