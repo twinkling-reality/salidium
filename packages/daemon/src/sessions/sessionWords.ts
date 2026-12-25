@@ -1,9 +1,11 @@
 import {
   type Activity,
+  type Claim,
   createRedactor,
   type FileState,
   isSensitivePath,
   ownEntry,
+  plainText,
   type RedactionContext,
   type RunState,
   redactEvent,
@@ -32,35 +34,40 @@ export interface Piece {
 }
 
 /**
- * When there is too much, what a person remembers goes first. The search reads in the same order: of
- * three places that hold a word it names the one that a person would look for.
+ * What is kept, and the part to which each belongs. When there is too much, what a person remembers
+ * goes first. The search reads in the same order: of three places that hold a word it names the one
+ * that a person would look for. What the agent said on the way comes behind the files and commands,
+ * because a long session has hundreds of such sentences.
  */
-const PARTS = [
-  'request',
-  'answer',
-  'file',
-  'command',
-  'line',
-  'printed',
-] as const satisfies readonly WordPart[];
+const SECTIONS = {
+  request: 'request',
+  answer: 'answer',
+  file: 'file',
+  command: 'command',
+  said: 'answer',
+  line: 'line',
+  printed: 'printed',
+} as const satisfies Record<string, WordPart>;
+type Section = keyof typeof SECTIONS;
+const ORDER = Object.keys(SECTIONS) as Section[];
 
 /*
- * The form in which they are kept: a form feed between two parts, a line end between two pieces, and
- * in front a vertical tab when only a part of the session is here. No piece holds one of these signs
- * and no typed word can, so the search never takes the form for the text.
+ * The form in which they are kept: a form feed between two sections, a line end between two pieces,
+ * and in front a vertical tab when only a part of the session is here. No piece holds one of these
+ * signs and no typed word can, so the search never takes the form for the text.
  */
-const [NEXT_PART, NEXT_PIECE, ONLY_A_PART] = ['\f', '\n', '\v'];
+const [NEXT_SECTION, NEXT_PIECE, ONLY_A_PART] = ['\f', '\n', '\v'];
 
 export const isOnlyAPart = (words: string): boolean => words.startsWith(ONLY_A_PART);
 
 /** What is kept of a session, in the order in which a person would look for a word. */
 export function piecesOf(words: string): Piece[] {
-  const parts = words.slice(isOnlyAPart(words) ? 1 : 0).split(NEXT_PART);
-  return PARTS.flatMap((part, i) =>
-    (parts[i] ?? '')
+  const sections = words.slice(isOnlyAPart(words) ? 1 : 0).split(NEXT_SECTION);
+  return ORDER.flatMap((section, i) =>
+    (sections[i] ?? '')
       .split(NEXT_PIECE)
       .filter(Boolean)
-      .map((text) => ({ in: part, text })),
+      .map((text) => ({ in: SECTIONS[section], text })),
   );
 }
 
@@ -131,13 +138,13 @@ export function sessionWords(state: RunState): StoredWords {
   const texts = textsOf(state, () => {
     isPart = true;
   });
-  // Without the signs between the parts and the one in front.
-  let left = MOST_BYTES - PARTS.length;
-  // What stands in an earlier part is found there, so it is not kept a second time.
+  // Without the signs between the sections and the one in front.
+  let left = MOST_BYTES - ORDER.length;
+  // What stands in an earlier section is found there, so it is not kept a second time.
   const kept = new Set<string>();
-  const parts = PARTS.map((part) => {
+  const sections = ORDER.map((section) => {
     const out: string[] = [];
-    for (const text of texts[part]()) {
+    for (const text of texts[section]()) {
       const pieces = inPieces(text);
       if (pieces.length > 1) isPart = true;
       for (const piece of pieces) {
@@ -156,7 +163,7 @@ export function sessionWords(state: RunState): StoredWords {
     }
     return out.join(NEXT_PIECE);
   });
-  return { seq: state.latestSeq, words: (isPart ? ONLY_A_PART : '') + parts.join(NEXT_PART) };
+  return { seq: state.latestSeq, words: (isPart ? ONLY_A_PART : '') + sections.join(NEXT_SECTION) };
 }
 
 /**
@@ -278,20 +285,24 @@ function cleanerOf(state: RunState) {
   };
 }
 
+/** A text however it is set: an account has marks and line ends where its sentences have none. */
+const lettersOf = (text: string): string => text.replace(/[^\p{L}\p{N}\p{So}]+/gu, '');
+
 /**
- * The texts of each part, the newest first. They come one by one, so that the cleaning stops where
+ * The texts of each section, the newest first. They come one by one, so that the cleaning stops where
  * the room ends.
  */
 function textsOf(
   state: RunState,
   /** Something is recorded that is not among the texts. */
   isMissing: () => void,
-): Record<WordPart, () => Iterable<string>> {
+): Record<Section, () => Iterable<string>> {
   const clean = cleanerOf(state);
   const turns = state.turns.toReversed();
   const files = Object.values(state.files).sort((a, b) => b.lastChangeSeq - a.lastChangeSeq);
   const steps = stepsOf(state).toReversed();
   const stepOf = (callId: string) => ownEntry(state.activities, callId);
+  const turnById = new Map(turns.map((turn) => [turn.id, turn] as const));
 
   /** For the texts that the state shortens. Another one can end with that sign and is whole. */
   const cut = (text = '', by: (text: string) => string = clean.text): string => {
@@ -311,6 +322,28 @@ function textsOf(
     const isWhole = result?.kind === 'command' && result.outputChars <= failureExcerpt.length;
     return printedBy(step, isWhole ? failureExcerpt : failureExcerpt.replace(FIRST_WORD, ''));
   };
+
+  const accounts = new Map<string, string>();
+  /** Whether a sentence stands in the account that its agent gave at the end, which is kept whole. */
+  const isInAccount = (said: string, turnId?: string, agentId?: string): boolean => {
+    const key = agentId ?? turnId ?? '';
+    let account = accounts.get(key);
+    if (account === undefined) {
+      const { lastMessage = '' } =
+        (agentId ? ownEntry(state.subagents, agentId) : turnById.get(key)) ?? {};
+      account = lettersOf(plainText(lastMessage));
+      accounts.set(key, account);
+    }
+    return account.includes(lettersOf(said));
+  };
+  /** What an agent said beside that account. The state has sentences of it and not the whole. */
+  function* saidBeside(claims: readonly Claim[]): Generator<string> {
+    for (const { text, turnId, agentId } of claims) {
+      if (isInAccount(text, turnId, agentId)) continue;
+      isMissing();
+      yield cut(text);
+    }
+  }
 
   let read = 0;
   function* changedLines({ path, lastHunks = [] }: FileState): Generator<string> {
@@ -340,10 +373,17 @@ function textsOf(
       }
     },
     *answer() {
-      for (const { lastMessage, latest, activityIds } of turns) {
+      const ends = Map.groupBy(
+        state.claims.filter(({ phase, agentId }) => phase === 'final' && !agentId),
+        ({ turnId }) => turnId,
+      );
+      for (const { id, lastMessage, latest, activityIds } of turns) {
         // Of a message that did not end its request the state holds the first line.
         if (!lastMessage && latest) isMissing();
         yield lastMessage ? clean.text(lastMessage) : cut(latest);
+        // The program can end a request twice. The state keeps the later account, and of the one
+        // before it the sentences.
+        yield* saidBeside(ends.get(id) ?? []);
         for (const callId of activityIds.toReversed()) {
           const input = stepOf(callId)?.input;
           if (input?.kind === 'question') yield* input.questions.map(clean.text);
@@ -365,6 +405,21 @@ function textsOf(
           yield reading ? cut(input.command, clean.command) : clean.command(input.command);
           yield clean.text(input.description);
         } else for (const text of givenTo(clean.input(step))) yield text ?? '';
+      }
+    },
+    *said() {
+      const messages = Map.groupBy(state.claims, ({ eventId, id }) => eventId ?? id);
+      for (const claims of [...messages.values()].reverse()) yield* saidBeside(claims);
+      // No sentence is held of a message that is only a title, a table or code. Of the first and the
+      // newest one of a request the state holds the first line.
+      const sentences = Map.groupBy(state.claims, ({ turnId }) => turnId);
+      for (const { id, headline, latest } of turns) {
+        const kept = lettersOf((sentences.get(id) ?? []).map(({ text }) => text).join(' '));
+        for (const line of [latest, headline]) {
+          if (!line || isInAccount(line, id)) continue;
+          isMissing();
+          if (!kept.includes(lettersOf(line))) yield cut(line);
+        }
       }
     },
     *line() {
