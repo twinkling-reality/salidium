@@ -199,6 +199,16 @@ describe('a command that failed, with another step behind its check', () => {
     },
   );
 
+  it.each<[check: string, output: string]>([
+    ['npm run build', 'RollupError: Could not resolve "./x" from "src/a.ts"\n'],
+    ['npm run build', '✘ [ERROR] Could not resolve "x"\n'],
+    ['npm test', 'AssertionError [ERR_ASSERTION]: 1 == 2\n'],
+    ['npx eslint .', 'Oops! Something went wrong! :(\n'],
+  ])('is that of %s when what stands behind it prints no such words', (check, output) => {
+    for (const next of ['ls -la dist', 'which node', 'git push'])
+      expect(ran(`${check} && ${next}`, output)).toMatchObject({ group: 'red', line: 'failed' });
+  });
+
   it.each([
     'husky - pre-commit script failed (code 1)\n',
     '✖ lint-staged failed\n',
@@ -216,7 +226,9 @@ describe('a command that failed, with another step behind its check', () => {
 
   it('names no folder when nobody knows in which of them a check failed', () => {
     const { line } = ran('cd web && npm test && cd ../api && npm test', '');
-    expect(line).toMatch(NOBODY_KNOWS);
+    expect(line).toBe(
+      'One of these checks failed: npm test and npm test. The record does not show which one.',
+    );
     const same = ran('cd web && npm run lint && npm test', '').line;
     expect(same).toContain('Run in the folder “web”.');
   });
@@ -268,6 +280,8 @@ describe('what stands behind a check and cannot have failed in its place', () =>
     'set -o pipefail; npm test 2>&1 | tee out.txt | tail -20',
     'npm test -- -t "a && b; c || d"',
     'cd web && npm test',
+    'cd web && npm test && cd ..',
+    'pushd web && npm test && popd',
     'npm test && echo ok',
   ])('leaves the failure with the check: %s', (command) => {
     const { group, line } = ran(command, 'Error: total is 3, expected 4\n');
@@ -275,6 +289,37 @@ describe('what stands behind a check and cannot have failed in its place', () =>
       'red',
       expect.stringMatching(/^failed( in the folder “web”| \(partial run\))?$/),
     ]);
+  });
+
+  it('is not a way to the folder of the next check', () => {
+    const { group, line } = ran('(cd web && npm run lint) && (cd api && npm run lint)', 'No\n');
+    expect(group).toBe('red');
+    expect(line).toBe(
+      'One of these checks failed: npm run lint and npm run lint. The record does not show which one.',
+    );
+  });
+
+  it('is not the line break behind a long text and its check', () => {
+    const text = `cat > a.test.ts <<'EOF'\n${'const a = 1;\n'.repeat(600)}EOF\n`;
+    const { group, page } = ran(`${text}npx vitest run a.test.ts\n`, PASSED);
+    expect(group).toBe('red');
+    expect(page.facts.runs[0]?.command).toBe('npx vitest run a.test.ts');
+  });
+
+  it('is nothing that came later, where nobody knows which step failed', () => {
+    const { line, page } = ran('npm run lint && npm run build', '');
+    expect(line).toMatch(/The record does not show which one\.$/);
+    expect(page.facts.after.flatMap(({ wrote }) => wrote)).toEqual([]);
+    // Here the tests had passed before the next step began.
+    for (const [output, exitCode] of [
+      ['', 0],
+      [PASSED, 1],
+    ] as const) {
+      const { after } = ran('npm test && node scripts/make.mjs', output, exitCode).page.facts;
+      expect(after.flatMap(({ wrote }) => wrote.map(({ what }) => what))).toEqual([
+        'node scripts/make.mjs',
+      ]);
+    }
   });
 
   it.each([
@@ -305,6 +350,11 @@ describe('the piece of a command that stands at a run of several checks', () => 
     const [run] = ran(command, output, 0).page.facts.runs;
     return [run?.command, run?.rerun?.command];
   };
+  it('is all of the command when their names hold half a bracket', () => {
+    const command = `${RUN} $(ls a) && ${RUN} $(ls b)`;
+    expect(shown(command)).toEqual([command, command]);
+  });
+
   it.each([
     ['npm test || npm test', 'npm test || npm test'],
     ['npm test 2>&1; npm test | tail -5', 'npm test 2>&1; npm test'],

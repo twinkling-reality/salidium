@@ -30,6 +30,7 @@ import { lessOf, most } from './size.ts';
 import { theirsOf } from './theirs.ts';
 import { isCut, isWhole, keptOf, lastPrinted, readable, type Told } from './told.ts';
 import {
+  goesToFolder,
   hasBothEnds,
   isEndless,
   PROBE,
@@ -258,7 +259,8 @@ function pieceOf({ whole, own }: Pick<Places, 'whole' | 'own'>): string {
     own.length === 1 ||
     isCut(piece) ||
     (standsAlone(piece) && !doesMore({ whole: piece, all: found }));
-  return isOnly && hasBothEnds(piece) ? piece : names;
+  if (isOnly && hasBothEnds(piece)) return piece;
+  return hasBothEnds(names) ? names : whole;
 }
 
 /** The judge says that the command failed, and that he cannot say whether this check did. */
@@ -297,8 +299,11 @@ function errorOf(state: RunState, is: Verification, told: Told): Pick<Checked, '
   // A script of the check itself can go to a folder too.
   if (/\b(?:cd|pushd)\b/.test(whole) && wentNowhere(printed))
     return { among: { checks, step: true } };
-  const behind = stepsBehind(whole, place);
-  const others = behind.filter(({ runs, endsWell }) => runs === 'then' && !endsWell);
+  // When it could not go to a folder, the last lines say so.
+  const others = stepsBehind(whole, place).filter(
+    ({ runs, endsWell, from, to }) =>
+      runs === 'then' && !endsWell && !goesToFolder(whole.slice(from, to)),
+  );
   const after = others.map(({ from, to }) => whole.slice(from, to));
   if (!caveats.includes('failure-not-attributed') && saysItFailed(is, printed, after)) return {};
   // What stands before a check that passed has passed.
@@ -922,17 +927,20 @@ export interface Size {
 
 function cameAfter(
   state: RunState,
-  { is }: Checked,
+  run: Checked,
   work: Work,
   around: Around,
   others: ReturnType<typeof theirsOf>,
   size: Size,
 ): After {
+  const { is } = run;
   const { pauses = [] } = around;
+  // Where nobody knows which step failed, the run is all of the command, and none came later.
+  const ends = run.among ? Number.POSITIVE_INFINITY : (is.place ?? 0);
   const later = work.sure.filter((file) => !beganAfter(is, file));
   const unread = work.unread.filter((one) =>
     one.callId === is.callId
-      ? one.place > (is.place ?? 0)
+      ? one.place > ends
       : one.at > is.at || (one.at === is.at && one.seq > is.seq),
   );
   const told = new Set(unread.map((one) => one.path));

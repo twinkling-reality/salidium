@@ -42,7 +42,7 @@ export function stepsBehind(whole: string, place: number): Step[] {
   const joints = behind.slice(0, all.length - behind.length > READ ? 0 : LOOKED_AT);
   const end = behind[joints.length]?.index;
   const rest: Step[] =
-    end === undefined
+    end === undefined || !whole.slice(end).trim()
       ? []
       : [{ joint: end, from: end, to: whole.length, runs: 'then', endsWell: false }];
   if (!joints.length) return rest;
@@ -118,18 +118,18 @@ const SIGNS: Partial<Record<Verification['method'], { own?: RegExp; common: RegE
   test: {
     own: /^[ \t]*(?:Test Suites|Tests): .*\b[1-9]\d* failed\b|\b[1-9]\d* failed, \d+ passed\b|\btests? completed, [1-9]\d* failed\b|\bTest failed\. +See above/im,
     common:
-      /(?:^|[=,:(|])[ \t]*[1-9]\d* (?:tests? |suites? )?(?:failed|failing|failures?)\b|\b[1-9]\d* errors? in [\d.]+ ?s/im,
+      /(?:^|[=,:(|])[ \t]*[1-9]\d* (?:tests? |suites? )?(?:failed|failing|failures?)\b|\b[1-9]\d* errors? in [\d.]+ ?s|\bAssertionError\b/im,
   },
   build: {
     common:
-      /\bFailed to compile\b|\berror during build\b|^[^\w\n]{0,20}build fail(?:ed|ure)\b|\bwith [1-9]\d* errors?\b|\berror TS\d+:|^\S+\.go:\d+:\d+: /im,
+      /\bFailed to compile\b|\berror during build\b|^[^\w\n]{0,20}build fail(?:ed|ure)\b|\bwith [1-9]\d* errors?\b|\berror TS\d+:|\bRollupError\b|\[ERROR\] |^\S+\.go:\d+:\d+: /im,
   },
   typecheck: {
     own: /\berror TS\d+:|\bFound [1-9]\d* errors? in [1-9]\d* files? \(checked /i,
     common: /\bFound [1-9]\d* (?:type )?errors?\b/i,
   },
   lint: {
-    own: /(?:^|\s)[1-9]\d* problems? \([1-9]\d* errors?\b|\b[1-9]\d* offenses? detected\b|^\S+:\d+:\d+: [A-Z]{1,4}\d{2,4}\b/im,
+    own: /(?:^|\s)[1-9]\d* problems? \([1-9]\d* errors?\b|\b[1-9]\d* offenses? detected\b|^\S+:\d+:\d+: [A-Z]{1,4}\d{2,4}\b|\bOops! Something went wrong!/im,
     common:
       /\bFound [1-9]\d* (?:errors?|issues?|problems?)\b|(?:^|\s)[1-9]\d* (?:problems?\b|offenses\b|issues?:)|\bCode style issues\b/i,
   },
@@ -138,6 +138,8 @@ const SIGNS: Partial<Record<Verification['method'], { own?: RegExp; common: RegE
 const NAMED =
   /^npm (?:ERR!|error) Lifecycle script [`'"]([\w:./-]+)|^g?make(?:\[\d+\])?: \*\*\* \[(?:[^\]\s]+: )?([\w./-]+)\] Error/gim;
 const GIT = /^[\s({]*git\s/;
+/** Steps that print none of these words. What a file holds, `cat` prints too. */
+const QUIET = /^[\s({]*(?:git|ls|pwd|which|type|sleep|date|cd|pushd|popd)(?=[\s)}]|$)/;
 /** What stands in an output when a hook of Git failed. A hook runs checks of its own. */
 const HOOK =
   /\bhusky\b|\blefthook\b|\blint-staged\b|\bhook id: |\bpre-(?:commit|push) (?:hook|script)\b/i;
@@ -153,8 +155,14 @@ export function saysItFailed(
   const names = [...text.matchAll(NAMED)].map(([, script, target]) => script ?? target);
   if (check.split(/\s+/).some((word) => names.includes(word))) return true;
   const { own, common } = SIGNS[method] ?? {};
-  return own?.test(text) || (behind.every((step) => GIT.test(step)) && common?.test(text)) || false;
+  return (
+    own?.test(text) || (behind.every((step) => QUIET.test(step)) && common?.test(text)) || false
+  );
 }
+
+/** A step that only goes to a folder. The shell says so when it is not there. */
+export const goesToFolder = (step: string): boolean =>
+  /^[\s({]*(?:cd|pushd|popd)(?=[\s)}]|$)/.test(step);
 
 /** A folder that a command went to and that is not there. What stands behind that step never ran. */
 const NO_FOLDER =
