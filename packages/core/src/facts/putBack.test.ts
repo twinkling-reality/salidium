@@ -267,6 +267,34 @@ describe('a file that Git may have put back', () => {
     expect(first.back).toEqual({});
   });
 
+  it('is none when the command stood behind a check that passed and so did not run', () => {
+    const checked =
+      (command: string, output = PASSED): Told =>
+      (b) =>
+        b.command('c1', command, output, { exitCode: 0 });
+    for (const command of [
+      'npx vitest run || git checkout -- src/label.mjs',
+      'npx vitest run 2>&1 | tail -5 || (git stash; exit 1)',
+      'npx vitest run || { echo no; git checkout .; }',
+    ]) {
+      const { page, back, row } = after(checked(command));
+      expect(back).toEqual({});
+      expect([page.facts.runs[0]?.end, page.files.wrote, row.perhaps]).toEqual([
+        'passed',
+        [],
+        undefined,
+      ]);
+    }
+    const failed = ' Test Files  1 failed (1)\n      Tests  1 failed | 6 passed (7)\n';
+    for (const [command, output] of [
+      ['npx vitest run || git checkout -- src/label.mjs', failed],
+      ['npx vitest run || echo no; git checkout -- src/label.mjs', PASSED],
+      ['npx vitest run && npm run deploy || git checkout -- src/label.mjs', PASSED],
+      ['! npx vitest run || git checkout -- src/label.mjs', PASSED],
+    ])
+      expect([command, after(checked(command ?? '', output)).back]).toEqual([command, ONE]);
+  });
+
   it('is none when the command failed there or had nothing to put back', () => {
     const ended = (command: string, output: string, exitCode: number): Told => {
       return (b) => b.command('c1', command, output, { exitCode });

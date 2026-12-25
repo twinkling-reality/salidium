@@ -1,6 +1,6 @@
 import { commandWrites } from '../shell/commandWrites.ts';
 import { looksLikeFile } from '../shell/scriptWrites.ts';
-import type { Activity, FileState, RunState } from '../state/runState.ts';
+import type { Activity, FileState, RunState, UnreadChange } from '../state/runState.ts';
 import { detectGitWork } from '../verification/classifyCommand.ts';
 import { isWithinFolder, resolveFolder } from '../verification/folders.ts';
 import { treesOf } from './trees.ts';
@@ -180,18 +180,20 @@ const isFromLast = ({ does, names, from, fresh }: Does, by: Does): boolean =>
 
 /**
  * By the path of a file: the call of the command after its last change that may have put it back.
- * `told`: a command as far as it is recorded, and what it printed.
+ * `unread`: the steps that may have changed files and may have run. `told`: a command as far as it is
+ * recorded, and what it printed.
  */
 export function putBack(
   state: RunState,
   files: readonly FileState[],
+  unread: ReadonlyArray<Pick<UnreadChange, 'callId' | 'place' | 'goes'>>,
   told: (callId: string) => { command: string; output: string } | undefined,
 ): Map<string, string> {
-  // The state knows which steps may have run. One whose changes are listed is the last of its files.
+  // One whose changes are listed is the last of its files.
   const places = new Map<string, Set<number>>();
   const add = (callId: string, place: number) =>
     places.set(callId, (places.get(callId) ?? new Set()).add(place));
-  for (const { callId, place, goes } of state.unreadChanges ?? []) if (!goes) add(callId, place);
+  for (const { callId, place, goes } of unread) if (!goes) add(callId, place);
   for (const { changeCount, lastCallId, lastChangePlace } of files)
     if (changeCount > 1 && lastChangePlace !== undefined) add(lastCallId, lastChangePlace);
   const { root } = treesOf(state);

@@ -738,6 +738,27 @@ export function checkIn({ cwd }: RunState, { input, reading }: Activity): string
   return checks.find((check) => !check.script)?.check;
 }
 
+/**
+ * Whether a step of a command did not run, because it stands behind `||` and what is before that is
+ * a check that passed.
+ */
+function wasSkipped(
+  state: RunState,
+  { callId, place }: Pick<UnreadChange, 'callId' | 'place'>,
+  told: Told,
+): boolean {
+  return state.verifications.some((is) => {
+    if (is.callId !== callId || is.outcome !== 'pass' || (is.place ?? 0) > place) return false;
+    const { whole, own = [] } = placesOf(state, is, told) ?? {};
+    const last = own.at(-1);
+    if (!whole || !last || last.hiddenBy === 'negation') return false;
+    const behind = stepsBehind(whole, last.place);
+    const at = behind.findIndex(({ to }) => place < to);
+    const between = behind.slice(0, at + 1).filter(({ runs }) => runs !== 'as a pipe that prints');
+    return between.length > 0 && between.every(({ runs }) => runs === 'otherwise');
+  });
+}
+
 /** Checks that began and have no end in the record, the newest first. */
 function startedChecks(state: RunState, runs: readonly Checked[]): Facts['started'] {
   const known = new Set(runs.map(({ is }) => is.callId));
@@ -948,11 +969,11 @@ export function workOf(state: RunState, told: Told): Work {
   const all = Object.values(state.files).sort((a, b) => byTime(a.firstChangedAt, b.firstChangedAt));
   const kept = all.filter((file) => isInside(file) && !scratch.has(file.path));
   const sure = kept.filter((file) => !file.inferred);
-  const unread = (state.unreadChanges ?? []).map((one) => ({
-    ...one,
-    what: writerOf(state, one, told),
-  }));
-  const known = new Set(unread.map(({ callId }) => callId));
+  const open = state.unreadChanges ?? [];
+  const unread = open
+    .filter((one) => !wasSkipped(state, one, told))
+    .map((one) => ({ ...one, what: writerOf(state, one, told) }));
+  const known = new Set(open.map(({ callId }) => callId));
   // That no code changed is said of all that ran, so there each command counts that may write.
   const noCode = sure.every((file) => kindOf(state, file) === 'text');
   const scripts = scriptsWithSteps(Object.values(state.activities));
@@ -978,7 +999,7 @@ export function workOf(state: RunState, told: Told): Work {
     ),
     folder: trees.isOther ? root : undefined,
     unread: [...unread, ...unseen],
-    back: putBack(state, sure, (callId) => {
+    back: putBack(state, sure, unread, (callId) => {
       const call = state.activities[callId];
       const command = call && commandOf(call, told);
       return command === undefined ? undefined : { command, output: printedText(call) };
