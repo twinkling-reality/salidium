@@ -483,7 +483,8 @@ export async function runRetentionCommand(arg: string | undefined): Promise<numb
  */
 function eraseTraces(store: SqliteStore, removed: readonly string[], all = false): string[] {
   const stopped = store.sessionsNotErased().filter((id) => !removed.includes(id));
-  if (!all && removed.length + stopped.length === 0) return [];
+  const inPages = store.sessionsInOldPages().length;
+  if (!all && removed.length + stopped.length + inPages === 0) return [];
   const erased = eraseOutsideStore(salidiumHome, all ? 'all' : [...removed, ...stopped]);
   if (!store.eraseRemoved())
     erased.problems.push(
@@ -840,8 +841,10 @@ export async function runForgetCommand(
   let onlyTheRest = false;
   try {
     const pick = findStoredSession(store, arg);
+    // A running Salidium writes the file anew by itself.
+    const left = [...store.sessionsNotErased(), ...(running ? [] : store.sessionsInOldPages())];
     const stopped = pickSession(
-      store.sessionsNotErased().map((id) => ({ id })),
+      [...new Set(left)].map((id) => ({ id })),
       arg,
     );
     if (pick.kind === 'none' && stopped.kind === 'one') {

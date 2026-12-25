@@ -290,6 +290,27 @@ describe('a session in a command', () => {
       },
     );
 
+    it('is forgotten to the end when a file of 0.9.0 was not written anew', async () => {
+      const raw = new DatabaseSync(db);
+      raw.exec("DELETE FROM meta WHERE key = 'pages_clean'");
+      raw.close();
+      // As when the command is killed there: the records are gone, their words are in the file.
+      const killed = vi.spyOn(SqliteStore.prototype, 'rebuildPages').mockImplementation(() => {
+        throw new Error('killed');
+      });
+      await expect(runForgetCommand(MENU, true)).rejects.toThrow('killed');
+      killed.mockRestore();
+      expect(recorded(MENU)).toBe(0);
+      expect(await runForgetCommand(MENU, true), output).toBe(0);
+      expect(output).toContain(`Forgot the rest of ${MENU}`);
+      const store = new SqliteStore(db);
+      expect(store.pagesAreClean()).toBe(true);
+      store.close();
+      output = '';
+      expect(await runForgetCommand(MENU, true)).toBe(1);
+      expect(output).toContain('no session matching');
+    });
+
     it('is forgotten to the end also while Salidium runs', async () => {
       const full = vi.spyOn(SqliteStore.prototype, 'eraseForgotten').mockImplementation(() => {
         throw new Error('database or disk is full');

@@ -641,6 +641,10 @@ export class SqliteStore implements SalidiumStore {
             AND NOT EXISTS (SELECT 1 FROM session_pins p WHERE p.session_id = s.id)
             AND NOT EXISTS (SELECT 1 FROM json_each(?) x WHERE x.value = s.id)`,
       ),
+      removedSessions: this.db.prepare(
+        `SELECT t.session_id AS id FROM session_tombstones t
+          WHERE NOT EXISTS (SELECT 1 FROM sessions s WHERE s.id = t.session_id)`,
+      ),
       deleteFingerprintConflicts: this.db.prepare(
         'DELETE FROM raw_fingerprint_conflicts WHERE session_id IN (SELECT value FROM json_each(?))',
       ),
@@ -1646,6 +1650,15 @@ export class SqliteStore implements SalidiumStore {
   /** Forgotten sessions of which records are left, because a deletion was stopped in the middle. */
   sessionsNotErased(): string[] {
     return [...this.notErased()];
+  }
+
+  /**
+   * Removed sessions whose words can still stand in the file, though no record of them is left: a
+   * store from before `secure_delete` holds them until it is written anew.
+   */
+  sessionsInOldPages(): string[] {
+    if (this.pagesAreClean()) return [];
+    return (this.stmts.removedSessions.all() as Array<{ id: string }>).map(({ id }) => id);
   }
 
   private notErased(): Set<string> {
