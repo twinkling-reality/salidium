@@ -75,8 +75,11 @@ export function storeToSearch(
 
 /** The accents of Latin, Greek and Cyrillic letters, and signs that nobody sees. */
 const UNTYPED = /[\u0300-\u036f\p{Default_Ignorable_Code_Point}]/gu;
-/** Hyphens, dashes and quotation marks as they are printed. A keyboard has one sign for each kind. */
-const PRINTED = /[\u2010-\u2015\u2212]|([\u2018-\u201b])|([\u201c-\u201f])/g;
+/**
+ * Hyphens, dashes and quotation marks as they are printed. A keyboard has one sign for each kind, and
+ * some people type an accent for the apostrophe, as in "it´s".
+ */
+const PRINTED = /[\u2010-\u2015\u2212]|([\u00b4\u2018-\u201b])|([\u201c-\u201f])/g;
 
 /**
  * A text as it is compared. A person types "uber" and means "Über": the keyboard may lack the letter,
@@ -86,10 +89,11 @@ const PRINTED = /[\u2010-\u2015\u2212]|([\u2018-\u201b])|([\u201c-\u201f])/g;
  */
 const fold = (text: string): string =>
   text
+    .replace(PRINTED, (_, single, double) => (single ? "'" : double ? '"' : '-'))
+    // First small and then capital: only so ß, its capital letter and ss become the same.
     .toLowerCase()
     .normalize('NFKD')
     .replace(UNTYPED, '')
-    .replace(PRINTED, (_, single, double) => (single ? "'" : double ? '"' : '-'))
     .toUpperCase();
 
 /** The page and a terminal write a folder in short: ~/dev, …/shop, ./src. The whole path is recorded. */
@@ -101,7 +105,7 @@ const SHORT = /^[~.…]\/(?=.)/;
  * and it is looked for with all its signs, also inside a longer one.
  */
 const wordsIn = (typed: string): string[] =>
-  typed.split(' ').flatMap((word) => fold(word.replace(SHORT, '')) || []);
+  typed.split(' ').flatMap((word) => fold(word.replace(SHORT, '')).trim() || []);
 
 interface Place {
   in: Found['hits'][number]['in'];

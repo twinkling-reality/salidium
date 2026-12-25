@@ -255,7 +255,9 @@ function textsOf(
     },
     *answer() {
       for (const { lastMessage, latest, activityIds } of turns) {
-        yield clean(lastMessage ?? latest);
+        // Of a message that did not end its request the state holds the first line.
+        if (!lastMessage && latest) isMissing();
+        yield clean(lastMessage || latest);
         for (const callId of activityIds.toReversed()) {
           const input = stepOf(callId)?.input;
           if (input?.kind === 'question') yield* input.questions.map(clean);
@@ -263,8 +265,13 @@ function textsOf(
       }
     },
     *file() {
-      for (const { path } of files) yield path;
-      for (const { input } of steps) yield fileOf(input) ?? '';
+      for (const { path } of files) yield clean(path);
+      for (const { input, result } of steps) {
+        yield clean(fileOf(input));
+        // The list of files knows one that was moved by its new name alone.
+        if (result?.kind === 'fileChanges')
+          for (const { movedFrom } of result.changes) yield clean(movedFrom);
+      }
     },
     *command() {
       for (const step of steps) yield* givenToStep(step);
