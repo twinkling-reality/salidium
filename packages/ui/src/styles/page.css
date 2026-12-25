@@ -1039,6 +1039,11 @@
   padding: 1px 0;
 }
 
+/* Here the lines are told in words, which are longer than a narrow window. */
+.sp-facts dd .sp-count {
+  white-space: normal;
+}
+
 .sp-facts dt {
   color: var(--sp-soft);
   font-weight: 400;
