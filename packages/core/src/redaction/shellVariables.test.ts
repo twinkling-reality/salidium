@@ -39,6 +39,22 @@ describe('a value goes where it gets into the sensitive file', () => {
       'python3 - .env "A=mango x" <<\'E\'\nimport sys\nopen(sys.argv[1], "a").write(sys.argv[2])\nE',
     ],
     ['on one of two ways', 'V="mango x"; [ -z "$V" ] && V=other; echo "A=$V" >> .env'],
+    [
+      'set behind a function that another one calls',
+      'main() { put; }\nput() { echo "A=$V" >> .env; }\nV="mango x"\nmain',
+    ],
+    [
+      'behind its use in a loop',
+      'while read -r l; do echo "$V" >> .env; V="mango x"; done < a.txt',
+    ],
+    [
+      'through a script in quotes that is given all',
+      'export V="mango x"; bash -c \'echo "A=$V" >> .env\'',
+    ],
+    [
+      'as the argument of a function around the script',
+      'put() { ssh host "echo A=$1 >> .env"; }; put "mango x"',
+    ],
     ['set behind the function that uses it', 'put() { echo "A=$V" >> .env; }\nV="mango x"\nput'],
   ])('%s', (_, command) => {
     expect(withoutSensitiveWrites(command)).not.toContain('mango');
@@ -79,6 +95,19 @@ describe('a value stays that goes elsewhere', () => {
     [
       'in another loop that reads',
       'while read -r l; do echo "$l"; done <<EOF\nplum x\nEOF\nwhile read -r l; do echo "$l" >> .env; done <<EOF\nA=x\nEOF',
+    ],
+    [
+      'that is not given to a program',
+      'P="plum x"; export A="other x"; envsubst < .env.template > .env',
+    ],
+    ['in the shell around the script', 'V="plum x"; ssh host \'V="other x"; echo "A=$V" >> .env\''],
+    [
+      'set behind the last call',
+      'put() { echo "$V" >> .env; }; V="other x"; put; V="plum x"; echo "$V"',
+    ],
+    [
+      'in the same condition, where the name is set again',
+      'if true; then\nV="other x"\necho "$V" >> .env\nV="plum x"\necho "$V"\nfi',
     ],
     ['as another argument', 'put() { echo "$1"; echo "A=$2" >> .env; }\nput "plum x" "other x"'],
     [

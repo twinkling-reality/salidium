@@ -65,6 +65,8 @@ interface Word {
 
 interface Given extends Edit {
   word?: Word;
+  /** The shell puts its variables into the body, as its end is named without quotes. */
+  expands?: boolean;
   /** The body has an end. Without one, what it holds is read as a part of the command. */
   ended?: boolean;
 }
@@ -139,6 +141,8 @@ interface Reading {
   stages: Stage[];
   /** The functions it defines, with the pipeline that their body is a part of. */
   functions: Map<string, number>;
+  /** The loops, each by the pipeline it is a part of. */
+  loops: Set<number>;
   /** Where one command ends and the next begins, outside of quotes and here-documents. */
   ends: number[];
   /** A quote or a bracket was never closed: the command was cut, or read wrongly. */
@@ -149,6 +153,7 @@ function read(command: string): Reading {
   const lineOf = lineFinder(command);
   const stages: Stage[] = [];
   const functions = new Map<string, number>();
+  const loops = new Set<number>();
   const ends: number[] = [];
   let leftOpen = false;
 
@@ -289,7 +294,7 @@ function read(command: string): Reading {
   let leads = true;
   let piped = false;
   let expects: 'output' | 'input' | 'given' | undefined;
-  let waiting: Array<{ word: string; stage: Stage }> = [];
+  let waiting: Array<{ word: string; expands: boolean; stage: Stage }> = [];
   const endStage = (line = stage.line) => {
     expects = undefined;
     leads = true;
@@ -325,7 +330,9 @@ function read(command: string): Reading {
       for (const body of waiting) {
         const last = lineOf(body.word, i);
         const end = last ? last.from - 1 : command.length;
-        if (end > i) body.stage.given.push({ from: i, to: end, text: SUPPRESSED, ended: !!last });
+        const { expands, stage } = body;
+        if (end > i)
+          stage.given.push({ from: i, to: end, text: SUPPRESSED, expands, ended: !!last });
         if (last) i = last.to;
       }
       waiting = [];
@@ -363,7 +370,8 @@ function read(command: string): Reading {
     } else if ((char === '>' || char === '<') && next !== '(') {
       if (char === '<' && next === '<' && command[i + 2] !== '<') {
         const m = at(DELIMITER, command, i);
-        if (m) waiting.push({ word: m[2] ?? m[3] ?? '', stage });
+        const expands = !/['"\\]/.test(m?.[0] ?? '');
+        if (m) waiting.push({ word: m[2] ?? m[3] ?? '', expands, stage });
         i += m?.[0].length ?? 2;
         continue;
       }
@@ -391,6 +399,7 @@ function read(command: string): Reading {
         }
         if (leads && !word.quoted) {
           if (OPENS.has(word.text)) {
+            if (/^(?:for|while|until|select)$/.test(word.text)) loops.add(stage.line);
             enter(false);
             stage = { ...stage, line: lines, within };
           } else if (CLOSES.has(word.text)) stage = { ...stage, line: leave(), within };
@@ -401,7 +410,7 @@ function read(command: string): Reading {
     }
   }
   endStage();
-  return { stages, functions, ends, leftOpen };
+  return { stages, functions, loops, ends, leftOpen };
 }
 
 const WRITERS = new Set(['echo', 'printf', 'print']);
@@ -588,6 +597,8 @@ interface OwnScript {
   at: number;
   /** The variables and arguments that can go into the file. */
   uses: readonly string[];
+  /** Those of them that the shell itself puts into its text. */
+  expanded: ReadonlySet<string>;
   args: Word[];
 }
 
@@ -595,6 +606,7 @@ interface Pipelines {
   stages: Stage[];
   calls: Array<Call | undefined>;
   functions: Map<string, number>;
+  loops: Set<number>;
   /** Those that write a sensitive file, and those with a script in quotes that does. */
   direct: Set<number>;
   nested: Set<number>;
@@ -607,6 +619,18 @@ interface Pipelines {
 /** The variables that a text asks for, and the arguments, as `1` and `@`. */
 const namesIn = (text: string): string[] =>
   [...text.matchAll(/\$\{?[!#]?(\w+|[@*])/g)].map(([, name = '']) => name);
+/** Those that the shell puts into a word: not those in single quotes, or behind a backslash. */
+function expandedIn(command: string, word: Word): Set<string> {
+  let text = '';
+  let from = word.from;
+  for (const inner of word.inner)
+    if (inner.kind === "'") {
+      text += command.slice(from, inner.from);
+      from = inner.to;
+    }
+  return expanded(text + command.slice(from, word.to));
+}
+const expanded = (text: string) => new Set(namesIn(text.replace(/\\[\s\S]/g, '')));
 const IS_ARGUMENT = /^(?:\d+|[@*])$/;
 /** Only variables, of which one can also lose an end, as in `${LINE#*=}`. */
 const ONLY_NAMES = /^(?:\$(?:\w+|\{\w+(?:\[[^\]]*\])?(?:[#%^,][^{}]*)?\})|[/:=.,_-])+$/;
@@ -658,20 +682,55 @@ function sourcesOf(stages: Stage[], calls: Array<Call | undefined>): Map<string,
   return out;
 }
 
+/** Whether the programs that a command starts are given a variable. */
+function exportsOf(calls: Array<Call | undefined>): (name: string) => boolean {
+  const names = new Set<string>();
+  let isAll = false;
+  for (const { executable, args } of calls.flatMap((call) => call ?? [])) {
+    if (executable === 'set') isAll ||= args.some(({ text }) => /^-\w*a\w*$|allexport/.test(text));
+    if (executable !== 'export' && !args.some(({ text }) => /^-\w*x/.test(text))) continue;
+    for (const { text } of args) names.add(text.slice(0, 200).split(/\+?=/, 1)[0] ?? '');
+  }
+  return (name) => isAll || names.has(name);
+}
+
+/** Where each function is called for the last time, by the pipeline of its body. */
+function lastCalls(
+  stages: readonly Stage[],
+  calls: ReadonlyArray<Call | undefined>,
+  functions: ReadonlyMap<string, number>,
+): Map<number, number> {
+  const out = new Map<number, number>();
+  const list = calls.flatMap((call, k) => {
+    const body = functions.get(call?.executable ?? '');
+    return body === undefined ? [] : [{ body, k }];
+  });
+  // One that is called by another is called where that one is.
+  for (let round = 0; round <= Math.min(functions.size, 8); round += 1)
+    for (const { body, k } of list) {
+      const from = stages[k]?.within.findLast((line) => out.has(line) && line !== body);
+      out.set(body, Math.max(out.get(body) ?? 0, k, out.get(from ?? -1) ?? 0));
+    }
+  // One that nobody calls can be called by its name in a text.
+  for (const body of functions.values()) if (!out.has(body)) out.set(body, stages.length);
+  return out;
+}
+
 /** The sources from which a variable can have its value where the command at `at` asks for it. */
 function* reaching(
   sources: readonly Source[],
   at: number,
   stages: readonly Stage[],
-  bodies: ReadonlySet<number>,
+  { calledAt, loops }: { calledAt: ReadonlyMap<number, number>; loops: ReadonlySet<number> },
 ): Generator<Source> {
   const { within = [] } = stages[at] ?? {};
-  const body = within.findLast((line) => bodies.has(line));
+  const body = within.findLast((line) => calledAt.has(line));
   const isInBody = (source: Source) =>
     body === undefined || !!stages[source.at]?.within.includes(body);
   const sharesLoop = (source: Source) =>
-    stages[source.at]?.within.some((line) => within.includes(line)) ?? false;
+    stages[source.at]?.within.some((line) => loops.has(line) && within.includes(line)) ?? false;
   let isSet = false;
+  let later: Source[] = [];
   for (let i = sources.length - 1; i >= 0; i -= 1) {
     const source = sources[i] as Source;
     const stage = stages[source.at];
@@ -679,14 +738,17 @@ function* reaching(
       if (source.at === at) yield source;
     } else if (!isInBody(source)) {
       // A function is called later than it is written.
-      if (!isSet) yield source;
+      if (!isSet && source.at < (calledAt.get(body ?? -1) ?? 0)) later.push(source);
     } else if (source.at > at) {
-      if (sharesLoop(source)) yield source;
+      if (sharesLoop(source)) later.push(source);
     } else if (!isSet && source.at < at) {
       yield source;
       isSet = !stage?.maybe && !!stage?.within.every((line) => within.includes(line));
+      // What a loop sets behind the use is there in its next turn, if it is not set again before.
+      if (isSet) later = later.filter((one) => isInBody(one) && !sharesLoop(source));
     }
   }
+  yield* later;
 }
 
 /**
@@ -695,7 +757,7 @@ function* reaching(
  * the variables and arguments that the command itself was given for it.
  */
 function ownTexts(command: string, pipelines: Pipelines): { edits: Edit[]; uses: string[] } {
-  const { stages, calls, functions, direct, nested, scripts, mark, partsOf } = pipelines;
+  const { stages, calls, functions, loops, direct, nested, scripts, mark, partsOf } = pipelines;
   const isIn = ({ line, within }: Stage) => direct.has(line) || within.some((l) => direct.has(l));
   // What a function prints goes where its call does, which stands behind it.
   for (const [k, stage] of [...stages.entries()].reverse()) {
@@ -703,8 +765,10 @@ function ownTexts(command: string, pipelines: Pipelines): { edits: Edit[]; uses:
     if (body !== undefined && isIn(stage)) direct.add(body);
   }
   const out: Edit[] = [];
-  const bodies = new Set(functions.values());
+  /** Where each function is called for the last time, by the pipeline of its body. */
+  const calledAt = lastCalls(stages, calls, functions);
   const sources = sourcesOf(stages, calls);
+  const isExported = exportsOf(calls);
   /** The pipelines whose text a group takes in. */
   const feeds = new Set<number>();
   /** The arguments that go into the file, for each function. */
@@ -720,7 +784,7 @@ function ownTexts(command: string, pipelines: Pipelines): { edits: Edit[]; uses:
     if (!IS_ARGUMENT.test(name)) waiting.push({ name, at });
     else
       for (const line of stages[at]?.within ?? [])
-        if (bodies.has(line)) taken.set(line, (taken.get(line) ?? new Set()).add(name));
+        if (calledAt.has(line)) taken.set(line, (taken.get(line) ?? new Set()).add(name));
   };
   let seen = 0;
   const texts = (k: number): Edit[] => {
@@ -755,14 +819,23 @@ function ownTexts(command: string, pipelines: Pipelines): { edits: Edit[]; uses:
     if (reads && stages[k - 1]?.line !== stage.line)
       for (const line of stage.within) feeds.add(line);
     if (!isIn(stage)) continue;
-    // `NAME=value envsubst < draft > .env`, and all that is exported.
+    // `NAME=value envsubst < draft > .env`, and all that is exported or that it names.
+    const isGivenAll = /^(?:envsubst|env|printenv)$/.test(executable);
+    const asked = isGivenAll ? args.flatMap(({ text }) => [text, ...namesIn(text)]) : [];
     for (const [name, list] of sources)
       if (list.some(({ at, once }) => once && at === k)) use(name, k);
-      else if (/^(?:envsubst|env|printenv)$/.test(executable) && args.length === 0) use(name, k);
+      else if (isGivenAll && isExported(name) && (args.length === 0 || asked.includes(name)))
+        use(name, k);
   }
-  for (const { at, uses: names, args } of scripts) {
-    for (const name of names) use(name, at);
-    if (names.some((name) => IS_ARGUMENT.test(name)))
+  for (const { at, uses: names, expanded, args } of scripts) {
+    const given = names.filter((name) => !expanded.has(name));
+    for (const name of names) {
+      const isGiven =
+        isExported(name) || sources.get(name)?.some((one) => one.once && one.at === at);
+      if (isGiven || expanded.has(name)) use(name, at);
+      else uses.add(name);
+    }
+    if (given.some((name) => IS_ARGUMENT.test(name)))
       addAll(
         args.map((word) => ({ word, from: 0 })),
         at,
@@ -794,7 +867,10 @@ function ownTexts(command: string, pipelines: Pipelines): { edits: Edit[]; uses:
   };
   for (;;) {
     for (let next = waiting.pop(); next; next = waiting.pop())
-      for (const source of reaching(sources.get(next.name) ?? [], next.at, stages, bodies))
+      for (const source of reaching(sources.get(next.name) ?? [], next.at, stages, {
+        calledAt,
+        loops,
+      }))
         once(source, () => {
           const { line, within } = stages[source.at] as Stage;
           if (source.takes === 'text') out.push(...texts(source.at));
@@ -1052,7 +1128,7 @@ function ofWord(
  */
 function edits(command: string, depth = 0, quotes = `'"`, prints = false): Found {
   if (!prints && !MAY_WRITE.test(command)) return NOTHING;
-  const { stages, functions, leftOpen } = read(command);
+  const { stages, functions, loops, leftOpen } = read(command);
   const out: Edit[] = [];
   const mark = `${quotes.slice(0, 1)}${SUPPRESSED}${quotes.slice(0, 1)}`;
   const calls = stages.map((stage) => (stage.list ? undefined : callOf(stage)));
@@ -1178,12 +1254,16 @@ function edits(command: string, depth = 0, quotes = `'"`, prints = false): Found
     )
       direct.add(stage.line);
     if (depth >= MAX_NESTED) continue;
-    for (const { from, to, ended, word } of stage.given) {
+    for (const { from, to, ended, word, expands } of stage.given) {
       const text = word ? '' : command.slice(from, to);
       const { reader, by = '' } = readerOf(k, text);
       // As in `python3 - "A=1" <<E` and `bash -s -- "A=1" <<E`.
       const args = stage.words.slice(stage.words.findIndex(({ text }) => /^-s?$/.test(text)) + 1);
-      const own = { at: k, args: args.length < stage.words.length ? args : [] };
+      const own = {
+        at: k,
+        expanded: expanded(expands ? text : ''),
+        args: args.length < stage.words.length ? args : [],
+      };
       if (reader === 'script') {
         const isNamed = own.args.some((arg) => isTarget(arg.text));
         const inner = given(text, from, by, depth, { isNamed });
@@ -1208,7 +1288,12 @@ function edits(command: string, depth = 0, quotes = `'"`, prints = false): Found
       texts.push(...inner.texts);
       if (!inner.writes) continue;
       nested.add(stage.line);
-      scripts.push({ at: k, uses: inner.uses, args: stage.words.slice(i + 1) });
+      scripts.push({
+        at: k,
+        uses: inner.uses,
+        expanded: expandedIn(command, word),
+        args: stage.words.slice(i + 1),
+      });
     }
     for (const { word } of stage.given) {
       if (!word) continue;
@@ -1233,6 +1318,7 @@ function edits(command: string, depth = 0, quotes = `'"`, prints = false): Found
       stages,
       calls,
       functions,
+      loops,
       direct,
       nested,
       scripts,
