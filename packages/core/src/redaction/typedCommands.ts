@@ -1,3 +1,4 @@
+import { withinSteps } from '../shell/readingSteps.ts';
 import { isCredentialDumpCommand, isSensitivePath, SUPPRESSED } from './sensitivePaths.ts';
 import { withoutSensitiveWrites } from './sensitiveWrites.ts';
 import { withoutWrittenValues } from './writtenValues.ts';
@@ -12,6 +13,8 @@ const unescaped = (text: string) =>
   text.replace(/&(lt|gt|quot|apos|amp);/g, (_, name: keyof typeof ESCAPED) => ESCAPED[name]);
 
 const TYPED = /(<bash-input>)([\s\S]*?)(<\/bash-input>|$)/g;
+const IN_BACKGROUND =
+  /(<summary>Background command ")([\s\S]*?)(?=" (?:completed|failed|was)|<\/summary>|$)/g;
 const PRINTED = /(<bash-std(?:out|err)>)([\s\S]*?)(?=<\/bash-std(?:out|err)>|$)/g;
 
 /** Whether a text is only what the program wrote about a typed command, maybe without its end. */
@@ -51,14 +54,23 @@ function withoutTypedValues(text: string, before: string | undefined): string {
  * that was typed just before it. Where nobody knows which one printed an output, none of it stays.
  */
 export function withoutProgramValues(prompt: string, before?: string): string {
+  try {
+    return withinSteps(prompt.length, () => withoutValuesOf(prompt, before));
+  } catch {
+    // None of its commands can be read.
+    return prompt
+      .replace(TYPED, `$1${SUPPRESSED}$3`)
+      .replace(PRINTED, `$1${SUPPRESSED}`)
+      .replace(IN_BACKGROUND, `$1${SUPPRESSED}`);
+  }
+}
+
+function withoutValuesOf(prompt: string, before: string | undefined): string {
   if (isTyped(prompt)) return withoutTypedValues(prompt, before);
-  return prompt.replace(
-    /(<summary>Background command ")([\s\S]*?)(?=" (?:completed|failed|was)|<\/summary>|$)/g,
-    (whole, start: string, said: string) => {
-      const command = unescaped(said);
-      return withoutSensitiveWrites(command) === command ? whole : `${start}${SUPPRESSED}`;
-    },
-  );
+  return prompt.replace(IN_BACKGROUND, (whole, start: string, said: string) => {
+    const command = unescaped(said);
+    return withoutSensitiveWrites(command) === command ? whole : `${start}${SUPPRESSED}`;
+  });
 }
 
 const textOf = (content: unknown): string =>

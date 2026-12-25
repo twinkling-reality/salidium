@@ -1,5 +1,6 @@
 import type { ToolInput } from '@salidium/protocol';
 import { maskHeredocs } from '../heredocs.ts';
+import { spend, withinSteps } from '../shell/readingSteps.ts';
 
 /** Stands where the contents of a sensitive file, or a credential dump, would have been. */
 export const SUPPRESSED = '[contents suppressed: sensitive file or credential dump]';
@@ -244,6 +245,7 @@ function isSensitiveSpelling(
   isWord = decoding === 'none',
 ): boolean {
   if (path.length > MAX_PATH_CHARS) return true;
+  spend(50 + path.length);
   const spellings = pathSpellings(path, decoding);
   if (spellings === undefined) return true;
   const checked = new Set<string>();
@@ -1866,6 +1868,7 @@ function printsCredential(executable: string, args: string[]): boolean {
 /** Whether what a command writes is shown, also when the next ones in the pipe only pass it on. */
 function isShown(segments: ShellSegment[], index: number): boolean {
   for (let i = index; ; i++) {
+    spend(1);
     const taken = segments[i]?.taken;
     if (taken !== 'pipe') return taken === undefined;
     const next = invocation(segments[i + 1]?.words ?? []);
@@ -1921,6 +1924,7 @@ function goTo({ folder, last, pushed }: Place, executable: string, args: string[
 }
 
 function dumps(command: string, depth: number): boolean {
+  spend(command.length);
   if (depth > MAX_NESTED_SCRIPTS) return true;
   const { outer, inner } = substitutions(command);
   if (inner.some((script) => dumps(script, depth + 1))) return true;
@@ -2053,9 +2057,9 @@ export function isCredentialDumpCommand(command: string): boolean {
   // A command that could not be read is stored as this mark, and may have printed anything.
   if (command === SUPPRESSED) return true;
   try {
-    return printsCredentials(command);
+    return withinSteps(command.length, () => printsCredentials(command));
   } catch {
-    // Nested so deep that reading it throws.
+    // Nested so deep that reading it throws, or made to take too long.
     return true;
   }
 }

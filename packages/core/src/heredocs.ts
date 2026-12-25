@@ -1,3 +1,5 @@
+import { spend } from './shell/readingSteps.ts';
+
 const HEREDOC = /<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)(?![A-Za-z0-9_])\1/g;
 
 /**
@@ -12,6 +14,7 @@ export function maskHeredocs(
   openEnded = false,
 ): string {
   if (!command.includes('<<')) return command;
+  spend(command.length);
   const linesByText = new Map<string, Array<{ start: number; end: number }>>();
   for (const m of command.matchAll(/[^\n\r\u2028\u2029]+/g)) {
     const text = m[0].replace(/^[ \t]+/, '').replace(/(?<![ \t])[ \t]+$/, '');

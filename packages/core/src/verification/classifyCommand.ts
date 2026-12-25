@@ -2,6 +2,7 @@ import { maskHeredocs } from '../heredocs.ts';
 import type { CommandWrites } from '../shell/commandWrites.ts';
 import { looksByName, runsUnread } from '../shell/programsOfTheProject.ts';
 import { onlyLooks, scriptOnlyReads } from '../shell/programsThatLook.ts';
+import { spend } from '../shell/readingSteps.ts';
 import type { VerificationMethod } from '../state/runState.ts';
 import { resolveFolder } from './folders.ts';
 import { checkingScript, isNarrowed, MAY_NAME_A_SCRIPT, reportsNothing } from './runArguments.ts';
@@ -418,6 +419,7 @@ const SETTINGS = /^(?:\w+=(?!\$\()\S*\s+)+(?=\S)/;
 
 /** What the shell runs inside a text. In single quotes and quoted here-documents it runs nothing. */
 function runInside(whole: string): string[] {
+  spend(whole.length);
   if (!/[$<>]\(|`/.test(whole)) return [];
   const blank = (text: string) => text.replace(/[^\n]/g, ' ');
   const text = maskHeredocs(whole, (body) =>
@@ -463,6 +465,7 @@ function sideBySide({ whole, masked }: Step): Step[] {
 
 /** `isRead`: every file that this step writes is known from its words. */
 function works({ whole, masked }: Step, isRead: boolean): boolean {
+  spend(50 + whole.length);
   const parts = sideBySide({ whole, masked });
   if (parts.length > 1) return parts.some((part) => works(part, isRead));
   const step = masked.replace(OPENS_BLOCK, '').trim().replace(SETTINGS, '');
@@ -584,6 +587,7 @@ export function checkOutputs(command: string, planned: readonly PlannedCheck[]):
   if (planned.length === 0) return [];
   const segments = splitSegments(command);
   return planned.flatMap(({ place }) => {
+    spend(segments.length);
     const first = segments.findLastIndex((segment) => segment.place <= place);
     let last = first;
     while (segments[last]?.joint === '|') last += 1;
@@ -648,6 +652,8 @@ export function plannedChecks(command: string, from?: string, scripts = false): 
   // Without the name of a program that checks something there is no check, whatever the rest says.
   if (!NAMES_A_RUNNER.test(command) && !(scripts && MAY_NAME_A_SCRIPT.test(command))) return [];
   const segments = splitSegments(command);
+  // Each is searched for the name of every program that checks something.
+  spend(command.length + 50 * segments.length);
   let stops = false;
   let pipefail = false;
   const out: PlannedCheck[] = [];
@@ -730,6 +736,7 @@ const isBlank = ({ masked }: CommandSegment) => masked.trim() === '';
 /** The next segment behind `at` with words in it, or -1. */
 function nextStep(segments: readonly CommandSegment[], at: number): number {
   for (let i = at + 1; i < segments.length; i += 1) {
+    spend(1);
     if (!isBlank(segments[i] as CommandSegment)) return i;
   }
   return -1;
@@ -741,6 +748,7 @@ const opened = (text: string) => count(text, /[({]/g) - count(text, /[)}]/g);
 function unitEnd(segments: readonly CommandSegment[], from: number): number {
   let depth = 0;
   for (let i = from; i < segments.length; i += 1) {
+    spend(1);
     depth += opened(segments[i]?.masked ?? '');
     if (depth <= 0) return i;
   }
@@ -763,6 +771,8 @@ const AT_BEGIN =
 
 /** The brackets, loops and conditions a segment stands in, the innermost first. */
 function blocksAround(segments: readonly CommandSegment[], index: number): Block[] {
+  // Each is searched for several words.
+  spend(8 * segments.length);
   const open: Block[] = [];
   let around: Block[] = [];
   let asked = new Set<Block>();
@@ -892,6 +902,7 @@ function passesOn(segments: readonly CommandSegment[], from: number): 'exit' | '
   const first = segments[from]?.masked ?? '';
   const bracket = /^\s*([({])/.exec(first)?.[1];
   const plain = (text: string) => text.replace(/^[\s({]+|[\s)}]+$/g, '');
+  spend(segments.length);
   if (!bracket) {
     if (EXITS.test(plain(first)) && segments[from]?.joint !== '|') return 'exit';
     return EXITS.test(plain(first)) || plain(first) === 'false' ? 'fails' : undefined;
@@ -1058,6 +1069,7 @@ let lastSplit: { command: string; segments: readonly CommandSegment[] } = {
 };
 
 function split(command: string): CommandSegment[] {
+  spend(command.length);
   const unread: Array<[from: number, to: number]> = [];
   const masked = maskLiterals(command, unread);
   let read = '';

@@ -2,6 +2,7 @@ import type { FileChangeKind } from '@salidium/protocol';
 import { maskHeredocs } from '../heredocs.ts';
 import { isWithinFolder, pathBelow } from '../verification/folders.ts';
 import { moduleName, runsUnread, scriptName } from './programsOfTheProject.ts';
+import { spend } from './readingSteps.ts';
 import { looksLikeFile, type ScriptLanguage, scriptWrites } from './scriptWrites.ts';
 
 /**
@@ -159,6 +160,7 @@ function withoutDocuments(command: string, found?: (text: string, place: number)
 
 /** Splits a command whose here-documents are blanked into steps. Lengths and places stay. */
 function steps(command: string): Step[] {
+  spend(command.length);
   const out: Step[] = [];
   let words: Word[] = [];
   let outputs: Word[] = [];
@@ -378,6 +380,7 @@ function steps(command: string): Step[] {
 
 /** Where the `[[ ... ]]` or `(( ... ))` that begins here ends, or 0 when it is something else. */
 function comparison(command: string, open: number): number {
+  spend(MAX_COMPARISON);
   const text = command.slice(open, open + MAX_COMPARISON);
   if (text.startsWith('[')) {
     const whole = /^\[\[\s(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^'"\\])*?\s\]\](?=[\s;&|)]|$)/;
@@ -418,6 +421,7 @@ function expand(word: string, variables: Variables): string[] | undefined {
   let out = [''];
   let at = 0;
   const put = (values: string[]) => {
+    spend(out.length * values.length);
     const next: string[] = [];
     for (const a of out)
       for (const b of values)
@@ -608,6 +612,7 @@ function withoutUncalled(text: string): string {
     const long = text.indexOf('\n}', begin);
     const end = short >= 0 ? begin + short + 1 : long + 1;
     if (end === 0 || trapped.has(found[1])) continue;
+    spend(text.length);
     const called = new RegExp(
       `(?:^|[\\n;&|({]|\\b(?:then|do|else|if|while)\\s)\\s*${found[1]}(?=[\\s;&|)]|$)(?!\\s*\\()`,
     );
@@ -685,9 +690,11 @@ class Reading {
     /** The groups that were open where `exec` took the place of the shell. */
     let replaced = -1;
     const muteFrom = (first: number) => {
+      spend(this.steps.length - first);
       for (const step of this.steps.slice(first)) step.mute = true;
     };
     for (const [index, step] of all.entries()) {
+      spend(50 + groups.length);
       const place = offset + step.place;
       const { joint } = step;
       const noted: CommandStep = { place, joint, groups: '', program: '', words: [] };
@@ -787,6 +794,7 @@ class Reading {
 
   #climb(base: string, path: string): string {
     if (path.startsWith('~')) return path;
+    spend(base.length + path.length);
     const parts = base.split('/');
     for (const part of path.split('/'))
       if (part === '..') parts.pop();

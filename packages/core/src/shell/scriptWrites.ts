@@ -3,6 +3,7 @@
  * all. Python and JavaScript in full, Ruby and Perl as far as they look alike. Nothing is run.
  */
 
+import { spend } from './readingSteps.ts';
 import { type FileUse, type FlowOptions, ScriptFlow } from './scriptFlow.ts';
 
 export type ScriptLanguage = 'python' | 'javascript' | 'other';
@@ -356,6 +357,7 @@ class Reader {
 
   /** Counts the work, so a script made to be hard to read takes no longer than a long one. */
   spent(): boolean {
+    spend(1);
     this.#work += 1;
     return this.#work > this.#tokens.length * 10 + 2000;
   }

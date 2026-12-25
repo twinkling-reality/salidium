@@ -1,3 +1,4 @@
+import { spend, withinSteps } from '../shell/readingSteps.ts';
 import { BETWEEN_WORDS, RUNS_A_COMMAND } from '../shell/scriptFlow.ts';
 import {
   namesFiles,
@@ -157,6 +158,7 @@ interface Reading {
 }
 
 function read(command: string): Reading {
+  spend(command.length);
   const lineOf = lineFinder(command);
   const stages: Stage[] = [];
   const functions = new Map<string, number>();
@@ -802,6 +804,7 @@ function* reaching(
   let isSet = false;
   let later: Source[] = [];
   for (let i = sources.length - 1; i >= 0; i -= 1) {
+    spend(1 + within.length);
     const source = sources[i] as Source;
     const stage = stages[source.at];
     if (source.once) {
@@ -913,6 +916,7 @@ function ownTexts(command: string, pipelines: Pipelines): { edits: Edit[]; uses:
     // `NAME=value envsubst < draft > .env`, and all that is exported or that it names.
     const isGivenAll = /^(?:envsubst|env|printenv)$/.test(executable);
     if (executable === 'printenv') for (const { text } of args) use(text, k);
+    spend(2 * sources.size);
     const asked = isGivenAll ? args.flatMap(({ text }) => [text, ...namesIn(text)]) : [];
     for (const [name, list] of sources)
       if (
@@ -973,6 +977,7 @@ function ownTexts(command: string, pipelines: Pipelines): { edits: Edit[]; uses:
     done.add(key);
   };
   for (;;) {
+    spend(stages.length);
     for (let next = waiting.pop(); next; next = waiting.pop())
       for (const source of reaching(sources.get(next.name) ?? [], next.at, stages, {
         calledAt,
@@ -988,6 +993,7 @@ function ownTexts(command: string, pipelines: Pipelines): { edits: Edit[]; uses:
     // `save .env <<EOF` and `echo a | save` give a text to what a function writes.
     for (let count = -1; count !== feeds.size; ) {
       count = feeds.size;
+      spend(stages.length);
       for (const [k, { line }] of stages.entries())
         if (feeds.has(bodyOf(k) ?? -1) && reaches(k)) feeds.add(line);
     }
@@ -1033,10 +1039,12 @@ function callsThatReach(
   for (let isNew = true; isNew; ) {
     isNew = false;
     for (const [k, { within }] of stages.entries()) {
+      spend(1);
       const inner = bodyOf(k);
       if (inner === undefined || !written.get(inner)?.length) continue;
       for (const around of within) {
         const files = written.get(around);
+        spend(1 + (files?.length ?? 0));
         if (around === inner || !files || files.includes('')) continue;
         files.push('');
         isNew = true;
@@ -1049,6 +1057,7 @@ function callsThatReach(
     if (body === undefined || !stage || isDirect(stage)) return true;
     // Written into a file whose name the call gives.
     return (written.get(body) ?? []).some((file) => {
+      spend(1);
       const nth = /^\$\{?(\d)\}?$/.exec(file)?.[1];
       const name = nth && calls[k]?.args[Number(nth) - 1]?.text;
       return !name || /[$`*?]/.test(name) || isTarget(k, name);
@@ -1315,6 +1324,7 @@ function edits(command: string, depth = 0, quotes = `'"`, prints = false): Found
     if (loop > 0) names.learnAll(words[loop] ?? '', words.slice(loop + 2).flatMap(wordsIn));
     else if (calls[k]?.executable === 'read') {
       // `find . -name .env | while read file`.
+      spend(k);
       const before = stages.slice(0, k).filter(({ line }) => stage.within.includes(line));
       const listed = before.flatMap((one) => one.words.slice(1).map(({ text }) => text));
       if (listed.length > 0) names.learnAll(words.at(-1) ?? '', listed);
@@ -1343,6 +1353,7 @@ function edits(command: string, depth = 0, quotes = `'"`, prints = false): Found
     const isPassedOn = executable === 'cat' && args.length > 0;
     if (!COPIES.has(executable) && !isInBox && !isPassedOn) continue;
     const given = args.slice(isInBox ? 1 : 0).filter((arg) => !isOption(arg));
+    spend(stages.length);
     const line = stages.slice(k).filter((one) => one.line === stage.line);
     const to = isPassedOn
       ? line.flatMap((one) => one.outputs)
@@ -1365,6 +1376,7 @@ function edits(command: string, depth = 0, quotes = `'"`, prints = false): Found
   /** What is moved or copied into a sensitive file was written for it. */
   const isDraft = (k: number, name: string): boolean => {
     const all = moves.get(name) ?? [];
+    spend(1 + all.length);
     const behind = all.filter((move) => move.at > k);
     const last = behind.findIndex(({ isLast }) => isLast);
     const counted = behind.length > 0 ? behind.slice(0, last < 0 ? undefined : last + 1) : all;
@@ -1383,6 +1395,7 @@ function edits(command: string, depth = 0, quotes = `'"`, prints = false): Found
   };
   const findReader = (k: number, text: string): Read => {
     for (let n = k; stages[n]?.line === stages[k]?.line; n++) {
+      spend(1);
       const { words = [], outputs = [] } = stages[n] ?? {};
       const { executable, args } = calls[n] ?? { executable: '', args: [] };
       if (INTERPRETERS.test(executable)) return { reader: 'script', by: executable };
@@ -1424,6 +1437,7 @@ function edits(command: string, depth = 0, quotes = `'"`, prints = false): Found
   const intoAt = (k: number, text: string): Into => {
     const isTarget = targetAt(k);
     const isAsked = /environ|getenv|\benv\b|argv/i.test(text);
+    spend(text.length + stages.length);
     const said = isAsked
       ? stages.flatMap(({ line, words }, n) =>
           line === stages[k]?.line || calls[n]?.executable === 'export' ? words : [],
@@ -1441,6 +1455,7 @@ function edits(command: string, depth = 0, quotes = `'"`, prints = false): Found
     const isTarget = targetAt(k);
     const handsOn = (one: Stage, n: number) =>
       n < k && one.line === stage.line && !/^-\w*v/.test(calls[n]?.args[0]?.text ?? '');
+    if (call?.viaXargs) spend(stages.length);
     const files = call?.viaXargs ? stages.filter(handsOn).flatMap(({ words }) => words) : undefined;
     if (
       (prints && stage.outputs.length === 0) ||
@@ -1528,6 +1543,7 @@ function edits(command: string, depth = 0, quotes = `'"`, prints = false): Found
   // Then what comes after the open quote was taken for a text, so each line is read alone as well.
   if (leftOpen && depth <= MAX_NESTED && command.includes('\n'))
     for (const { 0: line, index } of command.matchAll(/[^\n]+/g)) {
+      spend(texts.length);
       if (texts.some(({ from, to }) => from <= index && index < to)) continue;
       out.push(...moved(surely(edits(line, depth + 1, quotes).edits, 'commands'), index));
     }
@@ -1535,6 +1551,7 @@ function edits(command: string, depth = 0, quotes = `'"`, prints = false): Found
 }
 
 function apply(command: string, list: Edit[]): string {
+  spend(command.length + list.length);
   let out = '';
   let cursor = 0;
   for (const edit of [...list].sort((a, b) => a.from - b.from || b.to - a.to)) {
@@ -1681,7 +1698,7 @@ export function sensitiveEdits(command: string): Edit[] {
 /** A command without the text it writes into a sensitive file. One that cannot be read is hidden. */
 export function withoutSensitiveWrites(command: string): string {
   try {
-    return apply(command, sensitiveEdits(command));
+    return withinSteps(command.length, () => apply(command, sensitiveEdits(command)));
   } catch {
     return SUPPRESSED;
   }
@@ -1690,12 +1707,24 @@ export function withoutSensitiveWrites(command: string): string {
 /** The rule for paths takes a longer one for sensitive, but a longer text in a script is none. */
 const MAX_PATH_CHARS = 4096;
 
-/** Whether a command, or a text of a script, names, reads or writes a sensitive file. */
-export function touchesSensitiveText(text: string): boolean {
-  return (
+/**
+ * Whether a command, or a text of a script, names, reads or writes a sensitive file. Several texts
+ * of one call may take as many steps together as one command. One that cannot be read counts as one
+ * that does.
+ */
+export function touchesSensitiveText(given: string | readonly string[]): boolean {
+  const texts = typeof given === 'string' ? [given] : given;
+  const touches = (text: string) =>
     isCredentialDumpCommand(text) ||
     (text.length <= MAX_PATH_CHARS && isSensitivePathInText(text)) ||
     patchesSensitiveFile(text) ||
-    withoutSensitiveWrites(text) !== text
-  );
+    withoutSensitiveWrites(text) !== text;
+  try {
+    return withinSteps(
+      texts.reduce((sum, { length }) => sum + length, 0),
+      () => texts.some(touches),
+    );
+  } catch {
+    return true;
+  }
 }

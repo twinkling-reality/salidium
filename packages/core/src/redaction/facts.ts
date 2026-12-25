@@ -1,5 +1,6 @@
 import type { CanonicalEvent, StoredEvent, ToolResult } from '@salidium/protocol';
 import { type CommandWrites, commandWrites, type Strayed } from '../shell/commandWrites.ts';
+import { spend } from '../shell/readingSteps.ts';
 import { judgeCommand, namesFiles } from '../state/didWrite.ts';
 import type { Activity } from '../state/runState.ts';
 import {
@@ -109,6 +110,7 @@ function factsOfResult(
 ): Facts {
   const result = resultOf(event);
   if (!result) return [];
+  spend(command.length + result.outputExcerpt.length);
   const stored = { ...event, seq: 0 } as StoredEvent;
   const activity: Activity = {
     callId: event.callId,
@@ -179,6 +181,7 @@ export function sameFacts(before: Facts, after: Facts): boolean {
 }
 
 function same(before: unknown, after: unknown): boolean {
+  spend(1);
   if (Object.is(before, after)) return true;
   if (typeof before === 'string' && typeof after === 'string')
     return samePart(before.replace(/\s+/g, ' '), after.replace(/\s+/g, ' '));
@@ -204,6 +207,7 @@ function samePart(before: string, after: string): boolean {
 
 /** Whether a word is a part of the name of a file that the facts tell, which a page shows anyway. */
 export function isInAName(word: string, facts: Facts): boolean {
+  spend(facts.length);
   return facts.some(({ path }) => typeof path === 'string' && path.includes(word));
 }
 
@@ -221,6 +225,7 @@ export function mostThatKeeps<T>(
   const take = (part: readonly T[]) => {
     if (part.length === 0) return;
     left -= 1;
+    spend(taken.length + part.length);
     const some = [...taken, ...part];
     if (left < 0 || keepsFacts(some)) taken = some;
     else if (part.length > 1) {

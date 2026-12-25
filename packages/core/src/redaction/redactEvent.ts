@@ -1,4 +1,5 @@
 import type { CanonicalEvent, FileChange, ToolInput } from '@salidium/protocol';
+import { withinSteps } from '../shell/readingSteps.ts';
 import { factsOfCommand, mostThatKeeps, resultReader, sameFacts } from './facts.ts';
 import { runsOnSensitiveFile } from './givenCommands.ts';
 import type { Redactor } from './redactText.ts';
@@ -68,8 +69,8 @@ function redactApart(text: string, ends: number[], redactor: Redactor, depth = 0
     .join('');
 }
 
-/** A command of commands has to be so long before reading it takes more room than there is. */
-const MAY_BE_TOO_DEEP = 10_000;
+/** A shorter command can neither be nested too deep to be read, nor take long. */
+const MAY_BE_TOO_MUCH = 1000;
 
 /**
  * A command as it is stored. What it did and what it printed is judged by this text, also later, so
@@ -77,9 +78,11 @@ const MAY_BE_TOO_DEEP = 10_000;
  */
 function storedCommand(whole: string, redactor: Redactor): { text: string; findings: number } {
   try {
-    // What is stored is read again for each view of the session, so it has to be readable.
-    if (whole.length > MAY_BE_TOO_DEEP) factsOfCommand(whole);
-    return withoutSecrets(whole, redactor);
+    return withinSteps(whole.length, () => {
+      // What is stored is read again for each view of the session, so it has to be readable.
+      if (whole.length > MAY_BE_TOO_MUCH) factsOfCommand(whole);
+      return withoutSecrets(whole, redactor);
+    });
   } catch {
     // It may hold a secret. The event stays, or the ones beside it would be lost with it.
     return { text: SUPPRESSED, findings: 0 };
@@ -240,7 +243,8 @@ export function redactEvent(
   /** What a command printed. `ended` is this event with another output. */
   const printed = (...given: Parameters<typeof readPrinted>): string => {
     try {
-      return readPrinted(...given);
+      const [command = '', , output] = given;
+      return withinSteps(command.length + output.length, () => readPrinted(...given));
     } catch {
       return SUPPRESSED;
     }

@@ -1,3 +1,4 @@
+import { spend } from './readingSteps.ts';
 import type { ScriptLanguage, Token } from './scriptWrites.ts';
 
 /**
@@ -192,7 +193,7 @@ export class ScriptFlow {
   #asked: string[] = [];
   /** The call of a function of the script that is looked into, so two calls are not mixed up. */
   #call: number | undefined;
-  #work = 0;
+  #done = 0;
   #keys: Set<string> | undefined;
   #drafts: Set<string> | undefined;
   readonly #shared = new Map<string, boolean>();
@@ -216,6 +217,15 @@ export class ScriptFlow {
     this.#readFunctions();
     this.#readDefs();
     this.#readScopes();
+  }
+
+  get #work(): number {
+    return this.#done;
+  }
+
+  set #work(work: number) {
+    spend(work - this.#done);
+    this.#done = work;
   }
 
   /** The script is too long to be followed, so nothing of it is known. */
@@ -316,11 +326,13 @@ export class ScriptFlow {
   }
 
   #mark(i: number): string | undefined {
+    spend(1);
     const token = this.#tokens[i];
     return token?.kind === 'mark' ? token.text : undefined;
   }
 
   #name(i: number): string | undefined {
+    spend(1);
     const token = this.#tokens[i];
     return token?.kind === 'name' ? token.text : undefined;
   }
@@ -328,8 +340,11 @@ export class ScriptFlow {
   /** A text without gaps, or with a sign for each. */
   #text(i: number): string | undefined {
     const token = this.#tokens[i];
+    spend(1);
     if (token?.kind !== 'string') return undefined;
-    return token.parts.map((part) => ('text' in part ? part.text : 'x')).join('');
+    const text = token.parts.map((part) => ('text' in part ? part.text : 'x')).join('');
+    spend(token.parts.length + text.length);
+    return text;
   }
 
   #readBrackets(): void {
@@ -1098,13 +1113,16 @@ export class ScriptFlow {
   /** Where a name is used that can have the value of `def`. */
   *#usesOf(def: Def): Generator<number> {
     for (const use of this.#places.get(def.name) ?? []) {
+      spend(1);
       if (this.#isTooLong) return;
       if (!this.#setting.has(use) && use !== def.at && this.#reaches(def, use)) yield use;
     }
   }
 
   #isSetIn(def: Def): boolean {
-    return (this.#places.get(def.name) ?? []).some(
+    const places = this.#places.get(def.name) ?? [];
+    spend(places.length);
+    return places.some(
       (use) =>
         use !== def.at &&
         this.#setting.has(use) &&
