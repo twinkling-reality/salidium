@@ -355,11 +355,14 @@ printf ok
       await expect
         .poll(() => readdirSync(join(root, 'state')).filter((name) => name.startsWith('waits.')))
         .toHaveLength(2);
-      controllers[0]?.abort();
-      await expect(codexIn(root)?.generate(request)).resolves.toMatchObject({ output: 'ok' });
-      controllers[1]?.abort();
-      writeFileSync(join(root, 'state', 'answered'), '');
-      await ended;
+      try {
+        controllers[0]?.abort();
+        await expect(codexIn(root)?.generate(request)).resolves.toMatchObject({ output: 'ok' });
+      } finally {
+        controllers[1]?.abort();
+        writeFileSync(join(root, 'state', 'answered'), '');
+        await ended;
+      }
     });
   });
 
