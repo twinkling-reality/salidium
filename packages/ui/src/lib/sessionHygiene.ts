@@ -21,7 +21,7 @@ function normalizePath(path: string): string {
 
 /**
  * Filters raw sentinel model placeholders (for example `<synthetic>` or `unknown`)
- * so internal harness markers never leak into the masthead, sidebar, or overview.
+ * so internal harness markers never leak into the interface.
  */
 export function cleanModelLabel(model: string | null | undefined): string | undefined {
   if (!model) return undefined;
@@ -34,7 +34,7 @@ export function cleanModelLabel(model: string | null | undefined): string | unde
 /**
  * Identifies ephemeral scratch paths (`/private/tmp`, `/tmp`, `/var/folders`) and agent
  * memory/plan directories (`~/.claude/projects/.../memory`) that should not pollute
- * repository coverage counts or masthead workspace identity.
+ * the counts of the files in a repository.
  *
  * `root` is where the session worked. When that is itself a directory below a temporary one, such
  * as a clone in `/tmp/fix`, the files in it are the work and not scratch.

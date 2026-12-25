@@ -8,7 +8,7 @@ import { formatDeletionRange } from './StorageComposition.tsx';
 
 /**
  * Asks before a session is deleted for good. It is modal, so the question is on the screen
- * wherever the report was scrolled to, and the keyboard starts on the answer that keeps the session.
+ * wherever the page was scrolled to, and the keyboard starts on the answer that keeps the session.
  */
 export function DeleteSessionDialog({
   open,

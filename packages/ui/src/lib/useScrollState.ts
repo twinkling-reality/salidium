@@ -10,10 +10,9 @@ import { useCallback } from 'react';
  * which reads as content still being hidden. `data-fade` is `none | top | bottom | both`, and the
  * mask in `primitives.css` is keyed to it.
  *
- * A callback ref that returns its own cleanup, for two reasons. Two of the three panes render a
- * placeholder on their first commit — the session list while sessions load, the session view while
- * its snapshot arrives — so an effect with an empty dependency list would run once against a
- * `null` element and never get another chance. And tearing down in a `useEffect` cleanup instead
+ * A callback ref that returns its own cleanup, for two reasons. A pane can render a placeholder on
+ * its first commit, so an effect with an empty dependency list would run once against a `null`
+ * element and never get another chance. And tearing down in a `useEffect` cleanup instead
  * breaks under StrictMode's double-invoke: the cleanup removes the listeners while the ref is
  * still attached, and nothing ever reattaches them. Ref cleanup is tied to the node's lifetime,
  * which is the thing that actually governs here.
@@ -22,7 +21,7 @@ import { useCallback } from 'react';
  * Styling `::-webkit-scrollbar` opts out of those overlays and pins the bar on screen permanently,
  * which is a stripe of chrome down the side of every pane at rest; this puts the behaviour back.
  *
- * Both the element and its content are watched: a virtualized list changes height without the
+ * Both the element and its content are watched: the content changes its height without the
  * scroller resizing, and a pane can reach its own bottom because the content shrank rather than
  * because anyone scrolled.
  */

@@ -349,7 +349,8 @@
   font-size: 11px;
   color: var(--text-tertiary);
 }
-/* --------------------------------------------------------- session view */
+
+/* ------------------------------------- what scrolls, and the bar over it */
 
 .session-content {
   flex: 1;

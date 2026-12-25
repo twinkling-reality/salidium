@@ -36,7 +36,7 @@ export function durationMs(ms: number | undefined): string {
  *
  * A home prefix repeated in a 300 px column is most of the column: `rm -rf /Users/someone/dev/sample-app/.cache-tool` wraps
  * over three lines and breaks mid-word, while the `~` form fits on one. It is the same
- * substitution the masthead and the file lists already make, so `~` means the same thing
+ * substitution the pages and the file lists already make, so `~` means the same thing
  * everywhere it appears.
  */
 export function shortHome(text: string): string {
