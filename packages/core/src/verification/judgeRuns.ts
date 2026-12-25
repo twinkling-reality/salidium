@@ -221,8 +221,10 @@ const byNewest = <T extends JudgedRun>(a: Check<T>, b: Check<T>) => {
 /** Runs that agree in it are the same check in one place: `repeats` and `isAgain` look at no more. */
 function keyOf(run: JudgedRun): string {
   const { command, check = command, folder, method, scope, runner, others } = run;
-  const key = `${run.outcome === 'pass'}\0${check}\0${folder}\0${method}\0${scope}\0${runner}`;
-  return others ? `${key}\0${command}\0${JSON.stringify(others)}` : key;
+  const parts = [run.outcome === 'pass', check, folder, method, scope, runner];
+  if (others) parts.push(command, JSON.stringify(others));
+  // Joined at once: a key put together step by step keeps each step in memory.
+  return parts.map(String).join('\0');
 }
 
 /** Whether what a check shows is a reason for a failure not to be open. */
@@ -308,15 +310,15 @@ export class Failures<T extends JudgedRun> {
 
   #take(run: T): void {
     const key = keyOf(run);
+    const taken = { run, nr: this.#count++ };
     let check = this.#checks.get(key);
-    if (!check) {
-      check = { runs: [], shown: undefined, because: [] };
+    if (check) insert(check.runs, taken, byAge);
+    else {
+      check = { runs: [taken], shown: undefined, because: [] };
       this.#checks.set(key, check);
       const index = run.outcome === 'pass' ? this.#passed : this.#failed;
       for (const one of suspects(run)) index.add(one, check);
     }
-    const taken = { run, nr: this.#count++ };
-    insert(check.runs, taken, byAge);
     if (check.runs.at(-1) === taken) this.#lookAgain(check);
   }
 
