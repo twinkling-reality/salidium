@@ -10,7 +10,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   buildClaudeInvocation,
   buildCodexInvocation,
@@ -210,6 +210,32 @@ describe('built-in backend invocations', () => {
       await failed;
       await expect.poll(() => state(child)).toBe('gone');
     });
+  });
+
+  it('ends a helper also where the system knows no groups of programs', async () => {
+    const kill = process.kill.bind(process);
+    const windows = vi.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+      if (pid < 0) throw Object.assign(new Error('kill ESRCH'), { code: 'ESRCH' });
+      return kill(pid, signal);
+    });
+    const script = '#!/bin/sh\nprintf %s "$$" > "$SALIDIUM_HOME/program"\nexec /bin/sleep 30\n';
+    try {
+      await withCodex(script, async (root) => {
+        const controller = new AbortController();
+        const pending = codexIn(root)?.generate({ ...request, signal: controller.signal });
+        const failed = expect(pending).rejects.toThrow('explainer canceled');
+        const file = join(root, 'state', 'program');
+        await expect.poll(() => existsSync(file) && readFileSync(file, 'utf8') !== '').toBe(true);
+        controller.abort();
+        await failed;
+        const program = Number(readFileSync(file, 'utf8'));
+        const left = state(program);
+        if (left === 'running') kill(program, 'SIGKILL');
+        expect(left).toBe('gone');
+      });
+    } finally {
+      windows.mockRestore();
+    }
   });
 
   it('says why a call failed when the CLI ends before it has read a long prompt', async () => {

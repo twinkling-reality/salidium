@@ -80,7 +80,8 @@ function signalGroup(child: ChildProcess, signal: NodeJS.Signals | 0): boolean {
   try {
     return process.kill(-child.pid, signal);
   } catch {
-    return false;
+    // Windows knows no groups. There the helper itself is ended.
+    return signal === 0 ? false : child.kill(signal);
   }
 }
 
