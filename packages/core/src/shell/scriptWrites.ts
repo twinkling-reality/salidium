@@ -3,6 +3,8 @@
  * all. Python and JavaScript in full, Ruby and Perl as far as they look alike. Nothing is run.
  */
 
+import { lookedAt } from './lookedAt.ts';
+
 export type ScriptLanguage = 'python' | 'javascript' | 'other';
 
 export interface ScriptWrites {
@@ -23,7 +25,7 @@ const MAX_VALUES = 200;
 const MAX_NAME = 1000;
 
 type Part = { text: string } | { hole: string };
-type Token =
+export type Token =
   | { kind: 'string'; parts: Part[]; from: number; to: number; closed: boolean }
   | { kind: 'name'; text: string }
   | { kind: 'mark'; text: string };
@@ -523,6 +525,8 @@ export interface ScriptText {
   nth: number;
   /** It is only looked at, as in `'a' in text` and `Path('a').exists()`. */
   looked: boolean;
+  /** Asked for a name of a file: whether the script never writes that file. */
+  onlyLooked: () => boolean;
   /** It is a part of what is written, into this file where the script names it right there. */
   written?: { into?: string };
 }
@@ -538,6 +542,11 @@ export function scriptTexts(script: string, language: ScriptLanguage): ScriptTex
   const none: Pick<ScriptText, 'call' | 'written'> = { call: { name: '', given: [], count: 0 } };
   const open = [none];
   let last: ScriptCall = none.call;
+  let isLooked: ReturnType<typeof lookedAt> | undefined;
+  const onlyLooked = (at: number) => {
+    isLooked ??= lookedAt(tokens);
+    return isLooked(at);
+  };
   for (const [i, token] of tokens.entries()) {
     const { call, written } = open.at(-1) ?? none;
     const second = WRITES_SECOND.test(call.name) && call.count === 1;
@@ -558,6 +567,7 @@ export function scriptTexts(script: string, language: ScriptLanguage): ScriptTex
           onlyReads(reader, i + 1) ||
           next === 'in' ||
           (next === 'not' && reader.name(i + 2) === 'in'),
+        onlyLooked: () => onlyLooked(i),
         written: goes,
       });
     } else if (token.kind === 'mark' && /^[([{]$/.test(token.text)) {

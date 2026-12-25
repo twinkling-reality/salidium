@@ -43,6 +43,15 @@ describe('the time a rule takes grows with the text and not with its square', ()
     ],
     ['texts of a script', (n) => withoutSensitiveWrites(`node -e "${"('.env','".repeat(n / 9)}"`)],
     [
+      'a long list of names in a script',
+      (n) => withoutSensitiveWrites(`node -e "a = [${"'.env', ".repeat(n / 8)}]; open(a)"`),
+    ],
+    [
+      'names that are made of others in a script',
+      (n) =>
+        withoutSensitiveWrites(`node -e "a = '.env';${'b = a; a = b;'.repeat(n / 13)}open(a)"`),
+    ],
+    [
       'names of folders in a script',
       (n) =>
         withoutSensitiveWrites(`python3 -c "open('.env', 'w').write('${'aB/'.repeat(n / 3)}')"`),

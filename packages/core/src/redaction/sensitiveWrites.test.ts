@@ -361,6 +361,24 @@ describe('the names of files', () => {
     python("if '.env' not in text:", "    open('a.txt', 'w').write('some words')"),
     node("if (fs.existsSync('.env')) fs.writeFileSync('a.txt', 'some words');"),
     node("fs.writeFileSync('.dockerignore', ['node_modules', '.env'].join('\\n'));"),
+    python(
+      'SKIP = {".env", "node_modules"}',
+      'for p in pathlib.Path("src").rglob("*.ts"):',
+      '    if p.name in SKIP:',
+      '        continue',
+      '    p.write_text(p.read_text().replace("the old text", "the new text"))',
+      'print("all of it is done")',
+    ),
+    node(
+      "const skip = new Set(['.env', 'node_modules']);",
+      "for (const f of fs.readdirSync('.')) if (!skip.has(f)) fs.writeFileSync(f, 'some words');",
+    ),
+    python(
+      "text = open('.gitignore').read()",
+      "for line in ['.env', 'node_modules']:",
+      "    if line not in text: text += line + '\\n'",
+      "open('.gitignore', 'w').write(text + '# made here')",
+    ),
   ])('stay with every other text where the sensitive file is not written: %j', (command) => {
     expect(withoutSensitiveWrites(command)).toBe(command);
   });

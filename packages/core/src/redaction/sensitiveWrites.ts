@@ -674,7 +674,7 @@ function literals(script: string, from: number, executable: string, prints: bool
     one.text.endsWith(ESCAPED) ? { ...one, text: one.text.slice(0, -1), to: one.to - 1 } : one,
   );
   const sensitive = new Set(texts.filter((one) => isSensitivePath(one.text)));
-  const targets = [...sensitive].filter(isWrittenTo);
+  const targets = [...sensitive].filter((one) => isWrittenTo(one) && !one.onlyLooked());
   if (targets.length === 0 && !prints) return [];
   const isMoved = MOVES.test(script) || targets.some((one) => CHANGES_TEXT.test(one.call.name));
   const out: Edit[] = [];
