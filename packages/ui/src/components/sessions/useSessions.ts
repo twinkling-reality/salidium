@@ -24,11 +24,12 @@ interface ListState {
   pressed: Readonly<Record<string, boolean>>;
   /** The rows under the pointer and the keyboard. They do not go to another group meanwhile. */
   held: { readonly pointer?: string; readonly keyboard?: string };
-  /** What the person typed into the search, and what was found for it, or for the word before. */
+  /** What the person typed into the search. */
   word: string;
-  found?: Found;
-  /** Not all sessions are searched yet. */
-  searching: boolean;
+  /** What was found, and for which word: that in the field, or the one before while it is searched. */
+  found?: { readonly of: string; readonly all: Found };
+  /** The word whose search did not come to its end, and why, as a sentence. */
+  failed?: { readonly of: string; readonly why: string };
   /** Folds that the person opened. */
   open: readonly string[];
 }
@@ -41,7 +42,7 @@ const EMPTY: ListState = {
   held: {},
   word: '',
   found: undefined,
-  searching: false,
+  failed: undefined,
   open: [],
 };
 /** It outlives the page of the list, so that going back leads to the place where one was. */

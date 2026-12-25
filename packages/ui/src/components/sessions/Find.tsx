@@ -20,38 +20,59 @@ const joined = (before: Found, one: Found): Found => ({
 
 /** Asks until all sessions are searched. What is found shows from the first answer on. */
 async function searchAll(client: PageClient, word: string, signal: AbortSignal): Promise<void> {
-  let found: Found | undefined;
+  let all: Found | undefined;
   do {
-    const one = await client.find(word, found?.next, signal);
+    const one = await client.find(word, all?.next, signal);
     if (signal.aborted) return;
-    found = found ? joined(found, one) : one;
-    useList.setState({ found, searching: found.next !== undefined });
-  } while (found.next !== undefined);
+    all = all ? joined(all, one) : one;
+    useList.setState({ found: { of: word, all } });
+  } while (all.next !== undefined);
 }
 
-/** Searches all sessions for what is typed. The rows of an earlier word stay until there are new ones. */
+/**
+ * Searches all sessions for what is typed. The rows of an earlier word stay until there are new
+ * ones, or until the search for this one failed.
+ */
 export function useSearch(): void {
-  const { client, tell } = useAround();
+  const { client } = useAround();
   const word = useList((s) => wordOf(s.word));
   useEffect(() => {
-    if (!word) {
-      useList.setState({ found: undefined, searching: false });
-      return;
-    }
+    useList.setState(word ? { failed: undefined } : { failed: undefined, found: undefined });
+    if (!word) return;
     const stop = new AbortController();
     const timer = setTimeout(() => {
-      useList.setState({ searching: true });
       searchAll(client, word, stop.signal).catch((error) => {
         if (stop.signal.aborted) return;
-        useList.setState({ searching: false });
-        tell({ text: notDone('search', error) });
+        useList.setState(({ found }) => ({
+          failed: { of: word, why: notDone('search', error) },
+          found: found?.of === word ? found : undefined,
+        }));
       });
     }, QUIET);
     return () => {
       clearTimeout(timer);
       stop.abort();
     };
-  }, [client, tell, word]);
+  }, [client, word]);
+}
+
+/** What is known of the word in the field, and what the rows show meanwhile. */
+export function useFound() {
+  const word = useList((s) => wordOf(s.word));
+  const found = useList((s) => s.found);
+  const failed = useList((s) => s.failed);
+  const answer = word && found?.of === word ? found.all : undefined;
+  const why = word && failed?.of === word ? failed.why : undefined;
+  return {
+    word,
+    /** The answer for this word, also when only a part of the sessions is searched yet. */
+    answer,
+    /** Why the search did not come to its end. */
+    why,
+    isRunning: word !== '' && !why && (!answer || answer.next !== undefined),
+    /** What the rows show: this answer, or the one for the word before. */
+    shown: word ? found : undefined,
+  };
 }
 
 function Field({ value, type }: { value: string; type(text: string): void }) {
@@ -73,18 +94,33 @@ function Field({ value, type }: { value: string; type(text: string): void }) {
   );
 }
 
-/** The search over the list, in the bar of its page. Enter opens the first session. */
+/**
+ * The search over the list, in the bar of its page. Enter opens the first session that was found. When
+ * the answer is not there yet, it does so with the answer, as long as the keyboard stays here.
+ */
 export function Find() {
-  const word = useList((s) => s.word);
+  const typed = useList((s) => s.word);
+  const { word, answer, isRunning } = useFound();
+  const [entered, setEntered] = useState<string>();
+  const isThere = word === '' || (answer !== undefined && answer.hits.length > 0);
+  useEffect(() => {
+    if (entered === undefined) return;
+    if (entered === word) {
+      if (isThere) document.querySelector<HTMLElement>('.sp-list .sp-row a')?.click();
+      else if (isRunning) return;
+    }
+    setEntered(undefined);
+  }, [entered, word, isThere, isRunning]);
   return (
     <search className="sp-find">
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          document.querySelector<HTMLElement>('.sp-list .sp-row a')?.click();
+          setEntered(word);
         }}
+        onBlur={() => setEntered(undefined)}
       >
-        <Field value={word} type={(text) => useList.setState({ word: text })} />
+        <Field value={typed} type={(text) => useList.setState({ word: text })} />
       </form>
     </search>
   );

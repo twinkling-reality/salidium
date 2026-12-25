@@ -782,8 +782,42 @@ describe('the search in all sessions', () => {
     await page.until(() => page.html().includes('<mark>'));
     expect(page.daemon.asked.filter((one) => one.includes('find'))).toEqual(['GET find?q=cent']);
     await type('euro');
-    // The rows of the word before stay until there are new ones.
-    expect(textOf(page.html())).toContain(say.found(answers.cent as Found));
+    // The rows of the word before stay until there are new ones, and nobody takes them for its result.
+    expect(page.html()).toContain('<mark>cent</mark>');
+    expect(textOf(page.html())).not.toContain(say.found(answers.cent as Found));
+    expect(textOf(page.html())).toContain(say.searching(0, summaries.length));
     await page.until(() => textOf(page.html()).includes(say.found(answers.euro as Found)));
+  });
+
+  it('says that the search failed, over all sessions, as long as its word stands in the field', async () => {
+    const answers: Record<string, Found> = { cent: found([hit(passed.page.id)]) };
+    const page = await open(summaries, { find: (word) => answers[word] });
+    const why = say.notDone('search', 'error');
+    const rows = () => groupsOf(page.html()).flatMap(([, list]) => list).length;
+    const every = rows();
+    await type('euro');
+    expect(textOf(page.html())).toContain(say.searching(0, summaries.length));
+    await page.until(() => textOf(page.html()).includes(why));
+    expect(rows()).toBe(every);
+    await type('cent');
+    expect(textOf(page.html())).not.toContain(why);
+    await page.until(() => rows() === 1);
+    // What was found for the word before is no answer to this one.
+    await type('euro');
+    await page.until(() => textOf(page.html()).includes(why));
+    expect(rows()).toBe(every);
+    await type('');
+    expect(textOf(page.html())).not.toContain(why);
+  });
+
+  it('keeps what was found when the rest of the sessions could not be searched', async () => {
+    const first = found([hit(passed.page.id)], { of: 2, next: 'x' });
+    const page = await open(summaries, { find: (_, after) => (after ? undefined : first) });
+    await type('cent');
+    await page.until(() => textOf(page.html()).includes(say.notDone('search', 'error')));
+    const text = textOf(page.html());
+    expect(text).toContain(say.found(first));
+    expect(text).toContain(say.searching(2, summaries.length));
+    expect(page.html()).toContain('<mark>cent</mark>');
   });
 });
