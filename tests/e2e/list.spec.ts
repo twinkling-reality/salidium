@@ -198,7 +198,10 @@ test('a long project name takes two lines, and the frame of the keyboard keeps o
     const fits = await one.evaluate((box) => box.scrollWidth <= box.clientWidth);
     expect(fits).toBe(true);
   }
-  const lines = await plain?.locator('b').evaluate((name) => name.getClientRects().length);
+  // One line can have several boxes.
+  const lines = await plain
+    ?.locator('b')
+    .evaluate((name) => new Set(Array.from(name.getClientRects(), ({ top }) => top)).size);
   expect(lines).toBe(2);
   await page.keyboard.press('j');
   const [row, name] = [link(page, names[0] ?? ''), plain?.locator('b')];
