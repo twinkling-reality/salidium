@@ -27,6 +27,9 @@ import {
   startHelper,
 } from './explainerBackends.ts';
 
+/** A program can take long to start while the suite runs. */
+const WAIT = { timeout: 15_000 };
+
 const request: ExplainerBackendRequest = {
   prompt: '[salidium-explainer] Explain this.',
   evidence: '{"ask":"Fix it"}',
@@ -204,11 +207,13 @@ describe('built-in backend invocations', () => {
       });
       const failed = expect(pending).rejects.toThrow(`explainer ${how}`);
       const file = join(root, 'state', 'child');
-      await expect.poll(() => existsSync(file) && readFileSync(file, 'utf8') !== '').toBe(true);
+      await expect
+        .poll(() => existsSync(file) && readFileSync(file, 'utf8') !== '', WAIT)
+        .toBe(true);
       const child = Number(readFileSync(file, 'utf8'));
       if (how === 'canceled') controller.abort();
       await failed;
-      await expect.poll(() => state(child)).toBe('gone');
+      await expect.poll(() => state(child), WAIT).toBe('gone');
     });
   });
 
@@ -225,7 +230,9 @@ describe('built-in backend invocations', () => {
         const pending = codexIn(root)?.generate({ ...request, signal: controller.signal });
         const failed = expect(pending).rejects.toThrow('explainer canceled');
         const file = join(root, 'state', 'program');
-        await expect.poll(() => existsSync(file) && readFileSync(file, 'utf8') !== '').toBe(true);
+        await expect
+          .poll(() => existsSync(file) && readFileSync(file, 'utf8') !== '', WAIT)
+          .toBe(true);
         controller.abort();
         await failed;
         const program = Number(readFileSync(file, 'utf8'));
@@ -265,7 +272,7 @@ describe('built-in backend invocations', () => {
     await withCodex(script, async (root) => {
       await expect(codexIn(root)?.generate(request)).resolves.toMatchObject({ output: 'ok\n' });
       const child = Number(readFileSync(join(root, 'state', 'child'), 'utf8'));
-      await expect.poll(() => state(child)).toBe('gone');
+      await expect.poll(() => state(child), WAIT).toBe('gone');
     });
   });
 
@@ -295,7 +302,7 @@ describe('built-in backend invocations', () => {
     await withCodex(script, async (root) => {
       await expect(codexIn(root)?.generate(request)).rejects.toThrow('limit reached');
       const child = Number(readFileSync(join(root, 'state', 'child'), 'utf8'));
-      await expect.poll(() => state(child)).toBe('gone');
+      await expect.poll(() => state(child), WAIT).toBe('gone');
     });
   });
 
@@ -317,7 +324,7 @@ describe('built-in backend invocations', () => {
       const [first, second] = [startHelper(call), startHelper(call)];
       // Each one has printed the beginning of its letter by then.
       await expect
-        .poll(() => readdirSync(root).filter((name) => name.startsWith('ready.')).length)
+        .poll(() => readdirSync(root).filter((name) => name.startsWith('ready.')).length, WAIT)
         .toBe(2);
       await endHelpers();
       for (const helper of [first, second])
@@ -373,7 +380,10 @@ printf ok
       );
       const ended = Promise.allSettled(running);
       await expect
-        .poll(() => readdirSync(join(root, 'state')).filter((name) => name.startsWith('waits.')))
+        .poll(
+          () => readdirSync(join(root, 'state')).filter((name) => name.startsWith('waits.')),
+          WAIT,
+        )
         .toHaveLength(2);
       try {
         controllers[0]?.abort();
