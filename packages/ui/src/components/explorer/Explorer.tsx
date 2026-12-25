@@ -28,12 +28,17 @@ function NotLoaded() {
   );
 }
 
-const Frame = lazy(() =>
-  import('./ExplorerFrame.tsx').then(
-    (m) => ({ default: m.ExplorerFrame }),
-    () => ({ default: NotLoaded }),
-  ),
-);
+/** Its styles are a file of their own and come first. Whichever of the two is gone, it is caught here. */
+async function load() {
+  try {
+    const { ExplorerFrame } = await import('./ExplorerFrame.tsx');
+    return { default: ExplorerFrame };
+  } catch {
+    return { default: NotLoaded };
+  }
+}
+
+const Frame = lazy(load);
 
 /** The Explorer. It is loaded when somebody opens it. */
 export function Explorer({ now }: { now: number }) {

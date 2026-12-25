@@ -40,6 +40,23 @@ test('More leads into the Explorer, and Back leads to the sessions again', async
   await expect(more).toBeFocused();
 });
 
+for (const gone of ['program', 'styles'] as const)
+  test(`an Explorer whose ${gone} an update took away says how it comes back`, async ({
+    page,
+    daemon,
+  }) => {
+    // A new version gives this file another name. A page that stayed open asks for the old one.
+    const file = gone === 'program' ? /\/ExplorerFrame-[^/]*\.js$/ : /\/ExplorerFrame-[^/]*\.css$/;
+    await page.route(file, (route) => route.fulfill({ status: 404, body: '' }));
+    await openAddress(page, `${daemon.url}/#/explore?token=${daemon.token}`);
+    const reload = page.getByRole('button', { name: LABELS.reload, exact: true });
+    await expect(reload).toBeVisible();
+    await expect(page.getByRole('link', { name: LABELS.sessions, exact: true })).toBeVisible();
+    await page.unroute(file);
+    await reload.click();
+    await expect(explorer(page)).toBeVisible();
+  });
+
 test('the list of the Explorer leads to a session and to all of them', async ({ page, daemon }) => {
   await openExplorer(page, daemon);
   await list(page).getByTestId('nav-sessions-btn').click();
