@@ -1,0 +1,154 @@
+import { copiedForAgent, copiedRecord, LABELS } from '@salidium/core/facts';
+import type { SessionPage } from '@salidium/protocol';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { copyText } from '../../lib/copy.ts';
+import { downloadSessionExport } from '../../lib/sessionExport.ts';
+import { SETTINGS_KEY } from '../../lib/shortcuts.ts';
+import { useAppStore } from '../../store/appStore.ts';
+import { DOCS, useDismiss } from '../Controls.tsx';
+import { DeleteSessionDialog } from '../DeleteSessionDialog.tsx';
+import { ByHand, notDone, say, useAround, useEscape } from './parts.tsx';
+
+const isDark = (theme: string) =>
+  theme === 'dark' ||
+  (theme !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+
+/** What is needed now and then. Without a page it holds what works in the whole program. */
+export function More({
+  id,
+  page,
+  title,
+  leave,
+}: {
+  id?: string;
+  page?: SessionPage;
+  title?: string;
+  /** Goes on to another session, once this one is deleted. */
+  leave?: () => void;
+}) {
+  const { client, tell } = useAround();
+  const api = useAppStore((s) => s.api);
+  const paired = useAppStore((s) => s.authRealm === 'companion-readonly');
+  const theme = useAppStore((s) => s.theme);
+  const setTheme = useAppStore((s) => s.setTheme);
+  const keys = useAppStore((s) => s.singleKeyShortcuts);
+  const setKeys = useAppStore((s) => s.setSingleKeyShortcuts);
+  const toggleList = useAppStore((s) => s.toggleSidebar);
+  const toggleSettings = useAppStore((s) => s.toggleSettings);
+  const openPanel = useAppStore((s) => s.openPanel);
+  const openRaw = useAppStore((s) => s.openRaw);
+  const entries = useAppStore((s) => (id ? s.sessions[id]?.latestSeq : undefined));
+
+  const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [byHand, setByHand] = useState<string>();
+  const [deleting, setDeleting] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const root = useDismiss(
+    open,
+    useCallback(() => setOpen(false), []),
+  );
+  useEscape(byHand !== undefined, () => {
+    setByHand(undefined);
+    button.current?.focus();
+  });
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 2_000);
+    return () => clearTimeout(timer);
+  }, [copied]);
+
+  const deleted = deleting && entries === undefined;
+  useEffect(() => {
+    if (deleted) leave?.();
+  }, [deleted, leave]);
+
+  const copy = async (text: string) => {
+    const done = (await copyText(text)) === 'copied';
+    setCopied(done);
+    setByHand(done ? undefined : text);
+  };
+  const copyForAgent = async (of: SessionPage) => {
+    const last = of.turns.at(-1);
+    const turns = last ? [await client.whole(of.id, last)] : [];
+    await copy(copiedForAgent(say, { ...of, turns }));
+  };
+  const save = async (of: SessionPage) => {
+    const { id, program, cwd, model } = of;
+    downloadSessionExport(
+      { id, provider: program, title: title ?? cwd, cwd, ...(model ? { model } : {}) },
+      await client.view(id),
+    );
+  };
+  const newestRecord = async (session: string, seq: number) => {
+    const [newest] = (await api?.events(session, seq - 1, seq, 1)) ?? [];
+    if (newest) openRaw(session, newest.id);
+  };
+  const item = (label: ReactNode, run: () => unknown, className = '') => (
+    <button
+      type="button"
+      role="menuitem"
+      className={className || undefined}
+      onClick={() => {
+        setOpen(false);
+        void Promise.resolve(run()).catch((error) => tell({ text: notDone('part', error) }));
+      }}
+    >
+      {label}
+    </button>
+  );
+  return (
+    <div className="sp-more-of" ref={root}>
+      <button
+        ref={button}
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((was) => !was)}
+      >
+        <span aria-live="polite">{copied ? LABELS.copied : LABELS.more}</span>
+      </button>
+      {open && (
+        <div className="sp-menu pop-panel" role="menu" aria-label={LABELS.more}>
+          {page && (
+            <>
+              {page.files.sum.files > 0 && item(LABELS.map, () => openPanel('where'))}
+              {item(LABELS.copyForAgent, () => copyForAgent(page))}
+              {item(LABELS.copyRecord, () => copy(copiedRecord(say, page)))}
+              {entries !== undefined && item(LABELS.raw, () => newestRecord(page.id, entries))}
+              {item(LABELS.save, () => save(page))}
+              <hr />
+            </>
+          )}
+          {item(LABELS.light, () => setTheme(isDark(theme) ? 'light' : 'dark'))}
+          {id && item(LABELS.list, toggleList, 'sp-wide-only')}
+          {item(LABELS.keys, () => setKeys(!keys))}
+          {item(
+            <>
+              {LABELS.settings} <kbd>{SETTINGS_KEY}</kbd>
+            </>,
+            () => toggleSettings(),
+          )}
+          <a role="menuitem" href={DOCS} target="_blank" rel="noreferrer">
+            {LABELS.documentation}
+          </a>
+          {page && !paired && (
+            <>
+              <hr />
+              {item(LABELS.delete, () => setDeleting(true))}
+            </>
+          )}
+        </div>
+      )}
+      {byHand !== undefined && <ByHand text={byHand} />}
+      {id && (
+        <DeleteSessionDialog
+          open={deleting}
+          onClose={() => setDeleting(false)}
+          sessionId={id}
+          openerRef={button}
+        />
+      )}
+    </div>
+  );
+}

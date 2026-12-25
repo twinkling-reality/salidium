@@ -1,33 +1,377 @@
-import type { SessionPage as Page } from '@salidium/protocol';
-import { useEffect, useState } from 'react';
+import { blocks, inOneLine, LABELS, type NotDone, near } from '@salidium/core/facts';
+import type { SessionPage as Page, PageTurn, SessionSummary } from '@salidium/protocol';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import '../../styles/page.css';
+import { usePageMemory } from '../../lib/pageMemory.ts';
+import { usePublishedHeight } from '../../lib/usePublishedHeight.ts';
+import { useAppStore } from '../../store/appStore.ts';
+import { Loading } from '../Loading.tsx';
+import { SessionError } from '../SessionError.tsx';
 import { SessionsBeside } from '../sessions/SessionsPage.tsx';
+import { WhereItSitsPanel } from '../WhereItSitsPanel.tsx';
+import { Parts, type Read, read, startOf, Titles, Told } from './Answer.tsx';
+import { Ask } from './Ask.tsx';
+import { Bar } from './Bar.tsx';
 import { Below } from './Below.tsx';
-import { useAround } from './parts.tsx';
+import { Facts } from './Facts.tsx';
+import { More } from './More.tsx';
+import {
+  Absent,
+  keyed,
+  Left,
+  notDone,
+  OfSession,
+  Printed,
+  Soft,
+  say,
+  useAround,
+  Who,
+} from './parts.tsx';
+import { namesOne, Passage, Quoted, Quoting, quotesOf, written } from './Quoted.tsx';
+import { Request } from './Request.tsx';
+import { useNeighbours } from './useNeighbours.ts';
+import { KEYS, usePageKeys } from './usePageKeys.ts';
+import { atNow, useSessionPage } from './useSessionPage.ts';
+
+const folderName = ({ repoRoot, cwd }: SessionSummary) =>
+  (repoRoot ?? cwd).split('/').filter(Boolean).at(-1) ?? cwd;
+
+/** What stands in the bar, over the page and in the tab of the browser. */
+function headOf(page: Page | undefined, summary: SessionSummary | undefined) {
+  if (page) {
+    const name = page.name ?? page.first;
+    return { project: page.project, name: name ? near(name, page) : say.noRequest(undefined) };
+  }
+  const name = summary?.row?.name ?? summary?.row?.first ?? summary?.title;
+  return summary && name ? { project: folderName(summary), name: inOneLine(name) } : undefined;
+}
+
+/** The agent waits for the person. It stands over everything else. */
+function Waiting({ page }: { page: Page }) {
+  const { waits } = page;
+  if (!waits) return null;
+  return (
+    <div className="sp-now">
+      <Who title>{say.waits(page)}</Who>
+      {waits.words && (
+        <Passage>
+          <p className="sp-request" {...written(waits.words)}>
+            <Quoted text={waits.words} />
+          </p>
+        </Passage>
+      )}
+      {waits.command && <Printed className="sp-piece" text={near(waits.command, page)} />}
+      {waits.more !== undefined && <p className="sp-note">{say.andMore(waits.more, 'question')}</p>}
+      <p className="sp-note">{say.there(page)}</p>
+    </div>
+  );
+}
+
+/** Whether the agent is at work, or how the request ended without an answer. */
+function Status({ page, turn }: { page: Page; turn: PageTurn }) {
+  const works = say.works(page);
+  if (works) return <Who title>{works}</Who>;
+  const { end } = turn;
+  if (!end || page.state === 'waits') return null;
+  return (
+    <>
+      <Who title>{say.silent(turn)}</Who>
+      <p className="sp-note">{say.ended(page, turn)}</p>
+      {end.error && <Printed className="sp-piece" text={near(end.error, page)} />}
+    </>
+  );
+}
+
+/** The beginning of the answer, or the last words of the agent while there is none. */
+function Start({ page, turn, answer }: { page: Page; turn: PageTurn; answer?: Read }) {
+  const words = turn.answer ?? turn.spoke;
+  return (
+    <div className="sp-start" lang={words && written(words.text).lang}>
+      <Status page={page} turn={turn} />
+      {turn.answer && answer && (
+        <>
+          <Who title>{say.answered(turn)}</Who>
+          <Titles of={answer} text={turn.answer.text} />
+          <Parts of={answer} to={startOf(answer)} named />
+        </>
+      )}
+      {!turn.answer && turn.spoke && (
+        <>
+          <Who title>{say.spoke(turn)}</Who>
+          <Told words={turn.spoke} page={page} />
+        </>
+      )}
+    </div>
+  );
+}
+
+/** The rest of the answer, and what the agent added to it later. */
+function Rest({
+  page,
+  turn,
+  answer,
+  load,
+}: {
+  page: Page;
+  turn: PageTurn;
+  answer?: Read;
+  load: () => void;
+}) {
+  const from = answer ? startOf(answer) : 0;
+  const goesOn = answer && say.goesOn(answer.parts.length - from);
+  const left = [turn.answer ?? turn.spoke, ...turn.later].find((one) => one?.left);
+  const less = turn.less?.later;
+  if (!goesOn && !turn.later.length && !left && !less) return null;
+  return (
+    <div className="sp-rest" lang={turn.answer && written(turn.answer.text).lang}>
+      {answer && goesOn && (
+        <>
+          <p className="sp-who sp-goes">{goesOn}</p>
+          <Parts of={answer} from={from} named />
+        </>
+      )}
+      {keyed(turn.later, (one) => one.at).map(([key, one]) => (
+        <div className="sp-added" key={key}>
+          <Who>{say.addedLater(turn, one)}</Who>
+          <Told words={one} page={page} />
+        </div>
+      ))}
+      <Absent n={less} what="message" />
+      <Left words={left} load={load} />
+    </div>
+  );
+}
+
+/** What the page is, until the person has read it once. */
+function Help({ names }: { names: boolean }) {
+  const { helpClosed, closeHelp } = usePageMemory();
+  if (helpClosed) return null;
+  return (
+    <p className="sp-help">
+      {say.help(names).join(' ')}{' '}
+      <button type="button" className="sp-press" onClick={closeHelp}>
+        {LABELS.close}
+      </button>
+    </p>
+  );
+}
+
+/** The last request. Once somebody asked for its whole texts, they come again with each new page. */
+function useLastTurn(page: Page): [turn: PageTurn | undefined, load: () => void] {
+  const { client, tell } = useAround();
+  const [wanted, setWanted] = useState(false);
+  const [whole, setWhole] = useState<PageTurn>();
+  const last = page.turns.at(-1);
+  const { id, version } = page;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new version may hold new words.
+  useEffect(() => {
+    if (!wanted || !last) return;
+    let late = false;
+    client.turn(id, last.id).then(
+      (turn) => {
+        if (!late) setWhole(turn);
+      },
+      (error) => {
+        if (late) return;
+        tell({ text: notDone('part', error) });
+        // What did not come can be asked for again.
+        setWhole(undefined);
+        setWanted(false);
+      },
+    );
+    return () => {
+      late = true;
+    };
+  }, [client, tell, wanted, id, last?.id, version]);
+  const turn = whole && whole.id === last?.id ? { ...whole, end: last.end } : last;
+  return [turn, useCallback(() => setWanted(true), [])];
+}
+
+function Body({ page, now, again }: { page: Page; now: number; again: () => void }) {
+  const side = usePublishedHeight('--sp-side');
+  const [turn, load] = useLastTurn(page);
+  const answer = useMemo(() => turn?.answer && read(turn.answer, page), [turn, page]);
+  const quotes = useMemo(() => quotesOf(page), [page]);
+  const names = useMemo(
+    () =>
+      page.turns.some((one) =>
+        [one.asked, ...one.added, one.answer, ...one.later, one.spoke].some(
+          (words) => words && blocks(words).some((b) => 'text' in b && namesOne(quotes, b.text)),
+        ),
+      ),
+    [page, quotes],
+  );
+  if (!turn) return null;
+  return (
+    <Quoting value={quotes}>
+      <div className="sp-top">
+        <Waiting page={page} />
+        <Request page={page} turn={turn} load={load} key={turn.id} />
+        <Ask page={page} again={again} />
+      </div>
+      <Start page={page} turn={turn} answer={answer} />
+      <div className="sp-side" ref={side}>
+        <Facts page={page} />
+        <Help names={names} />
+      </div>
+      <Rest page={page} turn={turn} answer={answer} load={load} />
+      <div className="sp-below">
+        <Below page={page} now={now} />
+      </div>
+    </Quoting>
+  );
+}
+
+function Keys({ paired }: { paired: boolean }) {
+  const on = useAppStore((s) => s.singleKeyShortcuts);
+  if (!on) return null;
+  return (
+    <p className="sp-keys">
+      {KEYS.filter(([, what]) => !paired || what !== LABELS.keyAway).map(
+        ([keys, what]): ReactNode => (
+          <span key={keys}>
+            {keys.split(' ').map((key) => (
+              <kbd key={key}>{key}</kbd>
+            ))}{' '}
+            {what}
+          </span>
+        ),
+      )}
+    </p>
+  );
+}
 
 /** The page of one session. */
 export function SessionPage({ id, now }: { id: string; now: number }) {
-  const { client } = useAround();
-  const [page, setPage] = useState<Page>();
+  const { client, to, tell } = useAround();
+  const main = useRef<HTMLElement>(null);
+  const { page: recorded, fresh, error, show, again } = useSessionPage(id, main);
+  const page = useMemo(() => recorded && atNow(recorded, now), [recorded, now]);
+  const summary = useAppStore((s) => s.sessions[id]);
+  const paired = useAppStore((s) => s.authRealm === 'companion-readonly');
+  const toggleList = useAppStore((s) => s.toggleSidebar);
+  const { next, previous } = useNeighbours(id);
+  /** Once this session is deleted it has no neighbours any more. */
+  const after = useRef(next);
+  if (next) after.current = next;
+  const head = headOf(page, summary);
+  const title = head && `${head.project}: ${head.name}`;
+  const away = summary?.away ?? page?.away;
+  const isGone = error?.kind === 'not-found' || error?.kind === 'deleted';
+  /** A paired device changes nothing, and what is gone cannot be put away. */
+  const canPutAway = !paired && !isGone;
+
+  // Settings and the raw record work on the session that is open.
+  const select = useAppStore((s) => s.select);
+  useEffect(() => select(id), [select, id]);
+  // The keyboard scrolls the page from the start, and a reader of the screen begins at its title.
+  useEffect(() => main.current?.focus({ preventScroll: true }), []);
+  const tab = head && `${head.name} · ${head.project}`;
   useEffect(() => {
-    const asked = new AbortController();
-    client.page(id, undefined, asked.signal).then(setPage, () => undefined);
-    return () => asked.abort();
-  }, [client, id]);
+    if (!tab) return;
+    document.title = tab;
+    return () => {
+      document.title = 'Salidium';
+    };
+  }, [tab]);
+
+  const goTo = (one: SessionSummary | undefined) => {
+    window.location.hash = to(one?.id);
+  };
+  const failed = (what: NotDone) => (error: unknown) => tell({ text: notDone(what, error) });
+  const putAway = async () => {
+    if (!canPutAway) return;
+    await client.putAway(id, !away);
+    if (away) return;
+    if (next) goTo(next);
+    tell({
+      text: say.putAway((head?.name ?? '').replace(/\.$/, '')),
+      act: {
+        label: LABELS.takeBack,
+        run: () => void client.putAway(id, false).catch(failed('restore')),
+      },
+    });
+  };
+  const press = () => void putAway().catch(failed(away ? 'restore' : 'archive'));
+  usePageKeys(main, {
+    step: (by) => {
+      const one = by === 1 ? next : previous;
+      if (one) goTo(one);
+    },
+    // Where there is no room for the list beside the page, it has a page of its own.
+    list: () => (window.matchMedia('(min-width: 1100px)').matches ? toggleList() : goTo(undefined)),
+    putAway: press,
+    find: () => {
+      const field = document.querySelector<HTMLElement>('.sp-beside input[type="search"]');
+      if (field?.offsetParent) field.focus();
+      else goTo(undefined);
+    },
+  });
   return (
-    <div className="sp">
-      <div className="sp-frame">
-        <SessionsBeside current={id} now={now} />
-        <main className="sp-main session-content" tabIndex={-1}>
-          {page && (
-            <>
-              <h1>{page.name ?? page.first}</h1>
-              {page.turns.at(-1)?.asked && <p>{page.turns.at(-1)?.asked?.text}</p>}
-              <Below page={page} now={now} />
-            </>
+    <OfSession value={id}>
+      <div className="sp">
+        <button
+          type="button"
+          className="sp-skip"
+          onClick={() => main.current?.focus({ preventScroll: true })}
+        >
+          {LABELS.skip}
+        </button>
+        <Bar title={title} outdated={error?.kind === 'format'}>
+          <More id={id} page={page} title={head?.name} leave={() => goTo(after.current)} />
+          {canPutAway && (
+            <button type="button" onClick={press}>
+              {away ? LABELS.takeBack : LABELS.putAway}
+            </button>
           )}
-        </main>
+          {next && (
+            <a href={to(next.id)} className="sp-next">
+              {LABELS.next}
+              {next.title && (
+                <span {...written(next.title)}>
+                  : <Soft text={next.title} />
+                </span>
+              )}
+            </a>
+          )}
+        </Bar>
+        <div className="sp-frame">
+          <SessionsBeside current={id} now={now} />
+          <main className="sp-main sp-session session-content" tabIndex={-1} ref={main}>
+            <h1 className="sr-only">{title}</h1>
+            {fresh && (
+              <button type="button" className="sp-btn sp-fresh" onClick={show}>
+                {say.asksNow(fresh.turns.at(-1)?.at ?? fresh.last ?? '')}
+              </button>
+            )}
+            {page ? (
+              <Body page={page} now={now} again={again} />
+            ) : error?.kind === 'deleted' ? (
+              <div className="sp-top">
+                <p className="sp-request">{say.deleted()}</p>
+              </div>
+            ) : error && error.kind !== 'format' ? (
+              <SessionError
+                error={{ message: error.message, kind: error.kind }}
+                onRetry={again}
+                onBack={() => goTo(undefined)}
+              />
+            ) : (
+              <div className="sp-top">
+                {head && <p className="sp-request">{head.name}</p>}
+                {!error && <Loading label={LABELS.loading} />}
+              </div>
+            )}
+            {page && <Keys paired={paired} />}
+          </main>
+        </div>
+        {page && (
+          <WhereItSitsPanel
+            sessionId={id}
+            changedKey={`${page.files.sum.files} ${page.files.sum.added} ${page.files.sum.removed}`}
+          />
+        )}
       </div>
-    </div>
+    </OfSession>
   );
 }
