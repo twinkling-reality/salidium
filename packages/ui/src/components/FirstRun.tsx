@@ -1,3 +1,4 @@
+import { LABELS } from '@salidium/core/facts';
 import { useEffect, useRef, useState } from 'react';
 import { buildSetupAgentPrompt } from '../lib/agentPrompts.ts';
 import { copyText } from '../lib/copy.ts';
@@ -6,6 +7,7 @@ import { SETTINGS_KEY } from '../lib/shortcuts.ts';
 import { usePublishedHeight } from '../lib/usePublishedHeight.ts';
 import { useAppStore } from '../store/appStore.ts';
 import { DOCS, ThemeToggle, ToolButton } from './Controls.tsx';
+import { openExplorer } from './explorer/place.ts';
 import { Icon } from './Icon.tsx';
 import { TopbarStatusPills } from './TopbarStatusPills.tsx';
 
@@ -29,6 +31,12 @@ export function FirstRun() {
           <TopbarStatusPills />
           {authRealm !== 'companion-readonly' && (
             <>
+              <ToolButton
+                icon="map"
+                label={LABELS.explorer}
+                title={LABELS.explorer}
+                onClick={openExplorer}
+              />
               <ToolButton
                 icon="stats"
                 label="Models & Usage"
