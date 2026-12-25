@@ -1,8 +1,18 @@
 import { TriadStatusSchema } from '@salidium/protocol';
+import { act } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
-import { LedgerSection, perDayLabel, ToolsSection } from './IngestStorage.tsx';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { useAppStore } from '../store/appStore.ts';
+import { mountWithMiniDom } from '../testing/miniDom.ts';
+import { AgentRow, LedgerSection, perDayLabel, ToolsSection } from './IngestStorage.tsx';
 import { DeletionWords, writeLogNote } from './StorageComposition.tsx';
+
+const untouched = useAppStore.getState();
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  useAppStore.setState(untouched, true);
+});
 
 const textOf = (html: string) =>
   html
@@ -139,5 +149,22 @@ describe('two sizes for one store', () => {
     expect(writeLogNote({ totalBytes: mb, walBytes: mb / 2 }, 2 * mb)).toBeUndefined();
     expect(writeLogNote({ totalBytes: null, walBytes: null }, mb)).toBeUndefined();
     expect(writeLogNote(undefined, mb)).toBeUndefined();
+  });
+});
+
+describe('an agent in Settings', () => {
+  it('is disconnected by a second press, not by a double click', async () => {
+    const disconnectHooks = vi.fn();
+    useAppStore.setState({ disconnectHooks });
+    const agent = { id: 'claude-code', displayName: 'Claude Code', hookStatus: 'configured' };
+    const page = await mountWithMiniDom(<AgentRow agent={agent as never} />);
+    const click = (name: string, detail: number) =>
+      act(async () => page.findButtonByText(`${name} Claude Code`)?.dispatchClick(detail));
+    await click('Disconnect', 1);
+    await click('Confirm disconnect?', 2);
+    expect(disconnectHooks).not.toHaveBeenCalled();
+    await click('Confirm disconnect?', 1);
+    expect(disconnectHooks).toHaveBeenCalledExactlyOnceWith('claude-code');
+    await page.unmount();
   });
 });

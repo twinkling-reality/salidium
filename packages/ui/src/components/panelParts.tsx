@@ -47,7 +47,15 @@ export function between(from: string | null, to: string | null): string {
   return !to || say.moment(last) === start ? `from ${start}` : `from ${start} to ${end}`;
 }
 
-/** A press. One that cannot act just now keeps the keyboard, so it only says that it is off. */
+/** Enter that is held presses again and again, which would undo what it did first. */
+const onlyOnce = (event: KeyboardEvent<HTMLElement>) => {
+  if (event.repeat && event.key === 'Enter') event.preventDefault();
+};
+
+/**
+ * A press. One that cannot act just now keeps the keyboard, so it only says that it is off. A double
+ * click counts as one, since after the first another question or another word may stand there.
+ */
 export function Press({
   off,
   first,
@@ -70,8 +78,9 @@ export function Press({
       className={className}
       aria-disabled={off || undefined}
       data-first={first}
-      onClick={() => {
-        if (!off) act();
+      onKeyDown={onlyOnce}
+      onClick={(event) => {
+        if (!off && event.detail < 2) act();
       }}
       onBlur={onBlur}
     >
@@ -212,6 +221,7 @@ export function Switch({
         aria-checked={on}
         aria-disabled={off || undefined}
         data-testid={testId}
+        onKeyDown={onlyOnce}
         onClick={() => {
           if (!off) set(!on);
         }}

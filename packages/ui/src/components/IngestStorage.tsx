@@ -271,7 +271,7 @@ function Maintenance({ at }: { at: NonNullable<Health['maintenance']> }) {
 }
 
 /** An agent, whether it is connected, and the presses that change this. */
-function AgentRow({ agent }: { agent: Agent }) {
+export function AgentRow({ agent }: { agent: Agent }) {
   const connect = useAppStore((state) => state.connectHooks);
   const disconnect = useAppStore((state) => state.disconnectHooks);
   const isBusy = useAppStore((state) => state.operationsPending !== undefined);
