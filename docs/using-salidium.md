@@ -347,9 +347,14 @@ The sessions leave every list at once. What they recorded is then erased in smal
 Salidium goes on recording, so a deletion needs only a little free disk, and the command and the
 storage panel say that it is done when nothing is left. If Salidium is stopped in the middle, it goes
 on at its next start. A command that was stopped in the middle can also be given again, and then says
-that it erased the rest. A store that was larger than 2 GB when it was upgraded from version 0.9.0 or earlier can keep fragments of
-old text inside the file, as SQLite moves rows between pages; `salidium storage compact` writes the
-file anew and is the step that leaves none.
+that it erased the rest.
+
+After an upgrade from version 0.9.0 or earlier, fragments of old text can stay inside the store file,
+as SQLite moves rows between pages. So once nothing was recorded for 30 seconds, Salidium writes the
+file anew. That needs free disk for two more copies of it, and for some seconds the page does not
+answer; what the agents do in that time is read afterwards. A store larger than 2 GB, or one on a disk
+without that room, is left as it is: `salidium storage compact` writes it anew when you choose, and is
+then the step that leaves none.
 
 When a new version recognizes more kinds of secrets, the daemon goes through the stored history once
 in the background and applies the new rules to it. Only the text changes: every event keeps its id,
