@@ -27,6 +27,8 @@ interface Edit {
   text?: string;
   /** One text of a script among others, which can also be a part of a file name or a command. */
   inScript?: true;
+  /** What a command puts there that is known to write, so it is one in any text. */
+  sure?: true;
 }
 
 /** A part of a word that may hold a command of its own: in quotes, `$(...)` or backquotes. */
@@ -44,6 +46,8 @@ interface Word {
   /** Its quotes do more than hold one text, so a place in `text` is not one in the command. */
   joined: boolean;
   inner: Inner[];
+  /** The commands in it, also those inside double quotes. */
+  runs: Array<{ from: number; to: number }>;
 }
 
 interface Given extends Edit {
@@ -164,7 +168,15 @@ function read(command: string): Reading {
   };
 
   const wordAt = (from: number): Word => {
-    const word: Word = { text: '', from, to: from, quoted: false, joined: false, inner: [] };
+    const word: Word = {
+      text: '',
+      from,
+      to: from,
+      quoted: false,
+      joined: false,
+      inner: [],
+      runs: [],
+    };
     let i = from;
     while (i < command.length) {
       const plain = at(PLAIN, command, i)?.[0];
@@ -211,6 +223,14 @@ function read(command: string): Reading {
       if (char === '"') {
         const end = closing(i);
         word.inner.push({ from: i + 1, to: end, kind: '"' });
+        for (let k = i + 1; k < end; k++) {
+          if (command[k] === '\\') k++;
+          else if (command[k] === '`' || (command[k] === '$' && command[k + 1] === '(')) {
+            const from = command[k] === '`' ? k : k + 1;
+            k = closing(from);
+            word.runs.push({ from: from + 1, to: Math.min(k, end) });
+          }
+        }
         word.text += command.slice(i + 1, end).replace(/\\(["\\$`])/g, '$1');
         word.quoted = true;
         i = end + 1;
@@ -220,6 +240,7 @@ function read(command: string): Reading {
       if (bracket >= 0) {
         const end = closing(bracket);
         word.inner.push({ from: bracket + 1, to: end, kind: '(' });
+        word.runs.push({ from: bracket + 1, to: end });
         word.text += command.slice(i, end + 1);
         i = end + 1;
         continue;
@@ -363,6 +384,8 @@ const ONLY_DELETES = /^(?:[\d$,]*|\/[^/=]*\/)[dpq]$/;
 const FILE_WRITERS = new Set(['tee', 'ed', 'ex', 'vi', 'vim', 'nvim', 'patch', 'dd', 'install']);
 /** Programs whose words are the names of files, apart from their options. */
 const OF_FILES_ONLY = /^(?:tee|patch|install|cp|mv|rm|ln|cat|head|tail|touch|mkdir|cd|ls)$/;
+/** Programs whose words say what they print. */
+const PRINTS_ITS_TEXT = /^(?:jq|g?awk|(?:ba|z|da|k)?sh|python[\d.]*|node|ruby|perl|php)$/;
 const COPIES = new Set(['mv', 'cp', 'install', 'scp', 'rsync']);
 
 interface Call {
@@ -409,15 +432,15 @@ function writesNamed(call: Call, isTarget: (name: string) => boolean): boolean {
 /** The words of a call that may hold what goes into the file. */
 function textsOf(command: string, call: Call | undefined, stage: Stage, mark: string): Edit[] {
   const out: Edit[] = [];
-  const add = ({ from, to }: Word) => out.push({ from, to, text: mark });
+  const add = ({ from, to }: Word, sure?: true) => out.push({ from, to, text: mark, sure });
   if (call && WRITERS.has(call.executable))
     for (const { from, to } of call.args) {
       const last = out.at(-1);
       if (last && command.slice(last.to, from).trim() === '') last.to = to;
-      else out.push({ from, to });
+      else out.push({ from, to, sure: true });
     }
   else if (call && editsInPlace(call)) {
-    for (const script of editScripts(call)) if (!ONLY_DELETES.test(script.text)) add(script);
+    for (const script of editScripts(call)) if (!ONLY_DELETES.test(script.text)) add(script, true);
   } else if (!call || !OF_FILES_ONLY.test(call.executable))
     for (const word of stage.words)
       if (
@@ -426,7 +449,7 @@ function textsOf(command: string, call: Call | undefined, stage: Stage, mark: st
         !isSensitiveShellWord(word.text) &&
         !namesFiles(word.text)
       )
-        add(word);
+        add(word, PRINTS_ITS_TEXT.test(call?.executable ?? '') || undefined);
   return out;
 }
 
@@ -466,7 +489,7 @@ function ownTexts(command: string, pipelines: Pipelines): Edit[] {
   const bodies = new Set<number>();
   let seen = 0;
   const textOf = (stage: Stage, call: Call | undefined): Edit[] => [
-    ...stage.given.map(({ from, to, text = mark }) => ({ from, to, text })),
+    ...stage.given.map(({ from, to, text = mark }): Edit => ({ from, to, text, sure: true })),
     ...(isIn(stage) || WRITERS.has(call?.executable ?? '')
       ? textsOf(command, call, stage, mark)
       : []),
@@ -493,7 +516,7 @@ function ownTexts(command: string, pipelines: Pipelines): Edit[] {
   }
   if (used.size + feeds.size === 0) return out;
 
-  const add = (from: number, to: number) => out.push({ from, to, text: mark });
+  const add = (from: number, to: number) => out.push({ from, to, text: mark, sure: true });
   for (const [k, stage] of stages.entries()) {
     const { executable = '', args = [] } = calls[k] ?? {};
     const isRead = ({ text }: Word) => used.has(text);
@@ -516,6 +539,44 @@ function ownTexts(command: string, pipelines: Pipelines): Edit[] {
     if (feeds.has(stage.line)) out.push(...textOf(stage, calls[k]));
   return out;
 }
+
+/** What becomes of a text that a command is given. */
+type Reader =
+  /** A shell runs it. */
+  | 'shell'
+  /** Python, Node or the like does. */
+  | 'script'
+  /** Nobody knows, or it is a file with commands among other text, as a Makefile. */
+  | 'commands'
+  /** It is only a text. */
+  | 'nothing';
+
+const RUNS_SHELL =
+  /^(?:(?:ba|z|da|k|mk|a|c|tc|fi)?sh|ssh|autossh|su|eval|crontab|at|batch|xargs|parallel|watch|tmux|screen)$/;
+/** Programs that hand on what they are given. */
+const PASSES_ON = /^(?:cat|tee|echo|printf|print|envsubst|g?sed)$/;
+const OF_DATA =
+  /^(?:git|gh|glab|hub|psql|mysql|mariadb|sqlite3|mongosh|redis-cli|jq|yq|curl|wget|[efgz]?grep|rg|g?awk|pbcopy|mail|sendmail|diff|sort|uniq|wc|head|tail|cut|tr)$/;
+const SHELL_FILE =
+  /\.(?:sh|bash|zsh|ksh|fish|command|bats)$|(?:^|\/)\.(?:bash|zsh|sh)?(?:rc|_?profile|env|login|_aliases)$|(?:^|\/)(?:\.husky|hooks)\/[\w-]+$/;
+const FILE_OF_COMMANDS =
+  /(?:^|\/)(?:[\w-]+|[\w-]*(?:Docker|Container|Make|Just|Jenkins|Vagrant|Proc)file[\w.-]*)$|\.(?:ya?ml|mk|dockerfile)$/i;
+const SHELL_HEAD = /^#!.*\b(?:ba|z|da|k)?sh\b/;
+
+/** Who reads the text that a file of one of these names is given. */
+function readerOfFile(names: string[], text: string): Reader {
+  if (text.startsWith('#!')) return SHELL_HEAD.test(text) ? 'shell' : 'nothing';
+  if (names.some((name) => SHELL_FILE.test(name))) return 'shell';
+  return names.some((name) => FILE_OF_COMMANDS.test(name)) ? 'commands' : 'nothing';
+}
+
+/** Only what a known command writes, in a text that is not a shell script as a whole. */
+const surely = (list: Edit[], reader: Reader): Edit[] =>
+  reader === 'shell'
+    ? list
+    : reader === 'commands'
+      ? list.filter((edit) => edit.sure || edit.inScript)
+      : [];
 
 const INTERPRETERS = /^(?:python[\d.]*|node|bun|deno|tsx|ruby|perl|php|osascript)$/;
 const SCRIPT_WRITES = /write|dump|append|save|put|print|open/i;
@@ -572,24 +633,43 @@ function literals(script: string, from: number, executable: string): Edit[] {
   return out;
 }
 
+/** Calls that give a text to a shell. */
+const RUNS_A_COMMAND =
+  /(?:^|\.)(?:run|call|check_call|check_output|getoutput|getstatusoutput|[Pp]open|system|exec(?:File)?(?:Sync)?|spawn(?:Sync)?|execa(?:Command)?(?:Sync)?|sh|shell)$/;
+
 /** What a script sets in a sensitive file itself, and what a command does that it holds as a text. */
 function given(script: string, from: number, executable: string, depth: number): Edit[] {
   const out = literals(script, from, executable);
   if (depth >= MAX_NESTED || !MAY_WRITE.test(script)) return out;
   for (const one of scriptTexts(script, languageOf(executable))) {
     if (!/\s/.test(one.text)) continue;
-    for (const edit of edits(one.text, depth + 1, '').edits)
+    const file = one.written?.into;
+    const reader = RUNS_A_COMMAND.test(one.call.name)
+      ? 'shell'
+      : file === undefined
+        ? 'commands'
+        : readerOfFile([file], one.text);
+    if (reader === 'nothing') continue;
+    for (const edit of surely(edits(one.text, depth + 1, '').edits, reader))
       out.push({ ...edit, from: edit.from + from + one.from, to: edit.to + from + one.from });
   }
   return out;
+}
+
+interface Found {
+  edits: Edit[];
+  /** It writes a sensitive file. */
+  writes: boolean;
+  /** The here-documents that are the text of another file. */
+  texts: Array<{ from: number; to: number }>;
 }
 
 /**
  * `quotes` are those that a word may be put in here: a mark of several words must stay one, or a
  * reader of the command takes each of them for a file.
  */
-function edits(command: string, depth = 0, quotes = `'"`): { edits: Edit[]; writes: boolean } {
-  if (!MAY_WRITE.test(command)) return { edits: [], writes: false };
+function edits(command: string, depth = 0, quotes = `'"`): Found {
+  if (!MAY_WRITE.test(command)) return { edits: [], writes: false, texts: [] };
   const { stages, functions, leftOpen } = read(command);
   const out: Edit[] = [];
   const mark = `${quotes.slice(0, 1)}${SUPPRESSED}${quotes.slice(0, 1)}`;
@@ -624,7 +704,32 @@ function edits(command: string, depth = 0, quotes = `'"`): { edits: Edit[]; writ
     return sensitive;
   };
 
+  /** Who reads what a pipeline is given at one of its places. */
+  const readers = new Map<number, { reader: Reader; by?: string }>();
+  const readerOf = (k: number, text: string): { reader: Reader; by?: string } => {
+    if (text.startsWith('#!')) return findReader(k, text);
+    const reader = readers.get(k) ?? findReader(k, text);
+    readers.set(k, reader);
+    return reader;
+  };
+  const findReader = (k: number, text: string): { reader: Reader; by?: string } => {
+    for (let n = k; stages[n]?.line === stages[k]?.line; n++) {
+      const { words = [], outputs = [] } = stages[n] ?? {};
+      const { executable, args } = calls[n] ?? { executable: '', args: [] };
+      if (INTERPRETERS.test(executable)) return { reader: 'script', by: executable };
+      if (words.some((word) => !word.quoted && RUNS_SHELL.test(word.text.replace(/^.*\//s, ''))))
+        return { reader: 'shell' };
+      if (!PASSES_ON.test(executable))
+        return { reader: OF_DATA.test(executable) ? 'nothing' : 'commands' };
+      const files = executable === 'tee' ? args.map((arg) => arg.text) : [];
+      const reader = readerOfFile([...outputs, ...files].map(named), text);
+      if (reader !== 'nothing' || outputs.length > 0) return { reader };
+    }
+    return { reader: 'nothing' };
+  };
+
   let writes = false;
+  const texts: Found['texts'] = [];
   /** The pipelines that write a sensitive file, and those with a script in quotes that does. */
   const direct = new Set<number>();
   const nested = new Set<number>();
@@ -633,45 +738,68 @@ function edits(command: string, depth = 0, quotes = `'"`): { edits: Edit[]; writ
     learn(stage);
     if (stage.outputs.some(isTarget) || (call !== undefined && writesNamed(call, isTarget)))
       direct.add(stage.line);
-    const scripts = call && INTERPRETERS.test(call.executable) ? stage.given : [];
-    for (const { from, to } of scripts)
-      out.push(...given(command.slice(from, to), from, call?.executable ?? '', depth));
-    // The text of a here-document can be a script itself, whatever it is given to.
-    for (const { from, to, ended } of depth < MAX_NESTED ? stage.given : []) {
-      if (!ended) continue;
-      const inner = edits(command.slice(from, to), depth + 1);
-      writes ||= inner.writes;
-      for (const edit of inner.edits)
-        out.push({ ...edit, from: edit.from + from, to: edit.to + from });
+    if (depth >= MAX_NESTED) continue;
+    const add = (list: Edit[], at: number) => {
+      for (const edit of list) out.push({ ...edit, from: edit.from + at, to: edit.to + at });
+    };
+    for (const { from, to, ended, word } of stage.given) {
+      const text = word ? '' : command.slice(from, to);
+      const { reader, by = '' } = readerOf(k, text);
+      if (reader === 'script') out.push(...given(text, from, by, depth));
+      else if (reader !== 'nothing' && ended) {
+        const inner = edits(text, depth + 1);
+        writes ||= inner.writes && reader === 'shell';
+        add(surely(inner.edits, reader), from);
+      }
+      if (
+        ended &&
+        reader !== 'shell' &&
+        !stage.outputs.some((name) => /\.(?:patch|diff)$/.test(name))
+      )
+        if (/^(?:cat|tee)$/.test(calls[k]?.executable ?? '')) texts.push({ from, to });
     }
     const words = [...stage.words, ...stage.given.flatMap(({ word }) => word ?? [])];
     for (const [w, word] of words.entries()) {
-      if (depth >= MAX_NESTED) break;
+      const isGiven = w >= stage.words.length;
+      const { reader, by = '' } =
+        isGiven || WRITERS.has(call?.executable ?? '') || !PASSES_ON.test(call?.executable ?? '')
+          ? readerOf(k, word.text)
+          : { reader: 'nothing' as const };
       // A script that is given to a shell writes for itself, one in its words for what it is given.
       const goesOn = (found: boolean) => {
-        if (found && w < stage.words.length) nested.add(stage.line);
-        else writes ||= found;
+        if (!found || (reader !== 'shell' && !/^\s*(?:sudo\s+)?(?:cat|tee)\b/.test(word.text)))
+          return;
+        if (isGiven) writes = true;
+        else nested.add(stage.line);
       };
-      if (word.joined) {
-        const kept = edits(word.text, depth + 1);
-        goesOn(kept.writes);
-        if (kept.edits.length > 0)
+      if (word.joined && reader !== 'nothing') {
+        const inner = reader === 'script' ? undefined : edits(word.text, depth + 1);
+        goesOn(inner?.writes ?? false);
+        const kept = inner ? surely(inner.edits, reader) : given(word.text, 0, by, depth);
+        if (kept.length > 0)
           out.push({
             from: word.from,
             to: word.to,
-            text: `'${apply(word.text, kept.edits).replaceAll("'", "'\\''")}'`,
+            text: `'${apply(word.text, kept).replaceAll("'", "'\\''")}'`,
+            sure: kept.every((edit) => edit.sure) || undefined,
           });
         continue;
       }
-      for (const part of word.inner) {
-        const written = command.slice(part.from, part.to);
-        const raw = part.kind === '"' ? written.replace(/\\(?=["\\$`])/g, ESCAPED) : written;
-        if (call && part.kind !== '(' && INTERPRETERS.test(call.executable))
-          out.push(...given(raw, part.from, call.executable, depth));
-        const inner = edits(raw, depth + 1, quotes.replace(part.kind, ''));
-        goesOn(inner.writes);
-        for (const edit of inner.edits)
-          out.push({ ...edit, from: edit.from + part.from, to: edit.to + part.from });
+      for (const { from, to } of word.runs) {
+        const inner = edits(command.slice(from, to), depth + 1, word.quoted ? "'" : quotes);
+        if (inner.writes) nested.add(stage.line);
+        add(inner.edits, from);
+      }
+      for (const { from, to, kind } of word.inner) {
+        if (kind === '(' || reader === 'nothing') continue;
+        const written = command.slice(from, to);
+        const raw = kind === '"' ? written.replace(/\\(?=["\\$`])/g, ESCAPED) : written;
+        if (reader === 'script') out.push(...given(raw, from, by, depth));
+        else {
+          const inner = edits(raw, depth + 1, quotes.replace(kind, ''));
+          goesOn(inner.writes);
+          add(surely(inner.edits, reader), from);
+        }
       }
     }
   }
@@ -680,10 +808,13 @@ function edits(command: string, depth = 0, quotes = `'"`): { edits: Edit[]; writ
     out.push(...ownTexts(command, { stages, calls, functions, direct, nested, mark }));
   // Then what comes after the open quote was taken for a text, so each line is read alone as well.
   if (leftOpen && depth <= MAX_NESTED && command.includes('\n'))
-    for (const m of command.matchAll(/[^\n]+/g))
-      for (const edit of edits(m[0], depth + 1, quotes).edits)
-        out.push({ ...edit, from: edit.from + m.index, to: edit.to + m.index });
-  return { edits: out, writes };
+    for (const { 0: line, index } of command.matchAll(/[^\n]+/g)) {
+      if (texts.some(({ from, to }) => from <= index && index < to)) continue;
+      for (const edit of edits(line, depth + 1, quotes).edits)
+        if (edit.sure || edit.inScript)
+          out.push({ ...edit, from: edit.from + index, to: edit.to + index });
+    }
+  return { edits: out, writes, texts };
 }
 
 function apply(command: string, list: Edit[]): string {
@@ -713,14 +844,26 @@ export function patchesSensitiveFile(text: string): boolean {
   return patchedFiles(text).some(isSensitivePath);
 }
 
-/** Leaves out the lines that a patch sets in a sensitive file, and keeps its other files. */
-function withoutPatchedLines(command: string): string {
-  if (!/\*\*\* |^\+\+\+ /m.test(command)) return command;
-  const out: string[] = [];
+/**
+ * The lines that a patch sets in a sensitive file. A patch in one of `texts` is only the text of
+ * another file.
+ */
+function patchedLines(command: string, texts: Array<{ from: number; to: number }>): Edit[] {
+  if (!/\*\*\* |^\+\+\+ /m.test(command)) return [];
+  const out: Edit[] = [];
   let kind: 'patch' | 'diff' | undefined;
   let sensitive = false;
-  let told = false;
+  let last: Edit | undefined;
+  let next = 0;
+  let t = 0;
   for (const line of command.split('\n')) {
+    const from = next;
+    next += line.length + 1;
+    while (t < texts.length && (texts[t]?.to ?? 0) <= from) t++;
+    if ((texts[t]?.from ?? next) <= from) {
+      kind = undefined;
+      continue;
+    }
     const patched = patchedFiles(line);
     const diff = DIFF_FILE.exec(line);
     if (patched.length > 0) {
@@ -736,14 +879,16 @@ function withoutPatchedLines(command: string): string {
     )
       kind = undefined;
     else if (kind && sensitive) {
-      if (!told) out.push(SUPPRESSED);
-      told = true;
+      if (last) last.to = next - 1;
+      else {
+        last = { from, to: next - 1, sure: true };
+        out.push(last);
+      }
       continue;
     }
-    told = false;
-    out.push(line);
+    last = undefined;
   }
-  return out.join('\n');
+  return out;
 }
 
 /** Where the commands in a text end, or nothing when it cannot be told. */
@@ -761,17 +906,17 @@ const triesFor = (command: string): number => Math.max(8, Math.min(200, 400_000 
  */
 export function withoutSensitiveWrites(command: string): string {
   if (!MAY_WRITE.test(command)) return command;
-  const kept = withoutPatchedLines(command);
-  const all = edits(kept).edits;
+  const { edits: all, texts } = edits(command);
+  all.push(...patchedLines(command, texts));
   const inScripts = all.filter((edit) => edit.inScript);
-  if (inScripts.length === 0) return apply(kept, all);
+  if (inScripts.length === 0) return apply(command, all);
   const others = all.filter((edit) => !edit.inScript);
-  const without = (some: Edit[]) => apply(kept, [...others, ...some]);
+  const without = (some: Edit[]) => apply(command, [...others, ...some]);
   const facts = factsOfCommand(without([]));
   const keepsFacts = (some: Edit[]) => sameFacts(facts, factsOfCommand(without(some)));
   if (keepsFacts(inScripts)) return without(inScripts);
-  const texts = inScripts.filter(({ from, to }) => !isInAName(kept.slice(from, to), facts));
-  return without(mostThatKeeps(texts, keepsFacts, triesFor(command)));
+  const some = inScripts.filter(({ from, to }) => !isInAName(command.slice(from, to), facts));
+  return without(mostThatKeeps(some, keepsFacts, triesFor(command)));
 }
 
 /** The rule for paths takes a longer one for sensitive, but a longer text in a script is none. */
