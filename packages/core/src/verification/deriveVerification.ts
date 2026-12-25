@@ -142,7 +142,8 @@ export function deriveVerifications(
     } else if (exitPasses) {
       derived = { outcome: 'pass', outcomeEpistemic: read, caveats };
       if (exit.observation !== 'explicit') caveats.push('exit-inferred');
-    } else if (exit.observation === 'unknown') caveats.push('not-finished');
+    } else if (exit.observation === 'unknown')
+      caveats.push(result?.background ? 'background' : 'not-finished');
 
     const parsedMethod = runs.length === 1 && summary ? RUNNER_METHOD[summary.runner] : undefined;
     const method = (parsedMethod ?? check.method) as Verification['method'];

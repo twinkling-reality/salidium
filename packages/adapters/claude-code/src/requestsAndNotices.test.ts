@@ -275,6 +275,8 @@ describe('work that ends after its call came back', () => {
       ];
       const open = reduce(parse(lines, 'abc'));
       expect(open.verifications[0]).toMatchObject({ outcome: 'unknown' });
+      expect(open.verifications[0]?.caveats).toContain('background');
+      expect(open.verifications[0]?.caveats).not.toContain('not-finished');
       const over = rec({
         type: 'attachment',
         attachment: {
