@@ -615,6 +615,47 @@ describe('the installed hook relay', () => {
   });
 
   it.each([
+    ['cannot be read', 'exit 1'],
+    // On a full APFS volume a file with something in it cannot be emptied, only taken away.
+    [
+      'left a part that cannot be emptied',
+      'for F in "$PARTS"/*.json; do echo part > "$F"; chmod 400 "$F"; done; exec /usr/bin/head "$@"',
+    ],
+  ])('leaves an empty file of a hook that %s', async (_, head) => {
+    const root = mkdtempSync(join(tmpdir(), 'salidium-relay-empty-'));
+    try {
+      const home = join(root, 'state');
+      const pendingDir = join(home, 'spool', 'pending');
+      const bin = join(root, 'installed', 'bin');
+      mkdirSync(bin, { recursive: true });
+      const script = `#!/bin/sh\nPARTS='${pendingDir}'\n${head}\n`;
+      writeFileSync(join(bin, 'head'), script, { mode: 0o700 });
+      const relay = writeRelayScript(join(home, 'hooks'), home, {
+        PATH: [bin, '/usr/bin', '/bin'].join(delimiter),
+      });
+
+      const result = await runHook([relay, 'codex', 'Stop', 'lifecycle'], '{"own":1}');
+
+      expect(result).toEqual({ status: 0, out: '', err: '' });
+      expect(readdirSync(pendingDir).map((f) => statSync(join(pendingDir, f)).size)).toEqual([0]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('leaves nothing of an empty hook', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'salidium-relay-nothing-'));
+    try {
+      const relay = writeRelayScript(join(home, 'hooks'), home, { PATH: '/usr/bin:/bin' });
+      const result = await runHook([relay, 'codex', 'Stop', 'lifecycle'], '');
+      expect(result).toEqual({ status: 0, out: '', err: '' });
+      expect(readdirSync(join(home, 'spool', 'pending'))).toEqual([]);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
     ['tells the drain of a hook without room that nobody took', 7, ['hook-payload-malformed']],
     ['tells of no gap when the daemon may have a hook without room', 28, []],
   ])('%s', async (_, ended, gaps) => {
