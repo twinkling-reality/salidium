@@ -7,13 +7,8 @@ import {
   resolveToken,
 } from './api/client.ts';
 import { BrandLockup, BrandMark } from './components/Brand.tsx';
-import {
-  ConnectionBadge,
-  DOCS,
-  ThemeToggle,
-  ToolButton,
-  useDismiss,
-} from './components/Controls.tsx';
+import { ConnectionBadge, ToolButton } from './components/Controls.tsx';
+import { FirstRun } from './components/FirstRun.tsx';
 import { Icon } from './components/Icon.tsx';
 import { Loading } from './components/Loading.tsx';
 import { RawDrawer } from './components/RawDrawer.tsx';
@@ -35,71 +30,15 @@ import { SettingsSheet } from './components/SettingsSheet.tsx';
 import { useSessionList } from './hooks/useLiveSession.ts';
 import { buildSetupAgentPrompt } from './lib/agentPrompts.ts';
 import { CLI } from './lib/cli.ts';
-import { connectedTools } from './lib/connectedTools.ts';
 import { copyText } from './lib/copy.ts';
-import { activeExplanationMode } from './lib/explanationMode.ts';
 import { gateText } from './lib/gateText.ts';
-import { modalIsOpen, singleKeyMayAct, useKeyHint } from './lib/shortcuts.ts';
+import { IS_MAC, modalIsOpen, SETTINGS_KEY, singleKeyMayAct, useKeyHint } from './lib/shortcuts.ts';
 import { useModalFocus } from './lib/useModalFocus.ts';
-import { usePublishedHeight } from './lib/usePublishedHeight.ts';
 import { APPEARANCE_KEY, useAppStore } from './store/appStore.ts';
 import { THEME_KEY } from './store/storagePreferences.ts';
 
-export function TopbarStatusPills() {
-  const authRealm = useAppStore((s) => s.authRealm);
-  const operations = useAppStore((s) => s.operations);
-  const [open, setOpen] = useState(false);
-  const popRef = useDismiss(open, () => setOpen(false));
-  const tools = connectedTools(operations?.triad);
-  const working = tools.some((tool) => tool.tone === 'ok');
-
-  return (
-    <>
-      {tools.length > 0 && (
-        <div className="pop" ref={popRef}>
-          <button
-            type="button"
-            className={`btn topbar-btn triad-trigger ${open ? 'is-on' : ''}`}
-            data-testid="triad-vitals-pill"
-            aria-expanded={open}
-            title="What other tools on this machine recorded"
-            onClick={() => setOpen((cur) => !cur)}
-          >
-            <span className={`triad-dot ${working ? 'is-ok' : ''}`} aria-hidden="true" />
-            <span>Tools</span>
-            <span className="mono num">{tools.length}</span>
-          </button>
-          <div className={`pop-panel is-narrow triad-pop arrives ${open ? 'is-open' : ''}`}>
-            <div className="pop-head">
-              <span>Tools on this machine</span>
-            </div>
-            <ul className="triad-list">
-              {tools.map((entry) => (
-                <li key={entry.name} className="triad-row">
-                  <span className="triad-row-name">
-                    <span className={`triad-dot is-${entry.tone}`} aria-hidden="true" />
-                    {entry.name}
-                  </span>
-                  <span className="triad-row-detail mono">{entry.detail}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
-      )}
-      {authRealm === 'companion-readonly' && (
-        <span className="companion-realm-badge" data-testid="companion-realm-badge">
-          Companion · Read-only
-        </span>
-      )}
-    </>
-  );
-}
-
-const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform ?? '');
 /** Named for the platform, because "press the copy key" is not something anyone has ever pressed. */
 const COPY_KEY = IS_MAC ? '\u2318C' : 'Ctrl+C';
-const SETTINGS_KEY = IS_MAC ? '\u2318,' : 'Ctrl+,';
 
 const NARROW = '(max-width: 900px)';
 
@@ -511,104 +450,6 @@ export function App() {
         aria-hidden={mobileSidebarOpen || undefined}
       >
         <RawDrawer />
-      </div>
-    </div>
-  );
-}
-
-/** The same visible model control exists before the first session, when defaults matter most. */
-function FirstRun() {
-  const statsOpen = useAppStore((state) => state.statsOpen);
-  const toggleStats = useAppStore((state) => state.toggleStats);
-  const ingestOpen = useAppStore((state) => state.ingestOpen);
-  const toggleIngest = useAppStore((state) => state.toggleIngest);
-  const settingsOpen = useAppStore((state) => state.settingsOpen);
-  const toggleSettings = useAppStore((state) => state.toggleSettings);
-  const explainer = useAppStore((state) => state.explainer);
-  const authRealm = useAppStore((state) => state.authRealm);
-  const explanationMode = activeExplanationMode(explainer);
-  const publishToolbar = usePublishedHeight('--topbar-space');
-  const ingestTriggerRef = useRef<HTMLButtonElement>(null);
-  return (
-    <div className={`first-run ${settingsOpen || statsOpen || ingestOpen ? 'has-inspector' : ''}`}>
-      <div className="main-empty first-run-main">
-        <div className="toolbar topbar first-run-actions topbar-right" ref={publishToolbar}>
-          <TopbarStatusPills />
-          {authRealm !== 'companion-readonly' && (
-            <>
-              <ToolButton
-                icon="stats"
-                label="Models & Usage"
-                on={statsOpen}
-                title={`Show explanation timing, models and usage${explanationMode ? `. ${explanationMode.label}: ${explanationMode.detail}.` : ''}`}
-                onClick={toggleStats}
-              />
-              <ToolButton
-                icon="storage"
-                label="Ingest & Storage"
-                on={ingestOpen}
-                controls="ingest-storage-inspector"
-                expanded={ingestOpen}
-                buttonRef={ingestTriggerRef}
-                title="Show collection state, queued observations, storage, and loss history"
-                onClick={toggleIngest}
-              />
-            </>
-          )}
-          <ToolButton
-            icon="settings"
-            on={settingsOpen}
-            title={
-              authRealm === 'companion-readonly'
-                ? `Appearance (${SETTINGS_KEY})`
-                : `Settings (${SETTINGS_KEY})`
-            }
-            testId="topbar-settings-btn"
-            onClick={() => toggleSettings('appearance')}
-          />
-          <ThemeToggle />
-        </div>
-        <FirstRunEmpty />
-      </div>
-    </div>
-  );
-}
-
-function FirstRunEmpty() {
-  const readOnly = useAppStore((s) => s.authRealm === 'companion-readonly');
-  const [copied, setCopied] = useState(false);
-
-  useEffect(() => {
-    if (!copied) return;
-    const t = setTimeout(() => setCopied(false), 2000);
-    return () => clearTimeout(t);
-  }, [copied]);
-
-  return (
-    <div className="main-empty-first">
-      <h1 className="main-empty-title">A report appears here when your agent runs.</h1>
-      <p className="muted">
-        Start a session in Claude Code or Codex. Salidium reads what happened and shows what
-        changed, what passed checks, and what still needs attention.
-      </p>
-      <div className="main-empty-actions">
-        {!readOnly && (
-          <button
-            type="button"
-            className={`ops-btn ${copied ? 'is-copied' : ''}`}
-            onClick={() => {
-              void copyText(buildSetupAgentPrompt('setup-first-run')).then((res) => {
-                if (res === 'copied') setCopied(true);
-              });
-            }}
-          >
-            <Icon name={copied ? 'check' : 'copy'} />
-            <span>{copied ? 'Copied setup prompt' : 'Copy setup prompt for agent'}</span>
-          </button>
-        )}
-        <a className="link" href={DOCS} target="_blank" rel="noreferrer">
-          Read the documentation
-        </a>
       </div>
     </div>
   );

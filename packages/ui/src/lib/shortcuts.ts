@@ -1,5 +1,9 @@
 import { useAppStore } from '../store/appStore.ts';
 
+export const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform ?? '');
+/** The keys that open Settings, as this platform writes them. */
+export const SETTINGS_KEY = IS_MAC ? '\u2318,' : 'Ctrl+,';
+
 /** Whether a modal surface is open, one that is fading out not counted. */
 export function modalIsOpen(): boolean {
   return Array.from(document.querySelectorAll('[aria-modal="true"]')).some(

@@ -9,12 +9,10 @@ import {
   type SessionStructuralSummary,
 } from '@salidium/core';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { TopbarStatusPills } from '../App.tsx';
 import type { UiExecutionLinks } from '../api/client.ts';
 import { ExplorerClient, type SessionAttributionDto } from '../api/explorerClient.ts';
 import { useLiveSession } from '../hooks/useLiveSession.ts';
 import { buildFixIssuesPrompt } from '../lib/agentPrompts.ts';
-import { CLI } from '../lib/cli.ts';
 import { copyText } from '../lib/copy.ts';
 import { activeExplanationCadence } from '../lib/explanationMode.ts';
 import { cleanSessionTitle, relativeTime, timeOfDay } from '../lib/format.ts';
@@ -28,10 +26,11 @@ import {
   partitionFiles,
   resolveWorkspaceDisplay,
 } from '../lib/sessionHygiene.ts';
+import { statusGlyph, whereKey } from '../lib/sessionStatus.ts';
 import { singleKeyMayAct, useKeyHint } from '../lib/shortcuts.ts';
 import { usePublishedHeight } from '../lib/usePublishedHeight.ts';
 import { useScrollState } from '../lib/useScrollState.ts';
-import { type LiveError, useAppStore } from '../store/appStore.ts';
+import { useAppStore } from '../store/appStore.ts';
 import { AgentCopyButton } from './AgentCopyButton.tsx';
 import { ConnectionBadge, DOCS, ThemeToggle, ToolButton, useDismiss } from './Controls.tsx';
 import type { SessionCanvasActionHandle } from './canvas/SessionCanvas.tsx';
@@ -46,10 +45,11 @@ import { Panel } from './Panel.tsx';
 import { StatusColumn, VerdictAnnouncer, VerdictBadge } from './Report.tsx';
 import { SessionAskSheet } from './SessionAskSheet.tsx';
 import { SessionCanvas } from './SessionCanvas.tsx';
-import { statusGlyph } from './SessionList.tsx';
+import { SessionError } from './SessionError.tsx';
 import { SheetPresence } from './SheetSurface.tsx';
 import { StudioSheet, type StudioSheetTab } from './StudioSheet.tsx';
 import { Timeline } from './Timeline.tsx';
+import { TopbarStatusPills } from './TopbarStatusPills.tsx';
 import { WhereItSitsPanel } from './WhereItSitsPanel.tsx';
 
 /**
@@ -1335,60 +1335,4 @@ export function SessionView({ sessionId, now }: { sessionId: string; now: number
       </SheetPresence>
     </div>
   );
-}
-
-function SessionError({ error, onRetry }: { error: LiveError; onRetry: () => void }) {
-  const select = useAppStore((s) => s.select);
-  return (
-    <div className="main-empty">
-      <div className="session-error" role="alert">
-        {error.kind === 'not-found' && (
-          <>
-            <p className="session-error-title">This session is not in the store</p>
-            <p className="muted">
-              It may have been forgotten, or the daemon was restarted with a fresh store. Pick
-              another session from the list.
-            </p>
-          </>
-        )}
-        {error.kind === 'unreachable' && (
-          <>
-            <p className="session-error-title">Cannot reach the Salidium daemon</p>
-            <p className="muted">
-              {error.message}. Start it again with <code>{CLI}</code> in a terminal.
-            </p>
-          </>
-        )}
-        {error.kind === 'failed' && (
-          <>
-            <p className="session-error-title">Could not load this session</p>
-            <p className="muted mono">{error.message}</p>
-          </>
-        )}
-        <div className="session-error-actions">
-          <button type="button" className="btn btn-accent" onClick={onRetry}>
-            Try again
-          </button>
-          {error.kind === 'not-found' && (
-            <button type="button" className="btn" onClick={() => select(undefined)}>
-              Back to sessions
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/**
- * What the Where it sits document is computed from: the changed files, where they were found, and
- * the turn-end anchor. Every event would refetch a document that a live session rarely changes.
- */
-function whereKey(state: RunState): string {
-  return [
-    Object.keys(state.files).length,
-    Object.keys(state.fileLocations ?? {}).length,
-    state.git.atTurnEnd?.at ?? '',
-    state.git.atStart?.at ?? '',
-  ].join('|');
 }

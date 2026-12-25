@@ -1,5 +1,5 @@
 import { countOfFiles, lineDelta } from '@salidium/core';
-import type { SessionStatus, SessionSummary } from '@salidium/protocol';
+import type { SessionSummary } from '@salidium/protocol';
 import { useEffect, useMemo, useState } from 'react';
 import { providerIcon, providerKey, providerLabel } from '../lib/providerLabel.ts';
 import {
@@ -25,21 +25,6 @@ const DEFAULT_PROJECT_PREVIEW = 5;
 function readInitialGroupMode(): SidebarGroupMode {
   if (typeof localStorage === 'undefined') return 'project';
   return localStorage.getItem(GROUP_MODE_KEY) === 'recent' ? 'recent' : 'project';
-}
-
-export function statusGlyph(status: SessionStatus): { glyph: string; label: string; cls: string } {
-  switch (status) {
-    case 'working':
-      return { glyph: '●', label: 'Working', cls: 'st-working' };
-    case 'waiting':
-      return { glyph: '◐', label: 'Waiting for you', cls: 'st-waiting' };
-    case 'idle':
-      return { glyph: '○', label: 'Idle', cls: 'st-idle' };
-    case 'ended':
-      return { glyph: '◌', label: 'Ended', cls: 'st-ended' };
-    default:
-      return { glyph: '·', label: 'Unknown', cls: 'st-unknown' };
-  }
 }
 
 function isEmpty(s: SessionSummary): boolean {
