@@ -1,14 +1,8 @@
-import type { SessionSummary } from '@salidium/protocol';
 import { useAppStore } from '../../store/appStore.ts';
 import '../../styles/page.css';
 import '../../styles/list.css';
 import { useAround } from '../session/parts.tsx';
-
-function useSessions(): SessionSummary[] {
-  const sessions = useAppStore((s) => s.sessions);
-  const order = useAppStore((s) => s.sessionOrder);
-  return order.flatMap((id) => sessions[id] ?? []);
-}
+import { useSessions } from './useSessions.ts';
 
 function Rows({ current }: { current?: string }) {
   const { to } = useAround();

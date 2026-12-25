@@ -34,9 +34,19 @@ describe('PageClient', () => {
     await expect(client.page('x')).rejects.toBeInstanceOf(OtherFormat);
   });
 
+  it('asks for the steps of a request, or of the one that holds a step', async () => {
+    const { client, asked } = asking(() => Response.json({ turn: 't', steps: [] }));
+    await client.steps('x', { turn: 't', after: 's 9' });
+    await client.steps('x', { step: 's 1' });
+    expect(asked.mock.calls.map(([path]) => path)).toEqual([
+      '/api/sessions/x/page/steps?turn=t&after=s+9',
+      '/api/sessions/x/page/steps?step=s+1',
+    ]);
+  });
+
   it('says that its key was refused', async () => {
     const { client, refused } = asking(() => new Response(null, { status: 401 }));
-    await expect(client.steps('x', 'turn-1')).rejects.toMatchObject({ status: 401 });
+    await expect(client.steps('x', { turn: 'turn-1' })).rejects.toMatchObject({ status: 401 });
     expect(refused).toHaveBeenCalledOnce();
   });
 

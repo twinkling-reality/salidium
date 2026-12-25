@@ -5,6 +5,7 @@ import { useAppStore } from '../../store/appStore.ts';
 import { RawDrawer } from '../RawDrawer.tsx';
 import { SettingsSheet } from '../SettingsSheet.tsx';
 import { SessionsPage } from '../sessions/SessionsPage.tsx';
+import { useFollowedSessions } from '../sessions/useSessions.ts';
 import { AroundPages } from './parts.tsx';
 import { SessionPage } from './SessionPage.tsx';
 
@@ -29,6 +30,7 @@ function named(part: string): string {
 }
 
 function Page({ hash, now }: { hash: string; now: number }) {
+  useFollowedSessions();
   const api = useAppStore((s) => s.api);
   const around = useMemo(() => {
     if (!api) return undefined;

@@ -49,8 +49,12 @@ export class PageClient {
     return this.json(`${encodeURIComponent(id)}/page/turn`, { id: turn });
   }
 
-  steps(id: string, turn: string, after?: string): Promise<PageWay> {
-    return this.json(`${encodeURIComponent(id)}/page/steps`, { turn, after });
+  /**
+   * The steps of a request, those behind `after` when some are there already. A run, a file and a
+   * failed test know only their step: with it comes the request that holds it, named in `turn`.
+   */
+  steps(id: string, of: { turn: string; after?: string } | { step: string }): Promise<PageWay> {
+    return this.json(`${encodeURIComponent(id)}/page/steps`, of);
   }
 
   /** One step with its whole command and all that was recorded of its output. */

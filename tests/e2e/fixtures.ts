@@ -249,9 +249,15 @@ export async function answerWith(
   examples: ExamplePage[],
 ): Promise<{ show(example: ExamplePage): void }> {
   const answers = new Map(examples.map((example) => [example.page.id, example]));
-  await page.route(/\/api\/sessions$/, (route) =>
-    route.fulfill({ json: [...answers.values()].map(exampleSummary) }),
-  );
+  const list = () => [...answers.values()].map((example) => exampleSummary(example));
+  await page.route(/\/api\/sessions$/, (route) => route.fulfill({ json: list() }));
+  // When its key comes a second time, the program asks which of its sessions are still there.
+  await page.route(/\/api\/sessions\/search\?/, (route) => {
+    const sessions = list();
+    return route.fulfill({
+      json: { query: '', sessions, matched: sessions.length, total: sessions.length },
+    });
+  });
   await page.route(/\/api\/sessions\/[^/]+\/page(?:\?|$)/, (route) => {
     const { pathname, searchParams } = new URL(route.request().url());
     const example = answers.get(decodeURIComponent(pathname.split('/')[3] ?? ''));

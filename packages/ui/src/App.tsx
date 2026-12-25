@@ -86,6 +86,12 @@ export interface NextPages {
   Page: ComponentType<{ hash: string; now: number }>;
 }
 
+/** Follows the list of sessions for today's page. The pages beside it do that for themselves. */
+function FollowedSessions(): null {
+  useSessionList();
+  return null;
+}
+
 export function App({ next }: { next?: NextPages }) {
   const keyHint = useKeyHint();
   const api = useAppStore((s) => s.api);
@@ -271,13 +277,12 @@ export function App({ next }: { next?: NextPages }) {
     shouldRestoreFocus: () => !useAppStore.getState().sidebarOpen,
   });
 
-  useSessionList();
-
   if (!api) return <Gate authRejected={authRejected} onToken={setToken} />;
   if (next && nextHash !== undefined) return <next.Page hash={nextHash} now={now} />;
 
   return (
     <div className={`app ${sidebarOpen ? '' : 'no-side'}`}>
+      <FollowedSessions />
       {/* Always present so it can fade with the drawer it dims; `.arrives` makes it deaf to the
           pointer the moment it starts leaving, so the fade cannot catch the tap that dismissed it. */}
       <div
