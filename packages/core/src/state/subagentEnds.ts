@@ -1,8 +1,9 @@
-import { makeEventId, type StoredEvent, type StoredEventOf } from '@salidium/protocol';
+import { makeEventId, type StoredEventOf } from '@salidium/protocol';
 import { plainText } from '../claims/markdown.ts';
 import { type ChangeLog, clip, unnumbered } from './changeLog.ts';
-import type { RunState, SubagentState, Way } from './runState.ts';
+import type { RunState, SubagentState } from './runState.ts';
 import { stopWaiting } from './waiting.ts';
+import { type Way, wayOf } from './ways.ts';
 
 /*
  * A subagent that is sent on after its report ends once more, and a hook and the record each tell
@@ -18,8 +19,6 @@ import { stopWaiting } from './waiting.ts';
 const KEPT = 8;
 /** So much of a report tells it from the others of the same subagent. */
 const BEGINNING = 200;
-
-export const wayOf = (e: StoredEvent): Way => (e.source.channel === 'hook' ? 'hook' : 'record');
 
 /** A report without what differs in its two accounts: white space, and how a secret is numbered. */
 const wordsOf = (report = '') => unnumbered(report).replace(/\s+/g, ' ').trim().slice(0, 600);

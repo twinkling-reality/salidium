@@ -1,0 +1,27 @@
+import { makeEventId, type StoredEvent } from '@salidium/protocol';
+
+/*
+ * A hook tells what happens at once, the record of the program a moment later. Each of them can be
+ * missing, and nothing that both know says that two accounts are of one thing. So the state keeps
+ * which ways told it: the same words from the other way are its second account, and from the same way
+ * they are another thing with the same words.
+ */
+
+export type Way = 'hook' | 'record';
+
+export const wayOf = (e: StoredEvent): Way => (e.source.channel === 'hook' ? 'hook' : 'record');
+
+/** Version 0.9.0 gave what a hook told the id of the record's, which the store then left out. */
+export function waysOf(e: StoredEvent, ...parts: string[]): Way[] {
+  const way = wayOf(e);
+  return way === 'hook' && e.id === makeEventId(e.sessionId, ...parts) ? ['hook', 'record'] : [way];
+}
+
+/** So much of a long text tells it from others. */
+const BEGINNING = 200;
+
+/** Two accounts of a long text can be cut in other places, and one can have something before it. */
+export function beginsAlike(a: string, b: string): boolean {
+  const holds = (whole: string, part: string) => whole.includes(part.slice(0, BEGINNING));
+  return Math.min(a.length, b.length) >= BEGINNING && (holds(a, b) || holds(b, a));
+}
