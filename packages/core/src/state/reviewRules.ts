@@ -211,6 +211,20 @@ export function applyReviewRulesAfterEvent(
       if (turn) judgeEndedTurn(state, turn, event, log);
       break;
     }
+    case 'file.located': {
+      // A file that turns out to be of another session asks for nothing, also when its turn is over.
+      // It takes away and opens nothing, or it would judge work that a later turn is still at.
+      const of = event.shared && ownEntry(state.activities, event.shared.callId)?.turnId;
+      const turn = of === undefined ? undefined : state.turns.find((t) => t.id === of);
+      const asks = (r: ReviewItem) =>
+        r.resolvedSeq === undefined &&
+        (r.rule === 'changes-unverified' || r.id === `claim-without-evidence:${turn?.id}`);
+      if (!turn?.endedAt || !state.review.some(asks)) break;
+      if (unchecked(judgeSession(state)).every((file) => file.inferred))
+        resolve(state, event, (r) => r.rule === 'changes-unverified');
+      judgeEndedTurn(state, turn, event, log);
+      break;
+    }
     default:
       break;
   }
