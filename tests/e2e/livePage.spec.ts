@@ -18,9 +18,13 @@ const main = (page: Page) => page.locator('main');
 /** The lines of a file that a press on its name opens in the answer. The changed files below have theirs. */
 const linesInAnswer = (page: Page) => main(page).locator(':is(.sp-start, .sp-rest) .sp-lines');
 
-/** What the daemon answers for the page at this moment. */
+/**
+ * What the daemon answers for the page at this moment. A reader without a page gets the last one at
+ * once, so it asks as if it had one, and waits until all that is recorded stands in it.
+ */
 async function answerOf(daemon: BrowserDaemon, session: string): Promise<SessionPage> {
-  const response = await fetch(`${daemon.url}/api/sessions/${encodeURIComponent(session)}/page`, {
+  const route = `/api/sessions/${encodeURIComponent(session)}/page?have=none`;
+  const response = await fetch(`${daemon.url}${route}`, {
     headers: { Authorization: `Bearer ${daemon.token}` },
   });
   expect(response.status).toBe(200);
