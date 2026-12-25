@@ -257,6 +257,38 @@ describe('a request that was cut', () => {
       )
     ).text;
 
+  it.each([
+    ['ExitPlanMode', { kind: 'plan' }, 'User has approved your plan:\n'],
+    ['AskUserQuestion', { kind: 'question', questions: ['Which?'] }, 'The user answered: '],
+  ])('comes whole when it is what the person said to %s', async (toolName, input, begin) => {
+    const steps = Array.from({ length: 200 }, (_, i) => `${i}. Step ${i} of it`).join('\n');
+    const answered = (callId: string, name: string) =>
+      at('10:00:02', 'tool.completed', {
+        callId,
+        toolName: name,
+        isError: false,
+        result: { kind: 'generic', excerpt: excerpt(begin + steps, 800, 400).text },
+      });
+    const { text } = await conversationText(
+      [
+        at('10:00:01', 'tool.called', { callId: 'c1', toolName, title: 'Ask', input }),
+        answered('c1', toolName),
+        at('10:00:03', 'tool.called', {
+          callId: 'c2',
+          toolName: 'Other',
+          title: 'Other',
+          input: { kind: 'other', summary: 'Other' },
+        }),
+        answered('c2', 'Other'),
+      ],
+      async () => ({ message: { content: [{ type: 'tool_result', content: begin + steps }] } }),
+    );
+    const [asked, other] = text.split('\n[2] ');
+    expect(asked).toContain(`--- result\n${begin}${steps}\n`);
+    // What other tools gave back stays as it was recorded.
+    expect(other).toContain('chars omitted by Salidium');
+  });
+
   it('comes whole out of its record', async () => {
     expect(kept).toContain('chars omitted by Salidium');
     expect(await read({ message: { content: [{ type: 'text', text: long }] }, uuid: 'x' })).toBe(

@@ -148,9 +148,9 @@ const isError = (event: StoredEventOf<'tool.completed'>) =>
 
 /**
  * Writes the stored events of a session as the text with which the question was measured. Only the
- * main conversation: what a helper of the agent did stands there as the number of its steps. A
- * request or an answer that was cut comes whole out of its record. Where that is gone, the line that
- * says how much was left out stays. Returns up to which entry the record went.
+ * main conversation: what a helper of the agent did stands there as the number of its steps. What
+ * the person asked for, approved or answered, and what the agent said, comes whole out of its record
+ * when it was cut. Where that is gone, the line that says how much was left out stays. Returns up to which entry the record went.
  */
 export async function conversationText(
   eventsAfter: EventsAfter,
@@ -160,6 +160,8 @@ export async function conversationText(
   const pause = inPieces(signal);
   const items: Item[] = [];
   const calls = new Map<string, Item>();
+  /** Calls that asked the person: what they approved or answered belongs to the request. */
+  const askedPerson = new Set<string>();
   const helpers = new Map<string, { item: Item; steps: number }>();
   let seq = 0;
   /** A turn's end repeats its last message, and only the message leads to the record. */
@@ -200,13 +202,17 @@ export async function conversationText(
           text: inputText(event.input, event.title),
         };
         calls.set(event.callId, item);
+        if (event.input.kind === 'plan' || event.input.kind === 'question')
+          askedPerson.add(event.callId);
         items.push(item);
         break;
       }
       case 'tool.completed': {
         const item = calls.get(event.callId);
-        if (item && !(item.result && event.source.channel === 'hook'))
-          item.result = `--- result${isError(event) ? ' (error)' : ''}\n${resultText(event.result) || '(nothing)'}`;
+        if (!item || (item.result && event.source.channel === 'hook')) break;
+        const kept = resultText(event.result);
+        const text = askedPerson.has(event.callId) ? await whole(event, kept) : kept;
+        item.result = `--- result${isError(event) ? ' (error)' : ''}\n${text || '(nothing)'}`;
         break;
       }
       case 'tool.failed': {
