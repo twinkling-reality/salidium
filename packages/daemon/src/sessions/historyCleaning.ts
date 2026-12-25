@@ -338,7 +338,9 @@ export class HistoryCleaning {
     if (!session.own && !(await this.readNumbers(store, record))) return undefined;
     const numbers = record.number ?? 0;
     this.redactor = createRedactor(numbers);
-    const calls = await this.toolInputs(store, session);
+    // A hook and the record of the program each tell of a call and of its result.
+    const results = new Map<string, number>();
+    const calls = await this.toolInputs(store, session, results);
     const withheld =
       calls && (await this.stepsBefore(store, session, record.afterSeq ?? -1, calls));
     if (!withheld) {
@@ -347,7 +349,7 @@ export class HistoryCleaning {
     }
     let rows: { seq: number; event: StoredEvent | null }[] = [];
     // A result can repeat what its command wrote into a sensitive file, and once the command is
-    // cleaned nobody can tell. So both are written together, unless they are far apart.
+    // cleaned nobody can tell. So all of them are written together, unless they are far apart.
     const waiting = new Set<string>();
     /** The command that the last request was, where 0.9.0 stored one that was typed after `!`. */
     let typed: string | undefined;
@@ -382,9 +384,11 @@ export class HistoryCleaning {
         const cleaned = this.cleaned(event, session.own, calls, withheld, typed);
         withheld.read(cleaned ?? event);
         if (cleaned !== undefined) rows.push({ seq: event.seq, event: cleaned });
-        if (event.kind === 'tool.completed' || event.kind === 'tool.failed')
-          waiting.delete(event.callId);
-        else if (cleaned && lostText(event, cleaned)) waiting.add(event.callId);
+        if (event.kind === 'tool.completed' || event.kind === 'tool.failed') {
+          const left = (results.get(event.callId) ?? 1) - 1;
+          results.set(event.callId, left);
+          if (left <= 0) waiting.delete(event.callId);
+        } else if (cleaned && lostText(event, cleaned)) waiting.add(event.callId);
         if (event.kind === 'turn.started') {
           typed = typedCommand(event.prompt);
           // What it printed is the next request.
@@ -447,10 +451,14 @@ export class HistoryCleaning {
     }
   }
 
-  /** What each call of the session was, since a result does not say which file or command it is. */
+  /**
+   * What each call of the session was, since a result does not say which file or command it is, and
+   * in `times` how often the session tells of each.
+   */
   private async toolInputs(
     store: CleaningStore,
     session: SessionToClean,
+    times: Map<string, number>,
   ): Promise<Map<string, ToolInput> | undefined> {
     const inputs = new Map<string, ToolInput>();
     if (session.own) return inputs;
@@ -462,6 +470,7 @@ export class HistoryCleaning {
         after = event.seq;
         if (event.kind !== 'tool.called') continue;
         const { callId, input, parentCallId } = event;
+        times.set(callId, (times.get(callId) ?? 0) + 1);
         const known = inputs.get(callId);
         if (known?.kind !== 'other' || !known.sensitive) inputs.set(callId, input);
         // The step around a command prints what the command printed.

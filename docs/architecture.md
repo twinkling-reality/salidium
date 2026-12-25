@@ -413,9 +413,9 @@ with a number, an address or a host name, such as `production`, `quiet-heron-52w
 goes only behind the name of its setting. The general redactor and this rule both read the output as it
 was printed, and what either finds goes, because neither would know the rest of a password again of which
 the other had taken a part. The command as it ran is held in memory for this and never stored. In stored
-history a command and its first result are cleaned in one write, unless more than 500 events lie between
-them. Where a command has two results and the cleaning is stopped between them, the second one keeps the
-value.
+history a command and its results, one from the hook and one from the record of the program, are cleaned
+in one write, unless more than 500 events lie between them. Then a stop between two writes leaves the
+value in what comes later.
 
 Of an output that is withheld, the lines that say how a step ended stay. Of a line that begins with
 something else, such as the last line of a file without a line end, only that part stays. In what

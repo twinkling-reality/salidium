@@ -432,6 +432,52 @@ describe('cleaning stored history with the current redaction rules', () => {
     expect(written[0]).toBeLessThan(520);
   });
 
+  it('waits for the result from the hook and the one from the record, wherever it is stopped', async () => {
+    const id = 'claude-code:twice';
+    const command = `cat > .env <<'EOF'\nDB_PASSWORD=${WRITTEN}\nEOF\nnpm test`;
+    const [first, prompt] = sessionEvents(id, 0);
+    const { turnId: _t, prompt: _p, ...common } = prompt as unknown as Record<string, unknown>;
+    const step = { ...common, callId: 'c', toolName: 'Bash' };
+    const input = { kind: 'command', command };
+    const result = {
+      kind: 'command',
+      exit: { observation: 'explicit', code: 0 },
+      outputExcerpt: `wrote ${WRITTEN}`,
+      outputChars: 20,
+      truncated: false,
+    };
+    const events = [
+      first,
+      prompt,
+      { ...step, kind: 'tool.called', title: 'Run', input },
+      { ...step, kind: 'tool.called', title: 'Run', input },
+      { ...step, kind: 'tool.completed', isError: false, result },
+      { ...common, kind: 'agent.message', text: 'It runs.', phase: 'commentary' },
+      { ...step, kind: 'tool.completed', isError: false, result },
+      { ...common, kind: 'agent.message', text: 'Done.', phase: 'final' },
+    ].map((event, seq) => ({ ...event, id: `${id}#${seq}`, seq }) as unknown as StoredEvent);
+    for (let stopAfter = 1; stopAfter < 14; stopAfter++) {
+      const store = new SqliteStore(join(newHome(), 'salidium.db'));
+      store.insertEvents(events);
+      store.upsertSession(blank(id));
+      let slices = 0;
+      const stopped: HistoryCleaning = clean(store, {
+        sliceMs: -1,
+        yieldToLoop: async () => {
+          if (++slices === stopAfter) void stopped.stop();
+        },
+      });
+      stopped.start();
+      await stopped.settled();
+      const rest = clean(store);
+      rest.start();
+      await rest.settled();
+      expect([stopAfter, store.historyCleaning()?.phase]).toEqual([stopAfter, 'done']);
+      expect(JSON.stringify(store.eventsAfter(id, -1))).not.toContain(WRITTEN);
+      store.close();
+    }
+  });
+
   it('hides a command that it cannot read, and cleans the rest of its session', async () => {
     const id = 'claude-code:deep';
     const command = (text: string) => ({ kind: 'command' as const, command: text });
