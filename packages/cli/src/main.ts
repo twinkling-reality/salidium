@@ -75,6 +75,7 @@ import { runVerifyCommand } from './commands/verify.ts';
 import { runConsumerCommand } from './consumerCommand.ts';
 import { explanationMode } from './explanationMode.ts';
 import { clearsPauseOnRun, startsDaemon } from './pauseOnRun.ts';
+import { namedSession } from './showSession.ts';
 
 const HELP = `salidium: turn a Claude Code or Codex run into a visual report, not a transcript to scroll.
 
@@ -264,6 +265,17 @@ function readHistoryDays(): number {
   }
 }
 
+const TAKES_A_SESSION = new Set([
+  'show',
+  'check-session',
+  'check',
+  'verify-turn',
+  'pin',
+  'unpin',
+  'reingest',
+  'forget',
+]);
+
 async function main(argv: string[]): Promise<number> {
   // Before the pause is cleared or anything runs: asking what a command does must not do it.
   const help = requestedHelp(argv, HELP);
@@ -295,6 +307,11 @@ async function main(argv: string[]): Promise<number> {
       ].includes(value),
   );
   const [cmd = 'up', arg, ...args] = positional;
+  const named = TAKES_A_SESSION.has(cmd) ? namedSession(argv) : { wanted: undefined };
+  if ('problem' in named) {
+    process.stderr.write(`${named.problem}\n`);
+    return 2;
+  }
   if (clearsPauseOnRun(cmd, arg, argv, readCollectionPause(salidiumHome)))
     await implicitlyResumeCollection();
   if (startsDaemon(cmd) && !argv.includes('--no-resume') && !quiet) sayPauseGoesOn();
@@ -387,7 +404,7 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     }
     case 'show':
-      return runShowCommand(arg, argv);
+      return runShowCommand(named.wanted, argv);
     case 'stop': {
       const collection = await setCollectionState('pause', 'stop');
       const stopped = await stopDaemon();
@@ -506,16 +523,16 @@ async function main(argv: string[]): Promise<number> {
     case 'audit-claims':
       return runAuditClaimsCommand(argv);
     case 'reingest':
-      return runReingestCommand(arg, argv);
+      return runReingestCommand(named.wanted, argv);
     case 'retention':
       return runRetentionCommand(arg);
     case 'storage':
       return runStorageCommand(arg, args, { assumeYes, json: jsonOutput, quiet });
     case 'pin':
     case 'unpin':
-      return runPinCommand(cmd, arg);
+      return runPinCommand(cmd, named.wanted);
     case 'forget':
-      return runForgetCommand(arg, assumeYes);
+      return runForgetCommand(named.wanted, assumeYes);
     case 'map':
       return runMapCommand(
         salidiumHome,
@@ -550,7 +567,7 @@ async function main(argv: string[]): Promise<number> {
     case 'check-session':
     case 'check':
     case 'verify-turn':
-      return runCheckSessionCommand(arg, argv, {
+      return runCheckSessionCommand(named.wanted, argv, {
         home: salidiumHome,
         json: jsonOutput,
       });

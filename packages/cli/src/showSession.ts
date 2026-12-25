@@ -36,6 +36,7 @@ export function providerDisplayName(
 const SHORTEST_ID_PART = 4;
 /** An id of Claude Code or Codex. It can stand in the name or the folder of another session too. */
 const ID = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi;
+const WHOLE_ID = new RegExp(`^${ID.source}$`, 'i');
 const LISTED = 5;
 
 export type SessionRow = Pick<SessionSummary, 'id'> &
@@ -49,6 +50,42 @@ export type SessionPick<T extends SessionRow> =
   /** Newest first. */
   | { kind: 'several'; sessions: T[]; by: PickedBy }
   | { kind: 'none' };
+
+/** The options of the commands below that take a value, which they read only behind a "=". */
+const WITH_VALUE = ['--delta', '--detail', '--query', '--since', '--steer', '--width'];
+
+/**
+ * The session a person named in a command that takes one, or what to type instead. A second word
+ * would otherwise go unnoticed, and the command would take a session that fits the first.
+ */
+export function namedSession(
+  argv: readonly string[],
+): { wanted: string | undefined } | { problem: string } {
+  const typed = (...words: string[]) => `npx salidium ${words.map(shellWord).join(' ')}`;
+  const isOption = (word: string | undefined) => word?.startsWith('-') === true;
+  const [command = '', ...words] = argv.filter((word) => !isOption(word));
+  const at = argv.findIndex(
+    (word, i) => WITH_VALUE.includes(word) && argv[i + 1] !== undefined && !isOption(argv[i + 1]),
+  );
+  if (at !== -1)
+    return {
+      problem: `${argv[at]} takes its value behind a "=": ${typed(...argv.slice(0, at), `${argv[at]}=${argv[at + 1]}`, ...argv.slice(at + 2))}`,
+    };
+  if (words.length < 2) return { wanted: words[0] };
+  const options = argv.filter(isOption);
+  return {
+    problem: words.every((word) => WHOLE_ID.test(sessionSearchQuery(word)))
+      ? `${command} takes one session at a time:${words.map((word) => `\n  ${typed(command, word, ...options)}`).join('')}`
+      : `${command} takes one session. Put the words of its name in quotes: ${typed(command, words.join(' '), ...options)}`,
+  };
+}
+
+/** For a command that a person copies into a shell. */
+function shellWord(word: string): string {
+  const plain = plainLine(word);
+  if (/^[\w./:=@%+,-]+$/.test(plain)) return plain;
+  return /["$`\\!]/.test(plain) ? `'${plain.replaceAll("'", "'\\''")}'` : `"${plain}"`;
+}
 
 /**
  * Which session a person named, out of the rows a search for that text returned, newest first. An id

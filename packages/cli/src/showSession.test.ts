@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  namedSession,
   pickSession,
   providerDisplayName,
   sessionNotPicked,
@@ -71,6 +72,21 @@ describe('which session a person named', () => {
     expect(pickSession([second], 'notes')).toEqual({ kind: 'one', session: second, by: 'words' });
     // Three letters are a word. An id that happens to start with them is not what was meant.
     expect(pickSession(rows, 'aaa')).toEqual({ kind: 'one', session: second, by: 'words' });
+  });
+
+  it('says what to type for a second word, and for a value that would not be read', () => {
+    expect(namedSession(['show'])).toEqual({ wanted: undefined });
+    expect(namedSession(['--json', 'check', 'fix login', '--since=0'])).toEqual({
+      wanted: 'fix login',
+    });
+    for (const [typed, right] of [
+      [['show', 'fix', "the $x's", '--width=80'], `show 'fix the $x'\\''s' --width=80`],
+      [['check-session', 'a1', '--since', 'last-pass'], 'check-session a1 --since=last-pass'],
+      [['show', '--query', 'failed checks', '--brief'], 'show "--query=failed checks" --brief'],
+    ] as const)
+      expect(namedSession(typed)).toEqual({
+        problem: expect.stringContaining(`: npx salidium ${right}`),
+      });
   });
 
   it('never reads a whole id as words, although another session has it in its name or path', () => {

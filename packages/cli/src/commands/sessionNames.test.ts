@@ -2,10 +2,11 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { isolateProviders } from '@salidium/adapter-kit/testing';
 import { applyEvent, createInitialState, summarizeSession } from '@salidium/core';
 import { EventBuilder } from '@salidium/core/testing';
 import { SqliteStore, startDaemon } from '@salidium/daemon';
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 // The commands read their home once, when they are imported.
 const home = vi.hoisted(() => {
@@ -96,6 +97,7 @@ const askAgent = (sessionId: string) => {
   output += answer.result.content[0]?.text ?? '';
   return answer.result.isError ? 1 : 0;
 };
+const main = join(import.meta.dirname, '../main.ts');
 function gitRepository(): string {
   const repo = join(home, 'repo');
   mkdirSync(repo);
@@ -193,6 +195,27 @@ describe('a session in a command', () => {
     }
     expect(await runPinCommand('pin', 'go on')).toBe(0);
   });
+
+  it('is one, and a command that is given more does nothing and says what to type', () => {
+    record([['claude-code:cccc4444-0000-4000-8000-00000000d00d', 'Fix the footer']]);
+    const isolation = isolateProviders();
+    onTestFinished(() => isolation.dispose());
+    const typed = (...args: string[]) =>
+      spawnSync(process.execPath, ['--conditions=development', main, ...args], {
+        encoding: 'utf8',
+        env: isolation.environment({ SALIDIUM_HOME: home, SALIDIUM_PORT: '0' }),
+      });
+    const unquoted = typed('pin', 'fix', 'login');
+    expect(unquoted.stderr).toBe(
+      'pin takes one session. Put the words of its name in quotes: npx salidium pin "fix login"\n',
+    );
+    expect(unquoted).toMatchObject({ status: 2, stdout: '' });
+    expect(typed('pin', 'the login').stdout).toContain(`Pinned: ${LOGIN}`);
+    expect(typed('forget', LOGIN, MENU, '--yes').stderr).toBe(
+      `forget takes one session at a time:\n  npx salidium forget ${LOGIN} --yes\n  npx salidium forget ${MENU} --yes\n`,
+    );
+    expect(ids()).toHaveLength(4);
+  }, 60_000);
 
   it('is found by an agent by its id alone, without the names of other work', () => {
     for (const named of ['bbbb3333', '0000f00d']) {
