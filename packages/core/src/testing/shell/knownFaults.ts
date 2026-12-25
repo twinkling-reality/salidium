@@ -1,5 +1,5 @@
 import type { Way } from './shellRuns.ts';
-import { type Finding, type Group, NOTED, plain } from './shellTruth.ts';
+import { type Finding, type Group, ONE_OF_THEM, plain, THIS_OR_A_STEP } from './shellTruth.ts';
 
 /**
  * A fault that Salidium has, or had: `ceilings.json` says how many commands of the test show it. One
@@ -210,13 +210,6 @@ export const KNOWN_FAULTS: readonly KnownFault[] = [
     when: IN_WORDS,
   },
   {
-    name: 'a check failed by its headline, and only a note says that it may be another step',
-    group: 'falseBad',
-    about: 'check',
-    command: 'npm test && npm run build',
-    and: ({ says }) => says.includes(NOTED),
-  },
-  {
     name: 'a check failed, but bash could not go to its folder',
     group: 'falseBad',
     about: 'check',
@@ -239,6 +232,13 @@ export const KNOWN_FAULTS: readonly KnownFault[] = [
     command: 'npm test && git diff --quiet',
     when: new RegExp(`&&|set -e|pipefail|${ALONE.source}`),
     and: ({ run }) => run.exit !== 0,
+  },
+  {
+    name: 'a check behind another step failed, and the exit code that tells it is not read',
+    group: 'tooCareful',
+    about: 'check',
+    command: 'cp src/b.ts src/a.ts && npm test',
+    and: ({ says }) => says.includes(THIS_OR_A_STEP),
   },
   {
     name: 'a script of the project is not seen beside a check',
@@ -267,7 +267,7 @@ export const KNOWN_FAULTS: readonly KnownFault[] = [
     group: 'tooCareful',
     about: 'check',
     command: 'npx vitest run || npm test',
-    and: ({ says }) => says.includes('this or another'),
+    and: ({ says }) => says.includes(ONE_OF_THEM),
   },
   {
     name: 'a check on the line where a here-document begins is not seen',

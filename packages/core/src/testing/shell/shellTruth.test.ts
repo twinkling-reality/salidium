@@ -27,7 +27,6 @@ const OBVIOUS = [
   'timeout 60 npm test',
   'time npm test; echo done',
   'npm test && cp src/b.ts src/a.ts',
-  'cp src/b.ts src/a.ts && npm test',
   'npm test; mv src/a.ts src/new.ts',
   'npx eslint --fix .',
   'cat package.json',

@@ -130,14 +130,14 @@ export const plain = (check: string) =>
     .replace(/\s+/g, ' ')
     .trim();
 
-/** It says that the check failed, and only a note says that it may have been another step. */
-export const NOTED = 'fail, with a note';
-/** It names the check among those that may have failed. */
+/** The command failed, and nothing is said of whether this check did or a step that is no check. */
+export const THIS_OR_A_STEP = 'unknown, this or a step';
+/** Beside a check that failed for sure, it names this one as another that may have. */
 const MAYBE = 'maybe fail';
-/** Checks that printed one result between them are one row, and its failure is that of any. */
-const ONE_OF_THEM = 'fail, this or another';
+/** One of several checks failed, and it does not say which. */
+export const ONE_OF_THEM = 'fail, this or another';
 
-/** What Salidium says about a session. */
+/** What Salidium says about a session, each check as the page words it. */
 function ask(core: Core, events: readonly StoredEvent[], command: string): Claims {
   const state = core.createInitialState({
     sessionId: events[0]?.sessionId ?? '',
@@ -158,15 +158,15 @@ function ask(core: Core, events: readonly StoredEvent[], command: string): Claim
       .filter(({ callId }) => callId === 'run')
       .flatMap(({ check, command: whole, method, outcome, caveats, others = [] }) => {
         const texts = [...new Set((check ?? whole).split(' + ').map(plain))];
-        const open = texts.length > 1 ? ONE_OF_THEM : NOTED;
-        const isOpen = texts.length > 1 || caveats.includes('failure-not-attributed');
-        const said = outcome === 'fail' && isOpen ? open : outcome;
+        const isShared = caveats.includes('failure-not-attributed');
+        const isOpen = outcome === 'fail' && (isShared || texts.length > 1);
+        const open = texts.length + others.length > 1 ? ONE_OF_THEM : THIS_OR_A_STEP;
         return [
-          ...texts.map((text) => ({ text, method, outcome: said })),
+          ...texts.map((text) => ({ text, method, outcome: isOpen ? open : outcome })),
           ...others.map(({ check: other = '', method }) => ({
             text: plain(other),
             method,
-            outcome: MAYBE,
+            outcome: isOpen ? ONE_OF_THEM : MAYBE,
           })),
         ];
       }),
@@ -327,7 +327,7 @@ function judgeChecks(
       isOpen && !saysFailure && truths.every((one) => one.failed > 0 && one.passed === 0);
     const verdicts = truths.map((one): Group | undefined => {
       if (isWrongPass(one)) return 'falseGood';
-      if (isWrongFailure(one) || one.failed < said(NOTED)) return 'falseBad';
+      if (isWrongFailure(one)) return 'falseBad';
       if (truths.some((other) => isWrongPass(other) || isWrongFailure(other))) return 'lucky';
       // To say nothing of a failure is worse than careful when the word above it all is `verified`.
       if (surelyFailed && claims.session === 'verified') return 'falseGood';
