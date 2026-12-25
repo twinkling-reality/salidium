@@ -310,11 +310,11 @@ for with every health snapshot, and with less than 100 MB, or less than a tenth 
 health needs attention and the same alert says so. Zero would be too late, because a large APFS
 volume that takes no more still tells of 38 MB. A file system that gives no numbers is not judged. A
 bounded owner-only ledger records active, acknowledged, and recovered episodes. Only state
-transitions are notification-eligible; deduplication, cooldown, and acknowledgement prevent repeated
-polling from becoming repeated notification. The shipped native sink is opt-in and launches only a
-trusted operating-system notification helper with minimized title/detail arguments. It introduces no
-telemetry or resident process of its own. When disabled or unavailable, the same ledger remains
-visible through the API, UI, and CLI.
+transitions and the step from a warning to critical are notification-eligible; deduplication,
+cooldown, and acknowledgement prevent repeated polling from becoming repeated notification. The
+shipped native sink is opt-in and launches only a trusted operating-system notification helper with
+minimized title/detail arguments. It introduces no telemetry or resident process of its own. When
+disabled or unavailable, the same ledger remains visible through the API, UI, and CLI.
 
 The optional macOS always-on layer is a separate supervision boundary. Two owner-scoped
 LaunchAgents run a stable copied CLI runtime and a small AppKit status item. Both restart only after

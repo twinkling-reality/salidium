@@ -509,19 +509,19 @@ first made before version 0.4.0, `storage compact` when a tenth of it is free sp
 take the most. An alert carries wording for both of its edges, so a recovery is announced in its own words rather than in
 the ones that raised it. Choose **Dismiss**
 there, or run `salidium maintenance acknowledge ALERT_ID`. The alert then stays away until
-recovery; repeated samples do not create repeated alerts, and cooldown applies before a later new
-episode can notify again.
+recovery, or until a warning has become critical; repeated samples do not create repeated alerts,
+and cooldown applies before a later new episode can notify again.
 
 Native desktop notifications are opt-in because notification previews can appear on a lock screen.
 Enable them under **Retention & alerts** or with
 `salidium config set alerts.nativeNotifications true`. Notifications contain only the minimized
 alert title and detail, never transcript text, prompts, commands, tokens, or filesystem paths, and
-fire only for a new or recovered episode. Salidium uses the operating system's local notification
-facility on macOS, Windows, and Linux when one is available. Delivery is best effort and respects
-OS notification permissions. A daemon cannot report its own crash after it has exited. On macOS,
-always-on mode supplies crash recovery and a separately supervised menu-bar status; elsewhere use
-`salidium status --watch` or the operating system's service supervisor when that guarantee is
-required.
+fire only for a new or recovered episode and for one that has become critical. Salidium uses the
+operating system's local notification facility on macOS, Windows, and Linux when one is available.
+Delivery is best effort and respects OS notification permissions. A daemon cannot report its own
+crash after it has exited. On macOS, always-on mode supplies crash recovery and a separately
+supervised menu-bar status; elsewhere use `salidium status --watch` or the operating system's
+service supervisor when that guarantee is required.
 
 Preview diagnostic contents with `salidium doctor --bundle --dry-run`. Generate the private JSON
 bundle with `salidium doctor --bundle`; use `--output=PATH` to choose its destination. Its manifest
