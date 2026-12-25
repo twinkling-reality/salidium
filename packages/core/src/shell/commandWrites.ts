@@ -830,12 +830,14 @@ class Reading {
     }
   }
 
-  /** Reads a script that a step runs. */
-  #inside(script: string, depth: number): void {
+  /** Reads a script that a step runs, and gives the folder in which it ends. */
+  #inside(script: string, depth: number): string | null | undefined {
     const before = [this.#here, this.#isUnsure, this.#noted, this.#outer] as const;
     this.#outer ??= this.#noted;
     if (depth < MAX_DEPTH) this.read(script, 0, this.#here, depth + 1);
+    const here = this.#here;
     [this.#here, this.#isUnsure, this.#noted, this.#outer] = before;
+    return here;
   }
 
   #step(step: Step, body: string, depth: number): void {
@@ -1004,7 +1006,8 @@ class Reading {
           args.some((arg) => /^-\w*i|^--in-place/.test(arg.text))
         )
           this.#lost(`xargs ${rest[0]} -i`);
-        else if (/^(?:rm|mv|cp|touch)$/.test(rest[0] ?? '')) this.#lost(`xargs ${rest[0]}`);
+        else if (/^(?:git )?(?:rm|mv|cp|touch|checkout|restore)\b/.test(rest.join(' ')))
+          this.#lost(`xargs ${rest.slice(0, rest[0] === 'git' ? 2 : 1).join(' ')}`);
         return;
       }
       case 'find': {
@@ -1031,8 +1034,6 @@ class Reading {
         return;
       case 'git':
         return void this.#git(args, body);
-      case 'eval':
-        return;
       case 'python':
       case 'node':
       case 'bun':
@@ -1047,14 +1048,22 @@ class Reading {
         );
     }
     if (/^python[\d.]+$/.test(program)) return void this.#script('python', 'python', args, body);
-    if (SHELL.test(program)) {
+    const given = program === 'eval' ? args : undefined;
+    if (SHELL.test(program) || given) {
       const at = args.findIndex((arg) => /^-[a-z]*c$/.test(arg.text));
       const named = this.#written(plainArgs[0]);
-      const inner = at >= 0 ? plain(args[at + 1]?.text ?? '') : (named ?? body);
+      const inner = given
+        ? given.map((arg) => plain(this.#values(arg)?.join(' ') ?? '')).join(' ')
+        : at >= 0
+          ? plain(args[at + 1]?.text ?? '')
+          : (named ?? body);
       const script =
-        !inner && at < 0 ? scriptName(plainArgs.map((arg) => plain(arg.text))) : undefined;
+        !inner && at < 0 && !given
+          ? scriptName(plainArgs.map((arg) => plain(arg.text)))
+          : undefined;
       if (script) return void this.#lost(script, true);
-      if (inner) this.#inside(inner, depth);
+      const here = inner ? this.#inside(inner, depth) : this.#here;
+      if (program === 'eval' && here !== this.#here) this.#here = null;
       return;
     }
     // A script of its own, run by its path.

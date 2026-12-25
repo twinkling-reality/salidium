@@ -44,7 +44,7 @@ describe('files a command changes, read from its words', () => {
     ['(cd web && echo a > a.js); echo b > b.js', ['web/a.js', 'b.js']],
     ['cd web && ls; cd - && rm a.js; cd web; echo b > b.js', ['a.js', 'web/b.js']],
     ['pushd web && rm a.js; popd; rm b.js', ['web/a.js', 'b.js']],
-    ['F="my file.js"; rm "$F"', ['my file.js']],
+    ['eval "rm a.js"; F="my file.js"; rm "$F"', ['a.js', 'my file.js']],
     ['echo a > "$HOME/notes.md"', ['/Users/ada/notes.md']],
     ['F=src/a.js; sed -i s/a/b/ "$F"', ['src/a.js']],
     ['for f in a b; do echo x > "src/$f.js"; done', ['src/a.js', 'src/b.js']],
@@ -92,6 +92,8 @@ describe('files a command changes, read from its words', () => {
     ['cd "$X" && echo a > a.js', ['a redirection']],
     ['cd - && rm a.js', ['rm']],
     ['F="a.js b.js"; rm $F', ['rm']],
+    ['git ls-files | xargs git rm -q', ['xargs git rm']],
+    ['git ls-files -m | xargs git checkout --', ['xargs git checkout']],
     ["python3 - <<'EOF'\nimport sys\nopen(sys.argv[1], 'w').write('x')\nEOF", ['a python script']],
   ])('says that %s writes files it does not name', (command, expected) => {
     expect(files(command)).toEqual([]);
