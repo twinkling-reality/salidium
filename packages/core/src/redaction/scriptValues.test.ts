@@ -299,6 +299,10 @@ describe('a text for one file stays when another text goes into a sensitive file
       'names that are given their values in one line',
       "a, b = 'plum x', 'ROUTE=mango x'\nopen('a.md', 'w').write(a)\nopen('.env', 'w').write(b)",
     ],
+    [
+      'lines that begin with a bracket',
+      "(root / 'a.md').write_text('plum x')\n(root / '.env').write_text('ROUTE=mango x')\n(root / 'b.md').write_text('plum x')",
+    ],
   ])('%s', (_, script) => {
     const kept = withoutSensitiveWrites(`python3 - <<'END'\n${script}\nEND`);
     expect(kept).toContain('plum x');

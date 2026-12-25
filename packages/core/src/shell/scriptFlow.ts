@@ -791,6 +791,11 @@ export class ScriptFlow {
     );
   }
 
+  /** In Python a bracket that begins a line calls nothing of the line before. */
+  #beginsLine(bracket: number): boolean {
+    return !this.#js && this.#first[bracket] === bracket;
+  }
+
   /** Where the value begins that ends at `i`, as `a` in `a.b(c)[d]`. */
   #valueFrom(i: number): number {
     let from = i;
@@ -800,6 +805,7 @@ export class ScriptFlow {
         ? (this.#other.get(from) ?? from)
         : from;
       if (bracket !== from) {
+        if (this.#beginsLine(bracket)) return bracket;
         const word = this.#name(bracket - 1);
         const isCalled = word !== undefined && !this.#isConstant(word) && !BEGINS.test(word);
         const isAsked = /^[)\]]$/.test(this.#mark(bracket - 1) ?? '');
@@ -1273,8 +1279,8 @@ export class ScriptFlow {
       const callee = this.#mark(bracket) === '(' ? this.#calleeOf(bracket) : '';
       if (callee === '') {
         // `write(name)(text)`.
-        if (this.#mark(bracket) === '(' && /^[)\]]$/.test(this.#mark(bracket - 1) ?? ''))
-          return false;
+        const isCalled = /^[)\]]$/.test(this.#mark(bracket - 1) ?? '');
+        if (this.#mark(bracket) === '(' && isCalled && !this.#beginsLine(bracket)) return false;
         from = bracket;
         to = this.#other.get(bracket) ?? this.#tokens.length;
         // The bracket around the names in `for a in (b, c)` and `if (a)`.
