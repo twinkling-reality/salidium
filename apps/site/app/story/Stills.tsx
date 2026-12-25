@@ -1,7 +1,7 @@
 import { COLUMNS } from "./filesLayout.ts";
-import { GROUPS, statusAt, strokes, track } from "./recordLayout.ts";
+import { GROUPS, statusAt, type Stroke, strokes, track } from "./recordLayout.ts";
 import { CHANGED_FILES, CLAIM, counts, ORDER, type ChangedFile } from "./session.ts";
-import { SENDERS, SENTENCES, TOLD } from "./words.ts";
+import { CLAIMED, SENDERS, SENTENCES, TOLD } from "./words.ts";
 
 /*
  * The story as three still pictures, out of the same session and the same layout as the moving one.
@@ -115,11 +115,11 @@ function ChargePicture() {
       </div>
       <dl className="still-results">
         <div>
-          <dt>Without the key</dt>
+          <dt>Both orders, without the key</dt>
           <dd className="is-warn">Charged twice</dd>
         </div>
         <div>
-          <dt>With the key</dt>
+          <dt>Both orders, with the key</dt>
           <dd className="is-ok">Charged once</dd>
         </div>
       </dl>
@@ -133,10 +133,10 @@ function RecordPicture() {
   const all = strokes(58);
   const line = track(WIDTH + 120, all);
   const at = (x: number) => +(x - line.start).toFixed(1);
-  const path = (group: (n: number) => boolean) =>
+  const path = (takes: (stroke: Stroke, n: number) => boolean) =>
     all
       .map((stroke, n) =>
-        group(stroke.group) ? `M${at(line.xs[n])} ${+(64 - stroke.up).toFixed(1)}V${+(64 + stroke.down).toFixed(1)}` : "",
+        takes(stroke, n) ? `M${at(line.xs[n])} ${+(64 - stroke.up).toFixed(1)}V${+(64 + stroke.down).toFixed(1)}` : "",
       )
       .join("");
   const said = CLAIM.lastIndexOf(" ") + 1;
@@ -148,9 +148,11 @@ function RecordPicture() {
       </blockquote>
       <p className="still-status">{statusAt(1, line, all).text}</p>
       <svg className="still-strokes" viewBox={`0 0 ${WIDTH} 128`} preserveAspectRatio="none" aria-hidden="true">
-        <path className="is-ink" d={path((group) => group < 2)} />
-        <path className="is-ok" d={path((group) => group === 2)} />
-        <path className="is-warn" d={path((group) => group > 2)} />
+        <path className="is-ink" d={path(({ tone }) => tone === "ink")} />
+        <path className="is-ok" d={path(({ tone }) => tone === "ok")} />
+        {/* On a phone all 118 would run into one block. */}
+        <path className="is-ok is-few" d={path(({ tone }, n) => tone === "ok" && n % 4 === 0)} />
+        <path className="is-warn" d={path(({ tone }) => tone === "warn")} />
       </svg>
       <ol className="still-groups">
         {GROUPS.map((name, n) => (
@@ -158,6 +160,7 @@ function RecordPicture() {
             {name}
           </li>
         ))}
+        <li className="still-claimed">{CLAIMED}</li>
       </ol>
     </div>
   );

@@ -7,28 +7,6 @@
   padding: 88px 40px;
 }
 
-/* The lanes: a line from each order to the card, and from the card to what comes of them. */
-.still-senders li,
-.still-results div {
-  position: relative;
-}
-
-.still-senders li::after,
-.still-results div::before {
-  content: "";
-  display: block;
-  height: 1px;
-  background: var(--border-strong);
-}
-
-.still-senders li::after {
-  margin: 10px -32px 0 0;
-}
-
-.still-results div::before {
-  margin: 0 0 10px -32px;
-}
-
 .still-senders {
   display: grid;
   gap: 72px;
@@ -90,11 +68,6 @@
     grid-auto-flow: column;
     grid-auto-columns: 1fr;
     gap: 40px;
-  }
-
-  .still-senders li::after,
-  .still-results div::before {
-    display: none;
   }
 
   .still-card {

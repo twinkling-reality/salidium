@@ -12,8 +12,10 @@
   letter-spacing: -0.042em;
 }
 
-/* The word that no longer holds is in the lines it is made of. */
+/* The word that no longer holds is in the lines it is made of. They cut the end of it off without the room. */
 .still-claim span {
+  padding-right: 0.06em;
+  margin-right: -0.06em;
   color: var(--story-warn);
   -webkit-mask-image: repeating-linear-gradient(#000 0 0.026em, transparent 0.026em 0.042em);
   mask-image: repeating-linear-gradient(#000 0 0.026em, transparent 0.026em 0.042em);
@@ -57,9 +59,10 @@
   stroke: var(--warn);
 }
 
+/* A name stands under the first stroke of its file, and the claim under the end of the session. */
 .still-groups {
   position: relative;
-  height: 1.5rem;
+  height: 3rem;
   margin-top: 16px;
   font: 400 0.8125rem/1.45 var(--font-mono);
   letter-spacing: -0.01em;
@@ -70,11 +73,45 @@
   white-space: nowrap;
 }
 
+.still-groups .still-claimed {
+  top: 1.5rem;
+  right: 0;
+}
+
+.still-strokes .is-few {
+  display: none;
+}
+
 @media (max-width: 1100px) {
   .still-record {
     padding: 48px 20px 32px;
   }
 
+  .still-groups {
+    height: 4.5rem;
+    font-size: 0.75rem;
+  }
+
+  /* In turn on two rows, or they would stand on each other. */
+  .still-groups li:is(:nth-child(2), :nth-last-child(2)) {
+    top: 1.5rem;
+  }
+
+  .still-groups li:nth-last-child(2) {
+    right: 0;
+    left: auto !important;
+  }
+
+  .still-groups .still-claimed {
+    top: 3rem;
+  }
+
+  .still-strokes path {
+    stroke-width: 1px;
+  }
+}
+
+@media (max-width: 700px) {
   .still-groups {
     display: flex;
     flex-wrap: wrap;
@@ -86,8 +123,12 @@
     position: static;
   }
 
-  .still-strokes path {
-    stroke-width: 1px;
+  .still-strokes .is-ok {
+    display: none;
+  }
+
+  .still-strokes .is-few {
+    display: inline;
   }
 }
 
