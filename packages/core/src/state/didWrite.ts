@@ -90,7 +90,7 @@ const OF_A_STEP =
   /command not found|no such file|permission denied|(?:is|not) a directory|file exists/i;
 
 /** Codex records a command twice, and its hook does not know whether it ran or how it ended. */
-const isEarly = (e: StoredEvent) =>
+export const isEarly = (e: StoredEvent) =>
   e.kind === 'tool.completed' &&
   e.source?.channel === 'hook' &&
   e.result.kind === 'command' &&

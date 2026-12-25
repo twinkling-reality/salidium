@@ -85,8 +85,8 @@ function view(...steps: Step[]) {
     }
   });
   events.push(b.turnEnded('Done.'));
-  for (const event of events) applyEvent(state, event);
-  return projectSession(state, Date.parse(state.lastEventAt ?? '') + 1000);
+  const story = events.flatMap((event) => applyEvent(state, event).map(({ summary }) => summary));
+  return { ...projectSession(state, Date.parse(state.lastEventAt ?? '') + 1000), story };
 }
 const paths = (of: ReturnType<typeof view>) =>
   of.changes.files.map((file) => file.path.replace(`${ROOT}/`, '')).sort();
@@ -596,6 +596,25 @@ describe('a file of the session that a command moves or removes', () => {
     expect(seen(page).files).toMatchObject([{ kinds: ['update', 'delete'] }]);
     expect(seen('src/i.ts').files).toMatchObject([{ kinds: ['update'] }]);
     expect(seen('src/i.ts').unread?.text).toMatch(`: a command on ${page}.`);
+  });
+
+  it('is not said to be gone either when no record names it and it may be there', () => {
+    const told = (step: Step) => {
+      const { changes, story } = view(step);
+      const lines = story.filter((line) => / with a command$/.test(line));
+      return [...changes.files.flatMap(({ kinds }) => kinds), ...lines];
+    };
+    const open = `${REMOVE} 2>/dev/null; ls`;
+    for (const [run, ...expected] of [
+      [REMOVE, 'delete', 'Deleted total.ts with a command'],
+      [open, 'update', 'May have changed total.ts with a command'],
+    ] as const) {
+      expect(told({ run })).toEqual(expected);
+      expect(told({ run, hook: true, completedWith: 0 })).toEqual(expected);
+      // Nobody knows yet how it ended.
+      expect(told({ run, hook: true })).toEqual([]);
+    }
+    expect(told({ run: open, prints: `rm: ${TOTAL}: Permission denied` })).toEqual([]);
   });
 
   it('is one file in a list that has it as one removed and one added', () => {

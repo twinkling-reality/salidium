@@ -14,7 +14,7 @@ import {
 } from '../verification/classifyCommand.ts';
 import { isWithinFolder, pathBelow, resolveFolder } from '../verification/folders.ts';
 import { basename, ChangeLog } from './changeLog.ts';
-import { type DidWrite, judgeCommand } from './didWrite.ts';
+import { type DidWrite, isEarly, judgeCommand } from './didWrite.ts';
 import { forgetEdits, hasRecordedFile, missesAnEdit, noteEdit, outdateRuns } from './editOrder.ts';
 import {
   applyFileChange,
@@ -187,7 +187,7 @@ export function applyCommandWrites(
     if (isOpen || write.did === 'missing') {
       // A move that may have happened may also have replaced the file that was there.
       const names = [from || path, ...(isOpen ? [path] : [])];
-      const told = names.filter(isRecorded);
+      const told = names.filter((name) => (isOpen && isEarly(e)) || isRecorded(name));
       for (const name of new Set(told))
         maybe.push({ what: 'a command', path: name, place: write.place });
       if (told.length > 0 || isUndecided) {
@@ -256,7 +256,8 @@ export function applyCommandWrites(
     file.linesUnknown = true;
     state.counters.linesUnknown = true;
     markRemovedUnknown(state, file);
-    if (!file.kinds.includes(write.change)) file.kinds.push(write.change);
+    const change = isOpen ? 'update' : write.change;
+    if (!file.kinds.includes(change)) file.kinds.push(change);
     if (e.ts >= file.lastChangedAt) {
       file.lastChangedAt = e.ts;
       file.lastChangeSeq = e.seq;
@@ -271,10 +272,11 @@ export function applyCommandWrites(
     noteEdit(state, file);
     // Beside a recorded file, what only words name takes nothing away.
     if (!hasRecordedFile(state)) outdateRuns(state, file);
-    touched.push({ file, verb: changeVerb(write.change) });
+    touched.push({ file, verb: isOpen ? MAY_HAVE : changeVerb(change) });
   }
+  const verb = touched.every((one) => one.verb === MAY_HAVE) ? MAY_HAVE : 'Changed';
   if (touched.length > TOLD_ALONE)
-    log.add('what', `Changed ${touched.length} files with a command`, 'inferred', {
+    log.add('what', `${verb} ${touched.length} files with a command`, 'inferred', {
       paths: touched.map(({ file }) => file.path),
     });
   else
@@ -307,6 +309,8 @@ export function applyCommandWrites(
     if (open.length > 0) state.counters.unreadChanges = (state.counters.unreadChanges ?? 0) + 1;
   }
 }
+
+const MAY_HAVE = 'May have changed';
 
 interface Judged extends CommandWrite {
   did: DidWrite;
