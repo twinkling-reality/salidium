@@ -74,9 +74,8 @@ function useListKeys(main: RefObject<HTMLElement | null>, groups: readonly Group
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        // A window, a sheet and a menu answer first, each for itself.
-        if (event.defaultPrevented || modalIsOpen() || document.querySelector('.studio-sheet'))
-          return;
+        // A panel and a menu answer first, each for itself.
+        if (event.defaultPrevented || modalIsOpen() || document.querySelector('.sp-panel')) return;
         closeNearest();
         return;
       }

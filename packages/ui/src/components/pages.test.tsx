@@ -122,7 +122,7 @@ describe('Settings beside the page of a session', () => {
       const html = shown.html();
       await shown.unmount();
       useAppStore.getState().closeSettings();
-      return html.slice(html.indexOf('models-usage-body'));
+      return html.slice(html.indexOf('data-testid="settings-models"'));
     };
     const beside = await settings(pageOf(page.id));
     expect(beside).toContain('7 responses');
@@ -146,7 +146,7 @@ describe('the styles of the pages', () => {
     const set = new Set(
       Array.from(all.matchAll(/(--[\w-]+)['"\]]*\s*:|['"](--[\w-]+)['"]/g), (m) => m[1] ?? m[2]),
     );
-    for (const file of ['page', 'below', 'list'])
+    for (const file of ['page', 'below', 'list', 'panels'])
       for (const [, name = ''] of read(`styles/${file}.css`).matchAll(/var\((--[\w-]+)\)/g))
         expect(set, `${name} in ${file}.css`).toContain(name);
   });

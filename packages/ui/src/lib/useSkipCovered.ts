@@ -39,7 +39,7 @@ export function useSkipCovered(active: boolean, sheetRef: RefObject<HTMLElement 
           .join(', '),
       );
       skipped = Array.from(controls).filter((control) => {
-        if (control.contains(document.activeElement) || control.closest('[inert], .studio-sheet'))
+        if (control.contains(document.activeElement) || control.closest('[inert], .sp-panel'))
           return false;
         const own = control.getBoundingClientRect();
         return own.width > 0 && isCovered(own, box);

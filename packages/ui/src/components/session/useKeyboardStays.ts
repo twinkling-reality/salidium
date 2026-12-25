@@ -47,20 +47,24 @@ function nextOf({ at, around, before, behind }: Held): Element | null | undefine
 }
 
 /**
- * The keyboard never falls out of the page. What had it can go by its own press, or because a new
- * page came. Then it goes on in the nearest place that makes sense, at the least at the whole page.
- * The bar is left out: its menu gives the keyboard back by itself.
+ * The keyboard never falls out of the page, or out of a panel. What had it can go by its own press,
+ * or because something new came. Then it goes on in the nearest place that makes sense, at the least
+ * at the whole page. `around` is what is watched, the page with what stands beside it. The bar is
+ * left out: its menu gives the keyboard back by itself.
  */
-export function useKeyboardStays(main: RefObject<HTMLElement | null>): void {
+export function useKeyboardStays(
+  main: RefObject<HTMLElement | null>,
+  around: 'beside' | 'alone' = 'beside',
+): void {
   useEffect(() => {
     const page = main.current;
-    const frame = page?.parentElement;
+    const frame = around === 'alone' ? page : page?.parentElement;
     if (!page || !frame) return;
     let held: Held | undefined;
     const onFocus = ({ target }: FocusEvent) => {
       held = target instanceof HTMLElement && target !== page ? heldBy(target, frame) : undefined;
     };
-    const watch = new MutationObserver(() => {
+    const leadOn = () => {
       if (!held || held.at.isConnected) return;
       const next = nextOf(held);
       held = undefined;
@@ -69,12 +73,14 @@ export function useKeyboardStays(main: RefObject<HTMLElement | null>): void {
       const stop = next instanceof HTMLElement ? next : page;
       if (stop.tabIndex < 0) stop.tabIndex = -1;
       stop.focus({ preventScroll: true });
-    });
+    };
+    // Whoever closes something and knows from where the keyboard came gives it back first.
+    const watch = new MutationObserver(() => queueMicrotask(leadOn));
     frame.addEventListener('focusin', onFocus);
     watch.observe(frame, { childList: true, subtree: true });
     return () => {
       frame.removeEventListener('focusin', onFocus);
       watch.disconnect();
     };
-  }, [main]);
+  }, [main, around]);
 }

@@ -1,15 +1,16 @@
 import { type ExecutionLinks, ExecutionLinksSchema, type FileLink } from '@salidium/project-map';
+import { act, type ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ApiClient } from '../api/client.ts';
 import { useAppStore } from '../store/appStore.ts';
 import { mountWithMiniDom } from '../testing/miniDom.ts';
-import { RepoAccessCard } from './RepoAccessCard.tsx';
+import { RepoAccessCard, shellWord } from './RepoAccessCard.tsx';
+import { AroundPages } from './session/parts.tsx';
 import {
   REFETCH_INTERVAL_MS,
   REFETCH_SETTLE_MS,
   refetchDelay,
-  shellWord,
   WhereItSits,
 } from './WhereItSits.tsx';
 import { WhereItSitsPanel } from './WhereItSitsPanel.tsx';
@@ -172,10 +173,17 @@ function sample(): ExecutionLinks {
   });
 }
 
-const render = (links: ExecutionLinks, widened = false) =>
-  renderToStaticMarkup(
-    <WhereItSits links={links} widened={widened} onWiden={() => {}} onRetry={() => {}} />,
-  );
+/** Where the parts of the page stand. The map asks nothing of it but the word after a copy. */
+const inPages = (part: ReactElement) => (
+  <AroundPages
+    value={{ client: undefined as never, to: () => '#/', at: () => undefined, tell: () => {} }}
+  >
+    {part}
+  </AroundPages>
+);
+
+const render = (links: ExecutionLinks) =>
+  renderToStaticMarkup(inPages(<WhereItSits links={links} again={() => {}} allow={() => {}} />));
 
 /** Text only, so assertions read the words a person reads. */
 const text = (html: string) =>
@@ -185,63 +193,72 @@ const text = (html: string) =>
     .replace(/\s+/g, ' ');
 
 describe('WhereItSits', () => {
-  it('places each changed file in its module at an observed commit', () => {
+  it('places each changed file in its module at the commit that was read', () => {
     const out = text(render(sample()));
-    expect(out).toContain(`/work/acme ${END.slice(0, 7)}`);
-    expect(out).toContain('as of the latest turn end · observed');
-    expect(out).toContain('@acme/core packages/core/package.json');
-    expect(out).toContain('packages/core/src/pay.ts');
-    expect(out).toContain('in worktree /work/acme-lane');
+    expect(out).toContain(`acme /work Read at commit ${END.slice(0, 7)}`);
+    expect(out).toContain('where the last answer ended');
+    expect(out).toContain('@acme/core packages/ core/ package.json');
+    expect(out).toContain('pay.ts packages/core/src');
+    expect(out).toContain('In the worktree /work/acme-lane');
   });
 
-  it('shows ring 1 whole, with the rule and the inferred test role', () => {
+  it('shows every link of a file, by what it was followed, and that a file is probably a test', () => {
     const out = text(render(sample()));
-    expect(out).toContain('Imports 1 packages/core/src/money.ts probe, line 3');
-    expect(out).toContain('Imported by 2');
-    expect(out).toContain('packages/app/src/checkout.ts exports:development, line 3');
-    expect(out).toContain('packages/core/src/pay.test.ts also changed test, inferred ts-extension');
-    expect(out).toContain('Packages zod');
+    expect(out).toContain('imports 1 file, imported by 2 files');
+    expect(out).toContain('Imports money.ts packages/core/src line 3, by its shortened path');
+    expect(out).toContain(
+      'Imported by checkout.ts packages/app/src line 3, by the exports in package.json',
+    );
+    expect(out).toContain(
+      'pay.test.ts packages/core/src also changed, probably a test, line 3, by its JavaScript path',
+    );
+    expect(out).toContain('Packages: zod');
   });
 
-  it('keeps ring 2 behind a pressed control', () => {
-    const closed = render(sample());
-    expect(closed).toContain('aria-pressed="false"');
-    expect(text(closed)).toContain('Show dependent modules');
-    expect(text(closed)).not.toContain('Depended on by');
-    const open = render(sample(), true);
-    expect(open).toContain('aria-pressed="true"');
-    expect(text(open)).toContain(
-      'Depended on by @acme/app packages/app/package.json package.json dependency on a package in this tree',
+  it('names a rule that has no words yet as the map does, and says when it is not committed', () => {
+    const links = sample();
+    const [first, ...rest] = links.files;
+    const [link] = first?.neighbours ?? [];
+    if (!first || !link) throw new Error('fixture');
+    const followed = (rule: string) =>
+      text(render({ ...links, files: [{ ...first, neighbours: [{ ...link, rule }] }, ...rest] }));
+    expect(followed('some-new-rule')).toContain('line 3, some-new-rule');
+    expect(followed('probe (working-tree)')).toContain(
+      'line 3, by its shortened path, not committed yet',
     );
   });
 
-  it('explains every status in plain words and folds scratch noise outside Git', () => {
-    const out = text(render(sample()));
-    expect(out).toContain('Added after the mapped commit or never committed.');
-    expect(out).toContain('1 scratch or memory file outside Git');
-    expect(out).toContain('Repository was not recorded for these files');
-    expect(out).toContain('Allow local read-only mapping');
+  it('counts the modules that depend on a module, and names them in a part that is closed', () => {
+    const html = render(sample());
+    const [, dependents = ''] = html.split('1 module depends on this one');
+    expect(html).not.toContain('<details open');
+    expect(html).not.toMatch(/<details[^>]* open/);
+    expect(text(dependents)).toMatch(
+      /^ @acme\/app packages\/ app\/ package\.json , by its package\.json dependency/,
+    );
   });
 
-  it('says how to opt a repository in, quoted to paste, and offers a one-click allow control when wired', () => {
+  it('says of every file why it is not in the map, and sets notes for the work apart', () => {
     const out = text(render(sample()));
+    expect(out).toContain('Added after it, or never committed. Salidium does not guess');
+    expect(out).toContain('1 file for scratch or memory, outside a Git repository');
+    expect(out).toContain('It was not recorded for these files');
+    expect(out).toContain('Allow Salidium to read this repository');
+  });
+
+  it('gives the commands that allow a repository and take it back, quoted to paste', () => {
+    const links = sample();
+    const out = text(render(links));
     expect(out).toContain("npx salidium map allow '/work/other repo'");
     expect(out).toContain("npx salidium map revoke '/work/other repo'");
-    expect(out).toContain('never your working tree');
+    // The session's own changes are read before they are committed, so nobody is told otherwise.
+    expect(out).toContain('of those not committed yet only the ones that the session changed');
+    expect(out).not.toContain('never your working tree');
     expect(shellWord('/work/acme')).toBe('/work/acme');
     expect(shellWord("/work/it's")).toBe(`'/work/it'\\''s'`);
-    const withButton = text(
-      renderToStaticMarkup(
-        <WhereItSits
-          links={sample()}
-          widened={false}
-          onWiden={() => {}}
-          onRetry={() => {}}
-          onAllowRepository={() => {}}
-        />,
-      ),
-    );
-    expect(withButton).toContain('Allow this repository');
+    expect(out).toContain('Allow this repository');
+    const withoutPress = inPages(<WhereItSits links={links} again={() => {}} />);
+    expect(text(renderToStaticMarkup(withoutPress))).not.toContain('Allow this repository');
   });
 
   it('says why a repository has no map, and never claims a revision it did not see', () => {
@@ -249,12 +266,9 @@ describe('WhereItSits', () => {
     const repository = links.repositories[0];
     if (!repository) throw new Error('fixture');
     const words: Array<[Partial<typeof repository>, string]> = [
-      [{ status: 'no-revision', commit: null }, 'did not observe a Git commit during this session'],
-      [{ status: 'revision-gone', commit: null }, 'no longer exist in this repository'],
-      [
-        { status: 'map-unavailable', unavailable: 'over-bound' },
-        'larger than the experimental map reads',
-      ],
+      [{ status: 'no-revision', commit: null }, 'saw no Git commit during this session'],
+      [{ status: 'revision-gone', commit: null }, 'no longer in this repository'],
+      [{ status: 'map-unavailable', unavailable: 'over-bound' }, 'too large for the map'],
       [{ status: 'map-unavailable', unavailable: 'busy' }, 'Try again'],
       [
         { status: 'map-unavailable', unavailable: 'repository-unsupported', commit: null },
@@ -271,11 +285,11 @@ describe('WhereItSits', () => {
         }),
       );
       expect(out).toContain(expected);
-      expect(out).not.toContain('as of the latest turn end');
+      expect(out).not.toContain('Read at commit');
     }
   });
 
-  it('claims no commit in its footer when nothing was mapped', () => {
+  it('says nothing of how a map is read when nothing was mapped', () => {
     const links = sample();
     const out = text(
       render({
@@ -285,7 +299,8 @@ describe('WhereItSits', () => {
         modules: [],
       }),
     );
-    expect(out).not.toContain('committed Git tree above');
+    expect(out).not.toContain('Read at commit');
+    expect(out).not.toContain('It follows imports in');
   });
 
   it('has a clear empty state for a session that changed nothing', () => {
@@ -294,7 +309,7 @@ describe('WhereItSits', () => {
   });
 
   it('draws no component, responsibility or data flow', () => {
-    const out = text(render(sample(), true)).toLowerCase();
+    const out = text(render(sample())).toLowerCase();
     for (const word of ['component', 'responsib', 'data flow', 'calls '])
       expect(out).not.toContain(word);
   });
@@ -321,21 +336,45 @@ describe('the project map in the program', () => {
     const sessionLinks = vi.fn(() => new Promise<never>(() => {}));
     useAppStore.setState({ api: { sessionLinks } as unknown as ApiClient, panel: 'where' });
     const panel = await mountWithMiniDom(<WhereItSitsPanel sessionId="sess-1" changedKey="1" />);
-    expect(panel.html()).toContain('Loading project map');
+    expect(panel.html()).toContain('Loading the project map');
     await panel.unmount();
     expect(sessionLinks).toHaveBeenCalledTimes(1);
+  });
+
+  it('says why a repository was not allowed, and can be asked again', async () => {
+    const allow = vi.fn(async () => {
+      if (allow.mock.calls.length === 1) throw new Error('the folder is gone');
+    });
+    const sessionLinks = vi.fn(async () => sample());
+    useAppStore.setState({
+      api: { sessionLinks, allowProjectMapRepository: allow } as unknown as ApiClient,
+      panel: 'where',
+    });
+    const panel = await mountWithMiniDom(
+      inPages(<WhereItSitsPanel sessionId="sess-1" changedKey="1" />),
+    );
+    const press = () =>
+      act(async () => panel.findButtonByText('Allow this repository')?.dispatchClick());
+    await press();
+    expect(panel.html()).toContain('Not allowed. the folder is gone');
+    expect(sessionLinks).toHaveBeenCalledTimes(1);
+    await press();
+    expect(panel.html()).not.toContain('Not allowed.');
+    expect(allow.mock.calls).toEqual([[OTHER], [OTHER]]);
+    expect(sessionLinks).toHaveBeenCalledTimes(2);
+    await panel.unmount();
   });
 
   it('offers to allow a repository, and not to a device that can only read', async () => {
     const card = async () => {
       const mounted = await mountWithMiniDom(
-        <RepoAccessCard root="/repo" onAllowRepository={() => {}} />,
+        inPages(<RepoAccessCard root="/repo" allow={() => {}} />),
       );
       const html = mounted.html();
       await mounted.unmount();
       return html;
     };
-    const offers = ['Allow this repository', 'map allow', 'prompt'];
+    const offers = ['Allow this repository', 'map allow', 'Copy as a request for an agent'];
     const own = await card();
     for (const offer of offers) expect(own).toContain(offer);
     useAppStore.setState({ authRealm: 'companion-readonly' });

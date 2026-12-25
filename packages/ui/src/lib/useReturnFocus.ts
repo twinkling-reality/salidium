@@ -4,11 +4,12 @@ const CONTROL =
   'a[href], button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])';
 
 /**
- * The control the last click landed on, until a key is pressed.
+ * The control the last click landed on, until a key is pressed or something else gets the keyboard.
  *
  * Safari does not focus a button that is clicked, so `document.activeElement` cannot name the
  * opener there. Pressing Enter or Space on a control sends a click too, so what is left for
- * `activeElement` is a shortcut, where the opener is whatever held the keyboard.
+ * `activeElement` is a shortcut, where the opener is whatever held the keyboard, and a screen
+ * reader, which moves the keyboard without a key or a click that the page gets to see.
  */
 let clicked: HTMLElement | null = null;
 /** Whether the reader has done anything yet. A page that loads with a sheet open has no opener. */
@@ -19,6 +20,13 @@ if (typeof document !== 'undefined') {
     (event) => {
       acted = true;
       clicked = event.target instanceof Element ? event.target.closest<HTMLElement>(CONTROL) : null;
+    },
+    true,
+  );
+  document.addEventListener(
+    'focusin',
+    (event) => {
+      if (!(event.target instanceof Node && clicked?.contains(event.target))) clicked = null;
     },
     true,
   );

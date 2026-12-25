@@ -343,6 +343,16 @@ describe('operations store lifecycle', () => {
   });
 });
 
+describe('the panels at the right edge', () => {
+  it('are never open two at a time', () => {
+    useAppStore.getState().openSettings('storage');
+    useAppStore.getState().openPanel('where');
+    expect(useAppStore.getState()).toMatchObject({ settingsOpen: false, panel: 'where' });
+    useAppStore.getState().openSettings();
+    expect(useAppStore.getState()).toMatchObject({ settingsOpen: true, panel: undefined });
+  });
+});
+
 describe('atomic theme transitions', () => {
   it('sets data-theming across a double animation frame during interactive theme swaps', () => {
     const callbacks: FrameRequestCallback[] = [];

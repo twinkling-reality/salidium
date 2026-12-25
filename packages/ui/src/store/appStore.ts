@@ -175,7 +175,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   authRejected: lostAccess() && 'companion-readonly',
   authRealm: getAuthRealm(),
 
-  openPanel: (panel) => set({ panel }),
+  // It stands where Settings stand.
+  openPanel: (panel) => {
+    if (get().settingsOpen) get().closeSettings();
+    set({ panel });
+  },
   closePanel: () => set({ panel: undefined }),
 
   setToken: (token, realm) => {
@@ -289,7 +293,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   setCollection: async (action) => {
     const api = get().api;
     if (!api) {
-      set({ operationsActionError: 'daemon is not connected' });
+      set({ operationsActionError: 'Salidium is not connected' });
       return;
     }
     if (get().operationsPending) throw new Error('another operations action is still running');
@@ -353,7 +357,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   drainQueue: async () => {
     const api = get().api;
-    if (!api) throw new Error('daemon is not connected');
+    if (!api) throw new Error('Salidium is not connected');
     if (get().operationsPending) throw new Error('another operations action is still running');
     const request = ++operationsLoadGeneration;
     set({ operationsPending: 'drain', operationsActionError: undefined });
@@ -396,7 +400,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   disconnectHooks: async (provider) => {
     const api = get().api;
     if (!api) {
-      set({ operationsActionError: 'daemon is not connected' });
+      set({ operationsActionError: 'Salidium is not connected' });
       return;
     }
     if (get().operationsPending) throw new Error('another operations action is still running');
@@ -419,7 +423,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   connectHooks: async (provider) => {
     const api = get().api;
     if (!api) {
-      set({ operationsActionError: 'daemon is not connected' });
+      set({ operationsActionError: 'Salidium is not connected' });
       return;
     }
     if (get().operationsPending) throw new Error('another operations action is still running');
@@ -441,7 +445,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   forgetSession: async (sessionId) => {
     const api = get().api;
-    if (!api) throw new Error('daemon is not connected');
+    if (!api) throw new Error('Salidium is not connected');
     const result = await api.deleteStorage({ kind: 'session', sessionId });
     set({ operationsActionError: notRemoved(result) });
     get().removeSession(sessionId);
@@ -449,7 +453,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   deleteStorage: async (scope, expectedSessions) => {
     const api = get().api;
-    if (!api) throw new Error('daemon is not connected');
+    if (!api) throw new Error('Salidium is not connected');
     if (get().operationsPending) throw new Error('another operations action is still running');
     const request = ++operationsLoadGeneration;
     set({ operationsPending: 'storage-delete', operationsActionError: undefined });
@@ -476,7 +480,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   compactStorage: async () => {
     const api = get().api;
-    if (!api) throw new Error('daemon is not connected');
+    if (!api) throw new Error('Salidium is not connected');
     if (get().operationsPending) throw new Error('another operations action is still running');
     const request = ++operationsLoadGeneration;
     set({ operationsPending: 'storage-compact', operationsActionError: undefined });

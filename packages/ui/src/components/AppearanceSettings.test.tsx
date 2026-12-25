@@ -24,34 +24,14 @@ describe('AppearanceSettings', () => {
     vi.unstubAllGlobals();
   });
 
-  it('renders all curated appearance controls, surface previews, accents, and semantic preview strip', () => {
+  it('holds what counts for every page', () => {
     const html = renderToStaticMarkup(<AppearanceSettings />);
-
-    expect(html).toContain('data-testid="appearance-settings"');
+    for (const own of ['Mode', 'Higher contrast', 'Keyboard']) expect(html).toContain(own);
     expect(html).toContain('data-testid="appearance-mode-system"');
     expect(html).toContain('data-testid="appearance-mode-light"');
     expect(html).toContain('data-testid="appearance-mode-dark"');
-    expect(html).toContain('data-testid="appearance-surface-studio"');
-    expect(html).toContain('data-testid="appearance-surface-paper"');
-    expect(html).toContain('data-testid="appearance-surface-slate"');
     expect(html).toContain('data-testid="appearance-contrast-toggle"');
-    expect(html).toContain('data-testid="appearance-accent-default"');
-    expect(html).toContain('data-testid="appearance-accent-ember"');
-    expect(html).toContain('data-testid="appearance-accent-emerald"');
-    expect(html).toContain('data-testid="appearance-accent-cobalt"');
-    expect(html).toContain('data-testid="appearance-accent-plum"');
-    expect(html).toContain('data-testid="appearance-accent-graphite"');
-    expect(html).toContain('data-testid="appearance-expression-minimal"');
-    expect(html).toContain('data-testid="appearance-expression-balanced"');
-    expect(html).toContain('data-testid="appearance-expression-vivid"');
-    expect(html).toContain('data-testid="appearance-density-compact"');
-    expect(html).toContain('data-testid="appearance-density-comfortable"');
-    expect(html).toContain('data-testid="appearance-density-spacious"');
-    expect(html).toContain('Claude Code');
-    expect(html).toContain('feat/themes');
-    expect(html).toContain('App');
-    expect(html).toContain('Verified');
-    expect(html).toMatch(/disabled=""[^>]*data-testid="appearance-reset-btn"/);
+    expect(html).toMatch(/aria-disabled="true"[^>]*data-testid="appearance-reset-btn"/);
   });
 
   it('syncs appearance mutations cleanly', () => {

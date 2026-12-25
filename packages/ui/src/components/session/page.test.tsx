@@ -961,9 +961,7 @@ describe('a session that the list does not hold', () => {
     const shown = await openPages(address(page), [examplePages.passed], {
       other: (path) => (answers[path] ? Response.json(answers[path]) : undefined),
     });
-    // The small document draws no frames, and the record itself is not looked at here.
-    vi.stubGlobal('requestAnimationFrame', () => 0);
-    vi.stubGlobal('cancelAnimationFrame', () => {});
+    // The record itself is not looked at here.
     const openRaw = vi.fn();
     const before = useAppStore.getState().openRaw;
     await act(async () => useAppStore.setState({ openRaw, sessions: {}, sessionOrder: [] }));

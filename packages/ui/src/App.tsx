@@ -99,7 +99,9 @@ export function App() {
       const { key, metaKey, ctrlKey, altKey, shiftKey } = event;
       if (key !== ',' || !(metaKey || ctrlKey) || altKey || shiftKey) return;
       event.preventDefault();
-      if (!modalIsOpen()) useAppStore.getState().toggleSettings('appearance');
+      // In a narrow window Settings are modal themselves, and these keys close them again.
+      if (!modalIsOpen('[data-testid^="settings-"]'))
+        useAppStore.getState().toggleSettings('appearance');
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
