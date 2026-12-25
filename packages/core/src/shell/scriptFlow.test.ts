@@ -3,7 +3,7 @@ import { type ScriptLanguage, scriptTexts } from './scriptWrites.ts';
 
 const looked = (script: string, language: ScriptLanguage) =>
   scriptTexts(script, language, { isSensitive: (name) => /\.env$/.test(name), prints: false })
-    .filter((one) => /(?:^|\/)\.env$/.test(one.text))
+    .texts.filter((one) => /(?:^|\/)\.env$/.test(one.text))
     .every((one) => one.use() === 'named');
 
 describe('a name in a script is only looked at', () => {
@@ -81,7 +81,7 @@ describe('a name in a script can be that of a file that is written', () => {
 describe('a file that nobody knows can be the one whose name is looked for', () => {
   const useOf = (script: string, language: ScriptLanguage) =>
     scriptTexts(script, language, { isSensitive: (name) => /\.env$/.test(name), prints: false })
-      .filter((one) => one.text === '.env')
+      .texts.filter((one) => one.text === '.env')
       .map((one) => one.use());
 
   it.each([
