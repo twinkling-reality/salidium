@@ -168,6 +168,9 @@ describe('a command that failed, with another step behind its check', () => {
     ['npm test && npm run deploy', 'npm error Lifecycle script `deploy` failed with error:\n'],
     ['npm test && ./deploy.sh', 'attempt 2 failed, 0 failed before\n'],
     ['npm run lint && npm run deploy', 'Failed to compile.\n'],
+    // Steps that only look, and that end with an error when there is nothing to see.
+    ['npx tsc --noEmit && ls dist/index.js', 'ls: dist/index.js: No such file or directory\n'],
+    ['npm test && which vitest', 'vitest not found\n'],
     // A step before the check may have failed too.
     ['npm ci && pytest -q && git push', 'no matching version\n'],
   ])('leaves open who failed when nothing says it: %s', (command, output) => {
@@ -221,6 +224,47 @@ describe('what stands behind a check and cannot have failed in its place', () =>
     'set -o pipefail; npm test | tail -20 && npm run deploy',
   ])('is not all that stands there: %s', (command) => {
     expect(ran(command, 'some words\n').group).toBe('day');
+  });
+});
+
+describe('a command with thousands of steps', () => {
+  it('has a check that failed only when nobody can have failed in its place', () => {
+    const many = ' && ls'.repeat(60);
+    // What stands behind the steps that are looked at is one more that may have failed.
+    expect(ran(`${RUN}${' && echo ok'.repeat(60)} && npm run deploy`, PASSED).group).toBe('day');
+    expect(ran(`npm test${many}`, 'some words\n').group).toBe('day');
+    expect(ran(`npm test${';'.repeat(3_000)}`, 'some words\n').line).not.toMatch(/^failed/);
+    // What it printed itself says so also there.
+    expect(ran(`npm test${many}`, 'Tests: 2 failed\n').group).toBe('red');
+  });
+});
+
+describe('the piece of a command that stands at a run of several checks', () => {
+  const shown = (command: string, output = PASSED) => {
+    const [run] = ran(command, output, 0).page.facts.runs;
+    return [run?.command, run?.rerun?.command];
+  };
+  it.each([
+    ['npm test || npm test', 'npm test || npm test'],
+    ['npm test 2>&1; npm test | tail -5', 'npm test 2>&1; npm test'],
+    ['npm test; echo again; npm test', 'npm test; echo again; npm test'],
+    ['cd web && npm test; npm test', 'npm test; npm test'],
+  ])('is as it was typed when it holds nothing else: %s', (command, piece) => {
+    expect(shown(command)[0]).toBe(piece);
+  });
+
+  it.each([
+    'npm test; git stash; npm test; git stash pop',
+    "npm test; sed -i '' 's/floor/round/' src/size.js; npm test; sed -i '' 's/round/floor/' src/size.js",
+    'npm test && npm run deploy && npm test',
+  ])('has only their names when another step stands between them: %s', (command) => {
+    expect(shown(command)).toEqual(['npm test … npm test', undefined]);
+  });
+
+  it('has only their names when a bracket would be left open, and the press copies all of it', () => {
+    const command = '(cd api && go test ./...) && (cd web && npm test)';
+    expect(shown(command)).toEqual(['go test ./... … npm test', command]);
+    expect(shown('{ npm test; ls; } > out.txt', '')[0]).toBe('npm test');
   });
 });
 

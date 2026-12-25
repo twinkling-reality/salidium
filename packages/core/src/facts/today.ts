@@ -29,7 +29,10 @@ import { cut, visible } from './answerText.ts';
 import { lessOf, most } from './size.ts';
 import { isCut, isWhole, keptOf, lastPrinted, readable, type Told } from './told.ts';
 import {
+  hasBothEnds,
+  isEndless,
   PROBE,
+  type Step,
   saysItFailed,
   standsAlone,
   stepsBehind,
@@ -206,6 +209,7 @@ function placesOf(state: RunState, is: Verification, told: Told): Places | undef
  * word that is printed, and what he finds then is no check.
  */
 function doesMore({ whole, all }: Pick<Places, 'whole' | 'all'>, from = 0): boolean {
+  if (isEndless(whole)) return true;
   const places = all.map(({ place }) => place).filter((place) => place >= from);
   const pieces = [from, ...places].map((at, n) => whole.slice(at, places[n]));
   const last = plannedChecks(`${pieces.join('echo ')}\n${PROBE}`).at(-1);
@@ -232,19 +236,28 @@ function endOf(whole: string, { check, place }: PlannedCheck): number | undefine
  * The piece of a command that holds a run, as it was typed. The judge says where a check begins and
  * names it without its wrappers, so the piece goes on to the last of his words. He has to find the
  * same checks in the piece alone, else the whole command stands there. Of a check behind the end of
- * what is recorded only its name is known.
+ * what is recorded only its name is known. The names stand there too when the piece would hold
+ * another step between two checks, or one half of a bracket: nobody could run it as it was.
  */
 function pieceOf({ whole, own }: Pick<Places, 'whole' | 'own'>): string {
   const [first, last] = [own[0], own.at(-1)];
   if (!first || !last) return whole;
-  if (first.place >= whole.length) return `${own.map(({ check }) => check).join(' … ')}…`;
+  const names = own.map(({ check }) => check).join(' … ');
+  if (first.place >= whole.length) return `${names}…`;
   const end = endOf(whole, last);
   if (end === undefined) return whole;
   const piece = whole.slice(first.place, end);
+  if (isEndless(piece)) return names;
   const found = plannedChecks(piece, undefined, true);
   const isSame =
     found.length === own.length && own.every((one, at) => one.check === found[at]?.check);
-  return isSame ? piece : whole;
+  if (!isSame) return whole;
+  // What the record lacks in the middle stands as three dots in the piece.
+  const isOnly =
+    own.length === 1 ||
+    isCut(piece) ||
+    (standsAlone(piece) && !doesMore({ whole: piece, all: found }));
+  return isOnly && hasBothEnds(piece) ? piece : names;
 }
 
 /** The judge says that the command failed, and that he cannot say whether this check did. */
@@ -285,8 +298,13 @@ function errorOf(state: RunState, is: Verification, told: Told): Pick<Checked, '
   const passed = state.verifications.findLast(
     (one) => one.callId === callId && one.outcome === 'pass' && (one.place ?? 0) < place,
   );
-  const { all } = places;
-  const step = doesMore({ all, whole: withoutOthers(places.whole, place) }, passed?.place);
+  const { all, whole } = places;
+  // The judge calls a step that only looks no work, and `ls` ends with an error too.
+  const isOther = ({ from, to, runs, endsWell }: Step) =>
+    runs === 'then' && !endsWell && !all.some((one) => one.place >= from && one.place < to);
+  const step =
+    doesMore({ all, whole: withoutOthers(whole, place) }, passed?.place) ||
+    stepsBehind(whole, place).some(isOther);
   return checks.length || step ? { among: { checks, step } } : {};
 }
 /** Where another step of the command may have failed, all of it stands there and has to run again. */
