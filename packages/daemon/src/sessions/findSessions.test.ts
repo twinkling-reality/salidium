@@ -42,19 +42,19 @@ function stateOf({ request = 'Begin', answer, file, command, line, printed }: Te
   return replayEvents(state, events.flat()).state;
 }
 
-type Made = Partial<SearchedSession> & { id: string; texts?: Texts; seq?: number };
+type Made = Partial<SearchedSession> & { id: string; texts?: Texts };
 
 /** A store that holds these sessions, the newest first, and counts how often it is read. */
 function storeOf(made: Made[], unreadable: string[] = []) {
   const kept = new Map(
-    made.flatMap(({ id, texts, seq = 9 }) =>
-      texts ? [[id, { ...sessionWords(stateOf(texts)), id, seq }] as const] : [],
+    made.flatMap(({ id, texts }) =>
+      texts ? [[id, { ...sessionWords(stateOf(texts)), id, seq: 9 }] as const] : [],
     ),
   );
   const reads: number[] = [];
   const store: SearchedStore = {
     sessions: () =>
-      made.map(({ texts, seq, ...own }, i) => ({
+      made.map(({ texts, ...own }, i) => ({
         providerSessionId: own.id,
         title: null,
         mainRoot: null,
@@ -71,7 +71,7 @@ function storeOf(made: Made[], unreadable: string[] = []) {
     },
     isUnreadable: (id) => unreadable.includes(id),
   };
-  return { store, reads, kept };
+  return { store, reads };
 }
 
 const find = async (made: Made[], typed: string): Promise<Found> => {
@@ -104,6 +104,7 @@ describe('the letters of a search', () => {
     ['ÜBER', 'uber'],
     ['strasse', 'Hauptstraße 5'],
     ['Straße', 'STRASSE'],
+    ['strasse', 'STRA\u1e9eE'],
     ['istanbul', 'İSTANBUL'],
     ['isparta', 'ısparta'],
     ['résumé', 're\u0301sume\u0301'],
@@ -115,6 +116,7 @@ describe('the letters of a search', () => {
     ['한국', '한국어'],
     ['abc123', 'ＡＢＣ１２３'],
     ["don't", 'I don’t know'],
+    ['it\u00b4s', "it's"],
     ['"total"', 'the “total” is'],
     ['well-known', 'a well\u2011known one'],
     ['1-3', 'lines 1\u20133'],
@@ -143,7 +145,7 @@ describe('the letters of a search', () => {
 describe('what was typed', () => {
   const session: Made = {
     id: 'one',
-    title: 'Cents and totals',
+    title: 'Cents and\ntotals',
     mainRoot: '/Users/me/dev/shop',
     cwd: '/Users/me/worktrees/cents',
     texts: {
@@ -178,18 +180,22 @@ describe('what was typed', () => {
     ['rounded mango', 'one of the words stands nowhere'],
     ['r=>', 'the signs stand otherwise'],
     ['claude-code', 'the name of a program, which begins the id of each session'],
+    ['~/', 'the home folder alone'],
   ])('is not found: %s (%s)', async (typed) => {
     const own = { ...session, id: 'claude-code:77aa', providerSessionId: '77aa' };
     const { hits, of, more } = await find([own], typed);
     expect({ hits, of, more }).toEqual({ hits: [], of: 1, more: undefined });
   });
 
-  it.each(['', ' \n ', '\u200b'])('is nothing, and nothing is read: %j', async (typed) => {
-    const { store, reads } = storeOf([session]);
-    const found = await findSessions(store, typed);
-    expect(found).toEqual({ word: typed.trim(), of: 0, hits: [], part: 0, waiting: 0 });
-    expect(reads).toEqual([]);
-  });
+  it.each(['', ' \n ', '\u200b', '\u00a8'])(
+    'is nothing, and nothing is read: %j',
+    async (typed) => {
+      const { store, reads } = storeOf([session]);
+      const found = await findSessions(store, typed);
+      expect(found).toEqual({ word: typed.trim(), of: 0, hits: [], part: 0, waiting: 0 });
+      expect(reads).toEqual([]);
+    },
+  );
 
   it('is named in the answer as it was looked for: on one line, and only its beginning', async () => {
     expect((await find([session], ' the\n cents ')).word).toBe('the cents');
@@ -205,6 +211,7 @@ describe('what was typed', () => {
 
 describe('the text around a hit', () => {
   const words = Array.from({ length: 60 }, (_, i) => `word${i}`).join(' ');
+  const TRIMMED = `…${'ab '.repeat(13)}mango ${'cd '.repeat(31).trim()}…`;
 
   it.each([
     ['is whole when it is short', 'Round the cents', 'the', 'Round the cents'],
@@ -239,9 +246,17 @@ describe('the text around a hit', () => {
       'mango',
       `…${'e\u0301'.repeat(20)}mango${'e\u0301'.repeat(47)}…`,
     ],
+    ['is trimmed', `${'ab '.repeat(30)}mango ${'cd '.repeat(40)}`, 'mango', TRIMMED],
     ['holds the whole of a letter that was found by a part', 'a ﬃ z', 'f', 'a ﬃ z'],
   ])('%s', async (_, request, typed, text) => {
     expect(await shown(request, typed)).toBe(text);
+  });
+
+  it('holds a hit to its end when its letters have marks that nobody sees', async () => {
+    for (let count = 34; count <= 66; count += 1) {
+      const marked = '\u845b\u{e0100}'.repeat(count);
+      expect(await shown(marked, marked), `${count} letters`).toBe(marked);
+    }
   });
 
   it('keeps to these rules in any text', async () => {
@@ -287,6 +302,8 @@ describe('the place that is named', () => {
     id: 'one',
     title: 'mango 1',
     mainRoot: '/mango/2',
+    repoRoot: '/mango/2/b',
+    cwd: '/mango/2/b/c',
     providerSessionId: 'mango-3',
     texts: {
       request: 'mango 4',
@@ -310,6 +327,8 @@ describe('the place that is named', () => {
       everywhere,
       { ...everywhere, title: null },
       { ...everywhere, title: null, mainRoot: null },
+      { ...everywhere, title: null, mainRoot: null, repoRoot: null },
+      { ...everywhere, title: null, mainRoot: null, repoRoot: null, cwd: null },
       without(),
       without('request'),
       without('request', 'answer'),
@@ -321,6 +340,8 @@ describe('the place that is named', () => {
     expect(places.map(([hit]) => `${hit?.in}: ${hit?.text}`)).toEqual([
       'name: mango 1',
       'project: /mango/2',
+      'project: /mango/2/b',
+      'project: /mango/2/b/c',
       'id: mango-3',
       'request: mango 4',
       'answer: mango 5',
@@ -343,8 +364,26 @@ describe('the place that is named', () => {
     expect(near).toMatchObject({ in: 'answer', text: 'It is the total of the search' });
   });
 
+  it('shows all words that stand together, wherever they stand in the text', async () => {
+    const together = `k1 ${'y '.repeat(22)}k2`;
+    const texts = { request: 'k2', answer: `${'z '.repeat(120)}${together} ${'z '.repeat(99)}` };
+    const [hit] = (await find([{ id: 'one', texts }], 'k2 k1')).hits;
+    expect(hit?.in).toBe('answer');
+    expect(hit?.text).toContain(together);
+    const long = 'mango/'.repeat(14);
+    for (const word of ['mango', long])
+      for (let before = 1; before < 230; before += 1) {
+        const request = `${'y'.repeat(before)} ${word}`;
+        const made: Made = { id: 'one', texts: { request, answer: 'apple' } };
+        const { hits } = await find([made], `apple ${word}`);
+        expect(hits[0]?.in, `${before} letters before ${word}`).toBe('request');
+      }
+  });
+
   it('is one for the words that the names do not hold', async () => {
-    const made: Made = { id: 'one', mainRoot: '/dev/shop', texts: { answer: 'A sum, rounded' } };
+    const texts = { request: 'In the shop', answer: 'A sum, rounded' };
+    const made: Made = { id: 'one', title: 'Cents\nand all', mainRoot: '/dev/shop', texts };
+    expect((await find([made], 'shop and all')).hits[0]).toMatchObject({ text: 'Cents and all' });
     const [hit] = (await find([made], 'shop sum')).hits;
     expect(hit).toMatchObject({ in: 'answer', text: 'A sum, rounded', project: 'shop' });
   });
@@ -533,17 +572,18 @@ describe('the statements for the store', () => {
   const ids = (found: Found | undefined) => found?.hits.map((hit) => hit.id.slice(12));
 
   it('give the sessions of the person, the newest first, with their places and their words', async () => {
-    const worktree = { root: '/trees/cents', mainRoot: '/dev/mango', name: 'cents' };
+    const [root, mainRoot] = ['/trees/cents', '/dev/mango'];
     add('old', { lastEventAt: '2026-08-02T00:00:00.000Z' }, { request: 'A mango' });
     add('new', { lastEventAt: '2026-08-04T00:00:00.000Z' }, { answer: 'Grüße 👩‍💻, mango' });
-    add('tree', { cwd: worktree.root, repoRoot: worktree.root, worktree, latestSeq: -1 });
+    const worktree = { root, mainRoot, name: 'cents' };
+    add('tree', { cwd: `${root}/src`, repoRoot: root, worktree, latestSeq: -1 });
     add('own', { internal: true, title: 'Mango' });
     add('later');
     const searched = storeToSearch(db, (id) => id === 'claude-code:later');
     expect(searched.sessions()).toMatchObject([
       { id: 'claude-code:new', at: '2026-08-04T00:00:00.000Z', hasWords: 1, mainRoot: null },
       { id: 'claude-code:old', at: '2026-08-02T00:00:00.000Z', hasWords: 1, cwd: '/dev/shop' },
-      { id: 'claude-code:tree', latestSeq: -1, hasWords: 0, ...worktreePlaces(worktree) },
+      { id: 'claude-code:tree', latestSeq: -1, mainRoot, repoRoot: root, cwd: `${root}/src` },
       { id: 'claude-code:later', latestSeq: 3, hasWords: 0, title: null },
     ]);
     const found = await findSessions(searched, 'mango');
@@ -573,10 +613,4 @@ describe('the statements for the store', () => {
     expect(all[0]).toMatch(/^SEARCH sessions USING INDEX sessions_internal_activity/);
     expect(all.filter((step) => /TEMP B-TREE|SCAN (?!json_each)/.test(step))).toEqual([]);
   });
-});
-
-const worktreePlaces = ({ root, mainRoot }: { root: string; mainRoot: string }) => ({
-  mainRoot,
-  repoRoot: root,
-  cwd: root,
 });
