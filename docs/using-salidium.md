@@ -328,7 +328,9 @@ the colors, the density and the keyboard. **Models** holds the explanations and 
 | `a` | | Expand all |
 | `Esc` | Clear the search | Close what is open |
 
-`Cmd+,` or `Ctrl+,` opens Settings. **More** and **Settings**, **Appearance** turn the single keys off.
+`Cmd+,` or `Ctrl+,` opens Settings. **Keyboard shortcuts** under **More**, or
+**Single-key shortcuts** in **Settings**, **Appearance**, turns the single keys off. `Esc` and the keys
+with `Cmd` or `Ctrl` stay on.
 
 ### In the terminal
 
@@ -811,7 +813,8 @@ while it runs.
 
 The local web interface includes an interactive Explorer view at `#/explore` (see
 [Visual Comprehension Spec](VISUAL_COMPREHENSION_SPEC.md)) backed by loopback `/api/explorer/*`
-endpoints on the local daemon. It provides:
+endpoints on the local daemon. Open it with **Explorer** under **More**. A paired device does not have it.
+It provides:
 
 - **Instant Keyboard-First Jump Palette (`Cmd+K` / `/`):** backed by a bounded, path-scrubbed
   `/api/explorer/search` endpoint over the persisted `SLIX` index, searching subsystems, symbols,
@@ -833,7 +836,7 @@ endpoints on the local daemon. It provides:
   `/api/explorer/events` SSE stream backed by a bounded, symlink-safe file watcher, resident warm
   `ts.BuilderProgram` dirty-edit refreshes (`< 50 ms`), and `QoSScheduler`-isolated background
   `PreciseIndex` upgrades that auto-refresh `ChangeReview`, invariant violations, and soundness badges.
-- **Longitudinal Drift Studio & Bidirectional Session <-> Architecture Cross-Navigation (`Drift` & Session Detail):**
+- **Longitudinal Drift Studio & Bidirectional Session <-> Architecture Cross-Navigation (`Drift`):**
   `TrustZone`-partitioned `drift.db` tracking commit-to-commit coupling, dependency cycles, compiler
   soundness open sites, contract churn, invariant failure history, hotspot shifts, and closed-loop
   per-session / per-turn verification and structural delta badges fused from `salidium.db`. Selecting
@@ -897,8 +900,9 @@ salidium audit-claims --json
 Claude Code and Codex own their session formats, so adapters may need updates. Native Windows
 history import works, but the live hook relay currently requires POSIX `sh` and `curl`. Raw evidence
 can be inspected only while the provider-owned source file exists. Exact loss counts are unavailable
-when the host is too saturated to record each drop. Local retention is session-level, and physical
-SQLite rewrites are explicit offline operations.
+when the host is too saturated to record each drop. Local retention is session-level.
+Except for the one time after an upgrade that [Deleting what Salidium recorded](#deleting-what-salidium-recorded)
+describes, Salidium rewrites the store file only when you ask for it.
 
 New stores use 16 KiB SQLite pages, an ordinary rowid `events` table, gzip BLOB event payloads above
 1 KiB, and binary checkpoints. Existing stores are never rewritten during startup. After stopping
