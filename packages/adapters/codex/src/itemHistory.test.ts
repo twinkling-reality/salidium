@@ -317,6 +317,64 @@ describe('the processes of a code cell', () => {
   });
 });
 
+describe('folders and files that stand as addresses', () => {
+  it('are told as paths, so that a run is in the folder of the session', () => {
+    const [meta, run] = parse(
+      writtenWith(
+        { cwd: '/Users/me/my shop' },
+        item('t1', {
+          type: 'CommandExecution',
+          id: 'exec-1',
+          command: ['/bin/zsh', '-lc', 'npm test'],
+          cwd: 'file:///Users/me/my%20shop',
+          status: 'completed',
+          exit_code: 0,
+          aggregated_output: '',
+        }),
+      ),
+    );
+    expect(run).toMatchObject({ input: { kind: 'command', cwd: '/Users/me/my shop' } });
+    expect(meta).toMatchObject({ cwd: '/Users/me/my shop' });
+  });
+
+  it('are told as paths for every changed file, so that a sensitive one is known', () => {
+    const update = { type: 'update', unified_diff: '@@ -1 +1 @@\n-a\n+b\n' };
+    const events = parse(
+      written(
+        item('t1', {
+          type: 'FileChange',
+          id: 'exec-1',
+          status: 'completed',
+          changes: {
+            'file:///Users/me/shop/%2Eenv': update,
+            '/Users/me/shop/a%20b.mjs': update,
+            'file:///Users/me/shop/old%20name.mjs': {
+              ...update,
+              move_path: 'file:///Users/me/shop/new%20name.mjs',
+            },
+          },
+        }),
+      ),
+    );
+    expect(events.find((e) => e.kind === 'tool.completed')).toMatchObject({
+      result: {
+        changes: [
+          { path: '/Users/me/shop/.env', change: 'update' },
+          { path: '/Users/me/shop/a%20b.mjs', change: 'update' },
+          {
+            path: '/Users/me/shop/new name.mjs',
+            movedFrom: '/Users/me/shop/old name.mjs',
+            change: 'move',
+          },
+        ],
+      },
+    });
+    expect(events.find((e) => e.kind === 'tool.called')).toMatchObject({
+      input: { path: '/Users/me/shop/.env' },
+    });
+  });
+});
+
 describe('helpers in a history of items', () => {
   const HELPER = '01a00002-0000-7000-8000-000000000002';
   /** When helpers began and ended, with the end of their thread's name. */

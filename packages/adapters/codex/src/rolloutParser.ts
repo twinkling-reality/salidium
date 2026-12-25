@@ -27,6 +27,7 @@ import {
   type ToolInput,
 } from '@salidium/protocol';
 import { commandsOfCell } from './madeCommands.ts';
+import { nativePath } from './nativePath.ts';
 import {
   codeCellPoll,
   codeCellTexts,
@@ -76,6 +77,12 @@ interface PendingCommand {
 
 /** Envelope builder for one record: id in, everything but `kind` out. */
 type BaseFn = (id: string) => Omit<CanonicalEvent, 'kind'> & { turnId?: string };
+
+/** A path out of a record, where it can stand as an address. */
+function asPath(value: unknown): string | undefined {
+  const path = asString(value);
+  return path && nativePath(path);
+}
 
 /** The number of a line, or for a second file of the same thread also which file it is. */
 type LineName = number | string;
@@ -1123,7 +1130,7 @@ export class CodexRolloutParser implements RecordParser {
         kind: 'tool.called',
         callId,
         toolName: 'exec_command',
-        input: { kind: 'command', command, cwd: asString(item.cwd) },
+        input: { kind: 'command', command, cwd: asPath(item.cwd) },
         title: `Run: ${excerpt(command.split('\n')[0] ?? '', 120, 0).text}`,
         ...(parentCallId ? { parentCallId } : {}),
       },
@@ -1603,9 +1610,10 @@ export class CodexRolloutParser implements RecordParser {
  */
 function fileChangesFrom(raw: unknown, applied: boolean): FileChange[] {
   const changes: FileChange[] = [];
-  for (const [path, value] of Object.entries(asObject(raw) ?? {})) {
+  for (const [name, value] of Object.entries(asObject(raw) ?? {})) {
     const c = asObject(value);
     if (!c) continue;
+    const path = nativePath(name);
     const kind = asString(c.type);
     if (kind === 'add' || kind === 'delete') {
       const content = asString(c.content) ?? '';
@@ -1626,7 +1634,7 @@ function fileChangesFrom(raw: unknown, applied: boolean): FileChange[] {
       for (const l of h.lines)
         if (l.startsWith('+')) added++;
         else if (l.startsWith('-')) removed++;
-    const movedTo = asString(c.move_path);
+    const movedTo = asPath(c.move_path);
     changes.push({
       path: movedTo ?? path,
       change: movedTo ? 'move' : 'update',
