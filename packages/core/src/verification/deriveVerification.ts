@@ -9,7 +9,7 @@ import {
   RUNNER_METHOD,
   type RunnerSummary,
   stripAnsi,
-} from './parseRunnerOutput.ts';
+} from '../redaction/thenParse.ts';
 import { MAY_NAME_A_SCRIPT } from './runArguments.ts';
 
 /**

@@ -4,6 +4,8 @@ export interface RunnerSummary {
   runner: string;
   outcome: VerificationOutcome;
   counts?: VerificationCounts;
+  /** The number of all tests is that of the others together, so none of another kind is hidden. */
+  addsUp?: true;
   /** Which summary rule matched, for provenance. */
   rule: string;
 }
@@ -83,6 +85,10 @@ type Parser = (text: string) => RunnerSummary | undefined;
 const UNITTEST_END = /^Ran (\d+) tests? in [\d.]+s\s*^(OK|FAILED|NO TESTS RAN)(?: \(([^)\n]*)\))?/m;
 
 const parsers: Record<string, Parser> = {
+  'go-build': (t) =>
+    /^(?:vet: )?[\w./-]+\.go:\d+(?::\d+)?: /m.test(t)
+      ? { runner: 'go-build', outcome: 'fail', rule: 'go-build.errors' }
+      : undefined,
   vitest: (t) => {
     const tests = lastMatch(/^\s*Tests\s+(.+?)\s*\((\d+)\)\s*$/m, t);
     const files = lastMatch(/^\s*Test Files\s+(.+?)\s*\((\d+)\)\s*$/m, t);
@@ -164,7 +170,7 @@ const parsers: Record<string, Parser> = {
       return undefined;
     }
     const counts: VerificationCounts = { passed: 0, failed: 0, skipped: 0 };
-    let failed = false;
+    let failed = /^error: (?:test|\d+ targets?) failed\b/m.test(t);
     for (const m of all) {
       if (m[1] === 'FAILED') failed = true;
       counts.passed = (counts.passed ?? 0) + Number(m[2]);
@@ -307,11 +313,20 @@ const parsers: Record<string, Parser> = {
     let failed = hit.fail;
     for (const [, n] of t.matchAll(spec ? /^ℹ cancelled (\d+)$/gm : /^# cancelled (\d+)$/gm))
       failed += Number(n);
-    const counts: VerificationCounts = { passed: hit.pass, failed };
-    counts.total = hit.pass + failed;
+    const sign = spec ? 'ℹ' : '#';
+    // The end of the list alone: nothing failed, and how many passed was cut away.
+    if (!new RegExp(`^${sign} pass \\d`, 'm').test(t) && failed === 0)
+      return { runner: 'node-test', outcome: 'pass', rule: 'node-test.part' };
+    let skipped = 0;
+    for (const [, n] of t.matchAll(new RegExp(`^${sign} skipped (\\d+)$`, 'gm'))) skipped += Number(n);
+    const counts: VerificationCounts = { passed: hit.pass, failed, ...(skipped > 0 ? { skipped } : {}) };
+    counts.total = hit.pass + failed + skipped;
+    let all = 0;
+    for (const [, n] of t.matchAll(new RegExp(`^${sign} tests (\\d+)$`, 'gm'))) all += Number(n);
     return {
       runner: 'node-test',
       outcome: outcomeFromCounts(counts),
+      ...(all > 0 && all === counts.total ? { addsUp: true as const } : {}),
       counts,
       rule: spec ? 'node-test.spec' : 'node-test.tap',
     };
@@ -424,6 +439,19 @@ const parsers: Record<string, Parser> = {
       tasks.length > 0 && tasks.every(([, state]) => /^(?:NO-SOURCE|SKIPPED)$/.test(state ?? ''));
     return none ? { runner: 'gradle', outcome: 'unknown', rule: 'gradle.none' } : undefined;
   },
+  mypy: (t) => {
+    const found = lastMatch(/^Found (\d+) errors? in \d+ files?\b/m, t);
+    if (found)
+      return {
+        runner: 'mypy',
+        outcome: 'fail',
+        counts: { failed: num(found[1]) },
+        rule: 'mypy.found',
+      };
+    return /^Success: no issues found in \d+ source files?/m.test(t)
+      ? { runner: 'mypy', outcome: 'pass', counts: { failed: 0 }, rule: 'mypy.success' }
+      : undefined;
+  },
   tsc: (t) => {
     const found = lastMatch(/Found (\d+) errors?/, t);
     if (found)
@@ -433,11 +461,13 @@ const parsers: Record<string, Parser> = {
         counts: { failed: num(found[1]) },
         rule: 'tsc.found',
       };
-    if (/error TS\d+:/.test(t))
+    // Not the lines that a search prints, with the name of a file and a number in front.
+    const errors = t.match(/^(?!\S+?:\d+:\D).*\berror TS\d+:/gm);
+    if (errors)
       return {
         runner: 'tsc',
         outcome: 'fail',
-        counts: { failed: (t.match(/error TS\d+:/g) ?? []).length },
+        counts: { failed: errors.length },
         rule: 'tsc.errors',
       };
     return undefined;
@@ -524,6 +554,8 @@ export const RUNNER_METHOD: Record<string, string> = {
   mix: 'test',
   phpunit: 'test',
   astro: 'build',
+  'go-build': 'build',
+  mypy: 'typecheck',
   tsc: 'typecheck',
   eslint: 'lint',
   biome: 'lint',
@@ -535,7 +567,27 @@ export const RUNNER_METHOD: Record<string, string> = {
  * rest. Returns undefined when nothing recognizable was printed; the caller then falls back to
  * the exit status and must say so.
  */
+/** Lines that tell of a run that failed although no test did. */
+const TROUBLE: Readonly<Record<string, RegExp>> = {
+  vitest: /^\s*(?:Type )?Errors\s+[1-9]\d* errors?/m,
+  cargo: /^error(?:\[E\d+\])?: /m,
+  playwright: /^\s+[1-9]\d* (?:interrupted|did not run|errors? (?:was|were) not a part of any test)/m,
+  'node-test': /^(?:ℹ|#) Error: .* coverage does not meet threshold/m,
+  xcodebuild: /^error: /m,
+  swift: /^error: /m,
+};
+
 export function parseRunnerOutput(
+  runner: string,
+  rawOutput: string,
+  method?: string,
+): RunnerSummary | undefined {
+  const found = summaryOf(runner, rawOutput, method);
+  const isBad = found?.outcome === 'pass' && TROUBLE[found.runner]?.test(stripAnsi(rawOutput));
+  return found && isBad ? { ...found, outcome: 'fail' } : found;
+}
+
+function summaryOf(
   runner: string,
   rawOutput: string,
   method?: string,
@@ -578,6 +630,8 @@ const SUMMARY_END: Readonly<Record<string, RegExp>> = {
   rspec: /^\d+ examples?, \d+ failures?/gm,
   mix: /^\d+ tests?, \d+ failures?/gm,
   phpunit: /^(?:OK \(\d+ tests?|Tests: \d+, Assertions:)/gm,
+  'node-test':
+    /^(?:ℹ|#) fail \d+[ \t]*$(?:\r?\n(?:ℹ|#) (?:cancelled|skipped|todo|duration_ms) .*$)*/gm,
   tsc: /Found \d+ errors?/g,
   biome: /Found \d+ errors?/g,
   eslint: /✖ \d+ problems? \(\d+ errors?, \d+ warnings?\)/g,
@@ -605,12 +659,15 @@ export function parseRunnerSummaries(
   if (!end || !parser) return [first];
   const out: RunnerSummary[] = [];
   let start = 0;
-  for (const match of text.matchAll(end)) {
+  const ends = [...text.matchAll(end)];
+  for (const match of ends) {
     // The whole line belongs to this summary.
     const newline = text.indexOf('\n', match.index + match[0].length);
     const stop = newline < 0 ? text.length : newline;
+    const isLast = match === ends.at(-1);
     const summary = parser(text.slice(start, stop));
-    if (summary) out.push(summary);
+    const isBad = isLast && summary?.outcome === 'pass' && TROUBLE[first.runner]?.test(text.slice(start));
+    if (summary) out.push(isBad ? { ...summary, outcome: 'fail' } : summary);
     start = stop;
   }
   return out.length > 0 ? out : [first];
@@ -679,6 +736,8 @@ const LAST_LINES = 15;
  * The script or program that is not there, when that is why a command failed. Shells say so with
  * 127, or 126 for a file that cannot be run; package managers only with words.
  */
+const NO_PACKAGE = /^(npm) (?:ERR!|error) enoent Could not read package\.json/m;
+
 export function absentProgram(
   rawOutput: string,
   code: number | undefined,
@@ -690,12 +749,17 @@ export function absentProgram(
   };
   const script = NO_SCRIPT.exec(lines.join('\n'));
   if (script) return nameIn(script);
+  const [, manager] = NO_PACKAGE.exec(lines.join('\n')) ?? [];
+  if (manager) return { name: manager };
   if (code === 127 || code === 126) return nameIn(NO_PROGRAM.exec(lines.join('\n')));
   const last = lines.findLast((line) => !BY_A_MANAGER.test(line)) ?? '';
   return BY_A_SHELL.test(last) && NO_PROGRAM.test(last) ? nameIn(NO_PROGRAM.exec(last)) : undefined;
 }
 
-/** Where the output says that a step failed, for a command whose exit code nobody saw. */
+/**
+ * Where the output says that a step failed. Only facts/outputs.ts asks it, until the judge itself
+ * keeps what a run printed up to its result.
+ */
 export function printedFailure(rawOutput: string): { at: number; coverage: boolean } | undefined {
   const text = stripAnsi(rawOutput);
   const coverage = COVERAGE_MISSED.exec(text);
@@ -703,5 +767,15 @@ export function printedFailure(rawOutput: string): { at: number; coverage: boole
   const script = SCRIPT_FAILED.exec(text);
   return script ? { at: script.index, coverage: false } : undefined;
 }
+
+const MAKE_FAILED = /^g?make: \*\*\* \[[^\]]*\] Error \d+/gm;
+/** How often the output says that a script failed. Make says it once for each time it was started. */
+export const failuresOf = (output: string, runner: string): number =>
+  runner === 'make' ? count(output, MAKE_FAILED) : SCRIPT_FAILED.test(output) ? 1 : 0;
+const count = (text: string, form: RegExp) => text.match(form)?.length ?? 0;
+
+/** Where the output says that too little of the code was run. */
+export const missedCoverage = (output: string) =>
+  [...output.matchAll(new RegExp(COVERAGE_MISSED.source, 'gm'))].map(({ index }) => index);
 
 export const KNOWN_RUNNER_PARSERS = Object.keys(parsers);
