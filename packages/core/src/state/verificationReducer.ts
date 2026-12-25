@@ -1,11 +1,11 @@
-import type { StoredEvent, StoredEventOf } from '@salidium/protocol';
+import type { GitOperation, StoredEvent, StoredEventOf } from '@salidium/protocol';
 import { detectGitWork } from '../verification/classifyCommand.ts';
 import { deriveMcpVerification, deriveVerifications } from '../verification/deriveVerification.ts';
 import { awaitAnswer, takeAnswered, takeInRuns } from '../verification/judgeSession.ts';
 import { type ChangeLog, clip, shortSha } from './changeLog.ts';
 import { applyCommandWrites } from './commandWrites.ts';
 import { missedAnEdit } from './editOrder.ts';
-import { msBetween } from './fidelity.ts';
+import { commandVerdict, failedEventVerdict, msBetween, type TerminalVerdict } from './fidelity.ts';
 import type { Activity, Issue, RunState, Turn, Verification } from './runState.ts';
 import { judgeTurnsAgain } from './settledTurns.ts';
 
@@ -23,20 +23,8 @@ export function onCommandCompleted(
   const command = a.input.command;
   const result = e.result;
 
-  if (result.gitOperation) {
-    state.git.operations.push({ op: result.gitOperation, at: e.ts, callId: a.callId });
-    const { commit, push } = result.gitOperation;
-    if (commit) recordCommit(state, a, e, log, commit.sha, commit.kind);
-    if (push) state.git.pushes.push({ branch: push.branch, at: e.ts, callId: a.callId });
-  } else if (!e.isError) {
-    const git = a.reading?.git ?? detectGitWork(command);
-    const output = result.outputExcerpt;
-    if (git.commit && !NOTHING_COMMITTED.test(output)) {
-      const sha = /\[[^\]]*\s([0-9a-f]{7,40})\]/.exec(output)?.[1] ?? '';
-      recordCommit(state, a, e, log, sha, git.commit.amend ? 'amend' : undefined);
-    }
-    if (git.push) state.git.pushes.push({ at: e.ts, callId: a.callId });
-  }
+  const verdict = commandVerdict(result.exit, e.isError);
+  recordGitWork(state, a, e, log, result.outputExcerpt, verdict, result.gitOperation);
 
   const verifications = deriveVerifications(a, e.seq, state.cwd || undefined);
   for (const verification of verifications)
@@ -65,7 +53,68 @@ export function onCommandCompleted(
   }
 }
 
-const NOTHING_COMMITTED = /nothing (?:added )?to commit|no changes added to commit/i;
+/** What Git itself prints of a commit that it made. */
+const COMMITTED = /^\s*\[[^\]\n]*\s([0-9a-f]{7,40})\]/m;
+/** And of one that it did not make. Any other error can be that of another step. */
+const NOT_COMMITTED =
+  /nothing (?:added )?to commit|no changes added to commit|^(?:fatal: (?:not a git repository|failed to write commit object)|error: Committing is not possible|Aborting commit)/im;
+const NOT_PUSHED =
+  /^(?:error: failed to push|fatal: (?:not a git repository|The current branch|No configured push|unable to access|Could not read from remote))/m;
+
+/** Git's own line of a branch that it pushed. Of one that it fetched it names the other side too. */
+function saysPushed(output: string): boolean {
+  return output.split('\n').some((line) => {
+    if (line === 'Everything up-to-date') return true;
+    const [from = '', to] = /^ [ *+-] /.test(line) ? line.split(' -> ') : [];
+    return to !== undefined && !to.endsWith(`/${from.trim().split(/\s+/).at(-1)}`);
+  });
+}
+
+/**
+ * The commit and the push in a command. Git's own line tells of them, else the end of the whole
+ * command. What neither tells is kept as not known. A better record of the same call can tell it
+ * later, and tells what is known once more.
+ */
+export function recordGitWork(
+  state: RunState,
+  a: Activity,
+  e: StoredEventOf<'tool.completed'> | StoredEventOf<'tool.failed'>,
+  log: ChangeLog,
+  output: string,
+  verdict: TerminalVerdict | 'refused',
+  op?: GitOperation,
+): void {
+  if (a.input.kind !== 'command') return;
+  const { git } = state;
+  const { callId } = a;
+  const work = a.reading?.git ?? detectGitWork(a.input.command);
+  const isNew = (known: Array<{ callId?: string }>) => !known.some((one) => one.callId === callId);
+  const wasMade = (what: 'commit' | 'push', isTold: boolean, denied: RegExp) => {
+    const end = work.ends?.[what];
+    if (verdict === 'refused') return false;
+    if (isTold) return true;
+    if (denied.test(output)) return false;
+    if (verdict === 'pass' && end !== 'hidden') return true;
+    return verdict === 'fail' && !end ? false : undefined;
+  };
+  if (git.unsure) git.unsure = git.unsure.filter((one) => one.callId !== callId);
+  const keepUnsure = (what: 'commit' | 'push') => {
+    git.unsure = [...(git.unsure ?? []), { what, at: e.ts, callId }];
+  };
+  if (op && isNew(git.operations)) git.operations.push({ op, at: e.ts, callId });
+  if (isNew(git.commits)) {
+    const sha = op?.commit?.sha ?? COMMITTED.exec(output)?.[1] ?? '';
+    const made = op?.commit || (work.commit && wasMade('commit', sha !== '', NOT_COMMITTED));
+    const kind = op?.commit ? op.commit.kind : work.commit?.amend ? 'amend' : undefined;
+    if (made) recordCommit(state, a, e, log, sha, kind);
+    else if (work.commit && made === undefined) keepUnsure('commit');
+  }
+  if (isNew(git.pushes)) {
+    const made = op?.push || (work.push && wasMade('push', saysPushed(output), NOT_PUSHED));
+    if (made) git.pushes.push({ branch: op?.push?.branch, at: e.ts, callId });
+    else if (work.push && made === undefined) keepUnsure('push');
+  }
+}
 
 function recordCommit(
   state: RunState,
@@ -372,6 +421,8 @@ export function recordToolFailure(
       };
     }
     if (inconclusive) a.exit = { observation: 'unknown' };
+    const refused = e.cause === 'rejected' || e.cause === 'denied';
+    recordGitWork(state, a, e, log, e.errorExcerpt, refused ? 'refused' : failedEventVerdict(e));
     const turn = a.turnId ? state.turns.find((t) => t.id === a.turnId) : undefined;
     const verifications = deriveVerifications(a, e.seq, state.cwd || undefined);
     for (const verification of verifications)

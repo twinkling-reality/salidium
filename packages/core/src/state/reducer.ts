@@ -55,6 +55,7 @@ import {
 import {
   markSourceConflict,
   onCommandCompleted,
+  recordGitWork,
   recordToolFailure,
   recordVerification,
 } from './verificationReducer.ts';
@@ -1140,6 +1141,7 @@ function upgradeCompletedActivity(
     a.durationMs = e.durationMs ?? msBetween(a.startedAt, e.ts);
     a.resultDurationExplicit = e.durationMs !== undefined;
     a.resultFidelity = candidateFidelity;
+    recordGitWork(state, a, e, log, e.result.outputExcerpt, incomingVerdict, e.result.gitOperation);
     const full: Activity = { ...a, result: e.result, exit: e.result.exit };
     const previous = state.verifications.filter((v) => v.callId === a.callId);
     if (previous.length > 0) {

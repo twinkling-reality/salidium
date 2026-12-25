@@ -468,6 +468,8 @@ export interface GitState {
   /** HEAD changes observed without a corresponding commit (checkout, reset, pull). */
   headMoves: Array<{ from?: string; to: string; at: string }>;
   pushes: Array<{ branch?: string; at: string; callId?: string }>;
+  /** Commits and pushes in commands of which the record does not show whether they were made. */
+  unsure?: Array<{ what: 'commit' | 'push'; at: string; callId: string }>;
   operations: Array<{ op: GitOperation; at: string; callId?: string }>;
 }
 

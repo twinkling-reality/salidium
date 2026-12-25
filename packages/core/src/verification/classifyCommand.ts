@@ -1131,6 +1131,11 @@ export function detectDestructiveCommand(
 export interface GitWork {
   commit?: { amend: boolean };
   push?: true;
+  /**
+   * What the end of the whole command says of them, where it is not their own. `shared`: steps
+   * behind waited for the success of this one, so a good end is also its own. `hidden`: nothing.
+   */
+  ends?: Partial<Record<'commit' | 'push', 'shared' | 'hidden'>>;
 }
 
 /** Options of `git` itself that take the next word as their value. */
@@ -1143,7 +1148,9 @@ const GIT_VALUED = new Set(['-c', '-C', '--git-dir', '--work-tree', '--namespace
 export function detectGitWork(command: string): GitWork {
   const work: GitWork = {};
   if (!command.includes('git')) return work;
-  for (const segment of splitSegments(command)) {
+  const segments = splitSegments(command);
+  const found = new Map<'commit' | 'push', number>();
+  for (const [n, segment] of segments.entries()) {
     const words =
       normalize(segment.real.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, 'x'))?.text.split(' ') ?? [];
     if (words[0] !== 'git') continue;
@@ -1154,6 +1161,28 @@ export function detectGitWork(command: string): GitWork {
     if (/\s(?:--dry-run|--help|-h)(?=\s|$)/.test(segment.masked)) continue;
     if (sub === 'commit') work.commit = { amend: /\s--amend(?=\s|$)/.test(segment.masked) };
     else if (!/\s-n(?=\s|$)/.test(segment.masked)) work.push = true;
+    else continue;
+    found.set(sub, n);
   }
-  return work;
+  const ends = [...found].flatMap(([what, n]) => {
+    const end = endOf(segments, n);
+    return end ? [[what, end]] : [];
+  });
+  return ends.length > 0 ? { ...work, ends: Object.fromEntries(ends) } : work;
 }
+
+/** As in `GitWork.ends`, of the step `n`. */
+function endOf(segments: readonly CommandSegment[], n: number): 'shared' | 'hidden' | undefined {
+  const last = segments.findLastIndex(({ real }) => real.trim() !== '');
+  // From here to the end each step waits for the success of the one before it.
+  const row =
+    segments.findLastIndex(({ joint }, at) => at < last && !/^(?:&&|\|)$/.test(joint)) + 1;
+  // What stands behind `||` did not begin when the step before it succeeded.
+  if (n < row || segments[row - 1]?.joint === '||') return 'hidden';
+  const { joint, masked } = segments[n] as CommandSegment;
+  if (joint === '|' || IN_BACKGROUND.test(masked)) return 'hidden';
+  return n < last ? 'shared' : undefined;
+}
+
+/** One `&` alone, and not that of `2>&1` or `&>`. */
+const IN_BACKGROUND = /(?<![&<>])&(?![&>])/;
