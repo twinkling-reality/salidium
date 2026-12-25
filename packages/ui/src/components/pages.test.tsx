@@ -125,12 +125,12 @@ describe('Settings beside the page of a session', () => {
       return html.slice(html.indexOf('data-testid="settings-models"'));
     };
     const beside = await settings(pageOf(page.id));
-    expect(beside).toContain('7 responses');
-    expect(beside).toContain('1,234 input tokens');
+    expect(beside).toContain('<dt>Responses</dt><dd>7</dd>');
+    expect(beside).toContain('<dt>Input</dt><dd>1,234 tokens</dd>');
     expect(beside).toContain(model);
     const alone = await settings('#/');
     expect(alone).toContain('Usage');
-    expect(alone).not.toContain('7 responses');
+    expect(alone).not.toContain('<dt>Responses</dt>');
     expect(alone).not.toContain(model);
   });
 });
