@@ -1,0 +1,516 @@
+import { isDirect, type PlannedCheck } from './checkTable.ts';
+import type { Conclusion, Ending, Open } from './concludeChecks.ts';
+import {
+  addSummaries,
+  failuresOf,
+  isOfOneRun,
+  missedCoverage,
+  parseRunnerSummaries,
+  RUNNER_METHOD,
+  type RunnerSummary,
+} from './parseRunnerOutput.ts';
+import type { CommandPlan } from './planCommand.ts';
+import { NOWHERE, type Said, stepsIn } from './recordedLines.ts';
+import { saysItFailed } from './signsOfFailure.ts';
+import { ALWAYS_SAYS, endsWell, hasFailures, saysItBroke, showsEnd } from './whoPrinted.ts';
+
+/*
+ * Which check of a command printed which result.
+ *
+ * A runner does not say in which step it ran. So the results of an output are given to the checks by
+ * what they are: those of one kind, in one piece of the output, in the order in which they stand.
+ * That holds only when nothing else can have printed one of them. Where another step can have, a
+ * result stays open: it is shown at the check with its numbers, and says nothing about its end.
+ *
+ * Checks are named here by their number in the plan.
+ */
+export interface Printed {
+  /** The result that a check printed itself, and how many are added up in it. */
+  results: Map<number, RunnerSummary & { sum?: number }>;
+  /** A result that this check printed, or another step. */
+  perhaps: Map<number, RunnerSummary>;
+  /** Results of these checks, and nobody knows which is whose. */
+  shared: Array<{ checks: number[]; summary: RunnerSummary }>;
+  /**
+   * A failure that one of these checks printed, or another program that the command ran. `scripts`:
+   * only these can have printed it instead, and they are checks too.
+   */
+  unowned: Array<{ checks: number[]; scripts?: readonly number[] }>;
+  /** Scripts that printed something behind their last result which is no end of a runner. */
+  goesOn: Set<number>;
+  /** Scripts of which their package manager, or make, says that one failed. */
+  managed: number[];
+  /** What follows from all that for the walk through the command. */
+  said: Map<number, Said>;
+}
+
+/** What a step prints besides the results of its checks. */
+interface Beside {
+  /** The place of each check among the steps. */
+  order: ReadonlyMap<number, number>;
+  /** The places of the steps that may print a result which is none of these checks. */
+  tellers: readonly number[];
+  /** One of them shows a text that was written before. */
+  hasText: boolean;
+  /** How many steps there are. */
+  steps: number;
+  /** Whether these words are those of a failure that only this check can have printed. */
+  isFailureOf: (check: number, text: string) => boolean;
+}
+
+/** In doubt none of the checks gets a result. */
+export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: Ending): Printed {
+  const { checks } = plan;
+  const { checks: can, own } = conclusion;
+  const { lines } = ending;
+  const out: Printed = {
+    results: new Map(),
+    perhaps: new Map(),
+    shared: [],
+    unowned: [],
+    goesOn: new Set(),
+    managed: [],
+    said: new Map(),
+  };
+  const ran = checks.flatMap(({ shown }, index) =>
+    shown !== 'none' && (can[index]?.pass || can[index]?.fail) ? [index] : [],
+  );
+  const beside = besideOf(plan);
+  // Of a script called `check` nobody knows what it prints. It gets what no other can have printed.
+  const isAnything = (index: number) =>
+    checks[index]?.method === 'other' || checks[index]?.script === true;
+  const [scripts, known] = [ran.filter(isAnything), ran.filter((index) => !isAnything(index))];
+  // A script of the shell, of a package manager or of make often runs the tests itself. A file of
+  // code that is named after a check has its own work.
+  const runsTests = scripts.some((index) => !CODE_FILE.test(checks[index]?.check ?? ''));
+  const families = [...familiesOf(checks, known), ...(scripts.length > 0 ? [scripts] : [])];
+  /** Which piece of the output a check ran in, between the lines that steps printed themselves. */
+  const pieceOf = (index: number) => {
+    const at = can[index]?.at ?? NOWHERE;
+    const isOne = at > 0 && (at & (at - 1)) === 0;
+    return isOne && checks[index]?.shown !== 'later' && can[index]?.why !== 'background'
+      ? Math.log2(at)
+      : -1;
+  };
+  for (const alike of families) {
+    const isScripts = alike === scripts;
+    const isPlaced = alike.every((index) => pieceOf(index) >= 0);
+    for (const [piece, group] of Map.groupBy(alike, (index) => (isPlaced ? pieceOf(index) : -1))) {
+      const text =
+        piece < 0
+          ? lines.join('\n')
+          : lines.slice(piece > 0 ? (own[piece - 1] ?? -1) + 1 : 0, own[piece]).join('\n');
+      const before = out.results.size;
+      const places = group.map((index) => beside.order.get(index) ?? 0);
+      const isLoop = group.some((index) => checks[index]?.again);
+      /** Where the last of them ends, with what stands behind it in its pipe and only passes on. */
+      const end = Math.max(
+        ...group.map((index, i) => (places[i] ?? 0) + (checks[index]?.through?.length ?? 0)),
+      );
+      const others = whereOthersStand(
+        places,
+        [
+          ...beside.tellers,
+          ...(isScripts ? [] : scripts.map((index) => beside.order.get(index) ?? 0)),
+        ],
+        isLoop,
+      );
+      readPiece(out, plan, can, group, text, ending, {
+        isAlone: isScripts || group.length === ran.length,
+        ...(others ? { others } : {}),
+        hasText: beside.hasText,
+        ...(isScripts
+          ? { not: (one) => known.some((index) => mayPrint(checks[index], one)) }
+          : { mayRunTests: runsTests }),
+        ...(beside.tellers.length === 0 && !isScripts ? { scripts } : {}),
+        // Any step behind it may have printed a line below its result.
+        isLast: end + 1 >= beside.steps && !isLoop,
+      });
+      if (piece < 0 || out.results.size === before) continue;
+      for (const index of group) {
+        // In the order of the command, between the lines around it.
+        const line = (piece > 0 ? (own[piece - 1] ?? 0) : -1) + (index + 1) / (checks.length + 1);
+        if (out.results.has(index)) out.said.set(index, { ...out.said.get(index), line });
+      }
+    }
+  }
+  // It ended with an error, and words that only a check of this kind prints say whose it was.
+  if (ending.ends === 'bad' && !beside.hasText) sayByWords(out, plan, can, ran, lines, beside);
+  sayByManager(out, plan, can, ran, lines);
+  return out;
+}
+
+/** Checks whose results look alike. Runners with results of their own form are told apart by them. */
+function familiesOf(checks: readonly PlannedCheck[], known: readonly number[]): number[][] {
+  const by = known.every((index) => hasOwnForm(checks[index] as PlannedCheck))
+    ? 'runner'
+    : 'method';
+  return [...Map.groupBy(known, (index) => checks[index]?.[by]).values()];
+}
+
+/** A check that starts its runner itself prints only the results of that one. */
+const hasOwnForm = (check: PlannedCheck) =>
+  isDirect(check) && RUNNER_METHOD[check.runner] !== undefined;
+
+/** Whether a check whose kind is known may have printed a result of this runner. */
+const mayPrint = (check: PlannedCheck | undefined, { runner }: RunnerSummary) =>
+  check !== undefined &&
+  (hasOwnForm(check) ? check.runner === runner : check.method === RUNNER_METHOD[runner]);
+
+function besideOf({ body, checks }: CommandPlan): Beside {
+  const order = new Map<number, number>();
+  const tellers: number[] = [];
+  /** Checks and programs that may print words of their own, in the order in which they stand. */
+  const prints: string[] = [];
+  let hasText = false;
+  let steps = 0;
+  for (const [at, step] of [...stepsIn(body)].entries()) {
+    steps = at + 1;
+    if (step.check !== undefined) {
+      order.set(step.check, at);
+      prints[at] = checks[step.check]?.check ?? '';
+    } else if (step.tells) {
+      tellers.push(at);
+      prints[at] = `${step.by} `;
+      hasText ||= step.tells === 'text';
+    }
+  }
+  const isFailureOf = (index: number, text: string) => {
+    const check = checks[index];
+    const behind = prints.slice((order.get(index) ?? 0) + 1).filter(Boolean);
+    return check !== undefined && saysItFailed(check, text, behind);
+  };
+  return { order, tellers, hasText, steps, isFailureOf };
+}
+
+function sayByWords(
+  out: Printed,
+  { checks }: CommandPlan,
+  can: readonly Open[],
+  ran: readonly number[],
+  lines: readonly string[],
+  { isFailureOf }: Beside,
+): void {
+  const text = lines.join('\n');
+  for (const alike of Map.groupBy(ran, (index) => checks[index]?.method ?? '').values()) {
+    const [only, another] = alike.filter((index) => can[index]?.fail);
+    if (only === undefined || another !== undefined) continue;
+    if (out.results.has(only) || out.said.has(only)) continue;
+    // A type check prints what a build prints too.
+    const isOfOthers = ran.some(
+      (index) => checks[index]?.method !== checks[only]?.method && isFailureOf(index, text),
+    );
+    if (!isOfOthers && isFailureOf(only, text)) out.said.set(only, { end: 'bad' });
+  }
+}
+
+/** A package manager and make say when a script of theirs failed. */
+function sayByManager(
+  out: Printed,
+  { checks, scripts }: CommandPlan,
+  can: readonly Open[],
+  ran: readonly number[],
+  lines: readonly string[],
+): void {
+  // It may have been one that is no check.
+  if (scripts > 0) return;
+  for (const [runner, managed] of Map.groupBy(ran, (index) => checks[index]?.runner ?? '')) {
+    if (!/^(?:npm-script|make)$/.test(runner)) continue;
+    const failures = failuresOf(lines.join('\n'), runner);
+    const possible = managed.filter((index) => can[index]?.fail);
+    if (failures > 0 && failures < possible.length) out.managed = possible;
+    else if (failures > 0)
+      for (const index of possible) out.said.set(index, { ...out.said.get(index), end: 'bad' });
+  }
+}
+
+/** A file of code that a program runs, and no script of the shell. */
+const CODE_FILE =
+  /^(?:\w+=\S* )*(?:npx )?(?:node|tsx|ts-node|bun|deno|python[\d.]*|ruby|perl|php)\s/;
+
+/** Where the steps stand that may have printed a result which is none of these checks. */
+type Others = 'after' | 'before' | 'any' | 'loop';
+
+function whereOthersStand(
+  places: readonly number[],
+  others: readonly number[],
+  isLoop: boolean,
+): Others | undefined {
+  if (others.length === 0) return undefined;
+  if (isLoop) return 'loop';
+  if (others.every((at) => places.every((place) => place < at))) return 'after';
+  return others.every((at) => places.every((place) => place > at)) ? 'before' : 'any';
+}
+
+/** What else is known of a piece of the output. */
+interface Around {
+  /** No other check may have printed a result of another kind there. */
+  isAlone: boolean;
+  others?: Others;
+  hasText: boolean;
+  /** A script beside them may run the same tests. */
+  mayRunTests?: boolean;
+  /** Nothing but these scripts, which are checks too, may have printed it instead. */
+  scripts?: readonly number[];
+  /** Results that other checks of the command may have printed. */
+  not?: (one: RunnerSummary) => boolean;
+  /** No step stands behind them. */
+  isLast: boolean;
+}
+
+type ByRunner = ReadonlyMap<string, RunnerSummary[]>;
+
+/** Gives the results in a piece of the output to the checks that ran there. */
+function readPiece(
+  out: Printed,
+  { checks }: CommandPlan,
+  can: readonly Open[],
+  group: readonly number[],
+  text: string,
+  ending: Ending,
+  around: Around,
+): void {
+  const { isAlone, others, not, isLast } = around;
+  const summariesIn = (part: string): ByRunner => {
+    const byRunner = new Map<string, RunnerSummary[]>();
+    const kinds = Map.groupBy(
+      group,
+      (index) => `${checks[index]?.runner} ${checks[index]?.method}`,
+    );
+    for (const [index = 0] of kinds.values()) {
+      const { runner = '', method = '' } = checks[index] ?? {};
+      const found = parseRunnerSummaries(runner, part, method).filter(
+        (one) => (isAlone || (RUNNER_METHOD[one.runner] ?? method) === method) && !not?.(one),
+      );
+      if (found[0]) byRunner.set(found[0].runner, found);
+    }
+    return byRunner;
+  };
+  /** The same without the lines that say that no test ran: they are words of a run that broke. */
+  const resultsIn = (part: string): ByRunner =>
+    new Map(
+      [...summariesIn(part)].filter(([, all]) => all.some(({ outcome }) => outcome !== 'unknown')),
+    );
+  const byRunner = summariesIn(text);
+  let summaries = [...byRunner.values()].flat();
+  if (others && summaries.length > 0) {
+    const mine = byOrder(summaries, group.length, byRunner.size === 1, others);
+    const read = { checks, can, group, text };
+    if (!mine || !isOwn(mine, others, resultsIn, read, ending, around)) {
+      leaveOpen(out, checks, group, summaries, mine, text, others, around);
+      return;
+    }
+    summaries = [...mine];
+  }
+  /** Only the results of these runners: that of another one below them is a later part. */
+  const onlyOf = (part: string): ByRunner =>
+    new Map([...resultsIn(part)].filter(([runner]) => byRunner.has(runner)));
+  for (const index of group) {
+    const check = checks[index];
+    if (!check || isDirect(check) || summaries.length === 0) continue;
+    if (!restEndsWell(behindLast(text, onlyOf), !isLast)) out.goesOn.add(index);
+  }
+
+  const summary = addSummaries(summaries);
+  const [only = 0] = group;
+  const isEach =
+    group.length === 1 ||
+    (summaries.length === group.length &&
+      byRunner.size === 1 &&
+      group.every((index) => !checks[index]?.again && can[index]?.why !== 'background'));
+  const limits = checks[only]?.method === 'test' ? missedCoverage(text) : [];
+  // What a check behind a pipe prints as an error comes out before its results.
+  const isInOrder = group.length === 1 || group.every((index) => checks[index]?.shown === 'all');
+  // The sum of several is the number of none.
+  const { counts: _, ...plain } = summary ?? {
+    runner: checks[only]?.runner ?? '',
+    rule: 'coverage',
+  };
+  if (limits.length > 0 && !(isEach && isInOrder)) {
+    out.shared.push({ checks: [...group], summary: { ...plain, outcome: 'fail' } });
+    return;
+  }
+  if (summary && group.length === 1)
+    out.results.set(only, {
+      ...summary,
+      ...(summaries.length > 1 ? { sum: summaries.length } : {}),
+    });
+  else if (summary && isEach)
+    for (const [i, index] of group.entries()) out.results.set(index, summaries[i] ?? summary);
+  else if (summary) {
+    const [bad, another] = summaries.filter(({ outcome }) => outcome === 'fail');
+    out.shared.push({
+      checks: [...group],
+      summary: bad && !another ? bad : { ...plain, outcome: summary.outcome },
+    });
+    if (summaries.length === 1) for (const index of group) showAt(out, checks, index, summary);
+  }
+
+  for (const index of group) {
+    const check = checks[index];
+    const outcome = out.results.get(index)?.outcome;
+    if (outcome === 'fail') out.said.set(index, { end: 'bad' });
+    const isWhole = check?.shown === 'all' && ending.complete && limits.length === 0;
+    if (outcome === 'pass' && isWhole && isDirect(check)) out.said.set(index, { end: 'ok' });
+  }
+  // A limit for the coverage that was missed belongs to the run printed before it.
+  for (const at of limits) {
+    const before = [...summariesIn(text.slice(0, at)).values()].flat().length;
+    const index = group.length === 1 ? only : isEach ? group[before - 1] : undefined;
+    // When the exit code shows that it passed, a test printed these words.
+    if (index !== undefined && can[index]?.fail) out.said.set(index, { end: 'bad' });
+  }
+}
+
+/**
+ * Whether these results, which the order gives to the checks, are theirs for sure although another
+ * step may have printed some too. One that passed would have said so, and one that broke would have
+ * said that. Whether a failure would have come through is asked for each check by itself.
+ */
+function isOwn(
+  mine: readonly RunnerSummary[],
+  others: Others,
+  resultsIn: (part: string) => ByRunner,
+  {
+    checks,
+    can,
+    group,
+    text,
+  }: {
+    checks: readonly PlannedCheck[];
+    can: readonly Open[];
+    group: readonly number[];
+    text: string;
+  },
+  { lines, complete }: Ending,
+  { hasText, mayRunTests }: Around,
+): boolean {
+  if (!complete) return false;
+  const isPassShown = group.every((index) => {
+    const check = checks[index];
+    return check && isSureToShow(check, mine[0]?.runner ?? '', lines, true, 'pass');
+  });
+  if (!isPassShown) return false;
+  if ((hasText || mayRunTests) && group.some((index) => can[index]?.skip)) return false;
+  if (mayRunTests && group.some((index) => !isDirect(checks[index] as PlannedCheck))) return false;
+  if (mine[0]?.outcome === 'fail' && mine.length === 1) return true;
+  return !saysItBroke(whereItWouldSay(text, others, resultsIn));
+}
+
+/** The results of so many checks by their number and their order. */
+function byOrder(
+  summaries: readonly RunnerSummary[],
+  checks: number,
+  isOneRunner: boolean,
+  others: Others,
+): readonly RunnerSummary[] | undefined {
+  const isSaid = isOneRunner && ALWAYS_SAYS.test(summaries[0]?.runner ?? '');
+  if (!isSaid || others === 'loop' || summaries.length < checks) return undefined;
+  if (summaries.length === checks) return summaries;
+  if (others === 'any') return undefined;
+  return others === 'after' ? summaries.slice(0, checks) : summaries.slice(-checks);
+}
+
+/** What stands where a check that broke would say so: before its result, behind it, or anywhere. */
+const whereItWouldSay = (text: string, others: Others, read: (part: string) => ByRunner) =>
+  others === 'after' ? aboveFirst(text, read) : others === 'before' ? behindLast(text, read) : text;
+
+/** Shows numbers at one of several checks, where they can be those of a run of it. */
+function showAt(
+  out: Printed,
+  checks: readonly PlannedCheck[],
+  index: number,
+  summary: RunnerSummary,
+): void {
+  if (mayPrint(checks[index], summary) && isOfOneRun(summary)) out.perhaps.set(index, summary);
+}
+
+/**
+ * Notes results that these checks printed, or another step. Numbers stand at a check only where they
+ * can be its own: the only ones, those of all rounds, or the ones that the order gives to it.
+ */
+function leaveOpen(
+  out: Printed,
+  checks: readonly PlannedCheck[],
+  group: readonly number[],
+  summaries: readonly RunnerSummary[],
+  mine: readonly RunnerSummary[] | undefined,
+  text: string,
+  others: Others,
+  { hasText, scripts }: Around,
+): void {
+  const [one = 0, another] = group;
+  const only = summaries.length === 1 ? summaries[0] : undefined;
+  if (another !== undefined)
+    for (const [i, index] of group.entries()) {
+      const likely = only ?? mine?.[i];
+      if (likely) showAt(out, checks, index, likely);
+    }
+  const own = only ?? (others === 'loop' ? addSummaries(summaries) : mine?.[0]);
+  if (another === undefined && own) out.perhaps.set(one, own);
+  else {
+    const { runner = '' } = summaries[0] ?? {};
+    out.shared.push({
+      checks: [...group],
+      summary: { runner, rule: 'others', outcome: 'unknown' },
+    });
+  }
+  // What fails now, fails in this command, whoever ran it.
+  const hasFailed =
+    !hasText &&
+    (summaries.some(({ outcome }) => outcome === 'fail') || missedCoverage(text).length > 0);
+  if (hasFailed) out.unowned.push({ checks: [...group], ...(scripts ? { scripts } : {}) });
+}
+
+/** Whether the record would show it for sure when this check had failed, or only when it had passed. */
+export const isSureToShow = (
+  { shown, through = [] }: PlannedCheck,
+  runner: string,
+  printed: readonly string[],
+  others: boolean,
+  of: 'any' | 'pass' = 'any',
+) =>
+  shown === 'all' ||
+  (shown === 'cut' && through.length > 0 && showsEnd(runner, through, printed, others, of));
+
+/** Whether the later parts of a script, below its first results, all went well as far as they say. */
+function restEndsWell(text: string, others: boolean): boolean {
+  let rest = text;
+  for (let round = 0; round < 5; round += 1) {
+    const [one, ...more] = parseRunnerSummaries('npm-script', rest, 'test');
+    if (!one) return endsWell(rest, others);
+    if ([one, ...more].some(({ outcome }) => outcome !== 'pass') || hasFailures(rest)) return false;
+    const { runner } = one;
+    rest = behindLast(rest, (part) => {
+      const found = parseRunnerSummaries('npm-script', part, 'test');
+      return new Map(found[0]?.runner === runner ? [[runner, found]] : []);
+    });
+  }
+  return false;
+}
+
+/** What stands below the last result. */
+function behindLast(text: string, read: (part: string) => ByRunner): string {
+  const lines = text.split('\n');
+  let [yes, no] = [0, lines.length];
+  while (no - yes > 1) {
+    const middle = (no + yes) >> 1;
+    if (read(lines.slice(middle).join('\n')).size > 0) yes = middle;
+    else no = middle;
+  }
+  const last = lines.slice(yes);
+  return last.slice(aboveFirst(last.join('\n'), read).split('\n').length + 1).join('\n');
+}
+
+/** What stands above the first result. */
+function aboveFirst(text: string, read: (part: string) => ByRunner): string {
+  const lines = text.split('\n');
+  const isIn = (n: number) => read(lines.slice(0, n).join('\n')).size > 0;
+  let [no, yes] = [0, lines.length];
+  while (yes - no > 1) {
+    const middle = (no + yes) >> 1;
+    if (isIn(middle)) yes = middle;
+    else no = middle;
+  }
+  return lines.slice(0, no).join('\n');
+}

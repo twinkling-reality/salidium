@@ -1,0 +1,469 @@
+import type { ExitStatus } from '@salidium/protocol';
+import { describe, expect, it } from 'vitest';
+import { SUPPRESSED } from '../redaction/sensitivePaths.ts';
+import type { Activity } from '../state/runState.ts';
+import { type CheckedRun, judgeCommand, REASONS } from './judgeCommand.ts';
+
+/*
+ * A rule of the judge, its smallest command, and the neighbour that it must leave alone. A command
+ * here is only text that is judged. What shells do with one stands in concludeChecks.test.ts.
+ */
+
+/** What was recorded of a command beside its words and its end. */
+interface Recorded {
+  output?: string;
+  codex?: true;
+  /** Of the output only a part was recorded. */
+  cut?: true;
+  interrupted?: true;
+  running?: true;
+  background?: true;
+}
+
+function judge(command: string, end: number | undefined, record: Recorded = {}) {
+  const { output = '' } = record;
+  const exit: ExitStatus =
+    end === undefined
+      ? { observation: 'unknown' }
+      : record.codex || end > 0
+        ? { observation: 'explicit', code: end }
+        : { observation: 'inferred-success' };
+  const activity: Activity = {
+    callId: 'one',
+    toolName: 'Bash',
+    kind: 'command',
+    title: '',
+    input: {
+      kind: 'command',
+      command,
+      cwd: '/repo/shop',
+      ...(record.background ? { background: true } : {}),
+    },
+    startedAt: '2026-12-25T10:00:00.000Z',
+    status: record.running ? 'running' : 'completed',
+    isError: false,
+    seqCalled: 1,
+    eventIds: [],
+    ...(record.running
+      ? {}
+      : {
+          exit,
+          result: {
+            kind: 'command',
+            exit,
+            outputExcerpt: output,
+            outputChars: output.length,
+            truncated: record.cut ?? false,
+            ...(record.interrupted ? { interrupted: true } : {}),
+          },
+        }),
+  };
+  return judgeCommand(activity, '/repo/shop', record.codex ? 'codex' : 'claude-code');
+}
+
+/** A row in words: its checks, how they went, the reason, the numbers, and what else is told. */
+function inWords({ checks, end, caveats, summary, sum, step, broke }: CheckedRun): string {
+  const { passed, failed } = summary?.counts ?? {};
+  const reasons = caveats.filter((one) => !one.startsWith('hidden-by-'));
+  return [
+    `${checks.map(({ check }) => check).join(' or ')}: ${end}`,
+    reasons.length > 0 && `(${reasons.join(', ')})`,
+    summary?.counts && `${passed ?? 0}/${failed ?? 0}`,
+    sum && `in ${sum} runs`,
+    step && 'or a step',
+    broke && `broke by ${broke}`,
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+const saysOf = (command: string, end: number | undefined, record?: Recorded) =>
+  judge(command, end, record).runs.map(inWords);
+
+const vitest = (passed: number, failed = 0) =>
+  [
+    ` Test Files  ${failed ? '1 failed' : '1 passed'} (1)`,
+    `      Tests  ${failed ? `${failed} failed | ` : ''}${passed} passed (${passed + failed})`,
+    '   Start at  10:00:00',
+    '   Duration  300ms',
+    '',
+  ].join('\n');
+const TSC = "src/a.ts(3,1): error TS2322: Type 'x' is not a 'y'.";
+const lines = (...all: string[]) => all.join('\n');
+
+type Row = readonly [command: string, end: number | undefined, record: Recorded, ...says: string[]];
+
+/** The rules of the plan, with the letters that they have there. */
+const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
+  [
+    'A1: an end of 1 that Claude Code tells like a success is not known',
+    ['npx tsc --noEmit && grep -q x a.ts', 0, {}, 'tsc --noEmit: unknown (exit-hidden)'],
+    ['npx tsc --noEmit && grep -q x a.ts', 0, { codex: true }, 'tsc --noEmit: pass'],
+    ['npx tsc --noEmit && ls', 0, {}, 'tsc --noEmit: pass'],
+    ['npx tsc --noEmit && git -C api diff', 0, {}, 'tsc --noEmit: unknown (exit-hidden)'],
+    ['npx tsc --noEmit && git status', 0, {}, 'tsc --noEmit: pass'],
+  ],
+  [
+    'A2: what was stopped, ran out of time or did not start did not fail',
+    ['npx vitest run', 130, {}, 'vitest run: unknown (interrupted)'],
+    ['npx vitest run', 143, { output: vitest(3) }, 'vitest run: unknown (interrupted) 3/0'],
+    ['npx vitest run', undefined, { interrupted: true }, 'vitest run: unknown (interrupted)'],
+    ['timeout 60 npx vitest run', 124, {}, 'vitest run: unknown (timed-out)'],
+    ['npx vitest run', 124, {}, 'vitest run: fail'],
+    [
+      'eslint .',
+      127,
+      { output: 'zsh: command not found: eslint' },
+      'eslint .: unknown (not-started)',
+    ],
+    ['eslint .', 2, { output: 'Oops! Something went wrong!' }, 'eslint .: fail (failure-printed)'],
+  ],
+  [
+    'A3: a result that no step can have printed shows that the end was not understood',
+    [
+      'npx vitest run 2>&1 | tail -20 || npx eslint .',
+      0,
+      { output: `${vitest(2, 1)}✖ 3 problems (0 errors, 3 warnings)` },
+      'vitest run: fail 2/1',
+      'eslint .: pass 0/0',
+    ],
+    [
+      'npx vitest run 2>&1 | tail -20 || npx eslint .',
+      1,
+      { output: `${vitest(2, 1)}✖ 3 problems (0 errors, 3 warnings)` },
+      'vitest run: fail 2/1',
+      'eslint .: partial (exit-summary-mismatch) 0/0 broke by check',
+    ],
+    [
+      'npx vitest run 2>&1 | tail -20',
+      1,
+      { output: vitest(3) },
+      'vitest run: pass (exit-hidden) 3/0 broke by command',
+    ],
+    [
+      'npx vitest run 2>&1 | tail -20; npx eslint .',
+      0,
+      { output: `${vitest(2, 1)}✖ 3 problems (0 errors, 3 warnings)` },
+      'vitest run: fail 2/1',
+      'eslint .: pass 0/0',
+    ],
+  ],
+  [
+    'A4: a check that printed its pass is never named, and tells of the error that no row explains',
+    [
+      'npx vitest run --coverage',
+      1,
+      {
+        output: `${vitest(3)}ERROR: Coverage for lines (71%) does not meet global threshold (80%)`,
+      },
+      'vitest run --coverage: partial (exit-summary-mismatch) 3/0 broke by check',
+    ],
+    [
+      'npx vitest run; node scripts/pack.mjs',
+      1,
+      { output: vitest(3) },
+      'vitest run: pass 3/0 broke by command',
+    ],
+    [
+      'npm test && npm run lint',
+      1,
+      { output: vitest(3) },
+      'npm test: pass (exit-hidden) 3/0',
+      'npm run lint: unknown (failure-not-attributed) or a step',
+    ],
+    ['npm test && npm run lint', 1, {}, 'npm test or npm run lint: fail (failure-not-attributed)'],
+    [
+      'npx vitest run && npx tsc --noEmit',
+      1,
+      { output: lines(vitest(3), TSC) },
+      'vitest run: pass 3/0',
+      'tsc --noEmit: fail 0/1',
+    ],
+  ],
+  [
+    'B1: a step that shows a text or runs a program may have printed a result, ls and wc may not',
+    [
+      '[ -d api ] && npm test; cat last-run.log',
+      0,
+      { output: vitest(3) },
+      'npm test: unknown (result-shared) 3/0',
+    ],
+    [
+      '[ -d api ] && npm test; ls -la',
+      0,
+      { output: vitest(3) },
+      'npm test: pass (exit-hidden) 3/0',
+    ],
+    [
+      'node scripts/other.mjs; npx vitest run | tail -4',
+      0,
+      {
+        output: lines(
+          '      Tests  3 passed (3)',
+          '   Start at  10:00:00',
+          '   Duration  300ms',
+          '',
+        ),
+      },
+      'vitest run: unknown (result-shared) 3/0',
+    ],
+    [
+      'wc -l src/a.ts; npx vitest run | tail -4',
+      0,
+      {
+        output: lines(
+          '      Tests  3 passed (3)',
+          '   Start at  10:00:00',
+          '   Duration  300ms',
+          '',
+        ),
+      },
+      'vitest run: unknown (part-hidden) 3/0',
+    ],
+  ],
+  [
+    'B2: as many results as checks belong to them in order',
+    [
+      'npx vitest run a.test.ts; npx vitest run b.test.ts',
+      0,
+      { output: vitest(1, 1) + vitest(3) },
+      'vitest run a.test.ts: fail 1/1',
+      'vitest run b.test.ts: pass 3/0',
+    ],
+    [
+      'npx vitest run; node scripts/other.mjs',
+      0,
+      { output: vitest(1, 1) + vitest(3) },
+      'vitest run: fail 1/1',
+    ],
+    [
+      'node scripts/other.mjs; npx vitest run',
+      0,
+      { output: vitest(1, 1) + vitest(3) },
+      'vitest run: pass 3/0',
+    ],
+    [
+      'node a.mjs; npx vitest run | tail -20; node b.mjs',
+      0,
+      { output: vitest(1, 1) + vitest(3) },
+      'vitest run: unknown (failure-shared) or a step',
+    ],
+  ],
+  [
+    'B4: a result that another step may have printed keeps its numbers, and only where it can stand',
+    [
+      'npm test | tail -30; npx vitest run | tail -30; node scripts/other.mjs',
+      0,
+      { output: vitest(3) },
+      'npm test: unknown (result-shared) 3/0',
+      'vitest run: unknown (result-shared) 3/0',
+    ],
+    [
+      'npm test | tail -30; python3 -m pytest | tail -30; node scripts/other.mjs',
+      0,
+      { output: vitest(3) },
+      'npm test: unknown (result-shared) 3/0',
+      'pytest: unknown (result-shared)',
+    ],
+    [
+      'go test ./a | tail -30; go test ./b | tail -30; node scripts/other.mjs',
+      0,
+      {
+        output: lines(
+          '--- PASS: TestA (0.00s)',
+          'ok  \tapp/a\t0.3s',
+          '--- PASS: TestB (0.00s)',
+          'ok  \tapp/b\t0.3s',
+        ),
+      },
+      'go test ./a: unknown (result-shared)',
+      'go test ./b: unknown (result-shared)',
+    ],
+  ],
+  [
+    'B7: the rounds of one check are added up, two checks never are',
+    [
+      'for p in a b; do npx vitest run $p; done',
+      0,
+      { output: vitest(3) + vitest(4) },
+      'vitest run $p: pass 7/0 in 2 runs',
+    ],
+    [
+      'npx vitest run a; npx vitest run b | tail -20',
+      0,
+      { output: vitest(3) + vitest(4) },
+      'vitest run a: pass 3/0',
+      'vitest run b: pass (exit-hidden) 4/0',
+    ],
+  ],
+  [
+    'B8: what went to /dev/null was not printed here, but jest prints beside it',
+    [
+      'npx vitest run > /dev/null || true',
+      0,
+      { output: vitest(3) },
+      'vitest run: unknown (exit-hidden)',
+    ],
+    [
+      'npx jest > /dev/null || true',
+      0,
+      { output: lines('Test Suites: 1 passed, 1 total', 'Tests:       3 passed, 3 total') },
+      'jest: pass 3/0',
+    ],
+  ],
+  [
+    'B11: the tests of a script passed, and something in it goes on behind them',
+    [
+      'npm test | tail -40',
+      0,
+      { output: `${vitest(3)}bundling 12 files` },
+      'npm test: unknown (script-goes-on) 3/0',
+    ],
+    ['npm test | tail -40', 0, { output: vitest(3) }, 'npm test: pass (exit-hidden) 3/0'],
+  ],
+  [
+    'C: a pass behind a filter counts only when a failure would have come through',
+    [
+      'npx vitest run | tail -4',
+      0,
+      { output: vitest(3).split('\n').slice(1).join('\n') },
+      'vitest run: unknown (part-hidden) 3/0',
+    ],
+    ['npx vitest run | tail -6', 0, { output: vitest(3) }, 'vitest run: pass (exit-hidden) 3/0'],
+    [
+      'npx vitest run | grep "Tests"',
+      0,
+      { output: '      Tests  3 passed (3)' },
+      'vitest run: unknown (part-hidden) 3/0',
+    ],
+    ['npx vitest run', 0, { output: vitest(3), cut: true }, 'vitest run: pass 3/0'],
+    [
+      'npx vitest run || true',
+      0,
+      { output: vitest(3), cut: true },
+      'vitest run: unknown (part-hidden) 3/0',
+    ],
+    [
+      'node --test | grep -E "^ℹ (pass|fail)"',
+      0,
+      { output: lines('ℹ pass 2', 'ℹ fail 0') },
+      'node --test: unknown (part-hidden) 2/0',
+    ],
+    [
+      'node --test | grep -E "^ℹ (tests|pass|fail)"',
+      0,
+      { output: lines('ℹ tests 2', 'ℹ pass 2', 'ℹ fail 0') },
+      'node --test: pass (exit-hidden) 2/0',
+    ],
+  ],
+  [
+    'D: nothing ran is no pass',
+    ['npm run lint --if-present', 0, {}, 'npm run lint --if-present: unknown (maybe-skipped)'],
+    [
+      'npm run lint --if-present',
+      0,
+      { output: lines('> shop@1.0.0 lint', '> eslint .') },
+      'npm run lint --if-present: pass',
+    ],
+    [
+      'pnpm --filter nope test',
+      0,
+      { output: 'No projects matched the filters in "/repo/shop"' },
+      'pnpm --filter nope test: unknown (maybe-skipped)',
+    ],
+    [
+      'go test ./... -run NONE',
+      0,
+      { output: 'ok  \tapp/pay\t0.3s [no tests to run]' },
+      'go test ./... -run NONE: unknown (no-tests-ran)',
+    ],
+    ['npx vitest run', 0, { output: 'No test files found' }, 'vitest run: unknown (no-tests-ran)'],
+  ],
+  [
+    'E: what never ran did not fail',
+    [
+      'cd nowhere && npx vitest run',
+      1,
+      { output: '(eval):cd:1: no such file or directory: nowhere' },
+    ],
+    [
+      'npm run typecheck',
+      1,
+      { output: 'npm error Missing script: "typecheck"' },
+      'npm run typecheck: unknown (not-started)',
+    ],
+    [
+      'npm test',
+      127,
+      { output: lines('> shop@1.0.0 test', '> vitest run', '', 'sh: vitest: command not found') },
+      'npm test: unknown (program-absent)',
+    ],
+  ],
+  [
+    'F: what redaction took out may be any number of lines, and a failure that nobody can place is a doubt',
+    [
+      'npx vitest run | tail -9; cat .env',
+      0,
+      { output: SUPPRESSED },
+      'vitest run: unknown (withheld)',
+    ],
+    [
+      'cat .env; npx vitest run',
+      0,
+      { output: lines(SUPPRESSED, vitest(2, 1)) },
+      'vitest run: unknown (failure-shared) 2/1',
+    ],
+    ['cat .env; npx vitest run', 0, { output: SUPPRESSED }, 'vitest run: pass'],
+  ],
+  [
+    'G: a pass is proven by the end, by a result of its own, or by a line that only a pass prints',
+    ['npx tsc --noEmit', 0, {}, 'tsc --noEmit: pass'],
+    ['npx tsc --noEmit; ls', 0, {}, 'tsc --noEmit: unknown (exit-hidden)'],
+    ['npx tsc --noEmit && echo OK; ls', 0, { output: 'OK' }, 'tsc --noEmit: pass'],
+    ['npx tsc --noEmit && echo OK; ls', 0, {}, 'tsc --noEmit: fail'],
+    ['npx vitest run; ls', 0, { output: vitest(3) }, 'vitest run: pass 3/0'],
+    ['npm test; ls', 0, { output: vitest(3) }, 'npm test: pass (exit-hidden) 3/0'],
+  ],
+  [
+    'no end was seen',
+    ['npx vitest run', undefined, { running: true }, 'vitest run: unknown (still-running)'],
+    ['npx vitest run', undefined, { background: true }, 'vitest run: unknown (background)'],
+    ['npx vitest run', undefined, {}, 'vitest run: unknown (not-finished)'],
+  ],
+];
+
+describe('the rules of the judge', () => {
+  for (const [rule, ...rows] of RULES)
+    it(rule, () => {
+      for (const [command, end, record, ...says] of rows)
+        expect([command, end, ...saysOf(command, end, record)]).toEqual([command, end, ...says]);
+    });
+});
+
+describe('each row', () => {
+  const all = RULES.flatMap(([, ...rows]) =>
+    rows.flatMap(([command, end, record]) =>
+      judge(command, end, record).runs.map((run) => ({ command, end, run })),
+    ),
+  );
+
+  it('has one reason when its end is not known', () => {
+    const reasons: ReadonlySet<string> = new Set([...REASONS, 'failure-not-attributed']);
+    for (const { command, run } of all.filter(({ run: { end } }) => end === 'unknown'))
+      expect([command, run.caveats.filter((one) => reasons.has(one)).length]).toEqual([command, 1]);
+  });
+
+  it('says that the command failed only when it did', () => {
+    for (const { command, end = 0, run } of all)
+      if (run.broke || run.caveats.includes('failure-not-attributed'))
+        expect(end, command).toBeGreaterThan(0);
+  });
+});
+
+it('names the programs behind a check that may have changed files, but for git', () => {
+  const behind = (command: string) => judge(command, 0).runs.map((run) => run.behind);
+  expect(behind('npx tsc --noEmit; node scripts/pack.mjs; ls; git push')).toEqual([['node']]);
+  expect(behind('node scripts/pack.mjs; npx tsc --noEmit')).toEqual([undefined]);
+  // The next round begins with what stands before the check.
+  expect(behind('for p in a b; do node pack.mjs $p; npx tsc --noEmit; done')).toEqual([['node']]);
+});
