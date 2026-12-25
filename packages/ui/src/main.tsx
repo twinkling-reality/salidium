@@ -10,7 +10,7 @@ import './styles/modals.css';
 import './styles/inspector.css';
 import './styles/canvas.css';
 // After the styles of today, because its own build on some of them.
-import { next } from './components/session/Next.tsx';
+import { next } from './components/Pages.tsx';
 
 const root = document.getElementById('root');
 if (root)
