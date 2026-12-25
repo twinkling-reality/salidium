@@ -10,6 +10,7 @@ import { Loading } from '../Loading.tsx';
 import { SessionError } from '../SessionError.tsx';
 import { SessionsBeside } from '../sessions/SessionsPage.tsx';
 import { WhereItSitsPanel } from '../WhereItSitsPanel.tsx';
+import { Aloud } from './Aloud.tsx';
 import { Parts, type Read, read, startOf, Titles, Told } from './Answer.tsx';
 import { Ask } from './Ask.tsx';
 import { Bar } from './Bar.tsx';
@@ -24,6 +25,7 @@ import {
   notDone,
   OfSession,
   Printed,
+  placeOf,
   Recorded,
   Soft,
   say,
@@ -378,8 +380,15 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
         </Bar>
         <div className="sp-frame">
           <SessionsBeside current={id} now={now} />
-          <main className="sp-main sp-session session-content" tabIndex={-1} ref={main}>
-            <h1 className="sr-only">{title}</h1>
+          <main
+            className="sp-main sp-session session-content"
+            tabIndex={-1}
+            ref={main}
+            aria-labelledby={placeOf.session}
+          >
+            <h1 className="sr-only" id={placeOf.session}>
+              {title}
+            </h1>
             {fresh && (
               <button type="button" className="sp-btn sp-fresh" onClick={show}>
                 {say.asksNow(fresh.turns.at(-1)?.at ?? fresh.last ?? '')}
@@ -409,6 +418,7 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
             {page && <Keys paired={paired} />}
           </main>
         </div>
+        <Aloud page={fresh ?? page} deleted={error?.kind === 'deleted'} />
         {page && (
           <WhereItSitsPanel
             sessionId={id}

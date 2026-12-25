@@ -18,6 +18,7 @@ import type { PageClient } from '../../api/pageClient.ts';
 import { useAppStore } from '../../store/appStore.ts';
 import { mountWithMiniDom } from '../../testing/miniDom.ts';
 import { closePages, openPages } from '../../testing/openPages.tsx';
+import { eventBetween } from './Aloud.tsx';
 import { read, startOf } from './Answer.tsx';
 import { FileLines } from './FileLines.tsx';
 import { AroundPages, Soft, say } from './parts.tsx';
@@ -154,6 +155,51 @@ describe('those who hear the page', () => {
       for (const box of boxes) expect(box).toMatch(/aria-label(?:ledby)?="[^"]+"/);
       expect(heard(html).filter(([, words]) => !words)).toEqual([]);
     }
+  });
+});
+
+describe('what is told aloud while a page is open', () => {
+  const { atWork, atWorkLater, permission, question, newRequest, passed, stopped, silent } =
+    examplePages;
+  const last = (page: SessionPage) => page.turns.at(-1);
+
+  it('is that the agent waits, for what, and since when', () => {
+    expect(eventBetween(atWork.page, permission.page)).toBe(say.waits(permission.page));
+    expect(eventBetween(atWork.page, question.page)).toBe(say.waits(question.page));
+    expect(eventBetween(question.page, { ...question.page, branch: 'other' })).toBeUndefined();
+  });
+
+  it('is a new request of the person, and not a turn that the program began by itself', () => {
+    const { page } = newRequest;
+    expect(eventBetween(passed.page, page)).toBe(say.asksNow(last(page)?.at ?? ''));
+    const byItself = page.turns.map((turn) => ({ ...turn, asked: undefined }));
+    expect(eventBetween(passed.page, { ...page, turns: byItself })).toBeUndefined();
+  });
+
+  it('is how a request ended: with an answer, stopped by the person, or silent', () => {
+    for (const { page } of [passed, stopped, silent]) {
+      const turn = last(page);
+      if (!turn) throw new Error('the example has no request');
+      const before: SessionPage = { ...page, state: 'works', turns: [{ ...turn, end: undefined }] };
+      const told = eventBetween(before, page);
+      expect(told).toBe(
+        { [passed.page.id]: say.answered(turn), [stopped.page.id]: say.ended(page, turn) }[
+          page.id
+        ] ?? say.silent(turn),
+      );
+      expect(told).toMatch(/\w/);
+    }
+  });
+
+  it('is never a step, a run or a word of the agent', () => {
+    expect(eventBetween(atWork.page, atWorkLater.page)).toBeUndefined();
+    expect(eventBetween(passed.page, { ...passed.page, version: 'another' })).toBeUndefined();
+  });
+
+  it('stands in a line that is there from the start and says nothing at first', async () => {
+    const shown = await openPages(address(passed.page), [passed]);
+    expect(shown.html()).toMatch(/<p(?=[^>]*class="sr-only")(?=[^>]*role="status")[^>]*><\/p>/);
+    await shown.unmount();
   });
 });
 
