@@ -63,6 +63,12 @@ export function createFall(scene: Scene, record: Record, canvas: HTMLCanvasEleme
     g.restore();
   }
 
+  /** Either the painted lines are to be seen, or the word that is really there. */
+  function showPaint(painted: boolean) {
+    canvas.style.visibility = painted ? "visible" : "hidden";
+    page.toggleAttribute("data-landing", painted);
+  }
+
   /** Every row of the name takes one piece of the record, from left to right. */
   function pair() {
     const byPlace = (a: { x: number }, b: { x: number }) => a.x - b.x;
@@ -97,7 +103,9 @@ export function createFall(scene: Scene, record: Record, canvas: HTMLCanvasEleme
       g.font = font;
       const measured = g.measureText("salidium");
       const { fontBoundingBoxAscent: ascent, fontBoundingBoxDescent: descent } = measured;
-      const base = box.top - name.getBoundingClientRect().top + (box.height + ascent - descent) / 2;
+      const middle = box.top - name.getBoundingClientRect().top + box.height / 2;
+      // Where the browser puts it: it rounds what the font says about its height.
+      const base = middle + (Math.round(ascent) - Math.round(descent)) / 2;
       const line = [{ text: "salidium", x: parseFloat(style.marginLeft), y: base }];
       type = cutType(line, width, base + size * 0.02, Math.max(3, Math.round(size / 46)), font, style.letterSpacing, scene.ink.ink);
       pieces = [];
@@ -106,8 +114,7 @@ export function createFall(scene: Scene, record: Record, canvas: HTMLCanvasEleme
     /** `past` is how far the page is scrolled beyond the end of the story, in pixels. */
     draw(past: number, stage: HTMLElement) {
       const falls = past > 0;
-      canvas.style.visibility = falls ? "visible" : "hidden";
-      page.toggleAttribute("data-landing", falls);
+      showPaint(falls);
       if (!falls || !type) {
         fallen = 0;
         return;
@@ -156,6 +163,7 @@ export function createFall(scene: Scene, record: Record, canvas: HTMLCanvasEleme
         }
       }
 
+      let settled = pointer.near === 0;
       for (const piece of pieces) {
         const share = clamp((fallen - piece.delay) / 0.62);
         if (share <= 0) {
@@ -173,6 +181,7 @@ export function createFall(scene: Scene, record: Record, canvas: HTMLCanvasEleme
         const loose = pointer.near * Math.exp(-((away / (width * 0.1)) ** 2));
         const goal = down ? 1 - clamp(loose * 1.35) : 0;
         const home = motion.pull(piece.home, goal, 230 * (0.7 + piece.b * 0.6), 0.5);
+        if (home !== 1 || since < 0.7) settled = false;
 
         const start = leftOf(piece.from);
         const slip = (1 - home) * (piece.b - 0.5) * width * 0.1;
@@ -182,6 +191,8 @@ export function createFall(scene: Scene, record: Record, canvas: HTMLCanvasEleme
         if (down) drawRow(g, type, piece, x, y + bounce, home, ink.ink, 0.8);
         else drawFalling(piece, start, x, y, share);
       }
+      // Every line is in its place: from here on the word is real text again.
+      if (settled && pieces.every(({ landed }) => landed !== null)) showPaint(false);
     },
 
     /** How much of the record is still on the stage. */
