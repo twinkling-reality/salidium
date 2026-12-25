@@ -302,6 +302,17 @@ describe('changed files', () => {
     expect(shown.text()).toContain(say.batch(4));
   });
 
+  it('of one folder and one command keep apart what they changed differently', async () => {
+    const warned = vi.spyOn(console, 'error').mockImplementation(() => {});
+    for (const [, example] of all) {
+      await open(example);
+      await close?.();
+      close = undefined;
+    }
+    expect(warned.mock.calls).toEqual([]);
+    warned.mockRestore();
+  });
+
   it('that hold credentials show no line and no mark of what was hidden', async () => {
     const shown = await open(withheld);
     const row = shown.place(placeOf.file('.env'));
