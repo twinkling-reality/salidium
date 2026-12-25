@@ -947,9 +947,11 @@ export function createHttpServer(deps: HttpServerDeps): Server {
     }
 
     if (url.pathname === '/api/settings/personalization' && deps.settings) {
-      // Whether there are such terms is the owner's to know. A page on a paired device asks at its start.
-      if (req.method === 'GET')
+      // Whether there are such terms is the owner's to know.
+      if (req.method === 'GET' && url.searchParams.has('saved'))
         return json(res, 200, authRealm === 'owner' ? deps.settings.personalization() : NO_TERMS);
+      // A page of 0.9.0 asks for the terms themselves, and would take an empty answer for them.
+      if (req.method === 'GET') return json(res, 410, { error: 'terms are no longer used' });
       if (req.method === 'DELETE') return json(res, 200, deps.settings.deletePersonalization());
       return json(res, 405, { error: 'method not allowed' });
     }
@@ -1089,6 +1091,13 @@ export function createHttpServer(deps: HttpServerDeps): Server {
             200,
             registry.eventsAfter(sessionId, after, until ? Number(until) : undefined, limit),
           );
+        }
+        // A tab of 0.9.0 that stays open over the update reads its History here, and does not say when
+        // it cannot. No page of this version asks. It goes with the version after 0.10.
+        case rest === 'changes': {
+          const after = Number(url.searchParams.get('after') ?? -1);
+          const until = Number(url.searchParams.get('until') ?? Number.MAX_SAFE_INTEGER);
+          return json(res, 200, registry.changesRange(sessionId, after, until));
         }
         case rest === 'stream': {
           return streamSession(res, sessionId, Number(url.searchParams.get('after') ?? -1));
@@ -1260,6 +1269,12 @@ export function createHttpServer(deps: HttpServerDeps): Server {
     }
     let file = candidate;
     if (!existsSync(file) || statSync(file).isDirectory()) {
+      // A tab that stayed open over an update asks for a part by its old name. The page itself in its
+      // place would be no script, and the tab could not say what is missing.
+      if (normalized.startsWith(`assets${sep}`)) {
+        json(res, 404, { error: 'not found' });
+        return;
+      }
       file = join(resolvedDist, 'index.html');
     } else {
       const realFile = realpathSync(file);
@@ -1332,6 +1347,7 @@ function isAllowedCompanionApiPath(pathname: string): boolean {
     rest === 'brief' ||
     rest === 'links' ||
     rest === 'events' ||
+    rest === 'changes' ||
     rest === 'state' ||
     rest === 'stream' ||
     rest === 'page' ||

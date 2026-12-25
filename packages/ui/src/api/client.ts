@@ -300,7 +300,9 @@ export class ApiClient {
   }
 
   async personalizationSettings(): Promise<PersonalizationSettings> {
-    return PersonalizationSettingsSchema.parse(await this.get('/api/settings/personalization'));
+    return PersonalizationSettingsSchema.parse(
+      await this.get('/api/settings/personalization?saved=1'),
+    );
   }
 
   async deletePersonalizationSettings(): Promise<PersonalizationSettings> {
