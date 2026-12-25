@@ -464,7 +464,8 @@ export interface GitState {
   /** The last known HEAD of other repositories the session worked in. */
   otherHeads?: Record<string, string>;
   snapshotAt?: string;
-  commits: Array<{ sha: string; at: string; callId?: string; kind?: string }>;
+  /** `branch`: as Git named it. It names none of a quiet commit. */
+  commits: Array<{ sha: string; at: string; callId?: string; kind?: string; branch?: string }>;
   /** HEAD changes observed without a corresponding commit (checkout, reset, pull). */
   headMoves: Array<{ from?: string; to: string; at: string }>;
   pushes: Array<{ branch?: string; at: string; callId?: string }>;

@@ -396,7 +396,11 @@ function mapGitOperation(v: unknown): GitOperation | undefined {
   const pr = asObject(o.pr);
   const out: Record<string, unknown> = {};
   if (commit && asString(commit.sha))
-    out.commit = { sha: asString(commit.sha), kind: asString(commit.kind) };
+    out.commit = {
+      sha: asString(commit.sha),
+      kind: asString(commit.kind),
+      branch: asString(commit.branch),
+    };
   if (push) out.push = { branch: asString(push.branch) };
   if (branch) out.branch = { ref: asString(branch.ref), action: asString(branch.action) };
   if (pr)

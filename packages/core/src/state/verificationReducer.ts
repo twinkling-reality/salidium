@@ -53,21 +53,29 @@ export function onCommandCompleted(
   }
 }
 
-/** What Git itself prints of a commit that it made. */
-const COMMITTED = /^\s*\[[^\]\n]*\s([0-9a-f]{7,40})\]/m;
+/** What Git itself prints of a commit that it made: its branch, or a detached HEAD, and its id. */
+const COMMITTED = /^[ \t]*\[([^\s\]]+)(?: [^\]\n]*)? ([0-9a-f]{7,40})\]/m;
+const NO_BRANCH = /^(?:HEAD|detached)\b/;
 /** And of one that it did not make. Any other error can be that of another step. */
 const NOT_COMMITTED =
   /nothing (?:added )?to commit|no changes added to commit|^(?:fatal: (?:not a git repository|failed to write commit object)|error: Committing is not possible|Aborting commit)/im;
 const NOT_PUSHED =
   /^(?:error: failed to push|fatal: (?:not a git repository|The current branch|No configured push|unable to access|Could not read from remote))/m;
 
-/** Git's own line of a branch that it pushed. Of one that it fetched it names the other side too. */
-function saysPushed(output: string): boolean {
-  return output.split('\n').some((line) => {
-    if (line === 'Everything up-to-date') return true;
-    const [from = '', to] = /^ [ *+-] /.test(line) ? line.split(' -> ') : [];
-    return to !== undefined && !to.endsWith(`/${from.trim().split(/\s+/).at(-1)}`);
-  });
+/**
+ * What Git itself says that it pushed: `main -> main`, a line for each branch or tag. Of what it
+ * fetched it names the other side: `main -> origin/main` or `main -> FETCH_HEAD`.
+ */
+function pushedIn(output: string): { branch?: string } | undefined {
+  let pushed: { branch?: string } | undefined;
+  for (const line of output.split('\n')) {
+    if (line === 'Everything up-to-date') pushed ??= {};
+    const [left = '', right = ''] = /^ [ *+-] /.test(line) ? line.split(' -> ') : [];
+    const [from, [to]] = [left.trim().split(/\s+/).at(-1), right.trim().split(/\s+/)];
+    if (!to || to === 'FETCH_HEAD' || to.endsWith(`/${from}`)) continue;
+    pushed = left.includes('[new tag]') ? (pushed ?? {}) : { branch: to };
+  }
+  return pushed;
 }
 
 /**
@@ -103,31 +111,36 @@ export function recordGitWork(
   };
   if (op && isNew(git.operations)) git.operations.push({ op, at: e.ts, callId });
   if (isNew(git.commits)) {
-    const sha = op?.commit?.sha ?? COMMITTED.exec(output)?.[1] ?? '';
+    const [, name, printed = ''] = COMMITTED.exec(output) ?? [];
+    const read = { sha: printed, kind: work.commit?.amend ? 'amend' : undefined, branch: name };
+    const { sha, kind, branch = '' } = op?.commit ?? read;
     const made = op?.commit || (work.commit && wasMade('commit', sha !== '', NOT_COMMITTED));
-    const kind = op?.commit ? op.commit.kind : work.commit?.amend ? 'amend' : undefined;
-    if (made) recordCommit(state, a, e, log, sha, kind);
+    if (made)
+      recordCommit(state, log, {
+        ...{ sha, at: e.ts, callId },
+        ...(kind ? { kind } : {}),
+        ...(branch && !NO_BRANCH.test(branch) ? { branch } : {}),
+      });
     else if (work.commit && made === undefined) keepUnsure('commit');
   }
   if (isNew(git.pushes)) {
-    const made = op?.push || (work.push && wasMade('push', saysPushed(output), NOT_PUSHED));
-    if (made) git.pushes.push({ branch: op?.push?.branch, at: e.ts, callId });
+    const pushed = op?.push ?? pushedIn(output);
+    const made = op?.push || (work.push && wasMade('push', pushed !== undefined, NOT_PUSHED));
+    if (made) git.pushes.push({ branch: pushed?.branch, at: e.ts, callId });
     else if (work.push && made === undefined) keepUnsure('push');
   }
 }
 
 function recordCommit(
-  state: RunState,
-  a: Activity,
-  e: StoredEvent,
+  { git }: RunState,
   log: ChangeLog,
-  sha: string,
-  kind: string | undefined,
+  commit: RunState['git']['commits'][number],
 ): void {
+  const { sha, kind } = commit;
   // An amended commit takes the place of the one before it.
-  if (/^amend/.test(kind ?? '')) state.git.commits.pop();
-  state.git.commits.push({ sha, at: e.ts, callId: a.callId, ...(kind ? { kind } : {}) });
-  if (sha) state.git.head = sha;
+  if (/^amend/.test(kind ?? '')) git.commits.pop();
+  git.commits.push(commit);
+  if (sha) git.head = sha;
   log.add('what', sha ? `Committed ${shortSha(sha)}` : 'Committed', sha ? 'observed' : 'inferred', {
     sha: sha || undefined,
   });

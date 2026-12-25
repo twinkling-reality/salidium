@@ -150,7 +150,9 @@ export type FileChange = z.infer<typeof FileChangeSchema>;
 
 /** Structured git activity reported by the runtime alongside a command (Claude Code `gitOperation`). */
 export const GitOperationSchema = z.object({
-  commit: z.object({ sha: z.string(), kind: z.string().optional() }).optional(),
+  commit: z
+    .object({ sha: z.string(), kind: z.string().optional(), branch: z.string().optional() })
+    .optional(),
   push: z.object({ branch: z.string().optional() }).optional(),
   branch: z.object({ ref: z.string().optional(), action: z.string().optional() }).optional(),
   pr: z
