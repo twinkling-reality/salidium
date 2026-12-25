@@ -8,7 +8,8 @@
  */
 import { facts, fold, LABELS, list, main, part } from './capture-context.mjs';
 
-const button = (within, name) => within.getByRole('button', { name, exact: true }).first();
+/** By the words that are seen. Behind them a button says to those who hear the page where it leads. */
+const button = (within, words) => within.getByRole('button').filter({ hasText: words }).first();
 
 export const SCENES = [
   {
