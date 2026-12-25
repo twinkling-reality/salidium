@@ -1,7 +1,7 @@
 import { LABELS } from '@salidium/core/facts';
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { modalIsOpen, singleKeyMayAct } from '../../lib/shortcuts.ts';
+import { keyboardIsIn, modalIsOpen, singleKeyMayAct } from '../../lib/shortcuts.ts';
 import { useAppStore } from '../../store/appStore.ts';
 import { storageGet, storageSet } from '../../store/storagePreferences.ts';
 import '../../styles/page.css';
@@ -127,7 +127,8 @@ function useSamePlace(main: RefObject<HTMLElement | null>, isReady: boolean): vo
     if (!box || !isReady) return;
     box.scrollTop = scrolled.page;
     const link = scrolled.session && rowIn(box, scrolled.session)?.querySelector('a');
-    (link || box).focus({ preventScroll: true });
+    // Whoever came to search has the keyboard in the field already.
+    if (!keyboardIsIn('.sp-find')) (link || box).focus({ preventScroll: true });
     if (link) link.scrollIntoView({ block: 'nearest' });
   }, [main, isReady]);
 }

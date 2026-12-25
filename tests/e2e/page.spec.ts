@@ -533,6 +533,38 @@ test.describe('at every width', () => {
       }
     });
 
+  for (const [width, list] of [
+    [1440, 'beside'],
+    [1440, 'hidden'],
+    [1000, 'on a page of its own'],
+    [390, 'on a page of its own'],
+  ] as const)
+    test(`a word typed right after / is searched for at ${width}, the list ${list}`, async ({
+      page,
+      daemon,
+    }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await answerWith(page, daemon, [failed, numbers]);
+      const sent: string[] = [];
+      await page.route(/\/put-away$/, (route) => {
+        sent.push(route.request().url());
+        return route.fulfill({ status: 204 });
+      });
+      await openAddress(page, pageAddress(daemon, failed.page.id));
+      await isOpen(page, failed);
+      if (list === 'hidden') {
+        await page.keyboard.press('l');
+        await expect(page.locator('.sp-beside')).toHaveCount(0);
+      }
+      // Its letters are keys of the page and of the list: l, e and a.
+      await page.keyboard.press('/');
+      await page.keyboard.type('release');
+      const field = page.getByRole('searchbox', { name: LABELS.find });
+      await expect(field).toBeFocused();
+      await expect(field).toHaveValue('release');
+      expect(sent).toEqual([]);
+    });
+
   test('a long session stays short, and says how much is behind each press', async ({
     page,
     daemon,
