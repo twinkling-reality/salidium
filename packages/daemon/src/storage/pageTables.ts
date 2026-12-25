@@ -272,6 +272,15 @@ export class PageTables {
     }));
   }
 
+  /** Sessions with an answer that was cleaned with older rules for secrets than these. */
+  withOlderAnswers(rules: number): string[] {
+    const rows = this.on(
+      'session_answers',
+      'SELECT DISTINCT session_id AS id FROM session_answers WHERE rules < ? ORDER BY id',
+    )?.all(rules) as Array<{ id: string }> | undefined;
+    return rows?.map(({ id }) => id) ?? [];
+  }
+
   deleteAnswer(sessionId: string, turnId: string): boolean {
     return Boolean(
       this.on(

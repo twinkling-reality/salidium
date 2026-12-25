@@ -137,6 +137,8 @@ export interface SessionTombstone {
   cutoff: string;
   /** Removed by the retention limit, as opposed to a person who asked for it to be forgotten. */
   expired: boolean;
+  /** It was never recorded: an agent that Salidium itself started, see `refuseHelper`. */
+  helper?: true;
 }
 
 /** How far the pass that cleans stored history with the current redaction rules has come. */
@@ -345,6 +347,8 @@ export interface SalidiumStore {
   pinnedSessionIds(): string[];
   isSessionTombstoned(sessionId: string): boolean;
   sessionTombstone(sessionId: string): SessionTombstone | undefined;
+  /** Nothing is ever recorded of this session. Written before its agent starts. */
+  refuseHelper(sessionId: string): void;
   forgetSession(sessionId: string, now?: Date): boolean;
   /**
    * Erases what forgotten sessions recorded, for about `sliceMs` or to the end, all of them or one.

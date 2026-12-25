@@ -173,6 +173,22 @@ describe('what is kept', () => {
     opened.close();
   });
 
+  it('finds the answers that were cleaned with older rules for secrets', () => {
+    const opened = open();
+    const { pages } = opened;
+    for (const id of ['a', 'b', 'c']) fill(opened, id);
+    pages.writeAnswer('a', { ...answerOf('t2'), rules: 6 });
+    pages.writeAnswer('b', { ...answerOf('t1'), rules: 5 });
+    expect(pages.withOlderAnswers(4)).toEqual([]);
+    expect(pages.withOlderAnswers(5)).toEqual(['a', 'c']);
+    expect(pages.withOlderAnswers(6)).toEqual(['a', 'b', 'c']);
+    opened.close();
+    asOlder();
+    const older = open({ readOnly: true });
+    expect(older.pages.withOlderAnswers(9)).toEqual([]);
+    older.close();
+  });
+
   it('drops row and words when the texts of a session were cleaned', () => {
     const opened = open();
     const { store, pages } = opened;
@@ -417,6 +433,16 @@ describe('what a deletion leaves readable in the file', () => {
     next.forgetSession('s1');
     next.close();
     new SqliteStore(path, { readOnly: true }).close();
+    // Nor is an agent that it started itself, also when it was killed after that.
+    vi.useFakeTimers({ now: Date.now() + 1_000, toFake: ['Date'] });
+    const killed = new SqliteStore(path);
+    killed.refuseHelper('helper');
+    vi.useRealTimers();
+    next = new SqliteStore(path);
+    expect(next.pagesAreClean()).toBe(true);
+    expect(next.historyCleaning()).toEqual(done);
+    next.close();
+    killed.close();
 
     // Deletions alone leave the cleaning no session to read, so its last part is due again.
     forgetAsOlder([2]);

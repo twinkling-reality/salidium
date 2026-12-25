@@ -130,6 +130,8 @@ const MATCHES_TERMS = `NOT EXISTS (
 
 const HISTORY_CLEANING_KEY = 'history_cleaning';
 const PAGES_CLEAN_KEY = 'pages_clean';
+/** The reason in `session_tombstones` for an agent that Salidium itself started. */
+const HELPER = 'helper';
 const HASHES_TIDY_KEY = 'hashes_tidy';
 const TIDY_ROWS = 200;
 const WIPE_TABLE = 'wipe_free_pages';
@@ -1532,7 +1534,13 @@ export class SqliteStore implements SalidiumStore {
       deletedAt: row.deleted_at,
       cutoff: row.cutoff,
       expired: row.reason.startsWith('retention:'),
+      ...(row.reason === HELPER ? { helper: true as const } : {}),
     };
+  }
+
+  refuseHelper(sessionId: string): void {
+    const at = new Date().toISOString();
+    this.stmts.insertTombstone.run(sessionId, at, at, HELPER);
   }
 
   /**
@@ -2212,10 +2220,11 @@ export class SqliteStore implements SalidiumStore {
     if (clean === undefined) return;
     const record = this.historyCleaning();
     const own = record?.ownUntil && record.ownUntil > clean ? record.ownUntil : clean;
-    const newer = (table: string, column: string) =>
-      this.db.prepare(`SELECT 1 FROM ${table} WHERE ${column} > ? LIMIT 1`).get(own) !== undefined;
-    const wrote = newer('sessions', 'updated_at');
-    if (!wrote && !newer('session_tombstones', 'deleted_at')) return;
+    const newer = (rows: string) =>
+      this.db.prepare(`SELECT 1 FROM ${rows} > ? LIMIT 1`).get(own) !== undefined;
+    const wrote = newer('sessions WHERE updated_at');
+    // Only this version starts helpers, and nothing of one was ever stored.
+    if (!wrote && !newer(`session_tombstones WHERE reason <> '${HELPER}' AND deleted_at`)) return;
     this.transaction(() => {
       this.db.prepare('DELETE FROM meta WHERE key = ?').run(PAGES_CLEAN_KEY);
       if (!wrote && record?.phase === 'done')
