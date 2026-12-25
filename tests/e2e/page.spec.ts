@@ -527,6 +527,55 @@ test('what is round is drawn round', async ({ page, daemon }) => {
   expect([...new Set(shapes)].join(', ')).toMatch(/^(round|superellipse\(1\))?$/);
 });
 
+test('every edge is a line where the system gives the colours', async ({
+  page,
+  daemon,
+  browserName,
+}) => {
+  test.skip(browserName === 'webkit', 'it cannot be told to do so');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await answerWith(page, daemon, [failed, numbers]);
+  await page.route(/\/put-away$/, (route) => route.fulfill({ status: 204 }));
+  /** What shows its edge by a shadow or by its ground, and has no line when neither is drawn. */
+  const bare = async () => {
+    await page.evaluate(() => {
+      for (const one of document.querySelectorAll('.sp *'))
+        one.toggleAttribute(
+          'data-edge',
+          one.matches('.sp-notice, .sp-report') || getComputedStyle(one).boxShadow !== 'none',
+        );
+    });
+    await page.emulateMedia({ forcedColors: 'active' });
+    const found = await page.locator('.sp [data-edge]').evaluateAll((all) => {
+      const lineless = all.filter((one) => {
+        const style = getComputedStyle(one);
+        return !['top', 'right', 'bottom', 'left'].some(
+          (side) =>
+            style.getPropertyValue(`border-${side}-style`) !== 'none' &&
+            Number.parseFloat(style.getPropertyValue(`border-${side}-width`)) > 0,
+        );
+      });
+      return { edges: all.length, lineless: lineless.map((one) => one.outerHTML.slice(0, 80)) };
+    });
+    await page.emulateMedia({ forcedColors: 'none' });
+    expect(found.edges).toBeGreaterThan(4);
+    return found.lineless;
+  };
+  await openAddress(page, pageAddress(daemon, numbers.page.id));
+  await isOpen(page, numbers);
+  await press(page, LABELS.putAway).click();
+  await isOpen(page, failed);
+  await expect(page.locator('.sp-notice')).toBeVisible();
+  await page.keyboard.press('a');
+  await press(page, LABELS.more).click();
+  await expect(page.getByRole('menu')).toBeVisible();
+  expect(await bare()).toEqual([]);
+
+  await openAddress(page, pageAddress(daemon));
+  await expect(page.locator('.sp-list .sp-row').first()).toBeVisible();
+  expect(await bare()).toEqual([]);
+});
+
 test('every stop of the keyboard has a frame', async ({ page, daemon }) => {
   const table = '| Path | Prices |\n| --- | --- |\n| src/cart.ts | 12 |\n| src/invoice.ts | 3 |';
   const wide = changed(numbers, {
