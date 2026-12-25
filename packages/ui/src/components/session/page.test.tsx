@@ -1,13 +1,14 @@
 import { blocks, LABELS, near, plain } from '@salidium/core/facts';
 import { type ExamplePage, examplePages } from '@salidium/core/testing/examplePages';
-import type {
-  After,
-  ChangedFile,
-  Hunk,
-  Run,
-  SessionPage,
-  ShortRun,
-  Words,
+import {
+  type After,
+  type ChangedFile,
+  type Hunk,
+  OPERATIONS_CONTRACT_VERSION,
+  type Run,
+  type SessionPage,
+  type ShortRun,
+  type Words,
 } from '@salidium/protocol';
 import { act, useRef, useState } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -492,6 +493,50 @@ describe('a session that is deleted while its page is open', () => {
       expect(textOf(shown.html()), listConnection).toContain(say.deleted());
     }
     expect(shown.findButtonByText(LABELS.putAway)).toBeUndefined();
+    await shown.unmount();
+  });
+});
+
+// The list holds the newest sessions only. The search finds the older ones, too.
+describe('a session that the list does not hold', () => {
+  it('leads to its newest record, and is deleted only after the question', async () => {
+    const { page } = examplePages.passed;
+    const answers: Record<string, unknown> = {
+      [`/api/sessions/${encodeURIComponent(page.id)}/snapshot`]: { seq: 41, state: {} },
+      [`/api/sessions/${encodeURIComponent(page.id)}/events`]: [{ id: 'newest' }],
+      '/api/operations/storage/delete': {
+        contractVersion: OPERATIONS_CONTRACT_VERSION,
+        scope: { kind: 'session', sessionId: page.id },
+        removedSessions: 1,
+        removedEvents: 5,
+        removedBytes: 100,
+        oldestAt: null,
+        newestAt: null,
+      },
+    };
+    const shown = await openPages(address(page), [examplePages.passed], {
+      other: (path) => (answers[path] ? Response.json(answers[path]) : undefined),
+    });
+    // The small document draws no frames, and the record itself is not looked at here.
+    vi.stubGlobal('requestAnimationFrame', () => 0);
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+    const openRaw = vi.fn();
+    const before = useAppStore.getState().openRaw;
+    await act(async () => useAppStore.setState({ openRaw, sessions: {}, sessionOrder: [] }));
+    window.location.hash = address(page);
+    const press = (name: string) => act(async () => shown.findButtonByText(name)?.dispatchClick());
+
+    await press(LABELS.more);
+    await press(LABELS.raw);
+    await vi.waitFor(() => expect(openRaw).toHaveBeenCalledWith(page.id, 'newest'));
+
+    await press(LABELS.more);
+    await press(LABELS.delete);
+    expect(shown.html()).toContain('Delete this session?');
+    expect(window.location.hash).toBe(address(page));
+    await press('Delete 1 session');
+    await vi.waitFor(() => expect(window.location.hash).not.toBe(address(page)));
+    useAppStore.setState({ openRaw: before });
     await shown.unmount();
   });
 });

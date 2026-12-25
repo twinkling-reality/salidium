@@ -21,12 +21,15 @@ export function DeleteSessionDialog({
   onClose,
   sessionId,
   openerRef,
+  onDeleted = () => requestAnimationFrame(focusAfterDeletion),
 }: {
   open: boolean;
   onClose: () => void;
   sessionId: string;
   /** Gets the keyboard back when the session stays. */
   openerRef: RefObject<HTMLElement | null>;
+  /** Goes on once the session is deleted. */
+  onDeleted?: () => void;
 }) {
   const api = useAppStore((s) => s.api);
   const forgetSession = useAppStore((s) => s.forgetSession);
@@ -111,13 +114,10 @@ export function DeleteSessionDialog({
             onClick={() => {
               setDeleting(true);
               setError(undefined);
-              forgetSession(sessionId).then(
-                () => requestAnimationFrame(focusAfterDeletion),
-                (err) => {
-                  setDeleting(false);
-                  setError(err instanceof Error ? err.message : String(err));
-                },
-              );
+              forgetSession(sessionId).then(onDeleted, (err) => {
+                setDeleting(false);
+                setError(err instanceof Error ? err.message : String(err));
+              });
             }}
           >
             {deleting ? 'Deleting...' : 'Delete 1 session'}

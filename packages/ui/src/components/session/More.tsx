@@ -18,7 +18,7 @@ export function More({
   id,
   page,
   title,
-  leave,
+  leave = () => {},
 }: {
   id?: string;
   page?: SessionPage;
@@ -58,11 +58,6 @@ export function More({
     return () => clearTimeout(timer);
   }, [copied]);
 
-  const deleted = deleting && entries === undefined;
-  useEffect(() => {
-    if (deleted) leave?.();
-  }, [deleted, leave]);
-
   const copy = async (text: string) => {
     const done = (await copyText(text)) === 'copied';
     setCopied(done);
@@ -80,8 +75,11 @@ export function More({
       await client.view(id),
     );
   };
-  const newestRecord = async (session: string, seq: number) => {
-    const [newest] = (await api?.events(session, seq - 1, seq, 1)) ?? [];
+  const newestRecord = async (session: string) => {
+    if (!api) return;
+    // The list holds the newest sessions only, and not one that was found by a search.
+    const seq = entries ?? (await api.snapshot(session)).seq;
+    const [newest] = await api.events(session, seq - 1, seq, 1);
     if (newest) openRaw(session, newest.id);
   };
   const item = (label: ReactNode, run: () => unknown, className = '') => (
@@ -115,7 +113,7 @@ export function More({
               {page.files.sum.files > 0 && item(LABELS.map, () => openPanel('where'))}
               {item(LABELS.copyForAgent, () => copyForAgent(page))}
               {item(LABELS.copyRecord, () => copy(copiedRecord(say, page)))}
-              {entries !== undefined && item(LABELS.raw, () => newestRecord(page.id, entries))}
+              {item(LABELS.raw, () => newestRecord(page.id))}
               {item(LABELS.save, () => save(page))}
               <hr />
             </>
@@ -147,6 +145,7 @@ export function More({
           onClose={() => setDeleting(false)}
           sessionId={id}
           openerRef={button}
+          onDeleted={leave}
         />
       )}
     </div>
