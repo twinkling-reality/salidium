@@ -3,133 +3,118 @@ import { command, h, list, note, p, shot, table, terms, type RawPage } from "../
 export const CORE_PAGES: RawPage[] = [
   {
     group: "core",
-    slug: "session-reports",
-    title: "Session reports",
-    summary: "Find the session that needs you, and read what happened in it.",
+    slug: "sessions",
+    title: "The session list",
+    summary: "Find the sessions that need your attention, and search all of them.",
     blocks: [
-      p("Every run of your agent becomes a session, and every session has a report. The report updates while the agent works."),
-      h("The session list"),
-      shot(
-        "sessions",
-        "The Salidium session list, grouped into Review, Working and Recent, with the Find a session field above it.",
-        true,
-      ),
-      terms([
-        ["Review", "The agent waits for you, or something is flagged in a session that was active in the last 30 minutes. A session that has ended moves to Recent, even with a flag."],
-        ["Working", "Still running, with nothing flagged."],
-        ["Recent", "Other sessions, newest first."],
-      ]),
-      p("Find a session searches all stored sessions by name, repository, path or id. It does not search the text inside a session."),
-      h("The verdict"),
-      p("The colored line under the title is the verdict. Salidium takes the first of these that is true:"),
-      list(
-        "The agent is waiting for you.",
-        "A test, build, typecheck or lint failed, and it has not passed again since.",
-        "The agent is running a command or a tool right now.",
-        "Files changed and no passing check came after the last edit. The verdict then says unverified.",
-        "The last passing check, by name.",
-        "Something else is flagged, no files changed, or nothing is recorded yet.",
-      ),
-      p("Click the verdict to open Verified. Review and Remaining beside it show a count and open their own lists."),
-      h("Verified"),
-      p("Verified lists the test, build, typecheck and lint commands that Salidium knows. It reads the output and the exit code of each run."),
-      terms([
-        ["Passed or failed", "The output or the exit code said so."],
-        ["Partial", "The output says passed and the exit code says failed."],
-        ["Unknown", "Salidium found no result it can read."],
-      ]),
       p(
-        "The word subset means that the command named only some files or tests. If the agent ran only a subset, or only lint, the report still says unverified. One test file run through a package script, such as `npm test -- one.test.js`, can look like a run of all tests.",
+        "Each run of your agent is a session. The list shows all of them, and it updates while your agents work. Choose a session to open [its page](/docs/session-reports).",
       ),
-      h("Remaining"),
-      p(
-        "Remaining lists open steps of the agent's plan, failed checks without a later pass, and up to five sentences of the agent that begin with words such as TODO, Next step or Remaining work.",
+      h("What needs your attention"),
+      p("These groups stand at the top, in this order. A session stands in the first one that fits."),
+      table(
+        ["Group", "Why a session is there"],
+        [
+          ["Waiting for you", "The agent waits for your permission, your answer or other input."],
+          ["The answer contains a question", "The agent has finished, and its last answer asks you something."],
+          ["No final answer recorded", "The agent was stopped, ended with an error, or broke off."],
+          ["A check failed", "The last result of a test, a build or another check is a failure."],
+          ["Files changed after a check", "Code changed after the last run of a check, so the result does not cover it."],
+          ["Working", "The agent is at work. Its last activity is less than 15 minutes old."],
+        ],
       ),
       p(
-        "An empty Remaining does not mean that nothing is left. A list under a heading such as Next steps is not found. The report in the terminal calls this list LEFT.",
+        "The other sessions follow by day. Choose By project to group the list by project instead. Your browser remembers the choice.",
       ),
-      h("Review"),
-      list(
-        "The agent asked for permission, for input, or a question.",
-        "A check or a reply failed.",
-        "A risky command ran, such as `rm -rf`, a force push, a hard reset or `--no-verify`.",
-        "Work was pushed.",
-        "Files changed and no passing check followed.",
-        "The agent said checks pass, and Salidium saw no passing check in that turn.",
-      ),
-      h("The views"),
-      terms([
-        ["Overview", "The agent and its tools, the edited files, and the checks. A failing check comes first, with the edits before it and its output."],
-        ["Steps", "One card for each prompt: what was read, edited and checked. Its title is what the agent said last."],
-        ["Why & How", "The [explanation](/docs/explanations) if there is one, or a summary made without a model."],
-      ]),
+      h("What a line says"),
       p(
-        "On Overview, Detail sets how much is shown: Summary, Standard or Full. Customize changes the look.",
+        "Under the title you see how many requests you made and the most recent one, the question or the permission the agent waits for, and what is recorded of the last check, such as `48 passed (partial run)`. If code changed after that check, the names of the files stand there too.",
       ),
       p(
-        "Project Map in the toolbar shows where the changed files sit in the repository. It is experimental and stays empty until you allow that repository. Sessions from before you installed Salidium have no map.",
+        "A result says how the last run ended. It does not say that the work is complete. See [The session page](/docs/session-reports).",
       ),
-      h("Rewind and History"),
+      h("Search"),
       p(
-        "Rewind shows the report as it was at an earlier moment. Drag the handle, click a badge, or click the handle and use the arrow keys. Choose Now to return, or Whole session when the session has ended.",
+        "Search all sessions looks in every stored session: in names, projects, requests, answers, steps, commands, their results, file names and changed lines. The list itself holds the 500 most recent sessions, and more when there are more from the last 14 days.",
       ),
-      shot("rewind", "The Rewind track below a Salidium report, with bands for turns and badges for edits and checks."),
       p(
-        "History lists every change, oldest first, with a filter by kind. If something happened since you last opened a session, a button such as Show 3 new appears in the toolbar.",
+        "After an update, Salidium prepares stored sessions for the search in the background. Until that is done, the page says how many are not searchable yet, and finds those by their name, project and folder. [Privacy](/docs/privacy) says what is kept for the search.",
       ),
-      p("Choose record beside an entry to see where it comes from. See [How we know](/docs/provenance)."),
-      h("Export"),
+      h("Archive"),
       p(
-        "Export saves the report as a JSON file on your computer and uploads nothing. The file holds folder paths and text from your prompts, so read it before you share it.",
+        "Archive takes a session out of the list and deletes nothing. The session returns when new activity is recorded. Archived sessions stand at the end of the list, and Restore brings one back.",
       ),
+      p("To delete a session, see [Privacy](/docs/privacy). For the keys, see [Keyboard and limits](/docs/limits)."),
     ],
   },
   {
     group: "core",
-    slug: "evidence",
-    title: "Evidence",
-    summary: "The working behind the verdict, in four views.",
+    slug: "session-reports",
+    title: "The session page",
+    summary: "Your request, the agent's answer, and what Salidium recorded.",
     blocks: [
       p(
-        "The verdict is one line. Choose Evidence above a report to see what is behind it. The button is there once the session has something to show.",
+        "Every session has one page. It updates while the agent works, and the part you are reading does not move. When you make a new request, the page announces it and you choose when to go there.",
       ),
-      shot(
-        "evidence",
-        "The Evidence panel in Salidium on Coverage, with one square for each changed file, beside Checks, Changed and What happened.",
+      h("Request and answer"),
+      list(
+        "If the agent waits for you, that stands first, with the command that needs your permission. You answer in the agent's own program.",
+        "Your last request stands there in full, with everything you added while the agent worked.",
+        "The last answer of the agent follows in full. Select an underlined file name to see its changed lines.",
+        "Earlier requests and their answers stand further down.",
       ),
-      table(
-        ["View", "Question it answers"],
-        [
-          ["Coverage", "Which changed files had a passing check after their last edit?"],
-          ["Checks", "Which checks ran, and how did each run end?"],
-          ["Changed", "Which files changed the most?"],
-          ["What happened", "What did the agent do, turn by turn?"],
-        ],
-      ),
-      p("A view with nothing in it is left out. A session that changed no files has no Coverage and no Changed."),
-      h("Coverage"),
+      h("Is anything missing"),
       p(
-        "Each square is one changed file. A filled square means that a passing check ran after the last edit of that file. An empty square means that none did.",
+        "Salidium cannot tell. An agent can rename 3 of 30 names, run the tests, which pass, and write that it is done. Each recorded fact is then correct, and the work is still incomplete. The page says: Neither the recorded facts nor passing tests establish whether your request was completed in full.",
       ),
       p(
-        "A filled square does not prove that the check tested that file. It only says what ran after what. A full grid does not mean that the whole project passes.",
+        "Another agent can compare. Choose Copy the question and paste the text into a new chat in the folder of the project. The agent there holds the files against each part of your request.",
       ),
-      p("The grid draws the first 120 files. Click a square to open the record of that file."),
-      h("Checks"),
-      p(
-        "Runs are grouped by kind: test, build, typecheck and lint. In each row the oldest run is first. A hollow mark means that Salidium worked the result out, because the agent reported no exit code. With Claude Code this is normal.",
-      ),
-      h("Changed"),
-      p(
-        "The files with the most changed lines come first, with lines added and removed. The view draws the 20 largest and counts the rest. A question mark means that no passing check ran after the last edit.",
-      ),
-      h("What happened"),
-      p(
-        "Each turn starts with your prompt. Open it to see what was read, edited, run and committed. If the agent gave work to subagents, they are listed here too.",
-      ),
-      p("A turn that edited files and ran no check afterwards is marked unchecked. This is often the first thing to look for."),
       note(
-        "Most rows open a record, which shows the event behind them. Read [How we know](/docs/provenance) for what a record can and cannot prove.",
+        "Its answer can be wrong. Use a large model, such as Opus or Sonnet in Claude Code. In our trials the smaller model Haiku reported problems that did not exist.",
+      ),
+      h("Recorded by Salidium"),
+      p("The shaded box beside the answer holds what was recorded, without a model:"),
+      terms([
+        ["Checks", "The last run of each test, build, type check or linter that Salidium recognizes, with its numbers. Failed ones stand first, with the names of the failed tests and the output."],
+        ["What changed afterwards", "The files that changed after that run. Its result does not cover those changes."],
+        ["Changes and Git", "How many files changed, the branch, the commits, and whether they were pushed."],
+        ["Plan", "How many steps of its own plan the agent marked as complete."],
+      ]),
+      p(
+        "Copy the command to run it again gives you the command of a check that no longer covers the files. Copy the failure gives you a failed check with its output.",
+      ),
+      h("What limits a result"),
+      p("A sentence under a result says when it means less than it seems to:"),
+      terms([
+        ["This run covered only a part of the tests", "The command named some of the files or tests."],
+        ["The command itself reported an error", "The tests passed, and the command still ended with an error."],
+        ["The records of this run contradict each other", "Do not rely on the result. Run the check again."],
+        ["Salidium could not determine the result", "The output holds no result that Salidium can read."],
+        ["May have modified files", "A later command can write files, and nothing lists which ones it wrote."],
+        ["Whether it was changed is not recorded", "A command names this file, and no record shows a change."],
+      ]),
+      p("Numbers with at least or possibly are lower limits. More may have changed than was recorded."),
+      h("Explanation, files and activity"),
+      terms([
+        ["Explanation", "Why and how the work was done, written by a model. It is there only if you turned it on. See [Explanations](/docs/explanations)."],
+        ["Changed files", "Each file with its changed lines. Files that changed after a check stand first."],
+        ["Activity", "Every step in its order: what the agent said, each command with its output, and the work of subagents with their reports."],
+      ]),
+      p(
+        "Words that not everybody knows, such as idempotency key or flaky test, are explained under the answer, in the first session that uses them. Do not show this again turns that off.",
+      ),
+      h("Behind More"),
+      terms([
+        ["Project map", "Shows where the changed files sit in the repository and which files use them. It is experimental and stays empty until you allow that repository. Sessions from before you installed Salidium have no map."],
+        ["Copy for an agent", "The last request, its answer and the recorded facts, so that another agent can go on."],
+        ["Copy the recorded facts", "Only what Salidium recorded."],
+        ["Raw record", "The newest entry of the session as it was stored. See [How we know](/docs/provenance)."],
+        ["Save as a file", "A JSON file on your computer. Nothing is uploaded. It holds folder paths and text from your requests, so read it before you share it."],
+        ["Delete this session", "Deletes it from Salidium after a question."],
+      ]),
+      p(
+        "The saved file and `npx salidium show --brief` keep older words, such as unverified, because other programs read them.",
       ),
     ],
   },
@@ -137,10 +122,10 @@ export const CORE_PAGES: RawPage[] = [
     group: "core",
     slug: "explanations",
     title: "Explanations",
-    summary: "The optional Why and How: who writes it, what is sent, and how to turn it off.",
+    summary: "The optional text on why and how: who writes it, what is sent, and how to turn it off.",
     blocks: [
       p(
-        "Everything else in a report is made without a model. A written Why & How is the exception, so Salidium keeps it apart. It never changes what counts as checked, failed or open.",
+        "Everything else on the page of a session is made without a model. An explanation is the exception, so it stands in a part of its own, with the name of the model that wrote it. It can be wrong, and it changes nothing in what was recorded.",
       ),
       h("When it runs"),
       table(
@@ -154,10 +139,6 @@ export const CORE_PAGES: RawPage[] = [
       p("Choose it under Session summaries in Settings, Models, or in the terminal:"),
       command("npx salidium explanations when-done"),
       p("The other two values are `each-reply` and `off`. Without a value the command prints the current setting."),
-      shot(
-        "models-usage",
-        "The Models & Usage panel in Salidium, with the coding model, the choices Local only, When done and Each reply, and the token counts.",
-      ),
       h("Who writes it"),
       p("Choose When done or Each reply first. Summary provider then appears below it in Settings, Models."),
       terms([
@@ -188,21 +169,10 @@ export const CORE_PAGES: RawPage[] = [
         "You can change the port with `OLLAMA_HOST`, but only to an address on the same computer.",
         "If Ollama does not answer, there is no explanation. Salidium does not try Claude or Codex instead.",
       ),
-      h("Use your own words"),
-      p(
-        "When a report has an explanation, choose Personalize terms in the menu More session actions. Write terms or examples you know and choose Apply. This makes one more model call, which sends your note and the existing Why and How.",
-      ),
-      p(
-        "Your note is saved on your computer until you choose Delete saved terms. The new version lives only in that browser tab, so it is gone after a reload.",
-      ),
-      h("Ask with a model"),
-      p(
-        "Press ⌘ and K, or ?, and ask about a session, such as what is left. The answer comes from the record on your computer. Only when explanations are on, a button that begins with Synthesize sends the question and what the session recorded, up to 14 KB, to the same model.",
-      ),
       h("Turn it off"),
       command("npx salidium explanations off"),
       p(
-        "This also cancels an explanation that is being written, and turns off Personalize and questions to a model. Text that was already written stays in its report. Stopping Salidium does not change this setting.",
+        "This also cancels an explanation that is being written. Text that was already written stays on its page. Stopping Salidium does not change this setting.",
       ),
       note(
         "The token count for explanations comes from what the agent's command leaves on disk, so it can be too low.",
@@ -213,35 +183,32 @@ export const CORE_PAGES: RawPage[] = [
     group: "core",
     slug: "provenance",
     title: "How we know",
-    summary: "Whether Salidium saw a thing happen, or repeats what the agent said.",
+    summary: "Whether Salidium recorded a thing, or repeats what somebody wrote.",
     blocks: [
       p(
-        "Your agent says the tests passed. Did Salidium see them pass, or does it repeat a sentence the agent wrote? These are different facts, and Salidium keeps them apart.",
+        "Your agent says the tests passed. Did Salidium record a run that passed, or does it repeat a sentence the agent wrote? These are different facts, and the page keeps them apart.",
       ),
       table(
-        ["Kind", "Meaning", "What you see"],
+        ["Source", "What it is", "How you recognize it"],
         [
-          ["Observed", "Recorded by the agent's program or by Salidium, such as an edit, an exit code or a commit.", "No label. This is the normal case."],
-          ["Reported", "Words the agent or you wrote.", "`reported`"],
-          ["Derived", "Worked out by Salidium with a fixed rule, never by a model.", "`derived` on a check, `inferred` in History"],
-          ["Planned", "A step on the agent's own task list.", "`planned`"],
-          ["Explained", "Written by a model.", "`explained` in History, and Generated by with the model's name under Why & How"],
+          ["Salidium", "Commands, their results, changed lines and commits, from the records of the agent's program and from Git. Salidium works them out with fixed rules, never with a model.", "It stands in a shaded box."],
+          ["You or the agent", "Text exactly as you or the agent wrote it.", "The line above it, such as The agent answered at 10:31."],
+          ["The agent's plan", "The agent's own list of steps, and which of them it marked.", "The agent marked 6 of the 8 steps in its plan as complete."],
+          ["A model", "The [explanation](/docs/explanations).", "Generated from this record, with the name of the model. It can be wrong."],
         ],
       ),
-      p("You see most of these labels in History. Open it as a table, and it has a column named How we know."),
-      shot("history", "The Salidium history table, with the columns When, Kind, Change and How we know."),
-      note(
-        "Remaining shows no labels. A plan step and something the agent only said look the same there. Look in History to tell them apart.",
+      p(
+        "If the agent says that tests pass and Salidium recognized no passing run in the session, the page quotes the sentence and says so.",
       ),
-      h("What the labels do not tell you"),
+      h("What a recorded fact does not tell you"),
       list(
-        "Claude Code reports no exit code when a command works. Salidium then takes it as a success and marks the check as derived.",
-        "A check is recognized by the command that ran. The label does not say whether the check tested the right thing.",
-        "If one of the token counts is missing, the page can show 0 for it.",
+        "Claude Code reports no exit code when a command works. Salidium then takes it as a success.",
+        "A check is recognized by the command that ran. The record does not say whether the check tested the right thing.",
+        "A fact that is not recorded is not the same as a fact that is false. Where Salidium knows that something is missing, the page says so.",
       ),
       h("Records"),
       p(
-        "The word record beside an entry opens the source. Salidium event is what Salidium stored. Provider record is the line from the agent's own file, with its path and line number.",
+        "Open a step in Activity and choose Raw record to see its source. Salidium event is what Salidium stored. Provider record is the line from the agent's own file, with its path and line number.",
       ),
       shot(
         "record",
@@ -253,6 +220,10 @@ export const CORE_PAGES: RawPage[] = [
         "The event came from a hook, or Salidium worked it out. No file has a line for it.",
         "The agent's file is gone, or the line changed since Salidium read it.",
         "The line holds the contents of a file with credentials.",
+      ),
+      h("For other programs"),
+      p(
+        "Programs that read reports through a credential get the same distinction as a field. Its values are `observed`, `reported`, `inferred` (derived by a rule), `planned` and `explained` (written by a model).",
       ),
     ],
   },

@@ -15,7 +15,7 @@ export const EARLY_PAGES: RawPage[] = [
       p(
         "Explorer is for learning how a repository is put together. Salidium draws its main parts and the connections between them. No agent session is needed, and no model is used.",
       ),
-      p("Open Salidium and choose Explorer above the session list. Then choose Add under Repositories and enter the full path of a repository."),
+      p("Open Salidium and choose Explorer under More. Then choose Add under Repositories and enter the full path of a repository."),
       command("npx salidium open"),
       list(
         "Click a part to see its files, its code and the parts it connects to.",
@@ -26,7 +26,7 @@ export const EARLY_PAGES: RawPage[] = [
       command("npx salidium explore --no-open"),
       h("What it is not"),
       p(
-        "Project Map in a report is something else: it shows where the changes of one agent session sit. See [Commands](/docs/cli).",
+        "The project map on the page of a session is something else: it shows where the changes of that one session sit. See [The session page](/docs/session-reports).",
       ),
     ],
   },

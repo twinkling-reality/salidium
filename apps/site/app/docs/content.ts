@@ -33,7 +33,7 @@ export const GROUPS: readonly DocGroup[] = [
   {
     id: "core",
     title: "Sessions",
-    description: "What the agent did, what was checked, and how Salidium knows.",
+    description: "What you asked, what the agent answered, and what was recorded.",
   },
   {
     id: "reference",
@@ -55,9 +55,10 @@ export const GROUPS: readonly DocGroup[] = [
 export const LEGACY_REDIRECTS: Record<string, string> = {
   install: "quickstart",
   "the-page": "quickstart",
-  sessions: "session-reports",
   report: "session-reports",
-  rewind: "session-reports",
+  evidence: "session-reports",
+  rewind: "update",
+  history: "update",
   records: "session-reports",
   local: "privacy",
   "privacy-and-trust-zones": "privacy",
@@ -95,7 +96,7 @@ export function pageHeadings(page: Page): Array<{ id: string; text: string }> {
 
 export const OVERVIEW = {
   title: "Documentation",
-  lede: "Salidium turns your Claude Code and Codex sessions into reports you can check: what changed, why, and what was tested.",
+  lede: "Salidium shows each session of Claude Code and Codex on one page: what you asked, what the agent answered, and what was recorded.",
 };
 
 /** Every word a reader can see in a block, so the search finds what the page says. */
@@ -230,7 +231,7 @@ export function llmsTxt(origin = "https://salidium.com"): string {
     "",
     "- Every documentation page is available as clean Markdown by appending `.md` (for example, `/docs/overview.md`).",
     "- These pages describe the released npm package `salidium` version 0.10. Pages under A whole repository describe early tools that can miss a connection. The page under Coming describes something that is not released.",
-    "- Reports are made on the reader's own machine. The optional Why and How explanations call the model provider the reader chooses, or a local Ollama model.",
+    "- The page of a session is made on the reader's own machine, without a model. The optional explanations call the model provider the reader chooses, or a local Ollama model.",
     "",
   ];
 

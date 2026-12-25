@@ -99,8 +99,9 @@ test("server-renders the Salidium landing page", async () => {
 const RELEASED = [
   "overview",
   "quickstart",
+  "update",
+  "sessions",
   "session-reports",
-  "evidence",
   "explanations",
   "provenance",
   "privacy",
@@ -228,14 +229,18 @@ test("the docs keep the facts readers rely on", async () => {
 
   assert.match(
     await read("provenance"),
-    /Observed[\s\S]*Reported[\s\S]*Derived[\s\S]*Planned[\s\S]*Explained/i,
+    /observed[\s\S]*reported[\s\S]*inferred[\s\S]*planned[\s\S]*explained/,
   );
   const quickstart = await read("quickstart");
   assert.match(quickstart, /seven days/i);
   assert.match(`${quickstart}${await read("cli")}`, /SALIDIUM_HISTORY_DAYS/);
   assert.match(await read("privacy"), /pair/i);
 
+  // Nobody who used 0.9.0 looks in vain for a view that went.
+  assert.match(await read("update"), /verdict[\s\S]*Overview[\s\S]*Evidence[\s\S]*History[\s\S]*Rewind[\s\S]*Personalize/);
+
   const reports = await read("session-reports");
+  assert.match(reports, /Neither the recorded facts nor passing tests establish/, "hides the limit");
   assert.doesNotMatch(reports, /with the diff/i, "claims the session report shows a raw diff");
   assert.doesNotMatch(reports, /ran on a subset/i, "mis-defines a partial outcome");
   assert.doesNotMatch(await read("limits"), /live updates during a run do not/i);
@@ -264,9 +269,9 @@ test("serves the docs as Markdown for agents and fetchers", async () => {
   assert.equal(one.status, 200);
   const onePage = await one.text();
   assert.match(onePage, /^# [A-Z]/m);
-  assert.match(onePage, /^## The verdict$/m);
+  assert.match(onePage, /^## Recorded by Salidium$/m);
   assert.match(markdown, /^## 3\. [A-Z]/m);
-  assert.match(markdown, /^### The verdict$/m);
+  assert.match(markdown, /^### Recorded by Salidium$/m);
 
   // Cross-references in Markdown resolve to absolute canonical .md URLs.
   const overviewMd = await (await fetchSite("https://salidium.com/docs/overview.md")).text();
@@ -328,6 +333,16 @@ test("machine-readable routes, sitemap, robots.txt, and legacy redirects work cl
   const legacyMd = await fetchSite("https://salidium.com/docs/report.md");
   assert.equal(legacyMd.status, 301);
   assert.equal(legacyMd.headers.get("location"), "https://salidium.com/docs/session-reports.md");
+
+  for (const [gone, target] of [
+    ["evidence", "session-reports"],
+    ["history", "update"],
+    ["rewind", "update"],
+    ["keyboard", "limits"],
+  ]) {
+    const response = await fetchSite(`https://salidium.com/docs/${gone}`);
+    assert.equal(response.headers.get("location"), `https://salidium.com/docs/${target}`, gone);
+  }
 });
 
 test("redirects www requests to the canonical HTTPS domain", async () => {
