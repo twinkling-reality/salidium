@@ -667,12 +667,13 @@
 
 .sp-titles > span {
   display: inline-flex;
-  max-width: 100%;
+  max-width: calc(100% - 3px);
   margin-inline-end: 3px;
 }
 
-/* The whole title stands over its part. */
+/* The whole title stands over its part. The unseen ending is cut off with it, wherever that ends. */
 .sp-titles .sp-go {
+  position: relative;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
