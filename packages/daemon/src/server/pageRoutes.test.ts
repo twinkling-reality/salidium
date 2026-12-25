@@ -544,6 +544,26 @@ describe('the search over HTTP', () => {
     expect([...first.hits, ...second.hits].map(({ id }) => id)).toEqual(['s200', 's100', 's0']);
   });
 
+  it('looks into as many words at once in a large store as in a small one', async () => {
+    const words = 'one line of what an agent said and did\n'.repeat(400);
+    const cost = async (sessions: number) => {
+      add('s', sessions, DAY);
+      store.transaction(() => {
+        for (let i = 0; i < sessions; i += 1) store.pages.writeWords(`s${i}`, { seq: 3, words });
+      });
+      const times = [];
+      for (let i = 0; i < 5; i += 1) {
+        const before = process.cpuUsage();
+        expect(await find('anchor')).toMatchObject({ of: 250, waiting: 0 });
+        const { user, system } = process.cpuUsage(before);
+        times.push(user + system);
+      }
+      return Math.min(...times);
+    };
+    const small = await cost(300);
+    expect((await cost(3_000)) / small).toBeLessThan(4);
+  });
+
   it('tells the truth of a session that changes while the search goes on', async () => {
     const ids = Array.from({ length: 12 }, (_, i) => put(`s${i}`, { ts: ago(DAY + i * 60_000) }));
     for (const id of ids) keepWords(id);
