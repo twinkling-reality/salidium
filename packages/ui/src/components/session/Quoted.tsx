@@ -2,7 +2,7 @@ import { near, type Piece, pieces } from '@salidium/core/facts';
 import type { ChangedFile, SessionPage } from '@salidium/protocol';
 import { createContext, Fragment, type ReactNode, useContext, useRef, useState } from 'react';
 import { FileLines } from './FileLines.tsx';
-import { Path, Recorded, Soft, say, useEscape } from './parts.tsx';
+import { Go, Path, placeOf, Recorded, Soft, say, useEscape } from './parts.tsx';
 
 const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 const folderOf = (path: string) => path.slice(0, path.lastIndexOf('/') + 1);
@@ -62,7 +62,10 @@ interface Opened {
 }
 const OpenedContext = createContext<Opened | undefined>(undefined);
 
-/** A passage of quoted words. The lines of a changed file that it names open right under it. */
+/**
+ * A passage of quoted words. The lines of a changed file that it names open right under it. A name for
+ * several files opens their names, and each leads to its lines.
+ */
 export function Passage({ children }: { children: ReactNode }) {
   const quotes = useContext(QuotesContext);
   const [name, setName] = useState<string>();
@@ -84,7 +87,14 @@ export function Passage({ children }: { children: ReactNode }) {
           {files.map((file) => (
             <Fragment key={file.path}>
               <p className="sp-piece-head">
-                <Path path={file.path} /> <span className="sp-count">{say.lines(file)}</span>
+                {files.length === 1 ? (
+                  <Path path={file.path} />
+                ) : (
+                  <Go to={placeOf.file(file.path)}>
+                    <Path path={file.path} />
+                  </Go>
+                )}{' '}
+                <span className="sp-count">{say.lines(file)}</span>
               </p>
               {files.length === 1 && <FileLines session={quotes.page.id} file={file} />}
             </Fragment>

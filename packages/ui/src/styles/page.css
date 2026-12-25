@@ -1246,7 +1246,8 @@
     padding: 9px 0;
   }
 
-  .sp-names :is(a, .sp-go) {
+  .sp-names :is(a, .sp-go),
+  :is(.sp-piece-head, .sp-step .sp-note) .sp-go {
     padding: 8px 0;
     line-height: 20px;
   }

@@ -221,6 +221,7 @@ const WITHOUT_A_PLACE: Array<keyof Say> = [
   'searching',
   'unfound',
   'begin',
+  'earlierLines',
   'connect',
   'unsearched',
   'busy',
@@ -692,7 +693,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
     withheld: 'changed lines not recorded',
     named: 'changed lines not recorded',
   },
-  lastOf: { changedAfter: 'The last of 3 changes' },
+  lastOf: { changedAfter: 'Lines of the last of 3 changes' },
   way: {
     not: ['talk', 'link', 'error', 'blank'],
     on: { passed: '5 steps, 09:42 to 09:52', permission: '2 steps, 15:44 to 15:52' },
@@ -1462,6 +1463,12 @@ describe('small texts', () => {
     );
     expect(say.connect()).toBe(
       'If a session does not appear, the agent may not be connected to Salidium. This request asks it to check the setup.',
+    );
+  });
+
+  it('tells in a step where the lines are that a later step changed again', () => {
+    expect(say.earlierLines()).toBe(
+      'The changed lines are not shown here. Changed files has the lines of the last change to this file.',
     );
   });
 

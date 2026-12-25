@@ -301,6 +301,59 @@ describe('changed files', () => {
     expect(shown.daemon.told).toHaveLength(1);
   });
 
+  it('that one name in an answer stands for open as names that lead to their lines', async () => {
+    const [first] = failed.page.files.list;
+    if (!first) throw new Error('no file');
+    const list = ['locales/de.json', 'locales/fr.json'].map((path) => ({ ...first, path }));
+    const at = requests.page.turns.findIndex(({ answer }) => answer);
+    const turns = requests.page.turns.map((turn, index) =>
+      index === at && turn.answer
+        ? { ...turn, answer: { ...turn.answer, text: 'All of `locales/*.json` have it.' } }
+        : turn,
+    );
+    const files = { ...requests.page.files, list };
+    const shown = await open({ ...requests, page: { ...requests.page, turns, files } });
+    await shown.press('locales/*.json');
+    const earlier = shown.place(placeOf.earlier);
+    const ways = earlier?.findAll(
+      ({ tagName, textContent }) => tagName === 'BUTTON' && textContent.endsWith('.json locales'),
+    );
+    expect(ways?.map(({ textContent }) => textContent)).toEqual([
+      'de.json locales',
+      'fr.json locales',
+    ]);
+  });
+
+  it('that a later step changed again are named in the step before, which has no lines', async () => {
+    const [way] = failed.ways;
+    const [file] = failed.page.files.list;
+    const step = way?.entries.find((one) => one.is === 'step');
+    if (!way || !file || step?.is !== 'step') throw new Error('no step');
+    const { path } = file;
+    const one = { ...step, command: undefined, printed: undefined, runs: [], path, files: 1 };
+    const entries = [
+      { ...one, id: 'before' },
+      { ...one, id: 'last' },
+      { ...one, id: 'read', files: 0 },
+    ];
+    const list = [{ ...file, step: 'last', changes: 2 }];
+    const shown = await open({
+      ...failed,
+      page: { ...failed.page, files: { ...failed.page.files, list } },
+      ways: [{ ...way, entries }],
+    });
+    await shown.toggle(wayFold(shown));
+    const says = (id: string) =>
+      shown.place(placeOf.step(id))?.textContent.includes(say.earlierLines());
+    expect(['before', 'last', 'read'].map(says)).toEqual([true, false, false]);
+    const last = shown.place(placeOf.step('last'))?.textContent ?? '';
+    const note = say.lastOf({ ...file, changes: 2 });
+    if (!note) throw new Error('nothing is said of the changes before');
+    const [line = ''] = file.hunks?.[0]?.lines ?? [];
+    expect(last.indexOf(note)).toBeGreaterThan(0);
+    expect(last.indexOf(note)).toBeLessThan(last.indexOf(line.trim().slice(1).trim()));
+  });
+
   it('that one command changed alike are one line', async () => {
     const shown = await open(numbers);
     expect(shown.text()).toContain(say.batch(4));
