@@ -90,10 +90,11 @@ test('a list that nobody saw for a while stands in order when it is seen again',
   // The clock stands, so that a slow computer does not make a late answer of the first one.
   await page.clock.pauseAt(Date.now() + 60_000);
   await turn(page, 'visible');
-  await expect(row(b)).toContainText('while nobody looks');
-  expect(await order()).toEqual([b, a, c]);
+  await expect.poll(order).toEqual([b, a, c]);
   await expect(row(c).locator('> a')).toBeFocused();
+  // What stands in the row can come after the answer, and it waits for the clock.
   await page.clock.resume();
+  await expect(row(b)).toContainText('while nobody looks');
   goesOn(c, 'Go on before the eyes again.');
   await expect(row(c)).toContainText('the eyes again');
   expect(await order()).toEqual([b, a, c]);
@@ -159,7 +160,7 @@ test('after a new start one window gets the new key, and the others go on where 
     expect(before).toContain(true);
     await press(session, LABELS.more).click();
     await session.getByRole('menuitem', { name: LABELS.delete }).click();
-    await expect(session.getByRole('dialog')).toBeVisible();
+    await expect(session.getByRole('alertdialog')).toBeVisible();
     // This one hears nothing, like a window that rests.
     const deaf = await context.newPage();
     await deaf.addInitScript(() =>
@@ -173,7 +174,7 @@ test('after a new start one window gets the new key, and the others go on where 
     for (const page of [list, session, deaf])
       await expect(gate(page)).toHaveText('Reconnect to Salidium', { timeout: 30_000 });
     // Nothing of the page is left over the gate, and nobody deletes anything through it.
-    await expect(session.getByRole('dialog')).toHaveCount(0);
+    await expect(session.getByRole('alertdialog')).toHaveCount(0);
     await expect(main).toBeHidden();
 
     const third = await open('#/');
@@ -185,7 +186,7 @@ test('after a new start one window gets the new key, and the others go on where 
     await expect(main).toContainText('is rounded to whole cents now');
     expect(await folds(session)).toEqual(before);
     await expect(main).toHaveJSProperty('scrollTop', 120);
-    await expect(session.getByRole('dialog')).toHaveCount(0);
+    await expect(session.getByRole('alertdialog')).toHaveCount(0);
 
     await expect(gate(deaf)).toBeVisible();
     await turn(deaf, 'visible');
