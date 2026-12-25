@@ -173,6 +173,13 @@ story("a browser that cannot paint the stage shows three pictures", {
   assert.deepEqual(await scripts(page), [], "the moving story was fetched");
 });
 
+story("the first picture is there when no script file arrives", {
+  prepare: (page) => page.route("**/*.js", (route) => route.abort()),
+}, async (page) => {
+  await page.waitForFunction(() => document.querySelector(".still").getBoundingClientRect().height > 100);
+  assert.equal(await page.evaluate(() => document.querySelector(".story").hasAttribute("data-ready")), false);
+});
+
 story("the pictures come back when the moving story cannot be had", {
   prepare: (page) => page.route(/\/play[-.][^/]*\.js/, (route) => route.abort()),
 }, async (page) => {

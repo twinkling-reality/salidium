@@ -19,6 +19,10 @@
   visibility: hidden;
 }
 
+:root[data-motion="soon"] :is(.stills, .story-pin) {
+  display: none;
+}
+
 .story-stage {
   position: relative;
   height: calc(100svh - var(--story-top) - var(--story-foot));
