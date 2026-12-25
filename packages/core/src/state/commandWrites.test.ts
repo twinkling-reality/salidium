@@ -482,6 +482,11 @@ describe('a file of the session that a command moves or removes', () => {
       1,
       'open',
     ],
+    // `rm` can stand for `rm -i`, which asks, and nobody answers.
+    [`${REMOVE}; ls`, `remove ${TOTAL}? src`, 0, 'open'],
+    [`yes | rm -i ${TOTAL}; ls`, `remove ${TOTAL}? src`, 0, 'open'],
+    [`rm -i ${TOTAL} 2>/dev/null`, '', 0, 'open'],
+    [`rm src/a.ts && ${REMOVE}; ls`, `remove src/a.ts? remove ${TOTAL}? src`, 0, 'open'],
     // It passes without having removed it.
     [`git rm -q --ignore-unmatch ${TOTAL}; ls`, 'src', 0, 'open'],
     // It is gone when the test does not find it, too.

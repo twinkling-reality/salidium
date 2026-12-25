@@ -953,6 +953,8 @@ class Reading {
       case 'unlink': {
         // The names in a folder that goes are not known.
         const whole = options.some((option) => /^-[a-zA-Z]*[rR]|^--recursive$/.test(option));
+        if (options.some((option) => /^-[a-zA-Z]*[iI]|^--interactive/.test(option)))
+          this.#noted.maybe = true;
         return void this.#removes(plainArgs, whole, program);
       }
       case 'sed':

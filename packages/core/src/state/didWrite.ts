@@ -219,7 +219,10 @@ function readOutput(judged: readonly Judged[], { lines }: End): void {
       const [step, another] = meant(removed ? [nameKey(removed)] : [], by).steps;
       if (step && !another && !step.inBlock) worked.add(step);
     }
-    const text = line.slice(0, 1000);
+    const text = line.slice(0, 1000).replace(ASKS, '');
+    if (ASKS.test(line))
+      for (const step of judged)
+        if (/^(?:rm|mv|cp)$/.test(step.program)) Object.assign(step, { maybe: true, fails: true });
     const alone = readComplaint(text);
     const complaint = alone ?? readComplaint(BEHIND.exec(text)?.[1] ?? '');
     if (!complaint) continue;
@@ -247,6 +250,9 @@ function readOutput(judged: readonly Judged[], { lines }: End): void {
   }
   for (const step of worked) if (step.passes) Object.assign(step, { ran: true, fails: false });
 }
+
+/** Some shells call `rm -i` for `rm`. It asks, and what it was told is not in the record. */
+const ASKS = /^(?:\w+: )?(?:remove|overwrite|override|replace) .+?\? /;
 
 /** Git tells each file that it removes, and the commit it made. */
 const GIT_DID = /^rm '(.+)'$|^\[[\w./-]+(?: \(root-commit\))? ([0-9a-f]{7,40})\] /;
