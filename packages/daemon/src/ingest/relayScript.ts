@@ -253,7 +253,7 @@ case "$PROVIDER" in
   *) PROVIDER_FILE="$PROVIDER";;
 esac
 PENDING="$HOME_DIR/spool/pending"
-[ -d "$PENDING" ] ||
+[ -d "$PENDING" ] && [ -w "$PENDING" ] && [ -x "$PENDING" ] ||
   { mkdir -p "$PENDING" 2>/dev/null && chmod 700 "$HOME_DIR/spool" "$PENDING" 2>/dev/null; }
 # On one computer the second and the process number already tell two hooks apart, but containers
 # that share this folder count their processes on their own. Linux hands out random numbers as a

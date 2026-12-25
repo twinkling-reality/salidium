@@ -7,6 +7,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -18,7 +19,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { ProviderAdapter } from '@salidium/adapter-kit';
 import { isolateProviders } from '@salidium/adapter-kit/testing';
 import type { CanonicalEvent } from '@salidium/protocol';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { startDaemon, writeRelayScript } from './daemon.ts';
 import { HookIngress } from './ingest/hookIngress.ts';
 import {
@@ -206,6 +207,37 @@ describe('the installed hook relay', () => {
    * script carries on. Programs that print nothing stand in for that failed fork here. Neither the
    * provider nor the last part, which keeps two senders with one process number apart, needs one.
    */
+  it.skipIf(process.getuid?.() === 0)(
+    'sets the rights right again when it may not write into the folder of waiting records',
+    async () => {
+      const home = mkdtempSync(join(tmpdir(), 'salidium-relay-rights-'));
+      const pending = join(home, 'spool', 'pending');
+      try {
+        const relay = writeRelayScript(join(home, 'hooks'), home);
+        mkdirSync(pending, { recursive: true });
+        for (const mode of [0o500, 0o600]) {
+          chmodSync(pending, mode);
+          const input = JSON.stringify({ hook_event_name: 'Stop', mode });
+          expect(spawnSync('/bin/sh', [relay, 'codex'], { input }).status).toBe(0);
+          await vi.waitFor(
+            () => {
+              const kept = readdirSync(pending).filter((name) => name.endsWith('.ready.json'));
+              expect(
+                kept.map((name) => readFileSync(join(pending, name), 'utf8')).join(),
+              ).toContain(`"mode":${mode}`);
+              expect(existsSync(join(pending, '.quota-lock'))).toBe(false);
+            },
+            { timeout: 5_000 },
+          );
+          expect(statSync(pending).mode & 0o777).toBe(0o700);
+        }
+      } finally {
+        chmodSync(pending, 0o700);
+        rmSync(home, { recursive: true, force: true });
+      }
+    },
+  );
+
   it('names the provider in a spooled envelope even when a subprocess produces nothing', async () => {
     const root = mkdtempSync(join(tmpdir(), 'salidium-relay-nofork-'));
     const isolation = isolateProviders();
