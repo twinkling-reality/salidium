@@ -8,11 +8,14 @@ const rows = (page: Page) => page.locator('.sp-row');
 const rowOf = (page: Page, id: string) => page.locator(`[data-session="${id}"]`);
 const field = (page: Page) => page.getByRole('searchbox', { name: LABELS.find });
 
+// It has a session that is at work, which would be the newest in the lists of the other files.
+test.use({ ownDaemon: true });
+
 test('the daemon finds a word, says that one is nowhere, and what it cannot search yet', async ({
   page,
   daemon,
 }) => {
-  daemon.touch(SESSION, 'Weigh the pumpkin');
+  daemon.record(SESSION, (agent) => agent.turnStarted('Weigh the pumpkin'));
   await openAddress(page, pageAddress(daemon));
   await expect(rows(page).first()).toBeAttached();
   /** The words of a session are kept a moment after its request has ended. */
