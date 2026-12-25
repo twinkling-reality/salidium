@@ -68,7 +68,7 @@
   "leaves out that a check of the file failed later | N modified files, K verified": 2,
   "leaves out that a check of the file failed later | field: checked files": 2,
   "leaves out that a check of the file failed later | filter: checked files": 2,
-  "leaves out that only a part of the tests ran | Model: checks": 33,
+  "leaves out that only a part of the tests ran | Model: checks": 32,
   "leaves out that only a part ran, or that nobody knows which | field: a kind of check now": 5,
   "nothing changed after it | review: The agent says that checks pass, but files were edited after them": 1,
   "says what was true when an earlier turn ended | review: N files changed and a script passed since": 1,
