@@ -74,6 +74,7 @@ adapters/claude-code/src/transcriptParser.ts
   turn:<id>:start                                                | first    | words
   turn:<id>:start:<recordId>                                     | record   | words
   turn:<this.currentPromptId>:end                                | first    | words
+  turn:<typed.promptId>:start                                    | first    | alone
   turn:<promptId>:end:<uuid>                                     | record   | words
   turn:<promptId>:error:<uuid>                                   | record   | words
   tool:<callId>:call                                             | call     | call
