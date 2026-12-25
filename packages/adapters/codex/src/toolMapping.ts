@@ -1,4 +1,5 @@
 import { asObject, asString, excerpt } from '@salidium/adapter-kit';
+import { isCredentialDumpCommand, isSensitivePath } from '@salidium/core';
 import type { ExitStatus, PlanItem } from '@salidium/protocol';
 
 /**
@@ -276,6 +277,10 @@ export function codeCellTexts(script: string): string[] {
     if (!m[0].startsWith('\\')) texts.add(decodeLiteral(m[0]));
   return [...texts];
 }
+
+/** Whether a command, or a text of a script, reads or names a sensitive file. */
+export const namesSensitiveFile = (text: string): boolean =>
+  isCredentialDumpCommand(text) || isSensitivePath(text);
 
 function decodeLiteral(lit: string): string {
   const q = lit[0];

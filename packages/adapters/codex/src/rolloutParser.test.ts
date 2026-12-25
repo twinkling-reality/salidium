@@ -1378,8 +1378,8 @@ describe('plan calls with a bracket out of place', () => {
   });
 });
 
-describe('what a code cell names, for the rules about sensitive files', () => {
-  it('is its commands and every text its script writes out', () => {
+describe('the texts of a script, for the rules about sensitive files', () => {
+  it('are its commands and everything that it writes out', () => {
     expect(
       codeCellTexts(
         "const f = \".env\"; const r = await tools.exec_command({cmd: `cat $f`}); text('it\\'s')",
@@ -1387,6 +1387,14 @@ describe('what a code cell names, for the rules about sensitive files', () => {
     ).toEqual(['cat $f', '.env', "it's"]);
   });
 
+  it('are read in time proportional to a text that never ends', () => {
+    const from = performance.now();
+    codeCellTexts(`${'\\`'.repeat(100_000)}\``);
+    expect(performance.now() - from).toBeLessThan(1000);
+  });
+});
+
+describe('a code cell that may print what a command on a sensitive file printed', () => {
   const cell = (id: string, script: string) => ({
     type: 'custom_tool_call',
     call_id: id,
@@ -1410,14 +1418,13 @@ describe('what a code cell names, for the rules about sensitive files', () => {
     output,
   });
   const command = 'cat .env; pnpm dev';
-  const run = (print = 'JSON.stringify(r)') =>
-    `const r = await tools.exec_command({cmd: "${command}"}); text(${print})`;
+  const run = (print = 'JSON.stringify(r)', cmd = command) =>
+    `const r = await tools.exec_command({cmd: "${cmd}"}); text(${print})`;
   const poll = (id: number | string) =>
     `text((await tools.write_stdin({session_id: ${id}})).output)`;
-  const names3 = '{"wall_time_seconds":0.5,"session_id":3,"output":""}';
+  const names = (id: number) => `{"wall_time_seconds":0.5,"session_id":${id},"output":""}`;
 
-  /** The texts of each code cell, by its id. */
-  function textsOf(records: ({ type: string } & Record<string, unknown>)[]) {
+  function read(records: ({ type: string } & Record<string, unknown>)[]) {
     const lines = [
       { type: 'session_meta', payload: { cwd: '/repo', cli_version: '0.150.0' } },
       ...records.map((payload) => ({
@@ -1426,18 +1433,35 @@ describe('what a code cell names, for the rules about sensitive files', () => {
       })),
     ].map((record) => JSON.stringify({ timestamp: '2026-12-01T10:00:00.000Z', ...record }));
     const id = '11111111-1111-4111-8111-111111111111';
-    return parseAll(lines, makeSessionId('codex', id), id).flatMap((event) =>
-      event.kind === 'tool.called' && event.input.kind === 'other'
-        ? [{ [event.callId]: event.input.scriptTexts }]
-        : [],
-    );
+    return parseAll(lines, makeSessionId('codex', id), id);
   }
 
-  it('is also what the script of the command names whose output it fetches', () => {
+  /** The ids of the code cells whose output is withheld. */
+  const withheld = (records: Parameters<typeof read>[0]) =>
+    read(records).flatMap((event) =>
+      event.kind === 'tool.called' && event.input.kind === 'other' && event.input.sensitive
+        ? [event.callId]
+        : [],
+    );
+
+  it('is one whose script names such a file', () => {
     expect(
-      textsOf([
+      withheld([
+        cell('command', 'text((await tools.exec_command({cmd: "cat .env"})).output)'),
+        cell(
+          'parts',
+          'const f = ".env"; text((await tools.exec_command({cmd: "cat " + f})).output)',
+        ),
+        cell('harmless', 'text((await tools.exec_command({cmd: "cat routes.txt"})).output)'),
+      ]),
+    ).toEqual(['command', 'parts']);
+  });
+
+  it('is one that fetches from such a command, also beside others', () => {
+    expect(
+      withheld([
         cell('dev', run()),
-        printed('dev', names3),
+        printed('dev', names(3)),
         cell('other', poll(4)),
         cell('first', poll(3)),
         printed('first', '{"session_id":3,"output":"ready"}'),
@@ -1445,40 +1469,36 @@ describe('what a code cell names, for the rules about sensitive files', () => {
         printed('log', 'reads from session ID 3'),
         cell('beside', `await tools.exec_command({cmd: "ls"}); ${poll(3)}`),
       ]),
-    ).toEqual([
-      { dev: [command] },
-      { other: [] },
-      { first: [command] },
-      { log: ['cat log'] },
-      { beside: ['ls', command, 'cat log'] },
-    ]);
+    ).toEqual(['dev', 'first', 'beside']);
   });
 
-  it('is what a command names whose process only a later wait or a function call tells', () => {
-    const waited = [
-      cell('dev', run()),
-      printed('dev', '', 'Script running with cell ID 7'),
-      called('wait', 'wait', { cell_id: '7' }),
-      returned('wait', `Script completed\nWall time 1 seconds\nOutput:\n\n${names3}`),
-      cell('later', poll(3)),
-    ];
-    expect(textsOf(waited).at(-1)).toEqual({ later: [command] });
-    const byFunction = [
-      called('dev', 'exec_command', { cmd: command }),
-      returned('dev', 'Wall time: 1 seconds\nProcess running with session ID 3\nOutput:\n'),
-      cell('later', `await tools.exec_command({cmd: "ls"}); ${poll(3)}`),
-    ];
-    expect(textsOf(byFunction)).toEqual([{ later: ['ls', command] }]);
+  it('is one that fetches from a process which only a later wait or a function call tells', () => {
+    expect(
+      withheld([
+        cell('dev', run()),
+        printed('dev', '', 'Script running with cell ID 7'),
+        called('wait', 'wait', { cell_id: '7' }),
+        returned('wait', `Script completed\nWall time 1 seconds\nOutput:\n\n${names(3)}`),
+        cell('later', poll(3)),
+      ]),
+    ).toEqual(['dev', 'later']);
+    expect(
+      withheld([
+        called('dev', 'exec_command', { cmd: command }),
+        returned('dev', 'Wall time: 1 seconds\nProcess running with session ID 3\nOutput:\n'),
+        cell('later', `await tools.exec_command({cmd: "ls"}); ${poll(3)}`),
+      ]),
+    ).toEqual(['later']);
   });
 
   it.each([
     ['a number in words', '"session " + r.session_id', 'session 3', poll(3)],
     ['a number alone', 'r.session_id', '3', poll(3)],
     ['a number kept in the store', 'r.output', '', poll('load("dev")')],
-    ['a number in a variable', 'JSON.stringify(r)', names3, `const id = 3; ${poll('id')}`],
-  ])('is what a command names that went on, with %s', (_, print, output, fetch) => {
+    ['a number in a variable', 'JSON.stringify(r)', names(3), `const id = 3; ${poll('id')}`],
+  ])('is one that fetches from a command that went on, with %s', (_, print, output, fetch) => {
     const went = [cell('dev', run(print)), printed('dev', output), cell('later', fetch)];
-    expect(textsOf(went).at(-1)).toMatchObject({ later: expect.arrayContaining([command]) });
+    expect(withheld(went)).toEqual(['dev', 'later']);
     // One that ended with its cell printed nothing that is left to fetch.
     const item = {
       type: 'CommandExecution',
@@ -1488,19 +1508,25 @@ describe('what a code cell names, for the rules about sensitive files', () => {
       exit_code: 0,
       aggregated_output: '',
     };
-    const ended = { type: 'item_completed', turn_id: 't', item };
-    const texts = textsOf([
+    const ended = [
       cell('dev', run(print)),
-      ended,
-      printed('dev', output.replace(names3, '{"exit_code":0,"output":""}')),
+      { type: 'item_completed', turn_id: 't', item },
+      printed('dev', output.replace(names(3), '{"exit_code":0,"output":""}')),
       cell('later', fetch),
-    ]);
-    expect(Object.values(texts.at(-1) ?? {})[0]).not.toContain(command);
+    ];
+    expect(withheld(ended)).toEqual(['dev']);
   });
 
-  it('takes time in proportion to a text that never ends', () => {
-    const from = performance.now();
-    codeCellTexts(`${'\\`'.repeat(100_000)}\``);
-    expect(performance.now() - from).toBeLessThan(1000);
+  it('is told by one word, however many commands went on before', () => {
+    const steps = Array.from({ length: 300 }, (_, i) => [
+      cell(`run-${i}`, run(undefined, `pnpm test src/part-${i}.test.ts`)),
+      printed(`run-${i}`, names(i)),
+      cell(`fetch-${i}`, poll('load("dev")')),
+    ]).flat();
+    const inputs = read(steps).flatMap((event) =>
+      event.kind === 'tool.called' ? [event.input] : [],
+    );
+    expect(inputs).toHaveLength(600);
+    for (const input of inputs) expect(input).toEqual({ kind: 'other', summary: 'code cell' });
   });
 });
