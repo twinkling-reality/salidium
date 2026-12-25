@@ -389,7 +389,12 @@ themselves which part may go. The title of a command and a permission request th
 from what is left. The decision uses the whole command and, for a hook, the call the payload
 itself repeats, so it does not depend on which hook came first. A command result from a hook that
 names no command is withheld. The raw view asks about the whole provider record: when any event of a record is
-withheld, or a patch in it names a sensitive file, the record is.
+withheld, a patch in it names a sensitive file, or a command in it changed one, the record is.
+
+A command that a person types after `!` in Claude Code gets no event of its own, but its record can be
+opened, and versions up to 0.9.0 stored it and its output as two requests. The same rules hold there
+(`packages/core/src/redaction/typedCommands.ts`); an output stays only when the record before it names
+the command.
 
 The output of such a command can repeat what it wrote: a script says what it set, an interpreter quotes
 the line that it could not run. So the written values are taken out of it too

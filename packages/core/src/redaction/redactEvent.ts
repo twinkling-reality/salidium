@@ -12,6 +12,7 @@ import {
   withoutValues,
 } from './sensitivePaths.ts';
 import { commandEnds, withoutSensitiveWrites } from './sensitiveWrites.ts';
+import { withoutProgramValues } from './typedCommands.ts';
 import { withoutWrittenValues } from './writtenValues.ts';
 
 export interface RedactionContext {
@@ -21,6 +22,8 @@ export interface RedactionContext {
   inputForCall?: (callId: string) => ToolInput | undefined;
   /** The command as it ran, where the stored one has lost what it wrote into a sensitive file. */
   originalForCall?: (callId: string) => string | undefined;
+  /** The command that was typed after `!` in the request before this one. */
+  typedBefore?: string | undefined;
   /** Whether a call shows what another one printed that reads a sensitive file. */
   isWithheld?: (callId: string) => boolean;
 }
@@ -44,25 +47,6 @@ function touchesSensitiveFile(input: ToolInput | undefined): boolean {
   )
     return input.path !== undefined && isSensitivePath(input.path);
   return false;
-}
-
-const ESCAPED = { apos: "'", lt: '<', gt: '>', quot: '"', amp: '&' };
-
-/**
- * The notice that a command in the background ended can repeat the whole command. Older versions
- * stored it as a request of the person, so what the command wrote into a sensitive file stands there.
- */
-function withoutNotedWrites(prompt: string): string {
-  return prompt.replace(
-    /(<summary>Background command ")([\s\S]*?)(?=" (?:completed|failed|was)|<\/summary>|$)/g,
-    (whole, start: string, said: string) => {
-      const command = said.replace(
-        /&(lt|gt|quot|apos|amp);/g,
-        (_, name: keyof typeof ESCAPED) => ESCAPED[name],
-      );
-      return withoutSensitiveWrites(command) === command ? whole : `${start}${SUPPRESSED}`;
-    },
-  );
 }
 
 const MAX_SPLITS = 20;
@@ -240,7 +224,10 @@ export function redactEvent(
 
   switch (event.kind) {
     case 'turn.started':
-      return { event: { ...event, prompt: r(withoutNotedWrites(event.prompt)) }, findings };
+      return {
+        event: { ...event, prompt: r(withoutProgramValues(event.prompt, context.typedBefore)) },
+        findings,
+      };
     case 'turn.ended':
       return {
         event: { ...event, lastMessage: opt(event.lastMessage), error: opt(event.error) },

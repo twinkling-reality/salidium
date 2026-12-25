@@ -389,6 +389,73 @@ describe('cleaning stored history with the current redaction rules', () => {
     expect(text).toContain('added A=[contents suppressed');
   });
 
+  it('cleans commands typed after an exclamation mark, wherever it was stopped', async () => {
+    const id = 'claude-code:typed';
+    const command = (text: string) => `<bash-input>${text}</bash-input>`;
+    const printed = (text: string) =>
+      `<bash-stdout>${text}</bash-stdout><bash-stderr></bash-stderr>`;
+    const prompts = [
+      command(`echo "A=${WRITTEN}" >> .env && cat .env`),
+      printed(`A=${WRITTEN}`),
+      command('git status'),
+      printed('On branch main'),
+      command(`V=${HUNK}; echo "A=$V" >> .env; echo "it is $V"`),
+      printed(`it is ${HUNK}`),
+      'Go on',
+    ];
+    const events = prompts.map((prompt, seq) => ({
+      ...sessionEvents(id, 0)[1],
+      id: `${id}#t${seq}`,
+      turnId: `t${seq}`,
+      prompt,
+      seq,
+    })) as StoredEvent[];
+    const texts = new Set<string>();
+    for (let stopAt = 1; stopAt <= 14; stopAt++) {
+      const path = join(newHome(), 'salidium.db');
+      const old = new SqliteStore(path);
+      old.insertEvents(events);
+      old.upsertSession(blank(id));
+      const registry = new SessionRegistry(old);
+      old.upsertSession(
+        summarizeSession(registry.snapshot(id)?.state as RunState, Date.parse('2026-08-18')),
+      );
+      registry.close();
+      old.close();
+      for (let run = 0; run < 2; run++) {
+        const store = new SqliteStore(path);
+        let slices = 0;
+        const cleaning = clean(store, {
+          sliceMs: -1,
+          pageEvents: 2,
+          yieldToLoop: async () => {
+            slices += 1;
+            if (run === 0 && slices === stopAt) void cleaning.stop();
+          },
+        });
+        cleaning.start();
+        await cleaning.settled();
+        const kept = store.eventsAfter(id, -1, undefined, 100);
+        store.close();
+        if (run === 1)
+          texts.add(kept.map((e) => (e.kind === 'turn.started' ? e.prompt : '')).join('\n'));
+      }
+      expect(left(contents(path).text), `stopped at ${stopAt}`).toEqual([]);
+    }
+    const hidden = '[contents suppressed: sensitive file or credential dump]';
+    expect([...texts]).toEqual([
+      [
+        command(`echo ${hidden} >> .env && cat .env`),
+        printed(hidden),
+        command('git status'),
+        printed('On branch main'),
+        command(`V='${hidden}'; echo ${hidden} >> .env; echo "it is $V"`),
+        printed(`it is ${hidden}`),
+        'Go on',
+      ].join('\n'),
+    ]);
+  });
+
   it('gives each secret of a session a number of its own, also after a stop', async () => {
     const id = 'claude-code:numbers';
     const path = join(newHome(), 'salidium.db');

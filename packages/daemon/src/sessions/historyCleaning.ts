@@ -5,7 +5,9 @@ import {
   REDACTION_VERSION,
   type Redactor,
   redactEvent,
+  typedCommand,
   withoutOwnText,
+  withoutProgramValues,
 } from '@salidium/core';
 import type { CanonicalEvent, SessionSummary, StoredEvent, ToolInput } from '@salidium/protocol';
 import type { Logger } from '../logging/logger.ts';
@@ -75,6 +77,9 @@ const SUMMARY_LINKS = new Set(['id', 'provider', 'providerSessionId', 'cwd', 're
 
 /** So many events are read on for the result of a command before both are written apart. */
 const MAX_HELD_EVENTS = 500;
+
+/** Stands for a typed command among the calls whose result is waited for. */
+const TYPED = '!';
 
 const lostText = (
   event: StoredEvent,
@@ -338,6 +343,8 @@ export class HistoryCleaning {
     // A result can repeat what its command wrote into a sensitive file, and once the command is
     // cleaned nobody can tell. So both are written together, unless they are far apart.
     const waiting = new Set<string>();
+    /** The command that the last request was, where 0.9.0 stored one that was typed after `!`. */
+    let typed: string | undefined;
     let written = { ...record };
     const write = async () => {
       if (rows.length > 0) {
@@ -366,12 +373,18 @@ export class HistoryCleaning {
       );
       if (page.length === 0) break;
       for (const event of page) {
-        const cleaned = this.cleaned(event, session.own, calls, withheld);
+        const cleaned = this.cleaned(event, session.own, calls, withheld, typed);
         withheld.read(cleaned ?? event);
         if (cleaned !== undefined) rows.push({ seq: event.seq, event: cleaned });
         if (event.kind === 'tool.completed' || event.kind === 'tool.failed')
           waiting.delete(event.callId);
         else if (cleaned && lostText(event, cleaned)) waiting.add(event.callId);
+        if (event.kind === 'turn.started') {
+          typed = typedCommand(event.prompt);
+          // What it printed is the next request.
+          if (typed === undefined) waiting.delete(TYPED);
+          else waiting.add(TYPED);
+        }
         record.afterSeq = event.seq;
         record.number = numbers + this.redactor.findingsCount;
         if (this.opts.now() - this.sliceStart > this.opts.sliceMs) break;
@@ -477,6 +490,7 @@ export class HistoryCleaning {
     own: boolean,
     calls: Map<string, ToolInput>,
     withheld: WithheldSteps,
+    typedBefore: string | undefined,
   ): StoredEvent | null | undefined {
     const kept = own ? withoutOwnText(stored) : stored;
     if (!kept) return null;
@@ -484,6 +498,7 @@ export class HistoryCleaning {
       'toolName' in kept && withheld.has(id, kept.toolName, calls.get(id));
     const { event, findings } = redactEvent(kept as CanonicalEvent, this.redactor, {
       isWithheld,
+      typedBefore,
       inputForCall: (id) => calls.get(id),
       commandForCall: (id) => {
         const input = calls.get(id);
@@ -498,7 +513,7 @@ export class HistoryCleaning {
   private cleanedSummary(stored: SessionSummary, own: boolean): SessionSummary {
     const summary = own ? { ...stored, title: OWN_SESSION_TITLE } : stored;
     const clean = (value: unknown): unknown => {
-      if (typeof value === 'string') return this.redactor.redact(value).text;
+      if (typeof value === 'string') return this.redactor.redact(withoutProgramValues(value)).text;
       if (Array.isArray(value)) return value.map(clean);
       if (value === null || typeof value !== 'object') return value;
       return Object.fromEntries(

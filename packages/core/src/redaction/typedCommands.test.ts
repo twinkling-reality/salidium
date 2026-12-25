@@ -1,0 +1,73 @@
+import { describe, expect, it } from 'vitest';
+import { SUPPRESSED } from './sensitivePaths.ts';
+import { recordsSensitiveCommand, typedCommand, withoutProgramValues } from './typedCommands.ts';
+
+const input = (command: string) => `<bash-input>${command}</bash-input>`;
+const printed = (output: string, error = '') =>
+  `<bash-stdout>${output}</bash-stdout><bash-stderr>${error}</bash-stderr>`;
+
+describe('a command typed after an exclamation mark', () => {
+  it('loses what it writes into a sensitive file, also with its signs written out', () => {
+    expect(withoutProgramValues(input('echo "ROUTE=mango" >> .env && npm test'))).toBe(
+      input(`echo ${SUPPRESSED} >> .env && npm test`),
+    );
+    expect(withoutProgramValues(input('echo "ROUTE=mango" &gt;&gt; .env'))).not.toContain('mango');
+    expect(withoutProgramValues('<bash-input>echo "ROUTE=mango" >> .env')).not.toContain('mango');
+    // The start of it in a title.
+    expect(withoutProgramValues('<bash-input>echo "ROUTE=mango"…')).not.toContain('mango');
+  });
+
+  it.each(['git status', 'echo "a &amp; b"', 'npm test 2>&1 | tail -5'])(
+    'stays as it was: %s',
+    (command) => {
+      expect(withoutProgramValues(input(command))).toBe(input(command));
+      expect(withoutProgramValues(printed('mango', 'mango'), command)).toBe(
+        printed('mango', 'mango'),
+      );
+    },
+  );
+
+  it('leaves no output of a sensitive file, and none whose command is not known', () => {
+    for (const before of ['cat .env', undefined])
+      expect(withoutProgramValues(printed('ROUTE=mango', 'mango'), before)).toBe(
+        printed(SUPPRESSED, SUPPRESSED),
+      );
+    expect(withoutProgramValues(printed(''), undefined)).toBe(printed(''));
+  });
+
+  it('leaves no value in an output that repeats it', () => {
+    const command = 'V=mango12345; echo "ROUTE=$V" >> .env; echo "it is $V"; npm test';
+    expect(withoutProgramValues(printed('it is mango12345\n3 passed'), command)).toBe(
+      printed(`it is ${SUPPRESSED}\n3 passed`),
+    );
+  });
+
+  it('is told from a request that quotes one', () => {
+    const request = `${printed('mango')}\nWhy does it print this?`;
+    expect(withoutProgramValues(request)).toBe(request);
+    expect(typedCommand(`${input('cat .env')} is what I typed`)).toBeUndefined();
+    expect(typedCommand(input('cat a &gt; b'))).toBe('cat a > b');
+  });
+
+  it('is found in the original line of a record', () => {
+    const line = (content: unknown) =>
+      JSON.stringify({ type: 'user', message: { role: 'user', content } });
+    const typed = line(input('cat .env'));
+    expect(recordsSensitiveCommand(line(input('echo "ROUTE=mango" > .env')))).toBe(true);
+    expect(recordsSensitiveCommand(line(printed('ROUTE=mango')), typed)).toBe(true);
+    expect(recordsSensitiveCommand(line(printed('ROUTE=mango')))).toBe(true);
+    expect(recordsSensitiveCommand(line(printed('clean')), line(input('git status')))).toBe(false);
+    expect(
+      recordsSensitiveCommand(
+        line([
+          {
+            type: 'text',
+            text: '<summary>Background command "echo ROUTE=mango &gt; .env" completed</summary>',
+          },
+        ]),
+      ),
+    ).toBe(true);
+    expect(recordsSensitiveCommand(line('cat .env and <bash-input>'))).toBe(false);
+    expect(recordsSensitiveCommand('<bash-input> not a record')).toBe(false);
+  });
+});

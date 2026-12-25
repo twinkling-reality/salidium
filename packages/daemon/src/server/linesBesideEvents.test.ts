@@ -6,7 +6,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { type DaemonHandle, startDaemon } from '../daemon.ts';
 
 /*
- * What a record of Claude Code holds beside its events: the lines that a command changed.
+ * What a record of Claude Code holds beside its events: the lines that a command changed, and what a
+ * person typed after `!`, with its output.
  */
 const NATIVE = '0d0b7a52-2222-4222-8333-944455566677';
 const ID = `claude-code:${NATIVE}`;
@@ -33,6 +34,11 @@ const record = (fields: object) => {
 };
 const says = (content: unknown, more: object = {}) =>
   record({ type: 'user', message: { role: 'user', content }, ...more });
+const typed = (command: string, output: string) => [
+  says(`<bash-input>${command}</bash-input>`),
+  says(`<bash-stdout>${output}</bash-stdout><bash-stderr></bash-stderr>`),
+];
+
 /** A command with the lines that it changed. */
 function changes(id: string, filePath: string): string[] {
   const content = [{ type: 'tool_use', id, name: 'Bash', input: { command: './scripts/fill.sh' } }];
@@ -59,6 +65,11 @@ const LINES = [
   says('Set it up', { promptId: 'p1' }),
   ...changes('secret', '/work/shop/.env.staging'),
   ...changes('plain', '/work/shop/notes.md'),
+  ...typed(`echo "SITE=${VALUE}" >> .env && cat .env`, `SITE=${VALUE}`),
+  ...typed('git status', `On branch ${VALUE}`),
+  // Another record is in between, so nobody can say which command printed it.
+  says('<local-command-stdout>x</local-command-stdout>'),
+  says(`<bash-stdout>SITE=${VALUE}</bash-stdout><bash-stderr></bash-stderr>`),
 ];
 
 beforeAll(async () => {
@@ -108,6 +119,11 @@ describe('the original line', () => {
     const shown = await originalLines();
     const withheld = { raw: null, reason: expect.stringMatching(/^suppressed/) };
     expect(shown.get(2), 'the lines that a command changed').toMatchObject(withheld);
+    expect(shown.get(5), 'a typed command').toMatchObject(withheld);
+    expect(shown.get(6), 'what it printed').toMatchObject(withheld);
+    expect(shown.get(10), 'an output of an unknown command').toMatchObject(withheld);
     expect(JSON.stringify(shown.get(4))).toContain(VALUE);
+    expect(JSON.stringify(shown.get(7))).toContain('git status');
+    expect(JSON.stringify(shown.get(8))).toContain(`On branch ${VALUE}`);
   }, 30_000);
 });

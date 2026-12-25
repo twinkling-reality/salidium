@@ -9,6 +9,7 @@ import {
   isSensitivePath,
   isSensitiveUri,
   patchesSensitiveFile,
+  recordsSensitiveCommand,
   redactEvent,
   SUPPRESSED,
 } from '@salidium/core';
@@ -130,6 +131,12 @@ export class RawRecords {
       return without(CHANGED);
     if (!expectedHash && !ref.recordId)
       return without('raw record identity unavailable; re-ingest this session');
+    // What a person typed after `!` stands in the line before what it printed.
+    const before =
+      line.includes('<bash-std') && ref.line > 0
+        ? await readLine(path, ref.line - 1, MAX_INGEST_PAYLOAD_BYTES)
+        : undefined;
+    if (recordsSensitiveCommand(line, before?.line)) return without(WITHHELD);
     if (this.isWithheld(event, line)) return without(WITHHELD);
     return {
       event,
