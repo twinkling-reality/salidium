@@ -188,7 +188,10 @@ function readIssues(known: Kept, issues: readonly Issue[]): void {
 
 /** The issue of a failure waits for the pass that answers it. */
 export function awaitAnswer({ gone, unanswered }: Kept, id: string, issue: Issue): void {
-  unanswered.set(id, [...(unanswered.get(id) ?? []), issue]);
+  const issues = unanswered.get(id);
+  if (issues) issues.push(issue);
+  else unanswered.set(id, [issue]);
+  // Under this name a failure stands again, and `failures` tells when it is answered.
   gone.delete(id);
 }
 

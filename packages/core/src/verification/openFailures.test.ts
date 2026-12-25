@@ -259,13 +259,13 @@ it('the newest run is that of the latest moment, however late or how often it wa
     const { unseen, subsetPass } = judgeSession(state);
     return [unseen?.id, subsetPass?.id];
   };
-  record('first', 10, 'pass');
+  record('first', 15, 'pass');
   record('last', 30, 'unknown');
   record('late', 20, 'unknown');
-  record('earlier', 15, 'pass');
-  expect(newest()).toEqual(['last', 'earlier']);
+  record('earlier', 10, 'pass');
+  expect(newest()).toEqual(['last', 'first']);
   state.verifications = state.verifications.filter(({ id }) => id !== 'last');
-  expect(newest()).toEqual(['late', 'earlier']);
+  expect(newest()).toEqual(['late', 'first']);
   record('last', 30, 'pass');
   expect(newest()).toEqual([undefined, 'last']);
 });
@@ -296,16 +296,19 @@ describe('the failures in the state', () => {
   it('name the pass that answered them, also when it was read before them or after a restart', () => {
     const { read, run, restart, answeredAt } = newSession();
     read(run('tests', 'npx vitest run', 1));
+    read(run('again', 'npx vitest run', 1));
     // Either of the two may be the one that failed.
     read(run('both', 'npm run lint && npx vitest run', 1));
     read(run('types', 'npx tsc -b', 0));
-    expect(answeredAt()).toEqual({ tests: undefined, both: undefined });
+    const open = { tests: undefined, again: undefined, both: undefined };
+    expect(answeredAt()).toEqual(open);
 
     restart();
     read(run('lint', 'npm run lint', 0));
-    expect(answeredAt()).toEqual({ tests: undefined, both: undefined });
-    const passed = read(run('tests again', 'npx vitest run', 0));
-    expect(answeredAt()).toEqual({ tests: passed, both: passed });
+    expect(answeredAt()).toEqual(open);
+    const passed = read(run('repaired', 'npx vitest run', 0));
+    const answered = { tests: passed, again: passed, both: passed };
+    expect(answeredAt()).toEqual(answered);
 
     // It ended before the pass and is read after it.
     const [called, done] = run('late', 'npx vitest run', 1);
@@ -313,7 +316,7 @@ describe('the failures in the state', () => {
       called as StoredEvent,
       { ...done, ts: '2026-08-16T10:30:12.000Z' } as StoredEvent,
     ]);
-    expect(answeredAt()).toEqual({ tests: passed, both: passed, late: seen });
+    expect(answeredAt()).toEqual({ ...answered, late: seen });
   });
 
   it('wait for nothing more when a better record of the command no longer names them', () => {
@@ -333,37 +336,40 @@ describe('the failures in the state', () => {
 /** A command and whether it fails. One that fails and holds several checks does not say which of them. */
 type Step = readonly [command: string, fails: boolean];
 
-const SESSIONS: Record<string, { runs: number; step: (n: number) => Step }> = {
-  'a day of work, a few whole checks and many of single files and packages': {
-    runs: 2_000,
-    step(n) {
-      const next = numbers(n);
-      const file = `src/f${next(20)}.test.ts`;
-      const commands = [
-        `npx vitest run ${file}`,
-        `npx vitest run ${file} --reporter=dot`,
-        `npx eslint ${file}`,
-        `cd packages/p${next(5)} && npx vitest run`,
-        `cd packages/p${next(5)} && npx tsc --noEmit`,
-        `npm run test:s${next(5)}`,
-        'npx vitest run',
-        'npx tsc -b',
-      ];
-      return [commands[next(commands.length)] ?? '', next(3) === 0];
-    },
+const SESSIONS: Record<string, (n: number) => Step> = {
+  'a day of work, a few whole checks and many of single files and packages'(n) {
+    const next = numbers(n);
+    const file = `src/f${next(20)}.test.ts`;
+    const commands = [
+      `npx vitest run ${file}`,
+      `npx vitest run ${file} --reporter=dot`,
+      `npx eslint ${file}`,
+      `cd packages/p${next(5)} && npx vitest run`,
+      `cd packages/p${next(5)} && npx tsc --noEmit`,
+      `npm run test:s${next(5)}`,
+      'npx vitest run',
+      'npx tsc -b',
+    ];
+    return [commands[next(commands.length)] ?? '', next(3) === 0];
   },
-  'one check that never passes, beside one that always does': {
-    runs: 2_000,
-    step: (n) => (n % 2 ? ['npm run test:e2e', true] : ['npx tsc -b', false]),
-  },
-  'the same line of three checks that fails each time, while two of them pass alone': {
-    runs: 2_000,
-    step: (n) =>
-      n % 2
-        ? ['npm run lint && npm run typecheck && npm test', true]
-        : [n % 4 ? 'npm run lint' : 'npm run typecheck', false],
-  },
+  'files that fail one after the other, while the types pass each time': (n) =>
+    n % 2 ? [`npx vitest run src/f${n}.test.ts`, true] : ['npx tsc -b', false],
+  'files that fail one after the other, each repaired some runs later': (n) =>
+    n % 2
+      ? [`npx vitest run src/f${n}.test.ts`, true]
+      : [`npx vitest run src/f${n - 9}.test.ts`, false],
+  'one check that never passes, beside one that always does': (n) =>
+    n % 2 ? ['npm run test:e2e', true] : ['npx tsc -b', false],
+  'the same line of three checks that fails each time, while two of them pass alone': (n) =>
+    n % 2
+      ? ['npm run lint && npm run typecheck && npm test', true]
+      : [n % 4 ? 'npm run lint' : 'npm run typecheck', false],
+  'a line for each file that fails each time, while half of it passes alone': (n) =>
+    n % 2 ? [`npx tsc -b && npx vitest run src/f${n}.test.ts`, true] : ['npx tsc -b', false],
 };
+
+/** Twice as many still name fewer checks than sameCheck.ts keeps read, so both are read alike. */
+const RUNS = 1_000;
 
 function runsBy(step: (n: number) => Step, length: number): Verification[] {
   return Array.from({ length }, (_, n) => {
@@ -394,9 +400,9 @@ function costOf(runs: readonly Verification[]): number {
 describe('twice the runs take about twice as long', () => {
   it.each(Object.entries(SESSIONS))(
     'in %s',
-    (_, { runs, step }) => {
-      const long = runsBy(step, 2 * runs);
-      const half = long.slice(0, runs);
+    (_, step) => {
+      const long = runsBy(step, 2 * RUNS);
+      const half = long.slice(0, RUNS);
       let [once, twice] = [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY];
       // A busy computer can only slow a round down, so the least of them counts. The short session is
       // read two times in each, because what takes longer is slowed down more often.

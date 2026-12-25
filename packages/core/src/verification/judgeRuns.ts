@@ -192,40 +192,18 @@ function isAgain(run: JudgedRun, newer: JudgedRun): boolean {
   return newer.command !== undefined && newer.command === run.command && repeats(newer, run);
 }
 
-/** A run, and when it was taken in: of two at the same moment the first one counts as the newer. */
-interface Taken<T> {
-  run: T;
-  nr: number;
-}
-
-const byAge = <T extends JudgedRun>(a: Taken<T>, b: Taken<T>) =>
-  compareRuns(a.run, b.run) || b.nr - a.nr;
-const newestFirst = <T extends JudgedRun>(a: Taken<T>, b: Taken<T>) => byAge(b, a);
-
 /**
  * The passes or the failures of one check in one place, the oldest first. The newest speaks for all:
  * what an older pass answers it answers too, and what answers or repeats it does so for the older.
  */
 interface Check<T> {
-  runs: Array<Taken<T>>;
+  runs: T[];
   /** The newest failure, while it is open. */
-  open?: Taken<T>;
+  open?: T;
   /** Or the open check of which a newer failure is this one again. */
   again?: Check<T>;
   /** The failures of which nobody was told yet that a pass answered them. */
-  waiting: Array<Taken<T>>;
-}
-
-const byNewest = <T extends JudgedRun>(a: Check<T>, b: Check<T>) => {
-  const one = a.runs.at(-1);
-  const other = b.runs.at(-1);
-  return one && other ? byAge(one, other) : 0;
-};
-
-/** Whether a check is open with a newer failure that is the one of `older` again. */
-function hides<T extends JudgedRun>({ open }: Check<T>, older: Check<T>): boolean {
-  const failure = older.runs.at(-1);
-  return Boolean(open && failure && byAge(open, failure) > 0 && isAgain(failure.run, open.run));
+  waiting: T[];
 }
 
 /** Runs that agree in it are the same check in one place: `repeats` looks at no more. */
@@ -236,6 +214,8 @@ function keyOf({ command, check, folder, method, scope, runner, others }: Judged
   const key = [name, String(folder), method, scope, runner].join('\0');
   return others ? [key, command, JSON.stringify(others)].join('\0') : key;
 }
+
+type Compare<T> = (a: T, b: T) => number;
 
 /** How many at the start of a list, which is in order, come before something. */
 function countBefore<T>(list: readonly T[], isBefore: (item: T) => boolean): number {
@@ -253,7 +233,7 @@ function countBefore<T>(list: readonly T[], isBefore: (item: T) => boolean): num
 }
 
 /** Puts something into a list that is in order, once, before what is equal to it. */
-export function insert<T>(list: T[], item: T, compare: (a: T, b: T) => number): void {
+export function insert<T>(list: T[], item: T, compare: Compare<T>): void {
   const at = countBefore(list, (one) => compare(one, item) < 0);
   if (list[at] !== item) list.splice(at, 0, item);
 }
@@ -263,33 +243,50 @@ function takeOut<T>(list: T[], item: T): void {
   if (at >= 0) list.splice(at, 1);
 }
 
+type Name = string | null | undefined;
+type Lists<T> = Map<Name, Array<Check<T>>>;
+
 /**
  * Checks by what can be compared with them, each list in the order of the newest runs. A long
  * session has hundreds of them, it is judged after every event, and comparing all with all would
  * hold everything else up.
  */
 class Checks<T extends JudgedRun> {
+  readonly #byAge: Compare<T>;
   readonly #byKey = new Map<string, Check<T>>();
   /** Parts by what they run. */
-  readonly #parts = new Map<string, Array<Check<T>>>();
+  readonly #parts: Lists<T> = new Map();
   /** Full checks by their family, and with the parts among them. */
-  readonly #full = new Map<string | null, Array<Check<T>>>();
-  readonly #all = new Map<string | null, Array<Check<T>>>();
-  /** Failures that may be those of one step or another, by their command. */
-  readonly #unclear = new Map<string | undefined, Array<Check<T>>>();
+  readonly #full: Lists<T> = new Map();
+  readonly #all: Lists<T> = new Map();
+  /** Failures that may be another step's, by their command. */
+  readonly #byCommand: Lists<T> = new Map();
+
+  constructor(byAge: Compare<T>) {
+    this.#byAge = byAge;
+  }
+
+  readonly byNewest: Compare<Check<T>> = (a, b) => {
+    const [one, other] = [a.runs.at(-1), b.runs.at(-1)];
+    return one && other ? this.#byAge(one, other) : 0;
+  };
 
   /** Puts a run to its check. Gives the check when that is its newest run now. */
-  add(taken: Taken<T>): Check<T> | undefined {
-    const key = keyOf(taken.run);
+  add(run: T): Check<T> | undefined {
+    const key = keyOf(run);
     const known = this.#byKey.get(key);
-    const check = known ?? { runs: [taken], waiting: [] };
-    if (known) insert(known.runs, taken, byAge);
-    else this.#byKey.set(key, check);
-    if (isFailure(taken.run)) insert(check.waiting, taken, byAge);
-    if (check.runs.at(-1) !== taken) return undefined;
-    for (const list of this.#listsOf(taken.run)) {
-      if (known) takeOut(list, check);
-      insert(list, check, byNewest);
+    // Most lists stay this short, and one that begins empty gets room for many.
+    const check = known ?? { runs: [run], waiting: isFailure(run) ? [run] : [] };
+    if (known) {
+      insert(known.runs, run, this.#byAge);
+      if (isFailure(run)) insert(known.waiting, run, this.#byAge);
+    } else this.#byKey.set(key, check);
+    if (check.runs.at(-1) !== run) return undefined;
+    for (const [lists, name] of this.#placesOf(run)) {
+      const list = lists.get(name);
+      if (known && list) takeOut(list, check);
+      if (list) insert(list, check, this.byNewest);
+      else lists.set(name, [check]);
     }
     return check;
   }
@@ -298,42 +295,34 @@ class Checks<T extends JudgedRun> {
   remove(run: T): Check<T> | undefined {
     const key = keyOf(run);
     const check = this.#byKey.get(key);
-    const taken = check?.runs.findLast((one) => one.run === run);
-    if (!check || !taken) return undefined;
-    const isNewest = check.runs.at(-1) === taken;
-    takeOut(check.runs, taken);
-    takeOut(check.waiting, taken);
+    if (!check?.runs.includes(run)) return undefined;
+    const isNewest = check.runs.at(-1) === run;
+    takeOut(check.runs, run);
+    takeOut(check.waiting, run);
     if (!isNewest) return undefined;
-    for (const list of this.#listsOf(run)) {
+    for (const [lists, name] of this.#placesOf(run)) {
+      const list = lists.get(name) ?? [];
       takeOut(list, check);
-      if (check.runs.length > 0) insert(list, check, byNewest);
+      if (check.runs.length > 0) insert(list, check, this.byNewest);
+      else if (list.length === 0) lists.delete(name);
     }
     if (check.runs.length === 0) this.#byKey.delete(key);
     return check;
   }
 
-  /** A failure stands also in the lists of the checks that may have failed instead. */
-  #listsOf(run: T): Array<Array<Check<T>>> {
-    const listAt = <K>(lists: Map<K, Array<Check<T>>>, key: K) => {
-      let list = lists.get(key);
-      if (!list) {
-        list = [];
-        lists.set(key, list);
-      }
-      return list;
-    };
-    const lists = run.others ? [listAt(this.#unclear, run.command)] : [];
+  /** Where a check stands. A failure stands also where the checks do that may have failed instead. */
+  #placesOf(run: T): Array<[Lists<T>, Name]> {
+    const places: Array<[Lists<T>, Name]> = run.others ? [[this.#byCommand, run.command]] : [];
     for (const one of suspects(run)) {
       const family = familyOf(one);
-      lists.push(listAt(this.#all, family));
-      if (one.scope === 'partial') lists.push(listAt(this.#parts, essenceOf(one)));
-      else lists.push(listAt(this.#full, family));
+      places.push([this.#all, family]);
+      places.push(one.scope === 'partial' ? [this.#parts, essenceOf(one)] : [this.#full, family]);
     }
-    return lists;
+    return places;
   }
 
-  unclear(command: string | undefined): ReadonlyArray<Check<T>> {
-    return this.#unclear.get(command) ?? [];
+  ofCommand(command: string | undefined): ReadonlyArray<Check<T>> {
+    return this.#byCommand.get(command) ?? [];
   }
 
   /**
@@ -348,7 +337,7 @@ class Checks<T extends JudgedRun> {
       family === null ? [...byFamily.values()] : [byFamily.get(family), byFamily.get(null)];
     if (isPart) lists.push(this.#parts.get(essenceOf(run)));
     const isBefore = ({ runs }: Check<T>) => {
-      const newest = runs.at(-1)?.run;
+      const newest = runs.at(-1);
       return since !== undefined && newest !== undefined && compareRuns(newest, since) < 0;
     };
     let found: Array<Check<T>> = [];
@@ -367,45 +356,51 @@ class Checks<T extends JudgedRun> {
  */
 export class Failures<T extends JudgedRun> {
   #count = 0;
-  readonly #passed = new Checks<T>();
-  readonly #failed = new Checks<T>();
-  readonly #open: Array<Taken<T>> = [];
+  readonly #numbers = new Map<T, number>();
+  /** The oldest first. Of two at the same moment the one that was taken in first counts as newer. */
+  readonly #byAge: Compare<T> = (a, b) =>
+    compareRuns(a, b) || (this.#numbers.get(b) ?? 0) - (this.#numbers.get(a) ?? 0);
+  readonly #newestFirst: Compare<T> = (a, b) => this.#byAge(b, a);
+  readonly #passed = new Checks<T>(this.#byAge);
+  readonly #failed = new Checks<T>(this.#byAge);
+  /** Failures that may be another step's stand apart: only their own command repeats them. */
+  readonly #unclear = new Checks<T>(this.#byAge);
+  readonly #open: T[] = [];
   #list: T[] | undefined;
 
   /** The newest first, each check once. The same list as long as nothing changes. */
   get open(): T[] {
-    this.#list ??= this.#open.map(({ run }) => run);
+    this.#list ??= this.#open.slice();
     return this.#list;
   }
 
   /** Takes runs in. Gives the failures that the passes among them are the first to answer. */
   add(runs: readonly T[]): T[] {
-    const taken = runs.map((run) => ({ run, nr: this.#count++ }));
+    for (const run of runs) this.#numbers.set(run, this.#count++);
     // Of many at once only the newest of a check has to be looked at, and after all passes.
-    taken.sort(newestFirst);
-    const passes = taken.filter(({ run }) => run.outcome === 'pass');
+    const newestFirst = [...runs].sort(this.#newestFirst);
+    const passes = newestFirst.filter(({ outcome }) => outcome === 'pass');
     const answered = passes.flatMap((pass) => this.#addPass(pass));
-    for (const one of taken) {
-      const failed = isFailure(one.run) && this.#failed.add(one);
+    for (const run of newestFirst) {
+      const failed = isFailure(run) && this.#failuresLike(run).add(run);
       if (failed) this.#lookAt([failed]);
     }
     return answered;
   }
 
-  #addPass(pass: Taken<T>): T[] {
+  #addPass(pass: T): T[] {
     const passed = this.#passed.add(pass);
     if (!passed) return [];
-    const { run } = pass;
     const answered: T[] = [];
     const changed: Array<Check<T>> = [];
     // What failed before the last pass of the same check was held against that one.
-    for (const failed of this.#failed.near(run, passed.runs.at(-2)?.run)) {
-      const { runs, open, again, waiting } = failed;
-      if (!runs[0] || !(open || again || waiting.length > 0)) continue;
-      if (!suspects(runs[0].run).some((one) => closes(run, one))) continue;
+    for (const failed of this.#failuresNear(pass, passed.runs.at(-2))) {
+      const { runs, open, waiting } = failed;
+      if (!runs[0] || (!open && waiting.length === 0)) continue;
+      if (!suspects(runs[0]).some((one) => closes(pass, one))) continue;
       // The oldest first: what answers one of them answers those before it.
-      while (waiting[0] && this.isAnswered(waiting[0].run)) {
-        answered.push(waiting[0].run);
+      while (waiting[0] && this.isAnswered(waiting[0])) {
+        answered.push(waiting[0]);
         waiting.shift();
       }
       changed.push(failed);
@@ -417,21 +412,29 @@ export class Failures<T extends JudgedRun> {
   /** Takes a run out again, because a better record of it came. */
   remove(run: T): void {
     if (isFailure(run)) {
-      const failed = this.#failed.remove(run);
+      const failed = this.#failuresLike(run).remove(run);
       if (failed) this.#lookAt([failed]);
     } else if (run.outcome === 'pass') {
       const passed = this.#passed.remove(run);
-      if (!passed) return;
-      const later = this.#failed.near(run, passed.runs.at(-1)?.run);
+      const later = passed ? this.#failuresNear(run, passed.runs.at(-1)) : [];
       this.#lookAt(later.filter(({ open, again }) => !open && !again));
     }
+    this.#numbers.delete(run);
+  }
+
+  #failuresLike(run: T): Checks<T> {
+    return run.others ? this.#unclear : this.#failed;
+  }
+
+  #failuresNear(run: T, since?: Order): Array<Check<T>> {
+    return this.#failed.near(run, since).concat(this.#unclear.near(run, since));
   }
 
   /** Whether passes answer a failure: every check of its command that may be the one that failed. */
   isAnswered(failure: JudgedRun): boolean {
     return suspects(failure).every((one) =>
       this.#passed.near(one, failure).some(({ runs }) => {
-        const pass = runs.at(-1)?.run;
+        const pass = runs.at(-1);
         return pass !== undefined && closes(pass, one);
       }),
     );
@@ -439,29 +442,28 @@ export class Failures<T extends JudgedRun> {
 
   /** Looks at checks of which a failure or its answer came or went, and at all that hangs on them. */
   #lookAt(changed: Array<Check<T>>): void {
+    const { byNewest } = this.#failed;
     // The newest first, because whether a failure is open depends on the newer ones.
     changed.sort(byNewest);
     for (let check = changed.pop(); check; check = changed.pop()) {
       const before = check.open;
       this.#judge(check);
       const now = check.open;
-      const run = (now ?? before)?.run;
+      const run = now ?? before;
       if (now === before || !run) continue;
       if (before) takeOut(this.#open, before);
-      if (now) insert(this.#open, now, newestFirst);
+      if (now) insert(this.#open, now, this.#newestFirst);
       this.#list = undefined;
-      const lookAlso = (older: Check<T>) => {
-        const isHidden = older.again === check;
-        if ((isHidden || older.open) && hides(check, older) !== isHidden)
-          insert(changed, older, byNewest);
-      };
       // When it only failed again, what it hid stays hidden, and what it did not hide open.
-      const former = before && now && byAge(before, now) < 0 ? before.run : undefined;
-      for (const older of this.#failed.near(run, former))
-        if (!older.runs[0]?.run.others) lookAlso(older);
-      // One that may be another step's is this one only in the same command.
-      for (const older of this.#failed.unclear(before?.run.command)) lookAlso(older);
-      for (const older of this.#failed.unclear(now?.run.command)) lookAlso(older);
+      const former = before && now && this.#byAge(before, now) < 0 ? before : undefined;
+      const older = this.#failed.near(run, former);
+      // The command of a check can be another one each time.
+      for (const one of [before, now]) if (one) older.push(...this.#unclear.ofCommand(one.command));
+      for (const one of older) {
+        const isHidden = one.again === check;
+        if ((isHidden || one.open) && this.#hides(check, one) !== isHidden)
+          insert(changed, one, byNewest);
+      }
     }
   }
 
@@ -470,9 +472,15 @@ export class Failures<T extends JudgedRun> {
     const newest = check.runs.at(-1);
     check.open = undefined;
     check.again = undefined;
-    if (!newest || this.isAnswered(newest.run)) return;
-    check.again = this.#failed.near(newest.run, newest.run).find((newer) => hides(newer, check));
+    if (!newest || this.isAnswered(newest)) return;
+    check.again = this.#failuresNear(newest, newest).find((newer) => this.#hides(newer, check));
     if (!check.again) check.open = newest;
+  }
+
+  /** Whether a check is open with a newer failure that is the one of `older` again. */
+  #hides({ open }: Check<T>, older: Check<T>): boolean {
+    const failure = older.runs.at(-1);
+    return Boolean(open && failure && this.#byAge(open, failure) > 0 && isAgain(failure, open));
   }
 }
 
