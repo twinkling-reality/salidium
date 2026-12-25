@@ -19,6 +19,8 @@ const MOST_SESSIONS = 250;
 const MOST_HITS = 50;
 /** So many are looked into before other work has its turn, as the hooks of an agent that is at work. */
 const AT_ONCE = 5;
+/** Of so many the names are compared before that. */
+const NAMES_AT_ONCE = 500;
 /** A longer text is looked for by its beginning, and the answer names no more than that. */
 const MOST_TYPED = 200;
 /** About so many letters of a text are shown before a hit, and from its beginning on. */
@@ -263,7 +265,11 @@ const placeOf = ({ at, id }: SearchedSession): string => `${at}!${id}`;
 /** The place before the newest one. */
 const BEFORE_ALL = '~';
 
-const otherWork = () => new Promise<void>((resolve) => setImmediate(resolve));
+/** Lets other work have its turn. True when nobody wants the search any more after that. */
+async function isStoppedMeanwhile(signal: AbortSignal | undefined): Promise<boolean> {
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  return signal?.aborted ?? false;
+}
 
 /**
  * Looks for what was typed in all sessions. The first answer compares the names of all of them, which
@@ -277,6 +283,7 @@ export async function findSessions(
   typed: string,
   { after, signal }: { after?: string; signal?: AbortSignal } = {},
 ): Promise<Found | undefined> {
+  if (signal?.aborted) return undefined;
   const line = onOneLine(typed);
   const word = line.slice(0, letterAt(line, MOST_TYPED).index);
   const ways = waysToRead(line);
@@ -304,7 +311,8 @@ export async function findSessions(
     latestSeq >= 0 && !withWords.has(id) && !store.isUnreadable(id);
   /** What is not found by its names, with the words that these do not hold, for each way. */
   const rest: Array<{ session: SearchedSession; missing: Typed[][] }> = [];
-  for (const one of store.sessions()) {
+  for (const [i, one] of store.sessions().entries()) {
+    if (i % NAMES_AT_ONCE === 0 && (await isStoppedMeanwhile(signal))) return undefined;
     let [session, missing] = [one, missingIn(one)];
     // Only now, because the rules take their time and few of all sessions hold a word in their names.
     if (missing.some((words, way) => words.length < (ways[way]?.length ?? 0))) {
@@ -327,8 +335,7 @@ export async function findSessions(
   // only be counted while older ones are listed.
   const now = found.hits.length < MOST_HITS ? rest.slice(0, MOST_SESSIONS) : [];
   for (let i = 0; i < now.length; i += AT_ONCE) {
-    await otherWork();
-    if (signal?.aborted) return undefined;
+    if (await isStoppedMeanwhile(signal)) return undefined;
     const some = now.slice(i, i + AT_ONCE);
     const read = store.words(some.map(({ session }) => session.id));
     const kept = new Map(read.map((one) => [one.id, one] as const));
@@ -342,6 +349,7 @@ export async function findSessions(
       else if (isOnlyAPart(text) || seq < session.latestSeq) found.part += 1;
     }
   }
+  if (await isStoppedMeanwhile(signal)) return undefined;
   const last = now.at(-1)?.session;
   if (now.length < rest.length) found.next = last ? placeOf(last) : BEFORE_ALL;
   return found;
