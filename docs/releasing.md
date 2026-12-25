@@ -27,9 +27,12 @@ The website is separate and neither release workflow deploys it.
    and control while **Preparing token history** is shown, correct eventual usage totals, and no
    missing or duplicate sessions. Interrupt historical usage preparation, restart, and verify that
    it resumes from its durable cursor. Confirm retention, compaction, and optimization remain blocked
-   until preparation finishes and work normally afterward.
+   until preparation finishes and work normally afterward. Repeat the upgrade from the last released
+   version, with a chosen retention limit and the hooks of that version installed: the limit, the
+   sessions, and the settings are the same afterward, and new work arrives. Then open the upgraded
+   copy with the last released version again, because a person who goes back does that.
 7. On macOS, install the exact candidate tarball and exercise `service install`, `status`, `disable`,
-   `enable`, update over a 0.3.0 copied runtime, and `uninstall`. Verify the menu-bar readings and
+   `enable`, update over the copied runtime of the last released version, and `uninstall`. Verify the menu-bar readings and
    actions, a successful deliberate stop that stays stopped, recovery after an unsuccessful exit,
    separately opt-in native alert and recovery notifications, and preservation of the event store,
    queue, settings, and reports. Finish with the candidate service healthy and collection active.
