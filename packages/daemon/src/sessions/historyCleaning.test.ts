@@ -384,6 +384,32 @@ describe('cleaning stored history with the current redaction rules', () => {
     store.close();
   });
 
+  it('waits while the disk is full, and then cleans every session', async () => {
+    const path = oldStore(newHome());
+    const store = new SqliteStore(path);
+    const { db } = store as unknown as { db: DatabaseSync };
+    const rewrite = store.rewriteEvents.bind(store);
+    let refused = 0;
+    store.rewriteEvents = (id, rows, record) => {
+      if (refused < 5) {
+        refused += 1;
+        // SQLite then answers as on a full disk, and no disk has to be filled for it.
+        db.exec('PRAGMA max_page_count = 1');
+        db.exec("INSERT INTO meta VALUES ('no room', zeroblob(10000000))");
+      }
+      db.exec('PRAGMA max_page_count = 1000000');
+      rewrite(id, rows, record);
+    };
+    const cleaning = clean(store, { fullPollMs: 5 });
+    cleaning.start();
+    await cleaning.settled();
+    expect(refused).toBe(5);
+    expect(store.historyCleaning()).toMatchObject({ phase: 'done', failedSessions: 0 });
+    expect(store.historyCleaning()?.failed ?? []).toEqual([]);
+    expect(left(contents(path).text)).toEqual([]);
+    store.close();
+  });
+
   it('tries again at the next start what failed, and nothing else', async () => {
     const store = new SqliteStore(oldStore(newHome()));
     const rewrite = store.rewriteEvents.bind(store);

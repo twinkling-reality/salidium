@@ -1,10 +1,11 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
 import { applyEvent, createInitialState, REDUCER_VERSION, summarizeSession } from '@salidium/core';
 import { EventBuilder } from '@salidium/core/testing';
 import type { SemanticChange, StoredEvent } from '@salidium/protocol';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Logger } from '../logging/logger.ts';
 import type { SalidiumStore } from '../storage/salidiumStore.ts';
 import { createSqliteStore } from '../storage/sqliteStore.ts';
@@ -184,6 +185,34 @@ describe('session history warm-up after a reducer upgrade', () => {
     paused = false;
     await w.settled();
     expect(store.latestCheckpoint('claude-code:held', REDUCER_VERSION)).toBeDefined();
+    store.close();
+  });
+
+  it('waits while the disk is full, and then renews every session', async () => {
+    const store = createSqliteStore(storePath());
+    for (const id of ['a', 'b', 'c']) seedOldSession(store, id, 40);
+    const { db } = store as unknown as { db: DatabaseSync };
+    const save = store.saveReplayedSession?.bind(store);
+    let full = true;
+    store.saveReplayedSession = (...replayed) => {
+      // SQLite then answers as on a full disk, and no disk has to be filled for it.
+      db.exec(`PRAGMA max_page_count = ${full ? 1 : 1_000_000}`);
+      if (full) db.exec("INSERT INTO meta VALUES ('no room', zeroblob(10000000))");
+      save?.(...replayed);
+    };
+    const read = vi.spyOn(store, 'eventsAfter');
+    const w = warmup(store, { fullPollMs: 5 });
+    w.start();
+    await expect.poll(() => w.progress()).toMatchObject({ state: 'paused', updated: 0, total: 3 });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(w.progress()).toMatchObject({ state: 'paused', updated: 0, total: 3 });
+    // The one it stands at is not worked out again for each try, and no other is begun.
+    expect(new Set(read.mock.calls.map(([id]) => id)).size).toBe(1);
+    expect(read.mock.calls.length).toBeLessThan(5);
+
+    full = false;
+    await w.settled();
+    expect(store.countSessionsNeedingReplay?.(REDUCER_VERSION)).toBe(0);
     store.close();
   });
 

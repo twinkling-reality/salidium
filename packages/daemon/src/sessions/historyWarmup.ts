@@ -8,6 +8,8 @@ import {
 import type { ProviderId, SemanticChange } from '@salidium/protocol';
 import type { Logger } from '../logging/logger.ts';
 import type { SalidiumStore, SessionNeedingReplay } from '../storage/salidiumStore.ts';
+import { diskIsFull } from '../storage/writeFailure.ts';
+import { FULL_DISK_POLL_MS, rest } from './rest.ts';
 import { explanationIsCurrent } from './sessionCoordinator.ts';
 
 /** Where the warm-up stands, for status and the operations contract. */
@@ -33,6 +35,8 @@ export interface HistoryWarmupOptions {
   yieldToLoop?: () => Promise<void>;
   /** How long to wait while paused before looking again. */
   pausePollMs?: number;
+  /** How long to wait before a full disk is asked again. */
+  fullPollMs?: number;
   now?: () => number;
   reducerVersion?: string;
 }
@@ -55,7 +59,8 @@ const PAGE = 500;
  * Progress is durable without a separate cursor: a session that has a checkpoint at the current
  * version is done, so after a restart the work continues with what remains. A session the person
  * opens meanwhile is replayed by that open, as before, and then counts as done. One whose replay
- * fails is left to its first open and not retried in this process.
+ * fails is left to its first open and not retried in this process. A full disk is no such failure:
+ * the work waits until there is room.
  */
 export class HistoryWarmup {
   private readonly opts: Required<
@@ -75,6 +80,7 @@ export class HistoryWarmup {
       sliceEvents: 2000,
       sliceMs: 150,
       pausePollMs: 1000,
+      fullPollMs: FULL_DISK_POLL_MS,
       now: Date.now,
       reducerVersion: REDUCER_VERSION,
       ...options,
@@ -124,7 +130,7 @@ export class HistoryWarmup {
     while (!this.stopped) {
       if (this.opts.isPaused()) {
         this.paused = true;
-        await sleep(this.opts.pausePollMs);
+        await this.rest(this.opts.pausePollMs);
         continue;
       }
       this.paused = false;
@@ -157,12 +163,21 @@ export class HistoryWarmup {
   private refreshCounts(): void {
     const { store, reducerVersion } = this.opts;
     this.remaining = store.countSessionsNeedingReplay?.(reducerVersion) ?? 0;
-    this.total = store.replayTotal?.(reducerVersion, this.remaining) ?? this.remaining;
+    try {
+      this.total = store.replayTotal?.(reducerVersion, this.remaining) ?? this.remaining;
+    } catch (error) {
+      if (!diskIsFull(error)) throw error;
+      this.total = Math.max(this.total, this.remaining);
+    }
+  }
+
+  private rest(ms: number): Promise<void> {
+    return rest(ms, this.opts.pausePollMs, () => this.stopped);
   }
 
   /** Replays one session in slices, then stores it unless it went live or the work stopped. */
   private async warm(session: SessionNeedingReplay): Promise<void> {
-    const { store, reducerVersion, sliceEvents, sliceMs, now } = this.opts;
+    const { store, sliceEvents, sliceMs, now } = this.opts;
     const state: RunState = createInitialState({
       sessionId: session.sessionId,
       provider: session.provider as ProviderId,
@@ -199,21 +214,39 @@ export class HistoryWarmup {
       // Checked after every slice: a session someone opened, or work told to stop, is not ours.
       if (this.stopped || this.opts.isPaused() || this.opts.isLive(session.sessionId)) return;
     }
-    // Written in the same turn of the event loop as the final checks, so no event or load can
-    // come between them.
-    if (this.opts.isLive(session.sessionId)) return;
-    if (store.latestSeq(session.sessionId) !== state.latestSeq) return; // grew; next pass redoes it
+    while (!this.save(session, state, changes)) {
+      this.paused = true;
+      await this.rest(this.opts.fullPollMs);
+      if (this.stopped) return;
+    }
+  }
+
+  /**
+   * Stores what was replayed, unless the session is no longer ours. False when the disk is full.
+   * Written in the same turn of the event loop as the checks, so no event or load can come between.
+   */
+  private save(session: SessionNeedingReplay, state: RunState, changes: SemanticChange[]): boolean {
+    const { store, reducerVersion, now } = this.opts;
+    if (this.opts.isLive(session.sessionId)) return true;
+    // Grew; the next pass redoes it.
+    if (store.latestSeq(session.sessionId) !== state.latestSeq) return true;
     if (state.latestSeq < 0) {
       // A row without its events, from a damaged store. Nothing can be written that ends its turn here.
       this.failed.add(session.sessionId);
-      return;
+      return true;
     }
     // The list reads this row, so it has to say what the page of the session says.
     const summary = summarizeSession(state, now());
     summary.explanationStatus = explanationIsCurrent(state.latestSeq, state.explained?.basedOnSeq)
       ? 'generated'
       : store.getSession(session.sessionId)?.explanationStatus;
-    store.saveReplayedSession?.(summary, reducerVersion, state, changes);
+    try {
+      store.saveReplayedSession?.(summary, reducerVersion, state, changes);
+      return true;
+    } catch (error) {
+      if (!diskIsFull(error)) throw error;
+      return false;
+    }
   }
 
   private yieldToLoop(): Promise<void> {
@@ -221,11 +254,4 @@ export class HistoryWarmup {
       ? this.opts.yieldToLoop()
       : new Promise((resolve) => setImmediate(resolve));
   }
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    const timer = setTimeout(resolve, ms);
-    timer.unref?.();
-  });
 }

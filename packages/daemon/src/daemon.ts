@@ -127,6 +127,7 @@ import { DaemonProjectMapService } from './projectMap/service.ts';
 import { createHttpServer, type HttpServerDeps } from './server/httpServer.ts';
 import { HistoryCleaning } from './sessions/historyCleaning.ts';
 import { HistoryWarmup } from './sessions/historyWarmup.ts';
+import { FULL_DISK_POLL_MS } from './sessions/rest.ts';
 import { effectiveCadence } from './sessions/sessionCoordinator.ts';
 import { SessionRegistry } from './sessions/sessionRegistry.ts';
 import { compactionShortage } from './storage/compactionRoom.ts';
@@ -140,7 +141,7 @@ import { inspectStoreLayout, removeStaleStoreCopies } from './storage/optimizeSt
 import type { SalidiumStoreFactory } from './storage/salidiumStore.ts';
 import { createSqliteStore, SCHEMA_VERSION } from './storage/sqliteStore.ts';
 import { tellDamage } from './storage/storeDamage.ts';
-import { type WriteFailure, writeFailure } from './storage/writeFailure.ts';
+import { diskIsFull, type WriteFailure, writeFailure } from './storage/writeFailure.ts';
 
 export interface DaemonHandle {
   config: DaemonConfig;
@@ -483,15 +484,19 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
   };
   /** Rests as long as it works, because nobody waits for it. */
   const tidyStore = async (): Promise<void> => {
-    try {
-      for (;;) {
-        const pauseMs = backgroundWorkIsPaused() ? 1_000 : 40;
-        await new Promise<void>((resolve) => setTimeout(resolve, pauseMs).unref());
-        if (stopped) return;
+    for (let full = false; ; ) {
+      const pauseMs = full ? FULL_DISK_POLL_MS : backgroundWorkIsPaused() ? 1_000 : 40;
+      await new Promise<void>((resolve) => setTimeout(resolve, pauseMs).unref());
+      if (stopped) return;
+      try {
         if (!backgroundWorkIsPaused() && registry.tidy(40)) return;
+        full = false;
+      } catch (err) {
+        full = diskIsFull(err);
+        if (full) continue;
+        log.warn('tidying the store stopped; it goes on at the next start', { err: String(err) });
+        return;
       }
-    } catch (err) {
-      log.warn('tidying the store stopped; it goes on at the next start', { err: String(err) });
     }
   };
   let lastRecordedAt = Date.now();

@@ -18,3 +18,7 @@ export function writeFailure(error: unknown): WriteFailure | undefined {
     ? { reason: 'refused', message: error.message }
     : undefined;
 }
+
+export function diskIsFull(error: unknown): boolean {
+  return writeFailure(error)?.reason === 'disk-full';
+}

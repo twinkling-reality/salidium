@@ -14,6 +14,8 @@ import type {
   SalidiumStore,
   SessionToClean,
 } from '../storage/salidiumStore.ts';
+import { diskIsFull } from '../storage/writeFailure.ts';
+import { FULL_DISK_POLL_MS, rest } from './rest.ts';
 import { PRINTS_A_SECRET, WithheldSteps } from './withheldSteps.ts';
 
 export interface HistoryCleaningOptions {
@@ -35,6 +37,8 @@ export interface HistoryCleaningOptions {
   pageEvents?: number;
   yieldToLoop?: () => Promise<void>;
   pausePollMs?: number;
+  /** How long to wait before a full disk is asked again. */
+  fullPollMs?: number;
   now?: () => number;
   redactionVersion?: string;
 }
@@ -92,6 +96,7 @@ export class HistoryCleaning {
       sliceMs: 40,
       pageEvents: 200,
       pausePollMs: 1000,
+      fullPollMs: FULL_DISK_POLL_MS,
       now: Date.now,
       redactionVersion: REDACTION_VERSION,
       ...options,
@@ -181,10 +186,15 @@ export class HistoryCleaning {
     if (!whole) {
       while (!this.opts.isQuiet() || this.opts.isPaused()) {
         if (this.stopped) return;
-        await sleep(this.opts.pausePollMs);
+        await this.rest(this.opts.pausePollMs);
       }
       const rebuilt = await this.whenFree(() => {
-        whole = store.rebuildPages(MAX_REBUILD_BYTES);
+        try {
+          whole = store.rebuildPages(MAX_REBUILD_BYTES);
+        } catch (error) {
+          // Something else took the room meanwhile. Another try would hold the daemon as long again.
+          if (!diskIsFull(error)) throw error;
+        }
       });
       if (!rebuilt || !(await this.emptyLog(store))) return;
     }
@@ -244,7 +254,7 @@ export class HistoryCleaning {
   private async emptyLog(store: CleaningStore): Promise<boolean> {
     while (!store.truncateLog()) {
       if (this.stopped) return false;
-      await sleep(this.opts.pausePollMs);
+      await this.rest(this.opts.pausePollMs);
     }
     return true;
   }
@@ -307,7 +317,7 @@ export class HistoryCleaning {
     if (changed) {
       while (!this.opts.release(sessionId)) {
         if (this.stopped) return undefined;
-        await sleep(this.opts.pausePollMs);
+        await this.rest(this.opts.pausePollMs);
       }
       record.changedSessions += 1;
       this.opts.onChanged?.(sessionId);
@@ -404,19 +414,24 @@ export class HistoryCleaning {
     return clean(summary) as SessionSummary;
   }
 
-  /** Runs a write, again while another process holds the store. False when stopped. */
+  /** Runs a write, again while another process holds the store or the disk is full. False when stopped. */
   private async whenFree(write: () => void): Promise<boolean> {
     while (!this.stopped) {
       try {
         write();
         return true;
       } catch (error) {
-        if (!isBusy(error)) throw error;
-        await sleep(this.opts.pausePollMs);
+        if (diskIsFull(error)) await this.rest(this.opts.fullPollMs);
+        else if (isBusy(error)) await this.rest(this.opts.pausePollMs);
+        else throw error;
         this.sliceStart = this.opts.now();
       }
     }
     return false;
+  }
+
+  private rest(ms: number): Promise<void> {
+    return rest(ms, this.opts.pausePollMs, () => this.stopped);
   }
 
   /** Lets other work run when the slice is used up, and waits out a pause. False when stopped. */
@@ -426,7 +441,7 @@ export class HistoryCleaning {
       this.sliceStart = this.opts.now();
     }
     while (!this.stopped && this.opts.isPaused()) {
-      await sleep(this.opts.pausePollMs);
+      await this.rest(this.opts.pausePollMs);
       this.sliceStart = this.opts.now();
     }
     return !this.stopped;
@@ -457,10 +472,4 @@ function withoutPlace(record: HistoryCleaningRecord): HistoryCleaningRecord {
 
 function isBusy(error: unknown): boolean {
   return /database is locked|SQLITE_BUSY/i.test(String(error));
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms).unref?.();
-  });
 }
