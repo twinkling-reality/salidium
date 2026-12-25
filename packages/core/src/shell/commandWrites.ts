@@ -618,6 +618,9 @@ class Reading {
   readonly #scripts = new Map<string, string>();
   readonly #variables: Variables = new Map();
   #here: string | null | undefined;
+  /** Where it stood before the last `cd`, and before each `pushd`. */
+  #before: string | null | undefined = null;
+  readonly #left: Array<string | null | undefined> = [];
   readonly #strayed: Strayed;
   /** A `cd` before may have failed. What waits for it with `&&` runs only when it did not. */
   #isUnsure = false;
@@ -901,13 +904,19 @@ class Reading {
     if (options.includes('--dry-run')) return;
     switch (program) {
       case 'cd':
-      case 'pushd': {
+      case 'pushd':
+      case 'popd': {
         const went = depth > 0 ? 'open' : this.#strayed.get(this.#place);
         if (went === 'no') return;
+        const here = this.#here;
         const [target = '~', another] =
           plainArgs.length > 0 ? (this.#values(plainArgs[0]) ?? [LOST]) : [];
+        if (program === 'popd') this.#here = this.#left.length > 0 ? this.#left.pop() : null;
+        else if (target === '-') this.#here = this.#before;
         // A loop goes to each of them.
-        this.#here = target === LOST || another ? null : this.#folder(plain(target));
+        else this.#here = target === LOST || another ? null : this.#folder(plain(target));
+        if (program === 'pushd') this.#left.push(here);
+        this.#before = here;
         this.#isUnsure = went === 'open';
         return;
       }

@@ -42,6 +42,8 @@ describe('files a command changes, read from its words', () => {
     ['git restore --staged a.js; git checkout -b topic', []],
     ['cd packages/api && echo a > b.js', ['packages/api/b.js']],
     ['(cd web && echo a > a.js); echo b > b.js', ['web/a.js', 'b.js']],
+    ['cd web && ls; cd - && rm a.js; cd web; echo b > b.js', ['a.js', 'web/b.js']],
+    ['pushd web && rm a.js; popd; rm b.js', ['web/a.js', 'b.js']],
     ['F="my file.js"; rm "$F"', ['my file.js']],
     ['echo a > "$HOME/notes.md"', ['/Users/ada/notes.md']],
     ['F=src/a.js; sed -i s/a/b/ "$F"', ['src/a.js']],
@@ -88,6 +90,7 @@ describe('files a command changes, read from its words', () => {
     ["grep -rl a src | xargs sed -i 's/a/b/'", ['xargs sed -i']],
     ['echo a > "$1/a.js"', ['a redirection']],
     ['cd "$X" && echo a > a.js', ['a redirection']],
+    ['cd - && rm a.js', ['rm']],
     ["python3 - <<'EOF'\nimport sys\nopen(sys.argv[1], 'w').write('x')\nEOF", ['a python script']],
   ])('says that %s writes files it does not name', (command, expected) => {
     expect(files(command)).toEqual([]);
