@@ -223,6 +223,12 @@ describe('what the judges of today say', () => {
     expect(asks(questions.slice(0, 1))?.more).toBeUndefined();
   });
 
+  it('shows what was kept of an output, without the mark that the rest is missing', () => {
+    const { page } = checks(['cat .env && npx vitest run', `${SUPPRESSED}\n${FAILED}`, 1]);
+    expect(page.facts.runs[0]?.printed).toEqual({ text: FAILED, more: true, withheld: true });
+    expect(JSON.stringify(page)).not.toContain(SUPPRESSED);
+  });
+
   it('never shows the mark of an output that was not kept', () => {
     const unread = checks(['cat .env && npm test | tail -5', SUPPRESSED]);
     expect(unread.page.facts.runs).toMatchObject([{ end: 'unknown', why: 'withheld' }]);
@@ -253,6 +259,58 @@ describe('what the judges of today say', () => {
     // The state keeps the last words only. That is why the ends come from the events.
     const { turns } = pageOf(state, JUST_NOW, NOTHING_TOLD);
     expect(turns[0]?.answer?.text).toBe('The tests have ended: all pass.');
+  });
+});
+
+describe('a check that did not run', () => {
+  const calls = (b: EventBuilder) => [
+    b.edit('e1', '/repo/app/a.ts', 1, 1),
+    b.command('c0', 'ls', '', { exitCode: 0 }),
+    b.toolCalled('c1', 'Bash', { kind: 'command', command: 'npx vitest run' }, 'Run the tests'),
+  ];
+  const refused = (cause: 'rejected' | 'denied') =>
+    sessionFrom(
+      doing((b) => [
+        ...calls(b),
+        b.raw({
+          id: 'f1',
+          kind: 'tool.failed',
+          callId: 'c1',
+          toolName: 'Bash',
+          errorExcerpt: 'No',
+          cause,
+          interrupted: false,
+          turnId: 'p1',
+        }),
+      ]),
+    );
+
+  it.each(['rejected', 'denied'] as const)('did not start when it was %s', (cause) => {
+    const session = refused(cause);
+    expect(session.page.facts).toMatchObject({ known: 'refused', runs: [], started: [] });
+    expect(say.none(session.page.facts)).toBe('A check was not permitted. None has run.');
+    expect(session.row.started).toBeUndefined();
+    expect(say.fact(session.row, LATER)).toBe('A check was not permitted. None has run.');
+  });
+
+  it('waits when it needs a permission', () => {
+    const { page, row } = sessionFrom(
+      (b) => [b.turnStarted('Do it'), ...calls(b), b.permission('Bash', 'Run the tests')],
+      {},
+      JUST_NOW,
+    );
+    expect(page).toMatchObject({ state: 'waits', facts: { known: 'waits', started: [] } });
+    expect(say.fact(row, LATER)).toBe('A check is waiting for your permission. None has run yet.');
+  });
+
+  it('is not named when one ran', () => {
+    const { page } = sessionFrom((b) => [
+      b.turnStarted('Do it'),
+      b.command('c9', 'npm run lint', '', { exitCode: 0 }),
+      ...calls(b),
+      b.permission('Bash', 'Run the tests'),
+    ]);
+    expect(page.facts).toMatchObject({ known: 'runs', runs: [{ step: 'c9' }] });
   });
 });
 
@@ -314,6 +372,164 @@ describe('the last run of each check', () => {
       { end: 'passed', step: 'c1', again: { times: 2, why: 'timeout' } },
     ]);
     expect(row.run).toMatchObject({ end: 'passed', counts: { passed: 11 } });
+  });
+
+  it('keeps a known result when a later try broke off after it had printed numbers', () => {
+    const { page, row } = sessionFrom(
+      doing((b) => [
+        b.command('c1', 'npx vitest run', FAILED, { exitCode: 1 }),
+        b.edit('e1', '/repo/app/src/a.ts', 1, 1),
+        began(b, 'c2', 'npx vitest run'),
+        b.toolCompleted('c2', 'Bash', result({ timedOut: true, outputExcerpt: PASSED })),
+      ]),
+    );
+    expect(page.facts.runs).toMatchObject([
+      { end: 'failed', step: 'c1', again: { times: 1, why: 'timeout' } },
+    ]);
+    expect(rowGroup(row, page.last, Date.parse(LATER))).toBe('red');
+    expect(say.fact(row, LATER)).toBe('9\u00a0passed, 2\u00a0failed. A later run has no result.');
+    // Alone it has its numbers, and the reason why they may not be all.
+    const [alone] = pageFrom(
+      doing((b) => [
+        began(b, 'c2', 'npx vitest run'),
+        b.toolCompleted('c2', 'Bash', result({ timedOut: true, outputExcerpt: PASSED })),
+      ]),
+    ).facts.runs;
+    expect(alone).toMatchObject({ end: 'unknown', counts: { passed: 11 }, why: 'timeout' });
+  });
+
+  it('puts a file that changed before a try without a result behind the last finished run', () => {
+    const session = sessionFrom(
+      doing((b) => [
+        b.command('c1', 'npx vitest run', PASSED, { exitCode: 0 }),
+        b.edit('e1', '/repo/app/src/cart.ts', 1, 1),
+        began(b, 'c2', 'npx vitest run'),
+        b.toolCompleted('c2', 'Bash', result({ timedOut: true })),
+      ]),
+    );
+    expect(groupOf(session)).toBe('behindRun');
+    expect(say.fact(session.row, LATER)).toBe('11\u00a0passed. A later run has no result.');
+    expect(say.changedAfter(session.row)).toBe(
+      'cart.ts changed after the last completed vitest run',
+    );
+  });
+
+  it('takes a larger run without a result for no other try of a smaller one', () => {
+    const { runs } = pageFrom(
+      doing((b) => [
+        b.command('c1', 'npx vitest run src/a.test.ts', FAILED, { exitCode: 1 }),
+        began(b, 'c2', 'npx vitest run'),
+        b.toolCompleted('c2', 'Bash', result({ timedOut: true })),
+      ]),
+    ).facts;
+    expect(runs).toMatchObject([
+      { end: 'failed', step: 'c1' },
+      { end: 'unknown', step: 'c2', why: 'timeout' },
+    ]);
+    expect(runs[0]?.again).toBeUndefined();
+  });
+
+  it('settles a failed command of several checks when each of them ran again', () => {
+    const both = 'npm run lint && npm test';
+    const failed: [string, string, number] = [both, 'assertion failed: total is 3', 1];
+    const runsOf = (...later: Array<[string, string?, number?]>) =>
+      checks(failed, ...later).page.facts.runs.map(({ command, end }) => [command, end]);
+    expect(runsOf(['npm run lint'])).toEqual([
+      [both, 'failed'],
+      ['npm run lint', 'passed'],
+    ]);
+    expect(groupOf(checks(failed, ['npm run lint']))).toBe('red');
+    expect(runsOf(['npm run lint'], ['npm test', PASSED])).toEqual([
+      ['npm test', 'passed'],
+      ['npm run lint', 'passed'],
+    ]);
+    expect(runsOf([both, PASSED])).toEqual([
+      ['npm test', 'passed'],
+      ['npm run lint', 'passed'],
+    ]);
+    // The same command that failed in the same way stands once.
+    expect(checks(failed, failed).page.facts.runs).toMatchObject([{ step: 'c2', command: both }]);
+  });
+
+  it('does not blame a check when a step behind it may have failed', () => {
+    const { page, row } = checks([
+      'npx tsc --noEmit && git push',
+      ' ! [rejected]  main -> main',
+      1,
+    ]);
+    const [run] = page.facts.runs;
+    expect(run).toMatchObject({ end: 'failed', among: [], amongStep: true });
+    expect(run && say.among(run)).toBe(
+      'The command failed. The record does not show whether tsc --noEmit or another step of it failed.',
+    );
+    expect(rowGroup(row, page.last, Date.parse(LATER))).toBe('day');
+    // What stands before a check that passed has passed.
+    const after = checks(['npx vitest run && npm run lint', PASSED, 1]).page.facts.runs;
+    expect(after.map(({ check, end, among }) => [check, end, among])).toEqual([
+      ['npm run lint', 'failed', undefined],
+      ['vitest run', 'passed', undefined],
+    ]);
+  });
+
+  it.each([
+    ['npx vitest run', 'check', 'red'],
+    ['cd api && npx vitest run', 'check', 'red'],
+    ['npm run build:css && npx vitest run', 'check', 'red'],
+    ['npx vitest run && npm run deploy', 'command', 'day'],
+    ['npx vitest run && ./deploy.sh staging', 'command', 'day'],
+    ['npx vitest run || exit 1', 'command', 'day'],
+  ])('knows whose error it is when all printed tests passed: %s', (command, broke, group) => {
+    const session = checks([command, PASSED, 1]);
+    const run = session.page.facts.runs.at(-1);
+    expect(run).toMatchObject({ end: 'passed', counts: { passed: 11 }, broke });
+    expect(session.row.run?.broke).toBe(broke);
+    expect(groupOf(session)).toBe(group);
+    expect(say.fact(session.row, LATER)).toMatch(
+      /^11\u00a0passed.*, but the command reported an error$/,
+    );
+    // With a second step that may have failed all of the command stands there.
+    if (broke === 'command') expect(run?.command).toBe(command);
+  });
+
+  it('puts a check that ended with an error before others that passed later', () => {
+    const later = '  5 passed (3.2s)\n';
+    const { runs } = checks(['npx vitest run', PASSED, 1], ['npx playwright test', later]).page
+      .facts;
+    expect(runs.map(({ step }) => step)).toEqual(['c1', 'c2']);
+  });
+
+  it('says of a run of a part of the tests that it was one, also in the list', () => {
+    const session = checks(['npx vitest run src/a.test.ts', PASSED]);
+    expect(session.page.facts.runs).toMatchObject([{ part: true }]);
+    expect(say.fact(session.row, LATER)).toBe('11\u00a0passed (partial run)');
+  });
+
+  it('knows each run of a command that checks two folders', () => {
+    const passed = (n: number) => ` Test Files  1 passed (1)\n      Tests  ${n} passed (${n})\n`;
+    const command = 'cd packages/a && npx vitest run && cd ../b && npx vitest run';
+    const { runs } = checks([command, `${passed(3)}${passed(5)}`]).page.facts;
+    expect(
+      runs.map(({ command, where, counts }) => [command, where?.name, counts?.passed]),
+    ).toEqual([
+      ['npx vitest run', 'packages/a', 3],
+      ['npx vitest run', 'packages/b', 5],
+    ]);
+    // What the second one printed stands behind the output of the first.
+    const failed = checks([command, `${passed(3)}${FAILED}`, 1]).page.facts.runs[0];
+    expect(failed).toMatchObject({ where: { name: 'packages/b' }, printed: { more: true } });
+  });
+
+  it('knows no result of tests that were all left out', () => {
+    const { runs } = checks(['npx vitest run', '      Tests  3 skipped (3)\n']).page.facts;
+    expect(runs).toMatchObject([{ end: 'unknown', counts: { skipped: 3 }, why: 'empty' }]);
+    expect(runs[0] && say.notes(checks(['ls']).page, runs[0])).toEqual(['No tests ran.']);
+  });
+
+  it('does not call it broken off when only the end of a run is not recorded', () => {
+    const run = pageFrom(
+      doing((b) => [began(b, 'c1', 'npm test'), b.toolCompleted('c1', 'Bash', result({}))]),
+    ).facts.runs[0];
+    expect(run?.why).toBe('unread');
   });
 
   it('tells the reasons for a missing result apart', () => {
@@ -499,6 +715,90 @@ describe('the state of a session', () => {
     });
     // What an agent had written before it was stopped is no answer.
     expect(end('interrupted', 'I begin with')?.answer).toBeUndefined();
+  });
+
+  describe('after a first account, when the agent goes on', () => {
+    const SOON = 'The tests run in the background. I will report when they are done.';
+    /** An account, then more work on the same request, and what came of that. */
+    const goingOn = (after: Tell, now?: number) =>
+      sessionFrom(
+        (b) => [
+          b.turnStarted('Do it'),
+          b.edit('e1', '/repo/app/a.ts', 1, 1),
+          b.turnEnded(SOON),
+          ...after(b),
+        ],
+        {},
+        now,
+      );
+    const repairs = (b: EventBuilder) => [
+      b.message('One test fails, I repair it.'),
+      b.edit('e2', '/repo/app/a.ts', 1, 1),
+    ];
+
+    it.each([
+      ['failed', 'API Error: 529 Overloaded', { how: 'error', error: 'API Error: 529 Overloaded' }],
+      ['interrupted', undefined, { how: 'stopped' }],
+    ] as const)('it has no final answer when that %s', (outcome, error, end) => {
+      const { page, row } = goingOn((b) => [...repairs(b), b.turnEnded(undefined, outcome, error)]);
+      expect(page.state).toBe('ended');
+      expect(page.turns).toMatchObject([
+        { answer: { text: SOON }, end, spoke: { text: 'One test fails, I repair it.' }, later: [] },
+      ]);
+      expect([row.state, row.end]).toMatchObject(['ended', end]);
+      expect(rowGroup(row, page.last, Date.parse(LATER))).toBe('unanswered');
+    });
+
+    it('it has none when nothing more came of that either', () => {
+      const { page } = goingOn(repairs);
+      expect(page.state).toBe('ended');
+      expect(page.turns[0]).toMatchObject({ answer: { text: SOON }, end: { how: 'silent' } });
+      expect(goingOn(repairs, JUST_NOW).page).toMatchObject({ state: 'works' });
+      expect(goingOn(repairs, JUST_NOW).page.turns[0]?.end).toBeUndefined();
+    });
+
+    it('it ended with an error when the next turn failed at once', () => {
+      const { page } = goingOn((b) => [
+        b.raw({
+          id: 'n1',
+          kind: 'turn.ended',
+          turnId: 'notice',
+          outcome: 'failed',
+          error: 'API Error: 529 Overloaded',
+        }),
+      ]);
+      expect(page.turns).toMatchObject([{ answer: { text: SOON }, end: { how: 'error' } }]);
+    });
+
+    it('it stays answered when nothing was left open', () => {
+      const cases: Tell[] = [
+        // Esc a moment after the answer.
+        (b) => [b.turnEnded(undefined, 'interrupted')],
+        // The same words, as the record of the conversation has them.
+        (b) => [b.message(SOON), b.turnEnded(undefined, 'interrupted')],
+        (b) => [...repairs(b), b.turnEnded()],
+        (b) => [...repairs(b), b.turnEnded('All tests pass now.')],
+      ];
+      for (const after of cases) {
+        const { page } = goingOn(after);
+        expect([page.state, page.turns[0]?.end]).toEqual(['answered', undefined]);
+      }
+    });
+
+    it('it does not count the steps of a helper that goes on', () => {
+      const { page } = goingOn((b) => [
+        b.raw({
+          id: 'h1',
+          kind: 'tool.called',
+          callId: 'h1',
+          toolName: 'Read',
+          title: 'Read a.ts',
+          agentId: 'helper',
+          input: { kind: 'fileRead', path: '/repo/app/a.ts' },
+        }),
+      ]);
+      expect(page.turns[0]?.end).toBeUndefined();
+    });
   });
 
   it('is blank when nothing at all is recorded', () => {

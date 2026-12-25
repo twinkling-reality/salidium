@@ -350,7 +350,9 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   part: { odd: 'This run covered only a part of the tests.' },
   conflict: { odd: 'The records of this run contradict each other.' },
   sum: { odd: 'Combined numbers of 3 runs.' },
-  partly: { odd: 'The recorded output is incomplete, so these numbers are not the final result.' },
+  partly: {
+    odd: 'The recorded output is incomplete, so these numbers may not be the final result.',
+  },
   broke: { odd: 'The command itself reported an error.' },
   place: {
     odd: [
@@ -926,7 +928,10 @@ describe('a run', () => {
   it('blames no check when another step of the command may have failed', () => {
     const failed: Run = { ...run, end: 'failed', counts: undefined, among: [] };
     expect(say.among(failed)).toBe(
-      'The command ran other steps too. The record does not show which of them failed.',
+      'The command failed. The record does not show whether npm test or another step of it failed.',
+    );
+    expect(say.among({ ...failed, among: ['npm run lint'], amongStep: true })).toBe(
+      'The command failed. The record does not show whether npm test, npm run lint or another step of it failed.',
     );
     expect(say.among(run)).toBeUndefined();
   });
@@ -947,15 +952,36 @@ describe('a run', () => {
       broke: 'check',
       conflict: true,
       where: { name: 'tools', inside: true },
-      why: 'empty',
     };
     const own = [say.among, say.sum, say.part, say.broke, say.conflict, say.place];
-    expect(say.notes(odd, all)).toEqual([...own.map((note) => note(all)), say.why(odd, all)]);
+    expect(say.notes(odd, all)).toEqual(own.map((note) => note(all)));
     // Records that contradict each other are the reason then, and no missing part.
     expect(say.partly(all)).toBeUndefined();
     const { conflict: _, ...one } = all;
-    expect(say.notes(odd, one)).toContain(say.partly(one));
+    expect(say.notes(odd, one)[2]).toBe(say.partly(one));
+    const { counts: __, ...without } = { ...one, why: 'timeout' as const };
+    expect(say.notes(odd, without).at(-1)).toBe('The run exceeded its time limit.');
     expect(say.notes(passed, run)).toEqual([]);
+  });
+
+  it('says why printed numbers may not be the result', () => {
+    const notes = (why: Run['why'], counts: Run['counts'] = { passed: 9 }) =>
+      say.notes(passed, { ...run, end: 'unknown', counts, why } as Run);
+    expect([notes('timeout'), notes('broken'), notes('unread')].flat()).toEqual([
+      'The run exceeded its time limit, so these numbers may not be the final result.',
+      'The run was interrupted before it finished, so these numbers may not be the final result.',
+      'The recorded output is incomplete, so these numbers may not be the final result.',
+    ]);
+    expect(notes('empty', { skipped: 3 })).toEqual(['No tests ran.']);
+  });
+
+  it('calls a run failed also when it counted no failed test', () => {
+    const failed = { ...run, end: 'failed' as const, counts: { passed: 11 } };
+    expect(plain(say.result(failed))).toBe('failed, 11 passed');
+    expect(say.results(failed)[0]).toEqual({ text: 'failed', bad: true });
+    expect(plain(say.result({ ...failed, counts: { passed: 9, failed: 2 } }))).toBe(
+      '9 passed, 2 failed',
+    );
   });
 
   it('says in one line whatever limits its result', () => {
@@ -980,7 +1006,7 @@ describe('a run', () => {
       '48 passed in another folder, “api”, but the command reported an error',
       '48 passed in a folder that is not recorded',
       '48 passed. The records of this run contradict each other.',
-      '48 passed. The recorded output is incomplete, so these numbers are not the final result.',
+      '48 passed. The recorded output is incomplete, so these numbers may not be the final result.',
       '48 passed. A later run has no result.',
       'One of these checks failed: npm test and npm run lint. The record does not show which one. A later run has no result.',
     ]);
@@ -989,7 +1015,7 @@ describe('a run', () => {
     expect(plain(inOne(failed))).toBe('9 passed, 2 failed (partial run)');
     // Without a result there is only the reason.
     expect(line({ counts: undefined, end: 'unknown', why: 'timeout', part: true })).toBe(
-      say.whyShort({ ...run, end: 'unknown', why: 'timeout' }, false),
+      say.whyShort({ ...run, counts: undefined, end: 'unknown', why: 'timeout' }, false),
     );
   });
 

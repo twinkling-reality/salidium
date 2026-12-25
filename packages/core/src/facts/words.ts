@@ -89,8 +89,10 @@ const numbers = ({ counts }: ShortRun): Mark[] =>
   );
 const results = (run: ShortRun): Mark[] => {
   const list = numbers(run);
+  // A file of tests that did not start has no failed test, and the run failed all the same.
+  if (run.end === 'failed' && !run.counts?.failed)
+    return [{ text: s('failed'), bad: true }, ...list];
   if (list.length) return list;
-  if (run.end === 'failed') return [{ text: s('failed'), bad: true }];
   return [{ text: s(run.end === 'passed' ? 'passed' : 'no result recorded') }];
 };
 const result = (run: ShortRun) =>
@@ -282,6 +284,7 @@ type Plain =
   | 'since'
   | 'among'
   | 'amongMore'
+  | 'amongStep'
   | 'half'
   | 'tool';
 /**
@@ -303,12 +306,18 @@ type Limits = {
 
 /** What limits a result, in the order in which it is read. */
 const limitsOf = (run: ShortRun): Limits => {
-  const { broke, part, conflict, sum, where, again, end, counts } = run;
+  const { broke, part, conflict, sum, where, again, end, counts, why } = run;
   const runs = `${sum && sum > 1 ? sum : 'several'} runs`;
   const folder =
     where?.name &&
     (where.inside ? `the folder “${where.name}”` : `another folder, “${where.name}”`);
-  const partly = 'The recorded output is incomplete, so these numbers are not the final result.';
+  const over =
+    why === 'timeout'
+      ? 'The run exceeded its time limit'
+      : why === 'broken'
+        ? 'The run was interrupted before it finished'
+        : 'The recorded output is incomplete';
+  const partly = `${over}, so these numbers may not be the final result.`;
   const contrary = 'The records of this run contradict each other.';
   return {
     part: part && {
@@ -330,9 +339,9 @@ const limitsOf = (run: ShortRun): Limits => {
       line: ', but the command reported an error',
       as: 'behind',
     },
-    // Numbers were printed, and they are not the result, because a part of the output is missing.
+    // Numbers were printed, and nobody knows whether they are the result. Of no tests they are.
     partly:
-      end === 'unknown' && counts && !conflict
+      end === 'unknown' && counts && !conflict && why !== 'empty'
         ? { page: partly, line: partly, as: 'after' }
         : undefined,
     conflict: conflict && { page: contrary, line: contrary, as: 'after' },
@@ -385,9 +394,11 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     working
       ? `Running since ${moment(since, shown)}.`
       : `Started ${at(since, shown)}. No completion is recorded.`;
-  type Lost = Pick<ShortRun, 'why' | 'at' | 'since'>;
+  type Lost = Pick<ShortRun, 'why' | 'at' | 'since' | 'counts'>;
   /** Why a run has no result, in the list, at an earlier request and at a step. */
   const why = (run: Lost, working: boolean, shown?: Shown): string | undefined => {
+    // Beside numbers `partly` says it.
+    if (run.counts && run.why !== 'empty') return undefined;
     switch (run.why) {
       case undefined:
         return undefined;
@@ -416,7 +427,8 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
   const none = (known: Facts['known']) =>
     ({
       runs: undefined,
-      waits: 'The only recorded check is waiting for your permission.',
+      waits: 'A check is waiting for your permission. None has run yet.',
+      refused: 'A check was not permitted. None has run.',
       'no-check': 'Salidium recognizes none of the recorded commands as a test or other check.',
       'no-command': 'No commands are recorded.',
       nothing: 'No commands and no changes are recorded.',
@@ -438,13 +450,15 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       : `Output of ${more ? 'the entire command' : 'this run'}`;
   const maybe = (text: string | undefined) => (text ? s(text) : undefined);
 
-  const among = ({ check, among: others, amongMore: more }: ShortRun) =>
-    others &&
-    s(
-      others.length
-        ? `One of these checks failed: ${both([check, ...others, ...(more ? [`${num(more)} more`] : [])])}. The record does not show which one.`
-        : 'The command ran other steps too. The record does not show which of them failed.',
+  const among = ({ check, among: others, amongMore: more, amongStep }: ShortRun) => {
+    if (!others) return undefined;
+    const names = [check, ...others, ...(more ? [`${num(more)} more`] : [])];
+    return s(
+      amongStep || !others.length
+        ? `The command failed. The record does not show whether ${names.join(', ')} or another step of it failed.`
+        : `One of these checks failed: ${both(names)}. The record does not show which one.`,
     );
+  };
   const noted = (name: keyof Limits) => (run: ShortRun) => maybe(limitsOf(run)[name]?.page);
   const [partly, sum, part, broke, conflict, place] = [
     noted('partly'),
@@ -478,7 +492,8 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     const [working, shown] = [state === 'works', last as Shown];
     if (run) {
       const line = brief(run, working, shown);
-      return run.why ? [{ text: s(`${cut(run.command, 40)}: `) }, ...line] : line;
+      // A reason alone does not say which check it is about.
+      return why(run, working) ? [{ text: s(`${cut(run.command, 40)}: `) }, ...line] : line;
     }
     if (begun)
       return [{ text: s(`${cut(begun.label, 40)}: ${started(begun.at, working, shown)}`) }];
@@ -490,7 +505,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
   const whyHere = (page: SessionPage, run: Run) => {
     const shown = shownOn(page);
     const text = why(run, page.state === 'works', shown);
-    if (run.why !== 'unread') return maybe(text);
+    if (!text || run.why !== 'unread') return maybe(text);
     const known = page.facts.runs
       .slice(0, page.facts.runs.indexOf(run))
       .filter((one) => !one.why).length;

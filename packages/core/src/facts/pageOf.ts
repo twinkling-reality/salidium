@@ -19,7 +19,9 @@ import {
   allRuns,
   type Checked,
   changedFile,
+  checkIn,
   commandOf,
+  isRefused,
   type LastRun,
   lastRuns,
   lateFiles,
@@ -88,7 +90,7 @@ interface Read {
 }
 
 function read(state: RunState, around: Around): Read {
-  const runs = allRuns(state);
+  const runs = allRuns(state, around);
   const last = lastRuns(runs);
   const work = workOf(state);
   const late = lateFiles(last.slice(0, SIZES[0]?.runs), work);
@@ -229,6 +231,7 @@ function factsOf(from: Read, size: Size): Facts {
   const { list: n } = size;
   const facts = runFacts(state, runs, last, work, around, size);
   const calls = state.activityOrder.flatMap((id) => state.activities[id] ?? []);
+  const waiting = state.waiting?.kind === 'permission' ? state.waiting.callId : undefined;
   const commands = calls.flatMap((call) => {
     const command = commandOf(call, around);
     // One that only the state has cut was read as a whole before.
@@ -255,11 +258,15 @@ function factsOf(from: Read, size: Size): Facts {
     known:
       hasRun || facts.started.length
         ? 'runs'
-        : commands.length
-          ? 'no-check'
-          : calls.length || sure.length
-            ? 'no-command'
-            : 'nothing',
+        : calls.some((call) => call.callId === waiting && checkIn(state, call))
+          ? 'waits'
+          : calls.some((call) => isRefused(call) && checkIn(state, call))
+            ? 'refused'
+            : commands.length
+              ? 'no-check'
+              : calls.length || sure.length
+                ? 'no-command'
+                : 'nothing',
     ...facts,
     started: started.list,
     // Trials and runs beside `git stash` wait for the new judges.
@@ -356,7 +363,7 @@ function pageIn(from: Read, now: number, size: Size): SessionPage {
   const { usage } = state;
   const turns = turnsOf(from, size);
   const last = turns.at(-1);
-  const status = stateOf(state, now, Boolean(last?.answer));
+  const status = stateOf(state, now, Boolean(last?.answer && !last.end));
   if (last && (status === 'works' || status === 'waits')) delete last.end;
   const first = requests[0]?.turns[0]?.prompt.trim();
   const given = (state.title ?? '').replace(/\s+/g, ' ').trim();

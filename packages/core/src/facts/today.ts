@@ -27,7 +27,7 @@ import { beganAfter, closes, compareRuns } from '../verification/judgeRuns.ts';
 import { essenceOf, familyOf } from '../verification/sameCheck.ts';
 import { cut, visible } from './answerText.ts';
 import { lessOf, most } from './size.ts';
-import { isCut, isWhole, isWithheld, lastPrinted, readable, type Told } from './told.ts';
+import { isCut, isWhole, keptOf, lastPrinted, readable, type Told } from './told.ts';
 
 // What the judges of today say, in the shape of the page. This file goes when they do. It judges no
 // command itself: where today's judges do not know something, it stays unsaid.
@@ -79,41 +79,65 @@ const WHY: Array<[caveat: string, why: Why]> = [
   ['program-absent', 'missing'],
   ['timed-out', 'timeout'],
   ['interrupted', 'broken'],
-  ['not-finished', 'broken'],
 ];
 
-/** A run of a check, with how it ended. `why`: no result is known, and no numbers were printed. */
+/** A run of a check, with how it ended. */
 export interface Checked {
   is: Verification;
   end: ShortRun['end'];
   counts?: Counts;
+  /** Why no result is known. Numbers that were printed all the same may not be the result then. */
   why?: Why;
+  /** What else may have failed instead: other checks, and `step`: a step that is no check. */
+  among?: { checks: string[]; step: boolean };
+  /** It printed only passes, and the command ended with an error all the same: whose error it is. */
+  broke?: ShortRun['broke'];
 }
 
-/** Whether nothing of what a call printed was kept. */
+/** Whether the person, or a rule of theirs, did not let a call begin. */
+export const isRefused = ({ failureCause }: Pick<Activity, 'failureCause'>): boolean =>
+  failureCause === 'rejected' || failureCause === 'denied';
+
+/** What the state keeps of all that a call printed. */
+function printedText(call: Activity | undefined): string {
+  const { errorExcerpt = '', result } = call ?? {};
+  if (result?.kind === 'command') return result.outputExcerpt;
+  return result?.kind === 'generic' ? (result.excerpt ?? '') : errorExcerpt;
+}
+/** Whether nothing of it was kept. */
 function keptNothing(call: Activity | undefined): boolean {
-  const { errorExcerpt, result } = call ?? {};
-  if (result?.kind === 'command') return isWithheld(result.outputExcerpt);
-  return isWithheld(result?.kind === 'generic' ? result.excerpt : errorExcerpt);
+  const { text, withheld } = keptOf(printedText(call));
+  return withheld === true && !text.trim();
 }
 
-export function allRuns({ verifications, activities }: RunState): Checked[] {
-  return verifications.map((is) => {
+export function allRuns(state: RunState, told: Told): Checked[] {
+  return state.verifications.flatMap((is): Checked[] => {
+    const call = state.activities[is.callId];
+    if (call && isRefused(call)) return [];
     const kinds = (['passed', 'failed', 'skipped'] as const).filter((kind) => is.counts?.[kind]);
-    const counts = Object.fromEntries(kinds.map((kind) => [kind, is.counts?.[kind]])) as Counts;
+    const counts = kinds.length
+      ? (Object.fromEntries(kinds.map((kind) => [kind, is.counts?.[kind]])) as Counts)
+      : undefined;
     const end = is.outcome === 'unknown' ? 'unknown' : is.outcome === 'fail' ? 'failed' : 'passed';
-    // Two records that contradict each other leave no result, and nothing broke the run off.
-    const known = is.caveats.includes('source-conflict')
-      ? 'unread'
-      : WHY.find(([caveat]) => is.caveats.includes(caveat))?.[1];
-    const why = known ?? (keptNothing(activities[is.callId]) ? 'withheld' : 'unread');
-    return {
-      is,
-      end,
-      ...(kinds.length ? { counts } : {}),
-      ...(end === 'unknown' && !kinds.length ? { why } : {}),
-    };
+    return [
+      {
+        is,
+        end,
+        ...(counts ? { counts } : {}),
+        ...(end === 'unknown' ? { why: whyOf(is, call, counts) } : {}),
+        ...errorOf(state, is, told),
+      },
+    ];
   });
+}
+
+function whyOf({ caveats }: Verification, call: Activity | undefined, counts?: Counts): Why {
+  // Two records that contradict each other leave no result, and nothing broke the run off.
+  if (caveats.includes('source-conflict')) return 'unread';
+  const why = WHY.find(([caveat]) => caveats.includes(caveat))?.[1];
+  // One that printed its numbers has more to show than that it goes on.
+  if (why && !(why === 'open' && counts)) return why;
+  return keptNothing(call) ? 'withheld' : 'unread';
 }
 
 /** The judge joins the names of runs that he cannot tell apart. */
@@ -137,7 +161,7 @@ interface Places {
   from: string | undefined;
 }
 
-function placesOf(state: RunState, { is }: Checked, told: Told): Places | undefined {
+function placesOf(state: RunState, is: Verification, told: Told): Places | undefined {
   const call = state.activities[is.callId];
   const whole = call && commandOf(call, told);
   if (call?.input.kind !== 'command' || whole === undefined) return undefined;
@@ -145,11 +169,37 @@ function placesOf(state: RunState, { is }: Checked, told: Told): Places | undefi
   const all = call.reading?.checks ?? plannedChecks(whole, from, true);
   const last = all.find(({ place }) => place === is.place);
   const parts = partsOf(is);
+  // The same check can stand in a command twice, each time in another folder with its own result.
+  const before = state.verifications.reduce(
+    (at, { callId, place = -1 }) =>
+      callId === is.callId && place < (is.place ?? 0) ? Math.max(at, place) : at,
+    -1,
+  );
   const own = all.filter(
     (one) =>
-      last && one.place <= last.place && one.method === last.method && parts.includes(one.check),
+      last &&
+      one.place > before &&
+      one.place <= last.place &&
+      one.method === last.method &&
+      parts.includes(one.check),
   );
   return { whole, all, own, from };
+}
+
+/** A check that is put behind a command, because the judge says of a check what stands before it. */
+const PROBE = 'npm test';
+
+/**
+ * Whether a command does more than its checks from this place on, which may have printed something
+ * or failed. For the judge one check is work that stands before the next. So each of them becomes a
+ * word that is printed, and what he finds then is no check.
+ */
+function doesMore({ whole, all }: Pick<Places, 'whole' | 'all'>, from = 0): boolean {
+  const places = all.map(({ place }) => place).filter((place) => place >= from);
+  const pieces = [from, ...places].map((at, n) => whole.slice(at, places[n]));
+  const last = plannedChecks(`${pieces.join('echo ')}\n${PROBE}`).at(-1);
+  // Where he does not find it, or a part of the command is not here, nobody knows.
+  return isCut(whole) || last?.check !== PROBE || last.afterOtherWork;
 }
 
 /**
@@ -179,32 +229,37 @@ function pieceOf({ whole, own }: Pick<Places, 'whole' | 'own'>): string {
   return isSame ? piece : whole;
 }
 
-/** The other checks of a failed command, when the record does not say which one failed. */
-const amongOf = ({ is }: Checked): string[] | undefined =>
-  is.outcome === 'fail' && is.caveats.includes('failure-not-attributed')
-    ? (is.others ?? []).flatMap(({ check }) => (check ? [named(check)] : []))
-    : undefined;
+/**
+ * Whose error a command reported that gives no other sign of it. The judge names the other checks
+ * that may have failed, and looks at other steps only before a check. Another step can stand behind
+ * it too: after `&&` it ran because the check passed.
+ */
+function errorOf(state: RunState, is: Verification, told: Told): Pick<Checked, 'among' | 'broke'> {
+  const { outcome, caveats, callId, place = 0, others = [] } = is;
+  const isSilent = caveats.includes('no-summary-parsed') && !caveats.includes('failure-printed');
+  if (outcome !== 'partial' && !(outcome === 'fail' && isSilent)) return {};
+  const places = placesOf(state, is, told);
+  if (outcome === 'partial') {
+    // The last step gives the command its exit code.
+    const last = places?.own.at(-1);
+    const isLast = places && last && !last.hiddenBy && !doesMore(places, last.place);
+    return { broke: isLast ? 'check' : 'command' };
+  }
+  if (!places) return {};
+  const checks = others.flatMap(({ check }) => (check ? [named(check)] : []));
+  // What stands before a check that passed has passed.
+  const passed = state.verifications.findLast(
+    (one) => one.callId === callId && one.outcome === 'pass' && (one.place ?? 0) < place,
+  );
+  const step = doesMore(places, passed?.place);
+  return checks.length || step ? { among: { checks, step } } : {};
+}
 /** Where another step of the command may have failed, all of it stands there and has to run again. */
-const isShared = (one: Checked) => amongOf(one) !== undefined || one.why === 'missing';
+const isShared = ({ among, broke, why }: Checked) =>
+  among !== undefined || broke === 'command' || why === 'missing';
 
 /** So many names of other checks stand at a run. The rest is counted. */
 const NAMED = 3;
-
-/** A word that no command has. At the end of one it belongs to its last step. */
-const LAST = '--last-step-of-salidium';
-
-/**
- * Whether a command that ended with an error, although its check printed only passes, can have
- * failed anywhere else. The last step gives the command its exit code.
- */
-function brokeOf({ is }: Checked, places: Places | undefined): Pick<ShortRun, 'broke'> {
-  if (is.outcome !== 'partial') return {};
-  const last = places?.own.at(-1);
-  if (!places || !last || last.hiddenBy) return { broke: 'command' };
-  const longer = plannedChecks(`${places.whole.trimEnd()} ${LAST}`, undefined, true).at(-1);
-  const isLast = longer?.place === last.place && longer.check.endsWith(LAST);
-  return { broke: isLast ? 'check' : 'command' };
-}
 
 /** So many characters of a command stand at a step, at an earlier request and in a row. */
 const SHORT = 300;
@@ -226,9 +281,8 @@ export function shortRun(
   told: Told,
   { tries = [], longest = SHORT }: { tries?: readonly Checked[]; longest?: number } = {},
 ): ShortRun {
-  const { is, end, counts, why } = one;
-  const places = placesOf(state, one, told);
-  const among = amongOf(one);
+  const { is, end, counts, why, among, broke } = one;
+  const places = placesOf(state, is, told);
   const command = isShared(one) ? places?.whole : places && pieceOf(places);
   const [again] = tries;
   return {
@@ -237,12 +291,13 @@ export function shortRun(
     at: is.at,
     end,
     ...(counts ? { counts } : {}),
-    ...(among ? { among: among.slice(0, NAMED) } : {}),
-    ...(among && among.length > NAMED ? { amongMore: among.length - NAMED } : {}),
-    ...brokeOf(one, places),
+    ...(among ? { among: among.checks.slice(0, NAMED) } : {}),
+    ...(among && among.checks.length > NAMED ? { amongMore: among.checks.length - NAMED } : {}),
+    ...(among?.step ? { amongStep: true } : {}),
+    ...(broke ? { broke } : {}),
     ...(is.caveats.includes('source-conflict') ? { conflict: true } : {}),
-    // Of a run without a result nobody knows what it covered.
-    ...(is.scope === 'partial' && is.method === 'test' && !why ? { part: true } : {}),
+    // Of a run without any result nobody knows what it covered.
+    ...(is.scope === 'partial' && is.method === 'test' && (counts || !why) ? { part: true } : {}),
     ...whereOf(state, is),
     ...(again?.why ? { again: { times: tries.length, at: again.is.at, why: again.why } } : {}),
     ...(why ? { why } : {}),
@@ -298,17 +353,20 @@ function printedBy(
   const { own = [], all = [], whole = '' } = places ?? {};
   const later = own.at(-1)?.hiddenBy;
   const more =
-    !own.length ||
-    isCut(whole) ||
-    all.length > own.length ||
-    Boolean(own[0]?.afterOtherWork) ||
-    (later !== undefined && later !== 'pipe' && later !== 'negation');
-  if (keptNothing(state.activities[is.callId]))
-    return { printed: { text: '', more, withheld: true } };
+    is.method !== 'design' &&
+    (!own.length ||
+      all.length > own.length ||
+      // What a pipe leads into is no step of its own, and the judge does not tell it from one.
+      (later === 'pipe'
+        ? Boolean(own[0]?.afterOtherWork)
+        : doesMore({ whole, all }) || (later !== undefined && later !== 'negation')));
+  const { withheld } = keptOf(printedText(state.activities[is.callId]));
   const { failureExcerpt: end = '' } = is;
-  const { text, tail } = lastPrinted(end, end.length >= 800);
-  if (!text.trim()) return {};
-  return { printed: { text, more: is.method !== 'design' && more, ...(tail ? { tail } : {}) } };
+  const { text, tail } = lastPrinted(keptOf(end).text, end.length >= 800);
+  if (!text.trim() && !withheld) return {};
+  return {
+    printed: { text, more, ...(tail ? { tail } : {}), ...(withheld ? { withheld } : {}) },
+  };
 }
 
 function wholeRun(
@@ -319,7 +377,7 @@ function wholeRun(
 ): Omit<Run, 'after'> {
   const { is } = run;
   const raw = state.activities[is.callId]?.eventIds.at(-1);
-  const places = placesOf(state, run, told);
+  const places = placesOf(state, is, told);
   return {
     ...shortRun(state, run, told, { tries, longest }),
     step: is.callId,
@@ -329,10 +387,22 @@ function wholeRun(
   };
 }
 
-/** Whether a later run is another try of one check of an earlier one, whatever came out of it. */
-const triesAgain = ({ is: later }: Checked, { is: earlier }: Checked, check: string) =>
-  partsOf(later).some((part) =>
-    closes({ ...later, check: part, outcome: 'pass' }, { ...earlier, check }),
+/**
+ * Every check that this result speaks of, each as a run of its own: those whose names the judge has
+ * joined, and those that may have failed instead.
+ */
+const checksOf = ({ is }: Checked): Verification[] => [
+  ...partsOf(is).map((check) => ({ ...is, check })),
+  ...(is.others ?? []).map((other) => ({ ...is, ...other })),
+];
+
+/** Whether a later run looked at all of an earlier check, whatever came out of it. */
+const covers = ({ is: later }: Checked, earlier: Verification) =>
+  partsOf(later).some((check) => closes({ ...later, check, outcome: 'pass' }, earlier));
+/** Whether it is the same check, and not a larger one that holds it. */
+const isSameCheck = ({ is: { method, ...later } }: Checked, earlier: Verification) =>
+  partsOf({ method, ...later }).some(
+    (check) => essenceOf({ method, check }) === essenceOf(earlier),
   );
 
 type Folder = Verification['folder'];
@@ -347,10 +417,15 @@ function foldersOver(folder: Folder): Folder[] {
   return [undefined, ...names.map((_, at) => names.slice(0, at + 1).join('/'))];
 }
 
+/** One command in one folder. */
+const sharedKey = ({ is: { command, folder } }: Checked) => `${command}\0${folder}`;
+
 /** Runs by what can be compared with them, because comparing all with all holds everything else up. */
 class Known {
   /** By check, and those that are no part by the family of their check. Then by folder. */
   readonly #runs = new Map<string, Map<Folder, Checked[]>>();
+  /** Commands that failed, and nobody knows at which step. */
+  readonly #shared = new Set<string>();
 
   constructor(runs: readonly Checked[] = []) {
     for (const run of runs) this.add(run);
@@ -358,6 +433,7 @@ class Known {
 
   add(run: Checked): void {
     const { method, scope } = run.is;
+    if (run.among) this.#shared.add(sharedKey(run));
     const folder = folderKey(run.is.folder);
     for (const check of partsOf(run.is)) {
       const keys = [essenceOf({ method, check })];
@@ -372,8 +448,8 @@ class Known {
     }
   }
 
-  /** Runs that may be another try of one check of this run. */
-  #near({ is: { method, folder } }: Checked, check: string): Checked[] {
+  /** Runs that may look at all of this check. */
+  #near({ method, folder, check = '' }: Verification): Checked[] {
     return [essenceOf({ method, check }), `all ${familyOf({ method, check })}`].flatMap((key) => {
       const folders = this.#runs.get(key);
       if (!folders) return [];
@@ -382,18 +458,22 @@ class Known {
     });
   }
 
-  /** Whether each check of this run ran again later. */
+  /**
+   * Whether each check of this run ran again later. Where nobody knows which one had failed, each of
+   * them has to. The same command that failed again in the same way stands for both.
+   */
   repeat(run: Checked): boolean {
-    return partsOf(run.is).every((check) =>
-      this.#near(run, check).some((later) => triesAgain(later, run, check)),
-    );
+    if (run.among && this.#shared.has(sharedKey(run))) return true;
+    return checksOf(run).every((one) => this.#near(one).some((later) => covers(later, one)));
   }
 
-  /** The runs that each repeat all of this one. */
+  /** The runs that each are another try of all of this one. */
   triesOf(run: Checked): Set<Checked> {
-    const parts = partsOf(run.is);
-    const near = this.#near(run, parts[0] ?? '');
-    return new Set(near.filter((later) => parts.every((one) => triesAgain(later, run, one))));
+    const [first, ...rest] = checksOf(run);
+    const isTry = (later: Checked) => (one: Verification) =>
+      isSameCheck(later, one) && covers(later, one);
+    const near = first ? this.#near(first).filter((later) => isTry(later)(first)) : [];
+    return new Set(near.filter((later) => rest.every(isTry(later))));
   }
 }
 
@@ -407,10 +487,11 @@ function lastOfEach(runs: readonly Checked[]): Checked[] {
   });
 }
 
-/** Failed ones first. Where a step that is no check may have failed instead, that says less. */
-const rank = (run: Checked) =>
-  (run.end !== 'failed' ? 4 : amongOf(run)?.length === 0 ? 2 : 0) +
-  (run.is.method === 'test' ? 0 : 1);
+/** Failed ones first. Where another step of the command may have failed instead, that says less. */
+const rank = ({ end, among, broke, is }: Checked) => {
+  const isOther = among?.step || broke === 'command';
+  return (isOther ? 2 : end === 'failed' || broke ? 0 : 4) + (is.method === 'test' ? 0 : 1);
+};
 /** Then tests before the rest, then the newest, and in one command as they ran. */
 const inOrder = (a: Checked, b: Checked) =>
   rank(a) - rank(b) ||
@@ -460,6 +541,13 @@ export function lastRuns(runs: readonly Checked[]): LastRun[] {
   );
 }
 
+/** The first check in a command, whether it ran or not. */
+export function checkIn({ cwd }: RunState, { input, reading }: Activity): string | undefined {
+  if (input.kind !== 'command') return undefined;
+  const checks = reading?.checks ?? plannedChecks(input.command, input.cwd ?? cwd);
+  return checks.find((check) => !check.script)?.check;
+}
+
 /** Checks that began and have no end in the record, the newest first. */
 function startedChecks(state: RunState, runs: readonly Checked[]): Facts['started'] {
   const known = new Set(runs.map(({ is }) => is.callId));
@@ -469,12 +557,11 @@ function startedChecks(state: RunState, runs: readonly Checked[]): Facts['starte
       : [],
   );
   const calls = Object.values(state.activities).flatMap((call) => {
-    const { callId, input, endedAt, status, result, startedAt, reading } = call;
+    const { callId, input, endedAt, status, result, startedAt } = call;
     if (input.kind !== 'command' || known.has(callId) || callId === state.waiting?.callId)
       return [];
-    if (endedAt && !(status === 'unknown' && !result)) return [];
-    const checks = reading?.checks ?? plannedChecks(input.command, input.cwd ?? state.cwd);
-    const label = checks.find((check) => !check.script)?.check;
+    if (isRefused(call) || (endedAt && !(status === 'unknown' && !result))) return [];
+    const label = checkIn(state, call);
     return label ? [{ label: named(label), at: startedAt, step: callId }] : [];
   });
   return [...open, ...calls].sort((a, b) => byTime(b.at, a.at));

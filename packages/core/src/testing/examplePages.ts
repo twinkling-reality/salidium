@@ -1168,12 +1168,12 @@ const oddRuns = [
     rerun: { command: 'cd tools && pytest tests/test_read.py', entire: true },
     step: 'odd-4',
   }),
-  run('cargo test', '08:57', 'unknown', { counts: { passed: 40 }, step: 'odd-3' }),
   run('tsc --noEmit', '08:55', 'passed', {
     where: { name: '', inside: false },
     rerun: { command: 'cd "$ROOT" && tsc --noEmit', entire: true },
     step: 'odd-2',
   }),
+  unknownRun('cargo test', '08:57', 'unread', { counts: { passed: 40 }, step: 'odd-3' }),
   run('go test ./...', '08:53', 'unknown', {
     why: 'unread',
     conflict: true,

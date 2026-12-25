@@ -54,14 +54,24 @@ export const readable = (command: string): string =>
 const GOES_ON = /^Command running in background/i;
 export const isOutput = (text: string): boolean => !GOES_ON.test(text);
 
-/** Whether the recorder kept nothing of an output, because of what the command read. */
-export const isWithheld = (output: string | undefined): boolean => output?.trim() === SUPPRESSED;
+/**
+ * What was kept of an output. Where the command read a file that can hold credentials, the recorder
+ * writes a line of its own and keeps at most the lines that say how a check ended.
+ */
+export function keptOf(output: string): { text: string; withheld?: true } {
+  const text = output.trimStart();
+  if (!text.startsWith(SUPPRESSED)) return { text: output };
+  return { text: text.slice(SUPPRESSED.length).replace(/^\s*\n/, ''), withheld: true };
+}
+
+/** Whether nothing of an output was kept. */
+export function isWithheld(output: string | undefined): boolean {
+  const { text, withheld } = keptOf(output ?? '');
+  return withheld === true && !text.trim();
+}
 
 /** What a program printed, without colours and without the line that its caller put over it. */
 const printed = (output: string) => stripAnsi(output).replace(/^Exit code \d+\s*/, '');
-
-/** The beginning of what was printed, up to the first hole. */
-export const firstPrinted = (output: string): string => printed(output).split(HOLE)[0] ?? '';
 
 /** All of it that is recorded. */
 export const allPrinted = (output: string): Words => wordsOf(printed(output));
@@ -97,7 +107,7 @@ export function eventsOf(events: readonly StoredEvent[], turns: ReadonlySet<stri
  * The same account that came in twice: the program and its record both tell the end, and a long
  * message is written down in pieces, each with all that was said so far.
  */
-function isSame(a: Words, b: Words): boolean {
+export function isSameAccount(a: Words, b: Words): boolean {
   const [x = '', y = ''] = [a, b].map(({ text }) => text.replace(/\s+/g, ' ').slice(0, 1_000));
   return x.startsWith(y) || y.startsWith(x);
 }
@@ -135,7 +145,7 @@ export function toldIn(events: Iterable<StoredEvent>, told: Told = {}): Told {
     if (!text) continue;
     const words = wordsOf(text, event.id);
     const ends = told.ends.get(turn) ?? [];
-    const before = ends.find((one) => isSame(one, words));
+    const before = ends.find((one) => isSameAccount(one, words));
     if (!before) ends.push({ ...said, ...words });
     else if (before.text.length < words.text.length) Object.assign(before, words);
     told.ends.set(

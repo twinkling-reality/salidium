@@ -35,8 +35,8 @@ export type RowGroup = (typeof ROW_GROUPS)[number];
 export const SILENT_AFTER_MS = 15 * 60_000;
 
 /** A command that failed perhaps in a step that is no check is no failed check. */
-const hasFailed = ({ end, among, broke }: ShortRun) =>
-  broke === 'check' || (end === 'failed' && among?.length !== 0);
+const hasFailed = ({ end, amongStep, broke }: ShortRun) =>
+  broke === 'check' || (end === 'failed' && !amongStep);
 
 /**
  * Where a row stands: the first thing in it that waits for the person decides. `last`: the time of

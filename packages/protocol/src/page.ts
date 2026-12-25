@@ -64,16 +64,17 @@ export interface ShortRun {
   /** The piece of the command line as it was typed, to show. What runs it again is `Run.rerun`. */
   command: string;
   at: string;
-  /** With `counts` and 'unknown', a part of the output is missing: the numbers are not the result. */
+  /** 'unknown': no result, and `why` says why. */
   end: 'passed' | 'failed' | 'unknown';
   counts?: Counts;
   /**
    * The command failed, and the record does not say whether this check did: one of these others may
-   * have, or, when none is named, another step of the command. Three are named, `amongMore` counts
-   * the rest.
+   * have. Three are named, `amongMore` counts the rest. `amongStep`: another step may have, which is
+   * no check. It is always there when no other check is named.
    */
   among?: string[];
   amongMore?: number;
+  amongStep?: true;
   /**
    * The printed results passed, and the command ended with an error. 'check': nothing else in it can
    * have failed. 'command': another step may have, and the record does not say which one did.
@@ -89,6 +90,7 @@ export interface ShortRun {
   where?: { name: string; inside: boolean };
   /** Later runs of the same check without a known result, and the last one of them. */
   again?: { times: number; at: string; why: Why };
+  /** Why no result is known. The numbers in `counts` were printed then and may not be the result. */
   why?: Why;
   /** With 'open': when it began. */
   since?: string;
@@ -163,8 +165,8 @@ export interface Apart {
 }
 
 export interface Facts {
-  /** 'waits': no check ran, and one waits for the permission of the person. */
-  known: 'runs' | 'waits' | 'no-check' | 'no-command' | 'nothing';
+  /** 'waits': no check ran, and one waits for a permission. 'refused': one was not permitted. */
+  known: 'runs' | 'waits' | 'refused' | 'no-check' | 'no-command' | 'nothing';
   /** The last run of each check, failed ones first. */
   runs: Run[];
   more: number;

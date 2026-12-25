@@ -14,7 +14,7 @@ import {
   sumOf,
   type Work,
 } from './today.ts';
-import { type Told, wordsOf } from './told.ts';
+import { isSameAccount, type Told, wordsOf } from './told.ts';
 
 /** What the page of a session needs beside its state. The daemon hands it in. */
 export interface Around extends AroundRuns {
@@ -73,13 +73,42 @@ export const saidAtEnd = ({ turns }: Request, { ends }: Told): Said[] =>
     return text && isOver ? [{ at: endedAt, ...wordsOf(text) }] : [];
   });
 
-/** How a request ended that has no answer. */
+/** How a request ended whose last work has no answer. */
 function endOf(last: Turn | undefined): PageTurn['end'] {
   const over = last?.endedAt && !last.endInferred ? { at: last.endedAt } : {};
   if (last?.outcome === 'interrupted' && !last.endInferred) return { how: 'stopped', ...over };
   if (last?.outcome === 'failed')
     return { how: 'error', ...over, ...(last.error ? { error: last.error } : {}) };
   return { how: 'silent', ...over };
+}
+
+/**
+ * What came after the last account of a request, when the agent went on and never came to an end of
+ * it: it was stopped, broke off or fell silent. Without words or a step of its own behind that
+ * account nothing was left open, except by a turn that failed at once.
+ */
+function brokenOff(
+  { activities }: RunState,
+  turns: readonly Turn[],
+  account: Said,
+  spoke: PageTurn['spoke'],
+): Pick<PageTurn, 'end' | 'spoke'> {
+  const last = turns.at(-1);
+  const words =
+    spoke && spoke.at > account.at && !isSameAccount(spoke, account) ? spoke : undefined;
+  const steps = turns.flatMap(({ activityIds }) =>
+    activityIds.flatMap((id) => {
+      const call = activities[id];
+      return call && !call.agentId && call.startedAt > account.at ? [call.startedAt] : [];
+    }),
+  );
+  const latest = steps.reduce((a, b) => (a > b ? a : b), words?.at ?? '');
+  const failedAtOnce = last?.outcome === 'failed' && last.startedAt > account.at;
+  if (!latest && !failedAtOnce) return {};
+  // An end without words closes it too, when it came after all of that.
+  const isOver = last?.outcome === 'completed';
+  if (isOver && (last.endedAt ?? '') >= latest) return {};
+  return { end: isOver ? { how: 'silent' } : endOf(last), ...(words ? { spoke: words } : {}) };
 }
 
 /** What one request changed. In files that others changed too, the lines of its own steps count. */
@@ -152,7 +181,9 @@ export function turnOf(
       at,
       ...wordsOf(text, around.requests?.get(text)),
     })),
-    ...(answer ? { answer } : { end: endOf(last), ...(spoke ? { spoke } : {}) }),
+    ...(answer
+      ? { answer, ...brokenOff(state, turns, said.at(-1) ?? answer, spoke) }
+      : { end: endOf(last), ...(spoke ? { spoke } : {}) }),
     later: later.list,
     ...(heard ? { heard } : {}),
     did: {

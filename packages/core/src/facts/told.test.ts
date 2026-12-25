@@ -4,7 +4,6 @@ import { EventBuilder } from '../testing/eventBuilders.ts';
 import {
   allPrinted,
   eventsOf,
-  firstPrinted,
   isCut,
   isOutput,
   isWhole,
@@ -47,9 +46,8 @@ describe('what was printed', () => {
     expect(allPrinted('The code 1 failed')).toEqual({ text: 'The code 1 failed' });
   });
 
-  it('is read from its beginning up to the hole, and from its end back to it', () => {
+  it('is read from its end back to the hole', () => {
     const text = `one\ntwo${mark(500)}three\nfour`;
-    expect(firstPrinted(text)).toBe('one\ntwo');
     expect(lastPrinted(text, false)).toEqual({ text: 'three\nfour', tail: true });
     // Cut without a mark, it begins in the middle of a line.
     expect(lastPrinted('ne\ntwo\nthree', true)).toEqual({ text: 'two\nthree', tail: true });

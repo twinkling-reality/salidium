@@ -180,6 +180,13 @@ describe('what a step printed', () => {
     expect(JSON.stringify([found, wholeStep(state, events, 'c1')])).not.toContain(SUPPRESSED);
   });
 
+  it('is said to be withheld beside the lines that were kept', () => {
+    const { state, events } = printing(`${SUPPRESSED}\n${FAILED}`, 'cat .env && npx vitest run');
+    const printed = { text: FAILED, of: SUPPRESSED.length + 1 + FAILED.length, withheld: true };
+    expect(stepsIn(wayOf(state, events, 'p1')?.entries)).toMatchObject([{ printed }]);
+    expect(wholeStep(state, events, 'c1')?.printed).toEqual(printed);
+  });
+
   it('is not what stands there while the command goes on', () => {
     const { state, events } = printing('Command running in background with ID: b1. Output is x');
     expect(stepsIn(wayOf(state, events, 'p1')?.entries)[0]?.printed).toBeUndefined();

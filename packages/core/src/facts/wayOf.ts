@@ -14,12 +14,13 @@ import { ownEntry } from '../state/keyedRecord.ts';
 import type { Activity, RunState, SubagentState } from '../state/runState.ts';
 import { compareRuns } from '../verification/judgeRuns.ts';
 import { most } from './size.ts';
-import { allRuns, byTime, type Checked, commandOf, pathIn, shortRun } from './today.ts';
+import { allRuns, byTime, type Checked, commandOf, isRefused, pathIn, shortRun } from './today.ts';
 import {
   allPrinted,
   eventsOf,
   isOutput,
   isWithheld,
+  keptOf,
   readable,
   type Told,
   toldIn,
@@ -62,10 +63,10 @@ function seenIn(state: RunState, events: readonly StoredEvent[]): Seen {
     )
       printed.set(event.callId, text);
   }
-  const runs = new Map<string, Checked[]>();
-  for (const run of allRuns(state).sort((a, b) => compareRuns(a.is, b.is)))
+  const [told, runs] = [toldIn(events), new Map<string, Checked[]>()];
+  for (const run of allRuns(state, told).sort((a, b) => compareRuns(a.is, b.is)))
     runs.set(run.is.callId, [...(runs.get(run.is.callId) ?? []), run]);
-  return { state, told: toldIn(events), printed, runs };
+  return { state, told, printed, runs };
 }
 
 const HOW: Record<Activity['status'], WayStep['how']> = {
@@ -75,8 +76,9 @@ const HOW: Record<Activity['status'], WayStep['how']> = {
   unknown: 'unknown',
 };
 
-function howOf({ failureCause, status, input }: Activity): WayStep['how'] {
-  if (failureCause === 'rejected' || failureCause === 'denied') return 'refused';
+function howOf(call: Activity): WayStep['how'] {
+  if (isRefused(call)) return 'refused';
+  const { status, input } = call;
   const isEdit = input.kind === 'fileEdit' || input.kind === 'fileWrite';
   return status === 'failed' && isEdit ? 'not-applied' : HOW[status];
 }
@@ -85,17 +87,18 @@ function howOf({ failureCause, status, input }: Activity): WayStep['how'] {
 function printedBy(call: Activity, seen: Seen, longest?: number): Pick<WayStep, 'printed'> {
   const { result, errorExcerpt } = call;
   const kept = outputOf(result) ?? errorExcerpt;
-  const text = seen.printed.get(call.callId) ?? kept;
-  if (!text) return {};
+  const whole = seen.printed.get(call.callId) ?? kept;
+  if (!whole) return {};
   const chars = result?.kind === 'command' ? result.outputChars : 0;
-  if (isWithheld(text)) return { printed: { text: '', of: chars, withheld: true } };
+  const { text, withheld } = keptOf(whole);
   // Without its event only the beginning is known, with the sign that the state puts behind it.
   const isCut = !seen.printed.has(call.callId) && text.endsWith('…');
   const words = allPrinted(isCut ? text.slice(0, -1) : text);
-  const of = Math.max(words.text.length + (words.gap?.n ?? 0), isCut ? chars : 0);
-  if (longest === undefined) return { printed: { ...words, of } };
+  const of = Math.max(words.text.length + (words.gap?.n ?? 0), isCut || withheld ? chars : 0);
+  const rest = withheld ? { of, withheld } : { of };
+  if (longest === undefined) return { printed: { ...words, ...rest } };
   const first = words.text.slice(0, Math.min(longest, words.gap?.at ?? longest));
-  return first.trim() ? { printed: { text: first, of } } : {};
+  return first.trim() || withheld ? { printed: { text: first, ...rest } } : {};
 }
 
 /** How many files a step changed, as far as a record lists them. */
