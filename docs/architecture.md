@@ -371,6 +371,13 @@ repeats, so it does not depend on which hook came first. A command result from a
 command is withheld. The raw view asks about the whole provider record: when any event of a record is
 withheld, the record is.
 
+What is withheld never changes what a session says was done. Which files a command changed, which
+checks it ran and how they ended are read before and after, and where they differ, less is hidden: a
+word of a script stays when it is part of the name of a changed file, and so do the lines of a
+withheld output that say how a check ended. A `tee` into a file of settings beside other commands
+keeps the output, without the value of each `NAME=value` line.
+`packages/core/src/redaction/keepsFacts.test.ts` asks this of made-up commands.
+
 Known limits: Windows 8.3 short names are not recognized; a recursive read of a directory that
 merely contains a sensitive file (`grep -r KEY .`) is not caught; output is suppressed per command,
 not filtered line by line where a prefix such as `path:` names a sensitive file; a name reached by
