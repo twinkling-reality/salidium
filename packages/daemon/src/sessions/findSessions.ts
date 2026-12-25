@@ -164,16 +164,20 @@ const wordsIn = (typed: string): Typed[] =>
  * letter: in Chinese that is often a whole word.
  *
  * A text can be copied from where an agent wrote it, with marks that the page does not show and that
- * are not kept. Then its words without them count as well. These home folders are kept in short, so
- * they are also read in short.
+ * are not kept. Then its words without them count as well. So do those with one of these home folders
+ * in short, as it is kept of the sessions that ran below it.
  */
 function waysToRead(line: string, homes: readonly string[] = []): Typed[][] {
-  const read = (text: string) =>
-    wordsIn(homes.reduce(shortHome, text.slice(0, letterAt(text, MOST_TYPED).index)));
+  const read = (text: string): Typed[][] => {
+    const typed = text.slice(0, letterAt(text, MOST_TYPED).index);
+    const short = homes.reduce(shortHome, typed);
+    return (short === typed ? [typed] : [short, typed]).map(wordsIn);
+  };
   // A mark that is opened in the first letters can be closed behind them.
   const shown = shownAnswer(withHidden(line.slice(0, 2 * MOST_TYPED)));
   const without = onOneLine(shown.join(' '));
-  const ways = without === line ? [read(line)] : [read(line), read(without).filter(isWord)];
+  const ways = read(line);
+  if (without !== line) ways.push(...read(without).map((words) => words.filter(isWord)));
   return ways.filter((words) => words.length > 0);
 }
 /** Some marks stand alone, in front of a line or between two cells of a table. */
