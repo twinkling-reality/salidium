@@ -5,6 +5,7 @@ import { redactEvent } from '../../redaction/redactEvent.ts';
 import { createRedactor } from '../../redaction/redactText.ts';
 import { createInitialState } from '../../state/createInitialState.ts';
 import { applyEvent } from '../../state/reducer.ts';
+import type { Verification } from '../../state/runState.ts';
 import { EventBuilder } from '../eventBuilders.ts';
 import { type Call, PROJECT, type Run } from './shellRuns.ts';
 import { SOURCES } from './standIns.ts';
@@ -148,7 +149,7 @@ const changed = (name: string) => ({
 });
 
 interface Claims {
-  checks: Array<{ text: string; method: string; outcome: string }>;
+  checks: Row[];
   files: Map<string, { covered: boolean; by: 'test' | 'static-check' | 'none'; doubt: boolean }>;
   /** The word about the whole session. `verified` only without a doubt beside it. */
   session: string;
@@ -170,7 +171,33 @@ const MAYBE = 'maybe fail';
 /** One of several checks failed, and it does not say which. */
 export const ONE_OF_THEM = 'fail, this or another';
 
-/** What Salidium says about a session, each check as the page words it. */
+export interface Row {
+  text: string;
+  method: string;
+  outcome: string;
+}
+
+/** The rows of a judge, each check by itself and with the words of the page. */
+export const rowsOf = (verifications: readonly Verification[]): Row[] =>
+  verifications.flatMap(({ check, command, method, outcome, caveats, others = [] }) => {
+    const texts = [...new Set((check ?? command).split(' + ').map(plain))];
+    // Beside a result that was printed the page does not show this note.
+    const isShared = ['failure-not-attributed', 'no-summary-parsed'].every((one) =>
+      caveats.includes(one),
+    );
+    const isOpen = outcome === 'fail' && (isShared || texts.length > 1);
+    const open = texts.length + others.length > 1 ? ONE_OF_THEM : THIS_OR_A_STEP;
+    return [
+      ...texts.map((text) => ({ text, method, outcome: isOpen ? open : outcome })),
+      ...others.map(({ check: other = '', method }) => ({
+        text: plain(other),
+        method,
+        outcome: isOpen ? ONE_OF_THEM : MAYBE,
+      })),
+    ];
+  });
+
+/** What Salidium says about a session. */
 function ask(core: Core, events: readonly StoredEvent[], command: string): Claims {
   const state = core.createInitialState({
     sessionId: events[0]?.sessionId ?? '',
@@ -187,22 +214,7 @@ function ask(core: Core, events: readonly StoredEvent[], command: string): Claim
   const doubt = Boolean(view.verified.mayHaveChanged ?? view.changes.unread);
   const trust = core.summarizeSession(state).trust?.state;
   return {
-    checks: state.verifications
-      .filter(({ callId }) => callId === 'run')
-      .flatMap(({ check, command: whole, method, outcome, caveats, others = [] }) => {
-        const texts = [...new Set((check ?? whole).split(' + ').map(plain))];
-        const isShared = caveats.includes('failure-not-attributed');
-        const isOpen = outcome === 'fail' && (isShared || texts.length > 1);
-        const open = texts.length + others.length > 1 ? ONE_OF_THEM : THIS_OR_A_STEP;
-        return [
-          ...texts.map((text) => ({ text, method, outcome: isOpen ? open : outcome })),
-          ...others.map(({ check: other = '', method }) => ({
-            text: plain(other),
-            method,
-            outcome: isOpen ? ONE_OF_THEM : MAYBE,
-          })),
-        ];
-      }),
+    checks: rowsOf(state.verifications.filter(({ callId }) => callId === 'run')),
     files: new Map(
       view.changes.files.map((file) => [
         file.path.replace(`${PROJECT}/`, ''),
@@ -349,7 +361,7 @@ function judgeChecks(
     const said = (outcome: string) => own.filter((row) => row.outcome === outcome).length;
     const [passes, failures] = [said('pass'), said('fail')];
     const isTest = own.some(({ method }) => method === 'test');
-    const truths = runs.map(({ calls }) => {
+    const truths = runs.map(({ calls, exit }) => {
       const mine = calls.filter(
         ({ text: words, program }) =>
           plain(words) === text && (isTest ? program.checks === 'test' : program.checks),
@@ -358,13 +370,16 @@ function judgeChecks(
         passed: mine.filter(passed).length,
         failed: mine.filter(failed).length,
         noneFailed: !calls.some((call) => call.program.checks && failed(call)),
+        exit,
       };
     });
     type Truth = (typeof truths)[number];
     const isWrongPass = (truth: Truth) =>
       passes > 0 && (truth.passed < passes || truth.failed > own.length - passes);
     const isWrongFailure = (truth: Truth) =>
-      truth.failed < failures || (said(ONE_OF_THEM) > 0 && truth.noneFailed);
+      truth.failed < failures ||
+      (said(ONE_OF_THEM) > 0 && truth.noneFailed) ||
+      (said(THIS_OR_A_STEP) > 0 && truth.exit === 0);
     // `partial` says that the tests passed and the command failed, which is right when they failed.
     const saysFailure = own.some(({ outcome }) => /fail|partial/.test(outcome));
     const isOpen = isSure && passes + failures === 0;

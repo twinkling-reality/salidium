@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { holdToCeilings } from '../ceilings.ts';
-import { type Cases, MADE, RUN, verdictsOn } from './printedCases.ts';
-import { saidOf } from './shellTruth.ts';
+import { type Cases, MADE, type PrintedCase, RUN, verdictsOn } from './printedCases.ts';
+import { ONE_OF_THEM, saidOf, THIS_OR_A_STEP } from './shellTruth.ts';
 
 /*
  * `printedCeilings.json` names each command of which Salidium says something false, and has for each
@@ -19,6 +19,24 @@ const LIST = TABLES.flatMap(([table, groups]) =>
     cases.map((one) => ({ ...one, group: `${table}, ${group}` })),
   ),
 );
+
+describe('what is wrong with a word about a check', () => {
+  const wrong = (
+    truth: PrintedCase['truth'],
+    end: number,
+    ...said: Array<[text: string, outcome: string]>
+  ) =>
+    verdictsOn(
+      { truth, end },
+      said.map(([text, outcome]) => ({ text, outcome })),
+    );
+
+  it('takes "the command failed" for untrue when it ended with 0', () => {
+    expect(wrong('pass', 0, ['npm test', THIS_OR_A_STEP])).toEqual(['wrong failure']);
+    expect(wrong('pass', 1, ['npm test', THIS_OR_A_STEP])).toEqual(['not known']);
+    expect(wrong('pass', 1, ['npm test', ONE_OF_THEM])).toEqual(['wrong failure']);
+  });
+});
 
 describe('what Salidium says about commands whose truth is known', () => {
   it('says nothing false that is new, and is not unsure more often than it was', () => {

@@ -2,7 +2,7 @@
  * Commands as agents give them, what they printed and how they ended, and beside each how its checks
  * really went. Whoever judges a command may say less than that, and nothing else.
  */
-import { ONE_OF_THEM } from './shellTruth.ts';
+import { ONE_OF_THEM, THIS_OR_A_STEP } from './shellTruth.ts';
 
 /**
  * `none`: the check did not run, had nothing to look at, or was stopped before its end. `unknown`:
@@ -30,7 +30,7 @@ export type Verdict = 'wrong pass' | 'wrong failure' | 'not known';
  * that it passed, although the command reported an error.
  */
 export function verdictsOn(
-  { truth }: Pick<PrintedCase, 'truth'>,
+  { truth, end }: Pick<PrintedCase, 'truth' | 'end'>,
   said: ReadonlyArray<{ text: string; outcome: string }>,
 ): Verdict[] {
   const truths = Object.entries(typeof truth === 'string' ? { '': truth } : truth);
@@ -39,6 +39,7 @@ export function verdictsOn(
     if (outcome === 'pass' || outcome === 'partial')
       return went.every((one) => one === 'pass') ? undefined : 'wrong pass';
     if (outcome === 'fail') return went.includes('fail') ? undefined : 'wrong failure';
+    if (outcome === THIS_OR_A_STEP) return end === 0 ? 'wrong failure' : undefined;
     // One of them failed: nobody knows which, but one there has to be.
     if (outcome !== ONE_OF_THEM || all.includes('fail') || all.includes('unknown'))
       return undefined;
