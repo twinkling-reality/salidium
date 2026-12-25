@@ -382,6 +382,20 @@ describe('the rows of the session list and the words for the search', () => {
     store.close();
   });
 
+  it('are made again for a session that was cleaned after that and opened again', async () => {
+    const { store, make } = seeded();
+    const w = make();
+    await w.startRecent();
+    const [cleaned = ''] = ALL;
+    // It keeps its checkpoint, as when somebody opens it, so it is not read anew.
+    store.pages.dropDerived(cleaned);
+    w.start();
+    await w.settled();
+    expect(withRow(store)).toEqual(ALL);
+    expect(withWords(store)).toEqual(ALL);
+    store.close();
+  });
+
   it('take a minute at most of the time before the other work, and not while that is paused', async () => {
     const { store, make } = seeded();
     let time = NOW;
@@ -550,6 +564,22 @@ describe('the rows of the session list and the words for the search', () => {
       await work.settled();
       expect(withWords(store)).toEqual(ALL);
       expect(await find('zeppelin')).toMatchObject({ hits: [], of: ALL.length, waiting: 0 });
+      close();
+    });
+
+    it('makes those of the last days too when they are dropped only in the second run', async () => {
+      await other('0');
+      // All are read anew, as after an update that brings new rules for both.
+      onFile((db) => db.exec('DELETE FROM checkpoints'));
+      const { store, work, close } = next();
+      vi.spyOn(store.pages, 'dropOtherWords').mockImplementationOnce(() => {
+        throw new Error('no such luck');
+      });
+      await work.startRecent();
+      expect(withWords(store)).toEqual([]);
+      work.start();
+      await work.settled();
+      expect(withWords(store)).toEqual(ALL);
       close();
     });
 

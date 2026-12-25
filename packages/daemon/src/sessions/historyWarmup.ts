@@ -95,7 +95,7 @@ export class HistoryWarmup {
       reducerVersion: string;
     };
   private readonly failed = new Set<string>();
-  /** Each session gets one row here, and its words once. Work that comes later brings others. */
+  /** Each session gets one row in each run, and its words once. Work that comes later brings others. */
   private readonly done = { row: new Set<string>(), words: new Set<string>() };
   private waiting: SessionNeedingReplay[] = [];
   private stopped = false;
@@ -170,6 +170,8 @@ export class HistoryWarmup {
   private async run(part?: { since: string; forMs: number }): Promise<void> {
     const { store, reducerVersion, now } = this.opts;
     if (!store.sessionsNeedingReplay || !store.saveReplayedSession) return;
+    // The cleaning comes after the last days, and drops what was made of the sessions it changes.
+    if (!part) for (const kind of DERIVED) this.done[kind].clear();
     this.refreshCounts();
     if (this.remaining > 0 && !part)
       this.opts.log.info('updating session history for a new reducer', {
