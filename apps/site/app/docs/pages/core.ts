@@ -99,7 +99,7 @@ export const CORE_PAGES: RawPage[] = [
         ["The records of this run contradict each other", "Do not rely on the result. Run the check again."],
         ["Salidium could not determine the result", "The output holds no result that Salidium can read."],
         ["May have modified files", "A later command can write files, and nothing lists which ones it wrote."],
-        ["Possibly put back", "A later Git command may have restored the file. No record shows whether it did."],
+        ["Possibly put back, possibly removed", "A later Git command may have restored the file, or removed a new one. No record shows whether it did."],
         ["Whether it was changed is not recorded", "A command names this file, and no record shows a change."],
       ]),
       p("Numbers with at least or possibly are lower limits. More may have changed than was recorded."),
