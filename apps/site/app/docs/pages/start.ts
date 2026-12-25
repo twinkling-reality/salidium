@@ -41,7 +41,7 @@ export const START_PAGES: RawPage[] = [
         "It does not need an account or an API key, and it sends no usage data.",
       ),
       p(
-        "Reports are made without a model. Only a written Why & How calls one, and it is off until you turn it on. [Privacy](/docs/privacy) says what is sent when you do.",
+        "Reports are made without a model. Only a written Why & How, or a question you give to a model yourself, calls one. Both are off until you turn them on. [Privacy](/docs/privacy) says what is sent when you do.",
       ),
       note(
         "Salidium is open source under the MIT license. Next: [Quickstart](/docs/quickstart). For what it cannot see, read [Limits](/docs/limits).",
@@ -92,7 +92,7 @@ export const START_PAGES: RawPage[] = [
         "Closing the browser tab does not stop Salidium. Run `npx salidium` again, or `npx salidium open`, to come back to the page. Both start Salidium if it was stopped.",
       ),
       note(
-        "`npx` does not add a `salidium` command to your terminal. If you want the short name, run `npm install -g salidium` once. Salidium's own messages and pages use the short name.",
+        "`npx` does not add a `salidium` command to your terminal. If you want the short name, run `npm install -g salidium` once.",
       ),
       h("When the page asks for a token"),
       p(
@@ -108,30 +108,35 @@ export const START_PAGES: RawPage[] = [
       h("Stop it"),
       command("npx salidium stop"),
       p(
-        "This stops the background program and pauses collection. While it is paused, the hooks record nothing. Start Salidium to collect again.",
+        "What your agents do while Salidium is stopped is read from their own files at the next start, up to seven days back. To leave a time out for good, run `npx salidium pause` instead. It lasts up to 24 hours, or until `npx salidium resume`.",
+      ),
+      h("Update from 0.9.0"),
+      p(
+        "Run this once. It takes the place of the running version and keeps your sessions, your settings and the connection to your agents. A page that is open signs out.",
+      ),
+      command("npx salidium@latest"),
+      p(
+        "If Salidium starts at login on your Mac, run `npx salidium@latest service install` instead.",
+      ),
+      list(
+        "Stored sessions are judged again in the background. Some that looked fine then say unverified, because their checks did not cover the whole change.",
+        "Stored text is cleaned once with the new rules for secrets.",
+        "If you ever changed how long sessions are kept, run `npx salidium retention` and read the line Policy. Version 0.9.0 could forget your choice at a restart, and an update cannot know which limit you meant.",
+        "Before you go back to 0.9.0, start the new version once more after your last deletion. If it was stopped in the middle, 0.9.0 does not erase the rest.",
       ),
       h("Remove it"),
       steps([
         {
-          title: "Take the hooks out",
-          body: "This removes only the entries Salidium added. The .salidium-backup copies stay, and you can delete them.",
-          command: "npx salidium uninstall-hooks",
-        },
-        {
-          title: "Remove the login service",
-          body: "Only if you installed it on a Mac.",
-          command: "npx salidium service uninstall",
-        },
-        {
-          title: "Stop the background program",
-          body: "Your reports are still on disk after this.",
-          command: "npx salidium stop",
+          title: "Take it out",
+          body: "This lists what it will remove and asks: the hooks, the tools it gave your agents, the start at login, and the program in the background. Your reports stay.",
+          command: "npx salidium uninstall",
         },
         {
           title: "Delete the data",
           body: "Delete the folder ~/.salidium. This deletes every report for good. The session files of Claude Code and Codex are not touched.",
         },
       ]),
+      p("The `.salidium-backup` copies stay beside your settings files. You can delete them."),
       p("If something looks wrong, run `npx salidium doctor`. It checks the setup and prints what it finds."),
     ],
   },
