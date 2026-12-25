@@ -2,10 +2,28 @@
 
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { BrandMark } from "../../../packages/ui/src/components/Brand";
 import { useTheme } from "./theme";
 
 export const GITHUB_URL = "https://github.com/twinkling-reality/salidium";
+
+/**
+ * The mark of the product, as in `packages/ui/src/assets/brand/salidium-mark.svg`. It is drawn here once
+ * more, because the site is built where only its own packages are installed. A test compares the two.
+ */
+function BrandMark({ size }: { size: number }) {
+  return (
+    <svg viewBox="0 0 100 100" width={size} height={size} aria-hidden="true" focusable="false">
+      <path
+        fill="currentColor"
+        d="M 16.5 87.5 L 16.5 46.81 A 22.5 22.5 0 0 1 25.16 29.07 L 47.7 11.49 L 47.7 33.68 L 35.92 42.87 A 5 5 0 0 0 34 46.81 L 34 87.5 Q 34 89.5 32 89.5 L 18.5 89.5 Q 16.5 89.5 16.5 87.5 Z"
+      />
+      <path
+        fill="currentColor"
+        d="M 83.5 87.5 L 83.5 46.81 A 22.5 22.5 0 0 0 74.84 29.07 L 52.3 11.49 L 52.3 33.68 L 64.08 42.87 A 5 5 0 0 1 66 46.81 L 66 87.5 Q 66 89.5 68 89.5 L 81.5 89.5 Q 83.5 89.5 83.5 87.5 Z"
+      />
+    </svg>
+  );
+}
 
 function ThemeToggle() {
   const { theme, toggle } = useTheme();
@@ -82,7 +100,7 @@ export function SiteHead({
     <header className={ruled ? "site-head site-head--ruled" : "site-head"}>
       <div className="site-frame site-head-inner">
         <Link className="site-brand" href="/" aria-label="Salidium Home">
-          <BrandMark size={19} decorative />
+          <BrandMark size={19} />
           <span>Salidium</span>
         </Link>
         {section}
