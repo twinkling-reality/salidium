@@ -188,7 +188,20 @@ export function startHelper(call: HelperCall): Helper {
     // What it left in the background belongs to nobody, and can hold its output open. When it ended
     // well without a word, that is the program itself: this was only a wrapper that started it.
     child.on('exit', (code) => {
-      if (code !== 0 || outBytes > 0) setTimeout(stop, LAST_WORDS_MS).unref();
+      const leave = () => {
+        stop();
+        // A child in a group of its own still holds the output open. With this it is closed here.
+        void gone
+          .then(() => sleep(100))
+          .then(() => {
+            child.stdout.destroy();
+            child.stderr.destroy();
+          });
+      };
+      // Its last words can lie in the pipe when it is known that it ended.
+      setImmediate(() => {
+        if (code !== 0 || outBytes > 0) setTimeout(leave, LAST_WORDS_MS).unref();
+      });
     });
     child.on('close', (code) => settle({ how: 'exit', code, out, err }));
     // A helper that ends before it has read everything says why with its exit code.

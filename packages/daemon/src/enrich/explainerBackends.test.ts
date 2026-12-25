@@ -296,6 +296,32 @@ describe('built-in backend invocations', () => {
     });
   });
 
+  it('gives the answer when a child in a group of its own holds the output open', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'salidium-helper-'));
+    const pid = join(root, 'child');
+    try {
+      const helper = startHelper({
+        command: process.execPath,
+        args: [
+          '-e',
+          `const child = require('node:child_process').spawn('/bin/sleep', ['600'], { detached: true, stdio: 'inherit' });
+          require('node:fs').writeFileSync(${JSON.stringify(pid)}, String(child.pid));
+          child.unref();
+          process.stdout.write('the answer', () => process.exit(0));`,
+        ],
+        cwd: root,
+        environment: {},
+        timeoutMs: 60_000,
+        maxOutputBytes: 100,
+      });
+      await expect(helper.end).resolves.toMatchObject({ how: 'exit', code: 0, out: 'the answer' });
+      await helper.gone;
+    } finally {
+      process.kill(Number(readFileSync(pid, 'utf8')), 'SIGKILL');
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('does not wait for what a program that failed left in the background', async () => {
     const script =
       '#!/bin/sh\n/bin/sleep 30 &\nprintf %s "$!" > "$SALIDIUM_HOME/child"\necho "usage limit reached" >&2\nexit 1\n';
