@@ -167,10 +167,19 @@ function factsOfResult(
   ];
 }
 
-/** Whether each check and each change ended the same, whatever else is told of it. */
+/** Whether each check and each change ended the same at the same place, whatever else is told of it. */
 export function sameEnds(before: Facts, after: Facts): boolean {
   const ends = (facts: Facts) =>
-    facts.map(({ is, outcome, did, passed, mayWrite }) => ({ is, outcome, did, passed, mayWrite }));
+    facts.map(({ is, folder, outcome, path, did, passed, mayWrite, strayed }) => ({
+      is,
+      folder,
+      outcome,
+      path,
+      did,
+      passed,
+      mayWrite,
+      strayed,
+    }));
   return sameFacts(ends(before), ends(after));
 }
 

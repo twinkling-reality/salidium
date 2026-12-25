@@ -4,7 +4,7 @@ import { madeUpCommand } from '../testing/madeUpCommands.ts';
 import { resultReader, sameFacts } from './facts.ts';
 import { redactEvent } from './redactEvent.ts';
 import { createRedactor } from './redactText.ts';
-import { SUPPRESSED } from './sensitivePaths.ts';
+import { SUPPRESSED, UNTOLD } from './sensitivePaths.ts';
 import { USUAL_WORDS } from './withheldOutput.ts';
 
 type Ended = Parameters<ReturnType<typeof resultReader>>[0];
@@ -120,19 +120,12 @@ describe('what stays of an output that is withheld', () => {
   });
 
   it('is nothing when only a hidden word tells the result, and then the check has none', () => {
-    const command = 'cat .env; ./gradlew test';
-    const output = 'A=quiet-heron\n> Task :quiet-heron:test NO-SOURCE\n';
-    const { output: kept, exit } = stored(command, output, 0);
-    expect({ kept, exit }).toEqual({ kept: SUPPRESSED, exit: { observation: 'unknown' } });
-    const [check] = resultReader(command)(ended(kept, exit));
-    expect(check).toMatchObject({ is: 'result', outcome: 'unknown' });
-  });
-
-  it('and neither has it one where the exit code tells of something else', () => {
     const command = 'cat .env; make test';
     const output = "A=quiet-heron\nmake: *** No rule to make target `quiet-heron'.  Stop.\n";
     const { output: kept, exit } = stored(command, output, 2);
-    expect({ kept, exit }).toEqual({ kept: SUPPRESSED, exit: { observation: 'unknown' } });
+    expect({ kept, exit }).toEqual({ kept: UNTOLD, exit: { observation: 'unknown' } });
+    const [check] = resultReader(command)(ended(kept, exit));
+    expect(check).toMatchObject({ is: 'result', outcome: 'unknown' });
     // Where only the numbers are lost, the exit code says the same as before.
     const failed = 'Ran 3 tests in 0.1s\n\nFAILED (failures=1, quiet-heron=7)';
     expect(stored('cat .env; python3 -m unittest', failed, 1)).toEqual({
@@ -148,14 +141,81 @@ it('gives a check no pass by its exit code when its output takes too many steps 
   const gone = files.map((file) => `rm: ${file}: No such file or directory`).join('\n');
   const output = `A=quiet-heron\n${gone}\nno test ran\n`;
   expect(stored(command, output, 0)).toEqual({
-    output: SUPPRESSED,
+    output: UNTOLD,
     exit: { observation: 'unknown' },
   });
   expect(stored(command, output, 1)).toEqual({
-    output: SUPPRESSED,
+    output: UNTOLD,
     exit: { observation: 'explicit', code: 1 },
   });
 }, 30_000);
+
+describe('an output without which nobody can tell how its command went', () => {
+  const command = 'cat .env; rm src/a.ts; mv src/b.ts src/c.ts; make test';
+  const refused = 'rm: src/a.ts: Permission denied\nmv: rename src/b.ts to src/c.ts: No such file';
+  const output = `A=quiet-heron\n${refused}\nmake: *** No rule to make target \`quiet-heron'.  Stop.\n`;
+  const did = (event: Ended) =>
+    resultReader(command)(event).flatMap(({ is, did }) => (is === 'change' ? [did] : []));
+
+  it('says of no file that it was removed or moved', () => {
+    const { output: kept, exit } = stored(command, output, 2);
+    expect(kept).toBe(UNTOLD);
+    expect(did(ended(kept, exit))).toEqual(['open', 'open']);
+    // Also where the exit code of the last step stays, or when it was never known.
+    expect(did(ended(UNTOLD, { observation: 'explicit', code: 1 }))).not.toContain('yes');
+    expect(did(ended(SUPPRESSED, { observation: 'unknown' }))).not.toContain('yes');
+    expect(stored(command, kept, 0).output).toBe(UNTOLD);
+  });
+
+  it('is told apart from one of a command that went to the background', () => {
+    const redacted = (printed: string, exit: Exit) =>
+      redactEvent(ended(printed, exit) as CanonicalEvent, createRedactor(), {
+        commandForCall: () => 'cat .env; make test',
+      }).event;
+    const unknown = { observation: 'unknown' } as const;
+    expect(redacted('A=quiet-heron\n', unknown)).toMatchObject({
+      result: { outputExcerpt: SUPPRESSED, exit: unknown },
+    });
+    expect(redacted(output, { observation: 'explicit', code: 2 })).toMatchObject({
+      result: { outputExcerpt: UNTOLD, exit: unknown },
+    });
+  });
+
+  it('has no exit code either when the call failed', () => {
+    const failed = {
+      ...ended('', { observation: 'unknown' }),
+      kind: 'tool.failed',
+      errorExcerpt: "Exit code 2\nA=quiet-heron\nmake: *** No rule to make target `quiet-heron'.",
+      cause: 'error',
+      exit: { observation: 'explicit', code: 2 },
+    } as unknown as CanonicalEvent;
+    const { event } = redactEvent(failed, createRedactor(), {
+      commandForCall: () => 'cat .env; make test',
+    });
+    expect(event).toMatchObject({ errorExcerpt: UNTOLD, exit: { observation: 'unknown' } });
+  });
+
+  it.each([
+    [
+      'rm src/a.ts; ./gradlew test',
+      'rm: src/a.ts: Permission denied\n> Task :app:test NO-SOURCE\n\nBUILD SUCCESSFUL in 1s',
+      0,
+    ],
+    [
+      'mv src/a.ts src/b.ts && git commit -am "Tidy" && git push',
+      "[main 1a2b3c4] Tidy\nerror: failed to push some refs to 'github.com:quiet/heron.git'",
+      1,
+    ],
+  ])('is no longer that of %s, which prints names', (steps, printed, code) => {
+    const command = `cat .env; ${steps}`;
+    const given = `A=quiet-heron\n${printed}\n`;
+    const { output, exit } = stored(command, given, code);
+    expect(output).not.toMatch(/quiet|app|1a2b/);
+    expect(exit).toEqual({ observation: 'explicit', code });
+    const read = resultReader(command);
+    expect(sameFacts(read(ended(given, exit)), read(ended(output, exit)))).toBe(true);
+  });
+});
 
 it.each([
   [

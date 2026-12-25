@@ -1,10 +1,4 @@
-import type {
-  CanonicalEvent,
-  ExitStatus,
-  FileChange,
-  ToolInput,
-  ToolResult,
-} from '@salidium/protocol';
+import type { CanonicalEvent, ExitStatus, FileChange, ToolInput } from '@salidium/protocol';
 import { withinSteps } from '../shell/readingSteps.ts';
 import { factsOfCommand, resultReader, sameEnds, sameFacts } from './facts.ts';
 import { runsOnSensitiveFile } from './givenCommands.ts';
@@ -15,6 +9,7 @@ import {
   isSensitivePath,
   namesSensitiveMcpFile,
   SUPPRESSED,
+  UNTOLD,
   withoutTeedValues,
 } from './sensitivePaths.ts';
 import { commandEnds, withoutSensitiveWrites } from './sensitiveWrites.ts';
@@ -60,10 +55,10 @@ const MAX_SPLITS = 20;
 
 const UNKNOWN: ExitStatus = { observation: 'unknown' };
 
-/** Whether the exit code of a command is known and tells of a failure. */
-const saysFailure = (result: ToolResult): boolean =>
-  result.kind === 'command' &&
-  (result.exit.observation === 'inferred-failure' || (result.exit.code ?? 0) !== 0);
+const exitOf = (event: CanonicalEvent): ExitStatus =>
+  (event.kind === 'tool.failed' && event.exit) ||
+  (event.kind === 'tool.completed' && event.result.kind === 'command' && event.result.exit) ||
+  UNKNOWN;
 
 /**
  * Redacts each command of a text alone where a secret would take the start of the next one with it,
@@ -218,16 +213,22 @@ export function redactEvent(
           : c,
     );
   const opt = (s: string | undefined): string | undefined => (s === undefined ? undefined : r(s));
-  /** Whether what is left of an output no longer tells how the command ended. */
-  let isUntold = false;
+  /** The exit code, where it would tell something wrong beside what is left of the output. */
+  let ownExit: { exit?: ExitStatus } = {};
+  const untold = (exit: ExitStatus): string => {
+    ownExit = { exit };
+    // An exit that was not known before is one of a command that goes on, and is told apart by it.
+    return exitOf(event).observation === 'unknown' ? SUPPRESSED : UNTOLD;
+  };
   /** What a command printed. `ended` is this event with another output. */
   const printed = (...given: Parameters<typeof readPrinted>): string => {
     try {
       const [command = '', , output] = given;
       return withinSteps(command.length + output.length, () => readPrinted(...given));
     } catch {
-      isUntold = event.kind === 'tool.completed' && !saysFailure(event.result);
-      return SUPPRESSED;
+      const { observation, code = 0 } = exitOf(event);
+      const isFailure = observation === 'inferred-failure' || code !== 0;
+      return untold(isFailure ? exitOf(event) : UNKNOWN);
     }
   };
   const readPrinted = (
@@ -236,6 +237,7 @@ export function redactEvent(
     output: string,
     ended: (output: string) => Parameters<ReturnType<typeof resultReader>>[0],
   ): string => {
+    if (output === UNTOLD) return output;
     if (command === undefined) return dump ? SUPPRESSED : r(withoutQuotedLines('', output));
     const { callId } = ended(output);
     const original = context.originalForCall?.(callId) ?? command;
@@ -251,8 +253,7 @@ export function redactEvent(
     if (text !== undefined && sameFacts(factsWith(output), factsWith(text))) return text;
     const told = withoutSensitiveWrites(command);
     const kept = withheld(told, output, factsWith, (text) => r(unwritten(text) ?? text), r);
-    isUntold = !sameEnds(factsWith(output), factsWith(kept));
-    return kept;
+    return sameEnds(factsWith(output), factsWith(kept)) ? kept : untold(UNKNOWN);
   };
 
   switch (event.kind) {
@@ -367,9 +368,8 @@ export function redactEvent(
             },
           };
           // Beside the exit code alone a failed test that a pipe hid would be one that passed.
-          const exit = isUntold ? UNKNOWN : result.exit;
           return {
-            event: { ...event, result: { ...result, outputExcerpt, exit, ...kept } },
+            event: { ...event, result: { ...result, outputExcerpt, ...ownExit, ...kept } },
             findings,
           };
         }
@@ -431,8 +431,7 @@ export function redactEvent(
         ...event,
         errorExcerpt,
       }));
-      const exit = isUntold ? { exit: UNKNOWN } : {};
-      return { event: { ...event, errorExcerpt, ...exit }, findings };
+      return { event: { ...event, errorExcerpt, ...ownExit }, findings };
     }
     case 'subagent.started':
       return { event: { ...event, description: opt(event.description) }, findings };

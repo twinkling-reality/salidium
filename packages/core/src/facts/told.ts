@@ -1,5 +1,5 @@
 import type { Run, Said, StoredEvent, ToolResult, Words } from '@salidium/protocol';
-import { SUPPRESSED } from '../redaction/sensitivePaths.ts';
+import { SUPPRESSED, UNTOLD } from '../redaction/sensitivePaths.ts';
 import { maxTs } from '../state/fidelity.ts';
 import { stripAnsi } from '../verification/parseRunnerOutput.ts';
 
@@ -119,7 +119,8 @@ export function outputOf(result: ToolResult | undefined): string | undefined {
 export function keptOf(output: string): { text: string; withheld?: true } {
   const text = output.trimStart();
   if (!text.startsWith(SUPPRESSED)) return { text: output };
-  return { text: text.slice(SUPPRESSED.length).replace(/^\s*\n/, ''), withheld: true };
+  const kept = text.replace(UNTOLD, '').replace(SUPPRESSED, '');
+  return { text: kept.replace(/^\s*\n/, ''), withheld: true };
 }
 
 /** Whether nothing of an output was kept. */

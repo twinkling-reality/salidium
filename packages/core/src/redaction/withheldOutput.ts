@@ -27,7 +27,7 @@ export const USUAL_WORDS = new Set(
   paths pathspec pending permission permitted pnpm problem problems protected python python3 ran
   read recursive regular remove removing rename renaming replace repository required result
   results rm root rule run running s same script seconds sh skip skipped snapshots source spawn
-  specification staged start stat succeeded successes such suite suites syntax t target targets test tests
+  specification staged start stat succeeded successes such suite suites syntax t target targets task test tests
   that the there this threshold time to todo too total ts tsc type under unexpected unknown
   unmatched usage use usr valid version warning warnings was were while with write xcrun xfailed
   xpassed yarn zsh ℹ`.split(/\s+/),
@@ -100,7 +100,9 @@ export function withheld(
   const keeps = (one: string) => sameFacts(facts, read(one));
   if (keeps(SUPPRESSED)) return SUPPRESSED;
   const usual = usualIn(command);
-  const given = output.replace(SUPPRESSED, '');
+  const left = output.replace(SUPPRESSED, '');
+  // The mark alone would not say that no step complained.
+  const given = left.trim() === '' ? PART : left;
   // Last as it was printed: a token that is glued to `rm:` takes this word with it.
   const texts = [redact(given), redactLess(given)].flatMap((text) => [withoutValues(text), text]);
   texts.push(given);

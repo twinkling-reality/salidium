@@ -1,4 +1,5 @@
 import type { StoredEvent } from '@salidium/protocol';
+import { SUPPRESSED, UNTOLD } from '../redaction/sensitivePaths.ts';
 import {
   type CommandStep,
   type CommandWrite,
@@ -116,6 +117,8 @@ interface End {
   isStopped: boolean;
   /** The middle of the output is missing. */
   isCut: boolean;
+  /** All of it is, and what a step complained of can have been in it. */
+  isWithheld: boolean;
   /** Whether the shell ran it. A call can be refused, and a line that the shell cannot read is not run. */
   ran: 'yes' | 'no' | 'open';
 }
@@ -146,6 +149,7 @@ function endOf(e: StoredEvent, steps: readonly CommandStep[]): End {
       result?.truncated === true ||
       all.length > MAX_LINES ||
       /\b(?:omitted|truncated)\b/.test(printed),
+    isWithheld: printed === UNTOLD || (printed === SUPPRESSED && !isTold && !isGood),
     ran: unread && isOwn && /^\(|zsh/.test(unread) ? 'no' : unread || mayBeRefused ? 'open' : 'yes',
   };
 }
@@ -187,7 +191,7 @@ function judgeSteps(steps: readonly CommandStep[], end: End): Judged[] {
     const inBlock = groups.includes('?');
     // The middle that is missing is what the steps that print much have printed.
     const isOutside = firstLoud >= 0 && !inBlock && (index < firstLoud || index > lastLoud);
-    const isSeen = !step.mute && (!end.isCut || isOutside);
+    const isSeen = !step.mute && !end.isWithheld && (!end.isCut || isOutside);
     const saysWhy = isSeen && !step.maybe && (SMALL.test(program) || SAYS.test(program));
     return {
       ...step,
@@ -286,8 +290,9 @@ export function questionsOf(line: string): string {
   return line.slice(0, asked);
 }
 
-/** Git tells each file that it removes, and the commit it made. */
-const GIT_DID = /^rm '(.+)'$|^\[[\w./-]+(?: \(root-commit\))? ([0-9a-f]{7,40})\] /;
+/** Git tells each file that it removes, and the commit it made, whose number redaction can hide. */
+const GIT_DID =
+  /^rm '(.+)'$|^\[[\w./-]+(?: \(root-commit\))? ([0-9a-f]{7,40}\] |\[contents suppressed\])/;
 
 /** A name as it is compared: without `./` before and `/` behind it, and `?` as `*`. */
 const nameKey = (name: string) =>

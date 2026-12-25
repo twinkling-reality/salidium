@@ -420,7 +420,9 @@ programs quote what they could not use (`export: 'x': not a valid identifier`). 
 stands alone and is short, or in a form that programs print, such as `0.31s` and `(3,1)`. This holds
 also where such a word is needed to tell how the step ended. Then nothing of the output stays, and
 where the exit code alone would tell of another end, it is stored as not known: the output of a failed
-test can stand beside an exit code of 0 that a pipe gave.
+test can stand beside an exit code of 0 that a pipe gave. Such an output is marked with
+`[contents suppressed: result of the command]`. Of a removal or a move beside it nobody can say
+whether it was refused, so it is not told as done.
 `packages/core/src/redaction/hidingWins.test.ts` asks this of made-up commands.
 A line in which a shell complains of a line of a sensitive file (`.env: line 3: x: command not found`,
 as `source .env` prints it) keeps only such words in every output, also in that of the step around the

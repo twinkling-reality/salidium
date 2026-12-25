@@ -4,7 +4,7 @@ import { spend, withinSteps } from '../shell/readingSteps.ts';
 import { givesSensitiveCommand } from './givenCommands.ts';
 import { redactEvent } from './redactEvent.ts';
 import { createRedactor } from './redactText.ts';
-import { SUPPRESSED } from './sensitivePaths.ts';
+import { SUPPRESSED, UNTOLD } from './sensitivePaths.ts';
 import { touchesSensitiveText } from './sensitiveWrites.ts';
 import { withoutProgramValues } from './typedCommands.ts';
 
@@ -107,7 +107,7 @@ describe('a command that takes too many steps to read', () => {
     const gone = files.map((file) => `rm: ${file}: No such file or directory`);
     const removes = ['cat .env', ...files.map((file) => `rm ${file}`)];
     const printed = [`ROUTE=${VALUE}`, ...gone].join('\n');
-    expect(stored(removes.join('\n'), printed)[1]).toBe(SUPPRESSED);
+    expect(stored(removes.join('\n'), printed)[1]).toBe(UNTOLD);
     // A command with half as many keeps what tells how each step ended.
     const half = stored(
       removes.slice(0, 46).join('\n'),
@@ -116,7 +116,7 @@ describe('a command that takes too many steps to read', () => {
     expect(half[1].split('\n')).toEqual([SUPPRESSED, ...gone.slice(0, 45)]);
 
     const open = Array.from({ length: 1400 }, (_, i) => `cat <<E${i} > .env\nA=x`).join('\n');
-    expect(stored(open, 'x')[1]).toBe(SUPPRESSED);
+    expect(stored(open, 'x')[1]).toBe(UNTOLD);
   }, 30_000);
 
   it('shares its steps with all texts of the same call', () => {

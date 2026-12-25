@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SUPPRESSED } from '../redaction/sensitivePaths.ts';
+import { SUPPRESSED, UNTOLD } from '../redaction/sensitivePaths.ts';
 import { EventBuilder } from '../testing/eventBuilders.ts';
 import {
   allPrinted,
@@ -91,7 +91,8 @@ describe('what was printed', () => {
   });
 
   it('is not what stands there in the place of secrets', () => {
-    expect([SUPPRESSED, `${SUPPRESSED}\n`, 'x', undefined].map(isWithheld)).toEqual([
+    expect([SUPPRESSED, `${SUPPRESSED}\n`, UNTOLD, 'x', undefined].map(isWithheld)).toEqual([
+      true,
       true,
       true,
       false,

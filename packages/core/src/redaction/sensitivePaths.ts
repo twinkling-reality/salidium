@@ -6,6 +6,12 @@ import { spend, withinSteps } from '../shell/readingSteps.ts';
 export const SUPPRESSED = '[contents suppressed: sensitive file or credential dump]';
 
 /**
+ * The same for an output without which nobody can tell how its command went. The exit code beside it
+ * is not known then, or it is the one of a command that failed.
+ */
+export const UNTOLD = `${SUPPRESSED}\n[contents suppressed: result of the command]`;
+
+/**
  * Paths whose *contents* must never be persisted or shown, even when a tool read them.
  * Matching is by basename or path suffix; conservative and user-extensible later.
  */

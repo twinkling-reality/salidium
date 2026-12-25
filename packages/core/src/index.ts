@@ -94,6 +94,7 @@ export {
   isSensitiveUri,
   refusedReads,
   SUPPRESSED,
+  UNTOLD,
 } from './redaction/sensitivePaths.ts';
 export {
   patchesSensitiveFile,

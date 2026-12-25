@@ -12,7 +12,7 @@ import { SessionCoordinator } from './sessionCoordinator.ts';
 type Call = [id: string, tool: string, input: ToolInput];
 type Step =
   | { call: Call; parent?: string }
-  | { ends: Call; unknown?: true; failed?: true; stopped?: true; says?: string };
+  | { ends: Call; unknown?: true; code?: number; failed?: true; stopped?: true; says?: string };
 
 const run = (
   id: string,
@@ -100,6 +100,20 @@ const SESSIONS: [string, Step[], withheld: string[], more?: string[]][] = [
     ['before'],
   ],
   [
+    'a command that ended, though nothing is left that tells how',
+    [
+      { call: run('secret', 'cat .env; make test') },
+      {
+        ends: run('secret', 'cat .env; make test'),
+        says: "make: *** No rule to make target `heron'.  Stop.",
+        code: 2,
+      },
+      ...DEV,
+      ...FETCHES,
+    ],
+    ['secret'],
+  ],
+  [
     'a command that was stopped, which prints nothing more',
     [
       { call: run('secret', 'cat .env') },
@@ -157,7 +171,9 @@ function eventsOf(steps: Step[]): CanonicalEvent[] {
     const text = `${step.says ?? ''}\nprinted by ${id}.`.trimStart();
     if (step.failed)
       return { ...base(id, tool), kind: 'tool.failed', errorExcerpt: text, cause: 'error' };
-    const exit = { observation: step.unknown ? 'unknown' : 'inferred-success' };
+    const exit = step.code
+      ? { observation: 'explicit', code: step.code }
+      : { observation: step.unknown ? 'unknown' : 'inferred-success' };
     const printed = { outputExcerpt: text, outputChars: 9, truncated: false };
     const result =
       input.kind === 'command'

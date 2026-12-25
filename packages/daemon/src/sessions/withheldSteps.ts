@@ -3,8 +3,11 @@ import {
   type RunState,
   SUPPRESSED,
   touchesSensitiveText,
+  UNTOLD,
 } from '@salidium/core';
-import type { CanonicalEvent, ToolInput } from '@salidium/protocol';
+import type { CanonicalEvent, ToolInput, ToolResult } from '@salidium/protocol';
+
+type CommandResult = Extract<ToolResult, { kind: 'command' }>;
 
 /** Claude Code's tools that return what a command printed while it ran in the background. */
 const FETCHES_OUTPUT = new Set(['BashOutput', 'TaskOutput']);
@@ -39,9 +42,7 @@ export class WithheldSteps {
             if (cell.seqCalled < (seqCompleted ?? seqCalled)) this.around.add(cell.callId);
         }
       if (!withheld) continue;
-      const wentOn =
-        status === 'completed' && !result.interrupted && result.exit.observation === 'unknown';
-      if (input.background || wentOn) this.inBackground = true;
+      if (input.background || (status === 'completed' && wentOn(result))) this.inBackground = true;
     }
   }
 
@@ -77,7 +78,7 @@ export class WithheldSteps {
       if (this.running.delete(event.callId) || (withheld && ranInACell(event.callId)))
         for (const cell of this.openCells) this.around.add(cell);
       if (!withheld) return;
-      if (!result.interrupted && result.exit.observation === 'unknown') this.inBackground = true;
+      if (wentOn(result)) this.inBackground = true;
     }
   }
 
@@ -90,6 +91,10 @@ export class WithheldSteps {
 
 /** The mark as a line of its own. Within a line it stands for one value that the command wrote. */
 const isWithheld = (output: string) => output.split('\n', 1)[0] === SUPPRESSED;
+
+/** Whether a command went to the background. Redaction can take the exit code of one that ended. */
+const wentOn = ({ exit, interrupted, outputExcerpt }: CommandResult) =>
+  !interrupted && exit.observation === 'unknown' && outputExcerpt !== UNTOLD;
 
 function readsOutputFile(input: ToolInput | undefined): boolean {
   if (input?.kind === 'command') return OUTPUT_FILE.test(input.command);

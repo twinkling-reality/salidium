@@ -11,6 +11,7 @@ import {
   redactEvent,
   SUPPRESSED,
   stripAnsi,
+  UNTOLD,
   type Verification,
 } from '@salidium/core';
 import { blocks, pieces, type Piece as ShownPiece } from '@salidium/core/facts';
@@ -145,7 +146,10 @@ export function cutAt(text: string, at: number): number {
 const HOLE = /… \[\d+ chars omitted by Salidium\] …/;
 
 const inPieces = (text: string): string[] =>
-  text.split(SUPPRESSED).flatMap((part) => part.split(HOLE).map(onOneLine));
+  text
+    .replaceAll(UNTOLD, SUPPRESSED)
+    .split(SUPPRESSED)
+    .flatMap((part) => part.split(HOLE).map(onOneLine));
 
 /** What was shortened when it was recorded ends with this sign. */
 const CUT = '…';

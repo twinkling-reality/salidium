@@ -415,9 +415,11 @@ const parsers: Record<string, Parser> = {
       rule: 'maven.summary',
     };
   },
-  // Gradle gives no counts, and says of each task when it had nothing to do.
+  // Gradle gives no counts, and says of each task when it had nothing to do. Redaction can hide its name.
   gradle: (t) => {
-    const tasks = [...t.matchAll(/^> Task \S*:test\w*(?: ([A-Z-]+))?[ \t]*$/gm)];
+    const tasks = [
+      ...t.matchAll(/^> Task (?:\S*:test\w*|\[contents suppressed\])(?: ([A-Z-]+))?[ \t]*$/gm),
+    ];
     const none =
       tasks.length > 0 && tasks.every(([, state]) => /^(?:NO-SOURCE|SKIPPED)$/.test(state ?? ''));
     return none ? { runner: 'gradle', outcome: 'unknown', rule: 'gradle.none' } : undefined;
