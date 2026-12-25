@@ -370,16 +370,28 @@ a failed edit, which quotes the lines it looked for, and the text a command send
 is the text of an `echo`, a `printf`, a here-document or a here-string, also through `tee`, a group or
 a loop, an edit by `sed -i` or `perl -pi`, a patch, and a script of Python or Node that names the
 file. It is read inside `bash -c` and `ssh` too, and a name given to a variable in the same command
-is followed. The command itself stays readable, and its title and a permission request that quotes it
-are made from what is left. The decision uses the whole command and, for a hook, the call the payload
+is followed.
+
+Only the text of the one statement that writes the file goes, with what it takes in from a variable,
+a loop, the argument of a function or of its script. Every other statement stays letter for letter,
+also in the same group, loop or function. A here-document or a text in quotes is read as commands
+only when a shell or a shell file gets it, and as a script only when an interpreter does. In the text
+of a guide or of a source file, `echo "PORT=1" > .env` is an example and stays. In a file with commands among
+other text (a Makefile, a Dockerfile, YAML) and for a program that is not known, only what a known
+command writes goes. A script that only skips, compares or reads the file stays, and so does a filter
+that names no value, such as `grep -v "^OLD_FLAG=" .env`.
+`packages/core/src/redaction/oneSensitiveWrite.test.ts` asks this of made-up commands that know by
+themselves which part may go. The title of a command and a permission request that quotes it are made
+from what is left. The decision uses the whole command and, for a hook, the call the payload
 itself repeats, so it does not depend on which hook came first. A command result from a hook that
 names no command is withheld. The raw view asks about the whole provider record: when any event of a record is
 withheld, or a patch in it names a sensitive file, the record is.
 
 What is withheld never changes what a session says was done. Which files a command changed, which
-checks it ran and how they ended are read before and after, and where they differ, less is hidden: a
-word of a script stays when it is part of the name of a changed file, and so do the lines of a
-withheld output that say how a check ended. A `tee` into a file of settings beside other commands
+checks it ran and how they ended are read from the original command and from what is left, and where
+they differ, less is hidden: a word of a script stays when it is part of the name of a changed file,
+and so do the lines of a withheld output that say how a check ended. Only a text that is itself what
+the file gets goes in any case. A `tee` into a file of settings beside other commands
 keeps the output, without the value of each `NAME=value` line.
 `packages/core/src/redaction/keepsFacts.test.ts` asks this of made-up commands.
 
