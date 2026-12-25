@@ -78,17 +78,22 @@ export function requestsOf(
 export const idsOf = ({ n, turns }: Request): ReadonlySet<string> =>
   new Set([...(n === 1 ? [NO_TURN] : []), ...turns.map(({ id }) => id)]);
 
+/** The agent only marks its own list. The list stands among the facts. A plan that it shows is a step. */
+const marksList = ({ input, toolName }: Activity) =>
+  input.kind === 'plan' && !toolName.endsWith('PlanMode');
+
 /**
  * The steps among some calls, those of other agents too. The call that started another agent is no
  * step beside it: that agent stands on the page itself, with its report and its steps. Nor is a
- * script beside the steps that ran in it.
+ * script beside the steps that ran in it, or a mark in the list of the agent.
  */
 export function stepsOf({ activities, subagents }: RunState, ids: readonly string[]): Activity[] {
   const calls = ids.flatMap((id) => activities[id] ?? []);
   const scripts = scriptsWithSteps(calls);
-  return calls.filter(({ callId, result }) => {
+  return calls.filter((call) => {
+    const { callId, result } = call;
     const isKnown = result?.kind === 'subagent' && ownEntry(subagents, result.agentId ?? '');
-    return !isKnown && !scripts.has(callId);
+    return !isKnown && !scripts.has(callId) && !marksList(call);
   });
 }
 

@@ -1442,6 +1442,23 @@ describe('calls of one message', () => {
   });
 });
 
+describe('the list of the agent', () => {
+  it('is no step when it is marked, but a plan that the agent shows is one', () => {
+    const plan = (b: EventBuilder, id: string, tool: string) =>
+      b.toolCalled(id, tool, { kind: 'plan' });
+    const { page, state, events, around } = sessionFrom(
+      doing((b) => [
+        ...[plan(b, 't1', 'TodoWrite'), plan(b, 't2', 'TaskUpdate'), plan(b, 't3', 'ExitPlanMode')],
+        b.command('c1', 'ls', '', { exitCode: 0 }),
+      ]),
+    );
+    expect([page.way.steps, page.turns[0]?.did.steps]).toEqual([2, 2]);
+    const listed = wayOf(state, events, around, 'p1')?.entries.map(({ id }) => id);
+    expect(listed).toEqual(['t3', 'c1']);
+    expect(requestOfStep(state, around, 't1')).toBeUndefined();
+  });
+});
+
 describe('a new file', () => {
   it('has its lines in its record when the agent wrote it itself', () => {
     const add = (path: string) => ({
