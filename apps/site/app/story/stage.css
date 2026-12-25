@@ -1,0 +1,350 @@
+/* The stage of the moving story, and what stands on it as a real element. */
+
+.story-pin {
+  display: none;
+}
+
+:root[data-motion] .story {
+  /* The pin is one screen high. The rest is the way through the story: see LENGTH in timeline.ts. */
+  height: 680svh;
+}
+
+:root[data-motion] .story-pin {
+  display: block;
+  position: sticky;
+  top: var(--story-top);
+}
+
+.story:not([data-ready]) .story-pin {
+  visibility: hidden;
+}
+
+.story-stage {
+  position: relative;
+  height: calc(100svh - var(--story-top) - var(--story-foot));
+  max-height: 860px;
+  overflow: clip;
+  border: 1px solid var(--stage-border);
+  border-radius: 16px;
+  corner-shape: round;
+  background: var(--stage-bg);
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.story-stage canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* What stands on the stage as a real element is moved by the script and rests at its corner. */
+.story-stage :is(button, span, div) {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+.story-foot {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+  height: calc(var(--story-foot) - 24px);
+}
+
+.story-sentences {
+  position: relative;
+  flex: 1;
+}
+
+.story-sentences .story-line {
+  position: absolute;
+  top: 0;
+  left: 0;
+  padding-top: 20px;
+  opacity: 0;
+  background: var(--site-bg);
+  box-shadow: 16px 0 12px var(--site-bg);
+  white-space: nowrap;
+}
+
+.story-path {
+  margin: 0;
+  padding-top: 24px;
+  color: var(--text-secondary);
+  font: 400 0.8125rem/1.4 var(--font-mono);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+.story-file {
+  height: 100px;
+  padding: 42px 0 0;
+  overflow: hidden;
+  border: 0;
+  background: none;
+  color: var(--site-ink);
+  font: 400 0.875rem/1.4 var(--font-mono);
+  letter-spacing: -0.01em;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.story-file i {
+  position: static;
+  margin-left: 12px;
+  color: var(--text-secondary);
+  font-style: normal;
+}
+
+.story-file:focus-visible {
+  outline: 0;
+  text-decoration: underline;
+  text-underline-offset: 5px;
+}
+
+.story-stage .story-sender,
+.story-stage .story-result,
+.story-stage .story-group {
+  opacity: 0;
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.story-sender {
+  color: var(--text-secondary);
+  font-size: 1.25rem;
+  font-weight: 450;
+  line-height: 1.2;
+  letter-spacing: -0.022em;
+}
+
+.story-result {
+  color: var(--site-ink);
+  font-size: 2.625rem;
+  font-weight: 450;
+  line-height: 1.2;
+  letter-spacing: -0.04em;
+  transform-origin: 0 50%;
+  transition: opacity 200ms var(--hero-ease-out);
+}
+
+.story-result.is-warn {
+  color: var(--story-warn);
+}
+
+.story-result.is-ok {
+  color: var(--ok);
+}
+
+/* The switch is seen at 54 by 32 and answers on 54 by 44. */
+.story-switch {
+  width: 54px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.story-switch::before,
+.story-switch::after {
+  content: "";
+  position: absolute;
+  border-radius: 99px;
+  corner-shape: round;
+}
+
+.story-switch::before {
+  inset: 6px 0;
+  background: var(--story-switch);
+  transition: background 240ms var(--hero-ease-out);
+}
+
+.story-switch::after {
+  top: 9px;
+  left: 3px;
+  width: 26px;
+  height: 26px;
+  background: #fff;
+  box-shadow: 0 1px 1px rgba(17, 20, 24, 0.08), 0 3px 8px rgba(17, 20, 24, 0.22);
+  transition: transform 320ms cubic-bezier(0.3, 1.35, 0.5, 1), background 240ms;
+}
+
+.story-switch[aria-checked="true"]::before {
+  background: var(--site-ink);
+}
+
+.story-switch[aria-checked="true"]::after {
+  background: var(--site-bg);
+  transform: translateX(22px);
+}
+
+.story-switch:focus-visible {
+  outline: 2px solid var(--site-ink);
+  outline-offset: 0;
+  border-radius: 12px;
+}
+
+/* The ring that asks for a press goes out twice and is gone. */
+.story-ask {
+  width: 54px;
+  height: 32px;
+  border: 1.5px solid var(--site-ink);
+  border-radius: 99px;
+  corner-shape: round;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.is-asking .story-ask {
+  animation: story-ask 1.9s ease-out 2;
+}
+
+@keyframes story-ask {
+  0% {
+    opacity: 0;
+    scale: 1;
+  }
+  18% {
+    opacity: 0.55;
+  }
+  100% {
+    opacity: 0;
+    scale: 1.42 1.7;
+  }
+}
+
+.story-group {
+  color: var(--site-ink);
+  font: 400 0.8125rem/1.45 var(--font-mono);
+  letter-spacing: -0.01em;
+}
+
+/* A line over the strokes, and a handle of 44 by 44 beneath them. */
+.story-stage .story-handle {
+  width: 0;
+  height: 0;
+  outline: 0;
+  opacity: 0;
+}
+
+.story-handle::before,
+.story-handle::after,
+.story-handle span {
+  content: "";
+  position: absolute;
+}
+
+.story-handle::before {
+  top: -92px;
+  left: -0.75px;
+  width: 1.5px;
+  height: 160px;
+  background: var(--site-ink);
+}
+
+.story-handle::after {
+  top: 47px;
+  left: -22px;
+  width: 44px;
+  height: 44px;
+}
+
+.story-handle span {
+  top: 52px;
+  left: -17px;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--story-paper);
+  box-shadow: 0 0 0 1px var(--border), 0 4px 12px rgba(17, 20, 24, 0.2);
+}
+
+.story-handle:focus-visible span {
+  outline: 2px solid var(--site-ink);
+  outline-offset: 3px;
+}
+
+.story-stage.is-low .story-handle::before {
+  top: -54px;
+  height: 92px;
+}
+
+.story-stage.is-low .story-handle::after {
+  top: 21px;
+}
+
+.story-stage.is-low .story-handle span {
+  top: 26px;
+}
+
+/* What the script paints the stage with. */
+:root {
+  --story-paper: #ffffff;
+  --story-switch: rgba(17, 20, 24, 0.5);
+  /* A little deeper than the page's own, for small words on the grey of the stage. */
+  --story-warn: #8a570b;
+}
+
+:root[data-theme="dark"] {
+  --story-paper: #1a202b;
+  --story-switch: rgba(255, 255, 255, 0.34);
+  --story-warn: var(--warn);
+}
+
+@media (max-width: 1410px) and (min-width: 1181px) {
+  .story-result {
+    font-size: 2.125rem;
+  }
+
+  .story-sender {
+    font-size: 1.125rem;
+  }
+}
+
+@media (max-width: 1180px) {
+  .story-file,
+  .story-group {
+    font-size: 0.75rem;
+  }
+
+  .story-result {
+    font-size: 1.5rem;
+  }
+
+  .story-sender {
+    font-size: 0.9375rem;
+  }
+}
+
+@media (max-width: 820px) {
+  .story-stage {
+    max-height: 720px;
+    border-radius: 14px;
+  }
+
+  .story-file {
+    height: 80px;
+    padding-top: 24px;
+    font-size: 0.78125rem;
+  }
+
+  .story-result {
+    font-size: 1.1875rem;
+    transform-origin: 50% 0;
+  }
+
+  .story-path {
+    padding-top: 12px;
+    font-size: 0.6875rem;
+  }
+}

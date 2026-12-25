@@ -1,0 +1,221 @@
+/*
+ * The landing page below its first screen: the statement, the frame of the story, the two products
+ * and the name. The still pictures are in `stills.css`, the stage that moves in `stage.css`.
+ *
+ * `data-motion` on the root says that the story moves. The script in the head sets it before the
+ * first paint, so the long track has its height from the start and nothing jumps later. Without it,
+ * and until the stage says `data-ready`, the still pictures are the story.
+ */
+
+.story-page {
+  --story-top: 24px;
+  --story-foot: 5.75rem;
+  position: relative;
+}
+
+.story-line {
+  margin: 0;
+  color: var(--site-ink);
+  font-size: clamp(1.5rem, 2.2vw, 2.0625rem);
+  font-weight: 430;
+  line-height: 1.18;
+  letter-spacing: -0.032em;
+}
+
+.statement {
+  padding-top: 176px;
+}
+
+.statement h2 {
+  max-width: 15em;
+  margin: 0;
+  font-size: clamp(2.25rem, 5vw, 4.5rem);
+  font-weight: 430;
+  line-height: 1.08;
+  letter-spacing: -0.042em;
+}
+
+.statement h2 span {
+  display: block;
+  color: var(--site-muted);
+}
+
+.story {
+  position: relative;
+  margin-top: 64px;
+}
+
+/* ---- products ---- */
+
+.products {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  padding-top: 176px;
+  pointer-events: none;
+}
+
+.product {
+  padding: 10px 10px 14px;
+  border: 1px solid var(--dock-border);
+  border-radius: 20px;
+  corner-shape: round;
+  background: linear-gradient(var(--dock-bg), var(--dock-bg)), var(--site-bg);
+  box-shadow: var(--dock-shadow);
+  pointer-events: auto;
+}
+
+.product-picture {
+  display: block;
+  aspect-ratio: 920 / 540;
+  overflow: hidden;
+  border: 1px solid var(--window-border);
+  border-radius: 12px;
+  corner-shape: round;
+  background: var(--site-bg);
+}
+
+.product-picture img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top left;
+}
+
+.product-picture--live {
+  background: var(--dock-live-thumb-bg);
+}
+
+.product-picture--live img {
+  object-fit: contain;
+  object-position: center;
+  scale: 1.14;
+}
+
+.product-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 58px;
+  padding: 14px 8px 0;
+}
+
+.product h3 {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 480;
+  line-height: 1.25;
+  letter-spacing: -0.022em;
+}
+
+.product p {
+  margin: 0;
+  color: var(--site-muted);
+  font-size: 0.875rem;
+  line-height: 1.35;
+}
+
+/* ---- the end ---- */
+
+.ending {
+  position: relative;
+  padding-top: 176px;
+  padding-bottom: 24px;
+}
+
+.ending-top {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.ending-top .story-line span {
+  display: block;
+  color: var(--site-muted);
+  font-weight: 400;
+}
+
+:root[data-motion] .ending-top > * {
+  border-radius: 99px;
+  background-color: var(--site-bg);
+  box-shadow: 0 0 24px 34px var(--site-bg);
+}
+
+/* As wide as the page: the ink of the word is 3.456 times its size. */
+.ending-name {
+  container-type: inline-size;
+  margin: 88px 0 0;
+}
+
+.ending-name span {
+  display: block;
+  margin-left: -0.0298em;
+  overflow: visible;
+  color: var(--site-ink);
+  font-size: 28.9cqw;
+  font-weight: 520;
+  line-height: 0.8;
+  letter-spacing: -0.055em;
+  white-space: nowrap;
+}
+
+.fall {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  left: 0;
+  display: none;
+  width: 100%;
+  height: calc(100lvh + 800px);
+  pointer-events: none;
+}
+
+:root[data-motion] .fall {
+  display: block;
+}
+
+/* The lines have become the name: the painted one stands where the word is. */
+.story-page[data-landing] .ending-name span {
+  color: transparent;
+}
+
+@media (max-width: 820px) {
+  .story-page {
+    --story-top: 14px;
+  }
+
+  .statement,
+  .products,
+  .ending {
+    padding-top: 112px;
+  }
+
+  .story {
+    margin-top: 40px;
+  }
+
+  .story-line {
+    font-size: clamp(1.25rem, 6.4vw, 1.5rem);
+  }
+
+  .products {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 48px;
+  }
+
+  .ending-top {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .ending-name {
+    margin-top: 64px;
+  }
+}

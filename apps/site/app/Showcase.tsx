@@ -15,7 +15,7 @@ const LIVE_ALT =
 
 type StageSurface = "report" | "live";
 
-function CliCommandPill() {
+export function CliCommandPill() {
   const { state, copy } = useCopy(COMMAND);
   const copied = state === "copied";
   const failed = state === "failed";
