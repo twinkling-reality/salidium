@@ -3,7 +3,7 @@ import type { PageTurn, SessionPage } from '@salidium/protocol';
 import { useMemo, useState } from 'react';
 import type { PageClient } from '../../api/pageClient.ts';
 import { Parts, read } from './Answer.tsx';
-import { CopyPress, notDone, say, useAround, Who } from './parts.tsx';
+import { CopyPress, notDone, say, useAround } from './parts.tsx';
 import { Quoting, quotesOf, written } from './Quoted.tsx';
 
 /** All requests with their whole words: the question carries them when no file holds the conversation. */
@@ -24,7 +24,10 @@ function Heard({ page, turn }: { page: SessionPage; turn: PageTurn }) {
   const answer = useMemo(() => read({ text }), [text]);
   return (
     <>
-      <Who>{say.came(turn)}</Who>
+      {/* The keyboard goes there when the answer takes the place of a press. */}
+      <p className="sp-who" tabIndex={-1}>
+        {say.came(turn)}
+      </p>
       <p className="sp-limit">{say.limit(turn)}</p>
       <Quoting value={quotes}>
         <div className="sp-heard" {...written(text)}>

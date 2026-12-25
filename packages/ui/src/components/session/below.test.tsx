@@ -19,6 +19,7 @@ import { mountWithMiniDom } from '../../testing/miniDom.ts';
 import { Below } from './Below.tsx';
 import { AroundPages, OfSession, placeOf, say } from './parts.tsx';
 import { Quoting, quotesOf } from './Quoted.tsx';
+import { titleOf } from './Step.tsx';
 import { openStep } from './Way.tsx';
 
 const all = Object.entries(examplePages);
@@ -61,6 +62,13 @@ let close: (() => Promise<void>) | undefined;
 
 /** The lower half of the page of an example, in front of a daemon that a test plays. */
 async function open({ page: first, ways, more }: ExamplePage) {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
   const daemon = {
     ways,
     more: more ?? ({ more: 0 } as PageMore),
@@ -106,7 +114,7 @@ async function open({ page: first, ways, more }: ExamplePage) {
     const [page, setPage] = useState(first);
     set = setPage;
     return (
-      <AroundPages value={{ client, to: (id) => `#/next/s/${id}`, at: () => page.id, tell }}>
+      <AroundPages value={{ client, to: (id) => `#/s/${id}`, at: () => page.id, tell }}>
         <OfSession value={page.id}>
           <Quoting value={quotesOf(page)}>
             <main id="root">
@@ -197,7 +205,10 @@ describe.each(all)('below the answer of the example %s', (_, example) => {
         for (const mark of say.seen(step)) expect(text).toContain(mark.text);
         const how = say.how(step, page.state === 'works');
         if (how) expect(text).toContain(how);
-        expect(row?.findAll((node) => node.textContent === LABELS.raw)).not.toEqual([]);
+        expect(row?.findAll((node) => node.textContent === LABELS.raw)).toHaveLength(1);
+        const edited = page.files.list.find((file) => file.step === step.id);
+        for (const { lines } of (!step.command && edited?.hunks) || [])
+          for (const line of lines) expect(bare(text)).toContain(bare(line.slice(1)));
       }
       const above = page.turns.some((turn) => entry.is === 'said' && say.above(turn, entry));
       if (entry.is === 'said' && !above)
@@ -235,12 +246,11 @@ describe.each(all)('below the answer of the example %s', (_, example) => {
     }
   });
 
-  it('says what a model wrote, and when, or why nothing was written', async () => {
+  it('says what a model wrote, and when, and nothing where there is no explanation', async () => {
     const shown = await open(example);
     const { what, why, how, approachChange: other } = page.written;
     for (const sentence of [
       say.explained(page),
-      say.writing(page),
       say.dropped(page),
       say.chosen(page),
       what?.summary,
@@ -253,8 +263,10 @@ describe.each(all)('below the answer of the example %s', (_, example) => {
       other?.why,
     ])
       if (sentence) expect(shown.text()).toContain(sentence);
-    const isThere = page.written.state !== 'none';
-    expect(shown.text().includes(LABELS.why)).toBe(isThere);
+    const { state } = page.written;
+    expect(shown.text().includes(LABELS.why)).toBe(state === 'ready' || state === 'writing');
+    const missing = say.writing(page);
+    if (missing) expect(shown.text().includes(missing)).toBe(state === 'writing');
   });
 });
 
@@ -296,9 +308,96 @@ describe('changed files', () => {
     expect(shown.daemon.told).toHaveLength(1);
   });
 
+  it('that one name in an answer stands for open as names that lead to their lines', async () => {
+    const [first] = failed.page.files.list;
+    if (!first) throw new Error('no file');
+    const list = ['locales/de.json', 'locales/fr.json'].map((path) => ({ ...first, path }));
+    const at = requests.page.turns.findIndex(({ answer }) => answer);
+    const turns = requests.page.turns.map((turn, index) =>
+      index === at && turn.answer
+        ? { ...turn, answer: { ...turn.answer, text: 'All of `locales/*.json` have it.' } }
+        : turn,
+    );
+    const files = { ...requests.page.files, list };
+    const shown = await open({ ...requests, page: { ...requests.page, turns, files } });
+    await shown.press('locales/*.json');
+    const earlier = shown.place(placeOf.earlier);
+    const ways = earlier?.findAll(
+      ({ tagName, textContent }) => tagName === 'BUTTON' && textContent.includes('.json locales'),
+    );
+    expect(ways?.map(({ textContent }) => textContent)).toEqual([
+      `de.json locales, ${LABELS.toFile}`,
+      `fr.json locales, ${LABELS.toFile}`,
+    ]);
+  });
+
+  it('that a later step changed again are named in the step before, which has no lines', async () => {
+    const [way] = failed.ways;
+    const [file] = failed.page.files.list;
+    const step = way?.entries.find((one) => one.is === 'step');
+    if (!way || !file || step?.is !== 'step') throw new Error('no step');
+    const { path } = file;
+    const one = { ...step, command: undefined, printed: undefined, runs: [], path, files: 1 };
+    const entries = [
+      { ...one, id: 'before' },
+      { ...one, id: 'last' },
+      { ...one, id: 'read', files: 0 },
+    ];
+    const list = [{ ...file, step: 'last', changes: 2 }];
+    const shown = await open({
+      ...failed,
+      page: { ...failed.page, files: { ...failed.page.files, list } },
+      ways: [{ ...way, entries }],
+    });
+    await shown.toggle(wayFold(shown));
+    const says = (id: string) =>
+      shown.place(placeOf.step(id))?.textContent.includes(say.earlierLines());
+    expect(['before', 'last', 'read'].map(says)).toEqual([true, false, false]);
+    const last = shown.place(placeOf.step('last'))?.textContent ?? '';
+    const note = say.lastOf({ ...file, changes: 2 });
+    if (!note) throw new Error('nothing is said of the changes before');
+    const [line = ''] = file.hunks?.[0]?.lines ?? [];
+    expect(last.indexOf(note)).toBeGreaterThan(0);
+    expect(last.indexOf(note)).toBeLessThan(last.indexOf(line.trim().slice(1).trim()));
+  });
+
+  it('that the page names after their step leave the press for its raw record where it is', async () => {
+    const [way] = failed.ways;
+    const [file] = failed.page.files.list;
+    const step = way?.entries.find((one) => one.is === 'step');
+    if (!way || !file || step?.is !== 'step') throw new Error('no step');
+    const edit = { ...step, command: undefined, printed: undefined, runs: [], path: file.path };
+    const files = (list: ChangedFile[]) => ({ files: { ...failed.page.files, list } });
+    const shown = await open({
+      ...failed,
+      page: { ...failed.page, ...files([]) },
+      ways: [{ ...way, entries: [edit] }],
+    });
+    await shown.toggle(wayFold(shown));
+    const raw = () =>
+      shown.place(placeOf.step(step.id))?.findAll((node) => node.textContent === LABELS.raw)[0];
+    const before = raw();
+    expect(before).toBeDefined();
+    await shown.change(files([{ ...file, step: step.id }]));
+    const [line = ''] = file.hunks?.[0]?.lines ?? [];
+    expect(shown.place(placeOf.step(step.id))?.textContent).toContain(line.slice(1).trim());
+    expect(raw() === before).toBe(true);
+  });
+
   it('that one command changed alike are one line', async () => {
     const shown = await open(numbers);
     expect(shown.text()).toContain(say.batch(4));
+  });
+
+  it('of one folder and one command keep apart what they changed differently', async () => {
+    const warned = vi.spyOn(console, 'error').mockImplementation(() => {});
+    for (const [, example] of all) {
+      await open(example);
+      await close?.();
+      close = undefined;
+    }
+    expect(warned.mock.calls).toEqual([]);
+    warned.mockRestore();
   });
 
   it('that hold credentials show no line and no mark of what was hidden', async () => {
@@ -328,6 +427,39 @@ describe('changed files', () => {
     const after = shown.place(placeOf.file(first.path));
     expect(after).toBe(before);
     expect(after?.hasAttribute('open')).toBe(true);
+  });
+});
+
+describe('files that changed after two runs of one name', () => {
+  it('stand under the folder of each run once', async () => {
+    const [run] = passed.page.facts.runs;
+    const [file] = named.page.files.list;
+    if (!run || !file) throw new Error('no run or no file');
+    const places = [
+      { name: 'api', inside: true },
+      { name: 'web', inside: true },
+    ];
+    const list = [0, 1, 0, 1].map((at, n) => ({
+      ...{ ...file, path: `src/part-${n}.ts`, step: undefined },
+      ...{ late: 'npm test', lateWhere: places[at] },
+    }));
+    const shown = await open({
+      ...named,
+      page: {
+        ...named.page,
+        facts: {
+          ...named.page.facts,
+          runs: places.map((where) => ({ ...run, check: 'npm test', where })),
+        },
+        files: { ...named.page.files, list },
+      },
+    });
+    const text = bare(shown.place(placeOf.changed)?.textContent ?? shown.text());
+    for (const one of list.slice(0, 2)) {
+      const title = bare(say.late(one) ?? '');
+      expect(title).not.toBe('');
+      expect(text.split(title), title).toHaveLength(2);
+    }
   });
 });
 
@@ -467,6 +599,31 @@ describe('Activity', () => {
     expect(wayFold(shown)?.hasAttribute('open')).toBe(true);
   });
 
+  it('asks again only for the last request, and for the one before it once more', async () => {
+    const shown = await open(requests);
+    await shown.toggle(wayFold(shown));
+    const [before, last] = requests.page.turns.slice(-2).map(({ id }) => id);
+    const ofRequest = shown
+      .place(placeOf.way)
+      ?.findAll((node) => /\bsp-turn\b/.test(node.getAttribute('class') ?? ''))
+      .at(-2);
+    await shown.toggle(ofRequest);
+    expect(shown.daemon.asked).toEqual([`steps of ${last}`, `steps of ${before}`]);
+    /** What is asked for when this page comes. */
+    const askedBy = async (page: Partial<SessionPage>) => {
+      shown.daemon.asked.length = 0;
+      await shown.change(page);
+      return shown.daemon.asked;
+    };
+    expect(await askedBy({})).toEqual([`steps of ${last}`]);
+    // Its last steps may have come together with the next request.
+    const n = requests.page.requests + 1;
+    const [turn] = requests.page.turns.slice(-1);
+    const turns = [...requests.page.turns, { ...(turn as PageTurn), id: 'next', n }];
+    expect(await askedBy({ turns, requests: n })).toContain(`steps of ${last}`);
+    expect(await askedBy({})).not.toContain(`steps of ${last}`);
+  });
+
   it('puts three steps that only looked into one line, and leaves an open one alone', async () => {
     const [way] = passed.ways;
     const step = way?.entries.find((one) => one.is === 'step');
@@ -492,6 +649,12 @@ describe('Activity', () => {
     await shown.toggle(shown.place(placeOf.step('look-1')));
     await shown.change({});
     expect(shown.text()).toContain(together);
+    // Opened in that line, a step stays there, and so do the others.
+    await shown.toggle(shown.place(placeOf.step('look-2')));
+    shown.daemon.ways = [{ ...way, entries: [look(1), look(2), look(3), look(4)] }];
+    await shown.change({});
+    expect(shown.text()).toContain(`${say.many(4, 'step')}: `);
+    expect(shown.place(placeOf.step('look-2'))?.hasAttribute('open')).toBe(true);
   });
 
   it('says that the daemon did not answer, and tries it again with the next page', async () => {
@@ -504,15 +667,37 @@ describe('Activity', () => {
     expect(shown.text()).not.toContain(say.notDone('part', 'error'));
   });
 
-  it('shows the whole output of a step on a press', async () => {
+  it('shows the beginning and the end of a long output, and the rest of it on a press', async () => {
+    const [way] = long.ways;
+    const step = way?.entries.find((one) => one.id === 'sync-5');
+    if (!way || step?.is !== 'step' || !step.printed?.gap) throw new Error('no long output');
+    const { text, gap } = step.printed;
+    const left = 5_000;
+    const shown = await open({
+      ...long,
+      ways: [{ ...way, entries: [{ ...step, printed: { ...step.printed, left } }] }],
+    });
+    await shown.toggle(wayFold(shown));
+    const printed = () => bare(shown.place(placeOf.step(step.id))?.textContent ?? '');
+    const press = say.left({ text: '', left }) ?? '';
+    const parts = [text.slice(0, gap.at), say.gap(gap, left), text.slice(gap.at), press];
+    const at = parts.map((part) => printed().lastIndexOf(bare(part)));
+    expect(at).not.toContain(-1);
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+    shown.daemon.whole = { ...step, printed: { text: 'all of it', of: 'all of it'.length } };
+    await shown.press(press);
+    expect(printed()).toContain(bare('all of it'));
+    expect(printed()).not.toContain(bare(say.gap(gap, left)));
+  });
+
+  it('offers no more of an output than was kept', async () => {
+    const step = long.ways[0]?.entries.find((one) => one.id === 'sync-5');
+    if (step?.is !== 'step' || !step.printed?.gap) throw new Error('no long output');
     const shown = await open(long);
     await shown.toggle(wayFold(shown));
-    const step = long.ways[0]?.entries.find((one) => one.id === 'sync-5');
-    if (step?.is !== 'step' || !step.printed) throw new Error('no output');
-    const { text, of } = step.printed;
-    shown.daemon.whole = { ...step, printed: { text: 'all of it', of: 'all of it'.length } };
-    await shown.press(say.left({ text: '', left: of - text.length }) ?? '');
-    expect(shown.place(placeOf.step(step.id))?.textContent).toContain('all of it');
+    const printed = bare(shown.place(placeOf.step(step.id))?.textContent ?? '');
+    expect(printed).toContain(bare(say.gap(step.printed.gap)));
+    expect(printed).not.toContain(bare('more characters'));
   });
 
   it('shows the further steps of a subagent on a press', async () => {
@@ -547,6 +732,27 @@ describe('Activity', () => {
 });
 
 describe('earlier requests', () => {
+  it('have their titles one step below the title over all of them, and those of their answers one more', async () => {
+    const text = '# The first half\n\nIt is done.\n\n# The second half\n\nIt is not.';
+    const at = requests.page.turns.findIndex(({ answer }) => answer);
+    const turns = requests.page.turns.map((turn, index) =>
+      index === at && turn.answer ? { ...turn, answer: { ...turn.answer, text } } : turn,
+    );
+    const shown = await open({ ...requests, page: { ...requests.page, turns } });
+    const titles = (place: string) =>
+      (shown.place(place)?.findAll((node) => /^H\d$/.test(node.tagName)) ?? []).map(
+        ({ tagName, textContent }) => [tagName, textContent],
+      );
+    const [over, ...inside] = titles(placeOf.earlier);
+    expect(over).toEqual(['H2', LABELS.earlier]);
+    expect(inside.filter(([tag]) => tag === 'H3')).toHaveLength(turns.length - 1);
+    expect(inside.filter(([tag]) => tag === 'H4').map(([, words]) => words)).toEqual([
+      'The first half',
+      'The second half',
+    ]);
+    expect(inside.filter(([tag]) => tag !== 'H3' && tag !== 'H4')).toEqual([]);
+  });
+
   it('that are not on the page come on a press and stand before the others', async () => {
     const shown = await open(requests);
     const [first] = requests.page.turns;
@@ -618,7 +824,7 @@ describe('the terms', () => {
       .find(({ page }) => (say.words(page)?.list.length ?? 0) > 0);
     if (!example) throw new Error('no example explains a word');
     const shown = await open(example);
-    await shown.press(LABELS.close);
+    await shown.press(`${LABELS.close}, ${LABELS.ofWords}`);
     expect(shown.text()).not.toContain(say.words(example.page)?.title);
   });
 });
@@ -644,6 +850,20 @@ describe('text of a person, an agent or a program', () => {
     await shown.toggle(wayFold(shown));
     expect(shown.text()).toContain('onerror');
     expect(shown.place('root')?.findAll((node) => node.tagName === 'IMG')).toEqual([]);
+  });
+
+  it('gives a step without a title the first command in it that does something', () => {
+    const { page } = failed;
+    const step = failed.ways.flatMap(({ entries }) => entries).find((one) => one.is === 'step');
+    if (step?.is !== 'step') throw new Error('no step');
+    const called = (of: Partial<WayStep>) =>
+      titleOf({ ...step, title: undefined, name: undefined, command: undefined, ...of }, page);
+    expect(called({ command: 'cd web && mkdir -p out\nnpm run build', path: 'web' })).toBe(
+      'npm run build',
+    );
+    expect(called({ command: "python3 - <<'E'\nprint(1)\nE" })).toBe(LABELS.script);
+    expect(called({ path: 'web/a.ts' })).toBe('web/a.ts');
+    expect(called({ title: 'Build it', command: 'npm run build' })).toBe('Build it');
   });
 
   it('breaks a long name at its joints', async () => {

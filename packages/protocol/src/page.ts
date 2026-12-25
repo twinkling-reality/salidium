@@ -418,8 +418,11 @@ export interface SessionPage {
   turns: PageTurn[];
   facts: Facts;
   files: Files;
-  /** `titled`: some of its commands have a title in the words of the agent. */
-  way: { steps: number; from?: string; to?: string; titled?: true };
+  /**
+   * `titled`: some of its commands have a title in the words of the agent. `helpers`: so many other
+   * agents worked for it. `said`: it has no step, but the agent said more than stands at the top.
+   */
+  way: { steps: number; from?: string; to?: string; titled?: true; helpers?: number; said?: true };
   written: {
     state: 'ready' | 'writing' | 'failed' | 'off' | 'not-here' | 'none';
     at?: string;

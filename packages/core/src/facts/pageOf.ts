@@ -43,6 +43,7 @@ import {
   awaitsProgram,
   type Request,
   requestsOf,
+  saidOnTheWay,
   shortened,
   stepsOf,
   turnOf,
@@ -440,6 +441,8 @@ function pageIn(from: Read, now: number, size: Size): SessionPage {
   const ended = steps.reduce((end, { startedAt, endedAt = startedAt }) => {
     return endedAt > end ? endedAt : end;
   }, '');
+  const helpers = Object.keys(state.subagents).length;
+  const hasSaid = !steps.length && requests.some((one) => saidOnTheWay(one, from.around));
   const models = [...(from.around.models ?? [])];
   const model = from.around.model ?? state.model;
   return {
@@ -467,6 +470,8 @@ function pageIn(from: Read, now: number, size: Size): SessionPage {
       steps: steps.length,
       ...(steps[0] ? { from: steps[0].startedAt, to: ended } : {}),
       ...(isTitled ? { titled: true } : {}),
+      ...(helpers ? { helpers } : {}),
+      ...(hasSaid ? { said: true } : {}),
     },
     written: writtenOf(state),
     ask: status === 'answered' ? (around.ask ?? { can: 'none' }) : { can: 'none' },

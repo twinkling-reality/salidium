@@ -117,8 +117,7 @@ export function RawDrawer() {
        * Stepping the log, not moving a caret: only when nothing text-shaped has the focus, and
        * only when the key is unmodified. Without the modifier test this took Alt+Left and Cmd+Left
        * and called `preventDefault` on them, so the browser's own Back gesture stepped a record
-       * instead of leaving the page. The two other global handlers, in `App.tsx` and
-       * `SessionView.tsx`, both already guard this way.
+       * instead of leaving the page.
        */
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
         const a = document.activeElement;

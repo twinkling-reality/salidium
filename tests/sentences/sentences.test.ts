@@ -35,7 +35,7 @@ import { Truth } from './truth.ts';
  */
 const LONG = Number(process.env.SENTENCES ?? 0);
 const SEED = Number(process.env.SEED ?? 0);
-/** The page and the tools for agents take longer than all other places, so few sessions ask them. */
+/** The tools for agents take longer than all other places, so few sessions ask them. */
 const SLOW_EVERY = 10;
 const CEILINGS = new URL('./ceilings.json', import.meta.url);
 

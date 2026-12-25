@@ -7,7 +7,7 @@ import type {
   WaySaid,
   WayStep,
 } from '@salidium/protocol';
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { Told } from './Answer.tsx';
 import type { Requests } from './Earlier.tsx';
@@ -74,6 +74,8 @@ function useSteps(page: SessionPage, turn: PageTurn, wanted: boolean) {
 
   const isOver = turn.answer !== undefined || turn.end !== undefined;
   const wasOver = useRef(isOver);
+  const isLast = turn.n === page.requests;
+  const wasLast = useRef(isLast);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new version may hold new steps.
   useEffect(() => {
     if (!wanted) return;
@@ -81,6 +83,9 @@ function useSteps(page: SessionPage, turn: PageTurn, wanted: boolean) {
     if (!known.length) void ask(0);
     const isOverNow = isOver && !wasOver.current;
     wasOver.current = isOver;
+    // Nothing new comes to a request that lies behind, except what belongs to its very end.
+    const mayGrow = isLast || wasLast.current;
+    wasLast.current = isLast;
     if (isOverNow && known.length > 1) {
       // What was recorded late stands at its time, also in a part that seemed complete.
       void (async () => {
@@ -89,9 +94,9 @@ function useSteps(page: SessionPage, turn: PageTurn, wanted: boolean) {
       return;
     }
     known.forEach((chunk, at) => {
-      if (at === known.length - 1 || chunk.entries.some(isRunning)) void ask(at);
+      if ((mayGrow && at === known.length - 1) || chunk.entries.some(isRunning)) void ask(at);
     });
-  }, [wanted, ask, version, isOver]);
+  }, [wanted, ask, version, isOver, isLast]);
 
   const seen = new Set<string>();
   const entries = chunks
@@ -114,8 +119,16 @@ type Line =
 
 const LOOKS = 3;
 
-/** The words of the agent on the page, and what it ran between them on the shaded ground. */
-function linesOf(entries: readonly WayEntry[], day: string, working: boolean): Line[] {
+/**
+ * The words of the agent on the page, and what it ran between them on the shaded ground. Steps that
+ * only looked are joined, except those that `standsAlone` names.
+ */
+function linesOf(
+  entries: readonly WayEntry[],
+  day: string,
+  working: boolean,
+  standsAlone: (step: string) => boolean,
+): Line[] {
   const lines: Line[] = [];
   let looks: WayStep[] = [];
   let date = day;
@@ -125,8 +138,7 @@ function linesOf(entries: readonly WayEntry[], day: string, working: boolean): L
     else lines.push({ is: 'record', items: [item] });
   };
   const flush = () => {
-    if (looks.length < LOOKS || looks.some(({ id }) => isOpen(placeOf.step(id))))
-      looks.forEach(put);
+    if (looks.length < LOOKS) looks.forEach(put);
     else put(looks);
     looks = [];
   };
@@ -137,7 +149,7 @@ function linesOf(entries: readonly WayEntry[], day: string, working: boolean): L
       lines.push({ is: 'day', at: entry.at });
       date = next;
     }
-    if (entry.is === 'step' && !marksOf(entry, working).length) {
+    if (entry.is === 'step' && !marksOf(entry, working).length && !standsAlone(entry.id)) {
       looks.push(entry);
       continue;
     }
@@ -189,6 +201,23 @@ function Steps({
   const { entries, more, none, lost, load } = useSteps(page, turn, wanted);
   const target = useWanted((s) => (s.turn === turn.id ? s.step : undefined));
   const working = page.state === 'works' && turn.n === page.requests;
+  // What the person opened stays where it is: in its line, or in the line that joins it with others.
+  const joined = useRef<ReadonlySet<string>>(new Set());
+  const lines = linesOf(
+    entries,
+    day,
+    working,
+    (step) => isOpen(placeOf.step(step)) && !joined.current.has(step),
+  );
+  useLayoutEffect(() => {
+    joined.current = new Set(
+      lines
+        .flatMap((line) =>
+          line.is === 'record' ? line.items.flatMap((one) => (Array.isArray(one) ? one : [])) : [],
+        )
+        .map(({ id }) => id),
+    );
+  });
 
   // The step that was asked for may stand in a later part.
   // biome-ignore lint/correctness/useExhaustiveDependencies: each part that comes may hold it.
@@ -200,7 +229,7 @@ function Steps({
 
   return (
     <>
-      {linesOf(entries, day, working).map((line): ReactNode => {
+      {lines.map((line): ReactNode => {
         if (line.is === 'day')
           return (
             <p className="sp-note sp-day" key={line.at}>

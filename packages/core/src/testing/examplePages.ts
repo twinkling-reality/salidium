@@ -231,6 +231,7 @@ function example({
     };
   });
   const steps = all.flatMap(({ way }) => stepsOf(way));
+  const helpers = all.flatMap(({ way }) => way.filter((one) => one.is === 'helper'));
   const [first, last] = [steps[0], steps.at(-1)];
   const ran = facts?.runs?.length || facts?.started?.length || facts?.apart?.length;
   const page: SessionPage = {
@@ -279,6 +280,7 @@ function example({
       steps: steps.length,
       ...(first && last ? { from: first.at, to: last.end ?? last.at } : {}),
       ...(steps.some((one) => one.title) ? { titled: true } : {}),
+      ...(helpers.length ? { helpers: helpers.length } : {}),
     },
   };
   return {
@@ -657,6 +659,27 @@ const talk: Sketch = {
     first: 'Which way of rounding should the ledger use for half cents?',
     ends: { title: 'Still open', points: 2 },
   },
+};
+
+const LINK =
+  'https://tracker.example.com/projects/ledger/issues/2481-half-cents-of-foreign-currencies#comment-19';
+const link: Sketch = {
+  shows: 'A request that begins with a long link. In the places of one line it is cut, not broken.',
+  id: 'link',
+  project: 'ledger',
+  span: ['23 16:20', '23 16:21'],
+  turns: [
+    {
+      at: at('23 16:20'),
+      asked: `${LINK} Is our export affected by this?`,
+      answer: {
+        at: at('23 16:21'),
+        text: 'No. The export holds no foreign currencies, so it never rounds half cents.',
+      },
+    },
+  ],
+  ask: { can: 'copy', because: 'no-program', file: `${HOME}/.claude/projects/ledger/link.jsonl` },
+  row: { first: `${LINK} Is our export affected by this?` },
 };
 
 const questions: Sketch = {
@@ -1940,6 +1963,7 @@ export const examplePages = {
   failed: example(failed),
   changedAfter: example(changedAfter),
   talk: example(talk),
+  link: example(link),
   questions: example(questions),
   permission: example(permission),
   question: example(question),

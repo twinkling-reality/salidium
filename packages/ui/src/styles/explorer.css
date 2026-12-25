@@ -1,8 +1,7 @@
 /*
  * Salidium Codebase Explorer: Cool Studio Mist (Light) and Deep Smoked Obsidian (Dark).
  *
- * Shares theme.css and scale.css surface, accent, motion, and typography tokens with
- * SessionView and apps/site:
+ * Takes its surface, accent, motion, and typography tokens from theme.css and scale.css:
  * - Whisper-quiet 48px borderless top bar resting directly on the page ground.
  * - Centered hero with arch mark, repo title, and plain-English headline.
  * - Open fading dot-grid spatial canvas with smooth camera easing and inline detail tray.
@@ -190,7 +189,7 @@
 }
 
 /* ==========================================================================
-   Floating Borderless Topbar (Matches SessionView: tools rest on the sheet)
+   Floating Borderless Topbar (tools rest on the sheet)
    ========================================================================== */
 .ex-topbar {
   height: 48px;
@@ -2980,7 +2979,6 @@
    Flush-Docked Right Inspector + 1-Click Live Code Pane
    ========================================================================== */
 .ex-inspector-pane {
-  --hover-row: var(--ex-surface-2);
   min-width: 0;
   min-height: 0;
   display: flex;
@@ -3474,7 +3472,6 @@
    Expandable Right Studio Drawer (Local edits, Repo health, History, Compare)
    ========================================================================== */
 .ex-studio-drawer {
-  --hover-row: var(--ex-surface-2);
   min-width: 0;
   min-height: 0;
   display: flex;

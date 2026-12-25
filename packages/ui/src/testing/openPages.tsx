@@ -3,12 +3,13 @@ import { EXAMPLE_NOW, type ExamplePage, exampleSummary } from '@salidium/core/te
 import { act } from 'react';
 import { vi } from 'vitest';
 import { ApiClient } from '../api/client.ts';
-import { next } from '../components/session/Next.tsx';
+import { Pages } from '../components/Pages.tsx';
 import { useAppStore } from '../store/appStore.ts';
+import { sortIds } from '../store/sessionStoreHelpers.ts';
 import { mountWithMiniDom } from './miniDom.ts';
 
 /**
- * The new pages as they stand with these sessions, and a daemon that answers with their pages.
+ * The pages as they stand with these sessions, and a daemon that answers with their pages.
  * `other` answers what else is asked. What it leaves out is never answered, so no connection is lost.
  */
 export async function openPages(
@@ -17,7 +18,12 @@ export async function openPages(
   {
     now = Date.parse(EXAMPLE_NOW),
     other,
-  }: { now?: number; other?: (path: string) => Response | undefined } = {},
+    replace = () => {},
+  }: {
+    now?: number;
+    other?: (path: string) => Response | undefined;
+    replace?: (hash: string) => void;
+  } = {},
 ) {
   vi.stubGlobal('fetch', async (path: string) => {
     const { pathname, searchParams } = new URL(path, 'http://daemon.test');
@@ -35,9 +41,14 @@ export async function openPages(
       disconnect() {}
     },
   );
-  useAppStore.setState({ api: new ApiClient('key') });
-  useAppStore.getState().upsertSessions(examples.map(exampleSummary));
-  const shown = await mountWithMiniDom(<next.Page hash={hash} now={now} />);
+  const sessions = Object.fromEntries(examples.map((one) => [one.page.id, exampleSummary(one)]));
+  useAppStore.setState({
+    api: new ApiClient('key'),
+    sessions,
+    sessionOrder: sortIds(sessions),
+    sessionsLoaded: true,
+  });
+  const shown = await mountWithMiniDom(<Pages hash={hash} now={now} replace={replace} />);
   // The answer of the daemon comes later than the first look of the page.
   while (shown.html().includes(LABELS.loading))
     await act(() => new Promise<void>((done) => setTimeout(done)));

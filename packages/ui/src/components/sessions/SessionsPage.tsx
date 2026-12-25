@@ -1,7 +1,7 @@
 import { LABELS } from '@salidium/core/facts';
 import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { modalIsOpen, singleKeyMayAct } from '../../lib/shortcuts.ts';
+import { keyboardIsIn, modalIsOpen, singleKeyMayAct } from '../../lib/shortcuts.ts';
 import { useAppStore } from '../../store/appStore.ts';
 import { storageGet, storageSet } from '../../store/storagePreferences.ts';
 import '../../styles/page.css';
@@ -10,13 +10,18 @@ import { FirstRun } from '../FirstRun.tsx';
 import { Loading } from '../Loading.tsx';
 import { Bar } from '../session/Bar.tsx';
 import { More } from '../session/More.tsx';
+import { NoticeLine } from '../session/NoticeLine.tsx';
 import { closeLast, say } from '../session/parts.tsx';
-import { Find, FindFromHere, useSearch } from './Find.tsx';
+import { Find, FindFromHere, useFound, useSearch } from './Find.tsx';
 import { usePutAway } from './PutAway.tsx';
 import { Rows } from './Rows.tsx';
 import { type Group, rowIn, scrolled, useGroups, useList } from './useSessions.ts';
 
 const BY_PROJECT = 'salidium:list-by-project';
+/** What was chosen in the list of 0.9 counts until somebody chooses here. */
+const isByProject = () =>
+  (storageGet(BY_PROJECT) ??
+    (storageGet('salidium:sidebar-group-mode') === 'project' ? '1' : '')) === '1';
 
 /** Esc closes what is open, the nearest first, and never leaves the page. */
 function closeNearest(): void {
@@ -123,16 +128,22 @@ function useSamePlace(main: RefObject<HTMLElement | null>, isReady: boolean): vo
     if (!box || !isReady) return;
     box.scrollTop = scrolled.page;
     const link = scrolled.session && rowIn(box, scrolled.session)?.querySelector('a');
-    (link || box).focus({ preventScroll: true });
+    // Whoever came to search has the keyboard in the field already.
+    if (!keyboardIsIn('.sp-find')) (link || box).focus({ preventScroll: true });
     if (link) link.scrollIntoView({ block: 'nearest' });
+    // The browser tells later that somebody scrolled. Who leaves before that comes back here too.
+    return () => {
+      scrolled.page = box.scrollTop;
+    };
   }, [main, isReady]);
 }
 
 function List({ now, main }: { now: number; main: RefObject<HTMLElement | null> }) {
   const groups = useGroups(now);
-  const { word, found, searching, waiting, hidden } = useList();
+  const { waiting, hidden } = useList();
+  const { answer, why, isRunning, isSlow, shown } = useFound();
   const listed = useAppStore((s) => s.sessionOrder.length);
-  const [byProject, setByProject] = useState(() => storageGet(BY_PROJECT) === '1');
+  const [byProject, setByProject] = useState(isByProject);
   const choose = (to: boolean) => {
     setByProject(to);
     storageSet(BY_PROJECT, to ? '1' : '');
@@ -140,25 +151,35 @@ function List({ now, main }: { now: number; main: RefObject<HTMLElement | null> 
   useSearch();
   useListKeys(main, groups);
   // Another word begins at the top of what was found for it.
-  const of = found?.word;
+  const of = shown?.of;
   const before = useRef(of);
   useLayoutEffect(() => {
     if (before.current !== of && main.current) main.current.scrollTop = 0;
     before.current = of;
   }, [main, of]);
-  const isFound = word.trim() !== '' && found !== undefined;
-  const count = isFound ? say.found(found) : say.many(listed + hidden, 'session');
-  const searched =
-    isFound && found.next !== undefined ? say.searching(found.of, listed + hidden) : undefined;
-  const unsearched = isFound ? (searched ?? say.unsearched(found)) : undefined;
-  const notes = isFound
-    ? [say.andMore(found.more ?? 0, 'session')]
-    : [say.newest(listed, listed + hidden), say.reading(waiting)];
+  const all = listed + hidden;
+  // Until there is an answer, or it takes long, the page goes on to say what the rows below are.
+  const known = answer ?? (isRunning && !isSlow ? shown?.all : undefined);
+  const count = known
+    ? say.found(known)
+    : isSlow
+      ? say.searching(0, all)
+      : why
+        ? say.unfound(listed, all)
+        : say.many(all, 'session');
+  const isWhole = answer?.next === undefined;
+  const unsearched = answer && isWhole ? say.unsearched(answer) : undefined;
+  // Over the rows stands only what explains why there are none, or why more are still to come.
+  const over = answer && !isWhole ? (why || isSlow) && say.searching(answer.of, all) : unsearched;
+  const isOver = !isWhole || answer?.hits.length === 0;
+  const notes = shown
+    ? [say.andMore(shown.all.more ?? 0, 'session'), isOver ? undefined : unsearched]
+    : [say.newest(listed, all), say.reading(waiting)];
   return (
     <>
       <div className="sp-view">
-        <p role="status" aria-busy={searching}>
-          {count}
+        <p role="status" aria-busy={isRunning}>
+          {[why, count].filter(Boolean).join(' ')}
         </p>
         {[false, true].map((one) => (
           <button
@@ -171,12 +192,13 @@ function List({ now, main }: { now: number; main: RefObject<HTMLElement | null> 
           </button>
         ))}
       </div>
-      {unsearched && <p className="sp-note">{unsearched}</p>}
+      {isOver && over && <p className="sp-note">{over}</p>}
       <Rows
         box={main}
         groups={groups}
+        now={now}
         byProject={byProject}
-        found={isFound ? found : undefined}
+        found={shown?.all}
         around={scrolled.session}
       />
       {notes.map(
@@ -205,6 +227,7 @@ export function SessionsPage({ now }: { now: number }) {
         <Find />
         <More />
       </Bar>
+      <NoticeLine />
       <main
         className="sp-main sp-list session-content"
         tabIndex={-1}
@@ -303,7 +326,7 @@ export function SessionsBeside({ current, now }: { current: string; now: number 
       }}
     >
       <FindFromHere />
-      <Rows box={list} groups={groups} current={current} />
+      <Rows box={list} groups={groups} now={now} current={current} />
     </nav>
   );
 }

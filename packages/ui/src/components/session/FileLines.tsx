@@ -62,8 +62,19 @@ export function Lines({
   );
 }
 
-/** The lines of the last change of a file. What the page left out comes on a press. */
-export function FileLines({ session, file }: { session: string; file: ChangedFile }) {
+/**
+ * The lines of the last change of a file. What the page left out comes on a press. `inStep`: they
+ * stand in the step that made them, which leads to its raw record itself.
+ */
+export function FileLines({
+  session,
+  file,
+  inStep = false,
+}: {
+  session: string;
+  file: ChangedFile;
+  inStep?: boolean;
+}) {
   const { client, tell } = useAround();
   const [whole, setWhole] = useState<{ of: string; hunks: Hunk[] }>();
   /** Changed once more, the file has other lines. */
@@ -72,7 +83,7 @@ export function FileLines({ session, file }: { session: string; file: ChangedFil
   const hunks = all ?? file.hunks ?? [];
   return (
     <>
-      {[say.yours(file), say.lastOf(file), say.withheld(file) ?? say.noLines(file)].map(
+      {[say.lastOf(file), say.withheld(file) ?? say.noLines(file), say.yours(file)].map(
         (text) =>
           text && (
             <p className="sp-note" key={text}>
@@ -90,6 +101,7 @@ export function FileLines({ session, file }: { session: string; file: ChangedFil
         <button
           type="button"
           className="sp-press"
+          data-once
           onClick={() => {
             client.lines(session, file.path).then(
               (hunks) => setWhole({ of: last, hunks }),
@@ -100,7 +112,7 @@ export function FileLines({ session, file }: { session: string; file: ChangedFil
           {LABELS.allLines}
         </button>
       )}
-      <Raw id={file.raw} />
+      {!inStep && <Raw id={file.raw} />}
     </>
   );
 }

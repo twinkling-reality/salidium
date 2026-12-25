@@ -1,37 +1,49 @@
 import { blocks, inOneLine, LABELS, type NotDone, near } from '@salidium/core/facts';
 import type { SessionPage as Page, PageTurn, SessionSummary } from '@salidium/protocol';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import '../../styles/page.css';
 import { usePageMemory } from '../../lib/pageMemory.ts';
+import { keyboardIsIn } from '../../lib/shortcuts.ts';
 import { usePublishedHeight } from '../../lib/usePublishedHeight.ts';
 import { useAppStore } from '../../store/appStore.ts';
 import { Loading } from '../Loading.tsx';
 import { SessionError } from '../SessionError.tsx';
 import { SessionsBeside } from '../sessions/SessionsPage.tsx';
 import { WhereItSitsPanel } from '../WhereItSitsPanel.tsx';
+import { Aloud } from './Aloud.tsx';
 import { Parts, type Read, read, startOf, Titles, Told } from './Answer.tsx';
 import { Ask } from './Ask.tsx';
 import { Bar } from './Bar.tsx';
 import { Below } from './Below.tsx';
 import { Facts } from './Facts.tsx';
 import { More } from './More.tsx';
+import { NoticeLine } from './NoticeLine.tsx';
+import { useAsOpenPage } from './openPage.ts';
 import {
   Absent,
+  Ending,
   keyed,
   Left,
   notDone,
   OfSession,
   Printed,
-  Soft,
+  placeOf,
+  Recorded,
   say,
   useAround,
   Who,
 } from './parts.tsx';
 import { namesOne, Passage, Quoted, Quoting, quotesOf, written } from './Quoted.tsx';
 import { Request } from './Request.tsx';
+import { useKeyboardStays } from './useKeyboardStays.ts';
 import { useNeighbours } from './useNeighbours.ts';
+import { useOpenAll } from './useOpenAll.ts';
 import { KEYS, usePageKeys } from './usePageKeys.ts';
 import { useSessionPage } from './useSessionPage.ts';
+
+/** There the list stands beside the page. In a narrower window it has a page of its own. */
+const hasRoom = () => window.matchMedia('(min-width: 1100px)').matches;
 
 const folderName = ({ repoRoot, cwd }: SessionSummary) =>
   (repoRoot ?? cwd).split('/').filter(Boolean).at(-1) ?? cwd;
@@ -60,7 +72,11 @@ function Waiting({ page }: { page: Page }) {
           </p>
         </Passage>
       )}
-      {waits.command && <Printed className="sp-piece" text={near(waits.command, page)} />}
+      {waits.command && (
+        <Recorded className="sp-piece">
+          <Printed text={near(waits.command, page)} name={LABELS.command} />
+        </Recorded>
+      )}
       {waits.left !== undefined && <p className="sp-note">{say.notAll(waits)}</p>}
       {waits.more !== undefined && <p className="sp-note">{say.andMore(waits.more, 'question')}</p>}
       <p className="sp-note">{say.there(page)}</p>
@@ -79,7 +95,11 @@ function Status({ page, turn }: { page: Page; turn: PageTurn }) {
     <>
       <Who title>{silent ?? ended}</Who>
       {silent && <p className="sp-note">{ended}</p>}
-      {end.error && <Printed className="sp-piece" text={near(end.error, page)} />}
+      {end.error && (
+        <Recorded className="sp-piece">
+          <Printed text={near(end.error, page)} />
+        </Recorded>
+      )}
     </>
   );
 }
@@ -93,7 +113,7 @@ function Start({ page, turn, answer }: { page: Page; turn: PageTurn; answer?: Re
       {turn.answer && answer && (
         <>
           <Who title>{say.answered(turn)}</Who>
-          <Titles of={answer} text={turn.answer.text} />
+          <Titles of={answer} text={turn.answer.text} key={turn.id} />
           <Parts of={answer} to={startOf(answer)} named />
         </>
       )}
@@ -129,7 +149,7 @@ function Rest({
     <div className="sp-rest" lang={turn.answer && written(turn.answer.text).lang}>
       {answer && goesOn && (
         <>
-          <p className="sp-who sp-goes">{goesOn}</p>
+          <h2 className="sp-who sp-goes">{goesOn}</h2>
           <Parts of={answer} from={from} named />
         </>
       )}
@@ -159,8 +179,9 @@ function Help({ names }: { names: boolean }) {
   return (
     <p className="sp-help">
       {say.help(names, !paired).join(' ')}{' '}
-      <button type="button" className="sp-press" onClick={closeHelp}>
+      <button type="button" className="sp-press" onClick={closeHelp} data-once>
         {LABELS.close}
+        <Ending>{LABELS.ofHelp}</Ending>
       </button>
     </p>
   );
@@ -259,11 +280,8 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
   const summary = useAppStore((s) => s.sessions[id]);
   const paired = useAppStore((s) => s.authRealm === 'companion-readonly');
   const toggleList = useAppStore((s) => s.toggleSidebar);
-  const neighboursOf = useNeighbours();
+  const neighboursOf = useNeighbours(id);
   const { next } = neighboursOf(id);
-  /** Once this session is deleted it has no neighbours any more. */
-  const after = useRef(next);
-  if (next) after.current = next;
   const head = headOf(page, summary);
   const title = head && `${head.project}: ${head.name}`;
   const away = summary?.away ?? page?.away;
@@ -271,11 +289,12 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
   /** A paired device changes nothing, and what is gone cannot be put away. */
   const canPutAway = !paired && !isGone;
 
-  // Settings and the raw record work on the session that is open.
-  const select = useAppStore((s) => s.select);
-  useEffect(() => select(id), [select, id]);
+  useAsOpenPage(page);
+  useKeyboardStays(main);
   // The keyboard scrolls the page from the start, and a reader of the screen begins at its title.
-  useEffect(() => main.current?.focus({ preventScroll: true }), []);
+  useEffect(() => {
+    if (!keyboardIsIn('.sp-bar')) main.current?.focus({ preventScroll: true });
+  }, []);
   const tab = head && `${head.name} · ${head.project}`;
   useEffect(() => {
     if (!tab) return;
@@ -293,7 +312,8 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
     if (!canPutAway) return;
     await client.putAway(id, !away);
     if (away) return;
-    if (next) goTo(next);
+    // The answer can come after the person went somewhere else.
+    if (next && at() === id) goTo(next);
     tell({
       text: say.putAway((head?.name ?? '').replace(/\.$/, '')),
       act: {
@@ -303,7 +323,9 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
     });
   };
   const press = () => void putAway().catch(failed(away ? 'restore' : 'archive'));
-  usePageKeys(main, {
+  const openAll = useOpenAll(main, page?.turns.at(-1)?.id);
+  usePageKeys({
+    openAll,
     // The next key can come before the page of the last one stands. It goes on from the address,
     // and nothing is put away that is not shown yet.
     step: (by) => {
@@ -311,15 +333,25 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
       const one = by === 1 ? around.next : around.previous;
       if (one) goTo(one);
     },
-    // Where there is no room for the list beside the page, it has a page of its own.
-    list: () => (window.matchMedia('(min-width: 1100px)').matches ? toggleList() : goTo(undefined)),
+    list: () => (hasRoom() ? toggleList() : goTo(undefined)),
     putAway: () => {
       if (at() === id) press();
     },
+    // The field has the keyboard before the next letter comes, or the letters of a word would be keys.
     find: () => {
-      const field = document.querySelector<HTMLElement>('.sp-beside input[type="search"]');
-      if (field?.offsetParent) field.focus();
-      else goTo(undefined);
+      flushSync(() => {
+        if (hasRoom()) {
+          if (!useAppStore.getState().sidebarOpen) toggleList();
+          return;
+        }
+        goTo(undefined);
+        // The browser tells of the new address only later.
+        window.dispatchEvent(new HashChangeEvent('hashchange'));
+      });
+      const field = document.querySelector<HTMLInputElement>('.sp-find input');
+      field?.focus();
+      // The word of an earlier search makes way for the new one.
+      field?.select();
     },
   });
   return (
@@ -332,8 +364,12 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
         >
           {LABELS.skip}
         </button>
-        <Bar title={title} failed={page || error?.kind === 'format' ? error?.kind : undefined}>
-          <More id={id} page={page} title={head?.name} leave={() => goTo(after.current)} />
+        <Bar
+          title={title}
+          folder={page?.cwd ?? summary?.cwd}
+          failed={page || error?.kind === 'format' ? error?.kind : undefined}
+        >
+          <More id={id} page={page} title={head?.name} leave={() => goTo(next)} />
           {canPutAway && (
             <button type="button" onClick={press}>
               {away ? LABELS.takeBack : LABELS.putAway}
@@ -342,18 +378,22 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
           {next && (
             <a href={to(next.id)} className="sp-next">
               {LABELS.next}
-              {next.title && (
-                <span {...written(next.title)}>
-                  : <Soft text={next.title} />
-                </span>
-              )}
+              {next.title && <span {...written(next.title)}>: {inOneLine(next.title)}</span>}
             </a>
           )}
         </Bar>
         <div className="sp-frame">
           <SessionsBeside current={id} now={now} />
-          <main className="sp-main sp-session session-content" tabIndex={-1} ref={main}>
-            <h1 className="sr-only">{title}</h1>
+          <NoticeLine />
+          <main
+            className="sp-main sp-session session-content"
+            tabIndex={-1}
+            ref={main}
+            aria-labelledby={placeOf.session}
+          >
+            <h1 className="sr-only" id={placeOf.session}>
+              {title}
+            </h1>
             {fresh && (
               <button type="button" className="sp-btn sp-fresh" onClick={show}>
                 {say.asksNow(fresh.turns.at(-1)?.at ?? fresh.last ?? '')}
@@ -383,6 +423,7 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
             {page && <Keys paired={paired} />}
           </main>
         </div>
+        <Aloud page={fresh ?? page} deleted={error?.kind === 'deleted'} />
         {page && (
           <WhereItSitsPanel
             sessionId={id}

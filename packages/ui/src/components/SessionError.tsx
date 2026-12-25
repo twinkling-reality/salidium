@@ -1,5 +1,5 @@
 import { CLI } from '../lib/cli.ts';
-import { type LiveError, useAppStore } from '../store/appStore.ts';
+import type { LiveError } from '../store/appStore.ts';
 
 export function SessionError({
   error,
@@ -8,10 +8,8 @@ export function SessionError({
 }: {
   error: LiveError;
   onRetry: () => void;
-  /** The way to the sessions on the new pages. Without it, no session is open any more. */
-  onBack?: () => void;
+  onBack: () => void;
 }) {
-  const select = useAppStore((s) => s.select);
   return (
     <div className="main-empty">
       <div className="session-error" role="alert">
@@ -43,7 +41,7 @@ export function SessionError({
             Try again
           </button>
           {error.kind === 'not-found' && (
-            <button type="button" className="btn" onClick={onBack ?? (() => select(undefined))}>
+            <button type="button" className="btn" onClick={onBack}>
               Back to sessions
             </button>
           )}

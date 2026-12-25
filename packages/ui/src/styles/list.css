@@ -9,7 +9,7 @@
   padding: 0 10px;
   border: 0;
   border-radius: 6px;
-  box-shadow: inset 0 0 0 1px var(--sp-edge);
+  box-shadow: inset 0 0 0 1px var(--sp-stop);
   background: var(--sp-page);
   color: inherit;
   font-size: 14px;
@@ -25,8 +25,45 @@
 }
 
 .sp-beside .sp-find {
+  position: relative;
   display: block;
   margin-bottom: 16px;
+}
+
+/* It lies over the first row, so that no row moves while somebody types. */
+.sp-beside .sp-find button {
+  position: absolute;
+  z-index: 1;
+  top: 34px;
+  right: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  box-shadow:
+    0 0 0 1px var(--sp-edge),
+    0 10px 28px rgb(9 11 15 / 14%);
+  background: var(--sp-page);
+  font-size: 12.5px;
+  line-height: 20px;
+}
+
+.sp-beside .sp-find button:hover {
+  background: var(--sp-record);
+}
+
+.sp-beside .sp-find:not(:focus-within) button {
+  display: none;
+}
+
+/* Without a keyboard there is no Enter. */
+@media (hover: none) {
+  .sp-beside .sp-find kbd {
+    display: none;
+  }
 }
 
 /* Both forms. */
@@ -64,7 +101,7 @@
 }
 
 .sp-row > a[aria-current] {
-  box-shadow: inset 0 0 0 1px var(--sp-edge);
+  box-shadow: inset 0 0 0 1px var(--sp-stop);
 }
 
 .sp-meta b,
@@ -73,6 +110,10 @@
 .sp-late,
 .sp-told {
   color: var(--sp-text);
+}
+
+.sp-meta b {
+  overflow-wrap: anywhere;
 }
 
 .sp-meta b::after {
@@ -115,8 +156,18 @@
   white-space: nowrap;
 }
 
+/* It breaks a line also where none may break. */
+.sp-beside :is(.sp-latest, .sp-ends) wbr {
+  display: none;
+}
+
 .sp-beside .sp-others > summary {
   margin-left: 8px;
+  padding-block: 2px;
+}
+
+.sp-beside .sp-others > summary::before {
+  top: 11px;
 }
 
 /* On its own page: when, what, and what was recorded. */
@@ -127,6 +178,14 @@
 .sp-list > * {
   max-width: 992px;
   margin-inline: auto;
+}
+
+.sp-begin > * {
+  max-width: 600px;
+}
+
+.sp-begin > * + * {
+  margin-top: 12px;
 }
 
 .sp-view {
@@ -176,9 +235,15 @@
   display: grid;
   grid-template-columns: 116px minmax(0, 1fr) 280px;
   gap: 0 28px;
-  padding: 14px 0 15px;
+  margin-inline: -8px;
+  padding: 14px 8px 15px;
   font-size: 14px;
   line-height: 21px;
+}
+
+/* The frame stands between the lines over and under the row. */
+.sp-list .sp-row > a:focus-visible {
+  outline-offset: -2px;
 }
 
 .sp-list .sp-row > a:hover .sp-title {
@@ -252,6 +317,11 @@
 
   .sp-list .sp-fact {
     margin-top: 8px;
+  }
+
+  .sp-begin a {
+    display: inline-block;
+    padding-block: 6px;
   }
 
   .sp-view {

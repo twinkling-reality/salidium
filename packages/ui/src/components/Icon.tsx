@@ -11,7 +11,6 @@
 export type IconName =
   | 'commit'
   | 'terminal'
-  | 'delegate'
   | 'plan'
   | 'panel'
   | 'history'
@@ -19,13 +18,9 @@ export type IconName =
   | 'sun'
   | 'moon'
   | 'auto'
-  | 'flag'
-  | 'latest'
   | 'record'
   | 'stats'
-  | 'filter'
   | 'search'
-  | 'help'
   | 'reset'
   | 'table'
   | 'close'
@@ -36,7 +31,6 @@ export type IconName =
   | 'check'
   | 'edit'
   | 'trash'
-  | 'outbound'
   | 'storage'
   | 'where'
   | 'claude'
@@ -44,9 +38,7 @@ export type IconName =
   | 'opencode'
   | 'folder'
   | 'branch'
-  | 'ide'
   | 'model'
-  | 'globe'
   | 'mcp'
   | 'diff'
   | 'pulse'
@@ -55,8 +47,6 @@ export type IconName =
   | 'map'
   | 'more'
   | 'chevron-down'
-  | 'sparkles'
-  | 'expand'
   | 'settings';
 
 const PATHS: Record<IconName, React.ReactNode> = {
@@ -69,14 +59,6 @@ const PATHS: Record<IconName, React.ReactNode> = {
   terminal: (
     <>
       <path d="m3 4.5 3.5 3.5L3 11.5M8.5 11.5H13" />
-    </>
-  ),
-  delegate: (
-    <>
-      <circle cx="8" cy="3.5" r="1.5" />
-      <circle cx="3.5" cy="12" r="1.5" />
-      <circle cx="12.5" cy="12" r="1.5" />
-      <path d="M8 5v3H3.5v2.5M8 8h4.5v2.5" />
     </>
   ),
   plan: (
@@ -141,27 +123,11 @@ const PATHS: Record<IconName, React.ReactNode> = {
       <path d="M8 2.5a5.5 5.5 0 0 1 0 11Z" fill="currentColor" stroke="none" />
     </>
   ),
-  /* Skip to the end: leave a past moment and return to the session as it stands now. */
-  latest: (
-    <>
-      <path d="M3 3.5 8 8l-5 4.5" />
-      <path d="M12.5 3v10" />
-    </>
-  ),
   /* The raw record a claim was read from: a document with lines of text. */
   record: (
     <>
       <path d="M3.5 2.5h6L12.5 5.5v8h-9Z" />
       <path d="M5.5 7.5h5M5.5 10h3.5" />
-    </>
-  ),
-  /* A funnel: which kinds of change get through. */
-  filter: <path d="M2 3.5h12l-4.6 5.2v4.1l-2.8 1.7V8.7Z" />,
-  /* What the marks mean. The only glyph here that stands for a question rather than an action. */
-  help: (
-    <>
-      <path d="M5.9 6.2a2.2 2.2 0 1 1 2.9 2.1c-.6.2-1 .7-1 1.3v.4" />
-      <path d="M7.8 12.4h.4" />
     </>
   ),
   /* A lens over a list: find the one you are after. Not the funnel — that one chooses kinds. */
@@ -200,20 +166,6 @@ const PATHS: Record<IconName, React.ReactNode> = {
       <path d="M8.5 12.5h5" />
     </>
   ),
-  /*
-   * A box with a corner open and an arrow leaving through it: this one goes somewhere else.
-   *
-   * Not the page glyph `record` already draws. What separates the documentation from every other
-   * control in the row is not that it is a document, it is that pressing it leaves the
-   * application, and that is the thing the mark has to say.
-   */
-  outbound: (
-    <>
-      <path d="M8 3.5H3.5v9h9V8" />
-      <path d="M10 2.5h3.5V6" />
-      <path d="M13.5 2.5 8.5 7.5" />
-    </>
-  ),
   close: <path d="M4 4l8 8M12 4l-8 8" />,
   /* One step back and one step on, through the log in the order it was stored. */
   prev: <path d="M10 3.5 5.5 8l4.5 4.5" />,
@@ -234,13 +186,6 @@ const PATHS: Record<IconName, React.ReactNode> = {
       <circle cx="13" cy="4.5" r="1.3" />
       <circle cx="4.5" cy="13" r="1.3" />
       <path d="M4 4.4 6.6 6.8M12 5.2 9.7 7M5.3 11.9 6.9 9.6" />
-    </>
-  ),
-  /* Sits inside the review count, so the number reads as "flagged" rather than as "unread". */
-  flag: (
-    <>
-      <path d="M4 14.5V2.5" />
-      <path d="M4 3.2h7.6l-1.6 2.9 1.6 2.9H4" />
     </>
   ),
   /* Geometric starburst for Claude Code sessions. */
@@ -278,25 +223,11 @@ const PATHS: Record<IconName, React.ReactNode> = {
       <path d="M5 5.8v4.4M11.5 7.8c0 2-1.5 2.5-4 2.5H5" />
     </>
   ),
-  /* IDE or desktop window surface. */
-  ide: (
-    <>
-      <rect x="2" y="2.8" width="12" height="10.4" rx="1.6" />
-      <path d="M2 5.8h12M5.6 5.8v7.4" />
-    </>
-  ),
   /* Model compute core. */
   model: (
     <>
       <rect x="4.5" y="4.5" width="7" height="7" rx="1.3" />
       <path d="M6.5 2.2v2.3M9.5 2.2v2.3M6.5 11.5v2.3M9.5 11.5v2.3M2.2 6.5h2.3M2.2 9.5h2.3M11.5 6.5h2.3M11.5 9.5h2.3" />
-    </>
-  ),
-  /* Web search or fetch tool. */
-  globe: (
-    <>
-      <circle cx="8" cy="8" r="5.5" />
-      <path d="M2.5 8h11M8 2.5c1.8 1.6 1.8 9.4 0 11M8 2.5c-1.8 1.6-1.8 9.4 0 11" />
     </>
   ),
   /* MCP server tool call. */
@@ -349,16 +280,6 @@ const PATHS: Record<IconName, React.ReactNode> = {
     </>
   ),
   'chevron-down': <path d="m4.5 6.2 3.5 3.6 3.5-3.6" />,
-  sparkles: (
-    <>
-      <path d="M8 2.2 9.3 6.7 13.8 8 9.3 9.3 8 13.8 6.7 9.3 2.2 8 6.7 6.7Z" />
-    </>
-  ),
-  expand: (
-    <>
-      <path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9" />
-    </>
-  ),
   settings: (
     <>
       <circle cx="8" cy="8" r="2.2" />

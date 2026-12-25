@@ -14,6 +14,7 @@ import type {
 } from '@salidium/protocol';
 import { unseenChanges } from '../projections/unseenChanges.ts';
 import { isSensitivePath } from '../redaction/sensitivePaths.ts';
+import { commandWrites } from '../shell/commandWrites.ts';
 import { groupOf, scratchFiles } from '../state/fileGroups.ts';
 import type {
   Activity,
@@ -22,7 +23,11 @@ import type {
   UnreadChange,
   Verification,
 } from '../state/runState.ts';
-import { type PlannedCheck, plannedChecks } from '../verification/classifyCommand.ts';
+import {
+  type PlannedCheck,
+  plannedChecks,
+  unnamedWriters,
+} from '../verification/classifyCommand.ts';
 import { isWithinFolder, pathBelow, resolveFolder } from '../verification/folders.ts';
 import { beganAfter, closes, compareRuns } from '../verification/judgeRuns.ts';
 import { essenceOf, familyOf } from '../verification/sameCheck.ts';
@@ -32,18 +37,22 @@ import { endsOf, lessOf, most } from './size.ts';
 import { theirsOf } from './theirs.ts';
 import { isCut, isWhole, keptOf, lastPrinted, readable, type Told } from './told.ts';
 import {
+  complained,
   goesToFolder,
   hasBothEnds,
   isEndless,
   PROBE,
+  runsForWords,
   STEP,
   type Step,
   saysItFailed,
   standsAlone,
   stepAt,
+  stepsBefore,
   stepsBehind,
   wentNowhere,
   withoutOthers,
+  withoutTarget,
 } from './whoseError.ts';
 
 // What the judges of today say, in the shape of the page. It judges no command itself: where they do
@@ -217,26 +226,51 @@ function placesOf(state: RunState, is: Verification, told: Told): Places | undef
   return { whole, all, own, from };
 }
 
+/** A command from this place on, in which each check is a word that is printed. */
+function withoutChecks({ whole, all }: Pick<Places, 'whole' | 'all'>, from = 0): string {
+  const places = all.map(({ place }) => place).filter((place) => place >= from);
+  return [from, ...places].map((at, n) => whole.slice(at, places[n])).join('echo ');
+}
+
+/** Files that nobody misses. */
+const FOR_NOW = /^\/(?:private\/)?(?:tmp|var\/folders)\//;
+
+/**
+ * Whether steps that the judge calls no work do some all the same: they write a file, or run a
+ * script, or another command for one of their words.
+ */
+function writesOrRuns(steps: string, from: string | undefined): boolean {
+  const writes = commandWrites(steps, from);
+  return (
+    writes.files.some(({ path }) => !FOR_NOW.test(path)) ||
+    unnamedWriters(steps, from, writes).length > 0 ||
+    runsForWords(steps)
+  );
+}
+
 /**
  * Whether a command does more than its checks from this place on, which may have printed something
- * or failed. For the judge one check is work that stands before the next. So each of them becomes a
- * word that is printed, and what he finds then is no check.
+ * or failed. For the judge one check is work that stands before the next, so they are taken out.
  */
 function doesMore({ whole, all }: Pick<Places, 'whole' | 'all'>, from = 0): boolean {
   if (isEndless(whole)) return true;
-  const places = all.map(({ place }) => place).filter((place) => place >= from);
-  const pieces = [from, ...places].map((at, n) => whole.slice(at, places[n]));
-  const last = plannedChecks(`${pieces.join('echo ')}\n${PROBE}`).at(-1);
+  const last = plannedChecks(`${withoutChecks({ whole, all }, from)}\n${PROBE}`).at(-1);
   // Where he does not find it, or a part of the command is not here, nobody knows.
   return isCut(whole) || last?.check !== PROBE || last.afterOtherWork;
 }
 
-/** Where a check ends in its command, behind the last of its words. */
+/**
+ * Where a check ends in its command: behind the last of its words. The judge can name it with other
+ * words than were typed, and those can stand in a later step. Then it ends with its own step.
+ */
 function endOf(whole: string, { check, place }: PlannedCheck): number | undefined {
+  if (place >= whole.length) return undefined;
+  const joint = stepsBehind(whole, place)[0]?.joint ?? whole.length;
   let end = place;
   for (const word of check.split(/\s+/)) {
     const at = whole.indexOf(word, end);
-    if (at < 0) return undefined;
+    if (at < 0 || at + word.length > joint)
+      return place + withoutTarget(whole.slice(place, joint)).length;
     end = at + word.length;
   }
   // A name between quotes loses them, and the one behind it belongs to the piece.
@@ -325,7 +359,9 @@ function errorOf(state: RunState, is: Verification, told: Told): Pick<Checked, '
   // The judge calls a step that only looks no work, and `ls` ends with an error too.
   const isNoCheck = ({ from, to }: Step) => !all.some((one) => one.place >= from && one.place < to);
   const step =
-    doesMore({ all, whole: withoutOthers(whole, place) }, passed?.place) || others.some(isNoCheck);
+    doesMore({ all, whole: withoutOthers(whole, place) }, passed?.place) ||
+    others.some(isNoCheck) ||
+    stepsBefore(whole, place, passed?.place).some((one) => complained(one, printed));
   return checks.length || step ? { among: { checks, step } } : {};
 }
 /** Where another step of the command may have failed, all of it stands there and has to run again. */
@@ -389,10 +425,12 @@ const PLAIN_PATH = /^[\w@%+=:,./-]+$/;
  * The beginning of a command up to the end of this check. Where a bracket is open there, it goes on
  * over steps that only print.
  */
-function upTo(whole: string, last: PlannedCheck, longest: number): string | undefined {
+function upTo({ whole, from: folder }: Places, last: PlannedCheck, longest: number) {
   const behind = stepsBehind(whole, last.place);
   const stop = behind.findIndex(
-    ({ endsWell, runs }) => !endsWell && runs !== 'as a pipe that prints',
+    ({ endsWell, runs, from, to }) =>
+      runs !== 'as a pipe that prints' &&
+      (!endsWell || writesOrRuns(whole.slice(from, to), folder)),
   );
   const along = stop < 0 ? behind : behind.slice(0, stop + 1);
   const ends = [endOf(whole, last) ?? longest + 1, ...along.map(({ joint }) => joint)];
@@ -407,7 +445,7 @@ function upTo(whole: string, last: PlannedCheck, longest: number): string | unde
  * What runs a check again from the folder of the session: the beginning of its command, with the
  * folder, the variables, the brackets and the checks that stand before it. Nobody may deploy, or
  * write old lines over new ones, because they wanted to see a test again. So it ends behind the
- * check, and there is none when something else stands before it.
+ * check, and there is none when something else stands before it or in one bracket with it.
  */
 function rerunOf(
   { cwd }: RunState,
@@ -420,10 +458,11 @@ function rerunOf(
   // Where another check may have failed instead, or has printed the only result, it runs too.
   const isOpen = run.among !== undefined || run.why === 'missing';
   const lasts = isOpen ? all.filter(({ place }) => place >= (own[0]?.place ?? 0)) : own.slice(-1);
-  const last = lasts.findLast(
-    ({ place }) => place < longest && !doesMore({ all, whole: whole.slice(0, place) }),
-  );
-  const text = last && upTo(whole, last, longest);
+  const last = lasts.findLast(({ place }) => {
+    const before = { all, whole: whole.slice(0, place) };
+    return place < longest && !doesMore(before) && !writesOrRuns(withoutChecks(before), from);
+  });
+  const text = last && upTo(places, last, longest);
   if (text === undefined || !isWhole(text)) return {};
   // A command that began in another folder needs its way there.
   const folder = from && cwd && from !== cwd ? pathIn({ cwd }, from) : '';

@@ -3,7 +3,7 @@ import type { Locator, Page } from '@playwright/test';
 import { LABELS, wordsIn } from '../../packages/core/dist/facts/index.js';
 import { type ExamplePage, examplePages } from '../../packages/core/dist/testing/examplePages.js';
 import { OPERATIONS_CONTRACT_VERSION } from '../../packages/protocol/dist/index.js';
-import { answerWith, expect, openAddress, openSalidium, pageAddress, test } from './fixtures.ts';
+import { answerWith, expect, openAddress, pageAddress, test } from './fixtures.ts';
 
 const { passed, failed, newRequest, requests, heard, question, numbers } = examplePages;
 const say = wordsIn(undefined, Date.now());
@@ -12,6 +12,14 @@ const press = (page: Page | Locator, name: string) =>
 const main = (page: Page) => page.locator('main');
 /** The lines of a file that a press on its name opens in the answer. The changed files below have theirs. */
 const linesInAnswer = (page: Page) => main(page).locator(':is(.sp-start, .sp-rest) .sp-lines');
+
+/** The words of a press as they are seen, without the unseen ending that says where it leads. */
+const seenWords = (line: Locator) =>
+  line.evaluate((one) => {
+    const copy = one.cloneNode(true) as HTMLElement;
+    for (const unseen of copy.querySelectorAll('.sp-unseen')) unseen.remove();
+    return copy.textContent ?? '';
+  });
 
 /** The words of the last request. */
 const request = ({ page }: ExamplePage) => page.turns.at(-1)?.asked?.text ?? '';
@@ -24,7 +32,7 @@ const request = ({ page }: ExamplePage) => page.turns.at(-1)?.asked?.text ?? '';
 
 /** The address names this session, and its page stands there. */
 const isOpen = async (page: Page, example: ExamplePage) => {
-  const place = `#/next/s/${encodeURIComponent(example.page.id)}`;
+  const place = `#/s/${encodeURIComponent(example.page.id)}`;
   await expect.poll(() => new URL(page.url()).hash).toBe(place);
   await expect(main(page)).toContainText(say.recorded(example.page));
 };
@@ -60,25 +68,12 @@ test('the address of a session opens its page and keeps the address', async ({ p
   await answerWith(page, daemon, [passed, failed]);
   await openAddress(page, pageAddress(daemon, failed.page.id));
   await expect(main(page)).toContainText(request(failed));
-  expect(new URL(page.url()).hash).toBe(`#/next/s/${encodeURIComponent(failed.page.id)}`);
+  expect(new URL(page.url()).hash).toBe(`#/s/${encodeURIComponent(failed.page.id)}`);
   await expect(page).toHaveTitle(`${failed.page.first} · ${failed.page.project}`);
 
   await openAddress(page, pageAddress(daemon));
   await expect(page.getByRole('link', { name: passed.page.first })).toBeVisible();
-  expect(new URL(page.url()).hash).toBe('#/next');
-});
-
-test('no link of today leads to the new pages, and leaving them leads back', async ({
-  page,
-  daemon,
-}) => {
-  await openSalidium(page, daemon);
-  await expect(page.locator('a[href*="next"]')).toHaveCount(0);
-  await openAddress(page, pageAddress(daemon));
-  await page.evaluate(() => {
-    window.location.hash = '#/';
-  });
-  await expect(page.locator('h1.masthead-title')).toHaveText('Improve checkout safeguards');
+  expect(new URL(page.url()).hash).toBe('#/');
 });
 
 test('what somebody reads stays at its place when the page changes', async ({ page, daemon }) => {
@@ -107,15 +102,27 @@ test('what is open stays open when the page changes', async ({ page, daemon }) =
   await expect(main(page)).toContainText('another-branch');
   await expect(name).toHaveAttribute('aria-expanded', 'true');
   await expect(lines).toBeVisible();
+
+  // What was opened holds its place, but at the top of the page it never hides that the agent waits.
+  daemonAnswers.show(changed(passed, { state: 'waits', waits: question.page.waits }));
+  await expect(main(page).getByText(question.page.waits?.words ?? '')).toBeInViewport();
+  await expect(lines).toBeVisible();
 });
 
 test('a session that is deleted while its page is open says so', async ({ page, daemon }) => {
   const daemonAnswers = await answerWith(page, daemon, [passed, failed]);
   await openAddress(page, pageAddress(daemon, passed.page.id));
   await expect(main(page)).toContainText(say.recorded(passed.page));
+  const next = page.locator('.sp-next');
+  const place = (await next.getAttribute('href')) ?? '';
   daemonAnswers.remove(passed);
   await expect(main(page)).toContainText(say.deleted());
   await expect(main(page)).not.toContainText(say.recorded(passed.page));
+
+  // The way on stays, by the press and by the key.
+  await expect(next).toHaveAttribute('href', place);
+  await page.keyboard.press('j');
+  await expect.poll(() => new URL(page.url()).hash).toBe(place);
 });
 
 test('an address without a session leads back to the sessions', async ({ page, daemon }) => {
@@ -123,7 +130,7 @@ test('an address without a session leads back to the sessions', async ({ page, d
   await openAddress(page, pageAddress(daemon, 'claude-code:nobody'));
   await main(page).getByRole('button', { name: 'Back to sessions' }).click();
   await expect(page.getByRole('link', { name: passed.page.first })).toBeVisible();
-  expect(new URL(page.url()).hash).toBe('#/next');
+  expect(new URL(page.url()).hash).toBe('#/');
 });
 
 test('a page that a newer daemon answers in another form asks to be loaded again', async ({
@@ -181,6 +188,122 @@ test('a new request waits for a press while the lines of a file are open', async
   await expect(main(page)).not.toContainText(asked?.asked?.text ?? '');
 });
 
+test('a new request waits while the keyboard stands on something, and not after a click', async ({
+  page,
+  daemon,
+}) => {
+  await keepCopied(page);
+  const copied = changed(passed, { ask: { can: 'copy', because: 'no-program' } });
+  const daemonAnswers = await answerWith(page, daemon, [copied]);
+  await openAddress(page, pageAddress(daemon, passed.page.id));
+  const copy = press(page, LABELS.copyQuestion);
+  await copy.press('Shift');
+  const asked = newRequest.page.turns.at(-1);
+  const line = press(page, say.asksNow(asked?.at ?? ''));
+  daemonAnswers.show(newRequest);
+  await expect(line).toBeVisible();
+  await expect(copy).toBeFocused();
+  await line.press('Enter');
+  await expect(main(page)).toContainText(asked?.asked?.text ?? '');
+  await expect(main(page)).toBeFocused();
+
+  daemonAnswers.show(copied);
+  await copy.click();
+  await expect(press(page, LABELS.copied)).toBeVisible();
+  daemonAnswers.show(newRequest);
+  await expect(main(page)).toContainText(asked?.asked?.text ?? '');
+  await expect(line).toHaveCount(0);
+  expect(await main(page).evaluate((pane) => pane.scrollTop)).toBe(0);
+});
+
+test('the keyboard stays on the same thing when a new page takes its place', async ({
+  page,
+  daemon,
+}) => {
+  const daemonAnswers = await answerWith(page, daemon, [failed, numbers]);
+  await openAddress(page, pageAddress(daemon, failed.page.id));
+  const command = main(page).locator('.sp-facts .sp-cmd .sp-go').first();
+  const words = (await command.textContent()) ?? '';
+  await command.focus();
+  const { facts } = failed.page;
+  // The same checks ran again.
+  const at = new Date(Date.parse(failed.page.last ?? '') + 60_000).toISOString();
+  const runs = facts.runs.map((run) => ({ ...run, at }));
+  daemonAnswers.show(changed(failed, { facts: { ...facts, runs } }));
+  const time = main(page).locator('.sp-facts .sp-cmd time').first();
+  await expect(time).toHaveText(say.moment(at, say.shown(failed.page)));
+  await expect(command).toHaveText(words);
+  await expect(command).toBeFocused();
+
+  await openAddress(page, pageAddress(daemon, numbers.page.id));
+  await isOpen(page, numbers);
+  const titles = main(page).locator('.sp-titles button');
+  const last = await seenWords(titles.last());
+  await titles.last().focus();
+  const answers = (change: (text: string) => string) =>
+    changed(numbers, {
+      turns: numbers.page.turns.map((turn) => ({
+        ...turn,
+        answer: { at: turn.answer?.at ?? '', text: change(turn.answer?.text ?? '') },
+      })),
+    });
+  daemonAnswers.show(
+    answers((text) => text.replace(`**${last}**`, `**More**\n\nIt is.\n\n**${last}**`)),
+  );
+  await expect(titles.filter({ hasText: 'More' })).toBeVisible();
+  expect(await seenWords(titles.last())).toBe(last);
+  await expect(titles.last()).toBeFocused();
+  daemonAnswers.show(answers(() => 'All prices are whole cents now.'));
+  await expect(titles).toHaveCount(0);
+  await expect(main(page)).toBeFocused();
+});
+
+test('what a press takes away hands the keyboard on', async ({ page, daemon }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const [turn] = longAnswer.page.turns;
+  const part = {
+    at: turn?.answer?.at ?? '',
+    text: PARAGRAPHS.slice(0, 12).join('\n\n'),
+    left: 1_200,
+  };
+  const short = changed(passed, {
+    turns: passed.page.turns.map((one) => ({ ...one, answer: part })),
+  });
+  const daemonAnswers = await answerWith(page, daemon, [short]);
+  await page.route(/\/page\/turn\?/, (route) => route.fulfill({ json: turn }));
+  await page.route(/\/another-agent$/, (route) => route.fulfill({ status: 202, json: {} }));
+  await openAddress(page, pageAddress(daemon, passed.page.id));
+
+  await press(page, LABELS.ask).press('Enter');
+  await expect(press(page, LABELS.stop)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(press(page, LABELS.ask)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(press(page, LABELS.stop)).toBeFocused();
+  const [answered] = heard.page.turns.slice(-1);
+  if (!answered) throw new Error('nobody has answered in this example');
+  daemonAnswers.show(
+    changed(short, {
+      turns: short.page.turns.map((one) => ({ ...one, heard: answered.heard })),
+      ask: heard.page.ask,
+    }),
+  );
+  await expect(main(page).getByText(say.came(answered) ?? '')).toBeFocused();
+
+  await press(main(page), say.left(part) ?? '').press('Enter');
+  await expect(main(page)).toContainText(PARAGRAPHS[39] ?? '');
+  await expect(main(page).getByText(PARAGRAPHS[11] ?? '')).toBeFocused();
+
+  await main(page).locator('.sp-help button').press('Enter');
+  await expect(main(page).locator('.sp-help')).toHaveCount(0);
+  await expect(main(page).locator('.sp-rest')).toBeFocused();
+
+  await page.locator('.sp-beside a').first().focus();
+  await page.keyboard.press('l');
+  await expect(page.locator('.sp-beside')).toHaveCount(0);
+  await expect(main(page)).toBeFocused();
+});
+
 test('a and Esc open and close, and Esc never leaves the page', async ({ page, daemon }) => {
   await answerWith(page, daemon, [failed]);
   await openAddress(page, pageAddress(daemon, failed.page.id));
@@ -189,8 +312,10 @@ test('a and Esc open and close, and Esc never leaves the page', async ({ page, d
   const open = main(page).locator('details[open]');
   await page.keyboard.press('a');
   await expect(open).toHaveCount(await folds.count());
+  await main(page).locator('details button').last().focus();
   await page.keyboard.press('a');
   await expect(open).toHaveCount(0);
+  await expect(main(page).locator('summary:focus')).toBeVisible();
 
   await folds.first().locator('summary').press('Enter');
   await expect(open).toHaveCount(1);
@@ -252,7 +377,14 @@ test('More opens, moves with the arrows, copies, and gives the keyboard back', a
   const more = press(page, LABELS.more);
   await more.press('Enter');
   const menu = page.getByRole('menu', { name: LABELS.more });
-  await expect(menu.getByRole('menuitem').first()).toBeFocused();
+  // The arrows lead through all that this window shows, and back to the first one.
+  const items = menu.locator('[role^="menuitem"]:visible');
+  await expect(items.first()).toBeFocused();
+  const count = await items.count();
+  for (let at = 1; at <= count; at += 1) {
+    await page.keyboard.press('ArrowDown');
+    await expect(items.nth(at % count)).toBeFocused();
+  }
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
   await expect(more).toBeFocused();
@@ -295,6 +427,7 @@ test('the project map and the settings open over the page, and Esc closes only t
     await expect(sheet).toBeInViewport({ ratio: 1 });
     await page.keyboard.press('Escape');
     await expect(sheet).toHaveCount(0);
+    await expect(press(page, LABELS.more)).toBeFocused();
     await expect(main(page)).toContainText(say.recorded(passed.page));
   }
 });
@@ -316,12 +449,204 @@ test('Archive goes on to the next session, and the line after it takes it back',
   await press(page, LABELS.putAway).click();
   await expect(main(page)).toContainText(request(numbers));
   const line = page.locator('.sp-notice');
-  await expect(line).toContainText(say.putAway(first.replace(/\.$/, '')));
+  const words = say.putAway(first.replace(/\.$/, ''));
+  await expect(line).toContainText(words);
+  await expect(page.getByRole('status').filter({ hasText: words })).toBeAttached();
   const { violations } = await new AxeBuilder({ page }).include('.sp-notice').analyze();
   expect(violations.flatMap((one) => one.nodes.map((n) => `${one.id} ${n.html}`))).toEqual([]);
-  await press(line, LABELS.takeBack).click();
-  await expect(line).toBeEmpty();
+  // From the page one step back leads to it.
+  await expect(main(page)).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  const back = press(line, LABELS.takeBack);
+  await expect(back).toBeFocused();
+  await expect(back).toHaveAccessibleDescription(words);
+  await page.keyboard.press('Enter');
+  await expect(line).toHaveCount(0);
+  await expect(main(page)).toBeFocused();
   await expect.poll(() => sent).toEqual([`PUT ${id}`, `DELETE ${id}`]);
+});
+
+test('Next stays in the bar when the request of the next session begins with a long link', async ({
+  page,
+  daemon,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await answerWith(page, daemon, [failed, examplePages.link]);
+  await openAddress(page, pageAddress(daemon, failed.page.id));
+  await isOpen(page, failed);
+  const words = page.locator('.sp-next span');
+  await expect(words).toContainText('https://tracker.example.com/');
+  const bar = await page.locator('.sp-bar > div').first().boundingBox();
+  const line = await words.boundingBox();
+  if (!bar || !line) throw new Error('there is no bar');
+  expect(line.y).toBeGreaterThanOrEqual(bar.y);
+  expect(line.y + line.height).toBeLessThanOrEqual(bar.y + bar.height);
+});
+
+test('the edges of the search field and of the open row are strong enough to be seen', async ({
+  page,
+  daemon,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await answerWith(page, daemon, [failed, numbers]);
+  await openAddress(page, pageAddress(daemon, failed.page.id));
+  await isOpen(page, failed);
+  /** The contrast between the line around it and the page. */
+  const edgeOf = (what: Locator) =>
+    what.evaluate((one) => {
+      const paint = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+      if (!paint) throw new Error('nothing can be painted');
+      /** How light these colours are, one laid over the other. */
+      const light = (...colors: string[]) => {
+        for (const color of colors) {
+          paint.fillStyle = color;
+          paint.fillRect(0, 0, 1, 1);
+        }
+        const [red = 0, green = 0, blue = 0] = Array.from(
+          paint.getImageData(0, 0, 1, 1).data,
+          (n) => (n / 255 <= 0.04045 ? n / 255 / 12.92 : ((n / 255 + 0.055) / 1.055) ** 2.4),
+        );
+        return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+      };
+      const ground = getComputedStyle(one.closest('.sp') ?? one).backgroundColor;
+      const line = getComputedStyle(one).boxShadow.replace(/ -?[\d.]+px.*$/, '');
+      const both = [light(ground), light(ground, line)];
+      return (Math.max(...both) + 0.05) / (Math.min(...both) + 0.05);
+    });
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme });
+    for (const what of ['.sp-find input', '.sp-row > a[aria-current]'])
+      expect(await edgeOf(page.locator(what)), `${what}, ${colorScheme}`).toBeGreaterThan(3);
+  }
+});
+
+test('what is round is drawn round', async ({ page, daemon }) => {
+  await answerWith(page, daemon, [failed]);
+  await openAddress(page, pageAddress(daemon, failed.page.id));
+  await isOpen(page, failed);
+  const shapes = await page.evaluate(() =>
+    Array.from(document.querySelectorAll('.sp, .sp *')).flatMap((one) =>
+      ['', '::before', '::after'].map((part) =>
+        getComputedStyle(one, part).getPropertyValue('corner-top-left-shape'),
+      ),
+    ),
+  );
+  // Not every browser knows another shape.
+  expect([...new Set(shapes)].join(', ')).toMatch(/^(round|superellipse\(1\))?$/);
+});
+
+test('every edge is a line where the system gives the colours', async ({
+  page,
+  daemon,
+  browserName,
+}) => {
+  test.skip(browserName === 'webkit', 'it cannot be told to do so');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await answerWith(page, daemon, [failed, numbers]);
+  await page.route(/\/put-away$/, (route) => route.fulfill({ status: 204 }));
+  /** What shows its edge by a shadow or by its ground, and has no line when neither is drawn. */
+  const bare = async () => {
+    await page.evaluate(() => {
+      for (const one of document.querySelectorAll('.sp *'))
+        one.toggleAttribute(
+          'data-edge',
+          one.matches('.sp-notice, .sp-report') || getComputedStyle(one).boxShadow !== 'none',
+        );
+    });
+    await page.emulateMedia({ forcedColors: 'active' });
+    const found = await page.locator('.sp [data-edge]').evaluateAll((all) => {
+      const lineless = all.filter((one) => {
+        const style = getComputedStyle(one);
+        return !['top', 'right', 'bottom', 'left'].some(
+          (side) =>
+            style.getPropertyValue(`border-${side}-style`) !== 'none' &&
+            Number.parseFloat(style.getPropertyValue(`border-${side}-width`)) > 0,
+        );
+      });
+      return { edges: all.length, lineless: lineless.map((one) => one.outerHTML.slice(0, 80)) };
+    });
+    await page.emulateMedia({ forcedColors: 'none' });
+    expect(found.edges).toBeGreaterThan(4);
+    return found.lineless;
+  };
+  await openAddress(page, pageAddress(daemon, numbers.page.id));
+  await isOpen(page, numbers);
+  await press(page, LABELS.putAway).click();
+  await isOpen(page, failed);
+  await expect(page.locator('.sp-notice')).toBeVisible();
+  await page.keyboard.press('a');
+  await press(page, LABELS.more).click();
+  await expect(page.getByRole('menu')).toBeVisible();
+  expect(await bare()).toEqual([]);
+
+  await openAddress(page, pageAddress(daemon));
+  await expect(page.locator('.sp-list .sp-row').first()).toBeVisible();
+  expect(await bare()).toEqual([]);
+});
+
+test('every stop of the keyboard has a frame', async ({ page, daemon }) => {
+  const table = '| Path | Prices |\n| --- | --- |\n| src/cart.ts | 12 |\n| src/invoice.ts | 3 |';
+  const wide = changed(numbers, {
+    turns: numbers.page.turns.map((turn) => ({
+      ...turn,
+      answer: { at: turn.answer?.at ?? '', text: `These are the places.\n\n${table}` },
+    })),
+  });
+  await answerWith(page, daemon, [failed, wide]);
+  /** What has the keyboard, and whether a frame shows it. */
+  const stop = () =>
+    page.evaluate(() => {
+      const at = document.activeElement;
+      if (!at || at === document.body) return undefined;
+      const { outlineStyle, outlineWidth } = getComputedStyle(at);
+      const framed = outlineStyle !== 'none' && Number.parseFloat(outlineWidth) > 0;
+      return { framed, name: `${at.tagName} ${at.className} ${at.textContent?.slice(0, 40)}` };
+    });
+  for (const { page: one } of [failed, wide]) {
+    await openAddress(page, pageAddress(daemon, one.id));
+    await expect(main(page)).toContainText(say.recorded(one));
+    await page.keyboard.press('a');
+    await page.locator('.sp-skip').focus();
+    const seen: string[] = [];
+    const bare: string[] = [];
+    for (let n = 0; n < 150; n += 1) {
+      const at = await stop();
+      if (!at) break;
+      seen.push(at.name);
+      if (!at.framed) bare.push(at.name);
+      await page.keyboard.press('Tab');
+    }
+    expect(bare).toEqual([]);
+    expect(seen.length).toBeGreaterThan(8);
+    expect(seen.some((name) => name.startsWith('SECTION'))).toBe(one.id === wide.page.id);
+  }
+});
+
+test('Archive takes nobody along who went somewhere else in the meantime', async ({
+  page,
+  daemon,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await answerWith(page, daemon, [question, failed, numbers]);
+  let answers: Array<() => void> = [];
+  await page.route(/\/put-away$/, async (route) => {
+    await new Promise<void>((resolve) => answers.push(resolve));
+    await route.fulfill({ status: 204 });
+  });
+  const line = page.locator('.sp-notice');
+  const told = say.putAway((failed.page.first ?? '').replace(/\.$/, ''));
+  for (const other of [`#/s/${encodeURIComponent(question.page.id)}`, '#/']) {
+    await openAddress(page, pageAddress(daemon, failed.page.id));
+    await isOpen(page, failed);
+    await press(page, LABELS.putAway).click();
+    await expect.poll(() => answers.length).toBe(1);
+    await page.locator(`:is(.sp-beside, .sp-bar) a[href="${other}"]`).first().click();
+    await expect(page).toHaveURL(`${daemon.url}/${other}`);
+    for (const answer of answers) answer();
+    answers = [];
+    await expect(line).toContainText(told);
+    await expect(page).toHaveURL(`${daemon.url}/${other}`);
+  }
 });
 
 test('j and k go from session to session, e archives, and all three can be switched off', async ({
@@ -345,12 +670,44 @@ test('j and k go from session to session, e archives, and all three can be switc
   // On the way from page to page the connection stays.
   expect(connected).toBe(1);
 
-  await expect(main(page)).toContainText(LABELS.keyMove);
+  const keys = main(page).locator('.sp-keys');
+  await expect(keys).toContainText(LABELS.keyMove);
+  // Where there is room for the line it takes one row.
+  const rows = await keys
+    .locator('span')
+    .evaluateAll(
+      (all) => new Set(all.map((one) => Math.round(one.getBoundingClientRect().top))).size,
+    );
+  expect(rows).toBeLessThanOrEqual(1);
+  const shortcuts = page.getByRole('menuitemcheckbox', { name: LABELS.keys });
   await press(page, LABELS.more).click();
-  await page.getByRole('menuitem', { name: LABELS.keys }).click();
+  await expect(shortcuts).toBeChecked();
+  await shortcuts.click();
   await expect(main(page)).not.toContainText(LABELS.keyMove);
   for (const key of ['k', 'e']) await page.keyboard.press(key);
   await isOpen(page, numbers);
+  await press(page, LABELS.more).click();
+  await expect(shortcuts).not.toBeChecked();
+});
+
+test('on a phone nothing speaks of keys', async ({ browser, browserName, daemon }) => {
+  test.skip(browserName === 'firefox', 'it cannot stand for a phone');
+  for (const hasTouch of [true, false]) {
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      hasTouch,
+      isMobile: hasTouch,
+    });
+    const page = await context.newPage();
+    await answerWith(page, daemon, [passed]);
+    await openAddress(page, pageAddress(daemon, passed.page.id));
+    await press(page, LABELS.more).click();
+    const menu = page.getByRole('menu', { name: LABELS.more });
+    await expect(menu.getByRole('menuitem', { name: LABELS.settings })).toBeVisible();
+    await expect(menu.locator('kbd:visible')).toHaveCount(hasTouch ? 0 : 1);
+    await expect(menu.getByRole('menuitemcheckbox')).toHaveCount(hasTouch ? 0 : 1);
+    await context.close();
+  }
 });
 
 test('a key that comes before the next page stands goes on from there and archives nothing', async ({
@@ -456,11 +813,62 @@ test('a title over the answer leads to its part and takes the keyboard along', a
   await answerWith(page, daemon, [numbers]);
   await openAddress(page, pageAddress(daemon, numbers.page.id));
   const last = main(page).locator('.sp-titles button').last();
-  const title = (await last.textContent()) ?? '';
+  const title = await seenWords(last);
   await last.click();
   const part = main(page).locator('.sp-part:focus');
   await expect(part.locator('h3, p').first()).toHaveText(title);
   await expect(part).toBeInViewport();
+});
+
+test('over a long answer stand six titles, each on one line, and a press brings the rest', async ({
+  page,
+  daemon,
+}) => {
+  const long =
+    'What is still open after the change of the time zone in all three places of the mail';
+  const name = (at: number) => (at % 5 ? `Part ${at + 1}` : `${long} ${at + 1}`);
+  const text = Array.from({ length: 25 }, (_, at) => `## ${name(at)}\n\nWords.`).join('\n\n');
+  await answerWith(page, daemon, [
+    changed(passed, {
+      turns: passed.page.turns.map((turn) => ({
+        ...turn,
+        answer: { at: turn.answer?.at ?? '', text },
+      })),
+    }),
+  ]);
+  await openAddress(page, pageAddress(daemon, passed.page.id));
+  const titles = main(page).locator('.sp-titles .sp-go');
+  const more = main(page)
+    .locator('.sp-titles')
+    .getByRole('button', { name: say.andMore(19, 'title') });
+  await expect(titles).toHaveCount(6);
+  /** Signs between titles that begin a line, and titles that take more than one. */
+  const faults = () =>
+    main(page)
+      .locator('.sp-titles')
+      .evaluate((line) => {
+        const { left } = line.getBoundingClientRect();
+        const dots = Array.from(line.querySelectorAll('i'));
+        const names = Array.from(line.querySelectorAll('.sp-go'));
+        const lineHeight = Number.parseFloat(getComputedStyle(line).lineHeight);
+        return [
+          ...dots.filter((dot) => dot.getBoundingClientRect().left - left < 4).map(() => 'a sign'),
+          ...names
+            .filter((one) => {
+              const { paddingTop, paddingBottom } = getComputedStyle(one);
+              const around = Number.parseFloat(paddingTop) + Number.parseFloat(paddingBottom);
+              return one.getBoundingClientRect().height - around > lineHeight + 1;
+            })
+            .map((one) => one.textContent),
+          ...(line.scrollWidth > line.clientWidth ? ['too wide'] : []),
+        ];
+      });
+  expect(await faults()).toEqual([]);
+  await more.press('Enter');
+  await expect(titles).toHaveCount(25);
+  await expect(titles.nth(6)).toBeFocused();
+  await expect(more).toHaveCount(0);
+  expect(await faults()).toEqual([]);
 });
 
 test('a text that the browser does not copy stands there to be copied by hand', async ({
@@ -481,6 +889,7 @@ test('a text that the browser does not copy stands there to be copied by hand', 
   await expect(press(page, LABELS.copied)).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(main(page).locator('textarea')).toHaveCount(0);
+  await expect(press(page, LABELS.copyAnswer)).toBeFocused();
 });
 
 test('light and dark change with a press, and words keep their own direction', async ({
@@ -501,7 +910,7 @@ test('light and dark change with a press, and words keep their own direction', a
   const ground = () => page.locator('.sp').evaluate((one) => getComputedStyle(one).backgroundColor);
   const before = await ground();
   await press(page, LABELS.more).click();
-  await page.getByRole('menuitem', { name: LABELS.light }).click();
+  await page.getByRole('menuitem', { name: LABELS.dark }).click();
   await expect.poll(ground).not.toBe(before);
 });
 
@@ -543,6 +952,38 @@ test.describe('at every width', () => {
           expect(wider, `${one.id} at ${width} is wider than the window`).toBeLessThanOrEqual(0);
         }
       }
+    });
+
+  for (const [width, list] of [
+    [1440, 'beside'],
+    [1440, 'hidden'],
+    [1000, 'on a page of its own'],
+    [390, 'on a page of its own'],
+  ] as const)
+    test(`a word typed right after / is searched for at ${width}, the list ${list}`, async ({
+      page,
+      daemon,
+    }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await answerWith(page, daemon, [failed, numbers]);
+      const sent: string[] = [];
+      await page.route(/\/put-away$/, (route) => {
+        sent.push(route.request().url());
+        return route.fulfill({ status: 204 });
+      });
+      await openAddress(page, pageAddress(daemon, failed.page.id));
+      await isOpen(page, failed);
+      if (list === 'hidden') {
+        await page.keyboard.press('l');
+        await expect(page.locator('.sp-beside')).toHaveCount(0);
+      }
+      // Its letters are keys of the page and of the list: l, e and a.
+      await page.keyboard.press('/');
+      await page.keyboard.type('release');
+      const field = page.getByRole('searchbox', { name: LABELS.find });
+      await expect(field).toBeFocused();
+      await expect(field).toHaveValue('release');
+      expect(sent).toEqual([]);
     });
 
   test('a long session stays short, and says how much is behind each press', async ({
@@ -590,6 +1031,38 @@ test.describe('at every width', () => {
         .map((one) => `${one.textContent} ${one.getBoundingClientRect().height}`),
     );
     expect(low).toEqual([]);
+  });
+
+  test('on a phone the names of files stand close, changed lines do not break apart, and a label stands at the first line', async ({
+    page,
+    daemon,
+  }) => {
+    const { changedAfter } = examplePages;
+    await page.setViewportSize({ width: 390, height: 844 });
+    await answerWith(page, daemon, [changedAfter]);
+    await openAddress(page, pageAddress(daemon, changedAfter.page.id));
+    const facts = main(page).locator('.sp-facts');
+    await expect(facts).toContainText(say.recorded(changedAfter.page));
+    const [first, second] = await facts
+      .locator('.sp-names a')
+      .evaluateAll((all) => all.map((one) => one.getBoundingClientRect().top));
+    expect((second ?? Number.NaN) - (first ?? Number.NaN)).toBeLessThan(36.5);
+    const lines = facts.locator('dl .sp-count');
+    expect(await lines.evaluate((one) => one.getClientRects().length)).toBe(1);
+
+    await page.setViewportSize({ width: 320, height: 844 });
+    const beside = await facts.locator('dl > div').evaluateAll((rows) => {
+      // The words alone: the room for a finger around what can be pressed begins higher.
+      const first = (part: Element | null) => {
+        const words = document.createRange();
+        const texts = document.createTreeWalker(part ?? document.body, NodeFilter.SHOW_TEXT);
+        words.selectNodeContents(texts.nextNode() ?? document.body);
+        return words.getClientRects()[0]?.top ?? Number.NaN;
+      };
+      return rows.map((row) => first(row.querySelector('dt')) - first(row.querySelector('dd')));
+    });
+    expect(beside.length).toBeGreaterThan(2);
+    for (const apart of beside) expect(Math.abs(apart)).toBeLessThan(6);
   });
 
   test('the order for the keyboard is the order for the eye, also on a phone', async ({

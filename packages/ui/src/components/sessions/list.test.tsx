@@ -1,4 +1,4 @@
-import { ROW_GROUPS, rowGroup } from '@salidium/core/facts';
+import { LABELS, ROW_GROUPS, rowGroup } from '@salidium/core/facts';
 import {
   EXAMPLE_NOW,
   exampleFound,
@@ -7,15 +7,16 @@ import {
   unreadableSummary,
 } from '@salidium/core/testing/examplePages';
 import type { Found, SessionLines, SessionSummary, StreamMessage } from '@salidium/protocol';
-import { act } from 'react';
+import { act, useState } from 'react';
 import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { ApiClient } from '../../api/client.ts';
 import { useAppStore } from '../../store/appStore.ts';
 import { sortIds } from '../../store/sessionStoreHelpers.ts';
 import { mountWithMiniDom } from '../../testing/miniDom.ts';
-import { next } from '../session/Next.tsx';
+import { Pages } from '../Pages.tsx';
 import { say } from '../session/parts.tsx';
-import { followLines, useList } from './useSessions.ts';
+import { twoLines } from './Row.tsx';
+import { followLines, scrolled, useList } from './useSessions.ts';
 
 vi.mock('../../store/sessionStoreHelpers.ts', async (load) => {
   const real = await load<typeof import('../../store/sessionStoreHelpers.ts')>();
@@ -46,7 +47,7 @@ async function open(
     total?: number;
     waiting?: number;
     now?: number;
-    find?: (word: string, after: string | null) => Found | undefined;
+    find?: (word: string, after: string | null) => Found | Promise<Found> | undefined;
   } = {},
 ) {
   const held = new Map(sessions.map((one) => [one.id, one]));
@@ -98,7 +99,7 @@ async function open(
       return Response.json(lines);
     }
     if (pathname === '/api/sessions/find') {
-      const found = find?.(searchParams.get('q') ?? '', searchParams.get('after'));
+      const found = await find?.(searchParams.get('q') ?? '', searchParams.get('after'));
       return found ? Response.json(found) : new Response(null, { status: 500 });
     }
     if (pathname.endsWith('/put-away')) return new Response(null, { status: daemon.putAway });
@@ -113,7 +114,13 @@ async function open(
   );
   useAppStore.setState({ api: new ApiClient('key') });
   await close?.();
-  const page = await mountWithMiniDom(<next.Page hash="#/next" now={now} />);
+  let go: (hash: string) => void = () => {};
+  function Shown() {
+    const [hash, setHash] = useState('#/');
+    go = setHash;
+    return <Pages hash={hash} now={now} replace={() => {}} />;
+  }
+  const page = await mountWithMiniDom(<Shown />);
   close = page.unmount;
   const until = async (isSo: () => boolean) => {
     const end = Date.now() + 4_000;
@@ -123,7 +130,7 @@ async function open(
     }
   };
   await until(() => useAppStore.getState().sessionsLoaded);
-  return { ...page, daemon, until };
+  return { ...page, daemon, until, go: (hash: string) => act(async () => go(hash)) };
 }
 
 // The small document finds no rows, so nothing here speaks of their places. A real browser does.
@@ -209,6 +216,41 @@ describe('the list of sessions', () => {
     }
   });
 
+  it('keeps how far one was, also when the page goes before the browser told it', async () => {
+    const page = await open(summaries);
+    Object.assign(page.findByAttr('class', 'sp-main sp-list session-content') ?? {}, {
+      scrollTop: 300,
+    });
+    await page.go(`#/s/${encodeURIComponent(passed.page.id)}`);
+    expect(page.html()).not.toContain('sp-list');
+    expect(scrolled.page).toBe(300);
+  });
+
+  it('gives in each row the time as short as it can be under its title', async () => {
+    const page = await open(summaries);
+    const last = new Map(summaries.map(({ id, lastEventAt }) => [id, lastEventAt ?? '']));
+    const times = new Map(
+      [...page.html().matchAll(/<li [^>]*data-session="([^"]+)".*?<time[^>]*>([^<]*)</gs)].map(
+        ([, id = '', time]) => [id, time],
+      ),
+    );
+    const over = new Set<string>(
+      ROW_GROUPS.filter((name) => name !== 'day' && name !== 'blank').map((name) =>
+        say.group(name),
+      ),
+    );
+    let [today, before] = [0, 0];
+    for (const [title, ids] of groupsOf(page.html()))
+      for (const id of ids) {
+        const at = last.get(id) ?? '';
+        expect(times.get(id), title).toBe(say.listed(at, NOW, over.has(title) ? undefined : at));
+        if (!over.has(title)) continue;
+        if (say.day(at) === say.day(EXAMPLE_NOW)) today += 1;
+        else before += 1;
+      }
+    expect(Math.min(today, before)).toBeGreaterThan(0);
+  });
+
   it.each(Object.entries(examplePages))(
     'says of the example %s what its row holds',
     async (_, one) => {
@@ -268,6 +310,27 @@ describe('the list of sessions', () => {
     expect(textOf(two.html())).toContain('Codex');
   });
 
+  it.each([
+    ['ledger', 'ledger', ''],
+    ['salidium-understanding', 'salidium-', 'understanding'],
+    ['understandinglane', 'understandingl', 'ane'],
+    ['lane-understanding-b-e32bcc', 'lane-understan', 'ding-b-e32bcc'],
+    ['a-very-long-name-of-a-project-with-an-end', 'a-very-long-n…', 't-with-an-end'],
+    // Large and wide letters take more room.
+    ['WWWWWWWWWWWWWWWW', 'WWWWWWWW', 'WWWWWWWW'],
+    ['W'.repeat(40), 'WWWWWWWW…', 'WWWWWWWW'],
+    ['潮汐表の週番号を計算する', '潮汐表の週番号', 'を計算する'],
+  ])('gives the project %j two lines at most', (name, ...lines) => {
+    expect(twoLines(name)).toEqual(lines);
+  });
+
+  it('says to the ear where the words of the session end and what was recorded begins', async () => {
+    const page = await open([exampleSummary(passed)]);
+    const text = textOf(rowIn(page.html(), passed.page.id));
+    const [marks] = say.marks(passed.row, exampleSummary(passed).lastEventAt ?? '');
+    expect(text).toContain(`${LABELS.recorded}: ${marks?.text}`);
+  });
+
   it('keeps a session without a row at its day, with title and time, and says why', async () => {
     const unread = { ...exampleSummary(passed), id: 'unread', row: undefined, title: 'Older work' };
     const old = { ...exampleSummary(failed), row: { ...failed.row, v: 0 }, title: 'Made before' };
@@ -293,7 +356,30 @@ describe('the list of sessions', () => {
     expect(text).toContain(say.reading(12));
   });
 
-  it('keeps ten rows of a group and three days in sight, and says how many more there are', async () => {
+  it('keeps five rows of a group over the days in sight, and all that wait or work', async () => {
+    const many = (what: string, one: typeof passed, minutes = 1) =>
+      Array.from({ length: 12 }, (_, at) => ({
+        ...exampleSummary(one),
+        id: `${what}${at}`,
+        lastEventAt: new Date(NOW - at * minutes * 60_000).toISOString(),
+      }));
+    const lists = [
+      many('failed', failed),
+      many('waits', examplePages.permission),
+      many('works', atWork),
+      many('asks', examplePages.questions),
+    ];
+    const page = await open(lists.flat());
+    const inSight = (what: string) =>
+      groupsOf(page.html()).flatMap(([, ids]) => ids.filter((id) => id.startsWith(what))).length;
+    expect(inSight('failed')).toBe(5);
+    expect(inSight('asks')).toBe(5);
+    expect(inSight('waits')).toBe(12);
+    expect(inSight('works')).toBe(12);
+    expect(textOf(page.html()).split(say.andMore(7, 'session') ?? '')).toHaveLength(3);
+  });
+
+  it('keeps ten rows of a day and three days in sight, and says how many more there are', async () => {
     const days = Array.from({ length: 60 }, (_, at) =>
       example(`s${at}`, {
         lastEventAt: new Date(NOW - (at < 14 ? at : at * 60 * 24) * 60_000).toISOString(),
@@ -366,13 +452,25 @@ describe('the list of sessions', () => {
     expect(groups[0]?.[1][0]).toBe(before[0]);
   });
 
-  it('shows how to begin where no session is recorded yet', async () => {
-    const page = await open([]);
-    expect(page.html()).toContain('first-run');
-    await act(async () => page.daemon.change(exampleSummary(passed)));
-    await page.until(() => page.html().includes('data-session'));
-    expect(page.html()).not.toContain('first-run');
-  });
+  it.each([false, true])(
+    'shows how to begin where no session is recorded yet, paired: %s',
+    async (paired) => {
+      if (paired) useAppStore.setState({ authRealm: 'companion-readonly' });
+      const page = await open([], { waiting: 12 });
+      expect(page.html()).toContain('first-run');
+      await page.until(() => page.html().includes(say.reading(12) ?? ''));
+      // The bar of the list stands over it.
+      for (const name of [LABELS.sessions, LABELS.more]) expect(page.html()).toContain(name);
+      for (const line of [LABELS.noSessions, say.begin(), LABELS.documentation])
+        expect(page.html()).toContain(line);
+      // A paired device is not where the agent works.
+      for (const line of [say.connect(), LABELS.copySetup])
+        expect(page.html().includes(line), line).toBe(!paired);
+      await act(async () => page.daemon.change(exampleSummary(passed)));
+      await page.until(() => page.html().includes('data-session'));
+      expect(page.html()).not.toContain('first-run');
+    },
+  );
 });
 
 describe('how the list follows the daemon', () => {
@@ -442,6 +540,62 @@ describe('how the list follows the daemon', () => {
     await vi.waitFor(() => expect(useAppStore.getState().sessionsLoaded).toBe(true));
     expect(useAppStore.getState().sessions).toEqual({ changed: newer, later });
     stop();
+  });
+
+  it('keeps its rows when the daemon does not answer, and asks again', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    onTestFinished(() => void vi.useRealTimers());
+    const lines = (...ids: string[]): SessionLines => {
+      const sessions = ids.map((id) => example(id));
+      return { version: String(ids.length), total: ids.length, waiting: 0, ids, sessions };
+    };
+    const listed = () => useAppStore.getState().sessionOrder.toSorted();
+    const rows = vi.fn(async () => lines('gone', 'stays'));
+    let connect: () => void = () => undefined;
+    const stop = followLines(
+      {
+        rows,
+        stream: (_, _onMessage, onStatus) => {
+          connect = () => onStatus('open');
+          connect();
+          return () => undefined;
+        },
+      },
+      windowThatIs('visible').seen,
+    );
+    onTestFinished(stop);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(listed()).toEqual(['gone', 'stays']);
+
+    rows.mockRejectedValueOnce(new Error('no answer'));
+    connect();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(listed()).toEqual(['gone', 'stays']);
+    expect(useAppStore.getState().daemonError?.message).toBe('no answer');
+
+    rows.mockResolvedValueOnce(lines('stays'));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(listed()).toEqual(['stays']);
+    expect(useAppStore.getState().daemonError).toBeUndefined();
+  });
+
+  it('takes no answer any more once nobody follows it', async () => {
+    let answer: (lines: SessionLines) => void = () => undefined;
+    const stop = followLines(
+      {
+        rows: () => new Promise((done) => (answer = done)),
+        stream: (_, _onMessage, onStatus) => {
+          onStatus('open');
+          return () => undefined;
+        },
+      },
+      windowThatIs('visible').seen,
+    );
+    stop();
+    answer({ version: '1', total: 1, waiting: 0, ids: ['other'], sessions: [example('other')] });
+    await new Promise<void>((done) => queueMicrotask(done));
+    expect(useAppStore.getState().sessionOrder).toEqual([]);
+    expect(useAppStore.getState().sessionsLoaded).toBe(false);
   });
 
   describe('in a window that nobody sees', () => {
@@ -587,6 +741,46 @@ describe('how the list follows the daemon', () => {
     expect(orderOf('atWork')).toEqual(['a', 'b']);
     expect(orderOf('waiting')).toEqual(['c']);
   });
+
+  it('leaves out what Salidium itself ran, also a row that came before that was known', async () => {
+    const own = '[salidium-explainer] Explain this session';
+    const row = (id: string, more: Partial<SessionSummary>) => ({
+      ...example(id),
+      title: id,
+      ...more,
+    });
+    const early = row('early', { title: undefined });
+    const tellers: Array<(message: StreamMessage) => void> = [];
+    const stop = followLines(
+      {
+        rows: async () => ({
+          version: '1',
+          total: 1,
+          waiting: 0,
+          ids: ['early'],
+          sessions: [early],
+        }),
+        stream: (_, onMessage, onStatus) => {
+          tellers.push(onMessage);
+          onStatus('open');
+          return () => undefined;
+        },
+      },
+      windowThatIs('visible').seen,
+    );
+    onTestFinished(stop);
+    await vi.waitFor(() => expect(Object.keys(useAppStore.getState().sessions)).toEqual(['early']));
+    for (const summary of [
+      row('early', { title: own, cwd: '/home/me/.salidium/explainer' }),
+      row('told', { internal: true }),
+      row('quoted', { title: `Why is "${own}" in my list?` }),
+      row('denied', { title: own, internal: false }),
+    ])
+      tellers[0]?.({ type: 'session', summary });
+    await vi.waitFor(() =>
+      expect(Object.keys(useAppStore.getState().sessions).sort()).toEqual(['denied', 'quoted']),
+    );
+  });
 });
 
 describe('the search in all sessions', () => {
@@ -639,9 +833,42 @@ describe('the search in all sessions', () => {
       expect(row).toContain(part);
   });
 
+  it('marks the word in a title that holds it, and does not repeat the title', async () => {
+    const title = 'Round the tide table';
+    const line = 'Round the tide table to whole centimetres.';
+    const answer = found([
+      hit('named', { in: 'name', text: title, title }),
+      hit('told', { in: 'request', text: title, title }),
+      hit('longer', { in: 'request', text: line, title }),
+      // What the search found is in a part of the name that the row does not show.
+      hit('apart', { in: 'name', text: title, title: 'Tables' }),
+    ]);
+    const page = await open(summaries, { find: () => ({ ...answer, word: 'tide' }) });
+    await type('tide');
+    await page.until(() => page.html().includes('data-session="apart"'));
+    for (const [id, inTitle] of [
+      ['named', true],
+      ['told', true],
+      ['longer', false],
+      ['apart', false],
+    ] as const) {
+      const row = rowIn(page.html(), id);
+      expect(row.split('<mark>').length, id).toBe(2);
+      expect(row.includes('sp-hit'), id).toBe(!inTitle);
+      expect(row, id).toContain('<mark>tide</mark>');
+      if (inTitle) expect(textOf(row).split(title).length, id).toBe(2);
+    }
+  });
+
   it('goes on until all sessions are searched, and adds the numbers', async () => {
     const answers: Record<string, Found> = {
-      start: found([hit(passed.page.id)], { of: 250, next: 'x', part: 1, waiting: 4, more: 2 }),
+      start: found([hit(passed.page.id, { text: 'half a cent' })], {
+        of: 250,
+        next: 'x',
+        part: 1,
+        waiting: 4,
+        more: 2,
+      }),
       x: found([hit(failed.page.id)], { of: 50, part: 2, waiting: 4 }),
     };
     const page = await open(summaries, { find: (_, after) => answers[after ?? 'start'] });
@@ -654,8 +881,16 @@ describe('the search in all sessions', () => {
     });
     await page.until(() => textOf(page.html()).includes(say.found(whole)));
     const text = textOf(page.html());
-    expect(text).toContain(say.unsearched(whole));
-    expect(text).toContain(say.andMore(2, 'session'));
+    // What was not searched matters less than what was found, so it is the last to be said.
+    const order = [
+      say.found(whole),
+      'half a cent',
+      say.andMore(2, 'session'),
+      say.unsearched(whole),
+    ];
+    const places = order.map((one) => text.indexOf(one ?? 'none'));
+    expect(places).toEqual(places.toSorted((a, b) => a - b));
+    expect(places).not.toContain(-1);
     expect(page.daemon.asked.filter((one) => one.includes('find'))).toEqual([
       'GET find?q=cent',
       'GET find?q=cent&after=x',
@@ -686,8 +921,68 @@ describe('the search in all sessions', () => {
     await page.until(() => page.html().includes('<mark>'));
     expect(page.daemon.asked.filter((one) => one.includes('find'))).toEqual(['GET find?q=cent']);
     await type('euro');
-    // The rows of the word before stay until there are new ones.
+    // The rows of the word before stay until there are new ones, and the line over them names it.
+    expect(page.html()).toContain('<mark>cent</mark>');
     expect(textOf(page.html())).toContain(say.found(answers.cent as Found));
+    expect(page.html()).toContain('aria-busy="true"');
     await page.until(() => textOf(page.html()).includes(say.found(answers.euro as Found)));
+  });
+
+  it('says how far a search is only when it takes long', async () => {
+    const first = found([hit(passed.page.id)], { of: 2, next: 'x' });
+    const waits: Array<(answer: Found) => void> = [];
+    const page = await open(summaries, {
+      find: () => new Promise((done) => waits.push(done)),
+    });
+    const text = () => textOf(page.html());
+    const nothing = say.searching(0, summaries.length) ?? 'none';
+    const begins = Date.now();
+    await type('cent');
+    await page.until(() => waits.length === 1);
+    expect(text()).toContain(say.many(summaries.length, 'session'));
+    expect(text()).not.toContain(nothing);
+    await page.until(() => text().includes(nothing));
+    expect(Date.now() - begins).toBeGreaterThanOrEqual(1_000);
+    // A part of the answer says how far it is at once now, because it is slow already.
+    await act(async () => waits[0]?.(first));
+    await page.until(() => waits.length === 2);
+    expect(text()).toContain(say.found(first));
+    expect(text()).toContain(say.searching(2, summaries.length));
+    await act(async () => waits[1]?.(found([], { of: 1 })));
+    await page.until(() => !page.html().includes('aria-busy="true"'));
+    expect(text()).not.toContain(say.searching(2, summaries.length));
+  });
+
+  it('says that the search failed, over all sessions, as long as its word stands in the field', async () => {
+    const answers: Record<string, Found> = { cent: found([hit(passed.page.id)]) };
+    const page = await open(summaries, { find: (word) => answers[word] });
+    const why = say.notDone('search', 'error');
+    const rows = () => groupsOf(page.html()).flatMap(([, list]) => list).length;
+    const every = rows();
+    await type('euro');
+    expect(textOf(page.html())).toContain(say.many(summaries.length, 'session'));
+    await page.until(() => textOf(page.html()).includes(why));
+    expect(textOf(page.html())).toContain(say.unfound(summaries.length, summaries.length));
+    expect(rows()).toBe(every);
+    await type('cent');
+    expect(textOf(page.html())).not.toContain(why);
+    await page.until(() => rows() === 1);
+    // What was found for the word before is no answer to this one.
+    await type('euro');
+    await page.until(() => textOf(page.html()).includes(why));
+    expect(rows()).toBe(every);
+    await type('');
+    expect(textOf(page.html())).not.toContain(why);
+  });
+
+  it('keeps what was found when the rest of the sessions could not be searched', async () => {
+    const first = found([hit(passed.page.id)], { of: 2, next: 'x' });
+    const page = await open(summaries, { find: (_, after) => (after ? undefined : first) });
+    await type('cent');
+    await page.until(() => textOf(page.html()).includes(say.notDone('search', 'error')));
+    const text = textOf(page.html());
+    expect(text).toContain(say.found(first));
+    expect(text).toContain(say.searching(2, summaries.length));
+    expect(page.html()).toContain('<mark>cent</mark>');
   });
 });

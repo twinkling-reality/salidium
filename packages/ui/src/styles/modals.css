@@ -513,98 +513,6 @@
   overflow-wrap: anywhere;
 }
 
-/* ---------------------------------------------------------------------------
- * A section, summoned over the page.
- *
- * The page carried every section at once and one control decided how many were present, producing
- * several screens with much of the space devoted to evidence. Depth was the wrong instrument: a
- * reader wants one answer and then to put it away.
- * The document is the diagram; everything else is opened from the badge that states its headline.
- *
- * It floats rather than banding across the window, and it uses the same blur the stat bar already
- * uses, so the page stays legible behind it and the panel reads as held above the document rather
- * than as a second page replacing it.
- * ------------------------------------------------------------------------ */
-.panel-scrim {
-  position: fixed;
-  inset: 0;
-  z-index: var(--z-panel);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--space-5);
-  /*
-   * No `--rise`: a surface this size travelling even a few pixels reads as the page moving under
-   * the reader rather than as a card arriving, so it only fades. `.arrives` (scale.css) carries
-   * both directions.
-   *
-   * It was 120ms in and one frame out. A scrim across the whole window is the definition of
-   * "anything that changes the shape of the page", which the doctrine puts on `base`, and the
-   * shared idiom is on `base`, so taking it fixes the duration as well as the exit.
-   */
-}
-
-/* The dimmed page behind the card, and the control that closes it by clicking away. */
-.panel-backdrop {
-  position: absolute;
-  inset: 0;
-  border: 0;
-  background: rgb(0 0 0 / 32%);
-  cursor: default;
-}
-
-.panel-card {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  width: min(880px, 100%);
-  max-height: min(80vh, 720px);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--bg);
-  box-shadow: var(--shadow-float);
-  backdrop-filter: var(--float-blur);
-}
-
-.panel-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-4) var(--space-5);
-  border-bottom: 1px solid var(--border);
-}
-
-/* The panel names itself; the section inside it does not repeat the name. */
-.panel-title {
-  margin: 0;
-  font-size: var(--text-sm);
-  font-weight: 520;
-  color: var(--text);
-}
-
-.panel-close {
-  display: grid;
-  place-items: center;
-  width: var(--control-h);
-  height: var(--control-h);
-  border: 0;
-  border-radius: var(--control-radius);
-  background: none;
-  color: var(--text-secondary);
-  cursor: pointer;
-}
-
-.panel-close:hover {
-  background: var(--bg-muted);
-  color: var(--text);
-}
-
-.panel-body {
-  padding: var(--space-5);
-  overflow: auto;
-}
-
 /* -------------------------------------------------------- project map & repo grant */
 
 .where-sheet-scroll {
@@ -1063,17 +971,6 @@
   color: var(--text-tertiary);
 }
 
-.where-at {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0 var(--space-1);
-  margin: 0;
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
-  overflow-wrap: anywhere;
-}
-
 .where-quiet,
 .where-rule {
   font-size: var(--text-xs);
@@ -1195,21 +1092,4 @@
   border-top: 1px solid var(--border);
   font-size: var(--text-xs);
   color: var(--text-tertiary);
-}
-
-/* Inside the panel a section is the whole view, so it drops the heading and the card chrome it
-   wore when it was one of four stacked blocks. */
-.panel-body > .viz > .viz-title,
-.panel-body > .report .viz-title {
-  display: none;
-}
-
-.panel-body > .viz {
-  margin: 0;
-}
-
-@media (max-width: 720px) {
-  .panel-scrim {
-    padding: var(--space-3);
-  }
 }

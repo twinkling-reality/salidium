@@ -12,6 +12,7 @@ import {
 import { ApiError } from '../../api/client.ts';
 import type { PageClient } from '../../api/pageClient.ts';
 import { copyText } from '../../lib/copy.ts';
+import { useScrolls } from '../../lib/useScrolls.ts';
 import { useAppStore } from '../../store/appStore.ts';
 
 /** All sentences of Salidium, with the times of this computer. No component writes one. */
@@ -43,6 +44,19 @@ interface Around {
 
 const AroundContext = createContext<Around | undefined>(undefined);
 export const AroundPages = AroundContext.Provider;
+/**
+ * Which titles stand over what was said, and inside of it. Below a title that has several of them
+ * under it both are one step lower.
+ */
+const TitlesContext = createContext({ over: 'h2', inside: 'h3' } as {
+  over: 'h2' | 'h3';
+  inside: 'h3' | 'h4';
+});
+export const useTitles = () => useContext(TitlesContext);
+const LOWER = { over: 'h3', inside: 'h4' } as const;
+export const OneLower = ({ children }: { children: ReactNode }) => (
+  <TitlesContext value={LOWER}>{children}</TitlesContext>
+);
 /** The session whose page this is. */
 const SessionContext = createContext<string | undefined>(undefined);
 export const OfSession = SessionContext.Provider;
@@ -75,14 +89,17 @@ export function closeLast(): boolean {
   return last !== undefined;
 }
 
-/** The names of the places on the page to which a press leads. */
+/** The names of the places on the page: a press leads there, or a title names what it stands over. */
 export const placeOf = {
   part: (at: number) => `part-${at}`,
   file: (path: string) => `file-${encodeURIComponent(path)}`,
   step: (id: string) => `step-${encodeURIComponent(id)}`,
+  session: 'session',
+  facts: 'recorded',
   earlier: 'earlier',
   changed: 'changed',
   way: 'way',
+  notice: 'notice',
 };
 
 /** Opens everything around a place and goes there. False: it is not on the page. */
@@ -100,19 +117,36 @@ export function goTo(place: string): boolean {
   return true;
 }
 
-/** A press that leads to another place on the page. */
+/** For those who hear the page. Nobody sees it, and who marks the words around it does not copy it. */
+export const Unseen = ({ children }: { children: string }) => (
+  <span className="sr-only sp-unseen">{children}</span>
+);
+
+/** Behind the words of a press: where it leads, or what it closes. */
+export const Ending = ({ children }: { children: string }) => <Unseen>{`, ${children}`}</Unseen>;
+
+function endingOf(place: string): string {
+  if (place === placeOf.way) return LABELS.toWay;
+  if (place === placeOf.changed) return LABELS.toFiles;
+  if (place === placeOf.earlier) return LABELS.toEarlier;
+  return place.startsWith(placeOf.file('')) ? LABELS.toFile : LABELS.toPart;
+}
+
+/** A press that leads to another place on the page. `down`: an arrow shows that it stands below. */
 export function Go({
   to,
-  className = '',
+  down = false,
   children,
 }: {
   to: string;
-  className?: string;
+  down?: boolean;
   children: ReactNode;
 }) {
   return (
-    <button type="button" className={`sp-go ${className}`.trim()} onClick={() => goTo(to)}>
+    <button type="button" className="sp-go" onClick={() => goTo(to)}>
       {children}
+      {down && <i aria-hidden="true">{'\u00a0↓'}</i>}
+      <Ending>{endingOf(to)}</Ending>
     </button>
   );
 }
@@ -130,31 +164,46 @@ export function Raw({ id }: { id?: string }) {
 }
 
 /** A hole in a recorded text: how much is missing, and the record that still holds it. */
-export function Gap({ gap }: { gap: NonNullable<Words['gap']> }) {
+export function Gap({ gap, left }: { gap: NonNullable<Words['gap']>; left?: number }) {
   return (
     <>
-      <p className="sp-note">{say.gap(gap)}</p>
+      <p className="sp-note">{say.gap(gap, left)}</p>
       <Raw id={gap.raw} />
     </>
   );
 }
 
-/** What the page did not take along of a text. It comes on a press. */
+/**
+ * What the page did not take along of a text. It comes on a press. `data-once`: with that the press
+ * itself goes, and the keyboard goes on at the text that came.
+ */
 export function Left({ words, load }: { words?: Words; load: () => void }) {
   const more = words && say.left(words);
   if (!more) return null;
   return (
-    <button type="button" className="sp-press" onClick={load}>
+    <button type="button" className="sp-press" onClick={load} data-once>
       {more}
     </button>
   );
 }
 
-/** Recorded text as it stands. A long one is scrolled, with the keyboard too. */
-export function Printed({ text, className }: { text: string; className?: string }) {
+/** Recorded text as it stands. A long one is scrolled, with the keyboard too. Then it has a name. */
+export function Printed({
+  text,
+  name = LABELS.output,
+  className,
+}: {
+  text: string;
+  name?: string;
+  className?: string;
+}) {
+  const [box, scrolls] = useScrolls<HTMLPreElement>(text);
   return (
-    // biome-ignore lint/a11y/noNoninteractiveTabindex: as above.
-    <pre className={className} tabIndex={0}>
+    <pre
+      className={className}
+      ref={box}
+      {...(scrolls && { tabIndex: 0, role: 'group', 'aria-label': name })}
+    >
       {text}
     </pre>
   );
@@ -172,19 +221,41 @@ export function Marks({ list, between = ', ' }: { list: readonly Mark[]; between
 
 /** The small line that says who wrote what follows, and when. The main ones are titles of the page. */
 export function Who({ title = false, children }: { title?: boolean; children: ReactNode }) {
-  const Element = title ? 'h2' : 'p';
+  const { over } = useTitles();
+  const Element = title ? over : 'p';
   return <Element className="sp-who">{children}</Element>;
 }
 
-/** The shaded ground. Only what Salidium recorded stands on it. */
+/**
+ * The shaded ground. Only what Salidium recorded stands on it. Those who hear the page do not see the
+ * ground, so for them it is a group with a name.
+ */
 export function Recorded({
+  as: Element = 'div',
   className = '',
+  of,
+  by,
   children,
 }: {
+  /** 'aside' for the box that stands beside the words. */
+  as?: 'div' | 'aside';
   className?: string;
+  /** What it is a record of, as the path of a file. */
+  of?: string;
+  /** The title in it that names it. */
+  by?: string;
   children: ReactNode;
 }) {
-  return <div className={`sp-recorded ${className}`.trim()}>{children}</div>;
+  return (
+    <Element
+      role={Element === 'div' ? 'group' : undefined}
+      aria-label={by ? undefined : [LABELS.recorded, of].filter(Boolean).join(': ')}
+      aria-labelledby={by}
+      className={`sp-recorded ${className}`.trim()}
+    >
+      {children}
+    </Element>
+  );
 }
 
 /** Opens on a press. Closed, it says what is inside and how much. */
@@ -214,35 +285,44 @@ export function Fold({
   );
 }
 
+/** A longer word may break. Any other goes to the next line as a whole. */
+const LONG = 24;
+
+/** Behind these signs a browser breaks also a word that would fit into the next line. */
+const LOOSE = /[/-]\w/;
+
 /** Where a long name may break: behind / : and . and, in what is still long, behind _ - and before a capital letter. */
 const pieces = (name: string): string[] =>
   name
     .split(/(?<=\w\/)|(?<=\w:)(?=\w)|(?<=\w\.)(?=\w{6})/)
     .flatMap((piece) =>
-      piece.length < 23
-        ? piece
-        : piece.split(/(?<=\w[_-])(?=[\w.[({])|(?<=[a-z0-9])(?=[A-Z][a-z])/),
+      piece.length > LONG
+        ? piece.split(/(?<=\w[_-])(?=[\w.[({])|(?<=[a-z0-9])(?=[A-Z][a-z])/)
+        : piece,
     );
 
 /**
  * One line of text in which a long name breaks at its joints, and a short one stays in one piece.
- * Hidden signs are shown, and a line break in a command or in a name too.
+ * Plain words are one text, because some readers of the screen stop at each piece. Hidden signs are
+ * shown, and a line break in a command or in a name too.
  */
 export function Soft({ text }: { text: string }) {
-  return inOneLine(text)
-    .split(/(\s+)/)
-    .flatMap((word) => {
-      if (word.length > 22)
-        return pieces(word).map((piece, at) => ({ piece, breaks: at > 0, name: /\w/.test(piece) }));
-      return { piece: word, breaks: false, name: /\w[/_-]|[a-z][A-Z]/.test(word) };
-    })
-    .map(({ piece, breaks, name }, at) => (
-      // biome-ignore lint/suspicious/noArrayIndexKey: the pieces of one text have no name but their place.
-      <Fragment key={at}>
-        {breaks && <wbr />}
-        {name && piece.length < 23 ? <span className="sp-whole">{piece}</span> : piece}
-      </Fragment>
-    ));
+  const out: ReactNode[] = [];
+  const add = (piece: string) => {
+    if (piece.length <= LONG && LOOSE.test(piece))
+      out.push(
+        <span className="sp-whole" key={out.length}>
+          {piece}
+        </span>,
+      );
+    else out.push(typeof out.at(-1) === 'string' ? `${out.pop()}${piece}` : piece);
+  };
+  for (const word of inOneLine(text).split(/(\s+)/))
+    (word.length > LONG ? pieces(word) : [word]).forEach((piece, at) => {
+      if (at > 0) out.push(<wbr key={out.length} />);
+      add(piece);
+    });
+  return out;
 }
 
 /** A file: its name first, then its folder. */
@@ -336,7 +416,11 @@ export function CopyPress({
   const { tell } = useAround();
   const [copied, setCopied] = useState(false);
   const [byHand, setByHand] = useState<string>();
-  useEscape(byHand !== undefined, () => setByHand(undefined));
+  const press = useRef<HTMLButtonElement>(null);
+  useEscape(byHand !== undefined, () => {
+    setByHand(undefined);
+    press.current?.focus({ preventScroll: true });
+  });
   useEffect(() => {
     if (!copied) return;
     const timer = setTimeout(() => setCopied(false), 2_000);
@@ -351,6 +435,7 @@ export function CopyPress({
   return (
     <>
       <button
+        ref={press}
         type="button"
         className={className}
         onClick={() => {

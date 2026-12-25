@@ -1,11 +1,15 @@
-import { cut, type Mark, near } from '@salidium/core/facts';
+import { cut, LABELS, type Mark, near } from '@salidium/core/facts';
 import type { SessionPage, ShortRun, WayHelper, WayStep } from '@salidium/protocol';
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '../../api/client.ts';
+import { commandName } from '../../lib/commandName.ts';
 import { Line } from '../sessions/Row.tsx';
 import { Parts, read } from './Answer.tsx';
+import { FileLines } from './FileLines.tsx';
 import {
   Fold,
+  Gap,
+  Go,
   Left,
   notDone,
   Printed,
@@ -52,17 +56,25 @@ const Results = ({ of }: { of: readonly Mark[][] }) =>
     </Fragment>
   ));
 
-/** What the agent or Salidium calls a step, or else how its command begins. */
+/** What the agent or Salidium calls a step, or else the first command in it that does something. */
 export function titleOf({ title, name, command, path }: WayStep, page: SessionPage): string {
   if (title || name) return near(title || name || '', page);
-  const [first] = (command ?? '')
-    .replace(/^cd \S+\s*(?:&&|;)?\s*/, '')
-    .replace(/^(?:\w+=\S*[;\s]\s*)+/, '')
-    .split('\n');
-  return cut(near(first || path || command || '', page), 70);
+  if (!command) return cut(near(path ?? '', page), 70);
+  return cut(near(commandName(command) ?? LABELS.script, page), 70);
 }
 
-/** One step: its command, what it printed and its raw record. */
+/** A long output has its beginning and its end, and between them stands how much is missing. */
+function Output({ of: { text, gap, left } }: { of: NonNullable<WayStep['printed']> }) {
+  return (
+    <>
+      <Printed className="sp-out-text" text={text.slice(0, gap?.at)} />
+      {gap && <Gap gap={gap} left={left} />}
+      {gap && <Printed className="sp-out-text" text={text.slice(gap.at)} />}
+    </>
+  );
+}
+
+/** One step: its command and what it printed, or the lines that it changed, and its raw record. */
 export function Step({
   page,
   step: recorded,
@@ -78,6 +90,13 @@ export function Step({
   const step = whole && whole.end === recorded.end ? whole : recorded;
   const { command, path, printed, runs } = step;
   const reasons = runs.filter((run) => !hasResult(run));
+  // Of a command the list of files says what it changed.
+  const edited = command ? undefined : page.files.list.find((file) => file.step === step.id);
+  // The list has the lines of its last change only. Another step made them.
+  const later =
+    !edited && !command && step.files > 0
+      ? page.files.list.find((file) => file.path === path)
+      : undefined;
   const withheld = printed && say.withheld(printed);
   return (
     <Fold
@@ -95,12 +114,19 @@ export function Step({
         </>
       }
     >
-      {command && <Printed text={command} />}
+      {command && <Printed text={command} name={LABELS.command} />}
       {!command && path && (
         <p className="sp-note">
-          <Soft text={path} />
+          {later ? (
+            <Go to={placeOf.file(later.path)}>
+              <Soft text={path} />
+            </Go>
+          ) : (
+            <Soft text={path} />
+          )}
         </p>
       )}
+      {later && <p className="sp-note">{say.earlierLines()}</p>}
       {reasons.map((run) => (
         <p className="sp-note" key={run.command}>
           <Line of={say.brief(run, working, say.shownAt(step))} />
@@ -109,10 +135,10 @@ export function Step({
       {withheld && <p className="sp-note">{withheld}</p>}
       {printed?.text && (
         <>
-          <Printed className="sp-out-text" text={printed.text} />
+          <Output of={printed} />
           {say.printed(step) && <p className="sp-note">{say.printed(step)}</p>}
           <Left
-            words={{ text: '', left: withheld ? 0 : Math.max(0, printed.of - printed.text.length) }}
+            words={printed}
             load={() => {
               client
                 .step(page.id, step.id)
@@ -121,6 +147,7 @@ export function Step({
           />
         </>
       )}
+      {edited && <FileLines session={page.id} file={edited} inStep />}
       <Raw id={step.raw} />
     </Fold>
   );
@@ -205,7 +232,10 @@ const shortened = (marks: readonly Mark[][]): Mark[][] => {
   return marks.filter((_, at) => texts.indexOf(texts[at] ?? '') === at).slice(0, 4);
 };
 
-/** Steps that only looked, in one line. */
+/** The step on whose line the keyboard is, as the page stands before this change. */
+const stepWithKeyboard = () => document.activeElement?.closest('.sp-step')?.id;
+
+/** Steps that only looked, in one line. It takes the keyboard along from a step that it joins. */
 export function Quiet({
   page,
   steps,
@@ -215,6 +245,15 @@ export function Quiet({
   steps: readonly WayStep[];
   working: boolean;
 }) {
+  const line = useRef<HTMLSpanElement>(null);
+  const before = stepWithKeyboard();
+  const hadIt = steps.find(({ id }) => placeOf.step(id) === before)?.id;
+  useLayoutEffect(() => {
+    if (!hadIt || stepWithKeyboard()) return;
+    const fold = line.current?.closest('details');
+    const own = fold?.open ? document.getElementById(placeOf.step(hadIt)) : fold;
+    own?.querySelector('summary')?.focus({ preventScroll: true });
+  });
   const [first] = steps;
   if (!first) return null;
   return (
@@ -223,7 +262,7 @@ export function Quiet({
       summary={
         <>
           <Time at={first.at}>{say.clock(first.at)}</Time>
-          <span className="sp-what">
+          <span className="sp-what" ref={line}>
             {say.many(steps.length, 'step')}:{' '}
             <Soft text={steps.map((step) => titleOf(step, page)).join(' · ')} />
           </span>

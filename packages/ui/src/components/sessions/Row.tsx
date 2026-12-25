@@ -1,4 +1,4 @@
-import { inOneLine, type Mark, near, programName } from '@salidium/core/facts';
+import { inOneLine, LABELS, type Mark, near, programName } from '@salidium/core/facts';
 import type { Found, SessionRow, SessionSummary } from '@salidium/protocol';
 import { Fragment, memo, type ReactNode } from 'react';
 import { Soft, say, Time, useAround } from '../session/parts.tsx';
@@ -37,6 +37,26 @@ function placeIn(text: string, word: string): [from: number, to: number] {
     if (from >= 0) return [from, from + one.length];
   }
   return [0, 0];
+}
+
+/** Quoted words, and in them the one that was searched. */
+function Marked({ text, word }: { text: string; word: string }) {
+  const [at, end] = placeIn(text, word);
+  return (
+    <>
+      <Soft text={text.slice(0, at)} />
+      <mark>
+        <Soft text={text.slice(at, end)} />
+      </mark>
+      <Soft text={text.slice(end)} />
+    </>
+  );
+}
+
+/** Whether the search found its word in the title itself. Then the title shows it. */
+function isInTitle(hit: Hit, title: string, word: string): boolean {
+  const same = inOneLine(hit.text).trim() === inOneLine(title).trim();
+  return (hit.in === 'name' || same) && placeIn(title, word)[1] > 0;
 }
 
 /** The place where the search found its word. The piece begins and ends between words. */
@@ -129,6 +149,7 @@ function Recorded({ row, last }: { row: SessionRow; last: string }) {
   const isLimited = plain && text(marks) !== plain && text(marks).startsWith(plain);
   return (
     <div className="sp-fact">
+      <span className="sr-only">{LABELS.recorded}: </span>
       {late && (
         <p className="sp-late">
           <Soft text={late} />
@@ -147,15 +168,64 @@ function Recorded({ row, last }: { row: SessionRow; last: string }) {
   );
 }
 
+/** So much of a project's name fits into a line of its column, counted in small letters. */
+const LINE = 14;
+const roomOf = (sign: string) => {
+  if (sign > '\u1100' && sign !== '…') return 2;
+  return /[MWmw@]/.test(sign) ? 1.6 : /[A-Z]/.test(sign) ? 1.3 : 1;
+};
+/** So many of these signs fit into a line. */
+function fitting(signs: readonly string[]): number {
+  let room = LINE;
+  const at = signs.findIndex((sign) => {
+    room -= roomOf(sign);
+    return room < 0;
+  });
+  return at < 0 ? signs.length : at;
+}
+
+/**
+ * The name of a project in two lines at most. It breaks where a word of it ends, if both lines have
+ * room then, and of a longer one the middle is left out.
+ */
+export function twoLines(name: string): [first: string, second: string] {
+  const all = [...name];
+  const part = (from: number, to?: number) => all.slice(from, to).join('');
+  const end = fitting(all);
+  if (end === all.length) return [name, ''];
+  const start = all.length - fitting(all.toReversed());
+  if (start > end) return [`${part(0, fitting(['…', ...all]) - 1)}…`, part(start)];
+  for (let at = end; at >= start; at--)
+    if (/[-_./ ]/.test(all[at - 1] ?? '')) return [part(0, at), part(at)];
+  return [part(0, end), part(end)];
+}
+
+function Project({ name }: { name: string }) {
+  const [first, second] = twoLines(inOneLine(name));
+  return (
+    <b title={first + second === name ? undefined : name}>
+      {first}
+      {second && (
+        <>
+          <wbr />
+          {second}
+        </>
+      )}
+    </b>
+  );
+}
+
 /** The project, the time and the program, as far as nothing above the row says them already. */
 function When({
   project,
   last,
+  now,
   day,
   program,
 }: {
   project?: string;
   last?: string;
+  now: number;
   day?: string;
   program?: string;
 }) {
@@ -163,14 +233,10 @@ function When({
     <p className="sp-meta">
       {project && (
         <>
-          <b>
-            <Soft text={project} />
-          </b>{' '}
+          <Project name={project} />{' '}
         </>
       )}
-      {last && (
-        <Time at={last}>{say.moment(last, day ? say.shownAt({ at: day }) : undefined)}</Time>
-      )}
+      {last && <Time at={last}>{say.listed(last, now, day)}</Time>}
       {program && (
         <>
           {' '}
@@ -198,6 +264,7 @@ export const Row = memo(function Row({
   group,
   hit,
   word = '',
+  now,
   day,
   isNamed,
   mixed,
@@ -210,6 +277,7 @@ export const Row = memo(function Row({
   group?: Placed['group'];
   hit?: Hit;
   word?: string;
+  now: number;
   /** The day that the title over the row names. */
   day?: string;
   /** The title over the row names the project. */
@@ -225,6 +293,8 @@ export const Row = memo(function Row({
   const short = (text: string) => near(text, { cwd: root, project });
   const last = (session && lastOf(session)) ?? hit?.last;
   const title = row ? (row.name ?? row.first) : (session?.title ?? hit?.title);
+  const named = title ? short(title) : (say.noRequest(title) ?? '');
+  const inTitle = hit && isInTitle(hit, named, word);
   const latest = row && say.latest(row);
   const ends = row && say.ends(row);
   return (
@@ -237,18 +307,21 @@ export const Row = memo(function Row({
         <When
           project={isNamed ? undefined : project}
           last={last}
+          now={now}
           day={day}
           program={mixed ? session?.provider : undefined}
         />
         <div className="sp-what">
-          <Words className="sp-title" text={title ? short(title) : (say.noRequest(title) ?? '')} />
+          <p className="sp-title" {...written(named)}>
+            {inTitle ? <Marked text={named} word={word} /> : <Soft text={named} />}
+          </p>
           {row?.name && row.first && <Words className="sp-latest" text={short(row.first)} />}
           {latest && (
             <Words className="sp-latest" text={short(row.latest ?? '')} before={<>{latest} </>} />
           )}
           {row && <Needs row={row} last={last ?? ''} short={short} />}
           {ends && <Words className="sp-ends" text={ends} />}
-          {hit && <HitLine hit={hit} word={word} />}
+          {hit && !inTitle && <HitLine hit={hit} word={word} />}
         </div>
         {row ? (
           <Recorded row={row} last={last ?? ''} />

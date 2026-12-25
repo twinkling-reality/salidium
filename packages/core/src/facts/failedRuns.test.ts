@@ -274,10 +274,45 @@ describe('a command that failed, with another step behind its check', () => {
     ['npm test && popd', '(eval):popd:1: directory stack empty\n'],
     // A step before the check may have failed too.
     ['npm ci && pytest -q && git push', 'no matching version\n'],
+    ['ls dist && npm test', 'ls: dist: No such file or directory\n'],
+    ['mkdir out && npm test', 'mkdir: out: File exists\n'],
+    ['which pnpm && pnpm test', 'pnpm not found\n'],
+    ['which bun && bun test', 'which: no bun in (/usr/bin:/bin)\n'],
+    ['type bun && bun test', 'bash: line 1: type: bun: not found\n'],
+    ['source .venv/bin/activate && pytest', '.venv/bin/activate: No such file or directory\n'],
+    // It asks whether something is there, and when it is not, it can end without a word.
+    ['which bun && bun test', ''],
+    ['ls dist 2>/dev/null && npm test', ''],
   ])('leaves open who failed when nothing says it: %s', (command, output) => {
     const { group, line } = ran(command, output);
     expect(group).toBe('day');
     expect(line).toMatch(NOBODY_KNOWS);
+  });
+
+  it.each<[command: string, output: string]>([
+    ['ls -la && npm test', 'total 8\nit broke\n'],
+    ['which node && npm test', '/usr/local/bin/node\nit broke\n'],
+    ['ls src/a.ts && npm run lint', 'src/a.ts\nsrc/a.ts:3:1: error Module not found\n'],
+    ['ls dist && npm test', 'dist: not found\n> test\nit broke\n'],
+    // The exit code is that of the last step.
+    ['ls dist; npm test', 'ls: dist: No such file or directory\n'],
+    ['which bun; npm test', ''],
+    // These have nothing to look for.
+    ['export CI=1 && npm test', ''],
+    ['set -e; sleep 1 && npm test', ''],
+  ])('is that of the check when the step before it did not complain: %s', (command, output) => {
+    expect(ran(command, output)).toMatchObject({ group: 'red', line: 'failed' });
+  });
+
+  it('leaves it open behind a way to another folder, and behind a check that passed', () => {
+    const web = ran('cd web && ls bin/x && npm test', 'ls: bin/x: No such file or directory\n');
+    expect(web.group).toBe('day');
+    expect(web.line).toMatch(/^The command failed\. The record does not show whether npm test or/);
+    const later = ran(
+      `${RUN} && ls dist && npx tsc --noEmit`,
+      `${PASSED}ls: dist: No such file or directory\n`,
+    );
+    expect(later.group).toBe('day');
   });
 
   it('blames no check when its folder is not there', () => {
@@ -370,6 +405,16 @@ describe('a command with thousands of steps', () => {
     expect(ran(`npm test${';'.repeat(3_000)}`, 'some words\n').line).not.toMatch(/^failed/);
     // What it printed itself says so also there.
     expect(ran(`npm test${many}`, 'Tests: 2 failed\n').group).toBe('red');
+  });
+});
+
+describe('the piece of a command that stands at a run', () => {
+  it('ends with its step when the judge names the check in other words', () => {
+    const shown = (command: string) => ran(command, PASSED, 0).page.facts.runs[0]?.command;
+    expect(shown("npm test -w api && git commit -am 'Fix the test'")).toBe('npm test -w api');
+    expect(shown('npm t > out.txt 2>&1; cat out.txt')).toBe('npm t');
+    expect(shown('npm test -w "my > app" 2>&1 | tail -5')).toBe('npm test -w "my > app"');
+    expect(shown('(cd web && npm t)')).toBe('npm t');
   });
 });
 

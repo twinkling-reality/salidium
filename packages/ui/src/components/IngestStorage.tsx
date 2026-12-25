@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../api/client.ts';
 import { buildSetupAgentPrompt } from '../lib/agentPrompts.ts';
 import { CLI } from '../lib/cli.ts';
+import { connectedTools } from '../lib/connectedTools.ts';
 import { copyText } from '../lib/copy.ts';
 import { relativeTime, shortHome } from '../lib/format.ts';
 import { providerIcon, providerKey, providerLabel } from '../lib/providerLabel.ts';
@@ -1028,6 +1029,29 @@ export function LedgerSection({ health, now }: { health: OperationsHealthSnapsho
   );
 }
 
+/** What other tools on this machine recorded. Nothing stands here while none of them did. */
+export function ToolsSection({ triad }: { triad: OperationsOverview['triad'] }) {
+  const tools = connectedTools(triad);
+  if (tools.length === 0) return null;
+  return (
+    <section className="is-section" aria-labelledby="is-tools">
+      <div className="ops-section-head">
+        <h3 className="ops-section-title" id="is-tools">
+          Tools on this machine
+        </h3>
+      </div>
+      <dl className="ops-kv-card">
+        {tools.map(({ name, detail }) => (
+          <div className="ops-kv-row" key={name}>
+            <dt>{name}</dt>
+            <dd>{detail}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
 export function IngestStorageContent() {
   const api = useAppStore((state) => state.api);
   const overview = useAppStore((state) => state.operations);
@@ -1087,6 +1111,7 @@ export function IngestStorageContent() {
           />
           <ControlsSection overview={overview} info={info} />
           <RuntimeSection health={overview.health} info={info} now={now} />
+          <ToolsSection triad={overview.triad} />
           {!hasActiveAlerts && <AlertsSection alerts={overview.alerts} />}
           <PolicySettings config={overview.config} />
           <LedgerSection health={overview.health} now={now} />
