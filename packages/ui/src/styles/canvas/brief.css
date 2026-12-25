@@ -854,6 +854,7 @@
 }
 
 .ev-popover-title {
+  overflow-wrap: anywhere;
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;

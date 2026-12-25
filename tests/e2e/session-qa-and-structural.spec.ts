@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { test as base, expect } from '@playwright/test';
+import { EventBuilder } from '../../packages/core/dist/testing/eventBuilders.js';
 import { SqliteStore, startDaemon } from '../../packages/daemon/dist/index.js';
 import { openAddress } from './fixtures.ts';
 import { pairDevice } from './pairedDevice.ts';
@@ -278,4 +279,61 @@ base.describe('Session Q&A & Session <-> Engine Structural Loop (E2E + WCAG AA)'
       }
     },
   );
+
+  base('keeps long names and every tab inside the page', async ({ page }) => {
+    const id = 'claude-code:e2e-long-names';
+    const b = new EventBuilder(id, new Date().toISOString());
+    const long = `${'invoice-reconciliation-'.repeat(8)}service-file.ts`;
+    const passed = ' Test Files  1 passed (1)\n      Tests  12 passed (12)\n';
+    daemon.registry.ingest(
+      id,
+      [
+        b.sessionStarted('/work/shop'),
+        b.turnStarted('Round the prices'),
+        ...b.edit('e1', '/work/shop/src/pay.ts', 6, 2),
+        ...b.command('t1', 'npx vitest run', passed, { exitCode: 0 }),
+        ...b.edit('e2', `/work/shop/src/${long}`, 3, 1),
+        ...b.command('s1', "sed -i '' s/a/b/ src/reconciliation-of-all-invoices.ts", ''),
+        b.turnEnded('Rounded.'),
+      ],
+      { cwd: '/work/shop' },
+    );
+    daemon.registry.flush(id);
+    const beyond = (selector: string) =>
+      page
+        .locator(selector)
+        .evaluateAll((found) =>
+          found.flatMap((element) =>
+            element.scrollWidth > element.clientWidth + 1
+              ? [`${element.className}: ${element.scrollWidth} in ${element.clientWidth}`]
+              : [],
+          ),
+        );
+    const tabs = page.locator('[id^="session-view-tab-"]');
+    await page.setViewportSize({ width: 1024, height: 800 });
+    await openAddress(page, `${baseUrl}/#token=${token}`);
+    await page.evaluate((x) => {
+      location.hash = `#/s/${encodeURIComponent(x)}`;
+    }, id);
+    await expect(page.locator('h1.masthead-title')).toHaveText('Round the prices');
+    expect(await beyond('.session-topbar-start, .session-topbar-tabs-host')).toEqual([]);
+
+    await page.setViewportSize({ width: 320, height: 800 });
+    const hide = page.getByRole('button', { name: 'Hide the session list' });
+    if (await hide.isVisible()) await hide.click();
+    for (let index = 0; index < (await tabs.count()); index += 1) {
+      await tabs.nth(index).click();
+      await expect(tabs.nth(index)).toHaveAttribute('aria-selected', 'true');
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
+        `the page with tab ${index} open`,
+      ).toBeLessThanOrEqual(0);
+      expect(await beyond('.session-content, .flow-label, .masthead-verdict')).toEqual([]);
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.locator('#session-view-tab-system').click();
+    await page.locator(`[title$="${long}"]`).first().click();
+    await expect(page.locator('.ev-popover-title')).toBeVisible();
+    expect(await beyond('.ev-popover-title')).toEqual([]);
+  });
 });
