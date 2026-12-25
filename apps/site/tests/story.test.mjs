@@ -522,21 +522,49 @@ story("turning the key by hand counts more than the scroll", {}, async (page) =>
   await page.waitForFunction(() => document.querySelector("[data-outcome]").textContent === "");
 });
 
-story("the keyboard comes from the top of the page into the story", {}, async (page) => {
-  const focused = async () => {
-    await page.keyboard.press("Tab");
-    return page.evaluate(() => {
-      const { activeElement: at } = document;
-      return at.closest(".products, .ending") ? "what comes after the story" : at.className;
-    });
-  };
+/** Presses Tab, and says what has the focus then. */
+const tab = async (page) => {
+  await page.keyboard.press("Tab");
+  return page.evaluate(() => {
+    const { activeElement: at } = document;
+    return at.closest(".products, .ending") ? "what comes after the story" : at.className;
+  });
+};
+
+/** Goes with the keyboard from the top of the page to the first file, which is opened then. */
+const tabToStory = async (page) => {
   let at = "";
-  for (let n = 0; n < 40 && !["story-file", "what comes after the story"].includes(at); n++) at = await focused();
+  for (let n = 0; n < 40 && !["story-file", "what comes after the story"].includes(at); n++) at = await tab(page);
   assert.equal(at, "story-file", "the story was not reached on the way down");
   await page.waitForSelector('.story-file[aria-expanded="true"]:has-text("ChargeService.ts")');
   await sees(page, ".story-sentences .story-line", [SENTENCES[0]]);
+};
+
+// A browser that has much to do says in one call that the story was far and that it is near by now.
+story("the story comes when the reader reaches it before the browser has said that it was far", {
+  prepare: (page) =>
+    page.addInitScript(() => {
+      window.IntersectionObserver = class extends IntersectionObserver {
+        constructor(then, options) {
+          const kept = [];
+          super((entries, observer) => {
+            if (!entries[0].target.matches(".story")) return then(entries, observer);
+            kept.push(...entries);
+            window.wasFar ||= !kept[0].isIntersecting;
+            if (kept.some(({ isIntersecting }) => isIntersecting)) then(kept.splice(0), observer);
+          }, options);
+        }
+      };
+    }),
+}, async (page) => {
+  await page.waitForFunction(() => window.wasFar);
+  await tabToStory(page);
+});
+
+story("the keyboard comes from the top of the page into the story", {}, async (page) => {
+  await tabToStory(page);
   const next = [];
-  for (let n = 0; n < 5; n++) next.push(await focused());
+  for (let n = 0; n < 5; n++) next.push(await tab(page));
   assert.deepEqual(next, ["story-file", "story-file", "story-file", "story-switch", "story-handle"]);
 });
 

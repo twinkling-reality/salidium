@@ -42,8 +42,9 @@ export function StoryStage({ children }: { children: ReactNode }) {
       };
       show(true);
       const near = new IntersectionObserver(
-        ([entry]) => {
-          if (!entry.isIntersecting) return;
+        (seen) => {
+          // A busy browser says in one call that the story was far and that it is near by now.
+          if (!seen.some(({ isIntersecting }) => isIntersecting)) return;
           near.disconnect();
           late = window.setTimeout(giveUp, PATIENCE);
           const fonts = Promise.allSettled(FONTS.map((font) => document.fonts.load(font)));
