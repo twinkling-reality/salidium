@@ -198,6 +198,8 @@ export type StartDaemonOptions = Partial<DaemonConfig> & {
   alertSink?: AlertSink;
   /** Test/embedding seam. Production retention sweeps run once per hour. */
   retentionSweepIntervalMs?: number;
+  /** Test/embedding seam. How long the update of the history waits at most for the first reading. */
+  historyUpdateWaitMs?: number;
   /** Test/fixture seam for the one derivation that reads the wall clock; see `CoordinatorOptions.now`. */
   now?: () => number;
 };
@@ -213,6 +215,7 @@ const BUILT_IN_PROVIDERS: readonly ProviderDescriptor[] = [
 ];
 /** Nothing recorded for this long: a moment in which writing the store anew disturbs nobody. */
 const QUIET_BEFORE_REBUILD_MS = 30_000;
+const HISTORY_UPDATE_WAIT_MS = 10 * 60_000;
 const DEFAULT_RETENTION_SWEEP_INTERVAL_MS = 60 * 60_000;
 
 const require = createRequire(import.meta.url);
@@ -567,20 +570,21 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
   const backgroundWorkIsPaused = () => collectionPaused || maintenanceRuns(config.home);
   // After a reducer upgrade, stored sessions are re-derived in the background rather than on
   // first open. Maintenance and a collection pause both hold it.
+  // What agents did since the last start is read before both. Each file that is looked at then would
+  // wait for one slice of them, which with a large history and many transcripts is minutes.
+  let startIsRead = store.sessionToClean?.('') === undefined;
+  const updateHasToWait = () => !startIsRead || backgroundWorkIsPaused();
   const historyWarmup = new HistoryWarmup({
     store,
     log,
     isLive: (sessionId) => registry.peek(sessionId) !== undefined,
-    isPaused: backgroundWorkIsPaused,
+    isPaused: updateHasToWait,
   });
   // Comes before the replay above, which would otherwise derive every changed session twice.
-  // What agents did since the last start is read first. Each file that is looked at then would wait
-  // for one slice of this, which with a large history and many transcripts is minutes.
-  let startIsRead = store.sessionToClean?.('') === undefined;
   const historyCleaning = new HistoryCleaning({
     store,
     log,
-    isPaused: () => !startIsRead || backgroundWorkIsPaused(),
+    isPaused: updateHasToWait,
     release: (sessionId) => registry.release(sessionId),
     isQuiet: () => Date.now() - lastRecordedAt > QUIET_BEFORE_REBUILD_MS,
     onChanged: (sessionId) => {
@@ -612,7 +616,8 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     }
     const renewal = historyWarmup.progress();
     if (!renewal) return null;
-    const { state, updated, total, reducerVersion } = renewal;
+    const { updated, total, reducerVersion } = renewal;
+    const state = startIsRead || backgroundWorkIsPaused() ? renewal.state : 'running';
     const sessionsUpdated = wasCleanedToo ? Math.floor((total + updated) / 2) : updated;
     return { state, sessionsUpdated, sessionsTotal: total, reducerVersion };
   };
@@ -1325,6 +1330,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
   let healthTimer: NodeJS.Timeout | undefined;
   let collectionControlTimer: NodeJS.Timeout | undefined;
   let readUntilTimer: NodeJS.Timeout | undefined;
+  let updateWaitTimer: NodeJS.Timeout | undefined;
   let initialBackfillComplete = false;
   /** Everything up to now was read, except what a person's own pause leaves out for good. */
   const noteRead = () => {
@@ -1358,6 +1364,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     sharedFolders.stop();
     if (logRetryTimer) clearInterval(logRetryTimer);
     if (eraseRetryTimer) clearTimeout(eraseRetryTimer);
+    if (updateWaitTimer) clearTimeout(updateWaitTimer);
     await historyCleaning.stop();
     await historyWarmup.stop();
     await companion.close();
@@ -1474,6 +1481,11 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
       .finally(() => {
         startIsRead = true;
       });
+    // A file that never answers must not keep the update from ever beginning.
+    updateWaitTimer = setTimeout(() => {
+      startIsRead = true;
+    }, overrides.historyUpdateWaitMs ?? HISTORY_UPDATE_WAIT_MS);
+    updateWaitTimer.unref();
     retentionTimer = setInterval(applyRetention, retentionSweepIntervalMs);
     retentionTimer.unref();
 
