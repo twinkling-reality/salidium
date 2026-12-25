@@ -238,13 +238,8 @@ describe.each([claudeCodeAdapter, codexAdapter])(
 
 /** The hook and the record can each tell a step with an event of their own, in any order. */
 describe('the steps that an agent sets', () => {
-  it.each([
-    'H0 R0 H1 H2 R2',
-    'H0 H1 R0 H2 R2',
-    'R0 R2 H0 H1 H2',
-    // This one waited in the spool.
-    'H0 H2 H1 R0 R2',
-  ])('never go back to an older list, set by scripts of Codex: %s', (order) => {
+  /** The second script sets two lists, and the record tells both of them at its end. */
+  const scripts = () => {
     const lists = [
       ['in_progress', 'pending'],
       ['completed', 'in_progress'],
@@ -265,25 +260,71 @@ describe('the steps that an agent sets', () => {
         return parser.parseRecord(JSON.stringify(line), n * 2 + i);
       });
     };
+    return {
+      statuses: lists.map((list) => list.map(({ status }) => status)),
+      hears: (n: number, seconds: number, id = `exec-${n}`) => {
+        const call = { tool_name: 'update_plan', tool_use_id: id };
+        hook(codexAdapter, 'PreToolUse', { ...call, tool_input: { plan: lists[n] } }, seconds);
+      },
+      reads: (n: number) => take(script(n, n === 0 ? lists.slice(0, 1) : lists.slice(1))),
+    };
+  };
+  const shown = () => stateOf(codexAdapter).plan.items.map(({ status }) => status);
+
+  it.each([
+    'H0 R0 H1 H2 R2',
+    'H0 H1 R0 H2 R2',
+    'R0 R2 H0 H1 H2',
+    // This one waited in the spool.
+    'H0 H2 H1 R0 R2',
+  ])('never go back to an older list, set by scripts of Codex: %s', (order) => {
+    const { statuses, hears, reads } = scripts();
     let newest = 0;
     for (const name of order.split(' ')) {
       const n = Number(name[1]);
-      const call = { tool_name: 'update_plan', tool_use_id: `exec-${n}` };
-      if (name[0] === 'H')
-        hook(codexAdapter, 'PreToolUse', { ...call, tool_input: { plan: lists[n] } }, n * 5);
-      // The second script sets two lists, and the record tells both of them at its end.
-      else take(script(n, n === 0 ? lists.slice(0, 1) : lists.slice(1)));
+      if (name[0] === 'H') hears(n, n * 5);
+      else reads(n);
       newest = Math.max(newest, n);
-      const { items } = stateOf(codexAdapter).plan;
-      expect(items.map(({ status }) => status)).toEqual(lists[newest]?.map(({ status }) => status));
+      expect(shown()).toEqual(statuses[newest]);
     }
   });
 
-  it('stay done when a hook tells later that they were made', () => {
-    for (const [tool_name, tool_input, tool_response] of [
+  it.each([
+    ['before the record', 'H0 H2 late R0 R2'],
+    ['between its lines', 'H0 R0 H2 late R2'],
+    ['after the record', 'H0 R0 H2 R2 late'],
+    ['alone', 'H2 R0 R2 late'],
+  ])('are the newest ones when the hook of an older list comes last, %s', (_, order) => {
+    const { statuses, hears, reads } = scripts();
+    for (const name of order.split(' ')) {
+      // The record says 11 for both lists of the second script.
+      if (name === 'late') hears(1, 12);
+      else if (name[0] === 'H') hears(Number(name[1]), Number(name[1]) * 5 + 1.5);
+      else reads(Number(name[1]));
+    }
+    expect(shown()).toEqual(statuses[2]);
+  });
+
+  it('go back to an earlier list when the agent sets that one again', () => {
+    const { statuses, hears, reads } = scripts();
+    hears(0, 0);
+    reads(0);
+    hears(2, 10);
+    hears(0, 20, 'again');
+    expect(shown()).toEqual(statuses[0]);
+    reads(2);
+    expect(shown()).toEqual(statuses[0]);
+  });
+
+  it.each([
+    ['only the hook of the making', false],
+    ['each hook', true],
+  ])('stay done when %s tells later that they were made', (_, isLate) => {
+    const calls = [
       ['TaskCreate', { subject: 'Look' }, { task: { id: '1', subject: 'Look' } }],
       ['TaskUpdate', { taskId: '1', status: 'completed' }, { success: true, taskId: '1' }],
-    ]) {
+    ];
+    for (const [tool_name, tool_input, tool_response] of isLate ? calls.toReversed() : calls) {
       const call = { tool_name, tool_use_id: tool_name, tool_input, tool_response };
       hook(claudeCodeAdapter, 'PostToolUse', call, 2);
     }

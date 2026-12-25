@@ -37,7 +37,7 @@ import {
 } from './fileChanges.ts';
 import { ownEntry, setEntry } from './keyedRecord.ts';
 import { applyReviewRulesAfterEvent } from './reviewRules.ts';
-import type { Activity, Asked, Claim, RunState, Turn } from './runState.ts';
+import type { Activity, Asked, Claim, PlanList, RunState, Turn } from './runState.ts';
 import { judgeTurnsAgain } from './settledTurns.ts';
 import {
   closeSubagents,
@@ -61,7 +61,7 @@ import {
   startWaiting,
   stopWaiting,
 } from './waiting.ts';
-import { beginsAlike, wayOf } from './ways.ts';
+import { beginsAlike, earliest, type Told, wayOf } from './ways.ts';
 
 export { describeVerification } from './verificationReducer.ts';
 
@@ -1213,14 +1213,41 @@ export function planState(items: readonly PlanItem[]): string {
     : `${done} plan step${done === 1 ? '' : 's'} done, ${dropped} cancelled`;
 }
 
+/** So many lists of steps are kept, because the other way can still tell them. */
+const KEPT_LISTS = 4;
+
+/** Two times of the record are compared if there are, because a hook can be late. */
+function isAfter(a: Told, b: Told): boolean {
+  const way = a.record && b.record ? 'record' : 'hook';
+  const [x, y] = a[way] && b[way] ? [a[way], b[way]] : [earliest(a), earliest(b)];
+  return (x ?? '') >= (y ?? '');
+}
+
+const newestList = (lists: readonly PlanList[]) =>
+  lists.reduce<PlanList | undefined>((a, b) => (a && !isAfter(b.at, a.at) ? a : b), undefined);
+
 function onPlanUpdated(state: RunState, e: StoredEventOf<'plan.updated'>, log: ChangeLog) {
-  // Where a script of Codex sets them, the hook and the record have no name in common, and both tell
-  // each list. An older one that is told later must not come back.
-  if (e.mode === 'replace' && e.ts < (state.plan.updatedAt ?? '')) return;
   const before = state.plan.items;
+  const way = wayOf(e);
+  let { lists = [] } = state.plan;
   let items: PlanItem[];
   if (e.mode === 'replace') {
     items = e.items.map(({ statusKnown: _known, ...i }) => i);
+    // Where a script of Codex sets the steps, the hook and the record have no name in common, and both
+    // tell each list. So the same list from the other way is its second account.
+    const words = JSON.stringify(items);
+    const known = lists.find((one) => !one.at[way] && JSON.stringify(one.items) === words);
+    const told: PlanList = { items, at: { ...known?.at, [way]: e.ts } };
+    // The record tells the lists in their order.
+    lists =
+      known && way === 'hook'
+        ? lists.map((one) => (one === known ? told : one))
+        : [...lists.filter((one) => one !== known), told].slice(-KEPT_LISTS);
+    state.plan.lists = lists;
+    const newest = newestList(lists) ?? told;
+    const isShown = JSON.stringify(newest.items) === JSON.stringify(before);
+    if (isShown && (known || newest !== told)) return;
+    items = newest.items;
   } else {
     const byId = new Map(before.map((i) => [i.id, { ...i }]));
     // The steps of an approved plan are only its text. Once the agent tracks tasks, those count.
@@ -1243,9 +1270,11 @@ function onPlanUpdated(state: RunState, e: StoredEventOf<'plan.updated'>, log: C
     items = [...byId.values()].filter(
       (i) => i.status !== 'cancelled' || before.some((b) => b.id === i.id),
     );
+    lists = [{ items, at: { [way]: maxTs(earliest(newestList(lists)?.at ?? {}), e.ts) } }];
   }
   state.plan = {
     items,
+    lists,
     updatedAt: e.ts,
     updatedSeq: e.seq,
     explanation: e.explanation ?? state.plan.explanation,

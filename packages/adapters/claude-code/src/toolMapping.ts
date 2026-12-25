@@ -502,13 +502,17 @@ export function mapPlanUpdate(
       const id = asString(task?.id) ?? '';
       const text = asString(task?.subject) ?? asString(input.subject) ?? '';
       if (!text) return undefined;
+      const told = asString(task?.status);
+      const status = told ? normalizeStatus(told) : undefined;
       return {
         mode: 'merge',
         items: [
           {
             id: id || textId('task', text),
             text,
-            status: normalizeStatus(asString(task?.status)) ?? 'pending',
+            status: status ?? 'pending',
+            // It was made. A hook can tell that after what became of it.
+            ...(status ? {} : { statusKnown: false as const }),
             activeForm: asString(task?.activeForm) ?? asString(input.activeForm),
           },
         ],
