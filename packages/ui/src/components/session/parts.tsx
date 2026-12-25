@@ -12,6 +12,7 @@ import {
 import { ApiError } from '../../api/client.ts';
 import type { PageClient } from '../../api/pageClient.ts';
 import { copyText } from '../../lib/copy.ts';
+import { useScrolls } from '../../lib/useScrolls.ts';
 import { useAppStore } from '../../store/appStore.ts';
 
 /** All sentences of Salidium, with the times of this computer. No component writes one. */
@@ -186,11 +187,23 @@ export function Left({ words, load }: { words?: Words; load: () => void }) {
   );
 }
 
-/** Recorded text as it stands. A long one is scrolled, with the keyboard too. */
-export function Printed({ text, className }: { text: string; className?: string }) {
+/** Recorded text as it stands. A long one is scrolled, with the keyboard too. Then it has a name. */
+export function Printed({
+  text,
+  name = LABELS.output,
+  className,
+}: {
+  text: string;
+  name?: string;
+  className?: string;
+}) {
+  const [box, scrolls] = useScrolls<HTMLPreElement>(text);
   return (
-    // biome-ignore lint/a11y/noNoninteractiveTabindex: a long one is scrolled.
-    <pre className={className} tabIndex={0}>
+    <pre
+      className={className}
+      ref={box}
+      {...(scrolls && { tabIndex: 0, role: 'group', 'aria-label': name })}
+    >
       {text}
     </pre>
   );

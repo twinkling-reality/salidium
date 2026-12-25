@@ -12,7 +12,7 @@ import {
   test,
 } from './fixtures.ts';
 
-const { changedAfter, long, numbers, passed, requests, withheld } = examplePages;
+const { changedAfter, failed, long, numbers, passed, requests, withheld } = examplePages;
 const say = wordsIn(undefined);
 const main = (page: Page) => page.locator('main');
 const at = (page: Page, place: string) => page.locator(`[id="${place}"]`);
@@ -124,6 +124,27 @@ test('on a phone everything below that is pressed is at least 36 high', async ({
     );
     expect(low, example.page.id).toEqual([]);
   }
+});
+
+test('the keyboard stops at a printed text that scrolls, and at no other', async ({
+  page,
+  daemon,
+}) => {
+  const lines = Array.from({ length: 80 }, (_, n) => `line ${n + 1}`).join('\n');
+  const [way] = failed.ways;
+  const [first, second] = (way?.entries ?? []).filter((one) => one.is === 'step');
+  if (!way || !first || !second) throw new Error('two steps are needed');
+  const entries = [
+    { ...first, printed: { text: lines, of: lines.length } },
+    { ...second, printed: { text: 'line 1', of: 6 } },
+  ];
+  await openPage(page, daemon, { ...failed, ways: [{ ...way, entries }] });
+  await openAll(page);
+  const texts = page.locator('.sp-out-text');
+  await expect(texts).toHaveCount(2);
+  await expect(page.getByRole('group', { name: LABELS.output, exact: true })).toHaveCount(1);
+  await expect(texts.first()).toHaveAttribute('tabindex', '0');
+  await expect(texts.last()).not.toHaveAttribute('tabindex');
 });
 
 test('what is open stays open and at its place when the page changes', async ({ page, daemon }) => {

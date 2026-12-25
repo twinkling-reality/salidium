@@ -160,6 +160,9 @@ const labels = {
   another: 'Another agent',
   recorded: 'Recorded',
   table: 'Table',
+  output: 'Output',
+  command: 'Command',
+  code: 'Code',
   toCopy: 'The text to copy',
   // Behind the words of a press: where it leads. It is heard and not seen.
   toStep: 'go to this step',

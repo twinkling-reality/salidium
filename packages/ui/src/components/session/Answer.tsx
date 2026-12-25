@@ -192,7 +192,7 @@ function Block({ block, gap }: { block: AnswerBlock; gap: Words['gap'] }): React
       return (
         <>
           {block.name && <p className="sp-note">{block.name}</p>}
-          <Printed className="sp-code" text={block.text} />
+          <Printed className="sp-code" text={block.text} name={LABELS.code} />
         </>
       );
     case 'table':

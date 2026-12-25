@@ -62,6 +62,13 @@ let close: (() => Promise<void>) | undefined;
 
 /** The lower half of the page of an example, in front of a daemon that a test plays. */
 async function open({ page: first, ways, more }: ExamplePage) {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
   const daemon = {
     ways,
     more: more ?? ({ more: 0 } as PageMore),
