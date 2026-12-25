@@ -73,6 +73,8 @@ function explainerCwd(): string {
 const running = new Set<ChildProcess>();
 /** How long a helper has to end by itself. Killed at once, Claude Code leaves a file behind. */
 const GRACE_MS = 2_000;
+/** How long its output may still come when it has ended, as from a wrapper that also logs it. */
+const LAST_WORDS_MS = 1_000;
 
 /** Whether the signal reached the group: a helper and everything it started. */
 function signalGroup(child: ChildProcess, signal: NodeJS.Signals | 0): boolean {
@@ -184,7 +186,7 @@ export function startHelper(call: HelperCall): Helper {
     });
     child.on('error', (error) => settle({ how: 'not started', error }));
     // What it left in the background belongs to nobody, and can hold its output open.
-    child.on('exit', stop);
+    child.on('exit', () => setTimeout(stop, LAST_WORDS_MS).unref());
     child.on('close', (code) => settle({ how: 'exit', code, out, err }));
     // A helper that ends before it has read everything says why with its exit code.
     child.stdin.on('error', () => {});

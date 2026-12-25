@@ -269,6 +269,16 @@ describe('built-in backend invocations', () => {
     });
   });
 
+  it('waits for the output that comes a little after the program, as through a log', async () => {
+    const script =
+      '#!/bin/sh\n(while kill -0 "$$"; do /bin/sleep 0.05; done 2>/dev/null; printf " and all") &\nprintf some\n';
+    await withCodex(script, async (root) => {
+      await expect(codexIn(root)?.generate(request)).resolves.toMatchObject({
+        output: 'some and all',
+      });
+    });
+  });
+
   it('asks a helper to end, and takes no letter apart that comes in two pieces', async () => {
     const script =
       '#!/bin/sh\ntrap \'printf "\\254"; exit 0\' TERM\nprintf "\\342\\202"\n: > "ready.$$"\nwhile :; do /bin/sleep 0.05; done\n';
