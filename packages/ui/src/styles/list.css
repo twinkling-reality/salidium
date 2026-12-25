@@ -9,7 +9,7 @@
   padding: 0 10px;
   border: 0;
   border-radius: 6px;
-  box-shadow: inset 0 0 0 1px var(--sp-edge);
+  box-shadow: inset 0 0 0 1px var(--sp-stop);
   background: var(--sp-page);
   color: inherit;
   font-size: 14px;
@@ -64,7 +64,7 @@
 }
 
 .sp-row > a[aria-current] {
-  box-shadow: inset 0 0 0 1px var(--sp-edge);
+  box-shadow: inset 0 0 0 1px var(--sp-stop);
 }
 
 .sp-meta b,
