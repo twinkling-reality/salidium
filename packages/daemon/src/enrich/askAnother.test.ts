@@ -19,7 +19,6 @@ import type { Heard, SessionPage, StoredEvent } from '@salidium/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   type AskHands,
-  type AskOrder,
   askArguments,
   askEnvironment,
   askQuestion,
@@ -117,25 +116,26 @@ const event = (kind: string, more: object) =>
     ...more,
   }) as StoredEvent;
 
-const order = (more: Partial<AskOrder> = {}): AskOrder => ({
-  session: { id: 's1', provider: 'claude-code', folder, recorded: true },
-  page: {
+const SESSION = () => ({ id: 's1', provider: 'claude-code', folder, recorded: true });
+const page = (id = 's1', turnId = 't1') =>
+  ({
+    id,
     cwd: folder,
-    ask: { can: 'start' },
-    turns: [{ id: 't1', n: 1, added: [], later: [] }],
-  } as unknown as SessionPage,
-  changedFiles: [],
-  ...more,
-});
+    ask: { can: 'copy', file: '/the/original.jsonl' },
+    turns: [{ id: turnId, n: 1, added: [], later: [] }],
+  }) as unknown as SessionPage;
+const kept = () => readdirSync(join(root, 'home', '.salidium', 'asked'));
 
 /** Asks once and gives what the page of the session says then. */
-async function ask(mode: string, more: Partial<AskOrder> = {}) {
+async function ask(mode: string) {
   hands.computer.environment.STAND_IN = mode;
   const asker = createAsker(hands);
-  expect(asker.start(order(more))).toBeUndefined();
-  expect(asker.state('s1', 't1').state).toBe('looking');
-  await vi.waitFor(() => expect(asker.busy()).toBe(false), 20_000);
-  return asker.state('s1', 't1');
+  expect(await asker.start('s1')).toBeUndefined();
+  expect(asker.ask(page()).state).toBe('looking');
+  await vi.waitFor(() => expect(asker.ask(page()).state).not.toBe('looking'), 20_000);
+  const { file, since, ...shown } = asker.ask(page());
+  expect(file).toBe('/the/original.jsonl');
+  return shown;
 }
 const answer = () => hands.answers[0]?.[2];
 
@@ -159,6 +159,9 @@ beforeEach(() => {
       environment: { PATH: join(root, 'bin'), NOTES: join(root, 'notes') },
       platform: 'darwin',
     },
+    localOnly: () => false,
+    session: (id) => ({ ...SESSION(), id }),
+    material: (id) => ({ page: page(id), changedFiles: [] }),
     markHelper: (id) => helpers.push(id),
     events: () => [
       event('turn.started', { seq: 4, prompt: 'Rename all keys' }),
@@ -226,7 +229,7 @@ describe('asking', () => {
       expect(notes()).toEqual([]);
       hands.helpers.push(id);
     };
-    expect(await ask('answers')).toEqual({});
+    expect(await ask('answers')).toEqual({ can: 'start' });
     const call = noted('call');
     const own = call.args[call.args.indexOf('--add-dir') + 1];
     expect(call.args).toEqual(askArguments(hands.helpers[0] ?? '', own));
@@ -240,7 +243,7 @@ describe('asking', () => {
     expect(call.conversation).toBe(
       '[1] 01:02:03 person says\nRename all keys\n\n[2] 01:02:03 agent says\nDone.\n',
     );
-    expect(call.input).toBe(askQuestion(order().page, join(own, 'conversation.txt'), []));
+    expect(call.input).toBe(askQuestion(page(), join(own, 'conversation.txt'), []));
     expect(hands.answers).toEqual([
       [
         's1',
@@ -256,7 +259,7 @@ describe('asking', () => {
       ],
     ]);
     expect(hands.changed).toHaveBeenCalledTimes(2);
-    expect(readdirSync(join(root, 'home', '.salidium', 'asked'))).toEqual([]);
+    expect(kept()).toEqual([]);
   });
 
   it.each([
@@ -270,10 +273,10 @@ describe('asking', () => {
     ['tooMuch', 'too-long'],
     ['longAnswer', 'too-long'],
   ])('keeps nothing of a program that ends with %s', async (mode, failed) => {
-    expect(await ask(mode)).toEqual({ state: 'failed', failed });
+    expect(await ask(mode)).toEqual({ can: 'start', state: 'failed', failed });
     expect(hands.answers).toEqual([]);
     expect(hands.warned).toEqual([]);
-    expect(readdirSync(join(root, 'home', '.salidium', 'asked'))).toEqual([]);
+    expect(kept()).toEqual([]);
   });
 
   it('shows hidden signs in the answer and takes secrets out of it', async () => {
@@ -286,15 +289,21 @@ describe('asking', () => {
   });
 
   it('remembers a program that does not know the lock, until there is another version', async () => {
-    expect(await ask('oldVersion')).toEqual({ state: 'failed', failed: 'ended' });
+    expect(await ask('oldVersion')).toEqual({
+      can: 'copy',
+      because: 'no-lock',
+      state: 'failed',
+      failed: 'ended',
+    });
     const asker = createAsker(hands);
-    expect(asker.start(order())).toBe('no-lock');
+    expect(asker.ask(page())).toMatchObject({ can: 'copy', because: 'no-lock' });
+    expect(await asker.start('s1')).toBe('no-lock');
     appendFileSync(join(root, 'bin', 'claude'), '\n// A later version.\n');
-    expect(notOffered(order().session, hands.computer)).toBeUndefined();
+    expect(notOffered(SESSION(), hands.computer)).toBeUndefined();
   });
 
   it('ends what the program left running, also what does not react', async () => {
-    expect(await ask('children')).toEqual({});
+    expect(await ask('children')).toEqual({ can: 'start' });
     expect(answer()?.text).toBe('I found nothing missing from what you asked for.');
     const children: number[] = noted('children');
     expect(children).toHaveLength(2);
@@ -303,58 +312,95 @@ describe('asking', () => {
 
   it('gives up after its time', async () => {
     hands.timeoutMs = 1;
-    expect(await ask('slow')).toEqual({ state: 'failed', failed: 'time' });
+    expect(await ask('slow')).toEqual({ can: 'start', state: 'failed', failed: 'time' });
   });
 
   it.each(['slow', 'deaf'])('ends a %s program when the person presses Stop', async (mode) => {
     hands.computer.environment.STAND_IN = mode;
     const asker = createAsker(hands);
-    asker.start(order());
+    await asker.start('s1');
     await waits();
     await asker.stop('s1');
     expect(notes().map(([what]) => what)).toContain('term');
     expect(runs(noted('call').pid)).toBe(false);
-    expect(asker.state('s1', 't1')).toEqual({ state: 'failed', failed: 'stopped' });
-    expect(asker.state('s1', 'a later request')).toEqual({});
-    expect(readdirSync(join(root, 'home', '.salidium', 'asked'))).toEqual([]);
+    expect(asker.ask(page())).toMatchObject({ can: 'start', state: 'failed', failed: 'stopped' });
+    expect(asker.ask(page('s1', 'a later request')).state).toBeUndefined();
+    expect(kept()).toEqual([]);
   });
 
-  it('answers one question at a time, for all sessions', async () => {
+  it('answers one question at a time, and tells every page that waited for the place', async () => {
     hands.computer.environment.STAND_IN = 'slow';
     const asker = createAsker(hands);
-    expect(asker.start(order())).toBeUndefined();
-    const other = order({ session: { ...order().session, id: 's2' } });
-    expect(asker.start(order())).toBe('busy');
-    expect(asker.start(other)).toBe('busy');
-    expect(asker.state('s2', 't1')).toEqual({});
+    expect(await Promise.all([asker.start('s1'), asker.start('s1'), asker.start('s2')])).toEqual([
+      undefined,
+      'busy',
+      'busy',
+    ]);
+    expect(asker.ask(page('s2'))).toMatchObject({ can: 'start', because: 'busy' });
     await waits();
     await asker.stop('s2');
-    expect(asker.busy()).toBe(true);
+    expect(asker.ask(page()).state).toBe('looking');
+    expect(hands.changed).toHaveBeenCalledTimes(1);
     await asker.stop('s1');
+    expect(vi.mocked(hands.changed).mock.calls).toEqual([['s1'], ['s1'], ['s2']]);
+    expect(asker.ask(page('s2')).because).toBeUndefined();
     expect(hands.helpers).toHaveLength(1);
-    expect(asker.start(other)).toBeUndefined();
+    expect(await asker.start('s2')).toBeUndefined();
     await asker.close();
   });
 
   it.each(['drop', 'close'] as const)('says and keeps nothing after %s', async (how) => {
     hands.computer.environment.STAND_IN = 'slow';
     const asker = createAsker(hands);
-    asker.start(order());
+    await asker.start('s1');
     await waits();
     await asker[how]('s1');
     expect(runs(noted('call').pid)).toBe(false);
-    expect(asker.busy()).toBe(false);
-    expect(asker.state('s1', 't1')).toEqual({});
+    expect(asker.ask(page())).toEqual({ can: 'start', file: '/the/original.jsonl' });
     expect(hands.changed).toHaveBeenCalledTimes(1);
     expect(hands.answers).toEqual([]);
-    expect(readdirSync(join(root, 'home', '.salidium', 'asked'))).toEqual([]);
+    expect(kept()).toEqual([]);
+  });
+
+  it('starts nothing for a request that is answered, stopped at once, gone or not readable', async () => {
+    const asker = createAsker(hands);
+    const { material } = hands;
+    hands.material = () => {
+      const answered = page();
+      Object.assign(answered.turns[0] ?? {}, { heard: { text: 'Fine' } });
+      return { page: answered, changedFiles: [] };
+    };
+    expect(await asker.start('s1')).toBeUndefined();
+    hands.material = material;
+    const started = asker.start('s1');
+    await asker.stop('s1');
+    expect(await started).toBeUndefined();
+    hands.material = () => Promise.reject(new TypeError('/a/path'));
+    expect(await asker.start('s1')).toBe('no-file');
+    expect(hands.warned).toEqual(['a session could not be read for another agent: TypeError']);
+    hands.session = () => undefined;
+    expect(await asker.start('s1')).toBe('no-file');
+    expect(asker.ask(page())).toEqual({ can: 'none' });
+    expect(notes()).toEqual([]);
+  });
+
+  it('says what the page cannot offer, and leaves a page without an answer alone', () => {
+    hands.localOnly = () => true;
+    const asker = createAsker(hands);
+    expect(asker.ask(page())).toEqual({
+      can: 'copy',
+      because: 'local-only',
+      file: '/the/original.jsonl',
+    });
+    expect(asker.ask({ ...page(), ask: { can: 'none' } })).toEqual({ can: 'none' });
+    expect(asker.ask({ ...page(), turns: [] })).toEqual({ can: 'none' });
   });
 
   it('starts nothing when the helper could not be written down', async () => {
     hands.markHelper = () => {
       throw Object.assign(new Error('/a/path is full'), { code: 'SQLITE_FULL' });
     };
-    expect(await ask('answers')).toEqual({ state: 'failed', failed: 'ended' });
+    expect(await ask('answers')).toEqual({ can: 'start', state: 'failed', failed: 'ended' });
     expect(notes()).toEqual([]);
     expect(hands.warned).toEqual(['another agent could not be asked: SQLITE_FULL']);
   });
@@ -364,10 +410,12 @@ describe('asking', () => {
     writeFileSync(
       script,
       `import { createAsker } from ${JSON.stringify(new URL('./askAnother.ts', import.meta.url).href)};
-      const given = ${JSON.stringify({ computer: hands.computer, order: order() })};
+      const given = ${JSON.stringify({ computer: hands.computer, session: SESSION(), page: page() })};
       given.computer.environment.STAND_IN = 'slow';
       const none = () => {};
-      createAsker({ computer: given.computer, markHelper: none, events: () => [], answered: none, changed: none }).start(given.order);`,
+      await createAsker({ computer: given.computer, localOnly: () => false, session: () => given.session,
+        material: () => ({ page: given.page, changedFiles: [] }), markHelper: none, events: () => [],
+        answered: none, changed: none }).start('s1');`,
     );
     const daemon = spawn(process.execPath, ['--conditions=development', script], {
       stdio: 'inherit',
@@ -380,16 +428,14 @@ describe('asking', () => {
     await ended;
     emptyAsked(hands.computer.home);
     expect(existsSync(asked)).toBe(false);
-    const next = createAsker(hands);
-    expect(next.busy()).toBe(false);
-    expect(next.state('s1', 't1')).toEqual({});
+    expect(createAsker(hands).ask(page())).toEqual({ can: 'start', file: '/the/original.jsonl' });
     emptyAsked(hands.computer.home);
   });
 });
 
 describe('when it is not offered', () => {
   const reason = (session: object = {}, asked = {}, computer = {}) =>
-    notOffered({ ...order().session, ...session }, { ...hands.computer, ...computer }, asked);
+    notOffered({ ...SESSION(), ...session }, { ...hands.computer, ...computer }, asked);
 
   it('names the reason', () => {
     expect(reason()).toBeUndefined();
@@ -502,14 +548,13 @@ describe('the files that it cannot see', () => {
   });
 
   it('names forty at most behind the question, each in one line', () => {
-    const page = order().page;
-    const plain = askQuestion(page, '/own/conversation.txt', []);
+    const plain = askQuestion(page(), '/own/conversation.txt', []);
     expect(plain).toMatch(/^An AI agent worked for me in the folder .* and change nothing\.$/s);
     expect(plain).toContain(
       'The whole conversation is in /own/conversation.txt, its last message is the report.',
     );
     const names = ['a\nb', ...Array.from({ length: 41 }, (_, i) => `f${i}`)];
-    const line = askQuestion(page, '/own/conversation.txt', names).slice(plain.length);
+    const line = askQuestion(page(), '/own/conversation.txt', names).slice(plain.length);
     expect(line).toMatch(
       /^\n\nThe agent also changed files that you cannot open or find here: "a ⏎ b", "f0", .*"f38" and 2 more\. Do not report them as missing\.$/,
     );

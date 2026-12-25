@@ -311,17 +311,31 @@ export function emptyAsked(home: string): void {
   rmSync(askedFolder(home), { recursive: true, force: true });
 }
 
-/** What the asker needs from the store, the registry and the routes. */
+/** What a question is made of, gathered when it begins. */
+export interface AskMaterial {
+  page: SessionPage;
+  /** All requests with their whole words, when the page holds only the newest. */
+  turns?: readonly PageTurn[];
+  /** Every file that the session changed, as a full path or from the folder on. */
+  changedFiles: readonly string[];
+}
+
+/** What it needs from the store, the registry and the settings. */
 export interface AskHands {
   computer: Computer;
+  /** Whether the person lets only local models look at their work. */
+  localOnly(): boolean;
+  /** Undefined when there is no such session any more. */
+  session(sessionId: string): AskedSession | undefined;
+  material(sessionId: string): AskMaterial | Promise<AskMaterial>;
+  /** Every stored event of a session, in the order in which they came in. */
+  events(sessionId: string): Iterable<StoredEvent>;
+  recordOf?: RecordOf;
   /**
    * Writes down that this session id belongs to a helper, so that its session is refused at intake.
    * It must be on disk when this returns: the program starts right after it.
    */
   markHelper(helperId: string): void;
-  /** Every stored event of a session, in the order in which they came in. */
-  events(sessionId: string): Iterable<StoredEvent>;
-  recordOf?: RecordOf;
   /** Keeps the answer beside its request. Never called for a session that was given up. */
   answered(sessionId: string, turnId: string, heard: Heard): void;
   /** The page of this session says something else now. */
@@ -331,25 +345,19 @@ export interface AskHands {
   timeoutMs?: number;
 }
 
-export interface AskOrder {
-  session: AskedSession;
-  page: SessionPage;
-  /** All requests with their whole words, when the page holds only the newest. */
-  turns?: readonly PageTurn[];
-  /** Every file that the session changed, as a full path or from the folder on. */
-  changedFiles: readonly string[];
-  paired?: boolean;
-  localOnly?: boolean;
-}
+/** What the page says about the press. */
+export type AskShown = Omit<Ask, 'because' | 'failed'> & {
+  because?: NotOffered;
+  failed?: AskFailure;
+};
 
+/** What stands behind "Ask another agent". */
 export interface Asker {
-  /** Starts at once and answers later through its hands. Else the reason why it did not start. */
-  start(order: AskOrder): NotOffered | undefined;
-  /** Whether a question is being answered, for any session. */
-  busy(): boolean;
-  /** What the page of a session says about its last request. */
-  state(sessionId: string, turnId: string): Pick<Ask, 'state' | 'since'> & { failed?: AskFailure };
-  /** The person pressed Stop. */
+  /** Whether it can be asked about the last request of this page, or why not, and what goes on. */
+  ask(page: SessionPage): AskShown;
+  /** Begins, or says why not. The answer comes later, through the hands. */
+  start(sessionId: string): Promise<NotOffered | undefined>;
+  /** The person pressed Stop. It is over when the program and its folder are gone. */
   stop(sessionId: string): Promise<void>;
   /** The session is deleted: its question ends, and nothing of it is kept. */
   drop(sessionId: string): Promise<void>;
@@ -359,34 +367,42 @@ export interface Asker {
 
 interface Run {
   sessionId: string;
-  turnId: string;
   since: string;
-  /** Set when nobody waits for it any more. */
-  given?: 'up';
+  /** Nobody waits for it any more, so nothing is kept or told. */
+  givenUp?: true;
   halt: AbortController;
   done: Promise<void>;
 }
 
 export function createAsker(hands: AskHands): Asker {
   const { computer } = hands;
-  const failures = new Map<string, { turnId: string; failed: AskFailure }>();
+  const failures = new Map<string, { turnId: string; since: string; failed: AskFailure }>();
+  /** Sessions whose page says that another question is being answered. */
+  const waiting = new Set<string>();
   let current: Run | undefined;
 
-  async function look(order: AskOrder, folder: string, turnId: string, signal: AbortSignal) {
+  const reasonFor = (session: AskedSession) =>
+    notOffered(session, computer, { localOnly: hands.localOnly() });
+  const warn = (what: string, error: unknown) =>
+    hands.warn?.(`${what}: ${(error as NodeJS.ErrnoException).code ?? (error as Error).name}`);
+
+  async function look(
+    sessionId: string,
+    folder: string,
+    { page, turns = page.turns, changedFiles }: AskMaterial,
+    turnId: string,
+    signal: AbortSignal,
+  ): Promise<AskFailure | undefined> {
     const from = performance.now();
     const own = join(askedFolder(computer.home), randomUUID());
     try {
-      const { text, seq } = await conversationText(
-        hands.events(order.session.id),
-        hands.recordOf,
-        signal,
-      );
+      const { text, seq } = await conversationText(hands.events(sessionId), hands.recordOf, signal);
       signal.throwIfAborted();
       mkdirSync(own, { recursive: true, mode: 0o700 });
       const file = join(own, 'conversation.txt');
       writeFileSync(file, text, { mode: 0o600 });
       const command = askProgram(computer.environment, folder);
-      if (!command) return { failed: 'ended' } as const;
+      if (!command) return 'ended';
       const mark = fileMark(command);
       const helperId = randomUUID();
       hands.markHelper(helperId);
@@ -395,7 +411,7 @@ export function createAsker(hands: AskHands): Asker {
         args: askArguments(helperId, own),
         cwd: folder,
         environment: askEnvironment(computer.environment, folder),
-        input: askQuestion(order.page, file, unseenFiles(folder, order.changedFiles), order.turns),
+        input: askQuestion(page, file, unseenFiles(folder, changedFiles), turns),
         timeoutMs: hands.timeoutMs ?? ASK_TIMEOUT_MS,
         maxOutputBytes: MAX_REPORT_BYTES,
         signal,
@@ -404,10 +420,10 @@ export function createAsker(hands: AskHands): Asker {
       await helper.gone;
       if ('failed' in reading) {
         if (reading.noLock) withoutLock.add(mark);
-        return reading;
+        return reading.failed;
       }
       signal.throwIfAborted();
-      hands.answered(order.session.id, turnId, {
+      hands.answered(sessionId, turnId, {
         at: new Date().toISOString(),
         seq,
         seconds: Math.max(1, Math.round((performance.now() - from) / 1000)),
@@ -420,67 +436,97 @@ export function createAsker(hands: AskHands): Asker {
     }
   }
 
-  async function run(order: AskOrder, folder: string, mine: Run): Promise<void> {
-    const { sessionId, turnId, halt } = mine;
-    let failed: AskFailure | undefined;
-    try {
-      failed = (await look(order, folder, turnId, halt.signal))?.failed;
-    } catch (error) {
-      failed = halt.signal.aborted ? 'stopped' : 'ended';
-      if (failed === 'ended')
-        hands.warn?.(
-          `another agent could not be asked: ${(error as NodeJS.ErrnoException).code ?? (error as Error).name}`,
-        );
-    }
+  /** The place is free again. Every page that waited for it is told. */
+  function free(mine: Run): void {
     current = undefined;
-    if (mine.given) return;
-    if (failed) failures.set(sessionId, { turnId, failed });
-    hands.changed(sessionId);
+    const told = [...waiting];
+    waiting.clear();
+    for (const sessionId of mine.givenUp ? told : [mine.sessionId, ...told])
+      hands.changed(sessionId);
   }
 
-  const end = async (which: Run | undefined, given?: 'up') => {
+  async function run(mine: Run, folder: string, material: AskMaterial, turnId: string) {
+    const { sessionId, since, halt } = mine;
+    let failed: AskFailure | undefined;
+    try {
+      failed = await look(sessionId, folder, material, turnId, halt.signal);
+    } catch (error) {
+      failed = halt.signal.aborted ? 'stopped' : 'ended';
+      if (failed === 'ended') warn('another agent could not be asked', error);
+    }
+    if (failed && !mine.givenUp) failures.set(sessionId, { turnId, since, failed });
+    free(mine);
+  }
+
+  async function begin(mine: Run, session: AskedSession): Promise<NotOffered | undefined> {
+    let material: AskMaterial;
+    try {
+      material = await hands.material(mine.sessionId);
+    } catch (error) {
+      warn('a session could not be read for another agent', error);
+      free(mine);
+      return 'no-file';
+    }
+    const turn = (material.turns ?? material.page.turns).at(-1);
+    // One that is answered already has its answer on the page.
+    if (mine.halt.signal.aborted || !turn || turn.heard || !session.folder) {
+      free(mine);
+      return turn ? undefined : 'no-file';
+    }
+    failures.delete(mine.sessionId);
+    mine.done = run(mine, realPath(session.folder), material, turn.id).catch((error) =>
+      warn('the end of a question to another agent was not told', error),
+    );
+    hands.changed(mine.sessionId);
+    return undefined;
+  }
+
+  async function end(which: Run | undefined, givenUp?: true): Promise<void> {
     if (!which) return;
-    which.given ??= given;
+    which.givenUp ??= givenUp;
     which.halt.abort();
     await which.done;
-  };
+  }
   const of = (sessionId: string) => (current?.sessionId === sessionId ? current : undefined);
 
   return {
-    start(order) {
+    ask({ id, turns, ask: { can, file } }) {
+      const session = hands.session(id);
+      const turn = turns.at(-1);
+      if (can === 'none' || !session || !turn) return { can: 'none' };
+      const looking = of(id);
+      if (looking) return { can: 'start', file, state: 'looking', since: looking.since };
+      const failure = failures.get(id);
+      const shown =
+        failure?.turnId === turn.id
+          ? { file, state: 'failed' as const, since: failure.since, failed: failure.failed }
+          : { file };
+      const because = reasonFor(session);
+      if (because) return { can: 'copy', because, ...shown };
+      if (!current) return { can: 'start', ...shown };
+      waiting.add(id);
+      return { can: 'start', because: 'busy', ...shown };
+    },
+    async start(sessionId) {
       if (current) return 'busy';
-      const { session, page, paired, localOnly } = order;
-      const reason = notOffered(session, computer, { paired, localOnly });
-      const turnId = (order.turns ?? page.turns).at(-1)?.id;
-      if (reason) return reason;
-      if (!session.folder || !turnId) return 'no-file';
-      failures.delete(session.id);
+      const session = hands.session(sessionId);
+      const reason = session ? reasonFor(session) : 'no-file';
+      if (!session || reason) return reason;
       const mine: Run = {
-        sessionId: session.id,
-        turnId,
+        sessionId,
         since: new Date().toISOString(),
         halt: new AbortController(),
         done: Promise.resolve(),
       };
       current = mine;
-      mine.done = run(order, realPath(session.folder), mine).catch(() =>
-        hands.warn?.('the end of a question to another agent was not told'),
-      );
-      hands.changed(session.id);
-      return undefined;
-    },
-    busy: () => current !== undefined,
-    state(sessionId, turnId) {
-      const looking = of(sessionId);
-      if (looking) return { state: 'looking', since: looking.since };
-      const failure = failures.get(sessionId);
-      return failure?.turnId === turnId ? { state: 'failed', failed: failure.failed } : {};
+      return begin(mine, session);
     },
     stop: (sessionId) => end(of(sessionId)),
     async drop(sessionId) {
       failures.delete(sessionId);
-      await end(of(sessionId), 'up');
+      waiting.delete(sessionId);
+      await end(of(sessionId), true);
     },
-    close: () => end(current, 'up'),
+    close: () => end(current, true),
   };
 }
