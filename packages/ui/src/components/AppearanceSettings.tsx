@@ -579,7 +579,7 @@ export function AppearanceSettings() {
             </span>
             <span className="appearance-contrast-sub">
               {singleKeys
-                ? 'Keys such as H, F and 1 to 4 act on their own.'
+                ? 'Keys such as J, K and E act on their own.'
                 : 'Only shortcuts with Cmd or Ctrl act.'}
             </span>
           </div>

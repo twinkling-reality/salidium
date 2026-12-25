@@ -1,11 +1,11 @@
-import { projectSession } from '@salidium/core';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { type SettingsTab, useAppStore } from '../store/appStore.ts';
 import { AppearanceSettings } from './AppearanceSettings.tsx';
 import { IngestStorageContent } from './IngestStorage.tsx';
 import { ExplanationSettings } from './Settings.tsx';
 import { SheetPresence } from './SheetSurface.tsx';
 import { StudioSheet, type StudioSheetTab } from './StudioSheet.tsx';
+import { useOpenPage } from './session/openPage.ts';
 
 /**
  * The one sheet of Settings, with Appearance, Models, and Ingest & Storage. It stands beside every
@@ -23,19 +23,11 @@ function OpenSettingsSheet() {
   const closeSettings = useAppStore((s) => s.closeSettings);
   const authRealm = useAppStore((s) => s.authRealm);
   const rawOpen = useAppStore((s) => s.rawOpen);
-  const liveSession = useAppStore((s) => (s.selectedId ? s.live[s.selectedId] : undefined));
+  const page = useOpenPage((s) => s.page);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
 
   const isCompanion = authRealm === 'companion-readonly';
   const activeTab: SettingsTab = isCompanion ? 'appearance' : settingsTab;
-
-  const liveState = liveSession?.state;
-  const liveRevision = liveSession?.revision ?? 0;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: liveState is mutated in place by the reducer, so revision tracks updates.
-  const activeView = useMemo(
-    () => (liveState ? projectSession(liveState, Date.now()) : undefined),
-    [liveState, liveRevision],
-  );
 
   // Focus close control when Storage opens to keep keyboard navigation predictable for E2E & a11y.
   useEffect(() => {
@@ -101,10 +93,10 @@ function OpenSettingsSheet() {
       {activeTab === 'models' && (
         <div className="models-usage-body scroll-fade">
           <ExplanationSettings
-            provider={liveState?.provider}
-            workModel={activeView?.strip.model}
-            sessionUsage={activeView?.usage}
-            generatedModel={activeView?.explained?.model}
+            provider={page?.program}
+            workModel={page?.model}
+            sessionUsage={page?.usage}
+            generatedModel={page?.written.model}
           />
         </div>
       )}

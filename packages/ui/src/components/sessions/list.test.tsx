@@ -13,7 +13,7 @@ import { ApiClient } from '../../api/client.ts';
 import { useAppStore } from '../../store/appStore.ts';
 import { sortIds } from '../../store/sessionStoreHelpers.ts';
 import { mountWithMiniDom } from '../../testing/miniDom.ts';
-import { next } from '../Pages.tsx';
+import { Pages } from '../Pages.tsx';
 import { say } from '../session/parts.tsx';
 import { followLines, useList } from './useSessions.ts';
 
@@ -113,7 +113,7 @@ async function open(
   );
   useAppStore.setState({ api: new ApiClient('key') });
   await close?.();
-  const page = await mountWithMiniDom(<next.Page hash="#/next" now={now} replace={() => {}} />);
+  const page = await mountWithMiniDom(<Pages hash="#/" now={now} replace={() => {}} />);
   close = page.unmount;
   const until = async (isSo: () => boolean) => {
     const end = Date.now() + 4_000;

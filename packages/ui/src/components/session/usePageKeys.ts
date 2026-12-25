@@ -50,6 +50,8 @@ export function usePageKeys(
         j: () => step(1),
         k: () => step(-1),
         l: list,
+        // Its name until 0.10. It stands in no list of keys.
+        '[': list,
         e: putAway,
         a: () => openAll(main.current),
         '/': find,
