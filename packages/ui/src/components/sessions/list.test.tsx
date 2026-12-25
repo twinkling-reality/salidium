@@ -1,0 +1,571 @@
+import { ROW_GROUPS, rowGroup } from '@salidium/core/facts';
+import {
+  EXAMPLE_NOW,
+  exampleFound,
+  examplePages,
+  exampleSummary,
+  unreadableSummary,
+} from '@salidium/core/testing/examplePages';
+import type { Found, SessionLines, SessionSummary, StreamMessage } from '@salidium/protocol';
+import { act } from 'react';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { ApiClient } from '../../api/client.ts';
+import { useAppStore } from '../../store/appStore.ts';
+import { sortIds } from '../../store/sessionStoreHelpers.ts';
+import { mountWithMiniDom } from '../../testing/miniDom.ts';
+import { next } from '../session/Next.tsx';
+import { say } from '../session/parts.tsx';
+import { followLines, useList } from './useSessions.ts';
+
+vi.mock('../../store/sessionStoreHelpers.ts', async (load) => {
+  const real = await load<typeof import('../../store/sessionStoreHelpers.ts')>();
+  return { ...real, sortIds: vi.fn(real.sortIds) };
+});
+
+const NOW = Date.parse(EXAMPLE_NOW);
+/** Some examples are the same session at another moment. */
+const all = [...new Map(Object.values(examplePages).map((one) => [one.page.id, one])).values()];
+const summaries = all.map(exampleSummary);
+const { passed, failed, atWork, blank } = examplePages;
+
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"' };
+const textOf = (html: string) =>
+  html.replace(/<[^>]*>/g, '').replace(/&(amp|lt|gt|quot);/g, (_, name) => ENTITIES[name] ?? '');
+
+let close: (() => Promise<void>) | undefined;
+
+/** The new list in front of a daemon that a test plays. */
+async function open(
+  sessions: readonly SessionSummary[],
+  {
+    total,
+    waiting = 0,
+    now = NOW,
+    find,
+  }: {
+    total?: number;
+    waiting?: number;
+    now?: number;
+    find?: (word: string, after: string | null) => Found | undefined;
+  } = {},
+) {
+  const held = new Map(sessions.map((one) => [one.id, one]));
+  const daemon = {
+    waiting,
+    total,
+    version: 1,
+    /** What was asked, without the address of the machine. */
+    asked: [] as string[],
+    /** Answers to Archive and Restore. */
+    putAway: 204,
+    changed: [...held.keys()],
+    tell(...messages: StreamMessage[]) {
+      for (const one of messages) stream?.enqueue(new TextEncoder().encode(line(one)));
+    },
+    change(session: SessionSummary) {
+      held.set(session.id, session);
+      this.tell({ type: 'session', summary: session });
+    },
+    remove(id: string) {
+      held.delete(id);
+      this.tell({ type: 'sessionRemoved', id });
+    },
+    /** The connection breaks. The browser comes back by itself. */
+    drop: () => stream?.close(),
+  };
+  const line = (one: StreamMessage) => `data: ${JSON.stringify(one)}\n\n`;
+  let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit = {}) => {
+    const { pathname, searchParams } = new URL(path, 'http://daemon.test');
+    if (pathname === '/api/stream') {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          stream = controller;
+        },
+      });
+      return new Response(body);
+    }
+    daemon.asked.push(`${init.method} ${path.replace('/api/sessions/', '')}`);
+    if (pathname === '/api/sessions/rows') {
+      const isFirst = searchParams.get('have') === null;
+      const lines: SessionLines = {
+        version: String(daemon.version),
+        total: daemon.total ?? held.size,
+        waiting: daemon.waiting,
+        ids: [...held.keys()],
+        sessions: [...held.values()].filter(({ id }) => isFirst || daemon.changed.includes(id)),
+      };
+      return Response.json(lines);
+    }
+    if (pathname === '/api/sessions/find') {
+      const found = find?.(searchParams.get('q') ?? '', searchParams.get('after'));
+      return found ? Response.json(found) : new Response(null, { status: 500 });
+    }
+    if (pathname.endsWith('/put-away')) return new Response(null, { status: daemon.putAway });
+    return new Response(null, { status: 404 });
+  });
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  useAppStore.setState({ api: new ApiClient('key') });
+  await close?.();
+  const page = await mountWithMiniDom(<next.Page hash="#/next" now={now} />);
+  close = page.unmount;
+  const until = async (isSo: () => boolean) => {
+    const end = Date.now() + 4_000;
+    while (!isSo()) {
+      if (Date.now() > end) throw new Error(`it did not come to that: ${isSo}`);
+      await act(() => new Promise<void>((done) => setTimeout(done, 5)));
+    }
+  };
+  await until(() => useAppStore.getState().sessionsLoaded);
+  return { ...page, daemon, until };
+}
+
+// The small document finds no rows, so nothing here speaks of their places. A real browser does.
+beforeAll(async () => {
+  const page = await mountWithMiniDom(<i />);
+  Object.assign(Object.getPrototypeOf(document.body), { querySelectorAll: () => [] });
+  await page.unmount();
+  vi.unstubAllGlobals();
+});
+
+afterEach(async () => {
+  await close?.();
+  close = undefined;
+  vi.unstubAllGlobals();
+  useAppStore.setState({
+    api: undefined,
+    authRealm: 'owner',
+    sessions: {},
+    sessionOrder: [],
+    sessionsLoaded: false,
+    daemonError: undefined,
+  });
+  vi.mocked(sortIds).mockClear();
+});
+
+/** The titles on the page with the sessions under each, as they stand there. */
+function groupsOf(html: string): Array<[title: string, ids: string[]]> {
+  return html
+    .split(/<section class="sp-group"[^>]*>/)
+    .slice(1)
+    .map((part) => [
+      textOf(/<h2>(.*?)<\/h2>/.exec(part)?.[1] ?? ''),
+      Array.from(part.matchAll(/data-session="([^"]+)"/g), ([, id]) => id ?? ''),
+    ]);
+}
+const rowIn = (html: string, id: string) =>
+  html.split('<li class="sp-row').find((part) => part.includes(`data-session="${id}"`)) ?? '';
+const example = (id: string, more: Partial<SessionSummary> = {}): SessionSummary => ({
+  ...exampleSummary(passed),
+  id,
+  ...more,
+});
+
+describe('the list of sessions', () => {
+  it('shows first what needs the person, then the days, then what was archived', async () => {
+    const away = { ...exampleSummary(passed), id: 'away', away: EXAMPLE_NOW };
+    const page = await open([...summaries, away]);
+    const groups = groupsOf(page.html());
+    const expected = new Map<string, string[]>();
+    for (const { page: one, row } of all.filter(({ page }) => !page.away)) {
+      const group = rowGroup(row, one.last, NOW);
+      if (group === 'blank') continue;
+      const title = group === 'day' ? say.day(one.last ?? '') : say.group(group);
+      expected.set(title, [...(expected.get(title) ?? []), one.id]);
+    }
+    const names = ROW_GROUPS.filter((name) => name !== 'day' && name !== 'blank');
+    const titles = names.map((name) => say.group(name)).filter((title) => expected.has(title));
+    expect(groups.map(([title]) => title)).toEqual([
+      ...titles,
+      say.day(EXAMPLE_NOW),
+      ...groups.map(([title]) => title).slice(titles.length + 1, -1),
+      say.group('away'),
+    ]);
+    for (const [title, ids] of groups.slice(0, titles.length))
+      if (ids.length < 10) expect(new Set(ids), title).toEqual(new Set(expected.get(title)));
+    const archived = summaries.filter((one) => one.away).map(({ id }) => id);
+    expect(new Set(groups.at(-1)?.[1])).toEqual(new Set([...archived, 'away']));
+    // The newest stands first in each group.
+    const lastOf = new Map(summaries.map(({ id, lastEventAt }) => [id, lastEventAt ?? '']));
+    for (const [, ids] of groups) {
+      const times = ids.map((id) => lastOf.get(id) ?? '');
+      expect(times).toEqual(times.toSorted().reverse());
+    }
+  });
+
+  it.each(Object.entries(examplePages))(
+    'says of the example %s what its row holds',
+    async (_, one) => {
+      const page = await open([exampleSummary(one)]);
+      useList.setState({ open: ['blank'] });
+      await page.until(() => page.html().includes('data-session'));
+      const html = page.html();
+      const text = textOf(html);
+      const { row } = one;
+      const last = one.page.last ?? '';
+      for (const sentence of [
+        say.changedAfter(row),
+        say.ends(row),
+        say.open(row),
+        say.latest(row),
+        say.needs(row),
+        say.fact(row, last),
+        row.waits || row.questions ? undefined : say.rowEnded(row, last),
+        say.andMore(row.more, 'check'),
+        say.noRequest(row.name ?? row.first),
+        say.clock(last),
+      ])
+        if (sentence) expect(text).toContain(sentence);
+      for (const quoted of row.questions?.list ?? [])
+        expect(text.replaceAll('`', '')).toContain(quoted.slice(0, 40).replaceAll('`', ''));
+      // Red is only what a run printed as failed.
+      const red = Array.from(html.matchAll(/<b class="sp-bad">(.*?)<\/b>/g), ([, word]) => word);
+      const printed = row.run?.counts?.failed || row.run?.end === 'failed';
+      if (!printed) expect(red).toEqual([]);
+      for (const word of red) expect(word).toMatch(/failed$/);
+    },
+  );
+
+  it('names the program only where there are several', async () => {
+    const one = await open([exampleSummary(passed), exampleSummary(failed)]);
+    expect(one.html()).not.toContain('sp-by');
+    const two = await open([
+      exampleSummary(passed),
+      { ...exampleSummary(failed), provider: 'codex' },
+    ]);
+    expect(textOf(two.html())).toContain('Codex');
+  });
+
+  it('keeps a session without a row at its day, with title and time, and says why', async () => {
+    const unread = { ...exampleSummary(passed), id: 'unread', row: undefined, title: 'Older work' };
+    const old = { ...exampleSummary(failed), row: { ...failed.row, v: 0 }, title: 'Made before' };
+    const page = await open([unreadableSummary, unread, old]);
+    const [day] = groupsOf(page.html());
+    expect(day?.[0]).toBe(say.day(unread.lastEventAt ?? ''));
+    for (const [id, title] of [
+      [unreadableSummary.id, unreadableSummary.title],
+      ['unread', 'Older work'],
+      [old.id, 'Made before'],
+    ] as const) {
+      expect(textOf(rowIn(page.html(), id))).toContain(title);
+      expect(rowIn(page.html(), id)).toContain('<time');
+      expect(rowIn(page.html(), id)).toContain('sp-fact');
+    }
+  });
+
+  it('says how many sessions it leaves out, and how many are still being read', async () => {
+    const page = await open(summaries, { total: 5_000, waiting: 12 });
+    const text = textOf(page.html());
+    expect(text).toContain(say.many(5_000, 'session'));
+    expect(text).toContain(say.newest(summaries.length, 5_000));
+    expect(text).toContain(say.reading(12));
+  });
+
+  it('keeps ten rows of a group and three days in sight, and says how many more there are', async () => {
+    const days = Array.from({ length: 60 }, (_, at) =>
+      example(`s${at}`, {
+        lastEventAt: new Date(NOW - (at < 14 ? at : at * 60 * 24) * 60_000).toISOString(),
+      }),
+    );
+    const page = await open(days);
+    const groups = groupsOf(page.html());
+    expect(groups).toHaveLength(3);
+    expect(groups[0]?.[1]).toHaveLength(10);
+    const inSight = groups.slice(1).reduce((n, [, ids]) => n + ids.length, 0);
+    expect(textOf(page.html())).toContain(say.andMore(4, 'session'));
+    expect(textOf(page.html())).toContain(say.andMore(60 - 14 - inSight, 'session'));
+  });
+
+  it('keeps the row on which the person is in sight, and leaves it in a fold that is open', async () => {
+    const page = await open(
+      Array.from({ length: 30 }, (_, at) =>
+        example(`s${at}`, { lastEventAt: new Date(NOW - at * 60_000).toISOString() }),
+      ),
+    );
+    const before = () => page.html().split('<details')[0] ?? '';
+    // Swedish writes a day as the list does.
+    const key = `day:${new Date(NOW).toLocaleDateString('sv')}`;
+    await act(async () => useList.setState({ held: { keyboard: 's20' } }));
+    expect(before()).toContain('data-session="s20"');
+    await act(async () => useList.setState({ open: [key] }));
+    expect(before()).not.toContain('data-session="s10"');
+    expect(page.html()).toContain('data-session="s20"');
+  });
+
+  it('holds no row any more once its list is gone', async () => {
+    const page = await open([example('a')]);
+    await act(async () => useList.setState({ held: { keyboard: 'a' } }));
+    await act(async () => page.daemon.tell({ type: 'sessionRemoved', id: 'a' }));
+    await page.until(() => useAppStore.getState().sessionOrder.length === 0);
+    expect(useList.getState().held).toEqual({});
+  });
+
+  it('folds the sessions without activity into one line', async () => {
+    const page = await open([
+      exampleSummary(passed),
+      exampleSummary(blank),
+      { ...exampleSummary(blank), id: 'blank-2' },
+    ]);
+    expect(page.html()).toContain(`<summary>${say.blank(2)}</summary>`);
+    expect(page.html()).not.toContain('data-session="blank-2"');
+    await act(async () => useList.setState({ open: ['blank'] }));
+    expect(page.html()).toContain('data-session="blank-2"');
+  });
+
+  it('puts the same rows under the names of their projects', async () => {
+    const page = await open([
+      ...summaries,
+      // Another folder with a name that is there already.
+      example('twin', { cwd: '/Users/sam/old/ledger', repoRoot: '/Users/sam/old/ledger' }),
+    ]);
+    const before = groupsOf(page.html()).flatMap(([, ids]) => ids);
+    await act(async () => page.findButtonByText('By project')?.dispatchClick());
+    const groups = groupsOf(page.html());
+    const titles = groups.map(([title]) => title);
+    expect(new Set(titles).size).toBe(titles.length);
+    expect(titles.filter((title) => title.startsWith('ledger '))).toHaveLength(
+      titles.some((title) => title === 'ledger') ? 0 : 2,
+    );
+    for (const { id, repoRoot, cwd } of summaries) {
+      const group = groups.slice(0, -1).find(([, ids]) => ids.includes(id));
+      if (group) expect(group[0].split(' ')[0]).toBe((repoRoot ?? cwd).split('/').at(-1));
+    }
+    // The first project is the one whose session stands first among all.
+    expect(groups[0]?.[1][0]).toBe(before[0]);
+  });
+
+  it('shows how to begin where no session is recorded yet', async () => {
+    const page = await open([]);
+    expect(page.html()).toContain('first-run');
+    await act(async () => page.daemon.change(exampleSummary(passed)));
+    await page.until(() => page.html().includes('data-session'));
+    expect(page.html()).not.toContain('first-run');
+  });
+});
+
+describe('how the list follows the daemon', () => {
+  it('takes in 2,000 sessions with one sorting, and a burst of the stream with one more', async () => {
+    const many = Array.from({ length: 2_000 }, (_, at) =>
+      example(`s${at}`, { lastEventAt: new Date(NOW - at * 60_000).toISOString() }),
+    );
+    const page = await open(many);
+    expect(Object.keys(useAppStore.getState().sessions)).toHaveLength(2_000);
+    expect(sortIds).toHaveBeenCalledTimes(1);
+    const at = new Date(NOW).toISOString();
+    await act(async () => {
+      page.daemon.tell(
+        ...many.slice(-200).map(
+          (one): StreamMessage => ({
+            type: 'session',
+            summary: { ...one, lastEventAt: at },
+          }),
+        ),
+      );
+    });
+    await page.until(() => useAppStore.getState().sessions.s1999?.lastEventAt === at);
+    expect(sortIds).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks at each connection only for what changed, and drops what is gone', async () => {
+    const page = await open(summaries);
+    expect(page.daemon.asked).toEqual(['GET rows']);
+    const { daemon } = page;
+    // While the connection is lost, one session changes and one is deleted.
+    Object.assign(daemon, { version: 2, changed: [passed.page.id] });
+    const later = { ...exampleSummary(passed), row: { ...passed.row, name: 'Another name' } };
+    daemon.change(later);
+    daemon.remove(failed.page.id);
+    await act(async () => daemon.drop());
+    await page.until(() => daemon.asked.length > 1);
+    await page.until(() => textOf(page.html()).includes('Another name'));
+    expect(daemon.asked[1]).toBe('GET rows?have=1');
+    expect(useAppStore.getState().sessions[failed.page.id]).toBeUndefined();
+    expect(Object.keys(useAppStore.getState().sessions)).toHaveLength(summaries.length - 1);
+  });
+
+  it('puts what the stream tells during a question over the answer to it', async () => {
+    let answer: (lines: SessionLines) => void = () => undefined;
+    let tell: (message: StreamMessage) => void = () => undefined;
+    const [gone, changed, later] = ['gone', 'changed', 'later'].map((id) => example(id));
+    if (!gone || !changed || !later) throw new Error('three sessions');
+    const newer = { ...changed, title: 'Its new title' };
+    const stop = followLines({
+      rows: () => new Promise((done) => (answer = done)),
+      stream: (_, onMessage, onStatus) => {
+        tell = onMessage;
+        onStatus('open');
+        return () => undefined;
+      },
+    });
+    // The daemon wrote its answer before these three, and it arrives after them.
+    tell({ type: 'sessionRemoved', id: gone.id });
+    tell({ type: 'session', summary: newer });
+    tell({ type: 'session', summary: later });
+    expect(useAppStore.getState().sessionsLoaded).toBe(false);
+    const sessions = [gone, changed];
+    answer({ version: '1', total: 2, waiting: 0, ids: sessions.map(({ id }) => id), sessions });
+    await vi.waitFor(() => expect(useAppStore.getState().sessionsLoaded).toBe(true));
+    expect(useAppStore.getState().sessions).toEqual({ changed: newer, later });
+    stop();
+  });
+
+  it('asks again while older sessions are still being read', async () => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout'],
+      shouldAdvanceTime: true,
+      advanceTimeDelta: 50,
+    });
+    const page = await open(summaries, { waiting: 3 });
+    page.daemon.waiting = 0;
+    page.daemon.version = 2;
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    await page.until(() => !textOf(page.html()).includes(say.reading(3) ?? ''));
+    expect(page.daemon.asked).toEqual(['GET rows', 'GET rows?have=1']);
+    vi.useRealTimers();
+  });
+
+  it('leaves out old sessions that the stream tells, when it leaves out some already', async () => {
+    const page = await open([exampleSummary(passed), exampleSummary(failed)], { total: 900 });
+    await act(async () => {
+      page.daemon.tell(
+        { type: 'session', summary: example('old', { lastEventAt: '2025-01-01T00:00:00.000Z' }) },
+        { type: 'session', summary: example('new', { lastEventAt: EXAMPLE_NOW }) },
+      );
+    });
+    await page.until(() => 'new' in useAppStore.getState().sessions);
+    expect(useAppStore.getState().sessions.old).toBeUndefined();
+  });
+
+  it('moves a session at work only when its group changes', async () => {
+    const works = (id: string, minutes: number): SessionSummary => ({
+      ...exampleSummary(atWork),
+      id,
+      lastEventAt: new Date(NOW - minutes * 60_000).toISOString(),
+    });
+    const page = await open([works('a', 1), works('b', 2), works('c', 3)]);
+    const orderOf = (name: Parameters<typeof say.group>[0]) =>
+      groupsOf(page.html()).find(([title]) => title === say.group(name))?.[1];
+    expect(orderOf('atWork')).toEqual(['a', 'b', 'c']);
+    await act(async () => page.daemon.change(works('c', 0)));
+    await page.until(() => useAppStore.getState().sessions.c?.lastEventAt === EXAMPLE_NOW);
+    expect(orderOf('atWork')).toEqual(['a', 'b', 'c']);
+    // Under the pointer it stays, too, although it waits for the person now.
+    const waits = { ...works('c', 0), row: examplePages.permission.row };
+    await act(async () => useList.setState({ held: { pointer: 'c' } }));
+    await act(async () => page.daemon.change(waits));
+    await page.until(() => useAppStore.getState().sessions.c?.row?.state === 'waits');
+    expect(orderOf('atWork')).toEqual(['a', 'b', 'c']);
+    await act(async () => useList.setState({ held: {} }));
+    expect(orderOf('atWork')).toEqual(['a', 'b']);
+    expect(orderOf('waiting')).toEqual(['c']);
+  });
+});
+
+describe('the search in all sessions', () => {
+  const type = (word: string) => act(async () => useList.setState({ word }));
+  const hit = (id: string, more: Partial<Found['hits'][number]> = {}): Found['hits'][number] => ({
+    id,
+    in: 'answer',
+    text: 'The rounding of cents is now the same everywhere.',
+    project: 'ledger',
+    ...more,
+  });
+  const found = (hits: Found['hits'], more: Partial<Found> = {}): Found => ({
+    word: 'cent',
+    of: 28,
+    hits,
+    part: 0,
+    waiting: 0,
+    ...more,
+  });
+
+  it('shows only the sessions with the word, in their groups, and the place where it stands', async () => {
+    const answer = found([hit(passed.page.id), hit(failed.page.id)]);
+    const page = await open(summaries, { find: () => answer });
+    await type('cent');
+    await page.until(() => page.html().includes('<mark>'));
+    const ids = groupsOf(page.html()).flatMap(([, list]) => list);
+    expect(new Set(ids)).toEqual(new Set([passed.page.id, failed.page.id]));
+    expect(textOf(page.html())).toContain(say.found(answer));
+    expect(page.html()).toContain('<mark>cent</mark>');
+    await type('');
+    await page.until(() => !page.html().includes('<mark>'));
+    expect(textOf(page.html())).toContain(say.many(summaries.length, 'session'));
+  });
+
+  it('gives a session that is not in the list its own title, project and time', async () => {
+    const last = '2025-03-04T09:00:00.000Z';
+    const answer = found([
+      hit('older', { title: 'Round the tide table', project: 'harbor', last }),
+      hit('oldest', { title: 'First sums', last: '2024-01-02T09:00:00.000Z' }),
+      hit(passed.page.id),
+    ]);
+    const page = await open([exampleSummary(passed)], { find: () => answer });
+    await type('cent');
+    await page.until(() => page.html().includes('data-session="older"'));
+    const groups = groupsOf(page.html());
+    expect(groups.flatMap(([, list]) => list)).toEqual([passed.page.id, 'older', 'oldest']);
+    expect(groups[1]?.[0]).toBe(say.day(last));
+    const row = textOf(rowIn(page.html(), 'older'));
+    for (const part of ['Round the tide table', 'harbor', say.clock(last)])
+      expect(row).toContain(part);
+  });
+
+  it('goes on until all sessions are searched, and adds the numbers', async () => {
+    const answers: Record<string, Found> = {
+      start: found([hit(passed.page.id)], { of: 250, next: 'x', part: 1, waiting: 4, more: 2 }),
+      x: found([hit(failed.page.id)], { of: 50, part: 2, waiting: 4 }),
+    };
+    const page = await open(summaries, { find: (_, after) => answers[after ?? 'start'] });
+    await type('  cent ');
+    const whole = found([hit(passed.page.id), hit(failed.page.id)], {
+      of: 300,
+      more: 2,
+      part: 3,
+      waiting: 4,
+    });
+    await page.until(() => textOf(page.html()).includes(say.found(whole)));
+    const text = textOf(page.html());
+    expect(text).toContain(say.unsearched(whole));
+    expect(text).toContain(say.andMore(2, 'session'));
+    expect(page.daemon.asked.filter((one) => one.includes('find'))).toEqual([
+      'GET find?q=cent',
+      'GET find?q=cent&after=x',
+    ]);
+  });
+
+  it('says "not found" and "not searched yet" in two different sentences', async () => {
+    const { none } = exampleFound;
+    const page = await open(summaries, { find: () => none });
+    await type('dollar');
+    await page.until(() => textOf(page.html()).includes(say.found(none)));
+    expect(page.html()).not.toContain('sp-group');
+    expect(say.unsearched(none)).toBeUndefined();
+    const unread = { ...none, waiting: 12 };
+    const later = await open(summaries, { find: () => unread });
+    await type('dollar');
+    await later.until(() => textOf(later.html()).includes(say.found(unread)));
+    expect(textOf(later.html())).toContain(say.unsearched(unread));
+  });
+
+  it('asks once for a word that is typed quickly, and drops the answer to an older one', async () => {
+    const answers: Record<string, Found> = {
+      cent: found([hit(passed.page.id)]),
+      euro: { ...found([hit(failed.page.id)]), word: 'euro' },
+    };
+    const page = await open(summaries, { find: (word) => answers[word] });
+    for (const word of ['c', 'ce', 'cen', 'cent']) await type(word);
+    await page.until(() => page.html().includes('<mark>'));
+    expect(page.daemon.asked.filter((one) => one.includes('find'))).toEqual(['GET find?q=cent']);
+    await type('euro');
+    // The rows of the word before stay until there are new ones.
+    expect(textOf(page.html())).toContain(say.found(answers.cent as Found));
+    await page.until(() => textOf(page.html()).includes(say.found(answers.euro as Found)));
+  });
+});

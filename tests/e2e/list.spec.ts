@@ -1,0 +1,447 @@
+import AxeBuilder from '@axe-core/playwright';
+import type { Locator, Page } from '@playwright/test';
+import { LABELS, wordsIn } from '../../packages/core/dist/facts/index.js';
+import {
+  EXAMPLE_NOW,
+  examplePages,
+  exampleSummary,
+  unreadableSummary,
+} from '../../packages/core/dist/testing/examplePages.js';
+import type { Found, SessionSummary, StreamMessage } from '../../packages/protocol/dist/index.js';
+import {
+  answerWith,
+  type BrowserDaemon,
+  expect,
+  openAddress,
+  pageAddress,
+  test,
+} from './fixtures.ts';
+
+const examples = [
+  ...new Map(Object.values(examplePages).map((one) => [one.page.id, one])).values(),
+];
+const { passed, failed, questions, permission, atWork, heard } = examplePages;
+const say = wordsIn(undefined);
+const NOW = Date.parse(EXAMPLE_NOW);
+const summaries = examples.map(exampleSummary);
+
+const rows = (page: Page | Locator) => page.locator('.sp-row');
+const rowOf = (page: Page | Locator, id: string) => page.locator(`[data-session="${id}"]`);
+const link = (page: Page | Locator, id: string) => rowOf(page, id).locator('> a');
+const field = (page: Page) => page.getByRole('searchbox', { name: LABELS.find });
+const group = (page: Page, title: string) =>
+  page.locator('.sp-group').filter({ has: page.getByRole('heading', { name: title }) });
+const topOf = async (row: Locator) => (await row.boundingBox())?.y ?? Number.NaN;
+const press = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+
+/** A session like the first example, so many minutes old. */
+const session = (id: string, minutes: number, more: Partial<SessionSummary> = {}) => ({
+  ...exampleSummary(passed),
+  id,
+  lastEventAt: new Date(NOW - minutes * 60_000).toISOString(),
+  row: { ...passed.row, first: `Request of ${id}.` },
+  ...more,
+});
+
+/** Opens the list in front of a daemon with these sessions, whose stream the test writes. */
+async function openList(
+  page: Page,
+  daemon: BrowserDaemon,
+  sessions: readonly SessionSummary[],
+  {
+    total = sessions.length,
+    waiting = 0,
+    at,
+  }: { total?: number; waiting?: number; at?: string } = {},
+) {
+  const answers = {
+    /** The status of the answer to Archive and Restore. */
+    putAway: 204,
+    pressed: [] as string[],
+    found: undefined as Found | undefined,
+    searched: [] as string[],
+    tell: (message: StreamMessage) =>
+      page.evaluate((one) => {
+        (window as unknown as { tellList(message: unknown): void }).tellList(one);
+      }, message),
+  };
+  await page.clock.setFixedTime(EXAMPLE_NOW);
+  await answerWith(page, daemon, examples);
+  await page.addInitScript(() => {
+    const real = window.fetch;
+    window.fetch = (input, init) => {
+      if (!String(input).startsWith('/api/stream?rows=1')) return real(input, init);
+      const body = new ReadableStream<Uint8Array>({
+        start(stream) {
+          Object.assign(window, {
+            tellList: (message: unknown) =>
+              stream.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(message)}\n\n`)),
+          });
+        },
+      });
+      return Promise.resolve(new Response(body));
+    };
+  });
+  await page.route(/\/api\/sessions\/rows/, (route) =>
+    route.fulfill({
+      json: { version: '1', total, waiting, ids: sessions.map(({ id }) => id), sessions },
+    }),
+  );
+  await page.route(/\/api\/sessions\/find/, (route) => {
+    answers.searched.push(new URL(route.request().url()).searchParams.get('q') ?? '');
+    return route.fulfill(answers.found ? { json: answers.found } : { status: 500 });
+  });
+  await page.route(/\/put-away$/, (route) => {
+    answers.pressed.push(route.request().method());
+    return route.fulfill({ status: answers.putAway });
+  });
+  await openAddress(page, pageAddress(daemon, at));
+  if (sessions.length > 0) await expect(rows(page).first()).toBeAttached();
+  return answers;
+}
+
+test('the list fits at every width with everything open, in every light', async ({
+  page,
+  daemon,
+}) => {
+  test.slow();
+  await openList(page, daemon, [...summaries, unreadableSummary], { total: 5_000, waiting: 12 });
+  for (const byProject of [false, true]) {
+    await press(page, byProject ? LABELS.byProject : LABELS.waitsFirst).click();
+    for (const fold of await page.locator('.sp-list details:not([open]) > summary').all())
+      await fold.click();
+    for (const width of [320, 390, 900, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      const over = await page.evaluate(() =>
+        Array.from(document.querySelectorAll('.sp *'))
+          .filter((one) => {
+            const { left, right, width } = one.getBoundingClientRect();
+            return width > 0 && !one.closest('.sr-only') && (left < -1 || right > innerWidth + 1);
+          })
+          .map((one) => `${one.className} ${one.textContent?.slice(0, 40)}`),
+      );
+      expect(over, `${width} wide`).toEqual([]);
+      for (const [colorScheme, contrast] of [
+        ['light', 'no-preference'],
+        ['dark', 'no-preference'],
+        ['light', 'more'],
+        ['dark', 'more'],
+      ] as const) {
+        await page.emulateMedia({ colorScheme, contrast });
+        const { violations } = await new AxeBuilder({ page }).include('.sp').analyze();
+        expect(
+          violations.map(({ id, nodes }) => `${id}: ${nodes[0]?.html}`),
+          `${width} wide, ${colorScheme}, contrast ${contrast}`,
+        ).toEqual([]);
+      }
+    }
+  }
+});
+
+test('on a phone everything that is pressed is at least 36 high', async ({ page, daemon }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openList(page, daemon, summaries);
+  const low = await page.evaluate(() =>
+    Array.from(document.querySelectorAll('.sp :is(a, button, summary, input)'))
+      .filter((one) => one.checkVisibility() && one.getBoundingClientRect().height < 36)
+      .map((one) => `${one.className} ${one.textContent?.slice(0, 40)}`),
+  );
+  expect(low).toEqual([]);
+});
+
+test('the keys go through the rows, open one, and stay out of the search field', async ({
+  page,
+  daemon,
+}) => {
+  await openList(page, daemon, summaries);
+  const links = rows(page).locator('> a');
+  await page.keyboard.press('j');
+  await expect(links.nth(0)).toBeFocused();
+  await page.keyboard.press('j');
+  await page.keyboard.press('j');
+  await page.keyboard.press('k');
+  await expect(links.nth(1)).toBeFocused();
+  await expect(links.nth(1)).toBeInViewport({ ratio: 1 });
+
+  await page.keyboard.press('/');
+  await expect(field(page)).toBeFocused();
+  await page.keyboard.type('jke/');
+  await expect(field(page)).toHaveValue('jke/');
+  await page.keyboard.press('Escape');
+  await expect(field(page)).toHaveValue('');
+  await expect(field(page)).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(field(page)).not.toBeFocused();
+
+  await page.keyboard.press('j');
+  const id = await rows(page).first().getAttribute('data-session');
+  await page.keyboard.press('Enter');
+  await expect
+    .poll(() => new URL(page.url()).hash)
+    .toBe(`#/next/s/${encodeURIComponent(id ?? '')}`);
+});
+
+test('no single key does anything once they are turned off', async ({ page, daemon }) => {
+  const answers = await openList(page, daemon, summaries);
+  await press(page, LABELS.more).click();
+  await page.getByRole('menuitem', { name: LABELS.keys }).click();
+  await expect(page.locator('.sp-keys')).toHaveCount(0);
+  await link(page, passed.page.id).focus();
+  await page.keyboard.press('j');
+  await page.keyboard.press('e');
+  await page.keyboard.press('/');
+  await expect(link(page, passed.page.id)).toBeFocused();
+  expect(answers.pressed).toEqual([]);
+});
+
+test('an archived session goes at once and comes back on a press', async ({ page, daemon }) => {
+  const answers = await openList(page, daemon, [session('a', 1), session('b', 2), session('c', 3)]);
+  const archive = group(page, say.group('away'));
+  await link(page, 'b').focus();
+  await page.keyboard.press('e');
+  await expect(rowOf(archive, 'b')).toBeVisible();
+  // The place of the keyboard in the list stays, and the way back stands there.
+  await expect(link(page, 'c')).toBeFocused();
+  const told = page.getByRole('status').filter({ hasText: say.putAway('Request of b') });
+  await expect(told).toBeVisible();
+  await told.getByRole('button', { name: LABELS.takeBack }).click();
+  await expect(archive).toHaveCount(0);
+  await expect(link(page, 'b')).toBeFocused();
+  await expect(told).toHaveCount(0);
+  await expect(rows(page).locator('.sp-title')).toHaveText([
+    'Request of a.',
+    'Request of b.',
+    'Request of c.',
+  ]);
+  expect(answers.pressed).toEqual(['PUT', 'DELETE']);
+
+  // The same key brings it back from among the archived ones. New work does so by itself.
+  await page.keyboard.press('e');
+  await expect(rowOf(archive, 'b')).toBeVisible();
+  await link(page, 'b').focus();
+  await page.keyboard.press('e');
+  await expect(archive).toHaveCount(0);
+  await link(page, 'a').focus();
+  await page.keyboard.press('e');
+  await expect(rowOf(archive, 'a')).toBeVisible();
+  await answers.tell({ type: 'session', summary: session('a', 0) });
+  await expect(archive).toHaveCount(0);
+});
+
+test('the list stays where it is when a session is archived', async ({ page, daemon }) => {
+  const days = Array.from({ length: 30 }, (_, at) => session(`s${at}`, at * 60 * 8));
+  await openList(page, daemon, days);
+  const list = page.locator('.sp-list');
+  for (const [id, next, down] of [
+    ['s0', 's1', 0],
+    ['s4', 's5', 200],
+  ] as const) {
+    await link(page, id).focus();
+    await list.evaluate((one, top) => one.scrollTo(0, top), down);
+    await page.keyboard.press('e');
+    await expect(rowOf(group(page, say.group('away')), id)).toBeAttached();
+    await expect(link(page, next)).toBeFocused();
+    await expect(list).toHaveJSProperty('scrollTop', down);
+  }
+});
+
+test('a session that the daemon does not archive stands in its place again', async ({
+  page,
+  daemon,
+}) => {
+  const answers = await openList(page, daemon, [session('a', 1), session('b', 2)]);
+  answers.putAway = 404;
+  await link(page, 'a').focus();
+  await page.keyboard.press('e');
+  await expect.poll(() => answers.pressed).toEqual(['PUT']);
+  await expect(group(page, say.group('away'))).toHaveCount(0);
+  await expect(rows(page).first()).toHaveAttribute('data-session', 'a');
+  await expect(page.locator('.sp-notice')).not.toContainText(say.putAway('Request of a'));
+  await expect(page.locator('.sp-notice')).not.toBeEmpty();
+});
+
+test('the search shows where its word stands, and Esc brings everything back', async ({
+  page,
+  daemon,
+}) => {
+  const answers = await openList(page, daemon, summaries);
+  const status = page.locator('.sp-view [role="status"]');
+  const all = await rows(page).count();
+  answers.found = {
+    word: 'cent',
+    of: 5_000,
+    hits: [
+      { id: failed.page.id, in: 'command', text: 'grep -rn "cent" src', project: 'ledger' },
+      {
+        id: 'older',
+        in: 'answer',
+        text: `${'word '.repeat(60)}cent ${'word '.repeat(60)}`,
+        title: 'Round the tide table',
+        project: 'harbor',
+        last: '2025-03-04T09:00:00.000Z',
+      },
+    ],
+    part: 0,
+    waiting: 12,
+  };
+  await page.keyboard.press('/');
+  await page.keyboard.type('cent');
+  await expect(rows(page)).toHaveCount(2);
+  await expect(status).toHaveText(say.found(answers.found));
+  await expect(page.locator('.sp-list')).toContainText(say.unsearched(answers.found) ?? '');
+  await expect(rowOf(page, failed.page.id).locator('mark')).toHaveText('cent');
+  await expect(rowOf(page, 'older')).toContainText('Round the tide table');
+  await expect(rowOf(page, 'older').locator('.sp-hit')).toHaveText(/^…word .* cent .* word…$/);
+
+  // By project the same two stand under the names of their projects.
+  await press(page, LABELS.byProject).click();
+  await expect(page.locator('.sp-group h2')).toHaveText([failed.page.project, 'harbor']);
+  await press(page, LABELS.waitsFirst).click();
+  await field(page).focus();
+  await page.keyboard.press('Escape');
+  await expect(rows(page)).toHaveCount(all);
+  await expect(status).toHaveText(say.many(summaries.length, 'session'));
+
+  await page.keyboard.type('cent');
+  await expect(rows(page)).toHaveCount(2);
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(new RegExp(encodeURIComponent(failed.page.id)));
+  // Going back leads to what was found.
+  await page.goBack();
+  await expect(field(page)).toHaveValue('cent');
+  await expect(rows(page)).toHaveCount(2);
+});
+
+test('going back leads to the place where one was', async ({ page, daemon }) => {
+  const many = Array.from({ length: 40 }, (_, at) => session(`s${at}`, at));
+  await openList(page, daemon, [...many, exampleSummary(failed)]);
+  const list = page.locator('.sp-list');
+  const goAndComeBack = async (row: Locator) => {
+    await row.press('Enter');
+    await expect(page.locator('.sp-session')).toBeVisible();
+    await expect(list).toHaveCount(0);
+    await page.goBack();
+    await expect(list).toBeVisible();
+    await expect(row).toBeFocused();
+  };
+  await list.locator('summary').first().click();
+  const row = link(list, 's30');
+  await row.evaluate((one) => one.scrollIntoView({ block: 'center' }));
+  const before = await topOf(row);
+  await goAndComeBack(row);
+  expect(Math.abs((await topOf(row)) - before)).toBeLessThanOrEqual(1);
+  // It is the place in the list that comes back, and not only the row.
+  await list.evaluate((one) => one.scrollTo(0, 300));
+  await goAndComeBack(link(list, 's2'));
+  await expect(list).toHaveJSProperty('scrollTop', 300);
+});
+
+test('no row moves under the pointer or under the keyboard', async ({ page, daemon }) => {
+  const works = (id: string, minutes: number, more: Partial<SessionSummary> = {}) =>
+    session(id, minutes, { row: { ...atWork.row, first: `Request of ${id}.` }, ...more });
+  const needs = (id: string) =>
+    session(id, 0, { row: { ...permission.row, first: `Request of ${id}.` } });
+  const answers = await openList(page, daemon, [
+    ...Array.from({ length: 9 }, (_, at) => works(`w${at}`, at)),
+    ...Array.from({ length: 12 }, (_, at) => session(`s${at}`, 60 + at)),
+  ]);
+  const under = rowOf(page, 'w5');
+  await link(page, 'w5').hover();
+  const before = await topOf(under);
+  // Others come in above it, and it would go to the top itself.
+  for (const id of ['n1', 'n2', 'n3']) await answers.tell({ type: 'session', summary: needs(id) });
+  await answers.tell({ type: 'session', summary: needs('w5') });
+  await expect(rowOf(page, 'n3')).toBeAttached();
+  await expect(under).toContainText(say.needs(permission.row) ?? '');
+  expect(Math.abs((await topOf(under)) - before)).toBeLessThanOrEqual(1);
+  await expect(rowOf(group(page, say.group('atWork')), 'w5')).toBeAttached();
+  await page.mouse.move(0, 0);
+  await expect(rowOf(group(page, say.group('waiting')), 'w5')).toBeAttached();
+
+  // The same for the keyboard, which also keeps its row when ten others stand before it.
+  await link(page, 'w8').focus();
+  const at = await topOf(rowOf(page, 'w8'));
+  for (const id of ['x1', 'x2', 'x3', 'x4'])
+    await answers.tell({ type: 'session', summary: works(id, 0) });
+  await expect(rowOf(page, 'x4')).toBeAttached();
+  await expect(link(page, 'w8')).toBeFocused();
+  expect(Math.abs((await topOf(rowOf(page, 'w8'))) - at)).toBeLessThanOrEqual(1);
+});
+
+test('a paired device reads the list and archives nothing', async ({ page, daemon }) => {
+  await page.route(/\/api\/info$/, async (route) => {
+    const answer = await route.fetch();
+    await route.fulfill({ json: { ...(await answer.json()), authRealm: 'companion-readonly' } });
+  });
+  const answers = await openList(page, daemon, summaries);
+  const keys = page.locator('.sp-keys');
+  await expect(keys).not.toContainText(LABELS.keyAway);
+  await link(page, passed.page.id).focus();
+  await page.keyboard.press('e');
+  await page.keyboard.press('j');
+  await expect(link(page, passed.page.id)).not.toBeFocused();
+  expect(answers.pressed).toEqual([]);
+});
+
+test('2,000 sessions come in at once, and the list goes on answering', async ({ page, daemon }) => {
+  const many = Array.from({ length: 2_000 }, (_, at) => session(`s${at}`, at * 3));
+  await openList(page, daemon, many, { total: 7_000 });
+  await expect(page.locator('.sp-list')).toContainText(say.newest(2_000, 7_000) ?? '');
+  // Only what is in sight is drawn.
+  expect(await rows(page).count()).toBeLessThanOrEqual(30);
+  await page.locator('.sp-list > .sp-rows > .sp-others > summary').click();
+  await expect.poll(() => rows(page).count()).toBeGreaterThan(30);
+});
+
+test.describe('beside a session', () => {
+  test.skip(({ viewport }) => (viewport?.width ?? 0) < 1100, 'there is no room for it');
+
+  test('the open session stands there whole, and the list begins with a whole row', async ({
+    page,
+    daemon,
+  }) => {
+    for (const one of [passed, failed, questions, heard]) {
+      await openList(page, daemon, summaries, { at: one.page.id });
+      const list = page.locator('.sp-beside');
+      const current = list.locator('[aria-current="true"]');
+      await expect(rowOf(list, one.page.id).locator('[aria-current]')).toHaveCount(1);
+      await expect(current).toBeInViewport({ ratio: 1 });
+      const cut = await list.evaluate((nav) => {
+        const { top } = nav.getBoundingClientRect();
+        return Array.from(nav.querySelectorAll('h2, .sp-row'))
+          .map((part) => ({ place: part.getBoundingClientRect(), text: part.textContent }))
+          .filter(({ place }) => place.top < top && place.bottom > top + 8)
+          .map(({ text }) => text);
+      });
+      expect(cut, one.page.id).toEqual([]);
+    }
+  });
+
+  test('a session that is folded away stands there opened', async ({ page, daemon }) => {
+    const many = Array.from({ length: 40 }, (_, at) => session(`s${at}`, at));
+    await openList(page, daemon, many, { at: 's30' });
+    const current = page.locator('.sp-beside [aria-current="true"]');
+    await expect(current).toContainText('Request of s30.');
+    await expect(current).toBeInViewport({ ratio: 1 });
+  });
+
+  test('its search leads to the list with what was found', async ({ page, daemon }) => {
+    const answers = await openList(page, daemon, summaries, { at: passed.page.id });
+    answers.found = {
+      word: 'cent',
+      of: 28,
+      hits: [{ id: failed.page.id, in: 'answer', text: 'half a cent', project: 'ledger' }],
+      part: 0,
+      waiting: 0,
+    };
+    await page.keyboard.press('/');
+    await expect(page.locator('.sp-beside').getByRole('searchbox')).toBeFocused();
+    await page.keyboard.type('cent');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.sp-list')).toBeVisible();
+    await expect(field(page)).toHaveValue('cent');
+    await expect(rows(page)).toHaveCount(1);
+    // The word goes to the daemon only. The address, which the browser remembers, does not hold it.
+    expect(page.url()).not.toContain('cent');
+  });
+});

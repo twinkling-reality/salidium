@@ -1,0 +1,262 @@
+import { inOneLine, type Mark, near, programName } from '@salidium/core/facts';
+import type { Found, SessionRow, SessionSummary } from '@salidium/protocol';
+import { Fragment, memo, type ReactNode } from 'react';
+import { Soft, say, Time, useAround } from '../session/parts.tsx';
+import { written } from '../session/Quoted.tsx';
+import { lastOf, type Placed, projectOf } from './useSessions.ts';
+
+export type Hit = Found['hits'][number];
+
+/** Quoted words of a session in one paragraph. */
+function Words({
+  text,
+  className,
+  before,
+  after,
+}: {
+  text: string;
+  className: string;
+  /** Words of Salidium, or a mark, around them. */
+  before?: ReactNode;
+  after?: ReactNode;
+}) {
+  return (
+    <p className={className} {...written(text)}>
+      {before}
+      <Soft text={text} />
+      {after}
+    </p>
+  );
+}
+
+/** Where the word stands in a text, also when its parts stand apart. */
+function placeIn(text: string, word: string): [from: number, to: number] {
+  const low = text.toLowerCase();
+  for (const one of [word, ...word.split(' ')]) {
+    const from = low.indexOf(one.toLowerCase());
+    if (from >= 0) return [from, from + one.length];
+  }
+  return [0, 0];
+}
+
+/** The place where the search found its word. The piece begins and ends between words. */
+function HitLine({ hit, word }: { hit: Hit; word: string }) {
+  const text = inOneLine(hit.text).trim();
+  const [at, end] = placeIn(text, word);
+  const space = text.indexOf(' ', at - 60);
+  const from = at < 60 ? 0 : space >= 0 && space < at ? space + 1 : at;
+  const to = text.length < at + 120 ? text.length : Math.max(end, text.lastIndexOf(' ', at + 120));
+  return (
+    <p className="sp-latest sp-hit" {...written(text)}>
+      {from > 0 && '…'}
+      {text.slice(from, at)}
+      <mark>{text.slice(at, end)}</mark>
+      {text.slice(end, to)}
+      {to < text.length && '…'}
+    </p>
+  );
+}
+
+/** What waits for the person: a question, a permission, or how the session ended without an answer. */
+function Needs({
+  row,
+  last,
+  short,
+}: {
+  row: SessionRow;
+  last: string;
+  short(text: string): string;
+}) {
+  const { waits, questions, end } = row;
+  if (waits) {
+    const quoted = waits.for !== 'answer';
+    return (
+      <>
+        <Words
+          className="sp-question"
+          text={short(waits.words ?? '')}
+          before={
+            <>
+              {say.needs(row)} {quoted && waits.words && '“'}
+            </>
+          }
+          after={quoted && waits.words && '”'}
+        />
+        {waits.more !== undefined && (
+          <p className="sp-question">{say.andMore(waits.more, 'question')}</p>
+        )}
+      </>
+    );
+  }
+  if (questions)
+    return (
+      <>
+        {questions.list.map((one) => (
+          <Words key={one} className="sp-question" text={short(one)} />
+        ))}
+        {questions.more > 0 && (
+          <p className="sp-question">{say.andMore(questions.more, 'question')}</p>
+        )}
+      </>
+    );
+  return (
+    end && (
+      <Words
+        className="sp-question"
+        text={short(end.error ?? '')}
+        before={<>{say.rowEnded(row, last)} </>}
+      />
+    )
+  );
+}
+
+/** One text in pieces, because a number that a run printed as failed has a colour. */
+export function Line({ of }: { of: readonly Mark[] }) {
+  return of.map(({ text, bad }, at) => (
+    // biome-ignore lint/suspicious/noArrayIndexKey: a piece has no name but its place.
+    <Fragment key={at}>{bad ? <b className="sp-bad">{text}</b> : <Soft text={text} />}</Fragment>
+  ));
+}
+
+function Recorded({ row, last }: { row: SessionRow; last: string }) {
+  const late = say.changedAfter(row);
+  const more = say.andMore(row.more, 'check');
+  const open = say.open(row);
+  return (
+    <div className="sp-fact">
+      {late && (
+        <p className="sp-late">
+          <Soft text={late} />
+        </p>
+      )}
+      <p>
+        <Line of={say.marks(row, last)} />
+      </p>
+      {more && <p>{more}</p>}
+      {open && (
+        <p className="sp-told">
+          <Soft text={open} />
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** The project, the time and the program, as far as nothing above the row says them already. */
+function When({
+  project,
+  last,
+  day,
+  program,
+}: {
+  project?: string;
+  last?: string;
+  day?: string;
+  program?: string;
+}) {
+  return (
+    <p className="sp-meta">
+      {project && (
+        <>
+          <b>
+            <Soft text={project} />
+          </b>{' '}
+        </>
+      )}
+      {last && (
+        <Time at={last}>{say.moment(last, day ? say.shownAt({ at: day }) : undefined)}</Time>
+      )}
+      {program && (
+        <>
+          {' '}
+          <span className="sp-by">{programName(program)}</span>
+        </>
+      )}
+    </p>
+  );
+}
+
+/** The groups whose sessions wait for the person. */
+const NEEDS: ReadonlySet<Placed['group']> = new Set([
+  'waiting',
+  'holds',
+  'unanswered',
+  'red',
+  'behindRun',
+]);
+
+/** One session. It is the head of its page and comes from the same facts and sentences. */
+export const Row = memo(function Row({
+  id,
+  session,
+  row,
+  group,
+  hit,
+  word = '',
+  day,
+  isNamed,
+  mixed,
+  isCurrent,
+}: {
+  id: string;
+  /** Absent: the list leaves this session out, and only the search knows it. */
+  session?: SessionSummary;
+  row?: SessionRow;
+  group?: Placed['group'];
+  hit?: Hit;
+  word?: string;
+  /** The day that the title over the row names. */
+  day?: string;
+  /** The title over the row names the project. */
+  isNamed: boolean;
+  /** The list holds sessions of several programs. */
+  mixed: boolean;
+  isCurrent: boolean;
+}) {
+  const { to } = useAround();
+  const { name: project, root } = session
+    ? projectOf(session)
+    : { name: hit?.project ?? '', root: '' };
+  const short = (text: string) => near(text, { cwd: root, project });
+  const last = (session && lastOf(session)) ?? hit?.last;
+  const title = row ? (row.name ?? row.first) : (session?.title ?? hit?.title);
+  const latest = row && say.latest(row);
+  const ends = row && say.ends(row);
+  return (
+    <li
+      className={`sp-row ${group && NEEDS.has(group) ? 'sp-needs' : ''}`.trim()}
+      data-session={id}
+    >
+      {/* The delete window finds the open session by this mark, so it stays `true`. */}
+      <a href={to(id)} aria-current={isCurrent ? 'true' : undefined}>
+        <When
+          project={isNamed ? undefined : project}
+          last={last}
+          day={day}
+          program={mixed ? session?.provider : undefined}
+        />
+        <div className="sp-what">
+          <Words className="sp-title" text={title ? short(title) : (say.noRequest(title) ?? '')} />
+          {row?.name && row.first && <Words className="sp-latest" text={short(row.first)} />}
+          {latest && (
+            <Words className="sp-latest" text={short(row.latest ?? '')} before={<>{latest} </>} />
+          )}
+          {row && <Needs row={row} last={last ?? ''} short={short} />}
+          {ends && <Words className="sp-ends" text={ends} />}
+          {hit && <HitLine hit={hit} word={word} />}
+        </div>
+        {row ? (
+          <Recorded row={row} last={last ?? ''} />
+        ) : (
+          session && (
+            <div className="sp-fact">
+              <p>
+                <Soft text={say.noRow(session)} />
+              </p>
+            </div>
+          )
+        )}
+      </a>
+    </li>
+  );
+});
