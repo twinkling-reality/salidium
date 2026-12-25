@@ -13,6 +13,7 @@ import { daemonPaths } from '../config/daemonConfig.ts';
 import { REQUESTED_PAUSE } from '../ingest/collectionGaps.ts';
 import { readCollectionPause } from '../ingest/collectionState.ts';
 import { reusableBytes } from '../storage/compactionRoom.ts';
+import { historyHolder } from '../storage/historyClaim.ts';
 import { STORAGE_LAYOUT_VERSION } from '../storage/sqliteEncoding.ts';
 import type { WriteFailure } from '../storage/writeFailure.ts';
 import { readJsonFile, writePrivateJsonAtomic } from './files.ts';
@@ -239,19 +240,22 @@ function conditions(
       recoveryDetail:
         'Collection is complete from here on. Reports covering the earlier gap stay incomplete.',
     });
-  if (snapshot.daemon.state !== 'running')
+  const { state, pid } = snapshot.daemon;
+  // Only a process that has the claim on the history is a silent Salidium. Any other one may have got
+  // the number of a Salidium that has ended.
+  const isBusy = state === 'unresponsive' && pid !== null && historyHolder(home) === pid;
+  const later = () => laterReading(values.history.days.value, home, now);
+  if (state !== 'running')
     out.push({
       key: 'daemon-health',
       kind: 'daemon-health',
-      severity: snapshot.daemon.state === 'unresponsive' ? 'critical' : 'warning',
-      title:
-        snapshot.daemon.state === 'unresponsive'
-          ? 'Salidium is not responding'
-          : 'Salidium has stopped',
-      detail:
-        snapshot.daemon.state === 'unresponsive'
-          ? `Salidium is running but not answering. ${pauseGoesOn(home, now) ?? 'What your agents do meanwhile is recorded once it answers again.'}`
-          : `Salidium is not running. ${laterReading(values.history.days.value, home, now)}`,
+      severity: state === 'unresponsive' ? 'critical' : 'warning',
+      title: state === 'unresponsive' ? 'Salidium is not responding' : 'Salidium has stopped',
+      detail: isBusy
+        ? `Salidium is running but not answering. ${pauseGoesOn(home, now) ?? 'What your agents do meanwhile is recorded once it answers again.'}`
+        : state === 'unresponsive'
+          ? `Salidium did not answer, and its last process number may belong to another program by now. ${later()}`
+          : `Salidium is not running. ${later()}`,
       recoveryTitle: 'Salidium is running again',
       recoveryDetail: 'Salidium answers again. No action is needed.',
     });

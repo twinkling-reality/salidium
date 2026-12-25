@@ -6,6 +6,7 @@ import { localTime } from '@salidium/core';
 import type { LocalAlert, OperationsHealthSnapshot } from '@salidium/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
 import { pauseCollection } from '../ingest/collectionState.ts';
+import { claimHistory } from '../storage/historyClaim.ts';
 import {
   type AlertSink,
   acknowledgeLocalAlert,
@@ -277,9 +278,10 @@ describe('local alert policy transitions', () => {
     const config = resolveOperationalConfig(dir, { environment: {} });
     const said = async (at: string, state: 'stopped' | 'unresponsive' = 'stopped') => {
       const now = snapshot(at);
-      now.daemon.state = state;
+      now.daemon = { ...now.daemon, state, pid: process.pid };
       return (await evaluateLocalAlerts(dir, now, config)).active[0]?.detail;
     };
+    const release = claimHistory(dir);
     expect(await said('2026-09-04T10:59:00.000Z', 'unresponsive')).toBe(
       'Salidium is running but not answering. What your agents do meanwhile is recorded once it answers again.',
     );
@@ -287,6 +289,7 @@ describe('local alert policy transitions', () => {
     expect(await said('2026-09-04T11:10:00.000Z', 'unresponsive')).toContain(
       'Salidium is running but not answering. Your pause goes on: ',
     );
+    release?.();
     pauseCollection(dir, 'stop', new Date('2026-09-04T11:30:00.000Z'));
     expect(await said('2026-09-04T12:00:00.000Z')).toBe(
       `Salidium is not running. Your pause goes on: work done until ${localTime('2026-09-05T11:00:00.000Z')}, or until \`npx salidium resume\`, is not recorded, also not later.`,
@@ -294,6 +297,24 @@ describe('local alert policy transitions', () => {
     expect(await said('2026-09-05T12:00:00.000Z')).toBe(
       'Salidium is not running. What your agents do meanwhile is read from their files when it starts again, if that is within 7 days.',
     );
+  });
+
+  it('does not say that Salidium is running of a process that only has its old number', async () => {
+    const dir = home();
+    const config = resolveOperationalConfig(dir, { environment: {} });
+    const silent = snapshot();
+    const said = async (pid: number | null) => {
+      silent.daemon = { ...silent.daemon, state: 'unresponsive', pid };
+      return (await evaluateLocalAlerts(dir, silent, config)).active[0]?.detail;
+    };
+    const other =
+      'Salidium did not answer, and its last process number may belong to another program by now. What your agents do meanwhile is read from their files when it starts again, if that is within 7 days.';
+    expect(await said(process.pid)).toBe(other);
+    // Another Salidium has the history, and not the one with this number.
+    const release = claimHistory(dir);
+    expect([await said(process.pid + 1), await said(null)]).toEqual([other, other]);
+    expect(await said(process.pid)).toContain('Salidium is running but not answering. ');
+    release?.();
   });
 
   it('covers growth, store size, daemon health, and maintenance failure as recoverable episodes', async () => {
