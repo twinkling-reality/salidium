@@ -379,7 +379,15 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
         }
         this.calls.delete(callId);
       }
-      if (sawToolResult) return events;
+      if (sawToolResult) {
+        // Beside a result stands what the person wrote while allowing the call. Without a person who
+        // decided, it can be words of the program.
+        const by = asString(asObject(record.permissionDecision)?.source);
+        const texts = content.filter((block) => asObject(block)?.type === 'text');
+        if (!agentId && by?.startsWith('user_'))
+          events.push(...this.added(contentText(texts), record, ts, source, lineNo));
+        return events;
+      }
     }
 
     // A human prompt (string content, or text blocks without tool results).
@@ -789,8 +797,19 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     const mode = asString(attachment.commandMode);
     if (mode === 'task-notification' || isMachineNotice(text, attachment.origin ?? record.origin))
       return this.noticeEvents(text, ts, source, lineNo);
-    if (agentId) return [];
-    const prompt = mode === undefined || mode === 'prompt' ? promptIn(text) : '';
+    if (agentId || (mode !== undefined && mode !== 'prompt')) return [];
+    return this.added(text, record, ts, source, lineNo);
+  }
+
+  /** Words of the person that belong to the request at which the agent works. */
+  private added(
+    text: string,
+    record: Record<string, unknown>,
+    ts: string,
+    source: EventSource,
+    lineNo: number,
+  ): CanonicalEvent[] {
+    const prompt = promptIn(text);
     if (!prompt) return [];
     const id = this.currentPromptId ?? `line${lineNo}`;
     this.currentPromptId = id;

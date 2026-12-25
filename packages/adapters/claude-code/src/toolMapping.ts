@@ -313,6 +313,7 @@ export function mapToolResult(
     }
     default: {
       const text =
+        (toolName === 'AskUserQuestion' ? answersIn(input, s) : undefined) ??
         contentText ??
         (typeof structured === 'string'
           ? structured
@@ -325,6 +326,15 @@ export function mapToolResult(
       };
     }
   }
+}
+
+/** What the person answered. The step is named after the first question, so only others are named. */
+function answersIn(input: Record<string, unknown>, s: Record<string, unknown> | undefined) {
+  const first = asObject(Array.isArray(input.questions) ? input.questions[0] : undefined)?.question;
+  const answers = Object.entries(asObject(s?.answers) ?? {}).flatMap(([question, answer]) =>
+    asString(answer) ? [question === first ? answer : `${question} ${answer}`] : [],
+  );
+  return answers.length ? `Your answer: ${answers.join('; ')}` : undefined;
 }
 
 /** The lines of a cell that differ: those between what stands first and what stands last in both. */
