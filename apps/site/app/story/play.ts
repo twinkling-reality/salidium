@@ -12,14 +12,13 @@ import { POUR, REST, RISE, SHOWN } from "./timeline.ts";
  * for as long as something moves. When nothing does, nothing runs.
  */
 
-const FONTS = ['12px "IBM Plex Mono"', '500 14px "Instrument Sans"', '520 100px "Instrument Sans"'];
 /** Moments that are painted once before the reader is there, so that nothing is left to prepare. */
 const REHEARSED = [0.1, 0.9, 1.6, 2.1, 2.7, 3.5, 4.6, 5.7];
 const whenIdle = (work: () => void) =>
   "requestIdleCallback" in window ? requestIdleCallback(work, { timeout: 150 }) : setTimeout(work, 30);
 
-export async function play(track: HTMLElement): Promise<() => void> {
-  await Promise.allSettled(FONTS.map((font) => document.fonts.load(font)));
+/** Returns what ends the story. `fail` is called when the stage cannot be painted. */
+export function play(track: HTMLElement, fail: () => void): () => void {
   const page = track.parentElement!;
   const props = findProps(track);
   const name = page.querySelector<HTMLElement>(".ending-name")!;
@@ -224,17 +223,22 @@ export async function play(track: HTMLElement): Promise<() => void> {
   theme.observe(document.documentElement, { attributeFilter: ["data-theme"] });
 
   /** One piece of work at a time, so that the page goes on scrolling. */
-  const prepare = (parts: (() => void)[], moments: number[]) => {
-    if (signal.aborted) return;
-    if (parts.length) parts[0]();
-    else if (!moments.length || props.pin.getBoundingClientRect().top < innerHeight) return start();
-    else {
-      scene.point = moments[0];
-      motion.seconds = 0.016;
-      stage.draw(0);
-    }
-    whenIdle(() => prepare(parts.slice(1), parts.length ? moments : moments.slice(1)));
-  };
+  const prepare = (parts: (() => void)[], moments: number[]) =>
+    whenIdle(() => {
+      if (signal.aborted) return;
+      try {
+        if (parts.length) parts[0]();
+        else if (!moments.length || props.pin.getBoundingClientRect().top < innerHeight) return start();
+        else {
+          scene.point = moments[0];
+          motion.seconds = 0.016;
+          stage.draw(0);
+        }
+      } catch {
+        return fail();
+      }
+      prepare(parts.slice(1), parts.length ? moments : moments.slice(1));
+    });
   const start = () => {
     started = true;
     for (const element of [props.stage, name, page]) sizes.observe(element);
