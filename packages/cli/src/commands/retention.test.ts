@@ -1,8 +1,17 @@
 import { mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { formatBytes } from '@salidium/core';
-import { claimHistory, readOperationalConfig, SqliteStore, startDaemon } from '@salidium/daemon';
+import {
+  claimHistory,
+  readDaemonJson,
+  readOperationalConfig,
+  SqliteStore,
+  startDaemon,
+} from '@salidium/daemon';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // The commands read their home once, when they are imported.
@@ -13,6 +22,7 @@ const home = vi.hoisted(() => {
 });
 const { runForgetCommand, runRetentionCommand, runStorageCommand } = await import('./ingest.ts');
 const { runConfigCommand } = await import('./service.ts');
+const { changeLiveConfig } = await import('./shared.ts');
 
 const userHome = mkdtempSync(join(tmpdir(), 'salidium-retention-user-'));
 const db = join(home, 'salidium.db');
@@ -190,6 +200,50 @@ describe('a limit set while Salidium runs', () => {
       expect(await runRetentionCommand('apply')).toBe(2);
       expect(readOperationalConfig(home).stored.settings.retention).toEqual({ days: 'forever' });
     } finally {
+      await daemon.stop();
+    }
+  });
+});
+
+describe('a change that a busy Salidium has not answered yet', () => {
+  it('is said to be made perhaps, not to have failed', async () => {
+    const daemon = await startDaemon({
+      home,
+      userHome,
+      port: 0,
+      providers: [],
+      gitEnrichment: false,
+      historyDays: 0,
+      logLevel: 'silent',
+    });
+    // Everything goes through at once, only the answer to the change is late.
+    const slow = createServer(async (request, response) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(chunk as Buffer);
+      const { host: _, ...headers } = request.headers;
+      const answer = await fetch(`http://127.0.0.1:${daemon.port}${request.url}`, {
+        method: request.method ?? 'GET',
+        headers: headers as Record<string, string>,
+        ...(chunks.length > 0 ? { body: Buffer.concat(chunks) } : {}),
+      });
+      if (request.method === 'PUT') await sleep(600);
+      response.writeHead(answer.status, { 'content-type': 'application/json' });
+      response.end(await answer.text());
+    });
+    try {
+      await new Promise<void>((resolve) => slow.listen(0, '127.0.0.1', resolve));
+      const { port } = slow.address() as AddressInfo;
+      const running = readDaemonJson(home);
+      if (!running) throw new Error('no daemon');
+      await expect(
+        changeLiveConfig({ ...running, port }, { retention: { days: 30 } }, 200),
+      ).rejects.toThrow(
+        'Salidium is busy and has not answered yet, so the change may be made already. `npx salidium config show` says what is set.',
+      );
+      expect(readOperationalConfig(home).stored.settings.retention).toEqual({ days: 30 });
+    } finally {
+      slow.closeAllConnections();
+      slow.close();
       await daemon.stop();
     }
   });

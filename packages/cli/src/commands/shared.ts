@@ -153,6 +153,7 @@ export async function readEffectiveOperationalConfig(
 export async function changeLiveConfig(
   daemon: DaemonJson,
   patch: Record<string, Record<string, unknown>>,
+  answerWithinMs = 10_000,
 ): Promise<EffectiveOperationalConfig> {
   const { revision } = await readEffectiveOperationalConfig(daemon, 'reachable');
   const response = await fetch(`http://127.0.0.1:${daemon.port}/api/operations/config`, {
@@ -163,7 +164,12 @@ export async function changeLiveConfig(
       'If-Match': String(revision),
     },
     body: JSON.stringify(patch),
-    signal: AbortSignal.timeout(2_000),
+    signal: AbortSignal.timeout(answerWithinMs),
+  }).catch((error: unknown) => {
+    if (!(error instanceof Error) || error.name !== 'TimeoutError') throw error;
+    throw new Error(
+      'Salidium is busy and has not answered yet, so the change may be made already. `npx salidium config show` says what is set.',
+    );
   });
   if (!response.ok) throw new Error(`daemon refused configuration (${response.status})`);
   return EffectiveOperationalConfigSchema.parse(await response.json());
