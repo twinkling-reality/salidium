@@ -1,14 +1,11 @@
 import type { CanvasBriefSpec, CanvasBriefTokenSegment } from '@salidium/protocol';
 import { isUnchecked, lineDelta, type SessionView } from '../projections/projectSession.ts';
-import {
-  hasStructuralFindings,
-  type SessionStructuralSummary,
-} from '../query/structuralSummary.ts';
 import { basename } from '../state/changeLog.ts';
 import { isWithinFolder } from '../verification/folders.ts';
 import { openFailures } from '../verification/judgeRuns.ts';
 import type { CanvasLinksInput } from './composeCanvasSpec.ts';
 import type { SessionDeltaScope, SessionDeltaSummary } from './computeSessionDelta.ts';
+import { hasStructuralFindings, type SessionStructuralSummary } from './structuralSummary.ts';
 
 export interface CanvasViewQuery {
   raw: string;

@@ -687,16 +687,3 @@ export const PersonalizationSettingsSchema = z
     'enabled personalization requires guidance; the none revision is reserved for the disabled empty profile',
   );
 export type PersonalizationSettings = z.infer<typeof PersonalizationSettingsSchema>;
-
-export const SessionAskCitationKindSchema = z.enum([
-  'file',
-  'check',
-  'review',
-  'claim',
-  'turn',
-  'command',
-  'commit',
-  'subagent',
-  'caller',
-]);
-export type SessionAskCitationKind = z.infer<typeof SessionAskCitationKindSchema>;

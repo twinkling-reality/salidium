@@ -25,6 +25,14 @@ export {
   resolveAutoCanvasLens,
 } from './canvas/computeSessionDelta.ts';
 export type {
+  SessionStructuralSummary,
+  StructuralAffectedTestItem,
+  StructuralContractItem,
+  StructuralDataflowItem,
+  StructuralInvariantItem,
+  StructuralSoundnessItem,
+} from './canvas/structuralSummary.ts';
+export type {
   CanvasViewAlgebraResult,
   CanvasViewMatch,
   CanvasViewQuery,
@@ -61,7 +69,6 @@ export {
   groundSessionClaimsAndPlan,
 } from './claims/groundSessionClaims.ts';
 export { markdownShape, plainText } from './claims/markdown.ts';
-export { type SaidAndRecorded, saidAndRecorded } from './claims/saidAndRecorded.ts';
 export { byteLabelVectors, formatBytes } from './format/bytes.ts';
 export { localTime } from './format/localTime.ts';
 export { cloneState, replayEvents } from './history/replay.ts';
@@ -72,35 +79,6 @@ export {
   summarizeSession,
   WORKING_STALE_MS,
 } from './projections/summarizeSession.ts';
-export type {
-  EvidenceCatalogItem,
-  QuerySessionOptions,
-  SessionCallerMatch,
-  SessionQueryCoverage,
-  SessionQueryEvidenceItem,
-  SessionQueryIntent,
-  SessionQueryResult,
-  SessionQuerySuggestedAction,
-  SessionStarterQuestion,
-} from './query/querySession.ts';
-export {
-  buildSessionEvidenceCatalog,
-  buildSessionStarterQuestions,
-  querySession,
-} from './query/querySession.ts';
-export type {
-  SessionStructuralSummary,
-  StructuralAffectedTestItem,
-  StructuralContractItem,
-  StructuralDataflowItem,
-  StructuralInvariantItem,
-  StructuralSoundnessItem,
-} from './query/structuralSummary.ts';
-export {
-  buildExplorerDeepLink,
-  hasBlockingStructuralFindings,
-  hasStructuralFindings,
-} from './query/structuralSummary.ts';
 export { givesSensitiveCommand } from './redaction/givenCommands.ts';
 export {
   isOwnSummary,

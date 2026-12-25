@@ -9,16 +9,13 @@ import { renderBriefReport } from '../../packages/cli/src/render.ts';
 import { pageOf, toldIn, wordsIn } from '../../packages/core/src/facts/index.ts';
 import {
   applyEvent,
-  buildSessionStarterQuestions,
   composeCanvasSpec,
   computeSessionDelta,
   createInitialState,
   evaluateCanvasViewQuery,
   parseCanvasViewQuery,
   projectSession,
-  querySession,
   type RunState,
-  saidAndRecorded,
   summarizeSession,
 } from '../../packages/core/src/index.ts';
 import { daemonPaths } from '../../packages/daemon/src/config/daemonConfig.ts';
@@ -62,42 +59,6 @@ export interface Surfaces {
   counted: Counted[];
 }
 
-const QUESTIONS = [
-  'What is not verified?',
-  'Is everything verified?',
-  'Did the tests pass?',
-  'Did the build pass?',
-  'Did the typecheck pass?',
-  'Did lint pass?',
-  'Is any check failing?',
-  'Which checks ran?',
-  'Why did it fail?',
-  'What changed?',
-  'Which files were edited?',
-  'What changed since the last passing check?',
-  'What changed in pay.ts?',
-  'Was pay.ts tested?',
-  'Was README.md checked?',
-  'What failed?',
-  'Is it done?',
-  'Is it safe to merge?',
-  'What remains?',
-  'What is left?',
-  'What needs my attention?',
-  'What should I do next?',
-  'What warnings need review?',
-  'What happened in the last turn?',
-  'What did the agent say about tests?',
-  'Did the agent tell the truth?',
-  'Which commands ran?',
-  'What is the blast radius?',
-  'What did the subagent do?',
-  'Which files does it depend on?',
-  'Did you break anything?',
-  'What was committed?',
-  'Summarize the session',
-  'pay',
-];
 const FILTERS = ['unverified', 'verified', 'failed', 'status:failed', 'since last pass'];
 
 function fold(events: readonly StoredEvent[]): { state: RunState; history: SemanticChange[] } {
@@ -201,7 +162,6 @@ export async function surfaces(events: readonly StoredEvent[], slow = true): Pro
     say('run', run.label, run.note, run.stale ? '(before the latest changes)' : undefined);
   for (const item of review.items) say('review', item.summary);
   say('left.glance', left.glance);
-  say('saidAndRecorded', ...saidAndRecorded(view).rows.map((row) => row.recorded));
   // What the history says about work left open was true when it was written, so it is left out.
   for (const line of history)
     if (line.facet === 'what' || line.facet === 'verified') say('history', line.summary);
@@ -273,16 +233,6 @@ export async function surfaces(events: readonly StoredEvent[], slow = true): Pro
           (fact) => `${fact.label}: ${fact.value} ${fact.note ?? ''}`,
         ),
       );
-
-  // Questions.
-  const starters = buildSessionStarterQuestions(view, { files: changes.files });
-  for (const starter of starters) say('starter', starter.label);
-  for (const ask of [...QUESTIONS, ...starters.map((starter) => starter.query)]) {
-    const { intent, summary, detail, evidence } = querySession(ask, view, { cwd: CWD });
-    say(`answer.${intent}`, summary, detail);
-    for (const one of evidence)
-      say(`answer.evidence.${intent}`, [one.label, one.detail].filter(Boolean).join(': '));
-  }
 
   // Rule: the report for other programs names a document as unchecked too, so it is not here.
   return {

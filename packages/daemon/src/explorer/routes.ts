@@ -2561,7 +2561,7 @@ export function createExplorerRoutes(options: ExplorerRoutesOptions) {
 
   /**
    * Non-blocking lookup of cached structural findings for a session from already-warm repos.
-   * Never triggers git snapshots or cold scans so callers like `/api/sessions/:id/ask` stay fast.
+   * Never triggers git snapshots or cold scans so callers like `/api/sessions/:id/brief` stay fast.
    */
   function getCachedSessionStructuralSummary(
     sessionId: string,
