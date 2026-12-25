@@ -295,6 +295,8 @@ export const TurnStartedEventSchema = Base.extend({
   kind: z.literal('turn.started'),
   prompt: z.string(),
   promptTruncated: z.boolean().optional(),
+  /** Turns that the person took back: the conversation goes on from before the first of them. */
+  takesBack: z.array(z.string()).optional(),
 });
 
 export const TurnEndedEventSchema = Base.extend({

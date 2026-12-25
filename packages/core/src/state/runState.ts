@@ -137,6 +137,8 @@ export interface Turn {
   askedBy?: Way[];
   /** What the person added while the agent was working on this turn, in the order of its time. */
   added?: Asked[];
+  /** The person took it back: the conversation went on from before it. */
+  takenBack?: true;
   /** First non-empty line of the first agent message in this turn (agent-reported). */
   headline?: string;
   /** The same of the newest message: what the agent said last when no end was recorded. */

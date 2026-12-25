@@ -434,6 +434,7 @@ function onTurnStarted(state: RunState, e: StoredEventOf<'turn.started'>, log: C
   if (e.agentId && e.source.provider === 'codex') return;
   if (state.turns.every((t) => !t.prompt) && isOwnText(e.prompt))
     state.internal = !state.ranElsewhere;
+  for (const back of state.turns) if (e.takesBack?.includes(back.id)) back.takenBack = true;
   const id = e.turnId ?? `turn-${state.turns.length + 1}`;
   let turn = state.turns.find((t) => t.id === id) ?? holderOf(state, e);
   if (turn?.prompt) {
