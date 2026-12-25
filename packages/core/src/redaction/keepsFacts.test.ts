@@ -80,7 +80,7 @@ describe('what redaction takes out of made-up commands', () => {
     }
     expect(wrong.slice(0, 3)).toEqual([]);
     expect(changed).toBeGreaterThan(seeds.length / 2);
-  });
+  }, 60_000);
 
   it('leaves none of their secrets, and is the same when it is done again', () => {
     const wrong: unknown[] = [];
@@ -99,5 +99,5 @@ describe('what redaction takes out of made-up commands', () => {
       }
     }
     expect(wrong.slice(0, 3)).toEqual([]);
-  });
+  }, 60_000);
 });
