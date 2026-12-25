@@ -16,6 +16,7 @@ import {
   openAddress,
   pageAddress,
   test,
+  turn,
 } from './fixtures.ts';
 
 const examples = [
@@ -511,6 +512,51 @@ test('no row moves under the pointer or under the keyboard', async ({ page, daem
   await expect(rowOf(page, 'x4')).toBeAttached();
   await expect(link(page, 'w8')).toBeFocused();
   expect(Math.abs((await topOf(rowOf(page, 'w8'))) - at)).toBeLessThanOrEqual(1);
+});
+
+test('the keyboard goes with its row while the person is in another window', async ({
+  page,
+  daemon,
+}) => {
+  const works = (id: string, minutes: number) => session(id, minutes, { row: atWork.row });
+  const answers = await openList(page, daemon, [
+    works('w1', 1),
+    works('w2', 2),
+    ...Array.from({ length: 5 }, (_, at) => session(`s${at}`, 60 + at)),
+  ]);
+  const isDone = async (id: string, minutes: number) => {
+    await answers.tell({ type: 'session', summary: session(id, minutes) });
+    await expect(rowOf(page, id)).toContainText(`Request of ${id}.`);
+    await expect(rowOf(group(page, say.group('atWork')), id)).toHaveCount(0);
+  };
+  // This is all that a page hears when another window gets the keyboard.
+  const leave = (id: string) =>
+    link(page, id).evaluate((row) =>
+      row.dispatchEvent(new FocusEvent('focusout', { bubbles: true })),
+    );
+
+  await link(page, 'w2').focus();
+  await leave('w2');
+  await isDone('w2', 10);
+  await expect(link(page, 'w2')).toBeFocused();
+  await page.keyboard.press('j');
+  await expect(link(page, 's0')).toBeFocused();
+
+  await link(page, 'w1').focus();
+  await turn(page, 'hidden');
+  await isDone('w1', 5);
+  await turn(page, 'visible');
+  await expect(link(page, 'w1')).toBeFocused();
+  await page.keyboard.press('j');
+  await expect(link(page, 'w2')).toBeFocused();
+
+  // Nor does its row go into a fold.
+  await link(page, 's1').focus();
+  await leave('s1');
+  for (const at of Array.from({ length: 12 }).keys())
+    await answers.tell({ type: 'session', summary: session(`n${at}`, at / 10) });
+  await expect(rowOf(page, 'n11')).toBeAttached();
+  await expect(link(page, 's1')).toBeFocused();
 });
 
 test('a paired device reads the list and archives nothing', async ({ page, daemon }) => {

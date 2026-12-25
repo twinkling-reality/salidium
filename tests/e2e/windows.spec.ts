@@ -6,7 +6,7 @@ import type { Page } from '@playwright/test';
 import { LABELS } from '../../packages/core/dist/facts/index.js';
 import { EventBuilder } from '../../packages/core/dist/testing/eventBuilders.js';
 import { startDaemon } from '../../packages/daemon/dist/index.js';
-import { expect, openAddress, pageAddress, test } from './fixtures.ts';
+import { expect, openAddress, pageAddress, test, turn } from './fixtures.ts';
 
 /*
  * Many windows at once with the real daemon behind them. A browser opens at most six connections to
@@ -15,12 +15,6 @@ import { expect, openAddress, pageAddress, test } from './fixtures.ts';
 
 test.use({ ownDaemon: true });
 
-/** Somebody sees this window from now on, or nobody. */
-const turn = (page: Page, to: DocumentVisibilityState) =>
-  page.evaluate((state) => {
-    Object.defineProperty(document, 'visibilityState', { configurable: true, value: state });
-    document.dispatchEvent(new Event('visibilitychange'));
-  }, to);
 const press = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 
 test('the ninth window shows its session, and the first one still archives', async ({

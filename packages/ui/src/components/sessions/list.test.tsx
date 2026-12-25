@@ -405,8 +405,12 @@ describe('the list of sessions', () => {
     const before = () => page.html().split('<details')[0] ?? '';
     // Swedish writes a day as the list does.
     const key = `day:${new Date(NOW).toLocaleDateString('sv')}`;
-    await act(async () => useList.setState({ held: { keyboard: 's20' } }));
-    expect(before()).toContain('data-session="s20"');
+    for (const held of [{ pointer: 's20' }, { left: 's20' }, { keyboard: 's20' }]) {
+      await act(async () => useList.setState({ held: {} }));
+      expect(before()).not.toContain('data-session="s20"');
+      await act(async () => useList.setState({ held }));
+      expect(before()).toContain('data-session="s20"');
+    }
     await act(async () => useList.setState({ open: [key] }));
     expect(before()).not.toContain('data-session="s10"');
     expect(page.html()).toContain('data-session="s20"');

@@ -140,9 +140,10 @@ function setOpen(id: string, isOpen: boolean): void {
 const rowAt = ({ target }: SyntheticEvent) =>
   (target as Element).closest<HTMLElement>('[data-session]')?.dataset.session;
 
-const hold = (what: 'pointer' | 'keyboard', id: string | undefined) => {
-  if (useList.getState().held[what] === id) return;
-  useList.setState(({ held }) => ({ held: { ...held, [what]: id } }));
+const hold = (what: 'pointer' | 'keyboard', id: string | undefined, left?: string) => {
+  const { held } = useList.getState();
+  if (held[what] === id && held.left === left) return;
+  useList.setState({ held: { ...held, [what]: id, left } });
 };
 
 interface StillProps {
@@ -184,10 +185,10 @@ class Still extends Component<StillProps> {
   override componentDidUpdate(_: StillProps, __: unknown, was: { id: string; top: number } | null) {
     const box = this.props.box.current;
     if (!box) return;
-    const { keyboard } = useList.getState().held;
+    const { keyboard, left = keyboard } = useList.getState().held;
     // A row that goes to another part of the list is made anew, and the keyboard stays on it.
-    if (keyboard && document.activeElement === document.body)
-      rowIn(box, keyboard)?.querySelector('a')?.focus({ preventScroll: true });
+    if (left && document.activeElement === document.body)
+      rowIn(box, left)?.querySelector('a')?.focus({ preventScroll: true });
     const now = was && rowIn(box, was.id)?.getBoundingClientRect().top;
     if (!was || now === undefined || now === null || now === was.top) return;
     box.scrollTop += now - was.top;
@@ -226,7 +227,7 @@ export function Rows({
   useEffect(() => () => useList.setState({ held: {} }), []);
   const mixed =
     new Set(groups.flatMap(({ list }) => list.map(({ session }) => session.provider))).size > 1;
-  const isHeld = ({ id }: Shown) => [held.pointer, held.keyboard, around].includes(id);
+  const isHeld = ({ id }: Shown) => [held.pointer, held.keyboard, held.left, around].includes(id);
   /** So many stand before a fold. While it is closed, the row on which the person is never goes into it. */
   const most = <T,>(
     fold: string,
@@ -296,12 +297,16 @@ export function Rows({
     <div
       className={`sp-rows ${byProject ? 'sp-projects' : ''}`.trim()}
       onFocus={(event) => hold('keyboard', rowAt(event))}
-      onBlur={() => hold('keyboard', undefined)}
+      onBlur={(event) => {
+        // When another window gets the keyboard, the row still has that of this one.
+        const isElsewhere = document.activeElement === event.target;
+        hold('keyboard', undefined, isElsewhere ? rowAt(event) : undefined);
+      }}
       onPointerOver={(event) => {
         // A finger that went away again is on no row.
-        if (event.pointerType === 'mouse') hold('pointer', rowAt(event));
+        if (event.pointerType === 'mouse') hold('pointer', rowAt(event), held.left);
       }}
-      onPointerLeave={() => hold('pointer', undefined)}
+      onPointerLeave={() => hold('pointer', undefined, held.left)}
     >
       <Still box={box} of={`${byProject} ${found?.word ?? ''}`} pressed={pressed}>
         {[...top, ...days.slice(0, cut)].map(print)}

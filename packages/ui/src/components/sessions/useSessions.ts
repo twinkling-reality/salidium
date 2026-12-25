@@ -22,8 +22,12 @@ interface ListState {
   hidden: number;
   /** Presses on Archive and Restore that the list does not have from the daemon yet. */
   pressed: Readonly<Record<string, boolean>>;
-  /** The rows under the pointer and the keyboard. They do not go to another group meanwhile. */
-  held: { readonly pointer?: string; readonly keyboard?: string };
+  /**
+   * The rows under the pointer and the keyboard. They do not go to another group meanwhile. `left`:
+   * the row of the keyboard while the person is in another window. It goes where it belongs, and the
+   * keyboard goes with it.
+   */
+  held: { readonly pointer?: string; readonly keyboard?: string; readonly left?: string };
   /** What the person typed into the search. */
   word: string;
   /** What was found, and for which word: that in the field, or the one before while it is searched. */
@@ -233,7 +237,7 @@ export function followLines(
     if (seen.visibilityState === 'hidden') {
       leaving = setTimeout(() => close?.(), UNSEEN);
       order();
-      useList.setState({ held: {} });
+      useList.setState(({ held }) => ({ held: { left: held.keyboard ?? held.left } }));
       return;
     }
     backAt = Date.now() + COMING_BACK;

@@ -2,7 +2,7 @@ import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { test as base, expect } from '@playwright/test';
+import { test as base, expect, type Page } from '@playwright/test';
 import { EventBuilder } from '../../packages/core/dist/testing/eventBuilders.js';
 import { type ExamplePage, exampleSummary } from '../../packages/core/dist/testing/examplePages.js';
 import { type DaemonHandle, startDaemon } from '../../packages/daemon/dist/index.js';
@@ -309,3 +309,10 @@ export async function answerWith(
     },
   };
 }
+
+/** Somebody sees this window from now on, or nobody. */
+export const turn = (page: Page, to: DocumentVisibilityState) =>
+  page.evaluate((state) => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: state });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, to);
