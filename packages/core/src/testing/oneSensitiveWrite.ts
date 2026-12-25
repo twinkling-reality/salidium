@@ -79,6 +79,10 @@ export function oneSensitiveWrite(seed: number, bodies: readonly Body[]): OneWri
       () => `P="${a}"\nURL="http://box/$P"\necho "URL=$URL" >> ${to}`,
       () => `ROUTE="${a}" envsubst < .env.template > ${to}`,
       () => `sh -c 'echo "$1" >> .env' _ "ROUTE=${a}"`,
+      () => `echo "ROUTE=${a}$(openssl rand -hex 32)" >> ${to}`,
+      () => `echo "ROUTE=$(uuidgen) ${a}" >> ${to}`,
+      () => `printf 'KEY=%s\n' "${a}\`date +%s\`-${value()}" >> ${to}`,
+      () => `ROUTE="${a}-$(date +%s)"\necho "ROUTE=$ROUTE" >> ${to}`,
       () => `awk -v r="${a}" '/^ROUTE=/ {print "ROUTE=" r; next} {print}' .env.example > ${to}`,
       () =>
         `node <<'${end}'\nconst fs = require('node:fs');\nconst lines = ['ROUTE=${a}', 'PLACE=${value()}'];\nfs.writeFileSync('.env', lines.join('\\n'));\n${end}`,

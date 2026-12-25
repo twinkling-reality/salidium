@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { commandWrites } from '../shell/commandWrites.ts';
-import { factsOfCommand } from './facts.ts';
+import { factsOfCommand, sameFacts } from './facts.ts';
 import { SUPPRESSED } from './sensitivePaths.ts';
 import {
   patchesSensitiveFile,
@@ -370,6 +370,31 @@ const FILES = [
   'src/components/Header.tsx',
   '/srv/app/settings.json',
 ];
+
+describe('a text with a command in it', () => {
+  it.each([
+    ['echo "ROUTE=$(uuidgen)" >> .env', 'echo "[-]$(uuidgen)" >> .env'],
+    ['echo "ROUTE=$(uuidgen)mango" >> .env', 'echo "[-]$(uuidgen)[-]" >> .env'],
+    ['echo "ROUTE=`uuidgen`" >> .env', 'echo "[-]`uuidgen`" >> .env'],
+    ['echo ROUTE=$(uuidgen) >> .env', 'echo [-]$(uuidgen) >> .env'],
+    ['echo "$(uuidgen)" >> .env', 'echo "$(uuidgen)" >> .env'],
+    ['echo "a \\" b" "$(uuidgen) c" >> .env', 'echo "[-]$(uuidgen)[-]" >> .env'],
+    ["echo 'a \" b' $(uuidgen)'c' >> .env", 'echo [-]$(uuidgen)[-] >> .env'],
+    [
+      `printf '%s=%s\\n' ROUTE "mango-$(uuidgen)" | tee -a .env`,
+      'printf "[-]$(uuidgen)" | tee -a .env',
+    ],
+    [
+      'ROUTE="mango $(uuidgen) x"; echo "$ROUTE" >> .env',
+      'ROUTE="[-]$(uuidgen)[-]"; echo [-] >> .env',
+    ],
+  ])('keeps its quotes, and with them what follows: %s', (command, expected) => {
+    const after = `\nsed -i 's/a b/c d/' src/a.ts\nnpm test\ngit commit -m "Use the \\"new\\" name"`;
+    expect(shown(command + after)).toBe(expected + after);
+    const facts = factsOfCommand(command + after);
+    expect(sameFacts(facts, factsOfCommand(withoutSensitiveWrites(command + after)))).toBe(true);
+  });
+});
 
 describe('the names of files', () => {
   const python = (...lines: string[]) => `python3 - <<'E'\n${lines.join('\n')}\nE`;

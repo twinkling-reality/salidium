@@ -596,16 +596,35 @@ function optionValues(args: Word[]): Array<{ from: number; to: number }> {
   });
 }
 
-/** What stands around the commands in the words of an `echo`, as in `echo "A=$(npm test)"`. */
-function aroundItsCommands(command: string, words: Word[]): Edit[] {
+/**
+ * What stands around the commands in the words of an `echo`, as in `echo "A=$(npm test)"`, from
+ * `start` on. A quote that ends behind a command or began before it stays, since without it all that
+ * follows is read as a text.
+ */
+function aroundItsCommands(command: string, words: Word[], start = words[0]?.from ?? 0): Edit[] {
   const out: Edit[] = [];
-  let from = words[0]?.from ?? 0;
+  let from = start;
+  let at = words[0]?.from ?? start;
+  let open = '';
+  const openAt = (to: number): string => {
+    for (; at < to; at += 1) {
+      const char = command[at] ?? '';
+      if (char === '\\' && open !== "'") at += 1;
+      else if (char === open) open = '';
+      else if (open === '' && /["']/.test(char)) open = char;
+    }
+    return open;
+  };
   const add = (to: number) => {
-    if (/[^\s'"]/.test(command.slice(from, to))) out.push({ from, to, sure: true, fixed: true });
+    const [before, after] = [openAt(from), openAt(to)];
+    if (!/[^\s'"]/.test(command.slice(from, to))) return;
+    const text = `${before ? '' : after}${SUPPRESSED}${after ? '' : before}`;
+    out.push({ from, to, text, sure: true, fixed: true });
   };
   for (const run of words.flatMap((word) => word.runs)) {
     add(command[run.from - 1] === '`' ? run.from - 1 : run.from - 2);
     from = run.to + 1;
+    at = from;
   }
   add(words.at(-1)?.to ?? from);
   return out;
@@ -936,7 +955,7 @@ function ownTexts(command: string, pipelines: Pipelines): { edits: Edit[]; uses:
       for (const name of namesIn(command.slice(from, word.to))) use(name, at);
       if (word.runs.length > 0) {
         followCalls(from, word.to);
-        out.push(...aroundItsCommands(command, [{ ...word, from }]), ...(partsOf(at, word) ?? []));
+        out.push(...aroundItsCommands(command, [word], from), ...(partsOf(at, word) ?? []));
         continue;
       }
       // `[NAME]=value` in a list.
