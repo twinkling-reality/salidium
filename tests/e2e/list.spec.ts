@@ -20,7 +20,7 @@ import {
 const examples = [
   ...new Map(Object.values(examplePages).map((one) => [one.page.id, one])).values(),
 ];
-const { passed, failed, questions, permission, atWork, heard } = examplePages;
+const { passed, failed, questions, permission, atWork, heard, changedAfter } = examplePages;
 const say = wordsIn(undefined);
 const NOW = Date.parse(EXAMPLE_NOW);
 const summaries = examples.map(exampleSummary);
@@ -417,6 +417,54 @@ test.describe('beside a session', () => {
           .map(({ text }) => text);
       });
       expect(cut, one.page.id).toEqual([]);
+    }
+  });
+
+  test('the open session stays in sight when what is known of it comes after the list', async ({
+    page,
+    daemon,
+  }) => {
+    const bare = summaries.map(({ row: _, ...one }) => one);
+    const answers = await openList(page, daemon, bare, { at: changedAfter.page.id });
+    const current = page.locator('.sp-beside [aria-current="true"]');
+    await expect(current).toBeInViewport({ ratio: 1 });
+    for (const summary of summaries) await answers.tell({ type: 'session', summary });
+    await expect(page.locator('.sp-beside')).toContainText(say.group('behindRun'));
+    await expect(current).toBeInViewport({ ratio: 1 });
+
+    // Whoever scrolled looks for something else, and the list stays there.
+    const list = page.locator('.sp-beside');
+    await list.hover();
+    await page.mouse.wheel(0, 900);
+    await expect(current).not.toBeInViewport();
+    await page.mouse.move(700, 450);
+    const down = await list.evaluate((one) => one.scrollTop);
+    await answers.tell({
+      type: 'session',
+      summary: { ...exampleSummary(changedAfter), row: passed.row },
+    });
+    const behind = group(page, say.group('behindRun'));
+    await expect(rowOf(behind, changedAfter.page.id)).toHaveCount(0);
+    expect(await list.evaluate((one) => one.scrollTop)).toBeGreaterThan(down / 2);
+  });
+
+  test('nothing in it is hard to read or without a name, in every light', async ({
+    page,
+    daemon,
+  }) => {
+    await openList(page, daemon, [...summaries, unreadableSummary], { at: passed.page.id });
+    for (const [colorScheme, contrast] of [
+      ['light', 'no-preference'],
+      ['dark', 'no-preference'],
+      ['light', 'more'],
+      ['dark', 'more'],
+    ] as const) {
+      await page.emulateMedia({ colorScheme, contrast });
+      const { violations } = await new AxeBuilder({ page }).include('.sp-beside').analyze();
+      expect(
+        violations.map(({ id, nodes }) => `${id}: ${nodes[0]?.html}`),
+        `${colorScheme}, contrast ${contrast}`,
+      ).toEqual([]);
     }
   });
 

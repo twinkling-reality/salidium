@@ -2,7 +2,7 @@ import type { Found, SessionRow, SessionSummary } from '@salidium/protocol';
 import { Component, type ReactNode, type RefObject, type SyntheticEvent, useEffect } from 'react';
 import { Path, say } from '../session/parts.tsx';
 import { type Hit, Row } from './Row.tsx';
-import { type Group, type Placed, projectOf, rowIn, useList } from './useSessions.ts';
+import { type Group, type Placed, projectOf, rowIn, scrolled, useList } from './useSessions.ts';
 
 /** So many rows of a group and so many days are in sight. The rest is one press away. */
 const ROWS = 10;
@@ -96,13 +96,16 @@ function inProjects(sections: Section[]): Section[] {
 function Others({
   id,
   summary,
+  holds = false,
   children,
 }: {
   id: string;
   summary: ReactNode;
+  /** The session around which the list stands is inside. */
+  holds?: boolean;
   children(): ReactNode;
 }) {
-  const isOpen = useList((s) => s.open.includes(id));
+  const isOpen = useList((s) => s.open.includes(id)) || holds;
   return (
     <details
       className="sp-fold sp-others"
@@ -121,16 +124,6 @@ function setOpen(id: string, isOpen: boolean): void {
       ? {}
       : { open: isOpen ? [...open, id] : open.filter((one) => one !== id) },
   );
-}
-
-/** Opens what is folded around a session. */
-export function openAround(groups: readonly Group[], id: string): void {
-  const days = groups.filter(({ name }) => name === 'day');
-  const group = groups.find(({ list }) => list.some(({ session }) => session.id === id));
-  if (!group) return;
-  if (group.name === 'blank') setOpen('blank', true);
-  if (days.indexOf(group) >= DAYS) setOpen('older', true);
-  if (group.list.findIndex(({ session }) => session.id === id) >= ROWS) setOpen(group.key, true);
 }
 
 /** The row that a press or a pointer is on. */
@@ -186,7 +179,9 @@ class Still extends Component<StillProps> {
     if (keyboard && document.activeElement === document.body)
       rowIn(box, keyboard)?.querySelector('a')?.focus({ preventScroll: true });
     const now = was && rowIn(box, was.id)?.getBoundingClientRect().top;
-    if (was && now !== undefined && now !== null) box.scrollTop += now - was.top;
+    if (!was || now === undefined || now === null || now === was.top) return;
+    box.scrollTop += now - was.top;
+    scrolled.put = box.scrollTop;
   }
 
   override render() {
@@ -201,12 +196,16 @@ export function Rows({
   byProject = false,
   found,
   current,
+  around = current,
 }: {
   box: RefObject<HTMLElement | null>;
   groups: readonly Group[];
   byProject?: boolean;
   found?: Found;
+  /** The session whose page is open. */
   current?: string;
+  /** The session that is open or was open last. It is never folded away. */
+  around?: string;
 }) {
   const held = useList((s) => s.held);
   const open = useList((s) => s.open);
@@ -215,7 +214,7 @@ export function Rows({
   useEffect(() => () => useList.setState({ held: {} }), []);
   const mixed =
     new Set(groups.flatMap(({ list }) => list.map(({ session }) => session.provider))).size > 1;
-  const isHeld = ({ id }: Shown) => id === held.pointer || id === held.keyboard;
+  const isHeld = ({ id }: Shown) => [held.pointer, held.keyboard, around].includes(id);
   /** So many stand before a fold. While it is closed, the row on which the person is never goes into it. */
   const most = <T,>(
     fold: string,
@@ -308,7 +307,11 @@ export function Rows({
           (found ? (
             print(blank)
           ) : (
-            <Others id="blank" summary={say.blank(blank.list.length)}>
+            <Others
+              id="blank"
+              summary={say.blank(blank.list.length)}
+              holds={blank.list.some(({ id }) => id === around)}
+            >
               {() => rows(blank.list, blank)}
             </Others>
           ))}

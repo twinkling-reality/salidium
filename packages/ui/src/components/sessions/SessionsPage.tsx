@@ -13,7 +13,7 @@ import { More } from '../session/More.tsx';
 import { closeLast, say } from '../session/parts.tsx';
 import { Find, FindFromHere, useSearch } from './Find.tsx';
 import { usePutAway } from './PutAway.tsx';
-import { openAround, Rows } from './Rows.tsx';
+import { Rows } from './Rows.tsx';
 import { type Group, rowIn, scrolled, useGroups, useList } from './useSessions.ts';
 
 const BY_PROJECT = 'salidium:list-by-project';
@@ -172,7 +172,13 @@ function List({ now, main }: { now: number; main: RefObject<HTMLElement | null> 
         ))}
       </div>
       {unsearched && <p className="sp-note">{unsearched}</p>}
-      <Rows box={main} groups={groups} byProject={byProject} found={isFound ? found : undefined} />
+      <Rows
+        box={main}
+        groups={groups}
+        byProject={byProject}
+        found={isFound ? found : undefined}
+        around={scrolled.session}
+      />
       {notes.map(
         (note) =>
           note && (
@@ -217,23 +223,34 @@ export function SessionsPage({ now }: { now: number }) {
 /** The space over a title, and over a row, when the list begins with it. */
 const [OVER_TITLE, OVER_ROW] = [14, 2];
 
+/** Where the row of the open session begins and ends in the list, and whether all of it is in sight. */
+function openIn(list: HTMLElement) {
+  const row = list.querySelector<HTMLElement>('[aria-current]');
+  if (!row) return undefined;
+  const top = row.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop;
+  const bottom = top + row.offsetHeight;
+  const inSight = top >= list.scrollTop && bottom <= list.scrollTop + list.clientHeight;
+  return { top, bottom, inSight };
+}
+
 /** The row of the open session is in sight as a whole, and above it the list begins with a whole row or a title. */
 function bringIntoSight(list: HTMLElement, from: number): void {
   list.scrollTop = from;
-  const row = list.querySelector<HTMLElement>('[aria-current]');
-  if (!row) return;
-  const zero = list.getBoundingClientRect().top - list.scrollTop;
-  const topOf = (one: Element) => one.getBoundingClientRect().top - zero;
-  const top = topOf(row);
-  const bottom = top + row.offsetHeight;
-  if (top >= list.scrollTop && bottom <= list.scrollTop + list.clientHeight) return;
-  const last = list.scrollHeight - list.clientHeight;
-  const least = bottom + OVER_TITLE - list.clientHeight;
-  const best = Math.min(top - list.clientHeight / 2, last);
-  const starts = Array.from(list.querySelectorAll('h2, .sp-row'))
-    .map((one) => topOf(one) - (one.matches('h2') ? OVER_TITLE : OVER_ROW))
-    .filter((start) => start >= least && start <= best);
-  list.scrollTop = Math.max(0, starts.at(-1) ?? Math.max(least, best));
+  const row = openIn(list);
+  if (row && !row.inSight) {
+    const zero = list.getBoundingClientRect().top - list.scrollTop;
+    const last = list.scrollHeight - list.clientHeight;
+    const least = row.bottom + OVER_TITLE - list.clientHeight;
+    const best = Math.min(row.top - list.clientHeight / 2, last);
+    const starts = Array.from(list.querySelectorAll('h2, .sp-row'))
+      .map((one) => {
+        const over = one.matches('h2') ? OVER_TITLE : OVER_ROW;
+        return one.getBoundingClientRect().top - zero - over;
+      })
+      .filter((start) => start >= least && start <= best);
+    list.scrollTop = Math.max(0, starts.at(-1) ?? Math.max(least, best));
+  }
+  scrolled.put = list.scrollTop;
 }
 
 /** The same sessions in a narrow column beside the page of one. */
@@ -242,42 +259,42 @@ export function SessionsBeside({ current, now }: { current: string; now: number 
   const isLoaded = useAppStore((s) => s.sessionsLoaded);
   const groups = useGroups(now);
   const list = useRef<HTMLElement>(null);
-  const latest = useRef(groups);
-  latest.current = groups;
+  /** The person scrolled since the session was opened. From then on the list stays as it is. */
+  const isTheirs = useRef(false);
   useEffect(() => {
     scrolled.session = current;
   }, [current]);
-  /** What is folded around the session is open. Its row is drawn with the next look at the list. */
-  const [opened, setOpened] = useState<{ around: string }>();
-  useLayoutEffect(() => {
-    if (!open || !isLoaded) return;
-    openAround(latest.current, current);
-    setOpened({ around: current });
-  }, [open, isLoaded, current]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another session begins anew.
   useLayoutEffect(() => {
     const box = list.current;
-    if (!opened || !box) return;
+    if (!box || !open || !isLoaded) return;
     const from = scrolled.beside;
+    isTheirs.current = false;
     bringIntoSight(box, from);
-    if (document.fonts?.status !== 'loading') return;
-    // With their own letters the rows have other heights. Whoever scrolled meanwhile stays there.
-    const { scrollTop } = box;
-    let isLeft = false;
-    void document.fonts.ready.then(() => {
-      if (!isLeft && box.scrollTop === scrollTop) bringIntoSight(box, from);
-    });
-    return () => {
-      isLeft = true;
+    // With their own letters the rows have other heights. Some browsers begin to load them only later.
+    const again = () => {
+      if (!isTheirs.current) bringIntoSight(box, from);
     };
-  }, [opened]);
+    document.fonts?.addEventListener('loadingdone', again);
+    return () => document.fonts?.removeEventListener('loadingdone', again);
+  }, [open, isLoaded, current]);
+  // The session goes to another group, for example when what is known of it comes after the list.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: new groups are what moves the rows.
+  useLayoutEffect(() => {
+    const box = list.current;
+    const { pointer, keyboard } = useList.getState().held;
+    if (!box || isTheirs.current || pointer || keyboard) return;
+    if (openIn(box)?.inSight === false) bringIntoSight(box, box.scrollTop);
+  }, [groups]);
   if (!open) return null;
   return (
     <nav
       className="side is-open sp-beside"
       aria-label={LABELS.sessions}
       ref={list}
-      onScroll={(event) => {
-        scrolled.beside = event.currentTarget.scrollTop;
+      onScroll={({ currentTarget: { scrollTop } }) => {
+        scrolled.beside = scrollTop;
+        if (scrollTop !== scrolled.put) isTheirs.current = true;
       }}
     >
       <FindFromHere />

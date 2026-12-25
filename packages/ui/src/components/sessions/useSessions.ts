@@ -46,8 +46,14 @@ const EMPTY: ListState = {
 };
 /** It outlives the page of the list, so that going back leads to the place where one was. */
 export const useList = create<ListState>(() => EMPTY);
-/** How far the list was scrolled, on its own page and beside a session, and the session last open. */
-export const scrolled: { page: number; beside: number; session?: string } = { page: 0, beside: 0 };
+/**
+ * How far the list was scrolled, on its own page and beside a session, and the session last open.
+ * `put`: so far this program scrolled it last. Any other place comes from the person.
+ */
+export const scrolled: { page: number; beside: number; put?: number; session?: string } = {
+  page: 0,
+  beside: 0,
+};
 
 /** The row of a session, wherever it stands in the list. */
 export const rowIn = (box: ParentNode, id: string) =>
@@ -234,7 +240,7 @@ let known: { from: readonly unknown[]; groups: Group[] } | undefined;
 function forgetPlaces(): void {
   places = new Map();
   known = undefined;
-  Object.assign(scrolled, { page: 0, beside: 0, session: undefined });
+  Object.assign(scrolled, { page: 0, beside: 0, put: undefined, session: undefined });
   useList.setState(EMPTY);
 }
 
