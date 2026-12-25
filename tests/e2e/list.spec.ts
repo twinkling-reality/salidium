@@ -60,10 +60,13 @@ async function openList(
     pressed: [] as string[],
     found: undefined as Found | undefined,
     searched: [] as string[],
-    tell: (message: StreamMessage) =>
-      page.evaluate((one) => {
+    tell: async (message: StreamMessage) => {
+      // The rows can stand there before the page listens.
+      await page.waitForFunction(() => 'tellList' in window);
+      await page.evaluate((one) => {
         (window as unknown as { tellList(message: unknown): void }).tellList(one);
-      }, message),
+      }, message);
+    },
   };
   await page.clock.setFixedTime(EXAMPLE_NOW);
   await answerWith(page, daemon, examples);
