@@ -4,6 +4,7 @@ import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '../../api/client.ts';
 import { Line } from '../sessions/Row.tsx';
 import { Parts, read } from './Answer.tsx';
+import { FileLines } from './FileLines.tsx';
 import {
   Fold,
   Left,
@@ -62,7 +63,7 @@ export function titleOf({ title, name, command, path }: WayStep, page: SessionPa
   return cut(near(first || path || command || '', page), 70);
 }
 
-/** One step: its command, what it printed and its raw record. */
+/** One step: its command and what it printed, or the lines that it changed, and its raw record. */
 export function Step({
   page,
   step: recorded,
@@ -78,6 +79,8 @@ export function Step({
   const step = whole && whole.end === recorded.end ? whole : recorded;
   const { command, path, printed, runs } = step;
   const reasons = runs.filter((run) => !hasResult(run));
+  // Of a command the list of files says what it changed.
+  const edited = command ? undefined : page.files.list.find((file) => file.step === step.id);
   const withheld = printed && say.withheld(printed);
   return (
     <Fold
@@ -121,7 +124,8 @@ export function Step({
           />
         </>
       )}
-      <Raw id={step.raw} />
+      {edited && <FileLines session={page.id} file={edited} />}
+      {!edited?.raw && <Raw id={step.raw} />}
     </Fold>
   );
 }
