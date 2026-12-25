@@ -1307,7 +1307,8 @@
  */
 @media (forced-colors: active) {
   .sp-notice,
-  .sp :is(.sp-recorded, .sp-piece, .sp-report, .sp-fact, .sp-btn, .sp-skip, .sp-menu, kbd),
+  .sp-list .sp-fact,
+  .sp :is(.sp-recorded, .sp-piece, .sp-report, .sp-btn, .sp-skip, .sp-menu, kbd),
   .sp :is(.sp-find :is(input, button), .sp-byhand textarea, .sp-more-of > .sp-byhand) {
     border: 1px solid;
   }
