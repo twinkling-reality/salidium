@@ -69,6 +69,7 @@ describe('the last request and the last answer', () => {
   });
 
   it.each([
+    'Why does the page show <pasted_content> in my text?',
     'Remove the word <system-reminder> from render.ts please.',
     // The program wrote these words. Its tag says so.
     'Fix the tax.\n<system-reminder>\nThe date has changed.',
