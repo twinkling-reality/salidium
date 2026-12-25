@@ -1,10 +1,11 @@
 import { KEY_LINE } from "./lines.ts";
 import { clamp } from "./numbers.ts";
 import { findProps } from "./props.ts";
+import { stopsOf } from "./recordLayout.ts";
 import { CHANGED_FILES } from "./session.ts";
 import { changesOf } from "./filesLayout.ts";
 import { createStage } from "./stage.ts";
-import { POUR, REST, RISE } from "./timeline.ts";
+import { POUR, REST, RISE, SHOWN } from "./timeline.ts";
 
 /*
  * Plays the story: the scroll, the pointer and the keyboard say where it is, and a frame is painted
@@ -136,7 +137,8 @@ export async function play(track: HTMLElement): Promise<() => void> {
   });
   listen(props.stage, "click", (event) => {
     place(event);
-    if (props.toggle.contains(event.target as Node) || onKey()) turnKey();
+    // The focus can still be on the switch when the page has gone on. Then it comes back first.
+    if (props.toggle.contains(event.target as Node) ? !bring("charge") : onKey()) turnKey();
   });
   listen(name, "pointermove", (event) => {
     const box = name.getBoundingClientRect();
@@ -149,20 +151,25 @@ export async function play(track: HTMLElement): Promise<() => void> {
   });
 
   /* the keyboard */
-  const goTo = (point: number) => {
-    if (Math.abs(scene.point - point) > 0.7) scrollTo({ top: scrollY - scrolled() + point * unit() });
+  /** Scrolls to a part whose control has the focus. False if it is fully shown already. */
+  const bring = (part: keyof typeof REST) => {
+    const [from, to] = SHOWN[part];
+    const point = scrolled() / unit();
+    if (point >= from && point <= to + 0.01) return false;
+    scrollTo({ top: scrollY - scrolled() + REST[part] * unit() });
     wake();
+    return true;
   };
-  const reached = (element: HTMLElement, point: number) =>
-    listen(element, "focus", () => element.matches(":focus-visible") && goTo(point));
+  const reached = (element: HTMLElement, part: keyof typeof REST) =>
+    listen(element, "focus", () => element.matches(":focus-visible") && bring(part));
   props.files.forEach((element, n) => {
     const changes = changesOf(CHANGED_FILES[n].lines);
     const first = CHANGED_FILES[n].name === "ChargeService.ts" ? changes.findIndex((at) => at > KEY_LINE - 8) : 0;
     const open = () => {
+      bring("files");
       files.hold(n, changes[Math.max(0, first)]);
       wake();
     };
-    reached(element, REST.files);
     listen(element, "focus", () => element.matches(":focus-visible") && open());
     listen(element, "click", open);
     listen(element, "blur", () => {
@@ -173,17 +180,23 @@ export async function play(track: HTMLElement): Promise<() => void> {
       const by = { ArrowDown: 1, ArrowUp: -1 }[event.key];
       if (!by || !files.held) return;
       event.preventDefault();
+      bring("files");
       files.hold(n, changes[clamp(changes.indexOf(files.held.at) + by, 0, changes.length - 1)]);
       wake();
     });
   });
-  reached(props.toggle, REST.charge);
-  reached(props.handle, REST.record);
+  reached(props.toggle, "charge");
+  reached(props.handle, "record");
   listen(props.handle, "keydown", (event) => {
-    const by = { ArrowLeft: -0.04, ArrowDown: -0.04, ArrowRight: 0.04, ArrowUp: 0.04, Home: -1, End: 1 }[event.key];
-    if (!by) return;
+    const now = record.state.hand ?? record.position;
+    const stops = stopsOf(record.line);
+    const next = stops.find((stop) => stop > now + 0.005) ?? 1;
+    const last = stops.findLast((stop) => stop < now - 0.005) ?? 0;
+    const to = { ArrowLeft: last, ArrowDown: last, ArrowRight: next, ArrowUp: next, Home: 0, End: 1 }[event.key];
+    if (to === undefined) return;
     event.preventDefault();
-    record.state.hand = clamp((record.state.hand ?? record.position) + by);
+    if (bring("record")) return;
+    record.state.hand = to;
     wake();
   });
 
@@ -229,6 +242,9 @@ export async function play(track: HTMLElement): Promise<() => void> {
     track.dataset.ready = "";
     drawnOutside = false;
     wake();
+    // The keyboard may have reached something on the stage before anybody listened to it.
+    const { activeElement } = document;
+    if (props.pin.contains(activeElement)) activeElement!.dispatchEvent(new FocusEvent("focus"));
   };
   prepare(settle(), REHEARSED);
 

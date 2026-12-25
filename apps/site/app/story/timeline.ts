@@ -23,6 +23,12 @@ export const LENGTH = 6.3;
 
 /** Where the page goes when a control is reached with the keyboard. */
 export const REST = { files: 1.6, charge: 3.5, record: 5.5 };
+/** Where that control is fully shown. */
+export const SHOWN: { [Part in keyof typeof REST]: Span } = {
+  files: [GATHER[1], POUR[0]],
+  charge: [POUR[1], RISE[0]],
+  record: [RISE[1], LENGTH],
+};
 
 /** From here on, turning the key on is what the scroll does by itself. */
 export const KEY_TURNS = mix(...CHARGE, 0.52);

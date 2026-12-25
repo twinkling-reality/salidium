@@ -15,8 +15,10 @@
   top: var(--story-top);
 }
 
+/* Until it is ready nobody sees it, but the keyboard reaches what stands on it. */
 .story:not([data-ready]) .story-pin {
-  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .story-stage {
