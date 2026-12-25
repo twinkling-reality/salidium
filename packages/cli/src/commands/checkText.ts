@@ -19,12 +19,21 @@ type Shorten = (text: string) => string;
 
 /** So many letters name a command, as in the list of commands on the page. */
 const COMMAND = 80;
+/** Fewer of them come from its beginning, because in a chain the check stands at the end. */
+const BEGINNING = 30;
 
-/** A command can be a whole script. Here its beginning names it, and its result stands behind. */
+/** A command can be a whole script. Of a long one the beginning and the end are named. */
+function shortCommand(command: string): string {
+  if (command.length <= COMMAND) return command;
+  // The end begins with a word, unless much of a long one stands in it, as of the path of a test.
+  const end = command.slice(BEGINNING - COMMAND).replace(/^(?:\p{Cs}|\S{0,15}(?=\s))/u, '');
+  return cut(command, BEGINNING) + end;
+}
+
 function failureLine(failure: string, shorten: Shorten): string {
   const result = failure.lastIndexOf(': ');
   if (result < 0) return shorten(failure);
-  return `${cut(shorten(failure.slice(0, result)), COMMAND)}${shorten(failure.slice(result))}`;
+  return shortCommand(shorten(failure.slice(0, result))) + shorten(failure.slice(result));
 }
 
 const files = (n: number) => `${n} ${n === 1 ? 'file' : 'files'}`;
