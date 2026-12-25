@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { PageClient } from '../api/pageClient.ts';
 import { useAppStore } from '../store/appStore.ts';
 import { Explorer } from './explorer/Explorer.tsx';
 import { isExplorer } from './explorer/place.ts';
 import { RawDrawer } from './RawDrawer.tsx';
 import { SettingsSheet } from './SettingsSheet.tsx';
-import { AroundPages, type Notice, useEscape } from './session/parts.tsx';
+import { Noticed } from './session/NoticeLine.tsx';
+import { AroundPages, type Notice } from './session/parts.tsx';
 import { SessionPage } from './session/SessionPage.tsx';
 import { SessionsPage } from './sessions/SessionsPage.tsx';
 import { useFollowedSessions } from './sessions/useSessions.ts';
@@ -30,39 +31,6 @@ const sessionIn = (hash: string) => {
   return session && named(session);
 };
 const at = () => sessionIn(window.location.hash);
-
-/** A word at the edge of the window after a press, with one press beside it. */
-function Told({ notice, close }: { notice?: Notice; close: () => void }) {
-  const press = useRef<HTMLButtonElement>(null);
-  const end = () => {
-    // The press goes with the line, and the keyboard goes on at the page.
-    if (press.current && document.activeElement === press.current)
-      document.querySelector<HTMLElement>('.sp-main')?.focus({ preventScroll: true });
-    close();
-  };
-  useEscape(notice !== undefined, end);
-  return (
-    <div className="sp-notice" role="status">
-      {notice && (
-        <>
-          {notice.text}{' '}
-          {notice.act && (
-            <button
-              ref={press}
-              type="button"
-              onClick={() => {
-                notice.act?.run();
-                end();
-              }}
-            >
-              {notice.act.label}
-            </button>
-          )}
-        </>
-      )}
-    </div>
-  );
-}
 
 interface Address {
   hash: string;
@@ -107,17 +75,23 @@ export function Pages({ hash, now, replace }: Address & { now: number }) {
     const tell = (one: Notice) => setNotice({ ...one, at: window.location.hash });
     return { client: new PageClient(api.authToken, refused), to, at, tell };
   }, [api]);
+  const noticed = useMemo(() => ({ notice, close: () => setNotice(undefined) }), [notice]);
   if (!around) return null;
   return (
     <AroundPages value={around}>
-      {isExplorer(hash) && !paired ? (
-        <Explorer now={now} />
-      ) : (
-        <Sessions hash={hash} now={now} replace={replace} />
-      )}
+      <Noticed value={noticed}>
+        {isExplorer(hash) && !paired ? (
+          <Explorer now={now} />
+        ) : (
+          <Sessions hash={hash} now={now} replace={replace} />
+        )}
+      </Noticed>
       <SettingsSheet />
       <RawDrawer />
-      <Told notice={notice} close={() => setNotice(undefined)} />
+      {/* The same words for those who hear them. A line that comes in with its words is not read out everywhere. */}
+      <p className="sr-only" role="status">
+        {notice?.text}
+      </p>
     </AroundPages>
   );
 }
