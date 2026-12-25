@@ -24,7 +24,7 @@ export function createStage(props: Props, canvas: HTMLCanvasElement, name: HTMLE
     low: false,
     point: 0,
     motion: new Motion(),
-    ink: readInk(),
+    ink: readInk(g),
     below: new Bars(),
     above: new Bars(),
     pointer: { x: 0, y: 0, inside: false, leads: false },
@@ -67,7 +67,7 @@ export function createStage(props: Props, canvas: HTMLCanvasElement, name: HTMLE
     ],
 
     repaint() {
-      scene.ink = readInk();
+      scene.ink = readInk(g);
       record.resize();
       fall.resize();
     },

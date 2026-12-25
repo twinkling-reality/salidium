@@ -10,9 +10,10 @@ export const paint = ([r, g, b]: Colour, alpha: number) => `rgba(${r},${g},${b},
 export const between = (from: Colour, to: Colour, share: number) =>
   from.map((part, n) => Math.round(mix(part, to[n], share))) as unknown as Colour;
 
-function read(name: string): Colour {
-  const hex = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  const n = parseInt(hex.slice(1), 16);
+/** A colour of the style sheet. However it is written there, a canvas gives it back as #rrggbb. */
+function read(g: CanvasRenderingContext2D, name: string): Colour {
+  g.fillStyle = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const n = parseInt(String(g.fillStyle).slice(1), 16);
   return [n >> 16, (n >> 8) & 255, n & 255];
 }
 
@@ -28,14 +29,14 @@ export type Ink = Record<Tone | "muted" | "paper", Colour> & {
   groove: readonly [Colour, Colour, string];
 };
 
-export function readInk(): Ink {
+export function readInk(g: CanvasRenderingContext2D): Ink {
   const dark = document.documentElement.dataset.theme === "dark";
   return {
-    ink: read("--text"),
-    ok: read("--ok"),
-    warn: read("--story-warn"),
-    muted: read("--text-secondary"),
-    paper: read("--story-paper"),
+    ink: read(g, "--text"),
+    ok: read(g, "--ok"),
+    warn: read(g, "--story-warn"),
+    muted: read(g, "--text-secondary"),
+    paper: read(g, "--story-paper"),
     onTone: dark ? [9, 11, 15] : [255, 255, 255],
     shadow: dark ? [0, 0, 0] : [17, 20, 24],
     depth: dark ? 2.6 : 1,
