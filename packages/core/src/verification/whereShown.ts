@@ -170,34 +170,31 @@ export class WhereShown {
   private isNamedAgain(name: string): boolean {
     const { files, variables } = this.namesIn();
     const isVariable = !/\W/.test(name) && (variables.get(name) ?? 0) > 1;
-    return isVariable || (files.get(asWritten(name)) ?? 0) > 1;
+    const file = asWritten(name.slice(name.lastIndexOf('/') + 1));
+    return isVariable || (files.get(file) ?? 0) > 1;
   }
 
   /** How often each name stands in the command, and how many steps print into it. */
   private namesIn() {
     if (this.names) return this.names;
+    const command = asWritten(this.command);
     const targets = [...nodesOf(this.tree)].flatMap(({ words, outputs }) =>
       words[0]?.text === 'tee' ? [...outputs, ...words.slice(1)] : outputs,
     );
     this.names = {
-      files: countOf((this.command.match(IN_PATHS) ?? []).map(asWritten)),
-      variables: countOf(this.command.match(/[A-Za-z_]\w*/g) ?? []),
+      files: countOf(command.match(NAMES) ?? []),
+      variables: countOf(command.match(/[A-Za-z_]\w*/g) ?? []),
       written: countOf(targets.map(({ text }) => nameOfReport(plain(text)))),
     };
     return this.names;
   }
 }
 
-const A_VARIABLE = new RegExp(`${VAR}([^${END}]*)${END}`, 'g');
-/** The paths in a text, where `$name` and `${name}` belong to them. */
-const IN_PATHS = /(?:\$\{\w+\}|[^\s"'`/;|&<>(){}=])+/g;
+/** The names in a text, each part of a path for itself. */
+const NAMES = /[^\s"'`/;|&<>(){}=]+/g;
 
-/** The last part of a path, with its variables as they are written most of the time. */
-const asWritten = (path: string) =>
-  path
-    .slice(path.lastIndexOf('/') + 1)
-    .replace(A_VARIABLE, '$$$1')
-    .replace(/\$\{(\w+)\}/g, '$$$1');
+/** `${name}` as `$name`, because one step may write it so and the next one otherwise. */
+const asWritten = (text: string) => text.replace(/\$\{(\w+)\}/g, '$$$1');
 
 function countOf(names: readonly string[]): ReadonlyMap<string, number> {
   const out = new Map<string, number>();

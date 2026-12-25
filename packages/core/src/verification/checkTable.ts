@@ -137,9 +137,12 @@ const RULES: readonly Rule[] = [
 
 const A_SCRIPT = rule('test', 'script', '.*');
 
+/** Most steps fit none of them, and one pattern says so faster than fifty. */
+const ANY_RULE = new RegExp(RULES.map(({ form }) => form.source).join('|'));
+
 /** The row of a program in this table, also when it checks nothing this time, as `tsc --version`. */
 export const ruleFor = (text: string): Rule | undefined =>
-  RULES.find(({ form }) => form.test(text));
+  ANY_RULE.test(text) ? RULES.find(({ form }) => form.test(text)) : undefined;
 
 /** With these words a runner starts no check. runArguments.ts knows those that many of them share. */
 const CHECKS_NOTHING: Readonly<Record<string, RegExp>> = {
@@ -202,7 +205,15 @@ export interface Started {
   packages?: string;
 }
 
+/** Several rules ask the same step. */
+const known = new WeakMap<readonly Word[], Started | undefined>();
+
 export function startedBy(words: readonly Word[]): Started | undefined {
+  if (!known.has(words)) known.set(words, readStart(words));
+  return known.get(words);
+}
+
+function readStart(words: readonly Word[]): Started | undefined {
   const folders: string[] = [];
   const settings: string[] = [];
   const packages: string[] = [];
