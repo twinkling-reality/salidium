@@ -428,21 +428,27 @@ function textsOf(
   }
 
   let read = 0;
-  function* changedLines({ path, lastHunks = [] }: FileState): Generator<string> {
+  /** The lines of the last change of a file, and the unchanged ones that stand between them. */
+  function* linesOf({ path, lastHunks = [] }: FileState): Generator<[sign: string, line: string]> {
     if (clean.isSensitive(path)) return;
     for (const hunk of lastHunks) {
       const lines: string[] = [];
       for (const line of hunk.lines) {
-        if (read > MOST_READ) break;
+        if (read > MOST_READ) {
+          isMissing();
+          break;
+        }
         // Cut far behind what is kept of it, so that no secret in there is cut before it is known.
         const most = line.slice(0, 5 * LONGEST_LINE);
         lines.push(most);
         read += most.length;
       }
       for (const [i, line] of clean.lines(lines.map((line) => line.slice(1))).entries()) {
-        if (!/^[+-]/.test(lines[i] ?? '')) continue;
+        const sign = lines[i]?.charAt(0) ?? '';
+        // A line can also be a note that the file has no line end.
+        if (!/[-+ ]/.test(sign)) continue;
         if (line.length > LONGEST_LINE) isMissing();
-        yield line.length > LONGEST_LINE ? `${line.slice(0, LONGEST_LINE)}${CUT}` : line;
+        yield [sign, line.length > LONGEST_LINE ? `${line.slice(0, LONGEST_LINE)}${CUT}` : line];
       }
     }
   }
@@ -505,9 +511,15 @@ function textsOf(
       }
     },
     *line() {
+      // The page shows them too, but a person rather remembers what was changed.
+      const unchanged: string[] = [];
       for (const file of files) {
         let count = 0;
-        for (const line of changedLines(file)) {
+        for (const [sign, line] of linesOf(file)) {
+          if (sign === ' ') {
+            unchanged.push(line);
+            continue;
+          }
           count += 1;
           yield line;
         }
@@ -515,6 +527,7 @@ function textsOf(
         // changed or that was written whole.
         if (file.linesUnknown || count < file.linesAdded + file.linesRemoved) isMissing();
       }
+      yield* unchanged;
     },
     *printed() {
       // What went wrong first, then what other agents reported, then all the rest.
