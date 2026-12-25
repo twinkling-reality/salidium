@@ -1224,6 +1224,12 @@
     white-space: inherit;
   }
 
+  /* The line under a press does not reach into it by itself. */
+  :is(.sp-go, .sp-press):hover .sp-whole {
+    text-decoration: underline 1px;
+    text-underline-offset: 3px;
+  }
+
   .sp-name,
   .sp-out {
     margin-block: -10px;
