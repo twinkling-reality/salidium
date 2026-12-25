@@ -581,7 +581,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     /** The person wrote more while the agent was at work on this request. */
     added: (turn: PageTurn, one: Said) => s(`You added ${at(one.at, dayOf(turn))}`),
     /** In the place of a request, and of a title, that has no words of the person. */
-    noRequest: (words: unknown) => (words ? undefined : s('No request is recorded.')),
+    noRequest: (words: unknown) => (words ? undefined : s('No request text is recorded.')),
     nth: (page: SessionPage, turn: PageTurn) =>
       page.requests > 1 ? s(`request ${turn.n} of ${page.requests}`) : undefined,
     answered: (turn: PageTurn) =>

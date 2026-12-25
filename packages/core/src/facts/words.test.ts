@@ -231,7 +231,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
     },
   },
   added: { long: 'You added at 09:20', requests: 'You added at 16:53' },
-  noRequest: { blank: 'No request is recorded.', named: 'No request is recorded.' },
+  noRequest: { blank: 'No request text is recorded.', named: 'No request text is recorded.' },
   nth: {
     newRequest: ['request 1 of 2', 'request 2 of 2'],
     requests: Array.from({ length: 20 }, (_, n) => `request ${n + 3} of 22`),
