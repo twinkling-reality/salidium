@@ -156,7 +156,7 @@ export const SCHEMA = {
  * and kept out of the user's session list. Hooks are already suppressed by SALIDIUM_INTERNAL;
  * this covers the transcript the tailer picks up regardless.
  */
-export const EXPLAINER_MARKER = '[salidium-explainer]';
+const EXPLAINER_MARKER = '[salidium-explainer]';
 
 /**
  * The explainer runs in its own directory so its transcript is identifiable from the very first

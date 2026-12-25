@@ -5,7 +5,7 @@ interface Said {
   at?: string;
 }
 
-export interface LastExchange {
+interface LastExchange {
   request?: Said;
   /** `earlier`: the agent gave it before the last request, which has no recorded answer. */
   answer?: Said & { earlier: boolean };

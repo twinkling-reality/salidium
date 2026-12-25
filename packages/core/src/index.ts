@@ -72,7 +72,7 @@ export { markdownShape, plainText } from './claims/markdown.ts';
 export { byteLabelVectors, formatBytes } from './format/bytes.ts';
 export { localTime } from './format/localTime.ts';
 export { cloneState, replayEvents } from './history/replay.ts';
-export { type LastExchange, lastExchange } from './projections/lastExchange.ts';
+export { lastExchange } from './projections/lastExchange.ts';
 export * from './projections/projectSession.ts';
 export {
   effectiveStatus,
@@ -118,7 +118,6 @@ export { deriveStatus } from './state/deriveStatus.ts';
 export { ownEntry, setEntry } from './state/keyedRecord.ts';
 export { applyEvent, describeVerification } from './state/reducer.ts';
 export * from './state/runState.ts';
-export { explainRun } from './state/verificationReducer.ts';
 export {
   classifyCommand,
   detectDestructiveCommand,
@@ -135,12 +134,10 @@ export {
   deriveMcpVerification,
   deriveVerifications,
   extractNoruCaptureMetadata,
-  isCodeCoveringMethod,
 } from './verification/deriveVerification.ts';
 export { pathBelow } from './verification/folders.ts';
 export type { JudgedFile, JudgedRun } from './verification/judgeRuns.ts';
 export {
-  beganAfter,
   compareRuns,
   coversFile,
   newestRun,

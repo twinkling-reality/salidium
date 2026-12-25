@@ -140,7 +140,7 @@ export interface FileRow {
   reason?: Line;
 }
 
-export interface CommandRow {
+interface CommandRow {
   callId: string;
   command: string;
   description?: string;
@@ -225,7 +225,7 @@ export interface ReviewRow {
  * folded together. The two counts differing is itself the answer to "is this one thing repeated or
  * twenty different ones", which is the question that decides whether the reader has to look.
  */
-export interface ReviewGroup {
+interface ReviewGroup {
   rule: string;
   label: string;
   severity: ReviewItem['severity'];
@@ -249,7 +249,7 @@ export interface LeftRow {
 const CLIENT_COMMAND =
   /^\/(?:add-dir|agents|clear|compact|config|context|copy|cost|doctor|effort|exit|export|fast|feedback|help|hooks|ide|login|logout|mcp|memory|model|permissions|plugin|quit|release-notes|rename|resume|rewind|status|statusline|theme|usage|vim)(?:\s|$)/;
 
-export interface TurnRow {
+interface TurnRow {
   id: string;
   index: number;
   prompt: string;
@@ -270,7 +270,7 @@ export interface TurnRow {
   claims: Line[];
 }
 
-export interface ActivityRow {
+interface ActivityRow {
   callId: string;
   kind: Activity['kind'];
   title: string;
@@ -1042,20 +1042,6 @@ export function totalLines(counts: ReadonlyArray<LineCounts>): LineCounts {
   };
 }
 
-/**
- * Orders changes by their lines, the most first. A change of which no line is known may be the
- * largest, so those stand before the rest, by name, and never at the end as if they were empty.
- */
-export function byLines(
-  a: LineCounts & { path: string },
-  b: LineCounts & { path: string },
-): number {
-  const size = (c: LineCounts) => c.linesAdded + c.linesRemoved;
-  const open = (c: LineCounts) => c.linesUnknown === true && size(c) === 0;
-  if (open(a) && open(b)) return a.path.localeCompare(b.path);
-  return Number(open(b)) - Number(open(a)) || size(b) - size(a);
-}
-
 const nameOf = (file: { path: string }) => file.path.slice(file.path.lastIndexOf('/') + 1);
 
 /** Names two files and counts the rest. */
@@ -1079,7 +1065,7 @@ function scratchLine(state: RunState, scratch: ReadonlySet<string>): Line | unde
 }
 
 /** How many files changed: `3 files`, or `at least 3 files` where commands may have changed more. */
-export function countOfFiles(count: number, atLeast: boolean | undefined): string {
+function countOfFiles(count: number, atLeast: boolean | undefined): string {
   return `${atLeast ? 'at least ' : ''}${count} file${count === 1 ? '' : 's'}`;
 }
 
@@ -1161,15 +1147,6 @@ export function isUnchecked(file: Pick<FileRow, 'verifiedAfter' | 'aside'>): boo
   return !file.verifiedAfter && !file.aside;
 }
 
-/**
- * The files that "3 of 5 checked" counts. One that only a command names is left out, unless there is
- * nothing else to count.
- */
-export function countedFiles<T extends Pick<FileRow, 'aside'>>(files: ReadonlyArray<T>): T[] {
-  const counted = files.filter((file) => !file.aside);
-  return counted.length > 0 ? counted : [...files];
-}
-
 /** The files that a check has covered or should have. A document changed later is none of them. */
 export function checkableFiles<T extends Pick<FileRow, 'aside' | 'verifiedAfter'>>(
   files: ReadonlyArray<T>,
@@ -1190,10 +1167,6 @@ export function besideChecks(files: ReadonlyArray<FileRow>): string | undefined 
   return says.length > 0 ? says.join(' ') : undefined;
 }
 
-/** A sentence about "this check" where several are spoken of, so that it would point at none. */
-export const amongChecks = (text: string | undefined): string | undefined =>
-  text?.replace('after this check', 'after a check that passed');
-
 /**
  * What is to say behind checks that passed: the files they do not cover, and what a command may have
  * changed since. A file that only the command names is in both and is said once.
@@ -1211,7 +1184,7 @@ export function besidePass(
   );
 }
 
-export interface NothingToCheck {
+interface NothingToCheck {
   /**
    * What is known: that `only` documents changed, that `documents` changed and commands may have
    * changed more, or, where only their words name the files, no change at all.

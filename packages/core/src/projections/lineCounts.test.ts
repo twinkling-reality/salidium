@@ -5,7 +5,7 @@ import { createInitialState } from '../state/createInitialState.ts';
 import { applyEvent } from '../state/reducer.ts';
 import { EventBuilder } from '../testing/eventBuilders.ts';
 import { recordText } from '../testing/recordText.ts';
-import { byLines, projectSession, totalLines } from './projectSession.ts';
+import { projectSession, totalLines } from './projectSession.ts';
 
 const row = (path: string, linesAdded: number, linesUnknown?: true) => ({
   path,
@@ -30,25 +30,6 @@ function session(work: (b: EventBuilder) => StoredEvent[]) {
 }
 
 describe('lines that nobody counted', () => {
-  it('puts a change of unknown size before the rest, by name, and never last', () => {
-    const files = [
-      row('small', 1),
-      row('b', 0, true),
-      row('none', 0),
-      row('floor', 5, true),
-      row('a', 0, true),
-      row('large', 90),
-    ];
-    expect(files.sort(byLines).map((f) => f.path)).toEqual([
-      'a',
-      'b',
-      'large',
-      'floor',
-      'small',
-      'none',
-    ]);
-  });
-
   it('makes a total a floor as soon as one part of it is not known', () => {
     expect(totalLines([row('a', 3), row('b', 0, true)])).toEqual({
       linesAdded: 3,

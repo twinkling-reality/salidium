@@ -55,9 +55,9 @@ function onlyReads(step: string, citedFiles: readonly string[]): boolean {
 }
 
 /** Said of a sentence about checks that names neither one nor its result. */
-export const NAMES_NO_CHECK = 'Names no check and its result';
+const NAMES_NO_CHECK = 'Names no check and its result';
 /** How every reason begins that says no edit was recorded for a file the agent names. */
-export const NO_EDIT = 'No edit ';
+const NO_EDIT = 'No edit ';
 
 /** A kind of check, as a person says it. */
 const RUN_NAME: Record<string, string> = {
