@@ -1,10 +1,14 @@
 import { applyEvent, type CanvasLinksInput, createInitialState } from '@salidium/core';
-import { wordsIn } from '@salidium/core/facts';
+import { pageOf, wordsIn } from '@salidium/core/facts';
 import { EventBuilder } from '@salidium/core/testing';
 import { EXAMPLE_NOW, examplePages } from '@salidium/core/testing/examplePages';
 import type { ConcurrentCollisionRef } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
-import { type CheckSessionResult, evaluateSessionDriftFromState } from './checkSession.ts';
+import {
+  type CheckSessionResult,
+  evaluateSessionDrift,
+  evaluateSessionDriftFromState,
+} from './checkSession.ts';
 import { type CheckTextOptions, checkText, driftReasons } from './checkText.ts';
 
 const { page } = examplePages.passed;
@@ -150,6 +154,55 @@ describe('why the exit code is what it is', () => {
     for (const [i, end] of [...checks, 'total.test.ts'].entries())
       expect(lines[i]).toMatch(new RegExp(`since: (cd|npx) .*….*${end}: failed \\(made-up\\)$`));
     for (const line of lines) expect(line.length).toBeLessThan(170);
+  });
+
+  /** What the text says of one session at work in /made-up/shop, whose command failed. */
+  const saysOf = (command: string) => {
+    const b = new EventBuilder(page.id);
+    const state = createInitialState({
+      sessionId: page.id,
+      provider: 'claude-code',
+      providerSessionId: 'a',
+    });
+    const prints = '      Tests  2 failed | 10 passed (12)\n';
+    const events = [
+      b.sessionStarted('/made-up/shop'),
+      b.turnStarted('Work'),
+      ...b.command('c1', command, prints, { exitCode: 1 }),
+    ];
+    for (const event of events) applyEvent(state, event);
+    const { result, failed } = evaluateSessionDrift(state);
+    const made = pageOf(state, Date.parse(EXAMPLE_NOW), { ends: undefined });
+    const lines = checkText(made, result, {
+      outcome: { drift: 'Exit code 2', none: 'Exit code 0' },
+      zone: 'UTC',
+      failed,
+    }).split('\n');
+    return {
+      recorded: lines.find((line) => line.endsWith(': 10 passed, 2 failed'))?.split(', ')[0],
+      reason: lines.find((line) => line.startsWith('- This check failed')),
+      result,
+    };
+  };
+
+  it.each([
+    'cd /made-up/shop && npx vitest run packages/orders/src/total.test.ts 2>&1 | grep -E "Tests|FAIL|passed|failed" | head -40',
+    'npx vitest run packages/orders 2>&1 | tail -30 ; echo "=== done with the tests of the orders ===" ; git diff --stat | tail -3',
+    'pnpm test > /tmp/made-up/test-output.log 2>&1; status=$?; tail -50 /tmp/made-up/test-output.log; exit $status',
+    'cd /made-up/shop && export NODE_ENV=test && npx vitest run --config vitest.unit.ts && npm run build && npm run deploy',
+  ])('names a check wherever it stands, as the recorded line does: %s', (command) => {
+    const { recorded = 'none', reason, result } = saysOf(command);
+    expect(command).toContain(recorded);
+    expect(reason).toContain(`has not passed since: ${recorded}: 2 of 12 tests failed (vitest)`);
+    // A script reads the whole command there, as before.
+    expect(result.openFailures).toEqual([expect.stringContaining(`${command}: 2 of 12`)]);
+  });
+
+  it('names the folder of a check, when it ran in another one', () => {
+    const { reason } = saysOf('cd packages/orders && npx vitest run 2>&1 | tail -30');
+    expect(reason).toBe(
+      '- This check failed and has not passed since: npx vitest run: 2 of 12 tests failed (vitest), in packages/orders',
+    );
   });
 
   it('names a whole script in one line, and still says what failed', () => {

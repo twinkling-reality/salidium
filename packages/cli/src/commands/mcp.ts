@@ -20,8 +20,10 @@ import {
 import type { SessionStatus } from '@salidium/protocol';
 import {
   collectDirtyWorktreeCandidatesSync,
+  evaluateSessionDrift,
   evaluateSessionDriftFromState,
   findSessionId,
+  isAtWork,
   loadCachedProjectMapSync,
   loadRepoPeerSessionsSync,
   loadRunState,
@@ -34,6 +36,8 @@ import {
   SeveralSessionsError,
   safeListOptedInRepositories,
   stateAndPage,
+  type UnreadSessions,
+  unreadSessions,
 } from './checkSession.ts';
 import { checkText } from './checkText.ts';
 import { ENGINE_MCP_TOOL_NAMES, ENGINE_MCP_TOOLS, handleEngineMcpToolCall } from './mcpEngine.ts';
@@ -113,6 +117,8 @@ export interface FileImpactResult {
     commit: string | null;
   };
   files: FileImpactTargetReport[];
+  /** At work here, and missing in `activePeerSessions`. */
+  unreadSessions?: UnreadSessions;
 }
 
 export interface RepoCoordinationSessionItem {
@@ -179,6 +185,8 @@ export interface RepoCoordinationResult {
   flags: {
     unverifiedFiles: Array<{ sessionId: string; path: string }>;
   };
+  /** In none of the lists above. */
+  unreadSessions?: UnreadSessions;
 }
 
 const FILE_EDGE_SET = new Set<string>(FILE_EDGE_KINDS);
@@ -303,8 +311,12 @@ export function computeFileImpactSync(
       )
     : undefined;
 
-  const peers = mainRoot ? loadRepoPeerSessionsSync(home, mainRoot, { limit: 30 }) : [];
-  const activePeers = peers.filter((p) => p.status === 'working' || p.status === 'waiting');
+  const { peers, unread } = loadRepoPeerSessionsSync(home, mainRoot ?? undefined, { limit: 30 });
+  const activePeers = peers.filter(isAtWork);
+  const silent = unreadSessions(
+    unread.filter(isAtWork),
+    (session) => `${session} at work in this project`,
+  );
 
   let repoStatus: FileImpactResult['repository']['status'] = 'not-opted-in';
   let resolvedCommit: string | null = null;
@@ -575,6 +587,7 @@ export function computeFileImpactSync(
       commit: resolvedCommit,
     },
     files: fileReports,
+    ...(silent ? { unreadSessions: silent } : {}),
   };
 }
 
@@ -613,11 +626,12 @@ export function computeRepoCoordinationSync(
   }
 
   const clampedLimit = Math.max(1, Math.min(100, Math.trunc(input.limit ?? 20)));
-  const records = loadRepoPeerSessionsSync(home, resolvedMainRoot, {
+  const { peers: records, unread } = loadRepoPeerSessionsSync(home, resolvedMainRoot, {
     limit: clampedLimit,
     includeCleanSessions: true,
   });
 
+  const silent = unreadSessions(unread, (session) => `${session} of this project`);
   const sessions: RepoCoordinationSessionItem[] = [];
   const activeSessions: RepoCoordinationSessionItem[] = [];
   const recentSessions: RepoCoordinationSessionItem[] = [];
@@ -770,6 +784,7 @@ export function computeRepoCoordinationSync(
       crossWorktree,
     },
     flags,
+    ...(silent ? { unreadSessions: silent } : {}),
   };
 }
 
@@ -827,10 +842,11 @@ async function answerCheckSession(req: JsonRpcRequest, home: string, options: Ha
   const read = await stateAndPage(home, asked.id);
   if (!read) return notFound(req, asked.none);
   const { state, page } = read;
-  const { links } = resolveLocalSessionUnderstanding(home, state);
-  const result = evaluateSessionDriftFromState(state, { since: asked.since, links });
+  const understanding = resolveLocalSessionUnderstanding(home, state);
+  const { result, failed } = evaluateSessionDrift(state, { since: asked.since, ...understanding });
   const text = checkText(page, result, {
     outcome: { drift: 'hasDrift is true', none: 'hasDrift is false' },
+    failed,
   });
   return answered(req, {
     isError: false,
@@ -985,7 +1001,7 @@ function handleMcpRequest(
       const understanding = resolveLocalSessionUnderstanding(home, state);
       const driftResult = evaluateSessionDriftFromState(state, {
         since: asked.since,
-        links: understanding.links,
+        ...understanding,
       });
 
       const view = projectSession(state);

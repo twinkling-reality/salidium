@@ -1,4 +1,4 @@
-import { failingCheckText } from '@salidium/core';
+import { failingCheckText, type SessionView } from '@salidium/core';
 import { cut, inOneLine, near, type Say, wordsIn } from '@salidium/core/facts';
 import type { ConcurrentCollisionRef, SessionPage } from '@salidium/protocol';
 import { factLines } from '../pageText.ts';
@@ -19,7 +19,7 @@ type Shorten = (text: string) => string;
 
 /** So many letters name a command, as in the list of commands on the page. */
 const COMMAND = 80;
-/** Fewer of them come from its beginning, because in a chain the check stands at the end. */
+/** Fewer of them come from its beginning, because a file or the check of a chain stands at the end. */
 const BEGINNING = 30;
 
 /** A command can be a whole script. Of a long one the beginning and the end are named. */
@@ -28,6 +28,21 @@ function shortCommand(command: string): string {
   // The end begins with a word, unless much of a long one stands in it, as of the path of a test.
   const end = command.slice(BEGINNING - COMMAND).replace(/^(?:\p{Cs}|\S{0,15}(?=\s))/u, '');
   return cut(command, BEGINNING) + end;
+}
+
+type FailedRun = SessionView['verified']['runs'][number];
+
+/**
+ * A failed check with its result, by the words that ran it and not by all of its command. In front
+ * of a pipe or of other steps it would be cut away. The folder is named when it is not `cwd`.
+ */
+export function failedCheck(run: FailedRun, cwd: string | undefined): string {
+  const { check, command, place = 0, folder, label } = run;
+  if (check === undefined) return `${command}: ${label}`;
+  const typed = command.slice(place);
+  const starter = typed.slice(0, Math.max(0, typed.indexOf(check)));
+  const where = folder && folder !== cwd ? `, in ${folder}` : '';
+  return `${/[;&|\n]/.test(starter) ? '' : starter}${check}: ${label}${where}`;
 }
 
 function failureLine(failure: string, shorten: Shorten): string {
@@ -39,9 +54,15 @@ function failureLine(failure: string, shorten: Shorten): string {
 const files = (n: number) => `${n} ${n === 1 ? 'file' : 'files'}`;
 
 /** The first names, and how many of `n` are not named. */
-function named(say: Say, names: readonly string[], n: number, shorten: Shorten): string {
+function named(
+  say: Say,
+  names: readonly string[],
+  n: number,
+  shorten: Shorten,
+  what: 'file' | 'session' = 'file',
+): string {
   const shown = names.slice(0, NAMES).map(shorten);
-  const more = say.andMore(n - shown.length, 'file');
+  const more = say.andMore(n - shown.length, what);
   return shown.length ? `: ${[...shown, ...(more ? [more] : [])].join(', ')}` : '';
 }
 
@@ -53,6 +74,7 @@ export function driftReasons(
   result: CheckSessionResult,
   say: Say = wordsIn(undefined),
   shorten: Shorten = String,
+  failed: readonly string[] = result.openFailures,
 ): string[] {
   const { counts, delta, unverifiedFiles, unverifiedDependents } = result;
   const since = delta.label.charAt(0).toUpperCase() + delta.label.slice(1);
@@ -78,7 +100,7 @@ export function driftReasons(
     ],
   ];
   return [
-    ...result.openFailures.map(
+    ...failed.map(
       (failure) => `This check failed and has not passed since: ${failureLine(failure, shorten)}`,
     ),
     ...reasons.flatMap(([found, says]) => (found > 0 ? says : [])),
@@ -103,6 +125,8 @@ export interface CheckTextOptions {
   zone?: string;
   /** Why there is no page, when no entry is damaged. */
   noPage?: string | undefined;
+  /** The failures of the answer again, each made by `failedCheck`. */
+  failed?: readonly string[];
 }
 
 const DAMAGED = 'an entry of this session is damaged. What follows comes from its last saved state';
@@ -110,16 +134,17 @@ const DAMAGED = 'an entry of this session is damaged. What follows comes from it
 export function checkText(
   page: SessionPage | undefined,
   result: CheckSessionResult,
-  { outcome, now = Date.now(), zone, noPage = DAMAGED }: CheckTextOptions,
+  { outcome, now = Date.now(), zone, noPage = DAMAGED, failed }: CheckTextOptions,
 ): string {
   const say = wordsIn(zone, now);
   const shorten = (text: string) => inOneLine(page ? near(text, page) : text);
-  const reasons = driftReasons(result, say, shorten);
+  const reasons = driftReasons(result, say, shorten, failed);
   const lookedFor = [
     'a check that failed and has not passed since',
     'changed code without a full test run, type check or build that passed afterwards',
   ];
   const others = result.concurrentCollisions ?? [];
+  const { sessionIds = [], note = '' } = result.unreadSessions ?? {};
   const sections = [
     [
       `Session ${result.sessionId}`,
@@ -139,6 +164,9 @@ export function checkText(
           ...collisionLines(others, shorten).map((line) => `- ${line}`),
           ...[say.andMore(others.length - SESSIONS, 'session')].flatMap((line) => line ?? []),
         ]
+      : [],
+    note
+      ? [note.replace(/\.$/, `${named(say, sessionIds, sessionIds.length, shorten, 'session')}.`)]
       : [],
   ];
   return sections

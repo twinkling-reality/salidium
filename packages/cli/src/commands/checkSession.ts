@@ -72,7 +72,7 @@ import {
   sessionNotPicked,
   sessionSearchQuery,
 } from '../showSession.ts';
-import { checkText, collisionLines, driftReasons } from './checkText.ts';
+import { checkText, collisionLines, driftReasons, failedCheck } from './checkText.ts';
 import { presenceSoon, salidiumHome, silentDaemon } from './shared.ts';
 
 export const CHECK_SESSION_HELP = `Usage:
@@ -107,8 +107,16 @@ export interface CheckSessionResult {
   freshness?: SessionFreshness;
   concurrentCollisions?: ConcurrentCollisionRef[];
   supersedingSessions?: SupersedingSessionRef[];
+  /** Others at work in this project that may belong to `concurrentCollisions`. */
+  unreadSessions?: UnreadSessions;
   delta: SessionDeltaSummary;
   steeringBrief: CompiledSteeringBrief;
+}
+
+/** Sessions with a damaged entry. An answer without them would read as if there were nobody. */
+export interface UnreadSessions {
+  sessionIds: string[];
+  note: string;
 }
 
 export interface CheckSessionIo {
@@ -123,6 +131,7 @@ export interface LocalSessionUnderstanding {
   crossLaneOverlaps: CrossLaneOverlap[];
   concurrentCollisions: ConcurrentCollisionRef[];
   supersedingSessions: SupersedingSessionRef[];
+  unread: UnreadSessions | undefined;
 }
 
 type OptedInRepoRecord = ReturnType<typeof listOptedInRepositories>[number];
@@ -691,14 +700,36 @@ export function canonicalFileKey(
   return (normalizeComparePath(abs) ?? abs).replace(/\\/g, '/');
 }
 
+/** Says of so many sessions that they are missing. `kind` sets the word "session" into its place. */
+export function unreadSessions(
+  unread: readonly SessionSummary[],
+  kind: (session: string) => string,
+): UnreadSessions | undefined {
+  const n = unread.length;
+  if (n === 0) return undefined;
+  return {
+    sessionIds: unread.map(({ id }) => id),
+    note: `${n} ${kind(n === 1 ? 'session' : 'sessions')} could not be read, so what ${n === 1 ? 'it' : 'they'} changed is not known here.`,
+  };
+}
+
+export const isAtWork = ({ status }: Pick<SessionSummary, 'status'>): boolean =>
+  status === 'working' || status === 'waiting';
+
+export interface PeerSessions {
+  peers: PeerSessionRecord[];
+  /** Those of which an entry is damaged, with the status that their row in the store gives. */
+  unread: SessionSummary[];
+}
+
 export function loadRepoPeerSessionsSync(
   home: string,
   targetMainRoot: string | undefined,
   options: { excludeSessionId?: string; limit?: number; includeCleanSessions?: boolean } = {},
-): PeerSessionRecord[] {
-  if (!targetMainRoot) return [];
+): PeerSessions {
+  if (!targetMainRoot) return { peers: [], unread: [] };
   const paths = daemonPaths(home);
-  if (!existsSync(paths.db)) return [];
+  if (!existsSync(paths.db)) return { peers: [], unread: [] };
 
   const normTargetMain = normalizeComparePath(targetMainRoot) ?? targetMainRoot;
   const optedInRepos = safeListOptedInRepositories(home);
@@ -710,6 +741,7 @@ export function loadRepoPeerSessionsSync(
     const now = Date.now();
 
     const matched: PeerSessionRecord[] = [];
+    const unread: SessionSummary[] = [];
     for (const summary of summaries) {
       if (matched.length >= limit) break;
       if (options.excludeSessionId && summary.id === options.excludeSessionId) continue;
@@ -740,6 +772,7 @@ export function loadRepoPeerSessionsSync(
         state = rehydrateRunStateFromOpenStore(store, summary.id, summary);
       } catch {
         // One with a damaged entry does not take the answer away from the others.
+        unread.push({ ...summary, status: effectiveStatus(summary, now) });
       }
       if (!state) continue;
 
@@ -784,7 +817,7 @@ export function loadRepoPeerSessionsSync(
       });
     }
 
-    return matched;
+    return { peers: matched, unread };
   } finally {
     store.close();
   }
@@ -872,7 +905,7 @@ export function resolveLocalSessionUnderstanding(
 ): LocalSessionUnderstanding {
   const optedInRepos = safeListOptedInRepositories(home);
   const roots = inferSessionRoots(state, optedInRepos);
-  const peers = loadRepoPeerSessionsSync(home, roots.mainRoot, {
+  const { peers, unread } = loadRepoPeerSessionsSync(home, roots.mainRoot, {
     excludeSessionId: state.sessionId,
     limit: 30,
   });
@@ -1072,13 +1105,29 @@ export function resolveLocalSessionUnderstanding(
     crossLaneOverlaps,
     concurrentCollisions: freshness.concurrentCollisions ?? [],
     supersedingSessions: freshness.supersedingSessions ?? [],
+    unread: unreadSessions(
+      unread.filter(isAtWork),
+      (session) => `other ${session} at work in this project`,
+    ),
   };
 }
 
-export function evaluateSessionDriftFromState(
+export interface DriftOptions {
+  since?: string | undefined;
+  links?: CanvasLinksInput | undefined;
+  unread?: UnreadSessions | undefined;
+}
+
+export const evaluateSessionDriftFromState = (
   state: RunState,
-  options: { since?: string; links?: CanvasLinksInput } = {},
-): CheckSessionResult {
+  options: DriftOptions = {},
+): CheckSessionResult => evaluateSessionDrift(state, options).result;
+
+/** The answer of the check, and its failures once more as the text names them. */
+export function evaluateSessionDrift(
+  state: RunState,
+  options: DriftOptions = {},
+): { result: CheckSessionResult; failed: string[] } {
   const view = projectSession(state);
   const scope = parseSinceScope(options.since, view.turns.length);
   const delta = computeSessionDelta(view, scope, options.links);
@@ -1100,13 +1149,19 @@ export function evaluateSessionDriftFromState(
   const concurrentCollisions = freshness?.concurrentCollisions;
   const supersedingSessions = freshness?.supersedingSessions;
 
-  const extraLines: string[] = [];
-  if (concurrentCollisions && concurrentCollisions.length > 0)
-    extraLines.push(
-      '',
-      '### 4. Other sessions at work on the same files',
-      ...collisionLines(concurrentCollisions, (name) => `\`${name}\``).map((line) => `- ${line}`),
-    );
+  const { unread } = options;
+  const others = [
+    ...collisionLines(concurrentCollisions ?? [], (name) => `\`${name}\``),
+    ...(unread ? [unread.note] : []),
+  ];
+  const extraLines =
+    others.length > 0
+      ? [
+          '',
+          '### 4. Other sessions at work on the same files',
+          ...others.map((line) => `- ${line}`),
+        ]
+      : [];
 
   const steeringBrief: CompiledSteeringBrief =
     extraLines.length > 0
@@ -1116,12 +1171,13 @@ export function evaluateSessionDriftFromState(
         }
       : baseSteeringBrief;
 
+  const failures = openFailures(view.verified.runs);
   const result: CheckSessionResult = {
     sessionId: state.sessionId,
     since: options.since ?? 'last-pass',
     hasDrift: false,
     verdict: view.verdict,
-    openFailures: openFailures(view.verified.runs).map((run) => `${run.command}: ${run.label}`),
+    openFailures: failures.map((run) => `${run.command}: ${run.label}`),
     counts: delta.counts,
     unverifiedFiles,
     unverifiedDependents: delta.blastRadiusDelta.unverifiedDependentsAfter,
@@ -1129,11 +1185,12 @@ export function evaluateSessionDriftFromState(
     ...(freshness ? { freshness } : {}),
     ...(concurrentCollisions && concurrentCollisions.length > 0 ? { concurrentCollisions } : {}),
     ...(supersedingSessions && supersedingSessions.length > 0 ? { supersedingSessions } : {}),
+    ...(unread ? { unreadSessions: unread } : {}),
     delta,
     steeringBrief,
   };
   result.hasDrift = driftReasons(result).length > 0;
-  return result;
+  return { result, failed: failures.map((run) => failedCheck(run, state.cwd)) };
 }
 
 export async function runCheckSessionCommand(
@@ -1249,10 +1306,7 @@ export async function runCheckSessionCommand(
 
   const understanding = resolveLocalSessionUnderstanding(home, state);
 
-  const result = evaluateSessionDriftFromState(state, {
-    since: sinceArg,
-    links: understanding.links,
-  });
+  const { result, failed } = evaluateSessionDrift(state, { since: sinceArg, ...understanding });
   const code = failOnDrift && result.hasDrift ? 2 : 0;
 
   if (jsonOutput) {
@@ -1266,6 +1320,7 @@ export async function runCheckSessionCommand(
       none: 'Exit code 0',
     },
     noPage,
+    failed,
   });
   io.out(`${text}\n`);
   return code;
