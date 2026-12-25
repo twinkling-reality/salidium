@@ -173,6 +173,18 @@ describe('what is kept', () => {
     opened.close();
   });
 
+  it('finds the rows that call an agent at work, and not those that only quote such words', () => {
+    const { store, pages } = open();
+    const row = (id: string, more: object, v = 1) =>
+      pages.writeRow(id, { v, seq: 3, json: JSON.stringify({ v, requests: 1, ...more }) });
+    for (const id of ['works', 'quotes', 'ended', 'older']) store.upsertSession(summary(id));
+    row('works', { state: 'works', known: 'nothing' });
+    row('quotes', { first: 'Why does it say {"state":"works"}?', state: 'answered' });
+    row('ended', { state: 'ended' });
+    row('older', { state: 'works' }, 2);
+    expect(pages.rowsAtWork(1)).toEqual([{ id: 'works', last: AT }]);
+  });
+
   it('finds the answers that were cleaned with older rules for secrets', () => {
     const opened = open();
     const { pages } = opened;

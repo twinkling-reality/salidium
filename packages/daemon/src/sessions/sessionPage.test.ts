@@ -1,6 +1,7 @@
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { EXAMPLE_NOW, type ExampleName, examplePages } from '@salidium/core/testing/examplePages';
 import {
   type Ask,
@@ -1103,6 +1104,186 @@ describe('the row', () => {
     registry.flushAll();
     expect(must(open(true).pages.page(A)).state).toBe('answered');
     expect(registry.pages.row(A)).toBeUndefined();
+  });
+});
+
+describe('what time alone changes', () => {
+  const MINUTE = 60_000;
+  const HOUR = 60 * MINUTE;
+  const B = 'claude-code:b';
+  const calls = (id: string, turnId: string, callId: string, input = {}): CanonicalEvent =>
+    event(id, new Date(Date.now()).toISOString(), {
+      kind: 'tool.called',
+      turnId,
+      callId,
+      toolName: 'Bash',
+      title: 'Run the tests',
+      input: { kind: 'command', command: 'npm test', ...input },
+    });
+  /** A session at work, with a check that has begun a moment ago. */
+  const works = (id: string) => {
+    const now = (Date.now() - NOW) / MINUTE + 120;
+    return [starts(id, now, HOME), asks(id, now, 't1', 'Run all tests'), calls(id, 't1', 'c1')];
+  };
+
+  /** Salidium as it runs. Its time of day goes on with the timers of the test. */
+  function running() {
+    const own = new SqliteStore(join(dir, 'test.db'));
+    const list = new SessionRegistry(own, { now: () => Date.now() });
+    const made = new SessionPages(list, { now: () => Date.now(), clock: () => Date.now() });
+    const routes = new PageRoutes(list, () => Date.now(), made);
+    const told = new Map<string, SessionSummary[]>();
+    made.follow();
+    list.subscribeAnnouncements((one) =>
+      told.set(one.id, [...(told.get(one.id) ?? []), routes.line(one)]),
+    );
+    const isOver = { yes: false };
+    const end = () => {
+      if (isOver.yes) return;
+      isOver.yes = true;
+      made.close();
+      list.close();
+      own.close();
+    };
+    closers.push(end);
+    return { list, pages: made, told, end, row: (id: string) => told.get(id)?.at(-1)?.row };
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+  });
+  afterEach(() => void vi.useRealTimers());
+
+  it('is said in the list when an agent ended without a word, and Salidium runs on', () => {
+    const { list, row, told } = running();
+    list.ingest(A, works(A));
+    vi.advanceTimersByTime(14 * MINUTE);
+    expect(row(A)).toMatchObject({ state: 'works', started: { label: 'npm test' } });
+    const before = told.get(A)?.length ?? 0;
+    vi.advanceTimersByTime(2 * MINUTE);
+    expect(row(A)).toMatchObject({ state: 'ended', end: { how: 'silent' } });
+    vi.advanceTimersByTime(3 * HOUR);
+    expect(told.get(A)).toHaveLength(before + 1);
+    // Nothing is waited for any more.
+    list.ingest(A, [ends(A, 121 + 196, 't1')]);
+    vi.advanceTimersByTime(MINUTE);
+    expect(row(A)).toMatchObject({ state: 'answered' });
+  });
+
+  it('is said after a new start, also of a session that fell silent only then', () => {
+    const first = running();
+    first.list.ingest(A, works(A));
+    vi.advanceTimersByTime(13 * HOUR + 50 * MINUTE);
+    first.list.ingest(B, works(B));
+    vi.advanceTimersByTime(MINUTE);
+    first.end();
+    // As it is stored when the computer was switched off before the row changed.
+    const [{ seq }, { v, json }] = [must(store.pages.row(A)), must(store.pages.row(B))];
+    store.pages.writeRow(A, { v, seq, json });
+    vi.advanceTimersByTime(9 * MINUTE);
+
+    const { row } = running();
+    vi.advanceTimersByTime(1_000);
+    expect([row(A)?.state, row(B)]).toEqual(['ended', undefined]);
+    vi.advanceTimersByTime(4 * MINUTE);
+    expect(row(B)).toBeUndefined();
+    vi.advanceTimersByTime(2 * MINUTE);
+    expect(row(B)?.state).toBe('ended');
+  });
+
+  it('leaves the record of a session alone that has to be read whole again first', () => {
+    const first = running();
+    first.list.ingest(A, works(A));
+    vi.advanceTimersByTime(MINUTE);
+    first.end();
+    const db = new DatabaseSync(join(dir, 'test.db'));
+    db.exec('DELETE FROM checkpoints');
+    db.close();
+    vi.advanceTimersByTime(14 * HOUR);
+
+    const { list, row } = running();
+    const read = vi.spyOn(list, 'readSession');
+    vi.advanceTimersByTime(10 * MINUTE);
+    expect([row(A), read.mock.calls]).toEqual([undefined, []]);
+    // Then somebody has read it, for example because it goes on.
+    list.get(A);
+    vi.advanceTimersByTime(2 * MINUTE);
+    expect(row(A)?.state).toBe('ended');
+  });
+
+  it('is asked again a minute later when the store could not be read', () => {
+    const first = running();
+    first.list.ingest(A, works(A));
+    vi.advanceTimersByTime(MINUTE);
+    first.end();
+    vi.advanceTimersByTime(14 * HOUR);
+    vi.spyOn(PageTables.prototype, 'isRead').mockImplementationOnce(() => {
+      throw Object.assign(new Error('held by another program'), { errcode: 5 });
+    });
+    const { row } = running();
+    vi.advanceTimersByTime(MINUTE / 2);
+    expect(row(A)).toBeUndefined();
+    vi.advanceTimersByTime(MINUTE);
+    expect(row(A)?.state).toBe('ended');
+  });
+
+  it('does not bring an archived session back', () => {
+    const { list, told } = running();
+    list.ingest(A, works(A));
+    vi.advanceTimersByTime(MINUTE);
+    const last = must(list.summaryOf(A)).lastEventAt;
+    list.pages.putAway(A, new Date(Date.now()).toISOString(), last);
+    vi.advanceTimersByTime(20 * MINUTE);
+    expect(told.get(A)?.at(-1)).toMatchObject({
+      away: expect.any(String),
+      row: { state: 'ended' },
+    });
+  });
+
+  it('makes no row more often while the agent works', () => {
+    const { list, row } = running();
+    list.ingest(A, works(A));
+    vi.advanceTimersByTime(MINUTE);
+    const written = vi.spyOn(list, 'readSession');
+    for (let entry = 0; entry < 80; entry += 1) {
+      list.ingest(A, [calls(A, 't1', `more-${entry}`)]);
+      vi.advanceTimersByTime(MINUTE / 2);
+    }
+    expect(row(A)?.state).toBe('works');
+    expect(written).toHaveBeenCalledTimes(80);
+  });
+
+  it('is said on a page that lies open, of a command in the background', async () => {
+    const { list, pages: own, told } = running();
+    list.ingest(A, [
+      ...works(A).slice(0, 2),
+      calls(A, 't1', 'c1', { command: 'npm run dev', background: true }),
+      event(A, minute(120), {
+        kind: 'tool.completed',
+        turnId: 't1',
+        callId: 'c1',
+        toolName: 'Bash',
+        isError: false,
+        result: {
+          kind: 'command',
+          exit: { observation: 'unknown' },
+          outputExcerpt: '',
+          outputChars: 0,
+          truncated: false,
+          background: true,
+        },
+      }),
+      ends(A, 120, 't1', 'It runs on port 3000.'),
+    ]);
+    vi.advanceTimersByTime(MINUTE);
+    const page = (await own.answer(A, undefined)) as SessionPage;
+    expect(page.facts.background).toEqual({ helpers: 0, commands: ['npm run dev'], lately: true });
+    const before = told.get(A)?.length ?? 0;
+    vi.advanceTimersByTime(3 * HOUR);
+    expect(told.get(A)).toHaveLength(before + 1);
+    const later = (await own.answer(A, page.version)) as SessionPage;
+    expect(later.facts?.background).toEqual({ helpers: 0, commands: ['npm run dev'] });
   });
 });
 

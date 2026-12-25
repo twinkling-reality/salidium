@@ -253,6 +253,24 @@ export class PageTables {
     return row && { v: row.v, seq: row.seq, json: row.json };
   }
 
+  /** The sessions whose row says that the agent is at work, with the time of their last entry. */
+  rowsAtWork(version: number): Array<{ id: string; last: string }> {
+    const rows = this.on(
+      'session_rows',
+      `SELECT s.id, s.last_event_at AS last FROM session_rows r JOIN sessions s ON s.id = r.session_id
+       WHERE r.v = ? AND s.last_event_at IS NOT NULL AND instr(r.json, '"state":"works"') > 0`,
+    )?.all(version) as Array<{ id: string; last: string }> | undefined;
+    return rows ?? [];
+  }
+
+  /** Whether the present reducer has read a session, so that not all its entries are read again. */
+  isRead(sessionId: string, reducerVersion: string): boolean {
+    const found = this.statement(
+      'SELECT 1 FROM checkpoints WHERE session_id = ? AND reducer_version = ? LIMIT 1',
+    ).get(sessionId, reducerVersion);
+    return found !== undefined;
+  }
+
   /** The answer to a request takes the place of an earlier one to the same request. */
   writeAnswer(sessionId: string, answer: StoredAnswer): boolean {
     const written = this.on(

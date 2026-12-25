@@ -1,7 +1,13 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { basename } from 'node:path';
-import { createRedactor, effectiveStatus, type RunState } from '@salidium/core';
+import {
+  createRedactor,
+  effectiveStatus,
+  REDUCER_VERSION,
+  type RunState,
+  WORKING_STALE_MS,
+} from '@salidium/core';
 import {
   type Around,
   allLines,
@@ -57,13 +63,13 @@ const KEPT = 8;
 const KEPT_CHANGES = 400;
 /** The changes of so many other sessions are compared, the newest first. */
 const COMPARED = 40;
-/** A pause counts when it began while the agent could still be at work, as for its state. */
-const SILENT_MS = 15 * 60_000;
 /** So long a row waits while the agent works, and so many times what the last one cost. */
 const ROW_MS = 10_000;
 const ROW_COSTS = 50;
 /** The longest pause before a row is tried again that the store refused. */
 const REFUSED_MS = 60_000;
+/** So often at least it is looked whether a session fell silent, because a computer can sleep. */
+const LOOK_MS = 60_000;
 /** A stop does not wait longer than this for the rows that are still due. */
 const LAST_ROWS_MS = 1_000;
 
@@ -224,6 +230,9 @@ export class SessionPages {
   private readonly wanted = new Map<string, Set<string>>();
   private comparing: Promise<void> | undefined;
   private readonly rows = new Map<string, RowKept>();
+  /** The sessions of which something is said that ends by the clock, each with that moment. */
+  private readonly silentAt = new Map<string, number>();
+  private silence: NodeJS.Timeout | undefined;
   private readonly unsubscribe: Array<() => void> = [];
   private following = false;
   private closed = false;
@@ -257,6 +266,8 @@ export class SessionPages {
       if (timer && this.clock() < until) this.writeRow(id);
     }
     this.closed = true;
+    clearTimeout(this.silence);
+    this.silentAt.clear();
     this.rows.clear();
     this.wanted.clear();
   }
@@ -316,6 +327,7 @@ export class SessionPages {
       if (away) page.away = away;
       const ended = this.clock();
       page.version = '';
+      this.awaitSilence(state, page);
       // A page that lacks words of the last entries is made again at the next question.
       const isWhole = this.told.get(state)?.seq === state.latestSeq;
       kept = {
@@ -377,6 +389,8 @@ export class SessionPages {
       state.latestSeq,
       state.revision,
       effectiveStatus(state, this.now()),
+      // What runs in the background is said in other words then.
+      this.now() - Date.parse(state.lastEventAt ?? '') > WORKING_STALE_MS,
       written,
       away,
       { ...around, heard: [...(around.heard ?? [])] },
@@ -410,7 +424,8 @@ export class SessionPages {
 
   private pausesOf({ startedAt = '', lastEventAt }: RunState): NonNullable<Around['pauses']> {
     if (!lastEventAt) return [];
-    const silent = new Date(Date.parse(lastEventAt) + SILENT_MS).toISOString();
+    // It counts when it began while the agent could still be at work, as for its state.
+    const silent = new Date(Date.parse(lastEventAt) + WORKING_STALE_MS).toISOString();
     return this.registry.pausedIntervals
       .filter(({ from, to }) => to > startedAt && from < silent)
       .map(({ from, to }) => ({ from, to }));
@@ -439,6 +454,7 @@ export class SessionPages {
     this.changes.delete(sessionId);
     clearTimeout(this.rows.get(sessionId)?.timer);
     this.rows.delete(sessionId);
+    this.silentAt.delete(sessionId);
   }
 
   /**
@@ -658,6 +674,60 @@ export class SessionPages {
         if (isUserSession(summary)) this.rowLater(summary);
       }),
     );
+    for (const { id, last } of this.registry.pages.rowsAtWork(ROW_VERSION))
+      this.silentAt.set(id, Date.parse(last) + WORKING_STALE_MS);
+    this.lookForSilence();
+  }
+
+  /**
+   * An agent that was killed brings no entry any more. What the row and the page say of now changes
+   * all the same, once its last entry is so old that it is not called at work.
+   */
+  private awaitSilence({ sessionId, lastEventAt = '' }: RunState, page: SessionPage): void {
+    if (!this.following) return;
+    const at = Date.parse(lastEventAt) + WORKING_STALE_MS;
+    if ((page.state === 'works' || page.facts.background?.lately) && Number.isFinite(at))
+      this.silentAt.set(sessionId, at);
+    else this.silentAt.delete(sessionId);
+    this.lookForSilence();
+  }
+
+  /** One timer for all sessions, and none when no agent is at work. */
+  private lookForSilence(): void {
+    if (this.silence || !this.silentAt.size) return;
+    const next = Math.min(...this.silentAt.values()) + 1 - this.now();
+    this.silence = setTimeout(
+      () => {
+        this.silence = undefined;
+        try {
+          this.renewSilent();
+        } catch {
+          // The store could not be read. It is asked again at the next look.
+        }
+        this.lookForSilence();
+      },
+      Math.min(LOOK_MS, Math.max(0, next)),
+    );
+    this.silence.unref?.();
+  }
+
+  /** One session at a time, because each is read out of the store. */
+  private renewSilent(): void {
+    const now = this.now();
+    for (const [id, at] of this.silentAt) {
+      if (at >= now) continue;
+      this.silentAt.set(id, now + LOOK_MS);
+      // After an update a whole record has to be read again. The warm-up does that in small pieces,
+      // and here it is waited for.
+      const isRead = this.registry.peek(id) || this.registry.pages.isRead(id, REDUCER_VERSION);
+      if (!isRead && !this.registry.isUnreadable(id)) continue;
+      // The row says nothing of the background, so a page that lies open hears of it from here.
+      if (this.kept.get(id)?.page.facts.background?.lately) this.registry.announce(id);
+      this.silentAt.delete(id);
+      if (!isRead) continue;
+      this.renewRowLater(id);
+      return;
+    }
   }
 
   /** Whether the row of a session is made anew in a moment. When the store refused it, nobody knows. */
@@ -728,6 +798,7 @@ export class SessionPages {
   private storeRow(state: RunState, page: SessionPage): boolean {
     const { sessionId, latestSeq } = state;
     const { pages } = this.registry;
+    this.awaitSilence(state, page);
     const before = pages.row(sessionId);
     const isSame = (row: StoredRow) => before?.v === row.v && before.json === row.json;
     let row = storedRow(page, latestSeq);
