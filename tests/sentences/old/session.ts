@@ -1,5 +1,5 @@
-import { EventBuilder } from '../../packages/core/src/testing/eventBuilders.ts';
-import type { CommandChanges, StoredEvent } from '../../packages/protocol/src/index.ts';
+import { EventBuilder } from '../../../packages/core/src/testing/eventBuilders.ts';
+import type { CommandChanges, StoredEvent } from '../../../packages/protocol/src/index.ts';
 
 /*
  * Small made-up sessions. A session is a list of plain steps, so that a false sentence can be

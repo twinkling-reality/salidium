@@ -4,34 +4,37 @@ import { COUNTS, surfaces } from './surfaces.ts';
 
 /** A sentence of one place that is not true, or that nobody wrote a row for. */
 export interface Found extends False {
+  surface: string;
   where: string;
   text: string;
 }
 
-export const kindOf = ({ why, row }: Pick<Found, 'why' | 'row'>) => `${why} | ${row}`;
+/** The name of a fault, which begins with the block of `surfaces.ts` that it shows in. */
+export const kindOf = ({ surface, why, row }: Pick<Found, 'surface' | 'why' | 'row'>) =>
+  `${surface}: ${why} | ${row}`;
 
 /** Everything that is wrong with what Salidium says about one session. */
 export async function find(session: Session, slow: boolean) {
-  const { said, counted } = await surfaces(events(session), slow);
+  const { said, counted, report } = await surfaces(events(session), slow);
   const reader = new Reader(session);
   const wrong: Found[] = [];
   const unread: { where: string; line: string }[] = [];
-  for (const { where, text } of said) {
+  for (const { surface, where, text } of said) {
     const reading = reader.read(text);
-    for (const one of reading.false) wrong.push({ ...one, where, text });
+    for (const one of reading.false) wrong.push({ ...one, surface, where, text });
     for (const line of reading.unread) unread.push({ where, line });
   }
-  const [report, ...others] = counted;
-  for (const place of others)
+  for (const { surface, where, numbers } of counted)
     for (const what of COUNTS) {
-      const said = place[what];
-      if (said === undefined || said === report?.[what]) continue;
+      const said = numbers[what];
+      if (said === undefined || said === report[what]) continue;
       wrong.push({
-        row: place.where,
+        row: where,
         why: `has another number of ${what} files than the report`,
         group: 'disagree',
-        sentence: `${said}, and the report has ${report?.[what]}`,
-        where: place.where,
+        sentence: `${said}, and the report has ${report[what]}`,
+        surface,
+        where,
         text: '',
       });
     }

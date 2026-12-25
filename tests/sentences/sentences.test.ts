@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { holdToCeilings, readCeilings } from '../../packages/core/src/testing/ceilings.ts';
-import { find, kindOf, shrink } from './find.ts';
-import { KNOWN } from './known.ts';
-import { Reader } from './read.ts';
+import { find, kindOf, shrink } from './old/find.ts';
+import { KNOWN } from './old/known.ts';
+import { Reader } from './old/read.ts';
 import {
   edit,
   describe as inWords,
@@ -15,21 +15,23 @@ import {
   session,
   shared,
   words,
-} from './session.ts';
-import { Truth } from './truth.ts';
+} from './old/session.ts';
+import { SLOW_SURFACES, SURFACES } from './old/surfaces.ts';
+import { Truth } from './old/truth.ts';
 
 /*
- * Reads every sentence that Salidium makes about checks and changed files, for sessions whose truth
- * is known. `session.ts` makes the sessions, `truth.ts` knows what is true of them, `surfaces.ts`
- * collects the sentences, `statements.ts` says when each one is true, and `ceilings.json` has how many
- * of the sessions here show each false one that is known. A new false sentence, one that shows more
- * often and a sentence without a row all fail here. One that shows less often fails until the lower
- * number is written down:
+ * Reads every sentence that the old places of Salidium make about checks and changed files, for
+ * sessions whose truth is known. `page.test.ts` does the same for the new page. All parts lie in
+ * `old/`: `session.ts` makes the sessions, `truth.ts` knows what is true of them, `surfaces.ts`
+ * collects the sentences in blocks that each go with one deletion, `statements.ts` says when each
+ * sentence is true, and `ceilings.json` has how many of the sessions here show each false one that is
+ * known. A new false sentence, one that shows more often and a sentence without a row all fail here.
+ * One that shows less often fails until the lower number is written down:
  *
  *   LOWER=1 npx vitest run tests/sentences
  *
  * A longer run, from any seed, prints how many sessions show each false sentence, and fails only for
- * what has no ceiling:
+ * what no place is known to say:
  *
  *   SENTENCES=5000 SEED=1 npx vitest run tests/sentences --reporter=verbose
  */
@@ -37,7 +39,13 @@ const LONG = Number(process.env.SENTENCES ?? 0);
 const SEED = Number(process.env.SEED ?? 0);
 /** The tools for agents take longer than all other places, so few sessions ask them. */
 const SLOW_EVERY = 10;
-const CEILINGS = new URL('./ceilings.json', import.meta.url);
+const CEILINGS = new URL('./old/ceilings.json', import.meta.url);
+const BLOCKS = { ...SURFACES, ...SLOW_SURFACES };
+/** The name of a fault without the block that says it, and that block. */
+const parts = (kind: string) => {
+  const end = kind.indexOf(': ');
+  return { block: kind.slice(0, end), fault: kind.slice(end + 2) };
+};
 
 interface Kind {
   sessions: number;
@@ -83,9 +91,12 @@ describe('what Salidium says about a session is true', () => {
 
       expect([...unread], 'sentences without a row in statements.ts').toEqual([]);
       const ceilings = readCeilings(CEILINGS);
+      const known = new Set([...ceilings.keys()].map((name) => parts(name).fault));
       const { above, below } = LONG
-        ? { above: [...kinds.keys()].filter((name) => !ceilings.has(name)), below: [] }
+        ? { above: [...kinds.keys()].filter((name) => !known.has(parts(name).fault)), below: [] }
         : holdToCeilings(CEILINGS, new Map([...kinds].map(([name, one]) => [name, one.sessions])));
+      // A block that was taken out shows nothing any more, and that is no repair.
+      const repaired = below.filter((name) => Object.hasOwn(BLOCKS, parts(name).block));
       const news: string[] = [];
       for (const name of above) {
         const { sessions, least, slow } = kinds.get(name) as Kind;
@@ -97,7 +108,7 @@ describe('what Salidium says about a session is true', () => {
         );
       }
       expect(news, 'false sentences that are new or show more often').toEqual([]);
-      expect(below, 'shown less often: write the lower numbers down with LOWER=1').toEqual([]);
+      expect(repaired, 'shown less often: write the lower numbers down with LOWER=1').toEqual([]);
     },
     LONG ? 3_600_000 : 180_000,
   );
