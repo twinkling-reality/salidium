@@ -392,9 +392,9 @@ on the page, in the terminal, in an export, and in what a model gets for an expl
 also show the original line from the agent's own file, and the same rules apply to it.
 
 - **A string that looks like a key or a password** is replaced by a mark such as `[GITHUB_TOKEN#1]`.
-- **A file that holds secrets**, such as `.env`, a private key, or the credentials of a cloud tool:
-  what a command prints of it and what is written into it are left out, also through `ssh` or in a
-  container.
+- **A file that holds secrets**, such as `.env`, `prod.env`, a private key, or the credentials of a
+  cloud tool: what a command prints of it and what is written into it are left out, also through
+  `ssh` or in a container.
 - **A command that prints a sign-in key**, such as `gh auth token` or `printenv`: its output is left
   out.
 

@@ -10,6 +10,7 @@ import {
   invocation,
   isCredentialDumpCommand,
   isSensitivePath,
+  isSensitivePathInText,
   isSensitiveShellWord,
   SHELL_KEYWORDS,
   SUPPRESSED,
@@ -1665,7 +1666,7 @@ const MAX_PATH_CHARS = 4096;
 export function touchesSensitiveText(text: string): boolean {
   return (
     isCredentialDumpCommand(text) ||
-    (text.length <= MAX_PATH_CHARS && isSensitivePath(text)) ||
+    (text.length <= MAX_PATH_CHARS && isSensitivePathInText(text)) ||
     patchesSensitiveFile(text) ||
     withoutSensitiveWrites(text) !== text
   );

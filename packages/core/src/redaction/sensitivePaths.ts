@@ -12,6 +12,7 @@ const SENSITIVE_BASENAMES = new Set([
   '.env',
   '.envrc',
   '.flaskenv',
+  '.dev.vars',
   '.npmrc',
   '.yarnrc',
   '.yarnrc.yml',
@@ -37,6 +38,7 @@ const SENSITIVE_BASENAMES = new Set([
 
 const SENSITIVE_PATTERNS: RegExp[] = [
   /(^|\/)\.env(\.[\w.-]+)?$/,
+  /(^|\/)\.dev\.vars\.[\w.-]+$/,
   /\.(pem|key|p12|pfx|jks|keystore|asc|gpg|ppk|tfvars|tfstate)$/i,
   /(^|\/)id_(rsa|dsa|ecdsa|ed25519)(\.pub)?$/,
   /(^|\/)\.ssh\//,
@@ -55,6 +57,17 @@ const SENSITIVE_PATTERNS: RegExp[] = [
 /** A secret file by name: `app-secrets.yaml`, `secret.json`, `prod.secret.env`. */
 function isSecretFileName(base: string): boolean {
   return base.includes('secret') && /^[\w.-]+$/.test(base) && /\.(ya?ml|json|toml|env)$/.test(base);
+}
+
+/** `prod.env` and `$STAGE.env`. A word of a command has no space in it, as a commit message has. */
+const ENDS_IN_ENV = /^[^\s:=()'"`<>|;&,*?[\]]+\.env$/;
+/** What code calls its variables, which is a word in a command and no file. */
+const ENV_OF_CODE =
+  /^\.*(?:(?:[\w$]+\.)*process|import\.meta|deno|bun|globalthis|window|self|this|ctx|opts)\.env$/i;
+
+function isEnvFileName(base: string, isWord: boolean): boolean {
+  if (!base.endsWith('.env') || ENV_OF_CODE.test(base)) return false;
+  return !isWord || ENDS_IN_ENV.test(base);
 }
 
 /**
@@ -216,13 +229,18 @@ function pathSpellings(path: string, decoding: Decoding): Set<string> | undefine
   return spellings;
 }
 
-function matchesSensitive(norm: string): boolean {
+function matchesSensitive(norm: string, isWord: boolean): boolean {
   const base = norm.slice(norm.lastIndexOf('/') + 1);
   if (SENSITIVE_BASENAMES.has(base) || isSecretFileName(base)) return true;
+  if (isEnvFileName(base, isWord)) return true;
   return SENSITIVE_PATTERNS.some((p) => p.test(norm));
 }
 
-function isSensitiveSpelling(path: string, decoding: Decoding): boolean {
+function isSensitiveSpelling(
+  path: string,
+  decoding: Decoding,
+  isWord = decoding === 'none',
+): boolean {
   if (path.length > MAX_PATH_CHARS) return true;
   const spellings = pathSpellings(path, decoding);
   if (spellings === undefined) return true;
@@ -231,7 +249,7 @@ function isSensitiveSpelling(path: string, decoding: Decoding): boolean {
     for (const form of lexicalForms(spelling)) {
       if (checked.has(form)) continue;
       checked.add(form);
-      if (matchesSensitive(form)) return true;
+      if (matchesSensitive(form, isWord)) return true;
     }
   }
   return false;
@@ -246,6 +264,11 @@ function isSensitiveSpelling(path: string, decoding: Decoding): boolean {
  */
 export function isSensitivePath(path: string): boolean {
   return isSensitiveSpelling(path, 'path');
+}
+
+/** As above for a text of a script: `rg options.env` ends as a file name does and is a command. */
+export function isSensitivePathInText(text: string): boolean {
+  return isSensitiveSpelling(text, 'path', true);
 }
 
 /** A URI with a scheme other than `file:` (`https:`); a one-letter drive (`C:`) is not one. */
@@ -416,6 +439,8 @@ const FILE_OUTPUT_COMMANDS = new Set([
 const OPTION_CHAR = /^[A-Za-z0-9]$/;
 
 interface ReaderSyntax {
+  /** Words before the program that say what to do with it, as `yq eval`. */
+  verbs?: string[];
   scriptFirst?: boolean;
   pattern?: string[];
   file?: string[];
@@ -464,7 +489,12 @@ const READER_SYNTAX: Record<string, ReaderSyntax> = {
     file: ['f', '--from-file'],
     value: ['--indent'],
   },
-  yq: { scriptFirst: true, file: ['--from-file'], value: ['--indent'] },
+  yq: {
+    verbs: ['e', 'eval', 'ea', 'eval-all'],
+    scriptFirst: true,
+    file: ['--from-file'],
+    value: ['--indent'],
+  },
 };
 READER_SYNTAX.gawk = READER_SYNTAX.awk as ReaderSyntax;
 
@@ -534,6 +564,7 @@ function readerFiles(executable: string, args: string[]): string[] {
     }
     operands.push(arg);
   }
+  if (syntax.verbs?.includes(operands[0] ?? '')) operands.shift();
   if (syntax.scriptFirst && !scriptGiven) operands.shift();
   return [...files, ...operands];
 }
@@ -1342,6 +1373,8 @@ const SENSITIVE_GLOBS: Array<{ segments: string[]; stem: RegExp }> = [
     stem: BASENAME_STEMS[name] ?? stem(name.replace(/^[._]/, '')),
   })),
   { segments: ['.env.*'], stem: ENV_STEM },
+  { segments: ['*.env'], stem: /\.env(?:\0|$)|\0env$/ },
+  { segments: ['.dev.vars.*'], stem: stem('dev.vars') },
   ...['pem', 'key', 'p12', 'pfx', 'jks', 'keystore', 'asc', 'gpg', 'ppk', 'tfvars', 'tfstate'].map(
     (ext) => ({ segments: [`*.${ext}`], stem: stem(ext) }),
   ),

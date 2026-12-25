@@ -346,7 +346,9 @@ URI's path, percent-decoded, with separators, `.` and `..` segments and trailing
 and without regard to case. The comparison is lexical and never consults the filesystem. A `file:`
 or scheme-less URI (including one under a `uri`, `url` or `href` argument) whose percent-encoding
 cannot be decoded counts as sensitive; in a native path or a web address a `%` that is not a
-valid escape is literal.
+valid escape is literal. A name that ends in `.env` (`prod.env`) counts like `.env` itself, and
+`.dev.vars` too; `process.env`, `import.meta.env` and the like are what code calls its variables and
+do not.
 
 Shell arguments are not percent-decoded, since a shell passes them through as written. A command
 counts as printing a sensitive file when a reader is given it as a file: directly, through a prefix
@@ -406,7 +408,7 @@ keeps the output, without the value of each `NAME=value` line.
 Known limits: a value written into a sensitive file stays readable when the way there is not
 followed: an output changed for all later commands (`exec > .env`), a script saved to a file and run
 afterwards, a file name put together from pieces, a library or a tool that opens the file itself
-(`dotenvx set`, `sd`, `patch .env`), and files with names that are not known, such as `prod.env`;
+(`dotenvx set`, `sd`, `patch .env`), and files with names that are not known, such as `keys.csv`;
 Windows 8.3 short names are not recognized; a recursive read of a directory that
 merely contains a sensitive file (`grep -r KEY .`) is not caught; output is suppressed per command,
 not filtered line by line where a prefix such as `path:` names a sensitive file; a name reached by

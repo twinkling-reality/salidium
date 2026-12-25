@@ -470,6 +470,9 @@ describe('a text of a script', () => {
     ['*** Begin Patch\n*** Add File: .env\n+A=1', true],
     [`echo "${LINE}" > a.txt`, false],
     ['cat routes.txt', false],
+    ['config/prod.env', true],
+    ['rg -n options.env', false],
+    ['The port is read from process.env', false],
     [`${'word '.repeat(1000)}.env`, false],
   ])('touches a sensitive file when it names, reads or writes one: %j', (text, expected) => {
     expect(touchesSensitiveText(text)).toBe(expected);

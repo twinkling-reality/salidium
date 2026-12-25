@@ -5,6 +5,7 @@ import {
   isSensitivePath,
   isSensitiveUri,
 } from './sensitivePaths.ts';
+import { withoutSensitiveWrites } from './sensitiveWrites.ts';
 
 /** Every basename in the sensitive list, and a file under each sensitive directory or suffix. */
 const SENSITIVE_NAMES = [
@@ -33,6 +34,10 @@ const SENSITIVE_NAMES = [
   'secrets.yaml',
   'secrets.yml',
   '.env.local',
+  'prod.env',
+  'config/app-db.env',
+  '.dev.vars',
+  '.dev.vars.staging',
   'server.pem',
   'release.p12',
   'id_rsa.pub',
@@ -321,6 +326,12 @@ describe('shell commands that print a sensitive file', () => {
       .concat(['more', 'bat', 'sort', 'uniq', 'cut -d= -f2', 'diff a.txt', 'jq .'])
       .map((reader) => `${reader} .env`),
     'dd if=.env',
+    'cat prod.env',
+    'yq e .a prod.env',
+    'cat deploy/$STAGE.env',
+    'cat ./db.env .dev.vars',
+    'ssh host "cat /srv/PROD.ENV"',
+    'git show HEAD:config/prod.env',
     "grep -E 'KEY|TOKEN' .env",
     'grep -e KEY .env*',
     'grep -r KEY ~/.aws',
@@ -379,6 +390,20 @@ describe('shell commands that print a sensitive file', () => {
     "awk '/.env/ {print}' .gitignore.bak",
     'cat .gitignore',
     'tail -f logs/server.log',
+    'cat src/env.ts src/prod.env.ts',
+    'cat environment.md dotenv',
+    'cat .dev.varsity',
+    'docker compose --env-file prod.env up',
+    'node --env-file=prod.env server.js',
+    'source prod.env && npm test',
+    'grep -rn process.env src',
+    'grep -rn import.meta.env src',
+    'jq .services.web.env compose.json',
+    'yq .services.web.env compose.yml',
+    'yq e .services.web.env compose.yml',
+    'yq eval-all .jobs.build.env ci.yml',
+    'git log -S process.env -- src',
+    'cat process.env',
     'cat < input.txt',
     'ls -la .env',
     'git add .env',
@@ -403,6 +428,14 @@ describe('globs name a sensitive file only through a distinctive stem', () => {
     ['.env.*', true],
     ['.[e]nv', true],
     ['*.pem', true],
+    ['*.env', true],
+    ['config/prod.env*', true],
+    ['*env', true],
+    ['.dev.v*', true],
+    ['.dev.vars*', true],
+    ['*.env.ts', false],
+    ['env-*', false],
+    ['prod.*', false],
     ['certs/*.key', true],
     ['id_*', true],
     ['~/.ssh/*', true],
@@ -1026,5 +1059,56 @@ describe('a command that another program runs', () => {
       best = Math.min(best, (user + system) / 1000);
     }
     expect(best).toBeLessThan(500);
+  });
+});
+
+describe('names that end in .env', () => {
+  it.each([
+    ['prod.env', true],
+    ['/srv/app/config/DB.env', true],
+    ['Copy of prod.env', true],
+    ['context.env', true],
+    ['prod.env/', true],
+    ['.dev.vars.production', true],
+    // Code that a tool is given as a word.
+    ['process.env', false],
+    ['globalThis.process.env', false],
+    ['import.meta.env', false],
+    ['Bun.env', false],
+    ['this.env', false],
+    // Other files.
+    ['prod.env.ts', false],
+    ['vite-env.d.ts', false],
+    ['env', false],
+    ['src/env', false],
+    ['my-dotenv', false],
+    ['a.dev.vars', false],
+  ])('%s: %s', (path, sensitive) => {
+    expect(isSensitivePath(path)).toBe(sensitive);
+  });
+
+  it.each([
+    'git commit -m "Read the port from process.env"',
+    'git commit -m "Move the settings to prod.env"',
+    'echo "process.env" >> notes.md',
+    'rg process.env src | tee uses.txt',
+    'sed -i "s/process.env/import.meta.env/" src/a.ts',
+    `python3 - <<'END'\ns = open("a.ts").read()\nopen("a.ts", "w").write(s.replace("process.env", "import.meta.env"))\nEND`,
+    `node -e "fs.writeFileSync('a.ts', 'export const env = process.env')"`,
+    `cat > vite.config.ts <<'END'\nexport default { define: { 'process.env': '{}' } };\nEND`,
+  ])('%s stays as it is', (command) => {
+    expect(withoutSensitiveWrites(command)).toBe(command);
+  });
+
+  it.each([
+    'echo "ROUTE=mango" > prod.env',
+    'echo "ROUTE=mango" | tee -a config/db.env',
+    'cat > .dev.vars <<END\nROUTE=mango\nEND',
+    'for stage in dev prod; do echo "ROUTE=mango" > "$stage.env"; done',
+    `python3 -c "open('prod.env', 'w').write('ROUTE=mango')"`,
+    `node -e "fs.writeFileSync(\`\${stage}.env\`, 'ROUTE=mango')"`,
+    `python3 -c "for s in stages: open(f'{s}.env', 'w').write('ROUTE=mango')"`,
+  ])('what %s writes is withheld', (command) => {
+    expect(withoutSensitiveWrites(command)).not.toContain('mango');
   });
 });
