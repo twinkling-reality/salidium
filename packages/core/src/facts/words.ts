@@ -89,6 +89,9 @@ const runOf = (check: string, runs = 1) => {
   return `${more ? `${num(runs)} runs` : 'run'} of ${name}`;
 };
 const many = (n: number, one: string) => `${num(n)} ${n === 1 ? one : `${one}s`}`;
+/** What became of files that a command may have put back. New ones are gone then: all or some. */
+const undone = (lost?: 'all' | 'some') =>
+  lost === 'all' ? 'removed' : lost ? 'put back or removed' : 'put back';
 const both = (list: readonly string[]) =>
   list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list.join('');
 /** The numbers of a run, without a part that is zero. The space in them never breaks. */
@@ -839,9 +842,11 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     after({ changed }: After, since = 'after this run') {
       const left = changed.filter((one) => !one.gone);
       const back = left.filter((one) => one.back).length;
+      const lost = left.filter((one) => one.lost).length;
       const all = back === left.length ? ' and' : `, ${num(back)} of them`;
+      const what = undone(lost ? (lost === back ? 'all' : 'some') : undefined);
       return left.length
-        ? s(`Changed ${since}${back ? `${all} possibly put back` : ''}`)
+        ? s(`Changed ${since}${back ? `${all} possibly ${what}` : ''}`)
         : undefined;
     },
     gone: ({ changed }: After, since = 'after this run') =>
@@ -920,7 +925,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     line: (which: 'before' | 'now') => s(which),
     /** Over quoted lines: where the first of them stands in the file. */
     atLine: ({ newStart }: Hunk) => s(`line ${newStart}`),
-    files({ files, made, gone, back = 0, perhaps }: FileSum) {
+    files({ files, made, gone, back = 0, lost = 0, perhaps }: FileSum) {
       if (!files) return perhaps ? s(`possibly ${many(perhaps, 'file')}`) : undefined;
       const of = (n: number, word: string) => n && (files === 1 ? word : `${num(n)} ${word}`);
       return s(
@@ -928,7 +933,8 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
           many(files, 'file'),
           of(made, 'new'),
           of(gone, 'deleted'),
-          of(back, 'possibly put back'),
+          of(back - lost, 'possibly put back'),
+          of(lost, 'possibly removed'),
           perhaps && `possibly ${num(perhaps)} more`,
         ]
           .filter(Boolean)
@@ -936,15 +942,15 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       );
     },
     /** Beside the name of one changed file. */
-    newOrGone({ made, gone, back }: ChangedFile) {
-      const is = [gone ? 'deleted' : made && 'new', back && 'possibly put back'].filter(Boolean);
-      return is.length ? s(is.join(', ')) : undefined;
+    newOrGone({ made, gone, back, lost }: ChangedFile) {
+      const is = [gone ? 'deleted' : made && 'new', back && `possibly ${undone(lost && 'all')}`];
+      return is.some(Boolean) ? s(is.filter(Boolean).join(', ')) : undefined;
     },
     /** Under the number of the changed files. */
     folder: ({ folder }: Files) => folder && s(`${inFolder(folder).replace(/^i/, 'I')}.`),
     /** With the way to that command. */
-    putBack: ({ back }: ChangedFile) =>
-      back ? s('Possibly put back by a later command.') : undefined,
+    putBack: ({ back, lost }: ChangedFile) =>
+      back ? s(`Possibly ${undone(lost && 'all')} by a later command.`) : undefined,
     movedFrom: ({ from }: ChangedFile) => (from ? s(`Moved from ${from}`) : undefined),
     noFiles: ({ files: { sum, outside }, way }: SessionPage) =>
       way.steps && !sum.files && !sum.perhaps
@@ -1304,7 +1310,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
         late.back ?? 'none'
       ];
       return s(
-        `${both([...names, ...(late.more ? [`${late.more} more`] : [])])} ${done} after the last ${late.again ? 'completed ' : ''}${runIn(late.check, late.where, late.runs)}${back && `${back} have been put back`}`,
+        `${both([...names, ...(late.more ? [`${late.more} more`] : [])])} ${done} after the last ${late.again ? 'completed ' : ''}${runIn(late.check, late.where, late.runs)}${back && `${back} have been ${undone(late.lost)}`}`,
       );
     },
     latest: ({ requests, latest }: SessionRow) =>

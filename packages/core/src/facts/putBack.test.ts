@@ -330,7 +330,66 @@ describe('a file that Git may have put back', () => {
       'c2',
       undefined,
     ]);
-    expect(of('git restore . && git clean -fd').sum).toBe('3 files, 1 new, 3 possibly put back');
+    expect(of('git restore . && git clean -fd').sum).toBe(
+      '3 files, 1 new, 2 possibly put back, 1 possibly removed',
+    );
+  });
+});
+
+describe('a new file that a later command may have put back', () => {
+  const path = '/repo/app/src/new.mjs';
+  const write =
+    (id: string, change: 'add' | 'update' = 'add'): Told =>
+    (b) => [
+      b.toolCalled(id, 'Write', { kind: 'fileWrite', path }),
+      b.toolCompleted(id, 'Write', {
+        kind: 'fileChanges',
+        changes: [{ path, change, linesAdded: 5, linesRemoved: 0, applied: true }],
+      }),
+    ];
+  const commit: Told = (b) =>
+    b.command('g', 'git add -A && git commit -m "New"', '[main 1a2b3c4] New\n', { exitCode: 0 });
+  const wordsOf = (...told: Array<string | Told>) => {
+    const file = after(...told).list.find((one) => one.path === 'src/new.mjs');
+    return file && [say.newOrGone(file), say.putBack(file)];
+  };
+  const REMOVED = ['new, possibly removed', 'Possibly removed by a later command.'];
+  const BACK = ['new, possibly put back', 'Possibly put back by a later command.'];
+
+  it('is said to be removed, because it was not there before', () => {
+    expect(wordsOf(write('n1'), 'git clean -fd')).toEqual(REMOVED);
+    expect(wordsOf(write('n1'), 'git stash -u')).toEqual(REMOVED);
+    // The commit before this one does not have it either.
+    expect(wordsOf(write('n1'), commit, 'git reset --hard HEAD~1')).toEqual(REMOVED);
+    expect(after(write('n1'), 'git clean -fd').sum).toBe('3 files, 1 new, 1 possibly removed');
+  });
+
+  it('is put back when an earlier state of it was committed', () => {
+    const last = write('n2', 'update');
+    expect(wordsOf(write('n1'), commit, last, 'git checkout -- src/new.mjs')).toEqual(BACK);
+    expect(wordsOf(write('n1'), commit, last, 'git stash -u')).toEqual(BACK);
+  });
+
+  it('says the same after a run and in the row', () => {
+    const run: Told = (b) => b.command('t1', 'npx vitest run', PASSED, { exitCode: 0 });
+    const said = (...told: Array<string | Told>) => {
+      const { page, row } = after(run, ...told);
+      const [came] = page.facts.after;
+      return [came && say.after(came), say.changedAfter(row)];
+    };
+    expect(said(write('n1'), 'git clean -fd')).toEqual([
+      'Changed after this run and possibly removed',
+      'new.mjs changed after the last vitest run and may have been removed',
+    ]);
+    const other: Told = (b) => b.edit('e3', LABEL, 2, 1);
+    expect(said(write('n1'), other, 'git clean -fd')).toEqual([
+      'Changed after this run, 1 of them possibly removed',
+      'label.mjs and new.mjs changed after the last vitest run, and some of them may have been removed',
+    ]);
+    expect(said(write('n1'), other, 'git stash -u')).toEqual([
+      'Changed after this run and possibly put back or removed',
+      'label.mjs and new.mjs changed after the last vitest run and may have been put back or removed',
+    ]);
   });
 });
 

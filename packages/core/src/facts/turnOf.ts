@@ -194,8 +194,9 @@ function changedIn(state: RunState, request: Request, work: Work): FileSum {
   const guessed = [...named, ...shared].filter(isMine).length;
   const lines = sure.filter(isMine).map((file) => {
     // A later request that puts it back changes nothing of what this one did.
-    const by = state.activities[later.get(file.path) ?? ''];
-    const back = by !== undefined && own.has(by.turnId ?? NO_TURN);
+    const by = later.get(file.path);
+    const call = state.activities[by?.step ?? ''];
+    const back = call && own.has(call.turnId ?? NO_TURN) ? by : undefined;
     if (turnsOf(file).every((id) => own.has(id))) return { ...file, ...linesOf(file), back };
     const list = allOf(file).flatMap(({ turnId, change }) =>
       own.has(turnId ?? NO_TURN) ? [change] : [],

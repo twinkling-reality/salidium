@@ -178,6 +178,12 @@ const isFromLast = ({ does, names, from, fresh }: Does, by: Does): boolean =>
   fresh !== 'only' &&
   (does === 'aside' || (from ? LAST.test(from) : !names || by.keepsStaged === true));
 
+/** `lost`: the file was new, so when it was put back as it was before, it is gone. */
+export interface PutBack {
+  step: string;
+  lost?: true;
+}
+
 /**
  * By the path of a file: the call of the command after its last change that may have put it back.
  * `unread`: the steps that may have changed files and may have run. `told`: a command as far as it is
@@ -188,7 +194,7 @@ export function putBack(
   files: readonly FileState[],
   unread: ReadonlyArray<Pick<UnreadChange, 'callId' | 'place' | 'goes'>>,
   told: (callId: string) => { command: string; output: string } | undefined,
-): Map<string, string> {
+): Map<string, PutBack> {
   // One whose changes are listed is the last of its files.
   const places = new Map<string, Set<number>>();
   const add = (callId: string, place: number) =>
@@ -222,9 +228,9 @@ export function putBack(
   const commits = steps.length
     ? Object.values(state.activities)
         .filter(hasCommitted)
-        .map(({ seqCompleted = 0 }) => seqCompleted)
+        .map(({ seqCompleted = 0, endedAt = '' }) => ({ seq: seqCompleted, at: endedAt }))
     : [];
-  const back = new Map<string, string>();
+  const back = new Map<string, PutBack>();
   for (const file of files) {
     const { path, made, lastCallId, lastChangeSeq, lastChangePlace = -1, changeCount } = file;
     let by: (typeof steps)[number] | undefined;
@@ -235,13 +241,16 @@ export function putBack(
           ? seq > lastChangeSeq
           : place > lastChangePlace || (place === lastChangePlace && changeCount > 1);
       if (!isLater || !step.isMeant(path)) continue;
-      const isCommitted = commits.some((one) => one >= lastChangeSeq && one <= (by ?? step).seq);
+      const isCommitted = commits.some(
+        (one) => one.seq >= lastChangeSeq && one.seq <= (by ?? step).seq,
+      );
       if (does === 'brings' || does === 'patches') {
         // From a stash comes only what was put aside.
         if (does === 'patches' || by?.does === 'aside') by = undefined;
       } else if (by) {
         // The last commit is still the one that holds the change.
-        const isSame = by.names && !commits.some((one) => one > (by?.seq ?? 0) && one <= seq);
+        const { seq: before } = by;
+        const isSame = by.names && !commits.some((one) => one.seq > before && one.seq <= seq);
         if (isCommitted && isSame && isFromLast(step, by)) by = undefined;
       } else {
         // What is committed goes only with that commit, and what Git does not know stays.
@@ -250,7 +259,13 @@ export function putBack(
         if (!(fresh === 'only' && !made) && (isNamed || !isSafe)) by = step;
       }
     }
-    if (by) back.set(path, by.callId);
+    if (!by) continue;
+    const { seq, fresh, from } = by;
+    const held = commits.filter((one) => one.at >= file.firstChangedAt && one.seq <= seq).length;
+    // Another commit than the last has the file only when more than one was made since it is there.
+    const isElsewhere = from !== undefined && !LAST.test(from) && held === 1;
+    const isLost = made && (fresh === 'only' || (fresh ? !held : isElsewhere));
+    back.set(path, { step: by.callId, ...(isLost ? { lost: true } : {}) });
   }
   return back;
 }

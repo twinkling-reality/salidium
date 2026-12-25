@@ -35,7 +35,7 @@ import { essenceOf, familyOf } from '../verification/sameCheck.ts';
 import { cut, type Here, isAbsolute, near, visible } from './answerText.ts';
 import { stoppedIn } from './background.ts';
 import { PRINTED } from './outputs.ts';
-import { putBack } from './putBack.ts';
+import { type PutBack, putBack } from './putBack.ts';
 import { endsOf, lessOf, most } from './size.ts';
 import { theirsOf } from './theirs.ts';
 import { isCut, isWhole, keptOf, lastPrinted, readable, type Told } from './told.ts';
@@ -1021,7 +1021,7 @@ export function sumOf(
   files: ReadonlyArray<{
     made?: boolean;
     gone?: boolean;
-    back?: boolean;
+    back?: PutBack | undefined;
     added: number;
     removed: number;
     least?: true;
@@ -1029,11 +1029,13 @@ export function sumOf(
   perhaps: number,
 ): FileSum {
   const back = files.filter((one) => one.back).length;
+  const lost = files.filter((one) => one.back?.lost).length;
   return {
     files: files.length,
     made: files.filter((one) => one.made && !one.gone).length,
     gone: files.filter((one) => one.gone).length,
     ...(back ? { back } : {}),
+    ...(lost ? { lost } : {}),
     perhaps,
     added: files.reduce((sum, one) => sum + one.added, 0),
     removed: files.reduce((sum, one) => sum + one.removed, 0),
@@ -1098,7 +1100,8 @@ export function changedFile(
     ...(raw ? { raw } : {}),
     ...(isMade ? { made: true } : {}),
     ...(file.gone ? { gone: true } : {}),
-    ...(back ? { back } : {}),
+    ...(back ? { back: back.step } : {}),
+    ...(back?.lost ? { lost: true } : {}),
     ...(from ? { from } : {}),
     ...linesOf(file),
     changes: Math.max(1, file.changeCount - changes.filter(hasOnlyMoved).length),
@@ -1183,6 +1186,7 @@ function cameAfter(
         kind: kinds.get(file) ?? 'code',
         ...(file.gone ? { gone: true as const } : {}),
         ...(work.back.has(file.path) ? { back: true as const } : {}),
+        ...(work.back.get(file.path)?.lost ? { lost: true as const } : {}),
       })),
     ...(changed.left ? { more: changed.left } : {}),
     perhaps: guessed.list.map((file) => pathIn(state, file.path)),

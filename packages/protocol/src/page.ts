@@ -171,7 +171,15 @@ export interface Wrote {
 
 /** What came after a run. */
 export interface After {
-  changed: Array<{ path: string; at: string; kind: 'code' | 'text'; gone?: true; back?: true }>;
+  /** `back`, `lost`: as in `ChangedFile`. */
+  changed: Array<{
+    path: string;
+    at: string;
+    kind: 'code' | 'text';
+    gone?: true;
+    back?: true;
+    lost?: true;
+  }>;
   /** So many more changed. They stand in the list of files, with `late`. */
   more?: number;
   /** Files that a later command names, of which nobody knows whether they changed. */
@@ -239,8 +247,9 @@ export interface FileSum {
   files: number;
   made: number;
   gone: number;
-  /** So many of them a later command of Git may have put back as they were. */
+  /** So many of them a later command of Git may have put back as they were. `lost`: of those. */
   back?: number;
+  lost?: number;
   perhaps: number;
   added: number;
   removed: number;
@@ -258,6 +267,8 @@ export interface ChangedFile {
   gone?: true;
   /** The step of a later command of Git that may have put it back as it was, by its words. */
   back?: string;
+  /** With `back`: it was new, so then it is gone. */
+  lost?: true;
   /** Its path before it was moved. */
   from?: string;
   added: number;
@@ -564,8 +575,9 @@ export interface SessionRow {
     where?: RunFolder;
     runs?: number;
     again?: true;
-    /** As `ChangedFile.back`, of all of these files or some of them. */
+    /** As `ChangedFile.back`, of all of these files or some of them. `lost`: of all of those or some. */
     back?: 'all' | 'some';
+    lost?: 'all' | 'some';
     gone?: 'all' | 'some';
   };
   /**
