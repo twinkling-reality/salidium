@@ -1,0 +1,12 @@
+{
+  // The mark comes from packages/ui, and where the site is installed alone nothing is installed
+  // there: its file finds the types of React here. Not in tsconfig.json, whose paths the build reads.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "@/*": ["./*"],
+      "react": ["./node_modules/@types/react"],
+      "react/jsx-runtime": ["./node_modules/@types/react/jsx-runtime"]
+    }
+  }
+}
