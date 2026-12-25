@@ -182,6 +182,71 @@ Listed.
     expect(text).toContain('[3] 10:00:03 turn interrupted\n');
   });
 
+  it('tells once what a hook and the transcript tell a little differently', async () => {
+    const end = `It is done. ${'All of it. '.repeat(900)}`;
+    const { text } = await conversationText([
+      at('10:00:01', 'compaction', { trigger: 'auto' }, 'hook'),
+      at(
+        '10:00:03',
+        'turn.ended',
+        { outcome: 'completed', lastMessage: 'First.\n\nSecond.' },
+        'hook',
+      ),
+      at('10:00:05', 'turn.ended', { turnId: 't2', outcome: 'failed', error: '' }, 'hook'),
+      at('10:00:04', 'compaction', { summaryExcerpt: 'What was said' }),
+      at('10:00:02', 'agent.message', { text: 'First.' }),
+      at('10:00:03', 'agent.message', { text: 'Second.' }),
+      at('10:00:03', 'turn.ended', { outcome: 'completed', lastMessage: 'First.\nSecond.' }),
+      at('10:00:04', 'agent.message', { text: 'It went on.' }),
+      at('10:00:06', 'turn.ended', { turnId: 't2', outcome: 'failed', error: 'API error' }),
+      at('10:02:00', 'compaction', {}),
+      at('10:02:01', 'agent.message', { turnId: 't3', text: excerpt(end, 6000, 2000).text }),
+      ...['hook', 'transcript'].map((channel) =>
+        at(
+          '10:02:02',
+          'turn.ended',
+          { turnId: 't3', outcome: 'completed', lastMessage: excerpt(end, 3000, 1500).text },
+          channel,
+        ),
+      ),
+      ...['hook', 'transcript'].map((channel) =>
+        at(
+          '10:02:03',
+          'turn.ended',
+          { turnId: 't4', outcome: 'completed', lastMessage: 'Only here.' },
+          channel,
+        ),
+      ),
+    ]);
+    expect(
+      text.replace(/It is done[\s\S]*All of it\./, 'LONG'),
+    ).toBe(`[1] 10:00:01 conversation compacted
+What was said
+
+[2] 10:00:02 agent says
+First.
+
+[3] 10:00:03 agent says
+Second.
+
+[4] 10:00:04 agent says
+It went on.
+
+[5] 10:00:05 turn failed
+API error
+
+[6] 10:02:00 conversation compacted
+
+
+[7] 10:02:01 agent says
+LONG
+
+[8] 10:02:03 agent says
+Only here.
+`);
+    expect(text.match(/It is done/g)).toHaveLength(1);
+  });
+
   it('counts the steps of a helper and does not take them for the main conversation', async () => {
     const { text } = await conversationText([
       at('10:00:01', 'subagent.started', { subagentId: 'a1', description: 'Look for keys' }),

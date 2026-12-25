@@ -46,14 +46,16 @@ interface Item {
   kind: string;
   text: string;
   result?: string;
-  /** The words at the end of a turn, when they do not stand there as a message already. */
-  ends?: string;
+  /** The turn at whose end these words stood, when they do not stand there as a message already. */
+  endOf?: string;
   /** What a helper told the agent. */
   isReport?: true;
 }
 
 /** What stands in a cut text where its middle was, see `excerpt` of the adapters. */
 const GAP = /\n… \[(\d+) chars omitted by Salidium\] …\n/;
+/** So much of the last words of a turn tells whether they stand there already. No cut leaves less. */
+const END_CHARS = 1_000;
 /** So much of a report tells whether it is the same one. It is never cut before that. */
 const REPORT_BEGIN = 1_000;
 /** The first line of an item. A command can print one, and it would pass for words of the person. */
@@ -97,6 +99,9 @@ export function wholeText(
   const fitting = exact.length > 0 ? exact : [...found];
   return fitting.length === 1 ? fitting[0] : undefined;
 }
+
+/** The end of a text without its blanks, which differ between a message and its two parts. */
+const endOf = (text: string) => text.slice(-END_CHARS).replace(/\s+/g, '');
 
 function changeText({ path, change, movedFrom, hunks, applied }: FileChange): string {
   const what = [path, movedFrom && `(moved from ${movedFrom})`, !applied && '(not applied)'];
@@ -191,16 +196,26 @@ export async function conversationText(
   /** Reports that stand there already, most of them as the result of the call. */
   const reports: string[] = [];
   let seq = 0;
-  /** A turn's end repeats its last message, and only the message leads to the record. */
-  const spoken = new Set<string>();
-  const words = (event: StoredEvent, kept: string) => `${event.turnId}\n${kept.trim()}`;
+  /**
+   * How the words of each turn ended after each message. A turn's end repeats its last message,
+   * which can come in several parts, and only the messages lead to their record.
+   */
+  const spoken = new Map<string, string[]>();
+  const speak = (turn: string, text: string) => {
+    const ends = spoken.get(turn) ?? [];
+    ends.push(((ends.at(-1) ?? '') + endOf(text)).slice(-END_CHARS));
+    spoken.set(turn, ends);
+  };
+  let compacted: Item | undefined;
   const whole = async (event: StoredEvent, kept: string) =>
     (GAP.test(kept) && recordOf
       ? wholeText(await recordOf(event), kept, event.kind === 'turn.started' ? promptIn : undefined)
       : undefined) ?? kept;
-  const say = async (event: StoredEvent, kind: string, kept: string, ends?: string) => {
-    if (kept.trim())
-      items.push({ ts: event.ts, kind, text: (await whole(event, kept)).trim(), ends });
+  const say = async (event: StoredEvent, kind: string, kept: string, isLast?: true) => {
+    if (!kept.trim()) return;
+    const [turn, text] = [event.turnId ?? '', (await whole(event, kept)).trim()];
+    items.push({ ts: event.ts, kind, text, endOf: isLast && turn });
+    if (event.kind === 'agent.message') speak(turn, text);
   };
   const take = async (event: StoredEvent) => {
     if (event.agentId) {
@@ -213,12 +228,10 @@ export async function conversationText(
         await say(event, 'person says', event.prompt);
         break;
       case 'agent.message':
-        spoken.add(words(event, event.text));
         await say(event, 'agent says', event.text);
         break;
       case 'turn.ended':
-        if (event.lastMessage)
-          await say(event, 'agent says', event.lastMessage, words(event, event.lastMessage));
+        if (event.lastMessage) await say(event, 'agent says', event.lastMessage, true);
         if (event.outcome !== 'completed')
           items.push({ ts: event.ts, kind: `turn ${event.outcome}`, text: event.error ?? '' });
         break;
@@ -273,13 +286,18 @@ export async function conversationText(
             isReport: true,
           });
         break;
-      case 'compaction':
-        items.push({
-          ts: event.ts,
-          kind: 'conversation compacted',
-          text: event.summaryExcerpt ?? '',
-        });
+      case 'compaction': {
+        const text = event.summaryExcerpt ?? '';
+        // The hook and the transcript both tell it, up to a minute apart.
+        const away = compacted && Math.abs(Date.parse(event.ts) - Date.parse(compacted.ts));
+        if (compacted && away !== undefined && away < 60_000) {
+          compacted.text ||= text;
+          break;
+        }
+        compacted = { ts: event.ts, kind: 'conversation compacted', text };
+        items.push(compacted);
         break;
+      }
     }
   };
   for (;;) {
@@ -297,17 +315,27 @@ export async function conversationText(
     steps: { size },
   } of helpers.values())
     item.result = `(${size} ${size === 1 ? 'step' : 'steps'} of this helper, not part of this text)`;
-  const isNew = ({ ends, isReport, text }: Item) => {
-    if (!isReport) return !ends || !spoken.has(ends);
+  const isNew = ({ endOf: turn, isReport, text }: Item) => {
+    if (turn !== undefined) {
+      if (spoken.get(turn)?.some((words) => words.endsWith(endOf(text)))) return false;
+      speak(turn, text);
+    }
+    if (!isReport) return true;
     const begin = text.slice(0, REPORT_BEGIN);
     if (reports.some((report) => report.includes(begin))) return false;
     reports.push(begin);
     return true;
   };
-  const told = items
-    .filter(isNew)
-    // What a hook tells comes in earlier than what stands in the provider's record.
-    .sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
+  // What a hook tells comes in earlier than what stands in the provider's record.
+  items.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
+  const told: Item[] = [];
+  for (const item of items) {
+    const before = told.at(-1);
+    // Both also tell how a turn ended.
+    if (before?.kind === item.kind && item.kind.startsWith('turn ')) before.text ||= item.text;
+    else if (isNew(item)) told.push(item);
+    await pause();
+  }
   let part = '';
   for (const [index, { ts, kind, text, result }] of told.entries()) {
     const body = [text, result].filter(Boolean).join('\n').replace(ITEM_LINE, ' ');
