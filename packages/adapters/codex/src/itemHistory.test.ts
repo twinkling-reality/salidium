@@ -81,8 +81,8 @@ const said = (events: CanonicalEvent[]) =>
     return e.kind === 'compaction' ? [[turn, 'compacted']] : [];
   });
 
-/** The requests of a state, each with what was added while the agent worked on it. */
-function requests(...batches: CanonicalEvent[][]) {
+/** The state after these events. The store keeps one of each name, the first. */
+function stateAfter(...batches: CanonicalEvent[][]) {
   const events = batches.flat();
   const sessionId = events[0]?.sessionId ?? '';
   const state = createInitialState({ sessionId, provider: 'codex', providerSessionId: THREAD });
@@ -92,8 +92,15 @@ function requests(...batches: CanonicalEvent[][]) {
     known.add(event.id);
     applyEvent(state, { ...event, seq: known.size } as StoredEvent);
   }
-  return state.turns.map(({ prompt, added = [] }) => [prompt, ...added.map((a) => a.text)]);
+  return state;
 }
+
+/** The requests of a state, each with what was added while the agent worked on it. */
+const requests = (...batches: CanonicalEvent[][]) =>
+  stateAfter(...batches).turns.map(({ prompt, added = [] }) => [
+    prompt,
+    ...added.map((a) => a.text),
+  ]);
 
 describe('a history kept as items', () => {
   it('tells the requests, words and ends that the older form tells of the same session', () => {
@@ -450,15 +457,7 @@ describe('the tools that are no command', () => {
       },
       { receivedAt: '2026-12-25T11:05:01.920Z' },
     );
-    const sessionId = makeSessionId('codex', session_id);
-    const state = createInitialState({
-      sessionId,
-      provider: 'codex',
-      providerSessionId: session_id,
-    });
-    let seq = 0;
-    for (const event of [...hook, ...parse(cells ?? [])])
-      applyEvent(state, { ...event, seq: ++seq } as StoredEvent);
+    const state = stateAfter(hook, parse(cells ?? []));
     expect(state.activityOrder.filter((id) => id === failing)).toHaveLength(1);
     expect(state.activities[failing]).toMatchObject({ status: 'failed', kind: 'mcp' });
   });
@@ -508,6 +507,63 @@ describe('the tools that are no command', () => {
       ['Web search: https://example.com/sum', 'webSearch', 'ended', undefined],
       ['save_note', 'other', 'failed', undefined],
     ]);
+  });
+});
+
+describe('a question to the person', () => {
+  const lines = recorded('codex-0.151-question-and-plan');
+  const words = 'Should an item without a count be one item?';
+
+  it('is one for its call and for its hook, with what the person chose as the result', () => {
+    const question = {
+      kind: 'tool.called',
+      toolName: 'request_user_input',
+      input: { kind: 'question', questions: [words] },
+      title: `Ask: ${words}`,
+    };
+    const { name, call_id, arguments: given } = JSON.parse(lines[3] ?? '').payload;
+    const hook = {
+      hook_event_name: 'PreToolUse',
+      session_id: THREAD,
+      tool_name: name,
+      tool_use_id: call_id,
+      tool_input: JSON.parse(given),
+    };
+    const receivedAt = '2026-12-25T11:51:23.470Z';
+    expect(parseCodexHookPayload(hook, { receivedAt })).toMatchObject([question]);
+    const [called, answered] = parse(lines).filter((e) => e.kind.startsWith('tool.'));
+    expect(called).toMatchObject(question);
+    expect(answered).toMatchObject({
+      callId: call_id,
+      result: { excerpt: '{"answers":{"how":{"answers":["Yes (Recommended)"]}}}' },
+    });
+  });
+
+  it('makes the session wait until it is answered', () => {
+    const waiting = (upTo: number) => stateAfter(parse(lines.slice(0, upTo))).waiting;
+    expect(waiting(4)).toMatchObject({ kind: 'question', summary: words });
+    expect(waiting(5)).toBeUndefined();
+  });
+
+  it('can be more than one, each with its own words', () => {
+    const given = {
+      questions: [
+        { id: 'a', question: 'Euro?' },
+        { id: 'b', question: 'Tests?' },
+      ],
+    };
+    const [, called] = parse(
+      written({
+        type: 'function_call',
+        call_id: 'call_1',
+        name: 'request_user_input',
+        arguments: JSON.stringify(given),
+      }),
+    );
+    expect(called).toMatchObject({
+      input: { questions: ['Euro?', 'Tests?'] },
+      title: 'Ask: Euro?',
+    });
   });
 });
 

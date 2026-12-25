@@ -47,6 +47,17 @@ export const imageView = (path: string): ToolCall => ({
   title: `View ${path}`,
 });
 
+/** What the agent asks the person. It goes on when they have chosen an answer. */
+export function questionToPerson(args: Record<string, unknown>): ToolCall {
+  const asked = Array.isArray(args.questions) ? args.questions : [];
+  const questions = asked.map((one) => asString(asObject(one)?.question) ?? '').filter(Boolean);
+  return {
+    toolName: 'request_user_input',
+    input: { kind: 'question', questions },
+    title: `Ask: ${questions[0] ?? 'question'}`,
+  };
+}
+
 /**
  * A command that is still running when the tool call yielded. Codex hands the model a handle
  * (code-mode cell id, unified-exec session id) it later polls with `wait` / `write_stdin`; the

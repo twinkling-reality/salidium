@@ -42,6 +42,7 @@ import {
   parseShellFunctionArgs,
   patchPaths,
   polledHandles,
+  questionToPerson,
   type RunningHandle,
   runningHandleFromArgs,
   runningHandleKey,
@@ -1522,6 +1523,8 @@ export class CodexRolloutParser implements RecordParser {
       }
       case 'view_image':
         return this.called(callId, imageView(asString(args.path) ?? ''), base);
+      case 'request_user_input':
+        return this.called(callId, questionToPerson(args), base);
       default: {
         const mcp = /^mcp__(.+?)__(.+)$/.exec(name);
         const call = mcp

@@ -10,7 +10,13 @@ import {
   type PlanItem,
   type ToolInput,
 } from '@salidium/protocol';
-import { codexPlanItemsFromRaw, imageView, patchPaths, serverTool } from './toolMapping.ts';
+import {
+  codexPlanItemsFromRaw,
+  imageView,
+  patchPaths,
+  questionToPerson,
+  serverTool,
+} from './toolMapping.ts';
 
 /** Codex hook events Salidium subscribes to (config in ~/.codex/hooks.json). */
 export const CODEX_HOOK_EVENTS = [
@@ -321,6 +327,7 @@ export function mapCodexToolInput(
       title: `Delegate: ${asString(input.task_name) ?? 'agent'}`,
     };
   if (toolName === 'view_image') return imageView(asString(input.path) ?? '');
+  if (toolName === 'request_user_input') return questionToPerson(input);
   const mcp = /^mcp__(.+?)__(.+)$/.exec(toolName);
   if (mcp) return serverTool(mcp[1] ?? '', mcp[2] ?? '', input);
   return { input: { kind: 'other', summary: toolName }, title: toolName };
