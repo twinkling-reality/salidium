@@ -229,6 +229,8 @@ export interface UnreadChange {
   place: number;
   /** The file its words name, when the record of that file does not show this change. */
   path?: string;
+  /** It may have moved or removed that file, and a check that passes does not tell. */
+  goes?: true;
   /** Nothing in its words says that it writes: a build, a script of the project. */
   guess?: true;
 }

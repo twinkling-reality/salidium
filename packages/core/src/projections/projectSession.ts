@@ -133,7 +133,7 @@ export interface FileRow {
   verificationLevel?: 'test' | 'static-check' | 'none';
   /** Label of that check, e.g. "45/45 tests passed (vitest)". */
   verifiedBy?: string;
-  /** What may have changed it after that check, as a sentence. No record says that it did. */
+  /** What may have changed it after that check, or taken it away, as a sentence. No record says so. */
   mayHaveChanged?: string;
   turnIndexes: number[];
   /** Nearest agent-reported rationale from the same turn (reported), if any. */
@@ -1130,6 +1130,14 @@ function unreadAfter(state: RunState, run: Verification, only?: string): string 
   } after this check.`;
 }
 
+/** Whether a file is still there is not told by a check that passes without it. */
+function mayBeGone(state: RunState, file: FileState): string | undefined {
+  const isOpen = state.unreadChanges?.some(
+    ({ path, goes, seq }) => goes && path === file.path && seq > file.lastChangeSeq,
+  );
+  return isOpen ? `A command may have moved or removed ${basename(file.path)}.` : undefined;
+}
+
 /** A changed file that a check should have covered and did not. */
 export function isUnchecked(file: Pick<FileRow, 'verifiedAfter' | 'aside'>): boolean {
   return !file.verifiedAfter && !file.aside;
@@ -1527,7 +1535,8 @@ function toFileRow(
   const reason = lastTurnId ? nearestReason(state, known, lastTurnId, f) : undefined;
   const verificationLevel: 'test' | 'static-check' | 'none' =
     coveredBy === undefined ? 'none' : coveredBy.method === 'test' ? 'test' : 'static-check';
-  const mayHaveChanged = coveredBy && unreadAfter(state, coveredBy, f.path);
+  const mayHaveChanged =
+    (coveredBy && unreadAfter(state, coveredBy, f.path)) ?? mayBeGone(state, f);
   return {
     path: f.path,
     changeCount: f.changeCount,

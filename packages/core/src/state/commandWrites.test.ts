@@ -512,6 +512,16 @@ describe('a file of the session that a command moves or removes', () => {
     expect(fate({ run, prints, completedWith: code, hook: true })).toBe(expected);
   });
 
+  it('is said to be gone perhaps until it is written again, whatever check passes', () => {
+    const told = (...steps: Step[]) => view(PAY, ...steps).changes.files[0]?.mayHaveChanged;
+    const open = { run: `${REMOVE} 2>/dev/null; ls` };
+    expect(told(TESTS, open)).toBe('A command may have changed total.ts after this check.');
+    expect(told(open)).toBe('A command may have moved or removed total.ts.');
+    expect(told(open, TESTS)).toBe('A command may have moved or removed total.ts.');
+    expect(told(open, { edit: TOTAL }, TESTS)).toBeUndefined();
+    expect(told({ run: `mv src/b.ts ${TOTAL} 2>/dev/null; ls` }, TESTS)).toBeUndefined();
+  });
+
   it('may be there when a command removes it that goes on in the background', () => {
     const background = true;
     expect(fate({ run: `${REMOVE}; npm run dev`, background })).toBe('open');

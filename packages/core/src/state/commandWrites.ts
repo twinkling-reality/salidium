@@ -176,7 +176,7 @@ export function applyCommandWrites(
   }
 
   const isOutput = outputsOf(state, a);
-  const maybe: Array<{ what: string; path: string; place: number }> = [];
+  const maybe: Array<{ what: string; path: string; place: number; goes?: true }> = [];
   const touched: Array<{ file: FileState; verb: string }> = [];
   /** Names that a file may have left or taken. What comes after it is told again with it. */
   const undecided = new Set<string>();
@@ -193,8 +193,10 @@ export function applyCommandWrites(
       // A move that may have happened may also have replaced the file that was there.
       const names = [from || path, ...(isOpen ? [path] : [])];
       const told = names.filter((name) => (isOpen && isEarly(e)) || isRecorded(name));
-      for (const name of new Set(told))
-        maybe.push({ what: 'a command', path: name, place: write.place });
+      for (const name of new Set(told)) {
+        const goes = name === (from || path) ? { goes: true as const } : {};
+        maybe.push({ what: 'a command', path: name, place: write.place, ...goes });
+      }
       if (told.length > 0 || isUndecided) {
         a.openWrites?.push(write);
         undecided.add(from || path).add(path);
@@ -303,6 +305,7 @@ export function applyCommandWrites(
       what: one.what,
       ...('path' in one ? { path: one.path } : {}),
       ...('guess' in one ? { guess: true as const } : {}),
+      ...('goes' in one ? { goes: true as const } : {}),
       at: e.ts,
       seq: e.seq,
       callId: a.callId,
