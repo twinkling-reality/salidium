@@ -682,15 +682,16 @@ describe('folders and files that stand as addresses', () => {
       arguments: JSON.stringify({ cmd: 'npm test', workdir }),
     });
     const lines = written(run('1', 'till'), run('2', './till/../src'), run('3', '/tmp'), run('4'));
-    const moved = { turn_id: 't2', cwd: '/Users/me/other' };
-    lines.push(
+    const from = (cwd: string, call: ReturnType<typeof run>) => [
       JSON.stringify({
         timestamp: '2026-12-25T13:00:00.000Z',
         type: 'turn_context',
-        payload: moved,
+        payload: { turn_id: 't2', cwd },
       }),
-      ...written(run('5', 'till')).slice(1),
-    );
+      ...written(call).slice(1),
+    ];
+    lines.push(...from('/Users/me/other', run('5', 'till')));
+    lines.push(...from('C:\\Users\\me\\shop', run('6', '../till')));
     const folders = parse(lines).flatMap((e) =>
       e.kind === 'tool.called' && e.input.kind === 'command' ? [e.input.cwd] : [],
     );
@@ -700,6 +701,7 @@ describe('folders and files that stand as addresses', () => {
       '/tmp',
       undefined,
       '/Users/me/other/till',
+      'C:\\Users\\me\\till',
     ]);
   });
 

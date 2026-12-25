@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { posix } from 'node:path';
 import type { RecordParser, RecordParserContext } from '@salidium/adapter-kit';
 import {
   asObject,
@@ -17,6 +16,7 @@ import {
   patchesSensitiveFile,
   SUPPRESSED,
   touchesSensitiveText,
+  wholePath,
 } from '@salidium/core';
 import {
   type CanonicalEvent,
@@ -1437,8 +1437,7 @@ export class CodexRolloutParser implements RecordParser {
 
   /** A call can name its folder by the way from that of the turn. */
   private wholeFolder(named: string | undefined): string | undefined {
-    if (!named || !this.folder || /^(?:[\\/]|[a-z]:)/i.test(named)) return named;
-    return posix.join(this.folder, named);
+    return named && wholePath(named, this.folder ?? '');
   }
 
   /** A direct call, whose result comes later. */

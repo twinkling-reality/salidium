@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { nativePath } from './nativePath.ts';
+import { nativePath, wholePath } from './nativePath.ts';
 
 describe('a path that Codex wrote as an address', () => {
   it.each([
@@ -34,5 +34,37 @@ describe('a path that Codex wrote as an address', () => {
     'file:///%00/bad/path/L1VzZXJzL21l',
   ])('"%s" is no such address and stays as it is', (path) => {
     expect(nativePath(path)).toBe(path);
+  });
+});
+
+describe('a name that is told from a folder', () => {
+  it.each([
+    ['src/a.ts', '/repo', '/repo/src/a.ts'],
+    ['./src/../routes/$id.ts', '/repo', '/repo/routes/$id.ts'],
+    ['../lib/a.ts', '/repo/app', '/repo/lib/a.ts'],
+    ['.', '/repo', '/repo'],
+    ['src/a.ts', '/', '/src/a.ts'],
+    // Codex opens no `~`, and here a backslash is a letter of the name.
+    ['~/a\\b.ts', '/repo', '/repo/~/a\\b.ts'],
+    // Windows: a drive, and a folder on another computer.
+    ['src/a.ts', 'C:\\repo', 'C:\\repo\\src\\a.ts'],
+    ['..\\lib/a.ts', 'C:\\repo\\app', 'C:\\repo\\lib\\a.ts'],
+    ['..', 'C:\\repo', 'C:\\'],
+    ['src/a.ts', '\\\\server\\share', '\\\\server\\share\\src\\a.ts'],
+  ])('%s in %s is %s', (name, folder, path) => {
+    expect(wholePath(name, folder)).toBe(path);
+  });
+
+  it.each(['/lib/a.ts', 'D:\\lib\\a.ts', '\\\\server\\share\\a.ts'])(
+    '%s is whole already',
+    (path) => {
+      expect(wholePath(path, '/repo')).toBe(path);
+      expect(wholePath(path, 'C:\\repo')).toBe(path);
+    },
+  );
+
+  it('stays in short when the folder is not known', () => {
+    expect(wholePath('src/a.ts', '')).toBe('src/a.ts');
+    expect(wholePath('file:///repo/a%20b.ts', '')).toBe('/repo/a b.ts');
   });
 });

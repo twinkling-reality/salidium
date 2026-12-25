@@ -12,6 +12,21 @@ export function nativePath(text: string): string {
   return /^\/[a-z]:(?:\/|$)/i.test(path) ? backslashed(path.slice(1)) : path;
 }
 
+/** A folder or a file that Codex can also name by the way from `folder`. */
+export function wholePath(given: string, folder: string): string {
+  const path = nativePath(given);
+  if (!folder || /^(?:[\\/]|[a-z]:)/i.test(path)) return path;
+  const root = /^(?:[a-z]:)?[\\/]*/i.exec(folder)?.[0] ?? '';
+  // On Windows both signs part the names. Elsewhere a backslash is a letter of one.
+  const isWindows = root.endsWith('\\');
+  const parts: string[] = [];
+  for (const part of `${folder.slice(root.length)}/${path}`.split(isWindows ? /[\\/]/ : '/')) {
+    if (part === '..') parts.pop();
+    else if (part !== '.' && part !== '') parts.push(part);
+  }
+  return root + parts.join(isWindows ? '\\' : '/');
+}
+
 const UTF8 = new TextDecoder('utf-8', { ignoreBOM: true });
 
 const backslashed = (path: string) => path.replaceAll('/', '\\');

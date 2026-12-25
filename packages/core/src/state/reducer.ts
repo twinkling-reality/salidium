@@ -9,6 +9,7 @@ import {
 import { extractClaims, headlineOf } from '../claims/classifyAgentMessage.ts';
 import { canBeHelperFolder, isOwnText } from '../redaction/ownSessions.ts';
 import { commandWrites } from '../shell/commandWrites.ts';
+import { wholePath } from '../shell/nativePath.ts';
 import { readCommand } from '../verification/classifyCommand.ts';
 import { deriveMcpVerification, deriveVerifications } from '../verification/deriveVerification.ts';
 import { askedWords, basename, ChangeLog, clip, shortSha, unnumbered } from './changeLog.ts';
@@ -41,7 +42,7 @@ import { ownEntry, setEntry } from './keyedRecord.ts';
 import { applyReviewRulesAfterEvent } from './reviewRules.ts';
 import type { Activity, Asked, Claim, PlanList, RunState, Turn } from './runState.ts';
 import { judgeTurnsAgain } from './settledTurns.ts';
-import { asCodexMeant, wholePath } from './storedByOlder.ts';
+import { asCodexMeant } from './storedByOlder.ts';
 import {
   closeSubagents,
   onSubagentCalled,
