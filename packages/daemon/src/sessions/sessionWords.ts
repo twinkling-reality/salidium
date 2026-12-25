@@ -122,8 +122,11 @@ const HOLE = /… \[\d+ chars omitted by Salidium\] …/;
 const inPieces = (text: string): string[] =>
   text.split(SUPPRESSED).flatMap((part) => part.split(HOLE).map(onOneLine));
 
-/** The state ends what it shortens with this sign, and the title of a session can end with it too. */
+/** What was shortened when it was recorded ends with this sign. */
 const CUT = '…';
+/** No text is shortened to less than that, the length of a title. A shorter one ends with it itself. */
+const SHORTEST_CUT = 80;
+const isCut = (text: string): boolean => text.length >= SHORTEST_CUT && text.endsWith(CUT);
 /** A secret has none of these signs, nor a letter of a language that puts no space between words. */
 const IN_A_WORD = '[^\\s"\'`,;|<>(){}[\\]\\u0080-\\uffff]';
 const HALF_WORD = new RegExp(`(?:(?<!${IN_A_WORD})${IN_A_WORD}+)?${CUT}$`);
@@ -135,7 +138,7 @@ const FIRST_WORD = new RegExp(`^${IN_A_WORD}+`);
  * sign of the cut, or they would take it for a part of what stands before it.
  */
 export function cleanCut(text: string, clean: (text: string) => string): string {
-  if (!text.endsWith(CUT)) return clean(text);
+  if (!isCut(text)) return clean(text);
   const whole = clean(text.replace(HALF_WORD, '').trimEnd());
   return whole && `${whole}${CUT}`;
 }
@@ -409,11 +412,14 @@ function textsOf(
   // Once more behind the marks: one in the middle of a secret keeps the rules from knowing it.
   const request = (text: string): string[] => shownRequest(clean.request(text)).map(clean.text);
   const answer = (text: string): string[] => shownAnswer(clean.text(text)).map(clean.text);
-  /** For the texts that the state shortens. Another one can end with that sign and is whole. */
+  /** For the texts that are shortened. A request or an answer that ends with that sign is whole. */
   const cut = (text = '', by: (text: string) => string = clean.text): string => {
-    if (text.endsWith(CUT)) isMissing();
+    if (isCut(text)) isMissing();
     return cleanCut(text, by);
   };
+  /** Codex gives the first 600 letters of a report without a sign. Some of them were its marks. */
+  const report = (text = ''): string =>
+    cut(state.provider === 'codex' && text.length > 480 && !isCut(text) ? `${text}${CUT}` : text);
   const printedBy = (step: Activity | undefined, text = ''): string => {
     if (!text) return '';
     if (clean.canPrint(step)) return cut(text, (whole) => clean.output(step, whole));
@@ -519,12 +525,12 @@ function textsOf(
         const { input, reading, title } = step;
         if (input.kind === 'command') {
           yield reading ? cut(input.command, clean.command) : clean.command(input.command);
-          yield clean.text(input.description);
+          yield cut(input.description);
         } else if (input.kind === 'other')
           yield cut(title, (whole) => clean.call(step, whole).title);
         else for (const text of givenTo(clean.call(step, title).input)) yield text ?? '';
       }
-      for (const { description, agentType } of helpers) yield clean.text(description ?? agentType);
+      for (const { description, agentType } of helpers) yield cut(description ?? agentType);
     },
     *said() {
       for (const { text } of state.plan.items) yield* answer(text);
@@ -569,7 +575,7 @@ function textsOf(
       // What went wrong first, then what other agents reported, then all the rest.
       for (const { error } of turns) yield clean.text(error);
       for (const check of state.verifications.toReversed()) yield lastPrinted(check);
-      for (const { lastMessage } of helpers) yield cut(lastMessage);
+      for (const { lastMessage } of helpers) yield report(lastMessage);
       for (const { sha } of state.git.commits.toReversed()) yield sha;
       for (const step of steps) yield printedBy(step, step.errorExcerpt ?? printedIn(step.result));
     },
