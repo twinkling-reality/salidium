@@ -1427,12 +1427,6 @@ describe('the texts of a script, for the rules about sensitive files', () => {
     expect(codeCellTexts(script)).toContain('cat .env');
   });
 
-  it('are also read with one word for each gap of a template', () => {
-    expect(codeCellTexts('const c = `cat ${pick((a) => { return a })} .env`')).toContain(
-      'cat _ .env',
-    );
-  });
-
   it('are read in time proportional to a text that never ends', () => {
     const from = performance.now();
     codeCellTexts(`${'\\`'.repeat(100_000)}\``);

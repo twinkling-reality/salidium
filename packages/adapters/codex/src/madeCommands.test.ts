@@ -142,6 +142,17 @@ describe('a script that puts its commands together, of a version that records on
     expect(kept.command).toContain(SUPPRESSED);
   });
 
+  it.each([
+    ['in two parts', '"cat .e" + "nv"', 'cat .env'],
+    ['in a gap', "`cat ${'.env'}`", 'cat .env'],
+    ['in a gap with a choice', "`cat ${all ? 'src/a.ts' : '.env'}`", SUPPRESSED],
+    ['nowhere, since it names none', '"gh auth to" + "ken"', 'gh auth token'],
+  ])('is judged whole, also where its script names a file %s', (_, cmd, command) => {
+    const kept = stored(`const r = await tools.exec_command({cmd: ${cmd}});`, 'ROUTE=mango\n');
+    expect(kept.command).toBe(command);
+    expect(kept.output).toBe(SUPPRESSED);
+  });
+
   it('names a patch of a sensitive file in its place, and no other patch', () => {
     const patch = (file: string) =>
       stored(
@@ -158,6 +169,8 @@ describe('a script that puts its commands together, of a version that records on
     const script = 'const f = "a.ts"; await tools.exec_command({cmd: "cat " + f});';
     expect(stored(script, 'mango')).toMatchObject({ command: 'cat ', output: 'mango' });
     expect(stored('const c = list(); run(c);', 'mango').command).toBe('const c = list(); run(c);');
+    const empty = 'const v = "ROUTE=mango > .env"; await tools.exec_command({cmd: ""});';
+    expect(stored(empty, '').command).toBe('');
   });
 });
 

@@ -303,10 +303,7 @@ export function extractCodeCellCommands(script: string): string[] {
  * command from parts: `const file = ".env"`. For the rules about sensitive files only.
  */
 export function codeCellTexts(script: string): string[] {
-  const texts = new Set([...extractCodeCellCommands(script), ...scriptTexts(script)]);
-  // Code in a gap of a template would be read as a part of the command, and hide what follows it.
-  for (const text of [...texts]) texts.add(text.replace(/\$\{(?:[^{}]|\{[^{}]*\})*\}/g, '_'));
-  return [...texts];
+  return [...new Set([...extractCodeCellCommands(script), ...scriptTexts(script)])];
 }
 
 /** Paths named in an apply_patch payload ("*** Update File: path", "*** Add File:", "*** Delete File:"). */

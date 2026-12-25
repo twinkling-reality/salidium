@@ -26,7 +26,7 @@ import {
   makeEventId,
   type ToolInput,
 } from '@salidium/protocol';
-import { madeCommands } from './madeCommands.ts';
+import { commandsOfCell } from './madeCommands.ts';
 import {
   codeCellPoll,
   codeCellTexts,
@@ -610,20 +610,11 @@ export class CodexRolloutParser implements RecordParser {
             });
             return [];
           }
-          // A script can put a command together. One that works on a sensitive file is judged by what
-          // it makes. The mark stands for a command that nobody can tell: it says that a file may have
-          // changed, and by it the output and the original line are withheld.
-          const made = madeCommands(input);
-          const isMade =
-            made.length !== written.length || made.some((one, i) => one !== written[i]);
-          const cmds =
-            isMade && touchesSensitiveText(codeCellTexts(input))
-              ? made.map((one) => one ?? SUPPRESSED)
-              : written;
-          const [first] = cmds.filter((one) => one !== SUPPRESSED);
+          const cmds = commandsOfCell(input);
+          const first = cmds.find((one) => one !== SUPPRESSED);
           const call: ToolInput = {
             kind: 'command',
-            command: cmds.join(' && ') || (input.trim().split('\n')[0] ?? 'code cell'),
+            command: cmds.length ? cmds.join(' && ') : (input.trim().split('\n')[0] ?? 'code cell'),
             description:
               cmds.length > 1
                 ? `Code cell with ${cmds.length} commands`

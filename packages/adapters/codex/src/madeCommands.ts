@@ -1,4 +1,12 @@
-import { literalValue, TEXT_LITERAL, withoutComments } from '@salidium/core';
+import {
+  literalValue,
+  SUPPRESSED,
+  scriptTexts,
+  TEXT_LITERAL,
+  touchesSensitiveText,
+  withoutComments,
+} from '@salidium/core';
+import { codeCellTexts, extractCodeCellCommands } from './toolMapping.ts';
 
 /*
  * The commands that the script of a code cell makes. Versions of Codex before 0.149 record the
@@ -160,4 +168,31 @@ export function madeCommands(script: string): Array<string | undefined> {
   return calls.map(({ 0: whole, 1: opens, index }, i) =>
     opens ? commandIn(read.slice(index + whole.length, calls[i + 1]?.index), names) : undefined,
   );
+}
+
+const GAP = /\$\{(?:[^{}]|\{[^{}]*\})*\}/g;
+
+/** The texts that stand in the gaps of templates, and each template with one word for a gap. */
+function textsAroundGaps(texts: readonly string[]): string[] {
+  return texts.flatMap((text) => {
+    const [, ...gaps] = text.split('${');
+    // Read as a part of the command, the code in a gap would hide what follows it.
+    return gaps.length ? [text.replace(GAP, '_'), ...scriptTexts(gaps.join('\n'))] : [];
+  });
+}
+
+/**
+ * The commands of a code cell as they are stored: as its script writes them out, and as it makes them
+ * where it works on a sensitive file. The mark stands for one that nobody can tell. It says that a
+ * file may have changed, and by it the output and the original line are withheld.
+ */
+export function commandsOfCell(script: string): string[] {
+  const written = extractCodeCellCommands(script);
+  const made = madeCommands(script);
+  if (made.length === written.length && made.every((one, i) => one === written[i])) return written;
+  const texts = codeCellTexts(script);
+  const told = made.filter((one) => one !== undefined);
+  return touchesSensitiveText([...texts, ...textsAroundGaps(texts), ...told])
+    ? made.map((one) => one ?? SUPPRESSED)
+    : written;
 }
