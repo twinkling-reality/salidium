@@ -553,7 +553,7 @@ const hiddenBy = (why: Hider | undefined): Caveat[] => (why ? [`hidden-by-${why}
 /** Why the end of a check does not tell how it went, by its words and by what was printed. */
 function whyNothing(
   { ending: { lines, complete }, command, folder }: Known,
-  { check, shown, place }: PlannedCheck,
+  { check, method, runner, shown, place }: PlannedCheck,
   { end, summary }: Row,
 ): Reason | undefined {
   const says = (form: RegExp) => lines.filter((line) => form.test(line)).length;
@@ -561,6 +561,11 @@ function whyNothing(
   const ignored = summary?.runner === 'eslint' ? says(/\bwarning\s+File ignored because /) : 0;
   if (ignored > 0) return filesIn(check).length <= ignored ? 'no-tests-ran' : undefined;
   if (summary) return undefined;
+  // A build that has nothing to do is as good as done. For tests a folder of their name is enough.
+  if (runner === 'make' && method !== 'build' && end === 'pass') {
+    const idle = new Set(lines.map((line) => MADE_NOTHING.exec(line)?.slice(1).find(Boolean)));
+    if (check.split(' ').some((word) => idle.has(word))) return 'no-tests-ran';
+  }
   // Its name in the row leaves some of the words out.
   const words = command.slice(place).split(/[;&|\n]/, 1)[0] ?? '';
   const script = shown === 'all' ? scriptTextOf(words, lines) : undefined;
@@ -576,6 +581,10 @@ function whyNothing(
   if (says(/^No projects matched the filters/) > 0) return 'no-tests-ran';
   return shown === 'all' ? undefined : 'maybe-skipped';
 }
+
+/** Make names a target for which it did nothing. */
+const MADE_NOTHING =
+  /^g?make: (?:Nothing to be done for [`']([^']+)'|[`']([^']+)' is up to date)\.$/;
 
 /** The files and folders among the words of a check. */
 const filesIn = (check: string) =>

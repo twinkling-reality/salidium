@@ -241,6 +241,58 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ],
   ],
   [
+    'A7: make says so when something in it failed, so where it says nothing it ended well',
+    ['make lint; git status --short', 0, { output: 'eslint .' }, 'make lint: pass'],
+    ['make lint 2>&1 | cat', 0, { output: 'eslint .' }, 'make lint: pass'],
+    ['make lint && ./deploy.sh', 1, { output: 'eslint .' }, 'make lint: pass broke by command'],
+    [
+      'make lint; git status --short',
+      0,
+      { output: 'make: *** [lint] Error 1' },
+      'make lint: fail (failure-printed)',
+    ],
+    // It may have failed in what the other one needs too.
+    [
+      'make lint; make test; git status --short',
+      0,
+      { output: 'make: *** [api] Error 1' },
+      'make lint: unknown (failure-shared)',
+      'make test: unknown (failure-shared)',
+    ],
+    // What it says is not shown, or a part of the output is missing.
+    [
+      'make lint 2>/dev/null; git status --short',
+      0,
+      { output: 'eslint .' },
+      'make lint: unknown (exit-hidden)',
+    ],
+    [
+      'make lint; git status --short',
+      0,
+      { output: 'eslint .', cut: true },
+      'make lint: unknown (exit-hidden)',
+    ],
+    [
+      'make lint; git status --short',
+      0,
+      { output: 'zsh:1: command not found: make' },
+      'make lint: unknown (exit-hidden)',
+    ],
+    ['npm run lint; git status --short', 0, {}, 'npm run lint: unknown (exit-hidden)'],
+  ],
+  [
+    'B12: make goes on behind an error that it was told to ignore, and the check failed all the same',
+    ['make lint', 0, { output: 'make: [lint] Error 1 (ignored)' }, 'make lint: fail (exit-masked)'],
+    [
+      'make lint',
+      0,
+      { output: 'make: [Makefile:7: lint] Error 1 (ignored)' },
+      'make lint: fail (exit-masked)',
+    ],
+    // Something that it needs, as `-rm old.log`.
+    ['make lint', 0, { output: 'make: [clean] Error 1 (ignored)' }, 'make lint: pass'],
+  ],
+  [
     'B5: beside a program that nobody knows only the closing form of a runner is the result of a check',
     [
       'npm run build && docker build .',
@@ -502,6 +554,21 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       { output: IGNORED },
       'eslint dist/a.js src/b.js: pass 0/0',
     ],
+    // A folder of this name is enough for that.
+    [
+      'make test',
+      0,
+      { output: "make: `test' is up to date." },
+      'make test: unknown (no-tests-ran)',
+    ],
+    [
+      'make test',
+      0,
+      { output: "make: Nothing to be done for 'test'." },
+      'make test: unknown (no-tests-ran)',
+    ],
+    ['make build', 0, { output: "make: 'build' is up to date." }, 'make build: pass'],
+    ['make test', 0, { output: "make: 'dist' is up to date." }, 'make test: pass'],
     ['npm run lint --if-present', 0, {}, 'npm run lint --if-present: unknown (no-tests-ran)'],
     [
       'npm run lint --if-present',

@@ -158,6 +158,7 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
   // It ended with an error, and words that only a check of this kind prints say whose it was.
   if (ending.ends === 'bad' && !beside.hasText) sayByWords(out, plan, can, ran, lines, beside);
   sayByManager(out, plan, can, ran, lines);
+  sayByMake(out, plan, ran, ending);
   for (const { alike, ...compiler } of compilers)
     sayByCompiler(out, plan, can, alike, compiler, ending);
   const open = ran.filter((index) => can[index]?.pass && can[index]?.fail);
@@ -296,6 +297,40 @@ function sayByManager(
     if (failures > 0 && failures < possible.length) out.managed = possible;
     else if (failures > 0)
       for (const index of possible) out.said.set(index, { ...out.said.get(index), end: 'bad' });
+  }
+}
+
+/** What make says when something in it failed, and a shell when there is no make. */
+const MAKE_BROKE =
+  /\bg?make(?:\[\d+\]|')?: (?:\*\*\* |(?:command )?not found|No such file)|not found: g?make$|^xcrun: error: /;
+/** It was told to go on behind an error of this target, and ends well. */
+const MAKE_WENT_ON = /^g?make: \[(?:[^\]\s]+: )?([^\]\s]+)\] Error \d+ \(ignored\)/;
+
+/** Make always says that something failed. So where it could be seen and is not there, nothing did. */
+function sayByMake(
+  out: Printed,
+  { checks }: CommandPlan,
+  ran: readonly number[],
+  { lines, complete }: Ending,
+): void {
+  const made = ran.filter((index) => checks[index]?.runner === 'make' && !out.said.get(index)?.end);
+  if (made.length === 0) return;
+  const failed = new Set(lines.map((line) => MAKE_WENT_ON.exec(line)?.[1]));
+  const isWell = complete && !lines.some((line) => MAKE_BROKE.test(line));
+  for (const index of made) {
+    const check = checks[index] as PlannedCheck;
+    const words = check.check.split(' ');
+    const result = out.results.get(index);
+    if (!result && words.some((word) => failed.has(word)))
+      out.results.set(index, { runner: 'make', rule: 'make.ignored', outcome: 'fail' });
+    // `make -q` only asks, and says nothing of what it finds.
+    else if (
+      isWell &&
+      result?.outcome !== 'fail' &&
+      !words.includes('-q') &&
+      isSureToShow(check, 'make', lines, true)
+    )
+      out.said.set(index, { ...out.said.get(index), end: 'ok' });
   }
 }
 
