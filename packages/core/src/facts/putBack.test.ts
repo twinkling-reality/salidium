@@ -150,6 +150,37 @@ describe('a file that Git may have put back', () => {
     expect(after(inOne('git commit -am "Longer" && git restore .')).back).toEqual({});
   });
 
+  it('stays committed when that commit was amended after the command', () => {
+    const git = (id: string, command: string, output: string, exitCode = 0): Told => {
+      return (b) => b.command(id, command, output, { exitCode });
+    };
+    const amend = git('g2', 'git commit --amend --no-edit', '[main 5d6e7f8] Longer\n');
+    // The other file changed after the commit, and only that one went into the stash.
+    const late: Told = (b) => b.edit('e3', OTHER, 2, 1);
+    const first = git('g1', 'git commit -am "Longer"', '[main 1a2b3c4] Longer\n');
+    const quiet = git('g1', 'git commit -qam "Longer"', '');
+    for (const one of [first, quiet])
+      expect(after(one, late, 'git stash', amend).back).toEqual({ 'src/other.mjs': 'c3' });
+    // Git names the commit also when the push behind it failed.
+    const pushed = git(
+      'g1',
+      'git commit -am "Longer" && git push',
+      "[main 1a2b3c4] Longer\nfatal: 'origin' does not appear to be a git repository\n",
+      128,
+    );
+    expect(after(pushed, 'git stash').back).toEqual({});
+    // Nothing was committed here.
+    const none = 'nothing to commit, working tree clean\n';
+    for (const nothing of [
+      git('g1', 'git commit -m "Longer" | tail -3', none),
+      git('g1', 'git commit -m "Longer" && git push', 'error: the hook refused it\n', 1),
+    ])
+      expect(after(nothing, 'git stash').back).toEqual({
+        'src/label.mjs': 'c2',
+        'src/other.mjs': 'c2',
+      });
+  });
+
   it('is one whose lines the program listed again when the command had put them back', () => {
     const listed = (command: string, ...paths: string[]): Told => {
       const files = paths.map((path) => ({
