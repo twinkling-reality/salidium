@@ -24,13 +24,36 @@ describe('AppearanceSettings', () => {
     vi.unstubAllGlobals();
   });
 
-  it('holds what counts for every page', () => {
+  it('holds every choice, and below its own title what changes the Explorer alone', () => {
     const html = renderToStaticMarkup(<AppearanceSettings />);
-    for (const own of ['Mode', 'Higher contrast', 'Keyboard']) expect(html).toContain(own);
+    const [everywhere = '', explorer = ''] = html.split('<h3>Explorer</h3>');
+    for (const own of ['Mode', 'Higher contrast', 'Keyboard']) expect(everywhere).toContain(own);
+    for (const its of ['Surface theme', 'Accent color', 'Color expression', 'Interface density']) {
+      expect(everywhere).not.toContain(its);
+      expect(explorer).toContain(its);
+    }
+
     expect(html).toContain('data-testid="appearance-mode-system"');
     expect(html).toContain('data-testid="appearance-mode-light"');
     expect(html).toContain('data-testid="appearance-mode-dark"');
+    expect(html).toContain('data-testid="appearance-surface-studio"');
+    expect(html).toContain('data-testid="appearance-surface-paper"');
+    expect(html).toContain('data-testid="appearance-surface-slate"');
     expect(html).toContain('data-testid="appearance-contrast-toggle"');
+    expect(html).toContain('data-testid="appearance-accent-default"');
+    expect(html).toContain('data-testid="appearance-accent-ember"');
+    expect(html).toContain('data-testid="appearance-accent-emerald"');
+    expect(html).toContain('data-testid="appearance-accent-cobalt"');
+    expect(html).toContain('data-testid="appearance-accent-plum"');
+    expect(html).toContain('data-testid="appearance-accent-graphite"');
+    expect(html).toContain('data-testid="appearance-expression-minimal"');
+    expect(html).toContain('data-testid="appearance-expression-balanced"');
+    expect(html).toContain('data-testid="appearance-expression-vivid"');
+    expect(html).toContain('data-testid="appearance-density-compact"');
+    expect(html).toContain('data-testid="appearance-density-comfortable"');
+    expect(html).toContain('data-testid="appearance-density-spacious"');
+    expect(html).toContain('Claude Code');
+    expect(html).toContain('App');
     expect(html).toMatch(/aria-disabled="true"[^>]*data-testid="appearance-reset-btn"/);
   });
 

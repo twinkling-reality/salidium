@@ -1,6 +1,7 @@
 import { useMedia } from '../lib/useMedia.ts';
 import { type Theme, useAppStore } from '../store/appStore.ts';
 import { isDefaultAppearance } from '../store/storagePreferences.ts';
+import { ExplorerAppearance } from './ExplorerAppearance.tsx';
 import { Choice, Section, Switch } from './panelParts.tsx';
 
 /** Light or dark as it is now, also while it follows the system. */
@@ -66,6 +67,7 @@ export function AppearanceSettings() {
           set={setSingleKeys}
         />
       </Section>
+      <ExplorerAppearance isDark={isDark} />
       <section aria-label="All of this">
         <p className="sp-note">Saved in this browser.</p>
         {/* It keeps the keyboard when there is nothing left to reset. */}
