@@ -123,6 +123,50 @@ it('makes the rows of the last days before it cleans a session, and never counts
   expect(counts[0]).toBeLessThan(IDS.length);
 }, 20_000);
 
+describe('what today’s rules withhold', () => {
+  const ID = IDS[3] as string;
+  const WORD = 'plum-harbor-41';
+
+  /** Such a word in a session of yesterday, as 0.9.0 stored it: printed from a file with secrets. */
+  function planted(): void {
+    const old = new SqliteStore(oldStore([ID]));
+    const b = new EventBuilder(ID, new Date(Date.now() - 60_000).toISOString());
+    const printed = `NAME=${WORD}\nTests  1 failed (1)`;
+    const events = b.command('c1', 'cat .env && npx vitest run', printed, { exitCode: 1 });
+    old.insertEvents(events.map((event, i) => ({ ...event, seq: 3 + i })));
+    old.close();
+  }
+  async function page(): Promise<string> {
+    const { port, token } = daemon as DaemonHandle;
+    const url = `http://127.0.0.1:${port}/api/sessions/${encodeURIComponent(ID)}/page`;
+    return (await fetch(url, { headers: { Authorization: `Bearer ${token}` } })).text();
+  }
+  async function isGone(): Promise<void> {
+    await isUpToDate();
+    expect(await page()).toContain('Tests');
+    expect(await page()).not.toContain(WORD);
+    expect(store().pages.row(ID)?.json).toContain('vitest');
+    expect(store().pages.row(ID)?.json).not.toContain(WORD);
+    expect(JSON.stringify(store().eventsAfter(ID, -1))).not.toContain(WORD);
+  }
+
+  it('is gone from a page that was open before the cleaning', async () => {
+    planted();
+    const hasRead = await start();
+    expect(await page()).toContain(WORD);
+    hasRead();
+    await isGone();
+  }, 20_000);
+
+  it('is gone after a stop before the cleaning began', async () => {
+    planted();
+    await start();
+    await daemon?.stop();
+    (await start())();
+    await isGone();
+  }, 20_000);
+});
+
 it('reads it first also when only the sessions are left to renew', async () => {
   oldStore();
   (await start())();

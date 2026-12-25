@@ -195,6 +195,9 @@ export class SessionPages {
   private readonly kept = new Map<string, Kept>();
   /** Goes with the state it was read for, so that a session that is read again is read whole. */
   private readonly told = new WeakMap<RunState, { told: Told; seq: number }>();
+  /** A number for each time a session was read out of the store. */
+  private readonly readings = new WeakMap<RunState, number>();
+  private lastReading = 0;
   private neighbours: Map<string, Neighbour> | undefined;
   private readonly changes = new Map<string, Changes>();
   /** Sessions whose changes are read next, and the pages that wait for them. */
@@ -323,7 +326,11 @@ export class SessionPages {
     // A session keeps that it was off then. It may be on since.
     const isOnAgain = status === 'disabled' && this.registry.writesExplanations;
     const written = status && !isOnAgain ? WRITTEN[status] : 'none';
+    // When the rules for secrets change, the texts do too, and no entry comes with it.
+    const reading = this.readings.get(state) ?? ++this.lastReading;
+    this.readings.set(state, reading);
     const look = digest([
+      reading,
       state.latestSeq,
       state.revision,
       effectiveStatus(state, this.now()),
