@@ -1337,6 +1337,7 @@ const noCheck: Sketch = {
     claim: {
       quote: 'I tried it on the twelve sample photos, and all tests pass.',
       at: at('22 10:21'),
+      tests: true,
     },
   },
   files: {

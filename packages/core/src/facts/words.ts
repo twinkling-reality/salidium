@@ -897,7 +897,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     claim: ({ claim }: Facts) =>
       claim &&
       s(
-        `The agent reports passing tests: “${inOneLine(claim.quote)}” Salidium recognized no passing run in this session.`,
+        `The agent reports passing ${claim.tests ? 'tests' : 'checks'}: “${inOneLine(claim.quote)}” Salidium recognized no passing run in this session.`,
       ),
     cutOff: ({ cut: n }: Facts) =>
       n

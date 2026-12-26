@@ -96,6 +96,5 @@
   "takes a run on another commit for the last one | fact": 19,
   "takes a run on another commit for the last one | lastRun": 38,
   "takes a run on files whose changes were put aside for a while for the last one | fact": 18,
-  "takes a run on files whose changes were put aside for a while for the last one | lastRun": 44,
-  "takes words about a build for words about tests | claim": 3
+  "takes a run on files whose changes were put aside for a while for the last one | lastRun": 44
 }

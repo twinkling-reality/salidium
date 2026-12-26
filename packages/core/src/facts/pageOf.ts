@@ -372,7 +372,7 @@ function hasGap(
   );
 }
 
-/** The sentence with which the agent reports passing tests, when no run in the record may have. */
+/** The sentence with which the agent reports passing checks, when no run in the record may have. */
 function claimOf({ state, around, runs }: Read): Pick<Facts, 'claim'> {
   const mayHavePassed = ({ end, counts, why }: Checked) =>
     end === 'passed' || (end === 'unknown' && (counts || why === 'unread'));
@@ -385,12 +385,13 @@ function claimOf({ state, around, runs }: Read): Pick<Facts, 'claim'> {
   const said = blocks(wordsOf(turn?.lastMessage ?? ''))
     .flatMap((block) => ('text' in block && block.kind !== 'code' ? sentences(block.text) : []))
     .map((one) => plain(one).trim());
-  const reports = (text: string) => readCheckClaim(text).passes;
   // "I ran the tests. All pass." says it in two sentences.
   for (const [at, one] of said.entries())
-    for (const quote of [one, `${said[at - 1] ?? ''} ${one}`.trim()])
-      if (open && reports(quote))
-        return { claim: { quote: cut(quote, 300), at: turn?.endedAt ?? open.createdAt } };
+    for (const quote of [one, `${said[at - 1] ?? ''} ${one}`.trim()]) {
+      const { passes, tests } = readCheckClaim(quote);
+      if (open && passes)
+        return { claim: { quote: cut(quote, 300), at: turn?.endedAt ?? open.createdAt, tests } };
+    }
   return {};
 }
 

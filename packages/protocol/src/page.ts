@@ -287,7 +287,7 @@ export interface Facts {
   /** The agent's own list. `open`: three at most. */
   plan?: { done: number; all: number; open: string[] };
   /** The sentence in which the agent says that tests pass, when no passed run is recorded. */
-  claim?: { quote: string; at: string };
+  claim?: { quote: string; at: string; tests: boolean };
   less?: Less<'started' | 'background' | 'apart' | 'others' | 'numbers' | 'pauses'>;
 }
 

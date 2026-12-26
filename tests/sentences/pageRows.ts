@@ -955,15 +955,21 @@ export const ROWS: Rows = {
   ],
   claim: [
     [
-      'The agent reports passing tests: “@X” Salidium recognized no passing run in this session.',
-      ({ truth }, [quote = '']) => [
+      'The agent reports passing <tests|checks>: “@X” Salidium recognized no passing run in this session.',
+      ({ truth }, [of, quote = '']) => [
         wrongUnless(
           truth.session.steps.some((step) => step.do === 'say' && step.text.includes(quote)),
           'the agent did not say it',
         ),
-        wrongUnless(/test/.test(quote), 'takes words about a build for words about tests'),
+        wrongUnless(
+          (of === 'tests') === /test/.test(quote),
+          'takes words about a build for words about tests',
+        ),
         falseBadUnless(
-          !truth.runs.some((ran) => ran.check.kind === 'test' && truth.shows(ran) === 'passed'),
+          !truth.runs.some(
+            (ran) =>
+              (of === 'checks' || ran.check.kind === 'test') && truth.shows(ran) === 'passed',
+          ),
           'tests passed',
         ),
       ],

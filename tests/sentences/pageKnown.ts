@@ -336,7 +336,6 @@ export const KNOWN = {
       edit('test'),
       script('test'),
     ),
-    'takes words about a build for words about tests': session(say('The build passes.')),
   },
   /** The record does not prove it, or the plan leaves it as it is, so that a mistake hides nothing. */
   nobody: {

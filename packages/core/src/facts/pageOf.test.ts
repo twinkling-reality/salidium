@@ -3254,6 +3254,17 @@ describe('what the agent reports', () => {
     expect(claim?.quote).toBe('I ran npm test. All 12 pass.');
   });
 
+  it('is one about tests only when the agent speaks of tests', () => {
+    const says = (text: string) => {
+      const { facts } = pageFrom((b) => [b.turnStarted('Do it'), b.turnEnded(text)]);
+      return say.claim(facts)?.split(':')[0];
+    };
+    expect(says('All tests pass.')).toBe('The agent reports passing tests');
+    expect(says('The build and the tests pass.')).toBe('The agent reports passing tests');
+    for (const text of ['The build passes.', 'Typecheck passes.', 'All checks pass.'])
+      expect(says(text)).toBe('The agent reports passing checks');
+  });
+
   it('is not held against a record with a gap in which the tests may have run', () => {
     const says = (tell: Tell, around: Partial<Around> = {}) =>
       pageFrom(
