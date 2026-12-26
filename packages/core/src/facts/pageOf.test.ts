@@ -422,7 +422,7 @@ describe('a commit or a push that may never have been made', () => {
     expect(said(['git commit -m x && npm test', `${made}\n${FAILED}`, 1])[0]).toBe(
       'Commit 4f1c2aa on branch main, 10:30.',
     );
-    expect(said(['git push | tail -1', sent])[1]).toBe('Pushed at 10:30.');
+    expect(said(['git push | tail -1', sent])[1]).toBe('Pushed branch main at 10:30.');
     // A fetch prints the same, with the name of the other side before the branch.
     const fetched = '   1a2b3c4..4f1c2aa  main       -> origin/main';
     expect(said(['git pull; git push -q; ls', fetched])[1]).toContain('does not show whether');

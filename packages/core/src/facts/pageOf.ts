@@ -103,6 +103,10 @@ interface Read {
   late: ReturnType<typeof lateFiles>;
   /** The files as they are left out from the end: the newest first. */
   ranked: FileState[];
+  /** When the session went to another branch, and nothing tells to which one. */
+  moves: string[];
+  /** The branch that the page names. None when the session left it and nothing names the next one. */
+  branch: string | undefined;
 }
 
 function read(state: RunState, around: Around): Read {
@@ -111,7 +115,10 @@ function read(state: RunState, around: Around): Read {
   const work = workOf(state, around);
   const late = lateFiles(state, last.slice(0, SIZES[0]?.runs), work, around);
   const ranked = work.sure.toSorted((a, b) => b.lastChangeSeq - a.lastChangeSeq);
-  return { state, around, runs, last, work, requests: requestsOf(state, around), late, ranked };
+  const moves = movesOf(state, around);
+  const branch = branchAtEnd(state, around, moves);
+  const requests = requestsOf(state, around);
+  return { state, around, runs, last, work, requests, late, ranked, moves, branch };
 }
 
 /**
@@ -261,23 +268,22 @@ function withoutEnd({ activities, running }: RunState, status: State): Unsure[] 
   });
 }
 
-function gitOf(state: RunState, work: Work, status: State): Facts['git'] {
+function gitOf({ state, work, branch: page }: Read, status: State): Facts['git'] {
   const files = work.sure;
   const isAway = ({ folder }: { folder?: string | null }) => isApart(state, work.folder, folder);
   const commits = state.git.commits.filter((one) => !isAway(one));
   const away = state.git.commits.filter(isAway);
   const pushes = state.git.pushes.filter((one) => !isAway(one));
-  const page = branchOf(state);
-  const isOther = ({ branch }: { branch?: string }) => page && branch && branch !== page;
+  const isOther = ({ branch }: { branch?: string }) => branch !== undefined && branch !== page;
   // A push of another branch says nothing of the one that the page names.
-  const push = pushes.findLast((one) => !isOther(one)) ?? pushes.at(-1);
+  const push = (page && pushes.findLast((one) => !isOther(one))) || pushes.at(-1);
   const [last, lastAway] = [commits.at(-1), away.at(-1)];
   const folders = new Set(away.map(({ folder }) => folder)).size;
   const more = {
     ...(push ? { pushed: push.at } : {}),
     ...(push && isOther(push) ? { pushedBranch: push.branch } : {}),
     ...(lastAway
-      ? { elsewhere: { n: away.length, folders, last: commitOf(state, lastAway, work) } }
+      ? { elsewhere: { n: away.length, folders, last: commitOf(state, lastAway, work, page) } }
       : {}),
     ...unsureOf([...(state.git.unsure ?? []), ...withoutEnd(state, status)], push?.at),
   };
@@ -290,7 +296,7 @@ function gitOf(state: RunState, work: Work, status: State): Facts['git'] {
   );
   return {
     commits: commits.length,
-    last: { ...commitOf(state, last, work), changedAfter: later.length },
+    last: { ...commitOf(state, last, work, page), changedAfter: later.length },
     ...more,
   };
 }
@@ -471,7 +477,7 @@ function factsOf(from: Read, clock: Clock, size: Size, status: State): Facts {
     ...(around.uncompared ? { uncompared: around.uncompared } : {}),
     cut: hasRun ? 0 : commands.filter((one) => one.isCut).length,
     numbers: numbers.list,
-    git: gitOf(state, work, status),
+    git: gitOf(from, status),
     pauses: pauses.list,
     ...planOf(state),
     ...claimOf(from),
@@ -489,28 +495,34 @@ function factsOf(from: Read, clock: Clock, size: Size, status: State): Facts {
  * When the session went to another branch by itself. Claude Code names the branch with every entry.
  * Other programs name it only when they start, so there nothing tells to which one it went.
  */
-const movesOf = ({ state, around }: Read, branch: string | undefined): string[] =>
+const movesOf = (state: RunState, around: Around): string[] =>
   state.provider === 'claude-code'
     ? []
     : Object.values(state.activities).flatMap((call) => {
         const command = isRefused(call) ? undefined : commandOf(call, around);
-        return command && leavesBranch(state, call, command, branch) ? [call.startedAt] : [];
+        const leaves = command && leavesBranch(state, call, command, branchOf(state));
+        return leaves ? [call.startedAt] : [];
       });
 
+const hasLeft = (moves: readonly string[], named = '', until = '~') =>
+  moves.some((at) => at >= named && at < until);
+
+function branchAtEnd(state: RunState, { branches }: Around, moves: readonly string[]) {
+  const named = branchOf(state);
+  // A look with git at the end of a request finds the new one.
+  const looks = [state.git.atStart, state.git.atTurnEnd].filter((look) => look?.branch === named);
+  const namedAt = [branches?.at(-1)?.from, ...looks.map((look) => look?.at)];
+  return namedAt.some((at) => !hasLeft(moves, at)) ? named : undefined;
+}
+
 /**
- * The branch at the end. When the session was on several, each run gets the one on which it began.
+ * The branch of the page. When the session was on several, each run gets the one on which it began.
  * Not when it was changed in that time: nobody knows whether that was before the check.
  */
 function onBranches(from: Read, facts: Facts): Pick<SessionPage, 'branch' | 'switched' | 'facts'> {
-  const { state, around } = from;
+  const { state, around, moves, branch: last } = from;
   const { branches = [] } = around;
   const named = branchOf(state);
-  const moves = movesOf(from, named);
-  const hasLeft = (named = '', until = '~') => moves.some((at) => at >= named && at < until);
-  // A look with git at the end of a request finds the new one.
-  const looks = [state.git.atStart, state.git.atTurnEnd].filter((look) => look?.branch === named);
-  const namedAt = [branches.at(-1)?.from, ...looks.map((look) => look?.at)];
-  const last = namedAt.some((at) => !hasLeft(at)) ? named : undefined;
   // So Claude Code names a detached head, which is on no branch.
   const on = (name?: string) => (name && name !== 'HEAD' ? { branch: name } : {});
   const others = [...branches.map(({ name }) => name), state.git.atStart?.branch];
@@ -528,7 +540,7 @@ function onBranches(from: Read, facts: Facts): Pick<SessionPage, 'branch' | 'swi
     const isKnown = one?.left || (one === branches.at(-1) && one?.name === named);
     const wentOn =
       went.includes(run) ||
-      hasLeft(one?.from, call?.startedAt) ||
+      hasLeft(moves, one?.from, call?.startedAt) ||
       branches.some(({ from }) => call && from > call.startedAt && from <= (call.endedAt ?? from));
     // To which one another agent went by itself does not stand in the entries of this one.
     return isKnown && !wentOn && !call?.agentId ? { ...run, ...on(one?.name) } : run;
@@ -594,8 +606,8 @@ function filesOf(from: Read, size: Size): Files {
 
 // ---- The page
 
-const turnIn = ({ state, runs, work, around }: Read, request: Request) =>
-  turnOf(state, request, runs, work, around);
+const turnIn = ({ state, runs, work, around, branch }: Read, request: Request) =>
+  turnOf(state, request, runs, work, around, branch);
 
 /** The newest requests, the last ones whole. They get their words from the last one back. */
 function turnsOf(from: Read, size: Size): PageTurn[] {

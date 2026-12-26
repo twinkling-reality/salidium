@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { EventBuilder } from '../testing/eventBuilders.ts';
 import { LOOKED_AT, sessionFrom, stateOf, toldOf } from '../testing/examplePagesBuilder.ts';
 import { pageOf } from './pageOf.ts';
+import { wordsIn } from './words.ts';
 
 // A session of Codex, whose record names the branch only at the start: `main`. Which branch its page
 // names after one command.
@@ -130,5 +131,54 @@ describe('the page still names the branch after a command', () => {
     ['git -C .worktrees/fix switch later', { printed: GONE }],
   ])('that did not leave it: %s', (command, run) => {
     expect(branchAfter(command, run)).toBe('main');
+  });
+});
+
+describe('commits and pushes of a session that left its branch', () => {
+  const say = wordsIn('UTC');
+  const commit = (name: string, id: string): Step => ['git commit -m x', `[${name} ${id}] x\n`];
+  const push = (name: string): Step => ['git push', `   1a2b3c4..4f1c2aa  ${name} -> ${name}\n`];
+  const leave: Step = ['git switch -c later', NEW];
+  type Step = [command: string, printed: string];
+  /** The line about Git after these commands, one minute between them, and the commits of the request. */
+  const told = (...steps: Step[]) => {
+    const { events } = sessionFrom((b) => [
+      b.raw({ id: 'start', kind: 'session.started', cwd: '/repo/app', gitBranch: 'main' }),
+      b.turnStarted('Do it'),
+      ...steps.flatMap(([command, outputExcerpt], n) => {
+        const ts = `2026-08-16T11:0${n}:00.000Z`;
+        const exit = { code: 0, observation: 'explicit' } as const;
+        const cut = { outputChars: outputExcerpt.length, truncated: false };
+        return [
+          { ...b.toolCalled(`c${n}`, 'Bash', { kind: 'command', command }), ts },
+          {
+            ...b.toolCompleted(`c${n}`, 'Bash', { kind: 'command', exit, outputExcerpt, ...cut }),
+            ts,
+          },
+        ];
+      }),
+      b.turnEnded('Done.'),
+    ]);
+    const state = stateOf(events, { id: 'codex:x', program: 'codex', cwd: '/repo/app' });
+    const page = pageOf(state, LOOKED_AT, toldOf(state, events));
+    const line = [say.branch, say.commits, say.pushed].flatMap((tell) => tell(page) ?? []);
+    return [line.join(' '), page.turns[0]?.did.commits.map(({ branch }) => branch)];
+  };
+
+  it('has the branch beside each, for the page names none', () => {
+    const before = [commit('main', '1a2b3c4'), push('main')];
+    expect(told(...before)).toEqual([
+      'Branch main. Commit 1a2b3c4, 11:00. Pushed at 11:01.',
+      [undefined],
+    ]);
+    expect(told(...before, leave)).toEqual([
+      'Commit 1a2b3c4 on branch main, 11:00. Pushed branch main at 11:01.',
+      ['main'],
+    ]);
+    // The last push is told, whichever branch it sent.
+    expect(told(...before, leave, commit('later', '4f1c2aa'), push('later'))).toEqual([
+      '2 commits, the last 4f1c2aa on branch later, 11:03. Pushed branch later at 11:04.',
+      ['main', 'later'],
+    ]);
   });
 });

@@ -298,15 +298,18 @@ function changedIn(state: RunState, request: Request, work: Work): FileSum {
   return sumOf(lines, guessed);
 }
 
-/** The branch at the end. */
+/** The branch that the record names last. */
 export const branchOf = (state: RunState): string | undefined =>
   state.worktree?.branch ?? state.gitBranch ?? state.git.branch;
 
-/** A commit with its folder or its branch, where the page would let one think of another. */
+/**
+ * A commit with its folder, or with its branch where that is not `page`, the one that the page names.
+ */
 export function commitOf(
   state: RunState,
   { sha, at, branch, folder }: RunState['git']['commits'][number],
   work: Work,
+  page: string | undefined,
 ): PageCommit {
   const isOutside = isElsewhere(state, folder);
   return {
@@ -314,7 +317,7 @@ export function commitOf(
     at,
     ...(isOutside || isApart(state, work.folder, folder)
       ? { where: { name: isOutside ? nameOf(folder ?? '') : '', inside: !isOutside } }
-      : branch && branch !== branchOf(state)
+      : branch && branch !== page
         ? { branch }
         : {}),
   };
@@ -323,13 +326,14 @@ export function commitOf(
 /** So many entries of a list stand at a request. The rest is counted. */
 const MOST = 50;
 
-/** One request with all of its words. `runs` and `work`: those of the session. */
+/** One request with all of its words. `runs`, `work` and `branch`: those of the session. */
 export function turnOf(
   state: RunState,
   request: Request,
   runs: readonly Checked[],
   work: Work,
   around: Around,
+  branch: string | undefined,
 ): PageTurn {
   const { id, n, turns } = request;
   const [first, last] = [turns[0], lastOf(turns, around)];
@@ -374,7 +378,7 @@ export function turnOf(
       runs: checks.slice(0, 3).map(({ run, tries }) => shortRun(state, run, around, { tries })),
       more: Math.max(0, checks.length - 3),
       files: changedIn(state, request, work),
-      commits: commits.list.map((one) => commitOf(state, one, work)),
+      commits: commits.list.map((one) => commitOf(state, one, work, branch)),
     },
     ...lessOf({ added: added.left, later: later.left, commits: commits.left }),
   };
