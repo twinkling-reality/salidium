@@ -1992,7 +1992,7 @@ function editsOf(
 }
 
 /** A line that gives a setting its value. A key in Base64 ends in `=`, and nothing stands behind it. */
-const SETS = new RegExp(String.raw`^[+ -]?${SETTING}(?=["']?[^\s"'=\\])`);
+const SETS = new RegExp(String.raw`^[+ -]?${SETTING}(?=["']?[^\s"'=\\]*[\p{L}\p{N}])`, 'u');
 /** What stands before the value in `s/^NAME=.*\/NAME=value/`. */
 const SETS_ANEW = new RegExp(
   String.raw`^s([/|#,@])\^?(${SETTING})(?:\.\*)?\$?\1\2(?=[^\s"'=\\])(?!\1)`,
@@ -2001,10 +2001,13 @@ const SETS_ANEW = new RegExp(
 /** What stands in the place of a text: a mark, behind the name of each setting that gets a value. */
 function inPlaceOf(whole: string, given?: string): string {
   const quote = /^\\*["']/.exec(whole)?.[0] ?? '';
-  const mark = given ?? `${quote}${SUPPRESSED}${quote}`;
+  const around = whole.endsWith(quote) ? quote : '';
+  const mark = given ?? `${around}${SUPPRESSED}${around}`;
   const text = whole.slice(quote.length);
   const [anew, sign] = SETS_ANEW.exec(text) ?? [];
   if (anew) return mark.replace(SUPPRESSED, () => `${anew}${SUPPRESSED}${sign}`);
+  // Another one ends in a sign, which looks like a value behind a key in Base64.
+  if (/^s[^\w\s]/.test(text)) return given ?? SUPPRESSED;
   const lines = text.split(/\\n|\n/);
   const names = lines.map((line) => SETS.exec(line)?.[0]);
   const first = names.findIndex((name) => name !== undefined);

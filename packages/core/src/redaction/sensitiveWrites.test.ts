@@ -413,6 +413,11 @@ describe('the name of a setting whose value goes', () => {
     ],
     ['it is a key in Base64', 'echo MANGO= > .env', 'echo [-] > .env'],
     ['it is a longer one', 'echo "MANGO==" > .env', 'echo [-] > .env'],
+    [
+      'it is one behind which `sed` ends',
+      "sed -i 's/^A=.*/B=1\\nMANGO=/' .env",
+      "sed -i '[-]' .env",
+    ],
     ['it could be a password', 'echo "Mango7=x" > .env', 'echo [-] > .env'],
     ['it is a variable', 'echo "$MANGO=1" > .env', 'echo [-] > .env'],
   ])('goes where %s', (_, command, kept) => {
