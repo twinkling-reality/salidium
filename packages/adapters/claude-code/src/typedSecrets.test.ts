@@ -179,6 +179,9 @@ describe('a command that shows a password', () => {
     ['cat token.txt', X],
     ['ls && cat token.txt', X],
     ['find . -name token -exec cat {} +', X],
+    ['find . -name token | xargs cat', X],
+    ['cd secrets && cat prod', X],
+    ['basename $DB_PASSWORD', X],
     ['cat notes.md', `Token: ${Y}\nand more`],
     ['git config --list', `user.name=me\nuser.password=${Y}`],
     // It is all that was printed, and looks like one.
@@ -207,6 +210,7 @@ describe('a command that shows a password', () => {
     ['pwd', '/repo/app'],
     ['cd src && pwd', '/repo/app/src'],
     ['echo $PWD', '/repo/app'],
+    ['echo "$(pwd)"', '/repo/app'],
     ['echo "from $OLDPWD"', '/repo/app'],
     // The name of a file says nothing of what is told about it.
     ['ls src/auth/token*', 'src/auth/token.ts'],

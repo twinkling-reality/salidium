@@ -94,12 +94,11 @@ const SHOWS: Forms = [
   [/^(?:history|fc)\b/, /^/],
 ];
 
-/**
- * Programs that only name or count what their words stand for. `pwd` is the folder and no password,
- * and the message of a commit can name anything.
- */
+/** Programs that only name or count what their words stand for. A commit message can name anything. */
 const ONLY_NAMES =
-  /^(?:sudo )?(?:pwd|cd|ls|fd|find(?!.* -exec)|stat|wc|du|file|test|\[|basename|dirname|git)(?: |$)/;
+  /^(?:sudo )?(?:ls|fd(?!.* -[xX])|find(?!.* -exec)|stat|wc|du|file|test|\[|basename|dirname|git)(?: |$)/;
+/** The folder, and no password. */
+const FOLDER = /(?:^|[(`])pwd\b|\$\{?(?:OLD)?PWD\b/g;
 /** Short numbers and answers. */
 const NO_SECRET = /^(?:\d{1,3}|ok|true|false|null|none)$/i;
 
@@ -202,13 +201,11 @@ export function secretsShown(command: string, printed: string): string[] | undef
   const byGit = /(?:^|[;&|(\n])\s*(?:sudo )?git /.test(command);
   // `jq .password` says it of all that it prints.
   const names = inSteps(command, (parts, typed) =>
-    parts.flatMap((part) => {
-      if (ONLY_NAMES.test(part)) return [];
-      return (
-        typed(part)
-          .replace(/\$\{?(?:OLD)?PWD\b/g, '')
-          .match(/[A-Za-z_][\w-]*/g) ?? []
-      );
+    parts.flatMap((part, at) => {
+      // What it names is read by the next program, and a variable stands for its value.
+      const isOnlyNamed = ONLY_NAMES.test(part) && at === parts.length - 1;
+      const name = isOnlyNamed ? /(?<=\$\{?)[A-Za-z_]\w*/g : /[A-Za-z_][\w-]*/g;
+      return typed(part).replace(FOLDER, '').match(name) ?? [];
     }),
   );
   const isNamed = names.some((name) => isSecretName(name.replace(/s$/, '')));
