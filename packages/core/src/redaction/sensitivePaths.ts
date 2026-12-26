@@ -1796,6 +1796,8 @@ const GIT_SKIPPED_VALUES: Record<string, string[]> = {
   ],
 };
 
+/** The commands of git that tell of commits or changes, and print lines of files only as a diff. */
+const GIT_DIFFS = new Set(['diff', 'show', 'log', 'whatchanged', 'format-patch']);
 /** An option by which `git diff` and `git show` tell which files changed, and print no line of one. */
 const ONLY_NAMES_FILES =
   /^(?:-s|--(?:no-patch|quiet|raw|summary|compact-summary|name-only|name-status|(?:short|num|dir)?stat(?:=.*)?))$/;
@@ -1814,6 +1816,12 @@ function gitPrintsLines(subcommand: string, args: string[]): boolean {
 }
 
 /**
+ * The example of a `.env` in a repository, which holds names for whoever sets the project up. `git
+ * diff` shows its lines without being given its name, so it does with it.
+ */
+const EXAMPLE_IN_DIFF = /(^|[\\/])\.env\.(?:example|sample|template)$/i;
+
+/**
  * Whether git prints a sensitive file: `git show HEAD:.env`, `git cat-file -p :.env`, a path
  * after `--`, `git log -L1,9:.env`, or a `git grep -f` pattern file. Pattern and revision options
  * (`-S`, `--grep`, `--author`) and `git grep`'s own pattern are never read as paths.
@@ -1829,6 +1837,7 @@ function gitShowsSensitive(args: string[]): boolean {
   if (!GIT_CONTENT_COMMANDS.has(subcommand)) return false;
   const rest = args.slice(i + 1);
   const words = gitFiles(subcommand, rest);
+  const isDiff = GIT_DIFFS.has(subcommand);
   /** A file at a revision, which `git show` prints whole. */
   const atRevision = words.flatMap((word) => {
     const colon = word.indexOf(':');
@@ -1839,7 +1848,7 @@ function gitShowsSensitive(args: string[]): boolean {
     if (!gitPrintsLines(subcommand, rest)) return subcommand === 'show' && atRevision.some(isNamed);
     return (
       atRevision.some(isNamed) ||
-      words.some(isNamed) ||
+      words.some((name) => isNamed(isDiff ? name.replace(EXAMPLE_IN_DIFF, '$1example') : name)) ||
       // It shows all that changed there, and a search looks through all of it.
       isSensitiveFileWord('.', namesSensitiveTree)
     );

@@ -1255,3 +1255,26 @@ describe('a command that reads a sensitive file and prints nothing of it', () =>
     expect(isCredentialDumpCommand(command)).toBe(true);
   });
 });
+
+describe('the example of a .env in what git shows', () => {
+  it.each([
+    'git diff .env.example',
+    'git diff HEAD~1 -- apps/web/.env.sample',
+    'git diff main...feature -- .env.template src',
+    'git show HEAD -- .env.example',
+    'git log -p -- .env.example',
+  ])('stands there with its name as without it: %s', (command) => {
+    expect(isCredentialDumpCommand(command)).toBe(false);
+  });
+
+  it.each([
+    'git diff .env.example .env',
+    'git diff .env.example.local',
+    'git diff .env.production',
+    'git diff ~/.aws/.env.example',
+    'git show HEAD:.env.example',
+    'cat .env.example',
+  ])('and no other file does: %s', (command) => {
+    expect(isCredentialDumpCommand(command)).toBe(true);
+  });
+});
