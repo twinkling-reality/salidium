@@ -30,6 +30,7 @@ import {
   breaksBelow,
   endsWell,
   hasFailures,
+  holdsItsEnd,
   saysItBroke,
   showsEnd,
 } from './whoPrinted.ts';
@@ -532,8 +533,14 @@ function readPiece(
     ((others ?? 'before') === 'before' &&
       group.every((index) => {
         const check = checks[index];
-        return check && (isDirect(check) || linesLeft(check.through) <= below.split('\n').length);
+        const lines = below.split('\n');
+        return (
+          check &&
+          (isDirect(check) || linesLeft(check.through) <= lines.length) &&
+          !mayHideLimit(runner, check.check, lines)
+        );
       }) &&
+      holdsItsEnd(runner, below) &&
       summariesOf(runner, below).length >= mine.length);
   /** How many results stand above those of these checks. */
   let above = 0;

@@ -377,6 +377,10 @@ export const letsNoneThrough = ({ program, words }: Pick<Filter, 'program' | 'wo
   (/^(?:[ef]?grep|rg)$/.test(program) &&
     has(words, /^-[a-zA-Z]*[clLq]|^--(?:count|files-with|quiet|silent)/));
 
+/** Whether these lines hold each one in which this runner would tell a failure. */
+export const holdsItsEnd = (runner: string, text: string): boolean =>
+  ENDINGS[runner]?.decides?.every((form) => form.test(text)) !== false;
+
 /**
  * Whether the end of a check can be read for sure although these programs stand behind it: that it
  * passed and that it failed, or for `pass` only the first.
@@ -391,8 +395,7 @@ export function showsEnd(
 ): boolean {
   const { pass = [], fail = [], asked, last = Infinity, decides } = ENDINGS[runner] ?? {};
   const ways = asked?.[0].test(check) ? [...fail, asked[1]] : fail;
-  const text = lines.join('\n');
-  const isDecided = !others && decides?.every((form) => form.test(text)) === true;
+  const isDecided = !others && decides !== undefined && holdsItsEnd(runner, lines.join('\n'));
   return through.every((filter) => {
     if (letsAllThrough(filter)) return true;
     const { program, words, alone } = filter;

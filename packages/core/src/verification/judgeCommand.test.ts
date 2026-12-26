@@ -1530,6 +1530,33 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ],
   ],
   [
+    'F: a result below a cut says nothing where its runner tells a failure above it',
+    [
+      'npx playwright test; git status --short',
+      0,
+      { output: lines(CUT, 'half', '    a.spec.ts:2:47 › the price is right', '  2 passed (3s)') },
+      'playwright test: unknown (part-hidden) 2/0',
+    ],
+    [
+      'npx playwright test; git status --short',
+      0,
+      { output: lines(CUT, 'half', '  ✓  2 a.spec.ts:2:47 › the price', '', '  2 passed (3s)') },
+      'playwright test: pass (exit-hidden) 2/0',
+    ],
+    [
+      'npx jest --coverage; git status --short',
+      0,
+      { output: lines(CUT, 'half', '', jest(12)) },
+      'jest --coverage: unknown (part-hidden) 12/0',
+    ],
+    [
+      'npx jest; git status --short',
+      0,
+      { output: lines(CUT, 'half', '', jest(12)) },
+      'jest: pass (exit-hidden) 12/0',
+    ],
+  ],
+  [
     'no end was seen',
     ['npx vitest run', undefined, { running: true }, 'vitest run: unknown (still-running)'],
     ['npx vitest run', undefined, { background: true }, 'vitest run: unknown (background)'],
