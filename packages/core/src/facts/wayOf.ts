@@ -18,7 +18,16 @@ import { cut, inOneLine } from './answerText.ts';
 import { onlyCalled, wasLeft } from './background.ts';
 import { lostSight, type Paused } from './pauses.ts';
 import { endsOf, most } from './size.ts';
-import { allRuns, byTime, type Checked, commandOf, isRefused, pathIn, shortRun } from './today.ts';
+import {
+  allRuns,
+  byTime,
+  type Checked,
+  commandOf,
+  isRefused,
+  isRefusedPatch,
+  pathIn,
+  shortRun,
+} from './today.ts';
 import {
   allPrinted,
   eventsOf,
@@ -79,8 +88,9 @@ const HOW: Record<Activity['status'], WayStep['how']> = {
   unknown: 'unknown',
 };
 
-function howOf(call: Activity): WayStep['how'] {
+function howOf(state: RunState, call: Activity): WayStep['how'] {
   if (isRefused(call)) return 'refused';
+  if (isRefusedPatch(state, call)) return 'not-applied';
   const { status, input, exit, failureCause } = call;
   if (failureCause === 'interrupted') return 'interrupted';
   if (call.byPerson && exit?.observation === 'unknown') return 'unknown';
@@ -156,7 +166,7 @@ function stepOf(call: Activity, seen: Seen, longest?: number): WayStep {
     ...(name ? { name } : {}),
     ...(command ? { command: isLong ? `${command.slice(0, LISTED.command)}…` : command } : {}),
     ...('path' in input && input.path ? { path: pathIn(state, input.path) } : {}),
-    how: howOf(call),
+    how: howOf(state, call),
     ...(call.status === 'running'
       ? {
           ...onlyCalled(call, told),

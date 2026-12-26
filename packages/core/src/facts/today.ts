@@ -110,6 +110,22 @@ export function scriptsWithSteps(calls: readonly Activity[]): ReadonlySet<string
   return out;
 }
 
+/**
+ * Whether Codex refused a patch without trying it. Where a script made the call, a hook tells of the
+ * call and nothing tells of its end. The script failed with the reason.
+ */
+export function isRefusedPatch({ activities }: RunState, call: Activity): boolean {
+  if (call.input.kind !== 'fileEdit' || call.seqCompleted !== undefined) return false;
+  return Object.values(activities).some(
+    (one) =>
+      isScript(one) &&
+      one.agentId === call.agentId &&
+      one.startedAt <= call.startedAt &&
+      call.startedAt <= (one.endedAt ?? '') &&
+      /\bapply_patch verification failed\b/.test(printedText(one)),
+  );
+}
+
 // ---- Runs
 
 const WHY: Array<[caveat: string, why: Why]> = [
