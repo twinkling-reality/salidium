@@ -4,7 +4,7 @@ import { holdToCeilings } from '../ceilings.ts';
 import { KNOWN_FAULTS, knownFaultOf } from './knownFaults.ts';
 import { everyForm, makeCommands, misleading } from './shellCommands.ts';
 import { Machine, type Way } from './shellRuns.ts';
-import { CORE, type Core, type Finding, judge } from './shellTruth.ts';
+import { CORE, type Core, type Finding, judge, type Told } from './shellTruth.ts';
 
 type Outcome = Verification['outcome'];
 
@@ -85,13 +85,13 @@ describe.skipIf(process.platform !== 'darwin')(
     });
 
     /** What is wrong in the records with a code when a judge says the same of every check. */
-    const wrongIn = (command: string, outcome: Outcome, ...caveats: string[]) => {
+    const wrongIn = (command: string, said: Partial<Told>) => {
       const { runs, complete } = machine.explore(command, 'codex in bash');
       const core: Core = {
         ...CORE,
         applyEvent: (state, event) => {
           const seen = CORE.applyEvent(state, event);
-          for (const one of state.verifications) Object.assign(one, { outcome, caveats });
+          for (const one of state.verifications) Object.assign(one, { caveats: [], ...said });
           return seen;
         },
       };
@@ -99,27 +99,52 @@ describe.skipIf(process.platform !== 'darwin')(
         .findings.filter(({ form, about }) => form === 'codex' && about === 'check')
         .map(({ group, run }) => `${group}, exit ${run.exit}`);
     };
+    const [NOT_OURS, NO_NUMBERS] = ['failure-not-attributed', 'no-summary-parsed'];
 
     it('sees what a judge says that did not happen', () => {
       const says = (outcome: Outcome, ...caveats: string[]) =>
-        wrongIn('git diff --quiet; npm test', outcome, ...caveats);
+        wrongIn('git diff --quiet; npm test', { outcome, caveats });
       const bad = ['falseBad, exit 0', 'falseBad, exit 0'];
       expect(says('pass')).toEqual(['falseGood, exit 1', 'falseGood, exit 1']);
       expect(says('fail')).toEqual(bad);
       // For the page this is "The command failed", which is untrue of one that ended with 0.
-      const open = says('fail', 'failure-not-attributed', 'no-summary-parsed');
-      expect(open).toEqual([...bad, 'tooCareful, exit 1', 'tooCareful, exit 1']);
+      const open = [...bad, 'tooCareful, exit 1', 'tooCareful, exit 1'];
+      expect(says('fail', NOT_OURS, NO_NUMBERS)).toEqual(open);
+      expect(says('unknown', NOT_OURS)).toEqual(open);
       // And this is a check that failed, because its result was printed.
-      expect(says('fail', 'failure-not-attributed')).toEqual(bad);
+      expect(says('fail', NOT_OURS)).toEqual(bad);
+    });
+
+    it('takes a failure that another step may have had for no word about the check', () => {
+      const says = (told: Partial<Told>) => wrongIn('git diff --quiet; npm test', told);
+      const [bad, careful, late] = ['falseBad, exit 0', 'tooCareful, exit 0', 'tooCareful, exit 1'];
+      expect(says({ outcome: 'fail', step: true })).toEqual([bad, bad, late, late]);
+      // That a failure was printed by one of those that are named, and here only one is.
+      const shared: Partial<Told> = { outcome: 'unknown', caveats: ['failure-shared'] };
+      expect(says(shared)).toEqual([bad, bad]);
+      expect(says({ ...shared, step: true })).toEqual([careful, careful, late, late]);
+    });
+
+    it('knows a check that failed at a limit from one whose tests failed', () => {
+      const says = (broke?: 'check' | 'command') =>
+        wrongIn('npx vitest run', { outcome: 'partial', broke });
+      // Of the two runs that ended with 1 the tests of one failed. The other missed its limit.
+      const wrong = 'falseGood, exit 1';
+      expect(says('check')).toEqual(['falseBad, exit 0', wrong]);
+      // Whose error it was stays open here, and that is not false.
+      expect([says('command'), says()]).toEqual(Array(2).fill(['tooCareful, exit 0', wrong]));
+      // ESLint counts nothing that passed.
+      const lint = wrongIn('npx eslint .', { outcome: 'partial', broke: 'check' });
+      expect(lint).toEqual(['falseBad, exit 0', wrong, wrong]);
     });
 
     it('lets a script that is not there count as failed only where nothing says so', () => {
-      const told = wrongIn('npm run typecheck', 'fail');
+      const told = wrongIn('npm run typecheck', { outcome: 'fail' });
       expect(told).toEqual(['falseBad, exit 0', 'falseBad, exit 1']);
       const thrownAway = 'npm run typecheck >/dev/null 2>&1 && echo OK || echo BAD';
-      expect(wrongIn(thrownAway, 'fail')).toEqual(['falseBad, exit 0']);
+      expect(wrongIn(thrownAway, { outcome: 'fail' })).toEqual(['falseBad, exit 0']);
       const careful = Array.from({ length: 3 }, () => 'tooCareful, exit 0');
-      expect(wrongIn(thrownAway, 'unknown')).toEqual(careful);
+      expect(wrongIn(thrownAway, { outcome: 'unknown' })).toEqual(careful);
     });
 
     it('finds nothing wrong where the record leaves no doubt', () => {

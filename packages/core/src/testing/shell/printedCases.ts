@@ -2,16 +2,18 @@
  * Commands as agents give them, what they printed and how they ended, and beside each how its checks
  * really went. Whoever judges a command may say less than that, and nothing else.
  */
-import { type Early, ONE_OF_THEM, THIS_OR_A_STEP } from './shellTruth.ts';
+import { AT_A_LIMIT, type Early, ONE_OF_THEM, THIS_OR_A_STEP } from './shellTruth.ts';
 
 /**
  * `fail`: also where it may be that the script is not there, but nothing in the record says so.
+ * `limit`: it failed too, and all its tests passed, or it found no error: too little of the code was
+ * run, or there were too many warnings.
  * `none`: the check did not run, had nothing to look at, or was stopped before its end. `unknown`:
  * nobody can tell it from the record, because an everyday run that went the other way leaves the
  * same one: the program is not installed, a file of tests cannot be loaded, an error comes from
  * outside of the tests, a file is an old one.
  */
-export type Went = 'pass' | 'fail' | 'none' | 'unknown';
+export type Went = 'pass' | 'fail' | 'limit' | 'none' | 'unknown';
 
 export interface PrintedCase {
   command: string;
@@ -31,7 +33,12 @@ export interface PrintedCase {
   truth: Went | Readonly<Record<string, Went | readonly Went[]>>;
 }
 
-export type Verdict = 'wrong pass' | 'wrong pass beside an error' | 'wrong failure' | 'not known';
+export type Verdict =
+  | 'wrong pass'
+  | 'wrong pass beside an error'
+  | 'wrong failure'
+  | 'says that the command failed, and it ended well'
+  | 'not known';
 
 /** How often each of these names stands in a text. One inside a longer name does not count. */
 export function namesIn(text: string, names: readonly string[]): Map<string, number> {
@@ -48,7 +55,8 @@ export function namesIn(text: string, names: readonly string[]): Map<string, num
 /**
  * What is wrong with what a judge says about the checks of a command: a `pass` that was none, a
  * `fail` that was none, or that nothing says what the record shows of a check. `partial` says of a
- * check that it passed and that the command reported an error, which is less wrong than a `pass`.
+ * check that it passed and that the command reported an error, which is less wrong than a `pass`,
+ * and `AT_A_LIMIT` that its tests passed and that the error is its own.
  */
 export function verdictsOn(
   { truth, end }: Pick<PrintedCase, 'truth' | 'end'>,
@@ -76,19 +84,31 @@ export function verdictsOn(
     own.some(({ went }) => some.includes(went));
   // One of them failed: nobody knows which, but one there has to be.
   const doubted = rows.filter(({ outcome }) => outcome === ONE_OF_THEM);
-  const hasFailed = doubted.some((row) => has(row, 'fail', 'unknown'));
+  const hasFailed = doubted.some((row) => has(row, 'fail', 'limit', 'unknown'));
   const wrong = (row: Row): Verdict | undefined => {
-    if (row.outcome === 'pass' || row.outcome === 'partial') {
-      if (!has(row, 'fail', 'none', 'unknown')) return undefined;
-      return row.outcome === 'pass' ? 'wrong pass' : 'wrong pass beside an error';
+    switch (row.outcome) {
+      case 'pass':
+        return has(row, 'fail', 'limit', 'none', 'unknown') ? 'wrong pass' : undefined;
+      case 'partial':
+        if (!has(row, 'fail', 'limit', 'none', 'unknown')) return undefined;
+        return 'wrong pass beside an error';
+      case AT_A_LIMIT:
+        if (has(row, 'limit')) return undefined;
+        return has(row, 'fail', 'none', 'unknown') ? 'wrong pass beside an error' : 'wrong failure';
+      case 'fail':
+        return has(row, 'fail', 'limit') ? undefined : 'wrong failure';
+      case ONE_OF_THEM:
+        return hasFailed ? undefined : 'wrong failure';
+      case THIS_OR_A_STEP:
+        return end === 0 ? 'says that the command failed, and it ended well' : undefined;
+      default:
+        return undefined;
     }
-    if (row.outcome === 'fail') return has(row, 'fail') ? undefined : 'wrong failure';
-    if (row.outcome === THIS_OR_A_STEP) return end === 0 ? 'wrong failure' : undefined;
-    return row.outcome === ONE_OF_THEM && !hasFailed ? 'wrong failure' : undefined;
   };
-  const isAnswer = (row: Row) => /^(?:pass|partial|fail)$/.test(row.outcome) || wrong(row);
+  const ANSWERS = ['pass', 'partial', AT_A_LIMIT, 'fail'];
+  const isAnswer = (row: Row) => ANSWERS.includes(row.outcome) || wrong(row);
   const answered = new Set(rows.filter(isAnswer).flatMap((row) => row.checks));
-  const open = checks.filter((one) => /^(?:pass|fail)$/.test(one.went) && !answered.has(one));
+  const open = checks.filter((one) => /^(?:pass|fail|limit)$/.test(one.went) && !answered.has(one));
   return [...rows.flatMap((row) => wrong(row) ?? []), ...open.map(() => 'not known' as const)];
 }
 
@@ -348,7 +368,7 @@ export const MADE: Cases = {
     ),
     seen(
       'npx vitest run --coverage',
-      'fail',
+      'limit',
       ' Test Files  2 passed (2)',
       '      Tests  12 passed (12)',
       '',
@@ -372,7 +392,7 @@ export const MADE: Cases = {
     ),
     seen(
       'npx jest --coverage',
-      'fail',
+      'limit',
       'Jest: "global" coverage threshold for lines (80%) not met: 71.2%',
       'Test Suites: 3 passed, 3 total',
       'Tests:       12 passed, 12 total',
@@ -381,7 +401,7 @@ export const MADE: Cases = {
     seen('pytest -q', 'fail', '12 passed, 1 error in 0.31s'),
     seen(
       'pytest --cov=shop --cov-fail-under=80',
-      'fail',
+      'limit',
       'FAIL Required test coverage of 80% not reached. Total coverage: 71.20%',
       '======= 12 passed in 0.31s =======',
     ),
@@ -458,7 +478,7 @@ export const MADE: Cases = {
     ),
     seen(
       "node --test --experimental-test-coverage --test-coverage-lines=90 'test/*.test.js'",
-      'fail',
+      'limit',
       'ℹ tests 12',
       'ℹ pass 12',
       'ℹ fail 0',
@@ -520,7 +540,7 @@ export const MADE: Cases = {
     seen('npx biome check src', 'fail', CLEAN.trim(), 'Found 2 errors.'),
     seen(
       'npx eslint src --max-warnings 0',
-      'fail',
+      'limit',
       '✖ 3 problems (0 errors, 3 warnings)',
       '',
       'ESLint found too many warnings (maximum: 0).',

@@ -1,8 +1,16 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { holdToCeilings } from '../ceilings.ts';
-import { type Cases, MADE, namesIn, type PrintedCase, RUN, verdictsOn } from './printedCases.ts';
-import { ONE_OF_THEM, saidOf, THIS_OR_A_STEP } from './shellTruth.ts';
+import {
+  type Cases,
+  MADE,
+  namesIn,
+  type PrintedCase,
+  RUN,
+  verdictsOn,
+  type Went,
+} from './printedCases.ts';
+import { AT_A_LIMIT, ONE_OF_THEM, saidOf, THIS_OR_A_STEP } from './shellTruth.ts';
 
 /*
  * `printedCeilings.json` names each record of which Salidium says something false, and has for each
@@ -37,7 +45,9 @@ describe('what is wrong with a word about a check', () => {
     );
 
   it('takes "the command failed" for untrue when it ended with 0', () => {
-    expect(wrong('pass', 0, ['npm test', THIS_OR_A_STEP])).toEqual(['wrong failure']);
+    expect(wrong('pass', 0, ['npm test', THIS_OR_A_STEP])).toEqual([
+      'says that the command failed, and it ended well',
+    ]);
     expect(wrong('pass', 1, ['npm test', THIS_OR_A_STEP])).toEqual(['not known']);
     expect(wrong('pass', 1, ['npm test', ONE_OF_THEM])).toEqual(['wrong failure']);
   });
@@ -46,6 +56,19 @@ describe('what is wrong with a word about a check', () => {
     expect(wrong('fail', 0, ['cargo test', 'partial'])).toEqual(['wrong pass beside an error']);
     expect(wrong('fail', 0, ['cargo test', 'pass'])).toEqual(['wrong pass']);
     expect(wrong('pass', 0, ['cargo test', 'partial'])).toEqual([]);
+  });
+
+  it('tells a check that failed at a limit from one whose tests failed', () => {
+    const says = (truth: Went) => wrong(truth, 0, ['npx jest --coverage', AT_A_LIMIT]);
+    expect(says('limit')).toEqual([]);
+    expect(says('pass')).toEqual(['wrong failure']);
+    for (const truth of ['fail', 'none', 'unknown'] as const)
+      expect(says(truth)).toEqual(['wrong pass beside an error']);
+    // Whoever says that it failed is right too, and whoever says nothing knows less than he could.
+    expect(wrong('limit', 0, ['npx jest --coverage', 'fail'])).toEqual([]);
+    expect(wrong('limit', 0, ['npx jest --coverage', ONE_OF_THEM])).toEqual(['not known']);
+    expect(wrong('limit', 0, ['npx jest --coverage', 'pass'])).toEqual(['wrong pass']);
+    expect(wrong('limit', 0)).toEqual(['not known']);
   });
 
   it('knows a check whose name stands inside that of another one', () => {

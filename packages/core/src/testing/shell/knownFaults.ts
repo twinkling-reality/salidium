@@ -242,6 +242,14 @@ export const KNOWN_FAULTS: readonly KnownFault[] = [
     when: IN_WORDS,
   },
   {
+    // Nowhere in today's judge. One that was tried in its place says so of commands with `||`.
+    name: 'says that the command failed, and it ended well',
+    group: 'falseBad',
+    about: 'check',
+    command: 'git diff --quiet && npm test || echo bad',
+    and: ({ says, run }) => says.includes(THIS_OR_A_STEP) && run.exit === 0,
+  },
+  {
     name: 'a check failed, but bash could not go to its folder',
     group: 'falseBad',
     about: 'check',

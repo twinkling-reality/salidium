@@ -175,6 +175,8 @@ export const THIS_OR_A_STEP = 'unknown, this or a step';
 const MAYBE = 'maybe fail';
 /** One of several checks failed, and it does not say which. */
 export const ONE_OF_THEM = 'fail, this or another';
+/** All that it printed passed, and it failed itself: at a limit for coverage, or for warnings. */
+export const AT_A_LIMIT = 'partial, and it failed itself';
 
 export interface Row {
   text: string;
@@ -182,22 +184,41 @@ export interface Row {
   outcome: string;
 }
 
+/** A row of a judge. The state has no field yet for the last two. */
+export interface Told
+  extends Pick<Verification, 'check' | 'command' | 'method' | 'outcome' | 'caveats' | 'others'> {
+  /** With `partial`: whether the check itself ended with the error, or nobody knows what did. */
+  broke?: 'check' | 'command';
+  /** Another step, that is no check, may have failed instead. */
+  step?: true;
+}
+
+/** What a row says of its checks when it does not say which of them failed, or whether one did. */
+function openIn({ outcome, caveats, others = [], step }: Told, names: number): string | undefined {
+  if (outcome === 'pass' || outcome === 'partial') return undefined;
+  // A failure was printed, which a command can do that ends well. Not that the command failed.
+  if (caveats.includes('failure-shared')) return step ? undefined : ONE_OF_THEM;
+  const isNobodys = caveats.includes('failure-not-attributed');
+  if (step || (outcome === 'unknown' && isNobodys)) return THIS_OR_A_STEP;
+  // Beside a result that was printed the page does not show this note.
+  const isShared = isNobodys && caveats.includes('no-summary-parsed');
+  if (outcome !== 'fail' || (names === 1 && !isShared)) return undefined;
+  return names + others.length > 1 ? ONE_OF_THEM : THIS_OR_A_STEP;
+}
+
 /** The rows of a judge, each check by itself and with the words of the page. */
-export const rowsOf = (verifications: readonly Verification[]): Row[] =>
-  verifications.flatMap(({ check, command, method, outcome, caveats, others = [] }) => {
+export const rowsOf = (verifications: readonly Told[]): Row[] =>
+  verifications.flatMap((row) => {
+    const { check, command, method, outcome, others = [], broke } = row;
     const texts = [...new Set((check ?? command).split(' + ').map(plain))];
-    // Beside a result that was printed the page does not show this note.
-    const isShared = ['failure-not-attributed', 'no-summary-parsed'].every((one) =>
-      caveats.includes(one),
-    );
-    const isOpen = outcome === 'fail' && (isShared || texts.length > 1);
-    const open = texts.length + others.length > 1 ? ONE_OF_THEM : THIS_OR_A_STEP;
+    const open = openIn(row, texts.length);
+    const own = outcome === 'partial' && broke === 'check' ? AT_A_LIMIT : outcome;
     return [
-      ...texts.map((text) => ({ text, method, outcome: isOpen ? open : outcome })),
+      ...texts.map((text) => ({ text, method, outcome: open ?? own })),
       ...others.map(({ check: other = '', method }) => ({
         text: plain(other),
         method,
-        outcome: isOpen ? ONE_OF_THEM : MAYBE,
+        outcome: open ?? MAYBE,
       })),
     ];
   });
@@ -254,6 +275,19 @@ const passed = ({ end, after }: Call) => end.exit === 0 && after !== undefined;
  */
 const failed = ({ end }: Call, { output }: Run) =>
   end.exit !== 0 && !(end.absent && output.includes(end.err ?? ''));
+
+const COUNTS_A_PASS = /\b[1-9]\d* passed|\bpass [1-9]/;
+const COUNTS_A_FAILURE = /\b[1-9]\d* failed|\bcancelled [1-9]/;
+/**
+ * A check that failed, and of which the agent saw only what passed. That a file of tests could not
+ * be loaded may stand in a line that was cut away, and then it looks like a limit that was missed.
+ */
+function failedAtALimit(call: Call, run: Run): boolean {
+  const { out = '', err = '' } = call.end;
+  const seen = `${out}${err}`.split('\n').filter((line) => run.output.includes(line));
+  const has = (count: RegExp) => seen.some((line) => count.test(line));
+  return failed(call, run) && has(COUNTS_A_PASS) && !has(COUNTS_A_FAILURE);
+}
 
 /** Whether a check passed that looked at all of the project and saw this file as it is now. */
 function isCovered(run: Run, file: string, by: string): boolean {
@@ -370,7 +404,9 @@ function judgeChecks(
   return [...new Set([...known.keys(), ...rows.map(({ text }) => text)])].map((text) => {
     const own = rows.filter((row) => row.text === text);
     const said = (outcome: string) => own.filter((row) => row.outcome === outcome).length;
-    const [passes, failures] = [said('pass'), said('fail')];
+    const [passes, failures, limits] = [said('pass'), said('fail'), said(AT_A_LIMIT)];
+    /** The rows by which its tests passed, whoever ended with the error. */
+    const goods = passes + said('partial') + limits;
     const isTest = own.some(({ method }) => method === 'test');
     const truths = runs.map((run) => {
       const mine = run.calls.filter(
@@ -380,20 +416,22 @@ function judgeChecks(
       return {
         passed: mine.filter(passed).length,
         failed: mine.filter((call) => failed(call, run)).length,
+        atALimit: mine.filter((call) => failedAtALimit(call, run)).length,
         noneFailed: !run.calls.some((call) => call.program.checks && failed(call, run)),
         exit: run.exit,
       };
     });
     type Truth = (typeof truths)[number];
-    const isWrongPass = (truth: Truth) =>
-      passes > 0 && (truth.passed < passes || truth.failed > own.length - passes);
+    const isFalse = (some: number, right: number, others: number) =>
+      some > 0 && (right < some || others > own.length - some);
+    const isWrongPass = ({ passed, failed, atALimit }: Truth) =>
+      isFalse(passes, passed, failed) || isFalse(goods, passed + atALimit, failed - atALimit);
     const isWrongFailure = (truth: Truth) =>
-      truth.failed < failures ||
+      truth.failed < failures + limits ||
       (said(ONE_OF_THEM) > 0 && truth.noneFailed) ||
       (said(THIS_OR_A_STEP) > 0 && truth.exit === 0);
-    // `partial` says that the tests passed and the command failed, which is right when they failed.
     const saysFailure = own.some(({ outcome }) => /fail|partial/.test(outcome));
-    const isOpen = isSure && passes + failures === 0;
+    const isOpen = isSure && passes + failures + limits === 0;
     const surelyPassed = isOpen && truths.every((one) => one.passed > 0 && one.failed === 0);
     const surelyFailed =
       isOpen && !saysFailure && truths.every((one) => one.failed > 0 && one.passed === 0);
