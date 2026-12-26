@@ -29,6 +29,11 @@ $ make test [2]
 make: *** [test] Error 127
 = unknown inferred: make test (test make, full), no-summary-parsed, program-absent
 
+$ npm test [254]
+npm error enoent Could not read package.json: Error: ENOENT: no such file or directory, open '/x/package.json'
+npm error enoent
+= unknown inferred: npm test (test npm-script, unknown), no-summary-parsed, not-started
+
 $ npx tsc --noEmit; npx tsc -p api [0]
 Found 0 errors. Watching for file changes.
 Found 3 errors in 2 files.
