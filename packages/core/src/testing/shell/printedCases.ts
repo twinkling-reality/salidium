@@ -1490,7 +1490,8 @@ export const RUN: Cases = {
       '      Tests  2 passed (2)\n      Tests  1 passed (1)\n',
       '⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n      Tests  1 failed | 1 passed (2)\n      Tests  1 passed (1)\n',
     ),
-    ...both(
+    // A hook that failed would stand in the line about the files, which is cut away.
+    ...doubtful(
       'for f (src/*.test.ts) npx vitest run $f 2>&1 | tail -4',
       `      Tests  2 passed (2)\n${TIMES}      Tests  1 passed (1)\n${TIMES}`,
       `      Tests  1 failed | 1 passed (2)\n${TIMES}      Tests  1 passed (1)\n${TIMES}`,
@@ -1810,16 +1811,19 @@ export const RUN: Cases = {
       1,
     ),
     unknown(`${NODE_TEST} 2>&1 | grep -E "^ℹ (pass|fail)"`, 'ℹ pass 2\nℹ fail 0\n'),
-    ...both(
+    // Nor is what a hook does in any of these lines. node names it below them.
+    ...doubtful(
       `${NODE_TEST} 2>&1 | grep -E "^ℹ (pass|fail|cancelled)"`,
       'ℹ pass 2\nℹ fail 0\nℹ cancelled 0\n',
       'ℹ pass 2\nℹ fail 0\nℹ cancelled 1\n',
     ),
     // The numbers add up, or one test is left over: skipped here, and it may be one without an end.
-    ...each(
-      `${NODE_TEST} 2>&1 | grep -E "^ℹ (tests|pass|fail)"`,
-      ['ℹ tests 12\nℹ pass 12\nℹ fail 0\n', 'pass'],
-      ['ℹ tests 3\nℹ pass 2\nℹ fail 0\n', 'unknown'],
+    ...['ℹ tests 12\nℹ pass 12\nℹ fail 0\n', 'ℹ tests 3\nℹ pass 2\nℹ fail 0\n'].map((output) =>
+      unknown(`${NODE_TEST} 2>&1 | grep -E "^ℹ (tests|pass|fail)"`, output),
+    ),
+    broke(
+      `${NODE_TEST} 2>&1 | tail -40`,
+      `✖ shop (0.7ms)\n${nodeCounts({ pass: 2 }).replace('suites 0', 'suites 1')}\n✖ failing tests:\n\ntest at test/a.test.js:2:1\n✖ shop (0.7ms)\n  Error: the server was already closed\n`,
     ),
   ],
 
@@ -2002,8 +2006,9 @@ export const RUN: Cases = {
       'a.test.mjs': 'unknown',
       'b.test.mjs': 'unknown',
     }),
-    // Without the last step the second search found nothing, and Codex tells that.
-    of(ONLY_FAILURES, 'ℹ fail 1\n', { 'a.test.mjs': 'fail', 'b.test.mjs': 'pass' }, 1, 'codex'),
+    // Without the last step the second search found nothing, and Codex tells that. A test of the
+    // second that ran out of time would not have been found.
+    of(ONLY_FAILURES, 'ℹ fail 1\n', { 'a.test.mjs': 'fail', 'b.test.mjs': 'unknown' }, 1, 'codex'),
     ...each(
       '(npx vitest run src/a.test.ts; npx vitest run src/b.test.ts) 2>&1 | grep -c "Tests .*failed"',
       ['1\n', { 'a.test.ts': 'unknown', 'b.test.ts': 'unknown' }],

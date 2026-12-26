@@ -172,7 +172,7 @@ const OF_ONE_CHECK = [
   // A name with a variable stands for all rounds.
   'for f in src/a.ts src/b.ts; do\nnpx eslint "$f"\ndone',
   'for f in src/a.test.ts src/b.test.ts; do npx vitest run "$f" 2>&1 | tail -6; done',
-  // A test that ran out of time stands in neither of these two lines.
+  // A test that ran out of time stands in neither of these two lines, and a hook that failed in no line.
   'node --test 2>&1 | grep -E "^ℹ (pass|fail)"',
   'node --test 2>&1 | grep -E "^ℹ (tests|pass|fail)"',
   // Of a long output the record holds a part, and what stands behind it is not there.

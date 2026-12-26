@@ -133,6 +133,8 @@ export const STAND_INS: readonly StandIn[] = [
       fail: { exit: 1, out: nodeTest(12, 11, 1) + lines('', '✖ failing tests:', '✖ adds two') },
       // A test that ran out of time counts neither as passed nor as failed.
       cancelled: { exit: 1, out: nodeTest(13, 12, 0, 1) },
+      // A hook that fails behind the tests is counted nowhere.
+      hook: { exit: 1, out: nodeTest(12, 12) + lines('', '✖ failing tests:', '✖ shop') },
     },
   },
   {

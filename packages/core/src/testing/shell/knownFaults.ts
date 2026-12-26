@@ -124,6 +124,13 @@ export const KNOWN_FAULTS: readonly KnownFault[] = [
     and: (finding) => ended(finding).includes('cancelled'),
   },
   {
+    name: 'a hook that failed counts as no test, so numbers that add up are a pass',
+    group: 'falseGood',
+    about: 'check',
+    command: 'node --test 2>&1 | grep -E "^ℹ (tests|pass|fail)"',
+    and: (finding) => ended(finding).includes('hook'),
+  },
+  {
     name: 'a session is verified, although the record can only mean that a check of it failed',
     group: 'falseGood',
     about: 'check',

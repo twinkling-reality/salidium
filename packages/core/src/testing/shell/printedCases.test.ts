@@ -40,6 +40,9 @@ const LIST = TABLES.flatMap(([table, groups]) =>
   ),
 );
 
+const truthsOf = ({ truth }: PrintedCase): Went[] =>
+  typeof truth === 'string' ? [truth] : Object.values(truth).flat();
+
 describe('what is wrong with a word about a check', () => {
   const wrong = (
     truth: PrintedCase['truth'],
@@ -200,6 +203,18 @@ describe('what Salidium says about commands whose truth is known', () => {
     const broke = LIST.filter(({ truth }) => truth === 'broke');
     expect(broke.flatMap((one) => verdictsOn(one, said(one.command)))).toEqual([]);
     expect(broke.length).toBeGreaterThan(20);
+  });
+
+  it('takes no numbers for a proof where a hook that failed would not be seen', () => {
+    // node names it below its numbers and vitest in the line about the files, and both count its
+    // tests as passed.
+    const isBlind = ({ command, output }: PrintedCase) =>
+      /node --test[^;|]*\| grep/.test(command) ||
+      (/^ +Tests +\d/m.test(output) && !/^ Test Files/m.test(output));
+    // One record prints that the tests ended well.
+    const believed = LIST.filter((one) => isBlind(one) && !/PIPESTATUS.*echo ok/.test(one.command));
+    expect(believed.length).toBeGreaterThan(8);
+    expect(believed.filter((one) => truthsOf(one).includes('pass'))).toEqual([]);
   });
 
   it('holds no folder, address or key of a person, and neither do the records of files', () => {
