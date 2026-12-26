@@ -73,7 +73,7 @@ export class ShellNames {
         const before = this.leftOut;
         const texts = this.of(word, call);
         // Which of them can be left out is only known where they are asked about.
-        return this.leftOut > before ? [word] : texts;
+        return this.leftOut > before ? [word] : texts.map((text) => settled(text, name));
       });
       spend(said.length);
       if (said.length > 0)
@@ -106,7 +106,8 @@ export class ShellNames {
     let from = 0;
     for (const found of word.matchAll(REFERENCE)) {
       const [all, braced, standard, plain] = found;
-      const values = this.#valuesOf(braced ?? plain ?? '', standard, call, depth);
+      const own = braced ?? plain ?? '';
+      const values = this.#valuesOf(own, standard, call, depth);
       const before = word.slice(from, found.index);
       from = found.index + all.length;
       const rest = word.slice(from);
@@ -120,7 +121,8 @@ export class ShellNames {
       spend(count > MAX_MADE ? Number.POSITIVE_INFINITY : count);
       names = names.flatMap((name) =>
         (values.length > 0 ? values : [all]).map(
-          (value) => name + (name.length + value.length + rest.length > MAX_LENGTH ? all : value),
+          (value) =>
+            name + (name.length + value.length + rest.length > MAX_LENGTH ? unknown(own) : value),
         ),
       );
     }
@@ -150,7 +152,8 @@ export class ShellNames {
     const values = said.flatMap((one) =>
       depth < MAX_DEPTH ? this.of(one.text, one.call, depth + 1) : [one.text],
     );
-    if (standard !== undefined && (values.length === 0 || values.includes('')))
+    const canBeEmpty = (value: string) => value.replace(UNKNOWN, '') === '';
+    if (standard !== undefined && (values.length === 0 || values.some(canBeEmpty)))
       values.push(...this.of(standard, call, depth + 1));
     return [...new Set(values)];
   }
@@ -169,6 +172,24 @@ export class ShellNames {
     return all;
   }
 }
+
+/** Stands for what a name was that nobody can tell, so that it is not asked about again. */
+const unknown = (name: string): string => `$(${name})`;
+const IS_ARGUMENT = /^(?:\d+|[@*])$/;
+
+/**
+ * The value of a name in which that name is left, as in the first `o="$o -b"`, or an argument that
+ * nobody gave. They say what stood there before, which is not known, and must not be read again as
+ * what they name behind it: the value would hold itself.
+ */
+const settled = (text: string, own: string): string => {
+  if (!text.includes('$')) return text;
+  spend(text.length);
+  return text.replace(REFERENCE, (all, braced?: string, _?: string, plain?: string) => {
+    const name = braced ?? plain ?? '';
+    return name === own || IS_ARGUMENT.test(name) ? unknown(name) : all;
+  });
+};
 
 /** The name with a sign for each part that is not known, as `.env.x` for `.env.$STAGE`. */
 export const withUnknown = (name: string): string => name.replace(UNKNOWN, 'x');

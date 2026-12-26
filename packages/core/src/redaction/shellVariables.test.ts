@@ -173,6 +173,22 @@ describe('a command that writes many files stays as it is', () => {
         './x > "out/$a-$b-$c.log"',
       ),
     ],
+    [
+      'options that are put into one name, one by one',
+      `${many(25, (i) => `[ -n "$V${i}" ] && ARGS="$ARGS --o${i} $V${i}"`).join('\n')}\n./x $ARGS > out.log`,
+    ],
+    [
+      'two names that take each other in',
+      `${many(8, () => 'a="$a $b"\nb="$b $a"').join('\n')}\n./x > "$a.log"`,
+    ],
+    [
+      'a list that grows in a loop and behind it',
+      `${each('t', 't', 30, 'l="$l,$t"')}\nl="$l,d"\nl="$l,$1"\necho $l > "$l.txt"`,
+    ],
+    [
+      'a function that calls itself with a longer name',
+      'w() { for d in "$1"/*; do seen="$seen $d"; w "$1/$d"; done; }\nw src\n./x > "$seen.log"',
+    ],
     ['one name in two places', each('a', 'a', 80, './x > "out/$a/$a.log"')],
     ['a long list', each('a', 'a', 6000, './x > "out/$a.log"')],
     [
@@ -227,9 +243,20 @@ describe('a function is read once for each of its calls', () => {
     ['a tenth argument', `w() { ${PUT} > "\${10}"; }\nw a b c d e f g h i .env`],
     ['an argument that is missing', `w() { ${PUT} > "\${2:-.env}"; }\nw a`],
     ['an empty argument', `w() { ${PUT} > "\${1:-.env}"; }\nw ""`],
+    [
+      'an argument that is missing, in a name of its own',
+      `w() { local f="$1"; ${PUT} > "\${f:-.env}"; }\nw`,
+    ],
     ['seven names in one word', `a=1 b=2 c=3 d=4 e=5 f=6 g=.env\n${PUT} > "$a/$b/$c/$d/$e/$f/$g"`],
     ['a list that grows', `A=(.env); A+=(a.txt)\nfor f in "\${A[@]}"; do ${PUT} > "$f"; done`],
     ['a name that grows', `f=.e; f+=nv\n${PUT} > "$f"`],
+    [
+      'a name that is read with a default and may still be empty',
+      `w() { ${PUT} > "\${o:-.env}"; }\no="$o$a"\nw`,
+    ],
+    ['a name that nobody knows at first', `f="$f.e"; f="\${f}nv"\n${PUT} > "$f"`],
+    ['a folder that grows', `d="$d/app"; d="$d/.aws"; f="$d/config"\n${PUT} > "$f"`],
+    ['a folder that grows by two names', `d="$d$e/app"; e="$e$d/.aws"\n${PUT} > "$e/config"`],
   ])('so that a file is found through %s', (_name, command) => {
     expect(withoutSensitiveWrites(command)).not.toContain(VALUE);
   });
