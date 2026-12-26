@@ -220,7 +220,7 @@ export function putBack(
     let passed = 0;
     /** Whether Git knew this new file. What only drops later changes leaves it as it was staged. */
     const isKnown = (step: (typeof steps)[number]) => {
-      staging ??= stagingIn(state, told, root);
+      staging ??= stagingIn(state, told, root).filter((one) => !one.takes);
       its ??= staging.filter(
         (one) =>
           one.at >= file.firstChangedAt &&

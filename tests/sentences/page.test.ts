@@ -418,6 +418,20 @@ const EXAMPLES: ReadonlyArray<
     'nobody put the session away',
   ],
   [
+    session(edit('pay'), edit('cart'), commit('pay')),
+    'leftOut',
+    'Changes to 2 files are in no recorded commit.',
+    ({ facts }) => [facts],
+    'counts a file as left out of the commits that is in one',
+  ],
+  [
+    session(edit('pay'), edit('cart'), edit('rate'), commit('pay')),
+    'leftOut',
+    'Changes to 1 file are in no recorded commit.',
+    ({ facts }) => [facts],
+    'does not say that the commit leaves out a change',
+  ],
+  [
     session(edit('pay'), edit('pay')),
     'earlierLines',
     NOT_HERE,

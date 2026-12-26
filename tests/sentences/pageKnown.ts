@@ -246,9 +246,6 @@ export const KNOWN = {
     'names a commit beside a branch that does not have it': session(
       ...[goTo('before'), edit('pay'), commit(), goTo('main')],
     ),
-    'does not say that the commit leaves out a change': session(
-      ...[edit('pay'), edit('cart'), commit('pay')],
-    ),
     // The command names a file that is in the list already, so nobody is told that it may have changed.
     'does not say that a file changed after the commit': session(
       ...[edit('pay'), commit(), sed('pay')],
@@ -394,6 +391,10 @@ export const KNOWN = {
     'calls a check failed that ran on a copy in which a file was changed': session(
       copy('copy', 'pay'),
       run('test', 'fail', { in: 'copy' }),
+    ),
+    // The commit has a file more than this session changed, and that can be the new one.
+    'does not say that the commit leaves out a change': session(
+      ...[make('fresh'), theirs('pay'), commit()],
     ),
     // Files and lines are counted as they were changed, and not as they differ at the end.
     'counts a file that is as before': session(edit('pay'), undo('pay')),

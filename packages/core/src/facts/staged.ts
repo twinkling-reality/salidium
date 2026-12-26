@@ -17,11 +17,14 @@ export interface Spot {
 }
 export const isBefore = (a: Spot, b: Spot): boolean =>
   a.callId === b.callId ? a.place < b.place : a.seq < b.seq;
+export const inOrder = (a: Spot, b: Spot): number => (isBefore(a, b) ? -1 : isBefore(b, a) ? 1 : 0);
 
 /** What a step tells Git of the files that it names. Without names it means all. */
 interface Tells {
   isKnown: boolean;
   names: readonly string[];
+  /** It is a commit, of what is staged, or also of all changes to files that Git knows, or of these. */
+  takes?: 'staged' | 'all' | 'named';
 }
 
 const add = (words: readonly string[]): Tells | undefined =>
@@ -29,10 +32,24 @@ const add = (words: readonly string[]): Tells | undefined =>
     ? undefined
     : { isKnown: true, names: namesIn(words) };
 
+/** Behind these stands a message, a file with one, a person or a date. */
+const VALUED =
+  /^(?:-[a-zA-Z]*[mFCct]|--(?:message|file|author|date|template|reuse-message|fixup))$/;
+
+function commit(words: readonly string[]): Tells | undefined {
+  if (has(words, /^--dry-run$/)) return undefined;
+  const own = words.filter((_, n) => !VALUED.test(words[n - 1] ?? ''));
+  const names = namesIn(own);
+  const isAll = has(own, /^(?:-[b-ln-zA-Z]*a[a-zA-Z]*|--all)$/);
+  const takes = names.length ? 'named' : isAll ? 'all' : 'staged';
+  return { isKnown: true, names, takes };
+}
+
 /** By the words behind the name of the command. */
 const TELLS: Record<string, (words: readonly string[]) => Tells | undefined> = {
   add,
   stage: add,
+  commit,
   // The first name can be a commit.
   reset: (words) =>
     has(words, /^--(?:hard|soft|keep|merge)$/)
@@ -43,7 +60,7 @@ const TELLS: Record<string, (words: readonly string[]) => Tells | undefined> = {
   rm: (words) => (has(words, /^--cached$/) ? { isKnown: false, names: namesIn(words) } : undefined),
 };
 
-export interface Staging extends Spot {
+export interface Staging extends Spot, Pick<Tells, 'takes'> {
   at: string;
   isKnown: boolean;
   isMeant: (path: string) => boolean;
@@ -56,7 +73,10 @@ const FIRST = 'cd .; ';
 /** The path of a file that is written behind a command says in which folder the command ended. */
 const LAST = '/.at';
 
-/** The steps with which Git got to know files, and those that took them out again, in their order. */
+/**
+ * The steps with which Git got to know files, those that took them out again, and its commits, in
+ * their order.
+ */
 export function stagingIn(state: RunState, told: TellsOf, root: string): Staging[] {
   const calls = Object.values(state.activities).flatMap((call) => {
     const { command } = (call.input.kind === 'command' && told(call.callId)) || {};
@@ -77,11 +97,12 @@ export function stagingIn(state: RunState, told: TellsOf, root: string): Staging
       const tells = program.startsWith('git ') && TELLS[words[verb] ?? '']?.(words.slice(verb + 1));
       const folder = tells && folderOf(words, verb, here);
       if (!folder) return [];
-      const { isKnown, names } = tells;
+      const { isKnown, names, takes } = tells;
       const all = isWithinFolder(root, folder) ? root : folder;
       const { isMeant } = reachOf(folder, names.length ? names : [all]);
-      return [{ callId, seq, place: place - FIRST.length, at, isKnown, isMeant }];
+      const kind = takes ? { takes } : {};
+      return [{ callId, seq, place: place - FIRST.length, at, isKnown, isMeant, ...kind }];
     });
   });
-  return steps.sort((a, b) => (isBefore(a, b) ? -1 : isBefore(b, a) ? 1 : 0));
+  return steps.sort(inOrder);
 }

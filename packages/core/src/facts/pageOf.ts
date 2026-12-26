@@ -19,6 +19,7 @@ import { blocks, cut, inOneLine, opening, plain, replaced, sentences } from './a
 import { brokenOffIn, inBackground, onlyCalled, runningNow, wasLeft } from './background.ts';
 import { leavesBranch } from './branchMoves.ts';
 import { timesChanged } from './changes.ts';
+import { leftOut } from './leftOut.ts';
 import { lostSight, pausedAfter } from './pauses.ts';
 import { bytesOf, endsOf, lessOf, most, room } from './size.ts';
 import { theirsOf } from './theirs.ts';
@@ -39,6 +40,7 @@ import {
   runFacts,
   type Size as SizeOfRuns,
   sumOf,
+  tellsOf,
   type Work,
   workOf,
   writers,
@@ -307,9 +309,14 @@ function gitOf(from: Read, status: State): Facts['git'] {
     ({ lastChangedAt, lastChangeSeq }) =>
       lastChangedAt > at || (lastChangedAt === at && lastChangeSeq > seq),
   );
+  const left = leftOut(state, work, tellsOf(state, from.around), treesOf(state).root);
   return {
     commits: commits.length,
-    last: { ...commitOf(state, last, work, page), changedAfter: later.length },
+    last: {
+      ...commitOf(state, last, work, page),
+      changedAfter: later.length,
+      ...(left ? { leftOut: left } : {}),
+    },
     ...more,
   };
 }

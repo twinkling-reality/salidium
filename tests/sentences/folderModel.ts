@@ -108,6 +108,23 @@ const kept = (path: string) => `/tmp/${basename(path)}.keep`;
 const sedOf = (path: string, from: string, to: string) =>
   `sed -i '' 's/${from}/${to}/' ${named(path)}`;
 
+/** The line of Git below a commit. */
+function sizeOf(all: readonly Change[]): string {
+  const linesOf = (text = '') => text.split('\n').filter(Boolean);
+  const only = (one?: string, other?: string) =>
+    linesOf(one).filter((line) => !linesOf(other).includes(line)).length;
+  const count = (n: number, what: string) => (n ? [`${n} ${what}`] : []);
+  const [came, went] = [
+    all.reduce((sum, { before, after }) => sum + only(after, before), 0),
+    all.reduce((sum, { before, after }) => sum + only(before, after), 0),
+  ];
+  return ` ${[
+    `${all.length} ${all.length > 1 ? 'files' : 'file'} changed`,
+    ...count(came, `insertion${came > 1 ? 's' : ''}(+)`),
+    ...count(went, `deletion${went > 1 ? 's' : ''}(-)`),
+  ].join(', ')}\n`;
+}
+
 /** What Git says when the server has a commit of somebody else. */
 const REFUSED = `To ../shop.git
  ! [rejected]        main -> main (fetch first)
@@ -556,9 +573,10 @@ export class Folder {
             : 'nothing to commit, working tree clean\n',
       );
     const next = this.#commit(says, repository.head.files, taken, repository.head);
+    const changed = changes(repository.head.files, next.files);
     repository.head = next;
     if (repository.branch) repository.branches.set(repository.branch, next);
-    return worked(command, `[${repository.where} ${next.sha}] ${says}\n`);
+    return worked(command, `[${repository.where} ${next.sha}] ${says}\n${sizeOf(changed)}`);
   }
 
   #push(how: 'piped' | 'dry' | undefined): Done {

@@ -49,6 +49,7 @@ import { PRINTED } from './outputs.ts';
 import { lostSight, type Paused } from './pauses.ts';
 import { type PutBack, putBack } from './putBack.ts';
 import { endsOf, lessOf, most } from './size.ts';
+import type { TellsOf } from './staged.ts';
 import { theirsOf } from './theirs.ts';
 import { isCut, isWhole, keptOf, lastPrinted, readable, type Told } from './told.ts';
 import { pathIn, type Trees, treesOf } from './trees.ts';
@@ -950,6 +951,15 @@ function beyondOf(
 /** What stands between the names in a command. */
 const NO_NAME = /[\s'"`=:;,|&()<>/\\]+/;
 
+/** A command as the record has it, for what reads the words of Git. */
+export const tellsOf =
+  (state: RunState, told: Told): TellsOf =>
+  (callId) => {
+    const call = state.activities[callId];
+    const command = call && commandOf(call, told);
+    return command === undefined ? undefined : { command, output: printedText(call) };
+  };
+
 export function workOf(state: RunState, told: Told & Paused): Work {
   const scratch = scratchFiles(state);
   const trees = treesOf(state);
@@ -1019,11 +1029,7 @@ export function workOf(state: RunState, told: Told & Paused): Work {
   };
   const history = historyOf(state);
   const byGit = (files: readonly FileState[]) =>
-    putBack(state, files, unread, (callId) => {
-      const call = state.activities[callId];
-      const command = call && commandOf(call, told);
-      return command === undefined ? undefined : { command, output: printedText(call) };
-    });
+    putBack(state, files, unread, tellsOf(state, told));
   const fates = fatesOf(state, sure, byGit);
   const counted = (file: FileState) => {
     const list = history.changes.get(pathIn(state, file.path)) ?? [];

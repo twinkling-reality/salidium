@@ -90,9 +90,10 @@ export function Facts({ page }: { page: SessionPage }) {
     say.background(facts),
     say.folder(files),
   ];
-  const git = [say.branch(page), say.commits(page), say.behind(facts), say.pushed(page)].filter(
-    Boolean,
-  );
+  const git = [
+    ...[say.branch(page), say.commits(page), say.behind(facts), say.leftOut(facts)],
+    say.pushed(page),
+  ].filter(Boolean);
   return (
     <Recorded as="aside" className="sp-facts" by={placeOf.facts}>
       <h2 id={placeOf.facts}>{say.recorded(page)}</h2>

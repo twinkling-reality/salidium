@@ -273,7 +273,8 @@ export interface Facts {
   git: {
     /** Of the project in which the session took place. */
     commits: number;
-    last?: PageCommit & { changedAfter: number };
+    /** `leftOut`: so many files changed before it, and no commit has their last change. */
+    last?: PageCommit & { changedAfter: number; leftOut?: { files: number; least?: true } };
     pushed?: string;
     /** What was pushed then, when it was only another branch than that of the page. */
     pushedBranch?: string;

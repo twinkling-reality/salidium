@@ -124,6 +124,12 @@ describe('it is noticed when a page leaves out', () => {
       'does not say that a file changed after the commit | commits',
     ],
     [
+      'that a commit leaves out a changed file',
+      session(edit('pay'), edit('cart'), commit('pay')),
+      without('leftOut'),
+      'does not say that the commit leaves out a change | commits',
+    ],
+    [
       'that a command may have changed more files',
       session(edit('pay'), script('cart')),
       without('maybe'),
@@ -244,7 +250,7 @@ describe('it is noticed that a page today', () => {
     ],
     [
       'does not say that a new file is in no commit',
-      session(edit('pay'), make('fresh'), commit()),
+      session(edit('pay'), make('fresh'), theirs('cart'), commit()),
       'does not say that the commit leaves out a change | commits',
     ],
   ])('%s', (_, of, kind) => {

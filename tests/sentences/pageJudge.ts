@@ -1077,20 +1077,27 @@ export function changedSince({ truth, page, say }: Seen, n: number): Verdict[] {
     ),
   ];
 }
+/** The files of the list whose changes are not in the last commit, though they came before it. */
+export function leftOutOf({ truth, page }: Seen): string[] {
+  const last = truth.commits.at(-1);
+  if (!last || last.at !== page.facts.git.last?.at) return [];
+  const then = truth.line[last.place]?.after.files;
+  return page.files.list.flatMap(({ path: below }) => {
+    const path = wholePath(below);
+    const saved = last.commit.files.get(path);
+    const isLater = truth.wroteAfter(path, last.place + 1);
+    const isOwn = truth.written.has(path) && !isLater;
+    return isOwn && [then, truth.end.files].every((all) => all?.get(path) !== saved) ? [path] : [];
+  });
+}
+
 /** What a reader takes for saved, because a commit stands there beside a branch and the files. */
 export function savedIn(seen: Seen): Verdict[] {
   const { truth, page, say } = seen;
   const last = truth.commits.at(-1);
   if (!last || last.at !== page.facts.git.last?.at) return [];
-  const { files, head, branch } = truth.end;
+  const { head, branch } = truth.end;
   const onBranch = history(head);
-  const then = truth.line[last.place]?.after.files;
-  const isLeftOut = (path: string) => {
-    const saved = last.commit.files.get(path);
-    const isLater = truth.wroteAfter(path, last.place + 1);
-    const isOwn = truth.written.has(path) && !isLater;
-    return isOwn && [then, files].every((all) => all?.get(path) !== saved);
-  };
   // Where the page tells of several branches, only the last commit seems to be on the one it names.
   const beside = say.branch(page) === `Branch ${branch}.` ? truth.commits : [last];
   return [
@@ -1102,7 +1109,7 @@ export function savedIn(seen: Seen): Verdict[] {
       'names a commit beside a branch that does not have it',
     ),
     falseGoodUnless(
-      !page.files.list.some(({ path }) => isLeftOut(wholePath(path))),
+      !!say.leftOut(page.facts) || !leftOutOf(seen).length,
       'does not say that the commit leaves out a change',
     ),
     ...(say.behind(page.facts) ? [] : changedSince(seen, 0)),

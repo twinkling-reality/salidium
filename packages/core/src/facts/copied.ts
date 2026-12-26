@@ -199,7 +199,11 @@ export function recordedLines(say: Say, page: SessionPage): string[] {
       ended(say.outside(files)),
       say.maybe(files),
     ),
-    ...row(LABELS.git, say.branch(page), say.commits(page), say.behind(facts), say.pushed(page)),
+    ...row(
+      LABELS.git,
+      ...[say.branch(page), say.commits(page), say.behind(facts), say.leftOut(facts)],
+      say.pushed(page),
+    ),
     ...row(LABELS.steps, page.way.steps ? String(page.way.steps) : undefined),
     ...row(LABELS.plan, say.plan(facts)),
     ...row(LABELS.agent, say.agent(page)),

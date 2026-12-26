@@ -131,6 +131,7 @@ const places = {
   branch: page(say.branch),
   commits: page(say.commits),
   commit: turns((_page, turn) => turn.did.commits.map((one) => say.commit(one, shownOver(turn)))),
+  leftOut: page((x) => say.leftOut(x.facts)),
   behind: page((x) => say.behind(x.facts)),
   pushed: page(say.pushed),
   hole: page((x) => x.facts.pauses.map((one) => say.hole(x, one))),
@@ -592,6 +593,8 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
     askFailed: 'Commit 4f2c1ab, 09:52.',
     paired: 'Commit 4f2c1ab, 09:52.',
   },
+  // The examples have no output of Git with the number of files.
+  leftOut: {},
   behind: {
     changedAfter: '3 files changed after this commit.',
     requests: '1 file changed after this commit.',

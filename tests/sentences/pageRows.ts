@@ -38,6 +38,7 @@ import {
   lastCommit,
   lastElsewhere,
   lateInRow,
+  leftOutOf,
   linesOf,
   listedIn,
   mayBeGone,
@@ -1466,6 +1467,25 @@ export const ROWS: Rows = {
           'names one of several commits as if it were the only one, or the other way round',
         ),
         ...changedSince(seen, number(n)),
+      ],
+    ],
+  ],
+  leftOut: [
+    [
+      'Changes to [<at least >]@N[ <other>] file[s] are in no recorded commit.',
+      (seen, [least, n, other]) => [
+        wrongUnless(
+          number(n) <= leftOutOf(seen).length,
+          'counts a file as left out of the commits that is in one',
+        ),
+        falseGoodUnless(
+          !!least || number(n) >= leftOutOf(seen).length,
+          'does not say that the commit leaves out a change',
+        ),
+        wrongUnless(
+          !!other === !!seen.say.behind(seen.page.facts),
+          'says other files, and no others stand there, or the other way round',
+        ),
       ],
     ],
   ],

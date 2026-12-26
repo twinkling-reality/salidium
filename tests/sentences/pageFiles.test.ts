@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Say } from '../../packages/core/src/facts/index.ts';
 import { judged } from './pageSurface.ts';
 import {
+  commit,
   edit,
   make,
   remove,
@@ -11,6 +12,7 @@ import {
   script,
   sed,
   session,
+  stash,
   turn,
   undo,
 } from './session.ts';
@@ -153,6 +155,33 @@ describe('the number of changed files and lines', () => {
   it('has of a new file what it holds, however often it was made', () => {
     const again = [make('fresh'), remove('fresh'), make('fresh')];
     expect(counted(session(...again))).toEqual(['1 file, new +2 lines', '1 file, new +2 lines']);
+  });
+});
+
+describe('files of which no commit has the last change', () => {
+  const LEFT = 'Changes to 1 file are in no recorded commit.';
+
+  it('stand below the commit', () => {
+    expect(said(session(edit('pay'), edit('cart'), commit('pay')), 'leftOut')).toEqual([LEFT]);
+    expect(said(session(edit('pay'), make('fresh'), commit()), 'leftOut')).toEqual([LEFT]);
+    expect(said(session(edit('pay'), make('fresh'), commit('all')), 'leftOut')).toEqual([]);
+  });
+
+  it('are others than those that changed after it', () => {
+    const of = session(edit('pay'), edit('cart'), commit('pay'), edit('pay'));
+    expect(said(of, 'behind', 'leftOut')).toEqual([
+      '1 file changed after this commit.',
+      'Changes to 1 other file are in no recorded commit.',
+    ]);
+  });
+
+  it('are none when the change was taken back or put aside', () => {
+    for (const last of [undo('cart'), stash()]) {
+      const of = session(edit('pay'), edit('cart'), commit('pay'), last);
+      expect(said(of, 'leftOut')).toEqual([]);
+    }
+    const before = session(edit('pay'), edit('cart'), undo('cart'), commit('pay'));
+    expect(said(before, 'leftOut')).toEqual([]);
   });
 });
 

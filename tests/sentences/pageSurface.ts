@@ -268,7 +268,8 @@ function rowsOf({ page, say, groups }: Seen): Pieces[] {
       ...[say.folder(files), say.passed(files), say.outside(files), say.maybe(files)],
     ),
     under(
-      ...[LABELS.git, say.branch(page), say.commits(page), say.behind(facts), say.pushed(page)],
+      ...[LABELS.git, say.branch(page), say.commits(page), say.behind(facts), say.leftOut(facts)],
+      say.pushed(page),
     ),
     under(LABELS.steps, way.steps ? String(way.steps) : undefined),
   ];

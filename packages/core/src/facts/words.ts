@@ -1136,6 +1136,15 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
             `${many(last.changedAfter, 'file')} changed after ${commits > 1 ? 'the last' : 'this'} commit.`,
           )
         : undefined,
+    /** Beside `behind`, which counts what came after it. */
+    leftOut({ git: { last } }: Facts) {
+      if (!last?.leftOut) return undefined;
+      const { files, least } = last.leftOut;
+      const which = `${last.changedAfter ? 'other ' : ''}${files > 1 ? 'files' : 'file'}`;
+      return s(
+        `Changes to ${least ? 'at least ' : ''}${num(files)} ${which} are in no recorded commit.`,
+      );
+    },
     pushed(page: SessionPage) {
       const { pushed, pushedBranch: other } = page.facts.git;
       const open = unsure(page, 'pushes');
