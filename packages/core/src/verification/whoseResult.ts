@@ -777,7 +777,8 @@ function isOwn(
   if ((hasText || isShared) && group.some((index) => can[index]?.skip)) return false;
   if (isShared && scripts.length > 0 && !isOnTop(text, others, group, checks, hasResult))
     return false;
-  if (mine[0]?.outcome === 'fail' && mine.length === 1) return true;
+  // The words of a failure are explained by one that failed.
+  if (mine.some(({ outcome }) => outcome === 'fail')) return true;
   return !saysItBroke(whereItWouldSay(text, others, hasResult));
 }
 

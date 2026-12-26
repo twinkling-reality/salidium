@@ -1986,6 +1986,31 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ['npm test', 1, { output: vitest(11, 1) + vitest(3) }, 'npm test: fail 14/1 in 2 runs'],
   ],
   [
+    'B3: the words of a failure are those of the check that printed one',
+    [
+      'npx vitest run a; node x.mjs; npx vitest run b',
+      0,
+      { output: lines('AssertionError: expected -1 to be 3', vitest(1, 1), 'x', vitest(2)) },
+      'vitest run a: fail 1/1',
+      'vitest run b: pass 2/0',
+    ],
+    [
+      'npx vitest run a; npx vitest run b; node x.mjs',
+      0,
+      { output: lines(vitest(2), ' FAIL  b > adds', 'AssertionError: no', vitest(1, 1), 'x') },
+      'vitest run a: pass 2/0',
+      'vitest run b: fail 1/1',
+    ],
+    // Without one they may be those of a check that broke, and then a result is not its own.
+    [
+      'npx vitest run a; node x.mjs; npx vitest run b',
+      0,
+      { output: lines('AssertionError: expected -1 to be 3', vitest(1), 'x', vitest(2)) },
+      'vitest run a: unknown (result-shared) 1/0',
+      'vitest run b: pass (result-shared) 2/0',
+    ],
+  ],
+  [
     'no end was seen',
     ['npx vitest run', undefined, { running: true }, 'vitest run: unknown (still-running)'],
     ['npx vitest run', undefined, { background: true }, 'vitest run: unknown (background)'],
