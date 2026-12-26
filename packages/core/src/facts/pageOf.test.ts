@@ -1777,6 +1777,19 @@ describe('requests', () => {
     });
   });
 
+  it('do not begin with a turn in which nobody asked, said or did anything', () => {
+    // Version 0.9.0 stored only the end of a turn where the person ran a command of their own.
+    const typed = (b: EventBuilder) => {
+      b.turnStarted('');
+      return b.turnEnded();
+    };
+    const asked = (b: EventBuilder) => [b.turnStarted('Where is it?'), b.turnEnded('In a.ts.')];
+    const { page } = sessionFrom((b) => [typed(b), ...asked(b)]);
+    expect(page).toMatchObject({ requests: 1, turns: [{ n: 1, asked: { text: 'Where is it?' } }] });
+    // Where there is nothing else, it is all that can be shown.
+    expect(sessionFrom((b) => [typed(b)]).page.requests).toBe(1);
+  });
+
   it('are also those without words, such as a picture alone', () => {
     const { page, state, events, around } = sessionFrom((b) => [
       ...[b.turnStarted('Make it blue'), b.edit('e1', '/repo/app/src/a.ts', 3, 1)],

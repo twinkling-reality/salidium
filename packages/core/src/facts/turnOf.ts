@@ -59,6 +59,14 @@ export interface Request {
   turns: Turn[];
 }
 
+/**
+ * Whether nobody asked, said or did anything. Version 0.9.0 stored such a turn where the person ran a
+ * command of their own in Codex.
+ */
+const isEmpty = ({ prompt, added, latest, lastMessage, activityIds, outcome }: Turn) =>
+  outcome === 'completed' &&
+  !(prompt.trim() || added?.length || latest || lastMessage || activityIds.length);
+
 export function requestsOf(
   { turns, activityOrder, activities }: Pick<RunState, 'turns' | 'activityOrder' | 'activities'>,
   { wordless }: Told,
@@ -68,11 +76,13 @@ export function requestsOf(
   if (!turns.length || activityOrder.some((id) => activities[id]?.turnId === undefined))
     out.push({ id: 'start', n: 1, turns: [] });
   // Where nothing else was asked, such a command is all that there is to show.
-  for (const turn of asked.length ? asked : turns) {
+  const shown = asked.length ? asked : turns;
+  for (const turn of shown) {
     const last = out.at(-1);
     const isRequest = turn.prompt.trim() || turn.added?.length || wordless?.has(turn.id);
     if (last?.turns.length && !isRequest) last.turns.push(turn);
-    else out.push({ id: turn.id, n: out.length + 1, turns: [turn] });
+    else if (isRequest || !isEmpty(turn) || turn === shown.at(-1))
+      out.push({ id: turn.id, n: out.length + 1, turns: [turn] });
   }
   return out;
 }
