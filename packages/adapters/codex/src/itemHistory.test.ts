@@ -264,6 +264,20 @@ describe('a history kept as items', () => {
     expect(said(parse(written(begin('t1'), enter, exit, found)))).toEqual([]);
   });
 
+  it('gives each text of an item an event of its own', () => {
+    const both = {
+      ...says('m1', ''),
+      content: ['One.', 'Two.'].map((t) => ({ type: 'Text', text: t })),
+    };
+    const ids = parse(written(begin('t1'), item('t1', both))).flatMap((e) =>
+      e.kind === 'agent.message' ? [[e.id.split('#')[1], e.text]] : [],
+    );
+    expect(ids).toEqual([
+      ['msg:m1', 'One.'],
+      ['msg:m1:1', 'Two.'],
+    ]);
+  });
+
   it('names the words by their items, for lines move when a history is migrated', () => {
     const words = [item('t1', says('m1', 'One.')), item('t1', says('m2', 'Two.'))];
     const ids = (...before: object[]) =>

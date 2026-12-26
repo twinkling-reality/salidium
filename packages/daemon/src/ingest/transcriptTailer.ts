@@ -120,6 +120,7 @@ export class TranscriptTailer {
   /** When other work last had a turn. */
   private heldSince = 0;
   private startedWith: { userHome: string; historyDays: number } | undefined;
+  private isReadingHalfRead = false;
 
   constructor(args: {
     adapters: ProviderAdapter[];
@@ -184,7 +185,20 @@ export class TranscriptTailer {
     await this.processReingestJobs();
     if (!this.stopped && !this.paused) await this.scanRoots(historyDays, true);
     // Mostly sessions that are over, so whatever is new comes first.
-    if (await this.queueHalfRead()) await this.processReingestJobs();
+    await this.readHalfRead();
+  }
+
+  private async readHalfRead(): Promise<void> {
+    if (this.isReadingHalfRead) return;
+    this.isReadingHalfRead = true;
+    try {
+      if (await this.queueHalfRead()) await this.processReingestJobs();
+    } catch (err) {
+      // A full disk, as a rule. All that is new was read before, and the next start tries again.
+      this.log.warn('stored sessions could not be read once more', { err: String(err) });
+    } finally {
+      this.isReadingHalfRead = false;
+    }
   }
 
   /**
@@ -701,7 +715,8 @@ export class TranscriptTailer {
     this.paused = false;
     const started = this.startedWith;
     if (!started) return;
-    void this.scanRoots(started.historyDays, false);
+    // A pause that stood at the start left these out as well.
+    void this.scanRoots(started.historyDays, false).then(() => this.readHalfRead());
     for (const source of this.sources.values()) this.poke(source.path, 0);
   }
 

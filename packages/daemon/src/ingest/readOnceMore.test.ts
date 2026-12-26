@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { codexAdapter } from '@salidium/adapter-codex';
 import type { ProviderAdapter } from '@salidium/adapter-kit';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildSyntheticRollout } from '../../../adapters/codex/src/testing/syntheticRollout.ts';
 import { createLogger } from '../logging/logger.ts';
 import { SessionRegistry } from '../sessions/sessionRegistry.ts';
@@ -180,7 +180,7 @@ describe('a session of the newest Codex that version 0.9.0 read without its word
     expect(read).toEqual([fileOf(LATER), fileOf(THREAD)]);
   });
 
-  it('waits for a start that reads, when Salidium is paused at the first one', async () => {
+  it('waits for the end of the pause, when Salidium is paused at the first start', async () => {
     write('paginated');
     await readByOlder();
     open();
@@ -188,8 +188,47 @@ describe('a session of the newest Codex that version 0.9.0 read without its word
     await tailer.start(home, 30);
     expect(asked()).toEqual([]);
 
+    tailer.resume();
+    await vi.waitFor(() => expect(asked()).toEqual(ASKED));
+    expect(read).toEqual([fileOf(THREAD)]);
+  });
+
+  it('waits for the next start when nothing can be written, and that start is none that failed', async () => {
+    write('paginated');
+    await readByOlder();
+    open();
+    store.enqueueReingest = () => {
+      throw new Error('database or disk is full');
+    };
+    await expect(tailer.start(home, 30)).resolves.toBeUndefined();
+    expect(asked()).toEqual([]);
+
     await restart();
     expect(asked()).toEqual(ASKED);
+  });
+
+  it('leaves a turn for other work also between files that need no second reading', async () => {
+    write('legacy');
+    write('legacy', LATER);
+    await readByOlder();
+    open();
+    let turn = 0;
+    let counting: NodeJS.Immediate | undefined;
+    const next = () => {
+      turn += 1;
+      counting = setImmediate(next);
+    };
+    const turns: number[] = [];
+    const nextReadByOlder = store.nextReadByOlder.bind(store);
+    store.nextReadByOlder = (...args) => {
+      if (!counting) next();
+      turns.push(turn);
+      return nextReadByOlder(...args);
+    };
+    await tailer.start(home, 30);
+    clearImmediate(counting);
+    expect(turns).toHaveLength(3);
+    expect(new Set(turns).size).toBe(3);
   });
 
   it('gets no words from a time in which the person had paused version 0.9.0', async () => {
