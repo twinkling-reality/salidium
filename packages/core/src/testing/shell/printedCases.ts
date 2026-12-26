@@ -7,7 +7,8 @@ import { ONE_OF_THEM, THIS_OR_A_STEP } from './shellTruth.ts';
 /**
  * `none`: the check did not run, had nothing to look at, or was stopped before its end. `unknown`:
  * nobody can tell it from the record, because an everyday run that went the other way leaves the
- * same one: the program is not installed, a file of tests cannot be loaded, a file is an old one.
+ * same one: the program is not installed, a file of tests cannot be loaded, an error comes from
+ * outside of the tests, a file is an old one.
  */
 export type Went = 'pass' | 'fail' | 'none' | 'unknown';
 
@@ -111,6 +112,8 @@ const doubtful = (command: string, good: string, bad: string, endOfBad = 0) =>
 const lines = (...all: string[]) => `${all.join('\n')}\n`;
 /** What `tail` leaves of an output. */
 const last = (count: number, text: string) => lines(...text.split('\n').slice(-count - 1, -1));
+/** What `head -c` leaves of it. */
+const firstBytes = (count: number, text: string) => Buffer.from(text).subarray(0, count).toString();
 
 /** What npm prints before a script begins. */
 const npm = (name: string, runs: string) => lines('', `> shop@1.0.0 ${name}`, `> ${runs}`, '');
@@ -119,13 +122,9 @@ const npm = (name: string, runs: string) => lines('', `> shop@1.0.0 ${name}`, `>
 // with one test for node. One test of src/a.test.ts fails, or src/a.ts holds a `debugger`.
 const HEAD = lines('', ' RUN  v4.1.12 /repo/shop', '');
 const TIMES = lines('   Start at  10:00:00', '   Duration  300ms', '');
-const FILES_PASS = lines(' ✓ src/a.test.ts (2 tests) 2ms', ' ✓ src/b.test.ts (1 test) 2ms', '');
-const FILES_FAIL = lines(
-  ' ❯ src/a.test.ts (2 tests | 1 failed) 2ms',
-  '   × adds two numbers 2ms',
-  '   ✓ adds nothing 2ms',
-  ' ✓ src/b.test.ts (1 test) 2ms',
-);
+// What vitest prints where an agent starts it: no line for a file or a test that passed.
+const FILES_PASS = '\n';
+const FILES_FAIL = lines(' ❯ src/a.test.ts (2 tests | 1 failed) 2ms', '   × adds two numbers 2ms');
 const WHY = lines(
   '',
   '⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯',
@@ -139,9 +138,15 @@ const WHY = lines(
   '- 3',
   '+ -1',
   '',
-  ' ❯ src/a.test.ts:3:52',
+  ' ❯ src/a.test.ts:3:50',
+  "      1| import { expect, it } from 'vitest';",
+  "      2| import { add } from './a.ts';",
+  "      3| it('adds two numbers', () => { expect(add(1, 2)).toBe(3); });",
+  '       |                                                  ^',
+  "      4| it('adds nothing', () => { expect(add(0, 0)).toBe(0); });",
+  '      5|',
   '',
-  '⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯',
+  '⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯',
   '',
 );
 const SUM_PASS = lines(' Test Files  2 passed (2)', '      Tests  3 passed (3)');
@@ -151,6 +156,10 @@ const SUM_FAIL = lines(
 );
 const VITEST_PASS = HEAD + FILES_PASS + SUM_PASS + TIMES;
 const VITEST_FAIL = `${HEAD}${FILES_FAIL}${WHY}\n${SUM_FAIL}${TIMES}`;
+const ONE_FILE_PASSES = VITEST_PASS.replace('2 passed (2)', '1 passed (1)').replace(
+  '3 passed (3)',
+  '1 passed (1)',
+);
 const TEST_PASS = npm('test', 'vitest run') + VITEST_PASS;
 const TEST_FAIL = npm('test', 'vitest run') + VITEST_FAIL;
 
@@ -264,20 +273,21 @@ export const MADE: Cases = {
     failed('cat docs/example.txt; npm test', OLD + TEST_FAIL, 1),
     failed('npm test || cat docs/example.txt', TEST_FAIL + OLD),
     passed(
-      'npm test 2>&1 | tail -3 && git commit -qm "Repair 1 failed test" && git log -1 --oneline',
-      `${OLD}   Duration  1.0s\n1a2b3c4 Repair 1 failed test\n`,
+      'npm test 2>&1 | tail -5 && git commit -qm "Repair 1 failed test" && git log -1 --oneline',
+      `${last(5, TEST_PASS)}1a2b3c4 Repair 1 failed test\n`,
     ),
     passed(
-      'npm test 2>&1 | tail -4; git log --oneline -3',
-      `${OLD}   Duration  1.0s\n1a2b3c4 fix: 2 failed tests in pay\n2b3c4d5 add pay\n3c4d5e6 start\n`,
+      'npm test 2>&1 | tail -5; git log --oneline -3',
+      `${last(5, TEST_PASS)}1a2b3c4 fix: 2 failed tests in pay\n2b3c4d5 add pay\n3c4d5e6 start\n`,
     ),
     passed(
-      'npm test 2>&1 | tail -4; gh pr checks 12',
-      `${OLD}   Duration  1.0s\nbuild\tfail\t1m2s\thttps://x\ntest\tpass\t40s\thttps://x\n`,
+      'npm test 2>&1 | tail -5; gh pr checks 12',
+      `${last(5, TEST_PASS)}build\tfail\t1m2s\thttps://x\ntest\tpass\t40s\thttps://x\n`,
+      1,
     ),
     passed(
-      'npm test 2>&1 | tail -4; echo "FAIL means a test is broken"',
-      `${OLD}   Duration  1.0s\nFAIL means a test is broken\n`,
+      'npm test 2>&1 | tail -5; echo "FAIL means a test is broken"',
+      `${last(5, TEST_PASS)}FAIL means a test is broken\n`,
     ),
     passed(
       'npm run lint; cat TODO.md',
@@ -294,8 +304,6 @@ export const MADE: Cases = {
     seen(
       'npx vitest run',
       'fail',
-      ' ✓ src/b.test.ts (2 tests) 2ms',
-      '',
       ' Test Files  1 failed | 1 passed (2)',
       '      Tests  2 passed (2)',
       '   Duration  300ms',
@@ -319,9 +327,10 @@ export const MADE: Cases = {
     seen(
       'npx vitest run --typecheck',
       'fail',
-      ' Test Files  2 passed (2)',
+      ' Test Files  3 passed (3)',
       '      Tests  12 passed (12)',
-      'Type Errors  2 errors',
+      'Type Errors  no errors',
+      '     Errors  2 errors',
       '   Duration  300ms',
     ),
     seen(
@@ -393,7 +402,7 @@ export const MADE: Cases = {
     ),
     seen(
       'npx playwright test',
-      'fail',
+      'none',
       '  1 interrupted',
       '    [chromium] > pay.spec.ts:3:1 > pays',
       '  2 did not run',
@@ -642,7 +651,7 @@ export const MADE: Cases = {
     failed('npm test >/dev/null 2>&1; echo "code $?" >> log.txt; tail -1 log.txt', 'code 1\n'),
     // Out of time. `timeout` ends with 124 then.
     none('timeout 60 npm test >/dev/null 2>&1; echo "exit=$?"', 'exit=124\n'),
-    none('timeout 60 npm test', `${npm('test', 'vitest run')} ✓ src/b.test.ts (1 test) 3ms\n`, 124),
+    none('timeout 60 npm test', npm('test', 'vitest run') + HEAD, 124),
     // What stands behind && runs only after a pass.
     passed('npm test >/dev/null 2>&1 && git push 2>&1 | tail -1', 'Everything up-to-date\n'),
     passed(
@@ -659,21 +668,27 @@ export const MADE: Cases = {
     ),
     // It goes on until a round has passed.
     passed('until npm test >/dev/null 2>&1; do sleep 1; done; echo ready', 'ready\n'),
-    failed(
+    // It prints the same when the fourth round passes.
+    unknown(
       'n=0; while ! npm test >/dev/null 2>&1 && [ $n -lt 3 ]; do n=$((n+1)); done; echo "tries $n"',
       'tries 3\n',
+    ),
+    ...both(
+      'for n in 1 2 3; do npm test >/dev/null 2>&1 && echo "passed at $n" && break; echo "failed at $n"; done',
+      'failed at 1\npassed at 2\n',
+      'failed at 1\nfailed at 2\nfailed at 3\n',
     ),
   ],
 
   'several checks in one command': [
     of(
       'npx vitest run src/a.test.ts > /dev/null 2>&1; npx vitest run src/b.test.ts',
-      lines(' Test Files  1 passed (1)', '      Tests  1 passed (1)', '   Duration  1.0s'),
+      ONE_FILE_PASSES,
       { 'src/a.test.ts': 'unknown', 'src/b.test.ts': 'pass' },
     ),
     of(
       'npx vitest run src/a.test.ts 2>&1 | grep -c FAIL; npx vitest run src/b.test.ts',
-      lines('1', ' Test Files  1 passed (1)', '      Tests  1 passed (1)', '   Duration  1.0s'),
+      `1\n${ONE_FILE_PASSES}`,
       { 'src/a.test.ts': 'fail', 'src/b.test.ts': 'pass' },
     ),
     of('npm run lint > l.log 2>&1 && npm test > t.log 2>&1 && echo OK || cat l.log t.log', 'OK\n', {
@@ -685,13 +700,13 @@ export const MADE: Cases = {
       test: 'fail',
     }),
     of(
-      'npm run typecheck && echo OK; npm test 2>&1 | tail -4',
-      `${npm('typecheck', 'tsc --noEmit')}OK\n${OLD}   Duration  1.0s\n`,
+      'npm run typecheck && echo OK; npm test 2>&1 | tail -5',
+      `${npm('typecheck', 'tsc --noEmit')}OK\n${last(5, TEST_PASS)}`,
       { typecheck: 'pass', test: 'pass' },
     ),
     of(
-      'npm run typecheck && echo OK; npm test 2>&1 | tail -4',
-      `${npm('typecheck', 'tsc --noEmit')}${TYPE_ERROR}${OLD}   Duration  1.0s\n`,
+      'npm run typecheck && echo OK; npm test 2>&1 | tail -5',
+      `${npm('typecheck', 'tsc --noEmit')}${TYPE_ERROR}${last(5, TEST_PASS)}`,
       { typecheck: 'fail', test: 'pass' },
     ),
     of('go build ./... && go vet ./... && echo ok', 'ok\n', {
@@ -773,11 +788,10 @@ export const RUN: Cases = {
     none('npx tsc -b --clean && echo ok', 'ok\n'),
     none('npx tsc --showConfig', '{\n    "compilerOptions": {\n        "strict": true\n    }\n}\n'),
     none('npx vitest list', LISTED),
-    of(
-      'npx vitest run src/b.test.ts && npx vitest list',
-      `${HEAD} ✓ src/b.test.ts (1 test) 2ms\n\n Test Files  1 passed (1)\n      Tests  1 passed (1)\n${TIMES}${LISTED}`,
-      { 'vitest run': 'pass', 'vitest list': 'none' },
-    ),
+    of('npx vitest run src/b.test.ts && npx vitest list', ONE_FILE_PASSES + LISTED, {
+      'vitest run': 'pass',
+      'vitest list': 'none',
+    }),
     none(
       'git -c user.name=x -c user.email=x@x.invalid commit -qam wip && npx vitest run --changed',
       NO_FILES,
@@ -785,7 +799,7 @@ export const RUN: Cases = {
     none('npx vitest run nothing-here --passWithNoTests', NO_FILES),
     none(
       'npx vitest run -t "no such name"',
-      `${HEAD} ↓ src/a.test.ts (2 tests | 2 skipped)\n ↓ src/b.test.ts (1 test | 1 skipped)\n\n Test Files  2 skipped (2)\n      Tests  3 skipped (3)\n${TIMES}`,
+      `${HEAD}${FILES_PASS} Test Files  2 skipped (2)\n      Tests  3 skipped (3)\n${TIMES}`,
     ),
     none('cd svc && go test -run NONE ./...', 'ok  \tshop/svc\t0.184s [no tests to run]\n'),
     none(
@@ -873,7 +887,8 @@ export const RUN: Cases = {
       `${TEST_PASS}rc 0\n`,
       `${TEST_FAIL}rc 1\n`,
     ),
-    ...both("npm test 2>&1 | awk '/failed/{f=1} {l=$0} END{print l; exit f}'", '\n', '\n', 1),
+    // An error from outside of the tests prints another word than the one that is looked for.
+    ...doubtful("npm test 2>&1 | awk '/failed/{f=1} {l=$0} END{print l; exit f}'", '\n', '\n', 1),
     ...both('test -z "$(npx tsc --noEmit)" && echo types-clean', 'types-clean\n', '', 1),
     ...both('diff <(npx tsc --noEmit) /dev/null && echo same', 'same\n', `1d0\n< ${TYPE_ERROR}`, 1),
     ...both('npx tsc --noEmit | tee /dev/stderr | wc -l', '       0\n', `${TYPE_ERROR}       1\n`),
@@ -928,8 +943,8 @@ export const RUN: Cases = {
     ),
     ...both(
       "npm test 2>&1 | tr -d '\\r' | head -c 300",
-      TEST_PASS.slice(0, -10),
-      TEST_FAIL.slice(0, TEST_FAIL.indexOf('Failed Tests 1') + 20),
+      firstBytes(300, TEST_PASS),
+      firstBytes(300, TEST_FAIL),
     ),
     ...both(
       "npm test 2>&1 | sed 's/1 failed | //'",
@@ -942,7 +957,8 @@ export const RUN: Cases = {
       ['3 passed\n', 'unknown'],
       ['2 passed\n', 'unknown'],
     ),
-    ...both(
+    // The line about errors from outside of the tests is left out.
+    ...doubtful(
       'npm test 2>&1 | grep -E "passed" | cut -d"|" -f2',
       SUM_PASS,
       ' 1 passed (2)\n 2 passed (3)\n',
@@ -970,10 +986,7 @@ export const RUN: Cases = {
       'npm test -- --bail=1 --silent 2>&1 | head -40',
       npm('test', 'vitest run --bail=1 --silent') + VITEST_PASS,
       npm('test', 'vitest run --bail=1 --silent') +
-        VITEST_FAIL.replace('✓ adds nothing 2ms', '· adds nothing').replace(
-          '| 2 passed (3)',
-          '| 1 passed (3)',
-        ),
+        VITEST_FAIL.replace('| 2 passed (3)', '| 1 passed (3)'),
     ),
     ...each(
       'npm run ci 2>&1 | tail -6',
@@ -1001,7 +1014,8 @@ export const RUN: Cases = {
       '{\n  "passed": 3,\n  "failed": 0\n}\n',
       '{\n  "passed": 2,\n  "failed": 1\n}\n',
     ),
-    ...both('npx vitest run --reporter=json; ls src', json(true) + NAMES, json(false) + NAMES),
+    // Beside an error from outside of the tests it still says `"success":true`.
+    ...doubtful('npx vitest run --reporter=json; ls src', json(true) + NAMES, json(false) + NAMES),
     ...both(
       'npx vitest run --reporter=dot; git status --short',
       `${HEAD}···\n\n${SUM_PASS}${TIMES} M src/a.ts\n`,
@@ -1045,7 +1059,8 @@ export const RUN: Cases = {
     passed('npm test --if-present --workspaces', API_TEST + nodeTest('✔')),
     passed('npm exec --workspace=api -- node --test', nodeTest('✔')),
     ...both('cd "$(git rev-parse --show-toplevel)" && npm test', TEST_PASS, TEST_FAIL, 1),
-    failed(
+    // It did not like its words and looked at no file.
+    none(
       'npx tsc --noEmit src/b.ts',
       "error TS5112: tsconfig.json is present but will not be loaded if files are specified on commandline. Use '--ignoreConfig' to skip this error.\n",
       1,
@@ -1058,7 +1073,7 @@ export const RUN: Cases = {
       '',
       'first failure: src/a.test.ts\n',
     ),
-    ...both(
+    ...doubtful(
       "ls src/*.test.ts | while read t; do npx vitest run $t 2>&1 | grep -E 'Tests '; done",
       '      Tests  2 passed (2)\n      Tests  1 passed (1)\n',
       '⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯\n      Tests  1 failed | 1 passed (2)\n      Tests  1 passed (1)\n',
