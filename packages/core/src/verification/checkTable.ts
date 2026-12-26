@@ -177,6 +177,8 @@ const CHECKS_NOTHING: Readonly<Record<string, RegExp>> = {
   go: / -c(?=\s|$)/,
   // It calls all that it would make new, and makes nothing.
   make: / (?:-t|--touch)(?=\s|$)/,
+  // The shell only looks for errors in how the script is written.
+  script: /^(?:\S*\/)?(?:ba|z|da|k)?sh (?:-\S+ )*-[a-z]*n[a-z]*(?=\s)/,
   // A dry run.
   gradle: / -m(?=\s|$)/,
   mix: / --only none(?=\s|$)/,

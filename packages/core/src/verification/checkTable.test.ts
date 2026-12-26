@@ -140,6 +140,7 @@ describe('a script of the project that is named after a check', () => {
     'sh scripts/test.sh',
     'tests/run.sh',
     'bash ./tests/run_all.sh -v',
+    'bash --norc -e tests/run.sh -n',
     './scripts/run-tests.sh',
     'python3 tools/check_links.py out',
   ])('%s', (command) => {
@@ -174,6 +175,9 @@ describe('a program of the table that checks nothing this time', () => {
     'pytest --collect-only',
     'make -n test',
     'make -t test',
+    // The shell reads the script and runs none of it.
+    'bash -n scripts/check.sh',
+    'sh --posix -vn tests/run.sh',
     // It never comes to a result.
     'npx vitest --watch',
     'npm run test:watch',
@@ -316,6 +320,7 @@ const DIFFER: Array<[reason: string, command: string, today: string[], now: stri
     'gradle test -m',
     'mix test --only none',
     'swift test list',
+    'bash -n scripts/check.sh',
   ].map((command): (typeof DIFFER)[number] => [
     'it checks nothing',
     command,
