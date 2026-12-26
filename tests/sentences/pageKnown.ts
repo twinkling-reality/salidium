@@ -7,7 +7,6 @@ import {
   keep,
   make,
   pop,
-  print,
   push,
   remove,
   restore,
@@ -271,14 +270,11 @@ export const KNOWN = {
       run('test', 'hung'),
     ),
     'does not say that the numbers may not be the last ones': inCodex(run('test', 'hung')),
-    // The change of the other session stands in the list of a command, and counts beside the own one.
+    // Git brought the file back in between, and no record tells of that.
     'counts a line again each time that it changed': listed(
-      edit('ship'),
-      turn,
-      run('test', 'pass', { during: 'pay', whose: 'theirs' }),
-      edit('ship'),
-      turn,
-      edit('pay'),
+      remove('pay'),
+      stash('pay'),
+      remove('pay'),
     ),
     // A commit has it already, so Git found nothing to put back.
     'says that a file may have been put back, and nothing did that': session(
@@ -317,20 +313,6 @@ export const KNOWN = {
     'sends to the list of files for lines that are not recorded': session(
       edit('pay'),
       remove('pay'),
-    ),
-    'counts a change of another session': listed(
-      run('test', 'pass', { during: 'pay', whose: 'theirs' }),
-      turn,
-      edit('pay'),
-    ),
-    'counts more changes than there were': listed(
-      edit('pay'),
-      run('test', 'pass', { during: 'pay', whose: 'theirs' }),
-    ),
-    // No record tells of an edit while a command of several steps runs.
-    'counts fewer files than were changed': session(
-      edit('ship'),
-      together(run('part', 'fail', { during: 'cart' }), print),
     ),
     'does not say that a command may have changed more files': session(
       edit('pay'),
@@ -439,12 +421,6 @@ export const KNOWN = {
       make('fresh'),
       commit('all'),
       goTo('before'),
-    ),
-    // No record tells of what the agent wrote while a command of several steps ran.
-    'calls a file deleted that is there: its change was taken back': session(
-      edit('cart'),
-      remove('cart'),
-      together(run('part', 'pass', { during: 'cart' }), print),
     ),
     'quotes a line as the old one that a command had changed before': session(
       script('test'),

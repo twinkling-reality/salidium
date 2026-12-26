@@ -73,14 +73,21 @@ const TOLD_ALONE = 5;
 
 /**
  * Files that a command is recorded to have changed, and that another session in the same folder may
- * have changed in that time. What the session changed at another time as well is its own.
+ * have changed in that time. One that the session changed before is as it left it then.
  */
 export function markShared(state: RunState, callId: string, paths: readonly string[]): void {
+  const call = ownEntry(state.activities, callId);
+  if (call) call.besides = [...new Set([...(call.besides ?? []), ...paths])];
   let marked = false;
   for (const path of paths) {
     const file = ownEntry(state.files, knownName(state, path));
-    if (file?.lastCallId !== callId || file.changeCount !== 1 || file.shared) continue;
-    Object.assign(file, { inferred: true, shared: true });
+    if (file?.lastCallId !== callId || file.shared) continue;
+    const { before } = file;
+    if (before?.path === file.path) {
+      setEntry(state.files, before.path, before);
+      noteLeft(state, before);
+    } else if (file.changeCount === 1) Object.assign(file, { inferred: true, shared: true });
+    else continue;
     marked = true;
   }
   if (!marked) return;
@@ -1055,6 +1062,11 @@ function movesBack(
   return true;
 }
 
+/** A copy that stays as it is when the file changes. */
+function asItIs({ before: _, ...file }: FileState): FileState {
+  return { ...file, kinds: [...file.kinds], turnIds: [...file.turnIds] };
+}
+
 /** Gives the number of files that Git or the agent may have changed, and that nobody can tell. */
 function applyRecorded(
   state: RunState,
@@ -1113,7 +1125,9 @@ function applyRecorded(
     const place =
       write?.place ?? (others ? undefined : (asLateAs(lastStep, named, path) ?? ofCheck(path)));
     const printed = isOutput(path);
+    const before = !write && known && asItIs(known);
     applyFileChange(state, a, change, e, alone ? log : quiet, turn, { place, printed });
+    if (before && known.lastCallId === a.callId) known.before = before;
     if (others && !known) {
       const file = ownEntry(state.files, path);
       if (file) Object.assign(file, { inferred: true, shared: true });

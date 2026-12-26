@@ -848,6 +848,8 @@ export interface Work extends History {
   named: FileState[];
   /** These changed while another command or session worked here too. */
   shared: FileState[];
+  /** Changed files at a later command that lists them, of which another session may be the cause. */
+  sharedAgain: FileState[];
   /** The paths of all that this session changed, or of which that is not sure. */
   own: Set<string>;
   /** Outside of the folder of these files, as in `Files`. */
@@ -860,7 +862,7 @@ export interface Work extends History {
   >;
   /** Of these commands no word names a file that they may have changed, moved or brought back. */
   silent: Array<Work['unread'][number] & { path: string }>;
-  /** By the path of a file: the commands that name it and may have changed it. */
+  /** By the path of a file: the commands that name or list it, and of which nobody knows more. */
   naming: Map<string, string[]>;
   fates: Fates;
 }
@@ -1035,14 +1037,26 @@ export function workOf(state: RunState, told: Told & Paused): Work {
     return file.made && gone && !file.inferred && groupOf(state, before) !== 'scratch';
   };
   const naming = new Map<string, string[]>();
-  // Where the program lists what its commands change, one that names a file and does not list it is no
-  // doubt.
-  for (const { path, callId } of state.listsChanges ? [] : unread) {
-    if (path === undefined || !isNamed(callId, path)) continue;
+  const names = (callId: string, path: string) => {
     const by = naming.get(pathIn(state, path)) ?? [];
     naming.set(pathIn(state, path), by);
     by.push(callId);
-  }
+  };
+  const mine = new Map(sure.map((file) => [pathIn(state, file.path), file]));
+  const sharedAgain = new Map<string, FileState>();
+  for (const { callId, besides = [], endedAt, seqCompleted } of Object.values(state.activities))
+    for (const path of besides) {
+      names(callId, path);
+      const file = mine.get(pathIn(state, path));
+      if (!file || !endedAt || endedAt < file.lastChangedAt) continue;
+      const { lastChangePlace: _, ...rest } = file;
+      const last = { lastCallId: callId, lastChangedAt: endedAt, lastChangeSeq: seqCompleted ?? 0 };
+      sharedAgain.set(file.path, { ...rest, ...last });
+    }
+  // Where the program lists what its commands change, one that names a file and does not list it is no
+  // doubt.
+  for (const { path, callId } of state.listsChanges ? [] : unread)
+    if (path !== undefined && isNamed(callId, path)) names(callId, path);
   return {
     sure: sure.map(counted),
     passing: all.filter((file) => isInside(file) && isPassing(file)).map(counted),
@@ -1050,6 +1064,7 @@ export function workOf(state: RunState, told: Told & Paused): Work {
     perhaps,
     named: state.listsChanges ? [] : perhaps,
     shared: kept.filter((file) => file.shared),
+    sharedAgain: [...sharedAgain.values()],
     beyond: beyondOf(
       all.filter((file) => !isInside(file)),
       scratch,
@@ -1241,8 +1256,11 @@ function cameAfter(
     ],
     size.list,
   );
+  const isShown = new Set(later.map(({ path }) => path));
   const shared = most(
-    work.shared.filter((file) => !beganAfter(is, file)),
+    [...work.shared, ...work.sharedAgain].filter(
+      (file) => !beganAfter(is, file) && !isShown.has(file.path),
+    ),
     size.list,
   );
   // Code first, because a text says nothing against the run. Then in their order again.

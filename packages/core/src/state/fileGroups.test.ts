@@ -209,6 +209,21 @@ describe('a file whose place or owner changes later', () => {
     expect(after).toEqual(['1 file changed since the last passing check', before[1]]);
   });
 
+  it('takes a file that this session changed before as it was then', () => {
+    const LIST = 'src/list.ts';
+    const { before, after, state } = afterTheEnd('Done.', LIST, TESTS, theirs);
+    expect(before).toEqual(['1 file changed since the last passing check']);
+    expect(after).toEqual([]);
+    expect(state.files).toEqual(read([LIST, TESTS]).state.files);
+    expect(state.verifications.map((run) => run.stale === true)).toEqual([false]);
+  });
+
+  it('leaves it alone when this session changed it again', () => {
+    const { before, after, state } = afterTheEnd('Done.', TESTS, theirs, 'src/list.ts');
+    expect(after).toEqual(before);
+    expect(state.files[`${ROOT}/src/list.ts`]).toMatchObject({ changeCount: 2, lastCallId: 'c2' });
+  });
+
   it('leaves a check outdated when no other file has a record', () => {
     // What is not sure to be of this session counts alone, and not beside a recorded file.
     const stale = (...steps: Step[]) =>

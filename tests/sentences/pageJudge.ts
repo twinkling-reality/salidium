@@ -725,9 +725,15 @@ function rangeOf({ truth, page }: Seen, sum: FileSum) {
     const left = truth.steps[last ?? -1]?.after.files;
     return was.has(path) && !is.has(path) && !!left && !left.has(path);
   });
+  /** Each command that changed it put it back itself, and what differs is of another session. */
+  const isByOthers = (path: string) =>
+    truth.written.get(path)?.every((one) => {
+      const { before, after } = truth.steps[one.step] as Played;
+      return !isIn(one) || before.files.get(path) === after.files.get(path);
+    });
   /** The request, or the session, left it as it was, and no commit says otherwise. */
   const isAsBefore = (path: string) =>
-    was.get(path) === is.get(path) &&
+    (was.get(path) === is.get(path) || isByOthers(path)) &&
     !truth.commits.some(
       ({ step, commit: { files, parent } }) =>
         isIn({ step }) && files.get(path) !== parent?.files.get(path),
@@ -836,6 +842,15 @@ const numbersOf = (path: string, was: Files, is: Files): Lines => {
 };
 
 /**
+ * The steps of which a record shows that this session changed a file. The list of a command can name
+ * what another session changed meanwhile.
+ */
+export const recordedIn = (truth: PageTruth, path: string, isIn: IsIn = () => true): number[] =>
+  [...new Set(truth.recorded.get(path))].filter(
+    (step) => isIn({ step }) && truth.written.get(path)?.some((one) => one.step === step),
+  );
+
+/**
  * How often these files were changed: at least as often as a record shows. `lasting`: those of them
  * that a sum cannot leave out.
  */
@@ -848,9 +863,7 @@ export function changesOf(
 ): Verdict[] {
   const paths = below.map(wholePath);
   const all = paths.flatMap((path) => truth.written.get(path)?.filter(isIn) ?? []);
-  const inRecord = lasting.flatMap((path) => [
-    ...new Set(truth.recorded.get(wholePath(path))?.filter((step) => isIn({ step }))),
-  ]);
+  const inRecord = lasting.flatMap((path) => recordedIn(truth, wholePath(path), isIn));
   return [
     wrongUnless(n <= all.length, 'counts more changes than there were'),
     wrongUnless(n >= inRecord.length, 'counts fewer changes than are recorded'),
@@ -867,7 +880,7 @@ export function linesOf(
   const { truth, page, say } = seen;
   const isFile = 'path' in of;
   const range = rangeOf(seen, isFile ? page.files.sum : of);
-  const { isAll, isIn, known, hasTheirs, isOver, was, is } = range;
+  const { isAll, isIn, known, named, hasTheirs, isOver, was, is } = range;
   const listed = page.files.list.map(({ path }) => wholePath(path));
   const paths = isFile ? [wholePath(of.path)] : isAll ? listed : known;
   // Beside the name of a file, or behind a sum, stands over how many changes the lines are added up.
@@ -875,7 +888,7 @@ export function linesOf(
   const n = over || number(beside);
   const isAdded = n > 0;
   const addedUp = (path: string) =>
-    [...new Set(truth.recorded.get(path)?.filter((step) => isIn({ step })))]
+    recordedIn(truth, path, isIn)
       .map((step) => {
         const { before, after } = truth.steps[step] as Played;
         return numbersOf(path, before.files, after.files);
@@ -904,9 +917,7 @@ export function linesOf(
   const shown = paths.filter((path) => listed.includes(path));
   // A request that made a file and deleted it leaves nothing of it.
   const lasting = shown.filter((path) => was.has(path) || is.has(path));
-  const withLines = paths.flatMap((path) => [
-    ...new Set(truth.recorded.get(path)?.filter((step) => isIn({ step }))),
-  ]);
+  const withLines = paths.flatMap((path) => recordedIn(truth, path, isIn));
   const isTwice = paths.some((path) => {
     const all = truth.recorded.get(path) ?? [];
     return all.length > new Set(all).size;
@@ -926,7 +937,8 @@ export function linesOf(
   );
   if (isRight(paths))
     return [
-      ...(over ? changesOf(seen, over, paths, isIn, lasting) : []),
+      // The words of a command can say for sure that it deleted a file, and then that counts too.
+      ...(over ? changesOf(seen, over, [...new Set([...paths, ...named])], isIn, lasting) : []),
       wrongUnless(
         isLeast || isTwice || (n <= withLines.length && !(isAdded && isMissing)),
         'does not say that the lines of a change are missing in the number',

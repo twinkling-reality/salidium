@@ -49,6 +49,32 @@ describe('a command that waits for the permission', () => {
   });
 });
 
+describe('a file that another session may have changed while a command ran', () => {
+  const during = run('test', 'pass', { during: 'pay', whose: 'theirs' });
+  const doubt =
+    'Changed later, while another command or session was also at work. Which of them changed it is not recorded.';
+
+  it('has the changes of this session, and maybe more', () => {
+    const own = '1 file at least +1 −1 lines in 1 change';
+    expect(counted(listed(edit('pay'), during))).toEqual([own, own]);
+    expect(counted(listed(edit('pay'), turn, during))).toEqual([
+      ...[own, '1 file +1 −1 lines', 'possibly 1 file'],
+    ]);
+    expect(counted(listed(during, turn, edit('pay')))).toEqual([
+      ...[own, 'possibly 1 file', '1 file +1 −1 lines'],
+    ]);
+  });
+
+  it('stands below the run that it came after', () => {
+    expect(said(listed(during), 'shared')).toContain(doubt);
+    expect(said(listed(edit('pay'), during), 'after', 'shared')).toEqual([doubt]);
+    // What this session changed after it says more.
+    expect(said(listed(during, edit('pay')), 'after', 'shared')).toEqual([
+      'Changed after this run',
+    ]);
+  });
+});
+
 /** The files and lines of the session, and then those of each request. */
 const counted = (of: Session) => {
   const { seen, faults } = judged(of);

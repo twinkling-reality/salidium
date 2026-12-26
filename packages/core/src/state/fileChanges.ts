@@ -299,6 +299,7 @@ export function applyFileChange(
     setEntry(state.files, change.path, file);
     state.counters.filesChanged += 1;
   }
+  delete file.before;
   countChange(file, turn);
   file.linesAdded += change.linesAdded;
   file.linesRemoved += change.linesRemoved;

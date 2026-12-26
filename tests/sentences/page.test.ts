@@ -127,6 +127,10 @@ const RARE: readonly Session[] = [
   session(run('test', 'hung')),
   session(together(sed('pay'), run('build', 'fail'))),
   { ...session(run('test', 'pass', { during: 'pay', whose: 'theirs' })), lists: true },
+  {
+    ...session(run('types'), edit('cart'), run('test', 'pass', { during: 'pay', whose: 'theirs' })),
+    lists: true,
+  },
   { ...session(script('fresh')), lists: true },
   session(copy('copy'), run('test', 'pass', { in: 'copy' }), run('types', 'pass', { in: 'copy' })),
   session(run('part'), run('script')),

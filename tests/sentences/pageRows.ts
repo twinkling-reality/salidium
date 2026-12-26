@@ -52,6 +52,7 @@ import {
   number,
   patternOf,
   playedAt,
+  recordedIn,
   resultOf,
   runsWith,
   type Said,
@@ -71,7 +72,7 @@ import {
   wrongUnless,
 } from './pageJudge.ts';
 import { NOT_KNOWN, type Ran, shortName } from './pageTruth.ts';
-import { planned, stepOf } from './record.ts';
+import { meanwhile, planned, stepOf } from './record.ts';
 import { CHECKS, CWD, FILES, output, PLACES, SERVER, type Step } from './session.ts';
 
 /*
@@ -1547,8 +1548,7 @@ export const ROWS: Rows = {
         const early = files.filter((one) => !seen.say.late(one)).map(({ path }) => wholePath(path));
         return seen.page.facts.runs.flatMap((run) => {
           const { step = Number.POSITIVE_INFINITY } = seen.truth.ran(run) ?? {};
-          const isLater = (path: string) =>
-            !!seen.truth.recorded.get(path)?.some((one) => one > step);
+          const isLater = (path: string) => recordedIn(seen.truth, path).some((one) => one > step);
           return [
             falseGoodUnless(
               !early.some(isLater),
@@ -1643,11 +1643,9 @@ export const ROWS: Rows = {
         const { truth } = seen;
         const isTool = (step: string) => ['edit', 'make', 'undo'].includes(step);
         const steps = truth.steps.reduce(
-          (sum, { step, done }) => {
-            const isStep = done.command !== undefined || isTool(step.do);
-            return (
-              sum + Number(isStep) + Number(step.do === 'check' && !!step.during && !step.whose)
-            );
+          (sum, one) => {
+            const isStep = one.done.command !== undefined || isTool(one.step.do);
+            return sum + Number(isStep) + Number(meanwhile(one)?.isTheirs === false);
           },
           Number(['asks', 'waiting', 'left'].includes(truth.session.end)),
         );

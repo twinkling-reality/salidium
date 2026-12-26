@@ -68,6 +68,7 @@ export function historyOf(state: RunState): History {
   for (const id of state.activityOrder) {
     const call = state.activities[id];
     for (const change of call ? changesOf(call) : []) {
+      if (call?.besides?.includes(change.path)) continue;
       const path = pathIn(state, change.path);
       const old = change.movedFrom && pathIn(state, change.movedFrom);
       const list = changes.get(path) ?? changes.get(old ?? path) ?? [];
@@ -88,31 +89,37 @@ export function historyOf(state: RunState): History {
 /**
  * The list of a command says how its files differ between its start and its end. What a tool of the
  * agent changed meanwhile stands there a second time, and only the rest is the work of the command.
+ * When other commands ran beside it, what it does not name counts for one of them, without lines.
  */
 function eachOnce(state: RunState, list: Listed[]): Listed[] {
   const all = list.map((one) => {
     const { result, startedAt = '', endedAt = '' } = state.activities[one.callId] ?? {};
-    return { one, isListed: result?.kind === 'command', from: startedAt, to: endedAt };
+    const changed = result?.kind === 'command' ? result.changed : undefined;
+    return { one, isListed: !!changed, isShared: changed?.shared, from: startedAt, to: endedAt };
   });
-  if (all.every(({ isListed }) => isListed) || !all.some(({ isListed }) => isListed)) return list;
+  const isPlain = all.every(({ isListed }) => isListed) || !all.some(({ isListed }) => isListed);
+  if (isPlain && !all.some(({ isShared }) => isShared)) return list;
   const inTime = all.toSorted((a, b) =>
     a.to === b.to ? Number(a.isListed) - Number(b.isListed) : a.to < b.to ? -1 : 1,
   );
   const again = new Map<Listed, Listed | undefined>();
-  for (const [at, { one, isListed, from }] of inTime.entries()) {
+  for (const [at, { one, isListed, isShared, from }] of inTime.entries()) {
     if (!isListed) continue;
     const { callId, change } = one;
+    const isNamed = isNamedBy(state, callId, change.path);
+    const isOthers = isShared && !isNamed;
     let { linesAdded, linesRemoved } = change;
     let isTwice = false;
     for (let n = at - 1; (inTime[n]?.to ?? '') > from; n -= 1) {
       const other = inTime[n];
-      if (!other || other.isListed) continue;
+      if (!other || (other.isListed && !isOthers)) continue;
       isTwice = true;
       linesAdded = Math.max(0, linesAdded - other.one.change.linesAdded);
       linesRemoved = Math.max(0, linesRemoved - other.one.change.linesRemoved);
     }
-    if (!isTwice) continue;
-    const isMore = linesAdded + linesRemoved > 0 || isNamedBy(state, callId, change.path);
+    if (!isTwice && !isOthers) continue;
+    if (isOthers) [linesAdded, linesRemoved] = [0, 0];
+    const isMore = linesAdded + linesRemoved > 0 || isNamed || !isTwice;
     const rest = { ...change, linesAdded, linesRemoved, linesUnknown: true as const };
     again.set(one, isMore ? { ...one, change: rest } : undefined);
   }
@@ -178,9 +185,11 @@ export function asRecorded(
   if (!isAgain) return counted;
   const ends = [...calls].flatMap((callId) => state.activities[callId] ?? []);
   const by = ends.reduce((a, b) => ((a.endedAt ?? '') > (b.endedAt ?? '') ? a : b));
-  const { lastChangePlace: _, ...rest } = counted;
+  const { lastChangePlace: _, lastHunks, ...rest } = counted;
   return {
     ...rest,
+    // Those of another session are not the lines of this change.
+    ...(lastHunks && !last.besides ? { lastHunks } : {}),
     lastCallId: by.callId,
     lastChangedAt: by.endedAt ?? file.lastChangedAt,
     lastChangeSeq: by.seqCompleted ?? file.lastChangeSeq,

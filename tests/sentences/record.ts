@@ -85,6 +85,24 @@ function gitOperation({ command = '', text }: Played['done']): CommandResult['gi
   return { ...commit, ...(push ? { push } : {}) };
 }
 
+/** What was changed while a check ran, alone in its command or beside other steps. */
+export function meanwhile({ step, done, before, after }: Played) {
+  const parts: readonly Part[] = step.do === 'together' ? step.steps : [step as Part];
+  const at = parts.findIndex((part) => part.do === 'check' && !!part.during);
+  const check = parts[at];
+  if (check?.do !== 'check' || !check.during) return undefined;
+  const [was, is] = [done.along?.[at - 1] ?? before, done.along?.[at] ?? after];
+  const path = FILES[check.during];
+  return {
+    changed: changes(was.files, is.files).filter((one) => one.path === path),
+    isTheirs: !!check.whose,
+    /** Another step of the command names that file too. */
+    isNamed: parts.some(
+      (part) => part.do !== 'check' && 'file' in part && part.file === check.during,
+    ),
+  };
+}
+
 export function record(session: Session): Recorded {
   const { provider, ...tools } = PROGRAMS[session.program];
   const isClaude = session.program === 'claude-code';
@@ -286,6 +304,7 @@ export function record(session: Session): Recorded {
     const from = clock + 1;
     const own = events.length;
     const changed = changes(before.files, after.files);
+    const beside = meanwhile(one);
     switch (step.do) {
       case 'theirs':
         byOther(changed);
@@ -313,11 +332,8 @@ export function record(session: Session): Recorded {
         else if (done.command === undefined) for (const change of changed) edit(call, change);
         else {
           called(call, done.command);
-          if (step.do === 'check' && step.whose) byOther(changed);
-          else if (step.do === 'check' && step.during) {
-            const path = FILES[step.during];
-            for (const change of changed) if (change.path === path) edit(`${call}d`, change);
-          }
+          if (beside?.isTheirs) byOther(beside.changed);
+          else for (const change of beside?.changed ?? []) edit(`${call}d`, change);
           if (step.do === 'serve') push(...wentOn(call));
           else if (step.do === 'check' && !isFinished(step.end)) push(...unfinished(call, step, i));
           else push(ended(call, one));
@@ -330,13 +346,13 @@ export function record(session: Session): Recorded {
       push(b.subagentEnded(helper, 'Helped.'));
     }
     // The daemon compares the lists of commands with what other sessions changed in that time.
-    if (step.do === 'check' && step.whose && listed(one))
+    if (beside?.isTheirs && !beside.isNamed && listed(one))
       push(
         b.raw({
           id: `shared:${call}`,
           kind: 'file.located',
           files: [],
-          shared: { callId: call, paths: changed.map(({ path }) => path) },
+          shared: { callId: call, paths: beside.changed.map(({ path }) => path) },
         }),
       );
     if (isClaude && after.branch !== branch) {

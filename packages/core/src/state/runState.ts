@@ -206,6 +206,8 @@ export interface Activity {
   maybeRefused?: true;
   /** As on its event: a hook kept it from beginning. */
   byHook?: true;
+  /** Of the files in its list those that another session may have changed, so nobody counts them. */
+  besides?: string[];
   /** What it committed and pushed stands in `git`, or some of that only in `git.unsure`. */
   gitWork?: 'read' | 'unsure';
   exit?: ExitStatus;
@@ -258,6 +260,11 @@ export interface FileState {
   meant?: true;
   /** And that was its first change here, so it was there before: no temporary file of this work. */
   wasThere?: true;
+  /**
+   * As it was before its last change, when that is one that only the list of a command tells. It may
+   * turn out to be the work of another session.
+   */
+  before?: FileState;
 }
 
 /** A command that writes, but whose words do not say which files. */

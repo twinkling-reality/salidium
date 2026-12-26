@@ -262,7 +262,6 @@ function changedIn(state: RunState, request: Request, work: Work): FileSum {
   // What came before all turns stands in none of them.
   const isTold = (file: FileState) =>
     isOwn(file.lastCallId) ||
-    naming.get(pathIn(state, file.path))?.some(isOwn) ||
     file.turnIds.some((id) => own.has(id)) ||
     (!file.turnIds.length && own.has(NO_TURN));
   const guesses = [...named, ...shared].filter(isTold);
@@ -272,8 +271,9 @@ function changedIn(state: RunState, request: Request, work: Work): FileSum {
     const takers = fates.takers(file);
     const its = takers.filter(isOwn);
     if (mine.length + its.length === 0 && (all.length > 0 || !isTold(file))) {
-      // Only the words of its commands name this file.
-      if (isTold(file) && !state.listsChanges) guesses.push(file);
+      // What its commands name or list may still be the work of somebody else, or as it was.
+      const isGuess = naming.get(pathIn(state, file.path))?.some(isOwn);
+      if (isGuess || (isTold(file) && !state.listsChanges)) guesses.push(file);
       return [];
     }
     const { made, gone, back } = fates.within(file, isOwn);
