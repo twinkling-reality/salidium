@@ -1,6 +1,5 @@
 import { commandWrites } from '../shell/commandWrites.ts';
 import type { Activity, FileState, RunState, UnreadChange } from '../state/runState.ts';
-import { detectGitWork } from '../verification/classifyCommand.ts';
 import { isWithinFolder, resolveFolder } from '../verification/folders.ts';
 import { folderOf, has, isPath, LONGEST, namesIn, reachOf, STAGED } from './gitWords.ts';
 import { isBefore, type Staging, stagingIn, type TellsOf } from './staged.ts';
@@ -131,21 +130,9 @@ function stepsAt(command: string, all: readonly number[], from: string): GitStep
 /** What Git prints when it left all files as they were. */
 const NOTHING = /^(?:No local changes to save|Updated 0 paths |error: pathspec )/m;
 
-/** The line in which Git names the commit that it made. A later step can fail behind it. */
-const COMMITTED = /\[[^\]]*\s[0-9a-f]{7,40}\]/;
-const NOTHING_COMMITTED = /nothing (?:added )?to commit|no changes added to commit/i;
-
-/**
- * Whether a command committed something. The state has only the commits that stand at the end: there
- * one that was amended has the place of the later command.
- */
-function hasCommitted({ input, result, reading, isError }: Activity): boolean {
-  if (input.kind !== 'command' || result?.kind !== 'command') return false;
-  if (result.gitOperation) return result.gitOperation.commit !== undefined;
-  if (!(reading?.git ?? detectGitWork(input.command)).commit) return false;
-  const { outputExcerpt } = result;
-  return COMMITTED.test(outputExcerpt) || !(isError || NOTHING_COMMITTED.test(outputExcerpt));
-}
+/** Whether a command committed something, also when that commit was amended since. */
+const hasCommitted = ({ git }: RunState, { callId }: Activity): boolean =>
+  (git.made ?? git.commits).some((one) => one.callId === callId);
 
 const LAST = /^(?:HEAD|@)$/;
 
@@ -202,7 +189,7 @@ export function putBack(
 
   const commits = steps.length
     ? Object.values(state.activities)
-        .filter(hasCommitted)
+        .filter((call) => hasCommitted(state, call))
         .map(({ seqCompleted = 0, endedAt = '' }) => ({ seq: seqCompleted, at: endedAt }))
     : [];
   const back = new Map<string, PutBack>();
