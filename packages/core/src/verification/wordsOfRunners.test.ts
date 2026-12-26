@@ -36,6 +36,9 @@ const LIMITS: ReadonlyArray<readonly [runner: string, passed: string, line: stri
 const FAILURES: ReadonlyArray<readonly [runner: string, passed: string, line: string]> = [
   ['vitest', VITEST, '     Errors  1 error'],
   ['vitest', VITEST, 'Type Errors  2 failed'],
+  ['vitest', VITEST, '⎯⎯⎯⎯⎯⎯ Unhandled Error ⎯⎯⎯⎯⎯⎯⎯'],
+  ['vitest', VITEST, '⎯⎯⎯⎯⎯⎯⎯ Startup Error ⎯⎯⎯⎯⎯⎯⎯⎯'],
+  ['jest', JEST, 'Error: Jest: Got error running globalTeardown - /repo/shop/end.js, reason: x'],
   [
     'playwright',
     '  12 passed (3.1s)\n',

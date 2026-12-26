@@ -509,6 +509,7 @@ function byItsResult(
     (!summary.addsUp && !printed.sure.has(index));
   if (isPart) return row('unknown', 'part-hidden');
   if (printed.goesOn.has(index)) return row('unknown', 'script-goes-on');
+  if (printed.broken.has(index)) return row('unknown', 'exit-hidden', ...hiddenBy(open.why));
   return row('pass', 'exit-hidden', ...hiddenBy(open.why));
 }
 

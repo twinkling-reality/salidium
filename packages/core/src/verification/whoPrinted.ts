@@ -494,24 +494,21 @@ const BREAKS: readonly RegExp[] = [
   /\bno tests? (?:files? )?(?:found|ran|to run)\b|\bnothing to test\b/i,
   /\b(?:command not found|not found: |cannot find|can't (?:find|open|resolve)|could not (?:find|resolve|load|read|open|determine)|failed to (?:load|start|resolve|parse|run)|no such file or directory|permission denied|is not recognized|module_not_found|ERR_[A-Z_]{3,})\b/i,
   /\bnpm (?:ERR!|error)|ELIFECYCLE|\bexited with (?:code|status)\b|\bexit code:? [1-9]/,
+  // Node begins so where nobody caught an error.
+  /^(?:file:\/\/|node:|\/)\S*:\d+$/,
 ];
 /** The name of a test may hold any word. */
 const NAMES_A_TEST =
   /^\s*(?:[✔✓√✖✗×○↓◯⎯▶•]|ok\b|not ok\b|PASS\b|FAIL\b|# Subtest|test \S+ \.\.\. |\w+ \([\w.]+\) \.\.\. |(?=\S+ )\S*?::\S)/;
 /** They complain of something else. */
 const NOT_OF_A_RUNNER =
-  /^(?:ls|cat|cp|mv|rm|rmdir|mkdir|touch|ln|chmod|[efu]?grep|rg|jq|diff|cmp|find|sed|g?awk|wc|head|tail|sort|stat|file|curl|kill|pkill|lsof|du|tar|unzip)(?::| \()/;
+  /^(?:ls|cat|cp|mv|rm|rmdir|mkdir|touch|ln|chmod|[efu]?grep|rg|jq|diff|cmp|find|sed|g?awk|wc|head|tail|sort|stat|file(?!:\/\/)|curl|kill|pkill|lsof|du|tar|unzip)(?::| \()/;
+
+const isTrouble = (line: string) =>
+  BREAKS.some((form) => form.test(line)) && !NAMES_A_TEST.test(line) && !NOT_OF_A_RUNNER.test(line);
 
 /** Whether a text says that a program broke. */
-export const saysItBroke = (text: string): boolean =>
-  text
-    .split('\n')
-    .some(
-      (line) =>
-        BREAKS.some((form) => form.test(line)) &&
-        !NAMES_A_TEST.test(line) &&
-        !NOT_OF_A_RUNNER.test(line),
-    );
+export const saysItBroke = (text: string): boolean => text.split('\n').some(isTrouble);
 
 /** Words of a failure. */
 const FAILS =
@@ -526,7 +523,8 @@ export const hasFailures = (text: string): boolean =>
 const CLOSES: readonly RegExp[] = [
   // Nothing, or a rule of a table.
   /^[\s%=|-]*$/,
-  /^(?:ℹ|#) /,
+  // A heading in a text begins with `#` too.
+  /^ℹ |^# (?:tests|suites|pass|fail|cancelled|skipped|todo|duration_ms|start of|end of) /,
   /^\s*(?:Start at|Duration|Time:|Snapshots?\b|Tests?\b|Test (?:Suites|Files)|Ran all test suites|Ran \d+ tests?|OK\b|All tests passed|Done in|Finished|Doc-tests|running \d+ tests?|test result: ok|Slowest|To open last HTML report|Serving HTML report)/,
   /^\s*(?:ok|\?|PASS)\s/,
   /^\s*[✔✓√○↓] /,
@@ -538,12 +536,25 @@ const CLOSES: readonly RegExp[] = [
   /^\s*(?:Tasks|Cached|Packages):|^\s*g?make(?:\[\d+\])?: (?:Entering|Leaving|Nothing)|report (?:is )?(?:written|generated)/i,
 ];
 
+const closes = (line: string) => CLOSES.some((form) => form.test(line));
+
+/**
+ * The lines in which a program broke directly below a result, behind nothing but what a runner prints
+ * there. It was the run itself then: it ends with an error, and its result looks good.
+ */
+export function breaksBelow(text: string, isResult: (part: string) => boolean): number[] {
+  const lines = text.split('\n');
+  return lines.flatMap((line, at) => {
+    if (!isTrouble(line)) return [];
+    let from = at;
+    while (from > 0 && closes(lines[from - 1] ?? '')) from -= 1;
+    return isResult(lines.slice(Math.max(from - 1, 0), at).join('\n')) ? [at] : [];
+  });
+}
+
 /**
  * Whether nothing below the last result of a script says that a later part of it failed. `others`:
  * other steps may have printed there too, so a line that no runner prints says nothing.
  */
 export const endsWell = (text: string, others: boolean): boolean =>
-  !hasFailures(text) &&
-  (others
-    ? !saysItBroke(text)
-    : text.split('\n').every((line) => CLOSES.some((form) => form.test(line))));
+  !hasFailures(text) && (others ? !saysItBroke(text) : text.split('\n').every(closes));

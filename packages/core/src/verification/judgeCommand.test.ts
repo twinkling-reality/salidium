@@ -1408,6 +1408,55 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ],
   ],
   [
+    'G: a run that broke behind its result ended with an error, although the result is good',
+    [
+      'npx vitest run; git status --short',
+      0,
+      { output: `${vitest(3)}\n⎯⎯⎯⎯ Unhandled Error ⎯⎯⎯⎯\nError: the dashboard does not answer\n` },
+      'vitest run: fail 3/0',
+    ],
+    // Its own words say it, or any that stand directly below what the runner prints at its end.
+    [
+      'npx jest; git status --short',
+      0,
+      { output: `${jest(3)}Ran all test suites.\nError: the database is still open\n` },
+      'jest: unknown (exit-hidden) 3/0',
+    ],
+    [
+      'npx vitest run; git status --short',
+      0,
+      { output: `${vitest(3)}\nfile:///repo/shop/vitest.config.js:4\n  throw new Error('late')\n` },
+      'vitest run: unknown (exit-hidden) 3/0',
+    ],
+    ['pytest -q', 0, { output: '3 passed in 0.31s\nFatal: nothing' }, 'pytest -q: pass 3/0'],
+    // What the next step shows may hold any words.
+    [
+      'npx vitest run; cat notes.md',
+      0,
+      { output: `${vitest(3)}# Notes\nerror: it was down\n` },
+      'vitest run: pass 3/0',
+    ],
+    [
+      'pytest -q a; pytest -q b; git status --short',
+      0,
+      { output: '3 passed in 0.31s\nFatal Python error: Segmentation fault\n4 passed in 0.3s\n' },
+      'pytest -q a: unknown (exit-hidden) 3/0',
+      'pytest -q b: pass 4/0',
+    ],
+    [
+      'cat last-run.log; pytest -q; git status --short',
+      0,
+      { output: '4 passed in 0.3s\n3 passed in 0.31s\nFatal Python error: Segmentation fault\n' },
+      'pytest -q: unknown (exit-hidden) 3/0',
+    ],
+    [
+      'pytest -q; cat last-run.log',
+      0,
+      { output: '3 passed in 0.31s\nFatal Python error: Segmentation fault\n4 passed in 0.3s\n' },
+      'pytest -q: unknown (exit-hidden) 3/0',
+    ],
+  ],
+  [
     'no end was seen',
     ['npx vitest run', undefined, { running: true }, 'vitest run: unknown (still-running)'],
     ['npx vitest run', undefined, { background: true }, 'vitest run: unknown (background)'],

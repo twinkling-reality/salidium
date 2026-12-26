@@ -25,7 +25,14 @@ import {
 } from './recordedLines.ts';
 import { type ScriptText, scriptTextOf } from './scriptText.ts';
 import { saysItFailed } from './signsOfFailure.ts';
-import { ALWAYS_SAYS, endsWell, hasFailures, saysItBroke, showsEnd } from './whoPrinted.ts';
+import {
+  ALWAYS_SAYS,
+  breaksBelow,
+  endsWell,
+  hasFailures,
+  saysItBroke,
+  showsEnd,
+} from './whoPrinted.ts';
 import { cutsAway, linesLeft, mayHideLimit, missedCoverage, saysAbove } from './wordsOfRunners.ts';
 
 /*
@@ -52,6 +59,8 @@ export interface Printed {
   unowned: Array<{ checks: number[]; scripts?: readonly number[] }>;
   /** Scripts that printed something behind their last result which is no end of a runner. */
   goesOn: Set<number>;
+  /** Checks below whose result stand the words of a program that broke. */
+  broken: Set<number>;
   /** Scripts of which their package manager, or make, says that one failed. */
   managed: number[];
   /** Checks whose failure the output tells in words that are no result, if it is theirs. */
@@ -100,6 +109,7 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
     shared: [],
     unowned: [],
     goesOn: new Set(),
+    broken: new Set(),
     managed: [],
     worded: new Set(),
     sure: new Set(),
@@ -525,6 +535,8 @@ function readPiece(
         return check && (isDirect(check) || linesLeft(check.through) <= below.split('\n').length);
       }) &&
       summariesOf(runner, below).length >= mine.length);
+  /** How many results stand above those of these checks. */
+  let above = 0;
   if (others && summaries.length > 0) {
     const mine = byOrder(summaries, group.length, byRunner.size === 1, others);
     const read = { checks, can, group, text, summaries };
@@ -532,6 +544,7 @@ function readPiece(
       leaveOpen(out, checks, group, summaries, mine, text, others, around);
       return;
     }
+    above = summaries.indexOf(mine[0] as RunnerSummary);
     summaries = [...mine];
   }
   for (const index of group) {
@@ -555,6 +568,12 @@ function readPiece(
     (summaries.length === group.length &&
       byRunner.size === 1 &&
       group.every((index) => !checks[index]?.again && can[index]?.why !== 'background'));
+  const resultsAbove = (part: string) => [...summariesIn(part).values()].flat().length - above;
+  for (const at of breaksBelow(text, hasResult)) {
+    const place = resultsAbove(text.split('\n').slice(0, at).join('\n')) - 1;
+    const its = isEach && group.length > 1 ? group.slice(place, place + 1) : group;
+    if (place >= 0 && place < summaries.length) for (const index of its) out.broken.add(index);
+  }
   const limits = checks[only]?.method === 'test' ? missedCoverage(text) : [];
   // What a check behind a pipe prints as an error comes out before its results.
   const isInOrder = group.length === 1 || group.every((index) => checks[index]?.shown === 'all');
@@ -589,7 +608,7 @@ function readPiece(
     const isBad = (outcome === 'fail' && !byWords) || (stopped && can[index]?.fail);
     if (isBad) out.said.set(index, { end: 'bad' });
     const saysAll = check?.shown === 'all' && below === text && limits.length === 0;
-    if (outcome === 'pass' && isWhole && saysAll && isDirect(check))
+    if (outcome === 'pass' && isWhole && saysAll && isDirect(check) && !out.broken.has(index))
       out.said.set(index, { end: 'ok' });
   }
   // A limit for the coverage that was missed belongs to the run printed before it, or after it.

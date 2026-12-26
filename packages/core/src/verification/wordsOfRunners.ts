@@ -69,7 +69,9 @@ export const missedCoverage = (output: string): number[] =>
 /** Lines by which a run says that it failed although its tests passed. */
 const FAILED_ANYWAY: Readonly<Record<string, RegExp>> = {
   cargo: /^error: (?:(?:doc)?test failed|\d+ targets? failed|could not compile |aborting due to )/m,
-  vitest: /^\s*(?:Errors\s+[1-9]\d* errors?|Type Errors\s+[1-9]\d* (?:failed|errors?))\s*$/m,
+  vitest:
+    /^\s*(?:Errors\s+[1-9]\d* errors?|Type Errors\s+[1-9]\d* (?:failed|errors?))\s*$|^⎯+ (?:Unhandled|Startup) (?:Error|Rejection) ⎯+\s*$/m,
+  jest: /\bJest: Got error running global(?:Setup|Teardown)\b/,
   playwright: /^\s+[1-9]\d* errors? (?:was|were) not a part of any test/m,
   dotnet:
     /: error (?:[A-Z]+\d+ ?)?: |^\s*Build FAILED\.|^Test Run (?:Failed|Aborted)\.|^The active test run was aborted\./m,
