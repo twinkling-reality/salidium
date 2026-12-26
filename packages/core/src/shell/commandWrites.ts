@@ -558,8 +558,10 @@ const SHOWS: Readonly<Record<string, Shows['how']>> = {
   ...{ merge: 'merged', pull: 'merged', 'cherry-pick': 'merged', revert: 'merged' },
   ...{ checkout: 'switched', switch: 'switched', reset: 'switched' },
   // Behind what it takes out of a stash Git prints the status.
-  ...{ status: 'now', stash: 'now' },
+  ...{ status: 'now', 'stash pop': 'now', 'stash apply': 'now', 'stash branch': 'now' },
 };
+/** With these every other step of Git lists files in the same words. */
+const COMPARES = /^--(?:name-status|summary)$/;
 
 /** A word that can write, or a redirection to a file. Most commands of an agent only look. */
 const MAY_WRITE =
@@ -622,12 +624,16 @@ export function commandWrites(
 
 const canBeJudged = ({ steps, names }: Reading) => steps.length <= MAX_STEPS && names <= MAX_NAMES;
 
-/** All steps of a command, for a question that its files do not raise. */
-export function stepsOf(command: string, from?: string): CommandStep[] | undefined {
+/** All steps of a command and what they show, for a question that its files do not raise. */
+export function stepsOf(
+  command: string,
+  from?: string,
+): Pick<CommandWrites, 'steps' | 'shows'> | undefined {
   if (command.length > MAX_COMMAND) return undefined;
   const reader = new Reading(from || undefined, new Map());
   reader.read(command, 0, from || undefined, 0);
-  return canBeJudged(reader) ? reader.steps : undefined;
+  const { steps, shows } = reader;
+  return canBeJudged(reader) ? { steps, shows } : undefined;
 }
 
 /** Steps that did not lead to the folder they name, for sure or perhaps. */
@@ -894,12 +900,13 @@ class Reading {
   /** Notes what this step can make again. Of a long command the last steps count. */
   #makes(one: Omit<MakesAgain, 'place' | 'needs' | 'within'>, within?: string[]): void {
     const place = this.#place;
+    const { tool = this.#noted.program } = one;
     const isSame = (known: MakesAgain) =>
-      known.place === place && known.by === one.by && known.tool === one.tool && !known.within;
+      known.place === place && known.by === one.by && known.tool === tool && !known.within;
     if (this.makes.some(isSame)) return;
     if (this.makes.length >= MAX_MAKES) this.makes.shift();
     const needs = this.#needs === undefined ? {} : { needs: this.#needs };
-    this.makes.push({ ...one, ...(within?.length ? { within } : {}), place, ...needs });
+    this.makes.push({ ...one, tool, ...(within?.length ? { within } : {}), place, ...needs });
   }
 
   /** Without the names of files it is about all, and one that is not known is not told. */
@@ -1121,10 +1128,16 @@ class Reading {
       case 'read':
         for (const arg of plainArgs) this.#variables.set(plain(arg.text), undefined);
         return;
+      case 'cat':
+      case 'head':
+      case 'wc':
+        return void this.#reads(withoutValues(args, '-n -c'));
+      case 'ls':
+        return void this.#lists(plainArgs, options);
       case 'tail':
         if (options.some((option) => /^-\w*[fF]|^--follow/.test(option)))
           this.#noted.program = 'tail -f';
-        return;
+        return void this.#reads(withoutValues(args, '-n -c'));
       case 'tee':
         return void this.#targets(plainArgs, 'update', 'tee');
       case 'touch':
@@ -1148,7 +1161,6 @@ class Reading {
         return void (this.#maybe || this.#leaves('folder', withoutValues(args, '-m')));
       case 'sed':
       case 'gsed': {
-        if (!options.some((option) => /^-[a-zA-Z]*i|^--in-place/.test(option))) return;
         const bare = withoutValues(args, '-e -f -l --expression --file').filter(
           (arg) => arg.text !== '',
         );
@@ -1156,6 +1168,8 @@ class Reading {
           /^-[a-zA-Z]*[ef]$|^--(?:expression|file)/.test(option),
         );
         const names = given ? bare : bare.slice(1);
+        if (!options.some((option) => /^-[a-zA-Z]*i|^--in-place/.test(option)))
+          return void this.#reads(names);
         return void this.#targets(names, 'update', 'sed -i', { edits: true });
       }
       case 'perl':
@@ -1498,12 +1512,11 @@ class Reading {
     this.#noted.program = `git ${sub}`;
     const rest = args.slice(i + 1);
     const names = rest.filter((arg) => !/^-./.test(arg.text));
-    const how = Object.hasOwn(SHOWS, sub) ? SHOWS[sub] : undefined;
-    if (how && folder && this.shows.length < MAX_MAKES) {
-      const isWhole = how !== 'now' || rest.some(({ text }) => text.startsWith('--porcelain'));
-      const place = this.#place;
-      this.shows.push({ how, folder, ...(isWhole ? {} : { fromHere: true as const }), place });
-    }
+    const verb = sub === 'stash' ? `${sub} ${names[0]?.text ?? 'push'}` : sub;
+    const lists = rest.some(({ text }) => COMPARES.test(text)) ? 'compared' : undefined;
+    const how = Object.hasOwn(SHOWS, verb) ? SHOWS[verb] : lists;
+    const isWhole = how !== 'now' || rest.some(({ text }) => text.startsWith('--porcelain'));
+    if (how && folder) this.#shows({ how, folder, ...(isWhole ? {} : { fromHere: true }) });
     const here = this.#here;
     this.#here = folder;
     this.#gitStep(sub, rest, names, body);
@@ -1626,6 +1639,25 @@ class Reading {
         if (has(/^--abort$/)) this.#makes({ by: 'other' });
         else if (!has(/^--quit$/)) this.#lost(what, false, sub === 'revert' ? 'other' : 'newer');
     }
+  }
+
+  #shows(one: Omit<Shows, 'place'>): void {
+    if (this.shows.length < MAX_MAKES) this.shows.push({ ...one, place: this.#place });
+  }
+
+  #reads(names: readonly Word[]): void {
+    // Whether a step of an inner script passed is not known.
+    const files = this.#outer ? undefined : this.#places(names);
+    if (files?.length) this.#shows({ how: 'read', folder: this.#here ?? '', files });
+  }
+
+  /** Of several names `ls` tells each folder under a line of its own. */
+  #lists(names: readonly Word[], options: readonly string[]): void {
+    const [name, another] = names.map(({ text }) => plain(text));
+    if (another !== undefined || (name && looksLikeFile(name))) return void this.#reads(names);
+    const folder = this.#folder(name ?? '.');
+    const isDeep = options.some((option) => /^-[a-zA-Z]*R|^--recursive$/.test(option));
+    if (folder && !isDeep) this.#shows({ how: 'listed', folder });
   }
 
   /** The files and folders of these words, or nothing when one of them is not known. */

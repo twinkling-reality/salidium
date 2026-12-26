@@ -1097,3 +1097,134 @@ describe('a file that was moved and not committed', () => {
     expect(WAYS.map(log)).toEqual(WAYS.map(() => ['May have changed total.ts with a command']));
   });
 });
+
+describe('what the steps of a command print', () => {
+  const GONE = `D\t${TOTAL}\n`;
+  const DROPPED = ` delete mode 100644 ${TOTAL}\n`;
+  const DROP = `${REMOVE} && git commit -qam x`;
+  const NO_REMOTE = 'There is no tracking information for the current branch.\nPlease specify';
+
+  it.each<Step[]>([
+    [REMOVE, ['git diff --name-status && git checkout .', `${GONE}Updated 1 path from the index`]],
+    [REMOVE, ['git diff --name-status HEAD; git reset --hard', `${GONE}HEAD is now at 1a2b3c4 x`]],
+    [REMOVE, ['git stash; git stash show --name-status; git checkout main', GONE]],
+    [
+      DROP,
+      ['git log --name-status -1 && git reset --hard HEAD~1', `${GONE}HEAD is now at 1a2b3c4`],
+    ],
+    [
+      DROP,
+      ['git show --summary && git revert --no-edit HEAD', `${DROPPED}[main 1a2b3c4] Revert "x"`],
+    ],
+    [REMOVE, 'npm run codegen', [`${COMMIT}; git -C ../lib commit -am y`, DROPPED]],
+  ])('is no proof when it can be a list of what was, or of another project: %#', (...steps) => {
+    inEachWay([PAY, ...steps], [`${TOTAL} open`]);
+  });
+
+  it.each<Step[]>([
+    [DROP, ['git reset --hard HEAD~1 && git pull', NO_REMOTE, 1]],
+    [DROP, ['git reset --hard HEAD~1; git pull', NO_REMOTE, 1]],
+    [DROP, ['git pull; git reset --hard HEAD~1', NO_REMOTE]],
+    [DROP, ['git checkout next && git pull', `Switched to branch 'next'\n${NO_REMOTE}`, 1]],
+    [DROP, ['git revert --no-edit HEAD; git pull', `[main 1a2b3c4] Revert "x"\n${NO_REMOTE}`, 1]],
+    [REMOVE, ['bash scripts/restore.sh; git pull', NO_REMOTE, 1]],
+    [REMOVE, ['bash scripts/restore.sh; npm run lint', 'npm error Missing script: "lint"', 1]],
+    [
+      REMOVE,
+      ['bash scripts/restore.sh; npx x', 'npm error could not determine executable to run', 1],
+    ],
+    // Two can say so, and one of them may have worked.
+    [
+      REMOVE,
+      [
+        'git merge next; git pull',
+        'error: Your local changes to the following files would be overwritten by merge:\n\tsrc/b.ts',
+        1,
+      ],
+    ],
+    // They had begun.
+    [REMOVE, ['git pull && pnpm install', 'Updating 1a2b3c4..5d6e7f8\nAlready up to date', 0]],
+    [
+      REMOVE,
+      [
+        'git cherry-pick 1a2b3c4 5d6e7f8',
+        '[main 9a9b9c9] One\nerror: your local changes would be overwritten by cherry-pick.',
+        1,
+      ],
+    ],
+  ])('says of no other step that it did nothing: %#', (...steps) => {
+    inEachWay([PAY, ...steps], [`${TOTAL} open`]);
+  });
+
+  it.each<[run: string, prints: string]>([
+    ['git commit -am x; git pull', `[main 1a2b3c4] x\n${NO_REMOTE}`],
+    ['git pull', 'fatal: Need to specify how to reconcile divergent branches.'],
+    ['tar xzf old.tgz', "tar: Error opening archive: Failed to open 'old.tgz'"],
+    ['unzip old.zip; ls', 'unzip:  cannot find or open old.zip, old.zip.zip or old.zip.ZIP.'],
+    ['make codegen', "make: *** No rule to make target `codegen'.  Stop."],
+    ['npx tsx scripts/seed.ts', 'npm error could not determine executable to run'],
+    ['python3 seed.py', "/usr/bin/python3: can't open file '/work/shop/seed.py': [Errno 2] No"],
+    [
+      'node scripts/prepare.mjs',
+      "Error: Cannot find module '/work/shop/scripts/prepare.mjs'\n  code: 'MODULE_NOT_FOUND',\n  requireStack: []\n}",
+    ],
+  ])('says that a step never began: %s', (run, prints) => {
+    inEachWay([PAY, REMOVE, [run, prints, 1]], [`${TOTAL} gone`]);
+  });
+
+  it('is the status only behind what came out of a stash', () => {
+    const run = 'git stash && git checkout next && npm test; git checkout main && git stash pop';
+    const prints = `Switched to branch 'next'\n${PASS}On branch main\n\tdeleted:    ${TOTAL}\n`;
+    inEachWay([PAY, REMOVE, [run, prints]], [`${TOTAL} gone`]);
+  });
+});
+
+describe('a file that a later step shows where it was', () => {
+  const FAILED: Step = [
+    `mv ${TOTAL} src/bill/total.ts`,
+    `mv: rename ${TOTAL} to src/bill/total.ts: No such file or directory`,
+    1,
+  ];
+  const SHOWS: Step[] = [
+    ['git status --short', ` M ${TOTAL}`],
+    ['git status --porcelain', `A  ${TOTAL}`],
+    ['git status', `Changes not staged for commit:\n\tmodified:   ${TOTAL}\n`],
+    ['git status', `Untracked files:\n\t${TOTAL}\n`],
+    ['git switch next', `M\t${TOTAL}\nSwitched to branch 'next'`],
+    `cat ${TOTAL}`,
+    `cd src && head -n 20 pay/total.ts | grep x`,
+    `sed -n '1,20p' ${TOTAL}`,
+    ['ls src/pay', 'tax.ts\ntotal.ts'],
+    ['ls -la src/pay/ | head', 'total 8\n-rw-r--r--  1 dev  staff  42 Dec 21 09:00 total.ts'],
+  ];
+
+  it.each(SHOWS)('is there, whatever came before it: %s', (shows) => {
+    for (const doubt of [FAILED, `${REMOVE} 2>/dev/null; ls docs`])
+      inEachWay([PAY, doubt, shows], [`${TOTAL} there`]);
+    for (const later of ['npm run codegen', 'bash scripts/lint.sh'])
+      inEachWay([PAY, REMOVE, later, shows], [`${TOTAL} there`]);
+  });
+
+  it('is there behind a removal in the same command, and not before it', () => {
+    const quiet = `${REMOVE} 2>/dev/null`;
+    inEachWay([PAY, [`${quiet}; ls src/pay`, 'total.ts']], [`${TOTAL} there`]);
+    inEachWay([PAY, [`ls src/pay; ${quiet}; true`, 'total.ts']], [`${TOTAL} open`]);
+    inEachWay([PAY, `cat ${TOTAL} && ${REMOVE}`], [`${TOTAL} gone`]);
+  });
+
+  it.each<Step>([
+    [`cat ${TOTAL}`, `cat: ${TOTAL}: No such file or directory`, 1],
+    `cat ${TOTAL} 2>/dev/null; ls docs`,
+    ['ls src/pay', 'tax.ts'],
+    ['ls src/bill', 'total.ts'],
+    // Another step may have printed the name.
+    ['ls src/pay; cat list.txt', 'total.ts'],
+    ['git status --short', `?? src/pay/`],
+    ['git diff --name-status', `M\t${TOTAL}`],
+    ['cd ../lib && git status --short', ` M ${TOTAL}`],
+    ['bash -c "cat src/pay/total.ts; ls"', 'src'],
+  ])('is not shown by this: %s', (shows) => {
+    inEachWay([PAY, FAILED, shows], [`${TOTAL} open`]);
+    inEachWay([PAY, REMOVE, shows], [`${TOTAL} gone`]);
+  });
+});
