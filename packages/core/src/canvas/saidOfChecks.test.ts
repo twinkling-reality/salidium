@@ -108,7 +108,7 @@ describe('what the page says of the checks of a session', () => {
       [A, run('npx vitest run | tail -1')],
       [
         'npx vitest run: no result recorded',
-        'The exit code of this check is not recorded, and its output shows no result.',
+        'The exit code of this check is not recorded, and Salidium found no result in its output.',
       ],
     ],
     ['no command', [A], ['No commands are recorded.']],

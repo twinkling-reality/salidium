@@ -39,7 +39,7 @@ describe('what came after the runs', () => {
       'npx vitest run src/a.test.ts, 10:30: 32 passed',
       'Changed after this run: src/cart.ts',
       'npm test, 10:30: no result recorded',
-      'The exit code of this check is not recorded, and its output shows no result.',
+      'The exit code of this check is not recorded, and Salidium found no result in its output.',
       'These 2 passed runs may have covered only a part of the tests.',
       'Executed after these 3 runs and may have modified files: bin/parcel.js',
     ]);

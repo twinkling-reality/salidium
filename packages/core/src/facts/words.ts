@@ -638,7 +638,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       case 'no-end':
         return 'No end of this command is recorded.';
       case 'exit-hidden':
-        return 'The exit code of this check is not recorded, and its output shows no result.';
+        return 'The exit code of this check is not recorded, and Salidium found no result in its output.';
       case 'part-hidden':
         return 'The recorded output is incomplete. It does not show whether this check passed.';
       case 'result-shared':
