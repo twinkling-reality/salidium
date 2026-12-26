@@ -7,6 +7,7 @@ import {
   keep,
   make,
   pop,
+  print,
   push,
   remove,
   restore,
@@ -459,6 +460,12 @@ export const KNOWN = {
       make('fresh'),
       commit('all'),
       goTo('before'),
+    ),
+    // No record tells of what the agent wrote while a command of several steps ran.
+    'calls a file deleted that is there: its change was taken back': session(
+      edit('cart'),
+      remove('cart'),
+      together(run('part', 'pass', { during: 'cart' }), print),
     ),
     'quotes a line as the old one that a command had changed before': session(
       script('test'),

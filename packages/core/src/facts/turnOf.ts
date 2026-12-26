@@ -1,10 +1,12 @@
 import type { FileSum, Heard, PageCommit, PageTurn, Said } from '@salidium/protocol';
 import { isSameAccount } from '../state/accounts.ts';
 import { unnumbered } from '../state/changeLog.ts';
+import { AGAIN } from '../state/filesBack.ts';
 import { ownEntry } from '../state/keyedRecord.ts';
 import type { Activity, FileState, RunState, Turn } from '../state/runState.ts';
 import { isElsewhere } from '../verification/folders.ts';
 import { type Paused, pausedAfter } from './pauses.ts';
+import type { PutBack } from './putBack.ts';
 import { lessOf, most, type room } from './size.ts';
 import {
   type Around as AroundRuns,
@@ -249,6 +251,23 @@ function brokenOff(
   return { end: isOver ? { how: 'silent' } : endOf(last), ...(words ? { spoke: words } : {}) };
 }
 
+/** The step of these turns that may have brought back a file that the step `wentBy` removed. */
+function mayBeBack(
+  { activities, unreadChanges = [] }: RunState,
+  file: string,
+  wentBy: string,
+  own: ReadonlySet<string>,
+): string | undefined {
+  const since = activities[wentBy]?.seqCompleted ?? 0;
+  return unreadChanges.find(
+    ({ what, path, seq, callId }) =>
+      what === AGAIN &&
+      path === file &&
+      seq >= since &&
+      own.has(activities[callId]?.turnId ?? NO_TURN),
+  )?.callId;
+}
+
 /** What one request changed. In files that others changed too, the lines of its own steps count. */
 function changedIn(state: RunState, request: Request, work: Work): FileSum {
   const { sure, named, shared, changes, back: later } = work;
@@ -282,12 +301,19 @@ function changedIn(state: RunState, request: Request, work: Work): FileSum {
       list.reduce((sum, one) => sum + one[of], 0);
     const [added, removed] = [total('linesAdded'), total('linesRemoved')];
     const made = file.made === true && own.has(turnsOf(file)[0] ?? NO_TURN);
+    const last = mine.at(-1);
+    const wentBy = last?.change.change === 'delete' ? last.callId : undefined;
+    // Of a file that a later request changed again the state still has the note.
+    const step = wentBy && mayBeBack(state, file.path, wentBy, own);
+    const again: PutBack | undefined = step
+      ? { step, ...(made ? { lost: true } : { gone: true }) }
+      : undefined;
     const isFloor = !list.length || list.some((one) => one.linesUnknown || one.linesRemovedUnknown);
     return {
       made,
-      back,
+      back: back ?? again,
       changes: timesChanged(mine),
-      gone: list.at(-1)?.change === 'delete' || (wasGone && lastOf(file).some((id) => own.has(id))),
+      gone: wentBy ? !again?.lost : wasGone && lastOf(file).some((id) => own.has(id)),
       ...(made && !isFloor
         ? { added: Math.max(0, added - removed), removed: 0 }
         : { added, removed }),
