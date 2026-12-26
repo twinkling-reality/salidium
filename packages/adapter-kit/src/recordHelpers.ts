@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto';
+import { createRedactor } from '@salidium/core';
 import {
   CanonicalTimestampSchema,
   type Hunk,
@@ -250,11 +251,13 @@ function checklistStatus(marker: string | undefined): PlanItem['status'] {
 
 /**
  * The id of an item that the provider gives none, so that the same words are the same item however
- * the list is ordered. It is a digest: an id is stored and shown as it is, never redacted, and must
- * not hold what the text beside it had removed.
+ * the list is ordered. An id is stored as it is, never redacted. So it is a digest of the words as
+ * they are stored: one of the words before that would let a guess of a hidden password be tried.
+ * Two texts that differ only in what is hidden have one id, and whoever makes a list counts them.
  */
 export function textId(prefix: string, text: string): string {
-  const words = text.toLowerCase().replace(/\s+/g, ' ').trim();
+  const stored = createRedactor().redact(text).text;
+  const words = stored.toLowerCase().replace(/\s+/g, ' ').trim();
   return `${prefix}:${createHash('sha256').update(words).digest('hex').slice(0, 16)}`;
 }
 
@@ -351,7 +354,7 @@ export function parseMarkdownPlan(
     const cleaned = rawText.replace(/\s+/g, ' ').trim();
     if (!cleaned) return undefined;
     const text = excerpt(cleaned, 400, 0).text;
-    const baseKey = textId(idPrefix, cleaned);
+    const baseKey = textId(idPrefix, text);
     const n = seenKeys.get(baseKey) ?? 0;
     seenKeys.set(baseKey, n + 1);
     return {

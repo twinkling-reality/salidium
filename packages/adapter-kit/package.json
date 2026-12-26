@@ -23,6 +23,7 @@
     "test": "vitest run --root ../.."
   },
   "dependencies": {
-    "@salidium/protocol": "workspace:*"
+    "@salidium/protocol": "workspace:*",
+    "@salidium/core": "workspace:*"
   }
 }

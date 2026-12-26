@@ -449,6 +449,17 @@ export function parseFailure(text: string): {
   return { errorExcerpt: ex.text, cause, exit, interrupted };
 }
 
+/**
+ * The id of a step without one. Two steps whose words are the same as they are stored would be one
+ * step on the page, so their order tells them apart. It says nothing about what is hidden in them.
+ */
+function stepId(text: string, isTaken: (id: string) => boolean): string {
+  const first = textId('task', text);
+  let id = first;
+  for (let n = 1; isTaken(id); n += 1) id = `${first}#${n}`;
+  return id;
+}
+
 /** Plan/task tools → plan items (mode replace/merge). */
 export function mapPlanUpdate(
   toolName: string,
@@ -508,7 +519,7 @@ export function mapPlanUpdate(
         mode: 'merge',
         items: [
           {
-            id: id || textId('task', text),
+            id: id || stepId(text, (known) => knownTaskStatus?.(known) !== undefined),
             text,
             status: status ?? 'pending',
             // It was made. A hook can tell that after what became of it.
@@ -569,7 +580,7 @@ export function parseTaskSnapshotItems(rawTasks: unknown[]): PlanItem[] {
     if (!id && !text) continue;
     const activeForm = asString(t.activeForm);
     items.push({
-      id: id || textId('task', text),
+      id: id || stepId(text, (known) => items.some((item) => item.id === known)),
       text,
       status: normalizeStatus(asString(t.status)),
       ...(activeForm ? { activeForm } : {}),

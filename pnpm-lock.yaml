@@ -44,6 +44,9 @@ importers:
 
   packages/adapter-kit:
     dependencies:
+      '@salidium/core':
+        specifier: workspace:*
+        version: link:../core
       '@salidium/protocol':
         specifier: workspace:*
         version: link:../protocol

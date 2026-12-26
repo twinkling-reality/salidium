@@ -2,6 +2,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { claudeCodeAdapter } from '@salidium/adapter-claude-code';
 import {
   applyEvent,
   createInitialState,
@@ -307,6 +308,48 @@ describe('cleaning stored history with the current redaction rules', () => {
     const snapshot = registry.snapshot(IDS[0] ?? '');
     expect(snapshot?.changes.length).toBeGreaterThan(0);
     expect(JSON.stringify(snapshot)).not.toContain(TOKEN);
+    registry.close();
+    store.close();
+  });
+
+  it('goes on with a list of steps that 0.9.0 stored', async () => {
+    const store = new SqliteStore(oldStore(newHome(), ['claude-code:a']));
+    const cleaning = clean(store);
+    cleaning.start();
+    await cleaning.settled();
+    const registry = new SessionRegistry(store);
+    const updated = (status: string, second: number) =>
+      registry.ingest(
+        'claude-code:a',
+        claudeCodeAdapter.parseHookPayload(
+          {
+            hook_event_name: 'PostToolUse',
+            session_id: 'a',
+            cwd: '/repo',
+            tool_name: 'TodoWrite',
+            tool_use_id: `todo-${second}`,
+            tool_input: {
+              todos: [
+                { content: `Rotate ${TOKEN}`, status },
+                { content: 'Deploy', status: 'pending' },
+              ],
+            },
+            tool_response: {},
+          },
+          { receivedAt: new Date(Date.UTC(2026, 7, 18, 0, 2, second)).toISOString() },
+        ),
+      );
+    const items = () =>
+      (registry.snapshot('claude-code:a')?.state as RunState | undefined)?.plan.items ?? [];
+    expect(items().map(({ text }) => text)).toEqual(['Rotate [GH_TOKEN#1]']);
+    updated('in_progress', 1);
+    const [first] = items();
+    updated('completed', 2);
+    expect(items().map(({ text, status }) => `${text}: ${status}`)).toEqual([
+      expect.stringMatching(/^Rotate \S*\[VAULT_TOKEN#\d+\]: completed$/),
+      'Deploy: pending',
+    ]);
+    expect(items()[0]?.id).toBe(first?.id);
     registry.close();
     store.close();
   });
