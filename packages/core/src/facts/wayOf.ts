@@ -15,7 +15,7 @@ import type { Activity, RunState, SubagentState } from '../state/runState.ts';
 import { keptReport } from '../state/subagentRounds.ts';
 import { compareRuns } from '../verification/judgeRuns.ts';
 import { cut, inOneLine } from './answerText.ts';
-import { onlyCalled } from './background.ts';
+import { onlyCalled, wasLeft } from './background.ts';
 import { lostSight, type Paused } from './pauses.ts';
 import { endsOf, most } from './size.ts';
 import { allRuns, byTime, type Checked, commandOf, isRefused, pathIn, shortRun } from './today.ts';
@@ -150,7 +150,11 @@ function stepOf(call: Activity, seen: Seen, longest?: number): WayStep {
     ...('path' in input && input.path ? { path: pathIn(state, input.path) } : {}),
     how: howOf(call),
     ...(call.status === 'running'
-      ? { ...onlyCalled(call, told), ...lostSight(call.beganAt ?? call.startedAt, told) }
+      ? {
+          ...onlyCalled(call, told),
+          ...wasLeft(state, callId, told),
+          ...lostSight(call.beganAt ?? call.startedAt, told),
+        }
       : {}),
     ...(exit?.code ? { exit: exit.code } : {}),
     runs: (runs.get(callId) ?? []).map((run) => shortRun(state, run, told)),

@@ -369,6 +369,7 @@ type Plain =
   | 'counts'
   | 'why'
   | 'since'
+  | 'left'
   | 'paused'
   | 'among'
   | 'amongMore'
@@ -508,17 +509,22 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
   const pausedAt = (paused: string, shown?: Shown) => `recording was paused ${at(paused, shown)}`;
   /** Something without an end in the record. After a pause nobody knows whether it still runs. */
   const started = (
-    { at: from, called, paused }: Pick<Facts['started'][number], 'at' | 'called' | 'paused'>,
+    {
+      at: from,
+      called,
+      left,
+      paused,
+    }: Pick<Facts['started'][number], 'at' | 'called' | 'left' | 'paused'>,
     working: boolean,
     shown?: Shown,
   ) => {
-    if (working && !paused) return `${openSince(from, shown, called)}.`;
+    if (working && !left && !paused) return `${openSince(from, shown, called)}.`;
     const lost = paused
       ? `Its result is not known: ${pausedAt(paused, shown)}.`
       : 'No completion is recorded.';
     return `${called ? 'Called' : 'Started'} ${at(from, shown)}. ${lost}`;
   };
-  type Lost = Pick<ShortRun, 'why' | 'at' | 'since' | 'counts' | 'paused'>;
+  type Lost = Pick<ShortRun, 'why' | 'at' | 'since' | 'counts' | 'left' | 'paused'>;
   /** Why a run has no result, in the list, at an earlier request and at a step. */
   const why = (run: Lost, working: boolean, shown?: Shown): string | undefined => {
     // Beside numbers `partly` says it.
@@ -527,7 +533,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       case undefined:
         return undefined;
       case 'open':
-        return started({ at: run.since ?? run.at, paused: run.paused }, working, shown);
+        return started({ ...run, at: run.since ?? run.at }, working, shown);
       case 'empty':
         return 'No tests ran.';
       case 'absent':
@@ -1266,7 +1272,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
      * How a step ended, when it did not simply end. Of a command that is no check the exit code says
      * it, because a search without a hit has one too.
      */
-    how: ({ how, called, exit, runs, paused }: WayStep, working: boolean, shown?: Shown) =>
+    how: ({ how, called, exit, runs, left, paused }: WayStep, working: boolean, shown?: Shown) =>
       maybe(
         {
           done: undefined,
@@ -1276,7 +1282,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
           'not-applied': 'not applied',
           open: paused
             ? `result not known, ${pausedAt(paused, shown)}`
-            : working
+            : working && !left
               ? called
                 ? 'no result yet'
                 : 'running'

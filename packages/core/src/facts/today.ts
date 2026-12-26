@@ -34,7 +34,7 @@ import { beganAfter, closes, compareRuns } from '../verification/judgeRuns.ts';
 import { essenceOf, familyOf } from '../verification/sameCheck.ts';
 import { isAddedUp } from './addedUp.ts';
 import { cut, type Here, isAbsolute, near, visible } from './answerText.ts';
-import { onlyCalled, stoppedIn } from './background.ts';
+import { onlyCalled, stoppedIn, wasLeft } from './background.ts';
 import { PRINTED } from './outputs.ts';
 import { lostSight, type Paused } from './pauses.ts';
 import { type PutBack, putBack } from './putBack.ts';
@@ -443,6 +443,7 @@ export function shortRun(
     ...(why ? { why } : {}),
     ...(why === 'open' ? { since: is.startedAt ?? is.at } : {}),
     ...(why === 'open' ? lostSight(is.startedAt ?? is.at, told) : {}),
+    ...(why === 'open' ? wasLeft(state, is.callId, told) : {}),
     ...(is.method === 'design' ? { tool: true } : {}),
   };
 }
@@ -770,7 +771,8 @@ function startedChecks(
   const open = runs.flatMap((run) => {
     const at = run.is.startedAt ?? run.is.at;
     if (run.why !== 'open') return [];
-    return [{ label: nameOfRun(run), at, step: run.is.callId, ...lostSight(at, told) }];
+    const marks = { ...wasLeft(state, run.is.callId, told), ...lostSight(at, told) };
+    return [{ label: nameOfRun(run), at, step: run.is.callId, ...marks }];
   });
   const calls = Object.values(state.activities).flatMap((call) => {
     const { callId, input, endedAt, status, result, beganAt, startedAt } = call;
@@ -780,7 +782,11 @@ function startedChecks(
     const label = checkIn(state, call);
     const at = beganAt ?? startedAt;
     if (!label) return [];
-    const marks = { ...onlyCalled(call, told), ...lostSight(at, told) };
+    const marks = {
+      ...onlyCalled(call, told),
+      ...wasLeft(state, callId, told),
+      ...lostSight(at, told),
+    };
     return [{ label: named(label), at, step: callId, ...marks }];
   });
   return [...open, ...calls].sort((a, b) => byTime(b.at, a.at));

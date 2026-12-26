@@ -72,9 +72,10 @@ const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 const oneLine = (text: string) => plain(text).replace(/\s+/g, ' ').trim();
 
 type Started = NonNullable<SessionRow['started']>;
-const startedIn = ({ label, at, called, paused }: Started): Started => ({
+const startedIn = ({ label, at, called, left, paused }: Started): Started => ({
   ...{ label: cut(label, 60), at },
   ...(called ? { called } : {}),
+  ...(left ? { left } : {}),
   ...(paused ? { paused } : {}),
 });
 

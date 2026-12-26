@@ -95,6 +95,16 @@ export const onlyCalled = (call: Activity, told: Told): { called?: true } =>
   call.result || hasBegun(call, told) ? {} : { called: true };
 
 /**
+ * Of something without an end in the record: whether it was left behind, because the agent went on to
+ * a later request without it, or the program of the agent began again since. It runs no more then.
+ */
+export function wasLeft(state: RunState, callId: string, { begunAt = '' }: Told): { left?: true } {
+  const call = state.activities[callId];
+  const isIn = call?.result !== undefined || state.running.includes(callId);
+  return isIn && (call?.startedAt ?? '') >= begunAt ? {} : { left: true };
+}
+
+/**
  * The commands among these calls for which an agent waits, those of the main agent first. One answer
  * of an agent can hold several calls, and some of them wait for the others: hooks tell which began,
  * and without them it is at the first that has no end. Where an agent went on, by its words or by a
@@ -135,7 +145,9 @@ export const runningNow = (state: RunState, told: Told): Activity[] =>
   waitedFor(
     state,
     told,
-    state.running.flatMap((id) => state.activities[id] ?? []),
+    state.running
+      .flatMap((id) => state.activities[id] ?? [])
+      .filter(({ callId }) => !wasLeft(state, callId, told).left),
   );
 
 /** The commands at which an agent was when nothing more came. They began, and have no end. */

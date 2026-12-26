@@ -109,6 +109,8 @@ export interface ShortRun {
   why?: Why;
   /** With 'open': when it began. */
   since?: string;
+  /** With 'open': it runs no more, and only its end is not recorded. */
+  left?: true;
   /**
    * With 'open': when recording was paused after that. It can have ended in the pause, so nobody knows
    * whether it still runs.
@@ -226,9 +228,16 @@ export interface Facts {
   after: After[];
   /**
    * Checks that were started and have no end in the record, and at the end the command at which the
-   * agent was when nothing more came. `called`: as in `WayStep`. `paused`: as in `ShortRun`.
+   * agent was when nothing more came. `called`: as in `WayStep`. `left`, `paused`: as in `ShortRun`.
    */
-  started: Array<{ label: string; at: string; step?: string; called?: true; paused?: string }>;
+  started: Array<{
+    label: string;
+    at: string;
+    step?: string;
+    called?: true;
+    left?: true;
+    paused?: string;
+  }>;
   /**
    * What else went on beside the agent and has no end in the record. `lately`: the last entry is so
    * new that it can still run.
@@ -560,6 +569,8 @@ export interface WayStep {
   /** With 'open': only its call is recorded and nobody knows that it began. It may wait for a yes. */
   called?: true;
   /** With 'open': as in `ShortRun`. */
+  left?: true;
+  /** With 'open': as in `ShortRun`. */
   paused?: string;
   exit?: number;
   /** Also a run without a result, so that its exit code never stands there alone. */
@@ -608,7 +619,7 @@ export interface SessionRow {
   known: Facts['known'];
   run?: ShortRun;
   more: number;
-  started?: { label: string; at: string; called?: true; paused?: string };
+  started?: { label: string; at: string; called?: true; left?: true; paused?: string };
   apart?: Apart;
   /**
    * Files that changed after the last run of `check` with a result, two of them by name. `again`: a

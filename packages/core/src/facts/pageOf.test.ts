@@ -1207,6 +1207,51 @@ describe('the state of a session', () => {
       ]);
     });
 
+    it('does not say that a command runs that the agent or its program left behind', () => {
+      const tells = (command: string, ...rest: Tell[]) => {
+        const tell: Tell = (b) => [
+          b.turnStarted('Test it'),
+          begins(b, 'c1', command),
+          ...rest.flatMap((one) => one(b)),
+        ];
+        const now = Date.parse(sessionFrom(tell).state.lastEventAt ?? '') + 30_000;
+        const { page, row, state, events, around } = sessionFrom(tell, {}, now);
+        expect(page.state).toBe('works');
+        const [step] = wayOf(state, events, around, 'p1')?.entries ?? [];
+        return [
+          say.works(page),
+          page.facts.started.map((one) => say.started(page, one)).join(),
+          say.fact(row, page.last ?? ''),
+          ...(step?.is === 'step'
+            ? [
+                ...step.runs.map((run) => say.whyShort(run, true, say.shown(page))),
+                say.how(step, true),
+              ]
+            : []),
+        ];
+      };
+      const asks: Tell = (b) => [b.turnStarted('Go on')];
+      const again: Tell = (b) => [
+        { ...b.sessionStarted(), id: 'again', reason: 'resume', ts: '2026-08-16T10:30:59.000Z' },
+      ];
+      const letGo: Tell = (b) => [
+        b.toolCompleted(
+          'c1',
+          'Bash',
+          result({ exit: { observation: 'unknown' }, background: true }),
+        ),
+      ];
+      const OPEN = 'Started at 10:30. No completion is recorded.';
+      const RUNS = 'Running since 10:30.';
+      const left = [LAST, OPEN, `vitest run: ${OPEN}`, 'no completion recorded'];
+      expect(tells('npx vitest run', asks)).toEqual(left);
+      expect(tells('npx vitest run', again)).toEqual(left);
+      expect(tells('npm run bench', again)).toEqual([LAST, '', expect.anything(), left[3]]);
+      const inList = (words: string) => [LAST, words, `vitest run: ${words}`, words, undefined];
+      expect(tells('npx vitest run', letGo)).toEqual(inList(RUNS));
+      expect(tells('npx vitest run', letGo, again)).toEqual(inList(OPEN));
+    });
+
     it('does not name a check a second time', () => {
       const tell: Tell = (b) => [b.turnStarted('Test it'), begins(b, 'c1', 'npx vitest run')];
       const { page } = sessionFrom(tell, {}, JUST_NOW);
