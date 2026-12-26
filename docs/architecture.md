@@ -464,24 +464,37 @@ What was hidden once stays hidden in its session (`packages/core/src/redaction/k
 daemon holds the values of each session in memory: those that a rule finds in any text, those that a
 command writes into a sensitive file, and those that are read in a text before it is withheld, such as
 the output of `cat .env`. In every later text, and in the name of a file, they are hidden wherever they
-stand as a whole, also in the forms that JSON and an address give them. Letters and digits right beside
-one, or behind a `-` or `_`, make another word of it. Nothing about these values is stored or logged:
-where one is found, the usual placeholder stands.
+stand as a whole, also as JSON, an address or HTML writes them, and one within the other. Letters and
+digits right beside one, or behind a `-` or `_`, make another word of it. Nothing about these values is
+stored or logged: where one is found, the usual placeholder stands. Its number is remembered in the same
+memory, by a hash.
 
 Only a value that says enough is taken: at least eight characters, and by the measure above no ordinary
-word, name, place or address. A setting whose name says nothing of a secret has to pass more: its value
-is no version, id, host, branch or list either. At most 300 values of a session are known, and the
-newest stay. They live as long as the daemon, longer than the loaded session, for up to 500 sessions.
+word, name, place or address, nor the folder of the session or what the same text names as a user, a
+database or a project. A value that nobody called a secret has to look as if it was made at random
+(`isRandom`): most of its letters stand in no word, or digits stand between them again and again, or it
+holds a sign such as `!`. So `Qwen2.5-Coder-7B`, `price_1NqXyZKiwi42Shop` and `1920x1080` stay
+readable. At most 300 values of a session are known, and the newest stay. They live as long as the
+daemon, longer than the loaded session, for up to 500 sessions.
 
-An entry is judged by what came before it, so live recording and an import store the same, and what
-stands before the first sign that a value is a secret stays. After a restart the memory is empty. The
-transcripts of Claude Code and Codex are read from their begin when they grow, which teaches it again;
-a hook that comes before that finds it empty. The store of OpenCode is read from where it stopped, so
-there it stays empty until a value is hidden anew. Cleaning the stored history teaches nothing and
-hides nothing by it. The original record and the conversation that another agent gets are searched for
-the values that are known when they are asked for. Where something was hidden and the memory does not go
-back to the begin of the session, that conversation is not completed from the original records, so a
-long message keeps the gap that it has in the store.
+An entry is judged by itself as a whole and by what came before it, so live recording and an import
+store the same, and what stands before the first sign that a value is a secret stays. The record of a
+helper is a file of its own, and its agent can repeat what the helper found. So before the first file of
+a session is stored, the others that are to be read are read once only for their secrets
+(`secretTeacher.ts`), which is the price of it: the records of helpers are read twice in an import. In
+OpenCode this reaches as far as one look into its store, and the title of a session is stored after the
+entries that came with it.
+
+After a restart the memory is empty. The transcripts of Claude Code and Codex are read from their begin
+when they grow, which teaches it again. Of the other files of that session those are read once more that
+hold something hidden. A secret keeps the number that it has in the store, so that a file with one in its
+name stays one file. A hook that comes before that finds the memory empty. The store of OpenCode is read
+from where it stopped, so there it stays empty until a value is hidden anew. Cleaning the stored history
+teaches nothing and hides nothing by it. The original record and the conversation that another agent gets
+are searched for the values that are known when they are asked for. So after a restart the record of an
+older entry can show a value that the entry hides, until the session goes on. Where something was hidden
+and the memory does not go back to the begin of the session, that conversation is not completed from the
+original records, so a long message keeps the gap that it has in the store.
 `packages/daemon/src/sessions/knownValues.test.ts` asks this of one story in the three programs.
 
 Of an output that is withheld, the lines that say how a step ended stay. Of a line that begins with
@@ -552,8 +565,10 @@ result and no hook repeats the command; a value that a command makes itself (`op
 so does one that a later command prints, or one in the background, when it is no value that is known for
 the session: an ordinary word, one that is shorter than eight characters, one that stood only in a
 sensitive file that the agent read or made with its own tool for files, of which nothing but the name
-comes to the redaction, one of another session such as that of a helper of Codex, or one from before a
-restart; the original record of a long output can show such a value that the stored excerpt leaves out;
+comes to the redaction, one that a code cell of Codex wrote whose commands are not recorded one by one,
+one behind the 300th letter of a call of an MCP tool, where the adapter cuts it, one that is broken over
+lines or written in base64, one of another session such as that of a helper of Codex, or one from before
+a restart; the original record of a long output can show such a value that the stored excerpt leaves out;
 and in history of version 0.9.0, which could hide a value in a command and not in its output, the value
 stays in the output where it stands without the name of its setting.
 Recognizing printing commands from a

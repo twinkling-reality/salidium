@@ -471,16 +471,19 @@ also show the original line from the agent's own file, and the same rules apply 
 - **A value that was hidden once** is hidden in the rest of its session too, wherever it stands: in
   what a later command prints, in a request, an answer, a changed line or the name of a file, in the
   original record, and in the conversation that another agent gets. An ordinary word such as
-  `production` or `test1234`, and a value of less than eight characters, are not looked for: they stand
-  in many places that have nothing to do with the password.
+  `production` or `test1234`, the name of the project, and a value of less than eight characters are not
+  looked for: they stand in many places that have nothing to do with the password.
 
 Salidium keeps these values in memory only and never writes them down, so it forgets them when it
-stops. For Claude Code and Codex it knows them again when the session goes on and its file is read
-anew. For OpenCode it does not: there a value stays readable that is printed alone after a restart.
+stops. For Claude Code and Codex it knows them again when the session goes on and its files are read
+anew. Until then the original record of an older step can show such a value where it stands alone. For
+OpenCode it stays forgotten: there a value is readable that is printed alone after a restart.
 
 Not every secret can be recognized. These stay readable in your history:
 
-- a password in ordinary words, for example in a request you typed
+- a password in ordinary words, for example in a request you typed, or one made of ordinary words, such
+  as `correct-horse-battery`, where it stands alone
+- a password that is broken over two lines or written in base64, and one that is a part of a longer word
 - a file that is read by a script (`python3 -c`, `node -e`) or by a name in a variable
   (`f=.env; cat "$f"`)
 - a line of such a file that a search through a whole folder finds (`grep -r KEY .`)
@@ -489,6 +492,8 @@ Not every secret can be recognized. These stay readable in your history:
   there
 - a value of a file that the agent read or made with its own tool for files, and not with a command, when
   it stands alone later
+- the value of a setting whose name does not say that it is a secret, unless it looks as if it was made
+  at random (`Wq8821k`)
 
 If a secret got in, change the secret first, then delete the session. The agent's own file of the
 session still holds it.
