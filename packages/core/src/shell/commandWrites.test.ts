@@ -91,7 +91,7 @@ describe('files a command changes, read from its words', () => {
     'git rm --dry-run a.js; git rm -rn b; git clean -nfd; rsync --dry-run a b',
     'exit 0\necho a > a.js',
   ])('names nothing for %s', (command) => {
-    expect(commandWrites(command, HOME)).toEqual({ files: [], unread: [] });
+    expect(commandWrites(command, HOME)).toMatchObject({ files: [], unread: [] });
   });
 
   it.each<[string, string[]]>([
@@ -312,4 +312,102 @@ describe('files that a program may have taken away', () => {
     expect(unread('npx rimraf "$OLD"')).toEqual(['rimraf']);
     expect(unread('npx rimraf old')).toEqual(['rimraf']);
   });
+});
+
+describe('a file that went and that a step can make again, though it does not name it', () => {
+  const told = (command: string) => {
+    const { makes = [], leaves = [] } = commandWrites(command, HOME);
+    const inside = (folders: string[] = []) =>
+      folders.map((folder) => ` ${folder.replace(HOME, '.').replace('./', '')}`).join('');
+    return [
+      ...makes.map(({ by, within }) => `${by}${inside(within)}`),
+      ...leaves.map(({ does, within }) => `${does}${inside(within)}`),
+    ];
+  };
+
+  it.each<[string, string[]]>([
+    ['git checkout .', ['staged .']],
+    ['cd src && git checkout .', ['staged src']],
+    ['git -C src restore .', ['staged src']],
+    ['git checkout HEAD -- src', ['last src']],
+    ['git checkout main -- src', ['other src']],
+    ['git checkout main', ['other']],
+    ['git checkout -f', ['last']],
+    ['git checkout -b next', []],
+    ['git checkout -b next v1', ['other']],
+    ['git switch -c next', []],
+    ['git switch -', ['other']],
+    ['git switch -f main', ['other', 'last']],
+    ['git restore src', ['staged src']],
+    ['git restore --staged src', ['unstages']],
+    ['git restore --staged --worktree src', ['last src', 'unstages']],
+    ['git restore -s HEAD~1 src', ['other src']],
+    ['git reset', ['unstages']],
+    ['git reset --hard', ['last', 'unstages']],
+    ['git reset --hard HEAD~1', ['other', 'rewinds']],
+    ['git reset --soft HEAD~1', ['rewinds']],
+    ['git stash', ['stash']],
+    ['git stash push -m wip src', ['stash src']],
+    ['git stash pop', ['pop', 'drops the stash']],
+    ['git stash apply', ['pop']],
+    ['git stash drop', ['drops the stash']],
+    ['git stash list', []],
+    ['git pull', ['newer']],
+    ['git merge --abort', ['other']],
+    ['git add -A', ['stages']],
+    ['git add src', ['stages src']],
+    ['git add -p', []],
+    ['git commit -am x', ['stages', 'commits']],
+    ['git commit -m x src/a.ts', ['stages src/a.ts', 'commits src/a.ts']],
+    ['git status --short', []],
+    ['git ls-files -d | xargs git restore', ['staged']],
+    ['cp -r ../old/pay src/', ['copy src/pay']],
+    ['cp ../old/* src/', ['copy src']],
+    ['rsync -a ../old/ src', ['copy src']],
+    ['tar xzf old.tgz -C src', ['copy src']],
+    ['cp a.js b.js', []],
+    ['mkdir -p src/a', ['folder src/a']],
+    ['rmdir src/a', ['no folder src/a']],
+    ['npm run build', ['any']],
+    ['npm install', ['tool']],
+    ['npm run lint', []],
+    ['npx prettier --write .', []],
+  ])('%s', (command, expected) => {
+    expect(told(command)).toEqual(expected);
+  });
+
+  it('is made by a link, which nobody asks about otherwise', () => {
+    const { files, unread } = commandWrites('ln -s ../b.js a.js; ln -s ../c.js $NEW', HOME);
+    expect(files.map(({ path, aside }) => [path, aside])).toEqual([[`${HOME}/a.js`, true]]);
+    expect(unread).toEqual([]);
+  });
+
+  it('is not made by one that only changes what is there', () => {
+    const edits = (command: string) => commandWrites(command, HOME).files.map((file) => file.edits);
+    for (const run of ["sed -i '' s/a/b/ a.js", 'perl -pi -e s/a/b/ a.js', 'touch -c a.js'])
+      expect(edits(run)).toEqual([true]);
+    for (const run of [
+      'touch a.js',
+      'echo a > a.js',
+      'cp b.js a.js',
+      "sed -i '' s/a/b/ a.js; touch a.js",
+    ])
+      expect(edits(run)).toEqual([undefined]);
+  });
+});
+
+it('reads who removes a file behind each program that runs another', () => {
+  for (const run of [
+    'npx rimraf src/a.js',
+    'npx -y rimraf@5 src/a.js',
+    'pnpm dlx rimraf@5 src/a.js',
+    'pnpm exec rimraf src/a.js',
+    'npx shx rm src/a.js',
+    'shx rm -f src/a.js',
+    'trash src/a.js',
+    'npx del-cli src/a.js',
+  ])
+    expect(commandWrites(run, HOME).files).toMatchObject([
+      { path: `${HOME}/src/a.js`, change: 'delete' },
+    ]);
 });
