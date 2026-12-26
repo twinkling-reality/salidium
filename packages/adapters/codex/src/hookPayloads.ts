@@ -56,7 +56,7 @@ export const CODEX_HOOK_EVENT_BUDGET = {
 /** A hook writes the group of a tool before its name (`collaborationwait_agent`), a record beside it. */
 const toolOf = (p: Record<string, unknown>): string =>
   (asString(p.tool_name) ?? 'tool').replace(
-    /^(?:collaboration|multi_agent_v\d+)(?=[a-z]+_(?:agents?|task|message)$)/,
+    /^(?:multi_agent_v\d+(?=[a-z])|collaboration(?=[a-z]+_(?:agents?|task|message)$))/,
     '',
   );
 

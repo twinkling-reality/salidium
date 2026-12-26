@@ -8,7 +8,7 @@ import {
 import { describe, expect, it } from 'vitest';
 import { unseenChanges } from '../../../core/src/projections/unseenChanges.ts';
 import { codexAdapter } from './codexAdapter.ts';
-import { parseCodexHookPayload } from './hookPayloads.ts';
+import { parseCodexHookPayload, toolCallFromCodexHook } from './hookPayloads.ts';
 import { pageOfLines, recorded } from './testing/recordedPage.ts';
 import { buildSyntheticRollout } from './testing/syntheticRollout.ts';
 
@@ -785,6 +785,27 @@ describe('a question to the person', () => {
       title: 'Ask: Euro?',
     });
   });
+});
+
+it('a tool has the name of the record in a hook too, where its group stands before it', () => {
+  const nameOf = (tool_name: string) => {
+    const call = { session_id: 's', cwd: '/repo', tool_use_id: 'c1', tool_input: {} };
+    const pre = { ...call, hook_event_name: 'PreToolUse', tool_name };
+    const [event] = parseCodexHookPayload(pre, { receivedAt: '2026-08-19T10:00:00.000Z' });
+    const input = toolCallFromCodexHook(pre)?.input;
+    const kind = input?.kind === 'other' ? input.summary : input?.kind;
+    return [event?.kind === 'tool.called' && event.toolName, kind];
+  };
+  for (const [told, name] of [
+    ['multi_agent_v1send_input', 'send_input'],
+    ['multi_agent_v1close_agent', 'close_agent'],
+    ['collaborationwait_agent', 'wait_agent'],
+    ['collaborationfollowup_task', 'followup_task'],
+    // These are the names themselves.
+    ['collaborations', 'collaborations'],
+    ['notes_multi_agent_v1send', 'notes_multi_agent_v1send'],
+  ] as const)
+    expect(nameOf(told)).toEqual([name, name]);
 });
 
 describe('a turn that ends without a last message', () => {
