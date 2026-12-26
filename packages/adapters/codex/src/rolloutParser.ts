@@ -31,7 +31,7 @@ import {
   makeEventId,
   type ToolInput,
 } from '@salidium/protocol';
-import { commandsOfCell, madeCommands } from './madeCommands.ts';
+import { commandsOfCell, madeCommands, touchSensitive } from './madeCommands.ts';
 import {
   answersTo,
   cellTitle,
@@ -776,7 +776,7 @@ export class CodexRolloutParser implements RecordParser {
             });
             return [];
           }
-          const { commands: cmds, command, isWithheld } = commandsOfCell(input, this.folder);
+          const { commands: cmds, command, isWithheld } = commandsOfCell(input);
           if (isWithheld) this.withheldCells.set(callId, withoutSensitiveWrites(command ?? ''));
           const first = cmds.find((one) => one !== SUPPRESSED);
           const call: ToolInput = {
@@ -1298,7 +1298,7 @@ export class CodexRolloutParser implements RecordParser {
   private judge(callId: string, script: string): Judged {
     const types = /\bwrite_stdin\b/.test(script);
     const texts = codeCellTexts(script);
-    const touches = touchesSensitiveText(types ? typedTexts(texts) : texts);
+    const touches = touchSensitive(types ? typedTexts(texts) : texts);
     // What a cell fetches was printed by the command of an earlier one.
     const fetches = this.fetchesSensitive(script);
     const sensitive = touches || fetches;

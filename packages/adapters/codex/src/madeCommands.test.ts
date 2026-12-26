@@ -189,6 +189,63 @@ describe('a script that puts its commands together, of a version that records on
     expect(kept.command).toBe(command);
   });
 
+  it.each([
+    [
+      'by its name alone',
+      `const workdir = "${aws}"; text((await tools.exec_command({cmd: "cat config", workdir})).output);`,
+    ],
+    ['by its other key', `await tools.exec_command({cmd: "cat config", "cwd": "${aws}"});`],
+    [
+      'from that of the session',
+      'await tools.exec_command({cmd: "cat config", workdir: "../.aws"});',
+    ],
+  ])('also where it is given %s', (_, script) => {
+    const kept = stored(script, line);
+    expect(kept.text).not.toContain('mango');
+    expect(kept.command).toMatch(/^\(cd '(?:\.\.|\/Users\/ada)\/\.aws' && cat config\)$/);
+  });
+
+  it('in brackets that hold what the command ends with, and a folder with a sign in it', () => {
+    const cell = (cmd: string, workdir: string) =>
+      `text((await tools.exec_command(${JSON.stringify({ cmd, workdir })})).output);`;
+    expect(stored(cell('cat config # the route', aws), line).command).toBe(
+      `(cd '${aws}' && cat config # the route\n)`,
+    );
+    const kept = stored(cell('cat config', "/Users/ada/it's/.aws"), line);
+    expect(kept.command).toBe("(cd '/Users/ada/it'\\''s/.aws' && cat config)");
+    expect(kept.output).toBe(SUPPRESSED);
+  });
+
+  it.each([
+    `const o = {workdir: "${aws}"}; await tools.exec_command({cmd: "cat config", ...o});`,
+    'await tools.exec_command({cmd: "cat config", workdir: `${process.env.HOME}/.aws`});',
+    'await tools.exec_command({cmd: "cat config", workdir: process.env.HOME + "/.aws"});',
+    'await tools.exec_command({cmd: "cat config", workdir: path.join(home, ".aws")});',
+    `const at = {aws: "${aws}"}; await tools.exec_command({cmd: "cat config", workdir: at.aws});`,
+    `for (const workdir of ["/repo", "${aws}"]) await tools.exec_command({cmd: "cat config", workdir});`,
+    `await tools.exec_command({cmd: "cat config", ["workdir"]: "${aws}"});`,
+  ])('and nothing of a folder that nobody can tell, but its output goes: %s', (script) => {
+    const kept = stored(script, line);
+    expect(kept.command).toBe('cat config');
+    expect(kept.output).toBe(SUPPRESSED);
+    const writes = script.replace('"cat config"', `"echo '${line}' > config"`);
+    expect(stored(writes, 'done').text).not.toContain('mango');
+  });
+
+  it.each([
+    `const run = async (cmd, workdir) => (await tools.exec_command({cmd, workdir})).output; text(await run("cat config", "${aws}"));`,
+    `const call = {cmd: "cat config", workdir: "${aws}"}; text((await tools.exec_command(call)).output);`,
+  ])('nor is it shown by a command and a folder that go through the script: %s', (script) => {
+    expect(stored(script, line).text).not.toContain('mango');
+  });
+
+  it('and a script that names such a folder for another command keeps what it prints', () => {
+    const script = `const workdir = "/repo"; await tools.exec_command({cmd: "ls", workdir: "${aws}"}); text((await tools.exec_command({cmd: "cat config", workdir})).output);`;
+    const kept = stored(script, line);
+    expect(kept.command).toBe('ls && cat config');
+    expect(kept.output).toContain(line);
+  });
+
   it('reads the names of files from the folder of the session', () => {
     const patch = `*** Begin Patch\\n*** Update File: config\\n@@\\n-a\\n+${line}\\n*** End Patch`;
     expect(stored(`await tools.apply_patch("${patch}");`, '', aws).text).not.toContain('mango');

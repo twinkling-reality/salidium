@@ -144,9 +144,30 @@ interface Declared {
   options: ReadonlySet<string>;
   /** Where the names get what they stand for. */
   places: Array<[from: number, to: number]>;
+  /** The folders that the script names. A command can run in any whose folder nobody can tell. */
+  folders: readonly string[];
 }
 
-const NOTHING_DECLARED: Declared = { names: new Map(), options: new Set(), places: [] };
+/** The folders among some texts from which a name can say that it is one of a sensitive file. */
+const foldersIn = (texts: readonly string[]): string[] => [
+  ...new Set(texts.filter((text) => !/[\n*?[]/.test(text) && tellsOfFiles(text))),
+];
+
+/**
+ * Whether some texts name a sensitive file, from the folder of the session or from one that is among
+ * them: which command runs where, a script can say in more ways than are read here.
+ */
+export function touchSensitive(texts: readonly string[]): boolean {
+  const touches = (folder?: string) => inFolder(folder, () => touchesSensitiveText(texts));
+  try {
+    return withinSteps(
+      texts.reduce((sum, { length }) => sum + length, 0),
+      () => [undefined, ...foldersIn(texts)].some(touches),
+    );
+  } catch {
+    return true;
+  }
+}
 /** An object without another one in it. */
 const OBJECT = /\s*\{[^{}]*\}/y;
 
@@ -173,7 +194,7 @@ function declaredIn(script: string, code: string): Declared {
     const [object] = OBJECT.exec(script) ?? [];
     if (object && !/\bcmd\b|\.{3}|\[/.test(object)) options.add(name);
   }
-  return { names, options, places };
+  return { names, options, places, folders: foldersIn(scriptTexts(script)) };
 }
 
 /** The key of the command with the brace or the comma before it, or what a key can stand in. */
@@ -192,27 +213,47 @@ interface Call {
   made?: string;
   /** What the script writes out as the command, with its gaps, where nobody can tell what it makes. */
   written?: string;
+  /** Where it may run, of the folders that can say of a file in them that it is a sensitive one. */
+  folders: readonly string[];
+  /** It works on a sensitive file if it runs in one of them, and nobody can tell whether it does. */
+  isDoubtful?: boolean;
 }
 
 /** The folder that such an object gives the command, also before it. */
-const WORKDIR = /[{,]\s*(?:workdir|"workdir"|'workdir')\s*:/g;
+const WORKDIR = /[{,]\s*(?:(workdir|cwd)|"(?:workdir|cwd)"|'(?:workdir|cwd)')\s*(?::|(?=[,}]))/g;
+
+/** The folder that an object gives its command, or null where it gives one that nobody can tell. */
+function folderIn(object: string, { names }: Declared): string | null | undefined {
+  const key = [...object.matchAll(WORKDIR)].at(-1);
+  const [whole = '', name = ''] = key ?? [];
+  const from = (key?.index ?? 0) + whole.length;
+  const folder = whole.endsWith(':') ? told(object, from, names)?.text : names.get(name);
+  if (typeof folder === 'string') return folder;
+  return /\b(?:workdir|cwd)\b|\.{3}/.test(object) ? null : undefined;
+}
 
 /**
- * A command from the folder that its call names, where only that says what it does with a sensitive
- * file. The step is stored without the folders of its commands, of which each can have its own.
+ * A command as its folder makes it, where only that says what it does with a sensitive file. The
+ * step is stored without the folders of its commands, of which each can have its own.
  */
-function fromItsFolder(command: string, object: string, { names }: Declared): string {
-  const [key] = [...object.matchAll(WORKDIR)].slice(-1);
-  const folder = key && told(object, key.index + key[0].length, names)?.text;
-  if (typeof folder !== 'string' || !tellsOfFiles(folder)) return command;
-  if (!inFolder(folder, () => touchesSensitiveText(command))) return command;
+function fromItsFolder(
+  command: string,
+  folders: readonly string[],
+  isDoubtful: boolean,
+): Pick<Call, 'made' | 'isDoubtful'> {
+  const folder = folders.find((one) => inFolder(one, () => touchesSensitiveText(command)));
+  if (folder === undefined) return { made: command };
+  if (isDoubtful) {
+    const made = inFolder(folder, () => withoutSensitiveWrites(command));
+    return { made, isDoubtful };
+  }
   const end = TAKES_THE_REST.test(command) ? '\n)' : ')';
-  return `(cd '${folder.replaceAll("'", "'\\''")}' && ${command}${end}`;
+  return { made: `(cd '${folder.replaceAll("'", "'\\''")}' && ${command}${end}` };
 }
 
 /** The command in an object, and where the object ends. The last one counts, and `...` can hold another. */
 function commandIn(object: string, given: Declared): Omit<Call, 'isPatch' | 'from'> {
-  const { names, options } = given;
+  const { names, options, folders } = given;
   let made: string | undefined;
   let written: string | undefined;
   let depth = 0;
@@ -223,8 +264,10 @@ function commandIn(object: string, given: Declared): Omit<Call, 'isPatch' | 'fro
     else if (whole === '}') depth -= 1;
     if (depth === 0) {
       const to = index + 1;
-      const whole = made === undefined ? made : fromItsFolder(made, object.slice(0, to), given);
-      return { made: whole, written, to };
+      const folder = folderIn(object.slice(0, to), given);
+      const from = folder === null ? folders : foldersIn([folder ?? '']);
+      const whole = made === undefined ? {} : fromItsFolder(made, from, folder === null);
+      return { ...whole, written, to, folders: from };
     }
     if (depth > 1) continue;
     if (spread !== undefined) made = options.has(spread) ? made : undefined;
@@ -237,7 +280,7 @@ function commandIn(object: string, given: Declared): Omit<Call, 'isPatch' | 'fro
       written = literal && literalValue(literal);
     }
   }
-  return { to: 0 };
+  return { to: 0, folders };
 }
 
 const CALL = /\bexec_command\b(\s*\(\s*(?=\{))?|\btools\s*\.\s*apply_patch\b(\s*\()?/g;
@@ -249,11 +292,18 @@ function callsIn(script: string, declared: Declared): Call[] {
     const [at, isPatch] = [index + whole.length, !whole.startsWith('exec')];
     const end = calls[i + 1]?.index;
     if (opens) {
-      const { to, made, written } = commandIn(script.slice(at, end), declared);
-      return { isPatch, from: index, to: at + to, made: kept(made), written };
+      const { to, made, ...told } = commandIn(script.slice(at, end), declared);
+      return { isPatch, from: index, to: at + to, made: kept(made), ...told };
     }
     const patch = patches ? told(script, at, declared.names) : undefined;
-    return { isPatch, from: index, to: patch?.to ?? at, made: patch && String(patch.text) };
+    const { folders } = declared;
+    return {
+      isPatch,
+      from: index,
+      to: patch?.to ?? at,
+      made: patch && String(patch.text),
+      folders,
+    };
   });
 }
 
@@ -262,7 +312,11 @@ function reading(script: string): { text: string; code: string; declared: Declar
   const plain = withoutComments(script);
   const code = codeOf(plain);
   // In doubt, what was taken for a comment could hold a call.
-  if (code === undefined) return { text: script, code: script, declared: NOTHING_DECLARED };
+  if (code === undefined) {
+    const folders = foldersIn(scriptTexts(script));
+    const declared = { names: new Map(), options: new Set<string>(), places: [], folders };
+    return { text: script, code: script, declared };
+  }
   return { text: plain, code, declared: declaredIn(plain, code) };
 }
 
@@ -335,13 +389,9 @@ export interface CellCommands {
 /**
  * The commands of a code cell as they are stored: as its script writes them out, and as it makes them
  * where it works on a sensitive file. The mark stands for one that nobody can tell, and for another
- * tool that is given such a file. It says that a file may have changed. `folder` is that of the
- * session, from which the script names its files.
+ * tool that is given such a file. It says that a file may have changed.
  */
-export const commandsOfCell = (script: string, folder: string): CellCommands =>
-  inFolder(folder, () => commandsFrom(script));
-
-function commandsFrom(script: string): CellCommands {
+export function commandsOfCell(script: string): CellCommands {
   const written = extractCodeCellCommands(script);
   const { text, code, declared } = reading(script);
   const calls = callsIn(text, declared);
@@ -358,11 +408,13 @@ function commandsFrom(script: string): CellCommands {
   const texts = codeCellTexts(script);
   const made = commands.flatMap((call) => call.made ?? []);
   const named = [...declared.names.values()].map(String);
-  const all = new Set([...texts, ...textsAroundGaps(texts), ...named, ...made]);
+  const all = [...new Set([...texts, ...textsAroundGaps(texts), ...named, ...made])];
+  const unmade = commands.flatMap(({ made, folders }) => (made === undefined ? folders : []));
+  const touches = (folder?: string) => inFolder(folder, () => touchesSensitiveText(all));
   try {
     // A short script can make many long commands, so all of them count together.
     return withinSteps(script.length, () =>
-      touchesSensitiveText([...all])
+      touches() || [...new Set(unmade)].some(touches) || calls.some((call) => call.isDoubtful)
         ? sensitiveCell(text, code, declared, calls, isWrittenOut)
         : asWritten,
     );
@@ -439,6 +491,7 @@ function sensitiveCell(
         : touchesSensitiveText(made);
       tell(isTold ? made : part);
       isWithheld ||= (!isTold && left !== made) || !(isWrittenOut || opensNoSensitive(made));
+      isWithheld ||= call.isDoubtful === true;
     }
   }
   if (usesOne(from) || calls.length === 0) tell(SUPPRESSED);
