@@ -284,6 +284,8 @@ export const SessionUpdatedEventSchema = Base.extend({
   title: z.string().optional(),
   gitBranch: z.string().optional(),
   cwd: z.string().optional(),
+  /** Turns that a later one seemed to take back, and that went on after it. */
+  wentOn: z.array(z.string()).optional(),
 });
 
 export const SessionEndedEventSchema = Base.extend({

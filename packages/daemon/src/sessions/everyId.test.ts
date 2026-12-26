@@ -68,6 +68,7 @@ adapters/claude-code/src/transcriptParser.ts
   <...parts>:<recordId>                                          | maker    | maker
   session:start:transcript                                       | only     | again
   session:used:<asString(record.uuid) ?? lineNo>                 | record   | again
+  session:went-on:<asString(uuid) ?? ts>                         | record   | alone
   session:branch:<branch>:<lineNo>                               | line     | alone
   session:title:<lineNo>                                         | line     | alone
   session:model:<model>:<uuid>                                   | record   | alone

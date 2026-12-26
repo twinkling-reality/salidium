@@ -41,6 +41,9 @@ interface Typed {
   printed?: { text: string; ts: string; source: EventSource };
 }
 
+/** So many lines back it is known to which request a line belongs. */
+const KNOWN_LINES = 10_000;
+
 /** A message of an answer, as far as it is read, and the ids of its events. */
 interface AnswerPart {
   id: string | undefined;
@@ -103,6 +106,10 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
   private readonly asked: Array<{ from: string; turnId: string }> = [];
   /** The place of each of them, by that line. */
   private readonly askedFrom = new Map<string, number>();
+  /** The turns that were taken back, each with the one from which it had gone on. */
+  private readonly takenBack = new Map<string, string | undefined>();
+  /** The request to which each of the last lines belongs. */
+  private readonly requestOf = new Map<string, { promptId?: string; turnId?: string }>();
 
   constructor(ctx: RecordParserContext) {
     this.ctx = ctx;
@@ -198,6 +205,10 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
       }
     }
 
+    const isOwn = !agentId && record.isSidechain !== true;
+    if (isOwn && (type === 'user' || type === 'assistant'))
+      events.push(...this.goesOn(record, ts, source));
+
     // A session opened again repeats its opening events, which are stored already.
     const opening = events.length;
     switch (type) {
@@ -231,6 +242,12 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
       default:
         // last-prompt, mode, permission-mode, pr-link, file-history-*, bridge-session, ...
         break;
+    }
+    const uuid = asString(record.uuid);
+    if (isOwn && uuid) {
+      const [first = ''] = this.requestOf.size < KNOWN_LINES ? [] : this.requestOf.keys();
+      this.requestOf.delete(first);
+      this.requestOf.set(uuid, { promptId: this.currentPromptId, turnId: this.currentTurnId });
     }
     if (events.length === opening && !agentId && this.sessionStarted && isUse(record, type))
       events.push({
@@ -439,6 +456,35 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
   }
 
   /**
+   * Goes back to the request to which a line belongs. A session can be open in two terminals, and then
+   * the lines of both stand in one record, each behind the line from which it goes on. A request that
+   * seemed to be taken back, because the other terminal had asked from before it, was not.
+   */
+  private goesOn(
+    { parentUuid, promptId, uuid }: Record<string, unknown>,
+    ts: string,
+    source: EventSource,
+  ): CanonicalEvent[] {
+    const request = this.requestOf.get(asString(parentUuid) ?? '');
+    if (!request?.turnId) return [];
+    if (!promptId || promptId === request.promptId) {
+      this.currentPromptId = request.promptId;
+      this.currentTurnId = request.turnId;
+    }
+    const wentOn: string[] = [];
+    let turnId: string | undefined = request.turnId;
+    while (turnId && this.takenBack.has(turnId)) {
+      wentOn.push(turnId);
+      const before = this.takenBack.get(turnId);
+      this.takenBack.delete(turnId);
+      turnId = before;
+    }
+    if (!wentOn.length) return [];
+    const id = makeEventId(this.ctx.sessionId, 'session', 'went-on', asString(uuid) ?? ts);
+    return [{ ...this.base(id, ts, source), kind: 'session.updated', wentOn }];
+  }
+
+  /**
    * The turns that a request takes back: it goes on from the same line as an earlier one did, and so
    * from before that one and all that came after it.
    */
@@ -447,7 +493,10 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     const from = line === null ? '' : asString(line);
     if (from === undefined) return undefined;
     const back = this.asked.splice(this.askedFrom.get(from) ?? this.asked.length);
-    for (const one of back) this.askedFrom.delete(one.from);
+    for (const one of back) {
+      this.askedFrom.delete(one.from);
+      this.takenBack.set(one.turnId, this.requestOf.get(one.from)?.turnId);
+    }
     this.askedFrom.set(from, this.asked.length);
     this.asked.push({ from, turnId });
     return back.length ? back.map((one) => one.turnId) : undefined;

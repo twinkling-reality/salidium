@@ -30,6 +30,62 @@ describe('a request that the person took back', () => {
     expect(back[0] && say.ended(page, back[0])).toBe('You took this request back.');
   });
 
+  /** The lines `[words of the person or of the agent, the line from which it goes on]`, from 0 on. */
+  const record = (
+    ...said: Array<[person: string | undefined, agent: string | undefined, from: number]>
+  ) => {
+    const b = syntheticLines();
+    const lines: Array<Record<string, unknown>> = [];
+    for (const [person, agent, from] of said) {
+      const line = JSON.parse(person ? b.asked(person) : b.said(agent ?? ''));
+      // The lines of the agent do not name their request.
+      const { promptId: _, ...own } = line;
+      lines.push({ ...(person ? line : own), parentUuid: lines[from]?.uuid ?? null });
+    }
+    const { page, say } = imported(lines.map((line) => JSON.stringify(line)));
+    return page.turns.map((turn) => [
+      ...[turn.asked?.text, turn.answer?.text],
+      ...(say.ended(page, turn)?.startsWith('You took') ? ['taken back'] : []),
+    ]);
+  };
+
+  it('is none that went on, in a session that is open in two terminals', () => {
+    const [one, onesAnswer] = [
+      ['One', undefined, -1],
+      [undefined, 'Done.', 0],
+    ] as const;
+    const shared = [[...one], [...onesAnswer]] as Parameters<typeof record>;
+    // The other terminal asks while the agent still works in the first one.
+    expect(
+      record(
+        ...shared,
+        ['Two', undefined, 1],
+        ['Three', undefined, 1],
+        [undefined, 'Two is done.', 2],
+        [undefined, 'Three is done.', 3],
+      ),
+    ).toEqual([
+      ['One', 'Done.'],
+      ['Two', 'Two is done.'],
+      ['Three', 'Three is done.'],
+    ]);
+    // It asks after that, and then the person goes on in the first one.
+    const asked = [...shared, ['Two', undefined, 1], [undefined, 'Two is done.', 2]] as Parameters<
+      typeof record
+    >;
+    const other = [
+      ['Three', undefined, 1],
+      [undefined, 'Three is done.', 4],
+    ] as Parameters<typeof record>;
+    expect(record(...asked, ...other)[1]).toEqual(['Two', 'Two is done.', 'taken back']);
+    expect(record(...asked, ...other, ['Four', undefined, 3])).toEqual([
+      ['One', 'Done.'],
+      ['Two', 'Two is done.'],
+      ['Three', 'Three is done.'],
+      ['Four', undefined],
+    ]);
+  });
+
   it('can be the first one, whose line follows no other', () => {
     const { asked, said } = syntheticLines();
     const lines = [asked('One'), said('Done.'), asked('One again')].map((line) => JSON.parse(line));

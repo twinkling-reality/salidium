@@ -116,6 +116,8 @@ export function applyEvent(state: RunState, event: StoredEvent): SemanticChange[
       }
       // A hook tells where the shell of the agent went. The session stays in its folder.
       if (event.cwd && event.source.channel !== 'hook') state.cwd = event.cwd;
+      if (event.wentOn)
+        for (const turn of state.turns) if (event.wentOn.includes(turn.id)) delete turn.takenBack;
       break;
     case 'session.ended':
       if (state.lastWorkAt && event.ts < state.lastWorkAt) break;
