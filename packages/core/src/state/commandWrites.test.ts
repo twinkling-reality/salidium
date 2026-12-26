@@ -852,6 +852,35 @@ describe('a file of the session that a command moves or removes', () => {
     expect(into.changes.unread?.text).toMatch(/: a command that moved a folder\.$/);
   });
 
+  it('left its folder that went into another one, or became it, and nobody knows which', () => {
+    const run = 'mv src/pay/ src/bill/ && ls src';
+    const seen = view(PAY, TESTS, { run });
+    expect(paths(seen)).toEqual([TOTAL]);
+    expect(seen.changes.files[0]?.kinds).toEqual(['update', 'delete']);
+    expect(seen.changes.unread?.text).toMatch(/: a command that moved a folder\.$/);
+    // It is known when the other folder was there before.
+    expect(paths(view(PAY, { run: `mkdir -p src/bill && ${run}` }))).toEqual([
+      'src/bill/pay/total.ts',
+    ]);
+    expect(paths(view(PAY, { edit: 'src/bill/a.ts' }, { run }))).toEqual([
+      'src/bill/a.ts',
+      'src/bill/pay/total.ts',
+    ]);
+    expect(paths(view(PAY, { run: 'mv src/pay src/bill && ls src' }))).toEqual([
+      'src/bill/total.ts',
+    ]);
+    const file = (name: string, change: 'add' | 'delete') => ({
+      ...{ path: `${ROOT}/${name}`, change, linesAdded: 0, linesRemoved: 0, applied: true },
+    });
+    const listed = { files: [file(TOTAL, 'delete'), file('src/bill/total.ts', 'add')] };
+    expect(paths(view(PAY, { run, recorded: [], changed: listed }))).toEqual(['src/bill/total.ts']);
+    // What the session made would not be told at all when it was gone.
+    const own = view({ makes: TOTAL }, { run }).changes.files;
+    expect(own).toMatchObject([
+      { kinds: ['add'], mayHaveChanged: 'A command may have moved or removed total.ts.' },
+    ]);
+  });
+
   it('is another one when its name is a pattern, unless a file has just that name', () => {
     const page = 'src/[id].ts';
     const seen = (edit: string) => view({ edit }, { run: `rm ${page}` }).changes;
