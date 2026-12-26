@@ -312,6 +312,57 @@ describe('cleaning stored history with the current redaction rules', () => {
     store.close();
   });
 
+  it('goes on with the tasks that 0.9.0 stored without an id, and keeps nothing to try a password on', async () => {
+    const id = 'claude-code:a';
+    const goneOn = async (password: string) => {
+      const store = new SqliteStore(oldStore(newHome(), []));
+      const texts = [`Put DB_PASSWORD=${password} into the deploy script`, 'Deploy'];
+      const created = texts.map((text, seq) => ({
+        id: `${id}#plan:c${seq}`,
+        sessionId: id,
+        seq,
+        ts: '2026-08-18T00:00:00.000Z',
+        tsSource: 'ingest',
+        source: { provider: 'claude-code', channel: 'hook' },
+        kind: 'plan.updated',
+        mode: 'merge',
+        items: [
+          {
+            id: `task-${text.slice(0, 40)}`,
+            text: text.replace(password, '[SECRET#3]'),
+            status: 'pending',
+          },
+        ],
+      }));
+      store.insertEvents(created as StoredEvent[]);
+      store.upsertSession(blank(id));
+      const cleaning = clean(store);
+      cleaning.start();
+      await cleaning.settled();
+      const cleaned = store.eventsAfter(id, -1);
+      const registry = new SessionRegistry(store);
+      const tasks = texts.map((subject) => ({ subject, status: 'completed' }));
+      const payload = {
+        ...{ hook_event_name: 'PostToolUse', session_id: 'a', cwd: '/repo' },
+        ...{ tool_name: 'TaskList', tool_use_id: 'c2', tool_input: {}, tool_response: { tasks } },
+      };
+      registry.ingest(
+        id,
+        claudeCodeAdapter.parseHookPayload(payload, { receivedAt: '2026-08-18T00:02:00.000Z' }),
+      );
+      const items = (registry.snapshot(id)?.state as RunState | undefined)?.plan.items ?? [];
+      registry.close();
+      store.close();
+      return { cleaned, items };
+    };
+    const [one, other] = [await goneOn('otter-41-lagoon'), await goneOn('heron-77-meadow')];
+    expect(one.items.map(({ text, status }) => `${text}: ${status}`)).toEqual([
+      expect.stringMatching(/^Put DB_PASSWORD=\[SECRET#\d\] into the deploy script: completed$/),
+      'Deploy: completed',
+    ]);
+    expect(one).toEqual(other);
+  });
+
   it('goes on with a list of steps that 0.9.0 stored', async () => {
     const store = new SqliteStore(oldStore(newHome(), ['claude-code:a']));
     const cleaning = clean(store);

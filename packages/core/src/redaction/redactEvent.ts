@@ -13,6 +13,7 @@ import {
   withoutTeedValues,
 } from './sensitivePaths.ts';
 import { commandEnds, withoutSensitiveWrites } from './sensitiveWrites.ts';
+import { withStoredIds } from './stepIds.ts';
 import { withoutProgramValues, withoutTypedCommand } from './typedCommands.ts';
 import { withheld, withoutQuotedLines } from './withheldOutput.ts';
 import { withoutWrittenValues } from './writtenValues.ts';
@@ -170,21 +171,6 @@ function refusesSensitiveFile(output: string): boolean {
       )
     );
   });
-}
-
-/** Ids that versions up to 0.9.0 made of the words of an item, often lowercased. */
-const WORDS_AS_ID = /^(?:todo:|plan:|task-)(?![0-9a-f]{16}(?:#\d+)?$)/;
-
-/**
- * An id made from text, or given by a provider, can hold a secret. It is replaced whole, by a value
- * that is the same for the same id, since an id is what ties one update of a plan to the next.
- */
-function withoutSecret(id: string, redact: (text: string) => string): string {
-  if (!WORDS_AS_ID.test(id) && redact(id) === id) return id;
-  let hash = 0xcbf29ce484222325n;
-  for (const unit of id)
-    hash = ((hash ^ BigInt(unit.codePointAt(0) ?? 0)) * 0x100000001b3n) & 0xffffffffffffffffn;
-  return `redacted:${hash.toString(16)}`;
 }
 
 /**
@@ -449,12 +435,10 @@ export function redactEvent(
       return {
         event: {
           ...event,
-          items: event.items.map((i) => ({
-            ...i,
-            id: withoutSecret(i.id, r),
-            text: r(i.text),
-            activeForm: opt(i.activeForm),
-          })),
+          items: withStoredIds(
+            event.items.map((i) => ({ ...i, text: r(i.text), activeForm: opt(i.activeForm) })),
+            r,
+          ),
           explanation: opt(event.explanation),
         },
         findings,

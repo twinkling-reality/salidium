@@ -4,6 +4,7 @@
  * they turn provider records and hook payloads into canonical events and never touch I/O.
  * The daemon owns file watching, tailing, HTTP ingress, and persistence.
  */
+export { textId, toldApart } from '@salidium/core';
 export type {
   HookedCall,
   HookParseContext,
@@ -31,7 +32,6 @@ export {
   parseMarkdownPlan,
   pathArgumentMetadata,
   safeJson,
-  textId,
 } from './recordHelpers.ts';
 export {
   expandSourceEntry,

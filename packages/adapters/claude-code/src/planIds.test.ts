@@ -1,5 +1,5 @@
 import { applyEvent, createInitialState, createRedactor, redactEvent } from '@salidium/core';
-import type { StoredEvent } from '@salidium/protocol';
+import type { CanonicalEvent, StoredEvent } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
 import { claudeCodeAdapter } from './claudeCodeAdapter.ts';
 import { mapPlanUpdate } from './toolMapping.ts';
@@ -82,6 +82,21 @@ function storedPlan([tool_name, tool_input, tool_response]: [string, object, obj
   return plan;
 }
 
+/** What a session knows after these events, and the lines of its log. */
+function replayed(...events: CanonicalEvent[]) {
+  const state = createInitialState({
+    sessionId: 'claude-code:one',
+    provider: 'claude-code',
+    providerSessionId: 'one',
+  });
+  const log = events.flatMap((event, seq) =>
+    applyEvent(state, { ...event, id: `e${seq}`, seq } as StoredEvent).map(
+      ({ summary }) => summary,
+    ),
+  );
+  return { state, log };
+}
+
 describe('steps with a hidden password', () => {
   it.each(LISTS)('are stored alike for every guess of it, from %s', (_, list) => {
     const [plan, other] = [ONE, OTHER].map((text) => storedPlan(list(text)));
@@ -103,6 +118,43 @@ describe('steps with a hidden password', () => {
     const second = storedPlan(list(mail, ONE)).items[1];
     expect(second?.text).toContain('[SECRET#2]');
     expect(second?.id).toBe(alone?.id);
+  });
+
+  it.each<[string, string, string]>([
+    ['words that differ only in the password', ONE, OTHER],
+    ['the same words', 'Run the tests', 'Run the tests'],
+  ])('are done when a later list tells no more of the first one: %s', (_, first, second) => {
+    const listed = (...tasks: Array<[subject: string, status: string]>) =>
+      storedPlan([
+        'TaskList',
+        {},
+        { tasks: tasks.map(([subject, status]) => ({ subject, status })) },
+      ]);
+    const { state } = replayed(
+      listed([first, 'completed'], ['Repair the sum', 'completed'], [second, 'in_progress']),
+      listed([second, 'completed']),
+    );
+    expect(state.plan.items.map(({ status }) => status)).toEqual(Array(3).fill('completed'));
+  });
+
+  it('are each done once in the log, also when the list is turned round or loses the first', () => {
+    const list = (...todos: Array<[content: string, status: string]>) =>
+      storedPlan([
+        'TodoWrite',
+        { todos: todos.map(([content, status]) => ({ content, status })) },
+        {},
+      ]);
+    const doneAfter = (...lists: Array<ReturnType<typeof list>>) =>
+      replayed(...lists).log.filter((line) => line.startsWith('Done: '));
+    const [one, other] = [ONE, OTHER].map(
+      (text, i) => `Done: ${text.replace(/=\S+/, `=[SECRET#${i + 1}]`)}`,
+    );
+    const before = list([ONE, 'completed'], [OTHER, 'in_progress']);
+    expect(doneAfter(before)).toEqual([one]);
+    expect(doneAfter(before, list([OTHER, 'in_progress'], [ONE, 'completed']))).toEqual([one]);
+    // Alone in a list, its password is the first one.
+    expect(doneAfter(before, list([OTHER, 'completed']))).toEqual([one, one]);
+    expect(doneAfter(before, list([ONE, 'completed'], [OTHER, 'completed']))).toEqual([one, other]);
   });
 
   it('are all in the plan when each was made by a call of its own', () => {
@@ -134,14 +186,7 @@ describe('steps with a hidden password', () => {
       ...record('user', { type: 'tool_result', tool_use_id: `call${i}`, content: 'Created.' }),
     ]);
     const redactor = createRedactor();
-    const state = createInitialState({
-      sessionId: 'claude-code:one',
-      provider: 'claude-code',
-      providerSessionId: 'one',
-    });
-    events.forEach((event, seq) => {
-      applyEvent(state, { ...redactEvent(event, redactor).event, seq } as StoredEvent);
-    });
+    const { state } = replayed(...events.map((event) => redactEvent(event, redactor).event));
     expect(state.plan.items.map((item) => item.text)).toEqual([
       'Put DB_PASSWORD=[SECRET#1] into the deploy script',
       'Put DB_PASSWORD=[SECRET#2] into the deploy script',

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { textId } from '@salidium/core';
 import { describe, expect, it } from 'vitest';
 import {
   excerpt,
@@ -6,7 +7,6 @@ import {
   normalizeProviderTimestamp,
   parseMarkdownPlan,
   pathArgumentMetadata,
-  textId,
 } from './recordHelpers.ts';
 
 describe('normalizeProviderTimestamp', () => {
@@ -259,19 +259,9 @@ describe('parseMarkdownPlan', () => {
   });
 });
 
-describe('the id of a step without one', () => {
+describe('the id of a step of a plan', () => {
   const step = (password: string) => `Put DB_PASSWORD=${password} into the deploy script`;
   const GUESSES = ['otter-41-lagoon', 'heron-77-meadow'];
-
-  it('is the same for every value that is hidden in the words', () => {
-    const ids = GUESSES.map((password) => textId('todo', step(password)));
-    expect(new Set(ids).size).toBe(1);
-    expect(ids[0]).not.toBe(textId('todo', 'Put it into the deploy script'));
-  });
-
-  it('is another one for a number that only looks like that of a hidden value', () => {
-    expect(textId('todo', 'Repair [BUG#12]')).not.toBe(textId('todo', 'Repair [BUG#13]'));
-  });
 
   it('is the same for every end that is cut off', () => {
     const [plan, other] = GUESSES.map((end) =>
@@ -284,6 +274,6 @@ describe('the id of a step without one', () => {
   it('counts the steps of a plan that differ only in what is hidden', () => {
     const plan = parseMarkdownPlan(GUESSES.map((password) => `- [ ] ${step(password)}`).join('\n'));
     const id = textId('plan', step('any-other-9-value'));
-    expect(plan?.items.map((item) => item.id)).toEqual([id, `${id}#1`]);
+    expect(plan?.items.map((item) => item.id)).toEqual([`${id}#1`, id]);
   });
 });

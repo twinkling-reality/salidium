@@ -7,6 +7,7 @@ import {
   parseMarkdownPlan,
   pathArgumentMetadata,
   textId,
+  toldApart,
 } from '@salidium/adapter-kit';
 import { givesSensitiveCommand, SUPPRESSED } from '@salidium/core';
 import type {
@@ -450,13 +451,14 @@ export function parseFailure(text: string): {
 }
 
 /**
- * The id of a step without one. Two steps whose words are the same as they are stored would be one
- * step on the page, so their order tells them apart. It says nothing about what is hidden in them.
+ * The id of a new task that the program told none for. One whose words are stored the same as those
+ * of a task before it would be that task on the page. Only the record knows the ones before, so two
+ * such tasks that a hook told first are one.
  */
-function stepId(text: string, isTaken: (id: string) => boolean): string {
+function newTaskId(text: string, isKnown: (id: string) => boolean): string {
   const first = textId('task', text);
   let id = first;
-  for (let n = 1; isTaken(id); n += 1) id = `${first}#${n}`;
+  for (let n = 1; isKnown(id); n += 1) id = `${first}#${n}`;
   return id;
 }
 
@@ -477,25 +479,21 @@ export function mapPlanUpdate(
           ? s.newTodos
           : [];
       const items: PlanItem[] = [];
-      const seenKeys = new Map<string, number>();
       todos.forEach((t) => {
         const o = asObject(t);
         if (!o) return;
         const text = asString(o.content) ?? '';
         if (!text) return;
         // Stable identity: an explicit id if the tool gave one, else the normalized text (so
-        // reordering does not look like completion), disambiguated when texts repeat.
-        const key = asString(o.id) ?? textId('todo', text);
-        const n = seenKeys.get(key) ?? 0;
-        seenKeys.set(key, n + 1);
+        // reordering does not look like completion), told apart when texts repeat.
         items.push({
-          id: n === 0 ? key : `${key}#${n}`,
+          id: asString(o.id) ?? textId('todo', text),
           text,
           status: normalizeStatus(asString(o.status)),
           activeForm: asString(o.activeForm),
         });
       });
-      return { mode: 'replace', items };
+      return { mode: 'replace', items: toldApart(items) };
     }
     case 'ExitPlanMode': {
       const planText = asString(s?.plan) ?? asString(input.plan);
@@ -519,7 +517,7 @@ export function mapPlanUpdate(
         mode: 'merge',
         items: [
           {
-            id: id || stepId(text, (known) => knownTaskStatus?.(known) !== undefined),
+            id: id || newTaskId(text, (known) => knownTaskStatus?.(known) !== undefined),
             text,
             status: status ?? 'pending',
             // It was made. A hook can tell that after what became of it.
@@ -580,13 +578,13 @@ export function parseTaskSnapshotItems(rawTasks: unknown[]): PlanItem[] {
     if (!id && !text) continue;
     const activeForm = asString(t.activeForm);
     items.push({
-      id: id || stepId(text, (known) => items.some((item) => item.id === known)),
+      id: id || textId('task', text),
       text,
       status: normalizeStatus(asString(t.status)),
       ...(activeForm ? { activeForm } : {}),
     });
   }
-  return items;
+  return toldApart(items);
 }
 
 function normalizeStatus(s: string | undefined): PlanItem['status'] {

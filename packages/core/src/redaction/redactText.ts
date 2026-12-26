@@ -1251,3 +1251,19 @@ function fnv1a(s: string): string {
 }
 
 export const REDACTION_RULE_IDS = RULES.map((r) => r.id);
+
+const LABELS: ReadonlySet<string> = new Set(RULES.map((rule) => rule.label));
+
+/**
+ * A text whose hidden values are counted from 1, as they come in it. In a session they are counted
+ * over all of it, and anew when the daemon starts. A person's own `[BUG#12]` keeps its number.
+ */
+export function countedAlone(text: string): string {
+  const numbers = new Map<string, number>();
+  return text.replace(/\[([A-Z_]+)#\d+\]/g, (mark, label: string) => {
+    if (!LABELS.has(label)) return mark;
+    const n = numbers.get(mark) ?? numbers.size + 1;
+    numbers.set(mark, n);
+    return `[${label}#${n}]`;
+  });
+}

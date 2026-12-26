@@ -1,5 +1,5 @@
-import { createHash, createHmac, randomBytes } from 'node:crypto';
-import { createRedactor } from '@salidium/core';
+import { createHmac, randomBytes } from 'node:crypto';
+import { type StepKind, textId, toldApart } from '@salidium/core';
 import {
   CanonicalTimestampSchema,
   type Hunk,
@@ -249,18 +249,6 @@ function checklistStatus(marker: string | undefined): PlanItem['status'] {
   }
 }
 
-/**
- * The id of an item that the provider gives none, so that the same words are the same item however
- * the list is ordered. An id is stored as it is, never redacted. So it is a digest of the words as
- * they are stored: one of the words before that would let a guess of a hidden password be tried.
- * Two texts that differ only in what is hidden have one id, and whoever makes a list counts them.
- */
-export function textId(prefix: string, text: string): string {
-  const stored = createRedactor().redact(text).text;
-  const words = stored.toLowerCase().replace(/\s+/g, ' ').trim();
-  return `${prefix}:${createHash('sha256').update(words).digest('hex').slice(0, 16)}`;
-}
-
 const MARK_KEY = randomBytes(32);
 
 /**
@@ -283,7 +271,7 @@ export function inputMark(input: unknown): string {
  */
 export function parseMarkdownPlan(
   markdown: string,
-  idPrefix = 'plan',
+  idPrefix: StepKind = 'plan',
 ): { items: PlanItem[]; explanation: string } | undefined {
   if (typeof markdown !== 'string') return undefined;
   const raw = markdown.slice(0, MAX_MARKDOWN_PLAN_CHARS);
@@ -349,28 +337,22 @@ export function parseMarkdownPlan(
     }
   }
 
-  const seenKeys = new Map<string, number>();
   const buildItem = (rawText: string, status: PlanItem['status']): PlanItem | undefined => {
     const cleaned = rawText.replace(/\s+/g, ' ').trim();
     if (!cleaned) return undefined;
     const text = excerpt(cleaned, 400, 0).text;
-    const baseKey = textId(idPrefix, text);
-    const n = seenKeys.get(baseKey) ?? 0;
-    seenKeys.set(baseKey, n + 1);
-    return {
-      id: n === 0 ? baseKey : `${baseKey}#${n}`,
-      text,
-      status,
-    };
+    return { id: textId(idPrefix, text), text, status };
   };
 
   const chosenSteps =
     checklistRaw.length > 0 ? checklistRaw : numberedRaw.length > 0 ? numberedRaw : undefined;
 
   if (chosenSteps) {
-    const items = chosenSteps
-      .map((s) => buildItem(s.text, s.status))
-      .filter((item): item is PlanItem => item !== undefined);
+    const items = toldApart(
+      chosenSteps
+        .map((s) => buildItem(s.text, s.status))
+        .filter((item): item is PlanItem => item !== undefined),
+    );
     if (items.length === 0) return undefined;
     const introSummary = introLines.join(' ').replace(/\s+/g, ' ').trim();
     let rawExplanation: string;
