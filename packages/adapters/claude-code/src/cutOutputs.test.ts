@@ -35,6 +35,13 @@ describe('an output that Claude Code itself cut', () => {
     expect(cutIn(imported(lines))).toEqual([isPart, isPart]);
   });
 
+  it('is told as a part when the person ran the command', () => {
+    const b = syntheticLines();
+    const output = 'line 0\n\n... [1058 characters truncated] ...\n\nline 99';
+    const lines = [b.asked('Test it'), b.said('Done.'), ...b.typed('npm test', output)];
+    expect(cutIn(imported([...lines, b.said('I see.')]))).toEqual([true]);
+  });
+
   it('is told as a part when the middle of a failed call is missing', () => {
     const b = syntheticLines();
     const failed = `Exit code 1\n1 failed\n\n... [1058 characters truncated] ...\n\nnpm error`;

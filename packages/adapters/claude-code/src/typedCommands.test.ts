@@ -89,6 +89,42 @@ describe('a command that the person ran', () => {
     expect(session.steps[0]?.printed?.text).toBe('<b>');
   });
 
+  it('is a request too when the person stops its answer, before a word of it', () => {
+    const { asked, said: says, stopped, typed } = syntheticLines({ version: '2.1.233' });
+    const lines = [asked('Fix it'), says('Fixed.'), ...typed('npm test', PASSED), stopped()];
+    expect(said(imported(lines)).requests).toEqual([
+      ['Fix it', 'Fixed.', 0],
+      ['! npm test', 'stopped', 1],
+    ]);
+  });
+
+  it('is a step when the person typed the next one before the agent spoke', () => {
+    const { asked, said: says, typed } = syntheticLines({ version: '2.1.233' });
+    const lines = [asked('Fix it'), says('Fixed.'), ...typed('git status', 'clean')];
+    const session = imported([...lines, ...typed('npm test', PASSED), says('Green.')]);
+    expect(said(session).requests).toEqual([
+      ['Fix it', 'Fixed.', 1],
+      ['! npm test', 'Green.', 1],
+    ]);
+  });
+
+  it('is told at once by a version that counts its turns, though nothing comes after it', () => {
+    const { asked, said: says, typed } = syntheticLines();
+    const lines = [asked('Fix it'), says('Fixed.')];
+    const session = imported([...lines, ...typed('npm test', PASSED, false)]);
+    expect(said(session).steps).toEqual([['npm test', undefined, 'run by you', '3\u00a0passed']]);
+  });
+
+  it('took place where the shell was, and has no output that the program made up', () => {
+    const { asked, said: says, typed } = syntheticLines();
+    const [command = '', printed = ''] = typed('touch a.txt');
+    const elsewhere = JSON.stringify({ ...JSON.parse(command), cwd: '/repo/depot' });
+    const session = imported([asked('Fix it'), says('Fixed.'), elsewhere, printed, says('OK')]);
+    expect(session.steps.map(({ printed }) => printed)).toEqual([undefined]);
+    const call = session.events.find((event) => event.kind === 'tool.called');
+    expect(call).toMatchObject({ input: { command: 'touch a.txt', cwd: '/repo/depot' } });
+  });
+
   it.each([
     'DB_PASSWORD=mango-river-4417-lamp npm run migrate',
     'PGPASSWORD="mango-river-4417-lamp" psql -h db.test',

@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
-import { replay, WAYS } from './testing/recording.ts';
+import { imported, replay, WAYS } from './testing/recording.ts';
+import { syntheticLines } from './testing/syntheticTranscript.ts';
 
 /*
  * With `--fork-session` a session goes on in a copy. Its record repeats all that was asked before,
@@ -25,3 +26,17 @@ it.each(EACH)(
     ]);
   },
 );
+
+it('leaves the requests of a session that is no copy the ids by which the hooks know them', () => {
+  const b = syntheticLines({ version: '2.1.300' });
+  const lines = [b.asked('One'), b.said('Done.'), b.asked('Two'), b.said('Done.')];
+  // The files are kept before each request, in a line in front of it.
+  const all = lines.flatMap((line) => {
+    const { uuid, type } = JSON.parse(line);
+    const kept = { type: 'file-history-snapshot', messageId: uuid };
+    return type === 'user' ? [JSON.stringify(kept), line] : [line];
+  });
+  const idsOf = (from: string[]) => imported(from).state.turns.map(({ id }) => id);
+  expect(idsOf(all)).toEqual(idsOf(lines));
+  expect(idsOf(all)).toEqual(lines.flatMap((line) => JSON.parse(line).promptId ?? []));
+});

@@ -199,6 +199,16 @@ it.each([
   expect({ cause, maybeRefused, byHook }).toEqual(end);
 });
 
+it.each([
+  ['interrupted', { cause: 'interrupted' }],
+  ['permission-rule', { cause: 'denied' }],
+  ['user-rejected', either],
+])('believes the kind of a line whose sentence it does not know: %s', (toolDenialKind, end) => {
+  const line = { toolDenialKind };
+  const { cause, maybeRefused, byHook } = parseFailure('Not this time.', 'Bash', line);
+  expect({ cause, maybeRefused, byHook }).toEqual(end);
+});
+
 it('knows that a question and a plan only wait, so that ending one refuses it', () => {
   for (const tool of ['AskUserQuestion', 'ExitPlanMode'])
     expect(parseFailure('User rejected tool use', tool)).toMatchObject({ cause: 'rejected' });

@@ -116,4 +116,21 @@ describe('a run that failed in tests about a time limit and an interruption', ()
     const causes = told.flatMap((event) => (event.kind === 'tool.failed' ? [event.cause] : []));
     expect(causes).toEqual([cause, cause]);
   });
+
+  it('was interrupted where the hook says so beside words that do not', () => {
+    const hook = {
+      ...{ hook_event_name: 'PostToolUseFailure', session_id: 's1', cwd: '/repo/app' },
+      ...{ tool_name: 'Bash', tool_input: { command }, tool_use_id: 'c1', error: 'Aborted' },
+    };
+    const told = [true, false].flatMap((is_interrupt) =>
+      claudeCodeAdapter.parseHookPayload(
+        { ...hook, is_interrupt },
+        { receivedAt: '2026-12-25T10:00:00.000Z' },
+      ),
+    );
+    expect(told).toMatchObject([
+      { cause: 'interrupted', interrupted: true },
+      { cause: 'error', interrupted: false },
+    ]);
+  });
 });

@@ -86,6 +86,30 @@ describe('a request that the person took back', () => {
     ]);
   });
 
+  it('takes no other one back when a terminal goes on from a line that was left', () => {
+    expect(
+      record(
+        ...([
+          ['One', undefined, -1],
+          [undefined, 'Done.', 0],
+        ] as Parameters<typeof record>),
+        ...([
+          ['Two', undefined, 1],
+          [undefined, 'Two is done.', 2],
+        ] as Parameters<typeof record>),
+        ...([
+          ['Three', undefined, -1],
+          [undefined, 'Three is done.', 4],
+        ] as Parameters<typeof record>),
+        ...([
+          ['Four', undefined, 5],
+          [undefined, 'Four is done.', 6],
+        ] as Parameters<typeof record>),
+        ['Five', undefined, 1],
+      ).at(-2),
+    ).toEqual(['Four', 'Four is done.']);
+  });
+
   it('can be a typed command, and a typed command takes others back', () => {
     const { asked, said, typed } = syntheticLines();
     const lines = [
