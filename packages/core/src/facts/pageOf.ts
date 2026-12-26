@@ -16,7 +16,7 @@ import type { Activity, FileState, RunState } from '../state/runState.ts';
 import { waitingEpistemic } from '../state/runState.ts';
 import { detectGitWork } from '../verification/classifyCommand.ts';
 import { blocks, cut, inOneLine, opening, plain, replaced, sentences } from './answerText.ts';
-import { brokenOffIn, inBackground, onlyCalled, runningNow } from './background.ts';
+import { brokenOffIn, inBackground, onlyCalled, runningNow, wasLeft } from './background.ts';
 import { leavesBranch } from './branchMoves.ts';
 import { lostSight, pausedAfter } from './pauses.ts';
 import { bytesOf, endsOf, lessOf, most, room } from './size.ts';
@@ -255,10 +255,10 @@ function changedNumbers(state: RunState, files: readonly FileState[]): Facts['nu
 type Unsure = NonNullable<RunState['git']['unsure']>[number];
 
 /** The commits and pushes in calls without an end, but not of those at which an agent is now. */
-function withoutEnd({ activities, running }: RunState, status: State): Unsure[] {
+function withoutEnd({ state, around }: Read, status: State): Unsure[] {
   const isNow = (callId: string) =>
-    (status === 'works' || status === 'waits') && running.includes(callId);
-  return Object.values(activities).flatMap((call) => {
+    (status === 'works' || status === 'waits') && !wasLeft(state, callId, around).left;
+  return Object.values(state.activities).flatMap((call) => {
     const { callId, input, reading, result, failureCause, startedAt: at } = call;
     if (input.kind !== 'command' || result || failureCause || isNow(callId)) return [];
     const work = reading?.git ?? detectGitWork(input.command);
@@ -268,7 +268,8 @@ function withoutEnd({ activities, running }: RunState, status: State): Unsure[] 
   });
 }
 
-function gitOf({ state, work, branch: page }: Read, status: State): Facts['git'] {
+function gitOf(from: Read, status: State): Facts['git'] {
+  const { state, work, branch: page } = from;
   const files = work.sure;
   const isAway = ({ folder }: { folder?: string | null }) => isApart(state, work.folder, folder);
   const commits = state.git.commits.filter((one) => !isAway(one));
@@ -285,7 +286,7 @@ function gitOf({ state, work, branch: page }: Read, status: State): Facts['git']
     ...(lastAway
       ? { elsewhere: { n: away.length, folders, last: commitOf(state, lastAway, work, page) } }
       : {}),
-    ...unsureOf([...(state.git.unsure ?? []), ...withoutEnd(state, status)], push?.at),
+    ...unsureOf([...(state.git.unsure ?? []), ...withoutEnd(from, status)], push?.at),
   };
   if (!last) return { commits: 0, ...more };
   const { at, callId } = last;

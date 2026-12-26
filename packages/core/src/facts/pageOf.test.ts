@@ -492,6 +492,35 @@ describe('a commit or a push that may never have been made', () => {
     ]);
   });
 
+  it('is open for a command from before the last start of the program, also while the agent works', () => {
+    const again = (b: EventBuilder) => {
+      const event = { ...b.sessionStarted(), id: 'again', reason: 'resume' };
+      return { ...event, ts: '2026-08-16T10:30:59.000Z' };
+    };
+    const isAt = (tell: Tell) => {
+      const page = pageFrom(tell, {}, Date.parse('2026-08-16T10:32:00.000Z'));
+      return [page.state, ...saidOn(page)];
+    };
+    const open = [
+      'works',
+      UNSURE,
+      'The record does not show whether the push at 10:30 went through.',
+    ];
+    const both = 'git commit -qm x && git push -q';
+    // The next request is not in the record yet.
+    expect(isAt((b) => [b.turnStarted('Do it'), began(b, 'c1', both), again(b)])).toEqual(open);
+    // The call of a helper does not end with the next request.
+    expect(
+      isAt((b) => [
+        b.turnStarted('Do it'),
+        b.subagentStarted('h1', 'worker', 'Raise it'),
+        { ...began(b, 'c1', both), agentId: 'h1' },
+        again(b),
+        { ...b.turnStarted('Go on'), ts: '2026-08-16T10:31:00.000Z' },
+      ]),
+    ).toEqual(open);
+  });
+
   it('stands before the last commit that is known, and not after a later push', () => {
     const all = said(
       ['git commit -qm x; git push -q; ls'],
@@ -550,6 +579,8 @@ describe('a commit or a push that is not of the branch or the folder of the page
     expect(line('main', push('main'), ran('git push -q; ls'))).toMatch(
       / Pushed at 10:30\. The record does not show whether the push at 10:30 went through\.$/,
     );
+    // Of no branch that is known, the last one counts.
+    expect(line(ran('git push -q'), push('next'))).toMatch(/ Pushed branch next at 10:30\.$/);
     // This one was pushed too, whatever came after it.
     expect(line('main', push('main'), push('fix'))).toMatch(/ Pushed at 10:30\.$/);
   });
