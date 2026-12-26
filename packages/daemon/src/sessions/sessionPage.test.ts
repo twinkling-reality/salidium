@@ -786,6 +786,28 @@ describe('other sessions of the same project', () => {
     ]);
   });
 
+  it('takes no change for one of another session that was refused or failed there', async () => {
+    registry.ingest(other(1), [starts(other(1), 0, HOME), asks(other(1), 1, 'x1')]);
+    // It changed the file before the check of this session, and tried it again after it.
+    registry.ingest(other(1), edits(other(1), 5, 'x1', 'done', mail));
+    const tried = edits(other(1), 40, 'x1', 'refused', mail).map((e) =>
+      e.kind === 'tool.completed' && e.result.kind === 'fileChanges'
+        ? {
+            ...{ ...e, isError: true },
+            result: {
+              ...e.result,
+              changes: e.result.changes.map((change) => ({ ...change, applied: false })),
+            },
+          }
+        : e,
+    );
+    registry.ingest(other(1), tried);
+    registry.announce(other(1));
+    pages.page(A);
+    await pages.settled();
+    expect(must(pages.page(A)).facts.after[0]?.others).toEqual([]);
+  });
+
   it('compares in the project also after a helper changed something in a folder of its own', async () => {
     const root = `${HOME}/.claude/worktrees/helper`;
     const path = `${root}/src/date.ts`;

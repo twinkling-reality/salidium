@@ -114,8 +114,8 @@ function lastChanges({ activities }: RunState): Map<string, Map<string | undefin
   const known = new Map<string, Map<string | undefined, LastChange>>();
   for (const { result, endedAt: at, callId: call, agentId: agent } of Object.values(activities)) {
     if (result?.kind !== 'fileChanges' || !at) continue;
-    for (const { path } of result.changes)
-      known.set(path, (known.get(path) ?? new Map()).set(agent, { at, call, agent }));
+    for (const { path, applied } of result.changes)
+      if (applied) known.set(path, (known.get(path) ?? new Map()).set(agent, { at, call, agent }));
   }
   return known;
 }
