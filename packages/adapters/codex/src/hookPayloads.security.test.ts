@@ -206,6 +206,8 @@ describe('what a hook tells of a program into which something can be typed', () 
     ['zsh scripts/check.zsh', 'Tests  3 passed (3)'],
     ['python3 tools/check.py', 'Tests  3 passed (3)'],
     ['npm run shell', '$ ls -a\nTests  3 passed (3)'],
+    // So Node counts, and `pass` is also a program that prints passwords.
+    ['node --test test/a.test.mjs', '# tests 3\n# pass 3\n# fail 0\n# 3 passed'],
   ])('keeps the output of `%s`', (command, printed) => {
     expect(toldBy(command, printed)).toContain('3 passed');
   });

@@ -405,8 +405,8 @@ const SHELL = /^(?:(?:ba|z|da|k|c|tc|fi)?sh|pwsh)$/;
 const ASKS_FOR_COMMANDS = /^(?:ssh|su|psql|mysql|sqlite3|redis-cli|mongosh)$/;
 /** These do it when nothing stands behind them that they should run. */
 const RUNS_WHAT_IT_IS_GIVEN = /^(?:sudo|python[\d.]*|ipython|node|deno|bun|irb|php)$/;
-/** A line that somebody typed behind the prompt of a program. */
-const TYPED_LINE = /^[^\n]{0,200}?[$%#>] +(\S.*)$/gm;
+/** A line that somebody typed behind the prompt of a program. `# pass 3` is how a test run counts. */
+const TYPED_LINE = /^(?!# pass \d+$)[^\n]{0,200}?[$%#>] +(\S.*)$/gm;
 
 /**
  * Whether the output of a command can hold what another one printed that was typed into it, as in a
