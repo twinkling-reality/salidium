@@ -808,8 +808,23 @@ describe('rule 23: ended, and gone on', () => {
     const lastOf = (...ends: StoredEvent[]) =>
       read([...start, ...ends]).state.turns[0]?.lastMessage;
     expect([lastOf(whole, part), lastOf(part, whole)]).toEqual([a + z, a + z]);
+    // A hook that is delivered a moment later tells no other account.
+    const twice = later({ ...part, id: 'twice' } as StoredEvent, 60);
+    expect([lastOf(whole, twice), lastOf(part, whole, twice)]).toEqual([a + z, a + z]);
     expect(lastOf(whole, part, again)).toBe('Repaired too.');
     expect(lastOf(again, whole, part)).toBe('Repaired too.');
+  });
+
+  it('has ended though the person ran a command after it, which was read first', () => {
+    const { b, start } = begin();
+    const end = b.turnEnded('All done.');
+    const run = b.toolCalled('t', 'Bash', command('git status'));
+    const turnOf = (call: StoredEvent) => read([...start, call, end]).state.turns[0];
+    expect(turnOf({ ...run, byPerson: true } as StoredEvent)).toMatchObject({
+      ...{ endedAt: end.ts, lastMessage: 'All done.' },
+    });
+    // Work of the agent after an end shows that it went on.
+    expect(turnOf(run)?.endedAt).toBeUndefined();
   });
 
   it('takes a result that arrives after its turn was over', () => {

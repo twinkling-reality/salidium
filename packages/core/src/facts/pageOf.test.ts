@@ -519,6 +519,9 @@ describe('a commit or a push that is not of the branch or the folder of the page
     expect(line('main', commit('main', '1a2b3c4'), commit('fix'))).toBe(
       'Branch main. 2 commits, the last 4f1c2aa on branch fix, 10:30.',
     );
+    expect(line('main', push('main'), ran('git push -q; ls'))).toMatch(
+      / Pushed at 10:30\. The record does not show whether the push at 10:30 went through\.$/,
+    );
     // This one was pushed too, whatever came after it.
     expect(line('main', push('main'), push('fix'))).toMatch(/ Pushed at 10:30\.$/);
   });
@@ -937,6 +940,18 @@ describe('the last run of each check', () => {
     expect(why(true, 'Test')).toBe('maybe-refused');
     // A hook of the person can change the words of a call before anybody is asked.
     expect(why(true, 'Test, as a hook has changed it')).toBe('maybe-refused');
+  });
+
+  it('counts what a command did behind a check that came to its end before it was stopped', () => {
+    const afterOf = (outputExcerpt: string) =>
+      pageFrom(
+        doing((b) => [
+          began(b, 'c1', 'npx vitest run; jq .tax config/all.json > config/tax.json'),
+          b.toolCompleted('c1', 'Bash', result({ interrupted: true, outputExcerpt })),
+        ]),
+      ).facts.after[0]?.perhaps;
+    expect(afterOf(PASSED)).toEqual(['config/tax.json']);
+    expect(afterOf('')).toEqual([]);
   });
 
   it('does not say that a run was broken off when two records contradict each other', () => {
@@ -2565,6 +2580,9 @@ describe('the changed files', () => {
       sum: { files: 1 },
       outside: { files: 2, scratch: 1, paths: ['/repo/other/b.ts', '/tmp/c.ts'] },
     });
+    // The log of a check is no change that anybody has to know of.
+    const written = checks(['npm test > ../other/out.txt; jq .a b.json > ../other/d.json']).page;
+    expect(written.files.outside).toMatchObject({ perhaps: 1, paths: ['/repo/other/d.json'] });
   });
 
   it('that another agent could not open are counted by the daemon', () => {

@@ -202,6 +202,21 @@ describe('a commit in a command that failed', () => {
   });
 });
 
+it('is neither a commit nor a doubt when nobody permitted the command', () => {
+  const b = new EventBuilder();
+  const command = 'git commit -qm x; git push -q; ls';
+  const call = b.toolCalled('c', 'Bash', { kind: 'command', command });
+  const end = b.toolFailed('c', 'Bash', '', undefined, true);
+  const refused = { ...end, id: 'refused', seq: end.seq + 1, cause: 'rejected' } as StoredEvent;
+  // A hook tells of the end first, and not that it was refused.
+  const cancelled: StoredEvent = { ...end, source: { ...end.source, channel: 'hook' } };
+  expect(gitOf([call, cancelled]).unsure).toHaveLength(2);
+  for (const events of [[refused], [cancelled, refused]]) {
+    const { commits, pushes, unsure = [] } = gitOf([call, ...events]);
+    expect([commits, pushes, unsure]).toEqual([[], [], []]);
+  }
+});
+
 describe('a line of a hook in the form of the line of Git', () => {
   const HOOK = '[lint 20261225] 3 errors in src/label.mjs\n';
   const GIT = '[main 1234567] Round it\n Date: Fri Dec 25\n';
