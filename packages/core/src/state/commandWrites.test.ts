@@ -11,6 +11,9 @@ const FAIL = ' Test Files  1 failed (1)\n      Tests  2 failed | 10 passed (12)\
 
 type Step =
   | { edit: string }
+  /** The edit tool makes this file, or removes it. */
+  | { makes: string }
+  | { removes: string }
   | {
       run: string;
       background?: true;
@@ -42,6 +45,14 @@ function view(...steps: Step[]) {
     const id = `c${index}`;
     if ('edit' in step) {
       events.push(...b.edit(id, `${ROOT}/${step.edit}`, 3, 1));
+      return;
+    }
+    if (!('run' in step)) {
+      const change = 'makes' in step ? 'add' : 'delete';
+      const path = `${ROOT}/${'makes' in step ? step.makes : step.removes}`;
+      const lines = { linesAdded: 0, linesRemoved: 0, applied: true };
+      const changes = [{ path, change, ...lines } as const];
+      events.push(b.toolCompleted(id, 'Edit', { kind: 'fileChanges', changes }));
       return;
     }
     const { run: command, background } = step;
@@ -515,8 +526,12 @@ describe('a file of the session that a command moves or removes', () => {
     [`${REMOVE} && ln -s ../b.ts ${TOTAL}; ls`, 'src', 0, 'open'],
     [`${REMOVE} && npm run gen`, '', 0, 'open'],
     [`git rm -q ${TOTAL}; git reset --hard; ls`, 'src', 0, 'open'],
-    [`${REMOVE} && npm run build`, '', 0, 'gone'],
+    [`${REMOVE} && npm run build`, '', 0, 'open'],
+    [`${REMOVE}; node scripts/build.mjs`, '', 0, 'open'],
+    [`${REMOVE} && npx prettier --write src`, '', 0, 'gone'],
+    [`${REMOVE} && npm test`, PASS, 0, 'gone'],
     [`npm run gen && ${REMOVE}`, '', 0, 'gone'],
+    [`${MOVE}; git restore .; ls`, 'src', 0, 'open'],
     [`git mv ${TOTAL} src/sum.ts && npm run gen`, '', 0, 'gone'],
     // `rm` can stand for `rm -i`, which asks, and nobody answers.
     [`${REMOVE}; ls`, `remove ${TOTAL}? src`, 0, 'open'],
@@ -584,6 +599,94 @@ describe('a file of the session that a command moves or removes', () => {
     const isSaid = (row?: typeof known) =>
       row?.kinds.includes('delete') || row?.mayHaveChanged !== undefined;
     expect([isSaid(known), isSaid(other)]).toEqual([isGone, isGone]);
+  });
+
+  const SNAP = 'src/__snapshots__/pay.test.ts.snap';
+
+  it('may have been written again by the tests behind it when it is a snapshot', () => {
+    const seen = (name: string, run: string) => {
+      const [file] = view({ edit: name }, { run, prints: PASS }).changes.files;
+      return file?.kinds.includes('delete') ? 'gone' : file?.mayHaveChanged;
+    };
+    const open = 'A command may have moved or removed pay.test.ts.snap.';
+    expect(seen(SNAP, `rm ${SNAP} && npx vitest run`)).toBe(open);
+    expect(seen(SNAP, `rm ${SNAP}; npx tsc --noEmit`)).toBe('gone');
+    expect(seen(SNAP, `npx vitest run && rm ${SNAP}`)).toBe('gone');
+    expect(seen(TOTAL, `${REMOVE} && npx vitest run`)).toBe('gone');
+  });
+
+  it.each<[string, string, string, 'gone' | 'open' | 'there']>([
+    ['npm install', TOTAL, '', 'open'],
+    ['npm run build', TOTAL, '', 'open'],
+    ['npm test', TOTAL, PASS, 'gone'],
+    ['npm test', SNAP, PASS, 'open'],
+    ['npx prettier --write .', TOTAL, '', 'gone'],
+    ['git status --short', TOTAL, '', 'gone'],
+    ['git reset --hard HEAD', TOTAL, '', 'open'],
+    ['git checkout -q main', TOTAL, '', 'open'],
+    ['git checkout -b next', TOTAL, '', 'gone'],
+    // Git names a file that it does not know, and then it passes no more.
+    [`git checkout ${TOTAL}`, TOTAL, '', 'there'],
+    [`git status && git restore ${TOTAL}`, TOTAL, '', 'there'],
+    [`cat > ${TOTAL} <<'E'\na; b\nE`, TOTAL, '', 'there'],
+    [`git restore ${TOTAL}; ls`, TOTAL, 'src', 'open'],
+    [`test -f no || git restore ${TOTAL}`, TOTAL, '', 'open'],
+    [`cd src && git restore pay/total.ts; ls`, TOTAL, 'pay', 'there'],
+    [
+      `cd no && git restore ${TOTAL}; ls`,
+      TOTAL,
+      `(eval):cd:1: no such file or directory: no`,
+      'gone',
+    ],
+    [`mv src/old.ts ${TOTAL}`, TOTAL, '', 'there'],
+    [`mv src/old.ts ${TOTAL} 2>/dev/null; ls`, TOTAL, 'src', 'open'],
+    [`git checkout ${TOTAL} && npm run build`, TOTAL, '', 'there'],
+    [`npm run build && rm ${TOTAL}`, TOTAL, '', 'gone'],
+  ])(
+    'is not said to be gone when a later command can have made it again: %s, %s',
+    (run, name, prints, expected) => {
+      const seen = (removed: Step, later: Step) => {
+        const { changes } = view({ edit: name }, TESTS, removed, later);
+        const file = changes.files.find(({ path }) => path === `${ROOT}/${name}`);
+        if (file?.kinds.includes('delete')) return 'gone';
+        return file?.mayHaveChanged?.includes('moved or removed') ? 'open' : 'there';
+      };
+      for (const removed of [
+        { run: `rm ${name}` },
+        { run: `git rm -q ${name} && git commit -qm x` },
+      ]) {
+        expect(seen(removed, { run, prints })).toBe(expected);
+        expect(seen(removed, { run, prints, completedWith: 0 })).toBe(expected);
+        expect(seen(removed, { run, prints, completedWith: 0, hook: true })).toBe(expected);
+      }
+    },
+  );
+
+  it('stays gone for a build when the edit tool removed it, and not for Git', () => {
+    const kinds = (run: string) =>
+      view(PAY, { removes: TOTAL }, { run }).changes.files.map((file) => file.kinds);
+    expect(kinds('npm run build')).toEqual([['update', 'delete']]);
+    expect(kinds('git checkout .')).toEqual([['update']]);
+  });
+
+  it('stays gone when the build that could make it again waited for a check that failed', () => {
+    const build = { run: 'npm test && npm run build', prints: FAIL, exit: 1 };
+    expect(view(PAY, { run: REMOVE }, build).changes.files[0]?.kinds).toEqual(['update', 'delete']);
+  });
+
+  it('that the session made comes back only from a commit that has it', () => {
+    const own = { makes: 'try.mjs' };
+    const removed = { run: 'rm try.mjs' };
+    const commit = { run: 'git add -A && git commit -qm x' };
+    const left = (...steps: Step[]) => paths(view(PAY, own, ...steps));
+    for (const run of ['npm run build', 'npm install', 'git pull', 'git reset --hard HEAD~1']) {
+      expect(left(removed, { run })).toEqual([TOTAL]);
+      expect(left(removed, commit, { run })).toEqual([TOTAL]);
+      const isBack = run.startsWith('git ');
+      expect(left(commit, removed, { run })).toEqual(isBack ? [TOTAL, 'try.mjs'] : [TOTAL]);
+    }
+    expect(left({ run: 'rm try.mjs && npm run build' })).toEqual([TOTAL]);
+    expect(left(removed, { run: 'cp old.mjs try.mjs' })).toEqual([TOTAL, 'try.mjs']);
   });
 
   it('keeps its word of doubt however many commands come later', () => {

@@ -25,8 +25,10 @@ import {
 import {
   applyFileChange,
   changeVerb,
+  goneFiles,
   markRemovedUnknown,
   noteFate,
+  noteGone,
   renameFile,
 } from './fileChanges.ts';
 import { ownEntry, setEntry } from './keyedRecord.ts';
@@ -99,9 +101,11 @@ export function applyCommandWrites(
     const told = new Set(names.map((name) => knownName(state, name)));
     takeBack(state, a.callId, (one) => (one.path ? told.has(one.path) : !mayWrite(one)));
   }
-  if (!changed && (!writes || openWrites?.length === 0)) return;
-  if (writes) a.openWrites = [];
-  judgeTurnsAgain(state);
+  const tests = runs.filter((run) => run.method === 'test' && !run.caveats.includes('not-started'));
+  const makes = [
+    ...(a.writes?.unread ?? []),
+    ...tests.map(({ place = 0 }) => ({ what: A_TEST_RUN, place })),
+  ].filter(mayWrite);
   // What waits for a check that failed did not run.
   const failed = runs
     .filter((run) => !run.others)
@@ -110,6 +114,10 @@ export function applyCommandWrites(
     .flatMap((run) => (run.place === undefined ? [] : [run.place]));
   const ran = ({ place, needs }: { place: number; needs?: number }) =>
     needs === undefined || !failed.some((at) => at >= needs && at < place);
+  const back = perhapsBack(state, a, e, makes.filter(ran));
+  if (!changed && (!writes || openWrites?.length === 0) && back.size === 0) return;
+  if (writes) a.openWrites = [];
+  judgeTurnsAgain(state);
   let named: Judged[] = (writes?.files ?? []).filter(ran).flatMap((write) => {
     const goes = write.movedFrom || write.change === 'delete';
     const did = goes ? (judged?.did(write) ?? 'open') : 'yes';
@@ -130,10 +138,15 @@ export function applyCommandWrites(
   named = named.filter((write) => !madeAgain(write).some(isMade));
   let open = (writes?.unread ?? []).filter(ran).filter(mayWrite);
   // A step behind it may have made the file again, as an install does with its lock file.
-  const makes = (a.writes?.unread ?? []).filter(mayWrite);
   for (const write of named) {
+    const isOwn = ownEntry(state.files, knownName(state, write.path))?.made === true;
     const mayUndo = ({ what }: UnreadWrite) =>
-      write.movedFrom ? BY_GIT.test(what) : write.change === 'delete' && !MAKES_NOTHING.test(what);
+      write.movedFrom
+        ? MOVES_BACK.test(what)
+        : write.change === 'delete' &&
+          mayMake(what, write.path) &&
+          // A build makes its own output again, and not what the agent wrote here for a while.
+          !(isOwn && /\bbuild\b/.test(what));
     const isUndone = makes.some((one) => one.place > write.place && mayUndo(one));
     if (write.did === 'yes' && (isUndone || madeAgain(write).length > 0)) write.did = 'open';
   }
@@ -191,6 +204,27 @@ export function applyCommandWrites(
     const file = ownEntry(state.files, name);
     return file !== undefined && !file.inferred;
   };
+  const changedNow = (file: FileState, place: number) =>
+    Object.assign(file, {
+      lastChangedAt: e.ts,
+      lastChangeSeq: e.seq,
+      lastCallId: a.callId,
+      lastChangePlace: place,
+      lastAgentId: e.agentId,
+    });
+  /** A file that was gone and that this step names as one that it writes. */
+  const comesBack = (file: FileState, write: Judged) => {
+    if (e.ts < file.lastChangedAt) return;
+    // The record will tell how the step went.
+    if (isEarly(e)) a.openWrites?.push(write);
+    else if (isMade(write) || (!judged && passedAsLast(a, e, write.place))) {
+      isThere(state, file);
+      back.delete(file);
+    } else if (mayWrite(write)) {
+      isThere(state, file);
+      back.set(file, write.place);
+    }
+  };
   for (const write of named) {
     const from = write.movedFrom && knownName(state, write.movedFrom);
     const path = knownName(state, write.path);
@@ -204,6 +238,8 @@ export function applyCommandWrites(
         const goes = name === (from || path) ? { goes: true as const } : {};
         maybe.push({ what: 'a command', path: name, place: write.place, ...goes });
       }
+      const there = from ? ownEntry(state.files, path) : undefined;
+      if (isOpen && !isEarly(e) && there?.gone) comesBack(there, write);
       if (told.length > 0 || isUndecided) {
         a.openWrites?.push(write);
         undecided.add(from || path).add(path);
@@ -222,7 +258,9 @@ export function applyCommandWrites(
     const existing = ownEntry(state.files, path);
     const removed = write.change === 'delete' && moved;
     if (existing?.made && removed) {
+      if (e.ts >= existing.lastChangedAt) changedNow(existing, write.place);
       existing.gone = true;
+      noteGone(state, existing);
       forgetEdits(state);
       continue;
     }
@@ -231,15 +269,10 @@ export function applyCommandWrites(
       const change = removed ? 'delete' : 'move';
       existing.changeCount += 1;
       if (!existing.kinds.includes(change)) existing.kinds.push(change);
-      Object.assign(existing, {
-        lastChangedAt: e.ts,
-        lastChangeSeq: e.seq,
-        lastCallId: a.callId,
-        lastChangePlace: write.place,
-        lastAgentId: e.agentId,
-      });
+      changedNow(existing, write.place);
       noteFate(existing, change);
       if (removed) markRemovedUnknown(state, existing);
+      noteGone(state, existing);
       noteEdit(state, existing);
       outdateRuns(state, existing);
       touched.push({ file: existing, verb: changeVerb(change) });
@@ -248,6 +281,7 @@ export function applyCommandWrites(
     if (existing && !existing.inferred) {
       // Words may be wrong: a branch not taken, a pattern that matched nothing. The record stands.
       maybe.push({ what: 'a command', path, place: write.place });
+      if (existing.gone || back.has(existing)) comesBack(existing, write);
       continue;
     }
     // Only the command that wrote a file last can still leave it as it was.
@@ -291,6 +325,7 @@ export function applyCommandWrites(
     } else if (e.ts < file.firstChangedAt) file.firstChangedAt = e.ts;
     if (turn && !file.turnIds.includes(turn.id)) file.turnIds.push(turn.id);
     if (turn && !turn.filesTouched.includes(path)) turn.filesTouched.push(path);
+    noteGone(state, file);
     noteEdit(state, file);
     // Beside a recorded file, what only words name takes nothing away.
     if (!hasRecordedFile(state)) outdateRuns(state, file);
@@ -310,11 +345,14 @@ export function applyCommandWrites(
 
   // What a check writes itself, as a build does, is there when it ends, so its result holds for it.
   const command = a.input.kind === 'command' ? a.input.command : '';
-  const checks = open.length > 0 ? checksOf(state, a) : [];
+  const checks = open.length + back.size > 0 ? checksOf(state, a) : [];
   const inTime = (at: number) => {
     const check = checks.findLast(({ place }) => place <= at);
     return check && !/[;&|\n]/.test(command.slice(check.place, at)) ? check.place - 1 : at;
   };
+  for (const [file, place] of back)
+    if (!file.gone && file.lastCallId !== a.callId)
+      maybe.push({ what: 'a command', path: file.path, place: inTime(place), goes: true });
   const last = new Map(maybe.map((one) => [`${one.goes ?? ''} ${one.path}`, one]));
   const unread = [...open, ...last.values()].map(
     (one): UnreadChange => ({
@@ -419,8 +457,10 @@ export function ranInOtherFolder(state: RunState, a: Activity): void {
   for (const { path, file } of a.filesBefore ?? []) {
     const now = ownEntry(state.files, path);
     if (!now?.inferred || now.lastCallId !== a.callId) continue;
-    if (file) setEntry(state.files, path, file);
-    else {
+    if (file) {
+      setEntry(state.files, path, file);
+      noteGone(state, file);
+    } else {
       delete state.files[path];
       state.counters.filesChanged -= 1;
     }
@@ -526,11 +566,84 @@ function asLateAs(
   return places.length > 0 ? Math.max(...places) : undefined;
 }
 
-/** It changes or removes what is there, or writes into a folder of its own. */
-const MAKES_NOTHING = /\b(?:build|clean|delete|rm|sed|fix|write|format|fmt|lint)\b|^a command /;
+/** It changes or removes what is there, as a formatter does. */
+const MAKES_NOTHING = /\b(?:clean|delete|rm|sed|fix|format|fmt|lint)\b|--write\b|^a command /;
+const A_TEST_RUN = 'a test run';
+
+/** Whether a step can make a file again that is gone. Tests write the snapshots that are missing. */
+const mayMake = (what: string, path: string) =>
+  what === A_TEST_RUN ? SNAPSHOT.test(path) : !MAKES_NOTHING.test(what);
 
 /** Work whose files are Git's and not the agent's. A patch is the agent's. */
 const BY_GIT = /^git (?!rm|restore|apply)/;
+/** Git can put files back under the names that they had. */
+const MOVES_BACK = /^git (?!rm|apply)/;
+
+/**
+ * The files that went in an earlier call and that a step of this one may have made again, each with
+ * the place of that step. From here on nobody says that they are gone.
+ */
+function perhapsBack(
+  state: RunState,
+  a: Activity,
+  e: StoredEvent,
+  makes: readonly UnreadWrite[],
+): Map<FileState, number> {
+  const back = new Map<FileState, number>();
+  // A list of the changed files has such a file, unless Git brought it.
+  const steps = tellsItsChanges(state, a, state.listsChanges === true)
+    ? makes.filter(({ what }) => MOVES_BACK.test(what))
+    : makes;
+  if (steps.length === 0) return back;
+  for (const file of goneFiles(state)) {
+    if (file.lastCallId === a.callId || file.lastChangedAt > e.ts) continue;
+    const step = steps.findLast(({ what }) => mayBringBack(state, file, what));
+    if (!step) continue;
+    isThere(state, file);
+    back.set(file, step.place);
+  }
+  return back;
+}
+
+function mayBringBack(state: RunState, file: FileState, what: string): boolean {
+  if (!mayMake(what, file.path)) return false;
+  // What the session made itself is known to Git when a commit has seen it, and to no other program.
+  if (file.made)
+    return (
+      MOVES_BACK.test(what) &&
+      state.git.commits.some(({ at }) => at >= file.firstChangedAt && at < file.lastChangedAt)
+    );
+  // A command often removes what a build or an install makes anew, and an edit tool removes code.
+  const removed = ownEntry(state.activities, file.lastCallId);
+  return MOVES_BACK.test(what) || removed?.input.kind === 'command';
+}
+
+/** Takes back that a file is gone. */
+function isThere(state: RunState, file: FileState): void {
+  delete file.gone;
+  const kinds = file.kinds.filter((kind) => kind !== 'delete');
+  file.kinds = kinds.length > 0 ? kinds : ['update'];
+  judgeTurnsAgain(state);
+  if (!file.made) return;
+  // A file that was made here and went was not counted.
+  forgetEdits(state);
+  outdateRuns(state, file);
+}
+
+const HERE_TEXT = /(<<-?\s*(['"]?)(\w+)\2[^\n]*)\n[\s\S]*?\n[ \t]*\3(?=\n|$)/g;
+
+/** Whether the step at this place is the last one of a command that passed, so that it passed too. */
+function passedAsLast(a: Activity, e: StoredEvent, place: number): boolean {
+  if (a.reading || a.input.kind !== 'command' || e.kind !== 'tool.completed') return false;
+  const { result, isError } = e;
+  if (isError || result.kind !== 'command' || result.interrupted || result.timedOut) return false;
+  const { observation, code } = result.exit;
+  if (observation !== 'inferred-success' && !(observation === 'explicit' && code === 0))
+    return false;
+  const { command } = a.input;
+  const rest = command.slice(place).replace(HERE_TEXT, '$1');
+  return !/\|\||!/.test(command.slice(0, place)) && !/[;|\n]|(?<![&>])&(?![&>])/.test(rest);
+}
 
 /** Gives the number of files that Git or the agent may have changed, and that nobody can tell. */
 function applyRecorded(
