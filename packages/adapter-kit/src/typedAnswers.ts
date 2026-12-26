@@ -34,9 +34,9 @@ const canBeValue = (word: string) =>
 
 /** What stands between the parts of a path, an address, a setting or a list. */
 const BETWEEN = /[\s"'`\\/:=@,;&?#|<>()[\]{}]+/;
-/** `v2.4.1`, `node20-alpine3`, `myAppName`, `2026-12-26`: words, short numbers and years. */
+/** `v2.4.1`, `node20-alpine3`, `myAppName`, `2026-12-26T09`: words, short numbers and years. */
 const ORDINARY =
-  /^(?:(?:(?:[a-z]*(?:[A-Z][a-z]+)*|[A-Z]+)\d{0,3}|(?:19|20)\d\d)(?:[-_.+~*%]|$))+$|^[\w.-]+\.[a-z]{1,5}\d?$/;
+  /^(?:(?:(?:[a-z]*(?:[A-Z][a-z]+)*|[A-Z]+)\d{0,3}|(?:19|20)\d\d|\d\dT\d\d)(?:[-_.+~*%]|$))+$|^[\w.-]+\.[a-z]{1,5}\d?$/;
 /** A longer word is a text of another kind, and none that a person types. */
 const LONGEST = 1000;
 

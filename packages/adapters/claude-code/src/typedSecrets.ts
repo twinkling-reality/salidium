@@ -94,6 +94,15 @@ const SHOWS: Forms = [
   [/^(?:history|fc)\b/, /^/],
 ];
 
+/**
+ * Programs that only name or count what their words stand for. `pwd` is the folder and no password,
+ * and the message of a commit can name anything.
+ */
+const ONLY_NAMES =
+  /^(?:sudo )?(?:pwd|cd|ls|fd|find(?!.* -exec)|stat|wc|du|file|test|\[|basename|dirname|git)(?: |$)/;
+/** Short numbers and answers. */
+const NO_SECRET = /^(?:\d{1,3}|ok|true|false|null|none)$/i;
+
 const isOneOf = (forms: Forms, part: string) =>
   forms.some(([program, option]) => program.test(part) && option.test(part));
 
@@ -152,9 +161,11 @@ function inSteps(command: string, read: InStep): string[] {
   ];
 }
 
+/** `9fceb02d0ae598e95dc970b74767f19372d61af8`, `v1.2.3-4-g9fceb02` */
+const NAMES_A_COMMIT = /^[\da-f]{40}$|-g[\da-f]{7,40}$/;
 /** Words that look like a secret. Those of Git are mostly the names of commits and branches. */
 const likelyIn = (text: string, byGit: boolean) =>
-  likelySecrets(text).filter((word) => !byGit || (isRandom(word) && !/^[\da-f]{40}$/.test(word)));
+  likelySecrets(text).filter((word) => !byGit || (isRandom(word) && !NAMES_A_COMMIT.test(word)));
 
 /**
  * The secrets that a command gives to a program, or that stand in it for another reason. Undefined:
@@ -184,13 +195,22 @@ const VALUE_BEHIND = /([A-Za-z_][\w.-]{0,80})["']?[\s=:]{1,3}["']?(?=([^\s"']{1,
 /** The secrets in what a command printed. Undefined: none that anything tells of. */
 export function secretsShown(command: string, printed: string): string[] | undefined {
   const text = printed.trim();
-  if (!text) return undefined;
+  if (!text || NO_SECRET.test(text)) return undefined;
   if (inSteps(command, (parts) => parts.filter((part) => isOneOf(SHOWS, part))).length)
     return [text];
   const isOneWord = !/\s/.test(text);
   const byGit = /(?:^|[;&|(\n])\s*(?:sudo )?git /.test(command);
-  // `jq .password` says it of all that it prints. The message of a commit can name anything.
-  const names = byGit ? [] : (command.match(/[A-Za-z_][\w-]*/g) ?? []);
+  // `jq .password` says it of all that it prints.
+  const names = inSteps(command, (parts, typed) =>
+    parts.flatMap((part) => {
+      if (ONLY_NAMES.test(part)) return [];
+      return (
+        typed(part)
+          .replace(/\$\{?(?:OLD)?PWD\b/g, '')
+          .match(/[A-Za-z_][\w-]*/g) ?? []
+      );
+    }),
+  );
   const isNamed = names.some((name) => isSecretName(name.replace(/s$/, '')));
   const behind = [...text.matchAll(VALUE_BEHIND)].flatMap(([, name = '', value = '']) =>
     isSecretName(name) ? likelySecrets(value) : [],

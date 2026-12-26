@@ -177,6 +177,8 @@ describe('a command that shows a password', () => {
     // Its name says it.
     ['jq -r .password config.json', X],
     ['cat token.txt', X],
+    ['ls && cat token.txt', X],
+    ['find . -name token -exec cat {} +', X],
     ['cat notes.md', `Token: ${Y}\nand more`],
     ['git config --list', `user.name=me\nuser.password=${Y}`],
     // It is all that was printed, and looks like one.
@@ -201,6 +203,18 @@ describe('a command that shows a password', () => {
     ['cat token.test.ts', 'it("reads a token", () => {})'],
     ['ls', 'src\nREADME.md'],
     ['node -v', 'v24.1.0'],
+    // The folder, and not a password.
+    ['pwd', '/repo/app'],
+    ['cd src && pwd', '/repo/app/src'],
+    ['echo $PWD', '/repo/app'],
+    ['echo "from $OLDPWD"', '/repo/app'],
+    // The name of a file says nothing of what is told about it.
+    ['ls src/auth/token*', 'src/auth/token.ts'],
+    ['test -f token.txt; echo $?', '0'],
+    ['find . -name token', './src/token'],
+    ['grep -c password src/login.ts', '12'],
+    ['git describe --tags', 'v1.2.3-4-g4f1c2aa'],
+    ['date -u +%Y-%m-%dT%H:%M:%SZ', '2026-12-26T12:26:37Z'],
   ])('is not one by what it printed: %s', (command, printed) => {
     expect(secretsShown(command, printed)).toBeUndefined();
   });
