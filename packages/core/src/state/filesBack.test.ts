@@ -624,7 +624,10 @@ describe('a file that was made here and went', () => {
     const all = (answer: boolean) => WAYS.map(() => answer);
     const TESTS: Step = ['npm test', PASS];
     expect(isOutdated([PAY, OWN, COMMIT, TESTS, DROP])).toEqual(all(false));
-    expect(isOutdated([PAY, OWN, COMMIT, TESTS, DROP, 'git restore .'])).toEqual(all(true));
+    const back = [PAY, OWN, COMMIT, TESTS, DROP, 'git restore .'];
+    expect(isOutdated(back)).toEqual(all(true));
+    const shows: Step = ['git status --short', ` D ${OWN.makes}`];
+    expect(isOutdated([...back, shows])).toEqual(all(false));
     // No file with a record is left, so what a command wrote counts.
     const none = [OWN, COMMIT, DROP, 'git stash', 'git stash pop', TESTS];
     expect(isOutdated(none)).toEqual(all(false));
@@ -916,13 +919,22 @@ describe('a doubt about a file', () => {
   });
 });
 
-it('asks each file that went once for each kind of step, however long the session is', () => {
+it.each<[string, number, (file: string) => Step[]]>([
+  // Each kind of step asks a file that went once.
+  ['a stash', 1600, (file) => [{ makes: file }, `rm ${file}`, 'git stash']],
+  [
+    'a branch and back',
+    400,
+    (file) => [
+      { edit: file },
+      `git rm -q ${file} && git commit -qm x`,
+      'git checkout next',
+      'git checkout main',
+    ],
+  ],
+])('follows the files that went in a long session as in a short one: %s', (_, most, stepsOf) => {
   const spent = (count: number) => {
-    const steps = Array.from({ length: count }, (_, nth): Step[] => [
-      { makes: `t${nth}.mjs` },
-      `rm t${nth}.mjs`,
-      'git stash',
-    ]);
+    const steps = Array.from({ length: count }, (_, nth) => stepsOf(`t${nth}.mjs`));
     const events = eventsOf(steps.flat(), 'once');
     const start = { sessionId: 'claude-code:back', provider: 'claude-code' as const };
     const state = createInitialState({ ...start, providerSessionId: 'back', cwd: ROOT });
@@ -932,8 +944,8 @@ it('asks each file that went once for each kind of step, however long the sessio
     return user + system;
   };
   const least = (count: number) => Math.min(spent(count), spent(count), spent(count));
-  // Eight times the files would cost 64 times as much if each command asked all of them again.
-  expect(least(1600) / least(200)).toBeLessThan(40);
+  // Eight times the files would cost 64 times as much, or more, if each command asked all again.
+  expect(least(most) / least(most / 8)).toBeLessThan(40);
 });
 
 describe('a file that a command removed, by its own record', () => {
