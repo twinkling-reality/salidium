@@ -31,9 +31,9 @@ describe('a command that the person ran', () => {
     expect(said(session)).toEqual({
       requests: [
         ['Count to 50.', 'stopped', 1],
-        ['!npm test', 'Your test is red: 1 is not 2.', 1],
-        [`!${echoed}`, 'It ended with 3.', 1],
-        ['!rm data/items.json', 'The file is gone.', 1],
+        ['! npm test', 'Your test is red: 1 is not 2.', 1],
+        [`! ${echoed}`, 'It ended with 3.', 1],
+        ['! rm data/items.json', 'The file is gone.', 1],
       ],
       steps: [
         ['node scripts/slow.mjs 50', 'interrupted'],
@@ -50,8 +50,8 @@ describe('a command that the person ran', () => {
     expect(said(replay('2.1.300-typed', way))).toMatchObject({
       requests: [
         ['Hello, I am going to run something myself first.', 'Good. What should I do?', 0],
-        ['!npm test', 'The tests of the person pass, nothing is to do.', 1],
-        ['!echo "Open on Sundays" >> README.md', 'More words.', 1],
+        ['! npm test', 'The tests of the person pass, nothing is to do.', 1],
+        ['! echo "Open on Sundays" >> README.md', 'More words.', 1],
         ['What do you say to that?', 'Nothing is left to do.', 0],
       ],
       runs: [['npm test', '4\u00a0passed', YOURS]],
@@ -84,9 +84,22 @@ describe('a command that the person ran', () => {
     ]);
     expect(said(session).requests).toEqual([
       ['Fix it', 'Fixed.', 0],
-      ['!ls && echo "<b>"', 'I see.', 1],
+      ['! ls && echo "<b>"', 'I see.', 1],
     ]);
     expect(session.steps[0]?.printed?.text).toBe('<b>');
+  });
+
+  it.each([
+    'DB_PASSWORD=mango-river-4417-lamp npm run migrate',
+    'PGPASSWORD="mango-river-4417-lamp" psql -h db.test',
+    "API_KEY='mango-river-4417-lamp'",
+  ])('leaves no value of a setting that stands in front of it: %s', (command) => {
+    const { asked, said: says, typed } = syntheticLines();
+    const lines = [asked('Set it up'), says('Done.'), ...typed(command, command), says('OK')];
+    const redactor = createRedactor();
+    const stored = JSON.stringify(imported(lines).events.map((one) => redactEvent(one, redactor)));
+    expect(stored).toContain('SECRET#1');
+    expect(stored).not.toContain('mango');
   });
 
   it('leaves no value that it wrote into a sensitive file', () => {
@@ -99,7 +112,7 @@ describe('a command that the person ran', () => {
         redactEvent(event, redactor, { commandForCall: () => command }),
       ),
     );
-    expect(stored).toContain('!echo [contents suppressed');
+    expect(stored).toContain('! echo [contents suppressed');
     expect(stored).not.toContain('mango');
   });
 });

@@ -33,7 +33,8 @@ const unescaped = (text: string) =>
 
 /**
  * A command that the person ran with `!`, or what it printed. The program writes them as two records
- * in the person's place, and in neither how the command ended. `words`: the command without a value
+ * in the person's place, and in neither how the command ended. `words`: the command as the program
+ * shows it, with a blank behind the `!`, where the name of a setting can begin. It is without a value
  * that it puts into a sensitive file, because a request stands on the page as it is.
  */
 export function typedLine(
@@ -41,7 +42,7 @@ export function typedLine(
 ): { command: string; words: string } | { printed: string } | undefined {
   const command = typedCommand(text);
   if (command !== undefined)
-    return { command, words: `!${typedCommand(withoutProgramValues(text))}` };
+    return { command, words: `! ${typedCommand(withoutProgramValues(text))}` };
   // Without its end, a text would be tried once for each place where the first part can be over.
   if (!text.endsWith('</bash-stderr>')) return undefined;
   const [, out, err] =
