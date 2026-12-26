@@ -199,6 +199,26 @@ describe('rule 20: order is the order of the times', () => {
     ).toEqual([['One', ['Two']]]);
   });
 
+  it('tells a typed command once that version 0.9.0 stored as a request, and without its marks', () => {
+    const b = new EventBuilder(ID);
+    const one = [b.sessionStarted(ROOT), b.turnStarted('One'), b.turnEnded('One.')];
+    const held = b.turnStarted('<bash-input>git status</bash-input>');
+    const asked = b.turnStarted('<bash-input>npm test</bash-input>');
+    const end = b.turnEnded('It is green.');
+    // The later version reads the record again.
+    const typed = (turn: StoredEvent | undefined, line: StoredEvent, text: string) => ({
+      ...b.toolCalled(text, 'Bash', command(text)),
+      ...{ turnId: turn?.turnId, ts: line.ts, byPerson: true as const },
+    });
+    const events = [...one, held, asked, end];
+    events.push(typed(one[1], held, 'git status'), typed(asked, asked, 'npm test'));
+    const { turns } = read(events).state;
+    expect(turns.map((turn) => [turn.index, turn.prompt, turn.activityIds])).toEqual([
+      [0, 'One', ['git status']],
+      [1, '! npm test', ['npm test']],
+    ]);
+  });
+
   it('gives no turn to what came before the first of them, whichever is read first', () => {
     const b = new EventBuilder(ID);
     const start = b.sessionStarted(ROOT);

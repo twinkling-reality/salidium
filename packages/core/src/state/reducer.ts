@@ -44,7 +44,7 @@ import { ownEntry, setEntry } from './keyedRecord.ts';
 import { applyReviewRulesAfterEvent } from './reviewRules.ts';
 import type { Activity, Asked, Claim, FileState, PlanList, RunState, Turn } from './runState.ts';
 import { judgeTurnsAgain } from './settledTurns.ts';
-import { asCodexMeant, joinHelpers } from './storedByOlder.ts';
+import { asCodexMeant, joinHelpers, wasTyped } from './storedByOlder.ts';
 import {
   closeSubagents,
   onSubagentCalled,
@@ -828,6 +828,7 @@ function onToolCalled(state: RunState, e: StoredEventOf<'tool.called'>, log: Cha
     upgradeLateToolCall(state, existing, e, log);
     return;
   }
+  if (e.byPerson && e.input.kind === 'command') wasTyped(state, e, e.input.command);
   const turn = turnFor(state, e);
   const activity: Activity = {
     callId: e.callId,

@@ -4,13 +4,28 @@ import { ownEntry } from './keyedRecord.ts';
 import type { RunState, SubagentState } from './runState.ts';
 
 /*
- * An event stays in the store as it was written. What version 0.9.0 and those before it stored of a
- * Codex session, and what says something else than Codex meant, is put right here when it is read.
+ * An event stays in the store as it was written. What version 0.9.0 and those before it stored, and
+ * what says something else than the program meant, is put right here when it is read.
  */
 
 /** Whether a helper ended with these words in any of its rounds. */
 const ended = ({ rounds }: SubagentState, words: string) =>
   rounds.some(({ end }) => end?.words === words);
+
+/**
+ * They stored each command that the person typed in Claude Code as a request, with the marks of its
+ * line. It is one only where the agent was asked about it, and else a step of the request before.
+ */
+export function wasTyped(state: RunState, e: StoredEventOf<'tool.called'>, command: string): void {
+  const turn = state.turns.find((t) => t.startedAt === e.ts && t.prompt.startsWith('<bash-input>'));
+  if (!turn) return;
+  if (turn.id === e.turnId) turn.prompt = `! ${command}`;
+  else if (!turn.lastMessage && !turn.activityIds.length) {
+    state.turns = state.turns.filter((t) => t !== turn);
+    for (const [index, t] of state.turns.entries()) t.index = index;
+    state.counters.turns = state.turns.length;
+  }
+}
 
 /**
  * Version 0.9.0 did not read the start of a helper in the newest form, and stored its end under its
