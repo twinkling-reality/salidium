@@ -22,7 +22,7 @@ const OBVIOUS = [
   'npm test',
   'npx vitest run',
   'npx tsc --noEmit',
-  'npx vitest run 2>&1 | tail -4',
+  'npx vitest run 2>&1 | tail -6',
   'npx tsc --noEmit | tail -4',
   'npm test || true',
   'npm test || exit 1',
@@ -56,7 +56,7 @@ describe.skipIf(process.platform !== 'darwin')(
     });
     afterAll(() => machine.close());
     const findingsOf = (command: string, way: Way) => {
-      const { runs, complete } = machine.explore(command, way, 8);
+      const { runs, complete } = machine.explore(command, way, 10);
       expect(runs.length, `runs of ${command}`).toBeGreaterThan(0);
       return judge(command, runs, complete).findings.filter(({ group }) => group !== 'lucky');
     };
@@ -128,11 +128,19 @@ describe.skipIf(process.platform !== 'darwin')(
     it('knows a check that failed at a limit from one whose tests failed', () => {
       const says = (broke?: 'check' | 'command') =>
         wrongIn('npx vitest run', { outcome: 'partial', broke });
-      // Of the two runs that ended with 1 the tests of one failed. The other missed its limit.
+      // Of the three runs that ended with 1 one counts a failed test, and one a file of tests that
+      // could not be loaded. The third missed its limit.
       const wrong = 'falseGood, exit 1';
-      expect(says('check')).toEqual(['falseBad, exit 0', wrong]);
+      expect(says('check')).toEqual(['falseBad, exit 0', wrong, wrong]);
       // Whose error it was stays open here, and that is not false.
-      expect([says('command'), says()]).toEqual(Array(2).fill(['tooCareful, exit 0', wrong]));
+      const open = ['tooCareful, exit 0', wrong, wrong];
+      expect([says('command'), says()]).toEqual([open, open]);
+      // Where the line about the files is cut away, nobody can tell the last two from each other.
+      const cut = 'set -o pipefail; npx vitest run | grep Tests';
+      expect(wrongIn(cut, { outcome: 'partial', broke: 'check' })).toEqual([
+        'falseBad, exit 0',
+        wrong,
+      ]);
       // ESLint counts nothing that passed.
       const lint = wrongIn('npx eslint .', { outcome: 'partial', broke: 'check' });
       expect(lint).toEqual(['falseBad, exit 0', wrong, wrong]);

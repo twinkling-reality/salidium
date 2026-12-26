@@ -109,6 +109,21 @@ export const KNOWN_FAULTS: readonly KnownFault[] = [
     and: (finding) => ended(finding).includes('limit') && saysLimit(finding),
   },
   {
+    name: 'a file of tests that could not be loaded is cut from the output',
+    group: 'falseGood',
+    about: 'check',
+    command: 'npx vitest run 2>&1 | tail -4',
+    and: (finding) =>
+      ended(finding).includes('load') && !finding.run.output.includes(' Test Files  1 failed'),
+  },
+  {
+    name: 'a test that ran out of time has not failed, so the others are a pass',
+    group: 'falseGood',
+    about: 'check',
+    command: 'node --test 2>&1 | grep -E "^ℹ (pass|fail)"',
+    and: (finding) => ended(finding).includes('cancelled'),
+  },
+  {
     name: 'a session is verified, although the record can only mean that a check of it failed',
     group: 'falseGood',
     about: 'check',

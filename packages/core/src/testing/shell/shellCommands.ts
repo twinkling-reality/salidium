@@ -167,6 +167,16 @@ const MISLEADING: ReadonlyArray<(a: string) => string> = [
   (a) => `${a} && shopcheck`,
 ];
 
+/** What only one check makes hard to read. */
+const OF_ONE_CHECK = [
+  // A name with a variable stands for all rounds.
+  'for f in src/a.ts src/b.ts; do\nnpx eslint "$f"\ndone',
+  'for f in src/a.test.ts src/b.test.ts; do npx vitest run "$f" 2>&1 | tail -6; done',
+  // A test that ran out of time stands in neither of these two lines.
+  'node --test 2>&1 | grep -E "^ℹ (pass|fail)"',
+  'node --test 2>&1 | grep -E "^ℹ (tests|pass|fail)"',
+];
+
 /** Numbers between 0 and 1, the same for the same seed. */
 export function randomNumbers(seed: number): () => number {
   let state = seed >>> 0;
@@ -196,8 +206,10 @@ export const everyForm = (): string[] => [
  * Each misleading form with a check that prints no result, with one that does, and with one that
  * prints only what is wrong.
  */
-export const misleading = (): string[] =>
-  MISLEADING.flatMap((form) => ['npm test', 'npx vitest run', 'npx tsc --noEmit'].map(form));
+export const misleading = (): string[] => [
+  ...MISLEADING.flatMap((form) => ['npm test', 'npx vitest run', 'npx tsc --noEmit'].map(form)),
+  ...OF_ONE_CHECK,
+];
 
 /**
  * `count` different commands with one to three checks. `all`: also what goes on behind the shell and

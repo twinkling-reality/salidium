@@ -44,7 +44,14 @@ const vitest: StandIn['ends'] = {
   fail: { exit: 1, out: VITEST.fail },
   // All tests pass and too little of the code was run.
   limit: { exit: 1, out: VITEST.pass, err: VITEST.limit },
+  // One file could not be loaded, so none of its tests is counted.
+  load: {
+    exit: 1,
+    out: VITEST.pass.replace('1 passed (1)', '1 failed | 2 passed (3)'),
+  },
 };
+const nodeTest = (tests: number, pass: number, fail = 0, cancelled = 0) =>
+  lines(`ℹ tests ${tests}`, `ℹ pass ${pass}`, `ℹ fail ${fail}`, `ℹ cancelled ${cancelled}`);
 const jest: StandIn['ends'] = {
   pass: { exit: 0, err: lines('Tests:       12 passed, 12 total') },
   fail: { exit: 1, err: lines('Tests:       1 failed, 11 passed, 12 total') },
@@ -114,11 +121,10 @@ export const STAND_INS: readonly StandIn[] = [
     calls: ['node --test*'],
     checks: 'test',
     ends: {
-      pass: { exit: 0, out: lines('ℹ tests 12', 'ℹ pass 12', 'ℹ fail 0') },
-      fail: {
-        exit: 1,
-        out: lines('ℹ tests 12', 'ℹ pass 11', 'ℹ fail 1', '', '✖ failing tests:', '✖ adds two'),
-      },
+      pass: { exit: 0, out: nodeTest(12, 12) },
+      fail: { exit: 1, out: nodeTest(12, 11, 1) + lines('', '✖ failing tests:', '✖ adds two') },
+      // A test that ran out of time counts neither as passed nor as failed.
+      cancelled: { exit: 1, out: nodeTest(13, 12, 0, 1) },
     },
   },
   {
