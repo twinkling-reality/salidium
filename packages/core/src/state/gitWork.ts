@@ -79,7 +79,7 @@ export function recordGitWork(
   const isNew = (known: Array<{ callId?: string }> = []) =>
     !known.some((one) => one.callId === callId);
   if (op && isNew(git.operations)) git.operations.push({ op, at: e.ts, callId });
-  // Codex can name the folder of a call from that of the session on.
+  // The folder of a call is whole here, but the shell of Git for Windows writes the drive C as `/c`.
   const from = a.input.cwd ? resolveFolder(state.cwd, a.input.cwd) : state.cwd;
   const work = a.reading?.git ?? detectGitWork(a.input.command, from || undefined);
   const { commit: commits = op?.commit && [{}], push: pushes = op?.push && [{}] } = work;

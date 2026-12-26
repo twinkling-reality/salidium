@@ -1,3 +1,5 @@
+import { nativePath } from '../shell/nativePath.ts';
+
 /** Paths as text, because the session may come from another machine: nothing here asks a disk. */
 
 const ABSOLUTE = /^(?:\/|[A-Za-z]:[\\/])/;
@@ -17,7 +19,7 @@ function clean(path: string): string {
 
 function cleanPath(path: string): string {
   const parts: string[] = [];
-  const text = fromAddress(path)
+  const text = nativePath(path)
     .replaceAll('\\', '/')
     .replace(/^[a-z](?=:\/)/, (drive) => drive.toUpperCase())
     .replace(/^\/private(?=\/(?:tmp|var)(?:\/|$))/, '');
@@ -28,17 +30,6 @@ function cleanPath(path: string): string {
     else if (part !== '..' || !root) parts.push(part);
   }
   return root + parts.join('/');
-}
-
-/** Codex names some folders as an address: `file:///Users/me/my%20shop`. */
-function fromAddress(path: string): string {
-  if (!path.startsWith('file://')) return path;
-  const text = path.replace(/^file:\/\/[^/]*/, '').replace(/^\/(?=[A-Za-z]:)/, '');
-  try {
-    return decodeURIComponent(text);
-  } catch {
-    return text;
-  }
 }
 
 /**
@@ -60,7 +51,7 @@ export function isElsewhere(
 export function resolveFolder(base: string | null | undefined, target: string): string | null {
   const from = base ? clean(base) : '';
   const home = /^(?:[A-Z]:)?\/(?:Users|home)\/[^/]+/.exec(from)?.[0];
-  const to = fromAddress(target);
+  const to = nativePath(target);
   const named = home ? to.replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/, home) : to;
   // The shell of Git for Windows calls the drive C: `/c`.
   const text = /^[A-Z]:/.test(from) ? named.replace(/^\/([A-Za-z])(?=\/|$)/, '$1:/') : named;
