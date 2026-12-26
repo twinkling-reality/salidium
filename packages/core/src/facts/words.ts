@@ -1093,12 +1093,12 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
      * `word`: it stands among the facts and not beside the name of a file. Lines that are added up
      * over several changes are not those that Git shows between the beginning and the end.
      */
-    lines({ added, removed, least, changes = 1 }: FileSum | ChangedFile, word = false) {
+    lines({ added, removed, least, changes }: FileSum | ChangedFile, word = false) {
       if (!added && !removed) return undefined;
       const signs = [added && `+${num(added)}`, removed && `−${num(removed)}`];
       const lines = `${least ? 'at least ' : ''}${signs.filter(Boolean).join(' ')}`;
       if (!word) return s(lines);
-      const over = isAddedUp({ added, removed, changes }) ? ` in ${num(changes)} changes` : '';
+      const over = changes ? ` in ${many(changes, 'change')}` : '';
       return s(`${lines} ${added + removed === 1 ? 'line' : 'lines'}${over}`);
     },
     maybe({ wrote, wroteMore: more }: Files) {

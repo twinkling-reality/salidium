@@ -678,7 +678,9 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   newOrGone: {
     changedAfter: ['3 changes', 'deleted'],
     ...{ atWorkLater: 'new', spokeLater: 'new', noCheck: 'new' },
-    ...{ numbers: '2 changes', requests: '2 changes' },
+    // Of the four snapshots the list has not all lines.
+    numbers: ['2 changes', '1 change', '1 change', '1 change', '1 change'],
+    requests: '2 changes',
   },
   movedFrom: { numbers: 'Moved from src/cents.ts' },
   times: { numbers: 'ran 2 times' },

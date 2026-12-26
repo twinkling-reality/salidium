@@ -1247,7 +1247,7 @@ export const ROWS: Rows = {
   ],
   newOrGone: [
     [
-      'new[, possibly <put back|removed>][, @N changes]',
+      'new[, possibly <put back|removed>][, @N change[s]]',
       (seen, [how, n], file) => [
         isNew(seen, file.path),
         ...(how ? mayBeBack(seen, file, how) : []),
@@ -1255,7 +1255,7 @@ export const ROWS: Rows = {
       ],
     ],
     [
-      'deleted[, possibly <put back|removed>][, @N changes]',
+      'deleted[, possibly <put back|removed>][, @N change[s]]',
       (seen, [how, n], file) => [
         ...(how
           ? mayBeBack(seen, file, how)
@@ -1269,21 +1269,21 @@ export const ROWS: Rows = {
       ],
     ],
     [
-      'possibly <put back|removed>[, @N changes]',
+      'possibly <put back|removed>[, @N change[s]]',
       (seen, [how = '', n], file) => [
         ...mayBeBack(seen, file, how),
         ...(n ? changesOf(seen, number(n), [file.path]) : []),
       ],
     ],
     [
-      'possibly deleted[, @N changes]',
+      'possibly deleted[, @N change[s]]',
       (seen, [n], file) => [
         mayBeGone(seen, file.path),
         wrongUnless(!!seen.say.putBack(file), 'does not name the command that may have deleted it'),
         ...(n ? changesOf(seen, number(n), [file.path]) : []),
       ],
     ],
-    ['@N changes', (seen, [n], { path }) => changesOf(seen, number(n), [path])],
+    ['@N change[s]', (seen, [n], { path }) => changesOf(seen, number(n), [path])],
   ],
   putBack: [
     [
@@ -1326,7 +1326,7 @@ export const ROWS: Rows = {
   ],
   lines: [
     [
-      '[<at least >][+@N][ ][−@N][ line[s]][ in @N changes]',
+      '[<at least >][+@N][ ][−@N][ line[s]][ in @N change[s]]',
       (seen, [least, ...said], of) => linesOf(seen, said.map(number), of, !!least),
     ],
   ],

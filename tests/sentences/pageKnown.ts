@@ -271,13 +271,15 @@ export const KNOWN = {
       run('test', 'hung'),
     ),
     'does not say that the numbers may not be the last ones': inCodex(run('test', 'hung')),
-    // The lines of a new file only came, so nobody says that they are added up.
-    'counts a line again each time that it changed': session(
-      make('fresh'),
-      remove('fresh'),
-      make('fresh'),
+    // The change of the other session stands in the list of a command, and counts beside the own one.
+    'counts a line again each time that it changed': listed(
+      edit('ship'),
+      turn,
+      run('test', 'pass', { during: 'pay', whose: 'theirs' }),
+      edit('ship'),
+      turn,
+      edit('pay'),
     ),
-    'counts a change twice that two steps name': listed(run('test', 'pass', { during: 'pay' })),
     // A commit has it already, so Git found nothing to put back.
     'says that a file may have been put back, and nothing did that': session(
       edit('pay'),
@@ -316,40 +318,19 @@ export const KNOWN = {
       edit('pay'),
       remove('pay'),
     ),
-    'says that the changed lines are not recorded, and they are': listed(
-      run('test', 'pass', { during: 'pay' }),
-    ),
     'counts a change of another session': listed(
       run('test', 'pass', { during: 'pay', whose: 'theirs' }),
       turn,
       edit('pay'),
     ),
-    'counts a file that a command named and left as it was': session(
-      sed('pay', false),
-      turn,
+    'counts more changes than there were': listed(
       edit('pay'),
+      run('test', 'pass', { during: 'pay', whose: 'theirs' }),
     ),
-    'counts more changes than there were': session(sed('pay', false), edit('pay')),
-    // A request that deletes the file of an earlier one says nothing of it.
+    // No record tells of an edit while a command of several steps runs.
     'counts fewer files than were changed': session(
-      make('fresh'),
-      edit('pay'),
-      turn,
-      remove('fresh'),
-    ),
-    'leaves out the lines of a file that a later request deleted': session(
-      make('fresh'),
-      edit('pay'),
-      turn,
-      remove('fresh'),
-    ),
-    'does not say that a file was deleted': listed(
-      make('fresh'),
-      turn,
-      remove('fresh'),
-      edit('pay'),
-      undo('pay'),
-      turn,
+      edit('ship'),
+      together(run('part', 'fail', { during: 'cart' }), print),
     ),
     'does not say that a command may have changed more files': session(
       edit('pay'),
@@ -377,7 +358,7 @@ export const KNOWN = {
     ),
     'quotes a line as the present one that was changed again since': session(
       edit('test'),
-      sed('test'),
+      script('test'),
     ),
     'takes words about a build for words about tests': session(say('The build passes.')),
   },
@@ -440,13 +421,13 @@ export const KNOWN = {
       undo('pay'),
     ),
     'counts lines of a change that is not there': session(edit('pay'), stash()),
-    'counts lines of a change that was taken back': session(
-      remove('pay'),
+    'says that a number changed that is the old one': session(
+      edit('test'),
       edit('pay'),
-      restore('pay'),
-      sed('pay'),
+      stash(),
+      theirs('pay'),
+      pop,
     ),
-    'says that a number changed that is the old one': session(edit('test'), restore('test')),
     'calls a file changed that is as the run saw it: another commit was checked out': session(
       run('test'),
       edit('pay'),

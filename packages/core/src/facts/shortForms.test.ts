@@ -149,8 +149,11 @@ describe.each(sessions)('the session %s', (_name, { page, row, ways, now }) => {
     // A file that is there at the end was made once, and one that is gone was deleted once.
     expect(sum(({ did }) => did.files.gone)).toBeGreaterThanOrEqual(all.gone);
     expect(sum(({ did }) => did.files.files)).toBeGreaterThanOrEqual(all.files);
-    for (const { did } of turns) expect(did.files.files).toBeLessThanOrEqual(all.files);
-    if (!all.made && !all.least) {
+    // One that a later request deleted again stands at both requests, and in no list.
+    const gone = sum(({ did }) => did.files.gone);
+    for (const { did } of turns) expect(did.files.files).toBeLessThanOrEqual(all.files + gone);
+    // Of a new file each request and the list count the lines as they stand then.
+    if (!all.least && !sum(({ did }) => did.files.made)) {
       expect(sum(({ did }) => did.files.added)).toBe(all.added);
       expect(sum(({ did }) => did.files.removed)).toBe(all.removed);
     }

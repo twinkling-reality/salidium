@@ -1,7 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import type { Say } from '../../packages/core/src/facts/index.ts';
 import { judged } from './pageSurface.ts';
-import { edit, type Session, type Step, script, session } from './session.ts';
+import {
+  edit,
+  make,
+  remove,
+  run,
+  type Session,
+  type Step,
+  script,
+  sed,
+  session,
+  turn,
+  undo,
+} from './session.ts';
 
 /*
  * What a page says of files, changes and lines, whole sentence by whole sentence. `page.test.ts` finds
@@ -13,6 +25,7 @@ const but =
   (part: Partial<Session>) =>
   (...steps: Step[]): Session => ({ ...session(...steps), ...part });
 const waiting = but({ end: 'waiting' });
+const listed = but({ lists: true });
 
 /** All that a page says with these functions of `words.ts`. What it says twice stands here once. */
 const said = (of: Session, ...names: Array<keyof Say>) => {
@@ -33,5 +46,91 @@ describe('a command that waits for the permission', () => {
     expect(said(waiting(edit('readme'), script('pay')), 'maybe')).toEqual([
       '1 command may have modified more files.',
     ]);
+  });
+});
+
+/** The files and lines of the session, and then those of each request. */
+const counted = (of: Session) => {
+  const { seen, faults } = judged(of);
+  expect(faults.filter(({ sentence }) => /^(?:files|lines)$/.test(sentence.name))).toEqual([]);
+  const { page, say } = seen;
+  const sums = [page.files.sum, ...page.turns.map(({ did }) => did.files)];
+  return sums.map((sum) => [say.files(sum), say.lines(sum, true)].filter(Boolean).join(' '));
+};
+
+describe('the number of changed files and lines', () => {
+  it('has a change once that a command lists again', () => {
+    const during = run('test', 'pass', { during: 'pay' });
+    expect(counted(listed(during))).toEqual(['1 file +1 −1 lines', '1 file +1 −1 lines']);
+    expect(counted(listed(during, edit('pay')))).toEqual([
+      '1 file +2 −2 lines in 2 changes',
+      '1 file +2 −2 lines in 2 changes',
+    ]);
+  });
+
+  it('has no change that only the words of a command tell, and says at least', () => {
+    for (const hit of [true, false])
+      expect(counted(session(sed('pay', hit), edit('pay')))).toEqual([
+        '1 file at least +1 −1 lines in 1 change',
+        '1 file at least +1 −1 lines in 1 change',
+      ]);
+  });
+
+  it('counts a file as possible at the request whose words alone name it', () => {
+    for (const hit of [true, false]) {
+      expect(counted(session(sed('pay', hit), turn, edit('pay')))).toEqual([
+        '1 file at least +1 −1 lines in 1 change',
+        ...['possibly 1 file', '1 file +1 −1 lines'],
+      ]);
+      expect(counted(session(edit('pay'), turn, edit('cart'), sed('pay', hit)))).toEqual([
+        '2 files at least +2 −2 lines in 2 changes',
+        ...['1 file +1 −1 lines', '1 file, possibly 1 more +1 −1 lines'],
+      ]);
+    }
+  });
+
+  it('is at least that of the record when the words of a command name the file too', () => {
+    const [once, twice] = ['+1 −1 lines in 1 change', '+2 −2 lines in 2 changes'];
+    for (const steps of [
+      [edit('pay'), sed('pay')],
+      [sed('pay'), edit('pay')],
+    ])
+      expect(counted(session(...steps, turn, edit('pay')))).toEqual([
+        `1 file at least ${twice}`,
+        ...[`1 file at least ${once}`, '1 file +1 −1 lines'],
+      ]);
+    expect(counted(session(sed('pay'), edit('pay'), undo('pay'), turn, sed('pay')))).toEqual([
+      ...[`1 file at least ${twice}`, `1 file at least ${twice}`, 'possibly 1 file'],
+    ]);
+  });
+
+  it('has a file that a later request deletes at both, and the session has nothing of it', () => {
+    expect(counted(session(make('fresh'), edit('pay'), turn, remove('fresh')))).toEqual([
+      ...['1 file +1 −1 lines', '2 files, 1 new +3 −1 lines', '1 file, deleted'],
+    ]);
+    // Within one request nothing of it is left either.
+    expect(counted(session(make('fresh'), remove('fresh'), edit('pay')))).toEqual([
+      ...['1 file +1 −1 lines', '1 file +1 −1 lines'],
+    ]);
+  });
+
+  it('has of a new file what it holds, however often it was made', () => {
+    const again = [make('fresh'), remove('fresh'), make('fresh')];
+    expect(counted(session(...again))).toEqual(['1 file, new +2 lines', '1 file, new +2 lines']);
+  });
+});
+
+describe('a number in a test file', () => {
+  it('stands there with the line before and the present one', () => {
+    expect(said(session(edit('test')), 'numbers')).toEqual(['A number in a test file was changed']);
+  });
+
+  it('is left out when a command names that file too, or when it was taken back', () => {
+    for (const steps of [
+      [edit('test'), sed('test')],
+      [sed('test'), edit('test')],
+      [edit('test'), undo('test')],
+    ])
+      expect(said(session(...steps), 'numbers')).toEqual([]);
   });
 });

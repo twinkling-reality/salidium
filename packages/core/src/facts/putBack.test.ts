@@ -579,7 +579,8 @@ describe('a file that a command removed or moved', () => {
     expect(after(MAYBE).back).toEqual({ 'src/label.mjs': 'c1' });
     // Of a folder that was moved nobody knows whether it lies in the other one now.
     const folder = wordsOf('mv src/ lib/ && ls');
-    expect(folder).toEqual(['2 files, 2 possibly deleted', ...says.slice(2), ...says.slice(2)]);
+    const each = ['possibly deleted, 1 change', MAY_GO];
+    expect(folder).toEqual(['2 files, 2 possibly deleted', ...each, ...each]);
   });
 
   it('may have gone when it is new here, and then it is as if a command had removed it', () => {

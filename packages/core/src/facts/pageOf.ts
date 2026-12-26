@@ -223,15 +223,28 @@ const OF_TESTS =
 const TITLE =
   /\b(?:test|it|specify)(?:\.\w+)*\(\s*(['"`])(.+?)\1|\bdef (test_\w+)|\bfunc (Test\w+)|\bfn (\w+)\(/;
 
-/** Lines in test files in which only a number changed. Not a version, and not the title of a test. */
-function changedNumbers(state: RunState, files: readonly FileState[]): Facts['numbers'] {
+/**
+ * Lines in test files in which only a number changed. Not a version, and not the title of a test. A
+ * file that a command or another session changed as well had another number before, or has one now.
+ */
+function changedNumbers({ state, work, around }: Read): Facts['numbers'] {
+  const { sure, unread, fates } = work;
   const shape = (line: string) => line.replace(/[\d.]+/g, '#');
   const deep = (line: string) => line.slice(1).search(/\S|$/);
   // The name of the project and of the folders over it says nothing about a file.
   const { root } = treesOf(state);
   const isTest = (path: string) => SOURCE.test(path) && OF_TESTS.test(pathIn({ cwd: root }, path));
-  return files
-    .filter((file) => isTest(file.path) && !file.made && file.changeCount === 1)
+  const isByOthers = (file: FileState) =>
+    !!around.others?.some(
+      ({ path, at, tree }) =>
+        tree === 'same' && at > file.lastChangedAt && path === pathIn(state, file.path),
+    );
+  const isOnce = (file: FileState) =>
+    !(file.made || file.linesUnknown || file.changeCount > 1 || fates.back.has(file.path)) &&
+    !unread.some(({ path }) => path === file.path) &&
+    !isByOthers(file);
+  return sure
+    .filter((file) => isTest(file.path) && isOnce(file))
     .flatMap((file) =>
       (file.lastHunks ?? []).flatMap(({ lines }) =>
         replaced(lines).flatMap(({ old, now, to }) => {
@@ -441,7 +454,7 @@ function factsOf(from: Read, clock: Clock, size: Size, status: State): Facts {
     n,
     ({ path, at }) => (changed.get(path) ?? at) < at,
   );
-  const all = changedNumbers(state, sure);
+  const all = changedNumbers(from);
   // A line that does not fit is counted and not cut, because the number may stand in the rest.
   const numbers = most(
     all.filter(({ before, now }) => before.length + now.length <= 600),

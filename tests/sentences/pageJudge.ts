@@ -871,7 +871,7 @@ export function linesOf(
   const listed = page.files.list.map(({ path }) => wholePath(path));
   const paths = isFile ? [wholePath(of.path)] : isAll ? listed : known;
   // Beside the name of a file, or behind a sum, stands over how many changes the lines are added up.
-  const beside = isFile ? /(\S+) changes$/.exec(say.newOrGone(of) ?? '')?.[1] : undefined;
+  const beside = isFile ? /(\S+) changes?$/.exec(say.newOrGone(of) ?? '')?.[1] : undefined;
   const n = over || number(beside);
   const isAdded = n > 0;
   const addedUp = (path: string) =>
@@ -904,18 +904,31 @@ export function linesOf(
   const shown = paths.filter((path) => listed.includes(path));
   // A request that made a file and deleted it leaves nothing of it.
   const lasting = shown.filter((path) => was.has(path) || is.has(path));
-  const withLines = shown.flatMap((path) => [
+  const withLines = paths.flatMap((path) => [
     ...new Set(truth.recorded.get(path)?.filter((step) => isIn({ step }))),
   ]);
   const isTwice = paths.some((path) => {
     const all = truth.recorded.get(path) ?? [];
     return all.length > new Set(all).size;
   });
+  /** Only the words of a command tell of a change, and no other words say that it is taken back. */
+  const isMissing = paths.some((path) =>
+    truth.written.get(path)?.some((one) => {
+      const { before, after } = truth.steps[one.step] as Played;
+      return (
+        isIn(one) &&
+        one.part.do === 'sed' &&
+        !truth.recorded.get(path)?.includes(one.step) &&
+        !range.taken.includes(path) &&
+        before.files.get(path) !== after.files.get(path)
+      );
+    }),
+  );
   if (isRight(paths))
     return [
-      ...(over ? changesOf(seen, over, shown, isIn, lasting) : []),
+      ...(over ? changesOf(seen, over, paths, isIn, lasting) : []),
       wrongUnless(
-        isLeast || isTwice || n <= withLines.length,
+        isLeast || isTwice || (n <= withLines.length && !(isAdded && isMissing)),
         'does not say that the lines of a change are missing in the number',
       ),
     ];

@@ -35,7 +35,15 @@ import { essenceOf, familyOf } from '../verification/sameCheck.ts';
 import { isAddedUp } from './addedUp.ts';
 import { cut, type Here, isAbsolute, near, visible } from './answerText.ts';
 import { mayBeRefused, onlyCalled, stoppedIn, wasLeft } from './background.ts';
-import { type History, hasOnlyMoved, historyOf, type Listed, timesChanged } from './changes.ts';
+import {
+  asRecorded,
+  type Counted,
+  type History,
+  hasOnlyMoved,
+  historyOf,
+  type Listed,
+  timesChanged,
+} from './changes.ts';
 import { type Fates, fatesOf } from './fates.ts';
 import { PRINTED } from './outputs.ts';
 import { lostSight, type Paused } from './pauses.ts';
@@ -829,6 +837,8 @@ function startedChecks(
 export interface Work extends History {
   /** Files of the project, in the order in which they changed first. */
   sure: FileState[];
+  /** Made and removed here, so nothing of them is left. The requests that did it have to say so. */
+  passing: FileState[];
   /** Of these only the words of a command tell. */
   perhaps: FileState[];
   /**
@@ -850,6 +860,8 @@ export interface Work extends History {
   >;
   /** Of these commands no word names a file that they may have changed, moved or brought back. */
   silent: Array<Work['unread'][number] & { path: string }>;
+  /** By the path of a file: the commands that name it and may have changed it. */
+  naming: Map<string, string[]>;
   fates: Fates;
 }
 
@@ -1003,8 +1015,37 @@ export function workOf(state: RunState, told: Told & Paused): Work {
     const what = writerOf(state, { ...one, what: 'a command' }, told);
     return { ...one, what, at: lastChangedAt, seq: lastChangeSeq };
   };
+  const history = historyOf(state);
+  const fates = fatesOf(state, sure, (files) =>
+    putBack(state, files, unread, (callId) => {
+      const call = state.activities[callId];
+      const command = call && commandOf(call, told);
+      return command === undefined ? undefined : { command, output: printedText(call) };
+    }),
+  );
+  const counted = (file: FileState) => {
+    const list = history.changes.get(pathIn(state, file.path)) ?? [];
+    const recorded = asRecorded(state, file, list, fates.takers(file));
+    // A command that names it too may have changed more of its lines.
+    const isMore = naming.has(pathIn(state, file.path)) && !fates.back.has(file.path);
+    return isMore ? { ...recorded, linesUnknown: true as const } : recorded;
+  };
+  const isPassing = (file: FileState) => {
+    const { gone, ...before } = file;
+    return file.made && gone && !file.inferred && groupOf(state, before) !== 'scratch';
+  };
+  const naming = new Map<string, string[]>();
+  // Where the program lists what its commands change, one that names a file and does not list it is no
+  // doubt.
+  for (const { path, callId } of state.listsChanges ? [] : unread) {
+    if (path === undefined || !isNamed(callId, path)) continue;
+    const by = naming.get(pathIn(state, path)) ?? [];
+    naming.set(pathIn(state, path), by);
+    by.push(callId);
+  }
   return {
-    sure,
+    sure: sure.map(counted),
+    passing: all.filter((file) => isInside(file) && isPassing(file)).map(counted),
     own: new Set(kept.map((file) => pathIn(state, file.path))),
     perhaps,
     named: state.listsChanges ? [] : perhaps,
@@ -1019,20 +1060,15 @@ export function workOf(state: RunState, told: Told & Paused): Work {
     silent: [...unread, ...perhaps.map(itsLast)].flatMap(({ path, ...one }) =>
       path && !isNamed(one.callId, path) ? [{ ...one, path }] : [],
     ),
-    fates: fatesOf(state, sure, (files) =>
-      putBack(state, files, unread, (callId) => {
-        const call = state.activities[callId];
-        const command = call && commandOf(call, told);
-        return command === undefined ? undefined : { command, output: printedText(call) };
-      }),
-    ),
-    ...historyOf(state),
+    naming,
+    fates,
+    ...history,
   };
 }
 
-const isFloor = (file: FileState) => Boolean(file.linesUnknown || file.linesRemovedUnknown);
+const isFloor = (file: Counted) => Boolean(file.linesUnknown || file.linesRemovedUnknown);
 /** Of a file that is new here the lines count as it stands now, of others those of each change. */
-export const linesOf = (file: FileState) => ({
+export const linesOf = (file: Counted & { made?: boolean; gone?: boolean }) => ({
   ...(file.made && !file.gone && !isFloor(file)
     ? { added: Math.max(0, file.linesAdded - file.linesRemoved), removed: 0 }
     : { added: file.linesAdded, removed: file.linesRemoved }),

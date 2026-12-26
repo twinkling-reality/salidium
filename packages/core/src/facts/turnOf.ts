@@ -5,7 +5,7 @@ import { ownEntry } from '../state/keyedRecord.ts';
 import type { Activity, FileState, RunState, Turn } from '../state/runState.ts';
 import { isOneMoment } from '../state/ways.ts';
 import { isElsewhere } from '../verification/folders.ts';
-import { timesChanged } from './changes.ts';
+import { addUp, timesChanged } from './changes.ts';
 import { type Paused, pausedAfter } from './pauses.ts';
 import { lessOf, most, type room } from './size.ts';
 import {
@@ -252,49 +252,57 @@ function brokenOff(
 
 /** What one request changed. In files that others changed too, the lines of its own steps count. */
 function changedIn(state: RunState, request: Request, work: Work): FileSum {
-  const { sure, named, shared, changes, fates } = work;
+  const { sure, passing, named, shared, naming, changes, fates } = work;
   const own = idsOf(request);
   const allOf = (file: FileState) => changes.get(pathIn(state, file.path)) ?? [];
-  const turnOf = (callId: string) => {
+  const isOwn = (callId: string) => {
     const call = state.activities[callId];
-    return call ? [call.turnId ?? NO_TURN] : [];
+    return !!call && own.has(call.turnId ?? NO_TURN);
   };
-  const isOwn = (callId: string) => turnOf(callId).some((id) => own.has(id));
-  // The state names neither what came before all turns, nor the turn whose command moved or deleted
-  // a file without a list of its changes.
-  const turnsOf = (file: FileState) => {
-    const isEarly = !file.turnIds.length || allOf(file).some(({ turnId }) => !turnId);
-    const others = [file.lastCallId, ...fates.takers(file)].flatMap(turnOf);
-    return [...(isEarly ? [NO_TURN] : []), ...file.turnIds, ...others];
-  };
-  const isMine = (file: FileState) => turnsOf(file).some((id) => own.has(id));
-  const guessed = [...named, ...shared].filter(isMine).length;
-  const lines = sure.filter(isMine).flatMap((file): Parameters<typeof sumOf>[0] => {
-    const turns = turnsOf(file);
+  // What came before all turns stands in none of them.
+  const isTold = (file: FileState) =>
+    isOwn(file.lastCallId) ||
+    naming.get(pathIn(state, file.path))?.some(isOwn) ||
+    file.turnIds.some((id) => own.has(id)) ||
+    (!file.turnIds.length && own.has(NO_TURN));
+  const guesses = [...named, ...shared].filter(isTold);
+  const lines = [...sure, ...passing].flatMap((file): Parameters<typeof sumOf>[0] => {
+    const all = allOf(file);
+    const mine = all.filter(({ turnId }) => own.has(turnId ?? NO_TURN));
+    const takers = fates.takers(file);
+    const its = takers.filter(isOwn);
+    if (mine.length + its.length === 0 && (all.length > 0 || !isTold(file))) {
+      // Only the words of its commands name this file.
+      if (isTold(file) && !state.listsChanges) guesses.push(file);
+      return [];
+    }
     const { made, gone, back } = fates.within(file, isOwn);
     // It was not there before this request, nor after it.
-    if (made && gone && !file.gone) return [];
-    if (turns.every((id) => own.has(id))) {
-      const changes = timesChanged(allOf(file), file.changeCount);
-      return [{ ...linesOf(file), made, gone, back, changes }];
-    }
-    const mine = allOf(file).filter(({ turnId }) => own.has(turnId ?? NO_TURN));
-    const list = mine.map(({ change }) => change);
-    const total = (of: 'linesAdded' | 'linesRemoved') =>
-      list.reduce((sum, one) => sum + one[of], 0);
-    const [added, removed] = [total('linesAdded'), total('linesRemoved')];
-    const isFloor = !list.length || list.some((one) => one.linesUnknown || one.linesRemovedUnknown);
+    if (made && gone) return [];
+    const calls = new Set(mine.map(({ callId }) => callId));
+    // Its commands that may have changed more of its lines.
+    const byWords = [
+      ...(naming.get(pathIn(state, file.path)) ?? []),
+      ...(state.listsChanges ? [] : fates.writers(file).filter((callId) => !calls.has(callId))),
+    ];
+    // The state also knows of what only words tell, in this request or in another one.
+    const isWhole =
+      mine.length === all.length &&
+      its.length === takers.length &&
+      byWords.every(isOwn) &&
+      file.turnIds.every((id) => own.has(id));
+    const isMore = byWords.some(isOwn) && !back;
+    const counted = isWhole
+      ? file
+      : { ...addUp(mine, its, made), ...(isMore ? { linesUnknown: true as const } : {}) };
     return [
       {
-        ...{ made, gone, back, changes: timesChanged(mine) },
-        ...(made && !isFloor
-          ? { added: Math.max(0, added - removed), removed: 0 }
-          : { added, removed }),
-        ...(isFloor ? { least: true as const } : {}),
+        ...{ made, gone, back, changes: timesChanged(mine, counted.changeCount) },
+        ...linesOf({ ...counted, made, gone }),
       },
     ];
   });
-  return sumOf(lines, guessed);
+  return sumOf(lines, guesses.length);
 }
 
 /** The branch that the record names last. */

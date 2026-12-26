@@ -31,8 +31,9 @@ export interface Fate {
 export interface Fates {
   /** What later steps may have made of the files, by the path that the state has. */
   back: Map<string, PutBack>;
-  /** The calls that removed a file for sure since it was changed first. */
+  /** The calls that removed a file for sure since it was changed first, and those that wrote it. */
   takers(file: FileState): string[];
+  writers(file: FileState): string[];
   within(file: FileState, isOwn: (callId: string) => boolean): Fate;
 }
 
@@ -93,6 +94,7 @@ export function fatesOf(
   return {
     back,
     takers: (file) => touches(file).flatMap(({ takes, callId }) => (takes ? [callId] : [])),
+    writers: (file) => touches(file).flatMap(({ takes, callId }) => (takes ? [] : [callId])),
     within(file, isOwn) {
       const { path, lastCallId, lastChangeSeq } = file;
       const about = notes.get(path) ?? [];
@@ -146,9 +148,9 @@ function touchesOf(state: RunState): (file: FileState) => Touch[] {
     }
   }
   // Each request asks for all files.
-  const known = new Map<FileState, Touch[]>();
+  const known = new Map<string, Touch[]>();
   return (file) => {
-    const found = known.get(file);
+    const found = known.get(file.path);
     if (found) return found;
     const { path, made, firstChangedAt } = file;
     const [name = '', ...folders] = outerNames(inFull(state, path));
@@ -163,7 +165,7 @@ function touchesOf(state: RunState): (file: FileState) => Touch[] {
       .sort((a, b) => a.call - b.call || a.place - b.place)
       // It was not in its folder any more.
       .filter((one, n, all) => !(all[n - 1]?.takes && outer.has(one)));
-    known.set(file, its);
+    known.set(path, its);
     return its;
   };
 }
