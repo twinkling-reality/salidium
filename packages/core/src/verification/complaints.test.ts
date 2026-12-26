@@ -269,6 +269,9 @@ describe('a program that says so when it fails', () => {
     'sleep 5',
     'pwd',
     'date +%s',
+    'popd',
+    'source .venv/bin/activate',
+    '. ../env/bin/activate',
   ])('%s', (command) => {
     const [program = '', ...words] = command.split(' ');
     expect(complains(program, words)).toBe(true);
@@ -284,7 +287,6 @@ describe('a program that says so when it fails', () => {
     'git merge-base --is-ancestor a b',
     'sed /x/q1 a.txt',
     // It ends as the last step of the file does.
-    'source .venv/bin/activate',
     '. env.sh',
     // The file is there, or somebody would have to say yes.
     'cp -n .env.example .env',

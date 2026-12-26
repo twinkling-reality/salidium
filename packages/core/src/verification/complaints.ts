@@ -282,7 +282,7 @@ const mayName = (words: readonly Word[], name: string): boolean =>
 
 /** They nearly always say so when they fail. */
 const LOUD =
-  /^(?:cd|pushd|pwd|cp|mv|rm|rmdir|mkdir|touch|ln|ls|cat|chmod|head|tail|wc|sort|uniq|cut|tee|sed|date|sleep|g?make)$/;
+  /^(?:cd|pushd|popd|pwd|cp|mv|rm|rmdir|mkdir|touch|ln|ls|cat|chmod|head|tail|wc|sort|uniq|cut|tee|sed|date|sleep|g?make)$/;
 /** With such a word they may end badly and say nothing: `cp -n` when the file is there. */
 const SILENT_WITH: Readonly<Record<string, RegExp>> = {
   cp: /^-[a-zA-Z]*[in]|^--(?:no-clobber|interactive)/,
@@ -295,8 +295,12 @@ const SILENT_WITH: Readonly<Record<string, RegExp>> = {
 const LOUD_GIT =
   /^(?:add|status|log|show|diff|reset|checkout|switch|restore|stash|branch|rev-parse|ls-files|mv|rm|fetch|tag)$/;
 
+/** What Python sets a shell up with. It ends well, and when it is not there the shell says so. */
+const SETS_UP = /(?:^|\/)bin\/activate$/;
+
 /** Whether a program that was started with these words says so when it fails. */
 export function complains(program: string, words: readonly string[]): boolean {
+  if (/^(?:source|\.)$/.test(program)) return SETS_UP.test(words[0] ?? '');
   if (program !== 'git')
     return LOUD.test(program) && !words.some((word) => SILENT_WITH[program]?.test(word));
   // With these an end of 1 is an answer.
