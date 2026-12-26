@@ -1263,12 +1263,21 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       'vitest run: unknown (withheld)',
     ],
     [
-      'cat .env; npx vitest run',
+      'cat .env notes.txt; npx vitest run',
       0,
       { output: lines(SUPPRESSED, vitest(2, 1)) },
       'vitest run: unknown (failure-shared) 2/1',
     ],
     ['cat .env; npx vitest run', 0, { output: SUPPRESSED }, 'vitest run: pass'],
+    // Neither a file of secrets nor a step that was taken out holds the result of a run.
+    ...['cat .env', SUPPRESSED].map(
+      (step): Row => [
+        `${step} && npx vitest run`,
+        undefined,
+        { codex: true, output: lines(SUPPRESSED, vitest(2, 1)) },
+        'vitest run: fail 2/1',
+      ],
+    ),
   ],
   [
     'a script that began has run, although it complains as a step before it would',

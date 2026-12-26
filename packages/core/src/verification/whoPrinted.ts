@@ -1,3 +1,4 @@
+import { isSensitivePath, SUPPRESSED } from '../redaction/sensitivePaths.ts';
 import { givenFiles, withoutValues } from '../shell/changes.ts';
 import { onlyLooks, scriptOnlyReads } from '../shell/programsThatLook.ts';
 import {
@@ -55,6 +56,8 @@ const SILENT = new Set(
   uptime shasum sha1sum sha256sum md5 md5sum cksum xxd od hexdump`.split(/\s+/),
 );
 const ONLY_ABOUT_ITSELF = /^(?:-v|-V|--version|version|--help|help)$/;
+/** What stands for a step that was taken out. It named a file of secrets, and checks stay. */
+const TAKEN_OUT = SUPPRESSED.split(' ')[0];
 
 /** They show a text from elsewhere. */
 const SHOWS_TEXT = /^(?:curl|wget|http|gh|glab|docker|podman|kubectl|journalctl|ssh)$/;
@@ -115,7 +118,8 @@ export function mayTell(
     .slice(program.lastIndexOf('/') + 1)
     .replace(/^(?:g(?=(?:sed|awk)$)|[efz](?=grep$))/, '');
   const words = args.map(({ text }) => plain(text));
-  if (SILENT.has(name) || (words.length === 1 && has(words, ONLY_ABOUT_ITSELF))) return undefined;
+  if (SILENT.has(name) || name === TAKEN_OUT) return undefined;
+  if (words.length === 1 && has(words, ONLY_ABOUT_ITSELF)) return undefined;
   if (SHOWS_TEXT.test(name)) return 'record';
   if (Object.hasOwn(SHOWS_FILES, name)) return showsFiles(name, args, given, reports);
   if (INTERPRETER.test(name)) {
@@ -198,7 +202,10 @@ function showsFiles(
     // `-` is what comes before it in the pipe, and `+5` a line.
     .filter(({ text }) => !/^(?:-|\+\d+)$/.test(text));
   if (input) files.push(input);
-  const others = files.filter(({ text }) => !reports.has(nameOfReport(text)));
+  // Nobody keeps what a run printed in a file of secrets.
+  const others = files.filter(
+    ({ text }) => !reports.has(nameOfReport(text)) && !isSensitivePath(plain(text)),
+  );
   if (others.some(({ text }) => !OF_THE_PROJECT.test(plain(text)))) return 'record';
   return others.length + documents.length > 0 ? 'text' : undefined;
 }
