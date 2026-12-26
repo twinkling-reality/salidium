@@ -694,14 +694,22 @@ function readPiece(
     above = summaries.indexOf(mine[0] as RunnerSummary);
     summaries = [...mine];
   }
-  for (const index of group) {
+  // Asked once for all of them: with many scripts and many results it would take too long.
+  const scripts = group.flatMap((index) => {
     const check = checks[index];
-    if (!check || isDirect(check) || summaries.length === 0) continue;
-    const isGood =
-      restEndsWell(behindLast(text, hasResult), !isLast(group)) &&
-      !goesOnUnseen(check.check, summaries.at(-1)?.runner ?? '', ending.lines);
+    return check && !isDirect(check) && summaries.length > 0 ? [{ ...check, index }] : [];
+  });
+  const isRestGood =
+    scripts.length > 0 && restEndsWell(behindLast(text, hasResult), !isLast(group));
+  const last = summaries.at(-1)?.runner ?? '';
+  const unseen = new Set(
+    [...new Set(scripts.map(({ check }) => check))].filter((name) =>
+      goesOnUnseen(name, last, ending.lines),
+    ),
+  );
+  for (const { index, check, again } of scripts) {
     // Of the rounds before the last one nobody knows where they end.
-    if (!isGood || (check.again && saysItBroke(text))) out.goesOn.add(index);
+    if (!isRestGood || unseen.has(check) || (again && saysItBroke(text))) out.goesOn.add(index);
   }
 
   // A round that broke before it had a result left none, or only words that nobody knows.

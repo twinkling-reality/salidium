@@ -71,7 +71,7 @@ describe('a long record', () => {
     return judgeCommand(activity, '/repo/shop', 'claude-code');
   };
 
-  it.each<[string, string, (n: number) => string]>([
+  it.each<[string, string | ((n: number) => string), (n: number) => string]>([
     [
       'limits that were missed',
       'npm test 2>&1 | tail -20; ls',
@@ -88,10 +88,15 @@ describe('a long record', () => {
       (n) => 'error: no such account: a\n'.repeat(n),
     ],
     ['letters in the name of a package', 'npm test; ls', (n) => `> ${'a@'.repeat(n * 20)}`],
+    [
+      'scripts and results',
+      (n) => 'npm test; '.repeat(n),
+      (n) => ' Test Files  1 passed (1)\n      Tests  3 passed (3)\n'.repeat(n),
+    ],
   ])('with twice the %s takes at most two and a half times as long', (_, command, output) => {
     const ask = (n: number) => {
-      const text = output(n);
-      return () => void judge(command, text);
+      const [words, text] = [typeof command === 'string' ? command : command(n), output(n)];
+      return () => void judge(words, text);
     };
     expect(timesAsLong(ask(240), ask(480))).toBeLessThan(2.5);
   });

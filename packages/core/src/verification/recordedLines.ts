@@ -300,12 +300,13 @@ function headersOf(
   lines: readonly string[],
   always: ReadonlySet<Step>,
 ): Array<{ step: Step; at?: number }> {
-  const scripts = steps.flatMap((step) => {
-    if (!step.begins) return [];
-    const form = new RegExp(`^${step.begins.line}\\s*$`);
+  const named = steps.flatMap((step) => (step.begins ? { step, begins: step.begins } : []));
+  if (named.length > MAX_LINES) return [];
+  const scripts = named.map(({ step, begins }) => {
+    const form = new RegExp(`^${begins.line}\\s*$`);
     return { step, found: lines.flatMap((line, at) => (form.test(line) ? [at] : [])) };
   });
-  if (scripts.length > MAX_LINES || scripts.every(({ found }) => found.length === 0)) return [];
+  if (scripts.every(({ found }) => found.length === 0)) return [];
   const isMissing = lines.some((line) => /missing script/i.test(line));
   return scripts.flatMap(({ step, found: [at, another] }) => {
     if (at === undefined) return isMissing ? [] : { step };

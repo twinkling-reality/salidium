@@ -804,15 +804,23 @@ export function endsOfResults(
 ): Array<{ line: number; runner: string }> {
   const text = lines.join('\n');
   const names = new Set(runners.flatMap((runner) => [runner, ...(ALIASES[runner] ?? [])]));
-  return [...names]
+  const found = [...names]
     .filter((name) => RUNNER_METHOD[name] === method && SUMMARY_END[name])
     .flatMap((runner) =>
       [...text.matchAll(SUMMARY_END[runner] as RegExp)].map((match) => ({
-        line: text.slice(0, match.index + match[0].trimEnd().length).split('\n').length - 1,
+        end: match.index + match[0].trimEnd().length,
         runner,
       })),
     )
-    .sort((a, b) => a.line - b.line);
+    .sort((a, b) => a.end - b.end);
+  let [line, begins] = [0, 0];
+  return found.map(({ end, runner }) => {
+    while (begins + (lines[line]?.length ?? end) < end) {
+      begins += (lines[line]?.length ?? 0) + 1;
+      line += 1;
+    }
+    return { line, runner };
+  });
 }
 
 /** Several runs of one kind as one: a single failure is a failure, and the counts add up. */
