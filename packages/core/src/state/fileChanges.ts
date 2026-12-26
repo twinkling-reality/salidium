@@ -123,10 +123,20 @@ export function renameFile(state: RunState, old: string, path: string, at: strin
   }
 }
 
+export function dropKind(file: FileState, dropped: FileChangeKind): void {
+  const kinds = file.kinds.filter((kind) => kind !== dropped);
+  file.kinds = kinds.length > 0 ? kinds : ['update'];
+}
+
 /** What the newest change left: nothing, the output of a check, or a file. */
 export function noteFate(file: FileState, change: FileChangeKind, printed = false): void {
   if (change === 'delete') file.gone = true;
-  else delete file.gone;
+  else if (file.gone) {
+    delete file.gone;
+    dropKind(file, 'delete');
+    // It was there before, so it is no new one.
+    if (!file.made && !file.kinds.includes('update')) file.kinds.unshift('update');
+  }
   if (printed) file.printed = true;
   else delete file.printed;
   delete file.shared;

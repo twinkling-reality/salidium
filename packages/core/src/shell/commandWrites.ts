@@ -27,7 +27,7 @@ export interface CommandWrite {
   movedFrom?: string;
   /** What a move or a removal calls the file that goes, when that is not its path. */
   named?: string;
-  /** Steps before that already move or remove it. `rm a; rm a` tries it twice. */
+  /** Steps before that already move, remove or write it. `rm a; rm a` tries it twice. */
   tries?: Array<Pick<CommandWrite, 'place' | 'named'>>;
   /** Where in the command it stands, to tell a check before it from one after it. */
   place: number;
@@ -619,7 +619,9 @@ export function commandWrites(
         movedFrom || change === 'delete' || steps.some(({ program }) => GOES.test(program)),
     );
   if (depends) return { files, unread, ...more, steps };
-  return { files: files.map(({ tries, ...write }) => write), unread, ...more };
+  // Steps that nobody can judge are not kept, so where else a file was written is of no use.
+  const kept = canBeJudged(reader) ? files : files.map(({ tries, ...write }) => write);
+  return { files: kept, unread, ...more };
 }
 
 const canBeJudged = ({ steps, names }: Reading) => steps.length <= MAX_STEPS && names <= MAX_NAMES;
@@ -966,7 +968,7 @@ class Reading {
     const goes = movedFrom ?? (change === 'delete' ? path : undefined);
     // How the steps of a script went is not in the record.
     if (goes !== undefined && this.#outer) this.#outer.maybe = true;
-    const isTry = goes !== undefined && known?.change === change && known.movedFrom === movedFrom;
+    const isTry = known?.change === change && known.movedFrom === movedFrom;
     const tries = isTry || again?.movedFrom ? (known?.tries ?? []) : [];
     if (known && (isTry || again?.movedFrom))
       tries.push({ place: known.place, ...(known.named ? { named: known.named } : {}) });

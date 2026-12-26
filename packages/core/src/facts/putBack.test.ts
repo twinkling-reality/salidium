@@ -710,9 +710,14 @@ describe('a file that a command removed or moved', () => {
           /^(?:1 file, deleted|2 files, 2 deleted)$/,
         );
     expect(inTurns(turn, REMOVE, turn, edited)).toEqual(['2 files', '1 file, deleted', '1 file']);
-    // Whether a step before this one had brought it back is not known then.
-    const shown = [REMOVE, 'npm run codegen', 'cat src/label.mjs'];
-    expect(inTurns(turn, ...shown)).toEqual(['2 files', '1 file']);
+    const shows = 'cat src/label.mjs';
+    for (const removal of [REMOVE, `npm run codegen; ${REMOVE}`])
+      expect(inTurns(turn, removal, turn, 'npm run codegen', shows)[1]).toBe('1 file, deleted');
+    expect(inTurns(turn, REMOVE, turn, 'rm -rf src')).toEqual([
+      ...['2 files', '1 file, deleted', '1 file, deleted'],
+    ]);
+    // Whether this request did it itself is not known then.
+    expect(inTurns(turn, REMOVE, 'npm run codegen', shows)).toEqual(['2 files', '1 file']);
   });
 
   it('counts a new file in the requests that made it and that took it away', () => {
@@ -731,8 +736,27 @@ describe('a file that a command removed or moved', () => {
       expect(inTurns(turn, edited, turn, later)[1], later).toBe('1 file');
     // It went with its folder and came back with it.
     const [away, back] = ['mkdir -p old && mv src old/', 'mv old/src .'];
-    expect(inTurns(turn, `${away} && ${back}`)[1]).toBe('2 files');
+    expect(inTurns(turn, `${away} && ${back}`)[1]).toBeUndefined();
     expect(after(away, back).back).toEqual({});
+    const moves =
+      (id: string, from: string, to: string): Told =>
+      (b) => {
+        const lines = { linesAdded: 9, linesRemoved: 9, applied: true };
+        const files = [
+          { path: `/repo/app/${from}`, change: 'delete' as const, ...lines, linesAdded: 0 },
+          { path: `/repo/app/${to}`, change: 'add' as const, ...lines, linesRemoved: 0 },
+        ];
+        return [
+          b.toolCalled(id, 'Bash', { kind: 'command', command: `git mv ${from} ${to}` }),
+          b.toolCompleted(id, 'Bash', {
+            ...{ kind: 'command', outputExcerpt: '', outputChars: 0, truncated: false },
+            exit: { observation: 'inferred-success' },
+            changed: { files, complete: true },
+          }),
+        ];
+      };
+    const there = [moves('m1', label, 'src/x.mjs'), turn, moves('m2', 'src/x.mjs', label)];
+    expect(inTurns(turn, ...there).filter((said) => said?.includes('deleted'))).toEqual([]);
     // The edit found the file.
     expect(inTurns(MAYBE, turn, edited)).toEqual(['2 files', '1 file']);
     // It went and came back before the session changed it for the first time.

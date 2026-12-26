@@ -8,6 +8,7 @@ import {
   stopsOnError,
 } from '../shell/commandWrites.ts';
 import { spend } from '../shell/readingSteps.ts';
+import { isWithinFolder } from '../verification/folders.ts';
 
 /**
  * Whether a command took a file away. `yes` and `no` are proven, and after a `no` the file is as it
@@ -420,6 +421,8 @@ function didStep(step: Judged, isGood: boolean, name: string, write: CommandWrit
       (one) =>
         one === name ||
         (isGit && one.endsWith(`/${name}`)) ||
+        // Of a folder it names the file for which it took nothing.
+        (isGit && isWithinFolder(name, one)) ||
         (write.movedFrom !== undefined &&
           (one === folder ||
             folder.endsWith(`/${one}`) ||

@@ -1,4 +1,3 @@
-import type { FileChangeKind } from '@salidium/protocol';
 import { type CommandWrite, type CommandWrites, commandWrites } from '../shell/commandWrites.ts';
 import {
   BUILT,
@@ -10,7 +9,7 @@ import {
 } from '../shell/makesAgain.ts';
 import { isWithinFolder, pathBelow, resolveFolder } from '../verification/folders.ts';
 import { forgetEdits, judgeRunsAgain, outdateRuns } from './editOrder.ts';
-import { filesThatLeft, hasLeft, knownName, noteLeft } from './fileChanges.ts';
+import { dropKind, filesThatLeft, hasLeft, knownName, noteLeft } from './fileChanges.ts';
 import { ownEntry } from './keyedRecord.ts';
 import type { Activity, FileState, RunState, UnreadChange } from './runState.ts';
 
@@ -379,7 +378,7 @@ function hasHad(
   file: FileState,
   by: string,
   went: Point & { name: string },
-) {
+): boolean | 'perhaps' {
   if (!file.made) return true;
   const since = file.firstChangedAt;
   const its = history.git.filter(
@@ -399,8 +398,16 @@ function hasHad(
   // Somebody else may have committed it. Of a quiet commit nobody knows that it is of this session.
   const isThen = ({ at }: { at: string }) => at >= since && at < file.lastChangedAt;
   const quiet = state.git.commits.filter((one) => !one.sha && isThen(one));
-  return state.git.headMoves.filter(isThen).length > quiet.length;
+  return state.git.headMoves.filter(isThen).length > quiet.length && 'perhaps';
 }
+
+/** Whether Git knows this file at this step, so that its own removal takes it. */
+export const isKnownToGit = (state: RunState, a: Activity, file: FileState, place: number) => {
+  const history = historyOf(state, a);
+  const at = { call: history.order.get(a.callId) ?? 0, place };
+  const now = { ...file, lastChangedAt: a.endedAt ?? a.startedAt };
+  return hasHad(state, history, now, 'staged', { ...at, name: inFull(state, file.path) });
+};
 
 /** This name and those of the folders that it is in. */
 export function outerNames(path: string): string[] {
@@ -762,7 +769,7 @@ function takeBack(
   state.unreadChanges = all.filter((one) => !wrong.has(one));
 }
 
-const madeBy = (state: RunState, a: Activity): readonly MakesAgain[] =>
+export const madeBy = (state: RunState, a: Activity): readonly MakesAgain[] =>
   (a.writes ?? readAgain(a, state))?.makes ?? [];
 
 /**
@@ -798,11 +805,6 @@ export function dropOldNames(
       turn.filesTouched = turn.filesTouched.filter((name) => name !== path);
   }
   return dropped;
-}
-
-export function dropKind(file: FileState, dropped: FileChangeKind): void {
-  const kinds = file.kinds.filter((kind) => kind !== dropped);
-  file.kinds = kinds.length > 0 ? kinds : ['update'];
 }
 
 /** Takes back that a file is gone. */

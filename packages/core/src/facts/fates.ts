@@ -1,10 +1,18 @@
-import { AGAIN, fateOf, inFull, outerNames, wentWithFolder, writesOf } from '../state/filesBack.ts';
+import {
+  AGAIN,
+  fateOf,
+  inFull,
+  madeBy,
+  outerNames,
+  wentWithFolder,
+  writesOf,
+} from '../state/filesBack.ts';
 import type { FileState, RunState, UnreadChange } from '../state/runState.ts';
 import type { PutBack } from './putBack.ts';
 
 // What became of files after they were changed: as it stands now, and by the steps of one request.
 
-/** A step that took a file away for sure, or that put one where it is. */
+/** A step that removed a file for sure, or that put one where it is. */
 interface Touch {
   callId: string;
   /** The number of its call among all, and its place in it. */
@@ -23,7 +31,7 @@ export interface Fate {
 export interface Fates {
   /** What later steps may have made of the files, by the path that the state has. */
   back: Map<string, PutBack>;
-  /** The calls that took a file away for sure since it was changed first. */
+  /** The calls that removed a file for sure since it was changed first. */
   takers(file: FileState): string[];
   within(file: FileState, isOwn: (callId: string) => boolean): Fate;
 }
@@ -64,6 +72,24 @@ export function fatesOf(
   }
 
   const touches = touchesOf(state);
+  /** By request: its last step that can make a file which it does not name. */
+  const makers = new WeakMap<(callId: string) => boolean, { call: number; place: number }>();
+  const lastMaker = (isOwn: (callId: string) => boolean) => {
+    const known = makers.get(isOwn);
+    if (known) return known;
+    const madeIn = (callId = '') => {
+      const by = isOwn(callId) ? activities[callId] : undefined;
+      return by ? madeBy(state, by).map(({ place }) => place) : [];
+    };
+    const call = state.activityOrder.findLastIndex((callId) => madeIn(callId).length > 0);
+    const last = { call, place: Math.max(...madeIn(state.activityOrder[call])) };
+    makers.set(isOwn, last);
+    return last;
+  };
+  const mayMake = (since: Touch, isOwn: (callId: string) => boolean) => {
+    const { call, place } = lastMaker(isOwn);
+    return call > since.call || (call === since.call && place > since.place);
+  };
   return {
     back,
     takers: (file) => touches(file).flatMap(({ takes, callId }) => (takes ? [callId] : [])),
@@ -85,8 +111,9 @@ export function fatesOf(
           return made
             ? { made, gone: false, back: { step: again.callId, lost: true } }
             : { made, gone: true, back: { step: again.callId, gone: true } };
+        const isByOthers = n < its.length - 1 || about.some(isAgain);
         // Where nothing says who brought it back, a step of this request can have done it.
-        if (file.gone || n < its.length - 1 || about.some(isAgain)) return { made, gone: true };
+        if (file.gone || isByOthers || !mayMake(last, isOwn)) return { made, gone: true };
       }
       if (file.gone) return { made, gone: isOwn(lastCallId) };
       const step = put.get(path);
@@ -110,10 +137,12 @@ function touchesOf(state: RunState): (file: FileState) => Touch[] {
       list.push({ callId, call, place, takes, staged });
       byName.set(inFull(state, name), list);
     };
+    // A record can list a file that was moved as one that was deleted.
+    const moved = new Set(all.flatMap(({ movedFrom }) => (movedFrom ? [movedFrom] : [])));
     for (const one of all) {
       if (one.doubtful || one.unproven || one.maybe || one.aside) continue;
-      if (one.movedFrom) add(one.movedFrom, true, one);
-      add(one.path, one.change === 'delete', one);
+      const takes = one.change === 'delete';
+      if (!(takes && moved.has(one.path))) add(one.path, takes, one);
     }
   }
   // Each request asks for all files.
@@ -124,12 +153,16 @@ function touchesOf(state: RunState): (file: FileState) => Touch[] {
     const { path, made, firstChangedAt } = file;
     const [name = '', ...folders] = outerNames(inFull(state, path));
     // What is done to a folder is done to its files, but Git leaves those that it does not know.
-    const outer = folders.flatMap((folder) =>
-      (byName.get(folder) ?? []).filter(({ takes, staged }) => takes && !(staged && made)),
+    const outer = new Set(
+      folders.flatMap((folder) =>
+        (byName.get(folder) ?? []).filter(({ takes, staged }) => takes && !(staged && made)),
+      ),
     );
     const its = [...(byName.get(name) ?? []), ...outer]
       .filter(({ callId }) => (state.activities[callId]?.endedAt ?? '') >= firstChangedAt)
-      .sort((a, b) => a.call - b.call || a.place - b.place);
+      .sort((a, b) => a.call - b.call || a.place - b.place)
+      // It was not in its folder any more.
+      .filter((one, n, all) => !(all[n - 1]?.takes && outer.has(one)));
     known.set(file, its);
     return its;
   };
