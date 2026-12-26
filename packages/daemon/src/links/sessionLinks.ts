@@ -88,6 +88,8 @@ export type ReverseImportGraph =
   | ((filePath: string) => Iterable<string>);
 
 const FULL_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+/** What stands in a stored name in the place of a secret. */
+const HIDDEN = /\[[A-Z_]+#\d+\]/;
 /** Documents kept, by session, and for how long one may be served again unchanged. */
 const DOCUMENTS = 64;
 const DOCUMENT_MS = 60_000;
@@ -179,7 +181,8 @@ export function createSessionLinks(deps: SessionLinksDeps) {
     if (kept && kept.key === key && currentAt - kept.at < DOCUMENT_MS) return kept.doc;
 
     const redactor = redactorFor();
-    const unchanged = (value: string) => redactor.redact(value).text === value;
+    const unchanged = (value: string) =>
+      !HIDDEN.test(value) && redactor.redact(value).text === value;
     const all = changedFiles(state);
     // An identifier is carried whole or not at all: a changed path or root the redactor would
     // alter names something else, so the file is counted as withheld rather than half-shown.

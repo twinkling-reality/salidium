@@ -546,6 +546,16 @@ export function redactEvent(
         },
         findings,
       };
+    case 'file.located': {
+      // Hidden like the path of the change, or nobody finds the place of that file.
+      const { redactName: name } = redactor;
+      const files = event.files.map(({ path, repository }) => ({
+        path: name(path),
+        repository: repository && { ...repository, path: name(repository.path) },
+      }));
+      const shared = event.shared && { ...event.shared, paths: event.shared.paths.map(name) };
+      return { event: { ...event, files, ...(shared ? { shared } : {}) }, findings };
+    }
     default:
       return { event, findings };
   }
