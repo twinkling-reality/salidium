@@ -75,7 +75,6 @@ export const isRemade = (path: string): boolean =>
 
 /** Whether a step that is no work of Git writes files of this name. */
 export function remakes({ by, tool = '' }: MakesAgain, path: string): boolean {
-  if (by === 'any') return true;
   if (SNAPSHOT.test(path)) return by === 'tests' || GENERATORS.test(tool);
   if (IS_GENERATED.test(path)) return GENERATORS.test(tool);
   return LOCKS.some(([file, writer]) => file.test(path) && writer.test(tool));
@@ -97,7 +96,7 @@ export function makerOf(
     RUNNER.test(program) || (MANAGER.test(program) && !MANAGES.test(tool)) ? words : [];
   const isTool = GENERATORS.test(tool) || LOCKS.some(([, writer]) => writer.test(tool));
   const isAny =
-    targets.some((word) => BUILDS.test(word) || (word === 'all' && RUNNER.test(program))) ||
+    targets.some((word) => BUILDS.test(word) || word === 'all') ||
     args.some((arg) => REGENERATES.test(arg));
   return [
     ...(isAny ? [{ by: 'any' as const }] : []),

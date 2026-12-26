@@ -34,6 +34,8 @@ describe('files a command changes, read from its words', () => {
     ['mv a.js src/', ['src/a.js']],
     ['cp a.js b.js', ['b.js']],
     ['cp a.js b.js src', ['src/a.js', 'src/b.js']],
+    ['cp -t src a.js; cp --target-directory=lib b.js', ['src/a.js', 'lib/b.js']],
+    ["gawk -i inplace '{ print }' a.txt; awk '{ print }' b.txt", ['a.txt']],
     ['cp .env.example .env && npm ci', ['.env']],
     ['cp web/.env.example web/.env; cp .prettierrc.json .prettierrc', ['web/.env', '.prettierrc']],
     ['cp config.example config; mv .env.local.tmp .env.local', ['config', '.env.local']],
@@ -90,12 +92,15 @@ describe('files a command changes, read from its words', () => {
     'function fix() {\n  echo a > a.js\n}\necho done',
     'git rm --dry-run a.js; git rm -rn b; git clean -nfd; rsync --dry-run a b',
     'exit 0\necho a > a.js',
+    'git apply --check a.patch; rm dist/*.js',
   ])('names nothing for %s', (command) => {
     expect(commandWrites(command, HOME)).toMatchObject({ files: [], unread: [] });
   });
 
   it.each<[string, string[]]>([
     ['npx prettier --write .', ['prettier --write']],
+    ['git clean -fd', ['git clean']],
+    ['cp -R ../old src/; rsync -a ../old/ src; tar xzf a.tgz', ['cp', 'rsync', 'tar xzf']],
     ['pnpm exec biome check --write src', ['biome --write']],
     ['npm install left-pad', ['npm install']],
     ['git stash pop && git pull', ['git stash', 'git pull']],
@@ -308,6 +313,14 @@ describe('files that a program may have taken away', () => {
     );
   });
 
+  it('is only told of a file that is known when the script has written it itself', () => {
+    const renames = (before: string) =>
+      commandWrites(`python3 -c "${before}import os; os.rename('b.py', 'a.py')"`, HOME).files[0];
+    expect(renames('')).toMatchObject({ change: 'delete', maybe: true });
+    expect(renames('')?.aside).toBeUndefined();
+    expect(renames("open('b.py', 'w').write('x'); ")?.aside).toBe(true);
+  });
+
   it('is not known by name when nobody can read the name', () => {
     expect(unread('npx rimraf "$OLD"')).toEqual(['rimraf']);
     expect(unread('npx rimraf old')).toEqual(['rimraf']);
@@ -332,13 +345,22 @@ describe('a file that went and that a step can make again, though it does not na
     ['git checkout HEAD -- src', ['last src']],
     ['git checkout main -- src', ['other src']],
     ['git checkout main', ['other']],
+    ['git checkout main src/a.js', []],
+    ['git checkout main src/pay', ['other src/pay']],
     ['git checkout -f', ['last']],
+    ['git checkout -f main', ['other', 'last']],
+    ['git checkout --orphan next v1', []],
+    ['git checkout-index -f src/pay', ['staged src/pay']],
+    ['git checkout-index -af', ['staged']],
     ['git checkout -b next', []],
     ['git checkout -b next v1', ['other']],
     ['git switch -c next', []],
     ['git switch -', ['other']],
     ['git switch -f main', ['other', 'last']],
     ['git restore src', ['staged src']],
+    ['git restore src lib', ['staged src', 'staged lib']],
+    ['git checkout a.js src', ['staged src']],
+    ['git restore "$OLD"', ['staged']],
     ['git restore --staged src', ['unstages']],
     ['git restore --staged --worktree src', ['last src', 'unstages']],
     ['git restore -s HEAD~1 src', ['other src']],
@@ -358,18 +380,23 @@ describe('a file that went and that a step can make again, though it does not na
     ['git add src', ['stages src']],
     ['git add -p', []],
     ['git commit -am x', ['stages', 'commits']],
+    ['git commit -a --dry-run', []],
     ['git commit -m x src/a.ts', ['stages src/a.ts', 'commits src/a.ts']],
     ['git status --short', []],
     ['git ls-files -d | xargs git restore', ['staged']],
     ['cp -r ../old/pay src/', ['copy src/pay']],
     ['cp ../old/* src/', ['copy src']],
+    ['cp -R ../old/pay/ src/', ['copy src']],
+    ['cp "$OLD" src/', ['copy src']],
     ['rsync -a ../old/ src', ['copy src']],
     ['tar xzf old.tgz -C src', ['copy src']],
+    ['rsync -a ../old', ['copy .']],
     ['cp a.js b.js', []],
     ['mkdir -p src/a', ['folder src/a']],
     ['rmdir src/a', ['no folder src/a']],
     ['npm run build', ['any']],
     ['npm install', ['tool']],
+    ["bash -c 'npm install; pod install'", ['tool', 'tool']],
     ['npm run lint', []],
     ['npx prettier --write .', []],
   ])('%s', (command, expected) => {
