@@ -128,30 +128,25 @@ describe('a command that gives a program a password', () => {
     expect(JSON.stringify([events, page])).not.toContain('mango');
   });
 
-  it('is found in a time that grows with the length of what was typed', () => {
-    const cost = (one: string, times: number, before = '') => {
+  it.each([
+    ...[['docker login '], ['a -p '], ['echo a|'], ['user a '], ['sh "'], ['vault login -a ']],
+    ...[['a;'], ['-sudo ', 'cat <<<x '], ['-login ', 'cat <<<x '], ['@', 'cargo login ']],
+    // Many line ends, as a text has them that somebody pasted.
+    ...[['\n'], ['\r\n', 'a'], [' \n', 'a']],
+  ])('is found in a time that grows with the length of what was typed: %j', (one, before = '') => {
+    const cost = (times: number) => {
       const command = before + one.repeat(times);
       const from = process.cpuUsage();
-      for (let round = 0; round < 5; round += 1) secretsGiven(command);
+      for (let round = 0; round < 5; round += 1) {
+        secretsGiven(command);
+        secretsShown(command, 'x y');
+      }
       const { user, system } = process.cpuUsage(from);
       return user + system;
     };
-    const growth = (one: string, before?: string) => {
-      cost(one, 2_000, before);
-      const least = (times: number) => Math.min(...[1, 2, 3].map(() => cost(one, times, before)));
-      return least(32_000) / least(4_000);
-    };
-    for (const one of [
-      'docker login ',
-      'a -p ',
-      'echo a|',
-      'user a ',
-      'sh "',
-      'vault login -a ',
-      'a;',
-    ])
-      expect(growth(one)).toBeLessThan(30);
-    for (const one of ['-sudo ', '-login ']) expect(growth(one, 'cat <<<x ')).toBeLessThan(30);
+    cost(2_000);
+    const least = (times: number) => Math.min(...[1, 2, 3].map(() => cost(times)));
+    expect(least(32_000) / least(4_000)).toBeLessThan(30);
   });
 });
 

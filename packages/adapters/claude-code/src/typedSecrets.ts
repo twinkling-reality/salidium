@@ -45,7 +45,7 @@ const GIVEN: Forms = [
   [/ (?:-u|--user(?:name)?)[ =]/, / -[pP][ =]?[^ $[\d-]/],
   [
     /\b(?:cargo|wandb|ngrok|bw|(?:redis|valkey|keydb)-cli) /,
-    / (?:login(?: \S+@\S+)?|unlock|(?:add-)?authtoken|AUTH) [^ $[-]/,
+    / (?:login(?: [^\s@]+@\S+)?|unlock|(?:add-)?authtoken|AUTH) [^ $[-]/,
   ],
   [/\b(?:mysqladmin|nmcli) /, / password [^ $[-]/],
   [/\bssh-keygen /, / -[NP] [^ $[-]/],
@@ -198,7 +198,7 @@ export function secretsShown(command: string, printed: string): string[] | undef
   if (inSteps(command, (parts) => parts.filter((part) => isOneOf(SHOWS, part))).length)
     return [text];
   const isOneWord = !/\s/.test(text);
-  const byGit = /(?:^|[;&|(\n])\s*(?:sudo )?git /.test(command);
+  const byGit = /(?:^|[;&|(\n])[^\S\n]*(?:sudo )?git /.test(command);
   // `jq .password` says it of all that it prints.
   const names = inSteps(command, (parts, typed) =>
     parts.flatMap((part, at) => {
