@@ -1014,7 +1014,7 @@ function beyondOf(
 /** What stands between the names in a command. */
 const NO_NAME = /[\s'"`=:;,|&()<>/\\]+/;
 
-export function workOf(state: RunState, told: Told): Work {
+export function workOf(state: RunState, told: Told & Paused): Work {
   const scratch = scratchFiles(state);
   const trees = treesOf(state);
   const { root } = trees;
@@ -1045,9 +1045,12 @@ export function workOf(state: RunState, told: Told): Work {
   // That no code changed is said of all that ran, so there each command counts that may write.
   const noCode = sure.every((file) => kindOf(state, file) === 'text');
   const scripts = scriptsIn(Object.values(state.activities)).withSteps;
+  const asked = new Set([state.waiting, ...(state.waits ?? [])].map((wait) => wait?.callId));
   const unseen = unseenChanges(state).flatMap(({ what, callId, tool }) => {
     const call = state.activities[callId];
     if (!call || known.has(callId) || scripts.has(callId)) return [];
+    // It did not run without the answer, which can have come only in a pause of the recording.
+    if (asked.has(callId) && !lostSight(call.startedAt, told).paused) return [];
     // Only its end puts a command among the unread ones, so one that began and has none counts here.
     const goesOn = call.seqCompleted === undefined && !onlyCalled(call, told).called;
     if (!tool && !noCode && !goesOn) return [];

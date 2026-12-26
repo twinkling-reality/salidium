@@ -37,7 +37,6 @@ const but =
 const inCodex = but({ program: 'codex' });
 /** A newer Claude Code writes down which files a command changed. */
 const listed = but({ lists: true });
-const waiting = but({ end: 'waiting' });
 
 /** One command that changes a file, runs the tests and brings the copy back that it made before. */
 const trial = (end: 'pass' | 'fail') =>
@@ -325,7 +324,6 @@ export const KNOWN = {
       turn,
       edit('pay'),
     ),
-    'counts a command that waits for the permission and did not run': waiting(),
     'counts a file that a command named and left as it was': session(
       sed('pay', false),
       turn,
