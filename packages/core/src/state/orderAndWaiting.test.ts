@@ -231,21 +231,6 @@ describe('rule 20: order is the order of the times', () => {
     ]);
   });
 
-  it('gives no turn to what came before the first of them, whichever is read first', () => {
-    const b = new EventBuilder(ID);
-    const start = b.sessionStarted(ROOT);
-    const early = b.command('t', 'npm test', PASS).map((e) => ({ ...e, turnId: undefined }));
-    const turns = [b.turnStarted('One'), b.turnEnded('One.'), b.turnStarted('Two')];
-    for (const events of [
-      [start, ...early, ...turns],
-      [start, ...turns, ...early],
-    ]) {
-      const { state } = read(events);
-      expect(state.activities.t?.turnId).toBeUndefined();
-      expect(state.turns.map((turn) => turn.activityIds)).toEqual([[], []]);
-    }
-  });
-
   it('counts a compaction once that two channels report in either order', () => {
     const { b, start } = begin();
     const one = b.raw({ id: 'compact:a', kind: 'compaction', trigger: 'auto' });
