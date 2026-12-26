@@ -27,6 +27,7 @@ import {
   ranIn,
   wentOn,
 } from './toolMapping.ts';
+import { withoutTypedSecret } from './typedWords.ts';
 
 /** The request to which a line belongs. `typed`: the command of the person behind which it stands. */
 interface OfRequest {
@@ -372,7 +373,14 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
             kind: 'tool.failed',
             callId,
             toolName,
-            ...parseFailure(typeof structured === 'string' ? structured : text, toolName, record),
+            ...parseFailure(
+              withoutTypedSecret(
+                typeof structured === 'string' ? structured : text,
+                asObject(call?.input)?.questions,
+              ),
+              toolName,
+              record,
+            ),
             durationMs,
           });
         } else {

@@ -21,6 +21,7 @@ import type {
   ToolInput,
   ToolResult,
 } from '@salidium/protocol';
+import { answersIn } from './typedWords.ts';
 
 /**
  * Maps Claude Code tool names + inputs + structured results to canonical tool inputs/results.
@@ -313,7 +314,7 @@ export function mapToolResult(
     }
     default: {
       const text =
-        (toolName === 'AskUserQuestion' ? answersIn(input, s) : undefined) ??
+        (toolName === 'AskUserQuestion' ? answersIn(input, s, contentText) : undefined) ??
         contentText ??
         (typeof structured === 'string'
           ? structured
@@ -326,27 +327,6 @@ export function mapToolResult(
       };
     }
   }
-}
-
-/** A question for something that nobody else may know. */
-const ASKS_FOR_SECRET =
-  /passw(?:or)?d|passphrase|passcode|secret|credential|token|\bpin\b|(?:\b|_)(?:pwd|pass)\b|(?:api|access|private|encryption|signing|master|account|licen[cs]e)[ _-]?key/i;
-
-/** What the person answered. The step is named after the first question, so only others are named. */
-function answersIn(input: Record<string, unknown>, s: Record<string, unknown> | undefined) {
-  const questions = (Array.isArray(input.questions) ? input.questions : []).map(asObject);
-  const answers = Object.entries(asObject(s?.answers) ?? {}).flatMap(([question, answer]) => {
-    if (!asString(answer)) return [];
-    const asked = questions.find((one) => one?.question === question);
-    const offered = Array.isArray(asked?.options) ? asked.options.map(asObject) : [];
-    // What the agent offered is no secret. Typed words can be the very password that it asked for.
-    const isSecret =
-      ASKS_FOR_SECRET.test(question) && !offered.some((option) => option?.label === answer);
-    // By the begin of this mark the daemon knows that the original line may not be shown either.
-    const said = isSecret ? '[contents suppressed: the question asks for a secret]' : answer;
-    return [asked && asked === questions[0] ? said : `${question} ${said}`];
-  });
-  return answers.length ? `Your answer: ${answers.join('; ')}` : undefined;
 }
 
 /** The lines of a cell that differ: those between what stands first and what stands last in both. */
@@ -539,7 +519,9 @@ export function parseFailure(
     .replace(/<\/tool_use_error>$/, '');
   const m = /^Exit code (\d+)/.exec(body);
   // A command with an exit code ran. Whatever stands below it is what the command printed.
-  const told = unfinishedBy(line) ?? (m ? undefined : unfinishedIn(body));
+  const byLine = unfinishedBy(line);
+  const told =
+    byLine && !byLine.maybeRefused ? byLine : ((m ? undefined : unfinishedIn(body)) ?? byLine);
   const unfinished: Unfinished | undefined =
     told?.maybeRefused && ONLY_WAITS.has(toolName) ? { cause: 'rejected' } : told;
   // Of a command with an exit code the program puts its own words in front of the output.

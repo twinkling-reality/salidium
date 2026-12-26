@@ -468,6 +468,8 @@ also show the original line from the agent's own file, and the same rules apply 
   `ssh` or in a container.
 - **A command that prints a sign-in key**, such as `gh auth token` or `printenv`: its output is left
   out.
+- **A password that you type** in Claude Code behind `!`, such as `docker login -p`, or into a question
+  that asks for one: the command is left out up to the name of its program, and the answer is left out.
 - **A value that was hidden once** is hidden in the rest of its session too, wherever it stands: in
   what a later command prints, in a request, an answer, a changed line or the name of a file, in the
   original record, and in the conversation that another agent gets. An ordinary word such as
@@ -484,6 +486,7 @@ Not every secret can be recognized. These stay readable in your history:
 - a password in ordinary words, for example in a request you typed, or one made of ordinary words, such
   as `correct-horse-battery`, where it stands alone
 - a password that is broken over two lines or written in base64, and one that is a part of a longer word
+- a password that an agent gives to a program as a word of its own (`docker login -p`)
 - a file that is read by a script (`python3 -c`, `node -e`) or by a name in a variable
   (`f=.env; cat "$f"`)
 - a line of such a file that a search through a whole folder finds (`grep -r KEY .`)
