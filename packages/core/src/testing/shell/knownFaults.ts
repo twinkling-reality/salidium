@@ -76,7 +76,7 @@ export const KNOWN_FAULTS: readonly KnownFault[] = [
     about: 'check',
     command: 'npm test && git diff --quiet',
     and: ({ form, run }, command) =>
-      form.startsWith('claude') && toldByClaude(command, run.exit) !== run.exit,
+      form.startsWith('claude') && toldByClaude(command, run.exit).exit !== run.exit,
   },
   {
     name: 'an old pass that stands in a file is that of the check',

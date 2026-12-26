@@ -104,7 +104,7 @@ function pageAfter({ steps }: Case, agent: Agent): SessionPage {
   const b = new EventBuilder(`${program}:shell`);
   const events: StoredEvent[] = [b.sessionStarted(PROJECT), b.turnStarted('Work on the shop')];
   const run = (id: string, { folder, command, output, end }: Step) => {
-    const exit = agent === 'codex' ? end : toldByClaude(command, end);
+    const exit = agent === 'codex' ? end : toldByClaude(command, end).exit;
     const input = { command, cwd: folder ? `${PROJECT}/${folder}` : PROJECT };
     events.push(...recorded(b, id, input, agent, { exit, output: output.join('\n'), names: [] }));
   };

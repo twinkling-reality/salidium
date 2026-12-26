@@ -27,12 +27,15 @@ const SAYS_NO =
 
 /**
  * The end of a command as Claude Code tells it. When such a program stands last, it tells a 1 like a
- * success, also when the 1 is that of a check before it. Codex tells every end.
+ * success, also when the 1 is that of a check before it. `answer` is the end that a field beside a
+ * success gives away. No event of Salidium holds it yet, so no judge is told it here. Codex tells
+ * every end.
  */
-export function toldByClaude(command: string, exit: number): number {
+export function toldByClaude(command: string, exit: number): { exit: number; answer?: 0 | 1 } {
   const words = command.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, '""').replace(/\s#[^\n]*$/, '');
   const last = words.split(/&&|\|\||[;|\n]/).findLast((step) => step.trim()) ?? '';
-  return exit === 1 && SAYS_NO.test(last.trim()) ? 0 : exit;
+  if (exit === 0) return { exit, answer: 0 };
+  return exit === 1 && SAYS_NO.test(last.trim()) ? { exit: 0, answer: 1 } : { exit };
 }
 
 /** The two ends of a text that is too long, with a word between them about the rest. */
@@ -76,18 +79,18 @@ const keptByClaude = (output: string, exit: number) =>
 const RECORDS = {
   /** No code for a command that succeeds, and a sentence with the code for one that fails. */
   'claude code': (run: Run, command: string) => {
-    const exit = toldByClaude(command, run.exit);
+    const { exit } = toldByClaude(command, run.exit);
     return { exit, ...keptByClaude(run.output, exit) };
   },
   /** The same with the list of files that changed, which it adds to some commands. */
   'claude code with a list': (run: Run, command: string) => {
-    const exit = toldByClaude(command, run.exit);
+    const { exit } = toldByClaude(command, run.exit);
     const names = SOURCES.filter((name) => exit === 0 && run.before[name] !== run.after[name]);
     return { exit, ...keptByClaude(run.output, exit), names };
   },
   /** An agent that Claude Code sent out. It is told less of a long output, and nothing else. */
   'claude code in a helper': (run: Run, command: string) => ({
-    exit: toldByClaude(command, run.exit),
+    exit: toldByClaude(command, run.exit).exit,
     ...kept(run.output, 'a helper of claude code'),
   }),
   codex: (run: Run) => ({ exit: run.exit, ...kept(run.output, 'codex') }),
@@ -306,7 +309,7 @@ export function saidOf(
   core: Core = CORE,
 ): Claims['checks'] {
   const { agent, end, output, early, cut } = record;
-  const exit = end === undefined || agent === 'codex' ? end : toldByClaude(command, end);
+  const exit = end === undefined || agent === 'codex' ? end : toldByClaude(command, end).exit;
   return ask(core, eventsOf(command, agent, { exit, output, names: [], early, cut }), command)
     .checks;
 }

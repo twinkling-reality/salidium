@@ -4,7 +4,7 @@ import { holdToCeilings } from '../ceilings.ts';
 import { KNOWN_FAULTS, knownFaultOf } from './knownFaults.ts';
 import { everyForm, makeCommands, misleading } from './shellCommands.ts';
 import { Machine, type Way } from './shellRuns.ts';
-import { CORE, type Core, type Finding, judge, type Told } from './shellTruth.ts';
+import { CORE, type Core, type Finding, judge, type Told, toldByClaude } from './shellTruth.ts';
 
 type Outcome = Verification['outcome'];
 
@@ -44,6 +44,65 @@ const WAYS = ['claude in zsh', 'codex in bash'] as const;
 /** Some commands are long on purpose. */
 const short = (command: string) =>
   command.length > 200 ? `${command.slice(0, 60)} ... ${command.slice(-60)}` : command;
+
+describe('the end of a command as Claude Code tells it', () => {
+  // Recorded from Claude Code 2.1.300 and 2.1.346, both alike. Beside a success stands a field with
+  // words such as "No matches found" when the program ended with 1.
+  const COMMANDS: ReadonlyArray<[ended: number, told: ReturnType<typeof toldByClaude>, string[]]> =
+    [
+      [
+        1,
+        { exit: 0, answer: 1 },
+        [
+          'grep -rn "nothing like this" src',
+          'diff src/price.mjs src/label.mjs',
+          'npm test 2>&1 | grep "not there"',
+          'npm test && grep -q nothing README.md',
+          'test -f nothing.txt',
+          '[ -f nothing.txt ]',
+          "sed -i '' 's/12/13/' src/label.mjs && git diff --exit-code",
+          'git diff --quiet',
+          'find nothing',
+          'cd src && grep nothing price.mjs',
+          'npm test > out.txt; grep "fail 1" out.txt',
+          'egrep nothing README.md',
+          'rg nothing README.md',
+        ],
+      ],
+      [
+        1,
+        { exit: 1 },
+        [
+          'false',
+          '(grep nothing README.md)',
+          'cmp src/price.mjs src/label.mjs',
+          'node -e "process.exit(1)"',
+          'pgrep nothing-like-this',
+        ],
+      ],
+      [2, { exit: 2 }, ['grep nothing nofile.txt']],
+      [127, { exit: 127 }, ['timeout 5 grep nothing README.md']],
+      [
+        0,
+        { exit: 0, answer: 0 },
+        [
+          'grep -rn "price" src',
+          'npm test 2>&1 | grep -E "^. (pass|fail)"',
+          'grep -q nothing README.md || npm test',
+          'git diff --exit-code',
+          'grep nothing README.md; echo "exit $?"',
+          'grep nothing README.md | cat',
+          'if grep -q nothing README.md; then echo yes; fi',
+        ],
+      ],
+    ];
+
+  it('is that of the real one for each command that was recorded', () => {
+    expect(COMMANDS.flatMap(([, , commands]) => commands)).toHaveLength(27);
+    for (const [ended, told, commands] of COMMANDS)
+      for (const command of commands) expect(toldByClaude(command, ended), command).toEqual(told);
+  });
+});
 
 // The shells of a Mac: what they do with `set -e` and `return` belongs to what is known below.
 describe.skipIf(process.platform !== 'darwin')(
