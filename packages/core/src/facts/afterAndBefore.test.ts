@@ -107,6 +107,7 @@ describe('a command that is not over when a check ran', () => {
       ...perhaps,
     ]);
   };
+
   it('may have changed files after it when it began and nothing tells of its end', () => {
     expect(after(check, began)).toEqual([['prettier --write']]);
     expect(after(check, called)).toEqual([[]]);
@@ -130,16 +131,25 @@ describe('a command that is not over when a check ran', () => {
             ? { ...one, result: { ...one.result, changed: { files, complete: true } } }
             : one,
         );
-    const open = (...rest: Tell[]) =>
-      sessionFrom((b) => [
+    const last: Tell = (b) => [b.turnEnded('Done.')];
+    const left = (...tells: Tell[]) => {
+      const { review, verifications } = sessionFrom((b) => [
         b.turnStarted('Format them'),
-        ...[listed, check].flatMap((tell) => tell(b)),
-        b.turnEnded('Done.'),
-        ...rest.flatMap((tell) => tell(b)),
-      ])
-        .state.review.filter(({ resolvedSeq }) => resolvedSeq === undefined)
-        .map(({ rule }) => rule);
-    expect(open()).toEqual([]);
-    expect(open(isOver)).toEqual(['changes-unverified']);
+        ...tells.flatMap((tell) => tell(b)),
+      ]).state;
+      const open = review.filter(({ resolvedSeq }) => resolvedSeq === undefined);
+      return [verifications.map(({ stale }) => stale), open.map(({ rule }) => rule)];
+    };
+    expect(left(listed, check, last)).toEqual([[false], []]);
+    expect(left(listed, check, last, isOver)).toEqual([[true], ['changes-unverified']]);
+    const beside: Tell = (b) => {
+      const [called = []] = check(b);
+      return [called, ...isOver(b), ...check(b).slice(1)];
+    };
+    expect(left(listed, beside, last)).toEqual([[true], ['changes-unverified']]);
+    // Of a file that only words name, too, but not beside one that has a record.
+    expect(left(cameBack, check, last, isOver)).toEqual([[true], []]);
+    const edits: Tell = (b) => [...b.edit('e1', '/repo/app/src/c.ts', 1, 1), ...cameBack(b).flat()];
+    expect(left(edits, check, last, isOver)).toEqual([[false], []]);
   });
 });

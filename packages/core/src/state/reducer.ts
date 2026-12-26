@@ -15,7 +15,7 @@ import { deriveMcpVerification, deriveVerifications } from '../verification/deri
 import { askedWords, basename, ChangeLog, clip, shortSha, unnumbered } from './changeLog.ts';
 import { applyCommandWrites, markShared, ranInOtherFolder } from './commandWrites.ts';
 import { deriveStatus } from './deriveStatus.ts';
-import { noteEdit } from './editOrder.ts';
+import { hasRecordedFile, noteEdit, outdateRuns } from './editOrder.ts';
 import {
   absorbed,
   byStart,
@@ -1000,7 +1000,12 @@ function wroteUntil(state: RunState, callId: string, { ts, seq }: StoredEvent) {
   const unread = state.unreadChanges?.filter(isOwn) ?? [];
   if (files.length + unread.length === 0) return;
   judgeTurnsAgain(state);
-  for (const file of files) Object.assign(file, { lastChangedAt: ts, lastChangeSeq: seq });
+  for (const file of files) {
+    Object.assign(file, { lastChangedAt: ts, lastChangeSeq: seq });
+    noteEdit(state, file);
+    // Beside a recorded file, what only words name takes nothing away.
+    if (!file.inferred || !hasRecordedFile(state)) outdateRuns(state, file);
+  }
   const others = state.unreadChanges?.filter((one) => !isOwn(one)) ?? [];
   if (unread.length > 0)
     state.unreadChanges = [...others, ...unread.map((one) => ({ ...one, at: ts, seq }))];
