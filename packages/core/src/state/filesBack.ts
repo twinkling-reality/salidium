@@ -1,0 +1,542 @@
+import type { FileChangeKind } from '@salidium/protocol';
+import { type CommandWrite, commandWrites } from '../shell/commandWrites.ts';
+import { isRemade, type Leaves, type MakesAgain, remakes } from '../shell/makesAgain.ts';
+import { isWithinFolder, pathBelow, resolveFolder } from '../verification/folders.ts';
+import { forgetEdits, outdateRuns } from './editOrder.ts';
+import { filesThatLeft, noteLeft } from './fileChanges.ts';
+import { ownEntry } from './keyedRecord.ts';
+import type { Activity, FileState, RunState, UnreadChange } from './runState.ts';
+import { judgeTurnsAgain } from './settledTurns.ts';
+
+/*
+ * Whether a file that went is there again after a step that does not name it. A program can write it
+ * anew, and Git puts back what it holds. So what the session staged and committed after a file went is
+ * followed from step to step: Git cannot bring back what the last commit does not have.
+ */
+
+/** A step, by the place of its call among all calls and its own place in that. */
+interface Point {
+  call: number;
+  place: number;
+}
+const isBefore = (a: Point, b: Point) =>
+  a.call < b.call || (a.call === b.call && a.place < b.place);
+
+interface Move extends Point {
+  from: string;
+  to: string;
+  isStaged: boolean;
+}
+
+interface Step extends Point {
+  does: Leaves['does'] | 'stashes' | 'moved';
+  within?: readonly string[] | undefined;
+  by: Activity;
+}
+
+/** What the calls of a session left for later ones. Of a state that was read back it is read once. */
+interface History {
+  /** How many calls were read, and those of them that had not ended. */
+  read: number;
+  running: Set<string>;
+  order: Map<string, number>;
+  /** By the new name, the last one at the end. */
+  moves: Map<string, Move[]>;
+  git: Step[];
+  folders: Step[];
+  /** Files whose whole text stood in a command. */
+  whole: Set<string>;
+}
+const histories = new WeakMap<RunState, History>();
+
+/** The files that a kind of step was not asked about. What it cannot bring back once it never can. */
+interface Pool {
+  read: number;
+  files: Set<FileState>;
+}
+const pools = new WeakMap<RunState, Map<string, Pool>>();
+
+export const inFull = (state: RunState, path: string) => resolveFolder(state.cwd, path) ?? path;
+
+/** What happened up to this call, whose record is just read. */
+function historyOf(state: RunState, a: Activity): History {
+  const history = histories.get(state) ?? {
+    ...{ read: 0, running: new Set<string>(), order: new Map(), moves: new Map() },
+    ...{ git: [], folders: [], whole: new Set<string>() },
+  };
+  histories.set(state, history);
+  for (; history.read < state.activityOrder.length; history.read += 1) {
+    const id = state.activityOrder[history.read] ?? '';
+    history.order.set(id, history.read);
+    history.running.add(id);
+  }
+  for (const id of history.running) {
+    const call = ownEntry(state.activities, id);
+    if (call?.status === 'running' && call !== a) continue;
+    history.running.delete(id);
+    if (call) takeIn(state, history, call);
+  }
+  return history;
+}
+
+/** Reads a call once more whose better record came, or whose words change after this. */
+export function readOnceMore(state: RunState, a: Activity): void {
+  const history = histories.get(state);
+  if (!history) return;
+  history.git = history.git.filter(({ by }) => by !== a);
+  history.folders = history.folders.filter(({ by }) => by !== a);
+  const at = history.order.get(a.callId);
+  for (const { path } of a.writes?.files ?? []) {
+    const to = inFull(state, path);
+    const known = history.moves.get(to)?.filter(({ call }) => call !== at);
+    if (known) history.moves.set(to, known);
+  }
+  history.running.add(a.callId);
+}
+
+/** The words of a call that were not kept, because they change no file. */
+export function readAgain({ input, reading }: Activity, state: RunState) {
+  // What is left of a long command does not tell its steps.
+  return input.kind === 'command' && !reading
+    ? commandWrites(input.command, input.cwd || state.cwd)
+    : undefined;
+}
+
+function takeIn(state: RunState, history: History, call: Activity): void {
+  const at = history.order.get(call.callId) ?? 0;
+  const isAsked = call.input.kind === 'command' && LEAVES.test(call.input.command);
+  const writes = call.writes ?? (isAsked ? readAgain(call, state) : undefined);
+  const printed =
+    (call.result?.kind === 'command' ? call.result.outputExcerpt : call.errorExcerpt) ?? '';
+  for (const { path, movedFrom, place = 0, staged, whole } of writesOf(call)) {
+    if (whole) history.whole.add(inFull(state, path));
+    if (!movedFrom) continue;
+    const [from, to] = [inFull(state, movedFrom), inFull(state, path)];
+    const move = { call: at, place, from, to, isStaged: staged === true };
+    const known = history.moves.get(to) ?? [];
+    history.moves.set(to, known);
+    if (!known.some((one) => one.call === at && one.place === place)) insert(known, move);
+    if (!call.isError)
+      insert(history.folders, { does: 'moved', within: [from], call: at, place, by: call });
+  }
+  if (!writes?.leaves && !writes?.makes) return;
+  const hasCommitted = state.git.commits.some(({ callId }) => callId === call.callId);
+  const hasFailed = (from: number, to: number) =>
+    state.verifications.some(
+      ({ callId, outcome, place = 0 }) =>
+        callId === call.callId && outcome === 'fail' && place >= from && place < to,
+    );
+  const hasRun = ({ place, needs }: Pick<Leaves, 'place' | 'needs'>) =>
+    needs === undefined || hasCommitted || !(call.isError || hasFailed(needs, place));
+  const isDone = !COMPLAINS.test(printed);
+  const leaves = (does: Step['does'], { place, within }: Pick<Leaves, 'place' | 'within'>) => {
+    insert(/folder/.test(does) ? history.folders : history.git, {
+      ...{ does, within, call: at, place, by: call },
+    });
+    // Git can hold again what it did not hold any more.
+    if (/^(?:unstages|rewinds)$/.test(does)) pools.delete(state);
+  };
+  for (const one of writes.leaves ?? []) {
+    const isSure = one.does === 'commits' ? hasCommitted : isDone && hasRun(one);
+    // Of what makes less sure that a file is gone it is enough that it can have happened.
+    if (isSure || /^(?:unstages|rewinds|no folder)$/.test(one.does)) leaves(one.does, one);
+  }
+  for (const one of writes.makes ?? []) if (one.by === 'stash' && isDone) leaves('stashes', one);
+}
+const LEAVES = /\b(?:git|mkdir|rmdir)\b/;
+const COMPLAINS = /^(?:fatal|error|mkdir): |^No local changes to save/m;
+
+/** Calls that run beside each other end in another order than they began. */
+function insert<T extends Point>(list: T[], one: T): void {
+  const last = list.at(-1);
+  list.push(one);
+  if (last && isBefore(one, last))
+    list.sort((a, b) => (a.call === b.call ? a.place - b.place : a.call - b.call));
+}
+
+interface Told extends Pick<CommandWrite, 'path' | 'change' | 'movedFrom'> {
+  place?: number;
+  staged?: true;
+  whole?: true;
+}
+
+/** What the record of a call tells of files, and then what its words do. */
+function writesOf({ result, writes }: Activity): Told[] {
+  const listed =
+    result?.kind === 'fileChanges'
+      ? result.changes.filter(({ applied }) => applied)
+      : result?.kind === 'command'
+        ? (result.changed?.files ?? [])
+        : [];
+  return [
+    ...listed.map(({ path, change, movedFrom }) => ({ path, change, movedFrom })),
+    ...(writes?.files ?? []).filter(({ failed }) => !failed),
+  ] as Told[];
+}
+
+/** What of this call took a file away, by itself or with its folder. */
+export function tookAway(
+  state: RunState,
+  call: Activity | undefined,
+  path: string,
+): Told | undefined {
+  if (!call) return undefined;
+  const name = inFull(state, path);
+  return writesOf(call).findLast(({ path, change, movedFrom }) => {
+    const goes = movedFrom ?? (change === 'delete' ? path : undefined);
+    return goes !== undefined && isWithinFolder(inFull(state, goes), name);
+  });
+}
+
+/** Whether a removal that stood at this point is staged, and committed, when a later step begins. */
+function isKept(history: History, path: string, went: Point & { isStaged: boolean }, until: Point) {
+  const { git } = history;
+  let next = git.length;
+  while (next > 0 && isBefore(went, git[next - 1] as Step)) next -= 1;
+  let isStaged = went.isStaged;
+  let isCommitted = false;
+  for (const { does, within, ...step } of git.slice(next)) {
+    if (!isBefore(step, until)) break;
+    if (within && !within.some((folder) => isWithinFolder(folder, path))) continue;
+    if (does === 'stages') isStaged = true;
+    else if (does === 'commits') isCommitted ||= isStaged;
+    else if (does === 'unstages') isStaged = false;
+    else if (does === 'rewinds') [isStaged, isCommitted] = [false, false];
+  }
+  return { isStaged: isStaged || isCommitted, isCommitted };
+}
+
+/** Whether Git ever had a file that was made here, before it went. */
+function hasHad(
+  state: RunState,
+  history: History,
+  file: FileState,
+  by: string,
+  went: Point & { name: string },
+) {
+  if (!file.made) return true;
+  const since = file.firstChangedAt;
+  return (
+    history.git.some(
+      ({ does, within, by: call, ...step }) =>
+        (does === 'commits' || (does === 'stages' && by === 'staged')) &&
+        (call.endedAt ?? since) >= since &&
+        isBefore(step, went) &&
+        (!within || within.some((folder) => isWithinFolder(folder, went.name))),
+    ) ||
+    // Somebody else may have committed it.
+    state.git.headMoves.some(({ at }) => at >= since && at < file.lastChangedAt)
+  );
+}
+
+const MOST_NAMES = 20;
+
+/** The names that a file had before this point, the last one first, each with the move from it. */
+function namesOf(state: RunState, history: History, path: string, until: Point): Move[] {
+  const found: Move[] = [];
+  let now = inFull(state, path);
+  while (found.length < MOST_NAMES) {
+    const before = found.at(-1) ?? until;
+    let last: Move | undefined;
+    for (let at = now.length; at > 0; at = now.lastIndexOf('/', at - 1)) {
+      const move = history.moves.get(now.slice(0, at))?.findLast((one) => isBefore(one, before));
+      if (move && (!last || isBefore(last, move))) last = move;
+    }
+    if (!last) break;
+    const rest = pathBelow(last.to, now);
+    now = rest === '' ? last.from : `${last.from}/${rest}`;
+    found.push({ ...last, from: now });
+  }
+  return found;
+}
+
+/** The names that a file had before this step, the last one first. */
+export const namesBefore = (
+  state: RunState,
+  a: Activity,
+  path: string,
+  place: number,
+): string[] => {
+  const history = historyOf(state, a);
+  const until = { call: history.order.get(a.callId) ?? 0, place };
+  return namesOf(state, history, path, until).map(({ from }) => from);
+};
+
+/**
+ * Whether a folder is there before this step, as far as the calls tell it. `holds`: a file of the
+ * session was in it, and nobody saw it go.
+ */
+export function isFolder(
+  state: RunState,
+  a: Activity,
+  folder: string,
+  place: number,
+): boolean | 'holds' | undefined {
+  const { folders, order } = historyOf(state, a);
+  const until = { call: order.get(a.callId) ?? 0, place };
+  // What was moved out of it, or made in it, shows that it was there.
+  const shows = ({ does, within: [one = ''] = [] }: Step) =>
+    does === 'folder' ? isWithinFolder(folder, one) : isBelow(folder, one) && does === 'moved';
+  const takes = ({ does, within = [] }: Step) =>
+    does !== 'folder' && within.some((one) => isWithinFolder(one, folder));
+  const last = folders.findLast((step) => isBefore(step, until) && (shows(step) || takes(step)));
+  const isNewer = ({ lastCallId, lastChangePlace = 0 }: FileState) =>
+    !last || isBefore(last, { call: order.get(lastCallId) ?? 0, place: lastChangePlace });
+  const holdsOne = Object.values(state.files).some(
+    (file) => isWithinFolder(folder, inFull(state, file.path)) && isNewer(file),
+  );
+  return last && shows(last) ? true : holdsOne ? 'holds' : last && false;
+}
+
+const isBelow = (folder: string, path: string) => path !== folder && isWithinFolder(folder, path);
+
+/** `since`: a `pop` brings back what its stash took, so what went before that stash is still gone. */
+interface Ask extends MakesAgain {
+  since?: Point;
+}
+
+/** What a step may have brought back, with the place of that step. */
+export interface Back {
+  gone: Map<FileState, number>;
+  /** Files that may stand under names again that they had. `isLost`: and then not where they are. */
+  moved: Map<FileState, { names: string[]; place: number; isLost: boolean }>;
+}
+
+/**
+ * What these steps of a call may have brought back of all that went before them. Of two steps that
+ * can both have done it the later one is told.
+ */
+export function whatMayBeBack(
+  state: RunState,
+  a: Activity,
+  makes: readonly MakesAgain[],
+  hasPassed: (place: number) => boolean,
+): Back {
+  const back: Back = { gone: new Map(), moved: new Map() };
+  // A `pop` takes files away again that a stash has put back.
+  if (filesThatLeft(state).length === 0 && !makes.some(({ by }) => by === 'pop')) return back;
+  const history = historyOf(state, a);
+  const call = history.order.get(a.callId) ?? 0;
+  const steps = withoutStashes(state, history, a, makes, hasPassed);
+  for (const make of steps.toReversed()) {
+    const at = { call, place: make.place };
+    const files = askedFor(state, make.by);
+    for (const file of files) {
+      if (ownEntry(state.files, file.path) !== file || back.gone.has(file)) files.delete(file);
+      else if (file.gone) {
+        const answer = mayReturn(state, history, file, make, at);
+        if (answer) back.gone.set(file, make.place);
+        if (answer !== undefined) files.delete(file);
+      } else if (TELLS_NAMES.test(make.by)) {
+        const { names, isLost } = namesAgain(state, history, file, make, at);
+        const meant = names.filter((name) => isMeant(make, name));
+        const known = back.moved.get(file);
+        if (meant.length > 0)
+          back.moved.set(file, {
+            names: [...new Set([...(known?.names ?? []), ...meant])],
+            place: known?.place ?? make.place,
+            isLost: isLost || known?.isLost === true,
+          });
+        else if (!make.within && !make.since) files.delete(file);
+      } else files.delete(file);
+    }
+  }
+  // The same for a state that was read back, whose files stand in another order.
+  const byName = <T>(files: Map<FileState, T>) =>
+    new Map([...files].sort(([a], [b]) => (a.path < b.path ? -1 : 1)));
+  return { gone: byName(back.gone), moved: byName(back.moved) };
+}
+
+/** These can move files back. What Git brings from elsewhere, as with `pull`, is newer. */
+const TELLS_NAMES = /^(?:staged|last|stash|pop|other|copy)$/;
+
+const isMeant = ({ within }: MakesAgain, name: string) =>
+  !within || within.some((folder) => isWithinFolder(folder, name));
+
+/** The files that went and that no step of this kind was asked about, or was asked in vain. */
+function askedFor(state: RunState, by: MakesAgain['by']): Set<FileState> {
+  const all = pools.get(state) ?? new Map<string, Pool>();
+  pools.set(state, all);
+  // Which tool it is matters, and there are few files that a tool makes by itself.
+  const isByName = by === 'tool' || by === 'tests';
+  const key = isByName ? 'by name' : by;
+  const pool = all.get(key) ?? { read: 0, files: new Set() };
+  all.set(key, pool);
+  const left = filesThatLeft(state);
+  for (; pool.read < left.length; pool.read += 1) {
+    const file = left[pool.read] as FileState;
+    if (!isByName || isRemade(file.path)) pool.files.add(file);
+  }
+  return pool.files;
+}
+
+/** Whether a step may have brought this file back. Absent: it was about others, or came before. */
+function mayReturn(
+  state: RunState,
+  history: History,
+  file: FileState,
+  make: Ask,
+  at: Point,
+): boolean | undefined {
+  const { lastCallId, lastChangePlace = 0 } = file;
+  const went = { call: history.order.get(lastCallId) ?? 0, place: lastChangePlace };
+  const name = inFull(state, file.path);
+  if (!isBefore(went, at) || !isMeant(make, name)) return undefined;
+  if (make.since && isBefore(went, make.since)) return undefined;
+  const removed = ownEntry(state.activities, lastCallId);
+  switch (make.by) {
+    case 'tests':
+    case 'tool':
+      return remakes(make, name) || undefined;
+    case 'beside':
+      return went.call === at.call && !file.made;
+    case 'copy':
+      // Of a folder that was moved here before it is known what it holds.
+      return make.moves && make.from && namesOf(state, history, make.from, at).length > 0
+        ? undefined
+        : true;
+    case 'any':
+      // An edit tool removes code, and a command often what a build or an install makes anew. A
+      // file that the agent wrote is not made by them.
+      return (
+        isRemade(name) ||
+        (removed?.input.kind === 'command' && !file.made && !history.whole.has(name))
+      );
+  }
+  if (!hasHad(state, history, file, make.by, { ...went, name })) return false;
+  if (!/^(?:staged|last|stash)$/.test(make.by)) return true;
+  const isStaged = tookAway(state, removed, name)?.staged === true;
+  const kept = isKept(history, name, { ...went, isStaged }, at);
+  return !(make.by === 'staged' ? kept.isStaged : kept.isCommitted);
+}
+
+/** The names under which a step of Git may have put a moved file again. */
+function namesAgain(
+  state: RunState,
+  history: History,
+  file: FileState,
+  { by, takesNew, from, moves, since }: Ask,
+  at: Point,
+) {
+  let names: string[] = [];
+  if (by === 'copy') {
+    // It lies in that folder now.
+    if (from && isBelow(from, inFull(state, file.path)))
+      names = namesOf(state, history, file.path, at).map((move) => move.from);
+    return { names, isLost: moves === true };
+  }
+  let isLost = by === 'other' || takesNew === true;
+  const isAny = by === 'other' || by === 'pop';
+  for (const [n, move] of namesOf(state, history, file.path, at).entries()) {
+    if (since && isBefore(move, since)) break;
+    const kept = isKept(history, move.from, move, at);
+    if (!isAny && (by === 'staged' ? kept.isStaged : kept.isCommitted)) break;
+    if (!hasHad(state, history, file, by, { ...move, name: move.from })) break;
+    // Git takes away what it knows, and a file that only was moved it does not know.
+    if (n === 0 && by !== 'pop') isLost ||= kept.isStaged;
+    names = isAny ? [...names, move.from] : [move.from];
+  }
+  return { names, isLost };
+}
+
+/** Whether this row is only the old name of a file that a step of the call may have put back. */
+const isOldName = (a: Activity, { path, inferred, changeCount, lastCallId }: FileState) =>
+  inferred === true &&
+  changeCount === 1 &&
+  lastCallId === a.callId &&
+  !a.writes?.files.some((write) => write.path === path);
+
+/**
+ * Leaves out a `git stash` that a later `pop` has undone. What a stash of an earlier call brought back
+ * goes again.
+ */
+function withoutStashes(
+  state: RunState,
+  { git, order }: History,
+  a: Activity,
+  makes: readonly MakesAgain[],
+  hasPassed: (place: number) => boolean,
+): readonly Ask[] {
+  let left: readonly Ask[] = makes;
+  for (const pop of makes) {
+    if (pop.by !== 'pop') continue;
+    const at = { call: order.get(a.callId) ?? 0, place: pop.place };
+    let dropped = 0;
+    const stash = git.findLast(({ does, ...step }) => {
+      if (!isBefore(step, at)) return false;
+      if (does === 'drops the stash') dropped += 1;
+      if (does !== 'stashes') return false;
+      dropped -= 1;
+      return dropped < 0;
+    });
+    if (!stash) continue;
+    const isSure = hasPassed(pop.place);
+    const since = { call: stash.call, place: stash.place };
+    left = left
+      .filter(
+        (one) => !(isSure && stash.by === a && one.by === 'stash' && one.place === stash.place),
+      )
+      .map((one) => (one === pop ? { ...one, since } : one));
+    if (!isSure || stash.by === a) continue;
+    goneAgain(state, stash.by);
+    dropOldNames(state, stash.by);
+  }
+  return left;
+}
+
+/** What a note says that a step may have brought a file back, or have put it under its old name. */
+export const AGAIN = 'a later command';
+export const ELSEWHERE = 'a later step of Git';
+
+/** Takes back that steps of a call may have brought files back. */
+export function goneAgain(state: RunState, a: Activity): void {
+  const isOf = ({ what, callId }: UnreadChange) =>
+    callId === a.callId && (what === AGAIN || what === ELSEWHERE);
+  const all = state.unreadChanges ?? [];
+  const notes = all.filter(isOf);
+  if (notes.length === 0) return;
+  for (const { path = '', what, seq } of notes) {
+    const file = ownEntry(state.files, path);
+    if (!file || file.lastChangeSeq > seq) continue;
+    if (what === AGAIN) {
+      file.gone = true;
+      if (!file.kinds.includes('delete')) file.kinds.push('delete');
+      if (file.made) forgetEdits(state);
+    }
+    noteLeft(state, file);
+  }
+  state.unreadChanges = all.filter((one) => !isOf(one));
+  judgeTurnsAgain(state);
+}
+
+/** Drops the old names under which a call may have put files again. */
+export function dropOldNames(state: RunState, a: Activity): void {
+  const { makes } = a.writes ?? readAgain(a, state) ?? {};
+  if (!makes?.some(({ by }) => TELLS_NAMES.test(by))) return;
+  for (const file of Object.values(state.files)) {
+    const { path } = file;
+    if (!isOldName(a, file)) continue;
+    delete state.files[path];
+    state.counters.filesChanged -= 1;
+    for (const turn of state.turns)
+      if (turn.filesTouched.includes(path))
+        turn.filesTouched = turn.filesTouched.filter((name) => name !== path);
+    judgeTurnsAgain(state);
+  }
+}
+
+export function dropKind(file: FileState, dropped: FileChangeKind): void {
+  const kinds = file.kinds.filter((kind) => kind !== dropped);
+  file.kinds = kinds.length > 0 ? kinds : ['update'];
+}
+
+/** Takes back that a file is gone. */
+export function isThere(state: RunState, file: FileState): void {
+  delete file.gone;
+  dropKind(file, 'delete');
+  judgeTurnsAgain(state);
+  if (!file.made) return;
+  // A file that was made here and went was not counted.
+  forgetEdits(state);
+  outdateRuns(state, file);
+}
