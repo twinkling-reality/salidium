@@ -304,13 +304,22 @@ export function isFolder(
   const isNewer = ({ lastCallId, lastChangePlace = 0 }: FileState) =>
     !last || isBefore(last, { call: order.get(lastCallId) ?? 0, place: lastChangePlace });
   const holdsOne = Object.values(state.files).some(
-    (file) => isWithinFolder(folder, inFull(state, file.path)) && isNewer(file),
+    (file) =>
+      isWithinFolder(folder, inFull(state, file.path)) &&
+      isNewer(file) &&
+      !isMadeBehind(a, file, place),
   );
   const isSure = !last?.does.startsWith('may ');
   if (last && isSure && shows(last)) return true;
   return holdsOne ? 'holds' : isSure ? last && false : 'perhaps';
 }
 const MAKES = /^(?:folder|may make)$/;
+
+/** Whether only a step behind this place made the file, as the record before this one has told it. */
+export const isMadeBehind = (a: Activity, file: FileState, place: number): boolean =>
+  file.lastCallId === a.callId &&
+  (file.lastChangePlace ?? 0) > place &&
+  file.firstChangedAt >= a.startedAt;
 
 const isBelow = (folder: string, path: string) => path !== folder && isWithinFolder(folder, path);
 
