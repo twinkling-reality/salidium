@@ -112,6 +112,34 @@ describe('rule 20: order is the order of the times', () => {
     }
   });
 
+  it('puts the turn of a helper in its place when the last words of the helper are read first', () => {
+    const b = new EventBuilder(ID);
+    const start = b.sessionStarted(ROOT);
+    const one = [b.turnStarted('One'), b.message('First.'), b.turnEnded('First.')];
+    const two = [b.turnStarted('Two'), b.message('Second.'), b.turnEnded('Second.')];
+    const three = [b.turnStarted('Three'), b.message('Third.')];
+    const words = by('agent-1', { ...b.message('Repaired.'), turnId: two[0]?.turnId });
+    const last = b.turnEnded('Third.');
+    const rest = [...one, ...two, ...three, last];
+    const turns = (events: StoredEvent[]) =>
+      read(events).state.turns.map((turn) => [turn.index, turn.prompt, turn.lastMessage]);
+    const inOrder = [
+      [0, 'One', 'First.'],
+      [1, 'Two', 'Second.'],
+      [2, 'Three', 'Third.'],
+    ];
+    expect(turns([start, ...rest, words])).toEqual(inOrder);
+    expect(turns([start, words, ...rest])).toEqual(inOrder);
+
+    // The agent spoke about a notice, and nobody had asked anything.
+    const notice = [two[1], two[2]] as StoredEvent[];
+    expect(turns([start, words, ...one, ...notice, ...three, last])).toEqual([
+      [0, 'One', 'First.'],
+      [1, '', 'Second.'],
+      [2, 'Three', 'Third.'],
+    ]);
+  });
+
   it('counts a compaction once that two channels report in either order', () => {
     const { b, start } = begin();
     const one = b.raw({ id: 'compact:a', kind: 'compaction', trigger: 'auto' });

@@ -298,6 +298,11 @@ const isOfCodexHelper = ({ agentId, source }: StoredEvent) =>
 function turnFor(state: RunState, event: StoredEvent): Turn | undefined {
   if (event.turnId) {
     const found = state.turns.find((t) => t.id === event.turnId);
+    // A subagent can work on for long after its turn, and its file can be the first one to be read.
+    if (found && !found.prompt && event.ts < found.startedAt) {
+      found.startedAt = event.ts;
+      orderTurns(state);
+    }
     if (found) return found;
     if (!isOfCodexHelper(event)) return openTurn(state, event.turnId, '', event);
   }
@@ -314,9 +319,12 @@ function turnFor(state: RunState, event: StoredEvent): Turn | undefined {
 function openTurn(state: RunState, id: string, prompt: string, by: StoredEvent): Turn {
   const { ts, seq } = by;
   judgeTurnsAgain(state);
-  leaveRunningCalls(state, id, ts);
+  // The calls of the agent go on while a helper works, whose file can be the first one to be read.
+  if (!by.agentId) leaveRunningCalls(state, id, ts);
   const open = currentTurn(state);
-  if (open && open.id !== id && open.activityIds.length === 0 && open.prompt === '') {
+  const isEmpty = open?.prompt === '' && open.activityIds.length === 0;
+  // An empty turn that began later is one of its own, whose request is read after this one.
+  if (open && open.id !== id && isEmpty && open.startedAt <= ts) {
     open.id = id;
     open.prompt = prompt;
     return open;
