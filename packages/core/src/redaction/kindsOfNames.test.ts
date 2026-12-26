@@ -51,6 +51,16 @@ describe('names of which no rule can tell one from another', () => {
     expect(left).toBeGreaterThan(ROUNDS);
   });
 
+  it.each([
+    ['one letter before a colon is a drive', 'c:.env', 'ab:.env'],
+    ['a letter can stand for two', '.kube/con\ufb01g', '.kube/mon\ufb01g'],
+    ['a pattern can end in a word', '.kube/*fig', '.kube/*log'],
+    ['a pattern can begin with one', '.kube/con*', '.kube/log*'],
+  ])('and not where %s', (_name, sensitive, other) => {
+    expect([sensitive, other].map(isSensitiveShellWord)).toEqual([true, false]);
+    expect(oneOfEachKind([other, sensitive])).toEqual([other, sensitive]);
+  });
+
   it('so that a word is judged as each of its many names would be', () => {
     const wrong: string[] = [];
     let found = 0;

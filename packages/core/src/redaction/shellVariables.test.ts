@@ -259,6 +259,14 @@ describe('a function is read once for each of its calls', () => {
       'its arguments moved on at times',
       `w() { [ "$1" = -q ] && shift; ${PUT} > "$1"; }\nw -q .env`,
     ],
+    [
+      'its arguments moved on only when there are three',
+      `w() { [ -n "$3" ] && shift; ${PUT} > "$1"; }\nw .env b`,
+    ],
+    [
+      'a value that is handed on twice',
+      `u() { echo "$2" > "$1"; }\nv() { u "$1" "$2"; }\nw() { v "$1" "$2"; }\nw .env "ROUTE=${VALUE}"\nw a.txt b`,
+    ],
     ['a tenth argument', `w() { ${PUT} > "\${10}"; }\nw a b c d e f g h i .env`],
     ['an argument that is missing', `w() { ${PUT} > "\${2:-.env}"; }\nw a`],
     ['an empty argument', `w() { ${PUT} > "\${1:-.env}"; }\nw ""`],
@@ -315,6 +323,14 @@ describe('a function is read once for each of its calls', () => {
     [
       'one of thousands that a pattern takes',
       `${loop('a', files(71), loop('b', files(71), `${PUT} > out/$a-$b`))}\ncat out/src/a1.ts-*/* > .env`,
+    ],
+    [
+      'one of so many copies that nobody asks about each',
+      `${PUT} > out/src/a7.ts-src/a9.ts\n${loop('a', files(80), loop('b', files(80), 'cp "out/$a-$b" .env'))}`,
+    ],
+    [
+      'one of as many that are named by another name',
+      `${PUT} > out/src/a7.ts-src/a9.ts\n${loop('a', files(80), loop('b', files(80), 'f="out/$a-$b"; cp "$f" .env'))}`,
     ],
     ['named in another way', `${PUT} > ./t\nmv t .env`],
     ['named in another way there', `${PUT} > out/t\nmv ./out//t .env`],

@@ -541,6 +541,16 @@ describe('what a command wrote into a sensitive file goes from its own output', 
     expect(kept).toBe(inPython(script.replace('=3000', SUPPRESSED)));
   });
 
+  it('nor one without a name that is written with its quotes set apart', () => {
+    const command = inPython(`open(".env", "w").write("Kq2m\\"V9bT;z1")`);
+    expect(said(command, 'it is Kq2m"V9bT;z1\n')).toBe(`it is ${SUPPRESSED}\n`);
+  });
+
+  it('nor that there are two where one stands behind the other', () => {
+    const command = `printf 'A=xK9mQ2wL4\\nB=pT7vR4nZ8\\n' >> .env; ./bin/show`;
+    expect(said(command, 'both: xK9mQ2wL4pT7vR4nZ8\n')).toBe(`both: ${SUPPRESSED}\n`);
+  });
+
   it('nor one that a page shows with some of its signs as names', () => {
     const command = `echo 'DB_PASSWORD=Kq2m&V9"bT5x' >> .env; ./bin/show`;
     expect(said(command, 'it is Kq2m&amp;V9"bT5x\n')).toBe(`it is ${SUPPRESSED}\n`);

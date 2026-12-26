@@ -6,6 +6,7 @@ import {
   isSensitivePath,
   isSensitiveUri,
   refusedReads,
+  SUPPRESSED,
 } from './sensitivePaths.ts';
 import { withoutSensitiveWrites } from './sensitiveWrites.ts';
 
@@ -215,6 +216,12 @@ describe('sensitive file output from a shell command', () => {
     'cat $".env"',
   ])('suppresses %s', (command) => {
     expect(isCredentialDumpCommand(command)).toBe(true);
+  });
+
+  it('counts a command that could not be read, also among others of a code cell', () => {
+    for (const command of [SUPPRESSED, `npm test && ${SUPPRESSED}`, `${SUPPRESSED} && ls`])
+      expect(isCredentialDumpCommand(command)).toBe(true);
+    expect(isCredentialDumpCommand(`echo '${SUPPRESSED}' > .env && npm test`)).toBe(false);
   });
 
   it.each([
