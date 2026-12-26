@@ -2087,6 +2087,38 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ],
   ],
   [
+    'B2: a check whose filter hides every result printed none of those that stand there',
+    [
+      'pytest -q 2>&1 | tail -3; pytest -q 2>&1 | grep "^FAILED"',
+      0,
+      { output: '37 passed in 0.31s' },
+      'pytest -q: pass (exit-hidden) 37/0',
+      'pytest -q: unknown (exit-hidden)',
+    ],
+    [
+      "npm run test:tz | grep '✖'; npm test | grep -E '^ℹ (tests|pass|fail)'",
+      0,
+      { output: '✖ a day (1ms)\nℹ tests 36\nℹ pass 36\nℹ fail 0' },
+      'npm run test:tz: unknown (exit-hidden)',
+      'npm test: pass (exit-hidden) 36/0',
+    ],
+    // The lines around those that fit may be the result, and so may a line with this number.
+    [
+      'pytest -q 2>&1 | tail -3; pytest -q 2>&1 | grep -A 3 "^FAILED"',
+      0,
+      { output: '37 passed in 0.31s' },
+      'pytest -q: unknown (result-shared) 37/0',
+      'pytest -q: unknown (result-shared) 37/0',
+    ],
+    [
+      'pytest -q 2>&1 | tail -3; pytest -q 2>&1 | grep "37 "',
+      0,
+      { output: '37 passed in 0.31s' },
+      'pytest -q: unknown (result-shared) 37/0',
+      'pytest -q: unknown (result-shared) 37/0',
+    ],
+  ],
+  [
     'no end was seen',
     ['npx vitest run', undefined, { running: true }, 'vitest run: unknown (still-running)'],
     ['npx vitest run', undefined, { background: true }, 'vitest run: unknown (background)'],

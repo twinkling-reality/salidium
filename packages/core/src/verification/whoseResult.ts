@@ -33,6 +33,7 @@ import {
   closes,
   endsWell,
   hasFailures,
+  hidesResult,
   holdsItsEnd,
   mayFailBeside,
   SAYS_ONCE,
@@ -633,7 +634,11 @@ function readPiece(
       summariesOf(name, part, RUNNER_METHOD[name]).some((one) => mayBeIts(one) && !ranNothing(one)),
     );
   const [runner = ''] = byRunner.size === 1 ? byRunner.keys() : [];
-  const group = all.filter((index) => !cutsAway(runner, checks[index]?.through));
+  const group = all.filter(
+    (index) =>
+      !cutsAway(runner, checks[index]?.through) &&
+      (all.length === 1 || !hidesResult(runner, checks[index]?.through)),
+  );
   // Of the results in a file that was only added to nobody can tell which are the new ones.
   const isInOldFile = group.some((index) => checks[index]?.shown === 'later');
   const others = around.others(runner) && isInOldFile ? 'any' : around.others(runner);

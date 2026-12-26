@@ -418,6 +418,18 @@ export function showsEnd(
 /** npm runs a script in each package whatever became of the one before. pnpm and yarn stop there. */
 const OF_EACH_PACKAGE = /^npm (?:-r|(?:-w \S+ ){2,})/;
 
+/**
+ * Whether a `grep` lets nothing of a result of this runner through, as `grep "✖"` does. It may still
+ * bring lines of a test that failed. With a number in the pattern, or lines around it, nobody knows.
+ */
+export const hidesResult = (runner: string, through: PlannedCheck['through'] = []): boolean =>
+  through.some(({ program, words }) => {
+    const lets = has(words, /\d|^-[ABC]/) ? undefined : letsThrough(program, words);
+    const { pass = [], fail = [] } = ENDINGS[runner] ?? {};
+    const ofResult = [...pass, ...fail.map((way) => [way].flat()[0] ?? '')];
+    return lets !== undefined && ofResult.length > 0 && !ofResult.some(lets);
+  });
+
 /** Whether this check can fail in a way that the numbers of its last run do not tell. */
 export const mayFailBeside = (runner: string, check: string): boolean =>
   OF_EACH_PACKAGE.test(check) || ENDINGS[runner]?.asked?.[0].test(check) === true;
