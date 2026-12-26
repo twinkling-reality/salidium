@@ -945,7 +945,10 @@ export class CodexRolloutParser implements RecordParser {
         if (item.source === 'user_shell') return [];
         if (id?.startsWith('exec-')) this.itemBased = true;
         const code = this.exitCode(item, turnId);
-        return this.nestedCommand(item, p, code, this.commandExecution(item, code), base);
+        const left = [...this.pending.entries()].find(([, { callId }]) => callId === id);
+        const cell = this.commandExecution(item, code);
+        if (left) return this.endedByItself(...left, item, base);
+        return this.nestedCommand(item, p, code, cell, base);
       }
       case 'FileChange':
         return this.fileChange(item, base);
@@ -1230,6 +1233,31 @@ export class CodexRolloutParser implements RecordParser {
         durationMs,
       },
     ];
+  }
+
+  /**
+   * The end of a command whose call came back while its process went on. Nobody has to wait for it
+   * then, and what is typed into it later finds it ended. Without a code it may still go on.
+   */
+  private endedByItself(
+    key: string,
+    command: PendingCommand,
+    item: Record<string, unknown>,
+    base: BaseFn,
+  ): CanonicalEvent[] {
+    const { callId, toolName, chunks } = command;
+    if (this.recordedExit(callId) === undefined) return [];
+    this.forgetPending(callId);
+    const body = outputOf(item) || chunks.join('');
+    const parsed = { exit: { observation: 'unknown' as const }, body, truncated: false };
+    const told = this.typedInto.has(key) ? withheld(parsed) : parsed;
+    return [this.commandCompleted(callId, toolName, told, base, true)];
+  }
+
+  private forgetPending(callId: string): void {
+    for (const [key, command] of this.pending)
+      if (command.callId === callId) this.pending.delete(key);
+    if (this.lastRunning?.callId === callId) this.lastRunning = undefined;
   }
 
   private isPending(callId: string): boolean {
@@ -1691,9 +1719,7 @@ export class CodexRolloutParser implements RecordParser {
       return [];
     }
     if (!target) return plans;
-    if (key) this.pending.delete(key);
-    for (const [k, v] of this.pending) if (v.callId === target.callId) this.pending.delete(k);
-    if (this.lastRunning?.callId === target.callId) this.lastRunning = undefined;
+    this.forgetPending(target.callId);
     // The whole log the command produced, not just the chunk that happened to close it.
     const whole: ParsedExecOutput = { ...parsed, body: target.chunks.join('') };
     const isHidden = target.fetches || (key !== undefined && this.typedInto.has(key));

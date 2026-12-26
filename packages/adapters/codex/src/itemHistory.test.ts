@@ -662,6 +662,42 @@ describe('a process that still ran when Codex ended', () => {
     expect(results(written(begin('t1'), left('t1')))).toEqual([unseen]);
   });
 
+  it('has the result of its own item when its call came back before that, and only one', () => {
+    const goesOn = 'Wall time: 1.0 seconds\nProcess running with session ID 3\nOutput:\none, ';
+    const over = 'Wall time: 1.0 seconds\nProcess exited with code 1\nOutput:\ntwo';
+    const call = (call_id: string, name: string, input: Payload) => ({
+      ...{ type: 'function_call', call_id, name },
+      arguments: JSON.stringify(input),
+    });
+    const output = (call_id: string, printed: string) => ({
+      ...{ type: 'function_call_output', call_id, output: printed },
+    });
+    const typed = (chars: string, id: string) => call(id, 'write_stdin', { session_id: 3, chars });
+    const ended = { id: 'call-1', exit_code: 1, aggregated_output: 'one, two' };
+    const told = (...more: Payload[]) =>
+      parse(
+        written(
+          ...[begin('t1'), call('call-1', 'exec_command', { cmd: 'npm test' })],
+          ...[output('call-1', goesOn), ...more],
+        ),
+      ).flatMap((e) =>
+        e.kind === 'tool.completed' && e.result.kind === 'command' && e.id.endsWith(':final')
+          ? [[e.callId, e.result.exit, e.result.outputExcerpt]]
+          : [],
+      );
+    const failed = [['call-1', { code: 1, observation: 'explicit' }, 'one, two']];
+    expect(told(left('t1', ended))).toEqual(failed);
+    const asked = [typed('', 'call-2'), output('call-2', over)];
+    expect(told(left('t1', ended), ...asked)).toEqual(failed);
+    expect(told(...asked, left('t1', ended))).toEqual(failed);
+    // Without a code it was only stopped with Codex.
+    expect(told(left('t1', { id: 'call-1' }))).toEqual([]);
+    // What was typed into it can have printed a sensitive file.
+    const reads = [typed('cat .env\n', 'call-2'), output('call-2', goesOn)];
+    const hidden = told(...reads, left('t1', ended));
+    expect(hidden).toEqual([['call-1', failed[0]?.[1], expect.stringContaining('suppressed')]]);
+  });
+
   it('is not one that failed in its turn: that has a code, or the reason why it never ran', () => {
     const failed = (code: number) => [true, { code, observation: 'explicit' }];
     const why = { aggregated_output: 'Failed to create unified exec process' };
