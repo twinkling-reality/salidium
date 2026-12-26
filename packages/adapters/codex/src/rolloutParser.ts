@@ -529,7 +529,9 @@ export class CodexRolloutParser implements RecordParser {
     base: BaseFn,
     name: LineName,
   ): CanonicalEvent[] {
-    if (!message || this.isGivenTasks || this.isToldAlready('asked', message, form)) return [];
+    // The older form keeps them, for they are the only words by which such a session is found.
+    if (!message || (form === ITEM && this.isGivenTasks)) return [];
+    if (this.isToldAlready('asked', message, form)) return [];
     const sid = this.ctx.sessionId;
     const turnId = ofTurn ?? `line${name}`;
     this.currentTurnId = turnId;
@@ -576,7 +578,8 @@ export class CodexRolloutParser implements RecordParser {
   /** The summary that Codex shows of the agent's reasoning. */
   private thought(text: string, form: Form, base: BaseFn, name: LineName): CanonicalEvent[] {
     if (!text.trim() || this.isToldAlready('thought', text, form)) return [];
-    if (text === this.lastReasoning) return [];
+    // The older form can write one thought twice. An item stands once, so the same words are new.
+    if (form === EVENT && text === this.lastReasoning) return [];
     this.lastReasoning = text;
     return [
       {

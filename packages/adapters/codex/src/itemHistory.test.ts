@@ -214,6 +214,18 @@ describe('a history kept as items', () => {
     ]);
   });
 
+  it('tells the same thought again in the next request, and once where the older form repeats it', () => {
+    const thought = (id: string) => ({
+      type: 'Reasoning',
+      id,
+      summary_text: ['Running the tests'],
+    });
+    const newer = [begin('t1'), item('t1', thought('r1')), begin('t2'), item('t2', thought('r2'))];
+    expect(said(parse(written(...newer))).map(([turn]) => turn)).toEqual(['t1', 't2']);
+    const older = { type: 'agent_reasoning', text: 'Running the tests' };
+    expect(said(parse(written(begin('t1'), older, older)))).toHaveLength(1);
+  });
+
   it('takes the turn from the item, and none from another thread', () => {
     const lines = written(
       begin('t1'),
@@ -242,6 +254,14 @@ describe('a history kept as items', () => {
     const ran = events.filter((e) => e.kind === 'tool.called');
     expect(ran).toMatchObject([{ turnId: expect.stringMatching(/e78c$/) }]);
     expect(ran).toMatchObject([{ input: { kind: 'command', command: 'git diff' } }]);
+  });
+
+  it('tells nothing of another thread any more when the review is over', () => {
+    const found = item('t1', says('m1', 'The sum is wrong.'), 'another');
+    const review = (type: string) => item('t1', { type, id: type });
+    const [enter, exit] = [review('EnteredReviewMode'), review('ExitedReviewMode')];
+    expect(said(parse(written(begin('t1'), enter, found, exit)))).toHaveLength(1);
+    expect(said(parse(written(begin('t1'), enter, exit, found)))).toEqual([]);
   });
 
   it('names the words by their items, for lines move when a history is migrated', () => {
@@ -468,6 +488,21 @@ describe('the tools that are no command', () => {
     const inCells = steps(parse(cells ?? [])).filter(([title]) => title !== 'Code cell');
     expect(inCells).toEqual([...store, [...picture, undefined]]);
     expect(steps(parse(direct ?? []))).toEqual([...store, [...picture, '']]);
+  });
+
+  it('have failed as well when only the answer of the server says so', () => {
+    const answer = (isError: boolean) => ({
+      ...{ type: 'McpToolCall', id: 'exec-1', server: 'store', tool: 'stock', arguments: {} },
+      status: 'completed',
+      result: { content: [{ type: 'text', text: 'closed' }], isError },
+    });
+    const told = [true, false].map((isError) =>
+      steps(parse(written(begin('t1'), item('t1', answer(isError))))),
+    );
+    expect(told).toEqual([
+      [['store: stock', 'mcp', 'failed', 'closed']],
+      [['store: stock', 'mcp', 'ended', 'closed']],
+    ]);
   });
 
   it('lie in the time of their cell, with their own beginning', () => {
@@ -903,20 +938,27 @@ describe('helpers in a history of items', () => {
   });
 
   it('have no request of the person where it is the task that an agent gave them', () => {
-    const asked = [
-      { type: 'user_message', message: 'Write euro on the label.' },
-      item('t1', asks('u1', text('Write euro on the label.'))),
-    ];
+    const asked = item('t1', asks('u1', text('Write euro on the label.')));
     const spawned = (agent_path: string | null) => ({
       source: { subagent: { thread_spawn: { parent_thread_id: THREAD, agent_path } } },
     });
-    const told = (meta: Payload) =>
-      asked.map((line) => said(parse(writtenWith(meta, begin('t1'), line))).length);
-    expect(told(spawned(null))).toEqual([0, 0]);
-    expect(told({ source: { subagent: 'review' } })).toEqual([0, 0]);
+    const told = (meta: Payload) => said(parse(writtenWith(meta, begin('t1'), asked))).length;
+    expect(told(spawned(null))).toBe(0);
+    expect(told({ source: { subagent: 'review' } })).toBe(0);
     // One with a path gets its tasks as messages between agents. Only the person asks it like this.
-    expect(told(spawned('/root/label'))).toEqual([1, 1]);
-    expect(told({ source: 'exec' })).toEqual([1, 1]);
+    expect(told(spawned('/root/label'))).toBe(1);
+    expect(told({ source: 'exec' })).toBe(1);
+    // One that begins with the history of its session has the header of that one behind its own.
+    const [own = '', ...rest] = writtenWith(
+      { ...spawned(null), id: HELPER },
+      ...[begin('t1'), { ...asked, thread_id: HELPER }],
+    );
+    const [parent = ''] = writtenWith({ source: 'exec' });
+    expect(said(parse([own, parent, ...rest]))).toEqual([]);
+    // An older session keeps them, as it has no other words by which it is found.
+    const older = { type: 'user_message', message: 'Write euro on the label.' };
+    const legacy = { ...spawned(null), history_mode: 'legacy', cli_version: '0.148.0' };
+    expect(said(parse(writtenWith(legacy, begin('t1'), older)))).toHaveLength(1);
 
     const hook = {
       hook_event_name: 'UserPromptSubmit',
