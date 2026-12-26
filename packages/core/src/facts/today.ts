@@ -17,7 +17,7 @@ import { unseenChanges } from '../projections/unseenChanges.ts';
 import { isSensitivePath } from '../redaction/sensitivePaths.ts';
 import { commandWrites } from '../shell/commandWrites.ts';
 import { groupOf, scratchFiles } from '../state/fileGroups.ts';
-import { AGAIN, fateOf, wentWithFolder } from '../state/filesBack.ts';
+import { wentWithFolder } from '../state/filesBack.ts';
 import type {
   Activity,
   FileState,
@@ -36,6 +36,7 @@ import { essenceOf, familyOf } from '../verification/sameCheck.ts';
 import { isAddedUp } from './addedUp.ts';
 import { cut, type Here, isAbsolute, near, visible } from './answerText.ts';
 import { mayBeRefused, onlyCalled, stoppedIn, wasLeft } from './background.ts';
+import { type Fates, fatesOf } from './fates.ts';
 import { PRINTED } from './outputs.ts';
 import { lostSight, type Paused } from './pauses.ts';
 import { type PutBack, putBack } from './putBack.ts';
@@ -851,8 +852,7 @@ export interface Work {
   >;
   /** Of these commands no word names a file that they may have changed, moved or brought back. */
   silent: Array<Work['unread'][number] & { path: string }>;
-  /** What later commands may have made of files, by the path that the state has. */
-  back: ReturnType<typeof putBack>;
+  fates: Fates;
   /** By the path that a file has now: its changes, and the path that it had first. */
   changes: Map<string, Listed[]>;
   from: Map<string, string>;
@@ -1011,39 +1011,6 @@ function beyondOf(
   };
 }
 
-/**
- * What later steps may have made of these files. The state knows it of one that a command removed or
- * may have removed, and the words of Git tell it of the others.
- */
-function fatesOf(
-  state: RunState,
-  files: readonly FileState[],
-  byWords: (files: readonly FileState[]) => Map<string, PutBack>,
-): Map<string, PutBack> {
-  const fates = files.flatMap((file) => {
-    const fate = file.gone ? undefined : (fateOf(state, file) ?? wentWithFolder(state, file));
-    return fate ? [{ file, fate }] : [];
-  });
-  const removed = new Set(
-    fates.flatMap(({ file, fate }) => (fate.what === AGAIN ? [file.path] : [])),
-  );
-  const back = byWords(files.filter(({ path, gone }) => !gone && !removed.has(path)));
-  for (const { file, fate } of fates) {
-    const { path, made, lastCallId } = file;
-    const step = fate.callId;
-    const isLater = (state.activities[back.get(path)?.step ?? '']?.seqCompleted ?? 0) >= fate.seq;
-    if (removed.has(path))
-      back.set(
-        path,
-        made
-          ? { step: lastCallId, lost: true }
-          : { step, ...(step === lastCallId ? {} : { gone: true }) },
-      );
-    else if (!isLater) back.set(path, { step, lost: true, ...(made ? {} : { mayGo: true }) });
-  }
-  return back;
-}
-
 /** What stands between the names in a command. */
 const NO_NAME = /[\s'"`=:;,|&()<>/\\]+/;
 
@@ -1059,7 +1026,7 @@ export function workOf(state: RunState, told: Told): Work {
   const sure = kept
     .filter((file) => !file.inferred)
     .map((file) => {
-      if (!file.gone || !wentWithFolder(state, file)) return file;
+      if (!wentWithFolder(state, file)) return file;
       const { gone: _, ...rest } = file;
       return rest;
     });
@@ -1127,7 +1094,7 @@ export function workOf(state: RunState, told: Told): Work {
     silent: [...unread, ...perhaps.map(itsLast)].flatMap(({ path, ...one }) =>
       path && !isNamed(one.callId, path) ? [{ ...one, path }] : [],
     ),
-    back: fatesOf(state, sure, (files) =>
+    fates: fatesOf(state, sure, (files) =>
       putBack(state, files, unread, (callId) => {
         const call = state.activities[callId];
         const command = call && commandOf(call, told);
@@ -1217,7 +1184,7 @@ type Late = Pick<ChangedFile, 'late' | 'lateAgain' | 'lateWhere' | 'lateRuns'>;
 export function changedFile(
   state: RunState,
   file: FileState,
-  work: Pick<Work, 'changes' | 'from' | 'back'>,
+  work: Pick<Work, 'changes' | 'from' | 'fates'>,
   late?: Late,
 ): ChangedFile {
   const call = state.activities[file.lastCallId];
@@ -1226,7 +1193,7 @@ export function changedFile(
   const changes = work.changes.get(path) ?? [];
   // A new file has no earlier place, and one that another file replaced did not come from there.
   const from = file.kinds.includes('move') && !file.made ? work.from.get(path) : undefined;
-  const back = work.back.get(file.path);
+  const back = work.fates.back.get(file.path);
   const isSecret = isSensitivePath(file.path);
   const lines = isSecret ? {} : lastLines(file, changes);
   const isMade = file.made && !file.gone;
@@ -1343,9 +1310,9 @@ function cameAfter(
         at: file.lastChangedAt,
         kind: kinds.get(file) ?? 'code',
         ...(file.gone ? { gone: true as const } : {}),
-        ...(work.back.has(file.path) ? { back: true as const } : {}),
-        ...(work.back.get(file.path)?.lost ? { lost: true as const } : {}),
-        ...(work.back.get(file.path)?.mayGo ? { mayGo: true as const } : {}),
+        ...(work.fates.back.has(file.path) ? { back: true as const } : {}),
+        ...(work.fates.back.get(file.path)?.lost ? { lost: true as const } : {}),
+        ...(work.fates.back.get(file.path)?.mayGo ? { mayGo: true as const } : {}),
       })),
     ...(changed.left ? { more: changed.left } : {}),
     perhaps: guessed.list.map((file) => pathIn(state, file.path)),

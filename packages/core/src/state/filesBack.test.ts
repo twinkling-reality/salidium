@@ -1380,7 +1380,7 @@ describe('what is noted of a file that went', () => {
   });
 
   it('stays for a file whose folder was moved, whatever may have written since', () => {
-    const later = Array.from({ length: 60 }, () => './scripts/generate.sh');
+    const later = Array.from({ length: 60 }, () => 'npx prettier --write .');
     const state = stateOf([PAY, 'mv src/pay/ web/', ...later], 'once');
     const [file] = Object.values(state.files);
     expect(file && wentWithFolder(state, file)).toBeDefined();

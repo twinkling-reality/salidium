@@ -12,7 +12,7 @@ import { groundSessionClaimsAndPlan, namesAFile } from '../claims/groundSessionC
 import { basename, clip, shortSha } from '../state/changeLog.ts';
 import { knownName } from '../state/commandWrites.ts';
 import { groupOf } from '../state/fileGroups.ts';
-import { fateOf } from '../state/filesBack.ts';
+import { fateOf, wentWithFolder } from '../state/filesBack.ts';
 import { ownEntry } from '../state/keyedRecord.ts';
 import { describeVerification, planState } from '../state/reducer.ts';
 import type {
@@ -1140,7 +1140,7 @@ function unreadAfter(state: RunState, run: Verification, only?: string): string 
 
 /** Whether a file is still there is not told by a check that passes without it. */
 function mayBeGone(state: RunState, file: FileState): string | undefined {
-  return fateOf(state, file)
+  return fateOf(state, file) || wentWithFolder(state, file)
     ? `A command may have moved or removed ${basename(file.path)}.`
     : undefined;
 }
