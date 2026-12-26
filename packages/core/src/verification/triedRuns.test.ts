@@ -8,7 +8,7 @@ import { applyEvent } from '../state/reducer.ts';
 import type { RunState } from '../state/runState.ts';
 import { EventBuilder } from '../testing/eventBuilders.ts';
 import type * as Judge from './judgeCommand.ts';
-import { openFailures } from './judgeRuns.ts';
+import { closes, openFailures } from './judgeRuns.ts';
 import { judgeSession } from './judgeSession.ts';
 
 const ROOT = '/work/rota';
@@ -123,6 +123,10 @@ describe('a run for which a file was changed and put back in the same command', 
     expect(state.issues.filter(({ resolvedSeq }) => resolvedSeq === undefined)).toHaveLength(1);
     expect([covered.size, lastPass]).toEqual([0, undefined]);
     expect(page(state).facts.runs[0]?.end).toBe('failed');
+    const [failed, tried] = state.verifications;
+    if (!failed || !tried) throw new Error('each of the two has a row');
+    expect(closes(tried, failed)).toBe(false);
+    expect(closes({ ...tried, trial: undefined }, failed)).toBe(true);
   });
 
   it('proves no claim that the checks pass, and one that they fail without the change', () => {
@@ -142,6 +146,10 @@ describe('a run for which a file was changed and put back in the same command', 
       'a file of the session': session(edit, passed, run(TRIAL, FAIL)),
       'one that only the words name': session(passed, run(TRIAL, FAIL)),
       'with the list of all changes': session(edit, passed, run(TRIAL, FAIL, 0, [])),
+      'told as a call that failed': session(edit, passed, (b) => [
+        b.toolCalled('failed', 'Bash', { kind: 'command', command: TRIAL }),
+        b.toolFailed('failed', 'Bash', `Exit code 1\n${FAIL}`, 1),
+      ]),
       'twice in one command': session(edit, passed, run(`${TRIAL}; ${TRIAL}`, FAIL + PASS)),
       'moved away and back': session(
         ...[edit, passed],

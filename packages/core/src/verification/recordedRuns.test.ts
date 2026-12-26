@@ -269,6 +269,29 @@ describe('what a run printed that did not pass', () => {
   });
 });
 
+describe('what the judge knows of a run beside its result', () => {
+  it('stands at its row', () => {
+    const [twice] = rows('for i in 1 2; do npx vitest run; done', { output: PASS + PASS });
+    expect(twice).toMatchObject({ outcome: 'pass', sum: 2, counts: { passed: 18 } });
+    const [followed] = rows('npx vitest run; npx jscodeshift -t a.js src', { output: PASS });
+    expect(followed).toMatchObject({ outcome: 'pass', behind: ['jscodeshift'] });
+    // One of the two scripts printed it, and what else each of them starts nobody saw.
+    const both = rows('npm test | tail -4; npm run test:e2e | tail -4', { output: FAIL });
+    expect(both).toMatchObject(Array(2).fill({ outcome: 'unknown', step: true }));
+  });
+
+  it('is gone where two records contradict each other, for each of them is that of one', () => {
+    const ran = 'for i in 1 2; do npx vitest run; done';
+    const state = read(begin('claude-code'), record('transcript', ran, { output: PASS + PASS }));
+    expect(state.verifications[0]).toHaveProperty('sum');
+    read(state, record('hook', ran, { output: PASS + FAIL, code: 1 }).slice(1));
+    const [row] = state.verifications;
+    expect(row?.caveats).toContain('source-conflict');
+    for (const one of ['sum', 'step', 'broke', 'printed', 'trial'])
+      expect(row).not.toHaveProperty(one);
+  });
+});
+
 describe('a command with many checks', () => {
   const many = (n: number) =>
     Array.from({ length: n }, (_, i) => `npx vitest run src/${i}.test.ts`).join('; ');
