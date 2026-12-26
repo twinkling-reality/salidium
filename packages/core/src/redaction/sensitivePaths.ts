@@ -633,9 +633,14 @@ const readsAllOfFolder = (
     : /grep$/.test(executable) && has(flags, 'r', 'R', '--recursive', '--dereference-recursive');
 
 const SED_ADDRESS = String.raw`(?:\d+|\$|\/(?:[^/\\\n]|\\.)*\/I?)`;
-/** A script that only sets lines or takes some out. With `w` and `e` it could print them as well. */
+/** What sets lines or takes some out. With `w` and `e` it could print them as well. */
+const SED_CHANGE = String.raw`(?:(?:s([^\w\s\\])(?:(?!\1)[^\\\n]|\\[^])*\1(?:(?!\1)[^\\\n]|\\[^])*\1[gIip\d]*|d)[ \t]*(?:[;\n][\s;]*|$)|[aic](?:\\\n)?[^\n]*(?:\n[\s;]*|$))`;
+/**
+ * A script of nothing else. Blanks belong to what stands before them, and a text goes on to the end of
+ * its line: with two ways to share them out, a few lines that end in another command take minutes.
+ */
 const ONLY_CHANGES = new RegExp(
-  String.raw`^(?:\s*(?:${SED_ADDRESS}(?:,${SED_ADDRESS})?)?[ \t]*!?[ \t]*(?:s([^\w\s\\])(?:(?!\1)[^\\\n]|\\[^])*\1(?:(?!\1)[^\\\n]|\\[^])*\1[gIip\d]*|d|[aic](?:\\\n)?[^\n]*)[ \t]*(?:[;\n][\s;]*|$))+$`,
+  String.raw`^\s*(?:(?:${SED_ADDRESS}(?:,${SED_ADDRESS})?[ \t]*)?(?:![ \t]*)?${SED_CHANGE})+$`,
 );
 
 /**

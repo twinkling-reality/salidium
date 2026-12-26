@@ -160,8 +160,13 @@ describe('the time a rule takes grows with the text and not with its square', ()
 // end does not fit. So these are short: with some ten parts more such a one would never be through.
 describe('a text of many parts that ends in something else takes no longer for each part', () => {
   const learn = (text: string) => new KnownValues().learnFrom(text);
+  const sed = (script: string) => isCredentialDumpCommand(`sed -i '\n${script}\n' .env`);
   it.each([
     ['a list of versions in a setting', 11, (n: number) => learn(`HOSTS=${'v1.'.repeat(n)}X`)],
+    ['lines of sed', 2, (n) => sed(`${'    s/OLD/NEW/g\n'.repeat(n)}    y/a/b/`)],
+    ['lines of sed before a block', 2, (n) => sed(`${'    s/a/b/\n'.repeat(n)}    /a/,/b/{\n}`)],
+    ['blanks in a script of sed', 150, (n) => sed(`s/a/b/;${' '.repeat(n)}y/a/b/`)],
+    ['texts that sed adds', 11, (n) => sed(`${'a b;'.repeat(n)}\ny/a/b/`)],
   ])('%s', (_name, parts, read) => {
     const grown = growth(
       8,
