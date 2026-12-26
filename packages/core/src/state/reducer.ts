@@ -835,6 +835,7 @@ function upgradeLateToolCall(
   const folder = folderOf(state, a);
   Object.assign(a, keptInput(e.input, state.cwd));
   if (folderOf(state, a) !== folder) ranInOtherFolder(state, a);
+  delete a.filesBefore;
   a.startedAt = e.ts;
   if (!a.resultDurationExplicit && a.endedAt) a.durationMs = msBetween(e.ts, a.endedAt);
   a.seqCalled = e.seq;

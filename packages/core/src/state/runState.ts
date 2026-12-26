@@ -172,6 +172,8 @@ export interface Activity {
   writes?: CommandWrites;
   /** Set once these were taken over: the moves and removals that its record leaves open. */
   openWrites?: CommandWrite[];
+  /** The files that its words name as they were before it, until the record tells its folder. */
+  filesBefore?: Array<{ path: string; file?: FileState }>;
   status: ActivityStatus;
   /** Conflicting terminal records were observed for this call; no later duplicate may pick one. */
   sourceConflict?: boolean;

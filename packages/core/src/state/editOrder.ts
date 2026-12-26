@@ -63,12 +63,25 @@ export function forgetEdits(state: RunState): void {
   known.delete(state);
 }
 
-/** For changes that turned out to be no work of the session: a run that missed only them is current. */
+/**
+ * For changes that turned out to be no work of the session: a run that missed only them is current.
+ * Most runs that are outdated missed one of the last files, so those are looked at first.
+ */
 export function judgeRunsAgain(state: RunState): void {
-  forgetEdits(state);
-  const missed = missesAnEdit(state);
-  for (const run of state.verifications) if (run.stale && !missed(run)) run.stale = false;
+  const outdated = state.verifications.filter(({ stale }) => stale);
+  if (outdated.length === 0) return;
+  const order = orderOf(state);
+  const files = Object.values(state.files);
+  for (const run of outdated)
+    if (!files.findLast((file) => hasToBeSeen(state, order, file) && !beganAfter(run, file))) {
+      run.stale = false;
+      order.current.push(run);
+    }
 }
+
+/** Whether a run has to come after the edits of this file. What only words name counts alone. */
+const hasToBeSeen = (state: RunState, { recorded }: EditOrder, file: FileState) =>
+  !(recorded.size > 0 && file.inferred) && groupOf(state, file) === 'judged';
 
 /** Whether the session has a record of any changed file that a check has to cover. */
 export function hasRecordedFile(state: RunState): boolean {
@@ -116,13 +129,13 @@ const isLater = (a: FileState, b: FileState | undefined) =>
  * all of them, but for those of its own call, where the place decides.
  */
 export function missesAnEdit(state: RunState): (run: Verification) => boolean {
-  const { recorded } = orderOf(state);
+  const order = orderOf(state);
   const byCall = new Map<string | undefined, FileState[]>();
   let newest: FileState | undefined;
   /** The newest one of another call than that. */
   let second: FileState | undefined;
   for (const file of Object.values(state.files)) {
-    if ((recorded.size > 0 && file.inferred) || groupOf(state, file) !== 'judged') continue;
+    if (!hasToBeSeen(state, order, file)) continue;
     const same = byCall.get(file.lastCallId);
     if (same) same.push(file);
     else byCall.set(file.lastCallId, [file]);

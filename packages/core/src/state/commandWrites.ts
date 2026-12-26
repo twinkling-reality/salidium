@@ -59,6 +59,7 @@ export function markShared(state: RunState, callId: string, paths: readonly stri
     marked = true;
   }
   if (!marked) return;
+  forgetEdits(state);
   judgeTurnsAgain(state);
   judgeRunsAgain(state);
 }
@@ -249,6 +250,11 @@ export function applyCommandWrites(
       maybe.push({ what: 'a command', path, place: write.place });
       continue;
     }
+    if (e.source.channel === 'hook' && a.input.kind === 'command' && !a.input.cwd) {
+      a.filesBefore ??= [];
+      if (!a.filesBefore.some((one) => one.path === path))
+        a.filesBefore.push({ path, ...(existing ? { file: structuredClone(existing) } : {}) });
+    }
     const file: FileState = existing ?? {
       path,
       changeCount: 0,
@@ -408,13 +414,17 @@ function takeBack(state: RunState, callId: string, isWrong: (one: UnreadChange) 
 export function ranInOtherFolder(state: RunState, a: Activity): void {
   if (!a.openWrites) return;
   takeBack(state, a.callId, ({ path }) => path !== undefined);
-  for (const [path, file] of Object.entries(state.files)) {
-    const isOnlyHere = file.lastCallId === a.callId && file.firstChangedAt === file.lastChangedAt;
-    if (!file.inferred || !isOnlyHere) continue;
-    delete state.files[path];
-    state.counters.filesChanged -= 1;
+  for (const { path, file } of a.filesBefore ?? []) {
+    const now = ownEntry(state.files, path);
+    if (!now?.inferred || now.lastCallId !== a.callId) continue;
+    if (file) setEntry(state.files, path, file);
+    else {
+      delete state.files[path];
+      state.counters.filesChanged -= 1;
+    }
     for (const turn of state.turns)
-      turn.filesTouched = turn.filesTouched.filter((name) => name !== path);
+      if (!file?.turnIds.includes(turn.id) && turn.filesTouched.includes(path))
+        turn.filesTouched = turn.filesTouched.filter((name) => name !== path);
   }
   judgeTurnsAgain(state);
   judgeRunsAgain(state);

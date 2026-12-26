@@ -1062,4 +1062,51 @@ describe('the folder of a command that its hook did not know', () => {
     expect(alone(['hook', 'rollout'])).toEqual(alone(['rollout']));
     expect(alone(['rollout']).outdated).toEqual([false]);
   });
+
+  /** Commands one after the other, each told by a hook without its folder and then by its record. */
+  function reading(cwd: string, commands: string[]) {
+    const b = new EventBuilder('codex:folders');
+    const before = [b.sessionStarted(ROOT), b.turnStarted('Go')];
+    const result = { kind: 'command' as const, exit: { observation: 'unknown' as const } };
+    const events = commands.flatMap((command, i) =>
+      (['hook', 'rollout'] as const).flatMap((channel) => {
+        const input = { kind: 'command' as const, command };
+        const passed = command.includes('vitest') ? '  Tests  3 passed (3)\n' : '';
+        const printed = { outputExcerpt: passed, outputChars: passed.length, truncated: false };
+        const isRecord = channel === 'rollout' && !passed;
+        return [
+          b.toolCalled(`c${i}`, 'Bash', isRecord && i > 0 ? { ...input, cwd } : input),
+          b.toolCompleted(`c${i}`, 'Bash', { ...result, ...printed }),
+        ].map((e) => ({ ...e, id: `${e.id}:${channel}`, source: { ...e.source, channel } }));
+      }),
+    );
+    const state = createInitialState({
+      sessionId: 'codex:folders',
+      provider: 'codex',
+      providerSessionId: 'folders',
+      cwd: ROOT,
+    });
+    const from = process.cpuUsage();
+    for (const event of [...before, ...events]) applyEvent(state, event);
+    const { user, system } = process.cpuUsage(from);
+    return { b, state, time: user + system };
+  }
+
+  it('leaves a file of the same name as it was before that command', () => {
+    const { b, state } = reading('/tmp/try', ['echo 1 > a.ts', 'npx vitest run', 'echo 2 > a.ts']);
+    expect(state.files[`${ROOT}/a.ts`]).toMatchObject({ lastCallId: 'c0', changeCount: 1 });
+    expect(state.files['/tmp/try/a.ts']).toMatchObject({ lastCallId: 'c2' });
+    expect(state.turns[0]?.filesTouched).toEqual([`${ROOT}/a.ts`, '/tmp/try/a.ts']);
+    expect(state.verifications.map(({ stale }) => stale)).toEqual([false]);
+    // The run is current again, so the next edit outdates it as any other.
+    for (const event of b.edit('c3', `${ROOT}/b.ts`, 1, 0)) applyEvent(state, event);
+    expect(state.verifications.map(({ stale }) => stale)).toEqual([true]);
+  });
+
+  it('is found without a look at all files for each of many commands', () => {
+    const commands = Array.from({ length: 1500 }, (_, i) => `echo ${i} > note${i}.ts`);
+    expect(Object.keys(reading(`${ROOT}/till`, commands).state.files)).toHaveLength(1500);
+    const least = (cwd: string) => Math.min(...[1, 2, 3].map(() => reading(cwd, commands).time));
+    expect(least(`${ROOT}/till`)).toBeLessThan(5 * least(ROOT));
+  });
 });

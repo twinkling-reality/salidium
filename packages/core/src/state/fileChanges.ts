@@ -165,7 +165,9 @@ export function tellChange(
     file.made = true;
     delete file.wasThere;
     // A new file in the temporary folder outdates no check.
-    if (groupOf(state, file) !== group) judgeRunsAgain(state);
+    if (groupOf(state, file) === group) return;
+    forgetEdits(state);
+    judgeRunsAgain(state);
   }
 }
 
