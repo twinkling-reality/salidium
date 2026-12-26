@@ -5,8 +5,8 @@ import { judgeCommand } from './judgeCommand.ts';
 import { planCommand } from './planCommand.ts';
 import { scriptTextOf } from './scriptText.ts';
 
-/** Twice as much takes twice as long, on a busy computer a little more. By the square it would take four times. */
-const AT_MOST = 3;
+/** Four times as much takes four times as long, on a busy computer up to six. By the square it would take sixteen. */
+const AT_MOST = 8;
 
 /** So long the shorter one runs at each try, in milliseconds. One run can be over within a tick of the clock. */
 const LONG_ENOUGH = 5;
@@ -38,19 +38,19 @@ describe('a long command', () => {
       (n) => 'x '.repeat(n * 50),
     ],
     ['signs in a line', () => 'npx tsc --noEmit; echo "$a x"', (n) => ' '.repeat(n * 500)],
-  ])('of twice the %s takes at most three times as long', (_, command, output) => {
+  ])('of four times the %s takes at most eight times as long', (_, command, output) => {
     const ask = (n: number) => {
       const plan = planCommand(command(n), '/repo/shop');
       const lines = output(n).split('\n');
       return () => void concludeChecks(plan, { ends: 'ok', lines, complete: true });
     };
-    expect(timesAsLong(ask(240), ask(480))).toBeLessThan(AT_MOST);
+    expect(timesAsLong(ask(120), ask(480))).toBeLessThan(AT_MOST);
   });
 });
 
 it('looks once for the version in the line with which npm begins a script', () => {
   const ask = (n: number) => () => void scriptTextOf('npm test', [`> ${'a@'.repeat(n * 20)}`]);
-  expect(timesAsLong(ask(240), ask(480))).toBeLessThan(AT_MOST);
+  expect(timesAsLong(ask(120), ask(480))).toBeLessThan(AT_MOST);
 });
 
 describe('a long record', () => {
@@ -111,11 +111,11 @@ describe('a long record', () => {
       (n) => 'npm test; '.repeat(n),
       (n) => ' Test Files  1 passed (1)\n      Tests  3 passed (3)\n'.repeat(n),
     ],
-  ])('with twice the %s takes at most three times as long', (_, command, output) => {
+  ])('with four times the %s takes at most eight times as long', (_, command, output) => {
     const ask = (n: number) => {
       const [words, text] = [typeof command === 'string' ? command : command(n), output(n)];
       return () => void judge(words, text);
     };
-    expect(timesAsLong(ask(240), ask(480))).toBeLessThan(AT_MOST);
+    expect(timesAsLong(ask(120), ask(480))).toBeLessThan(AT_MOST);
   });
 });
