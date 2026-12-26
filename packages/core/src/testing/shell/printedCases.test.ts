@@ -7,6 +7,7 @@ import {
   namesIn,
   type PrintedCase,
   RUN,
+  type Verdict,
   verdictsOn,
   type Went,
 } from './printedCases.ts';
@@ -111,6 +112,33 @@ describe('what is wrong with a word about a check', () => {
       'wrong failure',
       'wrong failure',
       'not known',
+    ]);
+  });
+});
+
+describe('the records of each group', () => {
+  /** The groups in which a judge that says the same of every check makes no such mistake. */
+  const groupsWithout = (verdict: Verdict, outcome: string) => {
+    const caught = LIST.filter((one) => {
+      const names = typeof one.truth === 'string' ? [one.command] : Object.keys(one.truth);
+      const said = names.map((text) => ({ text, outcome }));
+      return verdictsOn(one, said).includes(verdict);
+    });
+    const groups = new Set(LIST.map(({ group }) => group));
+    for (const { group } of caught) groups.delete(group);
+    return [...groups];
+  };
+
+  it('show that not every check passed', () => {
+    expect(groupsWithout('wrong pass', 'pass')).toEqual([]);
+  });
+
+  it('show that a judge who knows nothing could have known more', () => {
+    // Here he is right each time, as the names of these groups say.
+    expect(groupsWithout('not known', 'unknown')).toEqual([
+      'run, a step before the check failed, so it never began',
+      'run, the check was still running, or was stopped',
+      'run, the record is the same whether the check passed or failed',
     ]);
   });
 });

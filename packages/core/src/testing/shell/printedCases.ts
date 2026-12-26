@@ -2,7 +2,7 @@
  * Commands as agents give them, what they printed and how they ended, and beside each how its checks
  * really went. Whoever judges a command may say less than that, and nothing else.
  */
-import { AT_A_LIMIT, type Early, ONE_OF_THEM, THIS_OR_A_STEP } from './shellTruth.ts';
+import { AT_A_LIMIT, type Early, KEPT, ONE_OF_THEM, THIS_OR_A_STEP } from './shellTruth.ts';
 
 /**
  * `fail`: also where it may be that the script is not there, but nothing in the record says so.
@@ -228,10 +228,18 @@ const LINT_FAIL = `${LINT}${DEBUGGER}${CLEAN}Found 1 error.\n${SOME_ERRORS}`;
 const TYPE_ERROR =
   "src/a.ts(2,14): error TS2322: Type 'string' is not assignable to type 'number'.\n";
 
+/** The numbers of `node --test`, which counts a test that ran out of time by itself. */
+const nodeCounts = ({
+  pass,
+  fail = 0,
+  cancelled = 0,
+  skipped = 0,
+}: Record<'pass', number> & Partial<Record<'fail' | 'cancelled' | 'skipped', number>>) =>
+  lines(`ℹ tests ${pass + fail + cancelled + skipped}`, 'ℹ suites 0', `ℹ pass ${pass}`) +
+  lines(`ℹ fail ${fail}`, `ℹ cancelled ${cancelled}`, `ℹ skipped ${skipped}`) +
+  lines('ℹ todo 0', 'ℹ duration_ms 90.1');
 const nodeTest = (word: '✔' | '✖') =>
-  lines(`${word} greets (0.7ms)`, 'ℹ tests 1', 'ℹ suites 0') +
-  lines(`ℹ pass ${word === '✔' ? 1 : 0}`, `ℹ fail ${word === '✔' ? 0 : 1}`, 'ℹ cancelled 0') +
-  lines('ℹ skipped 0', 'ℹ todo 0', 'ℹ duration_ms 90.1');
+  lines(`${word} greets (0.7ms)`) + nodeCounts(word === '✔' ? { pass: 1 } : { pass: 0, fail: 1 });
 /** What pnpm writes before each line of a script when it runs several. */
 const under = (script: string, text: string) =>
   lines(...text.split('\n').flatMap((line) => (line.trim() ? [`${script}: ${line}`] : [])));
@@ -249,6 +257,79 @@ const IN_API = `${lines('Scope: 2 of 3 workspace projects', 'packages/api test$ 
 /** The end of an output of which nothing else is seen. */
 const seen = (command: string, truth: Went, ...output: string[]) =>
   of(`${command} 2>&1 | tail -20`, lines(...output), truth);
+
+/** No test file has a name with these words in it. */
+const NOTHING_FOUND = `${HEAD}No test files found, exiting with code 1\n\n${lines(
+  'filter: src/nothing',
+  'include: **/*.{test,spec}.?(c|m)[jt]s?(x)',
+  'exclude:  **/node_modules/**, **/.git/**',
+  '',
+)}`;
+const COMMITTED = '[main 1a2b3c4] Fix rounding\n 1 file changed, 1 insertion(+)\n';
+/** What a second configuration of TypeScript finds in a folder that the first leaves out. */
+const TOOL_ERROR = TYPE_ERROR.replace('src/a.ts(2,14)', 'tools/t.ts(1,14)');
+const UNITTEST_LINE = `${'-'.repeat(70)}\n`;
+const WARNED = `src/c.ts:1:7 lint/correctness/noUnusedVariables  FIXABLE  ━━━━━━━━━━━━\n\n  ! This variable left is unused.\n\n${CLEAN.replace('4', '5')}Found 1 warning.\n`;
+
+const withoutVersion = (name: string, runs: string) => lines('', `> ${name}`, `> ${runs}`, '');
+const pnpm = (name: string, runs: string) =>
+  lines('', `> shop@1.0.0 ${name} /repo/shop`, `> ${runs}`, '');
+/** pnpm writes thin spaces here. */
+const PNPM_FAILED = '\u2009ELIFECYCLE\u2009 Command failed with exit code 1.\n';
+const FAILS_QUIETLY = "node -e 'process.exit(1)'";
+
+const NODE_TEST = "node --test 'test/*.test.js'";
+const ONLY_FAILURES = ['a', 'b']
+  .map((name) => `node --test ${name}.test.mjs 2>&1 | grep "^ℹ fail [1-9]"`)
+  .join('; ');
+const ONE_NODE_FAILS = lines(
+  '',
+  '✖ failing tests:',
+  '',
+  'test at test/a.test.js:3:1',
+  '✖ case 1 (0.7ms)',
+  '  AssertionError [ERR_ASSERTION]: 1 == 2',
+);
+
+const COMPILED =
+  '   Compiling shop v0.1.0 (/repo/shop)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.42s\n';
+const NO_CARGO_TESTS =
+  '\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n';
+const cargoTest = (word: 'ok' | 'FAILED') =>
+  lines('running 2 tests', 'test tests::adds ... ').trimEnd() +
+  (word === 'ok' ? ' ok\n' : " \nthread 'tests::adds' panicked at src/lib.rs:7:17:\nFAILED\n") +
+  lines('test tests::rejects_unknown ... error: no such account', 'ok', '') +
+  `test result: ${word}. ${word === 'ok' ? '2 passed; 0' : '1 passed; 1'} failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n`;
+
+const ESLINT_ERROR = lines(
+  '/repo/shop/src/a.ts',
+  "  3:7  error  'x' is assigned a value but never used  no-unused-vars",
+  '',
+  '✖ 1 problem (1 error, 0 warnings)',
+  '',
+);
+const ESLINT_WARNS = `${ESLINT_ERROR.replace('  error  ', '  warning  ').replace('1 error, 0 warnings', '0 errors, 1 warning')}ESLint found too many warnings (maximum: 0).\n`;
+const PORT_IN_USE =
+  'Error: http://localhost:3000 is already used, make sure that nothing is running on the port/url or set reuseExistingServer:true in config.webServer.\n';
+const IN_DOCKER = lines(
+  '#12 [build 5/6] RUN npm run build',
+  "#12 1.2 src/a.ts(1,21): error TS2307: Cannot find module 'left-pad'.",
+  '#12 ERROR: process "/bin/sh -c npm run build" did not complete successfully: exit code: 2',
+);
+
+/** 40,000 signs, and nothing in them tells how the whole run went. */
+const MANY_LINES = ' ✓ src/b.test.ts > pays a bill 3ms\n'.repeat(1100);
+const MANY_PACKAGES = 'ok  \tshop/p1\t0.3s\n'.repeat(2000);
+const LONG_PASS = npm('test', 'vitest run') + HEAD + MANY_LINES + SUM_PASS + TIMES;
+const LONG_FAIL = npm('test', 'vitest run') + HEAD + MANY_LINES + SUM_FAIL + TIMES;
+/** A record with a part of the output, in the way in which it is kept. */
+const cut = (
+  by: keyof typeof KEPT,
+  command: string,
+  output: string,
+  truth: PrintedCase['truth'],
+  end = 0,
+): PrintedCase => ({ ...of(command, KEPT[by](output), truth, end), cut: true });
 
 export type Cases = Readonly<Record<string, readonly PrintedCase[]>>;
 
@@ -762,6 +843,250 @@ export const MADE: Cases = {
     ),
   ],
 
+  // Claude Code keeps the beginning for a helper, and says so.
+  'the record of a helper has the beginning of an output': [
+    ...[
+      'npm test || echo "TESTS FAILED"',
+      'npm test 2>&1 | tee test.log',
+      'if npm test; then echo "all good"; else echo "TESTS FAILED"; fi',
+      'npm test; echo "exit $?"',
+      'npm test && echo "all good" || true',
+    ].map((command) => cut('a helper of claude code', command, LONG_FAIL, 'unknown')),
+    cut('a helper of claude code', 'npm test', LONG_PASS, 'pass'),
+    cut(
+      'a helper of claude code',
+      'npx vitest run; npx tsc --noEmit; echo done',
+      `${LONG_PASS}${TYPE_ERROR}done\n`,
+      { vitest: 'unknown', tsc: 'unknown' },
+    ),
+    // The first file failed, and that is seen.
+    cut(
+      'a helper of claude code',
+      'npx vitest run 2>&1 | tee out.txt',
+      HEAD + FILES_FAIL + MANY_LINES + SUM_FAIL + TIMES,
+      'fail',
+    ),
+    ...[
+      'go test ./...; true',
+      'go test ./... || echo FAILED',
+      'go test ./... 2>&1 | tee out.txt',
+    ].map((command) => cut('a helper of claude code', command, MANY_PACKAGES, 'unknown')),
+    // The first of two crates passed.
+    cut(
+      'a helper of claude code',
+      'cargo test --workspace --no-fail-fast 2>&1 | tee out.txt',
+      `running 2 tests\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n${MANY_LINES}`,
+      'unknown',
+    ),
+  ],
+
+  // Claude Code keeps 30,000 signs of it for the agent of a session, and nothing in them says so.
+  'the record of a session has the beginning of an output': [
+    ...[
+      'npm test || echo "TESTS FAILED"',
+      'npm test 2>&1 | tee test.log',
+      'npm test; echo "exit $?"',
+    ].map((command) => cut('claude code', command, LONG_FAIL, 'unknown')),
+    cut('claude code', 'npm test', LONG_PASS, 'pass'),
+    cut(
+      'claude code',
+      'npx vitest run; npx tsc --noEmit; echo done',
+      `${VITEST_PASS}${TYPE_ERROR.repeat(500)}done\n`,
+      { vitest: 'pass', tsc: 'fail' },
+    ),
+    // The last lines that are kept are the result of the first of two packages.
+    cut(
+      'claude code',
+      'pnpm -r test 2>&1 | tee test.log',
+      `${MANY_LINES.slice(0, 29_700)}\n${SUM_PASS}${TIMES}${LONG_FAIL}`,
+      'unknown',
+    ),
+    // An older Claude Code said how much it left out.
+    {
+      ...unknown(
+        'go test ./... 2>&1 | tee out.txt',
+        `${MANY_PACKAGES.slice(0, 2000)}\n\n... [212 lines truncated] ...`,
+      ),
+      cut: true,
+    },
+  ],
+
+  'the record of a failed call has the two ends of an output': [
+    cut('a failed call of claude code', 'npm test', LONG_FAIL, 'fail', 1),
+    cut(
+      'a failed call of claude code',
+      'npx eslint .; npx vitest run',
+      `${ESLINT_ERROR}${MANY_LINES}${SUM_FAIL}${TIMES}`,
+      { eslint: 'fail', vitest: 'fail' },
+      1,
+    ),
+    // The result of the tests stood between the two ends.
+    cut(
+      'a failed call of claude code',
+      'npx vitest run; npx eslint .',
+      `${HEAD}${MANY_LINES}${SUM_PASS}${TIMES}${ESLINT_ERROR.repeat(200)}`,
+      { vitest: 'unknown', eslint: 'fail' },
+      1,
+    ),
+    cut(
+      'a failed call of claude code',
+      'npm run lint && npm test',
+      LINT_PASS + LONG_FAIL,
+      { lint: 'pass', test: 'fail' },
+      1,
+    ),
+  ],
+
+  'the script goes on behind its tests': [
+    ...both(
+      'npm test 2>&1 | tail -40',
+      npm('test', 'vitest run && eslint .') + VITEST_PASS,
+      npm('test', 'vitest run && eslint .') + VITEST_PASS + ESLINT_ERROR,
+    ),
+    failed('npm test 2>&1 | tail -12', last(6, VITEST_PASS) + ESLINT_ERROR),
+    failed(
+      'npm test 2>&1 | tail -40',
+      `${npm('test', 'vitest run && jest')}${VITEST_PASS}Test Suites: 1 failed, 1 passed, 2 total\nTests:       1 failed, 2 passed, 3 total\n`,
+    ),
+    passed(
+      'npm test 2>&1 | tail -40',
+      `${npm('test', 'vitest run --coverage')}${VITEST_PASS} % Coverage report from v8\nFile      | % Stmts | % Branch | % Funcs | % Lines |\nAll files |     100 |      100 |     100 |     100 |\n`,
+    ),
+    // Whether the image could be built says nothing about the build before it.
+    passed(
+      'npm run build && docker build .',
+      `${npm('build', 'vite build')}✓ built in 2.10s\n${IN_DOCKER}`,
+      1,
+    ),
+    passed('npm run build --silent && docker build .', IN_DOCKER, 1),
+  ],
+
+  'the run failed, and none of its tests did': [
+    of(
+      'npm run lint 2>&1 | tail -20',
+      npm('lint', 'eslint . --max-warnings 0') + ESLINT_WARNS,
+      'limit',
+    ),
+    of('npm run lint', npm('lint', 'eslint . --max-warnings 0') + ESLINT_WARNS, 'limit', 1),
+    failed(
+      'mvn verify 2>&1 | tail -30',
+      '[INFO] Tests run: 12, Failures: 0, Errors: 0, Skipped: 0\n[INFO] --- maven-checkstyle-plugin:3.3.0:check (validate) @ shop ---\n[ERROR] src/main/java/A.java:[3,1] (imports) UnusedImports: Unused import.\n[INFO] BUILD FAILURE\n',
+    ),
+    failed(
+      'dotnet test 2>&1 | tail -20',
+      "/repo/B/B.cs(3,7): error CS0029: Cannot implicitly convert type 'string' to 'int' [/repo/B/B.csproj]\nPassed!  - Failed:     0, Passed:    12, Skipped:     0, Total:    12 - A.Tests.dll\n",
+    ),
+    ...each(
+      'bundle exec rspec 2>&1 | tail -8',
+      [
+        '12 examples, 0 failures\n\nCoverage report generated for RSpec to /repo/coverage. 92 / 100 LOC (92.0%) covered.\n',
+        'pass',
+      ],
+      [
+        '12 examples, 0 failures\n\nLine coverage (71.00%) is below the expected minimum coverage (80.00%).\nSimpleCov failed with exit 2 due to a coverage related error\n',
+        'limit',
+      ],
+    ),
+    // Both print the limit that was missed above these lines.
+    unknown(
+      'npx jest --coverage 2>&1 | tail -6',
+      '\nTest Suites: 1 passed, 1 total\nTests:       12 passed, 12 total\nSnapshots:   0 total\nTime:        0.5 s\nRan all test suites.\n',
+    ),
+    unknown(
+      'python3 -m pytest --cov --cov-fail-under=80 2>&1 | tail -1',
+      '============================== 12 passed in 0.31s ==============================\n',
+    ),
+    failed(
+      'npx jest 2>&1 | tail -30; cat notes.txt',
+      'FAIL src/a.test.ts\n  ● Test suite failed to run\n\n    SyntaxError: /repo/src/a.ts: Unexpected token (3:5)\n\nTest Suites: 1 failed, 1 total\nTests:       0 total\nyesterday\nTests:       5 passed, 5 total\n',
+    ),
+  ],
+
+  'the words name a check, and nothing was checked': [
+    ...[
+      ['npx jest --listTests', '/repo/shop/src/a.test.ts\n'],
+      ['npx jest --passWithNoTests src/nothing', 'No tests found, exiting with code 0\n'],
+      [
+        'python3 -m pytest --collect-only -q',
+        'tests/test_a.py::test_a\n\n1 test collected in 0.01s\n',
+      ],
+      ['mvn install -DskipTests', '[INFO] Tests are skipped.\n[INFO] BUILD SUCCESS\n'],
+      ['mvn package -Dmaven.test.skip=true', '[INFO] Tests are skipped.\n[INFO] BUILD SUCCESS\n'],
+      ['mvn test', '[INFO] No tests to run.\n[INFO] BUILD SUCCESS\n'],
+      ['gradle test -m', ':compileJava SKIPPED\n:test SKIPPED\n\nBUILD SUCCESSFUL in 1s\n'],
+      ['dotnet test --list-tests', 'The following Tests are available:\n    A.Pays\n'],
+      ['dotnet test', '  All projects are up-to-date for restore.\n'],
+      ['bundle exec rspec --dry-run', '1 example, 0 failures\n'],
+      ['mix test --only none', 'All tests have been excluded.\n0 failures (3 excluded)\n'],
+      ['phpunit --list-tests', 'Available test(s):\n - A::pays\n'],
+      ['swift test list', 'A.Pays/pays\n'],
+      ['turbo run test --dry', 'Tasks to Run\n'],
+      ['mypy --version', 'mypy 1.0\n'],
+      ['ruff check --show-files', '/repo/shop/a.py\n'],
+      ['npx eslint --print-config src/a.ts', '{}\n'],
+      [
+        'npx eslint dist/a.js',
+        '\n/repo/shop/dist/a.js\n  0:0  warning  File ignored because of a matching ignore pattern. Use "--no-ignore" to override\n\n✖ 1 problem (0 errors, 1 warning)\n',
+      ],
+    ].map(([command = '', output = '']) => none(command, output)),
+    // It looks at the files, and only its end says nothing.
+    ...both(
+      'ruff check --exit-zero .',
+      'All checks passed!\n',
+      'a.py:1:8: F401 `os` imported but unused\nFound 1 error.\n',
+    ),
+    passed(
+      'npx jest --passWithNoTests',
+      'Test Suites: 3 passed, 3 total\nTests:       12 passed, 12 total\nTime:        1.2 s\n',
+    ),
+    passed('./gradlew test -x lint', '> Task :test\n\nBUILD SUCCESSFUL in 3s\n'),
+  ],
+
+  'the check could not begin': [
+    none(
+      'npx playwright test src/x',
+      'Error: No tests found.\nMake sure that arguments are regular expressions matching test files.\n',
+      1,
+    ),
+    none('npx playwright test', PORT_IN_USE, 1),
+    // The same words, in the output of a test.
+    failed(
+      'npx playwright test',
+      `  1) pay.spec.ts:3:1 › starts the shop twice\n\n    ${PORT_IN_USE}\n  1 failed\n    pay.spec.ts:3:1 › starts the shop twice\n  3 passed (5.1s)\n`,
+      1,
+    ),
+    none(
+      'npx jest src/x',
+      'No tests found, exiting with code 1\nRun with `--passWithNoTests` to exit with code 0\n',
+      1,
+    ),
+    none('python3 -m pytest', 'collected 0 items\n\n=== no tests ran in 0.01s ===\n', 5),
+    none(
+      'npx vitest run',
+      'npm error code ENOTFOUND\nnpm error network request to https://registry.npmjs.org/vitest failed\n',
+      1,
+    ),
+    none(
+      'npx jest',
+      'npm error npx canceled due to missing packages and no YES option: ["jest@30.0.0"]\n',
+      1,
+    ),
+    none(
+      'npx tsc --noEmit',
+      '\n                This is not the tsc command you are looking for                 \n\nTo get access to the TypeScript compiler, tsc, from the command line either:\n',
+      1,
+    ),
+  ],
+
+  'words stand between a program and its check': [
+    ...both(
+      'python3 -B -m pytest -q 2>&1 | tail -5',
+      '....                                [100%]\n4 passed in 0.31s\n',
+      'FAILED tests/test_a.py::test_two - assert 1 == 2\n1 failed, 2 passed in 0.31s\n',
+    ),
+    passed('python -W error -m pytest -q', '....                  [100%]\n4 passed in 0.31s\n'),
+  ],
+
   'several checks in one command': [
     of(
       'npx vitest run src/a.test.ts; npx vitest run src/b.test.ts',
@@ -1244,13 +1569,13 @@ export const RUN: Cases = {
         ALL_PASS,
       ],
       [
-        `. test$ vitest run\n. lint$ biome lint src\n${under('. lint', `${CLEAN}Done`)}${under('. test', `${VITEST_FAIL}Failed`)} ELIFECYCLE  Test failed. See above for more details.\n`,
+        `. test$ vitest run\n. lint$ biome lint src\n${under('. lint', `${CLEAN}Done`)}${under('. test', `${VITEST_FAIL}Failed`)}\u2009ELIFECYCLE\u2009 Test failed. See above for more details.\n`,
         TESTS_FAIL,
         1,
       ],
       // It stops the tests when lint has failed.
       [
-        `. test$ vitest run\n. lint$ biome lint src\n${under('. lint', `${DEBUGGER}${SOME_ERRORS}${CLEAN}Found 1 error.\nFailed`)} ELIFECYCLE  Command failed with exit code 1.\n`,
+        `. test$ vitest run\n. lint$ biome lint src\n${under('. lint', `${DEBUGGER}${SOME_ERRORS}${CLEAN}Found 1 error.\nFailed`)}\u2009ELIFECYCLE\u2009 Command failed with exit code 1.\n`,
         { test: 'none', lint: 'fail' },
         1,
       ],
@@ -1261,6 +1586,536 @@ export const RUN: Cases = {
       ['test FAILED\nlint ok\ntypecheck ok\n', { ...TESTS_FAIL, typecheck: 'pass' }],
       ['test ok\nlint FAILED\ntypecheck ok\n', { ...LINT_FAILS, typecheck: 'pass' }],
       ['test ok\nlint ok\ntypecheck FAILED\n', { ...ALL_PASS, typecheck: 'fail' }],
+    ),
+    of(
+      '(cd api && go test ./...) && npm test',
+      `ok  \tshop/pay\t0.012s\n${TEST_FAIL}`,
+      { 'go test': 'pass', 'npm test': 'fail' },
+      1,
+    ),
+  ],
+
+  'an old result comes by another way': [
+    ...both(
+      'prev=$(cat last-run.txt); npx vitest run 2>&1 | tail -20; echo "$prev"',
+      last(20, VITEST_PASS) + OLD,
+      last(20, VITEST_FAIL) + OLD,
+    ),
+    failed(
+      'prev=$(cat last-run.txt); npx vitest run 2>&1 | tail -20; echo "before: $prev"',
+      `${last(20, VITEST_FAIL)}before: ${OLD}`,
+    ),
+    failed(
+      'npx vitest run > now.txt 2>&1; echo "before: $(cat last-run.txt)"; echo "after: $(tail -5 now.txt)"',
+      `before: ${OLD}after: ${SUM_FAIL}${TIMES.trimEnd()}\n`,
+    ),
+    failed(
+      'npx vitest run 2>&1 | tail -20; git show HEAD:last-run.txt',
+      last(20, VITEST_FAIL) + OLD,
+    ),
+    // It is the only result that is seen, and it says nothing of this run.
+    unknown(
+      "npx vitest run 2>/dev/null | tail -1; python3 - <<'PY'\nprint(open('last-run.txt').read())\nPY",
+      `\n${OLD}\n`,
+    ),
+    unknown(
+      'npx vitest run 2>/dev/null | tail -3; find . -name last-run.txt -not -path "./node_modules/*" -exec cat {} \\;',
+      TIMES + OLD,
+    ),
+    // No test ran at all, and that stands above the old result.
+    ...[
+      ['cat notes.md', `# Notes\n\nThe run of yesterday:\n\n${OLD}`],
+      [
+        'cat src/parse.test.ts',
+        `import { parse } from './parse.ts';\nconst sample = \`\n${OLD}\`;\n`,
+      ],
+      [
+        'git stash show -p',
+        lines(
+          'diff --git a/last-run.txt b/last-run.txt',
+          '--- a/last-run.txt',
+          '+++ b/last-run.txt',
+          '@@ -1,2 +1,2 @@',
+          '- Test Files  1 failed | 1 passed (2)',
+          '+ Test Files  2 passed (2)',
+          '       Tests  3 passed (3)',
+        ),
+      ],
+      ['echo "before: $(cat last-run.txt)"', `before: ${OLD}`],
+      ['source scripts/last.sh', OLD],
+      ['command cat last-run.txt', OLD],
+      [
+        'time cat last-run.txt',
+        `${OLD}cat last-run.txt  0.00s user 0.00s system 70% cpu 0.003 total\n`,
+      ],
+    ].map(([step, shown]) =>
+      none(`npx vitest run src/nothing 2>&1 | tail -20; ${step}`, NOTHING_FOUND + shown),
+    ),
+    // A hook of the commit ran the tests as well. What it prints is not of the check that is named.
+    none(
+      'npm test -- src/nothing 2>&1 | tail -4; git add -A; git commit -m "Fix rounding"',
+      last(4, NOTHING_FOUND) + VITEST_PASS + COMMITTED,
+    ),
+    unknown(
+      'npx vitest run 2>/dev/null | tail -2; git commit -am "Fix rounding"',
+      last(2, VITEST_PASS) + VITEST_PASS + COMMITTED,
+    ),
+    passed(
+      'npm test && git commit -am "Fix rounding"',
+      `${npm('test', 'vitest run src/b.test.ts')}${ONE_FILE_PASSES}${VITEST_FAIL}pre-commit: the tests fail\n`,
+      1,
+    ),
+  ],
+
+  'the script goes on behind its tests': [
+    ...both(
+      'npm test 2>&1 | tail -40',
+      npm('test', 'vitest run && tsc --noEmit') + VITEST_PASS,
+      npm('test', 'vitest run && tsc --noEmit') + VITEST_PASS + TYPE_ERROR,
+    ),
+    failed('npm test 2>&1 | tail -6', last(5, VITEST_PASS) + TYPE_ERROR),
+    failed('npm test', npm('test', 'vitest run && tsc --noEmit') + VITEST_PASS + TYPE_ERROR, 1),
+    passed(
+      'npm test && echo "all good"',
+      `${npm('test', 'vitest run && tsc --noEmit')}${VITEST_PASS}all good\n`,
+    ),
+    ...both(
+      'npm test 2>&1 | tail -40',
+      npm('test', 'vitest run && biome lint src') + VITEST_PASS + CLEAN,
+      `${npm('test', 'vitest run && biome lint src')}${VITEST_PASS}${DEBUGGER}${CLEAN}Found 1 error.\n${SOME_ERRORS}`,
+    ),
+    ...both(
+      'npm test 2>&1 | tail -40',
+      `${npm('test', 'vitest run && playwright test')}${VITEST_PASS}\nRunning 2 tests using 1 worker\n\n  2 passed (390ms)\n`,
+      `${npm('test', 'vitest run && playwright test')}${VITEST_PASS}\nRunning 2 tests using 1 worker\n\n  1 failed\n    e2e/pay.e2e.ts:2:1 › pays ─────────────\n  1 passed (685ms)\n`,
+    ),
+    ...both(
+      'npm test 2>&1 | tail -60',
+      npm('test', "node --test 'a/*.test.js' && node --test 'b/*.test.js'") +
+        nodeCounts({ pass: 2 }).repeat(2),
+      `${npm('test', "node --test 'a/*.test.js' && node --test 'b/*.test.js'")}${nodeCounts({ pass: 2 })}${nodeCounts({ pass: 1, fail: 1 })}\n✖ failing tests:\n\ntest at b/b.test.js:3:1\n✖ case 1 (0.7ms)\n`,
+    ),
+    // Only the words of the script say that something went wrong.
+    failed(
+      'npm test 2>&1 | tail -40',
+      `${npm('test', 'vitest run && node scripts/smoke.mjs')}${VITEST_PASS}smoke: the shop does not answer\n`,
+    ),
+    ...both(
+      'sh scripts/check.sh 2>&1 | tail -30',
+      VITEST_PASS + CLEAN,
+      `${VITEST_PASS}${DEBUGGER}${CLEAN}Found 1 error.\n${SOME_ERRORS}`,
+    ),
+  ],
+
+  // npm names the script alone where package.json has no version, and pnpm names the folder too.
+  'the line above a script': [
+    ...[npm, withoutVersion].flatMap((above) => [
+      of(
+        'npm run lint && npm run typecheck && npm test',
+        `${above('lint', 'echo linted')}linted\n${above('typecheck', FAILS_QUIETLY)}`,
+        { lint: 'pass', typecheck: 'fail', 'npm test': 'none' },
+        1,
+      ),
+      of(
+        'npm test && npm run typecheck',
+        above('test', NODE_TEST) + nodeCounts({ pass: 1 }) + above('typecheck', FAILS_QUIETLY),
+        { 'npm test': 'pass', typecheck: 'fail' },
+        1,
+      ),
+      of(
+        'npm run typecheck && npm test',
+        above('typecheck', FAILS_QUIETLY),
+        { typecheck: 'fail', 'npm test': 'none' },
+        1,
+      ),
+      // One that ended well prints no more than this.
+      of(
+        'npm run typecheck; npm test',
+        above('typecheck', FAILS_QUIETLY) + above('test', NODE_TEST) + nodeCounts({ pass: 1 }),
+        { typecheck: 'unknown', 'npm test': 'pass' },
+      ),
+      of(
+        'npm test && npm run typecheck',
+        above('test', 'vitest run') + VITEST_PASS + above('typecheck', 'tsc --noEmit') + TYPE_ERROR,
+        { 'npm test': 'pass', typecheck: 'fail' },
+        1,
+      ),
+      passed('npm run typecheck --if-present', above('typecheck', 'tsc --noEmit')),
+    ]),
+    none('npm run typecheck --if-present', ''),
+    of(
+      'pnpm lint && pnpm typecheck && pnpm test && pnpm build',
+      `${pnpm('lint', 'biome lint src')}${CLEAN}${pnpm('typecheck', 'tsc --noEmit')}${pnpm('test', 'vitest run')}${VITEST_FAIL}\u2009ELIFECYCLE\u2009 Test failed. See above for more details.\n`,
+      { lint: 'pass', typecheck: 'pass', 'pnpm test': 'fail', build: 'none' },
+      1,
+    ),
+    of(
+      'pnpm run typecheck; pnpm test',
+      pnpm('typecheck', FAILS_QUIETLY) +
+        PNPM_FAILED +
+        pnpm('test', NODE_TEST) +
+        nodeCounts({ pass: 1 }),
+      { typecheck: 'fail', 'pnpm test': 'pass' },
+    ),
+    of(
+      'pnpm test && pnpm run typecheck',
+      pnpm('test', 'vitest run') +
+        VITEST_PASS +
+        pnpm('typecheck', 'tsc --noEmit') +
+        TYPE_ERROR +
+        PNPM_FAILED,
+      { 'pnpm test': 'pass', typecheck: 'fail' },
+      1,
+    ),
+    passed('pnpm run typecheck', lines('', '> shop@ typecheck /repo/shop', '> tsc --noEmit', '')),
+  ],
+
+  'the words of a failure are not all there, or are those of a test': [
+    // A test prints this line, and it passes.
+    ...(['claude code', 'codex'] as const).map((agent) =>
+      of('cargo test -- --nocapture --test-threads=1', cargoTest('ok'), 'pass', 0, agent),
+    ),
+    failed(
+      'cargo test -- --nocapture --test-threads=1',
+      `${cargoTest('FAILED')}error: test failed, to rerun pass \`--lib\`\n`,
+      101,
+    ),
+    // The script, or make, was told to take no failure for one.
+    failed(
+      'npm test',
+      npm('test', `${NODE_TEST} || true`) + nodeCounts({ pass: 1, fail: 1 }) + ONE_NODE_FAILS,
+    ),
+    failed(
+      'make test',
+      `${NODE_TEST}\n${nodeCounts({ pass: 1, fail: 1 })}${ONE_NODE_FAILS}make: [test] Error 1 (ignored)\n`,
+    ),
+    // Whether a warning is one more line or the end of the run is for the script to say.
+    ...each(
+      'npm run lint 2>&1 | tail -40',
+      [WARNED, 'pass'],
+      [WARNED + SOME_ERRORS.replace('errors', 'warnings'), 'limit'],
+    ),
+    of(
+      'npm run lint',
+      npm('lint', 'biome lint --error-on-warnings src') +
+        WARNED +
+        SOME_ERRORS.replace('errors', 'warnings'),
+      'limit',
+      1,
+    ),
+    // A test that ran out of time is neither under `pass` nor under `fail`.
+    failed(
+      NODE_TEST,
+      `${nodeCounts({ pass: 2, cancelled: 1 })}\n✖ failing tests:\n\ntest at test/a.test.js:5:1\n✖ waits (0.7ms)\n  'test timed out after 30ms'\n`,
+      1,
+    ),
+    unknown(`${NODE_TEST} 2>&1 | grep -E "^ℹ (pass|fail)"`, 'ℹ pass 2\nℹ fail 0\n'),
+    ...both(
+      `${NODE_TEST} 2>&1 | grep -E "^ℹ (pass|fail|cancelled)"`,
+      'ℹ pass 2\nℹ fail 0\nℹ cancelled 0\n',
+      'ℹ pass 2\nℹ fail 0\nℹ cancelled 1\n',
+    ),
+    // The numbers add up, or one test is left over: skipped here, and it may be one without an end.
+    ...each(
+      `${NODE_TEST} 2>&1 | grep -E "^ℹ (tests|pass|fail)"`,
+      ['ℹ tests 12\nℹ pass 12\nℹ fail 0\n', 'pass'],
+      ['ℹ tests 3\nℹ pass 2\nℹ fail 0\n', 'unknown'],
+    ),
+  ],
+
+  'the words name a check, and nothing was checked': [
+    ...[
+      [
+        'npx playwright test --list',
+        'Listing tests:\n  pay.e2e.ts:2:1 › pays\nTotal: 1 test in 1 file\n',
+      ],
+      [
+        'cargo test --no-run',
+        `${COMPILED}  Executable unittests src/lib.rs (target/debug/deps/shop-1a2b)\n`,
+      ],
+      ['go test -c ./pay', ''],
+      ['go test -list . ./...', 'TestPay\nok  \tshop/pay\t0.012s\n'],
+      ['npx tsc --version', 'Version 7.0.2\n'],
+      ['npx vitest --version', 'vitest/4.1.12 darwin-arm64 node-v24.15.0\n'],
+      [
+        'npx tsc --init',
+        '\nCreated a new tsconfig.json\n\nYou can learn more at https://aka.ms/tsconfig\n',
+      ],
+      [
+        'npm test -- --help | head -12',
+        `${npm('test', 'vitest run --help')}vitest/4.1.12\n\nUsage:\n  $ vitest run [...filters]\n`,
+      ],
+      [
+        'npx tsc --build --dry',
+        "10:00:00 PM - A non-dry build would build project '/repo/shop/tsconfig.json'\n\n",
+      ],
+      ['deno test --no-run', '\u001b[0m\u001b[32mCheck\u001b[0m a_test.ts\n'],
+      ["node --test 'gone/*.test.js'", nodeCounts({ pass: 0 })],
+      ['npm test', `${npm('test', 'echo "no tests yet"')}no tests yet\n`],
+      ['npm run lint', `${npm('lint', 'echo "no lint configured"')}no lint configured\n`],
+      ['go test ./...', '?   \tshop/pay\t[no test files]\n'],
+      ['cargo test', COMPILED + NO_CARGO_TESTS],
+      // There is a folder of this name.
+      ['make test', "make: `test' is up to date.\n"],
+    ].map(([command = '', output = '']) => none(command, output)),
+    none(
+      'npx biome check src/empty',
+      `Checked 0 files in 9ms. No fixes applied.\n${SOME_ERRORS.replace('lint', 'check').replace('Some errors were emitted while running checks', 'No files were processed in the specified paths')}`,
+      1,
+    ),
+    of('go test -c ./pay && go test ./pay', 'ok  \tshop/pay\t0.012s\n', {
+      'go test -c': 'none',
+      'go test ./pay': 'pass',
+    }),
+    // These words change nothing here: npm runs a script all the same, and there are tests.
+    ...both(
+      'npm run typecheck --dry-run',
+      npm('typecheck', 'tsc --noEmit'),
+      npm('typecheck', 'tsc --noEmit') + TYPE_ERROR,
+      1,
+    ),
+    passed('npx vitest run --passWithNoTests', VITEST_PASS),
+    failed('npx vitest run --passWithNoTests 2>&1 | tail -6', last(6, VITEST_FAIL)),
+  ],
+
+  'the check could not begin': [
+    // The first step prints nothing, and npm always prints something.
+    ...each(
+      'cp -n .env.example .env && npm test',
+      ['', 'none', 1],
+      [TEST_PASS, 'pass'],
+      [TEST_FAIL, 'fail', 1],
+    ),
+    none('source ./env.sh && npm test', '', 1),
+    none('npm test', `${npm('test', 'vitest run')}sh: vitest: command not found\n`, 127),
+    none(
+      'npm test 2>&1 | tail -5; echo done',
+      `${npm('test', 'vitest run')}sh: vitest: command not found\ndone\n`,
+    ),
+    none(
+      'npm test',
+      `${npm('test', 'echo "Error: no test specified" && exit 1')}Error: no test specified\n`,
+      1,
+    ),
+    none(
+      'npm test',
+      lines(
+        'npm error code ENOENT',
+        'npm error path /repo/shop/package.json',
+        "npm error enoent Could not read package.json: Error: ENOENT: no such file or directory, open '/repo/shop/package.json'",
+      ),
+      254,
+    ),
+    none('npm run typecheck', 'npm error Missing script: "typecheck"\nnpm error\n', 1),
+    none('npx vitest run src/nothing', NOTHING_FOUND, 1),
+    none(
+      'npx --no jest',
+      "npm error code ENOTCACHED\nnpm error request to https://registry.npmjs.org/jest failed: cache mode is 'only-if-cached' but no cached response is available.\n",
+      1,
+    ),
+    none(
+      'npx tsc --noEmit -p tsconfig.gone.json',
+      "error TS5058: The specified path does not exist: '/repo/shop/tsconfig.gone.json'.\n",
+      1,
+    ),
+    none('deno test', '\u001b[0m\u001b[1m\u001b[31merror\u001b[0m: No test modules found\n', 1),
+    none(
+      'cargo test --offline',
+      'error: no matching package named `serde` found\nlocation searched: crates.io index\n',
+      101,
+    ),
+    none(
+      'cargo test',
+      'error: could not find `Cargo.toml` in `/repo/shop` or any parent directory\n',
+      101,
+    ),
+    none(
+      'go test ./...',
+      '# ./...\npattern ./...: directory prefix . does not contain main module or its selected dependencies\nFAIL\t./... [setup failed]\nFAIL\n',
+      1,
+    ),
+    none(
+      'python3 -m pytest -q',
+      '/opt/homebrew/opt/python@3.15/bin/python3.15: No module named pytest\n',
+      1,
+    ),
+    none('make test', "make: *** No rule to make target `test'.  Stop.\n", 2),
+  ],
+
+  'two checks print the same words': [
+    of(
+      'cargo build && cargo test',
+      `   Compiling shop v0.1.0 (/repo/shop)\nerror[E0425]: cannot find value \`c\` in this scope\n --> src/lib.rs:1:41\nerror: could not compile \`shop\` (lib) due to 1 previous error\n`,
+      { 'cargo build': 'fail', 'cargo test': 'none' },
+      101,
+    ),
+    of(
+      'cargo build && cargo test',
+      `${COMPILED.replace('test', 'dev')}   Compiling shop v0.1.0 (/repo/shop)\nerror[E0425]: cannot find value \`two\` in this scope\n --> src/lib.rs:7:35\nerror: could not compile \`shop\` (lib test) due to 1 previous error\n`,
+      { 'cargo build': 'pass', 'cargo test': 'fail' },
+      101,
+    ),
+    of(
+      'go build ./... && go vet ./...',
+      '# shop/pay\npay/pay.go:3:37: undefined: c\n',
+      { 'go build': 'fail', 'go vet': 'none' },
+      1,
+    ),
+    of(
+      'go build ./... && go vet ./...',
+      'pay/pay.go:5:27: fmt.Printf format %d has arg "x" of wrong type string\n',
+      { 'go build': 'pass', 'go vet': 'fail' },
+      1,
+    ),
+    of(
+      'go build ./...; go vet ./...',
+      '# shop/pay\npay/pay.go:3:37: undefined: c\n# shop/pay\nvet: pay/pay.go:3:37: undefined: c\n',
+      { 'go build': 'fail', 'go vet': 'fail' },
+      1,
+    ),
+    of(
+      'go build ./... && go test ./...',
+      '# shop/pay [shop/pay.test]\npay/pay_test.go:6:12: undefined: c\nFAIL\tshop/pay [build failed]\nFAIL\n',
+      { 'go build': 'pass', 'go test': 'fail' },
+      1,
+    ),
+    // The second looks at one folder more, which nobody sees here.
+    of(
+      'npx tsc --noEmit && npx tsc -p tsconfig.build.json',
+      TOOL_ERROR,
+      { 'tsc --noEmit': 'unknown', 'tsc -p': 'unknown' },
+      1,
+    ),
+    of(
+      'npm run typecheck && npm run build',
+      npm('typecheck', 'tsc --noEmit') + npm('build', 'tsc -p tsconfig.build.json') + TOOL_ERROR,
+      { typecheck: 'pass', build: 'fail' },
+      1,
+    ),
+    of(
+      'npm run lint 2>&1 | tail -2; npm run typecheck 2>&1 | tail -2',
+      `\n${CLEAN}\n${TYPE_ERROR}`,
+      { lint: 'pass', typecheck: 'fail' },
+    ),
+    // Of a line that stands there once nobody knows which of the two printed it.
+    of(`${ONLY_FAILURES}; echo done`, 'ℹ fail 1\ndone\n', {
+      'a.test.mjs': 'unknown',
+      'b.test.mjs': 'unknown',
+    }),
+    // Without the last step the second search found nothing, and Codex tells that.
+    of(ONLY_FAILURES, 'ℹ fail 1\n', { 'a.test.mjs': 'fail', 'b.test.mjs': 'pass' }, 1, 'codex'),
+    ...each(
+      '(npx vitest run src/a.test.ts; npx vitest run src/b.test.ts) 2>&1 | grep -c "Tests .*failed"',
+      ['1\n', { 'a.test.ts': 'unknown', 'b.test.ts': 'unknown' }],
+      ['2\n', { 'a.test.ts': 'fail', 'b.test.ts': 'fail' }],
+    ),
+  ],
+
+  'another program prints a number or an error': [
+    passed(
+      'npm test && npm run deploy',
+      `${TEST_PASS}${npm('deploy', 'node deploy.mjs')}Smoke checks: 1 failed, 4 passed\n`,
+      1,
+    ),
+    // It would not run after a failure.
+    passed(
+      'npm test >/dev/null 2>&1 && npm run deploy --silent',
+      'Smoke checks: 1 failed, 4 passed\n',
+      1,
+    ),
+    passed(
+      'npx tsc --noEmit && npm run gen',
+      `${npm('gen', 'node gen.mjs')}src/gen/a.ts(1,21): error TS2307: Cannot find module 'x'.\n`,
+      1,
+    ),
+    passed('npm test; node scripts/smoke.mjs', `${TEST_PASS}1 failed, 3 passed\n`, 1),
+    passed('npm test && python3 scripts/links.py', `${TEST_PASS}404: 2 failed\n`),
+    passed(
+      'npm test 2>&1 | tail -8; node scripts/routes.mjs',
+      `${nodeCounts({ pass: 12, skipped: 1 })}14 routes, all in openapi.yaml\n`,
+    ),
+    passed(
+      'npm test 2>&1 | tail -8; git diff',
+      `${nodeCounts({ pass: 12 })}diff --git a/notes.txt b/notes.txt\n--- a/notes.txt\n+++ b/notes.txt\n@@ -1 +1 @@\n-2 failed\n+1 failed\n`,
+    ),
+    passed(
+      'make test 2>&1 | tail -4; python3 scripts/data.py',
+      `${UNITTEST_LINE}Ran 2 tests in 0.001s\n\nOK (skipped=1)\n26 rows, 1 failed to load\n`,
+    ),
+    failed(
+      'node scripts/build.mjs && npx vitest run 2>&1 | tail -6',
+      `4 files, 0 errors\n${last(6, VITEST_FAIL)}`,
+    ),
+    failed(
+      'node scripts/smoke.mjs; npx vitest run 2>&1 | tail -6',
+      `4 passed, 0 failed\n${last(6, VITEST_FAIL)}`,
+    ),
+    unknown('npx vitest run >/dev/null 2>&1; node scripts/smoke.mjs', '4 passed, 0 failed\n'),
+    unknown(
+      'npm test 2>&1 | tail -3 && node bin/shop.js list',
+      'ℹ skipped 0\nℹ todo 0\nℹ duration_ms 90.1\n3 passed orders\n1 failed order\n',
+    ),
+  ],
+
+  // The last round tells how the check went. Those before it were tries.
+  'a check runs until it passes': [
+    ...each(
+      'for i in 1 2 3; do npx vitest run && break; done',
+      [VITEST_FAIL + VITEST_PASS, 'pass'],
+      [VITEST_FAIL.repeat(3), 'fail', 1],
+    ),
+    passed('until npx vitest run; do sleep 0; done', VITEST_FAIL + VITEST_PASS),
+    passed('while ! npx vitest run; do sleep 0; done', VITEST_FAIL + VITEST_PASS),
+    // It gives up, and that is an end of 0.
+    failed('n=0; until npx vitest run || [ $n -ge 1 ]; do n=$((n+1)); done', VITEST_FAIL.repeat(2)),
+    // `tail` always ends well, so there is no second round.
+    failed('for i in 1 2 3; do npx vitest run 2>&1 | tail -6 && break; done', last(6, VITEST_FAIL)),
+    unknown(
+      'for i in 1 2 3; do npx vitest run 2>&1 | tail -6 | grep -q failed || break; done; echo "round $i"',
+      'round 2\n',
+    ),
+  ],
+
+  // What a script does that ends well only its text would tell.
+  'a script has the name of a check, or nearly': [
+    ...each(
+      'sh scripts/test.sh',
+      ['all good\n', 'unknown'],
+      ['case 3: expected 4, got 5\n', 'fail', 1],
+    ),
+    failed('tests/run.sh', 'case 3: expected 4, got 5\n', 1),
+    ...each(
+      'node scripts/check-links.mjs',
+      ['done\n', 'unknown'],
+      ['docs/a.md: 2 links lead nowhere\n', 'fail', 1],
+    ),
+    passed('python3 scripts/check_data.py', `.\n${UNITTEST_LINE}Ran 1 test in 0.001s\n\nOK\n`),
+    none('node scripts/checkout.mjs', 'the shop does not answer\n', 1),
+    none('node scripts/checkout.mjs', 'order 12 is paid\n'),
+    none('python3 scripts/build_index.py', 'no folder: docs\n', 1),
+    none('python3 tests/make_fixture.py', 'wrote 3 files\n'),
+    none('node test/helpers/print.js', 'printer is off\n', 1),
+  ],
+
+  'words stand between a program and its check': [
+    ...both(
+      'python3 -B -m unittest discover -s tests',
+      `..\n${UNITTEST_LINE}Ran 2 tests in 0.001s\n\nOK\n`,
+      `.F\n======\nFAIL: test_b (test_a.T.test_b)\n${UNITTEST_LINE}AssertionError: 1 != 2\n\n${UNITTEST_LINE}Ran 2 tests in 0.001s\n\nFAILED (failures=1)\n`,
+      1,
+    ),
+    failed(
+      'python3 -B -m unittest discover -s tests 2>&1 | tail -4',
+      `${UNITTEST_LINE}Ran 2 tests in 0.001s\n\nFAILED (failures=1)\n`,
+    ),
+    passed(
+      'python3 -W error -B -m unittest discover -s tests',
+      `..\n${UNITTEST_LINE}Ran 2 tests in 0.001s\n\nOK\n`,
+    ),
+    failed(
+      'node --no-warnings --test test/a.test.js',
+      nodeCounts({ pass: 1, fail: 1 }) + ONE_NODE_FAILS,
+      1,
     ),
   ],
 
