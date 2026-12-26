@@ -1,5 +1,5 @@
 import { createRedactor, KnownValues, redactEvent } from '@salidium/core';
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { claudeCodeAdapter } from './claudeCodeAdapter.ts';
 import { imported } from './testing/recording.ts';
 import { syntheticLines } from './testing/syntheticTranscript.ts';
@@ -59,6 +59,90 @@ it.each(Object.entries(TYPED))('a secret that was typed %s is hidden later too',
   const seen = JSON.stringify([events, page, steps]);
   expect(seen).toMatch(/\.\/seed\.sh admin \[\w+#1\]/);
   expect(seen).not.toContain('Marmot');
+});
+
+describe('the title of a session directly behind a command that the person typed', () => {
+  const NEXT = ['the agent', 'the person'] as const;
+  /** The lines of the command and what stands around them, with titles behind some of them. */
+  const linesOf = (typed: string, printed: string, next: string, titles: [number, string][]) => {
+    const lines = syntheticLines();
+    const written = [
+      ...[lines.asked('Set up the database'), lines.said('Go on.')],
+      ...lines.typed(typed, printed, false),
+      next === 'the agent' ? lines.said('It works.') : lines.asked('And now?'),
+    ].flatMap((line, at) => {
+      // Of a version that counts no turns: the next line tells whether the agent was asked about it.
+      const { turnPosition: _, turnPromptId: __, ...record } = JSON.parse(line);
+      const { sessionId, timestamp } = record;
+      const behind = titles.filter(([after]) => after === at);
+      return [
+        record,
+        ...behind.map(([, aiTitle]) => ({ type: 'ai-title', aiTitle, sessionId, timestamp })),
+      ];
+    });
+    return written.map((record) => JSON.stringify(record));
+  };
+  const [TYPED_AT, PRINTED_AT] = [2, 3];
+  const read = (typed: string, printed: string, next: string, titles = [PRINTED_AT]) =>
+    imported(
+      linesOf(
+        typed,
+        printed,
+        next,
+        titles.map((at) => [at, `Set up ${PASSWORD} ${at}`]),
+      ),
+    );
+
+  it.each([
+    ['is given it', `docker login -u me -p ${PASSWORD}`, ''],
+    ['sets it', `export DB_PASSWORD=${PASSWORD}`, ''],
+    ['writes it', `echo "DB_PASSWORD=${PASSWORD}" >> .env`, ''],
+    ['prints it', 'cat .env', `DB_PASSWORD=${PASSWORD}`],
+    ['asks for it', 'jq -r .password a.json', PASSWORD],
+  ])('hides the secret of one that %s', (_, typed, printed) => {
+    for (const next of NEXT) {
+      const { state, events, page } = read(typed, printed, next);
+      expect(state.title).toMatch(/^Set up \[\w+#1\] 3$/);
+      expect(JSON.stringify([events, page])).not.toContain('Marmot');
+    }
+  });
+
+  it('hides also what is printed only after a title before it', () => {
+    const { state } = read('cat .env', `DB_PASSWORD=${PASSWORD}`, 'the agent', [
+      TYPED_AT,
+      PRINTED_AT,
+    ]);
+    expect(state.title).toMatch(/^Set up \[\w+#1\] 3$/);
+  });
+
+  it('stays beside one without a secret, and changes nothing about the turns', () => {
+    for (const next of NEXT) {
+      const { state, page } = read('npm test', 'ok', next);
+      expect(state.title).toBe(`Set up ${PASSWORD} 3`);
+      expect(page.turns).toEqual(read('npm test', 'ok', next, []).page.turns);
+    }
+  });
+
+  it('does not have the command read again for each title', () => {
+    const cost = (count: number) => {
+      const titles = Array.from({ length: count }, (_, n): [number, string] => [
+        PRINTED_AT,
+        `T${n}`,
+      ]);
+      const lines = linesOf(`npm test ${'a '.repeat(5_000)}`, 'ok', 'the agent', titles);
+      const parser = claudeCodeAdapter.createRecordParser({
+        ...{ sessionId: 'claude-code:s', providerSessionId: 's', path: '/made-up/s.jsonl' },
+        observedAt: '2026-12-26T10:00:00.000Z',
+      });
+      const from = process.cpuUsage();
+      for (const [n, line] of lines.entries()) parser.parseRecord(line, n + 1);
+      const { user, system } = process.cpuUsage(from);
+      return user + system;
+    };
+    cost(1);
+    const least = (count: number) => Math.min(...[1, 2, 3].map(() => cost(count)));
+    expect(least(100) / least(1)).toBeLessThan(10);
+  });
 });
 
 it('an answer that names what somebody works on stays, and so do its words later', () => {

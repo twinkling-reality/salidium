@@ -7,7 +7,7 @@ import {
   normalizeProviderTimestamp,
   safeJson,
 } from '@salidium/adapter-kit';
-import { inFolder, SUPPRESSED } from '@salidium/core';
+import { createRedactor, inFolder, KnownValues, redactEvent, SUPPRESSED } from '@salidium/core';
 import {
   type CanonicalEvent,
   type EventSource,
@@ -37,6 +37,8 @@ interface OfRequest {
   typed?: string | number;
 }
 
+type ToolEvent<Kind extends CanonicalEvent['kind']> = Extract<CanonicalEvent, { kind: Kind }>;
+
 /** A command that the person ran with `!`, as its two lines tell it. */
 interface Typed {
   recordId: string | number;
@@ -46,6 +48,8 @@ interface Typed {
   words: string;
   /** What was left out of the command because it can be a secret. */
   secrets?: string[];
+  /** All that is hidden in it, once a title asked for that. */
+  hidden?: string[];
   /** The ids that it has as a request, and the line from which it went on. */
   promptId: string;
   turnId: string | undefined;
@@ -262,6 +266,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
             ...this.base(makeEventId(this.ctx.sessionId, 'session', 'title', lineNo), ts, source),
             kind: 'session.updated',
             title,
+            secrets: this.hiddenInHeld(),
           });
         }
         break;
@@ -647,6 +652,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     const secrets = known.secrets ? [] : secretsShown(known.command, typed.printed);
     const text = secrets && typed.printed.trim() ? SUPPRESSED : typed.printed;
     known.printed = { text, ts, source, ...(secrets ? { secrets } : {}) };
+    known.hidden = undefined;
     known.turnId = asString(record.turnPromptId) ?? known.turnId;
     if (record.turnPosition !== undefined) return this.typedEvents(known, true);
     return this.countsTurns ? this.typedEvents(known, false) : [];
@@ -665,16 +671,62 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
       if (typed.from !== undefined)
         this.isAsked(typed.recordId, typed.from, this.currentTurnId ?? typed.promptId);
     }
+    const events = this.stepOf(typed, isRequest ? this.currentTurnId : typed.stepOf);
+    if (!isRequest) return events;
+    const words = excerpt(typed.words, 4000, 1000);
+    return [
+      {
+        ...this.base(
+          this.ownId(typed.recordId, 'turn', typed.promptId, 'start'),
+          typed.ts,
+          typed.source,
+        ),
+        turnId: this.currentTurnId,
+        kind: 'turn.started',
+        prompt: words.text,
+        promptTruncated: words.truncated || undefined,
+      },
+      ...events,
+    ];
+  }
+
+  /**
+   * What is hidden in the commands that wait for the line that tells whether the agent was asked about
+   * them. A title can stand before that line and name it.
+   */
+  private hiddenInHeld(): string[] | undefined {
+    const hidden = [...this.typed.values()].flatMap((typed) => {
+      typed.hidden ??= this.hiddenIn(typed);
+      return typed.hidden;
+    });
+    return hidden.length ? hidden : undefined;
+  }
+
+  private hiddenIn(typed: Typed): string[] {
+    const known = new KnownValues();
+    const redactor = createRedactor(0, known);
+    const [called, ended] = this.stepOf(typed, undefined);
+    redactEvent(called, redactor);
+    redactEvent(ended, redactor, {
+      commandForCall: () => typed.command,
+      inputForCall: () => called.input,
+    });
+    return known.newest(known.size);
+  }
+
+  /** The call of a command that the person ran, and its end. */
+  private stepOf(
+    typed: Typed,
+    turnId: string | undefined,
+  ): [ToolEvent<'tool.called'>, ToolEvent<'tool.completed'>] {
     const { recordId, ts, source } = typed;
     const printed: NonNullable<Typed['printed']> = typed.printed ?? { text: '', ts, source };
     const callId = `typed:${recordId}`;
     const sid = this.ctx.sessionId;
-    const turnId = isRequest ? this.currentTurnId : typed.stepOf;
     const call = { turnId, callId, toolName: 'Bash' };
     const { input, title } = mapToolInput('Bash', { command: typed.command });
-    const words = excerpt(typed.words, 4000, 1000);
     const output = excerpt(printed.text);
-    const events: CanonicalEvent[] = [
+    return [
       {
         ...this.base(makeEventId(sid, 'tool', callId, 'call'), ts, source),
         ...call,
@@ -699,15 +751,6 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
         isError: false,
       },
     ];
-    if (isRequest)
-      events.unshift({
-        ...this.base(this.ownId(recordId, 'turn', typed.promptId, 'start'), ts, source),
-        turnId: this.currentTurnId,
-        kind: 'turn.started',
-        prompt: words.text,
-        promptTruncated: words.truncated || undefined,
-      });
-    return events;
   }
 
   private parseAssistant(
