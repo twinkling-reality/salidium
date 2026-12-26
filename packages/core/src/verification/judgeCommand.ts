@@ -23,7 +23,7 @@ import {
 } from './parseRunnerOutput.ts';
 import { type CommandPlan, type Plan, planCommand } from './planCommand.ts';
 import { ANYWHERE, type Hider, type Places, stepsIn } from './recordedLines.ts';
-import { hidesItsEnd, onlySays, scriptTextOf } from './scriptText.ts';
+import { belowFailedMake, hidesItsEnd, onlySays, scriptTextOf } from './scriptText.ts';
 import { hasFailures, saysItBroke } from './whoPrinted.ts';
 import { type Printed, placeOf, printedBy } from './whoseResult.ts';
 
@@ -313,16 +313,21 @@ function whatFollows(
   // Such a script ends well whatever became of its checks, so its own end tells nothing of them.
   const withHidden = (one: Conclusion): Conclusion => ({
     ...one,
-    checks: one.checks.map((open, index) => (hiding[index] ? { ...open, fail: true } : open)),
+    checks: one.checks.map((open, index) =>
+      hiding[index] ? { ...open, fail: true, isMasked: true } : open,
+    ),
   });
   const absent = whatIsAbsent(plan, first, ending, command);
   const printed = printedBy(plan, withHidden(withoutAbsent(plan, first, ending, absent)), ending);
   const { said } = printed;
   const killed = killedIn(plan, first, command, ending.lines);
   if (killed !== undefined) printed.killed.add(killed);
-  const text = ending.lines.join('\n');
-  if (hiding.includes(true) && (hasFailures(text) || saysItBroke(text)))
-    for (const [index, isHiding] of hiding.entries()) if (isHiding) printed.broken.add(index);
+  for (const [index, isHiding] of hiding.entries()) {
+    if (!isHiding) continue;
+    const isMake = checks[index]?.runner === 'make';
+    const text = (isMake ? belowFailedMake(ending.lines) : ending.lines).join('\n');
+    if (hasFailures(text) || saysItBroke(text)) printed.broken.add(index);
+  }
   for (const [index, line] of absent.checks) said.set(index, { end: 'bad', line });
   if (absent.checks.size === 0 && absent.others.size > 0) {
     // `sh: esbuild: command not found` is said by the shell of a script. Of one such step it is that.
@@ -700,11 +705,13 @@ function byItsResult(
   // until it passed, the last one counts.
   const isOtherRound = check.again === true && !open.untilPassed && isFailed;
   if (!open.pass || isOtherRound || printed.said.get(index)?.end === 'bad')
-    // Tests that passed did so whatever failed beside them. A build that printed it is done, or a
-    // linter that found no errors, is no more than the check, and that failed.
-    return summary.counts?.passed
-      ? { ...row('partial', 'exit-summary-mismatch'), broke: 'check' }
-      : row('fail', 'exit-summary-mismatch');
+    if (summary.counts?.passed)
+      // Tests that passed did so whatever failed beside them. A build that printed it is done, or a
+      // linter that found no errors, is no more than the check, and that failed.
+      return { ...row('partial', 'exit-summary-mismatch'), broke: 'check' };
+    // Of a script it was another program that failed, and it does not take the name of this one.
+    else if (!isDirect(check)) return { end: 'fail', caveats: [] };
+    else return row('fail', 'exit-summary-mismatch');
   if (!open.fail) return row('pass');
   // Only the end tells what the warnings beside its passed tests mean.
   if (summary.outcome === 'unknown') return row('unknown', 'exit-hidden', ...hiddenBy(open.why));

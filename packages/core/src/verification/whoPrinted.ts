@@ -409,7 +409,7 @@ export const ALWAYS_SAYS =
   /^(?:vitest|jest|pytest|unittest|playwright|node-test|cargo|go|mocha|rspec|phpunit|xcodebuild|dotnet|mix|swift|maven)$/;
 /** Of these a run ends with one result, however many packages or files it looks at. */
 export const SAYS_ONCE =
-  /^(?:vitest|jest|pytest|unittest|playwright|node-test|mocha|rspec|phpunit)$/;
+  /^(?:vitest|jest|pytest|unittest|playwright|node-test|mocha|rspec|phpunit|eslint|biome|ruff|mypy|pyright)$/;
 /** They say it on the stream for complaints, so `> /dev/null` does not hide it. */
 export const SAYS_BESIDE = /^(?:jest|unittest)$/;
 /** Nothing of how a run ended comes on that stream, so `2> /dev/null` hides nothing. */
@@ -610,6 +610,13 @@ function mayTakeLong(form: string): boolean {
   return most > 16 || /\)[*+{]/.test(bare);
 }
 
+const OF_A_STEP: readonly RegExp[] = [
+  // How a shell complains of a line of a script: `ci.sh: line 2: 96906 Killed: 9  npx tsc`. It says
+  // so of a server too that the script stopped itself.
+  /^\S+: line \d+: +(?!\d+ (?:Terminated|Hangup))/,
+  // What `npx tsc` finds where TypeScript is not installed.
+  /^\s*This is not the tsc command you are looking for/,
+];
 /** How a runner, its package manager or its shell says that it ended before it had a result. */
 const BREAKS: readonly RegExp[] = [
   /^\s*(?:[\w./()[\]-]+: ){0,2}(?:error|fatal|panic|traceback|usage|abort(?:ed)?|abort trap|killed|segmentation fault|bus error|[\w.]*(?:error|exception))\b/i,
@@ -618,6 +625,7 @@ const BREAKS: readonly RegExp[] = [
   // What ESLint says when it could not begin.
   /^Oops! Something went wrong! :\($/,
   /\bnpm (?:ERR!|error)|ELIFECYCLE|\bexited with (?:code|status)\b|\bexit code:? [1-9]/,
+  ...OF_A_STEP,
   // Node begins so where nobody caught an error.
   /^(?:file:\/\/|node:|\/)\S*:\d+$/,
 ];
@@ -642,6 +650,13 @@ const PASSED_BY_NAME = /^\s*(?:[✔✓√○↓•]|ok\b)/;
 /** Whether a line holds the words of a failure, and is not the name of a test that passed. */
 export const hasFailures = (text: string): boolean =>
   text.split('\n').some((line) => FAILS.test(line) && !PASSED_BY_NAME.test(line));
+
+/**
+ * Whether a step of a script failed, by the words of a runner or of the shell. A test prints errors as
+ * well, so those of other programs say nothing here.
+ */
+export const aStepBroke = (text: string): boolean =>
+  hasFailures(text) || text.split('\n').some((line) => OF_A_STEP.some((form) => form.test(line)));
 
 /** What may stand below the last result of a script in which nothing failed. */
 const CLOSES: readonly RegExp[] = [

@@ -580,7 +580,7 @@ const parsers: Record<string, Parser> = {
   },
   ruff: (t) => {
     // `Found 3 errors (2 fixed, 1 remaining).`
-    const found = lastMatch(/^Found (\d+) errors?(?: \(\d+ fixed, (\d+) remaining\))?\./m, t);
+    const found = lastMatch(/^Found (\d+) errors?(?: \(\d+ fixed, (\d+) remaining\))?\.\s*$/m, t);
     if (found) {
       const failed = Number(found[2] ?? found[1]);
       const outcome = failed > 0 ? 'fail' : 'pass';
@@ -656,6 +656,7 @@ const ALIASES: Record<string, string[]> = {
     'tsc',
     'eslint',
     'biome',
+    'ruff',
     'pytest',
     'unittest',
     'astro',
@@ -665,7 +666,7 @@ const ALIASES: Record<string, string[]> = {
   'cargo-build': ['cargo'],
   'go-build': ['go'],
   'swift-build': ['swift'],
-  make: 'vitest jest pytest cargo go unittest mocha node-test playwright tsc mypy pyright eslint biome ruff'.split(
+  make: 'vitest jest pytest cargo go unittest mocha node-test playwright tsc mypy pyright eslint ruff biome'.split(
     ' ',
   ),
   // Go last: its lines begin with a word that others print too.
@@ -795,10 +796,33 @@ function firstOf(runner: string, text: string, method?: string): RunnerSummary |
         ];
   for (const alias of ordered) {
     const r = parsers[alias]?.(text);
-    if (r) return r;
+    if (r && !isOfTheOther(r, text)) return r;
   }
   return undefined;
 }
+
+/**
+ * `Found 1 error.` is the end of Biome and of Ruff. That one names its rules and what it can repair,
+ * and this one says above it how many files it checked.
+ */
+const isOfTheOther = ({ rule }: RunnerSummary, text: string): boolean =>
+  rule === 'biome.errors'
+    ? /^\S+\.pyi?:\d+:\d+: [A-Z]+\d+ |^ *--> \S+\.pyi?:\d+|^\[\*\] \d+ fixable /m.test(text)
+    : rule === 'ruff.found' && /^Checked \d+ files? in /m.test(text);
+
+/**
+ * The failures of other runners that a script started beside this one. `npm run check` may lint and
+ * test, and only one of the two results is read as its own.
+ */
+export const failuresBeside = (
+  { runner: read }: RunnerSummary,
+  runner: string,
+  text: string,
+): RunnerSummary[] =>
+  (ALIASES[runner] ?? [])
+    .filter((name) => name !== read && SUMMARY_END[name])
+    .flatMap((name) => summariesOf(name, text, RUNNER_METHOD[name]))
+    .filter((one) => one.outcome === 'fail' && isClosing(one) && !isOfTheOther(one, text));
 
 /**
  * Where the summary of one run ends, for runners that print one per run. A command that starts two
@@ -821,6 +845,7 @@ const SUMMARY_END: Readonly<Record<string, RegExp>> = {
     /^(?:ℹ|#) fail \d+[ \t]*$(?:\r?\n(?:ℹ|#) (?:cancelled|skipped|todo|duration_ms) .*$)*/gm,
   mocha: /^\s*\d+ passing(?: \(.*\))?[ \t]*$(?:\n\s*\d+ (?:pending|failing)[ \t]*$)*/gm,
   mypy: /^(?:Found \d+ errors? in \d+ files?\b|Success: no issues found in \d+ source files?).*$/gm,
+  ruff: /^(?:Found \d+ errors?(?: \(.*\))?\.|All checks passed!)[ \t]*$/gm,
   tsc: new RegExp(TSC_END.source, 'gm'),
   biome: new RegExp(BIOME_END.source, 'gm'),
   eslint: /✖ \d+ problems? \(\d+ errors?, \d+ warnings?\)/g,

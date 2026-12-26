@@ -78,6 +78,8 @@ export interface Open {
   code?: number | undefined;
   /** It runs again only until it passes. So its last run is its result, and it failed only if none passed. */
   untilPassed?: true;
+  /** A script that ended well whatever became of its checks. With `fail` one of them may have failed. */
+  isMasked?: true;
   /** Between which of the recorded lines it ran, or the step that shows what it printed. */
   at: Places;
   /** When its last run began, on the clock of the walk. */

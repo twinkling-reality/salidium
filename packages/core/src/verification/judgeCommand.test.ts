@@ -156,6 +156,16 @@ const DOTNET = 'Passed!  - Failed:     0, Passed:     9, Skipped:     0, Total: 
 const NO_SCRIPT = lines('npm error Missing script: "test"', 'npm error', 'npm error   npm run');
 const NO_TESTS = '\n RUN  v3.2.4 /repo/shop\n\nNo test files found, exiting with code 1\n';
 
+const PLAYWRIGHT_BAD = lines(
+  '  4 failed',
+  '    [chromium] › pay.spec.ts:3:1 › pays',
+  '  31 passed (3.1s)',
+);
+const PYTEST = '38 passed in 0.12s';
+const PYTEST_BAD = lines('FAILED tests/test_pay.py::test_a', '2 failed, 17 passed in 0.12s');
+const RUFF = lines('src/pay.py:3:8: F401 [*] `os` imported but unused', 'Found 1 error.');
+const [LINT_BROKE, TEST_BROKE] = ['make: *** [lint] Error 1', 'make: *** [test] Error 1'];
+
 type Row = readonly [command: string, end: number | undefined, record: Recorded, ...says: string[]];
 
 /** The rules of the plan, with the letters that they have there. */
@@ -506,7 +516,7 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       'npm run build',
       1,
       { output: `${script('vite build && node after.js', 'build')}✓ built in 1.20s` },
-      'npm run build: fail (exit-summary-mismatch)',
+      'npm run build: fail',
     ],
     [
       'npx vite build',
@@ -514,7 +524,7 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       { output: '✓ built in 1.20s' },
       'vite build: fail (exit-summary-mismatch)',
     ],
-    ['make lint', 1, { output: 'All checks passed!' }, 'make lint: fail (exit-summary-mismatch)'],
+    ['make lint', 1, { output: 'All checks passed!' }, 'make lint: fail'],
     [
       'npx eslint .',
       1,
@@ -3871,6 +3881,159 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       1,
       { output: vitest(88) + vitest(80, 8) },
       'vitest run: fail 80/8',
+    ],
+  ],
+  [
+    'a script that started several runners failed where one of them did',
+    [
+      'npm run test:all',
+      1,
+      { output: lines(vitest(24), PLAYWRIGHT_BAD) },
+      'npm run test:all: fail 31/4',
+    ],
+    [
+      'pnpm -r test',
+      1,
+      {
+        output: lines(
+          ...['packages/a test$ jest', 'packages/a test: Tests:       12 passed, 12 total'],
+          ...['packages/b test$ node --test', 'packages/b test: ℹ pass 5'],
+          'packages/b test: ℹ fail 4',
+        ),
+      },
+      'pnpm -r test: fail 5/4',
+    ],
+    ['make -k check', 2, { output: lines(RUFF, LINT_BROKE, PYTEST) }, 'make -k check: fail 0/1'],
+    // It ended well, so a test printed the words, or the script goes on behind it on purpose.
+    [
+      'npm run test:all',
+      0,
+      { output: lines(PYTEST_BAD, vitest(24)) },
+      'npm run test:all: pass 24/0',
+    ],
+    [
+      'sh scripts/test-all.sh',
+      0,
+      { output: lines(PYTEST_BAD, vitest(24)) },
+      'sh scripts/test-all.sh: unknown (script-goes-on) 24/0',
+    ],
+    ...[
+      'src/a.ts(3,7): error TS2322: Type',
+      'scripts/ci.sh: line 2: 96906 Killed: 9               npx tsc --noEmit',
+      '                This is not the tsc command you are looking for                ',
+    ].map(
+      (line): Row => [
+        'bash scripts/ci.sh',
+        0,
+        { output: lines(line, vitest(24), 'done') },
+        'bash scripts/ci.sh: unknown (script-goes-on) 24/0',
+      ],
+    ),
+    // A server that it stopped itself.
+    [
+      'bash scripts/ci.sh',
+      0,
+      {
+        output: lines(vitest(24), 'scripts/ci.sh: line 9: 906 Terminated: 15          node a.mjs'),
+      },
+      'bash scripts/ci.sh: pass 24/0',
+    ],
+    [
+      'npm run verify',
+      0,
+      {
+        output: lines(
+          script('tsc --noEmit; eslint .; vitest run', 'verify'),
+          '/bin/sh: line 1: 96906 Killed: 9               tsc --noEmit',
+          vitest(38),
+        ),
+      },
+      'npm run verify: unknown (exit-hidden) 38/0',
+    ],
+    // The lines with its text are cut away.
+    [
+      'npm run verify 2>&1 | tail -12',
+      0,
+      { output: lines('src/a.ts(3,7): error TS2322: Type', vitest(38)) },
+      'npm run verify: unknown (script-goes-on) 38/0',
+    ],
+    [
+      'npm run verify 2>&1 | tail -12',
+      0,
+      { output: lines(script('vitest run', 'verify'), '1 failed payment', vitest(38)) },
+      'npm run verify: pass (exit-hidden) 38/0',
+    ],
+    // What another check of the command starts is of that one.
+    [
+      'npm test && npx eslint .',
+      1,
+      { output: lines(script('vitest run'), vitest(24), '✖ 1 problem (1 error, 0 warnings)') },
+      'npm test: pass 24/0',
+      'eslint .: fail 0/1',
+    ],
+  ],
+  [
+    'a script does not take the name of a runner that passed in it',
+    [
+      'make check 2>&1 | tail -5',
+      0,
+      {
+        output: lines(
+          ...['ruff check .', 'All checks passed!', 'mypy src'],
+          "mypy: can't read file 'src/no.py': No such file or directory",
+          'make: *** [types] Error 2',
+        ),
+      },
+      'make check: fail',
+    ],
+  ],
+  [
+    'make -k says at its end that something failed',
+    ...["`check'", "'check'"].map(
+      (target): Row => [
+        'make -k check 2>&1 | tail -3',
+        0,
+        { output: lines(PYTEST, `make: Target ${target} not remade because of errors.`) },
+        'make -k check: partial (exit-summary-mismatch) 38/0 broke by check',
+      ],
+    ),
+    [
+      'make -k check 2>&1 | tail -3; make -k docs',
+      0,
+      { output: lines(PYTEST, "make: Target 'check' not remade because of errors.", 'done') },
+      'make -k check: partial (exit-summary-mismatch) 38/0 broke by check',
+    ],
+  ],
+  [
+    'make ends with its stars, so a later run of it is none that failed',
+    [
+      'make test || make test',
+      0,
+      { output: lines(PYTEST_BAD, TEST_BROKE, PYTEST) },
+      'make test: fail 17/2',
+      'make test: pass 38/0',
+    ],
+    ...['until make test; do sleep 0; done', 'for i in 1 2 3; do make test && break; done'].map(
+      (command): Row => [
+        command,
+        0,
+        { output: lines(PYTEST_BAD, TEST_BROKE, PYTEST) },
+        'make test: pass 38/0',
+      ],
+    ),
+    [
+      'make check || ruff check . --fix',
+      0,
+      { output: lines(RUFF, LINT_BROKE, 'All checks passed!') },
+      'make check: fail (failure-printed)',
+      'ruff check . --fix: pass',
+    ],
+    [
+      'ruff check . || make check',
+      0,
+      { output: lines(RUFF, 'All checks passed!') },
+      'ruff check .: fail 0/1',
+      'make check: unknown (exit-hidden)',
     ],
   ],
 ];

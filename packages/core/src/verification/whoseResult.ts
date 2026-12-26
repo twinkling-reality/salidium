@@ -3,6 +3,7 @@ import type { Conclusion, Ending, Open } from './concludeChecks.ts';
 import {
   addSummaries,
   endsOfResults,
+  failuresBeside,
   isClosing,
   isOfOneRun,
   RUNNER_METHOD,
@@ -168,6 +169,7 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
     alike: known.filter((index) => one.runs(checks[index] as PlannedCheck)),
   })).filter(({ alike }) => alike.length > 1);
   const isOfCompiler = (one: RunnerSummary) => compilers.some(({ rules }) => rules.test(one.rule));
+  const starts = (index: number) => isDirect(checks[index] as PlannedCheck);
   // A script of the shell, of a package manager or of make often runs the tests itself. A file of
   // code that is named after a check has its own work.
   const pieces = new Map<number, Piece>();
@@ -200,6 +202,8 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
     });
   for (const alike of families) {
     const isScripts = alike === scripts;
+    const isAlike = new Set(alike);
+    const isDirectGroup = alike.every(starts);
     for (const { span, group } of apart(alike, spanOf)) {
       group.sort((a, b) => orderOf(a) - orderOf(b));
       const [first, last] = span;
@@ -223,6 +227,11 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
           (index) => scripts.includes(index) && !cutsAway(runner, checks[index]?.through),
         );
       const places = group.map(orderOf);
+      const others = near.filter((index) => !isAlike.has(index));
+      /** Scripts of another kind that ran here. They may run this kind of check as well. */
+      const besideThem = others.filter((index) => !starts(index));
+      /** The runners that a check of another kind starts itself. */
+      const started = new Set(others.filter(starts).map((index) => checks[index]?.runner));
       const isLoop = group.some((index) => checks[index]?.again);
       const [before, sharedBefore] = [out.results.size, out.shared.length];
       const ownLines = readPiece(out, plan, can, group, part.join('\n'), ending, {
@@ -236,6 +245,8 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
             ],
             isLoop,
           ),
+        scriptsStand: whereOthersStand(places, besideThem.map(orderOf), isLoop),
+        isOfAnother: (one) => others.some((index) => mayPrint(checks[index], one)),
         hasText: tellers.some(isText),
         hasRecord: tellers.some(({ tells }) => tells === 'record'),
         onlyCode: tellers.every(({ tells }) => tells === 'text'),
@@ -244,7 +255,7 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
           : {
               mayRunTests: (runner) =>
                 mayRunTests(runner).some((index) => !CODE_FILE.test(checks[index]?.check ?? '')),
-              not: isOfCompiler,
+              not: (one) => isOfCompiler(one) || (!isDirectGroup && started.has(one.runner)),
             }),
         ...(tellers.length === 0 && !isScripts ? { scripts: mayRunTests('') } : {}),
         beside: (own) => {
@@ -555,6 +566,8 @@ const sayBad = (out: Printed, index: number) =>
 /** What make says when something in it failed, and a shell when there is no make. */
 const MAKE_BROKE =
   /\bg?make(?:\[\d+\]|')?: (?:\*\*\* |(?:command )?not found|No such file)|not found: g?make$|^xcrun: error: /;
+/** What `make -k` says at its end of a target that it could not make because another one failed. */
+const NOT_MADE = /^g?make: Target [`'"]([^'"]+)['"] not remade because of errors\.$/;
 /** What bash says of a make that was killed: that one says nothing itself. */
 const MAKE_KILLED =
   /: line \d+: +\d+ (?:Killed|Terminated|[A-Z]\w+ (?:trap|fault|error))\b.*\sg?make\b/;
@@ -584,6 +597,12 @@ function sayByMake(
     return target ? [{ target, isLast: isLast !== undefined, isKilled }] : [];
   });
   const possible = made.filter((index) => can[index]?.fail);
+  for (const line of lines) {
+    const target = NOT_MADE.exec(line)?.[1] ?? '';
+    const named = possible.filter((index) => wordsOf(index).includes(target));
+    const [only, more] = target && named.length === 0 ? possible : named;
+    if (only !== undefined && more === undefined) sayBad(out, only);
+  }
   const [first, another] = failures.filter(({ isLast }) => isLast);
   const [named, alike] = possible.filter((index) => wordsOf(index).includes(first?.target ?? ''));
   const isTold = named !== undefined && alike === undefined && another === undefined;
@@ -642,6 +661,10 @@ interface Around {
   isAlone: boolean;
   /** Where other steps stand that may have printed a result there, or one of this runner. */
   others: (runner?: string) => Others | undefined;
+  /** Where scripts of another kind stand. Such a one may have run a check of this kind as well. */
+  scriptsStand: Others | undefined;
+  /** Whether a check of another kind, which ran there too, may have printed this. */
+  isOfAnother: (one: RunnerSummary) => boolean;
   /** One of them shows a text that was written before. */
   hasText: boolean;
   /** One of them may show what a run printed. */
@@ -710,10 +733,15 @@ function readPiece(
       if (near.some((one) => one.outcome === 'fail' && !mayBeIts(one) && !not?.(one)))
         for (const one of all) if (can[one]?.pass && can[one]?.fail) out.worded.add(one);
       if (found[0]) byRunner.set(found[0].runner, found);
+      const [read] = near;
+      const hasMore = read && !isDirect(checks[index] as PlannedCheck);
+      for (const one of hasMore ? failuresBeside(read, runner, part) : [])
+        if (mayBeIts(one) && !around.isOfAnother(one))
+          byRunner.set(one.runner, [...(byRunner.get(one.runner) ?? []), one]);
     }
     return byRunner;
   };
-  const byRunner = summariesIn(text);
+  const byRunner = ofScript(summariesIn(text), all, can);
   let summaries = [...byRunner.values()].flat();
   const beside = around.beside(all);
   // A later part of a script is another run as well.
@@ -747,7 +775,8 @@ function readPiece(
   // It prints one, at its end. Those above were printed by a test of it that runs the runner.
   const isOneRun =
     group.length === 1 && !checks[only]?.again && isDirect(checks[only] as PlannedCheck);
-  if (isOneRun && !others && SAYS_ONCE.test(runner)) summaries = summaries.slice(-1);
+  if (isOneRun && !others && SAYS_ONCE.test(runner))
+    summaries = around.scriptsStand === 'after' ? summaries.slice(0, 1) : summaries.slice(-1);
   /**
    * Whether nothing is missing of what these checks printed. What stands last in the output does so
    * below a cut as well, but a script may have printed more than its last result.
@@ -788,17 +817,21 @@ function readPiece(
   const isRestGood =
     scripts.length > 0 && restEndsWell(behindLast(text, hasResult), !isLast(group));
   const last = summaries.at(-1)?.runner ?? '';
+  const hasFailure = scripts.length > 0 && hasFailures(text);
+  // Make says at its end when something in it failed. Another script may go on behind that, and where
+  // its first lines are missing nobody knows whether it does.
+  const mayGoOn = (name: string) =>
+    hasFailure && !/^g?make\b/.test(name) && !scriptTextOf(name, ending.lines)?.texts.length;
   const unseen = new Set(
-    [...new Set(scripts.map(({ check }) => check))].filter((name) =>
-      goesOnUnseen(name, last, ending.lines, !isLast(group)),
+    [...new Set(scripts.map(({ check }) => check))].filter(
+      (name) => goesOnUnseen(name, last, ending.lines, !isLast(group)) || mayGoOn(name),
     ),
   );
-  for (const { index, check, again, script } of scripts) {
-    // What a script file holds is not printed. Of the rounds before the last one nobody knows where
-    // they end.
+  // What a script file holds is not printed. Of the rounds before the last one nobody knows where
+  // they end.
+  for (const { index, check, again, script } of scripts)
     if (!isRestGood || script || unseen.has(check) || (again && saysItBroke(text)))
       out.goesOn.add(index);
-  }
 
   // A round that broke before it had a result left none, or only words that nobody knows.
   const hasEachRound = group.every((index) => {
@@ -835,7 +868,8 @@ function readPiece(
           )
         );
       }));
-  const resultsAbove = (part: string) => [...summariesIn(part).values()].flat().length - above;
+  const resultsAbove = (part: string) =>
+    [...summariesIn(part)].flatMap(([name, its]) => (byRunner.has(name) ? its : [])).length - above;
   const shownLines = text.split('\n');
   // That stands above the result to which it belongs.
   const isStopped = (line = '') => brokeAbove(runner, line);
@@ -902,6 +936,19 @@ function readPiece(
     if (index !== undefined && can[index]?.fail) out.said.set(index, { end: 'bad' });
   }
   return ownLines;
+}
+
+/**
+ * What counts of the results of a script that started several runners. Where one of them failed, the
+ * others say nothing about the script. But where it ended well, that was no failure of it, or a test
+ * printed the words.
+ */
+function ofScript(byRunner: ByRunner, all: readonly number[], can: readonly Open[]): ByRunner {
+  if (byRunner.size < 2 || all.length > 1) return byRunner;
+  const failed = [...byRunner].filter(([, its]) => its.some(({ outcome }) => outcome === 'fail'));
+  const { fail, isMasked } = can[all[0] ?? -1] ?? {};
+  const [one] = fail && !isMasked && failed.length > 0 ? failed : byRunner;
+  return new Map(one ? [one] : []);
 }
 
 /** From below the result of the check before down to its own. */

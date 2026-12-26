@@ -3,7 +3,7 @@ import { concludeChecks } from './concludeChecks.ts';
 import { summariesOf } from './parseRunnerOutput.ts';
 import { planCommand } from './planCommand.ts';
 import { stepsIn } from './recordedLines.ts';
-import { hasFailures, saysHowItEnds } from './whoPrinted.ts';
+import { aStepBroke, hasFailures, saysHowItEnds } from './whoPrinted.ts';
 
 /*
  * What npm and pnpm print before a script: its name, and below it its text.
@@ -128,19 +128,27 @@ export const onlySays = (text: string): boolean => ONLY_SAYS.test(text);
 /** No target of make has a longer line, or more of them, that are worth a look. */
 const [MAX_RECIPE, MAX_RECIPES] = [500, 50];
 
+/** With this line make ends, and what stands above it is told by that. */
+const MAKE_ENDED = /^g?make: \*\*\* /;
+/** The lines that may be of a run of make that ended well. */
+export const belowFailedMake = (lines: readonly string[]): readonly string[] =>
+  lines.slice(lines.findLastIndex((line) => MAKE_ENDED.test(line)) + 1);
+
 /**
  * Whether a script, or a target of make, may have ended well although one of its checks failed. Make
- * prints each line of a target before it runs it, unless it is told not to.
+ * prints each line of a target before it runs it, unless it is told not to. What a script file does
+ * behind such a check nobody knows.
  */
 export function hidesItsEnd(
-  { check, runner, place }: PlannedCheck,
+  { check, runner, place, script }: PlannedCheck,
   command: string,
   folder: string | undefined,
   lines: readonly string[],
 ): boolean {
+  if (script) return aStepBroke(lines.join('\n'));
   if (runner === 'make')
     return (
-      hasFailures(lines.join('\n')) ||
+      hasFailures(belowFailedMake(lines).join('\n')) ||
       lines
         .filter((line) => line.length < MAX_RECIPE && HIDES.test(line))
         .slice(0, MAX_RECIPES)
