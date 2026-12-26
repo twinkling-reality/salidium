@@ -491,13 +491,15 @@ function byItsResult(
   if (index === missing) return row('unknown', 'not-started');
   // Some runners end with an error where there is no test, and say so. Another error is a failure.
   if (summary.stopped === 'port-in-use') return row('unknown', 'not-started', 'port-in-use');
-  if (ranNothing(summary))
+  const cut = cutOff(known, open);
+  if (ranNothing(summary)) {
+    if (cut) return row('unknown', cut);
     return open.pass || summary.stopped ? row('unknown', 'no-tests-ran') : row('fail');
+  }
   const isOpen = summary.byWords && open.pass && open.fail;
   if (isOpen) return row('unknown', 'exit-hidden', ...hiddenBy(open.why));
   if (summary.outcome === 'fail')
     return first.checks[index]?.fail === false ? row('fail', 'exit-masked') : row('fail');
-  const cut = cutOff(known, open);
   if (cut) return row('unknown', cut);
   // In a loop the rounds that printed a pass are not the one that failed. Where it only ran again
   // until it passed, the last one counts.
@@ -548,6 +550,7 @@ function byTheEnd(
   if (!pass && !fail) return undefined;
   if (pass && !fail && !skip) {
     // Where a part is missing, a failure that nobody can place is a doubt about a good end.
+    if (likely && ranNothing(likely)) return row('unknown', 'no-tests-ran');
     const isDoubted = !ending.complete && (likely ?? group)?.outcome === 'fail';
     return isDoubted ? row('unknown', 'failure-shared') : row('pass');
   }

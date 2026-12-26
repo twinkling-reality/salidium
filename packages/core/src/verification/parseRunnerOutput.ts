@@ -158,6 +158,8 @@ const parsers: Record<string, Parser> = {
         counts.skipped = (counts.skipped ?? 0) + n;
     }
     counts.total = (counts.passed ?? 0) + (counts.failed ?? 0) + (counts.skipped ?? 0);
+    // `no tests ran in 0.00s`, or a warning alone. It ends with an error then.
+    if (counts.total === 0) return nothing('pytest', true);
     return { runner: 'pytest', outcome: outcomeFromCounts(counts), counts, rule: 'pytest.summary' };
   },
   unittest: (t) => {
@@ -554,6 +556,7 @@ const parsers: Record<string, Parser> = {
       const outcome = failed > 0 ? 'fail' : 'pass';
       return { runner: 'ruff', outcome, counts: { failed }, rule: 'ruff.found' };
     }
+    if (/^warning: No Python files found\b/m.test(t)) return nothing('ruff');
     if (/^\d+ files? would be reformatted\b/m.test(t))
       return { runner: 'ruff', outcome: 'fail', rule: 'ruff.format' };
     return /^All checks passed!|^\d+ files? already formatted\s*$/m.test(t)

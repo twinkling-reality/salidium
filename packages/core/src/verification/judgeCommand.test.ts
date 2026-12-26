@@ -2463,6 +2463,55 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ],
   ],
   [
+    'a run that had nothing to check is no failure and no pass',
+    [
+      'pytest',
+      5,
+      { output: lines('collected 0 items', '', '=========== no tests ran in 0.00s ===========') },
+      'pytest: unknown (no-tests-ran)',
+    ],
+    // One that was ended from outside is told so, whatever it printed.
+    [
+      'go test ./...',
+      137,
+      { output: '?   \tshop/end\t[no test files]' },
+      'go test ./...: unknown (interrupted)',
+    ],
+    [
+      'npm test && cat a.txt',
+      0,
+      { output: lines(script('vitest run'), '      Tests  1 skipped (1)', 'hello') },
+      'npm test: unknown (no-tests-ran) 0/0',
+    ],
+    [
+      'ruff check . --fix; git diff --stat',
+      0,
+      {
+        output: lines(
+          'warning: No Python files found under the given path(s)',
+          'All checks passed!',
+        ),
+      },
+      'ruff check . --fix: unknown (no-tests-ran)',
+    ],
+  ],
+  [
+    'the sum of Biome is not that of tsc',
+    [
+      'npx biome check src && npx tsc --noEmit',
+      1,
+      { output: lines('Checked 1 file in 5ms. No fixes applied.', 'Found 2 errors.') },
+      'biome check src: fail 0/2',
+    ],
+    [
+      'npm run lint 2>&1 | tail -5; npm run typecheck 2>&1 | tail -5',
+      0,
+      { output: 'Found 1 error in src/a.ts:1' },
+      'npm run lint: unknown (exit-hidden)',
+      'npm run typecheck: fail 0/1',
+    ],
+  ],
+  [
     'no end was seen',
     ['npx vitest run', undefined, { running: true }, 'vitest run: unknown (still-running)'],
     ['npx vitest run', undefined, { background: true }, 'vitest run: unknown (background)'],
