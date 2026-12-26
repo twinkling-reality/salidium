@@ -865,7 +865,7 @@ export class CodexRolloutParser implements RecordParser {
    * go on. A script that had let go has no other end than this.
    */
   private stopped(
-    callId: string,
+    ended: string,
     { toolName, input, polls, asks }: RememberedCall,
     said: string,
     base: BaseFn,
@@ -875,13 +875,13 @@ export class CodexRolloutParser implements RecordParser {
     if (key) this.scripts.delete(key);
     const waits = polls || toolName === 'wait' || toolName === 'write_stdin';
     if (!script && (waits || asks || input.kind === 'plan')) return [];
-    const of = script?.callId ?? callId;
-    this.openCells.delete(of);
+    const callId = script?.callId ?? ended;
+    this.openCells.delete(callId);
     return [
       {
-        ...base(makeEventId(this.ctx.sessionId, 'tool', of, 'failed')),
+        ...base(makeEventId(this.ctx.sessionId, 'tool', callId, 'failed')),
         kind: 'tool.failed',
-        callId: of,
+        callId,
         toolName: script ? 'exec' : toolName,
         errorExcerpt: said.trim(),
         cause: 'interrupted',
