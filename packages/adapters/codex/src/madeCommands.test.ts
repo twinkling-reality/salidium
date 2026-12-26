@@ -411,7 +411,7 @@ describe('the commands that a script makes', () => {
     // Behind the quote in a pattern, the end of this line looks like a comment.
     ['text(s.replace(/"/g, "//")); tools.exec_command({cmd: "a"})', ['a']],
   ])('%s', (script, commands) => {
-    expect(madeCommands(script)).toEqual(commands);
+    expect(madeCommands(script).map((made) => made?.command)).toEqual(commands);
   });
 
   // Each of them would otherwise be read as `cat a.txt`.

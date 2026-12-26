@@ -34,6 +34,7 @@ import {
 import {
   cdTo,
   commandsOfCell,
+  type MadeCommand,
   madeCommands,
   tellingFolderIn,
   touchSensitive,
@@ -120,6 +121,8 @@ interface OpenCell {
   /** The commands its script names, and the exit codes that Codex recorded for each. */
   commands: string[];
   exits: Map<string, number[]>;
+  /** Commands that ended since then and that no open script writes out. It may have put one together. */
+  others: string[];
 }
 
 /** A call that the person stopped. Codex lets its process go on, and tells its end in an item. */
@@ -133,10 +136,10 @@ interface StoppedCall {
  * The first command of a script that has no end yet. It was called for sure, and any later one only
  * perhaps. Nothing where a patch or a command that nobody can tell stands before it.
  */
-function firstOpen({ script, exits }: OpenCell): string | undefined {
-  const ended = [...exits].flatMap(([command, codes]) => codes.map(() => command));
-  return madeCommands(script).find((command = '') => {
-    const at = ended.indexOf(command);
+function firstOpen({ script, exits, others }: OpenCell): MadeCommand | undefined {
+  const ended = [...exits].flatMap(([command, codes]) => codes.map(() => command)).concat(others);
+  return madeCommands(script).find((made) => {
+    const at = made ? ended.indexOf(made.command) : -1;
     if (at >= 0) ended.splice(at, 1);
     return at < 0;
   });
@@ -935,15 +938,15 @@ export class CodexRolloutParser implements RecordParser {
     if (!script && (waits || asks || input.kind === 'plan')) return [];
     const callId = script?.callId ?? ended;
     const cell = this.openCells.get(callId);
-    const command = cell && firstOpen(cell);
+    const open = cell && firstOpen(cell);
     this.openCells.delete(callId);
-    if (command)
+    if (open)
       this.stoppedCalls.push({
         callId,
-        inScript: { command, from: cell.at, until: base('').ts },
+        inScript: { command: open.command, from: cell.at, until: base('').ts },
       });
     else if (input.kind === 'command') this.stoppedCalls.push({ callId });
-    const called: CanonicalEvent[] = command
+    const called: CanonicalEvent[] = open
       ? [
           {
             ...base(makeEventId(this.ctx.sessionId, 'tool', callId, 'call', 'stopped')),
@@ -951,8 +954,8 @@ export class CodexRolloutParser implements RecordParser {
             kind: 'tool.called',
             callId,
             toolName: 'exec',
-            input: { kind: 'command', command },
-            title: `Run: ${excerpt(command.split('\n')[0] ?? '', 120, 0).text}`,
+            input: { kind: 'command', command: open.told, cwd: this.wholeFolder(open.folder) },
+            title: `Run: ${excerpt(open.told.split('\n')[0] ?? '', 120, 0).text}`,
           },
         ]
       : [];
@@ -1125,6 +1128,10 @@ export class CodexRolloutParser implements RecordParser {
         if (stopped) return this.endedAfterStop(stopped, item, p, code, base);
         const left = [...this.pending.entries()].find(([, { callId }]) => callId === id);
         const cell = this.commandExecution(item, code);
+        const command = shellCommand(item.command);
+        if (!cell && command && code !== undefined && id?.startsWith('exec-'))
+          for (const open of this.openCells.values())
+            if (open.at <= started) open.others.push(command);
         if (left) return this.endedByItself(...left, item, base);
         return this.nestedCommand(item, p, code, cell, base);
       }
@@ -1305,7 +1312,10 @@ export class CodexRolloutParser implements RecordParser {
   }
 
   private openCell(callId: string, script: string, commands: string[], base: BaseFn): void {
-    this.openCells.set(callId, { at: base('').ts, script, commands, exits: new Map() });
+    this.openCells.set(callId, {
+      ...{ at: base('').ts, script, commands },
+      ...{ exits: new Map(), others: [] },
+    });
   }
 
   /** Judges what a script may print of a sensitive file, and remembers what a later one can fetch. */

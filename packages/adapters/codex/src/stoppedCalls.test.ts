@@ -232,6 +232,51 @@ describe('a script that was stopped', () => {
     expect(steps(`${run('ls')} ${run('ls')}`, first)).toEqual([`ls | ${EITHER}`, 'ls']);
   });
 
+  const there = (cmd: string, folder = '"/Users/me/.aws"') =>
+    `await tools.exec_command({cmd: ${JSON.stringify(cmd)}, workdir: ${folder}});`;
+
+  it.each([
+    ['cat config'],
+    ['grep -n region config # all'],
+    ['echo "region = b" > config'],
+    ['ls'],
+  ])('is told so also behind a command in the folder of a sensitive file: %s', (cmd) => {
+    const first = ended('exec-1', cmd, 0, 'x');
+    const [, one] = steps(`${there(cmd)} ${run('npm test')}`, first);
+    expect(steps(`${there(cmd)} ${run('npm test')}`, first)).toEqual([`npm test | ${EITHER}`, one]);
+    // Nobody can tell the folder of this one, but one of the script says that it can be a sensitive file.
+    const perhaps = `const d = pick("/Users/me/.aws"); ${there(cmd, 'd')} ${run('npm test')}`;
+    expect(steps(perhaps, first)).toEqual([`npm test | ${EITHER}`, one]);
+  });
+
+  it('is told so also behind a command that the script puts together', () => {
+    const script = `const f = "a.txt"; await tools.exec_command({cmd: "cat " + f}); ${run('ls')}`;
+    const first = ended('exec-1', 'cat a.txt', 0, 'x');
+    expect(steps(script, first)).toEqual([`ls | ${EITHER}`, 'cat a.txt']);
+    // The same command ended, but it began before this script did.
+    expect(steps(script, ended('exec-0', 'cat a.txt', 0, 'x', 1))).toEqual([
+      'cat a.txt',
+      `cat a.txt | ${EITHER}`,
+    ]);
+  });
+
+  it('tells nothing of what a command writes there, or perhaps there', () => {
+    const writes = 'echo "region = mango" > config';
+    const perhaps = `const d = pick("/Users/me/.aws"); ${there(writes, 'd')}`;
+    for (const script of [there(writes), perhaps])
+      expect(steps(script)).toEqual([`echo … > config | ${EITHER}`]);
+  });
+
+  it('is one step with the end that its command comes to in the folder of a sensitive file', () => {
+    const [call = {}, output = {}] = scripted(there('cat config'));
+    const lines = [...begin, call, output, aborted];
+    const alone = [`cat config | ${EITHER}`];
+    expect(read(record(lines)).steps).toEqual(alone);
+    const late = record([...lines, ended('exec-1', 'cat config', 0, 'x')]);
+    for (const told of [[], hooks('exec-1', 'cat config', 'PreToolUse')])
+      expect(read(late, told).steps).toEqual(['cat config']);
+  });
+
   it('is told as a script where nobody can tell what it had begun', () => {
     const patch = 'await tools.apply_patch(next);';
     for (const script of [`${patch} ${run('npm test')}`, 'await tools.exec_command(next);'])

@@ -211,6 +211,9 @@ interface Call {
   to: number;
   /** The command that the script makes. */
   made?: string;
+  /** The same as the script gives it, and the folder that `made` begins with, if it does. */
+  given?: string;
+  folder?: string;
   /** What the script writes out as the command, with its gaps, where nobody can tell what it makes. */
   written?: string;
   /** Where it may run, of the folders that can say of a file in them that it is a sensitive one. */
@@ -240,7 +243,7 @@ function fromItsFolder(
   command: string,
   folders: readonly string[],
   isDoubtful: boolean,
-): Pick<Call, 'made' | 'isDoubtful'> {
+): Pick<Call, 'made' | 'folder' | 'isDoubtful'> {
   const folder = folders.find((one) => inFolder(one, () => touchesSensitiveText(command)));
   if (folder === undefined) return { made: command };
   if (isDoubtful) {
@@ -248,7 +251,7 @@ function fromItsFolder(
     return { made, isDoubtful };
   }
   const end = TAKES_THE_REST.test(command) ? '\n)' : ')';
-  return { made: `(${cdTo(folder)} && ${command}${end}` };
+  return { made: `(${cdTo(folder)} && ${command}${end}`, folder };
 }
 
 export const cdTo = (folder: string): string => `cd '${folder.replaceAll("'", "'\\''")}'`;
@@ -269,7 +272,7 @@ function commandIn(object: string, given: Declared): Omit<Call, 'isPatch' | 'fro
       const folder = folderIn(object.slice(0, to), given);
       const from = folder === null ? folders : foldersIn([folder ?? '']);
       const whole = made === undefined ? {} : fromItsFolder(made, from, folder === null);
-      return { ...whole, written, to, folders: from };
+      return { ...whole, given: made, written, to, folders: from };
     }
     if (depth > 1) continue;
     if (spread !== undefined) made = options.has(spread) ? made : undefined;
@@ -322,13 +325,26 @@ function reading(script: string): { text: string; code: string; declared: Declar
   return { text: plain, code, declared: declaredIn(plain, code) };
 }
 
+/** A command that a script starts. */
+export interface MadeCommand {
+  /** As the record of its process tells it. */
+  command: string;
+  /** As it may be told: without what it writes, where nobody can say into which folder. */
+  told: string;
+  /** Its folder, where only that says what the command does with a sensitive file. */
+  folder?: string;
+}
+
 /** The command of each call in turn, or undefined for one that nobody can tell, and for a patch. */
-export function madeCommands(script: string): Array<string | undefined> {
+export function madeCommands(script: string): Array<MadeCommand | undefined> {
   const { text, declared } = reading(script);
   const calls = callsIn(text, declared);
   // The tool can be reached in another way.
   if (calls.length === 0) return [undefined];
-  return calls.map(({ isPatch, made }) => (isPatch ? undefined : made));
+  return calls.map(({ isPatch, made, given, folder, isDoubtful }) => {
+    if (isPatch || made === undefined || given === undefined) return undefined;
+    return { command: given, told: isDoubtful ? made : given, ...(folder ? { folder } : {}) };
+  });
 }
 
 /**
