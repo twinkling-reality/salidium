@@ -243,6 +243,18 @@ $ cargo test 2>&1 | tail [0]
 error: test failed, to rerun pass \`--lib\`
 = fail inferred: cargo test (test cargo, full), exit-masked
 
+$ cargo clippy 2>&1 | tail -5 [0]
+error: could not compile \`shop\` (lib) due to 1 previous error
+= fail inferred: cargo clippy (test cargo, full), exit-masked
+
+$ cargo build 2>&1 | tail -5 [0]
+error: could not compile \`shop\` (lib) due to 1 previous error
+= fail inferred: cargo build (test cargo, full), exit-masked
+
+$ go vet ./... 2>&1 | tail -5 [0]
+FAIL\tshop/pay [build failed]
+= fail inferred: go vet ./... (test go, full), exit-masked
+
 $ npx vitest run [1]
 npm error code E404
 = unknown inferred: vitest run (test vitest, full), no-summary-parsed, program-absent
