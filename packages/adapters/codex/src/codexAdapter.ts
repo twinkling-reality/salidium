@@ -8,7 +8,9 @@ import {
   type RecordParserContext,
   type SessionFileMatch,
 } from '@salidium/adapter-kit';
+import { inFolder } from '@salidium/core';
 import { makeSessionId } from '@salidium/protocol';
+import { folderOfHook } from './hookFolder.ts';
 import {
   CODEX_HOOK_EVENT_BUDGET,
   parseCodexHookPayload,
@@ -66,10 +68,12 @@ export const codexAdapter: ProviderAdapter = {
     return new CodexRolloutParser(ctx);
   },
   parseHookPayload(payload: unknown, ctx: HookParseContext) {
-    return parseCodexHookPayload(payload, ctx);
+    const folder = folderOfHook(payload, ctx.lastLines);
+    const events = inFolder(folder, () => parseCodexHookPayload(payload, ctx));
+    return events.map((event) => ({ ...event, folder }));
   },
   toolCallFromHook(payload: unknown) {
-    return toolCallFromCodexHook(payload);
+    return inFolder(folderOfHook(payload), () => toolCallFromCodexHook(payload));
   },
   transcriptPathFromHook(payload: unknown) {
     return transcriptPathFromCodexHook(payload);

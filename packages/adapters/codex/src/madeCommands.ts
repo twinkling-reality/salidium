@@ -331,6 +331,25 @@ export function madeCommands(script: string): Array<string | undefined> {
   return calls.map(({ isPatch, made }) => (isPatch ? undefined : made));
 }
 
+/**
+ * The folder in which a script starts a command, where it can say that a file there is a sensitive
+ * one. Null for another folder, and nothing where the script does not start this command.
+ */
+export function folderInCell(script: string, command: string): string | null | undefined {
+  const { text, declared } = reading(script);
+  const calls = callsIn(text, declared).filter(
+    ({ isPatch, made }) => !isPatch && (made === undefined || made.includes(command)),
+  );
+  if (calls.length === 0) return undefined;
+  const folders = [...new Set(calls.flatMap((call) => call.folders))];
+  const touches = (folder: string) => inFolder(folder, () => touchesSensitiveText(command));
+  try {
+    return withinSteps(script.length, () => folders.find(touches)) ?? null;
+  } catch {
+    return folders[0];
+  }
+}
+
 /** The first folder where a script starts a command and a name can say that it is a sensitive file. */
 export function tellingFolderIn(script: string): string | undefined {
   if (!/\b(?:workdir|cwd)\b/.test(script)) return undefined;

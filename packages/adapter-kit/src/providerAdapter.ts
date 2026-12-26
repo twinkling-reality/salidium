@@ -37,6 +37,8 @@ export interface HookParseContext {
    * the time does not tell two apart that arrive together.
    */
   run?: string;
+  /** Reads the last lines of the session file, for what a hook leaves out. */
+  lastLines?: () => string[];
 }
 
 /** The call a result hook reports on. */

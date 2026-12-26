@@ -164,7 +164,9 @@ export class HookIngress {
     const transcript = adapter.transcriptPathFromHook(payload);
     // The name becomes a part of ids, so nothing but what a relay makes is taken for one.
     const named = run && /^[0-9a-z-]{1,80}$/.test(run) ? { run } : {};
-    const events = adapter.parseHookPayload(payload, { receivedAt, ...named });
+    const lastLines = () =>
+      transcript && this.isOwnFile(adapter, transcript.path) ? lastLinesOf(transcript.path) : [];
+    const events = adapter.parseHookPayload(payload, { receivedAt, ...named, lastLines });
     let accepted = 0;
     let sessionId: string | undefined;
     if (events.length) {
@@ -176,18 +178,25 @@ export class HookIngress {
         });
     }
     if (transcript) {
-      // Only files under the provider's own state directories are ever tailed, whatever a hook
-      // payload claims (payloads are authenticated but treated as untrusted input).
-      const roots = adapter.sessionRoots(this.userHome).map((r) => resolveReal(r));
       for (const candidate of [transcript.path, (transcript as { agentPath?: string }).agentPath]) {
         if (!candidate) continue;
-        const real = resolveReal(candidate);
-        if (roots.some((root) => real === root || real.startsWith(`${root}${sep}`)))
-          this.tailer.track(candidate);
+        if (this.isOwnFile(adapter, candidate)) this.tailer.track(candidate);
         else this.log.warn('ignoring transcript_path outside provider roots', { path: candidate });
       }
     }
     return { accepted, sessionId };
+  }
+
+  /**
+   * Only files under the provider's own state directories are ever read, whatever a hook payload
+   * claims (payloads are authenticated but treated as untrusted input).
+   */
+  private isOwnFile(adapter: ProviderAdapter, path: string): boolean {
+    const real = resolveReal(path);
+    return adapter
+      .sessionRoots(this.userHome)
+      .map((root) => resolveReal(root))
+      .some((root) => real === root || real.startsWith(`${root}${sep}`));
   }
 
   /** Reads both atomic per-envelope payloads and legacy JSONL spools, deleting only durable work. */
@@ -735,6 +744,27 @@ function* boundedLines(path: string, limit: number): Generator<BoundedLine> {
     if (remainder.length) yield { line: remainder.toString('utf8') };
   } finally {
     closeSync(fd);
+  }
+}
+
+/** So much of the end of a session file holds the call that a hook tells of. */
+const LAST_BYTES = 1024 * 1024;
+
+/** The last lines of a file, the first of them perhaps cut. None where it cannot be read. */
+function lastLinesOf(path: string): string[] {
+  let file: number | undefined;
+  try {
+    const found = statSync(path);
+    if (!found.isFile()) return [];
+    const { size } = found;
+    file = openSync(path, 'r');
+    const bytes = Buffer.alloc(Math.min(size, LAST_BYTES));
+    const read = readSync(file, bytes, 0, bytes.length, size - bytes.length);
+    return bytes.toString('utf8', 0, read).split('\n');
+  } catch {
+    return [];
+  } finally {
+    if (file !== undefined) closeSync(file);
   }
 }
 

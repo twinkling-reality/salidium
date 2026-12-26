@@ -5,6 +5,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -88,6 +89,33 @@ function fixture(
   });
   return { dir, hooks, adapter, registry, seenPayloads, receivedTimes, flushes: () => flushes };
 }
+
+it('reads for a hook the end of the file that it names, and of no file of another place', () => {
+  const { dir, hooks, adapter } = fixture();
+  const own = join(dir, 'sessions');
+  mkdirSync(join(own, 'folder'), { recursive: true });
+  adapter.sessionRoots = () => [own];
+  adapter.transcriptPathFromHook = (payload) =>
+    ({ sessionId: 's', path: String(payload) }) as never;
+  const read = adapter.parseHookPayload;
+  let lines: string[] | undefined;
+  adapter.parseHookPayload = (payload, ctx) => {
+    lines = ctx.lastLines?.();
+    return read(payload, ctx);
+  };
+  const linesOf = (path: string) => {
+    hooks.handle('claude-code', path);
+    return lines;
+  };
+  writeFileSync(join(own, 'a.jsonl'), 'one\ntwo\n');
+  writeFileSync(join(dir, 'secret'), 'three');
+  symlinkSync(join(dir, 'secret'), join(own, 'link'));
+  expect(linesOf(join(own, 'a.jsonl'))).toEqual(['one', 'two', '']);
+  for (const path of [join(dir, 'secret'), join(own, 'link'), join(own, 'folder'), join(own, 'x')])
+    expect(linesOf(path)).toEqual([]);
+  writeFileSync(join(own, 'a.jsonl'), `${'x'.repeat(2_000_000)}\nlast`);
+  expect(linesOf(join(own, 'a.jsonl'))?.map(({ length }) => length)).toEqual([1_048_571, 4]);
+});
 
 describe('HookIngress durability and recovery', () => {
   it('does not report a handled hook until its session flush succeeds', () => {
