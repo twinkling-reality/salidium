@@ -85,6 +85,8 @@ const git = process.env.PATH?.split(delimiter).find((folder) => existsSync(join(
 class RealFolder {
   readonly #top: string;
   readonly #env: Record<string, string>;
+  /** Git keeps one of two equal entries of the same second, so each command has a second of its own. */
+  #second = 1_800_000_000;
 
   constructor(top: string, programs: string) {
     this.#top = top;
@@ -122,10 +124,12 @@ class RealFolder {
       .map(([path]) => path)
       .filter((path) => path !== '/dev/null' && !path.startsWith(`${this.#top}/`));
     expect(outside, 'a command names a path outside of the throwaway folder').toEqual([]);
+    this.#second += 1;
+    const now = `${this.#second} +0000`;
     const { status, stdout, stderr } = spawnSync('/bin/sh', ['-c', text], {
       cwd: this.path(folder),
       encoding: 'utf8',
-      env: { ...this.#env, ...more },
+      env: { ...this.#env, GIT_AUTHOR_DATE: now, GIT_COMMITTER_DATE: now, ...more },
     });
     return { worked: status === 0, printed: stdout + stderr };
   }
@@ -207,12 +211,15 @@ const committedIn = ({ head, server, other }: Moment) => ({
 });
 
 const sorted = (files: Files) => [...files].sort(([a], [b]) => (a < b ? -1 : 1));
-/** Lines that Git prints in every version, with one name for every commit. */
+/**
+ * Lines that Git prints in every version, with one name for every commit. How it words an error or a
+ * hint is not among them, so of a command that fails the code and the folder are held.
+ */
 const lines = (text: string) =>
   text
     .replace(/\b[0-9a-f]{7,40}\b/g, 'SHA')
     .split('\n')
-    .filter((line) => line && !line.startsWith('hint: '));
+    .filter((line) => line && !/^(?:hint|error|fatal): /.test(line));
 
 describe.skipIf(process.platform === 'win32' || !git)('the model of the folder', () => {
   const top = realpathSync(mkdtempSync(join(tmpdir(), 'folder-model-')));
@@ -330,6 +337,13 @@ describe.skipIf(process.platform === 'win32' || !git)('the model of the folder',
     ['nothing to commit', commit(), make('fresh'), commit(), edit('pay'), commit('cart')],
     ['a commit and a push in one command', edit('pay'), together(commit(), push()), push()],
     ['a push that would work', edit('pay'), commit(), push('dry'), push('piped')],
+    ['a commit before the first one', goTo('before'), goTo('before')],
+    [
+      'a new file comes back although its entry stays',
+      ...[edit('pay'), make('fresh'), stash('new'), edit('pay'), pop, stash('pay')],
+    ],
+    ['the same change is put aside twice', edit('pay'), stash(), apply, stash(), pop, stash()],
+    ['the newest entry comes back first', edit('pay'), stash(), edit('cart'), stash(), pop, pop],
   ])('%s', (_, ...steps) => play(session(...steps)));
 
   it('a push that the server refuses', () =>
