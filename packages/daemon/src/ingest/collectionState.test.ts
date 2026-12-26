@@ -13,6 +13,7 @@ import {
   pauseCollection,
   pausedSince,
   readCollectionPause,
+  readPausedIntervals,
   resumeCollection,
 } from './collectionState.ts';
 import { HOOK_PAUSE_FILE, HOOK_SHED_FIRST_FILE } from './limits.ts';
@@ -206,6 +207,37 @@ describe('collection state', () => {
     expect(status.gaps.active).toEqual([
       expect.objectContaining({ event: 'PreToolUse', exactCount: null, recoveredAt: null }),
     ]);
+  });
+
+  it('knows the pauses of version 0.9.0, which stand only among the gaps', () => {
+    const dir = home();
+    const at = (hour: number) => `2026-09-04T${String(hour).padStart(2, '0')}:00:00.000Z`;
+    const gap = (reason: string, from: number | null, to: number) => ({
+      ...{ reason, provider: null, event: null, pressure: null, exactCount: null },
+      ...{ firstDroppedAt: from === null ? null : at(from), recoveredAt: at(to) },
+    });
+    const ledger = join(dir, COLLECTION_GAP_LEDGER_FILE);
+    const write = (...more: object[]) => {
+      const older = [gap('collection-paused', 2, 4), gap('collection-paused', null, 5)];
+      const others = [gap('queue-full', 6, 7), gap('collection-paused', 9, 8)];
+      const episodes = [...older, ...others, ...more];
+      writeFileSync(ledger, JSON.stringify({ version: 1, omittedEpisodes: 0, episodes }));
+    };
+    write();
+    expect(readPausedIntervals(dir)).toEqual([{ from: at(2), to: at(4) }]);
+
+    // A pause of this version ends when the person was told, though nobody noticed it until later.
+    pauseCollection(dir, 'manual', new Date(at(10)));
+    resumeCollection(dir, new Date('2026-09-06T10:00:00.000Z'));
+    const spans = [
+      { from: at(2), to: at(4) },
+      { from: at(10), to: '2026-09-05T10:00:00.000Z' },
+    ];
+    expect(readPausedIntervals(dir)).toEqual(spans);
+
+    // The person went back to 0.9.0 for a while and paused that one too.
+    write(gap('collection-paused', 6, 8));
+    expect(readPausedIntervals(dir)).toEqual([spans[0], { from: at(6), to: at(8) }, spans[1]]);
   });
 
   it('treats an unreadable marker as paused instead of silently collecting', () => {

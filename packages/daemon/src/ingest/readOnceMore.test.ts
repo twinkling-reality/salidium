@@ -9,6 +9,8 @@ import { buildSyntheticRollout } from '../../../adapters/codex/src/testing/synth
 import { createLogger } from '../logging/logger.ts';
 import { SessionRegistry } from '../sessions/sessionRegistry.ts';
 import { SqliteStore } from '../storage/sqliteStore.ts';
+import { COLLECTION_GAP_LEDGER_FILE } from './collectionGaps.ts';
+import { readPausedIntervals } from './collectionState.ts';
 import { TranscriptTailer } from './transcriptTailer.ts';
 
 const THREAD = '01a00b4a-d527-75c2-bb45-000000000001';
@@ -188,6 +190,26 @@ describe('a session of the newest Codex that version 0.9.0 read without its word
 
     await restart();
     expect(asked()).toEqual(ASKED);
+  });
+
+  it('gets no words from a time in which the person had paused version 0.9.0', async () => {
+    write('paginated');
+    await start();
+    const [first, second, third] = events().flatMap((e) => (e.kind === 'turn.started' ? e.ts : []));
+    close();
+    rmSync(join(home, 'db.sqlite'));
+    await readByOlder();
+    const paused = {
+      ...{ reason: 'collection-paused', firstDroppedAt: second, recoveredAt: second },
+      ...{ provider: null, event: null, pressure: null, exactCount: null },
+    };
+    const ledger = { version: 1, omittedEpisodes: 0, episodes: [paused] };
+    writeFileSync(join(home, COLLECTION_GAP_LEDGER_FILE), JSON.stringify(ledger));
+    open();
+    registry.setPauses(readPausedIntervals(home), undefined);
+    await tailer.start(home, 30);
+    expect([first, third].every(Boolean)).toBe(true);
+    expect(asked()).toEqual([ASKED[0], ASKED[2]]);
   });
 
   it('is read at the next start, when Salidium ends in the middle of it', async () => {

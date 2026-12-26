@@ -252,7 +252,20 @@ export function checkImportReach(home: string, historyDays: number, now = new Da
 
 /** Every span a person paused, oldest first, from both files: one of them may be damaged. */
 export function readPausedIntervals(home: string): PausedInterval[] {
-  return joined(PAUSED_INTERVALS.flatMap((name) => pausedIntervalsIn(join(home, name)) ?? []));
+  const known = PAUSED_INTERVALS.flatMap((name) => pausedIntervalsIn(join(home, name)) ?? []);
+  return joined([...known, ...pausedByOlder(home, known)]);
+}
+
+/**
+ * The pauses of version 0.9.0, which it wrote down only as gaps. An update reads some files once
+ * more, and that must not bring what a person kept out. This version writes a span beside each gap.
+ */
+function pausedByOlder(home: string, known: PausedInterval[]): PausedInterval[] {
+  const { episodes } = readCollectionGapLedger(join(home, COLLECTION_GAP_LEDGER_FILE));
+  return episodes.flatMap(({ reason, firstDroppedAt: from, recoveredAt: to }) => {
+    if (reason !== REQUESTED_PAUSE || from === null || to < from) return [];
+    return known.some((span) => span.from <= to && from <= span.to) ? [] : [{ from, to }];
+  });
 }
 
 /** The same spans, oldest first, with those that touch as one. */
