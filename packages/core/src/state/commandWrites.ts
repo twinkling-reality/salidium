@@ -1,5 +1,6 @@
 import type { CommandChanges, FileChange, FileChangeKind, StoredEvent } from '@salidium/protocol';
 import {
+  type CommandStep,
   type CommandWrite,
   commandWrites,
   type Strayed,
@@ -151,8 +152,8 @@ export function applyCommandWrites(
     if (write.did === 'yes' && (isUndone || madeAgain(write).length > 0)) write.did = 'open';
   }
   named = named.flatMap((write) => {
-    const inside = write.movedFrom ? insideOfFolder(state, write, changed) : [];
-    if (inside.length > 0) return inside;
+    const inside = write.movedFrom ? insideOfFolder(state, write, changed, steps) : [];
+    if (inside.some(({ movedFrom }) => movedFrom)) return inside;
     const goes = write.movedFrom ?? write.path;
     const isPattern = write.pattern && !ownEntry(state.files, knownName(state, goes));
     if (!isPattern && !mayBeFolder(write)) return write;
@@ -161,7 +162,7 @@ export function applyCommandWrites(
       ? `a command on ${write.named ?? goes}`
       : 'a command that moved a folder';
     open.push({ what, place: write.place });
-    return [];
+    return inside;
   });
   if (e.agentId === undefined && e.kind === 'tool.completed') {
     if (changed) {
@@ -421,11 +422,15 @@ const mayBeFolder = ({ path, movedFrom }: CommandWrite) =>
   movedFrom !== undefined &&
   [path, movedFrom].every((name) => NO_ENDING.test(name) && !looksLikeFile(name));
 
-/** The moves of single files that the move of a folder stands for, as far as the files are known. */
+/**
+ * The moves of single files that the move of a folder stands for, as far as the files are known. When
+ * nobody knows where they are now, the files that went.
+ */
 function insideOfFolder(
   state: RunState,
   write: Judged,
   changed: CommandChanges | undefined,
+  steps: readonly CommandStep[] | undefined,
 ): Judged[] {
   const from = write.movedFrom ?? '';
   if (ownEntry(state.files, knownName(state, from))) return [];
@@ -438,16 +443,39 @@ function insideOfFolder(
       .map((name) => pathBelow(folder, name));
   // A folder of the new name takes it in, when it is still there.
   if (below(write.path).length > 0) return [];
-  const listed = (changed?.files ?? [])
-    .filter(({ path, change }) => change === 'add' && isWithinFolder(write.path, path))
-    .map(({ path }) => pathBelow(write.path, path))
-    .filter((name) => name !== '');
-  return [...new Set([...below(from), ...listed])].map((name) => ({
+  const added = (folder: string) =>
+    (changed?.files ?? [])
+      .filter(({ path, change }) => change === 'add' && isWithinFolder(folder, path))
+      .map(({ path }) => pathBelow(folder, path))
+      .filter((name) => name !== '');
+  let to = write.path;
+  // `mv src/old/ src/new/` moves it into the other folder, or gives it that name when there is none.
+  const words = steps?.find(({ place }) => place === write.place)?.words ?? [];
+  const [, target = ''] = words.filter((word) => !/^(?:-|git$|mv$)/.test(word));
+  const outer = to.replace(/\/[^/]*$/, '');
+  if (words.at(-1) === target && target.endsWith('/') && added(to).length === 0) {
+    const isNew = ({ program, words, place }: CommandStep) =>
+      program === 'mkdir' &&
+      place < write.place &&
+      words.some((word) => isSameFolder(word, target));
+    if (added(outer).length > 0) to = outer;
+    else if (below(outer).length === 0 && !steps?.some(isNew))
+      return below(from).map((name) => {
+        const path = `${from}/${name}`;
+        const isOwn = ownEntry(state.files, knownName(state, path))?.made;
+        // What was made here and went is not told, and this may lie in the other folder.
+        const did = isOwn && write.did === 'yes' ? 'open' : write.did;
+        return { path, change: 'delete', place: write.place, did };
+      });
+  }
+  return [...new Set([...below(from), ...added(to)])].map((name) => ({
     ...write,
-    path: `${write.path}/${name}`,
+    path: `${to}/${name}`,
     movedFrom: `${from}/${name}`,
   }));
 }
+
+const isSameFolder = (a: string, b: string) => a.replace(/\/+$/, '') === b.replace(/\/+$/, '');
 
 /** Forgets what was said of a command, and that anything was when nothing is left of it. */
 function takeBack(state: RunState, callId: string, isWrong: (one: UnreadChange) => boolean): void {

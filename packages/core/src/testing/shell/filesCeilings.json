@@ -4,8 +4,6 @@
   "one command of every day: says nothing of a file that went": 18,
   "one command, written as it seldom is: may have changed files, and none went": 18,
   "one command, written as it seldom is: says nothing of a file that went": 50,
-  "one command, written as it seldom is: wrong about src/legacy/old.ts after mv src/legacy/ src/archive/ && ls src": 2,
-  "one command, written as it seldom is: wrong about src/legacy/older.ts after mv src/legacy/ src/archive/ && ls src": 2,
   "several steps of every day: says nothing of a file that went": 26,
   "several steps, and the file may be there again: may have changed files, and none went": 18,
   "several steps, and the file may be there again: says nothing of a file that went": 8,
