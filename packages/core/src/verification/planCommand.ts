@@ -162,12 +162,32 @@ export interface CommandPlan {
   quiet?: true;
 }
 
+/** Where the record left out the middle of a long command. */
+const HOLE = /\n… \[\d+ chars omitted by Salidium\] …\n/;
+
+/**
+ * A command with such a hole between its steps, where anything can have stood. What is behind it goes
+ * on with a line of which nobody knows the beginning. In the text of a file it says nothing.
+ */
+function withoutMiddle(command: string): string | undefined {
+  const [mark] = HOLE.exec(command) ?? [];
+  if (mark === undefined) return undefined;
+  const isInText = [...nodesOf(readShell(command))].some(
+    ({ words, documents }) =>
+      words.some(({ raw }) => raw.includes(mark)) ||
+      documents.some(({ text }) => `\n${text}\n`.includes(mark)),
+  );
+  return isInText ? undefined : command.replace(mark, ' '.repeat(mark.length));
+}
+
 /** `from`: the folder of the session. `complaints`: what the record says did not happen. */
 export function planCommand(
-  command: string,
+  recorded: string,
   from?: string,
   complaints: readonly Complaint[] = [],
 ): CommandPlan {
+  const cut = withoutMiddle(recorded);
+  const command = cut ?? recorded;
   const tree = readShell(command);
   const { fates, reached, lost, explained } = blame(tree, complaints);
   const planner = new Planner(command, tree, from || undefined, fates, reached);
@@ -185,7 +205,7 @@ export function planCommand(
     handed: planner.handed,
     asked: planner.asked,
     scripts: planner.scripts,
-    damaged: !isUnread && (tree.damaged || planner.isDamaged),
+    damaged: !isUnread && (tree.damaged || planner.isDamaged || cut !== undefined),
     ...(lost && !isUnread ? { lost } : {}),
     ...(explained.length > 0 ? { explained } : {}),
     ...(answersWithOne(tree) ? { quiet: true as const } : {}),
@@ -842,7 +862,16 @@ class Planner {
   private check(node: Node, found: Omit<PlannedCheck, 'place' | 'shown'>): Step {
     const { isInLoop, place = node.place } = this.around;
     const again = isInLoop ? { again: true as const } : {};
-    const check: PlannedCheck = { ...found, place, shown: 'all', ...again };
+    const last = node.words.at(-1);
+    // A text that stands otherwise in the command has no words there.
+    const to = last && this.around.place === undefined ? last.place + last.raw.length : undefined;
+    const check: PlannedCheck = {
+      ...found,
+      place,
+      ...(to === undefined ? {} : { to }),
+      shown: 'all',
+      ...again,
+    };
     this.where.note(check, node.words, this.around);
     this.checks.push(check);
     const step: Step = { is: 'step', ends: 'any', check: this.checks.length - 1 };

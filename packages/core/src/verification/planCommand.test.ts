@@ -1,6 +1,7 @@
 // biome-ignore-all lint/suspicious/noTemplateCurlyInString: variables of the shell are the subject.
 import { describe, expect, it } from 'vitest';
 import { everyForm, makeCommands } from '../testing/shell/shellCommands.ts';
+import { mayCheck } from './checkTable.ts';
 import { complaintsIn } from './complaints.ts';
 import { type CommandPlan, type Plan, planCommand, type Status, type Step } from './planCommand.ts';
 
@@ -796,6 +797,40 @@ describe('the checks of any command', () => {
         expect(words.startsWith(check), `${check} in ${JSON.stringify(command)}`).toBe(true);
       }
     expect(count).toBeGreaterThan(commands.length);
+  });
+
+  it('end with the last word of their check', () => {
+    const pieces = (command: string) =>
+      planOf(command).checks.map(({ place, to }) => command.slice(place, to));
+    expect(pieces('cd web && npx vitest run "a b" > out.txt 2>&1; npm t | tail -5')).toEqual([
+      'npx vitest run "a b"',
+      'npm t',
+    ]);
+    expect(pieces("bash -c 'npm test'")).toEqual(['npm test']);
+    // These words stand otherwise in the command.
+    const [quoted] = planOf('bash -c "cd web; npm test \\"a b\\""').checks;
+    expect(quoted).toMatchObject({ check: 'npm test "a b"' });
+    expect(quoted?.to).toBeUndefined();
+  });
+
+  it('are found by the quick look', () => {
+    for (const command of commands)
+      if (planOf(command).checks.length > 0) expect(mayCheck(command), command).toBe(true);
+    expect(mayCheck('git status && ls -la src | head')).toBe(false);
+  });
+
+  it('are none in what stands behind a hole that the recorder cut', () => {
+    const hole = '\n… [400 chars omitted by Salidium] …\n';
+    const names = (command: string) => {
+      const { checks, damaged } = planOf(command);
+      return [checks.map(({ check }) => check), damaged];
+    };
+    expect(names(`npx vitest run a.test.ts${hole}src/b.test.ts`)).toEqual([
+      ['vitest run a.test.ts src/b.test.ts'],
+      true,
+    ]);
+    // In the text of a file nothing of the command is missing.
+    expect(names(`cat > a <<'E'\na${hole}b\nE\nnpx vitest run`)).toEqual([['vitest run'], false]);
   });
 
   it('are plain data, which the state can keep', () => {

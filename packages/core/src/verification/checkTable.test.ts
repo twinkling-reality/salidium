@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readShell, stepsOf } from '../shell/readShell.ts';
-import { checkOf, gitWorkOf, isDirect, runsNoScript } from './checkTable.ts';
+import { checkOf, gitWorkOf, isDirect, mayCheck, runsNoScript } from './checkTable.ts';
 import { plannedChecks } from './classifyCommand.ts';
 
 const ROOT = '/work/shop';
@@ -9,7 +9,12 @@ const checksIn = (command: string) =>
   [...stepsOf(readShell(command))].flatMap(({ words }) => checkOf(words, ROOT) ?? []);
 const row = ({ method, runner, scope, check }: ReturnType<typeof checksIn>[number]) =>
   `${method} ${runner} ${scope}: ${check}`;
-const rows = (command: string) => checksIn(command).map(row);
+const rows = (command: string) => {
+  const found = checksIn(command);
+  // The quick look before the reading misses none of them.
+  if (found.length > 0) expect(mayCheck(command), command).toBe(true);
+  return found.map(row);
+};
 
 /** What today's table says, without runs that only watch: nobody asks for those. */
 const rowsOfToday = (command: string) =>

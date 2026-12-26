@@ -38,8 +38,9 @@ export interface PlannedCheck {
   folder?: string | null;
   /** A script of the project whose name says that it checks something. What it runs is not known. */
   script?: true;
-  /** Where it stands in the command. */
+  /** Where it stands in the command, and where the last of its words ends. */
   place: number;
+  to?: number;
   shown?: Shown;
   /** Not where it ran, but where a step behind it shows the file or the variable: `cat out.log`. */
   elsewhere?: true;
@@ -146,6 +147,21 @@ const A_SCRIPT = rule('test', 'script', '.*');
 
 /** Most steps fit none of them, and one pattern says so faster than fifty. */
 const ANY_RULE = new RegExp(RULES.map(({ form }) => form.source).join('|'));
+
+/** The first words of these rows, and what is in the name of a script that checks something. */
+const A_NAME = new RegExp(
+  `\\b(?:${[
+    'vitest|jest|playwright|mocha|pytest|py\\.test|unittest|cargo|go|xcodebuild|swift|dotnet|rspec',
+    'phpunit|mix|gradlew?|mvnw?|deno|turbo|node|tsc|mypy|pyright|eslint|biome|ruff|golangci-lint',
+    'vite|g?make|npm|pnpm|yarn|bun',
+  ].join('|')})\\b|(?:tests?|checks?|verify|validate|ci|specs?|suite|e2e|qa)(?=[\\W_]|$)`,
+  'i',
+);
+/**
+ * A quick look whether a command can hold a check. Most hold none, and reading them all as a shell
+ * does would take most of the time of a long session.
+ */
+export const mayCheck = (command: string): boolean => A_NAME.test(command);
 
 /** The row of a program in this table, also when it checks nothing this time, as `tsc --version`. */
 export const ruleFor = (text: string): Rule | undefined =>
