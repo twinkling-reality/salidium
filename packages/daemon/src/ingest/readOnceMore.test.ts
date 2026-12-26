@@ -245,3 +245,50 @@ describe('a session of the newest Codex that version 0.9.0 read without its word
     expect(asked()).toEqual(ASKED);
   });
 });
+
+describe('an older session that Codex has written down again in its newer form', () => {
+  /** `codex migrate-rollouts` numbers the items, and keeps the times and all other lines. */
+  const writtenAgain = () => {
+    const { lines } = buildSyntheticRollout({ threadId: THREAD, history: 'paginated' });
+    return `${lines.join('\n').replace(/"id":"msg_(\d+)"/g, '"id":"item-$1"')}\n`;
+  };
+  const told = () =>
+    events().flatMap((e) => {
+      if (e.kind === 'turn.started') return [e.prompt];
+      if (e.kind === 'agent.message') return [e.text];
+      return e.kind === 'compaction' ? ['compacted'] : [];
+    });
+
+  it('has its requests, words and compactions once', async () => {
+    write('legacy');
+    await start();
+    const once = told();
+    expect(once).toEqual(expect.arrayContaining([...ASKED, 'compacted']));
+    writeFileSync(fileOf(THREAD), writtenAgain());
+    await restart();
+    expect(read).toEqual([fileOf(THREAD)]);
+    expect(told()).toEqual(once);
+  });
+
+  it('has them all when it was not read before, and what comes after that', async () => {
+    write('legacy');
+    await start();
+    const once = told();
+    close();
+    rmSync(join(home, 'db.sqlite'));
+    writeFileSync(fileOf(THREAD), writtenAgain());
+    await start();
+    expect(told()).toEqual(once);
+
+    const item = {
+      type: 'AgentMessage',
+      id: 'item-99',
+      content: [{ type: 'Text', text: 'More.' }],
+    };
+    const payload = { type: 'item_completed', thread_id: THREAD, item };
+    const line = { timestamp: '2026-08-17T12:00:00.000Z', type: 'event_msg', payload };
+    writeFileSync(fileOf(THREAD), `${writtenAgain()}${JSON.stringify(line)}\n`);
+    await restart();
+    expect(told()).toEqual([...once, 'More.']);
+  });
+});

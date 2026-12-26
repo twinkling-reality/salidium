@@ -242,6 +242,8 @@ export interface SalidiumStore {
   ): StoredEvent[];
   eventById(sessionId: string, eventId: string): StoredEvent | undefined;
   existingEventIds(sessionId: string, eventIds: readonly string[]): string[];
+  /** The requests, words and compactions that are stored with one of these times. */
+  wordsAt(sessionId: string, times: readonly string[]): StoredEvent[];
   eventIds(sessionId: string): string[];
   latestSeq(sessionId: string): number;
   changesBefore(sessionId: string, beforeSeq: number, limit: number): SemanticChange[];

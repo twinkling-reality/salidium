@@ -12,6 +12,7 @@ import {
   type RunState,
   redactEvent,
   summarizeSession,
+  unnumbered,
   type Way,
   wayOf,
   withoutOwnText,
@@ -45,6 +46,22 @@ import {
 import { isExplainerFolder } from '../enrich/explainerFolder.ts';
 import type { SalidiumStore } from '../storage/salidiumStore.ts';
 import { WithheldSteps } from './withheldSteps.ts';
+
+/**
+ * How Codex names what it said in an older history that it writes down again in its newer form
+ * (`codex migrate-rollouts`): by its number there. An older reading named it by its line.
+ */
+const WRITTEN_AGAIN = /:item-\d+(?::\d+)?$/;
+
+/** The same words of a history have the same moment and turn, whatever their name. */
+function wordsOf(event: CanonicalEvent): string | undefined {
+  const { kind, ts, turnId = '' } = event;
+  if (kind === 'compaction') return `${kind} ${ts}`;
+  if (kind !== 'turn.started' && kind !== 'agent.message') return undefined;
+  const text = unnumbered(kind === 'turn.started' ? event.prompt : event.text);
+  // Versions cut a long text at other places.
+  return `${kind} ${ts} ${turnId} ${text.slice(0, 200)}`;
+}
 
 export interface CoordinatorListener {
   onEvents(sessionId: string, events: StoredEvent[], changes: SemanticChange[]): void;
@@ -488,6 +505,7 @@ export class SessionCoordinator {
         prepared.filter(({ eventId }) => !this.seen.has(eventId)).map(({ eventId }) => eventId),
       ),
     );
+    const storedWords = this.storedWords(data);
     const inputForCall = (id: string) =>
       call?.callId === id ? call.input : ownEntry(this.state.activities, id)?.input;
     for (const { parsed, told, eventId } of prepared) {
@@ -515,6 +533,7 @@ export class SessionCoordinator {
         if (red) this.recordFingerprint(red.event, fingerprintOrigin);
         continue;
       }
+      if (red && WRITTEN_AGAIN.test(eventId) && storedWords.has(wordsOf(red.event))) continue;
       let stored: StoredEvent;
       let c: SemanticChange[];
       if (!parsed.success) {
@@ -564,6 +583,14 @@ export class SessionCoordinator {
     if (this.idleEndTimer) this.armIdleEnd();
     if (endedNow) this.explainAtBoundary(sessionEnded);
     return accepted.length;
+  }
+
+  /** What an older reading stored of the same history, before Codex wrote it down again. */
+  private storedWords(events: CanonicalEvent[]): Set<string | undefined> {
+    const times = events.flatMap(({ id, ts }) => (WRITTEN_AGAIN.test(id) ? [ts] : []));
+    if (times.length === 0) return new Set();
+    const stored = [...this.pendingEvents, ...this.store.wordsAt(this.sessionId, times)];
+    return new Set(stored.flatMap((event) => (WRITTEN_AGAIN.test(event.id) ? [] : wordsOf(event))));
   }
 
   /** What is stored instead of an event that does not fit. */

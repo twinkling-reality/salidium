@@ -401,6 +401,10 @@ export class SqliteStore implements SalidiumStore {
       existingEventIds: this.db.prepare(`SELECT event_id FROM events
           WHERE session_id = ?
             AND event_id IN (SELECT value FROM json_each(?))`),
+      wordsAt: this.db.prepare(`SELECT json FROM events
+          WHERE session_id = ?
+            AND kind IN ('turn.started', 'agent.message', 'compaction')
+            AND ts IN (SELECT value FROM json_each(?))`),
       eventIds: this.db.prepare('SELECT event_id FROM events WHERE session_id = ?'),
       latestSeq: this.db.prepare('SELECT MAX(seq) AS s FROM events WHERE session_id = ?'),
       changesBefore: this.db.prepare(
@@ -1119,6 +1123,11 @@ export class SqliteStore implements SalidiumStore {
         event_id: string;
       }>
     ).map((row) => row.event_id);
+  }
+
+  wordsAt(sessionId: string, times: readonly string[]): StoredEvent[] {
+    const rows = this.stmts.wordsAt.all(sessionId, JSON.stringify(times));
+    return (rows as Array<{ json: EncodedJson }>).map(({ json }) => decodeEventJson(json));
   }
 
   eventIds(sessionId: string): string[] {
