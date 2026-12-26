@@ -734,6 +734,8 @@ export function countOf(seen: Seen, counted: Counted, sum: FileSum): Verdict[] {
   const range = rangeOf(seen, sum);
   const { isAll, written, named, hasTheirs, isAsBefore, is } = range;
   const back = range.gone.filter((path) => is.has(path));
+  const isCalledGone = (path: string) =>
+    seen.page.files.list.some((file) => file.gone && wholePath(file.path) === path);
   const removed = range.taken.filter((path) => !is.has(path)).length;
   const isHinted = more > 0 || (sum === seen.page.files.sum && mayBeMore(seen));
   const [left, leftNamed] = [written, named].map(
@@ -761,7 +763,8 @@ export function countOf(seen: Seen, counted: Counted, sum: FileSum): Verdict[] {
     wrongUnless(gone <= range.gone.length, 'counts more deleted files than were deleted'),
     falseBadUnless(
       gone - putBack <= range.gone.length - back.length || gone > range.gone.length,
-      thereAgain(seen.truth, back[0] ?? ''),
+      // The sum is false because of the one that the page calls deleted, not because of another one.
+      thereAgain(seen.truth, back.find(isCalledGone) ?? back[0] ?? ''),
     ),
     needlessUnless(
       putBack <= range.taken.length - removed && lost <= removed,
