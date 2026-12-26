@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -37,8 +37,12 @@ type Step =
   | { command: string; output: string; folder?: string }
   | { file: string; before: string; after: string }
   | { search: string; found: string }
-  /** What a person typed after `!`, which only Claude Code records with what it printed. */
-  | { typed: string; output: string };
+  /** What a person typed after `!`. */
+  | { typed: string; output: string }
+  /** A tool of another server is given a command, behind a text for which the adapter cuts it off. */
+  | { asked: string; output: string }
+  /** From there on the session is in this folder. */
+  | { goes: string };
 
 /** What an agent does that was started in the folder. */
 const THERE: Step[] = [
@@ -64,15 +68,43 @@ const FROM_ELSEWHERE: Step[] = [
   { file: 'config', before: 'route = listed-Oo2606k', after: 'route = listed-Pp2707k' },
   { says: 'The story ends.' },
 ];
+/** What one does whose session goes from folder to folder. */
+const MOVING: Step[] = [
+  { command: 'cat config', output: 'route = listed-Ww3404k' },
+  { search: 'route', found: 'config:3:route = listed-Ab3808k' },
+  { goes: aws },
+  { command: 'cat config', output: 'route = mango-Xx3505k' },
+  { goes: shop },
+  { command: 'cat config', output: 'route = listed-Ac3909k' },
+  { goes: aws },
+  { command: 'cat config', output: 'route = mango-Ad4010k' },
+  { command: 'echo "route = mango-Ae4111k" > config', output: 'it is mango-Ae4111k' },
+  { file: 'config', before: 'route = mango-Af4212k', after: 'route = mango-Ag4313k' },
+  { search: 'route', found: 'config:3:route = mango-Yy3606k' },
+  { typed: 'cat config', output: 'route = mango-Zz3707k' },
+  { typed: 'echo "route = mango-Aj4616k" > config', output: 'it is mango-Aj4616k' },
+  { typed: "cat > config <<'E'\nroute = mango-An5020k\nE", output: '' },
+  { asked: 'cat config', output: 'route = mango-Ai4515k' },
+  { command: 'ls', output: 'config  listed-Ah4414k' },
+  { goes: shop },
+  { typed: 'cat config', output: 'route = listed-Al4818k' },
+  { command: 'cat config', output: 'route = listed-Am4919k' },
+  { says: 'The story ends.' },
+];
+const givenTo = (command: string) => ({ note: 'x'.repeat(400), command });
 const HIDDEN = /mango-\w+/;
 const KEPT_THERE = ['listed-Hh1808k', 'bucket-Ii1909k'];
 const KEPT_ELSEWHERE = ['listed-Mm2404k', 'listed-Nn2505k', 'listed-Oo2606k', 'listed-Pp2707k'];
+const KEPT_MOVING = ['Ww3404k', 'Ab3808k', 'Ac3909k', 'Ah4414k', 'Am4919k'].map(
+  (one) => `listed-${one}`,
+);
 
 const rows = (list: object[]) => `${list.map((row) => JSON.stringify(row)).join('\n')}\n`;
 const timeOf = (n: number) => new Date(T0 + n * 1000).toISOString();
 
-function claudeRows(sessionId: string, cwd: string, steps: Step[]): object[] {
-  let n = 0;
+function claudeRows(sessionId: string, began: string, steps: Step[], from = 0): object[] {
+  let n = from;
+  let cwd = began;
   const row = (extra: object) => ({
     cwd,
     sessionId,
@@ -109,8 +141,14 @@ function claudeRows(sessionId: string, cwd: string, steps: Step[]): object[] {
     ];
   };
   return [
-    row({ type: 'user', promptId: 'p1', message: { role: 'user', content: 'Look at it' } }),
+    ...(from > 0
+      ? []
+      : [row({ type: 'user', promptId: 'p1', message: { role: 'user', content: 'Look at it' } })]),
     ...steps.flatMap((step) => {
+      if ('goes' in step) {
+        cwd = step.goes;
+        return [];
+      }
       if ('says' in step) return [agent({ type: 'text', text: step.says })];
       if ('command' in step)
         return call(
@@ -120,6 +158,10 @@ function claudeRows(sessionId: string, cwd: string, steps: Step[]): object[] {
           { stdout: step.output, stderr: '', interrupted: false },
           step.folder ? { cwd: step.folder } : {},
         );
+      if ('asked' in step)
+        return call('mcp__shell__run', givenTo(step.asked), step.output, [
+          { type: 'text', text: step.output },
+        ]);
       if ('typed' in step)
         return [
           `<bash-input>${step.typed}</bash-input>`,
@@ -151,14 +193,17 @@ function claudeRows(sessionId: string, cwd: string, steps: Step[]): object[] {
 
 function codexRows(id: string, cwd: string, steps: Step[]): object[] {
   let n = 0;
+  let turn = 1;
   const row = (type: string, payload: object) => ({ timestamp: timeOf(++n), type, payload });
-  const ran = (cmd: string, output: string, workdir?: string) => {
+  const ran = (cmd: string, output: string, workdir?: string) =>
+    called('exec_command', { cmd, ...(workdir ? { workdir } : {}) }, output);
+  const called = (name: string, args: object, output: string) => {
     const call_id = `call_${n}`;
     return [
       row('response_item', {
         type: 'function_call',
-        name: 'exec_command',
-        arguments: JSON.stringify({ cmd, ...(workdir ? { workdir } : {}) }),
+        name,
+        arguments: JSON.stringify(args),
         call_id,
       }),
       row('response_item', {
@@ -171,12 +216,24 @@ function codexRows(id: string, cwd: string, steps: Step[]): object[] {
   return [
     row('session_meta', { id, cwd, cli_version: '0.150.0' }),
     row('event_msg', { type: 'task_started', turn_id: 'turn1' }),
+    row('turn_context', { cwd, turn_id: 'turn1', model: 'gpt-5.6' }),
     row('event_msg', { type: 'user_message', message: 'Look at it' }),
     ...steps.flatMap((step) => {
+      if ('goes' in step)
+        return [
+          row('event_msg', { type: 'task_started', turn_id: `turn${++turn}` }),
+          row('turn_context', { cwd: step.goes, turn_id: `turn${turn}`, model: 'gpt-5.6' }),
+        ];
       if ('says' in step) return [row('event_msg', { type: 'agent_message', message: step.says })];
       if ('command' in step) return ran(step.command, step.output, step.folder);
       if ('search' in step) return ran(`rg -n ${step.search}`, step.found);
-      if ('typed' in step) return [];
+      if ('typed' in step) {
+        const { typed, output } = step;
+        const text = `<user_shell_command>\n<command>\n${typed}\n</command>\n<result>\nExit code: 0\nOutput:\n${output}\n</result>\n</user_shell_command>`;
+        const content = [{ type: 'input_text', text }];
+        return [row('response_item', { type: 'message', role: 'user', content })];
+      }
+      if ('asked' in step) return called('mcp__shell__run', givenTo(step.asked), step.output);
       const call_id = `call_${n}`;
       const lines = `-${step.before}\n+${step.after}`;
       return [
@@ -190,7 +247,7 @@ function codexRows(id: string, cwd: string, steps: Step[]): object[] {
         row('event_msg', {
           type: 'patch_apply_end',
           call_id,
-          turn_id: 'turn1',
+          turn_id: `turn${turn}`,
           stdout: '',
           stderr: '',
           success: true,
@@ -209,14 +266,34 @@ function openCodeSession(directory: string, steps: Step[]): string {
   const id = openCode.session({ directory, title: 'Look at it', timeCreated: T0 });
   openCode.message(id, 'user', userData('Look at it', T0));
   for (const [n, step] of steps.entries()) {
-    if ('typed' in step) continue;
     const at = T0 + (n + 1) * 2000;
+    if ('typed' in step) {
+      openCode.message(id, 'shell', {
+        time: { created: at, completed: at + 500 },
+        command: step.typed,
+        status: 'completed',
+        exit: 0,
+        output: { output: step.output, cursor: 0, size: 0, truncated: false },
+      });
+      continue;
+    }
+    if ('goes' in step) {
+      const data = { location: { directory: step.goes }, time: { created: at } };
+      openCode.message(id, 'location-switched', data);
+      continue;
+    }
     const part = (): ToolPart | { type: 'text'; text: string } => {
       if ('says' in step) return { type: 'text', text: step.says };
       if ('command' in step) {
         const shell = tools.shell(`call_${n}`, at, step.command, 0, step.output);
         if (step.folder) Object.assign(shell.state.input as object, { workdir: step.folder });
         return shell;
+      }
+      if ('asked' in step) {
+        const asked = tools.shell(`call_${n}`, at, '', 0, step.output);
+        Object.assign(asked, { name: 'shell_run' });
+        Object.assign(asked.state, { input: givenTo(step.asked), metadata: {} });
+        return asked;
       }
       if ('search' in step) {
         const grep = tools.shell(`call_${n}`, at, '', 0, `Found 1 matches\n${step.found}`);
@@ -245,30 +322,21 @@ let daemon: DaemonHandle;
 const ids = {
   claudeThere: '41111111-2222-4333-8444-777777777777',
   claudeElsewhere: '42111111-2222-4333-8444-777777777777',
+  claudeMoving: '43111111-2222-4333-8444-777777777777',
+  claudeLive: '44111111-2222-4333-8444-777777777777',
   codexThere: '51111111-2222-4333-8444-777777777777',
   codexElsewhere: '52111111-2222-4333-8444-777777777777',
+  codexMoving: '53111111-2222-4333-8444-777777777777',
+  codexLive: '54111111-2222-4333-8444-777777777777',
   openCodeThere: '',
   openCodeElsewhere: '',
+  openCodeMoving: '',
 };
-
-beforeAll(async () => {
-  Object.assign(process.env, environment);
-  const write = (path: string, list: object[]) => {
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, rows(list));
-  };
-  const claude = (id: string) => join(userHome, '.claude', 'projects', '-made-up', `${id}.jsonl`);
-  const codex = (id: string) =>
-    join(userHome, '.codex/sessions/2026/10/02', `rollout-2026-10-02T12-00-00-${id}.jsonl`);
-  write(claude(ids.claudeThere), claudeRows(ids.claudeThere, aws, THERE));
-  write(claude(ids.claudeElsewhere), claudeRows(ids.claudeElsewhere, shop, FROM_ELSEWHERE));
-  write(codex(ids.codexThere), codexRows(ids.codexThere, aws, THERE));
-  write(codex(ids.codexElsewhere), codexRows(ids.codexElsewhere, shop, FROM_ELSEWHERE));
-  for (const folder of [aws, shop, join(xdg, 'opencode')]) mkdirSync(folder, { recursive: true });
-  openCode = new SyntheticOpenCodeStore(join(xdg, 'opencode', 'opencode.db'));
-  ids.openCodeThere = openCodeSession(aws, THERE);
-  ids.openCodeElsewhere = openCodeSession(shop, FROM_ELSEWHERE);
-  daemon = await startDaemon({
+const claude = (id: string) => join(userHome, '.claude', 'projects', '-made-up', `${id}.jsonl`);
+const codex = (id: string) =>
+  join(userHome, '.codex/sessions/2026/10/02', `rollout-2026-10-02T12-00-00-${id}.jsonl`);
+const start = () =>
+  startDaemon({
     home,
     userHome,
     port: 0,
@@ -277,6 +345,25 @@ beforeAll(async () => {
     historyDays: 36_500,
     logLevel: 'silent',
   });
+
+beforeAll(async () => {
+  Object.assign(process.env, environment);
+  const write = (path: string, list: object[]) => {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, rows(list));
+  };
+  write(claude(ids.claudeThere), claudeRows(ids.claudeThere, aws, THERE));
+  write(claude(ids.claudeElsewhere), claudeRows(ids.claudeElsewhere, shop, FROM_ELSEWHERE));
+  write(claude(ids.claudeMoving), claudeRows(ids.claudeMoving, shop, MOVING));
+  write(codex(ids.codexMoving), codexRows(ids.codexMoving, shop, MOVING));
+  write(codex(ids.codexThere), codexRows(ids.codexThere, aws, THERE));
+  write(codex(ids.codexElsewhere), codexRows(ids.codexElsewhere, shop, FROM_ELSEWHERE));
+  for (const folder of [aws, shop, join(xdg, 'opencode')]) mkdirSync(folder, { recursive: true });
+  openCode = new SyntheticOpenCodeStore(join(xdg, 'opencode', 'opencode.db'));
+  ids.openCodeThere = openCodeSession(aws, THERE);
+  ids.openCodeElsewhere = openCodeSession(shop, FROM_ELSEWHERE);
+  ids.openCodeMoving = openCodeSession(shop, MOVING);
+  daemon = await start();
 }, 30_000);
 
 afterAll(async () => {
@@ -293,6 +380,18 @@ afterAll(async () => {
 const until = (check: () => void) => vi.waitFor(check, { timeout: 20_000, interval: 50 });
 const events = (session: string) => daemon.registry.eventsAfter(session, -1, undefined, 1000);
 const told = (session: string) => JSON.stringify(events(session));
+/** The original record of each entry, as the page asks for it. */
+async function originals(session: string): Promise<string[]> {
+  const shown: string[] = [];
+  for (const { id } of events(session)) {
+    const response = await fetch(
+      `http://127.0.0.1:${daemon.port}/api/sessions/${encodeURIComponent(session)}/raw/${encodeURIComponent(id)}`,
+      { headers: { Authorization: `Bearer ${daemon.token}` } },
+    );
+    shown.push(await response.text());
+  }
+  return shown;
+}
 
 describe.each([
   ['Claude Code, started there', () => `claude-code:${ids.claudeThere}`, KEPT_THERE],
@@ -301,6 +400,9 @@ describe.each([
   ['Claude Code, from a project', () => `claude-code:${ids.claudeElsewhere}`, KEPT_ELSEWHERE],
   ['Codex, from a project', () => `codex:${ids.codexElsewhere}`, KEPT_ELSEWHERE],
   ['OpenCode, from a project', () => `salidium/opencode:${ids.openCodeElsewhere}`, KEPT_ELSEWHERE],
+  ['Claude Code, going there', () => `claude-code:${ids.claudeMoving}`, KEPT_MOVING],
+  ['Codex, going there', () => `codex:${ids.codexMoving}`, KEPT_MOVING],
+  ['OpenCode, going there', () => `salidium/opencode:${ids.openCodeMoving}`, KEPT_MOVING],
 ])('a file that only its folder makes sensitive, in %s', (_, idOf, kept) => {
   beforeAll(async () => {
     await until(() => expect(told(idOf())).toContain('The story ends.'));
@@ -318,21 +420,125 @@ describe.each([
       JSON.stringify(store.prepare('SELECT * FROM session_words WHERE session_id = ?').all(idOf()));
     await until(() => expect(words()).toContain('Look at it'));
     expect(words()).not.toMatch(HIDDEN);
+    for (const text of kept.filter((one) => /-(?:Ac|Ww)/.test(one)))
+      expect(words()).toContain(text);
     store.close();
   });
 
   it('is not in the original record of an entry', async () => {
-    const shown: string[] = [];
-    for (const { id } of events(idOf())) {
-      const response = await fetch(
-        `http://127.0.0.1:${daemon.port}/api/sessions/${encodeURIComponent(idOf())}/raw/${encodeURIComponent(id)}`,
-        { headers: { Authorization: `Bearer ${daemon.token}` } },
-      );
-      shown.push(await response.text());
-    }
+    const shown = await originals(idOf());
     expect(shown.join('\n')).toContain('The story ends.');
     for (const text of shown) expect(text).not.toMatch(HIDDEN);
   });
+});
+
+describe('and while the session goes on', () => {
+  const hook = async (provider: string, payload: object) => {
+    const response = await fetch(`http://127.0.0.1:${daemon.port}/hooks/${provider}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${daemon.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    expect(response.ok).toBe(true);
+  };
+  const isHidden = async (session: string) => {
+    expect(told(session)).not.toMatch(HIDDEN);
+    expect(JSON.stringify(daemon.registry.snapshot(session))).not.toMatch(HIDDEN);
+    expect((await originals(session)).join('\n')).not.toMatch(HIDDEN);
+  };
+
+  it('is in nothing that the hooks of Claude Code tell, also after a new start', async () => {
+    const [id, session] = [ids.claudeLive, `claude-code:${ids.claudeLive}`];
+    const tell = (cwd: string, name: string, more: object) =>
+      hook('claude-code', {
+        session_id: id,
+        transcript_path: claude(id),
+        prompt_id: 'p1',
+        hook_event_name: name,
+        cwd,
+        ...more,
+      });
+    const bash = async (n: number, command: string, stdout: string, after = aws) => {
+      const call = { tool_name: 'Bash', tool_input: { command }, tool_use_id: `toolu_h${n}` };
+      await tell(aws, 'PreToolUse', call);
+      await tell(aws, 'PermissionRequest', { ...call, tool_use_id: undefined });
+      await tell(after, 'PostToolUse', { ...call, tool_response: { stdout, stderr: '' } });
+    };
+    const ask = async (n: number, text: string) => {
+      const tool_input = givenTo('cat config');
+      const call = { tool_name: 'mcp__shell__run', tool_input, tool_use_id: `toolu_h${n}` };
+      await tell(aws, 'PreToolUse', call);
+      await tell(aws, 'PostToolUse', { ...call, tool_response: [{ type: 'text', text }] });
+    };
+    const grep = async (n: number, content: string) => {
+      const tool_input = { pattern: 'route', output_mode: 'content' };
+      const call = { tool_name: 'Grep', tool_input, tool_use_id: `toolu_h${n}` };
+      await tell(aws, 'PreToolUse', call);
+      await tell(aws, 'PostToolUse', { ...call, tool_response: { mode: 'content', content } });
+    };
+    writeFileSync(
+      claude(id),
+      rows(claudeRows(id, shop, [{ command: 'cat config', output: 'route = listed-Ba5001k' }])),
+    );
+    await tell(shop, 'SessionStart', { source: 'startup' });
+    await bash(1, 'cat config', 'route = mango-Bb5102k');
+    await bash(2, 'cat config; cd ~/shop', 'route = mango-Bc5203k', shop);
+    await bash(3, 'echo "route = mango-Bd5304k" > config', '');
+    await grep(4, 'config:3:route = mango-Be5405k');
+    await ask(7, 'route = mango-Bj5910k');
+    await until(() => expect(told(session)).toContain('listed-Ba5001k'));
+    await daemon.stop();
+    daemon = await start();
+    await bash(5, 'cat config', 'route = mango-Bf5506k');
+    await grep(6, 'config:3:route = mango-Bg5607k');
+    const more: Step[] = [
+      { search: 'route', found: 'config:3:route = mango-Bh5708k' },
+      { typed: 'cat config', output: 'route = mango-Bi5809k' },
+      { says: 'The story ends.' },
+    ];
+    appendFileSync(claude(id), rows(claudeRows(id, aws, more, 50)));
+    await until(() => expect(told(session)).toContain('The story ends.'));
+    await isHidden(session);
+  }, 60_000);
+
+  it('is in nothing that the hooks of Codex tell, where only the call names the folder', async () => {
+    const [id, session] = [ids.codexLive, `codex:${ids.codexLive}`];
+    const steps = [
+      { command: 'cat config', output: 'route = mango-Ca6101k', folder: aws },
+      { command: 'echo "route = mango-Cb6202k" > config', output: '', folder: '../.aws' },
+      { command: 'ls', output: 'config  listed-Cc6303k', folder: aws },
+      { command: 'cat config', output: 'route = listed-Cd6404k' },
+    ];
+    const list = codexRows(id, shop, [...steps, { says: 'The story ends.' }]);
+    const tell = (name: string, more: object) =>
+      hook('codex', {
+        session_id: id,
+        transcript_path: codex(id),
+        cwd: shop,
+        turn_id: 'turn1',
+        hook_event_name: name,
+        ...more,
+      });
+    const write = (count: number) => appendFileSync(codex(id), rows(list.splice(0, count)));
+    write(4);
+    await tell('SessionStart', { source: 'startup' });
+    for (const { command, output } of steps) {
+      const [{ payload }] = list as [{ payload: { call_id: string } }];
+      const call = { tool_name: 'Bash', tool_input: { command }, tool_use_id: payload.call_id };
+      // Codex writes the call into its record first, and its result after the hooks have run.
+      write(1);
+      await tell('PreToolUse', call);
+      await tell('PermissionRequest', { ...call, tool_use_id: undefined });
+      await tell('PostToolUse', { ...call, tool_response: output });
+      write(1);
+    }
+    write(1);
+    await until(() => expect(told(session)).toContain('The story ends.'));
+    await isHidden(session);
+    const byHooks = events(session).filter(({ source }) => source.channel === 'hook');
+    for (const text of ['listed-Cc6303k', 'listed-Cd6404k'])
+      expect(JSON.stringify(byHooks)).toContain(text);
+  }, 30_000);
 });
 
 it('is taken out of a session that an older version stored', async () => {
@@ -347,8 +553,8 @@ it('is taken out of a session that an older version stored', async () => {
     source: { provider: 'codex', channel: 'rollout' },
     ...more,
   });
-  const ran = (n: number, command: string, output: string) => {
-    const call = { callId: `c${n}`, toolName: 'exec_command' };
+  const ran = (n: number, command: string, output: string, more = {}) => {
+    const call = { callId: `c${n}`, toolName: 'exec_command', ...more };
     const exit = { observation: 'explicit', code: 0 };
     const result = {
       kind: 'command',
@@ -367,12 +573,30 @@ it('is taken out of a session that an older version stored', async () => {
       entry(n + 1, { ...call, kind: 'tool.completed', result, isError: false }),
     ];
   };
+  // The step around a command shows what that printed, and can be told before it.
+  const cell = { callId: 'c7', toolName: 'exec' };
+  const around = [
+    entry(7, {
+      ...cell,
+      kind: 'tool.called',
+      title: 'Code cell',
+      input: { kind: 'other', summary: 'text(await run(pick()))' },
+    }),
+    entry(8, {
+      ...cell,
+      kind: 'tool.completed',
+      result: { kind: 'generic', excerpt: 'route = mango-Ao5121k' },
+      isError: false,
+    }),
+  ];
   const store = new SqliteStore(join(tmp, 'older.db'));
   store.insertEvents([
     entry(0, { kind: 'session.started', cwd: aws }),
     ...ran(1, 'cat config', 'route = mango-Tt3101k'),
     ...ran(3, 'echo "route = mango-Uu3202k" > config', ''),
     ...ran(5, 'ls', 'listed-Vv3303k'),
+    ...around,
+    ...ran(9, 'cat config', 'route = mango-Ak4717k', { parentCallId: 'c7' }),
   ] as unknown as StoredEvent[]);
   store.upsertSession({
     id,
@@ -380,7 +604,7 @@ it('is taken out of a session that an older version stored', async () => {
     providerSessionId: 'older',
     cwd: aws,
     status: 'ended',
-    latestSeq: 6,
+    latestSeq: 10,
     counts: {},
   } as never);
   const cleaning = new HistoryCleaning({
