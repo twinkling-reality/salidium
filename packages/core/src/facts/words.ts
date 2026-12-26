@@ -107,7 +107,7 @@ const byName = ({ files, paths }: NamedFiles) =>
 /** Where a command may have changed more, only what is recorded is counted. */
 const changesOf = (n: number, isLeast = false) => many(n, isLeast ? 'recorded change' : 'change');
 /** The numbers of a run, without a part that is zero. The space in them never breaks. */
-const numbers = ({ counts }: ShortRun): Mark[] =>
+const numbers = ({ counts }: Pick<ShortRun, 'counts'>): Mark[] =>
   (['passed', 'failed', 'skipped'] as const).flatMap((kind) =>
     counts?.[kind]
       ? [
@@ -450,6 +450,14 @@ const ofNumbers = (why: Why | undefined): string => {
   }
 };
 
+/** A later run may have printed numbers, and then it is not without a result. */
+const laterRun = (again: NonNullable<Run['again']>) => {
+  const later = `later ${mayNotHaveRun(again.why) ? 'call of it' : 'run'}`;
+  return numbers(again).length > 0
+    ? `The result of a ${later} is uncertain.`
+    : `A ${later} has no result.`;
+};
+
 /** What limits a result, in the order in which it is read. */
 const limitsOf = (run: ShortRun): Limits => {
   const { broke, part, conflict, sum, where, again, end, counts, why, byPerson } = run;
@@ -505,7 +513,7 @@ const limitsOf = (run: ShortRun): Limits => {
     conflict: conflict && { page: contrary, line: contrary, as: 'after' },
     // The page says when, and why that run has none.
     again: again && {
-      line: `A later ${mayNotHaveRun(again.why) ? 'call of it' : 'run'} has no result.`,
+      line: laterRun(again),
       as: 'after',
     },
   };
@@ -942,9 +950,12 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       const times =
         again.times === 1 ? 'once more' : `${num(again.times)} more times, most recently`;
       const ran = mayNotHaveRun(again.why) ? 'was called' : 'ran';
-      return s(
-        `The same check ${ran} ${times} ${at(again.at, shown)}. ${why(again, false, shown)}`,
-      );
+      const printed = numbers(again).map(({ text }) => text);
+      const [what, reason] =
+        printed.length > 0
+          ? [`: ${printed.join(', ')}`, ofNumbers(again.why)]
+          : ['', why({ ...again, counts: undefined }, false, shown)];
+      return s(`The same check ${ran} ${times} ${at(again.at, shown)}${what}. ${reason}`);
     },
     /** Where the reason of a failed test was printed, when that was another step. */
     reason: (run: Run, test: { reason?: string; at?: string }, shown?: Shown) =>

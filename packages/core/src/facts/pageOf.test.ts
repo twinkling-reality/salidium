@@ -905,10 +905,16 @@ describe('the last run of each check', () => {
       ]),
     );
     expect(page.facts.runs).toMatchObject([
-      { end: 'failed', step: 'c1', again: { times: 1, why: 'timeout' } },
+      {
+        end: 'failed',
+        step: 'c1',
+        again: { times: 1, why: 'timeout', counts: { passed: 11 } },
+      },
     ]);
     expect(rowGroup(row, page.last, Date.parse(LATER))).toBe('red');
-    expect(say.fact(row, LATER)).toBe('9\u00a0passed, 2\u00a0failed. A later run has no result.');
+    expect(say.fact(row, LATER)).toBe(
+      '9\u00a0passed, 2\u00a0failed. The result of a later run is uncertain.',
+    );
     // Alone it has its numbers, and the reason why they may not be all.
     const [alone] = pageFrom(
       doing((b) => [

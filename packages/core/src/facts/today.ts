@@ -363,6 +363,12 @@ const shownCommand = (command: string, longest: number): Pick<ShortRun, 'command
   };
 };
 
+/** Of a run without tests the numbers are its result, and none of them is worth a word. */
+const laterTry = ({ is, counts }: Checked, why: Why, times: number): Run['again'] => ({
+  ...{ times, at: is.at, why },
+  ...(counts && why !== 'empty' ? { counts } : {}),
+});
+
 /** `tries`: later runs of the same check without a result, the newest first. */
 export function shortRun(
   state: RunState,
@@ -391,7 +397,7 @@ export function shortRun(
     // Of a run without any result nobody knows what it covered.
     ...(is.scope === 'partial' && is.method === 'test' && (counts || !why) ? { part: true } : {}),
     ...(isApart ? {} : whereOf(state, is)),
-    ...(again?.why ? { again: { times: tries.length, at: again.is.at, why: again.why } } : {}),
+    ...(again?.why ? { again: laterTry(again, again.why, tries.length) } : {}),
     ...(why ? { why } : {}),
     ...(why === 'open' ? { since: is.startedAt ?? is.at } : {}),
     ...(why === 'open' ? lostSight(is.startedAt ?? is.at, told) : {}),

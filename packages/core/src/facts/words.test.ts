@@ -1160,6 +1160,22 @@ describe('a run', () => {
     );
   });
 
+  it('gives the numbers of a further try, and says why they may not be its result', () => {
+    const at = '2026-12-24T09:50:00.000Z';
+    const told = (again: Run['again']) => [
+      plain(say.again({ ...run, again }, shown(passed)) ?? ''),
+      plain(say.brief({ ...run, again }, false).at(-1)?.text ?? ''),
+    ];
+    expect(told({ times: 1, at, why: 'part-hidden', counts: { passed: 27, skipped: 1 } })).toEqual([
+      'The same check ran once more at 09:50: 27 passed, 1 skipped. The recorded output is incomplete, so these numbers may not be the final result.',
+      '. The result of a later run is uncertain.',
+    ]);
+    expect(told({ times: 2, at, why: 'maybe-skipped', counts: { passed: 27 } })).toEqual([
+      'The same check was called 2 more times, most recently at 09:50: 27 passed. The record does not show whether this check ran, so these numbers may belong to another step.',
+      '. The result of a later call of it is uncertain.',
+    ]);
+  });
+
   it('does not say of a further try that it ran when it was perhaps refused', () => {
     const again = { times: 1, at: '2026-12-24T09:50:00.000Z', why: 'maybe-refused' as const };
     expect(say.again({ ...run, again }, shown(passed))).toMatch(

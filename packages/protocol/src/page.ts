@@ -121,8 +121,11 @@ export interface ShortRun {
   sum?: number;
   /** Where it ran, when that was another folder. */
   where?: RunFolder;
-  /** Later runs of the same check without a known result, and the last one of them. */
-  again?: { times: number; at: string; why: Why };
+  /**
+   * Later runs of the same check without a known result, and the last one of them. `counts`: what was
+   * printed then, which may not be its result.
+   */
+  again?: { times: number; at: string; why: Why; counts?: Counts };
   /** Why no result is known. The numbers in `counts` were printed then and may not be the result. */
   why?: Why;
   /** With 'open': when it began. */

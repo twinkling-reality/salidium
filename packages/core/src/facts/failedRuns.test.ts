@@ -96,7 +96,10 @@ describe('a run that printed failed tests and did not come to its end', () => {
   });
 
   it('stays the last run when a later try gave nothing, or only passes before it broke off', () => {
-    for (const outputExcerpt of ['', PASSED]) {
+    for (const [outputExcerpt, later] of [
+      ['', 'A later run has no result.'],
+      [PASSED, 'The result of a later run is uncertain.'],
+    ] as const) {
       const { group, line, runs } = told((b) => [
         b.command('c1', RUN, PASSED, { exitCode: 0 }),
         odd(b, 'c2', RUN, { timedOut: true, outputExcerpt: FAILED }),
@@ -104,7 +107,7 @@ describe('a run that printed failed tests and did not come to its end', () => {
         odd(b, 'c3', RUN, { timedOut: true, outputExcerpt }),
       ]);
       expect([group, runs]).toEqual(['red', [['c2', '9 passed, 2 failed']]]);
-      expect(line).toContain('A later run has no result.');
+      expect(line).toContain(later);
     }
   });
 

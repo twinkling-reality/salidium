@@ -144,7 +144,7 @@ describe('it is noticed when a page leaves out', () => {
     [
       'the same in the list',
       session(run('test'), run('test', 'hung')),
-      shorter('fact', '. A later run has no result.'),
+      shorter('fact', '. The result of a later run is uncertain.'),
       'leaves out a later run of the same check | fact',
     ],
     [

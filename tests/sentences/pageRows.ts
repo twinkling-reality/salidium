@@ -459,6 +459,18 @@ const WHY: readonly Note[] = [
     () => falseBadUnless(false, 'the check started'),
   ],
 ];
+/** Later runs of the same check of which nobody knows the result, called runs or only calls. */
+const laterThan = (seen: Seen, { step }: Ran, what: string | undefined) => {
+  const { truth } = seen;
+  // One line can stand for all checks of a command.
+  const runs = truth.runs.filter((one) => one.step === step);
+  return truth.runs.filter(
+    (one) =>
+      truth.resultsOf(one).includes(NOT_KNOWN) &&
+      wasOnlyCalled(seen, one) === (what !== 'run') &&
+      runs.some((ran) => isAnswer(one, ran)),
+  );
+};
 const LATER: readonly Note[] = [
   [
     'Files may have changed since.',
@@ -482,18 +494,22 @@ const LATER: readonly Note[] = [
   ],
   [
     'A later <run|call of it> has no result.',
-    (seen, [what], { step }) => {
-      const { truth } = seen;
-      // One line can stand for all checks of a command.
-      const runs = truth.runs.filter((one) => one.step === step);
-      const later = truth.runs.filter(
-        (one) =>
-          truth.resultsOf(one).includes(NOT_KNOWN) &&
-          wasOnlyCalled(seen, one) === (what !== 'run') &&
-          runs.some((ran) => isAnswer(one, ran)),
-      );
-      return falseBadUnless(later.length > 0, 'every later run has a result');
-    },
+    (seen, [what], ran) =>
+      falseBadUnless(
+        // The numbers of tests are always read, also where they may not be all.
+        laterThan(seen, ran, what).some(
+          (one) => one.end !== 'hung' || seen.truth.resultsOf(one)[0] === NOT_KNOWN,
+        ),
+        'every later run has a result, or numbers that may be one',
+      ),
+  ],
+  [
+    'The result of a later <run|call of it> is uncertain.',
+    (seen, [what], ran) =>
+      falseBadUnless(
+        laterThan(seen, ran, what).some((one) => /\d/.test(seen.truth.resultsOf(one)[0] ?? '')),
+        'no later run printed numbers that may not be its result',
+      ),
   ],
 ];
 const NOTES = [AMONG, SUM, JOINED, PARTLY, PART, BROKE, CONFLICT, PLACE, WHY, LATER].flat();
@@ -904,8 +920,8 @@ export const ROWS: Rows = {
   brief: [['@X', (seen, [text = ''], run) => lineOf(seen, text, run)]],
   again: [
     [
-      'The same check <ran|was called> <once more|@N more times, most recently> @T. @X',
-      (seen, [did, , n = '1', time, why = ''], run) => {
+      'The same check <ran|was called> <once more|@N more times, most recently> @T[: @X]. @X',
+      (seen, [did, , n = '1', time, printed, why = ''], run) => {
         const { truth, page } = seen;
         const its = listedIn(truth, [run]);
         const later = truth.checks.filter((one) => its.some((ran) => isAnswer(one, ran)));
@@ -930,7 +946,11 @@ export const ROWS: Rows = {
             wasOnlyCalled(seen, last) === (did !== 'ran'),
             'says that it ran again, or that it was only called, and the record shows the other',
           ),
-          ...notesIn(seen, why, { at: last.to, check: shortName(last) }, WHY),
+          wrongUnless(
+            !printed || truth.resultsOf(last).includes(printed),
+            'gives other numbers than were printed',
+          ),
+          ...notesIn(seen, why, { at: last.to, check: shortName(last) }, printed ? PARTLY : WHY),
         ];
       },
     ],
@@ -2011,7 +2031,9 @@ export const ROWS: Rows = {
           return [
             ...lineOf(seen, why ?? text, run),
             ...standing(seen, run, {
-              saysLater: /A later (?:run|call of it) has no result\./.test(text),
+              saysLater: /\ba later (?:run|call of it) (?:has no result|is uncertain)\./i.test(
+                text,
+              ),
               isNamed: ran ? namedInRow(seen, ran) : () => false,
             }),
             // Without a result nobody takes the files for checked.
