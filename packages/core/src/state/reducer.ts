@@ -15,6 +15,7 @@ import { deriveMcpVerification, deriveVerifications } from '../verification/deri
 import {
   type Account,
   hiddenInOne,
+  isEndOf,
   isSameAccount,
   messageAfter,
   partsHiding,
@@ -608,7 +609,6 @@ function onTurnEnded(state: RunState, e: StoredEventOf<'turn.ended'>, log: Chang
   if (!turn) return;
   const { id } = turn;
   const { before, now, isNear, hidden } = accountsAt(state, turn, e);
-  hideInTurn(state, turn, [...(hidden ?? []), ...hiddenInMessage(state, turn, e)]);
   if (now.text && now.parts) sayWhole(state, turn, e, now, log);
   if (turn.endedAt && turn.endedAt !== e.ts) turn.otherEnds = [...(turn.otherEnds ?? []), e.ts];
   // Codex writes one end of a turn, after all of its work. Each hook tells when it arrived, which can
@@ -721,28 +721,35 @@ function setAccount(turn: Turn, { text, parts }: Account): void {
   else delete turn.cut;
 }
 
+/** Whether the turn ended with what the other way tells now. */
+const isNearEnd = (state: RunState, turn: Turn, e: StoredEvent): boolean =>
+  turn.endedAt !== undefined &&
+  !turn.endInferred &&
+  !turn.endedBy?.includes(wayOf(e)) &&
+  isOneMomentOf(state, turn, turn.endedAt, e.ts);
+
 /** The account that a turn ended with and the one that comes in, each with what the other one hides. */
 function accountsAt(state: RunState, turn: Turn, e: StoredEventOf<'turn.ended'>) {
-  const { endedAt, endInferred, endedBy } = turn;
-  const before = accountOf(turn);
   const now: Account = {
     text: e.lastMessage ?? '',
     parts: partsOf(e.parts, state.newest),
   };
-  const isNear =
-    endedAt !== undefined &&
-    !endInferred &&
-    !endedBy?.includes(wayOf(e)) &&
-    isOneMomentOf(state, turn, endedAt, e.ts);
-  const hidden = isNear ? hiddenInOne(before, now) : undefined;
-  if (!hidden) return { before, now, isNear, hidden };
-  return { before: hidingIn(before, hidden), now: hidingIn(now, hidden), isNear, hidden };
+  const isNear = isNearEnd(state, turn, e);
+  const hidden = isNear ? hiddenInOne(accountOf(turn), now) : undefined;
+  const values = [...(hidden ?? []), ...hiddenInMessage(state, turn, e)];
+  hideInTurn(state, turn, values);
+  return { before: accountOf(turn), now: hidingIn(now, values), isNear, hidden };
 }
 
-/** What is hidden now in the message that the record tells once more as the end of the turn. */
+/** What only one hides of the newest message and the end of the turn, which tells it once more. */
 function hiddenInMessage(state: RunState, turn: Turn, e: StoredEventOf<'turn.ended'>): Values {
   const { newest } = state;
-  if (e.parts || wayOf(e) !== 'record' || newest?.turn !== turn.id) return [];
+  if (e.parts || newest?.turn !== turn.id) return [];
+  if (wayOf(e) === 'hook') {
+    const isOne = isEndOf(newest.at, e.ts, [turn.endedAt, ...(turn.otherEnds ?? [])]);
+    const isCodex = e.source.provider === 'codex';
+    if (!isCodex || !isOne || !isOneMomentOf(state, turn, newest.at, e.ts)) return [];
+  }
   return joinedWords(newest.text, e.lastMessage ?? '')?.values ?? [];
 }
 
@@ -775,11 +782,12 @@ function sayWhole(
 }
 const textOf = ({ text }: { text: string }) => text;
 
-/** What the end of a turn hides now stands open in what was read of that turn before. */
+/** What is hidden now stands open in what was read of that turn before. */
 function hideInTurn(state: RunState, turn: Turn, values: Values): void {
   if (values.length === 0) return;
   if (turn.headline) turn.headline = withoutValues(turn.headline, values);
   if (turn.latest) turn.latest = withoutValues(turn.latest, values);
+  if (turn.lastMessage) setAccount(turn, hidingIn(accountOf(turn), values));
   if (state.newest?.turn === turn.id) state.newest.text = withoutValues(state.newest.text, values);
   for (const wait of state.waits ?? [])
     if (!wait.agentId) wait.summary = withoutValues(wait.summary, values);
@@ -811,14 +819,23 @@ function dropClaims(state: RunState, dropped: ReadonlySet<Claim>): void {
 }
 
 function onAgentMessage(state: RunState, e: StoredEventOf<'agent.message'>, log: ChangeLog) {
-  const text = e.text.trim();
+  let text = e.text.trim();
   if (!text) return;
   const turn = turnFor(state, e);
   const phase = e.phase ?? 'commentary';
   if (turn && !e.agentId) {
+    const { endedAt = '', lastMessage = '', otherEnds } = turn;
+    const isEnd = e.source.channel === 'rollout' && isEndOf(e.ts, endedAt, otherEnds);
+    const values = isEnd && isNearEnd(state, turn, e) && joinedWords(text, lastMessage)?.values;
+    if (values) {
+      hideInTurn(state, turn, values);
+      text = withoutValues(text, values);
+      // The numbers of the record are the same after each start.
+      turn.lastMessage = text;
+    }
     turn.headline ??= headlineOf(text, 140);
     turn.latest = headlineOf(text, 300);
-    state.newest = { ...messageAfter(state.newest, e), turn: turn.id };
+    state.newest = { ...messageAfter(state.newest, { ...e, text }), turn: turn.id };
   }
   recordClaim(state, e, text, phase, log, turn);
 }

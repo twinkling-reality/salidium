@@ -27,8 +27,9 @@ export interface Parts {
 /** The newest message of the agent, with all of its blocks so far. Of a long one only both ends. */
 export interface Message {
   id?: string | undefined;
-  /** The entry of its newest block. */
+  /** The entry of its newest block, and when that was written. */
   entry: string;
+  at: string;
   text: string;
 }
 
@@ -40,10 +41,16 @@ const bothEnds = (text: string): string =>
 /** The newest message after one more entry. The record writes down each block of it as its own. */
 export const messageAfter = (
   before: Message | undefined,
-  { id: entry, messageId: id, text }: { id: string; messageId?: string | undefined; text: string },
+  {
+    id: entry,
+    messageId: id,
+    ts: at,
+    text,
+  }: { id: string; messageId?: string | undefined; ts: string; text: string },
 ): Message => ({
   id,
   entry,
+  at,
   text: id !== undefined && before?.id === id ? bothEnds(`${before.text}\n\n${text}`) : text,
 });
 
@@ -88,6 +95,17 @@ export function isSameAccount(a: Account, b: Account, isNumbered = false): boole
   const [whole, part] = a.parts ? [oneLine(a.text), y] : [oneLine(b.text), x];
   return Boolean(a.parts || b.parts) && whole.endsWith(part.slice(-ENOUGH));
 }
+
+/**
+ * Whether the hook of Codex can have told this message as the end at that time. Its record ends a
+ * turn once, so when a hook sent the agent back, only the message says it again. It belongs to the
+ * first end behind it.
+ */
+export const isEndOf = (
+  said: string,
+  end: string,
+  ends: ReadonlyArray<string | undefined> = [],
+): boolean => said <= end && !ends.some((at) => at !== undefined && at >= said && at < end);
 
 /** What only one of two accounts of the same words hides. Undefined when the words are others. */
 export const hiddenInOne = (a: Account, b: Account): Values | undefined =>

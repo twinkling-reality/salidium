@@ -320,6 +320,48 @@ describe('an answer of which one account hides a value', () => {
     }
   });
 
+  it('is hidden where only the message in the record of Codex hides it, and the other way round', () => {
+    const codex = (event: StoredEvent): StoredEvent => {
+      const channel = event.source.channel === 'hook' ? 'hook' : 'rollout';
+      return { ...event, source: { provider: 'codex', channel } };
+    };
+    const both = (at: number, ofHook: string, ofRecord: string) =>
+      [ends('hook', at, `I use ${ofHook} now.`), says(at, `I use ${ofRecord} now.`)].map(codex) as [
+        StoredEvent,
+        StoredEvent,
+      ];
+    const next = codex(says(20, 'I go on.'));
+    // The hook sent the agent back, and a moment later it said the same with another value.
+    const [[end, said], [end2, said2]] = [both(5, KEY, HIDDEN), both(7, OTHER, '[SECRET#2]')];
+    for (const all of [
+      [end, said, end2, said2],
+      [said, end, said2, end2],
+      [end, end2, said, said2],
+      [said, said2, end, end2],
+    ]) {
+      const answers = [`I use ${HIDDEN} now.`, 'I use [SECRET#2] now.'];
+      expect([answersOf(...all), answersOf(...all, next)]).toEqual([answers, answers]);
+      expect(sessionOf(...begin, ...all).state.turns[0]?.lastMessage).toBe(answers[1]);
+    }
+    expect(answersOf(said, said2, next, end, end2)).not.toContain(`I use ${KEY} now.`);
+    // The record tells the second one openly. It has a value of its own then, not the first one's.
+    const [endOpen, saidOpen] = both(6, OTHER, OTHER);
+    expect(answersOf(said, saidOpen, endOpen)).toEqual([`I use ${OTHER} now.`]);
+    // The record of Claude Code tells each end itself.
+    const claude = [ends('hook', 6, `I use ${OTHER} now.`), says(5, `I use ${HIDDEN} now.`)];
+    expect(answersOf(...claude, says(6, `I use ${OTHER} now.`))).toEqual([`I use ${OTHER} now.`]);
+    for (const [one, other] of [both(5, KEY, HIDDEN), both(5, HIDDEN, KEY)])
+      for (const all of [
+        [one, other],
+        [other, one],
+        [one, other, next],
+      ]) {
+        const { page, state } = sessionOf(...begin, ...all);
+        expect(JSON.stringify([page, state])).not.toContain(KEY);
+        expect(state.claims.filter(({ text }) => text === `I use ${HIDDEN} now.`)).toHaveLength(1);
+      }
+  });
+
   it('is hidden in the message that it repeats, also where that was written down block by block', () => {
     const block = (at: number, text: string) => ({ ...says(at, text), messageId: 'm' });
     const [begins, whole] = ['The password is:', `The password is:\n\n${HIDDEN} is it.`];
@@ -468,10 +510,8 @@ describe('an answer that was cut at its limit and went on, with a value in it', 
     const whole = pieces.join('');
     const record = cut(5, pieces, whole);
     const hook = ends('hook', 5, last);
-    for (const all of [
-      [...record, hook],
-      [hook, ...record],
-    ]) {
+    for (let place = 0; place <= record.length; place += 1) {
+      const all = [...record.slice(0, place), hook, ...record.slice(place)];
       const { answers, steps, claims, state } = shown(...all);
       expect([answers, claims, steps]).toEqual([
         [whole.replace(KEY, HIDDEN)],
