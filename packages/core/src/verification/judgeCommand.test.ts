@@ -1443,11 +1443,12 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       'pytest -q a: unknown (exit-hidden) 3/0',
       'pytest -q b: pass 4/0',
     ],
+    // It may have broken before it had a result, and then both are in the file.
     [
       'cat last-run.log; pytest -q; git status --short',
       0,
       { output: '4 passed in 0.3s\n3 passed in 0.31s\nFatal Python error: Segmentation fault\n' },
-      'pytest -q: unknown (exit-hidden) 3/0',
+      'pytest -q: unknown (result-shared) 3/0',
     ],
     [
       'pytest -q; cat last-run.log',
@@ -2180,6 +2181,46 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       0,
       { output: lines(node(3), '1a2b3c4 Repair 2 failed tests') },
       'npm test: unknown (script-goes-on) 3/0',
+    ],
+  ],
+  [
+    'B6: what stands directly below a result of one line, or below that of a second runner, counts',
+    [
+      'npm test; echo done',
+      0,
+      {
+        output: lines(
+          script('vitest run && tsc -p .'),
+          '      Tests  3 passed (3)',
+          "src/a.ts(1,1): error TS2322: Type 'string' is not assignable to type 'number'.",
+          'done',
+        ),
+      },
+      'npm test: unknown (script-goes-on) 3/0',
+    ],
+    [
+      'cat last-run.log; npx playwright test',
+      1,
+      { output: 'served on 3000\n  3 passed (1.7s)\nError: Test server closed' },
+      'playwright test: fail',
+    ],
+    [
+      'npm test; echo done',
+      0,
+      { output: lines(vitest(3), 'Ran 3 tests in 0.1s', '', 'FAILED (errors=1)', 'done') },
+      'npm test: unknown (script-goes-on) 3/0',
+    ],
+    [
+      'npm test; echo done',
+      0,
+      { output: lines(vitest(3), 'FAILED a.py::b - assert 1 == 2', '9 passed in 0.31s', 'done') },
+      'npm test: unknown (script-goes-on) 3/0',
+    ],
+    [
+      'npm test; echo done',
+      0,
+      { output: lines(vitest(3), '9 passed in 0.31s', 'done') },
+      'npm test: pass (exit-hidden) 3/0',
     ],
   ],
   [

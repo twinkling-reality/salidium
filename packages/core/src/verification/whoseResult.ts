@@ -948,8 +948,7 @@ function isOnTop(
   if (others !== 'after' || another !== undefined || !isLast) return false;
   const lines = text.split('\n');
   const first = lines.findIndex((line) => /\w/.test(line));
-  const end = aboveFirst(text, hasResult).split('\n').length + 1;
-  return !hasResult(lines.slice(first + 1, end).join('\n'));
+  return !hasResult(lines.slice(first + 1, endOfFirst(lines, hasResult)).join('\n'));
 }
 
 /** The results of so many checks by their number and their order. */
@@ -1059,12 +1058,17 @@ function behindLast(text: string, hasResult: Reads): string {
     else no = middle;
   }
   const last = lines.slice(yes);
-  return last.slice(aboveFirst(last.join('\n'), hasResult).split('\n').length + 1).join('\n');
+  return last.slice(endOfFirst(last, hasResult)).join('\n');
 }
 
 /** What stands above the first result. */
 function aboveFirst(text: string, hasResult: Reads): string {
   const lines = text.split('\n');
+  return lines.slice(0, endOfFirst(lines, hasResult) - 1).join('\n');
+}
+
+/** How many lines there are up to the one that ends the first result, with that line. */
+function endOfFirst(lines: readonly string[], hasResult: Reads): number {
   const isIn = (n: number) => hasResult(lines.slice(0, n).join('\n'));
   let [no, yes] = [0, lines.length];
   while (yes - no > 1) {
@@ -1072,5 +1076,5 @@ function aboveFirst(text: string, hasResult: Reads): string {
     if (isIn(middle)) yes = middle;
     else no = middle;
   }
-  return lines.slice(0, no).join('\n');
+  return yes;
 }
