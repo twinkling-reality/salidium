@@ -611,6 +611,20 @@ describe('rule 22: waiting for you', () => {
     expect(read([...start, call, result, asks]).summary.status).toBe('working');
   });
 
+  it('nor when its call is recorded only from the answer on, as in a script of Codex', () => {
+    const { b, start } = begin();
+    const before = b.command('list', 'git push', 'Everything up-to-date');
+    const asks = b.permission('Bash', 'Run: git push');
+    const status = (...after: StoredEvent[]) =>
+      read([...start, ...before, ...after, asks]).summary.status;
+    expect(status(...b.command('push', 'git push', 'Everything up-to-date'))).toBe('working');
+    // That of another agent answers nothing, and neither does another command.
+    const push = b.command('theirs', 'git push', 'Everything up-to-date');
+    expect(status(...push.map((one) => by('agent-1', one)))).toBe('waiting');
+    expect(status(...b.command('look', 'git status', 'clean'))).toBe('waiting');
+    expect(status()).toBe('waiting');
+  });
+
   it('keeps the result of a finished turn when the program says that nobody typed', () => {
     const { b, start } = begin();
     const idle = (id: string) =>

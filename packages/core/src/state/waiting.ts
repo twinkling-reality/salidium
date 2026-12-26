@@ -80,10 +80,11 @@ export function onPermissionRequested(
   state: RunState,
   e: StoredEventOf<'permission.requested'>,
 ): void {
-  const calls = [...state.activityOrder]
+  const all = [...state.activityOrder]
     .reverse()
     .flatMap((id) => ownEntry(state.activities, id) ?? [])
-    .filter((a) => isAskedTool(a, e.toolName) && a.startedAt <= e.ts);
+    .filter((a) => isAskedTool(a, e.toolName));
+  const calls = all.filter((a) => a.startedAt <= e.ts);
   const asked = calls.filter((a) => a.agentId === e.agentId);
   const running = asked.filter((a) => a.endedAt === undefined);
   const held = new Set(state.waits?.map(({ callId }) => callId));
@@ -105,8 +106,10 @@ export function onPermissionRequested(
   };
   // The request of a subagent does not always say whose it is. Its words do.
   const call = next(running) ?? (e.agentId ? undefined : next(calls));
-  const over = (a: Activity) => a.title === clip(e.summary, 200) && (a.endedAt ?? '') >= e.ts;
-  if (!call && asked.some(over)) return;
+  // The record of a command that a script of Codex started begins only after the answer.
+  const isOver = (a: Activity) =>
+    a.agentId === e.agentId && a.title === clip(e.summary, 200) && (a.endedAt ?? '') >= e.ts;
+  if (!call && all.some(isOver)) return;
   // A hook of the person can change the input between the call and its request.
   const like = running.filter((a) => isAskedBy(a, e.summary));
   const among = like.length > 0 ? like : running;
