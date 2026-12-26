@@ -602,7 +602,8 @@ describe('a file that a command removed or moved', () => {
   it('is told by what came last, the step of Git or the one that may have removed it', () => {
     const [, , , , words] = wordsOf('git checkout -- src/label.mjs', MAYBE);
     expect(words).toBe(MAY_GO);
-    expect(wordsOf(MAYBE, 'git checkout -- src/label.mjs').at(-1)).toBe(LATER);
+    for (const later of ['git checkout -- src/label.mjs', 'git checkout .'])
+      expect(wordsOf(MAYBE, later).at(-1), later).toBe(LATER);
   });
 
   it('is told at a run by what came after it', () => {
@@ -682,5 +683,77 @@ describe('a file that a command removed or moved', () => {
       '1 file, deleted, possibly put back',
       '1 file',
     ]);
+  });
+
+  /** What each request says of its files. */
+  const inTurns = (...told: Array<string | Told>) =>
+    after(...told).page.turns.map(({ did }) => say.files(did.files));
+  const NEW = '/repo/app/src/old/new.mjs';
+  const write =
+    (id: string, path = NEW): Told =>
+    (b) => [
+      b.toolCalled(id, 'Write', { kind: 'fileWrite', path }),
+      b.toolCompleted(id, 'Write', {
+        kind: 'fileChanges',
+        changes: [{ path, change: 'add', linesAdded: 5, linesRemoved: 0, applied: true }],
+      }),
+    ];
+
+  it('counts as deleted in the request that did it, whoever brought the file back', () => {
+    for (const later of [
+      'git checkout HEAD -- src/label.mjs',
+      'git restore src/label.mjs',
+      'cp src/other.mjs src/label.mjs',
+    ])
+      for (const removal of [REMOVE, 'git rm -qf src/label.mjs', 'rm -rf src'])
+        expect(inTurns(turn, removal, turn, later)[1], `${removal}, ${later}`).toMatch(
+          /^(?:1 file, deleted|2 files, 2 deleted)$/,
+        );
+    expect(inTurns(turn, REMOVE, turn, edited)).toEqual(['2 files', '1 file, deleted', '1 file']);
+    // Whether a step before this one had brought it back is not known then.
+    const shown = [REMOVE, 'npm run codegen', 'cat src/label.mjs'];
+    expect(inTurns(turn, ...shown)).toEqual(['2 files', '1 file']);
+  });
+
+  it('counts a new file in the requests that made it and that took it away', () => {
+    const [made, gone] = ['1 file, new', '1 file, deleted'];
+    const both = [write('n1'), 'rm -r src/old'];
+    expect(inTurns(turn, write('n1'), turn, 'rm -r src/old', turn, write('n2'))).toEqual([
+      ...['2 files', made, gone, made],
+    ]);
+    expect(inTurns(turn, ...both, turn, write('n2'))).toEqual(['2 files', undefined, made]);
+    expect(inTurns(turn, ...both, turn, write('n2'), turn, write('n3'))[3]).toBe('1 file');
+  });
+
+  it('has no doubt in a request that left none', () => {
+    const label = 'src/label.mjs';
+    for (const later of [`git restore ${label}`, MAYBE, 'mv src/ lib/'])
+      expect(inTurns(turn, edited, turn, later)[1], later).toBe('1 file');
+    // It went with its folder and came back with it.
+    const [away, back] = ['mkdir -p old && mv src old/', 'mv old/src .'];
+    expect(inTurns(turn, `${away} && ${back}`)[1]).toBe('2 files');
+    expect(after(away, back).back).toEqual({});
+    // The edit found the file.
+    expect(inTurns(MAYBE, turn, edited)).toEqual(['2 files', '1 file']);
+    // It went and came back before the session changed it for the first time.
+    const old: Told = (b) => b.edit('e4', '/repo/app/docs/a.md', 2, 1);
+    expect(inTurns(turn, 'rm -rf docs', 'git checkout docs/', turn, old)[1]).toBeUndefined();
+    expect(inTurns('rm -rf src/old', turn, write('n1'))).toEqual(['2 files', '1 file, new']);
+    // Git leaves a new file that it does not know.
+    const left = [write('n1'), turn, 'git rm -rq src/old', turn, write('n2')];
+    expect(inTurns(turn, ...left)[2]).toBeUndefined();
+  });
+
+  it('has the doubt in each request whose steps leave one', () => {
+    expect(inTurns('mv src/ lib/')[0]).toBe('2 files, 2 possibly deleted');
+    expect(inTurns(MAYBE, 'git restore src/label.mjs')[0]).toBe('2 files, 1 possibly put back');
+    expect(inTurns('git restore src/label.mjs', turn, MAYBE)[0]).toBe(
+      '2 files, 1 possibly put back',
+    );
+    expect(inTurns(MAYBE, turn, MAYBE)[0]).toBe('2 files, 1 possibly deleted');
+    expect(inTurns(MAYBE, turn, 'npm run codegen')[0]).toBe('2 files, 1 possibly deleted');
+    expect(
+      inTurns(turn, write('n1'), 'git clean -fd', turn, 'rm src/old/new.mjs 2>/dev/null; ls')[1],
+    ).toBe('1 file, new, possibly removed');
   });
 });

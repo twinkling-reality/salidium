@@ -213,17 +213,10 @@ function insert<T extends Point>(list: T[], one: T): void {
     list.sort((a, b) => (a.call === b.call ? a.place - b.place : a.call - b.call));
 }
 
-interface Told extends Pick<CommandWrite, 'path' | 'change' | 'movedFrom'> {
-  place?: number;
-  staged?: true;
-  whole?: true;
-  doubtful?: true;
-  fresh?: true;
-  into?: string;
-}
+type Told = Pick<CommandWrite, 'path' | 'change' | 'movedFrom'> & Partial<CommandWrite>;
 
 /** What the record of a call tells of files, and then what its words do. */
-function writesOf({ result, writes }: Activity): Told[] {
+export function writesOf({ result, writes }: Activity): Told[] {
   const listed =
     result?.kind === 'fileChanges'
       ? result.changes.filter(({ applied }) => applied)
@@ -410,7 +403,7 @@ function hasHad(
 }
 
 /** This name and those of the folders that it is in. */
-function outerNames(path: string): string[] {
+export function outerNames(path: string): string[] {
   const names: string[] = [];
   for (let at = path.length; at > 0; at = path.lastIndexOf('/', at - 1))
     names.push(path.slice(0, at));
@@ -724,13 +717,15 @@ export function fateOf(
 /** What is noted when nobody knows into which folder one was moved. Its files are told as gone. */
 export const MOVED_FOLDER = 'a command that moved a folder';
 export const wentWithFolder = (
-  { unreadChanges = [] }: RunState,
-  { lastCallId, lastChangePlace }: FileState,
+  { files, unreadChanges = [] }: RunState,
+  { path, lastCallId, lastChangePlace }: FileState,
 ): UnreadChange | undefined =>
-  unreadChanges.find(
-    ({ what, callId, place }) =>
-      what === MOVED_FOLDER && callId === lastCallId && place === lastChangePlace,
-  );
+  ownEntry(files, path)?.gone
+    ? unreadChanges.find(
+        ({ what, callId, place }) =>
+          what === MOVED_FOLDER && callId === lastCallId && place === lastChangePlace,
+      )
+    : undefined;
 
 /** Takes back that steps of a call may have brought files back, but for those that still may have. */
 export const goneAgain = (

@@ -882,7 +882,10 @@ describe('a file of the session that a command moves or removes', () => {
     const run = 'mv src/pay/ src/bill/ && ls src';
     const seen = view(PAY, TESTS, { run });
     expect(paths(seen)).toEqual([TOTAL]);
-    expect(seen.changes.files[0]?.kinds).toEqual(['update', 'delete']);
+    expect(seen.changes.files[0]).toMatchObject({
+      kinds: ['update', 'delete'],
+      mayHaveChanged: 'A command may have moved or removed total.ts.',
+    });
     expect(seen.changes.unread?.text).toMatch(/: a command that moved a folder\.$/);
     // It is known when the other folder was there before.
     expect(paths(view(PAY, { run: `mkdir -p src/bill && ${run}` }))).toEqual([

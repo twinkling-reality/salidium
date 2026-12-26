@@ -585,7 +585,7 @@ function filesOf(from: Read, size: Size): Files {
   return {
     sum: sumOf(
       sure.map((file) => ({
-        ...{ ...file, ...linesOf(file), back: work.back.get(file.path) },
+        ...{ ...file, ...linesOf(file), back: work.fates.back.get(file.path) },
         changes: timesChanged(work.changes.get(pathIn(state, file.path)), file.changeCount),
       })),
       perhaps.length + shared.length,

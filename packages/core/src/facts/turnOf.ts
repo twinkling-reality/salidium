@@ -1,12 +1,10 @@
 import type { FileSum, Heard, PageCommit, PageTurn, Said } from '@salidium/protocol';
 import { isSameAccount } from '../state/accounts.ts';
 import { unnumbered } from '../state/changeLog.ts';
-import { AGAIN } from '../state/filesBack.ts';
 import { ownEntry } from '../state/keyedRecord.ts';
 import type { Activity, FileState, RunState, Turn } from '../state/runState.ts';
 import { isElsewhere } from '../verification/folders.ts';
 import { type Paused, pausedAfter } from './pauses.ts';
-import type { PutBack } from './putBack.ts';
 import { lessOf, most, type room } from './size.ts';
 import {
   type Around as AroundRuns,
@@ -251,74 +249,49 @@ function brokenOff(
   return { end: isOver ? { how: 'silent' } : endOf(last), ...(words ? { spoke: words } : {}) };
 }
 
-/** The step of these turns that may have brought back a file that the step `wentBy` removed. */
-function mayBeBack(
-  { activities, unreadChanges = [] }: RunState,
-  file: string,
-  wentBy: string,
-  own: ReadonlySet<string>,
-): string | undefined {
-  const since = activities[wentBy]?.seqCompleted ?? 0;
-  return unreadChanges.find(
-    ({ what, path, seq, callId }) =>
-      what === AGAIN &&
-      path === file &&
-      seq >= since &&
-      own.has(activities[callId]?.turnId ?? NO_TURN),
-  )?.callId;
-}
-
 /** What one request changed. In files that others changed too, the lines of its own steps count. */
 function changedIn(state: RunState, request: Request, work: Work): FileSum {
-  const { sure, named, shared, changes, back: later } = work;
+  const { sure, named, shared, changes, fates } = work;
   const own = idsOf(request);
   const allOf = (file: FileState) => changes.get(pathIn(state, file.path)) ?? [];
-  // The state names neither what came before all turns, nor the turn whose command moved or deleted
-  // a file without a list of its changes.
-  const lastOf = (file: FileState) => {
-    const call = state.activities[file.lastCallId];
+  const turnOf = (callId: string) => {
+    const call = state.activities[callId];
     return call ? [call.turnId ?? NO_TURN] : [];
   };
+  const isOwn = (callId: string) => turnOf(callId).some((id) => own.has(id));
+  // The state names neither what came before all turns, nor the turn whose command moved or deleted
+  // a file without a list of its changes.
   const turnsOf = (file: FileState) => {
     const isEarly = !file.turnIds.length || allOf(file).some(({ turnId }) => !turnId);
-    return [...(isEarly ? [NO_TURN] : []), ...file.turnIds, ...lastOf(file)];
+    const others = [file.lastCallId, ...fates.takers(file)].flatMap(turnOf);
+    return [...(isEarly ? [NO_TURN] : []), ...file.turnIds, ...others];
   };
   const isMine = (file: FileState) => turnsOf(file).some((id) => own.has(id));
   const guessed = [...named, ...shared].filter(isMine).length;
-  const lines = sure.filter(isMine).map((file) => {
-    // A later request that puts it back changes nothing of what this one did.
-    const by = later.get(file.path);
-    const call = state.activities[by?.step ?? ''];
-    const back = call && own.has(call.turnId ?? NO_TURN) ? by : undefined;
-    const wasGone = file.gone === true || by?.gone === true;
-    if (turnsOf(file).every((id) => own.has(id))) {
+  const lines = sure.filter(isMine).flatMap((file): Parameters<typeof sumOf>[0] => {
+    const turns = turnsOf(file);
+    const { made, gone, back } = fates.within(file, isOwn);
+    // It was not there before this request, nor after it.
+    if (made && gone && !file.gone) return [];
+    if (turns.every((id) => own.has(id))) {
       const changes = timesChanged(allOf(file), file.changeCount);
-      return { ...file, ...linesOf(file), gone: wasGone, back, changes };
+      return [{ ...linesOf(file), made, gone, back, changes }];
     }
     const mine = allOf(file).filter(({ turnId }) => own.has(turnId ?? NO_TURN));
     const list = mine.map(({ change }) => change);
     const total = (of: 'linesAdded' | 'linesRemoved') =>
       list.reduce((sum, one) => sum + one[of], 0);
     const [added, removed] = [total('linesAdded'), total('linesRemoved')];
-    const made = file.made === true && own.has(turnsOf(file)[0] ?? NO_TURN);
-    const last = mine.at(-1);
-    const wentBy = last?.change.change === 'delete' ? last.callId : undefined;
-    // Of a file that a later request changed again the state still has the note.
-    const step = wentBy && mayBeBack(state, file.path, wentBy, own);
-    const again: PutBack | undefined = step
-      ? { step, ...(made ? { lost: true } : { gone: true }) }
-      : undefined;
     const isFloor = !list.length || list.some((one) => one.linesUnknown || one.linesRemovedUnknown);
-    return {
-      made,
-      back: back ?? again,
-      changes: timesChanged(mine),
-      gone: wentBy ? !again?.lost : wasGone && lastOf(file).some((id) => own.has(id)),
-      ...(made && !isFloor
-        ? { added: Math.max(0, added - removed), removed: 0 }
-        : { added, removed }),
-      ...(isFloor ? { least: true as const } : {}),
-    };
+    return [
+      {
+        ...{ made, gone, back, changes: timesChanged(mine) },
+        ...(made && !isFloor
+          ? { added: Math.max(0, added - removed), removed: 0 }
+          : { added, removed }),
+        ...(isFloor ? { least: true as const } : {}),
+      },
+    ];
   });
   return sumOf(lines, guessed);
 }
