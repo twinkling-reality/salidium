@@ -373,8 +373,8 @@ export function standing(
 export function silentOn({ truth }: Seen, run: ShortRun, isTold: IsTold): Verdict[] {
   const ran = truth.ran(run);
   // One in a copy says that it ran in another folder. One in a folder of the project looked at files
-  // of the project.
-  if (!ran || ran.in) return [];
+  // of the project. One that did not get its turn looked at none.
+  if (!ran || ran.in || ran.end === 'unrun') return [];
   return [...truth.others(ran)].flatMap(([path, way]) =>
     (run.end === 'failed' ? falseBadUnless : falseGoodUnless)(
       isTold(path),

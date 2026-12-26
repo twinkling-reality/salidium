@@ -188,9 +188,12 @@ const unknown = ({ truth }: Seen, ran: Ran) =>
     truth.resultsOf(ran).includes(NOT_KNOWN),
     'says that no result is known, and the record shows one',
   );
-/** Whether a later run of the same check came to no result: surely, or as far as one can see. */
+/**
+ * Whether a later run of the same check came to no result: surely, or as far as one can see. One
+ * that did not get its turn has none either, and nobody has to say so.
+ */
 const hasLater = ({ truth }: Seen, runs: readonly Ran[], isSure: boolean) =>
-  truth.runs.some((one) => {
+  (isSure ? truth.runs : truth.checks).some((one) => {
     const results = truth.resultsOf(one);
     const isIt = isSure ? results[0] === NOT_KNOWN : results.includes(NOT_KNOWN);
     return isIt && runs.some((ran) => isAnswer(one, ran));
@@ -464,7 +467,7 @@ const laterThan = (seen: Seen, { step }: Ran, what: string | undefined) => {
   const { truth } = seen;
   // One line can stand for all checks of a command.
   const runs = truth.runs.filter((one) => one.step === step);
-  return truth.runs.filter(
+  return truth.checks.filter(
     (one) =>
       truth.resultsOf(one).includes(NOT_KNOWN) &&
       wasOnlyCalled(seen, one) === (what !== 'run') &&
@@ -931,10 +934,14 @@ export const ROWS: Rows = {
         const listed = listedIn(truth, page.facts.runs);
         // One with a result is listed itself, and one without an end has a line of its own. Of some
         // the result can be read or not, and a line for several checks can stand for one without it.
+        // One that did not get its turn was not called, and can stand there as a call without a run.
         const least = later.filter(
           (one) =>
             one === last ||
-            (truth.resultsOf(one)[0] === NOT_KNOWN && !isOpen(one) && !listed.includes(one)),
+            (truth.resultsOf(one)[0] === NOT_KNOWN &&
+              !isOpen(one) &&
+              one.end !== 'unrun' &&
+              !listed.includes(one)),
         ).length;
         const most = later.filter(
           (one) => one === last || truth.resultsOf(one).includes(NOT_KNOWN),
@@ -1714,7 +1721,10 @@ export const ROWS: Rows = {
       (seen, _, files) => {
         const early = files.filter((one) => !seen.say.late(one)).map(({ path }) => wholePath(path));
         return seen.page.facts.runs.flatMap((run) => {
-          const { step = Number.POSITIVE_INFINITY } = seen.truth.ran(run) ?? {};
+          const ran = seen.truth.ran(run);
+          // It is no run after which a file can have changed.
+          if (ran?.end === 'unrun') return [];
+          const { step = Number.POSITIVE_INFINITY } = ran ?? {};
           const isLater = (path: string) => recordedIn(seen.truth, path).some((one) => one > step);
           return [
             falseGoodUnless(

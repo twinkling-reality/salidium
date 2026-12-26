@@ -218,6 +218,35 @@ export const KNOWN = {
       run('test'),
       theirs('pay'),
     ),
+    // One of two failed, so their row stays until both ran again with a result. The build did not:
+    // what it printed may be of the step behind it.
+    'stands beside a later run of the same check': session(
+      run('types', 'hiddenPass', { and: [{ run: 'build', end: 'hiddenFail' }] }),
+      together(run('build', 'fail'), print),
+      run('types'),
+    ),
+    'says that a file changed after a run, and it changed before': listed(
+      run('test', 'hiddenPass', { and: [{ run: 'build', end: 'hiddenFail' }] }),
+      together(run('build', 'fail', { during: 'pay', whose: 'theirs' }), print),
+      run('test'),
+    ),
+    // The run of all tests answers for the one that was cut off, and not for ESLint.
+    'leaves out a later run of the same check': session(
+      run('part', 'hiddenPass', { and: [{ run: 'lint', end: 'hiddenFail' }] }),
+      run('part', 'timeout'),
+      run('test', 'fail'),
+    ),
+    // The one that was cut off counts as failed, so it is the last completed one.
+    'names another folder': inCodex(
+      run('test', 'timeout'),
+      run('test', 'absent'),
+      run('testA', 'pass', { during: 'test' }),
+    ),
+    // It changed before the last run and once more while that ran.
+    'counts fewer files than changed after the run': listed(
+      ...[run('test'), edit('cart'), script('ship')],
+      run('test', 'pass', { during: 'cart', whose: 'theirs' }),
+    ),
   },
   /** The record does not prove it, or the plan leaves it as it is, so that a mistake hides nothing. */
   nobody: {
