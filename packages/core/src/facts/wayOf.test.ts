@@ -196,7 +196,7 @@ describe('a report that two versions of Salidium stored', () => {
 
 describe('how a step ended', () => {
   it('is what is recorded about it', () => {
-    const failed = (cause: ToolFailureCause) =>
+    const failed = (cause: ToolFailureCause, code?: number) =>
       onlyStep((b) => [
         b.turnStarted('x'),
         b.toolCalled('c1', 'Bash', { kind: 'command', command: 'rm -r build' }),
@@ -207,6 +207,7 @@ describe('how a step ended', () => {
           toolName: 'Bash',
           errorExcerpt: 'No',
           cause,
+          ...(code ? { exit: { code, observation: 'explicit' } } : {}),
           interrupted: false,
           turnId: 'p1',
         }),
@@ -216,13 +217,105 @@ describe('how a step ended', () => {
       'refused',
       'failed',
     ]);
-    expect(failed('interrupted')).toBe('interrupted');
+    const codes = [undefined, 137, 3].map((code) => failed('interrupted', code));
+    expect(codes).toEqual(['interrupted', 'interrupted', 'failed']);
     const open = onlyStep((b) => [
       b.turnStarted('x'),
       b.toolCalled('c1', 'Bash', { kind: 'command', command: 'npm run dev' }),
     ]);
     expect(open).toMatchObject({ how: 'open', runs: [] });
     expect(open?.end).toBeUndefined();
+  });
+});
+
+describe('a patch that Codex refused in a script', () => {
+  const NO = 'Script error:\napply_patch verification failed: Failed to find expected lines';
+  const edit = (b: EventBuilder, id: string) =>
+    b.toolCalled(id, 'apply_patch', { kind: 'fileEdit', path: 'src/a.ts' }, `Edit ${id}`);
+  const by = (agentId: string, event: StoredEvent) => ({ ...event, agentId }) as StoredEvent;
+  const steps = (tell: Tell) =>
+    stepsIn(way((b) => [b.turnStarted('Edit it'), ...tell(b)])?.entries).map((step) => [
+      step.id,
+      step.how,
+    ]);
+  const script = (b: EventBuilder, inside: Tell, excerpt = NO, isError = true) => [
+    b.toolCalled('s', 'exec', { kind: 'other', summary: 'code cell' }, 'Code cell'),
+    ...inside(b),
+    b.toolCompleted('s', 'exec', { kind: 'generic', excerpt }, isError),
+  ];
+
+  it('was not applied where a hook tells of it, and nothing else is said of any other', () => {
+    expect(
+      steps((b) => [
+        edit(b, 'before'),
+        ...script(b, () => [
+          b.toolCalled('left', 'Bash', { kind: 'command', command: 'npm run dev' }),
+          edit(b, 'refused'),
+          ...b.edit('made', '/repo/app/src/b.ts', 1, 1),
+        ]),
+        edit(b, 'after'),
+      ]),
+    ).toEqual([
+      ['before', 'open'],
+      ['left', 'open'],
+      ['refused', 'not-applied'],
+      ['made', 'done'],
+      ['after', 'open'],
+    ]);
+    expect(steps((b) => script(b, () => [edit(b, 'open')], 'Script completed', false))).toEqual([
+      ['open', 'open'],
+    ]);
+    const { state, events } = sessionFrom((b) => [
+      b.turnStarted('Edit it'),
+      b.subagentStarted('h1', 'default', 'Help'),
+      ...script(b, () => [by('h1', edit(b, 'of-helper'))]),
+    ]);
+    const helper = helperIn(wayOf(state, events, 'p1'));
+    expect(helper?.steps).toMatchObject([{ id: 'of-helper', how: 'open' }]);
+  });
+
+  it('is told by its script where no hook tells of it, also when something else ran there', () => {
+    const inside = (b: EventBuilder) => b.command('ran', 'cat src/a.ts', 'a');
+    expect(steps((b) => script(b, inside))).toEqual([
+      ['s', 'failed'],
+      ['ran', 'done'],
+    ]);
+    // The script can go on after it.
+    expect(steps((b) => script(b, inside, NO, false))[0]).toEqual(['s', 'failed']);
+  });
+
+  it('is looked for in the script that ran then, also when a shorter one ran beside it', () => {
+    const shorter = (b: EventBuilder) => [
+      b.toolCalled('t', 'exec', { kind: 'other', summary: 'code cell' }, 'Code cell'),
+      b.toolCompleted('t', 'exec', { kind: 'generic', excerpt: 'done' }),
+    ];
+    expect(steps((b) => script(b, () => [...shorter(b), edit(b, 'refused')]))).toEqual([
+      ['t', 'done'],
+      ['refused', 'not-applied'],
+    ]);
+  });
+
+  it('takes no more time for each of them when there are many', () => {
+    const timeOf = (n: number) => {
+      const { state, events } = sessionFrom((b) => [
+        b.turnStarted('Edit it'),
+        ...Array.from({ length: n }, (_, i) => [
+          b.toolCalled(`s${i}`, 'exec', { kind: 'other', summary: 'code cell' }, 'Code cell'),
+          edit(b, `e${i}`),
+          b.toolCompleted(`s${i}`, 'exec', { kind: 'generic', excerpt: NO }, true),
+        ]).flat(),
+      ]);
+      const told = toldIn(events);
+      const times = [0, 1, 2].map(() => {
+        const from = process.cpuUsage();
+        wayWith(state, events, told, 'p1', { step: `e${n - 1}` });
+        const { user, system } = process.cpuUsage(from);
+        return user + system;
+      });
+      return Math.min(...times);
+    };
+    timeOf(500);
+    expect(timeOf(4000) / timeOf(1000)).toBeLessThan(9);
   });
 });
 

@@ -90,40 +90,52 @@ export const byTime = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 
 
 const isScript = ({ toolName, input }: Activity) => toolName === 'exec' && input.kind === 'other';
 
-/**
- * The scripts in which other steps of these ran. Codex starts its commands and changes from a script
- * and records each of them on its own, so the script is no step beside them. One without such a step
- * stays, because something may have happened in it.
- */
-export function scriptsWithSteps(calls: readonly Activity[]): ReadonlySet<string> {
-  const [out, open] = [new Set<string>(), new Map<string | undefined, Activity>()];
-  if (!calls.some(isScript)) return out;
+/** Whether Codex refused a patch that this script made, without trying it. The script printed that. */
+export const refusesPatch = (call: Activity): boolean =>
+  isScript(call) && /\bapply_patch verification failed\b/.test(printedText(call));
+
+/** The scripts of Codex among some calls, by what ran in them. */
+interface Scripts {
+  /** Those in which other steps ran. Codex records each of these on its own. */
+  withSteps: ReadonlySet<string>;
+  /** Refused patches, each with its script. A hook tells of the call, and nothing of its end. */
+  refused: ReadonlyMap<string, string>;
+}
+
+export function scriptsIn(calls: readonly Activity[]): Scripts {
+  const [withSteps, refused] = [new Set<string>(), new Map<string, string>()];
+  if (!calls.some(isScript)) return { withSteps, refused };
   const inOrder = calls.toSorted(
     (a, b) => byTime(a.startedAt, b.startedAt) || Number(isScript(b)) - Number(isScript(a)),
   );
+  const running = new Map<string | undefined, Activity[]>();
   for (const call of inOrder) {
     if (call.byPerson) continue;
-    const around = open.get(call.agentId);
-    if (isScript(call)) open.set(call.agentId, call);
-    else if (around && call.startedAt <= (around.endedAt ?? call.startedAt)) out.add(around.callId);
+    const around = running.get(call.agentId) ?? [];
+    running.set(call.agentId, around);
+    // A script can let go and go on while another one runs.
+    while ((around.at(-1)?.endedAt ?? call.startedAt) < call.startedAt) around.pop();
+    const script = around.at(-1);
+    if (isScript(call)) around.push(call);
+    else if (script) {
+      withSteps.add(script.callId);
+      const isOpen = call.input.kind === 'fileEdit' && call.seqCompleted === undefined;
+      if (isOpen && refusesPatch(script)) refused.set(call.callId, script.callId);
+    }
   }
-  return out;
+  return { withSteps, refused };
 }
 
 /**
- * Whether Codex refused a patch without trying it. Where a script made the call, a hook tells of the
- * call and nothing tells of its end. The script failed with the reason.
+ * The scripts that are no step beside those that ran in them. One without such a step stays, because
+ * something may have happened in it, and so does one that alone tells of a refused patch.
  */
-export function isRefusedPatch({ activities }: RunState, call: Activity): boolean {
-  if (call.input.kind !== 'fileEdit' || call.seqCompleted !== undefined) return false;
-  return Object.values(activities).some(
-    (one) =>
-      isScript(one) &&
-      one.agentId === call.agentId &&
-      one.startedAt <= call.startedAt &&
-      call.startedAt <= (one.endedAt ?? '') &&
-      /\bapply_patch verification failed\b/.test(printedText(one)),
-  );
+export function scriptsBesideSteps(calls: readonly Activity[]): ReadonlySet<string> {
+  const { withSteps, refused } = scriptsIn(calls);
+  const told = new Set(refused.values());
+  const isBeside = (call: Activity) =>
+    withSteps.has(call.callId) && (told.has(call.callId) || !refusesPatch(call));
+  return new Set(calls.filter(isBeside).map(({ callId }) => callId));
 }
 
 // ---- Runs
@@ -1009,7 +1021,7 @@ export function workOf(state: RunState, told: Told): Work {
   const known = new Set(open.map(({ callId }) => callId));
   // That no code changed is said of all that ran, so there each command counts that may write.
   const noCode = sure.every((file) => kindOf(state, file) === 'text');
-  const scripts = scriptsWithSteps(Object.values(state.activities));
+  const scripts = scriptsIn(Object.values(state.activities)).withSteps;
   const unseen = unseenChanges(state).flatMap(({ what, callId, tool }) => {
     const call = state.activities[callId];
     if (!call || known.has(callId) || scripts.has(callId)) return [];

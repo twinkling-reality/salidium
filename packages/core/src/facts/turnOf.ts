@@ -11,7 +11,7 @@ import {
   lastRuns,
   linesOf,
   pathIn,
-  scriptsWithSteps,
+  scriptsBesideSteps,
   shortRun,
   sumOf,
   timesChanged,
@@ -122,7 +122,7 @@ const marksList = ({ input, toolName }: Activity) =>
  */
 export function stepsOf({ activities, subagents }: RunState, ids: readonly string[]): Activity[] {
   const calls = ids.flatMap((id) => activities[id] ?? []);
-  const scripts = scriptsWithSteps(calls);
+  const scripts = scriptsBesideSteps(calls);
   return calls.filter((call) => {
     const { callId, result } = call;
     const isKnown = result?.kind === 'subagent' && ownEntry(subagents, result.agentId ?? '');

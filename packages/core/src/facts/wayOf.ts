@@ -24,8 +24,9 @@ import {
   type Checked,
   commandOf,
   isRefused,
-  isRefusedPatch,
   pathIn,
+  refusesPatch,
+  scriptsIn,
   shortRun,
 } from './today.ts';
 import {
@@ -57,6 +58,8 @@ interface Seen {
   told: Told & Paused;
   printed: Map<string, string>;
   runs: Map<string, Checked[]>;
+  /** The patches that Codex refused in a script. */
+  refused: ReadonlyMap<string, string>;
 }
 
 function seenIn(state: RunState, events: readonly StoredEvent[], told: Told & Paused): Seen {
@@ -78,7 +81,8 @@ function seenIn(state: RunState, events: readonly StoredEvent[], told: Told & Pa
   const runs = new Map<string, Checked[]>();
   for (const run of allRuns(state, told).sort((a, b) => compareRuns(a.is, b.is)))
     runs.set(run.is.callId, [...(runs.get(run.is.callId) ?? []), run]);
-  return { state, told, printed, runs };
+  const { refused } = scriptsIn(Object.values(state.activities));
+  return { state, told, printed, runs, refused };
 }
 
 const HOW: Record<Activity['status'], WayStep['how']> = {
@@ -88,11 +92,14 @@ const HOW: Record<Activity['status'], WayStep['how']> = {
   unknown: 'unknown',
 };
 
-function howOf(state: RunState, call: Activity, told: Told): WayStep['how'] {
+function howOf(call: Activity, { told, refused }: Seen): WayStep['how'] {
   if (isRefused(call)) return 'refused';
-  if (isRefusedPatch(state, call)) return 'not-applied';
+  if (refused.has(call.callId)) return 'not-applied';
+  if (refusesPatch(call)) return 'failed';
   const { status, input, exit, failureCause } = call;
-  if (failureCause === 'interrupted')
+  // A test can print such words too, but it ends with a code. One that was stopped has none, or that of
+  // a signal.
+  if (failureCause === 'interrupted' && (exit?.code ?? 128) >= 128)
     return mayBeRefused(call, told) ? 'maybe-refused' : 'interrupted';
   if (call.byPerson && exit?.observation === 'unknown') return 'unknown';
   const isEdit = input.kind === 'fileEdit' || input.kind === 'fileWrite';
@@ -167,7 +174,7 @@ function stepOf(call: Activity, seen: Seen, longest?: number): WayStep {
     ...(name ? { name } : {}),
     ...(command ? { command: isLong ? `${command.slice(0, LISTED.command)}…` : command } : {}),
     ...('path' in input && input.path ? { path: pathIn(state, input.path) } : {}),
-    how: howOf(state, call, told),
+    how: howOf(call, seen),
     ...(call.status === 'running'
       ? {
           ...onlyCalled(call, told),
