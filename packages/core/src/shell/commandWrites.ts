@@ -1047,7 +1047,8 @@ class Reading {
         while (words[i]?.text.startsWith('-')) i += valued.includes(words[i]?.text ?? '') ? 2 : 1;
         if (/^g?timeout$/.test(bare)) i += 1;
         words = words.slice(i);
-      } else if (/^(?:uv|poetry|pipenv)$/.test(bare) && words[1]?.text === 'run') {
+      } else if (bare === 'bun' && words[1]?.text === 'x') words = words.slice(2);
+      else if (/^(?:uv|poetry|pipenv)$/.test(bare) && words[1]?.text === 'run') {
         for (const one of makerOf(bare, ['run'])) this.#makes(one);
         let i = 2;
         while (words[i]?.text.startsWith('-'))
@@ -1272,10 +1273,20 @@ class Reading {
         return;
       case 'git':
         return void this.#git(args, body);
-      case 'python':
-      case 'node':
       case 'bun':
-      case 'deno':
+      case 'deno': {
+        const [first, second] = plainArgs;
+        const file = first?.text === 'run' ? second : first;
+        const isGiven = body !== '' || args.some(({ text }) => IS_SCRIPT.javascript.test(text));
+        // `bun run build` runs what the project calls so, and `bun add` is work of `bun` itself.
+        if (!isGiven && !looksLikeFile(plain(file?.text ?? ''))) break;
+        const rest = file === second ? args.filter((arg) => arg !== first) : args;
+        return void this.#script(program, 'javascript', rest, body, depth);
+      }
+      case 'node':
+        if (options.some((option) => /^(?:-c|--check)$/.test(option))) return;
+        return void this.#script(program, 'javascript', args, body, depth);
+      case 'python':
       case 'tsx':
       case 'ts-node':
         return void this.#script(
@@ -1365,8 +1376,16 @@ class Reading {
             this.#write(value, 'delete', what, undefined, this.#maybe, value, { aside: true });
           continue;
         }
-        if (whole && !isFile) this.#lost(`${what} -r`);
-        else this.#write(value, 'delete', what, undefined, this.#maybe);
+        if (!whole || isFile) {
+          this.#write(value, 'delete', what, undefined, this.#maybe);
+          continue;
+        }
+        this.#lost(`${what} -r`);
+        // Of the files in it the state knows some. `src/*` leaves those whose names begin with a dot.
+        const folder = text === '*' ? '.' : text.replace(/\/+\*?$/, '');
+        const maybe = this.#maybe || text.endsWith('*');
+        if (!folder.includes('*'))
+          this.#write(folder, 'delete', what, undefined, maybe, `${folder}/`);
       }
     }
   }
@@ -1707,11 +1726,7 @@ class Reading {
     body: string,
     depth: number,
   ): void {
-    const at = args.findIndex((arg) =>
-      (language === 'python' ? /^-[a-zA-Z]*c$/ : /^(?:-e|-p|-pe|--eval|--print|eval)$/).test(
-        arg.text,
-      ),
-    );
+    const at = args.findIndex((arg) => IS_SCRIPT[language].test(arg.text));
     const file = args.find((arg) => !arg.text.startsWith('-'));
     const text = at >= 0 ? plain(args[at + 1]?.text ?? '') : (file && this.#written(file)) || body;
     const module = args.findIndex((arg) => arg.text === '-m');
@@ -1736,13 +1751,54 @@ class Reading {
       this.#mayRemove(path, what, how === 'folder', isItsOwn ? { aside: true } : {});
     }
     // It may take a file away and then write one of the same name, or it only holds the name.
+    const isSure = writtenForSure(text, language);
     for (const path of writes.paths)
-      if (!taken.has(path) || written.has(path))
-        this.#targets([{ text: path, place: this.#place }], 'update', what, { unproven: true });
+      if (!taken.has(path) || written.has(path)) {
+        const more = isSure.has(path) && !taken.has(path) ? {} : { unproven: true as const };
+        this.#targets([{ text: path, place: this.#place }], 'update', what, more);
+      }
     for (const script of commandsIn(text, language)) this.#inside(script, depth);
     if (writes.unknown) this.#lost(what);
   }
 }
+
+/** How a statement begins that writes the file whose name stands in it. */
+const WRITES_FILE: Partial<Record<ScriptLanguage, RegExp>> = {
+  python:
+    /^\s*(?:with |\w+ ?= ?)?(?:open|(?:pathlib\.)?Path)\(\s*(['"])([^'"]+)\1\s*(?:,\s*['"][wxa]|\)\.write_)/,
+  javascript:
+    /^\s*(?:require\((?:'(?:node:)?fs'|"(?:node:)?fs")\)|\w+)\.writeFileSync\(\s*(['"])([^'"]+)\1/,
+};
+const LEAVES_EARLY = /\b(?:exit|quit|return|SystemExit)\b/;
+/** Inside of a block, or the head of one. */
+const WAITS =
+  /^(?:\s|[})]|(?:if|elif|else|for|while|def|class|try|except|finally|async|function|do|switch|match)\b)/;
+
+/** The files that a script has written when it passed: in a line that waits for no condition. */
+function writtenForSure(text: string, language: ScriptLanguage): Set<string> {
+  const names = new Set<string>();
+  const form = WRITES_FILE[language];
+  spend(text.length);
+  if (!form || LEAVES_EARLY.test(text)) return names;
+  let depth = 0;
+  for (const line of text.replace(/"""[\s\S]*?"""|'''[\s\S]*?'''|`[^`]*`/g, '``').split('\n')) {
+    if (depth === 0 && !WAITS.test(line))
+      for (const statement of line.split(';')) {
+        const [, , name] = form.exec(statement) ?? [];
+        if (name) names.add(name);
+      }
+    const signs = line.replace(/'[^']*'|"[^"]*"/g, '');
+    depth += signs.split(/[{(]/).length - signs.split(/[})]/).length;
+  }
+  return names;
+}
+
+/** Behind such a word stands the script itself. */
+const IS_SCRIPT: Record<ScriptLanguage, RegExp> = {
+  python: /^-[a-zA-Z]*c$/,
+  javascript: /^(?:-e|-p|-pe|--eval|--print|eval)$/,
+  other: /^(?:-e|-p|-pe|--eval|--print|eval)$/,
+};
 
 /** Where a call of a script begins that takes away what its first words name. */
 const TAKES_AWAY: Record<ScriptLanguage, RegExp> = {

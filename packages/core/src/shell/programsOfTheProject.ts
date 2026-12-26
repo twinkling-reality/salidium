@@ -56,7 +56,10 @@ export function runsUnread(program: string, args: readonly string[]): string | u
     (arg, i) =>
       !arg.startsWith('-') &&
       !arg.includes('=') &&
-      !(MANAGER.test(program) && choosesAPackage(program, args[i - 1] ?? '')),
+      !(
+        /^(?:npm|pnpm|yarn|bun|g?make)$/.test(program) &&
+        choosesAPackage(program, args[i - 1] ?? '')
+      ),
   );
   if (program === 'yarn' && plain[0] === 'workspace') plain.splice(0, 2);
   const [first = ''] = plain;
@@ -85,6 +88,11 @@ export function runsUnread(program: string, args: readonly string[]): string | u
       return 'go test -update';
   }
   if (program === 'cargo' && first === 'run') return 'cargo run';
+  if (program === 'deno') {
+    if (first === 'task')
+      return reads(plain[1] ?? '') ? undefined : named('deno task', plain[1] ?? '');
+    return /^(?:compile|fmt)$/.test(first) ? named(program, first) : undefined;
+  }
   if (/^gradlew?$/.test(program)) {
     const task = plain.find((arg) => /(?:Apply|^generate\w*|[a-z]Generate|[fF]ormat)$/.test(arg));
     return task && named('gradle', task);

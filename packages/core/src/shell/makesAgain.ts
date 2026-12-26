@@ -105,7 +105,9 @@ export function remakes({ by, tool = '' }: MakesAgain, path: string): boolean {
 
 /** These are there to write source. A build leaves the source as it is. */
 const WRITES_SOURCE = /(?:^|[:._/-])(?:re)?(?:gen|generate|codegen)(?=[:._/-]|$)/i;
-const BUILDS = /(?:^|[:._/-])(?:re)?(?:builds?|compile|bundle)(?=[:._/-]|$)/i;
+const BUILDS = /(?:^|[:._/-])(?:re)?(?:builds?|compile|bundle|package|coverage)(?=[:._/-]|$)/i;
+/** By custom a runner that is not told what to do builds. */
+const BUILDS_ALL = /^(?:g?make|just|task|rake)(?: (?:all|install|dist))?$|(?:^|\/)setup\.py$/;
 const MANAGER = /^(?:npm|pnpm|yarn|bun)$/;
 const RUNNER = /^(?:g?make|just|task|rake|turbo|nx|lerna)$/;
 const REGENERATES = /^--(?:force-)?regen/;
@@ -136,7 +138,7 @@ const TIDIES =
   /(?:^|[\s:._/-])(?:clean|delete|remove|rm|uninstall|fix|format|fmt|lint)(?=[\s:._/-]|$)/;
 /** What a package manager does itself: of the project it writes only its own files. */
 export const MANAGES = new RegExp(
-  `^${MANAGER.source.slice(1, -1)} ${INSTALLS}|^cargo (?!run)|^go (?:get|fmt)`,
+  `^${MANAGER.source.slice(1, -1)} (?:version$|${INSTALLS})|^cargo (?!run)|^go (?:get|fmt)`,
 );
 
 /** Which missing files a step that writes can make, as it is told on the page. */
@@ -144,6 +146,6 @@ export function makesOf(what: string): 'any' | 'build' | 'nothing' {
   const words = what.replaceAll(' ', '/');
   if (ON_WHAT_IS_THERE.test(what)) return 'nothing';
   if (WRITES_SOURCE.test(words)) return 'any';
-  if (BUILDS.test(words)) return 'build';
+  if (BUILDS.test(words) || BUILDS_ALL.test(what)) return 'build';
   return TIDIES.test(what) ? 'nothing' : 'any';
 }
