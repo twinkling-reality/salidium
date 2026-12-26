@@ -468,6 +468,15 @@ also show the original line from the agent's own file, and the same rules apply 
   `ssh` or in a container.
 - **A command that prints a sign-in key**, such as `gh auth token` or `printenv`: its output is left
   out.
+- **A value that was hidden once** is hidden in the rest of its session too, wherever it stands: in
+  what a later command prints, in a request, an answer, a changed line or the name of a file, in the
+  original record, and in the conversation that another agent gets. An ordinary word such as
+  `production` or `test1234`, and a value of less than eight characters, are not looked for: they stand
+  in many places that have nothing to do with the password.
+
+Salidium keeps these values in memory only and never writes them down, so it forgets them when it
+stops. For Claude Code and Codex it knows them again when the session goes on and its file is read
+anew. For OpenCode it does not: there a value stays readable that is printed alone after a restart.
 
 Not every secret can be recognized. These stay readable in your history:
 
@@ -475,8 +484,11 @@ Not every secret can be recognized. These stay readable in your history:
 - a file that is read by a script (`python3 -c`, `node -e`) or by a name in a variable
   (`f=.env; cat "$f"`)
 - a line of such a file that a search through a whole folder finds (`grep -r KEY .`)
-- a password that a command creates and prints itself, or that a later command prints
-- what a command in the background printed of a value that it wrote, in the step that fetches it
+- a password that a command creates and prints itself
+- what came before the step in which Salidium first recognized a password: the password stays readable
+  there
+- a value of a file that the agent opened with its own tool for reading, and not with a command, when it
+  stands alone later
 
 If a secret got in, change the secret first, then delete the session. The agent's own file of the
 session still holds it.

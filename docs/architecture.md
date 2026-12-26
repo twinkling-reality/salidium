@@ -365,7 +365,8 @@ daemon implicitly and directs the user to run `salidium service install` first.
 
 An event may carry a source reference containing the provider file, line, record identifier, and a
 SHA-256 identity for the trimmed provider record. Opening raw evidence re-reads that local record,
-checks its identity, and applies output redaction before returning it.
+checks its identity, and applies output redaction before returning it. Values that the session hid
+elsewhere are hidden in it too, as far as they are known (see below).
 
 If the source file was deleted, rotated, or rewritten, Salidium returns an explicit unavailable or
 changed-source reason. It does not display whatever unrelated record now occupies the old line.
@@ -459,6 +460,30 @@ history a command and its results, one from the hook and one from the record of 
 in one write, unless more than 500 events lie between them. Then a stop between two writes leaves the
 value in what comes later.
 
+What was hidden once stays hidden in its session (`packages/core/src/redaction/knownValues.ts`). The
+daemon holds the values of each session in memory: those that a rule finds in any text, those that a
+command writes into a sensitive file, and those that are read in a text before it is withheld, such as
+the output of `cat .env`. In every later text, and in the name of a file, they are hidden wherever they
+stand as a whole, also in the forms that JSON and an address give them. Letters and digits right beside
+one, or behind a `-` or `_`, make another word of it. Nothing about these values is stored or logged. Where
+one is found the usual placeholder stands.
+
+Only a value that says enough is taken: at least eight characters, and by the measure above no ordinary
+word, name, place or address. A setting whose name says nothing of a secret has to pass more: its value
+is no version, id, host, branch or list either. At most 300 values of a session are known, and the
+newest stay. They live as long as the daemon, longer than the loaded session, for up to 500 sessions.
+
+An entry is judged by what came before it, so live recording and an import store the same, and what
+stands before the first sign that a value is a secret stays. After a restart the memory is empty. The
+transcripts of Claude Code and Codex are read from their begin when they grow, which teaches it again;
+a hook that comes before that finds it empty. The store of OpenCode is read from where it stopped, so
+there it stays empty until a value is hidden anew. Cleaning the stored history teaches nothing and
+hides nothing by it. The original record and the conversation that another agent gets are searched for
+the values that are known when they are asked for. Where something was hidden and the memory does not go
+back to the begin of the session, that conversation is not completed from the original records, so a
+long message keeps the gap that it has in the store.
+`packages/daemon/src/sessions/knownValues.test.ts` asks this of one story in the three programs.
+
 Of an output that is withheld, the lines that say how a step ended stay. Of a line that begins with
 something else, such as the last line of a file without a line end, only that part stays. In what
 stays, every word is hidden that is neither in the command nor usual in such a message, because
@@ -523,10 +548,12 @@ code cell that version 0.9.0 or an older one stored keeps its output, and the fi
 when none of its commands was recorded, because nothing in the store says what ran in it; an ordinary
 word that a command wrote stays in its output when its setting is not named beside it, and so does any
 value when the daemon restarts, or the history of the session is cleaned, between a command and its
-result and no hook repeats the command; a value that a command makes itself (`openssl rand`), repeats in a
-harmless step or that a later command prints stays, and so does one that a command in the background
-printed, in the step that fetches that output; the original record of a long output can show a value that
-the stored excerpt leaves out; and in history of version 0.9.0, which could hide a value in a command and
+result and no hook repeats the command; a value that a command makes itself (`openssl rand`) stays, and
+so does one that a later command prints, or one in the background, when it is no value that is known for
+the session: an ordinary word, one that is shorter than eight characters, one that was only read by the
+tool of an agent for reading files, one of another session such as that of a helper of Codex, or one
+from before a restart; the original record of a long output can show such a value that the stored excerpt
+leaves out; and in history of version 0.9.0, which could hide a value in a command and
 not in its output, the value stays in the output where it stands without the name of its setting.
 Recognizing printing commands from a
 list of readers is the weaker design; an allowlist of commands known not to print files would be
