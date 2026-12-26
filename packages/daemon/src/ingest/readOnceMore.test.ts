@@ -369,6 +369,47 @@ describe('an older session that Codex has written down again in its newer form',
     expect(told()).toEqual(once);
   });
 
+  it('has them once also when nothing was saved in between', () => {
+    const legacy = buildSyntheticRollout({ threadId: THREAD, history: 'legacy' }).lines;
+    const id = `codex:${THREAD}`;
+    const reads = (lines: string[]) => {
+      const path = fileOf(THREAD);
+      const context = { sessionId: id, providerSessionId: THREAD, path, observedAt: '' };
+      const parser = codexAdapter.createRecordParser(context);
+      registry.ingest(
+        id,
+        lines.flatMap((line, no) => parser.parseRecord(line, no)),
+      );
+    };
+    open();
+    reads(legacy);
+    expect(store.latestSeq(id)).toBe(-1);
+    reads(writtenAgain().trim().split('\n'));
+    registry.flush(id);
+    const twice = told();
+    expect(twice).toEqual(expect.arrayContaining([...ASKED, 'compacted']));
+    expect(new Set(twice).size).toBe(twice.length);
+  });
+
+  it('has them once also where version 0.9.0 stored a secret in them that is hidden now', async () => {
+    const [said, curl] = ['Adding a timeout regression test.', 'curl -u me:'];
+    const withSecret = (file: string) => file.replaceAll(said, `${curl}Kq83hdPz71xx ${said}`);
+    const { lines } = buildSyntheticRollout({ threadId: THREAD, history: 'legacy' });
+    writeFileSync(fileOf(THREAD), withSecret(`${lines.join('\n')}\n`));
+    await start();
+    const once = told();
+    close();
+    const db = new DatabaseSync(join(home, 'db.sqlite'));
+    const { changes } = db
+      .prepare('UPDATE events SET json = replace(json, ?, ?) WHERE json LIKE ?')
+      .run(`${curl}[PASSWORD#1]`, `${curl}Kq83hdPz71xx`, `%${curl}[PASSWORD#1]%`);
+    db.close();
+    expect(changes).toBeGreaterThan(0);
+    writeFileSync(fileOf(THREAD), withSecret(writtenAgain()));
+    await start();
+    expect(told()).toHaveLength(once.length);
+  });
+
   it('has them all when it was not read before, and what comes after that', async () => {
     write('legacy');
     await start();

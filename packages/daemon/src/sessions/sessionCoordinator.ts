@@ -590,7 +590,13 @@ export class SessionCoordinator {
     const times = events.flatMap(({ id, ts }) => (WRITTEN_AGAIN.test(id) ? [ts] : []));
     if (times.length === 0) return new Set();
     const stored = [...this.pendingEvents, ...this.store.wordsAt(this.sessionId, times)];
-    return new Set(stored.flatMap((event) => (WRITTEN_AGAIN.test(event.id) ? [] : wordsOf(event))));
+    // An older version can have stored a secret that this one hides.
+    const redactor = createRedactor();
+    return new Set(
+      stored.flatMap((event) =>
+        WRITTEN_AGAIN.test(event.id) ? [] : wordsOf(redactEvent(event, redactor).event),
+      ),
+    );
   }
 
   /** What is stored instead of an event that does not fit. */
