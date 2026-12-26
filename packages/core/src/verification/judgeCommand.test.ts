@@ -1457,6 +1457,39 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ],
   ],
   [
+    'C1: each way in which a run can fail has to come through a filter',
+    [
+      'npx vitest run 2>&1 | grep -E "Tests|Test Files|FAIL|ERROR"',
+      0,
+      { output: ' Test Files  2 passed (2)\n      Tests  4 passed (4)' },
+      'vitest run: unknown (part-hidden) 4/0',
+    ],
+    [
+      'npx vitest run 2>&1 | grep -E "Tests|Errors|ERROR"',
+      0,
+      { output: '      Tests  4 passed (4)' },
+      'vitest run: unknown (part-hidden) 4/0',
+    ],
+    [
+      'npx vitest run 2>&1 | grep -E "Test|Errors|ERROR"',
+      0,
+      { output: ' Test Files  2 passed (2)\n      Tests  4 passed (4)' },
+      'vitest run: pass (exit-hidden) 4/0',
+    ],
+    [
+      "npm test 2>&1 | grep -E '✖|^ℹ (pass|fail)'",
+      0,
+      { output: 'ℹ pass 24\nℹ fail 0' },
+      'npm test: pass (exit-hidden) 24/0',
+    ],
+    [
+      'npm run lint 2>&1 | grep "✖"',
+      0,
+      { output: '✖ 3 problems (0 errors, 3 warnings)' },
+      'npm run lint: unknown (part-hidden) 0/0',
+    ],
+  ],
+  [
     'no end was seen',
     ['npx vitest run', undefined, { running: true }, 'vitest run: unknown (still-running)'],
     ['npx vitest run', undefined, { background: true }, 'vitest run: unknown (background)'],

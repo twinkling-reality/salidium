@@ -234,14 +234,14 @@ function isShown(
   runner: string,
   pipe: string,
   lines: readonly string[] = VITEST,
-  { others = false, of = 'any' as 'any' | 'pass', alone = true } = {},
+  { others = false, of = 'any' as 'any' | 'pass', alone = true, check = runner } = {},
 ): boolean {
   const [{ node } = {}] = readShell(`check | ${pipe}`).items;
   const through = (node?.parts.slice(1) ?? []).map(({ items }) => {
     const [program = '', ...words] = items[0]?.node.words.map(({ text }) => plain(text)) ?? [];
     return { program, words, alone };
   });
-  return showsEnd(runner, through, lines, others, of);
+  return showsEnd(runner, { check, through }, lines, others, of);
 }
 
 describe('whether a failure would have come through', () => {
@@ -254,17 +254,19 @@ describe('whether a failure would have come through', () => {
     // More lines than were printed.
     ['tsc', 'tail -20'],
     ['tsc', 'head -n 20'],
-    ['vitest', 'grep -E "Test|Coverage"'],
+    ['vitest', 'grep -E "Test|Err|Coverage"'],
     ['vitest', 'grep -iE "test|coverage"'],
     ['vitest', 'grep -v "✓"'],
-    ['vitest', 'grep -e Test -e Coverage'],
-    ['vitest', 'grep "Test\\|Coverage"'],
-    ['vitest', 'grep -A 3 -E "^ *Test|Coverage"'],
-    ['vitest', 'rg "Test|Coverage"'],
+    ['vitest', 'grep -e Test -e Coverage -e "unhandled error"'],
+    ['vitest', 'grep "Test\\|Err\\|Coverage"'],
+    ['vitest', 'grep -A 3 -E "^ *Test|^ *Err|Coverage"'],
+    ['vitest', 'rg "Test|Err|Coverage"'],
     ['unittest', 'grep -E "^(FAIL|ERROR|Ran|OK|FAILED)"'],
     ['unittest', 'grep -E "\\<(Ran|OK|FAILED)\\>"'],
     ['node-test', 'grep -E "^[[:alpha:]ℹ]"'],
     ['node-test', 'grep "^ℹ"'],
+    // It prints this sign for a test that was cancelled too.
+    ['node-test', 'grep -E "✖|^ℹ (pass|fail)"'],
     ['tsc', 'grep error'],
     ['eslint', 'grep -E "error|problem" | tail -30'],
     // The last thing that it says is which target failed.
@@ -287,6 +289,9 @@ describe('whether a failure would have come through', () => {
     ['vitest', 'nl', VITEST],
     ['tsc', 'grep -n error', []],
     ['vitest', 'grep Tests', VITEST],
+    // An error from outside of the tests fails the run too.
+    ['vitest', 'grep -E "Test|Coverage"', VITEST],
+    ['playwright', 'grep -E "passed|failed|interrupted|did not run"', []],
     ['vitest', 'grep -E "passed|failed"', VITEST],
     ['vitest', 'grep -v -E "\\<failed\\>"', VITEST],
     ['vitest', 'grep -v "[[:digit:]] failed"', VITEST],
@@ -308,6 +313,21 @@ describe('whether a failure would have come through', () => {
     ),
   ])('no: %s | %s', (runner, pipe, lines) => {
     expect(isShown(runner, pipe, lines)).toBe(false);
+  });
+
+  it.each([
+    [
+      'node-test',
+      'grep -E "^ℹ (tests|pass|fail|cancelled)"',
+      'node --test --test-coverage-lines=90',
+    ],
+    ['playwright', 'grep -vE "✘|flaky"', 'playwright test --fail-on-flaky-tests'],
+    ['eslint', 'grep "✖"', 'eslint . --max-warnings 0'],
+    ['eslint', 'grep "✖"', 'npm run lint'],
+    ['biome', 'grep -E "Checked|Found"', 'biome lint --error-on-warnings'],
+  ])('%s | %s: no where the command asks for one more way to fail', (runner, pipe, check) => {
+    expect(isShown(runner, pipe, [])).toBe(true);
+    expect(isShown(runner, pipe, [], { check })).toBe(false);
   });
 
   it('counts the lines of `tail` from what stands there, or from what a runner ends with', () => {

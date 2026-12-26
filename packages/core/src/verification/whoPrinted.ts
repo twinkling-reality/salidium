@@ -8,7 +8,7 @@ import {
   plain,
   type Word,
 } from '../shell/readShell.ts';
-import { type Filter, gitWords, type Started, startedBy } from './checkTable.ts';
+import { type Filter, gitWords, type PlannedCheck, type Started, startedBy } from './checkTable.ts';
 
 /*
  * Who can have printed what stands in an output, and what of it would not have come through.
@@ -239,8 +239,10 @@ function gitTells(words: readonly string[]): Teller | undefined {
 interface Ending {
   /** When all went well. None: it then says nothing. */
   pass: readonly string[];
-  /** When something failed, one line for each way. */
-  fail: readonly string[];
+  /** When something failed, one line for each way. Of a way with several lines one is enough. */
+  fail: ReadonlyArray<string | readonly string[]>;
+  /** One more way, which these words of a command ask for. A script may hold them too. */
+  asked?: readonly [words: RegExp, line: string];
   /** So many lines at the end hold the result, whether it passed or failed. */
   last?: number;
   /** The lines in which a failure would stand. Where all of them are there, none was cut away. */
@@ -254,6 +256,7 @@ const ENDINGS: Readonly<Record<string, Ending>> = {
       ' Test Files  1 failed | 3 passed (4)',
       '      Tests  2 failed | 10 passed (12)',
       'ERROR: Coverage for lines (71.2%) does not meet global threshold (80%)',
+      ['     Errors  1 error', 'Vitest caught 1 unhandled error during the test run.'],
     ],
     last: 7,
     decides: [/^\s*Test Files\s/, /^\s*Tests\s/],
@@ -285,13 +288,24 @@ const ENDINGS: Readonly<Record<string, Ending>> = {
   },
   'node-test': {
     pass: ['ℹ pass 12', 'ℹ fail 0'],
-    fail: ['ℹ fail 2', 'ℹ cancelled 1'],
+    // A test that was cancelled stands in the list as one that failed.
+    fail: [
+      ['ℹ fail 2', '✖ a name (3ms)'],
+      ['ℹ cancelled 1', '✖ a name (3ms)'],
+    ],
+    asked: [/ --test-coverage-/, 'ℹ Error: 71.20% line coverage does not meet threshold of 80%.'],
     last: 5,
     decides: [/^(?:ℹ|#) fail \d/, /^(?:ℹ|#) cancelled \d/],
   },
   playwright: {
     pass: ['  12 passed (3.1s)'],
-    fail: ['  2 failed', '  1 interrupted', '  2 did not run'],
+    fail: [
+      '  2 failed',
+      '  1 interrupted',
+      '  2 did not run',
+      '  1 error was not a part of any test, see above for details',
+    ],
+    asked: [/ --fail-on-flaky-tests\b/, '  1 flaky'],
   },
   mocha: { pass: ['  12 passing (31ms)'], fail: ['  2 failing'], last: 4 },
   cargo: {
@@ -317,10 +331,15 @@ const ENDINGS: Readonly<Record<string, Ending>> = {
     last: 4,
   },
   tsc: { pass: [], fail: ["src/a.ts(3,7): error TS2322: Type 'string' is not assignable"] },
-  eslint: { pass: [], fail: ['✖ 3 problems (1 error, 2 warnings)'] },
+  eslint: {
+    pass: [],
+    fail: ['✖ 3 problems (1 error, 2 warnings)'],
+    asked: [/^(?!eslint\b)| --max-warnings\b/, 'ESLint found too many warnings (maximum: 0).'],
+  },
   biome: {
     pass: ['Checked 12 files in 5ms. No fixes applied.'],
     fail: ['Found 2 errors.'],
+    asked: [/ --error-on-warnings\b/, '  × Some warnings were emitted while running checks.'],
     last: 4,
     decides: [/^Checked \d+ files? in/],
   },
@@ -362,12 +381,13 @@ export const letsNoneThrough = ({ program, words }: Pick<Filter, 'program' | 'wo
  */
 export function showsEnd(
   runner: string,
-  through: readonly Filter[],
+  { check, through = [] }: Pick<PlannedCheck, 'check' | 'through'>,
   lines: readonly string[],
   others: boolean,
   of: 'any' | 'pass' = 'any',
 ): boolean {
-  const { pass = [], fail = [], last = Number.POSITIVE_INFINITY, decides } = ENDINGS[runner] ?? {};
+  const { pass = [], fail = [], asked, last = Infinity, decides } = ENDINGS[runner] ?? {};
+  const ways = asked?.[0].test(check) ? [...fail, asked[1]] : fail;
   const isDecided =
     !others && decides?.every((form) => lines.some((line) => form.test(line))) === true;
   return through.every((filter) => {
@@ -380,7 +400,8 @@ export function showsEnd(
     }
     const lets = letsThrough(program, words);
     if (!lets) return false;
-    return of === 'pass' ? pass.some(lets) : fail.length > 0 && [...pass, ...fail].every(lets);
+    if (of === 'pass') return pass.some(lets);
+    return ways.length > 0 && [...pass, ...ways].every((way) => [way].flat().some(lets));
   });
 }
 

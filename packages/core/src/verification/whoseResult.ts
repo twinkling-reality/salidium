@@ -833,7 +833,7 @@ export function isSureToShow(
   const { shown, through = [], muted } = check;
   if (shown === 'all') return true;
   if (shown !== 'cut' || through.length === 0) return false;
-  if (!showsEnd(runner, through, printed, others, of)) return false;
+  if (!showsEnd(runner, check, printed, others, of)) return false;
   return of === 'pass' || !(muted || mayHideLimit(runner, check.check, printed));
 }
 
