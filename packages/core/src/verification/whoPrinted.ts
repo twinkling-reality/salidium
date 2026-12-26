@@ -612,9 +612,9 @@ const BREAKS: readonly RegExp[] = [
 /** The name of a test may hold any word. */
 const NAMES_A_TEST =
   /^\s*(?:[✔✓√✖✗×○↓◯⎯▶•]|ok\b|not ok\b|PASS\b|FAIL\b|# Subtest|test \S+ \.\.\. |\w+ \([\w.]+\) \.\.\. |(?=\S+ )\S*?::\S)/;
-/** They complain of something else. */
+/** They complain of something else. Git does not say its name, but these words are its own. */
 const NOT_OF_A_RUNNER =
-  /^(?:ls|cat|cp|mv|rm|rmdir|mkdir|touch|ln|chmod|[efu]?grep|rg|jq|diff|cmp|find|sed|g?awk|wc|head|tail|sort|stat|file(?!:\/\/)|curl|kill|pkill|lsof|du|tar|unzip)(?::| \()/;
+  /^error: (?:pathspec '.+' did not match any file|(?:Your local changes to the following|The following untracked working tree) files would be overwritten by )|^(?:ls|cat|cp|mv|rm|rmdir|mkdir|touch|ln|chmod|[efu]?grep|rg|jq|diff|cmp|find|sed|g?awk|wc|head|tail|sort|stat|file(?!:\/\/)|curl|kill|pkill|lsof|du|tar|unzip)(?::| \()/;
 
 const isTrouble = (line: string) =>
   BREAKS.some((form) => form.test(line)) && !NAMES_A_TEST.test(line) && !NOT_OF_A_RUNNER.test(line);

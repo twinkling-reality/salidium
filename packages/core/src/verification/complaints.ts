@@ -138,7 +138,10 @@ function ofManager(line: string): Found | undefined {
 /** Git does not say its name. Other programs begin with `error: ` too, so only its own words count. */
 function ofGit(line: string, lines: readonly string[], at: number): Found | undefined {
   if (!/^(?:fatal|error): /.test(line)) return undefined;
-  if (/not a git repository|index\.lock/.test(line)) return failed('git');
+  if (
+    /not a git repository|index\.lock|files would be overwritten by (?:merge|checkout):/.test(line)
+  )
+    return failed('git');
   if (/^error: the following file/.test(line)) {
     const names: string[] = [];
     for (let i = at + 1; /^\s+\S/.test(lines[i] ?? ''); i += 1) names.push(lines[i]?.trim() ?? '');

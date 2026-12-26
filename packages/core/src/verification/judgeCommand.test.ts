@@ -101,6 +101,14 @@ const vitest = (passed: number, failed = 0) =>
   ].join('\n');
 const TSC = "src/a.ts(3,1): error TS2322: Type 'x' is not a 'y'.";
 const lines = (...all: string[]) => all.join('\n');
+/** What Git prints when a stash would write over a file that changed. */
+const NOT_BACK = [
+  'error: Your local changes to the following files would be overwritten by merge:',
+  '\tsrc/a.ts',
+  'Please commit your changes or stash them before you merge.',
+  'Aborting',
+  'The stash entry is kept in case you need it again.',
+];
 const CUT = '… [9000 chars omitted by Salidium] …';
 const PAGE = 'a line of a page\n'.repeat(12);
 const jest = (passed: number) =>
@@ -3577,6 +3585,42 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       undefined,
       { output: vitest(2, 1) },
       'vitest run: unknown (not-finished)',
+    ],
+  ],
+  [
+    'Git says that it could not bring the files back',
+    [
+      'npx vitest run; git stash pop',
+      1,
+      { output: lines(vitest(3), ...NOT_BACK) },
+      'vitest run: pass 3/0 broke by command',
+    ],
+    [
+      'git stash && npx vitest run; git stash pop',
+      1,
+      { output: lines('Saved working directory and index state', vitest(3), ...NOT_BACK) },
+      'vitest run: pass 3/0 broke by command',
+    ],
+    [
+      'npx vitest run; git switch topic',
+      1,
+      {
+        output: lines(vitest(3), "error: pathspec 'topic' did not match any file(s) known to git"),
+      },
+      'vitest run: pass 3/0 broke by command',
+    ],
+    // An error above it can be one of the tests, and any other words those of anybody.
+    [
+      'npx vitest run; git stash pop',
+      1,
+      { output: lines(vitest(3), 'Error: Unhandled rejection', ...NOT_BACK) },
+      'vitest run: unknown (exit-hidden) 3/0',
+    ],
+    [
+      'npx vitest run; git stash pop',
+      1,
+      { output: lines(vitest(3), 'error: the files would be overwritten') },
+      'vitest run: unknown (exit-hidden) 3/0',
     ],
   ],
 ];

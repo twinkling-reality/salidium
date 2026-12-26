@@ -72,6 +72,8 @@ describe('what a program says that failed', () => {
     ["fatal: pathspec 'src/a.ts' did not match any files", 'git: src/a.ts'],
     ["error: pathspec 'topic' did not match any file(s) known to git", 'git: topic'],
     ['fatal: bad source, source=src/a.ts, destination=lib/a.ts', 'git: src/a.ts'],
+    ['error: Your local changes to the following files would be overwritten by merge:', 'git'],
+    ['error: The following untracked working tree files would be overwritten by checkout:', 'git'],
     ['npm error Missing script: "gen"', 'npm: gen'],
     ['npm ERR! missing script: gen', 'npm: gen'],
     [' ERR_PNPM_NO_SCRIPT  Missing script: gen', 'pnpm: gen'],
