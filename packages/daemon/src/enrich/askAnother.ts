@@ -448,7 +448,7 @@ export interface AskHands {
   ): readonly StoredEvent[];
   recordOf?: RecordOf;
   /** What was hidden in the session, as far as it is known. */
-  knownValues?(sessionId: string): KnownValues | undefined;
+  knownValues(sessionId: string): KnownValues | undefined;
   /**
    * Writes down that this session id belongs to a helper, so that its session is refused at intake.
    * It must be on disk when this returns: the program starts right after it.
@@ -511,7 +511,7 @@ export function createAnotherAgent(hands: AskHands): AnotherAgent {
         seq = await conversationText(
           (...which) => hands.eventsAfter(sessionId, ...which),
           (part) => out.appendFile(part),
-          { recordOf: hands.recordOf, signal, untilSeq, known: hands.knownValues?.(sessionId) },
+          { recordOf: hands.recordOf, signal, untilSeq, known: hands.knownValues(sessionId) },
         );
       } finally {
         await out.close();
@@ -538,7 +538,7 @@ export function createAnotherAgent(hands: AskHands): AnotherAgent {
         maxOutputBytes: MAX_REPORT_BYTES,
         signal,
       });
-      const reading = readAnswer(await helper.end, hands.knownValues?.(sessionId));
+      const reading = readAnswer(await helper.end, hands.knownValues(sessionId));
       await helper.gone;
       if ('failed' in reading) {
         if (reading.noLock) withoutLock.add(mark);

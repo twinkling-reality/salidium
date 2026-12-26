@@ -14,7 +14,7 @@ import {
 } from 'node:fs';
 import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
-import { refusedReads } from '@salidium/core';
+import { KnownValues, refusedReads } from '@salidium/core';
 import type { Heard, SessionPage, StoredEvent } from '@salidium/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AnotherAgent } from '../sessions/sessionPage.ts';
@@ -129,6 +129,7 @@ beforeEach(() => {
     mode: () => undefined,
     session: (id) => ({ ...SESSION(), id }),
     material: (id) => ({ page: page(id), seq: 5, changedFiles: [] }),
+    knownValues: () => undefined,
     markHelper: (id) => helpers.push(id),
     eventsAfter: (_, after, until = 9) =>
       [
@@ -476,7 +477,7 @@ describe('asking', () => {
       const none = () => {};
       await createAnotherAgent({ computer: given.computer, mode: () => undefined, session: () => given.session,
         material: () => ({ page: given.page, seq: 5, changedFiles: [] }), markHelper: none, eventsAfter: () => [],
-        writeAnswer: none, announce: none,
+        writeAnswer: none, announce: none, knownValues: none,
         subscribeRemovals: none, ending: new AbortController().signal }).start('s1');`,
     );
     const daemon = spawn(process.execPath, ['--conditions=development', script], {
@@ -794,6 +795,17 @@ describe('the files that it cannot see', () => {
       /^\n\nThe agent also changed files that you cannot open or find here: "a ⏎ b", "f0", .*"f38" and 2 more\. Do not report them as missing\.$/,
     );
   });
+});
+
+it('hides in an answer what the session hid, and teaches the session nothing', () => {
+  const known = new KnownValues();
+  known.learn('mango-Wq8821k');
+  const result = 'With mango-Wq8821k, and TOKEN=heron-Zt5530p';
+  const out = JSON.stringify({ is_error: false, result });
+  expect(readAnswer({ how: 'exit', code: 0, out, err: '' }, known)).toMatchObject({
+    text: 'With [SECRET#1], and TOKEN=[SECRET#2]',
+  });
+  expect(known.placesIn('heron-Zt5530p')).toEqual([]);
 });
 
 it('reads no answer out of a report with the wrong form', () => {

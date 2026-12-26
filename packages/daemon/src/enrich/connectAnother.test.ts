@@ -302,6 +302,24 @@ describe('a press on "Ask another agent"', () => {
     expect(next.turns.map((turn) => turn.heard?.model)).toEqual(['claude-sonnet-5-6', undefined]);
   });
 
+  it('gives no value away that the session hid later, and shows none in the answer', async () => {
+    const value = 'mango-Wq8821k';
+    Object.assign(environment, { STAND_IN: 'repeats', REPEATS: value });
+    await start();
+    writeFileSync(fileOf(ONE), '');
+    works(ONE, 'p1', `Why does ${value} not work?`);
+    works(ONE, 'p2', `It is set as API_TOKEN=${value} there`);
+    await stops(ONE, 'p2');
+    await until(ONE, isAnswered(2));
+    expect(await press(ONE)).toEqual([202]);
+    const { turns } = await until(ONE, (page) => page.turns.at(-1)?.heard);
+    expect(turns.at(-1)?.heard?.text).toBe('It signs in with [SECRET#1] there.');
+    expect(calls()[0]?.conversation).toContain('Why does [SECRET#1] not work?');
+    expect(
+      JSON.stringify(calls().map(({ input, conversation }) => [input, conversation])),
+    ).not.toContain(value);
+  });
+
   it('is stopped from the page of the next request, and nothing of it stays', async () => {
     works(ONE, 'p1', 'Request number 1');
     await start();

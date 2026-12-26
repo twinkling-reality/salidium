@@ -23,8 +23,10 @@ import type { SessionRegistry } from '../sessions/sessionRegistry.ts';
 export type EventsInRecord = (event: StoredEvent, line: string) => CanonicalEvent[];
 
 export interface RawRecordDeps {
-  registry: Pick<SessionRegistry, 'eventById' | 'eventsAfter' | 'rawFingerprint' | 'sourcePaths'> &
-    Partial<Pick<SessionRegistry, 'knownValues'>>;
+  registry: Pick<
+    SessionRegistry,
+    'eventById' | 'eventsAfter' | 'knownValues' | 'rawFingerprint' | 'sourcePaths'
+  >;
   /**
    * Raw records of providers whose durable record is a database. `read` answers undefined when the
    * provider is not enabled, and then nothing is read, even for events already stored.
@@ -181,7 +183,7 @@ export class RawRecords {
 
   /** Without its secrets, also those that the session hid elsewhere. A look teaches it none. */
   private cleaned(sessionId: string, record: string): unknown {
-    const known = this.deps.registry.knownValues?.(sessionId)?.copy() ?? new KnownValues();
+    const known = this.deps.registry.knownValues(sessionId)?.copy() ?? new KnownValues();
     const { text } = createRedactor(0, known).redact(record);
     try {
       return JSON.parse(text);

@@ -228,6 +228,35 @@ it('gives no record of an output with a word that a shell quoted from a sensitiv
   store.close();
 });
 
+it('hides in a record what its session hid, and teaches the session nothing', async () => {
+  const store = new SqliteStore(join(dir, 'salidium.db'));
+  const registry = new SessionRegistry(store);
+  const records = new RawRecords({ registry, eventsInRecord: eventsIn });
+  const [known, unknown] = ['mango-Wq8821k', 'heron-Zt5530p'];
+  const line = JSON.stringify({
+    ...JSON.parse(claude(`It is TOKEN=${known} there`, 'p1')),
+    slug: known,
+    gitBranch: `TOKEN=${unknown}`,
+  });
+  const path = file('s.jsonl', [line]);
+  const parser = claudeCodeAdapter.createRecordParser({
+    sessionId: 'claude-code:s',
+    providerSessionId: 's',
+    path,
+    observedAt: AT,
+  });
+  const events = parser.parseRecord(line, 0);
+  registry.ingest('claude-code:s', events);
+  registry.flush('claude-code:s');
+  const asked = events.find(({ kind }) => kind === 'turn.started');
+  const { raw } = (await records.read('claude-code:s', asked?.id ?? '')) ?? {};
+  expect(raw).toMatchObject({ slug: '[SECRET#1]', gitBranch: 'TOKEN=[SECRET#2]' });
+  expect(registry.knownValues('claude-code:s')?.placesIn(known)).toHaveLength(1);
+  expect(registry.knownValues('claude-code:s')?.placesIn(unknown)).toEqual([]);
+  registry.close();
+  store.close();
+});
+
 it('gives the record of the request or the end that a hook told, and none of another', async () => {
   const store = new SqliteStore(join(dir, 'salidium.db'));
   const registry = new SessionRegistry(store);

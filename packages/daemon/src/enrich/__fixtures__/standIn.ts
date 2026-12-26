@@ -40,6 +40,7 @@ const modes = {
   tooMuch: () => { process.stdout.on('error', () => {}); setInterval(() => process.stdout.write('x'.repeat(65536)), 1); },
   longAnswer: () => end(report({ result: 'x'.repeat(16 * 1024 + 1) }), 0),
   hostile: () => end(report({ result: 'One\\u202eowT \\u001b[31mred\\u200b [a](https://example.com) ${SECRET}' }), 0),
+  repeats: () => end(report({ result: 'It signs in with ' + process.env.REPEATS + ' there.' }), 0),
   oldVersion: () => { process.stderr.write("error: unknown option '--restricted'\\n"); process.exit(1); },
 };
 modes[process.env.STAND_IN]();
