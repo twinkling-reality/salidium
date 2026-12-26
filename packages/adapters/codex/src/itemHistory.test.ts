@@ -720,11 +720,23 @@ describe('a question to the person', () => {
       expect(answered([euro, tests], given({ b: ['No'], a: ['Yes', 'With cents'] }))).toBe(
         'Your answer: Yes, With cents; Run the tests? No',
       );
-      expect(answered([euro, tests], given({ b: ['No'] }))).toBe('Your answer: Run the tests? No');
+      const second = answered([euro, tests], given({ a: [], b: ['No'] }));
+      expect(second).toBe('Your answer: not given; Run the tests? No');
+      expect(answered([euro, tests], given({ a: ['No'] }))).toBe(
+        'Your answer: No; Run the tests? not given',
+      );
       expect(answered([euro], given({}))).toBe('');
       expect(answered([euro], 'The question could not be shown')).toBe(
         'The question could not be shown',
       );
+    });
+
+    it('in the words that the person typed, without the marks of Codex', () => {
+      const said = (...a: string[]) => answered([euro], given({ a }));
+      const none = 'None of the above';
+      expect(said(none, 'user_note: Only cents')).toBe('Your answer: Only cents');
+      expect(said('Yes', 'user_note: but not today')).toBe('Your answer: Yes, but not today');
+      expect(said(none)).toBe(`Your answer: ${none}`);
     });
 
     it('without the words that were typed where the question asks for a secret', () => {
@@ -738,6 +750,8 @@ describe('a question to the person', () => {
         { ...euro, isSecret: true },
       ]) {
         expect(answered([secret], given({ a: [typed] }))).toBe(kept);
+        const note = given({ a: ['None of the above', `user_note: ${typed}`] });
+        expect(answered([secret], note)).toBe(kept);
         // What the agent offered is none.
         expect(answered([secret], given({ a: ['No'] }))).toBe('Your answer: No');
       }

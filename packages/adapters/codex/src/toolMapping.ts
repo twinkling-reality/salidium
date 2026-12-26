@@ -74,27 +74,42 @@ export function questionToPerson(args: Record<string, unknown>): ToolCall {
 const ASKS_FOR_SECRET =
   /passw(?:or)?d|passphrase|passcode|secret|credential|token|\bpin\b|(?:\b|_)(?:pwd|pass)\b|(?:api|access|private|encryption|signing|master|account|licen[cs]e)[ _-]?key/i;
 
+/** What Codex offers besides the agent, and how it marks what the person typed. */
+const NONE = 'None of the above';
+const TYPED = /^user_note: /;
+
 /**
  * What the person answered, for the result of the call. The step is named after the first question, so
- * only the others are named. An output that holds no answers says itself what became of the question.
+ * only the others are named. Where they left out some, that is said, or their answer to another one
+ * would stand behind the first. An output that holds no answers says itself what became of the question.
  */
 export function answersTo(args: unknown, output: string): string {
   const answers = asObject(asObject(safeJson(output))?.answers);
   if (!answers) return output;
   const asked = asObject(args)?.questions;
   const questions = (Array.isArray(asked) ? asked : []).map((one) => asObject(one) ?? {});
-  const told = questions.flatMap(({ id, header, question = '', options, isSecret }, i) => {
+  const givenTo = (id: unknown): unknown[] => {
     const given = asObject(answers[String(id)])?.answers;
-    if (!Array.isArray(given) || !given.length) return [];
+    return Array.isArray(given) ? given : [];
+  };
+  if (!questions.some(({ id }) => givenTo(id).length)) return '';
+  const told = questions.map(({ id, header, question = '', options, isSecret }, i) => {
+    const given = givenTo(id);
+    const isTyped = given.some((one) => TYPED.test(String(one)));
     const offered = (Array.isArray(options) ? options : []).map((one) => asObject(one)?.label);
     const hides = isSecret === true || ASKS_FOR_SECRET.test(`${header} ${question}`);
     // What the agent offered is no secret. Typed words can be the very password that it asked for.
-    const said = given.map((one) =>
-      hides && !offered.includes(one) ? '[not kept: the question asks for a secret]' : String(one),
-    );
-    return [i === 0 ? said.join(', ') : `${question} ${said.join(', ')}`];
+    const said = given.flatMap((one) => {
+      if (one === NONE) return isTyped ? [] : [NONE];
+      if (offered.includes(one)) return [String(one)];
+      return [
+        hides ? '[not kept: the question asks for a secret]' : String(one).replace(TYPED, ''),
+      ];
+    });
+    const words = said.join(', ') || 'not given';
+    return i === 0 ? words : `${question} ${words}`;
   });
-  return told.length ? `Your answer: ${told.join('; ')}` : '';
+  return `Your answer: ${told.join('; ')}`;
 }
 
 /**
