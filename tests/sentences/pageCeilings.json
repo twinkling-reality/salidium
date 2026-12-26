@@ -81,7 +81,6 @@
   "says that the command reported an error, and a time limit ended it | broke": 1,
   "says that the command reported an error, and a time limit ended it | fact": 1,
   "says that the command reported an error, and a time limit ended it | notes": 1,
-  "sends to the list of files for lines that are not recorded | earlierLines": 16,
   "shows a step as done that did not simply end | way": 11,
   "stands beside a later run of the same check | fact": 1,
   "stands beside a later run of the same check | lastRun": 4,

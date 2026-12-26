@@ -1542,9 +1542,22 @@ describe('small texts', () => {
   });
 
   it('tells in a step where the lines are that a later step changed again', () => {
-    expect(say.earlierLines()).toBe(
-      'The changed lines are not shown here. Changed files has the lines of the last change to this file.',
-    );
+    const lines = { oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-1', '+2'] };
+    const inList =
+      'The changed lines are not shown here. Changed files has the lines of the last change to this file.';
+    const file = {
+      path: 'src/pay.ts',
+      at: '',
+      kind: 'code',
+      added: 1,
+      removed: 1,
+      changes: 2,
+    } as const;
+    expect(say.earlierLines({ ...file, hunks: [lines] })).toBe(inList);
+    expect(say.earlierLines({ ...file, left: 1 })).toBe(inList);
+    // The last change deleted or moved the file, or only a list of names tells of it.
+    for (const none of [{}, { hunks: [] }])
+      expect(say.earlierLines({ ...file, ...none })).toBe('The changed lines are not shown here.');
   });
 
   it('answers a press', () => {

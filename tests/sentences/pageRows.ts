@@ -15,7 +15,6 @@ import {
   branchIs,
   cameAfterAll,
   cameAfterLast,
-  changedAgain,
   changedSince,
   changesOf,
   commitAt,
@@ -625,6 +624,17 @@ const mayBeBack = (seen: Seen, file: ChangedFile, how: string) => [
   isPutBack(seen, file.path, how === 'removed'),
   wrongUnless(!!seen.say.putBack(file), 'does not name the command that may have put it back'),
 ];
+
+/** Whether a record has the lines of a change of this file, or of its last change. */
+const hasLines = ({ truth }: Seen, below: string, isLast: boolean) => {
+  const path = wholePath(below);
+  const all = truth.written.get(path) ?? [];
+  // A file that is made or deleted has no lines beside those that it had before.
+  const isWhole = (one: (typeof all)[number]) =>
+    [truth.before(truth.line.indexOf(one)), one.after].some(({ files }) => !files.has(path));
+  const kept = truth.recorded.get(path) ?? [];
+  return (isLast ? all.slice(-1) : all).some((one) => kept.includes(one.step) && !isWhole(one));
+};
 
 const isNew = ({ truth }: Seen, path: string) =>
   wrongUnless(!truth.begin.files.has(wholePath(path)), 'calls a file new that was there');
@@ -1597,17 +1607,13 @@ export const ROWS: Rows = {
     ],
     [
       '<changed lines|lines of the last change> not recorded',
-      ({ truth }, [which], { path: below }) => {
-        const path = wholePath(below);
-        const all = truth.written.get(path) ?? [];
-        // A file that is made or deleted has no lines beside those that it had before.
-        const isWhole = (one: (typeof all)[number]) =>
-          [truth.before(truth.line.indexOf(one)), one.after].some(({ files }) => !files.has(path));
-        const kept = truth.recorded.get(path) ?? [];
+      (seen, [which], { path }) => {
+        const { written, recorded } = seen.truth;
+        const [all = [], kept = []] = [written, recorded].map((by) => by.get(wholePath(path)));
         const isLast = which === 'lines of the last change';
         return (
           needlessUnless(
-            !(isLast ? all.slice(-1) : all).some((one) => kept.includes(one.step) && !isWhole(one)),
+            !hasLines(seen, path, isLast),
             'says that the changed lines are not recorded, and they are',
           ) ??
           wrongUnless(
@@ -1627,12 +1633,19 @@ export const ROWS: Rows = {
   earlierLines: [
     [
       'The changed lines are not shown here. Changed files has the lines of the last change to this file.',
-      (seen) =>
-        stepsOn(seen)
-          .flatMap((step) => changedAgain(seen.page, step) ?? [])
-          .map((file) =>
-            wrongUnless(!!file.hunks, 'sends to the list of files for lines that are not recorded'),
-          ),
+      (_, __, { hunks, left }) =>
+        wrongUnless(
+          !!(hunks?.length || left),
+          'sends to the list of files for lines that are not recorded',
+        ),
+    ],
+    [
+      'The changed lines are not shown here.',
+      (seen, _, { path }) =>
+        needlessUnless(
+          !hasLines(seen, path, true),
+          'does not say that the list of files has the lines of the last change',
+        ),
     ],
   ],
   batch: 'counts the files that the interface puts together',

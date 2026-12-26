@@ -126,7 +126,7 @@ export function Step({
           )}
         </p>
       )}
-      {later && <p className="sp-note">{say.earlierLines()}</p>}
+      {later && <p className="sp-note">{say.earlierLines(later)}</p>}
       {reasons.map((run) => (
         <p className="sp-note" key={run.command}>
           <Line of={say.brief(run, working, say.shownAt(step))} />

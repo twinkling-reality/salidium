@@ -150,7 +150,8 @@ function onPage(say: Say, seen: Seen): void {
   for (const step of stepsOn(seen)) {
     const { runs, exit, ...others } = step;
     say.clock(step.at);
-    if (changedAgain(page, step)) say.earlierLines();
+    const later = changedAgain(page, step);
+    if (later) say.earlierLines(later);
     say.how(step, isWorking);
     for (const run of runs) say.brief(run, isWorking, say.shownAt(step));
     say.seen({ ...others, runs: [], ...(runs.length ? {} : { exit }) });

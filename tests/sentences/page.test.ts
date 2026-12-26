@@ -145,6 +145,7 @@ const RARE: readonly Session[] = [
 /* Sentences that a person judged. Many are none of the page, or not yet. */
 
 const HELD = 'No later changes are recorded in this session.';
+const NOT_HERE = 'The changed lines are not shown here.';
 const failedWith = (passed: number) => `${passed}\u00a0passed, 1\u00a0failed`;
 const tried = (time: string, passed: number, lines = '') =>
   `Temporary change at ${time} in src/pay.ts, reverted afterwards${lines}: ${failedWith(passed)}.`;
@@ -415,6 +416,20 @@ const EXAMPLES: ReadonlyArray<
     'Archived, nothing is deleted',
     () => ['away'],
     'nobody put the session away',
+  ],
+  [
+    session(edit('pay'), edit('pay')),
+    'earlierLines',
+    NOT_HERE,
+    firstFile,
+    'does not say that the list of files has the lines of the last change',
+  ],
+  [
+    session(edit('pay'), remove('pay')),
+    'earlierLines',
+    `${NOT_HERE} Changed files has the lines of the last change to this file.`,
+    firstFile,
+    'sends to the list of files for lines that are not recorded',
   ],
 ];
 

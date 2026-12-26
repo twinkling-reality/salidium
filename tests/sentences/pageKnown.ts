@@ -309,11 +309,6 @@ export const KNOWN = {
       undo('pay'),
       pop,
     ),
-    // At the first step stands that the list has the lines of the last change.
-    'sends to the list of files for lines that are not recorded': session(
-      edit('pay'),
-      remove('pay'),
-    ),
     'does not say that a command may have changed more files': session(
       edit('pay'),
       script('cart'),

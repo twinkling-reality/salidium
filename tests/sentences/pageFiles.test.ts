@@ -160,3 +160,17 @@ describe('a number in a test file', () => {
       expect(said(session(...steps), 'numbers')).toEqual([]);
   });
 });
+
+describe('a step that changed a file which a later one changed again', () => {
+  const HERE = 'The changed lines are not shown here.';
+
+  it('leads to the list of files when the lines of the last change stand there', () => {
+    expect(said(session(edit('pay'), edit('pay')), 'earlierLines')).toEqual([
+      `${HERE} Changed files has the lines of the last change to this file.`,
+    ]);
+  });
+
+  it('does not when nobody recorded them', () => {
+    expect(said(session(edit('pay'), remove('pay')), 'earlierLines')).toEqual([HERE]);
+  });
+});

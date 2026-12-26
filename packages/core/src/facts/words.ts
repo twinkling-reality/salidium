@@ -1309,10 +1309,10 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     },
     lastOf: ({ changes, hunks }: ChangedFile) =>
       hunks?.length && changes > 1 ? s(`Lines of the last of ${num(changes)} changes`) : undefined,
-    /** In a step that changed a file which a later one changed again. */
-    earlierLines: () =>
+    /** In a step that changed a file which a later one changed again. `hunks`: those of the list. */
+    earlierLines: ({ hunks, left }: ChangedFile) =>
       s(
-        'The changed lines are not shown here. Changed files has the lines of the last change to this file.',
+        `The changed lines are not shown here.${hunks?.length || left ? ' Changed files has the lines of the last change to this file.' : ''}`,
       ),
     /** Files of one folder that one command changed by the same number of lines. */
     batch: (files: number) =>

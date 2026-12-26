@@ -443,7 +443,7 @@ describe('changed files', () => {
     });
     await shown.toggle(wayFold(shown));
     const says = (id: string) =>
-      shown.place(placeOf.step(id))?.textContent.includes(say.earlierLines());
+      shown.place(placeOf.step(id))?.textContent.includes(say.earlierLines(file));
     expect(['before', 'last', 'read'].map(says)).toEqual([true, false, false]);
     const last = shown.place(placeOf.step('last'))?.textContent ?? '';
     const note = say.lastOf({ ...file, changes: 2 });
