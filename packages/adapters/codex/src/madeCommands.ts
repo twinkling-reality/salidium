@@ -98,15 +98,20 @@ const blank = (text: string) => ' '.repeat(text.length);
  * between slashes, or a template within another, could hold what looks like the end of a text.
  */
 function codeOf(script: string): string | undefined {
-  let isClear = true;
-  const code = script.replace(NO_CODE, (part) => {
-    if (part.length === 1) isClear = false;
-    if (!part.startsWith('`')) return blank(part);
-    return part.replace(/\\[\s\S]|\$\{([^{}]*)\}|[\s\S]/g, (one, gap?: string) =>
-      gap === undefined ? blank(one) : ` (${gap.replace(NO_CODE, blank)})`,
-    );
-  });
-  return isClear ? code : undefined;
+  let code = '';
+  let from = 0;
+  for (const { 0: part, index } of script.matchAll(NO_CODE)) {
+    // One is enough. To look for the end of each that has none would read the rest every time.
+    if (part.length === 1) return undefined;
+    code += script.slice(from, index);
+    from = index + part.length;
+    code += part.startsWith('`')
+      ? part.replace(/\\[\s\S]|\$\{([^{}]*)\}|[\s\S]/g, (one, gap?: string) =>
+          gap === undefined ? blank(one) : ` (${gap.replace(NO_CODE, blank)})`,
+        )
+      : blank(part);
+  }
+  return code + script.slice(from);
 }
 
 /** A name that is given a value: `name =`, `name +=`, `name =>`, `name of`. */

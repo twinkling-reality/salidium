@@ -466,6 +466,20 @@ describe('the commands that a script makes', () => {
     ['names', 60_000, (n) => 'const a = b + '.repeat(n / 14)],
     ['calls', 600_000, (n) => 'tools.exec_command({'.repeat(n / 20)],
     [
+      'calls in the text of a command',
+      400_000,
+      (n) => {
+        const cmd = JSON.stringify('tools.exec_command({cmd:"'.repeat(n / 25));
+        return `await tools.exec_command({cmd:${cmd},workdir:"/Users/ada/.aws"});`;
+      },
+    ],
+    [
+      'braces in the name of a folder',
+      60_000,
+      (n) => `await tools.exec_command({cmd:"cat config",workdir:"${'{'.repeat(n)}"});`,
+    ],
+    ['escaped quotes outside of a text', 200_000, (n) => '\\"'.repeat(n / 2)],
+    [
       'names that are twice as long as the one before',
       60_000,
       (n) =>

@@ -1816,7 +1816,7 @@ export function goInto(folder: string): void {
 
 /** Whether a file can be a sensitive one because it stands in this folder, or in one like `~/.a*`. */
 export const tellsOfFiles = (folder: string): boolean =>
-  /[*?[]|\{[^}]*,/.test(folder) ||
+  /[*?[]|\{[^{}]*,/.test(folder) ||
   folder.split(/[\\/]/).some((part) => TELLING_FOLDERS.has(part.toLowerCase()));
 
 /**
