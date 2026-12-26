@@ -2011,6 +2011,61 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ],
   ],
   [
+    'B2: checks that printed their results with different runners have one each, in their order',
+    [
+      'npm test; npx playwright test',
+      0,
+      { output: lines(script('node --test'), node(4, 3), '', '  5 passed (1.7s)') },
+      'npm test: fail 4/3',
+      'playwright test: pass 5/0',
+    ],
+    [
+      'npm test; npx vitest run',
+      0,
+      { output: lines(node(4, 3), vitest(5)) },
+      'npm test: fail 4/3',
+      'vitest run: pass 5/0',
+    ],
+    [
+      '(cd api && npm test) && (cd web && npm test)',
+      1,
+      { output: lines(script('node --test'), node(4), script('vitest run'), vitest(2, 1)) },
+      'npm test: pass 4/0',
+      'npm test: fail 2/1',
+    ],
+    // What stands behind the first result stands before the line with which npm begins the next one.
+    [
+      '(cd api && npm test); (cd web && npm test)',
+      0,
+      {
+        output: lines(
+          script('node --test && node check.js') + node(4),
+          'Not sorted',
+          script('vitest run'),
+          vitest(2),
+        ),
+      },
+      'npm test: unknown (script-goes-on) 4/0',
+      'npm test: pass 2/0',
+    ],
+    // One script may have started both runners, and the other one none.
+    [
+      'npm run -s test:unit; npm run -s test:e2e; echo done',
+      0,
+      { output: lines(node(4), '', '  5 passed (1.7s)', 'done') },
+      'npm run test:unit: unknown (result-shared) 5/0',
+      'npm run test:e2e: unknown (result-shared) 5/0',
+    ],
+    // As many results as checks, or nobody knows whose they are.
+    [
+      'npm test; npx playwright test; git status --short',
+      0,
+      { output: lines(node(4), vitest(2), '', '  5 passed (1.7s)') },
+      'npm test: unknown (result-shared)',
+      'playwright test: unknown (result-shared)',
+    ],
+  ],
+  [
     'no end was seen',
     ['npx vitest run', undefined, { running: true }, 'vitest run: unknown (still-running)'],
     ['npx vitest run', undefined, { background: true }, 'vitest run: unknown (background)'],

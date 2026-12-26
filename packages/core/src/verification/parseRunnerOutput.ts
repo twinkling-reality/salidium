@@ -793,6 +793,28 @@ export function summariesOf(runner: string, text: string, method?: string): Runn
   return out.length > 0 ? out : [first];
 }
 
+/**
+ * The lines in which results of this kind end, with the runner of each, in their order. `runners`:
+ * those of the checks that may have printed them. A script may start any that it is known for.
+ */
+export function endsOfResults(
+  runners: readonly string[],
+  lines: readonly string[],
+  method: string,
+): Array<{ line: number; runner: string }> {
+  const text = lines.join('\n');
+  const names = new Set(runners.flatMap((runner) => [runner, ...(ALIASES[runner] ?? [])]));
+  return [...names]
+    .filter((name) => RUNNER_METHOD[name] === method && SUMMARY_END[name])
+    .flatMap((runner) =>
+      [...text.matchAll(SUMMARY_END[runner] as RegExp)].map((match) => ({
+        line: text.slice(0, match.index + match[0].trimEnd().length).split('\n').length - 1,
+        runner,
+      })),
+    )
+    .sort((a, b) => a.line - b.line);
+}
+
 /** Several runs of one kind as one: a single failure is a failure, and the counts add up. */
 export function addSummaries(summaries: readonly RunnerSummary[]): RunnerSummary | undefined {
   const [first, ...others] = summaries;

@@ -2,6 +2,7 @@ import { isDirect, type PlannedCheck } from './checkTable.ts';
 import type { Conclusion, Ending, Open } from './concludeChecks.ts';
 import {
   addSummaries,
+  endsOfResults,
   isClosing,
   isOfOneRun,
   RUNNER_METHOD,
@@ -105,6 +106,8 @@ interface Beside {
   tellers: readonly Teller[];
   /** How many steps there are. */
   steps: number;
+  /** Whether no step stands between these two, but for what the first one goes through. */
+  follows: (one: number, next: number) => boolean;
   /** Whether these words are those of a failure that only this check can have printed. */
   isFailureOf: (check: number, text: string) => boolean;
 }
@@ -145,7 +148,17 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
   const isOfCompiler = (one: RunnerSummary) => compilers.some(({ rule }) => rule === one.rule);
   // A script of the shell, of a package manager or of make often runs the tests itself. A file of
   // code that is named after a check has its own work.
-  const families = [...familiesOf(checks, known), ...(scripts.length > 0 ? [scripts] : [])];
+  const pieces = new Map<number, Piece>();
+  if (ending.complete && beside.tellers.length === 0 && scripts.length === 0)
+    for (const alike of familiesOf(checks, known))
+      for (const [index, piece] of piecesOf(alike, checks, bare, beside.follows))
+        pieces.set(index, piece);
+  const families = [
+    ...familiesOf(checks, known).flatMap((alike) =>
+      alike.some((index) => pieces.has(index)) ? alike.map((index) => [index]) : [alike],
+    ),
+    ...(scripts.length > 0 ? [scripts] : []),
+  ];
   /**
    * The first and the last piece of the output in which a check may have run. The lines that steps
    * printed themselves cut it into pieces.
@@ -167,11 +180,13 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
     const isScripts = alike === scripts;
     for (const { span, group } of apart(alike, spanOf)) {
       const [first, last] = span;
-      const from = first > 0 ? (own[first - 1] ?? -1) + 1 : 0;
-      const part = bare.slice(from, own[last]);
+      const piece = pieces.get(group[0] ?? -1);
+      const from = piece?.from ?? (first > 0 ? (own[first - 1] ?? -1) + 1 : 0);
+      const to = piece?.to ?? own[last];
+      const part = bare.slice(from, to);
       const below = ending.complete
         ? part
-        : bare.slice(Math.max(from, ending.whole ?? lines.length), own[last]);
+        : bare.slice(Math.max(from, ending.whole ?? lines.length), to);
       const here = common(onward(behindLines(first)), backward(behindLines(last)));
       const isHere = (at: Places = NOWHERE) => common(at, here) !== NOWHERE;
       const tellers = beside.tellers.filter(({ at }) => isHere(at));
@@ -211,9 +226,8 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
             }),
         ...(tellers.length === 0 && !isScripts ? { scripts: mayRunTests('') } : {}),
         isLast,
-        follows: (one, next) =>
-          (beside.order.get(one) ?? 0) + (checks[one]?.through?.length ?? 0) + 1 ===
-          beside.order.get(next),
+        ...(piece ? { started: piece.runner } : {}),
+        follows: beside.follows,
         below: below.join('\n'),
       });
       if (out.results.size === before) continue;
@@ -244,6 +258,56 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
     for (const [method, alike] of Map.groupBy(open, (index) => checks[index]?.method ?? 'other'))
       if (saysItFailed({ method, check: '' }, lines.join('\n'), []))
         for (const index of alike) out.worded.add(index);
+  return out;
+}
+
+/** The lines in which a check printed the result of this runner. */
+interface Piece {
+  from: number;
+  to: number;
+  runner: string;
+}
+
+/**
+ * The lines of each of these checks, where they printed one result each and not all with the same
+ * runner: `npm test` started vitest, and the next one node. Read as one, only one kind is found.
+ */
+function piecesOf(
+  alike: readonly number[],
+  checks: readonly PlannedCheck[],
+  lines: readonly string[],
+  follows: Beside['follows'],
+): Map<number, Piece> {
+  const out = new Map<number, Piece>();
+  const own = alike.map((index) => checks[index] as PlannedCheck);
+  if (own.length < 2 || own.every(isDirect) || own.some(({ again }) => again)) return out;
+  const names = own.map(({ runner }) => runner);
+  const found = endsOfResults(names, lines, own[0]?.method ?? '');
+  const isMixed = new Set(found.map(({ runner }) => runner)).size > 1;
+  if (!isMixed || found.length !== own.length) return out;
+  const isTheirs = own.every(
+    (check, i) =>
+      ALWAYS_SAYS.test(found[i]?.runner ?? '') &&
+      (!isDirect(check) || check.runner === found[i]?.runner) &&
+      !(
+        i > 0 &&
+        follows(alike[i - 1] ?? -1, alike[i] ?? -1) &&
+        mayPrintBoth(own.slice(i - 1, i + 1), found.slice(i - 1, i + 1), lines)
+      ),
+  );
+  if (!isTheirs) return out;
+  let from = 0;
+  for (const [i, index] of alike.entries()) {
+    const next = found[i + 1]?.line ?? lines.length;
+    const end = (found[i]?.line ?? 0) + 1;
+    // The line with which npm begins the next one, or else all before its result is of both.
+    const header = own[i + 1]
+      ? scriptTextOf(own[i + 1]?.check ?? '', lines.slice(end, next))?.begins[0]
+      : undefined;
+    const to = header === undefined ? next : end + header;
+    out.set(index, { from, to, runner: found[i]?.runner ?? '' });
+    from = header === undefined ? end : end + header;
+  }
   return out;
 }
 
@@ -306,7 +370,9 @@ function besideOf({ body, checks }: CommandPlan, { told }: Conclusion): Beside {
     const behind = prints.slice((order.get(index) ?? 0) + 1).filter(Boolean);
     return check !== undefined && saysItFailed(check, text, behind);
   };
-  return { order, tellers, steps, isFailureOf };
+  const follows = (one: number, next: number) =>
+    (order.get(one) ?? 0) + (checks[one]?.through?.length ?? 0) + 1 === order.get(next);
+  return { order, tellers, steps, follows, isFailureOf };
 }
 
 function sayByWords(
@@ -521,6 +587,8 @@ interface Around {
   isLast: (group: readonly number[]) => boolean;
   /** Whether no step stands between these two, but for what the first one goes through. */
   follows: (one: number, next: number) => boolean;
+  /** The runner that the only check there started, where the order of the results tells it. */
+  started?: string;
   /** What stands there below the last cut. Of that nothing is missing. */
   below: string;
 }
@@ -539,7 +607,7 @@ function readPiece(
   ending: Ending,
   around: Around,
 ): void {
-  const { isAlone, not, isLast, follows, below } = around;
+  const { isAlone, not, isLast, follows, started, below } = around;
   const isBeside = around.others() !== undefined;
   const mayBeIts = (one: RunnerSummary) => (!isBeside || isClosing(one)) && !not?.(one);
   const summariesIn = (part: string): ByRunner => {
@@ -547,7 +615,7 @@ function readPiece(
     const kinds = Map.groupBy(all, (index) => `${checks[index]?.runner} ${checks[index]?.method}`);
     for (const [index = 0] of kinds.values()) {
       const { runner = '', method = '' } = checks[index] ?? {};
-      const found = summariesOf(runner, part, method).filter(
+      const found = summariesOf(started ?? runner, part, method).filter(
         (one) => (isAlone || (RUNNER_METHOD[one.runner] ?? method) === method) && mayBeIts(one),
       );
       if (found[0]) byRunner.set(found[0].runner, found);
@@ -640,8 +708,8 @@ function readPiece(
           before !== undefined &&
           follows(before, index) &&
           mayPrintBoth(
-            [before, index].map((one) => checks[one]),
-            runner,
+            [before, index].map((one) => checks[one] as PlannedCheck),
+            [{ runner }, { runner }],
             ending.lines,
           )
         );
@@ -806,13 +874,15 @@ const NO_TEXT: ScriptText = { isSilent: true, texts: [], begins: [] };
  * believed that each printed its own where npm says what they run, or where it is one script twice.
  */
 function mayPrintBoth(
-  checks: ReadonlyArray<PlannedCheck | undefined>,
-  runner: string,
+  checks: readonly PlannedCheck[],
+  printed: ReadonlyArray<{ runner: string }>,
   lines: readonly string[],
 ): boolean {
-  const scripts = checks.flatMap((check) => (check && !isDirect(check) ? check.check : []));
-  const names = new Set(scripts.map((check) => check.replace(/^(?:\w+=\S* )+/, '')));
-  const saysSo = (check: string) =>
+  const scripts = checks.flatMap((check, i) =>
+    isDirect(check) ? [] : { check: check.check, runner: printed[i]?.runner ?? '' },
+  );
+  const names = new Set(scripts.map(({ check }) => check.replace(/^(?:\w+=\S* )+/, '')));
+  const saysSo = ({ check, runner }: (typeof scripts)[number]) =>
     scriptTextOf(check, lines)?.texts.some((text) => startsItself(text, runner)) === true;
   return names.size > 1 && !scripts.every(saysSo);
 }
