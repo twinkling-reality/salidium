@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { holdToCeilings } from '../ceilings.ts';
 import { type Cases, MADE, namesIn, type PrintedCase, RUN, verdictsOn } from './printedCases.ts';
@@ -113,17 +114,39 @@ describe('what Salidium says about commands whose truth is known', () => {
     expect(below, 'less often: write that down with LOWER=1').toEqual([]);
   });
 
-  it('holds each record once, with nothing of a real person in it', () => {
-    const texts = LIST.map(({ command, output, end, agent }) =>
-      JSON.stringify([command, output, end, agent]),
+  it('holds each record once, each with names that are its own', () => {
+    const texts = LIST.map(({ command, output, end, agent, early }) =>
+      JSON.stringify([command, output, end, agent, early]),
     );
     expect(texts.filter((text, index) => texts.indexOf(text) < index)).toEqual([]);
-    expect(texts.filter((text) => /\/(?:Users|home|private)\//.test(text))).toEqual([]);
     // A name that is not in the command would never be found in a row, and one that stands there
     // more often than it has checks may be that of another one.
     for (const { command, truth } of LIST)
       if (typeof truth !== 'string')
         for (const [name, times] of namesIn(command, Object.keys(truth)))
           expect([name, times], command).toEqual([name, [truth[name]].flat().length]);
+  });
+
+  it('holds no folder, address or key of a person, and neither do the records of files', () => {
+    const personal = [
+      /\/(?:Users|home|root|private|Volumes)\/[^\s"']*/,
+      /\b[A-Z]:\\[^\s"']*/i,
+      /(?<!\w)~\w+\/[^\s"']*/,
+      // `shop@1.0.0` is a version, and nobody can have an address below `.invalid`.
+      /[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.(?!invalid)[a-z]{2,}/i,
+      /\b(?:gh[a-z]_|github_pat_|npm_|sk-|xox[a-z]-|AKIA|eyJ)\w+/,
+    ];
+    const isIn = (text: string) => personal.flatMap((one) => one.exec(text)?.[0] ?? []);
+    const made = [
+      'cd C:\\Users\\anna.example\\shop && npm test',
+      'Running in /Volumes/anna/shop',
+      'cat ~anna/shop/notes.txt',
+      'Running as anna.example@mail.example',
+      'token ghp_madeup',
+    ];
+    expect(made.filter((text) => isIn(text).length !== 1)).toEqual([]);
+    const files = readFileSync(new URL('./filesThatWent.txt', import.meta.url), 'utf8');
+    const texts = [files, ...LIST.flatMap(({ command, output }) => [command, output])];
+    expect(texts.flatMap(isIn)).toEqual([]);
   });
 });
