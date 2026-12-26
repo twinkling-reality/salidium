@@ -110,6 +110,10 @@ describe('a forked session of Claude Code that version 0.9.0 stored as one reque
       },
       worked: (turnId: string, ts: string) =>
         add(turnId, ts, b.toolCalled(`c${ts}`, 'Bash', { kind: 'command', command: 'ls' })),
+      typed: (turnId: string, ts: string) => {
+        const call = b.toolCalled(`typed:${ts}`, 'Bash', { kind: 'command', command: 'npm test' });
+        add(turnId, ts, { ...call, byPerson: true } as StoredEvent);
+      },
       ended: (turnId: string, ts: string, text: string) =>
         add(turnId, ts, b.turnEnded(text), `${b.sessionId}#turn:${turnId}:end:${ts}`),
     };
@@ -138,6 +142,19 @@ describe('a forked session of Claude Code that version 0.9.0 stored as one reque
     }
   });
 
+  it('has a command that the person typed once, with its answer', () => {
+    const all = read(({ asked, typed, ended }) => {
+      asked(FORK, at(0), 'Copied');
+      ended(FORK, at(1), 'Labeled.');
+      ended(FORK, at(11), 'All pass.');
+      ended(FORK, at(21), 'Forked.');
+      asked(COPY, at(10), '! npm test', COPY);
+      typed(COPY, at(10));
+      asked(FORK, at(20), 'In the fork', 'last');
+    });
+    expect(all).toEqual([[FORK, ['Copied', '! npm test', 'In the fork'], 'Forked.', 1]]);
+  });
+
   it('gives a request its own turn when none of its work, or only the begin of it, was stored', () => {
     const stored = [FORK, ['Copied'], 'Labeled.', 1];
     const all = read(({ asked, worked, ended }) => {
@@ -154,26 +171,49 @@ describe('a forked session of Claude Code that version 0.9.0 stored as one reque
       ended(FORK, at(1), 'Labeled.');
       worked(FORK, at(10, 5));
       asked(COPY, at(10), 'Test it', COPY);
+      // Its next step tells that it goes on under its own turn, before its end does.
+      worked(COPY, at(10, 30));
       ended(COPY, at(11), 'Tested.');
     });
-    expect(begun).toEqual([stored, [COPY, ['Test it'], 'Tested.', 0]]);
+    expect(begun).toEqual([stored, [COPY, ['Test it'], 'Tested.', 1]]);
   });
 });
 
-it('counts the requests that are left when a command of the person was none', () => {
-  const b = new EventBuilder('claude-code:s');
-  const { sessionId } = b;
-  const state = createInitialState({ sessionId, provider: 'claude-code', providerSessionId: 's' });
-  const [start, first, typed] = [
-    b.sessionStarted(),
-    b.turnStarted('Label it'),
-    b.turnStarted('<bash-input>git status</bash-input>'),
-  ];
-  const step = b.toolCalled('typed:1', 'Bash', { kind: 'command', command: 'git status' });
-  const again = { ...step, ts: typed.ts, turnId: first.turnId, byPerson: true as const };
-  for (const event of [start, first, typed, again]) applyEvent(state, event as StoredEvent);
-  expect([state.turns.map(({ prompt }) => prompt), state.counters.turns]).toEqual([
-    ['Label it'],
-    1,
-  ]);
+describe('a command that the person typed while the agent worked', () => {
+  /** What version 0.9.0 stored of it, and what the newer one adds. */
+  const read = (behind: (b: EventBuilder) => StoredEvent[]) => {
+    const b = new EventBuilder('claude-code:s');
+    const { sessionId } = b;
+    const state = createInitialState({
+      ...{ sessionId, provider: 'claude-code', providerSessionId: 's' },
+    });
+    const [start, first, typed] = [
+      b.sessionStarted(),
+      b.turnStarted('Label it'),
+      b.turnStarted('<bash-input>git status</bash-input>'),
+    ];
+    const stored = [start, first, typed, ...behind(b)];
+    const step = b.toolCalled('typed:1', 'Bash', { kind: 'command', command: 'git status' });
+    const again = { ...step, ts: typed.ts, turnId: first.turnId, byPerson: true as const };
+    for (const event of [...stored, again]) applyEvent(state, event as StoredEvent);
+    return {
+      turns: state.turns.map(({ prompt, activityIds }) => [prompt, ...activityIds]),
+      count: state.counters.turns,
+    };
+  };
+
+  it('is a step, and the requests that are left are counted', () => {
+    expect(read(() => [])).toEqual({ turns: [['Label it', 'typed:1']], count: 1 });
+  });
+
+  it('stands once, as a request, where the work behind it was stored under it', () => {
+    for (const [behind, ...steps] of [
+      [(b: EventBuilder) => [b.turnEnded('Labeled.')]],
+      [(b: EventBuilder) => b.command('c1', 'ls', 'a.ts'), 'c1'],
+    ] as const)
+      expect(read(behind)).toEqual({
+        turns: [['Label it'], ['! git status', ...steps, 'typed:1']],
+        count: 2,
+      });
+  });
 });

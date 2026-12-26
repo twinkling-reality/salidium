@@ -32,12 +32,16 @@ export function holderOf(state: RunState, e: StoredEventOf<'turn.started'>): Tur
   return hasWorked || [endedAt, ...otherEnds].some(isIts) ? turn : undefined;
 }
 
+/** The turn of another request in which this one stands. */
+export const addedIn = (state: RunState, turnId: string): Turn | undefined =>
+  state.turns.find(({ added }) => added?.some((one) => one.turnId === turnId));
+
 /**
  * The same request again, when the rest of its work comes under its own turn: they had stored only
  * the beginning of it. So it is told once, and with its answer.
  */
 export function givenBack(state: RunState, turnId: string): Asked | undefined {
-  const turn = state.turns.find(({ added }) => added?.some((one) => one.turnId === turnId));
+  const turn = addedIn(state, turnId);
   const asked = turn?.added?.find((one) => one.turnId === turnId);
   if (turn) turn.added = turn.added?.filter((one) => one !== asked);
   return asked;
@@ -46,16 +50,20 @@ export function givenBack(state: RunState, turnId: string): Asked | undefined {
 /**
  * They stored each command that the person typed in Claude Code as a request, with the marks of its
  * line. It is one only where the agent was asked about it, and else a step of the request before.
+ * Where they put the work of the agent behind it under that request, it stays one, and has the step.
  */
-export function wasTyped(state: RunState, e: StoredEventOf<'tool.called'>, command: string): void {
+export function wasTyped(state: RunState, e: StoredEventOf<'tool.called'>): Turn | undefined {
+  if (!e.byPerson || e.input.kind !== 'command') return undefined;
   const turn = state.turns.find((t) => t.startedAt === e.ts && t.prompt.startsWith('<bash-input>'));
-  if (!turn) return;
-  if (turn.id === e.turnId) turn.prompt = `! ${command}`;
-  else if (!turn.lastMessage && !turn.activityIds.length) {
-    state.turns = state.turns.filter((t) => t !== turn);
-    for (const [index, t] of state.turns.entries()) t.index = index;
-    state.counters.turns = state.turns.length;
+  if (!turn) return undefined;
+  if (turn.id === e.turnId || turn.lastMessage || turn.activityIds.length) {
+    turn.prompt = `! ${e.input.command}`;
+    return turn;
   }
+  state.turns = state.turns.filter((t) => t !== turn);
+  for (const [index, t] of state.turns.entries()) t.index = index;
+  state.counters.turns = state.turns.length;
+  return undefined;
 }
 
 /** Whether a helper ended with these words in any of its rounds. */

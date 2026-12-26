@@ -42,7 +42,14 @@ import { ownEntry, setEntry } from './keyedRecord.ts';
 import { applyReviewRulesAfterEvent } from './reviewRules.ts';
 import type { Activity, Asked, Claim, FileState, PlanList, RunState, Turn } from './runState.ts';
 import { judgeTurnsAgain } from './settledTurns.ts';
-import { asCodexMeant, givenBack, holderOf, joinHelpers, wasTyped } from './storedByOlder.ts';
+import {
+  addedIn,
+  asCodexMeant,
+  givenBack,
+  holderOf,
+  joinHelpers,
+  wasTyped,
+} from './storedByOlder.ts';
 import {
   closeSubagents,
   onSubagentCalled,
@@ -306,6 +313,9 @@ function turnFor(state: RunState, event: StoredEvent): Turn | undefined {
       orderTurns(state, found);
     }
     if (found) return found;
+    // What the person ran stands at their request, and is no work of the agent on it.
+    const held = 'byPerson' in event && event.byPerson && addedIn(state, event.turnId);
+    if (held) return held;
     if (!isOfCodexHelper(event)) return openForWork(state, event.turnId, event);
   }
   if (isOfCodexHelper(event)) return state.turns.findLast((t) => t.startedAt <= event.ts);
@@ -808,8 +818,7 @@ function onToolCalled(state: RunState, e: StoredEventOf<'tool.called'>, log: Cha
     upgradeLateToolCall(state, existing, e, log);
     return;
   }
-  if (e.byPerson && e.input.kind === 'command') wasTyped(state, e, e.input.command);
-  const turn = turnFor(state, e);
+  const turn = wasTyped(state, e) ?? turnFor(state, e);
   const activity: Activity = {
     callId: e.callId,
     turnId: turn?.id,

@@ -294,6 +294,22 @@ describe('reducer: waiting, interruption, failures', () => {
     expect(state.status).toBe('idle');
   });
 
+  it('goes on with the tools of the agent while a helper begins a turn of its own', () => {
+    const b = new EventBuilder();
+    const npmTest = { kind: 'command' as const, command: 'pnpm test' };
+    const helper = { turnId: 'of-helper', agentId: 'h1' };
+    const { state } = run([
+      b.sessionStarted(),
+      { ...b.turnStarted('Long task'), turnId: 't1' },
+      { ...b.toolCalled('c1', 'Bash', npmTest), turnId: 't1' },
+      { ...b.toolCalled('h1-1', 'Bash', { kind: 'command', command: 'grep -r price' }), ...helper },
+    ]);
+    expect(state.running).toEqual(['c1', 'h1-1']);
+
+    run([{ ...b.turnStarted('Go on'), turnId: 't2' }], state);
+    expect(state.running).toEqual(['h1-1']);
+  });
+
   it('stops with a script of Codex what that had begun, and nothing else', () => {
     const b = new EventBuilder();
     const command = (text: string) => ({ kind: 'command' as const, command: text });
@@ -940,6 +956,22 @@ describe('reducer: the work of a helper', () => {
       expect(state.files['/repo/app/a.ts']?.turnIds.toSorted()).toEqual(['t1', 't2']);
       expect(state.files['/repo/app/b.ts']?.turnIds).toEqual(['t2']);
     }
+  });
+
+  it('stands in a request of which the work of the agent was read before the request', () => {
+    const b = new EventBuilder();
+    const command = { kind: 'command' as const, command: 'ls' };
+    const state = read([
+      at('10:00:00', b.sessionStarted()),
+      asked(1, '10:01:00'),
+      ...ofHelper('10:05:00', [b.toolCalled('h1', 'Bash', command)]),
+      { ...at('10:06:00', b.toolCalled('c1', 'Bash', command)), turnId: 't2' },
+      asked(2, '10:04:00'),
+    ]);
+    expect(work(state).map(({ prompt, calls }) => [prompt, calls])).toEqual([
+      ['Request 1', []],
+      ['Request 2', ['h1', 'c1']],
+    ]);
   });
 
   it('stands in the one request whose id a helper of Claude Code names, also when it is read first', () => {
