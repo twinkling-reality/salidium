@@ -384,7 +384,7 @@ export class Changes {
     how: Partial<Touch>,
   ): void {
     for (const { text } of args) {
-      const [, ending] = /^(?:-[a-zA-Z0-9]*?i|--in-place=)([\w.-]+)$/.exec(text) ?? [];
+      const [, ending] = /^(?:-[a-zA-Z0-9]{0,9}?i|--in-place=)([\w.-]+)$/.exec(text) ?? [];
       for (const path of ending ? files.flatMap((file) => this.pathsOf(file)) : [])
         this.touch(path + ending, { from: path });
     }
@@ -421,7 +421,7 @@ export class Changes {
     const isName =
       name.length <= MAX_NAME && !/[\n\r…]|\[redacted|\[contents suppressed/i.test(name);
     // How many files a pattern stands for is not known, but the folder before it is.
-    const fixed = name.replace(/[^/]*[*?].*$/, '');
+    const fixed = isName ? name.replace(/[^/]*[*?].*$/, '') : name;
     const path = isName ? this.resolve(fixed || '.') : undefined;
     this.forget(path?.replace(/\/$/, ''));
     const isGone = change === 'delete';
@@ -487,7 +487,8 @@ export class Changes {
       case 'sed':
       case 'gsed': {
         // `w b.js` and `s/a/b/w b.js` write into a file.
-        if (args.some(({ text }) => /(?:^|[^a-zA-Z])[gpI\d]*w\s/.test(text))) this.touches.push({});
+        if (args.some(({ text }) => /(?:^|[^a-zA-Z])[gpI\d]{0,9}w\s/.test(text)))
+          this.touches.push({});
         if (!has(/^-[a-zA-Z]*i|^--in-place/)) return true;
         const own = withEnding(args);
         const files = withoutValues(own, '-e -f -l --expression --file').filter(({ text }) => text);

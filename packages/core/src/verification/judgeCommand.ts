@@ -1059,8 +1059,8 @@ const SUBSTITUTION =
 
 function substitution(text: string) {
   const [, , signs = '', put = '', flags = ''] = SUBSTITUTION.exec(text) ?? [];
-  // More than one `.*` could take very long.
-  if (!signs || signs.split('.*').length > 2) return undefined;
+  // More than one `.*` could take very long. Longer words are in no line that is compared.
+  if (!signs || signs.length > 1000 || signs.split('.*').length > 2) return undefined;
   // Without `-E` these are only signs.
   const of = new RegExp(signs.replace(/[+?(){}|]/g, '\\$&'), `s${flags}`);
   const to = put.replaceAll('\\/', '/');

@@ -79,6 +79,7 @@ function trialsOf(command: string, record?: Recorded, earlier: readonly Activity
 }
 
 const BREAK = "sed -i '' 's/>=/>/' src/a.js";
+const sedWith = (words: string) => `sed -i '' '${words}' src/a.js`;
 
 describe('a file that was copied away and back', () => {
   it.each([
@@ -797,6 +798,11 @@ describe('a file that sed changed and turned round', () => {
     expect(marked(command).at(-1)).toBeUndefined();
   });
 
+  it('reads no words that are longer than any line', () => {
+    const real = sed(`s/^${'a'.repeat(40_000)}$/b/`);
+    expect(marked(steps({ real }))).toEqual([undefined, undefined]);
+  });
+
   it('says no word that would be made unreadable where it stands alone', () => {
     // Between the signs of `sed` nothing takes this for the key that it is made up to be.
     const secret = `npm_${'madeUp'.repeat(6)}`;
@@ -842,5 +848,27 @@ describe('a command that is very long', () => {
     const many = (count: number) => `${'echo 1 > /tmp/x; '.repeat(count)}${trial}`;
     expect(trialsOf(many(400))).toEqual(['npm test: src/a.js']);
     expect(trialsOf(many(500))).toEqual(['npm test: no trial']);
+  });
+
+  /** The least of ten times, because what else runs on this computer only adds to it. */
+  const spent = (command: string) => {
+    const times = Array.from({ length: 10 }, () => {
+      const from = process.cpuUsage();
+      trialsOf(command);
+      const { user, system } = process.cpuUsage(from);
+      return user + system;
+    });
+    return Math.min(...times);
+  };
+
+  it.each<[string, (n: number) => string]>([
+    ['signs of sed', (n) => sedWith('1'.repeat(n))],
+    ['an option of sed', (n) => `sed -${'i'.repeat(n)}! s/a/b/ src/a.js`],
+    ['an option of perl', (n) => `perl -${'i'.repeat(n)}! -e s/a/b/ src/a.js`],
+    ['a name', (n) => `cp src/c.js ${'a'.repeat(n)}`],
+  ])('takes no longer than four times as many letters need: %s', (_, step) => {
+    const command = (n: number) => `cp src/a.js /tmp/a; ${step(n)}; npm test; cp /tmp/a src/a.js`;
+    // By the square it would take sixteen times as long.
+    expect(spent(command(20_000)) / spent(command(5_000))).toBeLessThan(8);
   });
 });
