@@ -1,6 +1,14 @@
 import type { FileChangeKind } from '@salidium/protocol';
 import { maskHeredocs } from '../heredocs.ts';
 import { isWithinFolder, pathBelow } from '../verification/folders.ts';
+import {
+  type GitSource,
+  type Leaves,
+  MANAGES,
+  type MakesAgain,
+  makerOf,
+  makesNothing,
+} from './makesAgain.ts';
 import { moduleName, runsUnread, scriptName } from './programsOfTheProject.ts';
 import { spend } from './readingSteps.ts';
 import { looksLikeFile, type ScriptLanguage, scriptWrites } from './scriptWrites.ts';
@@ -29,6 +37,18 @@ export interface CommandWrite {
   whole?: true;
   /** What goes is called `src/[ab].ts` without quotes: other files, unless one has that name. */
   pattern?: true;
+  /** Git took it away itself, so what is staged does not hold it any more. */
+  staged?: true;
+  /** It is only told of a file that the session knows: of others it is nobody's work. */
+  aside?: true;
+  /** The step changes a file that is there, as `sed -i` does, and makes none. */
+  edits?: true;
+  /** That the step passed does not show that the file is there. */
+  unproven?: true;
+  /** Set where the state tells it: also when it went, nobody knows where it is now. */
+  elsewhere?: true;
+  /** Set there too: it did not happen. */
+  failed?: true;
 }
 
 export interface UnreadWrite {
@@ -44,6 +64,9 @@ export interface CommandWrites {
   files: CommandWrite[];
   /** Steps that write, but whose files the words do not name. */
   unread: UnreadWrite[];
+  /** Steps that can make a file again that went, though they do not name it. */
+  makes?: MakesAgain[];
+  leaves?: Leaves[];
   /** All steps, when it depends on them which file is moved, removed or written. */
   steps?: CommandStep[];
 }
@@ -76,6 +99,8 @@ export interface CommandStep {
 const MAX_COMMAND = 400_000;
 const MAX_FILES = 200;
 const MAX_UNREAD = 20;
+const MAX_MAKES = 40;
+const MAX_LEAVES = 200;
 /** A longer command is not judged by its steps. A loop over many files names them in each step. */
 const MAX_STEPS = 300;
 const MAX_NAMES = 2000;
@@ -485,6 +510,7 @@ const PREFIXES: Readonly<Record<string, string>> = {
   gtimeout: '-k -s',
   npx: '-p --package',
   bunx: '',
+  shx: '',
   caffeinate: '-t -w',
 };
 const ASSIGNMENT = /^([A-Za-z_]\w*)\+?=/;
@@ -513,24 +539,14 @@ const FORMATTERS: ReadonlyArray<[program: RegExp, writes: RegExp]> = [
 ];
 const ONLY_LOOKS =
   /^(?:--check|--diff|--dry-run|-l|--list-different|--help|-h|--version|--frozen-lockfile)$/;
-const GIT_MOVES = new Set([
-  'pull',
-  'merge',
-  'rebase',
-  'cherry-pick',
-  'revert',
-  'stash',
-  'reset',
-  'switch',
-  'am',
-]);
 /** Folders a build or an install makes. Their files are nobody's work. */
+const KEPT = /(?:^|\/)(?:build|dist|out|target)\//;
 const GENERATED =
   /(?:^|\/)(?:node_modules|\.git|dist|build|out|target|coverage|\.next|\.nuxt|\.cache|\.turbo|__pycache__|\.pytest_cache|\.venv|venv|test-results|playwright-report)(?:\/|$)|\.pyc$|\.DS_Store$/;
 
 /** A word that can write, or a redirection to a file. Most commands of an agent only look. */
 const MAY_WRITE =
-  />(?!\s*(?:&\d|\/dev\/null))|(?:^|[\n;&|(][ \t]*)[\w./-]+\.(?:sh|bash|py|rb|pl|js|mjs|cjs|ts)\b|\b(?:generate|codegen|uv|poetry|pipenv|alembic|rimraf|docker|g?make|just|rake|task|gradlew?|rails|dotnet|prisma|protoc|sed|tee|perl|ruby|awk|mv|cp|rm|unlink|touch|truncate|install|dd|curl|wget|xargs|find|patch|apply_?patch|git|python[\d.]*|node|bun|deno|tsx|ts-node|sh|bash|zsh|dash|ksh|prettier|eslint|stylelint|oxlint|markdownlint|rubocop|tslint|biome|gofmt|goimports|shfmt|ruff|black|isort|autopep8|rustfmt|swiftformat|vitest|jest|playwright|cargo|go|npm|pnpm|yarn|tar|bsdtar|unzip|rsync)\b/;
+  />(?!\s*(?:&\d|\/dev\/null))|(?:^|[\n;&|(][ \t]*)[\w./-]+\.(?:sh|bash|py|rb|pl|js|mjs|cjs|ts)\b|\b(?:generate|codegen|uv|poetry|pipenv|alembic|rimraf|del|trash|shx|gh|expo|turbo|nx|lerna|mvnw?|bazel|cmake|ninja|meson|sbt|swift|xcodebuild|orval|buf|kubb|vite|next|nuxt|astro|pytest|pod|bundler?|composer|docker|g?make|just|rake|task|gradlew?|rails|dotnet|prisma|protoc|sed|tee|perl|ruby|awk|mv|cp|rm|unlink|mkdir|rmdir|touch|truncate|install|dd|curl|wget|xargs|find|patch|apply_?patch|git|python[\d.]*|node|bun|deno|tsx|ts-node|sh|bash|zsh|dash|ksh|prettier|eslint|stylelint|oxlint|markdownlint|rubocop|tslint|biome|gofmt|goimports|shfmt|ruff|black|isort|autopep8|rustfmt|swiftformat|vitest|jest|playwright|cargo|go|npm|pnpm|yarn|tar|bsdtar|unzip|rsync)\b/;
 
 /**
  * `strayed`: where a `cd` did not lead to its folder, or where nobody knows. The steps behind it ran
@@ -541,17 +557,24 @@ export function commandWrites(
   from?: string,
   strayed: Strayed = new Map(),
 ): CommandWrites {
-  if (!MAY_WRITE.test(command)) return { files: [], unread: [] };
-  const reader = new Reading(from || undefined, strayed);
+  // A command that does no more than link is only told of a file that the session knows.
+  const onlyLinks = !MAY_WRITE.test(command);
+  if (onlyLinks && !/\bln\b/.test(command)) return { files: [], unread: [] };
   if (command.length > MAX_COMMAND) {
-    return { files: [], unread: [{ what: 'a very long command', place: 0 }] };
+    const place = 0;
+    return {
+      files: [],
+      unread: [{ what: 'a very long command', place }],
+      makes: [{ by: 'any', place }],
+    };
   }
+  const reader = new Reading(from || undefined, strayed);
   reader.read(command, 0, from || undefined, 0);
   const files: CommandWrite[] = [];
   const found = [...reader.earlier, ...reader.files.values()].sort((a, b) => a.place - b.place);
   // `src/*.js` is not a file, and how many it stood for is not known.
   for (const write of found) {
-    if (!write.path.includes('*')) files.push(write);
+    if (!write.path.includes('*')) files.push(onlyLinks ? { ...write, aside: true } : write);
     else if (reader.unread.length < MAX_UNREAD) {
       const { place, needs } = write;
       const name =
@@ -563,16 +586,30 @@ export function commandWrites(
       });
     }
   }
-  const { unread, steps } = reader;
+  const { steps } = reader;
+  const unread = onlyLinks ? [] : reader.unread;
+  const more = {
+    ...(reader.makes.length > 0 ? { makes: reader.makes } : {}),
+    ...(reader.leaves.length > 0 ? { leaves: reader.leaves } : {}),
+  };
   const depends =
-    steps.length <= MAX_STEPS &&
-    reader.names <= MAX_NAMES &&
+    canBeJudged(reader) &&
     files.some(
       ({ change, movedFrom }) =>
         movedFrom || change === 'delete' || steps.some(({ program }) => GOES.test(program)),
     );
-  if (depends) return { files, unread, steps };
-  return { files: files.map(({ tries, ...write }) => write), unread };
+  if (depends) return { files, unread, ...more, steps };
+  return { files: files.map(({ tries, ...write }) => write), unread, ...more };
+}
+
+const canBeJudged = ({ steps, names }: Reading) => steps.length <= MAX_STEPS && names <= MAX_NAMES;
+
+/** All steps of a command, for a question that its files do not raise. */
+export function stepsOf(command: string, from?: string): CommandStep[] | undefined {
+  if (command.length > MAX_COMMAND) return undefined;
+  const reader = new Reading(from || undefined, new Map());
+  reader.read(command, 0, from || undefined, 0);
+  return canBeJudged(reader) ? reader.steps : undefined;
 }
 
 /** Steps that did not lead to the folder they name, for sure or perhaps. */
@@ -638,11 +675,18 @@ interface List {
   here: string | null | undefined;
 }
 
+/** What is known of a write beside its file. */
+type More = Pick<CommandWrite, 'aside' | 'edits' | 'unproven'>;
+/** It passes also when the file is not there. */
+const PASSES_WITHOUT: More = { edits: true, unproven: true };
+
 class Reading {
   readonly files = new Map<string, CommandWrite>();
   /** Moves and removals of a name that comes once more: `mv a b; mv b c`, `rm a; cp b a`. */
   readonly earlier: CommandWrite[] = [];
   readonly unread: UnreadWrite[] = [];
+  readonly makes: MakesAgain[] = [];
+  readonly leaves: Leaves[] = [];
   readonly steps: CommandStep[] = [];
   /** How many names all steps have. */
   names = 0;
@@ -810,7 +854,14 @@ class Reading {
     return this.#resolve(target)?.replace(/(?<=.)\/+$/, '') ?? null;
   }
 
-  #lost(what: string, guess = false): void {
+  /** `by`: what the step can make again, when it is not what such steps mostly do. */
+  #lost(
+    what: string,
+    guess = false,
+    by: MakesAgain['by'] | 'nothing' = makesNothing(what) || MANAGES.test(what) ? 'nothing' : 'any',
+    within?: string[],
+  ): void {
+    if (by !== 'nothing') this.#makes({ by }, within);
     if (this.unread.length >= MAX_UNREAD) return;
     if (this.unread.some((known) => known.what === what && known.place === this.#place)) return;
     this.unread.push({
@@ -821,6 +872,30 @@ class Reading {
     });
   }
 
+  /** Notes what this step can make again. Of a long command the last steps count. */
+  #makes(one: Pick<MakesAgain, 'by' | 'tool' | 'from' | 'moves'>, within?: string[]): void {
+    const place = this.#place;
+    const isSame = (known: MakesAgain) =>
+      known.place === place && known.by === one.by && known.tool === one.tool && !known.within;
+    if (this.makes.some(isSame)) return;
+    if (this.makes.length >= MAX_MAKES) this.makes.shift();
+    const needs = this.#needs === undefined ? {} : { needs: this.#needs };
+    this.makes.push({ ...one, ...(within?.length ? { within } : {}), place, ...needs });
+  }
+
+  /** Without the names of files it is about all, and one that is not known is not told. */
+  #leaves(does: Leaves['does'], words: readonly Word[] = []): void {
+    const within = this.#places(words);
+    if (!within || this.leaves.length >= MAX_LEAVES) return;
+    const needs = this.#needs === undefined ? {} : { needs: this.#needs };
+    this.leaves.push({
+      does,
+      ...(within.length > 0 ? { within } : {}),
+      place: this.#place,
+      ...needs,
+    });
+  }
+
   #write(
     value: string,
     change: FileChangeKind,
@@ -828,6 +903,7 @@ class Reading {
     movedFrom?: string,
     maybe = false,
     named = value,
+    { aside, edits, unproven }: More = {},
   ): void {
     const text = plain(value);
     if (text === '' || text === '-' || text.startsWith('/dev/')) return;
@@ -835,7 +911,7 @@ class Reading {
     if (/[\n\r]|\[redacted|…/i.test(text) || text.length > 500) return void this.#lost(what);
     const path = this.#resolve(text);
     if (path === undefined) return void this.#lost(what);
-    if (this.#isAside(path)) return;
+    if (this.#isAside(path) && !aside) return;
     const known = this.files.get(path);
     if (!known && this.files.size >= MAX_FILES) return void this.#lost(what);
     if (change === 'delete' && known?.whole && !maybe) return void this.files.delete(path);
@@ -866,6 +942,13 @@ class Reading {
       ...(maybe ? { maybe: true as const } : {}),
       ...(again?.whole ? { whole: true as const } : {}),
       ...(needs === undefined ? {} : { needs }),
+      ...(goes !== undefined && this.#noted.program.startsWith('git ')
+        ? { staged: true as const }
+        : {}),
+      ...(aside ? { aside } : {}),
+      // What a step before has written is there for this one.
+      ...(edits && (!again || again.edits) ? { edits } : {}),
+      ...(unproven && (!again || again.unproven) ? { unproven } : {}),
     });
   }
 
@@ -887,10 +970,12 @@ class Reading {
     return !inside && /^(?:\/private)?\/(?:tmp|var\/folders|var\/tmp)(?:\/|$)/.test(path);
   }
 
-  #targets(words: readonly Word[], change: FileChangeKind, what: string): void {
+  #targets(words: readonly Word[], change: FileChangeKind, what: string, more?: More): void {
     for (const word of words) {
       const values = this.#values(word);
-      if (values) for (const value of values) this.#write(value, change, what);
+      if (values)
+        for (const value of values)
+          this.#write(value, change, what, undefined, undefined, undefined, more);
       else this.#lost(what);
     }
   }
@@ -925,12 +1010,15 @@ class Reading {
       else if (Object.hasOwn(PREFIXES, bare) && words.length > 1) {
         // `sudo` and `timeout` fail in words of their own.
         if (!/^(?:env|command|builtin|time)$/.test(bare)) noted.mute = true;
+        // As with `rimraf`, it is a program of the project that says what its words mean.
+        if (bare === 'shx') noted.maybe = true;
         const valued = (PREFIXES[bare] ?? '').split(' ');
         let i = 1;
         while (words[i]?.text.startsWith('-')) i += valued.includes(words[i]?.text ?? '') ? 2 : 1;
         if (/^g?timeout$/.test(bare)) i += 1;
         words = words.slice(i);
       } else if (/^(?:uv|poetry|pipenv)$/.test(bare) && words[1]?.text === 'run') {
+        for (const one of makerOf(bare, ['run'])) this.#makes(one);
         let i = 2;
         while (words[i]?.text.startsWith('-'))
           i += /^(?:--with|--python|-p|--project|--extra|--group)$/.test(words[i]?.text ?? '')
@@ -940,7 +1028,7 @@ class Reading {
       } else if (
         /^(?:pnpm|npm|yarn|bun)$/.test(bare) &&
         /^(?:exec|dlx|x|run)$/.test(words[1]?.text ?? '') &&
-        /^(?:prettier|eslint|biome|vitest|jest|playwright|python[\d.]*|node|tsx|ruff|black|isort)$/.test(
+        /^(?:prettier|eslint|biome|vitest|jest|playwright|python[\d.]*|node|tsx|ruff|black|isort|trash|shx|(?:rimraf|del-cli)(?:@.*)?)$/.test(
           words[2]?.text ?? '',
         )
       )
@@ -963,7 +1051,10 @@ class Reading {
         else if (this.names <= MAX_NAMES)
           noted.words.push(this.#atHome(plain(value)).slice(0, 200));
       }
-    const program = plain(words[0]?.text ?? '').replace(/^.*\//, '');
+    const program = plain(words[0]?.text ?? '')
+      .replace(/^.*\//, '')
+      // `npx rimraf@5`
+      .replace(/^(rimraf|del-cli)@.*$/, '$1');
     if (!program) return;
     noted.program = program;
     if (this.#functions.has(program)) noted.maybe = true;
@@ -1014,16 +1105,24 @@ class Reading {
       case 'tee':
         return void this.#targets(plainArgs, 'update', 'tee');
       case 'touch':
-      case 'truncate':
-        return void this.#targets(withoutValues(args, '-s -t -d -r'), 'update', program);
+      case 'truncate': {
+        const makesNone = options.some((option) => /^-[a-zA-Z]*c|^--no-create$/.test(option));
+        const more = makesNone ? PASSES_WITHOUT : {};
+        return void this.#targets(withoutValues(args, '-s -t -d -r'), 'update', program, more);
+      }
       case 'rm':
       case 'unlink': {
         // The names in a folder that goes are not known.
         const whole = options.some((option) => /^-[a-zA-Z]*[rR]|^--recursive$/.test(option));
         if (options.some((option) => /^-[a-zA-Z]*[iI]|^--interactive/.test(option)))
           this.#noted.maybe = true;
+        if (whole) this.#leaves('no folder', plainArgs);
         return void this.#removes(plainArgs, whole, program);
       }
+      case 'rmdir':
+        return void this.#leaves('no folder', plainArgs);
+      case 'mkdir':
+        return void (this.#maybe || this.#leaves('folder', withoutValues(args, '-m')));
       case 'sed':
       case 'gsed': {
         if (!options.some((option) => /^-[a-zA-Z]*i|^--in-place/.test(option))) return;
@@ -1033,7 +1132,8 @@ class Reading {
         const given = options.some((option) =>
           /^-[a-zA-Z]*[ef]$|^--(?:expression|file)/.test(option),
         );
-        return void this.#targets(given ? bare : bare.slice(1), 'update', 'sed -i');
+        const names = given ? bare : bare.slice(1);
+        return void this.#targets(names, 'update', 'sed -i', { edits: true });
       }
       case 'perl':
       case 'ruby': {
@@ -1045,20 +1145,30 @@ class Reading {
             if (/^-[a-zA-Z0-9.]*e$/.test(text)) i += 1;
             else if (!text.startsWith('-')) bare.push(args[i] as Word);
           }
-          return void this.#targets(given ? bare : bare.slice(1), 'update', `${program} -i`);
+          const names = given ? bare : bare.slice(1);
+          return void this.#targets(names, 'update', `${program} -i`, PASSES_WITHOUT);
         }
-        return void this.#script(program, 'other', args, body);
+        return void this.#script(program, 'other', args, body, depth);
       }
       case 'awk':
       case 'gawk':
-        if (/\binplace\b/.test(args.map((arg) => arg.text).join(' ')))
-          this.#targets(withoutValues(args, '-i -v -F -f').slice(1), 'update', 'awk -i inplace');
+        if (/\binplace\b/.test(args.map((arg) => arg.text).join(' '))) {
+          const names = withoutValues(args, '-i -v -F -f').slice(1);
+          this.#targets(names, 'update', 'awk -i inplace', PASSES_WITHOUT);
+        }
         return;
       case 'mv':
       case 'cp':
       case 'ln':
-      case 'install':
-        return void this.#copies(withoutValues(args, '-m -o -g -S'), options, program);
+      case 'install': {
+        const names = withoutValues(args, '-m -o -g -S -t --target-directory');
+        // `mv -t folder a b` names the folder first.
+        const at = args.findIndex(({ text }) => /^(?:-[a-zA-Z]*t|--target-directory)$/.test(text));
+        const [, given] = /^--target-directory=(.+)$/.exec(options.join('\n')) ?? [];
+        const into = at >= 0 ? args[at + 1]?.text : given;
+        if (into) names.push({ text: `${into}/`, place: this.#place });
+        return void this.#copies(names, options, program);
+      }
       case 'dd':
         for (const arg of args)
           if (arg.text.startsWith('of='))
@@ -1081,16 +1191,25 @@ class Reading {
           args.some((arg) => /^-\w*i|^--in-place/.test(arg.text))
         )
           this.#lost(`xargs ${rest[0]} -i`);
-        else if (/^(?:git )?(?:rm|mv|cp|touch|checkout|restore)\b/.test(rest.join(' ')))
+        else if (/^git (?:checkout|restore)\b/.test(rest.join(' ')))
+          this.#lost(`xargs git ${rest[1]}`, false, 'staged');
+        else if (/^(?:git )?(?:rm|mv|cp|touch)\b/.test(rest.join(' ')))
           this.#lost(`xargs ${rest.slice(0, rest[0] === 'git' ? 2 : 1).join(' ')}`);
         return;
       }
       case 'rimraf':
-        for (const word of args.filter(({ text }) => !text.startsWith('-'))) {
+      case 'del-cli':
+      case 'del':
+      case 'trash':
+        for (const word of plainArgs) {
           const values = this.#values(word);
           if (values) for (const value of values) this.#mayRemove(value, program, true);
           else this.#lost(program);
         }
+        return;
+      case 'gh':
+        if (/^pr checkout\b/.test(plainArgs.map(({ text }) => text).join(' ')))
+          this.#makes({ by: 'other' });
         return;
       case 'find': {
         if (options.includes('-delete')) return void this.#lost('find -delete');
@@ -1127,9 +1246,11 @@ class Reading {
           program === 'python' ? 'python' : 'javascript',
           args,
           body,
+          depth,
         );
     }
-    if (/^python[\d.]+$/.test(program)) return void this.#script('python', 'python', args, body);
+    if (/^python[\d.]+$/.test(program))
+      return void this.#script('python', 'python', args, body, depth);
     const given = program === 'eval' ? args : program === 'trap' ? args.slice(0, 1) : undefined;
     if (SHELL.test(program) || given) {
       const at = args.findIndex((arg) => /^-[a-z]*c$/.test(arg.text));
@@ -1163,17 +1284,25 @@ class Reading {
     const [into] = place < 0 ? [] : (this.#values(args[place + 1]) ?? []);
     const folder = into === undefined ? this.#here : this.#folder(plain(into));
     if (folder && this.#isAside(folder)) return;
+    for (const one of makerOf(program, all)) this.#makes(one);
     const flag = all.find((arg) => formatter?.[1].test(arg));
     if (!formatter || flag === undefined) {
       const what = runsUnread(program, all);
       if (what) this.#lost(what, true);
       return;
     }
-    this.#lost(
+    const what =
       formatter[1].source === '(?:)' || formatter[1].source === '^'
         ? program
-        : `${program} ${flag}`,
-    );
+        : `${program} ${flag}`;
+    if (!/^(?:tar|bsdtar|unzip|rsync)$/.test(program)) return void this.#lost(what);
+    const [from, to] = program === 'rsync' ? plainArgs.slice(-2) : [];
+    if (from && to) {
+      // `rsync a/ b` takes what is in the folder, and `rsync a b` the folder.
+      const name = /(?:\/|^)([^/]*)$/.exec(from.text)?.[1];
+      this.#brings(from.text, name ? `${to.text}/${name}` : to.text, false);
+    } else this.#makes({ by: 'copy' }, folder ? [folder] : []);
+    this.#lost(what, false, 'nothing');
   }
 
   #written(word: Word | undefined): string | undefined {
@@ -1191,23 +1320,45 @@ class Reading {
       }
       for (const value of values) {
         const text = plain(value);
-        if (this.#isAside(this.#resolve(text) ?? text)) continue;
-        if (whole && !looksLikeFile(text.replaceAll('*', 'x'))) this.#lost(`${what} -r`);
+        const path = this.#resolve(text) ?? text;
+        const isFile = looksLikeFile(text.replaceAll('*', 'x'));
+        if (this.#isAside(path)) {
+          // Some projects keep their own files in a folder of this name.
+          if (isFile && !text.includes('*') && KEPT.test(path))
+            this.#write(value, 'delete', what, undefined, this.#maybe, value, { aside: true });
+          continue;
+        }
+        if (whole && !isFile) this.#lost(`${what} -r`);
         else this.#write(value, 'delete', what, undefined, this.#maybe);
       }
     }
   }
 
-  /** Takes away this file or folder, and no record tells whether it did. */
-  #mayRemove(value: string, what: string, hasMore: boolean): void {
+  /**
+   * Takes away this file or folder, and no record tells whether it did. `takesFolders`: such a step
+   * takes a folder with all that is in it. `isAside`: it is told only of what the session knows.
+   */
+  #mayRemove(value: string, what: string, takesFolders: boolean, isAside = false): void {
     const text = plain(value);
     if (this.#isAside(this.#resolve(text) ?? text)) return;
     this.#noted.maybe = true;
     const isFile = looksLikeFile(text.replaceAll('*', 'x'));
     // Nobody knows which files a folder held.
-    if (!isFile && hasMore) this.#lost(what);
+    if (!isFile && takesFolders && !isAside) this.#lost(what);
     const named = isFile ? value : `${value.replace(/\/+$/, '')}/`;
-    this.#write(value, 'delete', what, undefined, true, named);
+    this.#write(value, 'delete', what, undefined, true, named, isAside ? { aside: true } : {});
+  }
+
+  /** Files whose names nobody knows go from one folder to another. */
+  #brings(from: string, to: string, moves: boolean): void {
+    const [folder, place] = [
+      this.#folder(from.replace(/\/?[^/]*\*.*$/, '') || '.'),
+      this.#folder(to),
+    ];
+    this.#makes(
+      { by: 'copy', ...(folder ? { from: folder } : {}), ...(moves ? { moves } : {}) },
+      place === null ? [] : [place],
+    );
   }
 
   #copies(words: readonly Word[], options: readonly string[], program: string): void {
@@ -1256,16 +1407,18 @@ class Reading {
               looksLikeFile(from.replaceAll('*', 'x')));
           // Which files a `*` stands for is not known.
           const isMany = from?.includes('*') || to.includes('*');
-          if (isMany || (from === undefined ? folder : whole && !looksLikeFile(from))) {
-            this.#lost(program);
-            continue;
-          }
           const name = from?.replace(/\/+$/, '').replace(/^.*\//, '') ?? '';
           const path = folder ? `${to.replace(/\/+$/, '')}/${name}` : to;
+          if (from !== undefined && !to.includes('*') && (isMany || !looksLikeFile(from)))
+            this.#brings(from, isMany || /^\.*$/.test(name) ? to : path, move);
+          if (isMany || (from === undefined ? folder : whole && !looksLikeFile(from))) {
+            this.#lost(program, false, 'nothing');
+            continue;
+          }
           const old = move && from !== undefined ? this.#resolve(from) : undefined;
           const gone = old !== undefined && !this.#isAside(old);
           if (gone && this.#isAside(this.#resolve(path) ?? path)) {
-            this.#mayRemove(source ?? '', program, false);
+            this.#mayRemove(source ?? '', program, false, true);
             continue;
           }
           this.#write(
@@ -1298,53 +1451,148 @@ class Reading {
     this.#noted.program = `git ${sub}`;
     const rest = args.slice(i + 1);
     const names = rest.filter((arg) => !/^-./.test(arg.text));
-    const has = (pattern: RegExp) => rest.some((arg) => pattern.test(arg.text));
     const here = this.#here;
     this.#here = folder;
-    if (/^(?:rm|mv|clean)$/.test(sub) && has(/^-[a-zA-Z]*n/)) {
-      this.#here = here;
-      return;
-    }
-    if (has(/^--ignore-unmatch$/)) this.#noted.maybe = true;
-    if (sub === 'rm' && !has(/^--cached$/)) this.#removes(names, has(/^-[a-z]*r/), 'git rm');
-    else if (sub === 'mv')
-      this.#copies(
-        names,
-        rest.map((arg) => arg.text),
-        'mv',
-      );
-    else if (sub === 'restore' && (!has(/^(?:--staged|-S)$/) || has(/^(?:--worktree|-W)$/)))
-      this.#restores(withoutValues(rest, '-s --source'), 'git restore');
-    else if (sub === 'checkout') {
-      const at = rest.findIndex((arg) => arg.text === '--');
-      if (at >= 0) this.#restores(rest.slice(at + 1), 'git checkout');
-      else if (!has(/^-[bB]$|^--orphan$/) && names.length > 0) {
-        const files = names.filter((arg) => looksLikeFile(plain(arg.text)));
-        if (files.length > 0) this.#restores(files, 'git checkout');
-        else this.#lost('git checkout');
-      }
-    } else if (sub === 'apply' && !has(/^(?:--check|--stat|--numstat|--cached)$/)) {
-      if (body) this.#patch(body, 'git apply');
-      else this.#lost('git apply');
-    } else if (
-      GIT_MOVES.has(sub) &&
-      !(sub === 'reset' && !has(/^--(?:hard|merge|keep)$/)) &&
-      !(sub === 'stash' && /^(?:list|show|drop|clear)$/.test(names[0]?.text ?? '')) &&
-      !(sub === 'switch' && has(/^(?:-c|-C|--create)$/)) &&
-      !has(/^--(?:abort|quit)$/)
-    )
-      this.#lost(`git ${sub}`);
-    else if (sub === 'clean' && has(/^-[a-zA-Z]*f/)) this.#lost('git clean');
+    this.#gitStep(sub, rest, names, body);
     this.#here = here;
   }
 
-  #restores(words: readonly Word[], what: string): void {
+  #gitStep(sub: string, rest: Word[], names: Word[], body: string): void {
+    const has = (pattern: RegExp) => rest.some((arg) => pattern.test(arg.text));
+    if (/^(?:rm|mv|clean)$/.test(sub) && has(/^-[a-zA-Z]*n/)) return;
+    if (has(/^--ignore-unmatch$/)) this.#noted.maybe = true;
+    /** Out of what the files come: the commit that is named, or what is taken without one. */
+    const outOf = (commit: string | undefined, otherwise: GitSource): GitSource =>
+      commit === undefined ? otherwise : /^(?:HEAD|@)$/.test(commit) ? 'last' : 'other';
+    const what = `git ${sub}`;
+    const [first, second] = names.map(({ text }) => plain(text));
+    switch (sub) {
+      case 'rm':
+        if (!has(/^--cached$/)) this.#removes(names, has(/^-[a-z]*r/), what);
+        return;
+      case 'add':
+        if (!this.#maybe && !has(/^(?:-[a-zA-Z]*[nNpi]|--dry-run|--patch|--intent-to-add)$/))
+          this.#leaves('stages', names);
+        return;
+      case 'commit': {
+        if (this.#maybe || has(/^--dry-run$/)) return;
+        const valued =
+          '-m --message -F --file -C -c -t --template --author --date --fixup --squash';
+        const files = withoutValues(rest, valued);
+        // It takes the files that it names as they are, and with `-a` all.
+        if (files.length > 0 || has(/^(?:-[b-ln-z]*a[a-z]*|--all)$/)) this.#leaves('stages', files);
+        return void this.#leaves('commits', files);
+      }
+      case 'mv': {
+        const options = rest.map((arg) => arg.text);
+        return void this.#copies(names, options, 'mv');
+      }
+      case 'restore': {
+        const isStaged = has(/^(?:--staged|-S)$/);
+        if (isStaged) this.#leaves('unstages');
+        if (isStaged && !has(/^(?:--worktree|-W)$/)) return;
+        const at = rest.findIndex(({ text }) => /^(?:-s|--source)(?:=|$)/.test(text));
+        const commit = at < 0 ? undefined : (rest[at]?.text.split('=')[1] ?? rest[at + 1]?.text);
+        const by = outOf(commit, isStaged ? 'last' : 'staged');
+        return void this.#restores(withoutValues(rest, '-s --source'), what, by);
+      }
+      case 'checkout': {
+        const at = rest.findIndex((arg) => arg.text === '--');
+        const before = names.filter((arg) => at < 0 || rest.indexOf(arg) < at);
+        if (at >= 0) {
+          const by = outOf(before[0]?.text, 'staged');
+          return void this.#restores(rest.slice(at + 1), what, by);
+        }
+        // A new branch begins here, or at the commit that is named behind it.
+        if (has(/^-[bB]$|^--orphan$/))
+          return void (second !== undefined && !has(/^--orphan$/) && this.#makes({ by: 'other' }));
+        if (first === undefined) {
+          if (has(/^(?:-f|--force)$/)) this.#lost(what, false, 'last');
+          return;
+        }
+        const files = names.filter((arg) => looksLikeFile(plain(arg.text)));
+        const isPath = files.includes(names[0] as Word) || /^\.{1,2}(?:\/|$)|\/$/.test(first);
+        const by = isPath ? 'staged' : outOf(first, 'staged');
+        if (files.length > 0) this.#restores(files, what, by);
+        else if (isPath) this.#restores(names, what, by);
+        else if (second !== undefined) this.#restores(names.slice(1), what, by);
+        else {
+          this.#lost(what, false, 'other');
+          if (has(/^(?:-f|--force)$/)) this.#makes({ by: 'last' });
+        }
+        return;
+      }
+      case 'checkout-index':
+        if (names.length > 0) this.#restores(names, what, 'staged');
+        else if (has(/^(?:-a|--all|-[a-z]*a[a-z]*)$/)) this.#lost(what, false, 'staged');
+        return;
+      case 'read-tree':
+        if (has(/^-[a-z]*u/)) this.#lost(what, false, outOf(first, 'other'));
+        return;
+      case 'bisect':
+        if (first !== undefined && !/^(?:log|view|visualize|terms|help)$/.test(first))
+          this.#makes({ by: 'other' });
+        return;
+      case 'apply':
+        if (has(/^(?:--check|--stat|--numstat|--cached)$/)) return;
+        if (body) this.#patch(body, what);
+        else this.#lost(what);
+        return;
+      case 'clean':
+        if (has(/^-[a-zA-Z]*f/)) this.#lost(what);
+        return;
+      case 'stash': {
+        const verb = /^-/.test(rest[0]?.text ?? '-') ? 'push' : (first ?? 'push');
+        if (/^(?:drop|clear|pop|branch)$/.test(verb)) this.#leaves('drops the stash');
+        if (/^(?:drop|clear)$/.test(verb)) return;
+        if (/^(?:list|show|create|store)$/.test(verb)) return;
+        if (/^(?:pop|apply|branch)$/.test(verb)) return void this.#lost(what, false, 'pop');
+        const given = withoutValues(rest, '-m --message');
+        const files = given[0]?.text === 'push' ? given.slice(1) : given;
+        this.#lost(what, false, 'stash', verb === 'push' ? this.#places(files) : []);
+        const made = this.makes.at(-1);
+        if (made && has(/^(?:-[a-z]*[ua]|--include-untracked|--all)$/)) made.takesNew = true;
+        return;
+      }
+      case 'reset':
+        this.#leaves(outOf(first, 'last') === 'last' ? 'unstages' : 'rewinds');
+        if (has(/^--(?:hard|merge|keep)$/)) this.#lost(what, false, outOf(first, 'last'));
+        return;
+      case 'switch':
+        if (!has(/^(?:-c|-C|--create)$/)) this.#lost(what, false, 'other');
+        else if (second !== undefined) this.#makes({ by: 'other' });
+        if (has(/^(?:-f|--force|--discard-changes)$/)) this.#makes({ by: 'last' });
+        return;
+      case 'pull':
+      case 'merge':
+      case 'rebase':
+      case 'cherry-pick':
+      case 'revert':
+      case 'am':
+        // It goes back to where it began.
+        if (has(/^--abort$/)) this.#makes({ by: 'other' });
+        else if (!has(/^--quit$/)) this.#lost(what, false, sub === 'revert' ? 'other' : 'newer');
+    }
+  }
+
+  /** The files and folders of these words, or nothing when one of them is not known. */
+  #places(words: readonly Word[]): string[] | undefined {
+    const all = words.map((word) =>
+      this.#values(word)?.map((value) =>
+        /[*?]/.test(plain(value)) ? null : this.#folder(plain(value)),
+      ),
+    );
+    const found = all.flatMap((places) => places ?? [null]);
+    return found.every((place) => place !== null) ? (found as string[]) : undefined;
+  }
+
+  #restores(words: readonly Word[], what: string, by: GitSource): void {
     for (const word of words) {
       const values = this.#values(word);
-      if (!values) this.#lost(what);
+      if (!values) this.#lost(what, false, by);
       for (const value of values ?? [])
         if (looksLikeFile(plain(value).replaceAll('*', 'x'))) this.#write(value, 'update', what);
-        else this.#lost(what);
+        else this.#lost(what, false, by, this.#places([word]));
     }
   }
 
@@ -1367,7 +1615,13 @@ class Reading {
     if (!found) this.#lost(what);
   }
 
-  #script(program: string, language: ScriptLanguage, args: readonly Word[], body: string): void {
+  #script(
+    program: string,
+    language: ScriptLanguage,
+    args: readonly Word[],
+    body: string,
+    depth: number,
+  ): void {
     const at = args.findIndex((arg) =>
       (language === 'python' ? /^-[a-zA-Z]*c$/ : /^(?:-e|-p|-pe|--eval|--print|eval)$/).test(
         arg.text,
@@ -1390,11 +1644,17 @@ class Reading {
     const writes = scriptWrites(text, language);
     const what = `a ${program} script`;
     const { taken, rest } = takenAway(text, language);
-    for (const path of taken) this.#mayRemove(path, what, true);
-    // It may take a file away and then write one of the same name.
-    const again = taken.size > 0 ? new Set(scriptWrites(rest, language).paths) : taken;
+    const written = new Set(taken.size > 0 ? scriptWrites(rest, language).paths : writes.paths);
+    for (const [path, how] of taken) {
+      // What it writes beside a file, to put it in its place, was never there for anybody.
+      const isItsOwn = how === 'move' && written.delete(path);
+      this.#mayRemove(path, what, how === 'folder', isItsOwn);
+    }
+    // It may take a file away and then write one of the same name, or it only holds the name.
     for (const path of writes.paths)
-      if (!taken.has(path) || again.has(path)) this.#write(path, 'update', what);
+      if (!taken.has(path) || written.has(path))
+        this.#targets([{ text: path, place: this.#place }], 'update', what, { unproven: true });
+    for (const script of commandsIn(text, language)) this.#inside(script, depth);
     if (writes.unknown) this.#lost(what);
   }
 }
@@ -1404,8 +1664,33 @@ const TAKES_AWAY: Record<ScriptLanguage, RegExp> = {
   python:
     /\b(?:os\.(?:remove|unlink|renames?|replace)|shutil\.(?:move|rmtree))\s*\(|\bPath\((?=[^()\n]*\)\.unlink\()/,
   javascript: /\b(?:unlink|rm|rename)(?:Sync)?\s*\(/,
-  other: /\bunlink\b[\s(]/,
+  other: /\b(?:unlink|rename|FileUtils\.(?:rm\w*|mv)|File\.(?:delete|rename))\b[\s(]/,
 };
+const MOVES = /rename|replace|\bmove|\bmv/;
+const TAKES_FOLDERS = /rmtree|\brm|rm_/;
+
+/** Where a call of a script begins that runs a command. */
+const RUNS: Partial<Record<ScriptLanguage, RegExp>> = {
+  python: /\b(?:os\.system|subprocess\.(?:run|call|check_call|check_output|Popen))\s*\(/g,
+  javascript: /\b(?:execSync|exec|execFileSync|spawnSync|spawn)\s*\(/g,
+};
+
+/** The commands that a script runs to move or remove something, as far as it holds their text. */
+function commandsIn(text: string, language: ScriptLanguage): string[] {
+  const runs = RUNS[language];
+  if (!runs || !/\b(?:rm|mv|unlink)\b/.test(text)) return [];
+  return [...text.matchAll(runs)].slice(0, MAX_CALLS).flatMap(({ index, 0: call }) => {
+    const given = text.slice(index + call.length, index + call.length + MAX_GIVEN);
+    // `execFileSync('rm', ['-f', 'a'])`
+    const [first, ...more] = textsIn(given.replace(/^(\s*(['"`])[\w./-]+\2\s*,\s*)\[/, '$1'));
+    if (first === undefined) return [];
+    const isList = more.length > 0 || /^\s*\[/.test(given);
+    const words = isList ? [first, ...more.map((word) => `'${word}'`)] : [first];
+    return /^(?:.*[;&|]\s*)?(?:git )?(?:rm|mv|unlink)\b/.test(words.join(' '))
+      ? words.join(' ')
+      : [];
+  });
+}
 /** Texts and remarks. They can hold the same words, and call nothing. */
 const CALLS_NOTHING =
   /"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\[\s\S])*`|#[^\n]*|\/\/[^\n]*|\\[\s\S]/;
@@ -1416,9 +1701,15 @@ const MAX_CALLS = 100;
 /** As far behind a call or a `=` its names are looked for. */
 const MAX_GIVEN = 2000;
 
+/** How a script takes a name away: it moves it, or removes a file or a whole folder. */
+type Taking = 'move' | 'file' | 'folder';
+
 /** The names that a script takes away, as far as they stand in it as plain text, and what else it does. */
-function takenAway(text: string, language: ScriptLanguage): { taken: Set<string>; rest: string } {
-  const taken = new Set<string>();
+function takenAway(
+  text: string,
+  language: ScriptLanguage,
+): { taken: Map<string, Taking>; rest: string } {
+  const taken = new Map<string, Taking>();
   let rest = '';
   let from = 0;
   const calls = new RegExp(`(${TAKES_AWAY[language].source})|${CALLS_NOTHING.source}`, 'g');
@@ -1429,9 +1720,10 @@ function takenAway(text: string, language: ScriptLanguage): { taken: Set<string>
     if (count > MAX_CALLS) break;
     const given = text.slice(index + whole.length, index + whole.length + MAX_GIVEN);
     const texts = textsIn(given);
+    const how = MOVES.test(call) ? 'move' : TAKES_FOLDERS.test(call) ? 'folder' : 'file';
     // `unlink "a", "b"` of Perl takes all of them. Another call moves the first to the second.
-    const names = language === 'other' ? texts : texts.slice(0, 1);
-    for (const name of names.length > 0 ? names : valuesOf(text, given)) taken.add(name);
+    const names = language === 'other' && how !== 'move' ? texts : texts.slice(0, 1);
+    for (const name of names.length > 0 ? names : valuesOf(text, given)) taken.set(name, how);
     rest += text.slice(from, index);
     from = index + whole.length + given.length - given.replace(/^[^,)\n]*/, '').length;
   }

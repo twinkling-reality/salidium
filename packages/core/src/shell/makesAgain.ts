@@ -1,0 +1,120 @@
+/**
+ * Steps after which a file that went can be there again, though none of their words names it: an
+ * install writes its lock file, a generator its folder, and Git puts back what it has. The files that
+ * a step names are read in `commandWrites.ts`.
+ */
+
+/**
+ * Out of what Git takes the files. `staged` and `last`: what is staged, and the last commit. `stash`
+ * is the last commit too, until a `pop`. `other`: any commit, and `newer`: one on top of this one.
+ */
+export type GitSource = 'staged' | 'last' | 'stash' | 'pop' | 'other' | 'newer';
+
+export interface MakesAgain {
+  /**
+   * `any`: a program that can write every file. `tool`: one that writes files of its own. `copy`: what
+   * is in another folder or an archive comes here, and nobody knows its names. `beside`: a step that
+   * names no file, and that is only asked about what its own command removed before.
+   */
+  by: GitSource | 'any' | 'tool' | 'tests' | 'copy' | 'beside';
+  /** A tool and the first of its words, as `cargo build`. */
+  tool?: string;
+  /** The files and folders that Git was asked for, or where the copies go. Absent: all. */
+  within?: string[];
+  /** The folder that is copied, and whether it is moved. */
+  from?: string;
+  moves?: true;
+  /** It puts new files aside too, as `git stash -u` does. */
+  takesNew?: true;
+  place: number;
+  needs?: number;
+}
+
+/**
+ * What a step leaves for a later one without a change to a file. `stages`: what is staged is as the
+ * files are, `unstages`: as in the last commit, and `rewinds`: that is another commit now.
+ */
+export interface Leaves {
+  does: 'stages' | 'unstages' | 'commits' | 'rewinds' | 'drops the stash' | 'folder' | 'no folder';
+  /** The files and folders that it is about. Absent: all. */
+  within?: string[];
+  place: number;
+  needs?: number;
+}
+
+const INSTALLS =
+  '(?:i|install|add|remove|rm|un|uninstall|up|update|upgrade|dedupe|import|link|lock|audit)$';
+
+/** Files that a tool writes anew when they are missing. */
+const LOCKS: ReadonlyArray<[file: RegExp, tool: RegExp]> = [
+  [/(?:^|\/)(?:package-lock|npm-shrinkwrap)\.json$/, new RegExp(`^(?:npm|expo) ${INSTALLS}`)],
+  [/(?:^|\/)pnpm-lock\.yaml$/, new RegExp(`^(?:pnpm|expo) ${INSTALLS}`)],
+  [/(?:^|\/)yarn\.lock$/, new RegExp(`^yarn$|^(?:yarn|expo) ${INSTALLS}`)],
+  [/(?:^|\/)bun\.lockb?$/, new RegExp(`^(?:bun|expo) ${INSTALLS}`)],
+  [/(?:^|\/)Cargo\.lock$/, /^cargo (?!fmt|clean|search|login|new|init)/],
+  [/(?:^|\/)uv\.lock$/, /^uv (?:run|sync|lock|add|remove|export|tree)$/],
+  [/(?:^|\/)poetry\.lock$/, /^poetry (?:install|lock|add|remove|update|sync)$/],
+  [/(?:^|\/)Pipfile\.lock$/, /^pipenv /],
+  [/(?:^|\/)go\.sum$/, /^go (?:mod|get|work)$/],
+  [/(?:^|\/)Package\.resolved$/, /^(?:swift|xcodebuild)\b/],
+  [/(?:^|\/)Podfile\.lock$/, /^pod /],
+  [/(?:^|\/)Gemfile\.lock$/, /^bundler?\b/],
+  [/(?:^|\/)composer\.lock$/, /^composer /],
+];
+/** Builds and generators, whose work has its own folders or endings. */
+const GENERATORS =
+  /^(?:(?:npm|pnpm|yarn|bun) (?:i|install)$|g?make|just|task|rake|turbo|nx|lerna|gradlew?|mvnw?|dotnet|bazel|cmake|ninja|meson|sbt|swift|xcodebuild|cargo|orval|buf|kubb|vite|next|nuxt|astro)\b/;
+const IS_GENERATED =
+  /(?:^|\/)(?:_*gen(?:erated)?_*|codegen|autogen)\/|[._-](?:gen|generated|pb)\.\w+$/i;
+/** Tests write the snapshots that are missing. */
+export const SNAPSHOT = /\.snap$|(?:^|\/)(?:__(?:image_)?snapshots__|[^/]+-snapshots)\//;
+
+/** Whether some program writes a file of this name again when it is missing, by custom. */
+export const isRemade = (path: string): boolean =>
+  SNAPSHOT.test(path) || IS_GENERATED.test(path) || LOCKS.some(([file]) => file.test(path));
+
+/** Whether a step that is no work of Git writes files of this name. */
+export function remakes({ by, tool = '' }: MakesAgain, path: string): boolean {
+  if (by === 'any') return true;
+  if (SNAPSHOT.test(path)) return by === 'tests' || GENERATORS.test(tool);
+  if (IS_GENERATED.test(path)) return GENERATORS.test(tool);
+  return LOCKS.some(([file, writer]) => file.test(path) && writer.test(tool));
+}
+
+const BUILDS = /(?:^|[:._/-])(?:re)?(?:builds?|gen|generate|codegen|compile|bundle)(?=[:._/-]|$)/i;
+const MANAGER = /^(?:npm|pnpm|yarn|bun)$/;
+const RUNNER = /^(?:g?make|just|task|rake|turbo|nx|lerna)$/;
+const REGENERATES = /^--(?:force-)?regen/;
+
+/** What a program can make again, by its name and its words. */
+export function makerOf(
+  program: string,
+  args: readonly string[],
+): Pick<MakesAgain, 'by' | 'tool'>[] {
+  const words = args.filter((arg) => !arg.startsWith('-'));
+  const tool = [program, ...words.slice(0, 1)].join(' ');
+  const targets =
+    RUNNER.test(program) || (MANAGER.test(program) && !MANAGES.test(tool)) ? words : [];
+  const isTool = GENERATORS.test(tool) || LOCKS.some(([, writer]) => writer.test(tool));
+  const isAny =
+    targets.some((word) => BUILDS.test(word) || (word === 'all' && RUNNER.test(program))) ||
+    args.some((arg) => REGENERATES.test(arg));
+  return [
+    ...(isAny ? [{ by: 'any' as const }] : []),
+    ...(isTool ? [{ by: 'tool' as const, tool }] : []),
+  ];
+}
+
+/** They change or take away what is there, or work on what they are given. */
+const ON_WHAT_IS_THERE =
+  /^(?:xargs |find -exec )?(?:git )?(?:rm|unlink|rimraf|trash|del|clean|g?sed|perl|ruby|awk)\b|^find -delete$|^(?:prettier|eslint|stylelint|oxlint|markdownlint|rubocop|tslint|biome|gofmt|goimports|shfmt|ruff|black|isort|autopep8|rustfmt|swiftformat|vitest|jest|playwright)\b/;
+const TIDIES =
+  /(?:^|[\s:._/-])(?:clean|delete|remove|rm|uninstall|fix|format|fmt|lint)(?=[\s:._/-]|$)/;
+/** What a package manager does itself: of the project it writes only its own files. */
+export const MANAGES = new RegExp(
+  `^${MANAGER.source.slice(1, -1)} ${INSTALLS}|^cargo (?!run)|^go (?:get|fmt)`,
+);
+
+/** Whether a step that writes, as it is told on the page, makes no file that is missing. */
+export const makesNothing = (what: string): boolean =>
+  ON_WHAT_IS_THERE.test(what) || (TIDIES.test(what) && !BUILDS.test(what.replaceAll(' ', '/')));
