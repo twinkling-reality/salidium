@@ -385,6 +385,14 @@ export function judge(
   return judged;
 }
 
+/** What a name with a variable stands for, as `eslint $f` does for every round of its loop. */
+function roundsOf(name: string, calls: Iterable<string>): string[] {
+  if (!name.includes('$')) return [];
+  const parts = name.split(/\$\{?\w+\}?/).map((one) => one.replace(/[^\w\s]/g, '\\$&'));
+  const form = new RegExp(`^${parts.join('.+')}$`);
+  return [...calls].filter((call) => form.test(call));
+}
+
 function judgeChecks(
   claims: Claims,
   runs: readonly Run[],
@@ -396,12 +404,16 @@ function judgeChecks(
   // call of its kind that no other row names: `npm test` for `npm t`.
   const isWritten = (text: string) => command.includes(text) && !/[$`&|;*=]/.test(text);
   const rows = claims.checks.map((row) => ({ ...row }));
-  const free = [...known].filter(([text]) => !rows.some((row) => row.text === text));
+  const rounds = new Map(rows.map(({ text }) => [text, roundsOf(text, known.keys())]));
+  const told = new Set([...rounds].flat(2));
+  const free = [...known].filter(([text]) => !told.has(text));
   for (const row of rows)
-    if (!known.has(row.text) && !isWritten(row.text))
+    if (!known.has(row.text) && !isWritten(row.text) && !rounds.get(row.text)?.length)
       row.text = free.find(([, method]) => method === row.method)?.[0] ?? row.text;
 
-  return [...new Set([...known.keys(), ...rows.map(({ text }) => text)])].map((text) => {
+  const texts = new Set([...free.map(([text]) => text), ...rows.map(({ text }) => text)]);
+  return [...texts].map((text) => {
+    const names = [text, ...(rounds.get(text) ?? [])];
     const own = rows.filter((row) => row.text === text);
     const said = (outcome: string) => own.filter((row) => row.outcome === outcome).length;
     const [passes, failures, limits] = [said('pass'), said('fail'), said(AT_A_LIMIT)];
@@ -411,7 +423,7 @@ function judgeChecks(
     const truths = runs.map((run) => {
       const mine = run.calls.filter(
         ({ text: words, program }) =>
-          plain(words) === text && (isTest ? program.checks === 'test' : program.checks),
+          names.includes(plain(words)) && (isTest ? program.checks === 'test' : program.checks),
       );
       return {
         passed: mine.filter(passed).length,

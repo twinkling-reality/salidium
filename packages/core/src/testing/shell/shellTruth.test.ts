@@ -138,6 +138,18 @@ describe.skipIf(process.platform !== 'darwin')(
       expect(lint).toEqual(['falseBad, exit 0', wrong, wrong]);
     });
 
+    it('takes a check with a variable in its name for a word about all rounds of its loop', () => {
+      const loop = 'for f in src/a.ts src/b.ts; do\nnpx eslint "$f"\ndone';
+      const says = (outcome: Outcome) => wrongIn(loop, { outcome });
+      // Each file can pass, or fail with a word or without one, and the end is that of the second.
+      // Where both pass the record is that of a first round that failed without a word.
+      expect(says('fail')).toEqual(['falseBad, exit 0', 'lucky, exit 0']);
+      const wrong = [2, 6].flatMap((times, exit) => Array(times).fill(`falseGood, exit ${exit}`));
+      expect(says('pass').sort()).toEqual([...wrong, 'lucky, exit 0']);
+      // Nothing is lost by a doubt, but where two printed failures leave none.
+      expect(says('unknown')).toEqual(['tooCareful, exit 1']);
+    });
+
     it('lets a script that is not there count as failed only where nothing says so', () => {
       const told = wrongIn('npm run typecheck', { outcome: 'fail' });
       expect(told).toEqual(['falseBad, exit 0', 'falseBad, exit 1']);
