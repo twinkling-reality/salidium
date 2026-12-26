@@ -436,15 +436,32 @@ const GOES_TO_BRANCH =
   /\bgit(?:\s+-\S+(?:\s+[^\s-]\S*)?){0,8}\s+(?:switch|checkout(?!\s+(?:\.|\S+\.[a-z]\w{0,4})(?:\s|$))(?!\s(?:[^;&|\n]{0,200}\s)?--\s+[^\s;&|]))\s|\bgh\s+pr\s+checkout\s/i;
 
 /**
+ * When the session went to another branch by itself. Claude Code names the branch with every entry.
+ * Other programs name it only when they start, so there nothing tells to which one it went.
+ */
+const movesOf = ({ state, around }: Read): string[] =>
+  state.provider === 'claude-code'
+    ? []
+    : Object.values(state.activities).flatMap((call) =>
+        !isRefused(call) && GOES_TO_BRANCH.test(commandOf(call, around) ?? '')
+          ? [call.startedAt]
+          : [],
+      );
+
+/**
  * The branch at the end. When the session was on several, each run gets the one on which it began.
  * Not when it was changed in that time: nobody knows whether that was before the check.
  */
-function onBranches(
-  { state, around }: Read,
-  facts: Facts,
-): Pick<SessionPage, 'branch' | 'switched' | 'facts'> {
+function onBranches(from: Read, facts: Facts): Pick<SessionPage, 'branch' | 'switched' | 'facts'> {
+  const { state, around } = from;
   const { branches = [] } = around;
-  const last = state.worktree?.branch ?? state.gitBranch ?? state.git.branch;
+  const moves = movesOf(from);
+  const hasLeft = (named = '', until = '~') => moves.some((at) => at >= named && at < until);
+  const named = state.worktree?.branch ?? state.gitBranch ?? state.git.branch;
+  // A look with git at the end of a request finds the new one.
+  const looks = [state.git.atStart, state.git.atTurnEnd].filter((look) => look?.branch === named);
+  const namedAt = [branches.at(-1)?.from, ...looks.map((look) => look?.at)];
+  const last = namedAt.some((at) => !hasLeft(at)) ? named : undefined;
   // So Claude Code names a detached head, which is on no branch.
   const on = (name?: string) => (name && name !== 'HEAD' ? { branch: name } : {});
   const others = [...branches.map(({ name }) => name), state.git.atStart?.branch];
@@ -454,13 +471,15 @@ function onBranches(
     const call = callOf(run);
     return call && GOES_TO_BRANCH.test(commandOf(call, around) ?? '');
   });
-  if (!went.length && !others.some((name) => name && name !== last)) return { ...on(last), facts };
+  if (!went.length && !moves.length && !others.some((name) => name && name !== last))
+    return { ...on(last), facts };
   const runs = facts.runs.map((run) => {
     const call = callOf(run);
     const one = call && branches.findLast(({ from }) => from <= call.startedAt);
-    const isKnown = one?.left || (one === branches.at(-1) && one?.name === last);
+    const isKnown = one?.left || (one === branches.at(-1) && one?.name === named);
     const wentOn =
       went.includes(run) ||
+      hasLeft(one?.from, call?.startedAt) ||
       branches.some(({ from }) => call && from > call.startedAt && from <= (call.endedAt ?? from));
     // To which one another agent went by itself does not stand in the entries of this one.
     return isKnown && !wentOn && !call?.agentId ? { ...run, ...on(one?.name) } : run;

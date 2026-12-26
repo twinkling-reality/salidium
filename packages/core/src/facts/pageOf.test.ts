@@ -9,7 +9,13 @@ import type {
 import { describe, expect, it } from 'vitest';
 import { SUPPRESSED } from '../redaction/sensitivePaths.ts';
 import { EventBuilder } from '../testing/eventBuilders.ts';
-import { sessionFrom, stateOf, type Tell, toldOf } from '../testing/examplePagesBuilder.ts';
+import {
+  LOOKED_AT,
+  sessionFrom,
+  stateOf,
+  type Tell,
+  toldOf,
+} from '../testing/examplePagesBuilder.ts';
 import { copiedCommands, copiedForAgent, recordedLines } from './copied.ts';
 import { type Around, moreFiles, moreTurns, pageOf, wholeTurn } from './pageOf.ts';
 import { rowGroup, rowOf } from './rowOf.ts';
@@ -2446,6 +2452,63 @@ describe('the branch', () => {
       test(b, 'c2', `${before} && ${first}`),
     ]);
     expect(runs).toEqual({ [first]: goes ? undefined : 'fix', [second]: 'main' });
+  });
+
+  describe('in a record that names it only at the start', () => {
+    const go = (b: EventBuilder, id: string, command: string) =>
+      b.command(id, command, '', { exitCode: 0 });
+    /** What a page says of these steps, when they are of Codex. */
+    const inCodex = (tell: Tell) => {
+      const { events } = sessionFrom((b) => [
+        b.raw({ id: 'start', kind: 'session.started', cwd: '/repo/app', gitBranch: 'main' }),
+        ...tell(b),
+      ]);
+      const state = stateOf(events, { id: 'codex:x', program: 'codex', cwd: '/repo/app' });
+      const { branch, switched, facts } = pageOf(state, LOOKED_AT, toldOf(state, events));
+      return [branch, switched, ...facts.runs.map((run) => `${run.check}: ${run.branch}`).sort()];
+    };
+
+    it('is told of what ran before the agent went to another one, and of nothing after that', () => {
+      for (const command of ['git switch -c later', 'cd web && git checkout -b later main'])
+        expect(
+          inCodex((b) => [test(b, 'c1', first), go(b, 'g', command), test(b, 'c2', second)]),
+        ).toEqual([undefined, true, 'npm run lint: undefined', 'npm test: main']);
+      // It came back, or another agent went there in the same folder.
+      const away = (b: EventBuilder) =>
+        go(b, 'g1', 'git switch later').map((one) => ({ ...one, agentId: 'h1' }) as StoredEvent);
+      expect(
+        inCodex((b) => [away(b), test(b, 'c1', first), go(b, 'g2', 'git switch main')]),
+      ).toEqual([undefined, true, 'npm test: undefined']);
+    });
+
+    it('is told as long as nothing went anywhere, also where a person did not allow it', () => {
+      const refused = (b: EventBuilder) => [
+        b.toolCalled('g', 'exec_command', { kind: 'command', command: 'git switch later' }),
+        b.raw({
+          ...{ id: 'no', kind: 'tool.failed', callId: 'g', toolName: 'exec_command' },
+          ...{ errorExcerpt: 'rejected by user', cause: 'rejected' },
+        }),
+      ];
+      const files = (b: EventBuilder) => go(b, 'g', 'git checkout -- src/a.ts');
+      for (const step of [refused, files])
+        expect(inCodex((b) => [...step(b), test(b, 'c1', first)])).toEqual([
+          ...['main', undefined],
+          'npm test: undefined',
+        ]);
+    });
+
+    it('is the one that a look with git found after that', () => {
+      const look = (b: EventBuilder, branch?: string) =>
+        b.raw({
+          ...{ id: 'look', kind: 'git.snapshot', trigger: 'turn.ended', repoRoot: '/repo/app' },
+          ...(branch ? { branch } : {}),
+        });
+      const told = (branch?: string) =>
+        inCodex((b) => [go(b, 'g', 'git switch later'), test(b, 'c1', first), look(b, branch)]);
+      expect(told('later')).toEqual(['later', true, 'npm test: undefined']);
+      // On no branch at all.
+      expect(told()).toEqual([undefined, true, 'npm test: undefined']);
+    });
   });
 
   it('is not told of a run by another agent, which may have gone to one of its own', () => {
