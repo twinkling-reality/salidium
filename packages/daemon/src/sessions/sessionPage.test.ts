@@ -826,12 +826,13 @@ describe('other sessions of the same project', () => {
     const theirs = { path: 'src/mail.ts', at: minute(40), session: helper, tree: 'same' };
     const by = (events: CanonicalEvent[]) => events.map((e) => ({ ...e, agentId: 'helper' }));
     /** `hooked`: the hooks of a helper come under the session that began it, with its id. */
-    function worked(hooked: boolean): void {
+    function worked(hooked: boolean, before: CanonicalEvent[] = []): void {
       registry.ingest(begins, [
         starts(begins, 0, HOME),
         asks(begins, 1, 't1'),
         ...runs(begins, 30, 't1', 'c1'),
         event(begins, minute(31), { kind: 'subagent.started', subagentId: 'helper' }),
+        ...before,
         ...(hooked ? by(edits(begins, 40, 't1', 'exec-1', mail)) : []),
         ends(begins, 45, 't1'),
       ]);
@@ -866,6 +867,37 @@ describe('other sessions of the same project', () => {
       const { others } = await afterRun(begins);
       expect(others).toEqual([{ ...theirs, helper: true }]);
       expect((await afterRun(A)).others).toEqual([theirs]);
+    });
+
+    it('still tells of what the session that began it changed before it', async () => {
+      const own = { ...theirs, at: minute(38), session: begins };
+      worked(
+        true,
+        [36, 38].flatMap((at) => edits(begins, at, 't1', `own-${at}`, mail)),
+      );
+      expect((await afterRun(helper)).others).toEqual([own]);
+      const { others, otherSum } = await afterRun(A);
+      expect([others, otherSum?.sessions]).toEqual([[theirs], 2]);
+    });
+
+    it('is no second change where only the session that began it tells of its work', async () => {
+      registry.ingest(begins, [
+        ...[
+          starts(begins, 0, HOME),
+          asks(begins, 1, 't1'),
+          ...edits(begins, 38, 't1', 'own', mail),
+        ],
+        event(begins, minute(39), { kind: 'subagent.started', subagentId: 'unread' }),
+        ...edits(begins, 40, 't1', 'exec-1', mail).map((e) => ({ ...e, agentId: 'unread' })),
+      ]);
+      const { others, otherSum } = await afterRun(A);
+      expect([others, otherSum]).toEqual([[{ ...theirs, session: begins }], undefined]);
+    });
+
+    it('takes no change of another session for one of its own, whose call has the same id', async () => {
+      worked(true);
+      registry.ingest(A, [asks(A, 34, 'again'), ...edits(A, 35, 'again', 'exec-1', mail)]);
+      expect((await afterRun(helper)).others).toMatchObject([{ session: A, at: minute(35) }]);
     });
 
     it('still tells of what the session that began it changed after it', async () => {

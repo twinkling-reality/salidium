@@ -93,13 +93,31 @@ const isOutside = (below: string) => /^(?:[\\/]|[A-Za-z]:)/.test(below);
 /** Another session, as far as its summary tells. */
 type Neighbour = Omit<KnownSession, 'at'>;
 
+/** The last change of a file by one agent: the subagent with this id, or the agent of the session. */
+interface LastChange {
+  at: string;
+  call: string;
+  agent?: string | undefined;
+}
+
 /**
- * The files that a session changed, each below the root of its working tree. None: not readable.
- * `call`: the last change of it, `agent`: the subagent that made it.
+ * The files that a session changed, each below the root of its working tree, and once for each agent
+ * that changed it. None: not readable.
  */
 interface Changes {
   seq: number;
-  files?: Array<{ root: string; below: string; at: string; call: string; agent?: string }>;
+  files?: Array<LastChange & { root: string; below: string }>;
+}
+
+/** The state keeps who changed a file last. Who else did stands in the results of the calls. */
+function lastChanges({ activities }: RunState): Map<string, Map<string | undefined, LastChange>> {
+  const known = new Map<string, Map<string | undefined, LastChange>>();
+  for (const { result, endedAt: at, callId: call, agentId: agent } of Object.values(activities)) {
+    if (result?.kind !== 'fileChanges' || !at) continue;
+    for (const { path } of result.changes)
+      known.set(path, (known.get(path) ?? new Map()).set(agent, { at, call, agent }));
+  }
+  return known;
 }
 
 /** What a page is made from. `look` changes with any of it. */
@@ -538,11 +556,14 @@ export class SessionPages {
       }
     }
     const its = new Set(found.map(({ session, path }) => `${session} ${path}`));
-    const others = found.flatMap(({ agent, ...one }) =>
-      agent && (agent === state.sessionId || its.has(`${agent} ${one.path}`)) ? [] : [one],
-    );
-    others.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
-    return { others, ...(uncompared ? { uncompared } : {}) };
+    found.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+    const others = new Map<string, OtherChange>();
+    for (const { agent, ...one } of found) {
+      if (agent && (agent === state.sessionId || its.has(`${agent} ${one.path}`))) continue;
+      const key = `${one.session} ${one.tree} ${one.path}`;
+      if (!others.has(key)) others.set(key, one);
+    }
+    return { others: [...others.values()], ...(uncompared ? { uncompared } : {}) };
   }
 
   private compareLater(sessionId: string, page: string): void {
@@ -593,19 +614,19 @@ export class SessionPages {
     try {
       const state = this.registry.readSession(sessionId, { keep: false })?.state;
       if (!state) return { seq };
-      const [main, own] = [mainOf(state), rootOf(state)];
+      const [main, own, before] = [mainOf(state), rootOf(state), lastChanges(state)];
       const files = Object.values(state.files).flatMap(({ path, lastChangedAt: at, ...file }) => {
         // Only what is sure, and no file that came and went with its session.
         if (file.inferred || (file.made && file.gone)) return [];
-        const agent = file.lastAgentId;
-        const by = { at, call: file.lastCallId, ...(agent ? { agent } : {}) };
+        const last: LastChange = { at, call: file.lastCallId, agent: file.lastAgentId };
+        const all = [last, ...(before.get(path)?.values() ?? [])];
         const place = Object.hasOwn(state.fileLocations, path) && state.fileLocations[path];
         if (place) {
           const { root, mainRoot = root } = place;
-          return mainRoot === main ? [{ root, below: place.path, ...by }] : [];
+          return mainRoot === main ? all.map((by) => ({ root, below: place.path, ...by })) : [];
         }
         const below = pathIn({ cwd: own }, path);
-        return isOutside(below) ? [] : [{ root: own, below, ...by }];
+        return isOutside(below) ? [] : all.map((by) => ({ root: own, below, ...by }));
       });
       return { seq, files };
     } catch {
