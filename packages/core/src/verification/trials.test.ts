@@ -173,6 +173,10 @@ describe('a file that was copied away and back', () => {
       `cp src/a.js /tmp/a; ${BREAK}; npm test; git diff --output=/tmp/a; cp /tmp/a src/a.js`,
     ],
     [
+      'is of what the name stood for in a function',
+      'F=src/b.js; f() { local F=src/a.js; }; f; cp $F /tmp/a; echo 1 > src/a.js; npm test; cp /tmp/a src/a.js',
+    ],
+    [
       'can be the same file as one in the folder for temporary files',
       `cp src/a.js /tmp/x/a; ${BREAK}; npm test; cp src/b.js $TMPDIR/a; cp /tmp/x/a src/a.js`,
     ],

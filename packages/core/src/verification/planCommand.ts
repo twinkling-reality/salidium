@@ -774,7 +774,15 @@ class Planner {
     const fate = this.fates.get(node) ?? (isDoubted ? 'perhaps' : undefined);
     const hasFailed = fate === 'failed';
     const body = this.shell.functions.get(program);
-    if (body) return { is: 'call', body: this.called({}, () => this.script(body)) };
+    if (body) {
+      const plan = this.called({}, () => this.script(body));
+      // Behind it such a name stands again for what it stood for before.
+      for (const name of localIn(body)) {
+        const known = noted(this.shell.known, name, undefined);
+        this.shell = { ...this.shell, known };
+      }
+      return { is: 'call', body: plan };
+    }
     switch (program) {
       case '':
       case ':':
@@ -1226,6 +1234,13 @@ function roundsOf(words: readonly Word[]): number {
     rounds += more;
   }
   return rounds;
+}
+
+/** The names that a function keeps for itself. */
+function* localIn(body: Script): Generator<string> {
+  for (const { words } of nodesOf(body))
+    if (/^(?:local|declare|typeset)$/.test(words[0]?.text ?? ''))
+      for (const { text } of words.slice(1)) yield text.replace(/\+?=[\s\S]*$/, '');
 }
 
 /** The names that a loop gives another value in each round. */
