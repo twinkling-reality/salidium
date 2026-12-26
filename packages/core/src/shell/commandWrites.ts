@@ -2,12 +2,14 @@ import type { FileChangeKind } from '@salidium/protocol';
 import { maskHeredocs } from '../heredocs.ts';
 import { isWithinFolder, pathBelow } from '../verification/folders.ts';
 import {
+  BUILT,
   type GitSource,
   type Leaves,
   MANAGES,
   type MakesAgain,
   makerOf,
-  makesNothing,
+  makesOf,
+  type Shows,
 } from './makesAgain.ts';
 import { moduleName, runsUnread, scriptName } from './programsOfTheProject.ts';
 import { spend } from './readingSteps.ts';
@@ -45,6 +47,13 @@ export interface CommandWrite {
   edits?: true;
   /** That the step passed does not show that the file is there. */
   unproven?: true;
+  /** The command made the file itself before it moved it here, so nobody ever had its old name. */
+  fresh?: true;
+  /** `mv a.ts tmp`: the folder can be the new name of the file as well. */
+  guess?: true;
+  /** Its name in the folder for temporary files that it went to, or that it comes from. */
+  into?: string;
+  outOf?: string;
   /** Set where the state tells it: that the step passed does not prove what became of the file. */
   doubtful?: true;
   /** Set there too: it did not happen. */
@@ -67,6 +76,7 @@ export interface CommandWrites {
   /** Steps that can make a file again that went, though they do not name it. */
   makes?: MakesAgain[];
   leaves?: Leaves[];
+  shows?: Shows[];
   /** All steps, when it depends on them which file is moved, removed or written. */
   steps?: CommandStep[];
 }
@@ -540,9 +550,15 @@ const FORMATTERS: ReadonlyArray<[program: RegExp, writes: RegExp]> = [
 const ONLY_LOOKS =
   /^(?:--check|--diff|--dry-run|-l|--list-different|--help|-h|--version|--frozen-lockfile)$/;
 /** Folders a build or an install makes. Their files are nobody's work. */
-const KEPT = /(?:^|\/)(?:build|dist|out|target)\//;
 const GENERATED =
   /(?:^|\/)(?:node_modules|\.git|dist|build|out|target|coverage|\.next|\.nuxt|\.cache|\.turbo|__pycache__|\.pytest_cache|\.venv|venv|test-results|playwright-report)(?:\/|$)|\.pyc$|\.DS_Store$/;
+
+const SHOWS: Readonly<Record<string, Shows['how']>> = {
+  commit: 'kept',
+  ...{ merge: 'merged', pull: 'merged', 'cherry-pick': 'merged', revert: 'merged' },
+  ...{ checkout: 'switched', switch: 'switched', reset: 'switched' },
+  status: 'now',
+};
 
 /** A word that can write, or a redirection to a file. Most commands of an agent only look. */
 const MAY_WRITE =
@@ -591,6 +607,7 @@ export function commandWrites(
   const more = {
     ...(reader.makes.length > 0 ? { makes: reader.makes } : {}),
     ...(reader.leaves.length > 0 ? { leaves: reader.leaves } : {}),
+    ...(reader.shows.length > 0 ? { shows: reader.shows } : {}),
   };
   const depends =
     canBeJudged(reader) &&
@@ -676,7 +693,7 @@ interface List {
 }
 
 /** What is known of a write beside its file. */
-type More = Pick<CommandWrite, 'aside' | 'edits' | 'unproven'>;
+type More = Pick<CommandWrite, 'aside' | 'edits' | 'unproven' | 'guess' | 'into' | 'outOf'>;
 /** It passes also when the file is not there. */
 const PASSES_WITHOUT: More = { edits: true, unproven: true };
 
@@ -686,6 +703,7 @@ class Reading {
   readonly earlier: CommandWrite[] = [];
   readonly unread: UnreadWrite[] = [];
   readonly makes: MakesAgain[] = [];
+  readonly shows: Shows[] = [];
   readonly leaves: Leaves[] = [];
   readonly steps: CommandStep[] = [];
   /** How many names all steps have. */
@@ -858,7 +876,7 @@ class Reading {
   #lost(
     what: string,
     guess = false,
-    by: MakesAgain['by'] | 'nothing' = makesNothing(what) || MANAGES.test(what) ? 'nothing' : 'any',
+    by: MakesAgain['by'] | 'nothing' = MANAGES.test(what) ? 'nothing' : makesOf(what),
     within?: string[],
   ): void {
     if (by !== 'nothing') this.#makes({ by }, within);
@@ -873,7 +891,7 @@ class Reading {
   }
 
   /** Notes what this step can make again. Of a long command the last steps count. */
-  #makes(one: Pick<MakesAgain, 'by' | 'tool' | 'from' | 'moves'>, within?: string[]): void {
+  #makes(one: Omit<MakesAgain, 'place' | 'needs' | 'within'>, within?: string[]): void {
     const place = this.#place;
     const isSame = (known: MakesAgain) =>
       known.place === place && known.by === one.by && known.tool === one.tool && !known.within;
@@ -884,13 +902,14 @@ class Reading {
   }
 
   /** Without the names of files it is about all, and one that is not known is not told. */
-  #leaves(does: Leaves['does'], words: readonly Word[] = []): void {
+  #leaves(does: Leaves['does'], words: readonly Word[] = [], isKnown = false): void {
     const within = this.#places(words);
     if (!within || this.leaves.length >= MAX_LEAVES) return;
     const needs = this.#needs === undefined ? {} : { needs: this.#needs };
     this.leaves.push({
       does,
       ...(within.length > 0 ? { within } : {}),
+      ...(isKnown ? { known: true as const } : {}),
       place: this.#place,
       ...needs,
     });
@@ -903,7 +922,7 @@ class Reading {
     movedFrom?: string,
     maybe = false,
     named = value,
-    { aside, edits, unproven }: More = {},
+    { aside, edits, unproven, guess, into, outOf }: More = {},
   ): void {
     const text = plain(value);
     if (text === '' || text === '-' || text.startsWith('/dev/')) return;
@@ -949,6 +968,9 @@ class Reading {
       // What a step before has written is there for this one.
       ...(edits && (!again || again.edits) ? { edits } : {}),
       ...(unproven && (!again || again.unproven) ? { unproven } : {}),
+      ...(guess ? { guess } : {}),
+      ...(into ? { into } : {}),
+      ...(outOf ? { outOf } : {}),
     });
   }
 
@@ -1324,7 +1346,7 @@ class Reading {
         const isFile = looksLikeFile(text.replaceAll('*', 'x'));
         if (this.#isAside(path)) {
           // Some projects keep their own files in a folder of this name.
-          if (isFile && !text.includes('*') && KEPT.test(path))
+          if (isFile && !text.includes('*') && BUILT.test(path))
             this.#write(value, 'delete', what, undefined, this.#maybe, value, { aside: true });
           continue;
         }
@@ -1336,17 +1358,17 @@ class Reading {
 
   /**
    * Takes away this file or folder, and no record tells whether it did. `takesFolders`: such a step
-   * takes a folder with all that is in it. `isAside`: it is told only of what the session knows.
+   * takes a folder with all that is in it.
    */
-  #mayRemove(value: string, what: string, takesFolders: boolean, isAside = false): void {
+  #mayRemove(value: string, what: string, takesFolders: boolean, more: More = {}): void {
     const text = plain(value);
     if (this.#isAside(this.#resolve(text) ?? text)) return;
     this.#noted.maybe = true;
     const isFile = looksLikeFile(text.replaceAll('*', 'x'));
     // Nobody knows which files a folder held.
-    if (!isFile && takesFolders && !isAside) this.#lost(what);
+    if (!isFile && takesFolders && !more.aside) this.#lost(what);
     const named = isFile ? value : `${value.replace(/\/+$/, '')}/`;
-    this.#write(value, 'delete', what, undefined, true, named, isAside ? { aside: true } : {});
+    this.#write(value, 'delete', what, undefined, true, named, more);
   }
 
   /** Files whose names nobody knows go from one folder to another. */
@@ -1410,18 +1432,25 @@ class Reading {
           const path = folder ? `${to.replace(/\/+$/, '')}/${name}` : to;
           // On a Mac `cp -R a/ b` copies what is in the folder, and elsewhere the folder.
           const isOpened = !move && from?.endsWith('/') === true;
-          if (!to.includes('*') && (from === undefined ? folder : isMany || !looksLikeFile(from)))
+          const old = move && from !== undefined ? this.#resolve(from) : undefined;
+          const isFile = old !== undefined && looksLikeFile(to) && this.#wasFile(old);
+          if (
+            !isFile &&
+            !to.includes('*') &&
+            (from === undefined ? folder : isMany || !looksLikeFile(from))
+          )
             this.#brings(from, isMany || isOpened || /^\.*$/.test(name) ? to : path, move);
           if (isMany || (from === undefined ? folder : whole && !looksLikeFile(from))) {
             this.#lost(program, false, 'nothing');
             continue;
           }
-          const old = move && from !== undefined ? this.#resolve(from) : undefined;
           const gone = old !== undefined && !this.#isAside(old);
-          if (gone && this.#isAside(this.#resolve(path) ?? path)) {
-            this.#mayRemove(source ?? '', program, false, true);
+          const now = this.#resolve(path) ?? path;
+          if (gone && this.#isAside(now)) {
+            this.#mayRemove(source ?? '', program, false, { aside: true, into: now });
             continue;
           }
+          const isGuess = move && folder && words.length === 2 && !/(?:^|\/)\.{0,2}$/.test(to);
           this.#write(
             path,
             gone ? 'move' : 'update',
@@ -1429,13 +1458,29 @@ class Reading {
             gone ? old : undefined,
             gone && (kept || this.#maybe),
             source,
+            { ...(isGuess ? { guess: true } : {}), ...(old && !gone ? { outOf: old } : {}) },
           );
           // What the command made itself and moved on was never there for anybody.
           const made = gone && old !== undefined ? this.files.get(old) : undefined;
-          if (made && made.change === 'update' && !made.movedFrom) this.files.delete(made.path);
+          if (!made || made.change !== 'update' || made.movedFrom) continue;
+          this.files.delete(made.path);
+          const write = this.files.get(now);
+          if (write) write.fresh = true;
         }
       }
     }
+  }
+
+  /** Whether `mv a.ts tmp` gave a file this name. It was read as a move into a folder. */
+  #wasFile(name: string): boolean {
+    const write = [...this.files.values()].find(
+      ({ path, guess }) => guess && path.replace(/\/[^/]*$/, '') === name,
+    );
+    if (!write) return false;
+    this.files.delete(write.path);
+    const { guess: _, ...rest } = write;
+    this.files.set(name, { ...rest, path: name });
+    return true;
   }
 
   #git(args: Word[], body: string): void {
@@ -1452,6 +1497,12 @@ class Reading {
     this.#noted.program = `git ${sub}`;
     const rest = args.slice(i + 1);
     const names = rest.filter((arg) => !/^-./.test(arg.text));
+    const how = Object.hasOwn(SHOWS, sub) ? SHOWS[sub] : undefined;
+    if (how && folder && this.shows.length < MAX_MAKES) {
+      const isWhole = how !== 'now' || rest.some(({ text }) => text.startsWith('--porcelain'));
+      const place = this.#place;
+      this.shows.push({ how, folder, ...(isWhole ? {} : { fromHere: true as const }), place });
+    }
     const here = this.#here;
     this.#here = folder;
     this.#gitStep(sub, rest, names, body);
@@ -1473,7 +1524,7 @@ class Reading {
         return;
       case 'add':
         if (!this.#maybe && !has(/^(?:-[a-zA-Z]*[nNpi]|--dry-run|--patch|--intent-to-add)$/))
-          this.#leaves('stages', names);
+          this.#leaves('stages', names, has(/^(?:-u|--update)$/));
         return;
       case 'commit': {
         if (this.#maybe) return;
@@ -1481,7 +1532,8 @@ class Reading {
           '-m --message -F --file -C -c -t --template --author --date --fixup --squash';
         const files = withoutValues(rest, valued);
         // It takes the files that it names as they are, and with `-a` all.
-        if (files.length > 0 || has(/^(?:-[b-ln-z]*a[a-z]*|--all)$/)) this.#leaves('stages', files);
+        if (files.length > 0 || has(/^(?:-[b-ln-z]*a[a-z]*|--all)$/))
+          this.#leaves('stages', files, true);
         return void this.#leaves('commits', files);
       }
       case 'mv': {
@@ -1515,7 +1567,9 @@ class Reading {
         if (isPath) this.#restores(names, what, 'staged');
         else if (second !== undefined) this.#restores(names.slice(1), what, outOf(first, 'staged'));
         else {
-          this.#lost(what, false, 'other');
+          const folder = this.#folder(plain(first));
+          this.#makes({ by: 'other', ...(folder ? { folder } : {}) });
+          this.#lost(what, false, 'nothing');
           if (has(/^(?:-f|--force)$/)) this.#makes({ by: 'last' });
         }
         return;
@@ -1646,7 +1700,7 @@ class Reading {
     for (const [path, how] of taken) {
       // What it writes beside a file, to put it in its place, was never there for anybody.
       const isItsOwn = how === 'move' && written.delete(path);
-      this.#mayRemove(path, what, how === 'folder', isItsOwn);
+      this.#mayRemove(path, what, how === 'folder', isItsOwn ? { aside: true } : {});
     }
     // It may take a file away and then write one of the same name, or it only holds the name.
     for (const path of writes.paths)

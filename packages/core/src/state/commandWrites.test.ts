@@ -532,8 +532,11 @@ describe('a file of the session that a command moves or removes', () => {
     [`${REMOVE} && ln -s ../b.ts ${TOTAL}; ls`, 'src', 0, 'open'],
     [`${REMOVE} && npm run gen`, '', 0, 'open'],
     [`git rm -q ${TOTAL}; git reset --hard; ls`, 'src', 0, 'open'],
-    [`${REMOVE} && npm run build`, '', 0, 'open'],
-    [`${REMOVE}; node scripts/build.mjs`, '', 0, 'open'],
+    [`${REMOVE} && npm run codegen`, '', 0, 'open'],
+    [`${REMOVE}; node scripts/prepare.mjs`, '', 0, 'open'],
+    // A build leaves the source as it is.
+    [`${REMOVE} && npm run build`, '', 0, 'gone'],
+    [`${REMOVE}; node scripts/build.mjs`, '', 0, 'gone'],
     [`${REMOVE} && npx prettier --write src`, '', 0, 'gone'],
     [`${REMOVE} && npm test`, PASS, 0, 'gone'],
     [`npm run gen && ${REMOVE}`, '', 0, 'gone'],
@@ -639,7 +642,8 @@ describe('a file of the session that a command moves or removes', () => {
   });
 
   it.each<[string, string, string, 'gone' | 'open' | 'there']>([
-    ['npm run build', TOTAL, '', 'open'],
+    ['npm run codegen', TOTAL, '', 'open'],
+    ['npm run build', TOTAL, '', 'gone'],
     ['npm test', TOTAL, PASS, 'gone'],
     ['npm test', SNAP, PASS, 'open'],
     ['npx prettier --write .', TOTAL, '', 'gone'],

@@ -884,8 +884,12 @@ function keptInput(given: ToolInput, cwd: string): Pick<Activity, 'input' | 'rea
   for (const write of found.files)
     if (write.pattern && !withoutPlaceholders(write.named ?? '').includes('['))
       delete write.pattern;
-  const writes = found.files.length + found.unread.length > 0 ? { writes: found } : {};
-  if (input.command.length <= 1200) return { input, ...writes };
+  const isShort = input.command.length <= 1200;
+  // What a short one leaves for a later step is read again when somebody asks for it.
+  const asked = isShort ? [] : [found.makes, found.leaves, found.shows];
+  const isWork = [found.files, found.unread, ...asked].some((list) => list?.length);
+  const writes = isWork ? { writes: found } : {};
+  if (isShort) return { input, ...writes };
   return {
     input: { ...input, command: `${input.command.slice(0, 1200)}…` },
     reading: readCommand(input.command, from, found),

@@ -137,7 +137,7 @@ export function noteFate(file: FileState, change: FileChangeKind, printed = fals
  * look at every file. Of a state that was read back from a checkpoint all files are looked at once.
  */
 const left = new WeakMap<RunState, FileState[]>();
-const hasLeft = ({ gone, kinds }: FileState) => gone === true || kinds.includes('move');
+export const hasLeft = ({ gone, kinds }: FileState) => gone === true || kinds.includes('move');
 
 /** Has to be told of each file that a change left as gone or under another name. */
 export function noteLeft(state: RunState, file: FileState): void {
