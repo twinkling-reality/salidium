@@ -845,6 +845,9 @@ function optionValues(
   });
 }
 
+const SETTING = String.raw`(?:export )?[A-Z]+(?:_[A-Z0-9]+)*=`;
+const ONLY_A_SETTING = new RegExp(String.raw`^["']?${SETTING}$`);
+
 /**
  * What stands around the commands in the words of an `echo`, as in `echo "A=$(npm test)"`, from
  * `start` on. A quote that ends behind a command or began before it stays, since without it all that
@@ -866,7 +869,8 @@ function aroundItsCommands(command: string, words: Word[], start = words[0]?.fro
   };
   const add = (to: number) => {
     const [before, after] = [openAt(from), openAt(to)];
-    if (!/[^\s'"]/.test(command.slice(from, to))) return;
+    const said = command.slice(from, to);
+    if (!/[^\s'"]/.test(said) || ONLY_A_SETTING.test(said)) return;
     const text = `${before ? '' : after}${SUPPRESSED}${after ? '' : before}`;
     out.push({ from, to, text, sure: true, fixed: true });
   };
@@ -1966,12 +1970,38 @@ function editsOf(
   return { edits: out, uses, writes: writes || isWriting, texts, folders };
 }
 
+/** A line that gives a setting its value. A key in Base64 ends in `=`, and nothing stands behind it. */
+const SETS = new RegExp(String.raw`^[+ -]?${SETTING}(?=["']?[^\s"'=\\])`);
+/** What stands before the value in `s/^NAME=.*\/NAME=value/`. */
+const SETS_ANEW = new RegExp(
+  String.raw`^s([/|#,@])\^?(${SETTING})(?:\.\*)?\$?\1\2(?=[^\s"'=\\])(?!\1)`,
+);
+
+/** What stands in the place of a text: a mark, behind the name of each setting that gets a value. */
+function inPlaceOf(whole: string, given?: string): string {
+  const quote = /^\\*["']/.exec(whole)?.[0] ?? '';
+  const mark = given ?? `${quote}${SUPPRESSED}${quote}`;
+  const text = whole.slice(quote.length);
+  const [anew, sign] = SETS_ANEW.exec(text) ?? [];
+  if (anew) return mark.replace(SUPPRESSED, () => `${anew}${SUPPRESSED}${sign}`);
+  const lines = text.split(/\\n|\n/);
+  const names = lines.map((line) => SETS.exec(line)?.[0]);
+  const first = names.findIndex((name) => name !== undefined);
+  if (first < 0) return given ?? SUPPRESSED;
+  // What stands between two of them goes with the value of the first.
+  const said = names.slice(first).flatMap((name) => (name ? [`${name}${SUPPRESSED}`] : []));
+  if (first > 0) said.unshift(lines.slice(0, first).some((line) => line.trim()) ? SUPPRESSED : '');
+  return mark.replace(SUPPRESSED, () => said.join(text.includes('\n') ? '\n' : '\\n'));
+}
+
 function apply(command: string, list: Edit[]): string {
   spend(command.length + list.length);
   let out = '';
   let cursor = 0;
   for (const edit of [...list].sort((a, b) => a.from - b.from || b.to - a.to)) {
-    if (edit.from >= cursor) out += command.slice(cursor, edit.from) + (edit.text ?? SUPPRESSED);
+    if (edit.from >= cursor)
+      out +=
+        command.slice(cursor, edit.from) + inPlaceOf(command.slice(edit.from, edit.to), edit.text);
     cursor = Math.max(cursor, edit.to);
   }
   return out + command.slice(cursor);

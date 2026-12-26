@@ -11,12 +11,17 @@ import {
 
 /** A line of a `.env` file that no text rule takes for a secret. */
 const LINE = 'CLIENT_ROUTE=mango-tango-1';
-const shown = (command: string) => withoutSensitiveWrites(command).replaceAll(SUPPRESSED, '[-]');
+const marked = (command: string) => withoutSensitiveWrites(command).replaceAll(SUPPRESSED, '[-]');
+/** As above, less the name of that line, with which the quotes of an `echo` stay beside the mark. */
+const shown = (command: string) =>
+  marked(command)
+    .replace(/(?<=\b(?:echo|printf) )(\\?["']|)CLIENT_ROUTE=\[-\]\1/g, '[-]')
+    .replaceAll('CLIENT_ROUTE=[-]', '[-]');
 
 describe('text on its way into a sensitive file', () => {
   it.each([
     [`echo "${LINE}" >> .env`, 'echo [-] >> .env'],
-    [`echo > .env "${LINE}"`, 'echo > .env [-]'],
+    [`echo > .env "${LINE}"`, 'echo > .env "[-]"'],
     [`echo "${LINE}" &> .env`, 'echo [-] &> .env'],
     [`echo "${LINE}" | tee -a .env`, 'echo [-] | tee -a .env'],
     [`echo ${LINE} |\n sudo tee .env`, 'echo [-] |\n sudo tee .env'],
@@ -34,7 +39,7 @@ describe('text on its way into a sensitive file', () => {
     [`cat > "my app/.env" <<EOF\n${LINE}\nEOF`, 'cat > "my app/.env" <<EOF\n[-]\nEOF'],
     [`cat > .env <<EOF\n${LINE}\nand the end was cut`, 'cat > .env <<EOF\n[-]'],
     [`cat > .env <<< "${LINE}"`, "cat > .env <<< '[-]'"],
-    [`{ echo "${LINE}"; echo B=2; } > .env`, '{ echo [-]; echo [-]; } > .env'],
+    [`{ echo "${LINE}"; echo B=2; } > .env`, '{ echo [-]; echo B=[-]; } > .env'],
     [
       `for k in a b; do echo "${LINE}"; done >> .env\necho ok`,
       'for k in a b; do echo [-]; done >> .env\necho ok',
@@ -57,7 +62,7 @@ describe('text on its way into a sensitive file', () => {
     ],
     [`jq -n '{"route": "mango-tango"}' > secrets.json`, "jq -n '[-]' > secrets.json"],
     [`bash -c 'echo ${LINE} > .env && npm test'`, "bash -c 'echo [-] > .env && npm test'"],
-    [`bash -c 'echo '\\''${LINE} x'\\'' > .env'`, "bash -c 'echo [-] > .env'"],
+    [`bash -c 'echo '\\''${LINE} x'\\'' > .env'`, "bash -c 'echo '\\''[-]'\\'' > .env'"],
     [`ssh box "echo \\"${LINE}; x\\" >> /srv/.env; ls"`, 'ssh box "echo [-] >> /srv/.env; ls"'],
     [`ssh box 'cat > /srv/.env' <<EOF\n${LINE}\nEOF`, "ssh box 'cat > /srv/.env' <<EOF\n[-]\nEOF"],
     [
@@ -84,11 +89,11 @@ describe('text on its way into a sensitive file', () => {
     [`python3 -c "open('.env','w').write('${LINE}`, `python3 -c "open('.env','w').write('[-]`],
     [
       `apply_patch <<'E'\n*** Begin Patch\n*** Update File: a.ts\n+keep\n*** Add File: .env\n+${LINE}\n+B=2\n*** Update File: b.ts\n+keep\n*** End Patch\nE`,
-      "apply_patch <<'E'\n*** Begin Patch\n*** Update File: a.ts\n+keep\n*** Add File: .env\n[-]\n*** Update File: b.ts\n+keep\n*** End Patch\nE",
+      "apply_patch <<'E'\n*** Begin Patch\n*** Update File: a.ts\n+keep\n*** Add File: .env\n+[-]\n+B=[-]\n*** Update File: b.ts\n+keep\n*** End Patch\nE",
     ],
     [
       `git apply <<'E'\n--- a/.env\n+++ b/.env\n@@ -1 +1 @@\n-A=1\n+${LINE}\nE\necho ok`,
-      "git apply <<'E'\n--- a/.env\n+++ b/.env\n[-]\nE\necho ok",
+      "git apply <<'E'\n--- a/.env\n+++ b/.env\n[-]\n-A=[-]\n+[-]\nE\necho ok",
     ],
   ])('is left out of %j', (command, kept) => {
     expect(shown(command)).toBe(kept);
@@ -149,10 +154,10 @@ describe('text on its way into a sensitive file', () => {
     const inside = `ssh box <<'E'\n${test}\nE\ngit commit -m "$(cat <<'E'\nShow\n${patch}\nE\n)"`;
     expect(withoutSensitiveWrites(inside)).toBe(inside);
     expect(shown(`${test}\ngit apply <<'EOF'\n${patch}\nEOF`)).toBe(
-      `${test}\ngit apply <<'EOF'\n--- a/.env\n+++ b/.env\n[-]\nEOF`,
+      `${test}\ngit apply <<'EOF'\n--- a/.env\n+++ b/.env\n[-]\n-A=[-]\n+[-]\nEOF`,
     );
     const file = (text: string) => `cat > a.patch <<'EOF'\n--- a/.env\n+++ b/.env\n${text}\nEOF`;
-    expect(shown(file(`+${LINE}`))).toBe(file('[-]'));
+    expect(shown(file(`+${LINE}`))).toBe(file('+[-]'));
   });
 
   it.each([
@@ -178,7 +183,7 @@ describe('text on its way into a sensitive file', () => {
     ],
     [
       `APP=storefront; echo "NAME=$APP" > services/$APP/.env`,
-      'APP=storefront; echo [-] > services/$APP/.env',
+      'APP=storefront; echo "NAME=[-]" > services/$APP/.env',
     ],
   ])('never takes a file or a check of the command with it: %j', (command, kept) => {
     expect(shown(command)).toBe(kept);
@@ -215,12 +220,12 @@ describe('text on its way into a sensitive file', () => {
     expect(shown(text(`{"route": "${LINE}"}`))).toBe(text('[-]'));
     const fed = (line: string) =>
       `bash <<'E'\nnpx vitest run -t "a b" && tee .env <<< ${line} && git commit -m "x -> .env, so 'npm start' runs"\nE`;
-    expect(shown(fed(`"A=mango tango"`))).toBe(fed("'[-]'"));
+    expect(shown(fed(`"A=mango tango"`))).toBe(fed("'A=[-]'"));
   });
 
   it('goes even where a reader takes a line of it for a command', () => {
     const text = (line: string) => `cat > .env <<'END-ENV'\n${line}\nEND-ENV\nnpm test`;
-    expect(shown(text(`npm run lint\n${LINE}`))).toBe(text('[-]'));
+    expect(shown(text(`npm run lint\n${LINE}`))).toBe(text('[-]\n[-]'));
   });
 
   it('is left out of a script in a here-string', () => {
@@ -266,9 +271,8 @@ git commit -m "Set the port"`;
     ['npm ci && {', '} | tee "the log.txt"'],
   ])('is left out in %j, and the text of nothing else there', (open, close) => {
     const text = (line: string) =>
-      `${open}\n${group}\necho ${line} > .env\ncat >> .env <<'E'\n${line}\nE\n${group}\n${close}\necho "it is done"`;
-    const kept = withoutSensitiveWrites(text(`"${LINE}"`));
-    expect(kept).toBe(text(SUPPRESSED));
+      `${open}\n${group}\necho "${line}" > .env\ncat >> .env <<'E'\n${line}\nE\n${group}\n${close}\necho "it is done"`;
+    expect(withoutSensitiveWrites(text(LINE))).toBe(text(`CLIENT_ROUTE=${SUPPRESSED}`));
   });
 
   it.each([
@@ -372,12 +376,57 @@ const FILES = [
   '/srv/app/settings.json',
 ];
 
+describe('the name of a setting whose value goes', () => {
+  it.each([
+    ['echo "API_KEY=mango" >> .env', 'echo "API_KEY=[-]" >> .env'],
+    ['echo API_KEY=mango tango >> .env', 'echo API_KEY=[-] >> .env'],
+    [`echo 'export API_KEY="mango"' >> .env`, `echo 'export API_KEY=[-]' >> .env`],
+    ["printf 'PORT=1\\nAPI_KEY=mango\\n' > .env", "printf 'PORT=[-]\\nAPI_KEY=[-]' > .env"],
+    [
+      'cat > .env <<E\n# mango\nPORT=1\n\n# mango\nAPI_KEY=mango\nE\nnpm test',
+      'cat > .env <<E\n[-]\nPORT=[-]\nAPI_KEY=[-]\nE\nnpm test',
+    ],
+    [
+      'cat > .env <<E\nPEM="-----BEGIN KEY-----\nMANGO+a/b\nMANGO=\n-----END KEY-----"\nPORT=1\nE',
+      'cat > .env <<E\nPEM=[-]\nPORT=[-]\nE',
+    ],
+    ["sed -i 's/^PORT=.*/PORT=4100/' .env", "sed -i 's/^PORT=.*/PORT=[-]/' .env"],
+    [
+      `sed -i '' "s|^API_KEY=.*$|API_KEY=mango|" .env`,
+      `sed -i '' 's|^API_KEY=.*$|API_KEY=[-]|' .env`,
+    ],
+    ["perl -pi -e 's/^A_2=.*/A_2=mango/' .env", "perl -pi -e 's/^A_2=.*/A_2=[-]/' .env"],
+    [
+      "python3 -c \"open('.env', 'a').write('PORT=1')\"",
+      "python3 -c \"open('.env', 'a').write('PORT=[-]')\"",
+    ],
+  ])('stays beside the mark: %s', (command, kept) => {
+    expect(marked(command)).toBe(kept);
+    expect(marked(withoutSensitiveWrites(command))).toBe(kept);
+  });
+
+  it.each([
+    [
+      'the value of another one stands in it',
+      "sed -i 's/PORT=mango/PORT=1/' .env",
+      "sed -i '[-]' .env",
+    ],
+    ['it is a key in Base64', 'echo MANGO= > .env', 'echo [-] > .env'],
+    ['it is a longer one', 'echo "MANGO==" > .env', 'echo [-] > .env'],
+    ['it could be a password', 'echo "Mango7=x" > .env', 'echo [-] > .env'],
+    ['it is a variable', 'echo "$MANGO=1" > .env', 'echo [-] > .env'],
+  ])('goes where %s', (_, command, kept) => {
+    expect(marked(command)).toBe(kept);
+  });
+});
+
 describe('a text with a command in it', () => {
   it.each([
-    ['echo "ROUTE=$(uuidgen)" >> .env', 'echo "[-]$(uuidgen)" >> .env'],
-    ['echo "ROUTE=$(uuidgen)mango" >> .env', 'echo "[-]$(uuidgen)[-]" >> .env'],
-    ['echo "ROUTE=`uuidgen`" >> .env', 'echo "[-]`uuidgen`" >> .env'],
-    ['echo ROUTE=$(uuidgen) >> .env', 'echo [-]$(uuidgen) >> .env'],
+    ['echo "ROUTE=$(uuidgen)" >> .env', 'echo "ROUTE=$(uuidgen)" >> .env'],
+    ['echo "ROUTE=$(uuidgen)mango" >> .env', 'echo "ROUTE=$(uuidgen)[-]" >> .env'],
+    ['echo "ROUTE=`uuidgen`" >> .env', 'echo "ROUTE=`uuidgen`" >> .env'],
+    ['echo ROUTE=$(uuidgen) >> .env', 'echo ROUTE=$(uuidgen) >> .env'],
+    ['echo "ROUTE=mango-$(uuidgen)" >> .env', 'echo "ROUTE=[-]$(uuidgen)" >> .env'],
     ['echo "$(uuidgen)" >> .env', 'echo "$(uuidgen)" >> .env'],
     ['echo "a \\" b" "$(uuidgen) c" >> .env', 'echo "[-]$(uuidgen)[-]" >> .env'],
     ["echo 'a \" b' $(uuidgen)'c' >> .env", 'echo [-]$(uuidgen)[-] >> .env'],

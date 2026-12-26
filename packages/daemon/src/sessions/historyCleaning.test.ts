@@ -597,7 +597,7 @@ describe('cleaning stored history with the current redaction rules', () => {
     const kept = store.eventsAfter(id, -1, undefined, 100).slice(2);
     expect(kept.map((e) => (e.kind === 'tool.called' ? e.input : e.kind))).toEqual([
       command(hidden),
-      command(`echo ${hidden} >> .env`),
+      command(`echo "A=${hidden}" >> .env`),
       command('ls'),
     ]);
     expect(store.historyCleaning()).toMatchObject({ phase: 'done', failedSessions: 0 });
@@ -665,11 +665,11 @@ describe('cleaning stored history with the current redaction rules', () => {
     const hidden = '[contents suppressed: sensitive file or credential dump]';
     expect([...texts]).toEqual([
       [
-        command(`echo ${hidden} >> .env && cat .env`),
+        command(`echo "A=${hidden}" >> .env && cat .env`),
         printed(hidden),
         command('git status'),
         printed('On branch main'),
-        command(`V='${hidden}'; echo ${hidden} >> .env; echo "it is $V"`),
+        command(`V='${hidden}'; echo "A=${hidden}" >> .env; echo "it is $V"`),
         printed(`it is ${hidden}`),
         'Go on',
       ].join('\n'),

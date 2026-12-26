@@ -532,7 +532,7 @@ describe('what a command wrote into a sensitive file goes from its own output', 
       ),
       `node -e 'const credentials = "draft.txt"; fs.writeFileSync(credentials, "ROUTE=mango12345"); fs.renameSync(credentials, ".env")'`,
     ])
-      expect(withoutSensitiveWrites(command)).toBe(command.replace('ROUTE=mango12345', SUPPRESSED));
+      expect(withoutSensitiveWrites(command)).toBe(command.replace('mango12345', SUPPRESSED));
   });
 
   it('and so do the names of settings in a script, and a switch', () => {

@@ -266,14 +266,14 @@ describe('a script that puts its commands together, of a version that records on
       `const v = "heronlake"; await tools.exec_command({cmd: ${writes} await tools.exec_command({cmd: ${cmd}});`,
       "no user 'heronlake'",
     );
-    expect(kept.command).toBe(`echo ${SUPPRESSED} >> .env && ${command}`);
+    expect(kept.command).toBe(`echo DB_PASSWORD=${SUPPRESSED} >> .env && ${command}`);
     expect(kept.text).not.toContain('heronlake');
   });
 
   it('nor one that the same command holds a second time', () => {
     const cmd = '`echo DB_PASSWORD=${v} >> .env; login -p ${v}`';
     const kept = stored(`const v = "mango"; await tools.exec_command({cmd: ${cmd}});`, 'mango?');
-    expect(kept.command).toBe(`echo ${SUPPRESSED} >> .env; login -p \${v}`);
+    expect(kept.command).toBe(`echo DB_PASSWORD=${SUPPRESSED} >> .env; login -p \${v}`);
     expect(kept.text).not.toContain('mango');
   });
 

@@ -498,7 +498,9 @@ describe('calls that touch a sensitive file', () => {
         { ...base, kind: 'permission.requested', toolName: 'Bash', summary: title, command },
         createRedactor(),
       );
-      expect(event).toMatchObject({ summary: expect.stringMatching(/^Run: echo \[contents/) });
+      expect(event).toMatchObject({
+        summary: expect.stringMatching(/^Run: echo "RECOVERY=\[contents/),
+      });
       expect(event).not.toHaveProperty('command');
     }
     const plain = { kind: 'command', command: `echo "${WORDS}"\nls` } as const;

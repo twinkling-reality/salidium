@@ -509,7 +509,7 @@ describe('the words of a session', () => {
       'request: and the end',
       'file: /repo/app/.env',
       'file: /repo/app/a.ts',
-      'command: cat > .env <<EOF',
+      'command: cat > .env <<EOF WORD=',
       'command: EOF echo written',
       'printed: written',
     ]);

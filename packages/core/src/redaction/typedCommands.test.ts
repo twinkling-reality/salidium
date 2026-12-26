@@ -12,7 +12,7 @@ const printed = (output: string, error = '') =>
 describe('a command typed after an exclamation mark', () => {
   it('loses what it writes into a sensitive file, also with its signs written out', () => {
     expect(withoutProgramValues(input('echo "ROUTE=mango" >> .env && npm test'))).toBe(
-      input(`echo ${SUPPRESSED} >> .env && npm test`),
+      input(`echo "ROUTE=${SUPPRESSED}" >> .env && npm test`),
     );
     expect(withoutProgramValues(input('echo "ROUTE=mango" &gt;&gt; .env'))).not.toContain('mango');
     expect(withoutProgramValues('<bash-input>echo "ROUTE=mango" >> .env')).not.toContain('mango');
@@ -119,7 +119,7 @@ describe('a command typed after an exclamation mark', () => {
         createRedactor(),
       ).event;
     expect(notice('The person ran a command: echo "ROUTE=mango" >> .env (exit 0)')).toMatchObject({
-      message: `The person ran a command: echo ${SUPPRESSED} >> .env (exit 0)`,
+      message: `The person ran a command: echo "ROUTE=${SUPPRESSED}" >> .env (exit 0)`,
     });
     const harmless = 'The person ran a command: echo "ROUTE=mango" >> notes.md (timed out)';
     expect(notice(harmless)).toMatchObject({ message: harmless });
