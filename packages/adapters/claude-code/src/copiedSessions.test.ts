@@ -27,6 +27,18 @@ it.each(EACH)(
   },
 );
 
+it.each(['2.1.300', '2.1.346'])(
+  'begins with the first of them, whichever start is read first (%s)',
+  (version) => {
+    const pages = WAYS.map((way) => replay(`${version}-copied-and-gone-on`, way).page);
+    const [first] = pages[0]?.turns ?? [];
+    for (const { from = '' } of pages) {
+      expect(from).toBe(pages[0]?.from);
+      expect(from <= (first?.at ?? '')).toBe(true);
+    }
+  },
+);
+
 it('leaves the requests of a session that is no copy the ids by which the hooks know them', () => {
   const b = syntheticLines({ version: '2.1.300' });
   const lines = [b.asked('One'), b.said('Done.'), b.asked('Two'), b.said('Done.')];

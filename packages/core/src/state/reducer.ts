@@ -249,8 +249,8 @@ function onSessionStarted(state: RunState, e: StoredEventOf<'session.started'>, 
     state.ranElsewhere = true;
     if (state.internal) state.internal = false;
   } else if (EXPLAINER_CWD.test(e.cwd) && !state.ranElsewhere) state.internal = true;
-  const resumed = e.reason === 'resume';
-  if (!state.startedAt || !resumed) state.startedAt = state.startedAt ?? e.ts;
+  // A session that goes on in a copy began with what it copied, whichever start is read first.
+  if (!state.startedAt || e.ts < state.startedAt) state.startedAt = e.ts;
   // A compaction starts nothing, and the shell may have gone elsewhere before it.
   if (e.cwd && (e.reason !== 'compact' || !state.cwd)) state.cwd = e.cwd;
   if (e.model) state.model = e.model;
@@ -266,7 +266,7 @@ function onSessionStarted(state: RunState, e: StoredEventOf<'session.started'>, 
   if (e.reason) stopWaiting(state, (wait) => wait.since < e.ts);
   if (e.reason && e.reason !== 'startup') state.begunAt = maxTs(state.begunAt, e.ts);
   const where = basename(state.cwd || '') || state.cwd;
-  if (resumed) {
+  if (e.reason === 'resume') {
     log.add('status', `Session resumed in ${where}`, 'observed', {
       model: state.model,
       reason: e.reason,
