@@ -113,12 +113,19 @@ interface Beside {
   isFailureOf: (check: number, text: string) => boolean;
 }
 
+/** What `git log --oneline` prints: `1a2b3c4 Repair 2 failed tests`. */
+const A_COMMIT = /^[0-9a-f]{7,40} (?:\([^)]*\) )?\S/;
+
 /** In doubt none of the checks gets a result. */
 export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: Ending): Printed {
   const { checks } = plan;
   const { checks: can, own, trust } = conclusion;
   const { lines } = ending;
-  const bare = withoutPackagePrefix(lines.join('\n')).split('\n');
+  // The message of a commit may tell of a failure, and it is none of a check.
+  const hasGit = [...stepsIn(plan.body)].some(({ loud }) => loud === 'git');
+  const bare = withoutPackagePrefix(lines.join('\n'))
+    .split('\n')
+    .map((line) => (hasGit && A_COMMIT.test(line) ? '' : line));
   const out: Printed = {
     results: new Map(),
     perhaps: new Map(),

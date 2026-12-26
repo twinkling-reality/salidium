@@ -2161,6 +2161,28 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ],
   ],
   [
+    'B3: the message of a commit is no word of a check',
+    [
+      'npm test 2>&1 | tail -5; git log --oneline -3',
+      0,
+      { output: lines(node(3), '1a2b3c4 Repair 2 failed tests', '9f8e7d6 (HEAD) Fix error') },
+      'npm test: pass (exit-hidden) 3/0',
+    ],
+    [
+      'npm test 2>&1 | tail -5; git log --oneline -3',
+      0,
+      { output: lines(node(3), 'Repair 2 failed tests') },
+      'npm test: unknown (script-goes-on) 3/0',
+    ],
+    // Without Git in the command such a line is one of the script.
+    [
+      'npm test 2>&1 | tail -5; date',
+      0,
+      { output: lines(node(3), '1a2b3c4 Repair 2 failed tests') },
+      'npm test: unknown (script-goes-on) 3/0',
+    ],
+  ],
+  [
     'no end was seen',
     ['npx vitest run', undefined, { running: true }, 'vitest run: unknown (still-running)'],
     ['npx vitest run', undefined, { background: true }, 'vitest run: unknown (background)'],
