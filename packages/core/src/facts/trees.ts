@@ -1,6 +1,6 @@
 import { ownEntry } from '../state/keyedRecord.ts';
 import type { RunState } from '../state/runState.ts';
-import { isWithinFolder } from '../verification/folders.ts';
+import { isElsewhere, isWithinFolder } from '../verification/folders.ts';
 import { isAbsolute } from './answerText.ts';
 
 // A project can have several working trees. An agent makes one for itself or for a helper, and what
@@ -28,6 +28,16 @@ function madeIn(path: string): Tree | undefined {
   const [root, main] = MADE.exec(path.replaceAll('\\', '/')) ?? [];
   return root && main ? { root, main } : undefined;
 }
+
+/**
+ * Whether something took place outside of the working tree of which the page tells. `other`: its root,
+ * when that is another one than the session took place in.
+ */
+export const isApart = (
+  state: RunState,
+  other: string | undefined,
+  folder: string | null | undefined,
+): boolean => isElsewhere(other ? { cwd: other } : state, folder);
 
 const isSame = (a: string, b: string) => isWithinFolder(a, b) && isWithinFolder(b, a);
 

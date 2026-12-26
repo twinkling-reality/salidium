@@ -1,9 +1,9 @@
 import { commandWrites } from '../shell/commandWrites.ts';
-import type { Activity, FileState, RunState, UnreadChange } from '../state/runState.ts';
+import type { FileState, RunState, UnreadChange } from '../state/runState.ts';
 import { isWithinFolder, resolveFolder } from '../verification/folders.ts';
 import { folderOf, has, isPath, LONGEST, namesIn, reachOf, STAGED } from './gitWords.ts';
 import { isBefore, type Staging, stagingIn, type TellsOf } from './staged.ts';
-import { treesOf } from './trees.ts';
+import { isApart, treesOf } from './trees.ts';
 
 // Which files a later command of Git may have put back as they were. Its words say which files it is
 // about, and no record says what became of them.
@@ -130,9 +130,24 @@ function stepsAt(command: string, all: readonly number[], from: string): GitStep
 /** What Git prints when it left all files as they were. */
 const NOTHING = /^(?:No local changes to save|Updated 0 paths |error: pathspec )/m;
 
-/** Whether a command committed something, also when that commit was amended since. */
-const hasCommitted = ({ git }: RunState, { callId }: Activity): boolean =>
-  (git.made ?? git.commits).some((one) => one.callId === callId);
+/** These take over what is committed already. */
+const TAKES_OVER = /^(?:revert|cherry-pick|merge)/;
+
+/**
+ * The commits that can hold a change of the files, also those that were amended since. One of which
+ * nobody knows counts too, unless its command failed.
+ */
+function commitsOf(state: RunState, other: string | undefined): Array<{ seq: number; at: string }> {
+  const { made, commits, unsure = [] } = state.git;
+  const all = [
+    ...(made ?? commits).filter(({ kind = '' }) => !TAKES_OVER.test(kind)),
+    ...unsure.filter(({ what, callId }) => what === 'commit' && !state.activities[callId]?.isError),
+  ];
+  return all.flatMap(({ callId = '', folder }) => {
+    const call = isApart(state, other, folder) ? undefined : state.activities[callId];
+    return call ? [{ seq: call.seqCompleted ?? 0, at: call.endedAt ?? '' }] : [];
+  });
+}
 
 const LAST = /^(?:HEAD|@)$/;
 
@@ -164,7 +179,7 @@ export function putBack(
   for (const { callId, place, goes } of unread) if (!goes) add(callId, place);
   for (const { changeCount, lastCallId, lastChangePlace } of files)
     if (changeCount > 1 && lastChangePlace !== undefined) add(lastCallId, lastChangePlace);
-  const { root } = treesOf(state);
+  const { root, isOther } = treesOf(state);
   const steps = [...places].flatMap(([callId, at]) => {
     const [call, text] = [state.activities[callId], told(callId)];
     if (call?.input.kind !== 'command' || !text) return [];
@@ -187,11 +202,7 @@ export function putBack(
   });
   steps.sort((a, b) => a.seq - b.seq || a.place - b.place);
 
-  const commits = steps.length
-    ? Object.values(state.activities)
-        .filter((call) => hasCommitted(state, call))
-        .map(({ seqCompleted = 0, endedAt = '' }) => ({ seq: seqCompleted, at: endedAt }))
-    : [];
+  const commits = steps.length ? commitsOf(state, isOther ? root : undefined) : [];
   const back = new Map<string, PutBack>();
   let staging: Staging[] | undefined;
   for (const file of files) {

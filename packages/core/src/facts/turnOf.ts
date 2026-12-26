@@ -21,6 +21,7 @@ import {
   type Work,
 } from './today.ts';
 import { cutAsked, NO_TURN, OPENS, type Told, wordsOf } from './told.ts';
+import { isApart } from './trees.ts';
 
 /** What the page of a session needs beside its state. The daemon hands it in. */
 export interface Around extends AroundRuns {
@@ -303,13 +304,14 @@ export const branchOf = (state: RunState): string | undefined =>
 export function commitOf(
   state: RunState,
   { sha, at, branch, folder }: RunState['git']['commits'][number],
+  work: Work,
 ): PageCommit {
-  const where = { name: nameOf(folder ?? ''), inside: false };
+  const isOutside = isElsewhere(state, folder);
   return {
     ...(sha ? { sha: sha.slice(0, 7) } : {}),
     at,
-    ...(isElsewhere(state, folder)
-      ? { where }
+    ...(isOutside || isApart(state, work.folder, folder)
+      ? { where: { name: isOutside ? nameOf(folder ?? '') : '', inside: !isOutside } }
       : branch && branch !== branchOf(state)
         ? { branch }
         : {}),
@@ -370,7 +372,7 @@ export function turnOf(
       runs: checks.slice(0, 3).map(({ run, tries }) => shortRun(state, run, around, { tries })),
       more: Math.max(0, checks.length - 3),
       files: changedIn(state, request, work),
-      commits: commits.list.map((one) => commitOf(state, one)),
+      commits: commits.list.map((one) => commitOf(state, one, work)),
     },
     ...lessOf({ added: added.left, later: later.left, commits: commits.left }),
   };

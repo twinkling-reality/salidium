@@ -14,7 +14,7 @@ import { readCheckClaim } from '../claims/checkClaims.ts';
 import { WORKING_STALE_MS } from '../projections/summarizeSession.ts';
 import type { Activity, FileState, RunState } from '../state/runState.ts';
 import { waitingEpistemic } from '../state/runState.ts';
-import { isElsewhere } from '../verification/folders.ts';
+import { detectGitWork } from '../verification/classifyCommand.ts';
 import { blocks, cut, inOneLine, opening, plain, replaced, sentences } from './answerText.ts';
 import { brokenOffIn, inBackground, onlyCalled, runningNow } from './background.ts';
 import { leavesBranch } from './branchMoves.ts';
@@ -23,6 +23,7 @@ import { bytesOf, endsOf, lessOf, most, room } from './size.ts';
 import { theirsOf } from './theirs.ts';
 import {
   allRuns,
+  byTime,
   type Checked,
   changedFile,
   checkIn,
@@ -44,7 +45,7 @@ import {
   writers,
 } from './today.ts';
 import { isCut, isWithheld, NO_MODEL, outputOf, readable, wentOn, wordsOf } from './told.ts';
-import { treesOf } from './trees.ts';
+import { isApart, treesOf } from './trees.ts';
 import {
   type Around as AroundTurns,
   awaitsProgram,
@@ -244,8 +245,25 @@ function changedNumbers(state: RunState, files: readonly FileState[]): Facts['nu
     );
 }
 
-function gitOf(state: RunState, files: readonly FileState[]): Facts['git'] {
-  const isAway = ({ folder }: { folder?: string | null }) => isElsewhere(state, folder);
+type Unsure = NonNullable<RunState['git']['unsure']>[number];
+
+/** The commits and pushes in calls without an end, but not of those at which an agent is now. */
+function withoutEnd({ activities, running }: RunState, status: State): Unsure[] {
+  const isNow = (callId: string) =>
+    (status === 'works' || status === 'waits') && running.includes(callId);
+  return Object.values(activities).flatMap((call) => {
+    const { callId, input, reading, result, failureCause, startedAt: at } = call;
+    if (input.kind !== 'command' || result || failureCause || isNow(callId)) return [];
+    const work = reading?.git ?? detectGitWork(input.command);
+    return (['commit', 'push'] as const).flatMap((what) =>
+      (work[what] ?? []).map(({ folder }) => ({ what, at, callId, folder })),
+    );
+  });
+}
+
+function gitOf(state: RunState, work: Work, status: State): Facts['git'] {
+  const files = work.sure;
+  const isAway = ({ folder }: { folder?: string | null }) => isApart(state, work.folder, folder);
   const commits = state.git.commits.filter((one) => !isAway(one));
   const away = state.git.commits.filter(isAway);
   const pushes = state.git.pushes.filter((one) => !isAway(one));
@@ -259,9 +277,9 @@ function gitOf(state: RunState, files: readonly FileState[]): Facts['git'] {
     ...(push ? { pushed: push.at } : {}),
     ...(push && isOther(push) ? { pushedBranch: push.branch } : {}),
     ...(lastAway
-      ? { elsewhere: { n: away.length, folders, last: commitOf(state, lastAway) } }
+      ? { elsewhere: { n: away.length, folders, last: commitOf(state, lastAway, work) } }
       : {}),
-    ...unsureOf(state, push?.at),
+    ...unsureOf([...(state.git.unsure ?? []), ...withoutEnd(state, status)], push?.at),
   };
   if (!last) return { commits: 0, ...more };
   const { at, callId } = last;
@@ -272,14 +290,16 @@ function gitOf(state: RunState, files: readonly FileState[]): Facts['git'] {
   );
   return {
     commits: commits.length,
-    last: { ...commitOf(state, last), changedAfter: later.length },
+    last: { ...commitOf(state, last, work), changedAfter: later.length },
     ...more,
   };
 }
 
-function unsureOf({ git }: RunState, pushed = ''): Pick<Facts['git'], 'unsure'> {
+function unsureOf(all: readonly Unsure[], pushed = ''): Pick<Facts['git'], 'unsure'> {
   // What an earlier push did not send, a later one did.
-  const open = (git.unsure ?? []).filter(({ what, at }) => what === 'commit' || at > pushed);
+  const open = all
+    .filter(({ what, at }) => what === 'commit' || at > pushed)
+    .sort((a, b) => byTime(a.at, b.at));
   const of = (kind: 'commit' | 'push') => {
     const those = open.filter(({ what }) => what === kind);
     return { n: those.length, at: those.at(-1)?.at ?? '' };
@@ -451,7 +471,7 @@ function factsOf(from: Read, clock: Clock, size: Size, status: State): Facts {
     ...(around.uncompared ? { uncompared: around.uncompared } : {}),
     cut: hasRun ? 0 : commands.filter((one) => one.isCut).length,
     numbers: numbers.list,
-    git: gitOf(state, sure),
+    git: gitOf(state, work, status),
     pauses: pauses.list,
     ...planOf(state),
     ...claimOf(from),

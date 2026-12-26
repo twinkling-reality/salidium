@@ -464,6 +464,24 @@ describe('a commit or a push that may never have been made', () => {
     expect(ran({ background: true }, over)).toEqual(['A commit, 10:30.', 'Pushed at 10:30.']);
   });
 
+  it('is open for a command without an end, once no agent is at it any more', () => {
+    const open: Tell = (b) => [
+      b.turnStarted('Do it'),
+      began(b, 'c1', 'git commit -qm x && git push -q'),
+    ];
+    const isAt = (page: SessionPage) => [page.state, ...saidOn(page)];
+    expect(isAt(pageFrom(open, {}, Date.parse('2026-08-16T10:32:00.000Z')))).toEqual([
+      'works',
+      undefined,
+      undefined,
+    ]);
+    expect(isAt(pageFrom((b) => [...open(b), b.sessionEnded()]))).toEqual([
+      'ended',
+      UNSURE,
+      'The record does not show whether the push at 10:30 went through.',
+    ]);
+  });
+
   it('stands before the last commit that is known, and not after a later push', () => {
     const all = said(
       ['git commit -qm x; git push -q; ls'],
@@ -545,6 +563,31 @@ describe('a commit or a push that is not of the branch or the folder of the page
     expect(line('main', depot, worktree)).toBe(
       'Branch main. 2 commits in other folders, the last in “apart” at 10:30.',
     );
+  });
+
+  it('is of the page where the files of the page lie, also in another working tree', () => {
+    const fix = '/repo/app/.claude/worktrees/fix';
+    const told = (cwd: string, ...then: Tell[]) => {
+      const page = pageFrom((b) => [
+        ...doing((b) => [b.edit('e1', `${fix}/a.ts`, 1, 1)])(b),
+        b.toolCalled('c1', 'Bash', { kind: 'command', command: `${quiet} && git push -q`, cwd }),
+        b.toolCompleted('c1', 'Bash', result({ exit, outputExcerpt: '' })),
+        ...then.flatMap((tell) => tell(b)),
+      ]);
+      return [say.commits(page), say.behind(page.facts), say.pushed(page)];
+    };
+    const again: Tell = (b) => [b.edit('e2', `${fix}/b.ts`, 1, 1)];
+    expect(told(fix, again)).toEqual([
+      'A commit in another folder, “fix”, 10:30.',
+      '1 file changed after this commit.',
+      'Pushed at 10:30.',
+    ]);
+    // One in the folder of the session holds nothing of those files, and so is not held against them.
+    expect(told('/repo/app', again)).toEqual([
+      'A commit in the folder of the session, 10:30.',
+      undefined,
+      undefined,
+    ]);
   });
 
   it('has its folder beside it at an earlier request too', () => {

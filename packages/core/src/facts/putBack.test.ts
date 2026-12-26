@@ -165,6 +165,23 @@ describe('a file that Git may have put back', () => {
     expect(after(inOne('git commit -am "Longer" && git restore .')).back).toEqual({});
   });
 
+  it('is one also after a commit that cannot hold it', () => {
+    const depot = 'cd ../depot && git commit -am "There"';
+    const other: Told = (b) => b.command('g', depot, '[main 1a2b3c4] There\n', { exitCode: 0 });
+    const revert: Told = (b) =>
+      b.command('g', 'git revert --no-edit HEAD', '[main 1a2b3c4] Revert "a"\n', { exitCode: 0 });
+    for (const commit of [other, revert])
+      expect(after(commit, 'git checkout -- .').back).toEqual({
+        'src/label.mjs': 'c2',
+        'src/other.mjs': 'c2',
+      });
+  });
+
+  it('is none after a commit of which only the end is not known', () => {
+    const quiet = 'git commit -qam "Longer"; git status --short';
+    expect(after(quiet, 'git checkout -- .').back).toEqual({});
+  });
+
   it('stays committed when that commit was amended after the command', () => {
     const git = (id: string, command: string, output: string, exitCode = 0): Told => {
       return (b) => b.command(id, command, output, { exitCode });
