@@ -10,7 +10,7 @@ import type { CanonicalEvent, Hunk } from './events.ts';
  */
 export const PAGE_FORMAT = 1;
 /** Rows that were made by another version count as missing and are made again. */
-export const ROW_VERSION = 6;
+export const ROW_VERSION = 7;
 
 type ExplanationEvent = Extract<CanonicalEvent, { kind: 'salidium.explanation' }>;
 
