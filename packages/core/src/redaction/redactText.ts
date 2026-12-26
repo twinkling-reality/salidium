@@ -874,11 +874,11 @@ function nextKeyValue(
 /**
  * Whether an assignment stands as in a `.env` file or an `export`: at the start of a line, with
  * nothing after the value. A constant in code has spaces around its `=`, or a call or a separator
- * after it.
+ * after it. What a person typed after `!` stands in Claude Code's record between two tags.
  */
 function isEnvLine(text: string, from: number, end: number): boolean {
-  if (!/^(?:$|[\s"'`\\])/.test(text.slice(end, end + 1))) return false;
-  return /(?:^|\n|\\n|["'])[+-]?\s{0,8}(?:export\s{1,4})?$/.test(
+  if (!/^(?:$|[\s"'`\\]|<\/bash-)/.test(text.slice(end, end + 7))) return false;
+  return /(?:^|\n|\\n|["']|^! |<bash-input>)[+-]?\s{0,8}(?:export\s{1,4})?$/.test(
     text.slice(Math.max(0, from - 24), from),
   );
 }

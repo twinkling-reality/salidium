@@ -245,6 +245,14 @@ describe('credentials in structured text', () => {
     );
   });
 
+  it('reads a setting that a person typed after `!`, in the record and in the request', () => {
+    const typed = 'export DB_PASS=mango-river-lamp';
+    const record = JSON.stringify({ content: `<bash-input>${typed}</bash-input>` });
+    expect(redact(record)).toBe('{"content":"<bash-input>export DB_PASS=[SECRET#1]</bash-input>"}');
+    expect(redact(`! ${typed}`)).toBe('! export DB_PASS=[SECRET#1]');
+    expect(redact(`That is it! ${typed}`)).toContain('mango');
+  });
+
   it('gives a repeated secret one placeholder whatever form it is written in', () => {
     const r = createRedactor();
     const nested = JSON.stringify({ content: JSON.stringify({ password: 'hun"ter2x' }) });
