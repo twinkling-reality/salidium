@@ -96,6 +96,23 @@ describe('a file that only its folder makes sensitive', () => {
       [`${HOME}/.config/gcloud`, 'cat route'],
       [`${HOME}/shop/.git`, 'cat config'],
       ['/proc/self', 'cat environ'],
+      [`${HOME}/.aws`, 'rg route < /dev/null'],
+      [`${HOME}/.aws`, 'ls | grep -r route'],
+      [`${HOME}/.aws`, 'grep -R route'],
+      [`${HOME}/.aws`, 'grep --recursive route'],
+      [`${HOME}/.ssh`, 'cat 2026'],
+      [`${HOME}/.ssh`, 'cat -n 1'],
+      [`${HOME}/.aws`, 'cat $(ls | head -n 1)'],
+      [`${HOME}/.aws`, 'cat $(grep -rl route .)'],
+      [`${HOME}/.aws`, 'echo config | xargs cat'],
+      [`${HOME}/.aws`, 'git ls-files | xargs cat'],
+      [`${HOME}/.aws`, 'cat ~/names.txt | xargs cat'],
+      [`${HOME}/.aws`, 'find -type f | sort | xargs grep route'],
+      [`${HOME}/.aws`, 'xargs cat < ../names.txt'],
+      [`${HOME}/.aws`, 'dd if=config'],
+      [`${HOME}/.kube`, 'dd if=config bs=1k'],
+      [`${HOME}/shop/.git`, 'dd if=config'],
+      [`${HOME}/.aws`, 'cat x; echo "$(date)"; cat config; cd /tmp'],
     ])('in %s: %s', (cwd, command) => {
       expect(ran(command, cwd)).not.toContain(VALUE);
     });
@@ -109,7 +126,31 @@ describe('a file that only its folder makes sensitive', () => {
       'git -C ~/.aws diff',
       'git -C ~/.aws show HEAD:config',
       "cd 'C:\\Users\\ada\\.aws' && cat config",
+      "cd ~ && cd 'C:\\Users\\ada\\.aws' && cat config",
       'grep -r . ~/.kube',
+      'cd ~/.aws && echo "$(cat config)"',
+      'cd ~/.aws; x=$(cat config); echo "$x"',
+      '(cd ~/.aws && diff <(cat config) x)',
+      'echo "$(cd ~/.aws && echo "$(cat config)")"',
+      'echo `cd ~/.aws && cat config`',
+      'cd ~/.aws && echo "`date` `cat config`"',
+      'cd ~/.aw* && cat config',
+      'cd ~/.{aws,ssh} && cat config',
+      'cd ~/.[a]ws && cat config',
+      'cd ~/.aws && cd ~/shop && cd - && cat config',
+      'pushd ~/.aws && pushd ~/shop && popd && cat config',
+      'env -C ~/.aws cat config',
+      'env --chdir=/Users/ada/.aws A=1 cat config',
+      'sudo -nD /root/.aws cat config',
+      'sudo --chdir /root/.aws cat config',
+      'docker exec -w /root/.aws web cat config',
+      'docker exec -itw /root/.aws web cat config',
+      "docker compose run --workdir=/root/.aws web sh -c 'cat config'",
+      'env -C ~ env -C .aws cat config',
+      'find ~/shop/.git -name config -exec cat {} +',
+      'cd ~ && find .aws -name config -exec cat {} +',
+      'cd ~/.aws && find . -type f | xargs cat',
+      "ssh web 'cd ~/.aws && cat config'",
     ])('and by one that goes there itself: %s', (command) => {
       expect(ran(command)).not.toContain(VALUE);
     });
@@ -138,9 +179,34 @@ describe('a file that only its folder makes sensitive', () => {
       `node -e 'fs.writeFileSync("config", "${line}")'`,
       `cat <<'E' > config\n${line}\nE\nls -la`,
       `apply_patch <<'E'\n*** Begin Patch\n*** Update File: config\n@@\n-route = none\n+${line}\n*** End Patch\nE`,
+      `printf '%s' "$(echo "${line}")" > config`,
+      `sh -c 'echo "${line}"' > config`,
+      `f() { echo "${line}"; }; f > config`,
+      `cat <(echo "${line}") > config`,
+      `echo "it's here"\necho "${line}" > config`,
     ])('%s', (command) => {
       expect(ran(command, `${HOME}/.aws`, `it is ${VALUE}`)).not.toContain(VALUE);
       expect(ran(`cd ~/.aws && ${command}`, undefined, `it is ${VALUE}`)).not.toContain(VALUE);
+    });
+
+    it.each([
+      `D=~/.aws; cd "$D"; echo "${line}" > config`,
+      `for d in ~/.aws; do cd "$d"; echo "${line}" > config; done`,
+      `env -C ~/.aws sh -c 'echo "${line}" > config'`,
+      `echo "${line}" | env -C ~/.aws tee config`,
+      `sudo --chdir=/root/.aws sed -i 's/route = .*/${line}/' config`,
+      `docker exec -w /root/.aws web sh -c 'echo "${line}" > config'`,
+    ])('nor by one that goes there itself: %s', (command) => {
+      expect(ran(command, undefined, `it is ${VALUE}`)).not.toContain(VALUE);
+    });
+
+    it.each([
+      [undefined, `env -C ~/.aws ls > config; echo "${line}" > config`],
+      [`${HOME}/.aws`, `docker exec web sh -c 'echo "${line}" > config'`],
+      [`${HOME}/.aws`, `ssh web 'echo "${line}" > config'`],
+      [`${HOME}/.aws`, `echo "${line}" > "$REPO/config"`],
+    ])('and another file keeps what it is given: in %s, %s', (cwd, command) => {
+      expect(ran(command, cwd, 'done')).toContain(line);
     });
 
     it('and what a shell in brackets writes elsewhere stays', () => {
@@ -279,6 +345,20 @@ describe('a folder alone withholds nothing', () => {
     'cd ~/shop\necho "it is"\ncat config',
     "ssh web 'cat config'",
     'which aws; echo done',
+    "find ~/shop -name '*.ts' | xargs grep -n listen",
+    'rg -l listen ~/shop | sort | head -n 5 | xargs cat',
+    'ls ~/shop/*.md | xargs cat',
+    'cat "$REPO/README.md"',
+    'aws s3 ls | cut -d x -f 2',
+    'aws s3api list-buckets | bat -l json',
+    'aws s3 ls | sort -t x -k 2',
+    'aws s3 ls | grep --color=never mango',
+    'docker exec shop cat config',
+    'kubectl exec pod/web -- cat config',
+    'cat ~/shop/x < /dev/null',
+    'git log --oneline main | wc -l',
+    'n=$(ls | wc -l); echo "$n"',
+    'cd ~/shop && cat "$(git rev-parse --show-toplevel)/config"',
   ])('of %s in ~/.aws', (command) => {
     expect(ran(command, `${HOME}/.aws`, said)).toContain(said);
   });

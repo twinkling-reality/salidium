@@ -510,8 +510,15 @@ const READER_SYNTAX: Record<string, ReaderSyntax> = {
     file: ['--from-file'],
     value: ['--indent'],
   },
+  head: { value: ['n', 'c', '--lines', '--bytes'] },
+  tail: { value: ['n', 'c', '--lines', '--bytes'] },
+  cut: { value: ['b', 'c', 'd', 'f', '--delimiter', '--fields'] },
+  sort: { value: ['k', 't', '--key', '--field-separator'] },
+  column: { value: ['s'] },
+  bat: { value: ['l', 'r', 'H', 'm', '--language', '--line-range', '--theme', '--style'] },
 };
 READER_SYNTAX.gawk = READER_SYNTAX.awk as ReaderSyntax;
+READER_SYNTAX.batcat = READER_SYNTAX.bat as ReaderSyntax;
 
 /** jq options followed by a name and then a value: the value of the file ones is read. */
 const JQ_NAMED_VALUES: Record<string, 'file' | 'value'> = {
@@ -529,15 +536,26 @@ function optionKind(syntax: ReaderSyntax, name: string): 'pattern' | 'file' | 'v
   return 'flag';
 }
 
+/** What stands behind an option, as in `head -n 20`, `tail -c 5k` and `cut -d : -f 1,3`. */
+const NO_NAME = /^\+?\d[\d.,:-]*[a-z]{0,2}$|^[^\p{L}\p{N}*?.$]+$|^(?:always|never|auto)$/iu;
+
+interface ReaderWords {
+  files: string[];
+  /** The options without a value. */
+  flags: Set<string>;
+  /** The patterns or programs that stand in the command itself. */
+  scripts: string[];
+}
+
 /**
  * The words a reader is given as files: its operands, less a leading pattern or program, plus the
- * values of options that name a file. Pattern and filter values are never read as paths. `flags` are
- * the options without a value.
+ * values of options that name a file. Pattern and filter values are never read as paths.
  */
-function readerWords(executable: string, args: string[]): { files: string[]; flags: Set<string> } {
+function readerWords(executable: string, args: string[]): ReaderWords {
   const syntax = READER_SYNTAX[executable] ?? {};
   const files: string[] = [];
   const flags = new Set<string>();
+  const scripts: string[] = [];
   const operands: string[] = [];
   let scriptGiven = false;
   for (let i = 0; i < args.length; i++) {
@@ -559,12 +577,13 @@ function readerWords(executable: string, args: string[]): { files: string[]; fla
       if (kind === 'flag') {
         flags.add(name);
         // An unknown `--option=value` may name a file; checking it only over-matches.
-        if (eq >= 0) files.push(arg.slice(eq + 1));
+        if (eq >= 0 && !NO_NAME.test(arg.slice(eq + 1))) files.push(arg.slice(eq + 1));
         continue;
       }
       if (kind === 'pattern' || kind === 'file') scriptGiven = true;
       const value = eq >= 0 ? arg.slice(eq + 1) : args[++i];
       if (kind === 'file' && value !== undefined) files.push(value);
+      if (kind === 'pattern') scripts.push(value ?? '');
       continue;
     }
     if (arg.startsWith('-') && arg.length > 1) {
@@ -579,39 +598,65 @@ function readerWords(executable: string, args: string[]): { files: string[]; fla
         if (kind === 'pattern' || kind === 'file') scriptGiven = true;
         const value = k + 1 < arg.length ? arg.slice(k + 1) : args[++i];
         if (kind === 'file' && value !== undefined) files.push(value);
+        if (kind === 'pattern') scripts.push(value ?? '');
         break;
       }
       continue;
     }
-    operands.push(arg);
+    // The number behind an option that the table does not know. `cat` has none that takes one.
+    const isBehind = /^--?\w/.test(args[i - 1] ?? '') && executable !== 'cat';
+    const isScript = syntax.scriptFirst && !scriptGiven && operands.length === 0;
+    if (!isBehind || isScript || !NO_NAME.test(arg)) operands.push(arg);
   }
   if (syntax.verbs?.includes(operands[0] ?? '')) operands.shift();
-  if (syntax.scriptFirst && !scriptGiven) operands.shift();
-  return { files: [...files, ...operands], flags };
+  // `rg --files` is given no pattern.
+  if (syntax.scriptFirst && !scriptGiven && !flags.has('--files')) {
+    // `sed -i .bak 's/a/b/' x` of a Mac, which keeps the file under another name.
+    const isKept = executable === 'sed' && flags.has('i') && operands.length > 2;
+    if (isKept && /^\.\w+$/.test(operands[0] ?? '')) operands.shift();
+    scripts.push(...operands.splice(0, 1));
+  }
+  return { files: [...files, ...operands], flags, scripts };
 }
 
-/** A search that is given no file reads all of the folder. */
-const readsAllOfFolder = (executable: string, flags: ReadonlySet<string>): boolean =>
-  executable === 'rg' ||
-  (/grep$/.test(executable) && ['r', 'R', '--recursive'].some((one) => flags.has(one)));
+const has = (flags: ReadonlySet<string>, ...names: string[]): boolean =>
+  names.some((name) => flags.has(name));
 
-/** The options with which a search says whether, where or how often, and prints no line of a file. */
-const NO_LINES: Record<string, string[]> = {
-  grep: ['q', 'c', 'l', 'L', '--quiet', '--silent', '--count'],
-  rg: ['q', 'c', 'l', '--quiet', '--count', '--count-matches', '--files'],
-};
-for (const each of ['grep', 'rg'])
-  NO_LINES[each]?.push('--files-with-matches', '--files-without-match');
+/** Whether a search that is given no file reads all of the folder. `rg` first asks its input. */
+const readsAllOfFolder = (
+  executable: string,
+  flags: ReadonlySet<string>,
+  isFed: boolean,
+): boolean =>
+  executable === 'rg'
+    ? !isFed
+    : /grep$/.test(executable) && has(flags, 'r', 'R', '--recursive', '--dereference-recursive');
 
-/** Whether a reader prints nothing of its files. `sed -i` writes them, unless its script says more. */
-function printsNoLine(executable: string, args: string[], flags: ReadonlySet<string>): boolean {
-  if (executable === 'sed')
-    return (
-      (flags.has('i') || flags.has('--in-place')) &&
-      !args.some((arg) => /\/dev\/|^-[a-zA-Z]*f|^--(?:file|debug)/.test(arg))
-    );
-  const names = NO_LINES[executable.replace(/^[ef]grep$/, 'grep')];
-  return names?.some((name) => flags.has(name)) ?? false;
+const SED_ADDRESS = String.raw`(?:\d+|\$|\/(?:[^/\\\n]|\\.)*\/I?)`;
+/** A script that only sets lines or takes some out. With `w` and `e` it could print them as well. */
+const ONLY_CHANGES = new RegExp(
+  String.raw`^(?:\s*(?:${SED_ADDRESS}(?:,${SED_ADDRESS})?)?[ \t]*!?[ \t]*(?:s([^\w\s\\])(?:(?!\1)[^\\\n]|\\[^])*\1(?:(?!\1)[^\\\n]|\\[^])*\1[gIip\d]*|d|[aic](?:\\\n)?[^\n]*)[ \t]*(?:[;\n][\s;]*|$))+$`,
+);
+
+/**
+ * Whether a reader prints no line of its files: `sed -i` writes them, and a search can be asked only
+ * whether or how often. With `names` it says in which of them, for whoever opens those.
+ */
+function printsNoLine(
+  executable: string,
+  args: string[],
+  { flags, scripts }: ReaderWords,
+): 'nothing' | 'names' | undefined {
+  if (executable === 'sed') {
+    const isKnown = !args.some((arg) => /^-[a-zA-Z]*f|^--(?:file|debug)/.test(arg));
+    const isInPlace = has(flags, 'i', '--in-place') && isKnown;
+    return isInPlace && scripts.every((one) => ONLY_CHANGES.test(one)) ? 'nothing' : undefined;
+  }
+  const isGrep = /^[ef]?grep$/.test(executable);
+  if (!isGrep && (executable !== 'rg' || flags.has('--json'))) return undefined;
+  if (has(flags, 'q', 'c', '--quiet', '--silent', '--count', '--count-matches')) return 'nothing';
+  const lists = has(flags, 'l', '--files', '--files-with-matches', '--files-without-match');
+  return lists || (isGrep && flags.has('L')) ? 'names' : undefined;
 }
 
 /**
@@ -631,9 +676,12 @@ const COMMAND_PREFIXES: Record<
     operands?: number;
     /** The long options that take no value, to resolve an abbreviated long option uniquely. */
     longFlags?: string[];
+    /** Those of `values` that say in which folder the command runs. */
+    folder?: string[];
   }
 > = {
   sudo: {
+    folder: ['-D', '--chdir'],
     values: [
       '-a',
       '-C',
@@ -684,7 +732,7 @@ const COMMAND_PREFIXES: Record<
   },
   doas: { values: ['-a', '-u', '-C'] },
   // FreeBSD adds `-L user[/class]` and `-P altpath`.
-  env: { values: ['-u', '--unset', '-C', '--chdir', '-L', '-P'] },
+  env: { values: ['-u', '--unset', '-C', '--chdir', '-L', '-P'], folder: ['-C', '--chdir'] },
   command: {},
   builtin: {},
   exec: { values: ['-a'] },
@@ -754,6 +802,10 @@ interface Runner {
   scripts?: string[];
   /** The option that names the program, for which the command's words are the arguments. */
   entry?: string;
+  /** It runs on another machine or in a container, where the folder is another one. */
+  elsewhere?: true;
+  /** The options that say in which folder it runs. */
+  folder?: string[];
 }
 
 const CONTAINER_FLAGS = [
@@ -795,8 +847,21 @@ const CONTAINER_FLAGS = [
   '--version',
 ];
 const inContainer: Record<string, Runner> = {
-  exec: { short: 'euw', flags: CONTAINER_FLAGS, operands: 1 },
-  run: { short: 'acehlmpuvw', flags: CONTAINER_FLAGS, operands: 1, entry: '--entrypoint' },
+  exec: {
+    short: 'euw',
+    flags: CONTAINER_FLAGS,
+    operands: 1,
+    elsewhere: true,
+    folder: ['-w', '--workdir'],
+  },
+  // Most give it the folder of the command, as in `-v "$PWD:/app"`.
+  run: {
+    short: 'acehlmpuvw',
+    flags: CONTAINER_FLAGS,
+    operands: 1,
+    entry: '--entrypoint',
+    folder: ['-w', '--workdir'],
+  },
 };
 const COMPOSE: Runner = { short: 'fp', flags: CONTAINER_FLAGS, verbs: inContainer };
 const DOCKER: Runner = {
@@ -829,14 +894,23 @@ const inPod: Runner = {
   ],
   operands: 1,
   dashes: true,
+  elsewhere: true,
 };
 const KUBECTL: Runner = { ...inPod, verbs: { exec: inPod, run: inPod, debug: inPod } };
 /** All words before `--` are its own, or an option carries the command as a script. */
 const behindDashes: Runner = { operands: Infinity, dashes: true, scripts: ['--command'] };
-const REMOTE_SHELL: Runner = { short: 'BbcDEeFIiJLlmOoPpQRSWw', operands: 1, joined: true };
-const FLY: Runner = {
-  verbs: { ssh: { verbs: { console: { operands: Infinity, scripts: ['-C', '--command'] } } } },
+const REMOTE_SHELL: Runner = {
+  short: 'BbcDEeFIiJLlmOoPpQRSWw',
+  operands: 1,
+  joined: true,
+  elsewhere: true,
 };
+const remoteConsole: Runner = {
+  operands: Infinity,
+  scripts: ['-C', '--command'],
+  elsewhere: true,
+};
+const FLY: Runner = { verbs: { ssh: { verbs: { console: remoteConsole } } } };
 const JS_FLAGS = [
   '--ignore-existing',
   '--no',
@@ -877,8 +951,8 @@ const RUNNERS: Record<string, Runner> = {
   ssh: REMOTE_SHELL,
   autossh: { ...REMOTE_SHELL, short: `${REMOTE_SHELL.short}M` },
   sshpass: { short: 'dfPp' },
-  mosh: { short: 'p', operands: 1, dashes: true },
-  tailscale: { verbs: { ssh: { operands: 1, joined: true } } },
+  mosh: { short: 'p', operands: 1, dashes: true, elsewhere: true },
+  tailscale: { verbs: { ssh: { operands: 1, joined: true, elsewhere: true } } },
   docker: DOCKER,
   podman: DOCKER,
   nerdctl: DOCKER,
@@ -891,13 +965,17 @@ const RUNNERS: Record<string, Runner> = {
   microk8s: { verbs: { kubectl: KUBECTL } },
   gcloud: {
     flags: ['--quiet'],
-    verbs: { compute: { verbs: { ssh: { ...behindDashes, joined: true } } } },
+    verbs: { compute: { verbs: { ssh: { ...behindDashes, joined: true, elsewhere: true } } } },
   },
-  aws: { verbs: { ecs: { verbs: { 'execute-command': behindDashes } } } },
+  aws: { verbs: { ecs: { verbs: { 'execute-command': { ...behindDashes, elsewhere: true } } } } },
   fly: FLY,
   flyctl: FLY,
-  vagrant: { verbs: { ssh: { operands: Infinity, scripts: ['-c', '--command'] } } },
-  heroku: { verbs: { run: { short: 'aers', flags: ['--exit-code', '--no-tty'] } } },
+  vagrant: {
+    verbs: { ssh: { operands: Infinity, scripts: ['-c', '--command'], elsewhere: true } },
+  },
+  heroku: {
+    verbs: { run: { short: 'aers', flags: ['--exit-code', '--no-tty'], elsewhere: true } },
+  },
   multipass: { verbs: { exec: { short: 'd', operands: 1, dashes: true } } },
   limactl: { verbs: { shell: { operands: 1 } } },
   lima: {},
@@ -1025,6 +1103,8 @@ interface ShellSegment {
   inputs: string[];
   /** Its output goes to another command or to a file, so a reader never sees it. */
   taken: 'file' | 'pipe' | undefined;
+  /** The same of the brackets that end behind it, as in `(ls; pwd) | sort`. */
+  isLastOfTaken?: true;
   /** Brackets closed, and then opened, since the segment before it. */
   closed: number;
   opened: number;
@@ -1061,7 +1141,7 @@ function shellSegments(command: string): ShellSegment[] {
       segments.push({ words, inputs, taken, closed, opened });
       closed = 0;
       opened = 0;
-    }
+    } else if (taken && segments.length > 0) (segments.at(-1) as ShellSegment).isLastOfTaken = true;
     words = [];
     inputs = [];
     taken = undefined;
@@ -1153,25 +1233,30 @@ function shellSegments(command: string): ShellSegment[] {
   return segments;
 }
 
+/** A script that a command runs inside it. It is read once, from the folder where it stands. */
+interface InnerScript {
+  text: string;
+  depth: number;
+  isRead: boolean;
+}
+
 /**
  * Pulls out the scripts a command runs inside it: `$(...)`, backticks and process substitution,
- * innermost first. Quoting is ignored, so a quoted one is checked too; that only over-matches.
+ * innermost first. In its place stands `_` with its number in `inner`. Quoting is ignored, so a
+ * quoted one is checked too; that only over-matches.
  */
-function substitutions(command: string): { outer: string; inner: string[] } {
-  const inner: string[] = [];
+function withoutSubstitutions(command: string, inner: InnerScript[], depth: number): string {
   let outer = command;
   for (let round = 0; round < 16; round++) {
     const next = outer.replace(
       /\$\(([^()]*)\)|[<>]\(([^()]*)\)|`([^`]*)`/g,
-      (_match, a?: string, b?: string, c?: string) => {
-        inner.push(a ?? b ?? c ?? '');
-        return ' _ ';
-      },
+      (_match, a?: string, b?: string, c?: string) =>
+        ` _${inner.push({ text: a ?? b ?? c ?? '', depth, isRead: false }) - 1} `,
     );
     if (next === outer) break;
     outer = next;
   }
-  return { outer, inner };
+  return outer;
 }
 
 function executableName(token: string): string {
@@ -1186,21 +1271,35 @@ function executableName(token: string): string {
  * `xargs -0n 1`). An earlier one takes the rest of the cluster instead (`sudo -uroot`), and so
  * does any character that is not an option letter (`-O/dev/stdin`): nothing more is consumed.
  */
-function takesValue(arg: string, values: string[] | undefined, longFlags: string[] = []): boolean {
-  if (!values) return false;
-  if (values.includes(arg)) return true;
+const takesValue = (arg: string, values?: string[], longFlags?: string[]): boolean => {
+  const option = valuedOption(arg, values, longFlags);
+  return option !== undefined && option.attached === undefined;
+};
+
+/** The option of `values` that a word holds, with its value where that stands in the same word. */
+function valuedOption(
+  arg: string,
+  values: string[] = [],
+  longFlags: string[] = [],
+): { name: string; attached?: string } | undefined {
+  if (values.includes(arg)) return { name: arg };
   if (arg.startsWith('--')) {
-    if (arg.includes('=')) return false;
+    const eq = arg.indexOf('=');
+    const given = eq < 0 ? arg : arg.slice(0, eq);
     const matches = [...values, ...longFlags].filter(
-      (o) => o.startsWith('--') && o.startsWith(arg),
+      (one) => one.startsWith('--') && one.startsWith(given),
     );
-    return matches.length === 1 && values.includes(matches[0] ?? '');
+    const name = values.includes(given) ? given : matches.length === 1 ? matches[0] : undefined;
+    if (name === undefined || !values.includes(name)) return undefined;
+    return eq < 0 ? { name } : { name, attached: arg.slice(eq + 1) };
   }
   for (let k = 1; k < arg.length; k++) {
-    if (!OPTION_CHAR.test(arg[k] ?? '')) return false;
-    if (values.includes(`-${arg[k]}`)) return k === arg.length - 1;
+    if (!OPTION_CHAR.test(arg[k] ?? '')) return undefined;
+    const name = `-${arg[k]}`;
+    if (values.includes(name))
+      return k + 1 < arg.length ? { name, attached: arg.slice(k + 1) } : { name };
   }
-  return false;
+  return undefined;
 }
 
 const ENV_VALUE_OPTIONS = ['-u', '--unset', '-C', '--chdir', '-L', '-P', '-S', '--split-string'];
@@ -1228,22 +1327,25 @@ function envCommandIsDump(args: string[], start = 0): boolean {
 function runnerOption(
   runner: Runner,
   arg: string,
-): { kind: 'flag' | 'value' | 'script' | 'entry'; attached?: string } {
+): { kind: 'flag' | 'value' | 'script' | 'entry'; attached?: string; isFolder?: boolean } {
   if (arg.startsWith('--')) {
     const eq = arg.indexOf('=');
     const name = eq < 0 ? arg : arg.slice(0, eq);
     const attached = eq < 0 ? undefined : arg.slice(eq + 1);
     if (runner.scripts?.includes(name)) return { kind: 'script', attached };
     if (name === runner.entry) return { kind: 'entry', attached };
-    return { kind: eq >= 0 || runner.flags?.includes(name) ? 'flag' : 'value' };
+    const isFolder = runner.folder?.includes(name);
+    return { kind: eq >= 0 || runner.flags?.includes(name) ? 'flag' : 'value', attached, isFolder };
   }
   for (let k = 1; k < arg.length; k++) {
     const letter = arg[k] ?? '';
     if (!OPTION_CHAR.test(letter)) break;
     const attached = k + 1 < arg.length ? arg.slice(k + 1) : undefined;
     if (runner.scripts?.includes(`-${letter}`)) return { kind: 'script', attached };
-    if (runner.short?.includes(letter))
-      return { kind: attached === undefined ? 'value' : 'flag', attached };
+    if (runner.short?.includes(letter)) {
+      const isFolder = runner.folder?.includes(`-${letter}`);
+      return { kind: attached === undefined ? 'value' : 'flag', attached, isFolder };
+    }
   }
   return { kind: 'flag' };
 }
@@ -1252,12 +1354,14 @@ const quoted = (word: string) => `'${word.replaceAll("'", "'\\''")}'`;
 
 /**
  * The command that a runner is given, from `start` on: the place of its first word, or a script
- * for a shell. Reads each word once, so a chain of runners stays linear.
+ * for a shell. Reads each word once, so a chain of runners stays linear. The folder in which it runs
+ * goes to `folders`.
  */
 function commandBehind(
   words: string[],
   start: number,
   first: Runner,
+  folders: string[],
 ): { at: number } | { script: string } | undefined {
   let runner = first;
   let operands = runner.operands ?? 0;
@@ -1271,10 +1375,12 @@ function commandBehind(
       break;
     }
     if (word.startsWith('-')) {
-      const { kind, attached } = runnerOption(runner, word);
+      const { kind, attached, isFolder } = runnerOption(runner, word);
+      if (isFolder && kind === 'flag') folders.push(attached ?? '');
       if (kind === 'flag') continue;
       // An option that the table does not know may be a flag, so it takes no option as its value.
       const value = attached ?? (words[i + 1]?.startsWith('-') ? undefined : words[++i]);
+      if (isFolder) folders.push(value ?? '');
       if (kind === 'script') return { script: value ?? '' };
       if (kind === 'entry') entry = value;
       continue;
@@ -1285,6 +1391,7 @@ function commandBehind(
       if (!next) return undefined;
       runner = next;
       operands = next.operands ?? 0;
+      if (next.elsewhere) folders.push('');
       if (named) continue;
     }
     if (operands === 0) break;
@@ -1307,12 +1414,19 @@ interface Invocation {
   viaXargs: boolean;
   /** A script the words carry for a shell to run (`env -S '...'`, `ssh host '...'`). */
   script?: string;
+  /**
+   * The folders to which its programs go first, each from the one before it, as in `env -C ~/x` and
+   * `docker exec -w /app web`. An empty one stands for another machine, where nobody knows it.
+   */
+  folders?: string[];
 }
 
 /** The command a segment runs, past assignments, keywords and prefixes such as `sudo`. */
 export function invocation(words: string[]): Invocation | undefined {
   let i = 0;
   let viaXargs = false;
+  const gone: string[] = [];
+  const folders = () => (gone.length > 0 ? { folders: gone } : {});
   for (;;) {
     while (
       i < words.length &&
@@ -1323,10 +1437,13 @@ export function invocation(words: string[]): Invocation | undefined {
     if (word === undefined) return undefined;
     const executable = executableName(word);
     const runner = Object.hasOwn(RUNNERS, executable) ? RUNNERS[executable] : undefined;
-    const behind = runner && commandBehind(words, i + 1, runner);
+    if (runner?.elsewhere) gone.push('');
+    const behind = runner && commandBehind(words, i + 1, runner, gone);
     if (behind) {
-      if ('script' in behind)
-        return { executable, args: words.slice(i + 1), viaXargs, script: behind.script };
+      if ('script' in behind) {
+        const { script } = behind;
+        return { executable, args: words.slice(i + 1), viaXargs, script, ...folders() };
+      }
       i = behind.at;
       continue;
     }
@@ -1334,7 +1451,7 @@ export function invocation(words: string[]): Invocation | undefined {
     // The arguments are copied only once, for the command finally run, so a long prefix chain
     // stays linear.
     if (!prefix || (executable === 'env' && envCommandIsDump(words, i + 1)))
-      return { executable, args: words.slice(i + 1), viaXargs };
+      return { executable, args: words.slice(i + 1), viaXargs, ...folders() };
     if (executable === 'xargs') viaXargs = true;
     i++;
     let operands = prefix.operands ?? 0;
@@ -1347,6 +1464,7 @@ export function invocation(words: string[]): Invocation | undefined {
           args: [],
           viaXargs,
           script: [inline, ...words.slice(i + 1)].join(' '),
+          ...folders(),
         };
       }
       if (arg === '--') {
@@ -1355,7 +1473,9 @@ export function invocation(words: string[]): Invocation | undefined {
       }
       // After `env`, a bare `-` is an option (`-i`), not a command.
       if (arg.startsWith('-') && (arg !== '-' || executable === 'env')) {
-        i += takesValue(arg, prefix.values, prefix.longFlags) ? 2 : 1;
+        const { name = '', attached } = valuedOption(arg, prefix.values, prefix.longFlags) ?? {};
+        if (prefix.folder?.includes(name)) gone.push(attached ?? words[i + 1] ?? '');
+        i += name && attached === undefined ? 2 : 1;
         continue;
       }
       if (executable === 'env' && ASSIGNMENT.test(arg)) {
@@ -1694,8 +1814,9 @@ export function goInto(folder: string): void {
   hereTells = tellsOfFiles(folder);
 }
 
-/** Whether a file can be a sensitive one because it stands in this folder. */
+/** Whether a file can be a sensitive one because it stands in this folder, or in one like `~/.a*`. */
 export const tellsOfFiles = (folder: string): boolean =>
+  /[*?[]|\{[^}]*,/.test(folder) ||
   folder.split(/[\\/]/).some((part) => TELLING_FOLDERS.has(part.toLowerCase()));
 
 /**
@@ -1722,15 +1843,18 @@ export function goAfter(line: string): void {
 /** What stands at its own place, as `/x`, `~/x` and `$HOME/x`. An option and `-` name no file. */
 const OF_NO_FOLDER =
   /^(?:$|[/\\~-]|\$\{?(?:HOME|USERPROFILE|TMPDIR|TEMP|TMP)\b|[a-z]:|file:|[a-z][\w+.-]*:\/\/)/i;
-/** What stands behind an option, as in `head -n 20`, `tail -c 5k` and `cut -d : -f 1,3`. */
-const NO_NAME = /^\+?\d[\d.,:-]*[a-z]{0,2}$|^[^\p{L}\p{N}*?.$]+$/iu;
+/** A setting of the shell, in capitals, holds a whole path: `$REPO/README.md`. */
+const OF_A_SETTING = /^\$\{?[A-Z][A-Z0-9_]*\}?\//;
 const WORKING_FOLDER = /\$\{PWD\}|\$PWD\b|\$\(pwd\)|`pwd`/g;
+
+export const hasOwnPlace = (path: string): boolean =>
+  OF_NO_FOLDER.test(path) || OF_A_SETTING.test(path);
 
 /** The whole path of a file that is named from the folder where the command runs, if that says more. */
 export function wholeName(name: string): string | undefined {
   if (!hereTells) return undefined;
   const path = name.replace(WORKING_FOLDER, '.');
-  if (OF_NO_FOLDER.test(path) || NO_NAME.test(path)) return undefined;
+  if (hasOwnPlace(path)) return undefined;
   return withoutReturns(`${here}/${path}`);
 }
 
@@ -1821,12 +1945,19 @@ function gitPrintsLines(subcommand: string, args: string[]): boolean {
  */
 const EXAMPLE_IN_DIFF = /(^|[\\/])\.env\.(?:example|sample|template)$/i;
 
+/** Options of git that say of files what they are called. */
+const NAMES_FILES = /^--(?:raw|name-only|name-status|(?:num)?stat(?:=.*)?)$/;
+
 /**
- * Whether git prints a sensitive file: `git show HEAD:.env`, `git cat-file -p :.env`, a path
+ * What git prints of a sensitive file: `git show HEAD:.env`, `git cat-file -p :.env`, a path
  * after `--`, `git log -L1,9:.env`, or a `git grep -f` pattern file. Pattern and revision options
- * (`-S`, `--grep`, `--author`) and `git grep`'s own pattern are never read as paths.
+ * (`-S`, `--grep`, `--author`) and `git grep`'s own pattern are never read as paths. `isAsked`: the
+ * command names one elsewhere, so what shows the changes of any file can show it.
  */
-function gitShowsSensitive(args: string[]): boolean {
+function gitShowsSensitive(
+  args: string[],
+  isAsked: boolean,
+): 'lines' | 'names' | 'nothing' | undefined {
   let i = 0;
   let folder = here;
   while (i < args.length && (args[i] ?? '').startsWith('-')) {
@@ -1834,10 +1965,12 @@ function gitShowsSensitive(args: string[]): boolean {
     i += GIT_VALUE_OPTIONS.has(args[i] ?? '') ? 2 : 1;
   }
   const subcommand = args[i] ?? '';
-  if (!GIT_CONTENT_COMMANDS.has(subcommand)) return false;
   const rest = args.slice(i + 1);
+  if (!GIT_CONTENT_COMMANDS.has(subcommand))
+    return isAsked && rest.some((arg) => /^(?:-p|--patch)$/.test(arg)) ? 'lines' : undefined;
   const words = gitFiles(subcommand, rest);
-  const isDiff = GIT_DIFFS.has(subcommand);
+  // A diff that goes on under an older name can come to the `.env` that the example once was.
+  const isDiff = GIT_DIFFS.has(subcommand) && !rest.includes('--follow');
   /** A file at a revision, which `git show` prints whole. */
   const atRevision = words.flatMap((word) => {
     const colon = word.indexOf(':');
@@ -1845,13 +1978,21 @@ function gitShowsSensitive(args: string[]): boolean {
   });
   const isNamed = (name: string) => isSensitiveFileWord(name);
   return inFolder(folder, () => {
-    if (!gitPrintsLines(subcommand, rest)) return subcommand === 'show' && atRevision.some(isNamed);
-    return (
-      atRevision.some(isNamed) ||
+    const isAtRevision = atRevision.some(isNamed);
+    if (!gitPrintsLines(subcommand, rest)) {
+      if (subcommand === 'show' && isAtRevision) return 'lines';
+      if (!isAtRevision && !words.some(isNamed)) return undefined;
+      return rest.some((arg) => NAMES_FILES.test(arg)) ? 'names' : 'nothing';
+    }
+    // Only behind `--` it is sure that a word is a file, and no branch.
+    const isOfFiles = atRevision.length > 0 || (rest.includes('--') && rest.at(-1) !== '--');
+    const isShown =
+      isAtRevision ||
       words.some((name) => isNamed(isDiff ? name.replace(EXAMPLE_IN_DIFF, '$1example') : name)) ||
       // It shows all that changed there, and a search looks through all of it.
-      isSensitiveFileWord('.', namesSensitiveTree)
-    );
+      isSensitiveFileWord('.', namesSensitiveTree) ||
+      (isAsked && !isOfFiles);
+    return isShown ? 'lines' : undefined;
   });
 }
 
@@ -1917,8 +2058,8 @@ function printsVariables(args: string[]): boolean {
 }
 
 /**
- * The words a command passes on that may be file names for an `xargs` later in the pipeline:
- * a reader's files, and any other command's operands. Options and patterns are left out.
+ * The words a command passes on that may be file names for an `xargs` in it: a reader's files, and any
+ * other command's operands. Options and patterns are left out.
  */
 function forwardedNames(segments: ShellSegment[]): string[] {
   const names: string[] = [];
@@ -1930,6 +2071,33 @@ function forwardedNames(segments: ShellSegment[]): string[] {
     else names.push(...call.args.filter((arg) => !arg.startsWith('-')));
   }
   return names;
+}
+
+/** The folders or files that the pipeline before a part names, or all of the folder it runs in. */
+function namesBefore(segments: ShellSegment[], index: number): string[] {
+  const names: string[] = [];
+  let i = index - 1;
+  for (; segments[i]?.taken === 'pipe'; i--) {
+    spend(1);
+    const { executable = '', args = [] } = invocation(segments[i]?.words ?? []) ?? {};
+    const isFirst = segments[i - 1]?.taken !== 'pipe';
+    const end = args.findIndex((arg) => arg.startsWith('-'));
+    const own =
+      executable === 'find'
+        ? args.slice(0, end < 0 ? args.length : end)
+        : executable === 'ls'
+          ? args.filter((arg) => !arg.startsWith('-'))
+          : /^(?:echo|printf)$/.test(executable)
+            ? args
+            : FILE_OUTPUT_COMMANDS.has(executable)
+              ? readerWords(executable, args).files
+              : ['.'];
+    // What only passes on names none itself. `cat list` says nothing of those that stand in it.
+    const isList = !/^(?:find|ls|echo|printf|rg|[ef]?grep)$/.test(executable);
+    if (isFirst || !FILE_OUTPUT_COMMANDS.has(executable)) names.push(...own);
+    if (isFirst && (own.length === 0 || isList)) names.push('.');
+  }
+  return i === index - 1 ? ['.'] : names;
 }
 
 /** A name whose value is a credential, as an option, a setting or a variable names it. */
@@ -2040,25 +2208,39 @@ function printsCredential(executable: string, args: string[]): boolean {
   return true;
 }
 
-/** Whether what a command writes is shown, also when the next ones in the pipe only pass it on. */
-function isShown(segments: ShellSegment[], index: number): boolean {
+/** Who gets what a command writes, also when the next ones in the pipe only pass it on. */
+function goesTo(segments: ShellSegment[], index: number): 'reader' | 'count' | 'other' {
   for (let i = index; ; i++) {
     spend(1);
     const taken = segments[i]?.taken;
-    if (taken !== 'pipe') return taken === undefined;
+    if (taken !== 'pipe') return taken === undefined ? 'reader' : 'other';
     const next = invocation(segments[i + 1]?.words ?? []);
-    if (!next || next.viaXargs) return false;
+    if (!next || next.viaXargs) return 'other';
     const { executable, args } = next;
-    if (!FILE_OUTPUT_COMMANDS.has(executable) && executable !== 'tee' && executable !== 'tr')
-      return false;
     // A search that only says whether, or how often.
-    if (
-      /grep$|^rg$/.test(executable) &&
-      args.some((a) => /^-[a-zA-Z]*[cq]|^--(?:count|quiet)/.test(a))
-    )
-      return false;
+    const isCount =
+      executable === 'wc' ||
+      (/grep$|^rg$/.test(executable) &&
+        args.some((a) => /^-[a-zA-Z]*[cq]|^--(?:count|quiet)/.test(a)));
+    if (isCount) return 'count';
+    if (!FILE_OUTPUT_COMMANDS.has(executable) && executable !== 'tee' && executable !== 'tr')
+      return 'other';
   }
 }
+
+/** The word that ends a loop, a condition or a group. */
+const ENDS_A_GROUP = /^(?:\}|done|fi|esac)$/;
+/** A function prints where it is called, and no one looks for that here. */
+const HAS_FUNCTIONS = /\(\s*\)\s*\{|\bfunction\s/;
+
+/** Behind which part of a command nothing more that it prints goes to another one as a group. */
+const endOfGroups = (command: string, segments: ShellSegment[]): number =>
+  HAS_FUNCTIONS.test(command)
+    ? segments.length
+    : segments.findLastIndex(
+        ({ words, taken, isLastOfTaken }) =>
+          isLastOfTaken || (taken !== undefined && ENDS_A_GROUP.test(words[0] ?? '')),
+      );
 
 /** Where a shell is, as far as the command says, with where it was before. */
 export interface Place {
@@ -2145,49 +2327,116 @@ export const inFolderOf = <T>(
     inFolder(input?.kind === 'command' && input.cwd ? folderGiven(input.cwd) : undefined, read),
   );
 
-/** Those that run a script on another machine or in a container, where the folder is another one. */
-const RUNS_ELSEWHERE = /ssh$|^(?:tailscale|gcloud|aws|fly|flyctl|vagrant|docker|podman|nerdctl)$/;
+/** Where a program is that goes to these folders first, each from the one before it. */
+export const folderBehind = (folders: readonly string[]): string =>
+  folders.reduce((from, to) => to && inFolder(from, () => folderGiven(to)), here);
 
-const dumps = (command: string, depth: number): boolean =>
-  inFolder(undefined, () => dumpsFromHere(command, depth));
+/** Programs that print nothing of a file that they are given, or no line of it. */
+const OPENS_NOTHING =
+  /^(?:touch|rm|chmod|chown|test|\[\[?|ls|mkdir|echo|printf|stat|file|du|wc|basename|dirname|realpath|readlink|tee|git)$/;
+const COPIES = /^(?:mv|cp|ln|install)$/;
+/** What stands around a name in a text or a script. */
+const AROUND_A_NAME = /[\s'"`()<>|;&,=]+/;
 
-function dumpsFromHere(command: string, depth: number): boolean {
+/**
+ * Whether a part of a command can print lines of a sensitive file that another part names. A program
+ * that is not known can, once it is given the name.
+ */
+function canPrintIt(words: readonly string[], call: Invocation | undefined): boolean {
+  const { executable = '', args = [] } = call ?? {};
+  if (OPENS_NOTHING.test(executable)) return false;
+  const isNamed = (text: string) =>
+    text.split(AROUND_A_NAME).some((name) => name !== '' && isSensitiveFileWord(name));
+  if (COPIES.test(executable) && isNamed(args.at(-1) ?? '')) return false;
+  return words.some(isNamed);
+}
+
+/** As above for a search, which can come to it without the name. `rg` leaves out `.env` by itself. */
+const comesToIt = (executable: string, { files, flags }: ReaderWords): boolean =>
+  readsAllOfFolder(executable, flags, false) &&
+  (executable !== 'rg' || has(flags, 'u', '--hidden', '--unrestricted')) &&
+  (files.length === 0 || files.some((one) => /^\.{1,2}\/?$/.test(one)));
+
+/** The script that a shell is given in its words, and what else stands there. */
+function scriptOf(call: Invocation): { text: string; others: string[] } | undefined {
+  const { executable, args, script } = call;
+  if (script !== undefined) return { text: script, others: [] };
+  if (executable === 'eval') return { text: args.join(' '), others: [] };
+  const flag = SHELLS.has(executable) ? args.findIndex((a) => /^-[a-z]*c[a-z]*$/i.test(a)) : -1;
+  return flag < 0 ? undefined : { text: args[flag + 1] ?? '', others: args.slice(flag + 2) };
+}
+
+/** What is known of a command while its parts are read, also of the scripts in it. */
+interface Reading {
+  /** The scripts in `$(...)`, by the number that stands in their place. */
+  inner: InnerScript[];
+  /** One part names a sensitive file and prints nothing of it, as `grep -q KEY .env`. */
+  isAsked: boolean;
+  /** Such a part was found when it was read before. Now any other one counts that can print it. */
+  isStrict: boolean;
+}
+
+/** `isTaken`: another command gets what this one prints. */
+const dumps = (command: string, reading: Reading, depth: number, isTaken = false): boolean =>
+  inFolder(undefined, () => dumpsFromHere(command, reading, depth, isTaken));
+
+function dumpsFromHere(
+  command: string,
+  reading: Reading,
+  depth: number,
+  isTaken: boolean,
+): boolean {
   spend(command.length);
   if (depth > MAX_NESTED_SCRIPTS) return true;
-  const { outer, inner } = substitutions(command.replace(WORKING_FOLDER, '.'));
-  const isInner = () => inner.some((script) => dumps(script, depth + 1));
-  if (isInner()) return true;
-  let innerReadFrom = here;
+  const { inner } = reading;
+  const first = inner.length;
+  const outer = withoutSubstitutions(command.replace(WORKING_FOLDER, '.'), inner, depth + 1);
+  const readInner = (one: InnerScript | undefined): boolean => {
+    if (!one || one.isRead) return false;
+    one.isRead = true;
+    return dumps(one.text, reading, one.depth, true);
+  };
+  const readInnerOf = (text: string): boolean =>
+    text.includes('_') &&
+    [...text.matchAll(/(?<!\S)_(\d+)(?!\S)/g)].some(([, n]) => readInner(inner[Number(n)]));
   // A backquote in quotes begins no script, so what looks like one is read where it stands as well.
   const segments = shellSegments(outer);
   const again = segments.length;
-  if (inner.length > 0) for (const one of shellSegments(command)) segments.push(one);
-  // What an `xargs` reader may be fed, worked out once per folder that tells rather than per segment.
-  const fed = new Map<string, boolean>();
+  const last = endOfGroups(outer, segments);
+  if (inner.length > first) for (const one of shellSegments(command)) segments.push(one);
+  // What an `xargs` reader may be fed, worked out once per command rather than per segment.
+  let isFedOne: boolean | undefined;
   for (const { index, segment, call } of inTurn(segments, again)) {
-    if (hereTells && here !== innerReadFrom) {
-      innerReadFrom = here;
-      if (isInner()) return true;
-    }
+    const { words, inputs, taken } = segment;
+    if (inner.length > 0 && (words.some(readInnerOf) || inputs.some(readInnerOf))) return true;
     // Whatever reads a sensitive file on standard input can print it: `< .env cat`, `done < .env`.
-    if (segment.inputs.some((name) => isSensitiveFileWord(name))) return true;
-    if (!call) continue;
-    const { executable, args } = call;
-    const { script } = call;
-    if (script !== undefined) {
-      const from = RUNS_ELSEWHERE.test(executable) ? '' : undefined;
-      if (inFolder(from, () => dumps(script, depth + 1))) return true;
+    if (inputs.some((name) => isSensitiveFileWord(name))) return true;
+    if (!call) {
+      if (reading.isStrict && canPrintIt(words, call)) return true;
+      continue;
     }
+    if (call.folders) goInto(folderBehind(call.folders));
+    const { executable, args, viaXargs } = call;
     if (ENV_OUTPUT_COMMANDS.has(executable)) return true;
-    if (printsCredential(executable, args) && isShown(segments, index)) return true;
+    const to = () => goesTo(segments, index);
+    if (printsCredential(executable, args) && to() === 'reader') return true;
     if (BARE_ENV_OUTPUT_COMMANDS.has(executable) && printsVariables(args)) return true;
     if (executable === 'env' && envCommandIsDump(args)) return true;
-    if (SHELLS.has(executable)) {
-      const flag = args.findIndex((a) => /^-[a-z]*c[a-z]*$/i.test(a));
-      if (flag >= 0 && dumps(args[flag + 1] ?? '', depth + 1)) return true;
+    const isInTaken = isTaken || index < last;
+    const script = scriptOf(call);
+    if (script) {
+      if (dumps(script.text, reading, depth + 1, isInTaken || taken !== undefined)) return true;
+      if (reading.isStrict && canPrintIt(script.others, call)) return true;
+      continue;
     }
-    if (executable === 'eval' && dumps(args.join(' '), depth + 1)) return true;
-    if (executable === 'git' && gitShowsSensitive(args)) return true;
+    /** Whether the names that this part prints go to a command that can open the files. */
+    const isHandedOn = () => to() === 'other' || (to() === 'reader' && isInTaken);
+    if (executable === 'git') {
+      const told = gitShowsSensitive(args, reading.isStrict);
+      if (told === 'lines' || (told === 'names' && isHandedOn())) return true;
+      reading.isAsked ||= told !== undefined;
+      continue;
+    }
     if (executable === 'find') {
       const exec = args.findIndex((a) => /^-(?:exec|execdir|ok|okdir)$/.test(a));
       const run = exec >= 0 ? invocation(args.slice(exec + 1)) : undefined;
@@ -2199,20 +2448,31 @@ function dumpsFromHere(command: string, depth: number): boolean {
       )
         return true;
     }
-    if (!FILE_OUTPUT_COMMANDS.has(executable)) continue;
-    const { files, flags } = readerWords(executable, args);
-    if (printsNoLine(executable, args, flags)) continue;
-    const isFed = segments[index - 1]?.taken === 'pipe' || segment.inputs.length > 0;
-    const isAll = files.length === 0 && !isFed && readsAllOfFolder(executable, flags);
-    if (anyNamesSensitive(isAll ? ['.'] : files)) return true;
-    // `xargs` takes file names from its input, so a name earlier in the pipeline may be one.
-    if (call.viaXargs) {
-      const from = hereTells ? here : '';
-      const isSensitive = fed.get(from) ?? anyNamesSensitive(['.', ...forwardedNames(segments)]);
-      fed.set(from, isSensitive);
-      if (isSensitive) return true;
+    if (!FILE_OUTPUT_COMMANDS.has(executable)) {
+      if (reading.isStrict && canPrintIt(words, call)) return true;
+      continue;
     }
+    const given = readerWords(executable, args);
+    const before = segments[index - 1];
+    const isFed =
+      before?.taken === 'pipe' ||
+      !!before?.isLastOfTaken ||
+      inputs.some((one) => one !== '/dev/null');
+    const isAll = given.files.length === 0 && readsAllOfFolder(executable, given.flags, isFed);
+    let isNamed = anyNamesSensitive(isAll ? ['.'] : given.files);
+    // `xargs` takes file names from its input, so a name earlier in the pipeline may be one.
+    if (viaXargs && !isNamed) {
+      isFedOne ??= inFolder('', () => anyNamesSensitive(forwardedNames(segments)));
+      isNamed = isFedOne || (hereTells && anyNamesSensitive(namesBefore(segments, index)));
+    }
+    if (!isNamed && reading.isStrict && comesToIt(executable, given)) return true;
+    if (!isNamed) continue;
+    const quiet = printsNoLine(executable, args, given);
+    if (!quiet || (quiet === 'names' && isHandedOn())) return true;
+    reading.isAsked = true;
   }
+  // Those that stand in no word, as in a comment or behind `>`.
+  for (let i = first; i < inner.length; i++) if (readInner(inner[i])) return true;
   return false;
 }
 
@@ -2221,7 +2481,7 @@ const SAYS_NOTHING =
   /^(?:cd|mkdir|touch|cp|mv|rm|ln|chmod|chown|export|set|unset|source|\.|true|:|sleep|test|\[|if|then|fi)$/;
 
 /** Files that hold a setting on each line, so that what is secret in them can be told line by line. */
-const HOLDS_SETTINGS = /(?:^|\/)(?:\.env[\w.-]*|[\w.-]+\.env|\.npmrc|credentials)$/i;
+export const HOLDS_SETTINGS = /(?:^|\/)(?:\.env[\w.-]*|[\w.-]+\.env|\.npmrc|credentials)$/i;
 
 /**
  * Whether a `tee` prints what it writes into a sensitive file: `alone`, or among the output of other
@@ -2297,15 +2557,22 @@ const IS_CALLED = /\b(?:set|export|declare|typeset)(?=\()/g;
 
 function printsCredentials(given: string): boolean {
   const command = given.replace(IS_CALLED, 'called');
-  if (dumps(command, 0) || teesSensitive(command) === 'alone') return true;
+  const reading: Reading = { inner: [], isAsked: false, isStrict: false };
+  if (dumpsAtAll(command, reading) || teesSensitive(command) === 'alone') return true;
+  return reading.isAsked && dumpsAtAll(command, { inner: [], isAsked: false, isStrict: true });
+}
+
+function dumpsAtAll(command: string, reading: Reading): boolean {
+  if (dumps(command, reading, 0)) return true;
   // A quote in a text that is only written, or in a comment, would hide all that comes after it. So
   // each line is read alone as well. One that leaves a quote open may end a text that began before
   // it, so what stands behind its first quote is read too; in `rg "env"` that is only a word.
   if (!/['"]/.test(command)) return false;
   return inFolder(undefined, () =>
     command.split(/[\n\r]+/).some((line) => {
-      if (dumps(line, 0)) return true;
-      if (leavesQuoteOpen(line) && dumps(line.slice(line.search(/['"]/) + 1), 0)) return true;
+      if (dumps(line, reading, 0)) return true;
+      if (leavesQuoteOpen(line) && dumps(line.slice(line.search(/['"]/) + 1), reading, 0))
+        return true;
       goAfter(line);
       return false;
     }),

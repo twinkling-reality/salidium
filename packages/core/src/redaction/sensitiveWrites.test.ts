@@ -405,11 +405,39 @@ describe('the name of a setting whose value goes', () => {
     expect(marked(withoutSensitiveWrites(command))).toBe(kept);
   });
 
-  it('stays only of the first hundred in a file of thousands', () => {
-    const lines = Array.from({ length: 5_000 }, (_, n) => `KEY_${n}=mango`).join('\n');
-    const kept = marked(`cat > .env <<'E'\n${lines}\nE`);
-    expect(kept).toContain('KEY_99=[-]\nE');
-    expect(kept).not.toContain('mango');
+  it('stays only where the command stays short enough to be kept whole', () => {
+    const written = (count: number) => {
+      const lines = Array.from({ length: count }, (_, n) => `KEY_${n}=mango`).join('\n');
+      return `cat > .env <<'E'\n${lines}\nE\nnpm test`;
+    };
+    expect(marked(written(3))).toContain('KEY_2=[-]\nE');
+    // The state of a session keeps the first 1,200 letters, and the check stands behind them.
+    for (const count of [14, 20, 5_000]) {
+      const kept = withoutSensitiveWrites(written(count));
+      expect(kept.length).toBeLessThan(1_200);
+      expect(kept).toMatch(/\nE\nnpm test$/);
+      expect(kept).not.toContain('mango');
+    }
+  });
+
+  it.each([
+    "printf 'MANGO=heron9' > ~/.aws/pw",
+    "echo 'MANGO=heron9' | tee ~/.ssh/pass",
+    "printf '%s\\n' 'MANGO=heron9' > ~/.gnupg/pass",
+    'echo "MANGO=$(cat x)" > ~/.ssh/pass',
+    'P=\'MANGO=heron9\'; echo "DB_PASSWORD=$P" > .env',
+    "jq --arg v 'MANGO=heron9' '.a = $v' a.json > .env",
+    'cat >> .env <<E\nKEY="line one\nMANGO=heron9\n"\nE',
+    'echo "KEY=\\"line one\nMANGO=heron9\\"" > .env',
+    "cat > .env <<E\nPORT=1\nE\nprintf 'MANGO=heron9' > ~/.ssh/pass",
+    "cd ~/.aws && printf 'MANGO=heron9' > pw; echo PORT=1 > ~/shop/.env",
+  ])('goes where it can be a part of a secret: %s', (command) => {
+    expect(withoutSensitiveWrites(command)).not.toMatch(/MANGO|heron/);
+  });
+
+  it('is told apart from what a command only reads', () => {
+    expect(withoutSensitiveWrites('dd if=.env bs=1k')).toBe('dd if=.env bs=1k');
+    expect(withoutSensitiveWrites('dd of=.env <<E\nmango\nE')).not.toContain('mango');
   });
 
   it.each([

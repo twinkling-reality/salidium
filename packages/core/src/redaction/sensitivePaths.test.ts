@@ -1230,6 +1230,17 @@ describe('a command that reads a sensitive file and prints nothing of it', () =>
     'git diff --name-only -- .env',
     'git diff --stat HEAD~1 .env',
     'git show --name-status HEAD -- .env',
+    "sed -i .bak 's/^PORT=.*/PORT=4100/;/^OLD=/d' .env && npm test",
+    "sed -i '/^A=/,$ s|a/b|c\\|d|gi; $a B=1' .env",
+    'grep -l KEY .env .env.local | sort | head -n 5',
+    'git diff --stat .env | tail -n 1',
+    'n=$(grep -rl KEY .env* | wc -l); echo "$n"',
+    'test -f .env && grep -q KEY .env || echo "KEY is missing in .env" >&2',
+    'cp .env.example .env && sed -i s/a/b/ .env && npm test',
+    'grep -q KEY .env || echo "KEY=1" >> .env; git add .env.example && git status',
+    "bash -c 'grep -q KEY .env && echo set'",
+    'grep -q KEY .env && git diff -- src && git show HEAD:src/a.ts',
+    'grep -q KEY .env && grep -rn port src && rg port',
     "cat > a.js <<'E'\nclass A {\n  set(name, n) {\n    this.n = n;\n  }\n}\nE\nnpm test",
     'python3 -c "\nseen = 1\nset(seen)\n"',
   ])('is no reason to withhold the output: %s', (command) => {
@@ -1255,8 +1266,71 @@ describe('a command that reads a sensitive file and prints nothing of it', () =>
     'git log --cc -- .env',
     "cat > a.js <<'E'\nset(name, n) {\nE\nset",
     "echo 'a' && (set)",
+    "sed -i 's/^A=.*/&/w out.txt' .env && cat out.txt",
+    "sed -i -e 's/a/b/' -e 'w out.txt' .env",
+    "sed -i '1e cat .env' .env",
+    "sed -i --debug 's/a/b/' .env",
+    'sed -i --file=change.sed .env',
+    'rg -l --json KEY .env',
+    'rg -c --json KEY .env',
+    'grep -R KEY ~/.aws',
+    'grep --recursive KEY ~/.aws',
   ])('and one that prints a line of it is: %s', (command) => {
     expect(isCredentialDumpCommand(command)).toBe(true);
+  });
+
+  describe('and one that hands its name on to what opens it', () => {
+    it.each([
+      'cat $(grep -l KEY .env .env.local)',
+      'head -5 `rg -l KEY .env*`',
+      'for f in $(grep -l KEY .env*); do cat "$f"; done',
+      'grep -l KEY .env* | while read f; do cat "$f"; done',
+      'f=$(grep -L KEY .env .env.local); cat "$f"',
+      'grep -l KEY .env* | head -1 | xargs -I{} sh -c "cat {}"',
+      'grep -lZ KEY .env* | parallel -0 cat',
+      'grep -l KEY .env > list; cat $(cat list)',
+      '(grep -l KEY .env) | xargs cat',
+      '{ date; grep -l KEY .env; } | xargs perl -ne print',
+      'for d in a b; do rg -l KEY $d/.env; done | xargs sh show.sh',
+      'bash -c "grep -l KEY .env" | xargs perl -ne print',
+      'list() { grep -l KEY .env; }; list | xargs perl -ne print',
+      'rg --files .env.local | xargs perl -ne print',
+      'cat $(git diff --name-only -- .env)',
+      'git diff --name-status .env | cut -f 2 | while read f; do node show.js "$f"; done',
+      'cat $(git log --format= --name-only -1 -- .env)',
+      'less $(git show --stat HEAD -- .env)',
+    ])('is none that prints nothing: %s', (command) => {
+      expect(isCredentialDumpCommand(command)).toBe(true);
+    });
+  });
+
+  describe('and where another part can print of the same file', () => {
+    it.each([
+      'grep -q KEY .env && source .env && echo "$ROUTE"',
+      'grep -c . .env; set -a; . ./.env; node -e "console.log(process.env.ROUTE)"',
+      'grep -q KEY .env && python3 -c "print(open(\'.env\').read())"',
+      "node -p \"require('fs').readFileSync('.env', 'utf8')\"; grep -c KEY .env",
+      "sed -i 's/a/b/' .env && node show.js .env",
+      "sed -i 's/a/b/' .env && cp .env shown.txt && head shown.txt",
+      "sed -i 's/a/b/' .env && git diff",
+      "sed -i 's/a/b/' .env && git diff HEAD~1",
+      "sed -i 's/a/b/' .env && git show",
+      "sed -i 's/a/b/' .env && git add -p",
+      "sed -i 's/a/b/' .env && git diff --",
+      'git log --oneline -- .env && git show',
+      'grep -q KEY .env && grep -rn KEY .',
+      'grep -q KEY .env && rg --hidden KEY',
+      'F=.env && grep -q KEY .env && cat $F',
+      'for f in .env .env.local; do grep -q KEY .env && cat $f; done',
+      "bash -c 'grep -q KEY .env' && git diff",
+      "grep -q KEY .env && bash -c 'git diff'",
+      'grep -q KEY .env && bash -c \'cat "$1"\' _ .env',
+      "echo it's\ngrep -q KEY .env\ngit diff",
+      'echo .env | xargs grep -q KEY && git diff',
+      'if [ -n "$(grep -c KEY .env)" ]; then git diff; fi',
+    ])('it is none either: %s', (command) => {
+      expect(isCredentialDumpCommand(command)).toBe(true);
+    });
   });
 });
 
@@ -1277,6 +1351,8 @@ describe('the example of a .env in what git shows', () => {
     'git diff .env.production',
     'git diff ~/.aws/.env.example',
     'git show HEAD:.env.example',
+    // The example can have been the `.env` itself before.
+    'git log --follow -p -- .env.example',
     'cat .env.example',
   ])('and no other file does: %s', (command) => {
     expect(isCredentialDumpCommand(command)).toBe(true);
