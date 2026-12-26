@@ -1,11 +1,24 @@
 import type { StoredEventOf } from '@salidium/protocol';
 import { wholePath } from '../shell/nativePath.ts';
+import { ownEntry } from './keyedRecord.ts';
 import type { RunState } from './runState.ts';
 
 /*
  * An event stays in the store as it was written. What version 0.9.0 and those before it stored of a
  * Codex session, and what says something else than Codex meant, is put right here when it is read.
  */
+
+/**
+ * Version 0.9.0 did not read the start of a helper in the newest form, and stored its end under its
+ * path (`/root/label`). The start names its thread, and all of its ends are told again under that.
+ */
+export function forgetPathOfHelper(
+  state: RunState,
+  { source, subagentId, description: path }: StoredEventOf<'subagent.started'>,
+): void {
+  if (source.provider !== 'codex' || !path || path === subagentId) return;
+  if (ownEntry(state.subagents, path)?.toolCalls === 0) delete state.subagents[path];
+}
 
 export function asCodexMeant(
   e: StoredEventOf<'tool.completed'>,

@@ -42,7 +42,7 @@ import { ownEntry, setEntry } from './keyedRecord.ts';
 import { applyReviewRulesAfterEvent } from './reviewRules.ts';
 import type { Activity, Asked, Claim, PlanList, RunState, Turn } from './runState.ts';
 import { judgeTurnsAgain } from './settledTurns.ts';
-import { asCodexMeant } from './storedByOlder.ts';
+import { asCodexMeant, forgetPathOfHelper } from './storedByOlder.ts';
 import {
   closeSubagents,
   onSubagentCalled,
@@ -145,6 +145,7 @@ export function applyEvent(state: RunState, event: StoredEvent): SemanticChange[
       onToolFailed(state, event, log);
       break;
     case 'subagent.started':
+      forgetPathOfHelper(state, event);
       onSubagentStarted(state, event, log);
       break;
     case 'subagent.ended':
