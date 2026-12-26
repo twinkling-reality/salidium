@@ -90,6 +90,8 @@ interface Stage {
   outputs: string[];
   /** Commands whose text it reads, as in `done < <(printf a)`. */
   inputs: Word[];
+  /** The files it reads, as in `cat < draft`. */
+  reads: string[];
   /** The name of a list whose words these are, as in `FILES=(a b)`. */
   list?: string;
   /** They stand behind those that the list has, as in `FILES+=(a b)`. */
@@ -315,6 +317,7 @@ function read(command: string): Reading {
     given: [],
     outputs: [],
     inputs: [],
+    reads: [],
     line,
     within,
   });
@@ -436,6 +439,7 @@ function read(command: string): Reading {
       if (expects === 'given') stage.given.push({ from: word.from, to: word.to, word });
       else if (expects === 'output') stage.outputs.push(word.text);
       else if (expects === 'input' && word.runs.length > 0) stage.inputs.push(word);
+      else if (expects === 'input') stage.reads.push(word.text);
       else if (expects === undefined) {
         stage.words.push(word);
         if (word.text === '{' && stage.words.length === 3 && stage.words[0]?.text === 'function') {
@@ -491,7 +495,10 @@ const FILE_WRITERS = new Set([
 const OF_FILES_ONLY = /^(?:tee|patch|install|cp|mv|rm|ln|cat|head|tail|touch|mkdir|cd|ls)$/;
 /** Programs whose words say what they print. */
 const PRINTS_ITS_TEXT = /^(?:jq|g?awk|(?:ba|z|da|k)?sh|python[\d.]*|node|ruby|perl|php)$/;
-const COPIES = new Set(['mv', 'cp', 'install', 'scp', 'rsync']);
+const COPIES = new Set(['mv', 'cp', 'ln', 'install', 'scp', 'rsync']);
+/** The same in a script: `os.replace("draft", ".env")` and `Path("draft").rename(".env")`. */
+const COPIES_IN_SCRIPT =
+  /\b(?:(?:replace|rename|move|copy\w*|(?:sym)?link)(?:Sync)?\(|Path\()\s*["']([^"'\n]{1,300})["'](?:\s*,|\)\.(?:replace|rename)\()\s*["']([^"'\n]{1,300})["']/g;
 
 interface Call {
   executable: string;
@@ -624,6 +631,27 @@ interface Move {
   turn: Turn;
   sensitive: boolean;
   isLast: boolean;
+  /** The files it goes into, which can be drafts themselves. */
+  into: readonly string[];
+}
+
+/** A path without the parts that lead nowhere, as `./draft` and `out//draft`. */
+const plainPath = (path: string): string =>
+  path.replace(/\/(?:\.?\/)+/g, '/').replace(/^(?:\.\/)+/, '');
+
+const OPEN_IN_PATTERN = /\[[^\]]*\]|\{[^{}]*\}|[*?]/;
+
+/** Whether a name can be one of those that a pattern such as `out/*.part` stands for. */
+function fitsPattern(pattern: string, name: string): boolean {
+  const parts = pattern.split(OPEN_IN_PATTERN);
+  spend(parts.length);
+  let from = 0;
+  for (const [i, part] of parts.entries()) {
+    const at = i === parts.length - 1 ? name.length - part.length : name.indexOf(part, from);
+    if (at < from || !name.startsWith(part, at) || (i === 0 && at > 0)) return false;
+    from = at + part.length;
+  }
+  return pattern.split('/').length === name.split('/').length;
 }
 
 /**
@@ -632,33 +660,40 @@ interface Move {
  * file first, each counts.
  */
 function draftsAmong(moves: Map<string, Move[]>): (name: string, turn: Turn) => boolean {
-  const known = new Map<string, { list: Move[]; gets: boolean[]; any: boolean }>();
-  const orderOf = (name: string, all: Move[]) => {
-    const list = [...all].sort((a, b) => compareTurns(a.turn, b.turn));
-    spend(all.length * (1 + Math.ceil(Math.log2(all.length))));
-    const gets: boolean[] = [];
-    for (let i = list.length - 1; i >= 0; i -= 1) {
-      const { sensitive = false, isLast } = list[i] ?? {};
-      gets[i] = sensitive || (!isLast && !!gets[i + 1]);
-    }
-    const order = { list, gets, any: list.some(({ sensitive }) => sensitive) };
-    known.set(name, order);
-    return order;
-  };
-  return (name, turn) => {
-    const all = moves.get(name);
-    if (!all) return false;
-    const { list, gets, any } = known.get(name) ?? orderOf(name, all);
-    if (!any) return false;
-    let [from, to] = [0, list.length];
+  const all = [...moves].flatMap(([name, list]) => list.map((move) => ({ name, ...move })));
+  if (!all.some(({ sensitive }) => sensitive)) return () => false;
+  spend(all.length * (1 + Math.ceil(Math.log2(all.length))));
+  /** For each file its moves, the last one first, and whether what it holds before gets there. */
+  const orders = new Map<string, Array<{ turn: Turn; gets: boolean }>>();
+  /** The files that get there at any time. */
+  const drafts = new Set<string>();
+  const patterns = [...moves.keys()].filter((name) => OPEN_IN_PATTERN.test(name));
+  /** Whether it is so for a file, or for a pattern that stands for it. */
+  const isSoFor = (name: string, isSo: (name: string) => boolean): boolean =>
+    isSo(name) || patterns.some((one) => fitsPattern(one, name) && isSo(one));
+  /** Whether it gets there by a copy behind a turn, or nothing where none stands behind it. */
+  const isMovedBehind = (name: string, turn: Turn): boolean | undefined => {
+    const order = orders.get(name) ?? [];
+    let [from, to] = [0, order.length];
     while (from < to) {
       spend(1);
       const middle = (from + to) >> 1;
-      if (compareTurns(list[middle]?.turn ?? [], turn) > 0) to = middle;
-      else from = middle + 1;
+      if (compareTurns(order[middle]?.turn ?? [], turn) > 0) from = middle + 1;
+      else to = middle;
     }
-    return gets[from] ?? any;
+    return order[from - 1]?.gets;
   };
+  // From the last on, since a copy can be a draft itself: `cp draft next; mv next .env`.
+  for (const { name, turn, sensitive, isLast, into } of all.sort((a, b) =>
+    compareTurns(b.turn, a.turn),
+  )) {
+    const goesOn =
+      sensitive || into.some((other) => isSoFor(other, (one) => !!isMovedBehind(one, turn)));
+    const isKept = !isLast && !!orders.get(name)?.at(-1)?.gets;
+    addTo(orders, name, { turn, gets: goesOn || isKept });
+    if (goesOn) drafts.add(name);
+  }
+  return (name, turn) => isSoFor(name, (one) => isMovedBehind(one, turn) ?? drafts.has(one));
 }
 
 /** An argument that hands on all that a function was given. */
@@ -1301,6 +1336,9 @@ const RUNS_SHELL =
   /^(?:(?:ba|z|da|k|mk|a|c|tc|fi)?sh|ssh|autossh|su|eval|crontab|at|batch|xargs|parallel|watch|tmux|screen)$/;
 /** Programs that hand on what they are given. */
 const PASSES_ON = /^(?:cat|tee|echo|printf|print|envsubst|g?sed)$/;
+/** Programs that print what stands in the files they are given. */
+const PRINTS_FILES =
+  /^(?:cat|tac|nl|envsubst|base64|iconv|paste|g?sed|[jy]q|[efgz]?grep|rg|g?awk|sort|uniq|head|tail|cut)$/;
 const OF_DATA =
   /^(?:apply_patch|patch|git|gh|glab|hub|psql|mysql|mariadb|sqlite3|mongosh|redis-cli|jq|yq|curl|wget|[efgz]?grep|rg|g?awk|pbcopy|mail|sendmail|diff|sort|uniq|wc|head|tail|cut|tr)$/;
 const SHELL_FILE =
@@ -1587,41 +1625,78 @@ function editsOf(
   /** One of so many files goes into a sensitive one that nobody can say which. */
   let isAnyDraft = false;
   let isAnyMoved = false;
-  const pipelines = new Map<number, number[]>();
-  for (const [k, { line }] of stages.entries()) addTo(pipelines, line, k);
-  for (const [k, stage] of stages.entries()) {
-    learn(stage, k);
+  /** The files that a pipeline writes, and those that are written within it. */
+  const outputsOf = new Map<number, string[]>();
+  const outputsWithin = new Map<number, string[]>();
+  for (const [k, { line, within, outputs }] of stages.entries()) {
     const { executable = '', args = [] } = calls[k] ?? {};
-    const isInBox = /^(?:docker|podman|kubectl)$/.test(executable) && args[0]?.text === 'cp';
-    const isPassedOn = executable === 'cat' && args.length > 0;
-    if (!COPIES.has(executable) && !isInBox && !isPassedOn) continue;
-    const given = args.slice(isInBox ? 1 : 0).filter((arg) => !isOption(arg));
-    const line = isPassedOn ? (pipelines.get(stage.line) ?? []) : [];
-    spend(line.length);
-    const to = isPassedOn
-      ? line.flatMap((n) => (n < k ? [] : (stages[n]?.outputs ?? [])))
-      : given.splice(-1).map(({ text }) => text);
+    const files = executable === 'tee' ? args.filter((arg) => !isOption(arg)) : [];
+    for (const name of [...outputs, ...files.map(({ text }) => text)]) {
+      spend(1 + within.length);
+      addTo(outputsOf, line, name);
+      for (const around of within) addTo(outputsWithin, around, name);
+    }
+  }
+  // What a function prints goes where its call does.
+  for (const [k, { line }] of stages.entries()) {
+    const body = functions.get(calls[k]?.executable ?? '');
+    const files = body === undefined ? [] : (outputsOf.get(line) ?? []);
+    spend(files.length);
+    for (const name of files) if (body !== undefined) addTo(outputsOf, body, name);
+  }
+  const addMoves = (k: number, given: string[], to: string[], isLast: boolean): void => {
+    if (given.length === 0 || to.length === 0) return;
     for (const call of callsAt(k)) {
       const namesOf = (word: string) => names.of(textAt(k, word), call);
-      const sensitive = to.some((word) => namesOf(word).some(isSensitiveName));
+      const into = to.flatMap(namesOf);
+      const sensitive = into.some(isSensitiveName);
       const { leftOut } = names;
-      const sources = given.flatMap(({ text }) => namesOf(text));
+      const sources = given.flatMap(namesOf);
       isAnyDraft ||= sensitive && names.leftOut > leftOut;
       isAnyMoved ||= sensitive;
-      const move = { turn: turnOf(k, call), sensitive, isLast: executable === 'mv' };
+      const turn = turnOf(k, call);
+      const move = { turn, sensitive, isLast, into: sensitive ? [] : into.map(plainPath) };
       // Each of them is kept, so what they take in memory counts, too.
-      spend(20 * sources.length + 4 * move.turn.length);
-      for (const name of sources) {
-        if (name === '/dev/stdin') continue;
+      spend(20 * (sources.length + move.into.length) + 4 * turn.length);
+      for (const source of sources) {
+        if (source === '/dev/stdin') continue;
+        const name = plainPath(source);
         if (sensitive) names.tellApart(name);
         addTo(moves, name, move);
       }
     }
+  };
+  for (const [k, stage] of stages.entries()) {
+    learn(stage, k);
+    const { executable = '', args = [] } = calls[k] ?? {};
+    const isInBox = /^(?:docker|podman|kubectl)$/.test(executable) && args[0]?.text === 'cp';
+    const files = args.slice(isInBox ? 1 : 0).filter((arg) => !isOption(arg));
+    const given = files.map(({ text }) => text);
+    if (COPIES.has(executable) || isInBox)
+      addMoves(k, given, given.splice(-1), executable === 'mv');
+    else {
+      // `sort draft > .env`, also where the loop or the group around it is what prints there.
+      const isPrinted = PRINTS_FILES.test(executable);
+      const inRuns = stage.words.flatMap(({ runs }) =>
+        runs.flatMap(({ from, to }) => command.slice(from, to).split(/[\s"'`()$<>|;&]+/)),
+      );
+      const read = [...stage.reads, ...inRuns, ...(isPrinted ? given : [])];
+      if (read.length === 0) continue;
+      const to = [stage.line, ...stage.within].flatMap((line) => outputsOf.get(line) ?? []);
+      to.push(...(outputsWithin.get(stage.line) ?? []));
+      spend(read.length + to.length);
+      addMoves(k, read, to, false);
+    }
+  }
+  for (const { 1: from = '', 2: to = '', index } of command.matchAll(COPIES_IN_SCRIPT)) {
+    spend(stages.length);
+    const k = stages.findLastIndex(({ words }) => (words[0]?.from ?? command.length) < index);
+    addMoves(Math.max(k, 0), [from], [to], false);
   }
   /** What is moved or copied into a sensitive file was written for it. */
   const isMovedThere = draftsAmong(moves);
   const isDraft = (k: number, name: string, call: FunctionCall | undefined): boolean =>
-    isAnyDraft || (moves.has(name) && isMovedThere(name, turnOf(k, call)));
+    isAnyDraft || isMovedThere(plainPath(name), turnOf(k, call));
   const isTargetIn = (k: number, text: string, call: FunctionCall | undefined, isOpen = false) =>
     names
       .of(text, call)
@@ -1997,7 +2072,7 @@ const timesNamed = (text: string): number =>
 /** Whether a call leaves every file closed that is named like a sensitive one. */
 function leavesClosed({ executable, args }: Call, isNamed: (word: Word) => boolean): boolean {
   const last = args.at(-1);
-  if (COPIES.has(executable) || executable === 'ln') return last !== undefined && isNamed(last);
+  if (COPIES.has(executable)) return last !== undefined && isNamed(last);
   if (OPENS_NOTHING.test(executable)) return true;
   // The name of a script in `npm run credentials` is none of a file.
   if (/^(?:p?npm|yarn|bun)$/.test(executable))

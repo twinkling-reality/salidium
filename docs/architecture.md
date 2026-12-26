@@ -423,6 +423,11 @@ file. It is read inside `bash -c` and `ssh` too. The name of the file is found i
 a `for` loop, a default such as `${ENV_FILE:-.env}`, the argument of a function and behind `find
 -exec` and `xargs`; `.env.$STAGE` counts as sensitive whatever the stage is.
 
+What is written into a file that gets into a sensitive one later goes too: by `cp`, `mv` or `ln`, over
+other files, as one of a pattern (`cat out/*.part > .env`), through a program that prints it (`sort`,
+`grep`, `sed`, `< draft`) or by a call in a script such as `os.replace`. A program that was written in
+the same command and prints into the file is not followed.
+
 Only the text of the one statement that writes the file goes, with what it takes in from a variable,
 a loop, the argument of a function or of its script. Every other statement stays letter for letter,
 also in the same group, loop or function. A here-document or a text in quotes is read as commands

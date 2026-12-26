@@ -2,11 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { isCredentialDumpCommand, SUPPRESSED } from './sensitivePaths.ts';
 import { withoutSensitiveWrites } from './sensitiveWrites.ts';
 
+const files = (count: number) => Array.from({ length: count }, (_, i) => `src/a${i}.ts`);
+const loop = (name: string, words: string[], body: string) =>
+  `for ${name} in ${words.join(' ')}; do ${body}; done`;
+
 describe('a sensitive file behind many others', () => {
   const VALUE = 'quiet-heron-7f3k';
-  const files = (count: number) => Array.from({ length: count }, (_, i) => `src/a${i}.ts`);
-  const loop = (name: string, words: string[], body: string) =>
-    `for ${name} in ${words.join(' ')}; do ${body}; done`;
 
   it.each([
     [
@@ -305,6 +306,65 @@ describe('a function is read once for each of its calls', () => {
     ['written behind the move, in a loop', `for i in 1 2; do mv t .env; ${PUT} > t; done`],
   ])('so that a draft is found that is %s', (_name, command) => {
     expect(withoutSensitiveWrites(command)).not.toContain(VALUE);
+  });
+
+  it.each([
+    ['one of a pattern', `${PUT} > out/a.part\ncat out/*.part > .env`],
+    ['one of a pattern in a loop', `${PUT} > a.part\nfor f in *.part; do cat "$f"; done > .env`],
+    ['one of names in braces', `${PUT} > out/t\ncat out/{s,t} > .env`],
+    [
+      'one of thousands that a pattern takes',
+      `${loop('a', files(71), loop('b', files(71), `${PUT} > out/$a-$b`))}\ncat out/src/a1.ts-*/* > .env`,
+    ],
+    ['named in another way', `${PUT} > ./t\nmv t .env`],
+    ['named in another way there', `${PUT} > out/t\nmv ./out//t .env`],
+    ['read from its input', `${PUT} > t\ncat < t > .env`],
+    ['read by another program', `${PUT} > t\nenvsubst < t > .env`],
+    ['changed by sed', `${PUT} > t\nsed 's/a/b/' t > .env`],
+    ['changed by grep', `${PUT} > t\ngrep -v '^#' t >> .env`],
+    ['changed by two programs', `${PUT} > t\nsort t | uniq > .env`],
+    ['written by tee', `${PUT} > t\ncat t | tee -a .env`],
+    ['linked', `${PUT} > t\nln -f t .env`],
+    ['linked before it is written', `ln -s t .env\n${PUT} > t`],
+    ['moved by python', `${PUT} > t\npython3 -c 'import os; os.replace("t", ".env")'`],
+    ['moved by a path of python', `${PUT} > t\npython3 -c 'Path("t").rename(".env")'`],
+    ['moved by node', `${PUT} > t\nnode -e 'fs.renameSync("t", ".env")'`],
+    ['copied twice', `${PUT} > t\ncp t next\nsort next > last\nmv last .env`],
+    ['copied twice by a pattern', `${PUT} > a.part\ncat *.part > t\ncp t .env`],
+    ['printed by a group', `${PUT} > t\n{ echo A=1; cat t; } > .env`],
+    ['printed by a function', `show() { cat t; }\n${PUT} > t\nshow > .env`],
+    ['printed in a word', `${PUT} > t\necho "$(cat t)" > .env`],
+    ['read by a loop', `${PUT} > t\nwhile read -r l; do echo "$l" >> .env; done < t`],
+    ['handed on to a loop', `${PUT} > t\ncat t | while read -r l; do echo "$l" >> .env; done`],
+  ])('so that a draft is found that is %s', (_name, command) => {
+    expect(withoutSensitiveWrites(command)).not.toContain(VALUE);
+  });
+
+  it.each([
+    ['is none of the pattern', `${PUT} > a.txt\ncat *.part > .env`],
+    ['is in another folder', `${PUT} > other/a.part\ncat *.part out/*.part > .env`],
+    ['goes into another one', `${PUT} > a.md\nsort a.md > b.md\ncp b.env c.env\ncp c .env`],
+    ['is moved away before', `${PUT} > t\nmv t a.txt\nsort b > t\nmv t .env`],
+    ['takes the place of one', `cp t next\nmv next .env\n${PUT} > last\ncp last a.md`],
+    ['runs', `${PUT} > make.js\nnode make.js > .env`],
+    ['is only looked at', `${PUT} > a.md\nif grep -q x a.md; then cp .env.example .env; fi`],
+  ])('and that the text of a file stays that %s', (_name, command) => {
+    expect(withoutSensitiveWrites(command)).toContain(VALUE);
+  });
+
+  it('in a time that grows with the number of files and patterns', () => {
+    const time = (count: number) => {
+      const all = Array.from(
+        { length: count },
+        (_, i) => `sort a${i}*b > c${i}\ncp c${i} c${i + 1}\n${PUT} > a${i}xb`,
+      );
+      const from = process.threadCpuUsage();
+      withoutSensitiveWrites(`${all.join('\n')}\ncp c${count} .env`);
+      const { user, system } = process.threadCpuUsage(from);
+      return (user + system) / 1000;
+    };
+    time(50);
+    expect(time(800) / Math.max(time(200), 20)).toBeLessThan(24);
   });
 
   it('and not with the arguments of two calls together', () => {
