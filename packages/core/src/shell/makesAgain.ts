@@ -18,7 +18,7 @@ export interface MakesAgain {
    * asked about what its own command removed before.
    */
   by: GitSource | 'any' | 'build' | 'tool' | 'tests' | 'copy' | 'beside';
-  /** A tool and the first of its words, as `cargo build`. */
+  /** The program, for some tools with the first of their words, as `cargo build` and `git pull`. */
   tool?: string;
   /** The files and folders that Git was asked for, or where the copies go. Absent: all. */
   within?: string[];
@@ -47,13 +47,18 @@ export interface Leaves {
   needs?: number;
 }
 
-/** A step of Git that prints which files are not there. */
+/** A step that shows which files are there and which are not. */
 export interface Shows {
-  /** `kept`: what a commit holds. `merged` and `switched`: what is left then. `now`: a status. */
-  how: 'kept' | 'merged' | 'switched' | 'now';
+  /**
+   * `kept`: what a commit holds. `merged` and `switched`: what is left then. `now`: a status.
+   * `compared`: how two states differ, as `git log --name-status` tells it, and nothing of now.
+   * `listed`: the names in a folder. `read`: it passes only when all these files are there.
+   */
+  how: 'kept' | 'merged' | 'switched' | 'now' | 'compared' | 'listed' | 'read';
   /** The folder in which it ran, and whether its names begin there and not at the root. */
   folder: string;
   fromHere?: true;
+  files?: string[];
   place: number;
 }
 

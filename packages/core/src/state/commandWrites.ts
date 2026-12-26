@@ -52,9 +52,10 @@ import {
   readAgain,
   readOnceMore,
   settle,
-  shownAsGone,
+  settleThere,
   tookAway,
   wasMoved,
+  whatIsShown,
   whatMayBeBack,
 } from './filesBack.ts';
 import { ownEntry, setEntry } from './keyedRecord.ts';
@@ -111,7 +112,8 @@ export function applyCommandWrites(
   const isAsked =
     filesThatLeft(state).length > 0 || state.unreadChanges?.some(({ goes }) => goes) === true;
   const read = a.writes ?? (isAsked ? readAgain(a, state) : undefined);
-  const steps = (read?.steps ?? (isAsked ? allSteps(state, a) : undefined))?.map((step) =>
+  const all = read?.steps || !isAsked ? undefined : allSteps(state, a);
+  const steps = (read?.steps ?? all?.steps)?.map((step) =>
     // What a command in the background prints is not in its record.
     isBehind ? { ...step, mute: true as const } : step,
   );
@@ -135,8 +137,11 @@ export function applyCommandWrites(
       one.path ? told.has(one.path) || places.has(one.place) : !mayWrite(one) || isOfFolder(one),
     );
   }
-  const isShown = shownAsGone(state, a, read?.shows ?? [], printedBy(e));
-  if (isShown) settle(state, isShown);
+  const passed = (place: number) => judged?.hasPassed(place) === true;
+  const shown = whatIsShown(state, a, { ...read, ...all, steps }, printedBy(e), passed);
+  const { isGone } = shown;
+  if (isGone) settle(state, isGone);
+  settleThere(state, a, shown);
   // What waits for a check that failed did not run.
   const failed = runs
     .filter((run) => !run.others)
@@ -145,9 +150,11 @@ export function applyCommandWrites(
     .flatMap((run) => (run.place === undefined ? [] : [run.place]));
   const ran = ({ place, needs }: { place: number; needs?: number }) =>
     needs === undefined || !failed.some((at) => at >= needs && at < place);
-  const makes = stepsThatMake(state, a, e, read?.makes ?? [])
+  const makes = stepsThatMake(state, a, e, read?.makes ?? [], steps)
     .filter(mayWrite)
     .filter(ran);
+  // Whether a step passed that reads a file is in the better record.
+  if (isEarly(e) && all?.shows?.length) a.openWrites = [];
   if (!changed && !writes && makes.length === 0) return;
   // The better record can say that such a step did not run.
   if (writes || isEarly(e)) a.openWrites = [];
@@ -182,7 +189,7 @@ export function applyCommandWrites(
       : write,
   );
   const isMade = ({ movedFrom, did, place, unproven, again }: Judged) =>
-    movedFrom ? did === 'yes' : !unproven && !again && judged?.hasPassed(place) === true;
+    movedFrom ? did === 'yes' : !unproven && !again && passed(place);
   const inFolders = (write: Judged, before: readonly Judged[]) =>
     eachFile(state, a, write, before, changed, steps);
   const each = fileByFile(named, inFolders, isMade);
@@ -254,7 +261,7 @@ export function applyCommandWrites(
   /** A step that writes this file for sure, or that may have made it again. */
   const comesBack = (file: FileState, write: Judged) => {
     if (e.ts < file.lastChangedAt) return;
-    if (isShown?.(inFull(state, file.path), a.callId, write.place)) return;
+    if (isGone?.(inFull(state, file.path), a.callId, write.place)) return;
     if (isMade(write)) {
       if (file.gone) isThere(state, file);
       back.delete(file);
@@ -410,8 +417,7 @@ export function applyCommandWrites(
   for (const write of named) tell(write);
 
   // Only now it is known what went, in this command too.
-  const passed = (place: number) => judged?.hasPassed(place) === true;
-  const again = whatMayBeBack(state, a, makes, passed, isShown);
+  const again = whatMayBeBack(state, a, makes, passed, isGone);
   for (const [file, place] of again.gone) {
     isThere(state, file);
     back.set(file, place);
@@ -473,6 +479,7 @@ export function applyCommandWrites(
     state.unreadChanges = all.filter((one) => rest.has(one) || goes.has(one));
     if (open.length > 0) state.counters.unreadChanges = (state.counters.unreadChanges ?? 0) + 1;
   }
+  settleThere(state, a, shown);
 }
 
 const MAY_HAVE = 'May have changed';
@@ -888,24 +895,56 @@ const allSteps = (state: RunState, { input, reading }: Activity) =>
     ? stepsOf(input.command, input.cwd || state.cwd || undefined)
     : undefined;
 
-const PUTS_BACK = /\bgit\b[^;&|\n]*\b(?:checkout|restore)\b/g;
+/** The steps that say it when they took no file, with those that name one and are not asked about. */
+const PUTS_BACK = /^git (?:checkout|restore)$/;
 const NO_SCRIPT =
   /^npm (?:error|ERR!) Missing script|^\s*ERR_PNPM_NO_SCRIPT|^error: Script not found|^error Command ".*" not found/m;
-/** What such a step prints when it found nothing to do. */
-const DID_NOTHING: Partial<Record<MakesAgain['by'], RegExp>> = {
-  staged: /^Updated 0 paths from /m,
-  stash: /^No local changes to save/m,
-  pop: /^No stash entries found/m,
-  other: /^Already on '|^(?:fatal|error): .*\b(?:in progress|to abort)\b/m,
-  newer: /^Already up to date|^Current branch .* is up to date/m,
-  any: NO_SCRIPT,
-  build: NO_SCRIPT,
-};
-/** What Git says when it does not begin at all. */
-const REFUSED =
-  /^(?:(?:error|fatal): (?:cannot (?:rebase|pull|merge)\b|.* would be overwritten by |unable to access |Could not read from remote|(?:revert|cherry-pick) failed|can't open patch )|There is no tracking information for the current branch|merge: .* - not something we can merge)/m;
-/** With these it took some steps before. */
-const HAS_BEGUN = /^(?:CONFLICT |Rebasing \(|error: could not apply |\[\S.* [0-9a-f]{7,40}\] )/m;
+const NO_ARCHIVE =
+  /^unzip:\s+cannot find|^(?:bsd|g)?tar: (?:Error opening archive|.*Cannot open: No such)/m;
+const NO_TARGET =
+  /^g?make: (?:\*\*\* (?:No targets specified|No rule to make target [^,\n]*\. )|Nothing to be done)/m;
+/** With these it did something. */
+const MOVED_ON = /^(?:Updating [0-9a-f]+\.\.|Merge made by |Successfully rebased )/m;
+/**
+ * What a step prints that did nothing, because it had nothing to do or did not begin, and the steps
+ * that print it. Another one beside it may have worked. The last text tells that it had begun.
+ */
+const DID_NOTHING: ReadonlyArray<[prints: RegExp, step: RegExp, begun?: RegExp]> = [
+  [/^Updated 0 paths from /m, /^staged git (?:checkout|restore)$/],
+  [/^No local changes to save/m, /^stash /],
+  [/^No stash entries found/m, /^pop /],
+  [/^Already on '/m, /^other git (?:checkout|switch)$/],
+  [
+    /^Already up to date|^Current branch .* is up to date/m,
+    /^newer git (?:pull|merge|rebase)$/,
+    MOVED_ON,
+  ],
+  [
+    /^There is no tracking information for|^(?:error|fatal): (?:cannot pull |unable to access |Could not read from remote|Need to specify how to reconcile)/m,
+    /^newer git pull$/,
+    MOVED_ON,
+  ],
+  [/^fatal: Not possible to fast-forward/m, /^newer git (?:pull|merge)$/],
+  [/^error: cannot rebase\b/m, /^newer git (?:pull|rebase)$/],
+  [/^merge: .* - not something we can merge/m, /^newer git (?:pull|merge)$/],
+  // Of several commits the first ones may have come before it stopped.
+  [
+    /^error: .* would be overwritten by (?:merge|revert|cherry-pick)\b/im,
+    /^(?:newer|other|pop) git (?:pull|merge|rebase|cherry-pick|revert|stash)$/,
+    /^(?:Rebasing \(|\[\S.* [0-9a-f]{7,40}\] )/m,
+  ],
+  [
+    /^(?:fatal|error): .*\b(?:in progress|to abort)\b/m,
+    /^\w+ git (?:merge|rebase|cherry-pick|revert|am)$/,
+  ],
+  [/^error: can't open patch /m, /^any git apply$/],
+  [NO_SCRIPT, /^\w+ (?:npm|pnpm|yarn|bun)$/],
+  [NO_ARCHIVE, /^copy (?:unzip|(?:bsd|g)?tar)$/],
+  [NO_TARGET, /^\w+ g?make$/],
+];
+/** So does any program, but the text does not tell of which step it is. */
+const DID_NOT_BEGIN =
+  /^npm (?:error|ERR!) could not determine executable to run|^\S*python[\d.]*: can't open file |^Error: Cannot find module (?:.*\n)+.*requireStack: \[\]/m;
 /** Git says so of files and never of a branch. */
 const TOOK_FILES = /^Updated \d+ paths? from the index/m;
 
@@ -925,25 +964,33 @@ function stepsThatMake(
   a: Activity,
   e: StoredEvent,
   read: readonly MakesAgain[],
+  steps: readonly CommandStep[] | undefined,
 ): MakesAgain[] {
   const printed = printedBy(e);
   const tests = state.verifications.filter(
     (run) =>
       run.callId === a.callId && run.method === 'test' && !run.caveats.includes('not-started'),
   );
-  // Which of two steps found nothing to do is not known. A checkout of one file says it as well.
-  const command = a.input.kind === 'command' && !a.reading ? a.input.command : '';
-  const isOnlyOne = command.match(PUTS_BACK)?.length === 1;
+  // A checkout of one file is not among them, and says the same when it found nothing to do.
+  const isOnlyOne = steps?.filter(({ program }) => PUTS_BACK.test(program)).length === 1;
   const told = read.map((one) =>
     one.folder && isOnlyOne && TOOK_FILES.test(printed)
       ? { ...one, by: 'staged' as const, within: [one.folder] }
       : one,
   );
-  const hasRefused = REFUSED.test(printed) && !HAS_BEGUN.test(printed);
-  const isIdle = ({ by }: MakesAgain) =>
-    (DID_NOTHING[by]?.test(printed) || (hasRefused && /^(?:other|newer|pop|any)$/.test(by))) &&
-    told.filter((one) => one.by === by).length === 1 &&
-    (by !== 'staged' || isOnlyOne);
+  const isAlone = steps?.filter(({ program }) => !/^(?:|=|cd)$/.test(program)).length === 1;
+  const isIdle = (one: MakesAgain) =>
+    (isAlone && DID_NOT_BEGIN.test(printed)) ||
+    DID_NOTHING.some(([prints, step, begun]) => {
+      const isIts = ({ by, tool }: MakesAgain) => step.test(`${by} ${tool}`);
+      return (
+        isIts(one) &&
+        prints.test(printed) &&
+        !begun?.test(printed) &&
+        told.filter(isIts).length === 1 &&
+        (one.by !== 'staged' || isOnlyOne)
+      );
+    });
   // What a step does that names no file is not known. A list has what is gone at the end.
   // The record before this one can have brought it.
   const list = changedBy(e) ?? (a.result?.kind === 'command' ? a.result.changed : undefined);

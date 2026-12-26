@@ -1,5 +1,5 @@
 import type { FileChangeKind } from '@salidium/protocol';
-import { type CommandWrite, commandWrites } from '../shell/commandWrites.ts';
+import { type CommandWrite, type CommandWrites, commandWrites } from '../shell/commandWrites.ts';
 import {
   BUILT,
   isRemade,
@@ -10,7 +10,7 @@ import {
 } from '../shell/makesAgain.ts';
 import { isWithinFolder, pathBelow, resolveFolder } from '../verification/folders.ts';
 import { forgetEdits, judgeRunsAgain, outdateRuns } from './editOrder.ts';
-import { filesThatLeft, hasLeft, noteLeft } from './fileChanges.ts';
+import { filesThatLeft, hasLeft, knownName, noteLeft } from './fileChanges.ts';
 import { ownEntry } from './keyedRecord.ts';
 import type { Activity, FileState, RunState, UnreadChange } from './runState.ts';
 
@@ -689,48 +689,96 @@ export function isThere(state: RunState, file: FileState): void {
 
 const rootOf = ({ worktree, repoRoot, cwd }: RunState) => worktree?.root ?? repoRoot ?? cwd;
 
+type Lines = Partial<Record<Shows['how'], RegExp>>;
 /** What Git prints of a file that is not there, by the kind of its step. */
-const PRINTS: Record<Shows['how'], RegExp> = {
+const GONE: Lines = {
   kept: /^ delete mode \d+ (.+)$/,
   merged: /^ delete mode \d+ (.+)$/,
   switched: /^D\t(.+)$/,
   now: /^(?:\tdeleted: +| D |D[ D] )(.+)$/,
+  compared: /^(?: delete mode \d+ |D\t)(.+)$/,
+};
+/** And of one that is. */
+const THERE: Lines = {
+  merged: /^ create mode \d+ (.+)$/,
+  switched: /^[MA]\t(.+)$/,
+  now: /^(?:\t(?:modified|new file): +|[ MATRC][MT] |[MATRC] {2}|\?\? |\t(?![^:]*: ))(.+)$/,
+  compared: /^(?: create mode \d+ |[MA]\t)(.+)$/,
 };
 /** A name that Git does not have any more can still be there. */
 const UNKNOWN = /^(?:\?\? |\t)([^:]+)$/;
+/** A line of `ls`, and one of `ls -l`. */
+const LISTED = /^(?:-[rwxsStT-]{9}\S*\s.*\d\s)?(.+)$/;
+/** They print no names of files, but for what they complain of. */
+const PRINTS_NO_NAMES =
+  /^(?:|=|cd|rm|mv|cp|mkdir|rmdir|touch|unlink|true|git (?:add|rm|mv|checkout|restore|switch|reset|commit|stash|clean|status))$/;
+/** Behind `|` they print what the step before them did. */
+const PASSES_ON = /^(?:head|tail|grep|sort)$/;
 
 /** Whether Git showed a file of this whole name as gone behind this place of a call. */
 export type IsShown = (name: string, callId: string, place: number) => boolean;
+interface Shown {
+  isGone: IsShown | undefined;
+  /** The files that a step showed where they are, each with its place. */
+  there: Array<{ name: string; place: number }>;
+}
 
-/** What these steps of a call showed of the files that are gone. Absent: of none. */
-export function shownAsGone(
+/** What the steps of a call showed of files. */
+export function whatIsShown(
   state: RunState,
   a: Activity,
-  shows: readonly Shows[],
+  { shows = [], steps = [] }: Pick<CommandWrites, 'shows' | 'steps'>,
   printed: string,
-): IsShown | undefined {
+  hasPassed: (place: number) => boolean,
+): Shown {
+  if (shows.length === 0) return { isGone: undefined, there: [] };
   const root = rootOf(state);
-  const own = shows.filter(({ folder }) => isWithinFolder(root, folder));
-  if (own.length === 0) return undefined;
   const lines = printed.split('\n');
-  const there = lines.flatMap((line) => UNKNOWN.exec(line)?.[1]?.replace(/\/$/, '') ?? []);
-  const gone = new Map<string, Shows[]>();
+  const unknown = lines.flatMap((line) => UNKNOWN.exec(line)?.[1]?.replace(/\/$/, '') ?? []);
   const times = new Map<string, number>();
   for (const line of lines) times.set(line, (times.get(line) ?? 0) + 1);
-  for (const [line, n] of times) {
-    // Each time that it stands there another step printed it, and the first ones that can are enough.
-    const by = new Map<string, Shows[]>();
-    for (const one of own) {
-      // Git writes a name with other signs in quotes.
-      const name = PRINTS[one.how].exec(line)?.[1]?.replace(/^"([^"\\]*)"$/, '$1');
-      if (!name || there.some((known) => isWithinFolder(known, name))) continue;
-      const path = resolveFolder(one.fromHere ? one.folder : root, name);
-      if (path) by.set(path, [...(by.get(path) ?? []), one]);
+  /** The files that lines of these kinds name, each with the steps that printed them. */
+  const read = (kinds: Lines, isMeant: (name: string) => boolean = () => true) => {
+    const found = new Map<string, Shows[]>();
+    for (const [line, n] of times) {
+      const by = new Map<string, Shows[]>();
+      const can = shows.filter(({ how }) => kinds[how]?.test(line));
+      // A list of what was, or of another project, has the same words.
+      if (can.some((one) => one.how === 'compared' || !isWithinFolder(root, one.folder))) continue;
+      for (const one of can) {
+        // Git writes a name with other signs in quotes.
+        const name = kinds[one.how]?.exec(line)?.[1]?.replace(/^"([^"\\]*)"$/, '$1');
+        const path = name && isMeant(name) && resolveFolder(one.fromHere ? one.folder : root, name);
+        if (path) by.set(path, [...(by.get(path) ?? []), one]);
+      }
+      // Each time that it stands there another step printed it, and the first ones that can are enough.
+      for (const [path, all] of by)
+        found.set(path, [...(found.get(path) ?? []), ...all.slice(0, n)]);
     }
-    for (const [path, steps] of by)
-      gone.set(path, [...(gone.get(path) ?? []), ...steps.slice(0, n)]);
+    return found;
+  };
+  const gone = read(GONE, (name) => !unknown.some((known) => isWithinFolder(known, name)));
+  const there = [...read(THERE)].flatMap(([name, by]) =>
+    gone.has(name) ? [] : by.map(({ place }) => ({ name, place })),
+  );
+  for (const { how, folder, files = [], place } of shows) {
+    if (how === 'read' && hasPassed(place)) there.push(...files.map((name) => ({ name, place })));
+    const isAlone = steps.every(
+      (step) =>
+        step.place === place ||
+        PRINTS_NO_NAMES.test(step.program) ||
+        (step.joint === '|' && PASSES_ON.test(step.program)),
+    );
+    if (how !== 'listed' || !isAlone) continue;
+    for (const line of times.keys()) {
+      const name = resolveFolder(folder, LISTED.exec(line)?.[1] ?? '');
+      if (name) there.push({ name, place });
+    }
   }
-  if (gone.size === 0) return undefined;
+  return { isGone: gone.size > 0 ? isGoneBy(state, a, gone) : undefined, there };
+}
+
+function isGoneBy(state: RunState, a: Activity, gone: Map<string, Shows[]>): IsShown {
   const { order, git } = historyOf(state, a);
   const pointOf = (callId: string, place: number) => ({ call: order.get(callId) ?? 0, place });
   return (name, callId, place) =>
@@ -767,4 +815,25 @@ export function settle(state: RunState, isShown: IsShown): void {
     if (dropOldNames(state, by, madeBy(state, by), (one) => one === name).size > 0) isLess = true;
   }
   if (isLess) judgeRunsAgain(state);
+}
+
+/** Takes back that these files went, or may have gone, before a step that showed them. */
+export function settleThere(state: RunState, a: Activity, { there }: Shown): void {
+  const { order } = historyOf(state, a);
+  const call = order.get(a.callId) ?? 0;
+  let isMore = false;
+  for (const { name, place } of there) {
+    const file = ownEntry(state.files, knownName(state, name));
+    if (!file) continue;
+    const isBeforeIt = (callId: string, at: number | undefined) =>
+      isBefore({ call: order.get(callId) ?? 0, place: at ?? Infinity }, { call, place });
+    const isOver = ({ goes, path, callId, place }: UnreadChange) =>
+      goes === true && path === file.path && isBeforeIt(callId, place);
+    const wasGone = file.gone && isBeforeIt(file.lastCallId, file.lastChangePlace);
+    if (wasGone) isThere(state, file);
+    else if (!state.unreadChanges?.some(isOver)) continue;
+    state.unreadChanges = state.unreadChanges?.filter((one) => !isOver(one));
+    isMore = true;
+  }
+  if (isMore) judgeRunsAgain(state);
 }
