@@ -340,6 +340,19 @@ describe('a command that failed, with another step behind its check', () => {
     ]);
   });
 
+  it('is no run after which a file can have changed when it did not get its turn', () => {
+    const { group, page } = told((b) => [
+      b.command('c1', 'ls dist && npm test', 'ls: dist: No such file or directory\n', {
+        exitCode: 1,
+      }),
+      edit(b, 'e1'),
+    ]);
+    expect(group).toBe('day');
+    expect(page.facts.after).toMatchObject([{ changed: [], perhaps: [], wrote: [] }]);
+    expect(page.files.list).toMatchObject([{ path: 'src/a.ts' }]);
+    expect(page.files.list[0]?.late).toBeUndefined();
+  });
+
   // The path that is printed says that `which` ended well, and the judge does not read it.
   it.fails('is that of the check when `which` before it found its program', () => {
     const { line } = ran('which node && npm test', '/usr/local/bin/node\nit broke\n');

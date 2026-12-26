@@ -1172,6 +1172,7 @@ function cameAfter(
   size: Size,
 ): After {
   const { is, why, counts } = run;
+  if (gotNoTurn(run)) return { changed: [], perhaps: [], wrote: [], others: [], pauses: 0 };
   const { pauses = [], perhapsPaused = [] } = around;
   // Nobody knows how far a command came that was interrupted, unless this check printed its numbers.
   const isCutShort = !counts && (why === 'broken' || why === 'maybe-refused');
@@ -1253,6 +1254,10 @@ function cameAfter(
   };
 }
 
+/** Nothing changed after a run that perhaps never was one. */
+const gotNoTurn = ({ why, counts }: Checked): boolean =>
+  !counts && (why === 'not-reached' || why === 'port-in-use' || why === 'maybe-skipped');
+
 type Named = Pick<ShortRun, 'check' | 'where'>;
 
 /** The folder of a run, when its name alone could mean another one of these too. */
@@ -1280,6 +1285,7 @@ export function lateFiles(
     ...whereOf(state, one.run.is),
   }));
   for (const one of runs) {
+    if (gotNoTurn(one.run)) continue;
     const lateWhere = folderAmong(runs, one);
     for (const file of sure)
       if (!late.has(file.path) && !beganAfter(one.run.is, file))
