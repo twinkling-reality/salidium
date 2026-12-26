@@ -38,6 +38,7 @@ import {
   tellChange,
   trimResultForState,
 } from './fileChanges.ts';
+import { readOnceMore } from './filesBack.ts';
 import { recordGitWork } from './gitWork.ts';
 import { hideInChecks } from './hiddenCommands.ts';
 import { hideNames } from './hiddenNames.ts';
@@ -1233,6 +1234,8 @@ function upgradeCompletedActivity(
     if (a.gitWork === 'unsure') {
       const { outputExcerpt, gitOperation } = e.result;
       recordGitWork(state, a, e, log, outputExcerpt, incomingVerdict, gitOperation);
+      // Whether it made its commit decides what Git can bring back.
+      readOnceMore(state, a);
     }
     const full: Activity = { ...a, result: e.result, exit: e.result.exit };
     const previous = state.verifications.filter((v) => v.callId === a.callId);

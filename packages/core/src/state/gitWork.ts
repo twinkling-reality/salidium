@@ -4,6 +4,7 @@ import { isElsewhere, resolveFolder } from '../verification/folders.ts';
 import { type ChangeLog, shortSha } from './changeLog.ts';
 import type { TerminalVerdict } from './fidelity.ts';
 import { branchNamed, commitsIn, type GitLine, pushesIn } from './gitLines.ts';
+import { ownEntry } from './keyedRecord.ts';
 import type { Activity, RunState } from './runState.ts';
 
 /** Of a commit that was not made. Any other error can be that of another step. */
@@ -14,22 +15,43 @@ const NOT_PUSHED =
 
 type Commit = RunState['git']['commits'][number];
 
-/** The place in a list by time behind all that are not later. */
-function placeBehind(list: ReadonlyArray<{ at: string }>, time: string): number {
+type ByTime = ReadonlyArray<{ at: string }>;
+
+/** The place in a list by time behind all of which this is true. */
+function placeAfter(list: ByTime, isEarly: (at: string) => boolean): number {
   let [place, end] = [0, list.length];
   while (place < end) {
     const middle = (place + end) >> 1;
-    if ((list[middle] as { at: string }).at <= time) place = middle + 1;
+    if (isEarly((list[middle] as { at: string }).at)) place = middle + 1;
     else end = middle;
   }
   return place;
 }
+/** Behind all that are not later. */
+const placeBehind = (list: ByTime, time: string) => placeAfter(list, (at) => at <= time);
+/** Behind all that are earlier. */
+const placeBefore = (list: ByTime, time: string) => placeAfter(list, (at) => at < time);
 
 /** Puts one at its time, and says where. The record of a helper is read after that of the session. */
 function putAtItsTime<T extends { at: string }>(list: T[], one: T): number {
   const place = placeBehind(list, one.at);
   list.splice(place, 0, one);
   return place;
+}
+
+/** Whether a commit of this call is known, also one that was amended since. */
+export function madeCommit(state: RunState, call: Activity): boolean {
+  const { made, commits } = state.git;
+  const all = made ?? commits;
+  const { callId, startedAt, endedAt = startedAt } = call;
+  // It stands behind what was made before the call began, and before what later calls made.
+  for (let n = placeBefore(all, startedAt); all[n]; n += 1) {
+    const one = all[n] as Commit;
+    if (one.callId === callId) return true;
+    const by = one.callId ? ownEntry(state.activities, one.callId) : undefined;
+    if ((by?.startedAt ?? one.at) > endedAt) return false;
+  }
+  return false;
 }
 
 /**

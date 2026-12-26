@@ -10,6 +10,7 @@ import {
 import { isWithinFolder, pathBelow, resolveFolder } from '../verification/folders.ts';
 import { forgetEdits, judgeRunsAgain, outdateRuns } from './editOrder.ts';
 import { dropKind, filesThatLeft, hasLeft, knownName, noteLeft } from './fileChanges.ts';
+import { madeCommit } from './gitWork.ts';
 import { ownEntry } from './keyedRecord.ts';
 import type { Activity, FileState, RunState, UnreadChange } from './runState.ts';
 
@@ -163,7 +164,7 @@ function takeIn(state: RunState, history: History, call: Activity): void {
     insert(history.folders, { does, within: [from], call: at, place, by: call });
   }
   if (!writes?.leaves && !writes?.makes) return;
-  const hasCommitted = state.git.commits.some(({ callId }) => callId === call.callId);
+  const hasCommitted = madeCommit(state, call);
   const hasFailed = (from: number, to: number) =>
     state.verifications.some(
       ({ callId, outcome, place = 0 }) =>
