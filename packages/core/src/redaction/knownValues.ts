@@ -152,8 +152,10 @@ export class KnownValues {
   placesIn(text: string): KnownPlace[] {
     const found: KnownPlace[] = [];
     if (this.labels.size === 0) return found;
-    // In a text that was made to take long, the begin of a value is enough.
-    let left = 4 * text.length + 10_000;
+    // So many letters are compared. In a text that was made to take more, the begin of a value is
+    // enough, and the next one is looked for behind it.
+    let left = 50 * text.length + 10_000;
+    let hiddenTo = 0;
     for (let at = 0; at + LETTERS <= text.length; at += STEP) {
       let behind = this.places[placeOf(text, at)] ?? 0;
       for (let start = at; behind > 0; start--, behind >>= 1) {
@@ -162,15 +164,17 @@ export class KnownValues {
         if (!forms || !standsAlone(text, start, text.length)) continue;
         const one = forms.find(({ form }) => {
           spend(form.length);
-          left -= 1;
+          left -= form.length;
           const end = start + form.length;
           return left < 0 || (text.startsWith(form, start) && standsAlone(text, start, end));
         });
         if (!one) continue;
-        const { form, value: secret } = one;
-        const end = Math.min(start + form.length, text.length);
-        found.push({ start, end, label: this.labels.get(secret) ?? 'SECRET', secret });
+        const end = Math.min(start + one.form.length, text.length);
+        const secret = left < 0 ? text.slice(start, end) : one.value;
+        found.push({ start, end, label: this.labels.get(one.value) ?? 'SECRET', secret });
+        hiddenTo = Math.max(hiddenTo, end);
       }
+      if (left < 0) at = Math.max(at, hiddenTo - STEP);
     }
     return found;
   }

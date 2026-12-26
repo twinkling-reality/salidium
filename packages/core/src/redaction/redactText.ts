@@ -1118,8 +1118,7 @@ export function createRedactor(used = 0, known?: KnownValues): Redactor {
       }
     }
     // Behind the rules, whose label tells more where both find the same.
-    spans.push(...knownIn(text));
-    return spans;
+    return spans.concat(knownIn(text));
   };
   /** The secrets found in a text, in order and without overlap. */
   const merge = (text: string, spans: Span[]): Span[] => {
@@ -1196,6 +1195,10 @@ export function createRedactor(used = 0, known?: KnownValues): Redactor {
         }
         return merge(whole, found);
       });
+      // Once for each, since one that goes over all lines would be read again for every line.
+      const marks = spans.map((s) =>
+        placeholderFor(s.secret, s.label, numberFor(s.label, s.secret), s.ruleId),
+      );
       const out: string[] = [];
       let lineStart = 0;
       let next = 0;
@@ -1209,7 +1212,7 @@ export function createRedactor(used = 0, known?: KnownValues): Redactor {
           if (s.start >= lineEnd) break;
           const start = Math.max(s.start, lineStart);
           text += line.slice(cursor - lineStart, start - lineStart);
-          text += placeholderFor(s.secret, s.label, numberFor(s.label, s.secret), s.ruleId);
+          text += marks[i];
           cursor = Math.min(s.end, lineEnd);
         }
         out.push(text + line.slice(cursor - lineStart));

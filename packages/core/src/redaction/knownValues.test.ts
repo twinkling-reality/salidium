@@ -98,9 +98,18 @@ describe('a value is known after it', () => {
       called({ kind: 'fileEdit', path: `out/${VALUE}/a.ts` }),
       completed({ kind: 'fileRead', path: `out/${VALUE}` }),
       { kind: 'tool.failed', callId: 'c2', toolName: 'T', cause: 'error', errorExcerpt: VALUE },
+      {
+        kind: 'file.located',
+        files: [
+          { path: `/a/${VALUE}`, repository: { root: '/a', path: VALUE } },
+          { path: `/b/${VALUE}`, repository: null },
+        ],
+        shared: { callId: 'c1', paths: [`/a/${VALUE}`] },
+      },
     );
     expect(texts.join()).not.toContain(VALUE);
     expect(texts[1]).toContain('"path":"out/[SECRET#1].txt"');
+    expect(texts.at(-1)).toContain('"repository":{"root":"/a","path":"[SECRET#1]"}');
     expect(texts[1]).toContain('[" a","-old [SECRET#1]","+[SECRET#1]"]');
   });
 });
@@ -256,18 +265,28 @@ describe('the time that known values take', () => {
     return least;
   };
   const full = new KnownValues();
-  for (let n = 0; n < 300; n++) full.learn(`mango-Wq${'x'.repeat(n)}9`);
+  for (let n = 0; n < 100; n++)
+    for (const value of [
+      `mango-Wq${'x'.repeat(n)}9`,
+      `${'-'.repeat(20)}aW9x${n}`,
+      `${'aW9x.'.repeat(n + 5)}z`,
+    ])
+      full.learn(value);
 
   it.each([
     ['ordinary', 'npm run build && src/cart/total.ts(12,4): 3 passed, "sum": 17\n'],
     ['the begin of a value', ' mango-Wq'],
     ['the begins of values in one word', 'mango-Wq'],
-    ['signs', '-'],
+    ['the begin of a value at each letter', '-'],
+    ['a value that repeats itself', 'aW9x.'],
   ])('grows with the text and no faster: %s', (_, part) => {
-    const text = (length: number) => part.repeat(Math.ceil(length / part.length));
-    const [one, four] = [text(100_000), text(400_000)];
-    const short = seconds(() => full.placesIn(one));
-    expect(seconds(() => full.placesIn(four))).toBeLessThan(12 * short + 0.02);
+    const line = part.repeat(Math.ceil(80 / part.length));
+    const reads = (lines: number) => () => {
+      const redactor = createRedactor(0, full.copy());
+      redactor.redactLines(Array(lines).fill(line));
+      redactor.redact(line.repeat(lines));
+    };
+    expect(seconds(reads(4000))).toBeLessThan(12 * seconds(reads(1000)) + 0.02);
   });
 
   it.each(['A=', '"', '\\"A=\\"', '://a:', 'a9W:', 'A:-', 'A1=mango-Wq8821k\n'])(

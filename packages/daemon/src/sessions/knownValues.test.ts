@@ -414,6 +414,19 @@ describe('what a session knows of its hidden values', () => {
     expect(registry.knownValues(session)).toBeUndefined();
   });
 
+  it('is forgotten when some hundred other sessions came, unless the session is loaded', () => {
+    const { registry } = daemon;
+    const nth = (n: number) => `claude-code:known-nth-${n}`;
+    for (let n = 0; n < 510; n++) {
+      registry.ingest(nth(n), entriesOf(nth(n), WRITES));
+      if (n > 0) registry.release(nth(n));
+    }
+    expect(registry.knownValues(nth(1))).toBeUndefined();
+    for (const n of [0, 100, 509])
+      expect(registry.knownValues(nth(n))?.placesIn(WRITTEN)).toHaveLength(1);
+    for (let n = 0; n < 510; n++) registry.forget(nth(n));
+  });
+
   it('is learned again after a restart, as soon as the file of the session is read', async () => {
     const session = 'claude-code:known-forgotten';
     const cut = (middle: string) => `Begin of it.\n${middle}\nEnd of it.`;
