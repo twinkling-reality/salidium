@@ -2059,6 +2059,13 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ],
     // As many results as checks, or nobody knows whose they are.
     [
+      'npm test; npm test --prefix web',
+      0,
+      { output: lines(node(4), vitest(2), '', '  5 passed (1.7s)') },
+      'npm test: unknown (result-shared) 2/0',
+      'npm test: pass (result-shared) 2/0',
+    ],
+    [
       'npm test; npx playwright test; git status --short',
       0,
       { output: lines(node(4), vitest(2), '', '  5 passed (1.7s)') },
@@ -2140,6 +2147,13 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       'unittest: unknown (result-shared) 2/1',
     ],
     [
+      'python3 -m unittest 2>&1 | head -5; sh check.sh; cat a.py',
+      0,
+      { output: '...\nRan 3 tests in 0.1s\n\nFAILED (failures=1)\nimport json' },
+      'unittest: unknown (result-shared) 2/1',
+      'sh check.sh: unknown (exit-hidden)',
+    ],
+    [
       'python3 -m unittest 2>&1 | head -5; cat a.py',
       0,
       { output: '...\nRan 3 tests in 0.1s\n\nOK\nimport json' },
@@ -2207,7 +2221,7 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     [
       'npm test; echo done',
       0,
-      { output: lines(vitest(3), 'Ran 3 tests in 0.1s', '', 'FAILED (errors=1)', 'done') },
+      { output: lines(vitest(3), 'no tests ran in 0.01s', 'done') },
       'npm test: unknown (script-goes-on) 3/0',
     ],
     [
