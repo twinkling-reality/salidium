@@ -112,6 +112,12 @@ const paths = (of: ReturnType<typeof view>) =>
   of.changes.files.map((file) => file.path.replace(`${ROOT}/`, '')).sort();
 
 describe('files changed by a command', () => {
+  it('stay as they are listed when the record of a copy comes twice', () => {
+    const copy = { run: 'cp -R lib/ src/', recorded: ['src/a.ts'], twice: true };
+    const { files } = view({ edit: 'src/a.ts' }, { run: 'mv src/a.ts src/b.ts' }, copy).changes;
+    expect(files.find(({ path }) => path.endsWith('a.ts'))).toMatchObject({ linesAdded: 4 });
+  });
+
   it('are changed files, read from its words and with no line counts', () => {
     const seen = view({ run: "sed -i '' 's/a/b/' src/pay.ts" });
     expect(seen.changes.files).toMatchObject([
@@ -1250,6 +1256,7 @@ describe('the folder of a command that its hook did not know', () => {
     command = 'echo 5 > a.txt; echo 6 >> a.txt; rm b.txt',
     folders: Record<keyof typeof FOLDERS, string | undefined> = FOLDERS,
     isRecorded = true,
+    earlier: string[] = [],
   ) {
     const b = new EventBuilder('codex:folders');
     const state = createInitialState({
@@ -1262,6 +1269,7 @@ describe('the folder of a command that its hook did not know', () => {
       b.sessionStarted(ROOT),
       b.turnStarted('Open the till'),
       ...(isRecorded ? b.edit('c0', `${ROOT}/b.txt`, 3, 1) : []),
+      ...earlier.flatMap((run, i) => b.command(`e${i}`, run, '', { exitCode: 0 })),
       ...b.command('t0', 'npx vitest run', '  Tests  3 passed (3)\n', { exitCode: 0 }),
     ];
     const events = channels.flatMap((channel) => {
@@ -1276,6 +1284,7 @@ describe('the folder of a command that its hook did not know', () => {
     for (const event of [...before, ...events]) applyEvent(state, event);
     return {
       files: Object.keys(state.files).sort(),
+      gone: Object.values(state.files).flatMap(({ path, gone }) => (gone ? [path] : [])),
       count: state.counters.filesChanged,
       touched: state.turns[0]?.filesTouched.toSorted(),
       perhaps: (state.unreadChanges ?? []).map(({ path }) => path),
@@ -1287,6 +1296,17 @@ describe('the folder of a command that its hook did not know', () => {
     const files = ['b.txt', 'till/a.txt', 'till/b.txt'].map((name) => `${ROOT}/${name}`);
     expect(seen(['rollout'])).toMatchObject({ files, count: 3, touched: files });
     expect(seen(['hook', 'rollout'])).toEqual(seen(['rollout']));
+  });
+
+  it.each([
+    ['rm b.txt', 'b.txt'],
+    ['mv b.txt c.txt', undefined],
+  ])('is where a step puts files back, so that none is there again in another: %s', (run, gone) => {
+    const after = (channels: Array<keyof typeof FOLDERS>) =>
+      seen(channels, 'git checkout .', FOLDERS, true, [run]);
+    expect(after(['hook'])).not.toEqual(after(['rollout']));
+    expect(after(['hook', 'rollout'])).toEqual(after(['rollout']));
+    expect(after(['rollout']).gone).toEqual(gone ? [`${ROOT}/${gone}`] : []);
   });
 
   it('outdates no run when the files turn out to lie in the temporary folder', () => {

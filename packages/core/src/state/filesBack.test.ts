@@ -47,8 +47,8 @@ function eventsOf(steps: readonly Step[], way: (typeof WAYS)[number]): StoredEve
         b.toolCompleted(id, 'Bash', result('explicit'), exit !== 0),
       ];
     if (exit !== 0) return [b.toolFailed(id, 'Bash', `Exit code ${exit}\n${prints}`, exit)];
-    const done = b.toolCompleted(id, 'Bash', result('inferred-success'));
-    return way === 'twice' ? [hooked(done), done] : [done];
+    const done = () => b.toolCompleted(id, 'Bash', result('inferred-success'));
+    return way === 'twice' ? [hooked(done()), done()] : [done()];
   };
   const tellSteps = (steps: readonly Step[], outer: string): StoredEvent[] =>
     steps.flatMap((step, nth) => {
@@ -99,7 +99,7 @@ function said(steps: readonly Step[], way: (typeof WAYS)[number] = 'once'): stri
           : inferred
             ? 'perhaps'
             : 'there';
-      return `${path.slice(ROOT.length + 1)} ${fate}`;
+      return `${path.replace(`${ROOT}/`, '')} ${fate}`;
     })
     .sort();
 }
@@ -121,10 +121,14 @@ describe('a file that went, after a later command', () => {
     // A program can write what is missing.
     'npm run build',
     'npx turbo build',
+    'npx turbo all',
     'node scripts/build.mjs',
     './scripts/generate.sh',
     // What is in the folder or in the archive has names that nobody knows.
     'cp -r ../backup/pay src/',
+    'cp -R ../backup/pay/ src/pay/',
+    'cp "$OLD" src/pay/',
+    'mv ~bob/pay/* src/pay/',
     'rsync -a ../backup/src/ src/',
     'tar xzf old.tgz',
     'patch -p1 < old.patch',
@@ -158,6 +162,7 @@ describe('a file that went, after a later command', () => {
     // They write their own files only.
     'npm install',
     'npm install zod',
+    'npm install webpack-bundle-analyzer',
     'cargo build',
     'go get example.com/x',
     'rm -rf dist',
@@ -176,6 +181,7 @@ describe('a file that went, after a later command', () => {
     'git restore --staged .',
     'git push',
     'cd web && git checkout -- .',
+    'cp "$OLD" docs/',
     // They say that they found nothing to do.
     ['git checkout .', 'Updated 0 paths from the index'],
     ['git stash', 'No local changes to save'],
@@ -185,6 +191,7 @@ describe('a file that went, after a later command', () => {
     ['git merge --abort', 'fatal: There is no merge to abort (MERGE_HEAD missing).', 128],
     ['npm run codegen', 'npm error Missing script: "codegen"', 1],
     // They did not run.
+    ['[ -d web ] && git checkout -b next main', '', 1],
     ['cd web && npm run codegen', 'cd: no such file or directory: web', 1],
     [`cp no.ts ${TOTAL}; ls`, 'cp: no.ts: No such file or directory\nsrc'],
   ])('is still gone: %s', (later) => {
@@ -227,7 +234,7 @@ describe('a file that went, after a later command', () => {
     // Tests write missing snapshots.
     [
       'src/__snapshots__/pay.test.ts.snap',
-      ['npx vitest run'],
+      ['npx vitest run', 'cargo insta accept'],
       ['npx tsc --noEmit', 'npx eslint .'],
     ],
     [
@@ -372,10 +379,27 @@ describe('a file that Git put away for a while', () => {
     inEachWay([PAY, REMOVE, 'git stash', POP], [`${TOTAL} gone`]);
     inEachWay([PAY, REMOVE, ['git stash; npm test; git stash pop', PASS]], [`${TOTAL} gone`]);
     inEachWay([PAY, `git ${MOVE}`, 'git stash', POP], ['src/sum.ts there']);
+    const { turns } = stateOf([PAY, `git ${MOVE}`, 'git stash', POP], 'once');
+    expect(turns.map(({ filesTouched }) => filesTouched)).toEqual([[`${ROOT}/src/sum.ts`]]);
+    // Nobody knows whether this one had moved before the stash.
+    const written = ['echo 1 > src/pay/x.ts', 'mv src/pay src/bill; git stash', POP];
+    const both = ['src/bill/x.ts perhaps', 'src/pay/x.ts perhaps'];
+    inEachWay([{ edit: 'a.md' }, 'rm a.md', ...written], ['a.md gone', ...both]);
+    inEachWay([PAY, REMOVE, `git stash; ${POP} 2>/dev/null; ls`], [`${TOTAL} open`]);
     // One stash is left.
+    inEachWay([PAY, REMOVE, `git stash; git stash; ${POP}`], [`${TOTAL} open`]);
     inEachWay([PAY, REMOVE, 'git stash', 'git stash', POP], [`${TOTAL} open`]);
     inEachWay([PAY, REMOVE, 'git stash', 'git stash drop', POP], [`${TOTAL} open`]);
     inEachWay([PAY, REMOVE, 'git stash', `${POP} 2>/dev/null; ls`], [`${TOTAL} open`]);
+    // What was made before the stash comes out of it, and what was made after it was there anyway.
+    inEachWay([PAY, REMOVE, 'npm run build; git stash', POP], [`${TOTAL} open`]);
+    inEachWay([PAY, REMOVE, ['npm test; git stash', PASS], POP], [`${TOTAL} gone`]);
+    inEachWay([PAY, REMOVE, 'git stash; npm run build', POP], [`${TOTAL} gone`]);
+    const copied = [`${TOTAL} perhaps`, 'src/sum.ts there'];
+    inEachWay([PAY, MOVE, 'git checkout .; git stash', POP], copied);
+    inEachWay([PAY, MOVE, 'git stash; git switch next', POP], copied);
+    const lost = [`${TOTAL} perhaps`, 'src/sum.ts open'];
+    inEachWay([PAY, `git ${MOVE}`, 'git checkout main; git stash', POP], lost);
     // The second one took nothing.
     const NONE = 'No local changes to save';
     inEachWay([PAY, REMOVE, 'git stash', ['git stash; ls', NONE], POP], [`${TOTAL} gone`]);
@@ -386,6 +410,14 @@ describe('a file that Git put away for a while', () => {
     inEachWay([PAY, 'git stash', REMOVE, POP], [`${TOTAL} open`]);
     inEachWay([PAY, 'git stash', MOVE, POP], [`${TOTAL} perhaps`, 'src/sum.ts there']);
     inEachWay([PAY, 'git stash', POP, REMOVE], [`${TOTAL} gone`]);
+    // It was written again.
+    inEachWay([PAY, REMOVE, 'git stash', PAY, POP], [`${TOTAL} there`]);
+    const twice = [PAY, 'git stash', MOVE, 'mv src/sum.ts src/b.ts', POP];
+    inEachWay(twice, ['src/b.ts there', `${TOTAL} perhaps`, 'src/sum.ts perhaps']);
+    inEachWay(
+      [PAY, 'git stash', `git ${MOVE}`, COMMIT, POP],
+      [`${TOTAL} perhaps`, 'src/sum.ts there'],
+    );
     const steps = [PAY, 'git stash', MOVE, 'git stash', POP];
     inEachWay(steps, ['src/sum.ts there']);
     inEachWay([...steps, POP], [`${TOTAL} perhaps`, 'src/sum.ts there']);
@@ -404,6 +436,32 @@ describe('a file that moved, after a later command', () => {
       inEachWay([PAY, MOVE, both], [`${TOTAL} perhaps`, 'src/sum.ts open']);
     for (const later of ['git restore .', 'git checkout .', 'npm run build', 'git status'])
       inEachWay([PAY, `git ${MOVE}`, later], ['src/sum.ts there']);
+  });
+
+  it('has one name when only commands wrote it, too', () => {
+    const written = ['echo 1 > src/pay/x.ts', 'mv src/pay src/bill'];
+    inEachWay([{ edit: 'a.md' }, ...written], ['a.md there', 'src/bill/x.ts perhaps']);
+    const back = [{ edit: 'a.md' }, ...written, 'mv src/bill src/pay'];
+    inEachWay(back, ['a.md there', 'src/pay/x.ts perhaps']);
+  });
+
+  it('has its old one too when the command that puts it back names it', () => {
+    const both = [`${TOTAL} perhaps`, 'src/sum.ts there'];
+    inEachWay([PAY, MOVE, 'cp -R ../old/total.ts ../old/tax src/pay/'], both);
+  });
+
+  it('has its old one again when that is a link to it', () => {
+    const linked = [{ edit: 'CLAUDE.md' }, 'mv CLAUDE.md AGENTS.md', 'ln -s AGENTS.md CLAUDE.md'];
+    inEachWay(linked, ['AGENTS.md there', 'CLAUDE.md perhaps']);
+    inEachWay([{ edit: 'CLAUDE.md' }, 'ln -s CLAUDE.md AGENTS.md'], ['CLAUDE.md there']);
+  });
+
+  it('may be in its old folder too when that was copied back', () => {
+    const moved = [PAY, 'mv src/pay src/bill'];
+    for (const copy of ['cp -R src/bill src/pay', 'cp -R src/bill/ src/pay/'])
+      inEachWay([...moved, copy], ['src/bill/total.ts there', `${TOTAL} perhaps`]);
+    for (const copy of ['cp -R src/tax src/pay', 'cp -R src/bill docs'])
+      inEachWay([...moved, copy], ['src/bill/total.ts there']);
   });
 
   it('may be lost although another file has its old name', () => {
@@ -485,6 +543,19 @@ describe('a file that was made here and went', () => {
     inEachWay([PAY, OWN, DROP, COMMIT, 'git restore .'], [`${TOTAL} there`]);
   });
 
+  it('counts for a check only while it may be there', () => {
+    const isOutdated = (steps: readonly Step[]) =>
+      WAYS.map((way) => stateOf(steps, way).verifications.at(-1)?.stale);
+    const all = (answer: boolean) => WAYS.map(() => answer);
+    const TESTS: Step = ['npm test', PASS];
+    expect(isOutdated([PAY, OWN, COMMIT, TESTS, DROP])).toEqual(all(false));
+    expect(isOutdated([PAY, OWN, COMMIT, TESTS, DROP, 'git restore .'])).toEqual(all(true));
+    // No file with a record is left, so what a command wrote counts.
+    const none = [OWN, COMMIT, DROP, 'git stash', 'git stash pop', TESTS];
+    expect(isOutdated(none)).toEqual(all(false));
+    expect(isOutdated([...none, 'echo 1 > src/b.ts'])).toEqual(all(true));
+  });
+
   it('may have been committed by somebody else', () => {
     const [first, second] = [{ head: 'a'.repeat(40) }, { head: 'b'.repeat(40) }];
     const back = 'git restore .';
@@ -538,7 +609,105 @@ it('says the same of a state that was stored and read again', () => {
   expect(JSON.parse(JSON.stringify(once))).toEqual(read);
 });
 
+describe('a file whose folder moves away and back', () => {
+  const [AWAY, BACK] = ['mv src/pay src/a/', 'mv src/a/pay src/pay'];
+  const [OUT, HOME] = ['mv src/pay ../bill', 'mv ../bill src/pay'];
+
+  it('is as it was before', () => {
+    for (const steps of [[AWAY, BACK], [`${AWAY} && ${BACK}`], [OUT, HOME], [`${OUT} && ${HOME}`]])
+      inEachWay([PAY, ...steps], [`${TOTAL} there`]);
+    for (const steps of [[AWAY, BACK], [`${AWAY} && ${BACK}`], [OUT, HOME], [`${OUT} && ${HOME}`]])
+      inEachWay([PAY, REMOVE, ...steps], [`${TOTAL} gone`]);
+  });
+
+  it('does not come back when a step took it before its folder', () => {
+    for (const [away, back] of [
+      [AWAY, BACK],
+      [OUT, HOME],
+      ['mv src/pay src/bill', 'mv src/bill src/pay'],
+    ]) {
+      inEachWay([PAY, `${REMOVE} && ${away} && ${back}`], [`${TOTAL} gone`]);
+      inEachWay([PAY, `${REMOVE} && ${away}`, `${back}`], [`${TOTAL} gone`]);
+    }
+  });
+
+  it('does not come back when it went from there', () => {
+    const there = 'src/a/pay/total.ts';
+    const both = [`${there} gone`, `${TOTAL} gone`];
+    inEachWay([PAY, `${AWAY} && rm ${there} && ${BACK}`], both);
+    inEachWay([PAY, `${AWAY} && rm ${there}`, BACK], both);
+    inEachWay([PAY, AWAY, `rm ${there}`, BACK], both);
+    inEachWay([PAY, `${OUT} && rm ../bill/total.ts && ${HOME}`], ['/work/bill/total.ts gone']);
+    const moved = `mv ${there} src/x.ts`;
+    inEachWay([PAY, `${AWAY} && ${moved} && ${BACK}`], [`${TOTAL} gone`, 'src/x.ts perhaps']);
+    inEachWay([PAY, AWAY, moved, BACK], [`${TOTAL} open`, 'src/x.ts perhaps']);
+  });
+
+  it('may not be there when a step may have taken it', () => {
+    const quiet = '2>/dev/null; ls';
+    for (const [away, back] of [
+      [AWAY, BACK],
+      [OUT, HOME],
+    ]) {
+      inEachWay([PAY, `${REMOVE} ${quiet}; ${away} && ${back}`], [`${TOTAL} open`]);
+      inEachWay([PAY, `${REMOVE} ${quiet}; ${away}`, `${back}`], [`${TOTAL} open`]);
+      inEachWay([PAY, `${REMOVE} ${quiet}`, `${away}`, `${back}`], [`${TOTAL} open`]);
+    }
+    inEachWay([PAY, AWAY, `rm src/a/pay/total.ts ${quiet}`, BACK], [`${TOTAL} open`]);
+    const between = `${OUT} && rm ../bill/total.ts ${quiet}; ${HOME}`;
+    inEachWay([PAY, between], ['/work/bill/total.ts open', `${TOTAL} open`]);
+    const inside = `${AWAY} && rm src/a/pay/total.ts ${quiet}; ${BACK}`;
+    expect(said([PAY, inside])).toContain(`${TOTAL} open`);
+  });
+
+  it('goes with it when a step has put it there again', () => {
+    const copy = `cp ../a.ts ${TOTAL}`;
+    const move = 'mv src/pay src/bill';
+    inEachWay([PAY, `${REMOVE}; ${copy}; ${move}`], ['src/bill/total.ts there']);
+    inEachWay([PAY, REMOVE, `${copy}; ${move}`], ['src/bill/total.ts there']);
+    inEachWay([PAY, REMOVE, `${copy} 2>/dev/null; ${move}`], [`${TOTAL} open`]);
+  });
+});
+
 describe('a doubt about a file', () => {
+  it('is about its own name when nobody knows whether it has another now', () => {
+    inEachWay([PAY, MOVE, 'mv src/sum.ts src/z.ts 2>/dev/null; ls'], ['src/sum.ts open']);
+  });
+
+  it('is not about a move any more when the file may have its first name again', () => {
+    for (const way of WAYS) {
+      const { files } = stateOf([PAY, MOVE, `mv src/sum.ts ${TOTAL} 2>/dev/null; ls`], way);
+      expect(Object.values(files).map(({ path, kinds }) => [path, kinds])).toEqual([
+        [`${ROOT}/${TOTAL}`, ['update']],
+      ]);
+    }
+  });
+
+  it('stays when the record of the command comes a second time', () => {
+    const git = 'git add -A && git commit -qm x && git stash';
+    const copy = `cp ../a.ts ${TOTAL} 2>/dev/null; ls`;
+    const none = 'mv: rename src/pay to src/bill/pay: No such file or directory\nbill';
+    const runs: Step[] = [
+      `mv src/pay/ src/bill/\n${git}`,
+      `${REMOVE}; ${copy}`,
+      ['mv src/pay/ src/bill/; mv src/pay src/bill; ls src', none],
+    ];
+    for (const run of runs) inEachWay([PAY, run], [`${TOTAL} open`]);
+  });
+
+  it('is told once, however the records of the command come', () => {
+    const told = (steps: readonly Step[]) =>
+      WAYS.map((way) =>
+        stateOf(steps, way)
+          .unreadChanges?.map(({ what }) => what)
+          .sort(),
+      );
+    const folder = 'a command that moved a folder';
+    expect(told([PAY, 'mv lib/old lib/new'])).toEqual(WAYS.map(() => [folder]));
+    const both = ['a command on src/tax/[ab].ts', 'rm'];
+    expect(told([PAY, 'rm src/tax/[ab].ts "$OTHER"'])).toEqual(WAYS.map(() => both));
+  });
+
   it('goes along when its folder moves', () => {
     const steps = [PAY, { edit: 'src/pay/tax.ts' }, 'rm src/pay/tax.ts', 'npm run build'];
     inEachWay(
@@ -547,11 +716,32 @@ describe('a doubt about a file', () => {
     );
   });
 
+  it('is about no other file of that folder, and ends with a new change', () => {
+    const tried = 'rm src/pay/tax.ts 2>/dev/null; ls';
+    const steps = [PAY, { edit: 'src/pay/tax.ts' }];
+    inEachWay(
+      [...steps, `${tried}; mv src/pay src/bill`],
+      ['src/bill/tax.ts open', 'src/bill/total.ts there'],
+    );
+    inEachWay(
+      [...steps, tried, { edit: 'src/pay/tax.ts' }, 'mv src/pay src/bill'],
+      ['src/bill/tax.ts there', 'src/bill/total.ts there'],
+    );
+  });
+
   it('ends when it is surely there, or surely gone', () => {
     inEachWay([PAY, REMOVE, 'git reset --hard', MOVE], ['src/sum.ts there']);
     inEachWay([PAY, REMOVE, `git reset --hard; ${MOVE}`], ['src/sum.ts there']);
-    const steps = [PAY, REMOVE, 'npm run build'];
+    const steps = [PAY, REMOVE, 'npm run codegen'];
     inEachWay([...steps, `cp ../a.ts ${TOTAL}`], [`${TOTAL} there`]);
+    for (const run of [REMOVE, MOVE, 'mv src/pay src/bill'])
+      inEachWay([PAY, `${run} 2>/dev/null; cp ../a.ts ${TOTAL}`], [`${TOTAL} there`]);
+    inEachWay([PAY, REMOVE, `sed -i '' s/a/b/ ${TOTAL}`], [`${TOTAL} there`]);
+    const copy = 'cp ../a.ts src/b.ts';
+    inEachWay([copy, 'rm src/b.ts', copy], ['src/b.ts perhaps']);
+    inEachWay([copy, 'rm src/b.ts', `${copy} 2>/dev/null; ls`], ['src/b.ts open']);
+    const two = [PAY, { edit: 'src/tax.ts' }, `rm ${TOTAL} src/tax.ts`, 'npm run codegen'];
+    inEachWay([...two, `cp ../a.ts ${TOTAL}`], [`${TOTAL} there`, 'src/tax.ts open']);
     inEachWay([...steps, `rm -f ${TOTAL}`], [`${TOTAL} gone`]);
   });
 });

@@ -6,7 +6,6 @@ import { forgetEdits, outdateRuns } from './editOrder.ts';
 import { filesThatLeft, noteLeft } from './fileChanges.ts';
 import { ownEntry } from './keyedRecord.ts';
 import type { Activity, FileState, RunState, UnreadChange } from './runState.ts';
-import { judgeTurnsAgain } from './settledTurns.ts';
 
 /*
  * Whether a file that went is there again after a step that does not name it. A program can write it
@@ -42,6 +41,8 @@ interface History {
   order: Map<string, number>;
   /** By the new name, the last one at the end. */
   moves: Map<string, Move[]>;
+  /** Each file and folder that was moved, by the name it had. */
+  moved: Set<string>;
   git: Step[];
   folders: Step[];
   /** Files whose whole text stood in a command. */
@@ -62,7 +63,7 @@ export const inFull = (state: RunState, path: string) => resolveFolder(state.cwd
 function historyOf(state: RunState, a: Activity): History {
   const history = histories.get(state) ?? {
     ...{ read: 0, running: new Set<string>(), order: new Map(), moves: new Map() },
-    ...{ git: [], folders: [], whole: new Set<string>() },
+    ...{ moved: new Set<string>(), git: [], folders: [], whole: new Set<string>() },
   };
   histories.set(state, history);
   for (; history.read < state.activityOrder.length; history.read += 1) {
@@ -78,6 +79,10 @@ function historyOf(state: RunState, a: Activity): History {
   }
   return history;
 }
+
+/** Whether a file or a folder had this name once and was moved. */
+export const wasMoved = (state: RunState, a: Activity, path: string): boolean =>
+  historyOf(state, a).moved.has(inFull(state, path));
 
 /** Reads a call once more whose better record came, or whose words change after this. */
 export function readOnceMore(state: RunState, a: Activity): void {
@@ -115,6 +120,7 @@ function takeIn(state: RunState, history: History, call: Activity): void {
     const move = { call: at, place, from, to, isStaged: staged === true };
     const known = history.moves.get(to) ?? [];
     history.moves.set(to, known);
+    history.moved.add(from);
     if (!known.some((one) => one.call === at && one.place === place)) insert(known, move);
     if (!call.isError)
       insert(history.folders, { does: 'moved', within: [from], call: at, place, by: call });
@@ -174,17 +180,19 @@ function writesOf({ result, writes }: Activity): Told[] {
   ] as Told[];
 }
 
-/** What of this call took a file away, by itself or with its folder. */
+/** What of this call took a file away, by itself or with its folder, at the place that is known. */
 export function tookAway(
   state: RunState,
   call: Activity | undefined,
   path: string,
+  at: number | undefined,
 ): Told | undefined {
   if (!call) return undefined;
   const name = inFull(state, path);
-  return writesOf(call).findLast(({ path, change, movedFrom }) => {
+  return writesOf(call).findLast(({ path, change, movedFrom, place = at }) => {
     const goes = movedFrom ?? (change === 'delete' ? path : undefined);
-    return goes !== undefined && isWithinFolder(inFull(state, goes), name);
+    const isThen = at === undefined || place === at;
+    return isThen && goes !== undefined && isWithinFolder(inFull(state, goes), name);
   });
 }
 
@@ -229,6 +237,14 @@ function hasHad(
   );
 }
 
+/** This name and those of the folders that it is in. */
+function outerNames(path: string): string[] {
+  const names: string[] = [];
+  for (let at = path.length; at > 0; at = path.lastIndexOf('/', at - 1))
+    names.push(path.slice(0, at));
+  return names;
+}
+
 const MOST_NAMES = 20;
 
 /** The names that a file had before this point, the last one first, each with the move from it. */
@@ -238,8 +254,8 @@ function namesOf(state: RunState, history: History, path: string, until: Point):
   while (found.length < MOST_NAMES) {
     const before = found.at(-1) ?? until;
     let last: Move | undefined;
-    for (let at = now.length; at > 0; at = now.lastIndexOf('/', at - 1)) {
-      const move = history.moves.get(now.slice(0, at))?.findLast((one) => isBefore(one, before));
+    for (const name of outerNames(now)) {
+      const move = history.moves.get(name)?.findLast((one) => isBefore(one, before));
       if (move && (!last || isBefore(last, move))) last = move;
     }
     if (!last) break;
@@ -405,7 +421,7 @@ function mayReturn(
   }
   if (!hasHad(state, history, file, make.by, { ...went, name })) return false;
   if (!/^(?:staged|last|stash)$/.test(make.by)) return true;
-  const isStaged = tookAway(state, removed, name)?.staged === true;
+  const isStaged = tookAway(state, removed, name, file.lastChangePlace)?.staged === true;
   const kept = isKept(history, name, { ...went, isStaged }, at);
   return !(make.by === 'staged' ? kept.isStaged : kept.isCommitted);
 }
@@ -439,24 +455,18 @@ function namesAgain(
   return { names, isLost };
 }
 
-/** Whether this row is only the old name of a file that a step of the call may have put back. */
-const isOldName = (a: Activity, { path, inferred, changeCount, lastCallId }: FileState) =>
-  inferred === true &&
-  changeCount === 1 &&
-  lastCallId === a.callId &&
-  !a.writes?.files.some((write) => write.path === path);
-
 /**
  * Leaves out a `git stash` that a later `pop` has undone. What a stash of an earlier call brought back
  * goes again.
  */
 function withoutStashes(
   state: RunState,
-  { git, order }: History,
+  history: History,
   a: Activity,
   makes: readonly MakesAgain[],
   hasPassed: (place: number) => boolean,
 ): readonly Ask[] {
+  const { git, order } = history;
   let left: readonly Ask[] = makes;
   for (const pop of makes) {
     if (pop.by !== 'pop') continue;
@@ -473,13 +483,24 @@ function withoutStashes(
     const isSure = hasPassed(pop.place);
     const since = { call: stash.call, place: stash.place };
     left = left
-      .filter(
-        (one) => !(isSure && stash.by === a && one.by === 'stash' && one.place === stash.place),
-      )
+      .filter((one) => !(isSure && stash.by === a && one.place === stash.place))
       .map((one) => (one === pop ? { ...one, since } : one));
-    if (!isSure || stash.by === a) continue;
-    goneAgain(state, stash.by);
-    dropOldNames(state, stash.by);
+    if (!isSure) continue;
+    // What a step before the stash may have brought back lay in the stash.
+    const all = madeBy(state, stash.by);
+    const before = all.filter(({ place }) => place < stash.place);
+    const hasNames = before.some(({ by }) => TELLS_NAMES.test(by));
+    goneAgain(state, stash.by, (file, what) =>
+      what === AGAIN
+        ? before.some((make) => mayReturn(state, history, file, make, { ...stash, ...make }))
+        : hasNames,
+    );
+    if (!hasNames)
+      dropOldNames(
+        state,
+        stash.by,
+        all.filter(({ place }) => place === stash.place),
+      );
   }
   return left;
 }
@@ -488,15 +509,20 @@ function withoutStashes(
 export const AGAIN = 'a later command';
 export const ELSEWHERE = 'a later step of Git';
 
-/** Takes back that steps of a call may have brought files back. */
-export function goneAgain(state: RunState, a: Activity): void {
-  const isOf = ({ what, callId }: UnreadChange) =>
-    callId === a.callId && (what === AGAIN || what === ELSEWHERE);
+/** Takes back that steps of a call may have brought files back, but for those that still may have. */
+export function goneAgain(
+  state: RunState,
+  a: Activity,
+  isStill: (file: FileState, what: string) => boolean = () => false,
+): void {
   const all = state.unreadChanges ?? [];
-  const notes = all.filter(isOf);
-  if (notes.length === 0) return;
-  for (const { path = '', what, seq } of notes) {
+  const wrong = new Set<UnreadChange>();
+  for (const note of all) {
+    const { callId, path = '', what, seq } = note;
+    if (callId !== a.callId || (what !== AGAIN && what !== ELSEWHERE)) continue;
     const file = ownEntry(state.files, path);
+    if (file && isStill(file, what)) continue;
+    wrong.add(note);
     if (!file || file.lastChangeSeq > seq) continue;
     if (what === AGAIN) {
       file.gone = true;
@@ -505,23 +531,31 @@ export function goneAgain(state: RunState, a: Activity): void {
     }
     noteLeft(state, file);
   }
-  state.unreadChanges = all.filter((one) => !isOf(one));
-  judgeTurnsAgain(state);
+  if (wrong.size === 0) return;
+  state.unreadChanges = all.filter((one) => !wrong.has(one));
 }
 
-/** Drops the old names under which a call may have put files again. */
-export function dropOldNames(state: RunState, a: Activity): void {
-  const { makes } = a.writes ?? readAgain(a, state) ?? {};
-  if (!makes?.some(({ by }) => TELLS_NAMES.test(by))) return;
-  for (const file of Object.values(state.files)) {
-    const { path } = file;
-    if (!isOldName(a, file)) continue;
+const madeBy = (state: RunState, a: Activity): readonly MakesAgain[] =>
+  (a.writes ?? readAgain(a, state))?.makes ?? [];
+
+/** Drops the old names under which these steps of a call may have put files again. */
+export function dropOldNames(state: RunState, a: Activity, makes = madeBy(state, a)): void {
+  const places = new Set(makes.flatMap(({ by, place }) => (TELLS_NAMES.test(by) ? [place] : [])));
+  if (places.size === 0) return;
+  const { moved } = historyOf(state, a);
+  for (const { path, inferred, changeCount, lastCallId, lastChangePlace = 0 } of Object.values(
+    state.files,
+  )) {
+    // Another row of that step was there before, has a new name, or stands in the command.
+    if (!inferred || changeCount > 1 || lastCallId !== a.callId || !places.has(lastChangePlace))
+      continue;
+    const name = inFull(state, path);
+    if (!outerNames(name).some((one) => moved.has(one))) continue;
+    if (a.writes?.files.some((write) => inFull(state, write.path) === name)) continue;
     delete state.files[path];
     state.counters.filesChanged -= 1;
     for (const turn of state.turns)
-      if (turn.filesTouched.includes(path))
-        turn.filesTouched = turn.filesTouched.filter((name) => name !== path);
-    judgeTurnsAgain(state);
+      turn.filesTouched = turn.filesTouched.filter((name) => name !== path);
   }
 }
 
@@ -534,7 +568,6 @@ export function dropKind(file: FileState, dropped: FileChangeKind): void {
 export function isThere(state: RunState, file: FileState): void {
   delete file.gone;
   dropKind(file, 'delete');
-  judgeTurnsAgain(state);
   if (!file.made) return;
   // A file that was made here and went was not counted.
   forgetEdits(state);
