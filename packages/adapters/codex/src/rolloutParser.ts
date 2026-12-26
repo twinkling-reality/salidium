@@ -1164,13 +1164,18 @@ export class CodexRolloutParser implements RecordParser {
     }
     // A script can leave its process running; the item that finishes it may come later.
     if (!parsed.running) this.openCells.delete(callId);
+    // Nothing else tells of such a process until it ends. These are the words that Codex has for it
+    // where a command is no script, and the state knows by them that files may still change.
+    const left = leftRunning(output).find(({ kind }) => kind === 'session');
+    const goesOn = left ? [`Process running with session ID ${left.id}`] : [];
+    const words = [...(printed ? [printed] : []), ...goesOn].join('\n');
     return [
       {
         ...base(makeEventId(this.ctx.sessionId, 'tool', callId, 'result')),
         kind: 'tool.completed',
         callId,
         toolName: 'exec',
-        result: { kind: 'generic', excerpt: excerpt(printed, 600, 200).text || undefined },
+        result: { kind: 'generic', excerpt: excerpt(words, 600, 200).text || undefined },
         isError: parsed.exit.observation === 'inferred-failure',
       },
     ];

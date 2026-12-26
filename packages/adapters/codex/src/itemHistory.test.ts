@@ -7,6 +7,7 @@ import {
   type StoredEvent,
 } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
+import { unseenChanges } from '../../../core/src/projections/unseenChanges.ts';
 import { codexAdapter } from './codexAdapter.ts';
 import { parseCodexHookPayload } from './hookPayloads.ts';
 import { buildSyntheticRollout } from './testing/syntheticRollout.ts';
@@ -408,6 +409,22 @@ describe('the script of a code cell', () => {
       // Ended by the agent before its command began.
       ['04', 'ended', undefined],
     ]);
+  });
+
+  it('says of a process that it left running that files may change, until that has a record', () => {
+    const printed = (more: string) =>
+      `Script completed\nOutput:\n{"chunk_id":"a1","wall_time_seconds":1,${more},"output":"one"}`;
+    const run = 'text(JSON.stringify(await tools.exec_command({cmd: "npm run format"})));';
+    const mayHaveChanged = (output: string) => {
+      const events = parse(written(begin('t1'), ...script('call_1', run, output)));
+      const sessionId = makeSessionId('codex', THREAD);
+      const state = createInitialState({ sessionId, provider: 'codex', providerSessionId: THREAD });
+      for (const [seq, event] of events.entries())
+        applyEvent(state, { ...event, seq } as StoredEvent);
+      return unseenChanges(state).map(({ callId }) => callId);
+    };
+    expect(mayHaveChanged(printed('"session_id":3'))).toEqual(['call_1']);
+    expect(mayHaveChanged(printed('"exit_code":0'))).toEqual([]);
   });
 
   it('has all that it printed before and after it let go, and fails when it fails later', () => {

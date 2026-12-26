@@ -14,8 +14,8 @@ export interface UnseenChange {
 /** Per input, which is a new object when a better record of the call comes. */
 const writersIn = new WeakMap<Activity['input'], readonly string[]>();
 
-/** How the program of Codex names, in what a script printed, a process that the script left running. */
-const GOES_ON = /\bsession(?:_id\\*["']?\s*:\s*\\*["']?| ID )\d/;
+/** What the result of a script says of a process that it left running. */
+const GOES_ON = /\bProcess running with session ID \d/;
 
 /** What in a call may have changed files that its words do not name. */
 export function writersOf(state: RunState, a: Activity): readonly string[] {

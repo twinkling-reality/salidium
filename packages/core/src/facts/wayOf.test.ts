@@ -112,7 +112,6 @@ describe('the steps of a request', () => {
     const unknown = [expect.objectContaining({ what: 'exec', tool: true })];
     expect(alone('{"exit_code":0,"output":""}')).toEqual([2, []]);
     expect(alone()).toEqual([2, unknown]);
-    expect(alone('{"wall_time_seconds":1,"session_id":3,"output":""}')).toEqual([2, unknown]);
     expect(alone('Process running with session ID 3')).toEqual([2, unknown]);
   });
 
