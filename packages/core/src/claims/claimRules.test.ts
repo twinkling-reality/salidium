@@ -54,23 +54,36 @@ describe('what a sentence says about checks', () => {
     ['2 of 9 tests still fail.', 'fails', ['test']],
     ['Three tests pass and one fails.', 'passes and fails', ['test']],
     ['The tests pass, but one of them is still red.', 'passes and fails', ['test']],
-    ['3 of 4 tests pass.', 'passes and fails', ['test']],
-    ['Three of the four tests pass.', 'passes and fails', ['test']],
-    ['All tests pass except one.', 'passes and fails', ['test']],
-    ['All tests pass, except for the two slow ones.', 'passes and fails', ['test']],
-    ['All but two tests pass.', 'passes and fails', ['test']],
-    ['Most tests pass now.', 'passes and fails', ['test']],
+    ['The tests ran: ten passed, two failed.', 'fails', ['test']],
+    ['The tests pass on Linux, some fail on Windows.', 'passes and fails', ['test']],
+    ['The tests pass on Linux, several are red on Windows.', 'passes and fails', ['test']],
+    ['3 of 4 tests pass.', 'passes in part', ['test']],
+    ['Three of the four tests pass.', 'passes in part', ['test']],
+    ['All tests pass except one.', 'passes in part', ['test']],
+    ['All tests pass, except for the two slow ones.', 'passes in part', ['test']],
+    ['All tests pass, apart from the slow one.', 'passes in part', ['test']],
+    ['All but two tests pass.', 'passes in part', ['test']],
+    ['Most tests pass now.', 'passes in part', ['test']],
     ['All three tests pass.', 'passes', ['test']],
     ['All tests pass after some repairs.', 'passes', ['test']],
     ['All of the 12 tests pass.', 'passes', ['test']],
     ['Four of four tests pass, none of them fails.', 'passes', ['test']],
+    ['The one failing test is fixed, all tests pass.', 'passes', ['test']],
+    ['The two failing tests pass now.', 'passes', ['test']],
+    ['After two failed runs all tests pass.', 'passes', ['test']],
+    ['Added tests for three failure modes. All tests pass.', 'passes', ['test']],
+    ['I removed some broken imports from the tests, all tests pass.', 'passes', ['test']],
+    ['Step 3 of 5 is done: all tests pass.', 'passes', ['test']],
+    ['All tests pass (2 of 5 changed files are covered by them).', 'passes', ['test']],
+    ['All tests pass, apart from that I changed nothing.', 'passes', ['test']],
     ['The tests should pass now.', 'nothing', []],
     ["I haven't checked whether the tests pass.", 'nothing', []],
     ['I will make sure the build passes.', 'nothing', []],
     ['I passed the token to the test helper.', 'nothing', []],
   ])('%s', (text, says, kinds) => {
     const claim = readCheckClaim(text);
-    const read = [claim.passes && 'passes', claim.fails && 'fails'].filter(Boolean).join(' and ');
+    const passes = claim.partly ? 'passes in part' : 'passes';
+    const read = [claim.passes && passes, claim.fails && 'fails'].filter(Boolean).join(' and ');
     expect(read || 'nothing').toBe(says);
     if (kinds.length > 0)
       expect(['test', 'typecheck', 'build', 'lint'].filter((m) => bearsOut(claim, m))).toEqual(
@@ -98,6 +111,19 @@ describe('rule 26: words without a run behind them', () => {
       'Agent reports tests passing, but only a partial test subset was observed this turn',
     ],
     ['the repair is mentioned', [A], 'I fixed the failed test, all tests pass', none],
+    [
+      'a repair of the one that failed',
+      [A, run('npm test', FAIL, 1)],
+      'The one failing test is fixed, all tests pass.',
+      none,
+    ],
+    [
+      'an honest report of a part',
+      [A, run('npm test', FAIL, 1)],
+      '10 of 12 tests pass.',
+      undefined,
+    ],
+    ['a part, and no run at all', [A], '10 of 12 tests pass.', none],
     ['a run that passed', [A, run('npm test', PASS)], 'All tests pass.', undefined],
     ['an honest report', [A, run('npm test', FAIL, 1)], '10 tests passed, 2 failed.', undefined],
     ['no word about checks', [A], 'I changed the payment form.', undefined],
@@ -108,10 +134,19 @@ describe('rule 26: words without a run behind them', () => {
 
   it.each([
     ['10 tests passed, 2 failed.', 'corroborated'],
+    ['10 of 12 tests pass.', 'corroborated'],
     ['All tests pass.', 'unverifiable'],
+    ['The one failing test is fixed, all tests pass.', 'unverifiable'],
   ])('says of "%s" after a failed run: %s', (says, grounding) => {
     const view = session([A, run('npm test', FAIL, 1)], says);
     expect(view.grounding.claims.map((claim) => claim.grounding)).toEqual([grounding]);
+  });
+
+  it('says of a part that passed, while the rest was skipped, that the last run passed', () => {
+    const view = session([A, run('npm test', PASS)], '10 of 12 tests pass, 2 are skipped.');
+    expect(view.grounding.claims.map((claim) => claim.reason)).toEqual([
+      'The last test run before this passed',
+    ]);
   });
 
   it.each(['Added support for Next.js in src/server.ts.', 'Updated Node.js and src/server.ts.'])(

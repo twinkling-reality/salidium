@@ -401,7 +401,7 @@ function groundVerificationClaim(
   const failure = newestRun(
     matching.filter((v) => v.outcome === 'fail' || v.outcome === 'partial'),
   );
-  if (said.fails) {
+  if (said.fails || (said.partly && failure && failure === newest)) {
     if (failure)
       return inferred(
         'corroborated',

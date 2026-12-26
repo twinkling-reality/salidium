@@ -8,6 +8,8 @@ export interface CheckClaim {
   passes: boolean;
   /** Says that checks fail now. */
   fails: boolean;
+  /** Says of only a part that it passes, which is how a run that failed is reported too. */
+  partly: boolean;
   tests: boolean;
   typecheck: boolean;
   build: boolean;
@@ -28,17 +30,26 @@ const COUNTED_PASS = new RegExp(
   String.raw`(?<![\d./])\d{1,6}(?:\s*(?:/|of)\s*\d{1,6})?\s+(?:(?:tests?|specs?|checks?|cases?)\s+)?(?:(?:are|is|now|still|all|have|has)\s+){0,3}${PASS_WORD}\b`,
   'i',
 );
-const NUMBER = String.raw`\d{1,6}|one|two|three|four|five|six|seven|eight|nine|ten`;
-const COUNTED_FAIL = new RegExp(
-  String.raw`(?<![\d./])\b(${NUMBER}|some|several)(?:\s*(?:/|of)\s*(?:${NUMBER}|them))?\s+(?:(?:tests?|specs?|checks?|cases?)\s+)?(?:(?:are|is|now|still|have|has)\s+){0,2}(?:fails?|failed|failing|failures?|red|broken)\b`,
+const COUNTED_FAIL =
+  /(?<![\d./])(\d{1,6})(?:\s*(?:\/|of)\s*\d{1,6})?\s+(?:(?:tests?|specs?|checks?|cases?)\s+)?(?:(?:are|is|now|still|have|has)\s+){0,2}(?:fails?|failed|failing|failures?|red|broken)\b/i;
+const WORDS = `one|two|three|four|five|six|seven|eight|nine|ten`;
+/**
+ * A number in words, of which it is said that they fail. "One failing test" is mostly one that was
+ * repaired, and "some broken imports" are no tests, so what only stands before a noun counts none.
+ */
+const SOME_FAIL = new RegExp(
+  String.raw`\b(?:${WORDS}|some|several)\s+(?:of\s+(?:the\s+)?(?:${WORDS}|them|${NOUN})\s+)?(?:(?:tests?|specs?|checks?|cases?)\s+)?(?:(?:now|still)\s+)?(?:fails?|(?:is|are)\s+(?:(?:now|still)\s+)?${FAIL_WORD}|${FAIL_WORD}(?=\W*$|\s+(?:in|on)\b))\b`,
   'i',
 );
-/**
- * A pass of a part, which owns that the rest did not: "3 of 4", "most", "all but one". The same
- * number twice is all of them.
- */
+/** A pass of a part. What else is counted in the sentence, as "step 3 of 5", says nothing of it. */
 const PARTLY = new RegExp(
-  String.raw`(?<![\d./])\b(${NUMBER})(?:\s*/\s*|\s+of\s+(?:the\s+)?)(?!\1\b)(?:${NUMBER})\b|\b(?:some|most|many)\s+(?:of\s+)?(?:the\s+)?${NOUN}|\b(?:except|apart from|all but)\b`,
+  [
+    // "3 of 4 tests pass". The same number twice is all of them.
+    String.raw`(?<![\d./])\b(\d{1,6}|${WORDS})(?:\s*/\s*|\s+of\s+(?:the\s+)?)(?!\1\b)(?:\d{1,6}|${WORDS})(?:\s+${NOUN})?${LINK}${PASS_WORD}\b`,
+    String.raw`\b(?:some|most|many)\s+(?:of\s+)?(?:the\s+)?${NOUN}${LINK}${PASS_WORD}\b`,
+    // "Apart from that" says what else was done, and nothing of the checks.
+    String.raw`\b(?:except|apart from)\b(?!\s+that\b)|\ball but\b`,
+  ].join('|'),
   'i',
 );
 const NEGATED =
@@ -52,6 +63,7 @@ export function readCheckClaim(text: string): CheckClaim {
   const claim: CheckClaim = {
     passes: false,
     fails: false,
+    partly: false,
     tests: false,
     typecheck: false,
     build: false,
@@ -68,7 +80,12 @@ export function readCheckClaim(text: string): CheckClaim {
     const spoken = ANY_NOUN.exec(clause)?.[1]?.toLowerCase();
     const pass = PASS.exec(clause) ?? COUNTED_PASS.exec(clause);
     const failed = COUNTED_FAIL.exec(clause);
-    const fail = failed && Number(failed[1]) !== 0 ? failed : failed ? null : FAIL.exec(clause);
+    const fail =
+      failed && Number(failed[1]) > 0
+        ? failed
+        : failed
+          ? null
+          : (FAIL.exec(clause) ?? SOME_FAIL.exec(clause));
     const noun = spoken ?? lastNoun;
     lastNoun = noun;
     if (!noun) continue;
@@ -76,7 +93,7 @@ export function readCheckClaim(text: string): CheckClaim {
       match !== null && !NEGATED.test(clause.slice(0, match.index));
     const fails = said(fail) && fail !== null && !REPAIRED.test(clause.slice(0, fail.index));
     const passes = said(pass);
-    if (passes && PARTLY.test(clause)) claim.fails = true;
+    if (passes && PARTLY.test(clause)) claim.partly = true;
     if (!fails && !passes) {
       const alone = clause.trim().split(/\s+/).length <= 4;
       listed = alone && spoken ? [...listed, spoken] : [];

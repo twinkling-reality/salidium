@@ -323,6 +323,7 @@ function unprovenClaim(state: RunState, turn: Turn, text: string): string | unde
   const newest = runs.at(-1);
   // A run nobody saw end neither proves nor refutes it. The verdict says that it was not seen.
   if (newest?.outcome === 'unknown' && newest.turnId === turn.id) return undefined;
+  if (claim.partly && newest && newest.outcome !== 'pass') return undefined;
   if (!pass)
     return `${says} no passing ${claim.tests ? 'test run' : 'check'} was observed this turn`;
   if (newest && newest.outcome !== 'pass' && newest.outcome !== 'unknown')
