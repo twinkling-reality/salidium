@@ -931,12 +931,17 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     /** Over the files that other sessions changed. `sum`: of all changes, when some are left out. */
     other(list: readonly OtherChange[], shown?: Shown, sum = sumOfOthers(list), since = 'later') {
       if (!list.length) return undefined;
-      const { sessions: by, trees } = sum;
+      const { sessions, helpers = 0, trees } = sum;
+      const rest = sessions - helpers;
+      const by = [
+        ...(rest ? [rest > 1 ? `${num(rest)} other sessions` : 'another session'] : []),
+        ...(helpers ? [helpers > 1 ? `${num(helpers)} subagents` : 'a subagent'] : []),
+      ];
       const where = trees.map((tree) =>
         tree === 'same' ? 'in this folder' : 'in another working tree of this repository',
       );
       return s(
-        `Changed ${since} by ${by > 1 ? `${num(by)} other sessions` : 'another session'} ${where.join(' and ')}, most recently ${at(sum.at, shown)}.`,
+        `Changed ${since} by ${both(by)} ${where.join(' and ')}, most recently ${at(sum.at, shown)}.`,
       );
     },
     /**

@@ -821,6 +821,62 @@ describe('other sessions of the same project', () => {
     ]);
   });
 
+  describe('of which one is a helper that the other one began', () => {
+    const [begins, helper] = ['codex:begins', 'codex:helper'];
+    const theirs = { path: 'src/mail.ts', at: minute(40), session: helper, tree: 'same' };
+    const by = (events: CanonicalEvent[]) => events.map((e) => ({ ...e, agentId: 'helper' }));
+    /** `hooked`: the hooks of a helper come under the session that began it, with its id. */
+    function worked(hooked: boolean): void {
+      registry.ingest(begins, [
+        starts(begins, 0, HOME),
+        asks(begins, 1, 't1'),
+        ...runs(begins, 30, 't1', 'c1'),
+        event(begins, minute(31), { kind: 'subagent.started', subagentId: 'helper' }),
+        ...(hooked ? by(edits(begins, 40, 't1', 'exec-1', mail)) : []),
+        ends(begins, 45, 't1'),
+      ]);
+      registry.ingest(helper, [
+        starts(helper, 32, HOME),
+        ...runs(helper, 33, 'h1', 'exec-0'),
+        ...edits(helper, 40, 'h1', 'exec-1', mail),
+        ends(helper, 41, 'h1'),
+      ]);
+    }
+    const afterRun = async (id: string) => {
+      pages.page(id);
+      await pages.settled();
+      const { after, uncompared } = must(pages.page(id)).facts;
+      expect(uncompared).toBeUndefined();
+      return must(after[0]);
+    };
+
+    it('counts its work once in the session that has its hooks, in its own and in a third one', async () => {
+      worked(true);
+      for (const id of [begins, helper]) {
+        const { changed, others } = await afterRun(id);
+        expect(changed).toMatchObject([{ path: 'src/mail.ts' }]);
+        expect(others).toEqual([]);
+      }
+      const { others, otherSum } = await afterRun(A);
+      expect([others, otherSum]).toEqual([[theirs], undefined]);
+    });
+
+    it('names it as a helper where only its own record tells what it did', async () => {
+      worked(false);
+      const { others } = await afterRun(begins);
+      expect(others).toEqual([{ ...theirs, helper: true }]);
+      expect((await afterRun(A)).others).toEqual([theirs]);
+    });
+
+    it('still tells of what the session that began it changed after it', async () => {
+      worked(true);
+      registry.ingest(begins, edits(begins, 50, 't1', 'exec-2', mail));
+      expect((await afterRun(helper)).others).toEqual([
+        { ...theirs, at: minute(50), session: begins },
+      ]);
+    });
+  });
+
   it('asks in the project whether another agent can open a file', () => {
     const root = `${HOME}/.claude/worktrees/helper`;
     const path = `${root}/src/date.ts`;

@@ -1252,6 +1252,14 @@ describe('after a run', () => {
     expect(say.other([one], day, undefined, say.since([one, one, one]))).toBe(
       'Changed after these 3 runs by another session in this folder, most recently at 09:50.',
     );
+    // A helper of Codex has a session of its own, and is none that another person or agent began.
+    const its = (session: string): OtherChange => ({ ...one, session, helper: true });
+    expect(say.other([its('h1')], day)).toBe(
+      'Changed later by a subagent in this folder, most recently at 09:50.',
+    );
+    expect(say.other([one, its('h1'), its('h2')], day)).toBe(
+      'Changed later by another session and 2 subagents in this folder, most recently at 09:50.',
+    );
   });
 
   it('names the documents apart', () => {

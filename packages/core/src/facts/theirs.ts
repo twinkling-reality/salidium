@@ -7,11 +7,17 @@ import { most } from './size.ts';
 const NAMED = 5;
 
 /** What the sentence over their files says of all changes. */
-export const sumOfOthers = (changes: readonly OtherChange[]): OtherSum => ({
-  sessions: new Set(changes.map(({ session }) => session)).size,
-  at: changes.reduce((last, { at }) => (at > last ? at : last), ''),
-  trees: (['same', 'other'] as const).filter((tree) => changes.some((one) => one.tree === tree)),
-});
+export function sumOfOthers(changes: readonly OtherChange[]): OtherSum {
+  const sessionsOf = (some: readonly OtherChange[]) =>
+    new Set(some.map(({ session }) => session)).size;
+  const helpers = sessionsOf(changes.filter(({ helper }) => helper));
+  return {
+    sessions: sessionsOf(changes),
+    ...(helpers ? { helpers } : {}),
+    at: changes.reduce((last, { at }) => (at > last ? at : last), ''),
+    trees: (['same', 'other'] as const).filter((tree) => changes.some((one) => one.tree === tree)),
+  };
+}
 
 /**
  * Each file once, with its newest change. One in the same folder goes before any in another working

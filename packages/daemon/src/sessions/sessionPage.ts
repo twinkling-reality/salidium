@@ -1,7 +1,13 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { basename } from 'node:path';
-import { createRedactor, REDUCER_VERSION, type RunState, WORKING_STALE_MS } from '@salidium/core';
+import {
+  createRedactor,
+  ownEntry,
+  REDUCER_VERSION,
+  type RunState,
+  WORKING_STALE_MS,
+} from '@salidium/core';
 import {
   type Around,
   allLines,
@@ -26,6 +32,7 @@ import {
   type Ask,
   type ExplanationStatus,
   type Hunk,
+  type OtherChange,
   type PageMore,
   type PageTurn,
   type PageWay,
@@ -86,10 +93,13 @@ const isOutside = (below: string) => /^(?:[\\/]|[A-Za-z]:)/.test(below);
 /** Another session, as far as its summary tells. */
 type Neighbour = Omit<KnownSession, 'at'>;
 
-/** The files that a session changed, each below the root of its working tree. None: not readable. */
+/**
+ * The files that a session changed, each below the root of its working tree. None: not readable.
+ * `call`: the last change of it, `agent`: the subagent that made it.
+ */
 interface Changes {
   seq: number;
-  files?: Array<{ root: string; below: string; at: string }>;
+  files?: Array<{ root: string; below: string; at: string; call: string; agent?: string }>;
 }
 
 /** What a page is made from. `look` changes with any of it. */
@@ -486,6 +496,9 @@ export class SessionPages {
    * What other sessions changed since the last runs of this one. One that is in memory is looked at
    * now. The first answer does not wait for the others: they are counted, read afterwards, and then
    * the page is announced. Of one that went on since it was read its earlier changes are taken.
+   *
+   * A subagent of Codex has a session of its own, and where hooks ran, they told its work in the
+   * session that began it as well. That is one change, and the work of the subagent.
    */
   private compared(state: RunState): Pick<Around, 'others' | 'uncompared'> {
     const since = comparedSince(state);
@@ -500,7 +513,7 @@ export class SessionPages {
       )
       .sort((a, b) => (a.last < b.last ? 1 : a.last > b.last ? -1 : 0));
     let uncompared = Math.max(0, later.length - COMPARED);
-    const others: NonNullable<Around['others']> = [];
+    const found: Array<OtherChange & { agent?: string }> = [];
     for (const { id, latestSeq: seq, title, titleSource } of later.slice(0, COMPARED)) {
       let known = this.changes.get(id);
       if (known?.seq !== seq) {
@@ -509,17 +522,25 @@ export class SessionPages {
       }
       if (!known?.files) uncompared += 1;
       const name = titleSource === 'provider' && title ? redactor.redact(title).text : undefined;
-      for (const { root: there, below, at } of known?.files ?? []) {
-        if (at <= since) continue;
-        others.push({
+      const provider = id.slice(0, id.indexOf(':'));
+      const isHelper = ownEntry(state.subagents, id.slice(provider.length + 1)) !== undefined;
+      for (const { root: there, below, at, call, agent } of known?.files ?? []) {
+        if (at <= since || (isHelper && ownEntry(state.activities, call))) continue;
+        found.push({
           path: pathIn(state, `${root}/${below}`),
           at,
           session: id,
           ...(name ? { name } : {}),
           tree: there === root ? 'same' : 'other',
+          ...(isHelper ? { helper: true } : {}),
+          ...(agent ? { agent: `${provider}:${agent}` } : {}),
         });
       }
     }
+    const its = new Set(found.map(({ session, path }) => `${session} ${path}`));
+    const others = found.flatMap(({ agent, ...one }) =>
+      agent && (agent === state.sessionId || its.has(`${agent} ${one.path}`)) ? [] : [one],
+    );
     others.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
     return { others, ...(uncompared ? { uncompared } : {}) };
   }
@@ -576,13 +597,15 @@ export class SessionPages {
       const files = Object.values(state.files).flatMap(({ path, lastChangedAt: at, ...file }) => {
         // Only what is sure, and no file that came and went with its session.
         if (file.inferred || (file.made && file.gone)) return [];
+        const agent = file.lastAgentId;
+        const by = { at, call: file.lastCallId, ...(agent ? { agent } : {}) };
         const place = Object.hasOwn(state.fileLocations, path) && state.fileLocations[path];
         if (place) {
           const { root, mainRoot = root } = place;
-          return mainRoot === main ? [{ root, below: place.path, at }] : [];
+          return mainRoot === main ? [{ root, below: place.path, ...by }] : [];
         }
         const below = pathIn({ cwd: own }, path);
-        return isOutside(below) ? [] : [{ root: own, below, at }];
+        return isOutside(below) ? [] : [{ root: own, below, ...by }];
       });
       return { seq, files };
     } catch {

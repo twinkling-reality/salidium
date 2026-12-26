@@ -161,11 +161,15 @@ export interface OtherChange {
   name?: string;
   /** 'other': in another working tree of the same repository. */
   tree: 'same' | 'other';
+  /** It is the session of a subagent that this one began. */
+  helper?: true;
 }
 
 /** What all changes of other sessions have in common. */
 export interface OtherSum {
   sessions: number;
+  /** So many of them are those of subagents that this one began. */
+  helpers?: number;
   /** The time of the newest one. */
   at: string;
   trees: Array<OtherChange['tree']>;
