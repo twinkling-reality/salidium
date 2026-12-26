@@ -1,4 +1,5 @@
 import type { CommandChanges, ExitStatus } from '@salidium/protocol';
+import { createRedactor } from '../redaction/redactText.ts';
 import { SUPPRESSED } from '../redaction/sensitivePaths.ts';
 import { type Joint, TEMPORARY } from '../shell/readShell.ts';
 import type { Activity, VerificationOutcome } from '../state/runState.ts';
@@ -1013,7 +1014,9 @@ function noteTrials(rows: readonly CheckedRun[], known: Known, listed: Listed): 
     const words = line && turnedRound(steps, line);
     if (!words) continue;
     signs.merge(one.sign, begin.sign);
-    turned.set(path, words);
+    // Alone a word may look like a secret that was none in its line.
+    if (Object.values(words).every((word) => createRedactor().redact(word).text === word))
+      turned.set(path, words);
   }
   const files = new Map<PlannedCheck | undefined, string>();
   for (const run of checked) {

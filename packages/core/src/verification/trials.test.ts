@@ -797,6 +797,18 @@ describe('a file that sed changed and turned round', () => {
     expect(marked(command).at(-1)).toBeUndefined();
   });
 
+  it('says no word that would be made unreadable where it stands alone', () => {
+    // Between the signs of `sed` nothing takes this for the key that it is made up to be.
+    const secret = `npm_${'madeUp'.repeat(6)}`;
+    const list = showing('-const A = 1;', `+const A = x${secret}/;`);
+    const command = steps({
+      real: sed(`s|^const A = .*|const A = x${secret}/;|`),
+      trial: sed(`s/${secret}/none/`),
+      back: sed(`s/none/${secret}/`),
+    });
+    expect(marked(command, { list }).at(-1)).toEqual({ file: `${SHOP}/src/a.js` });
+  });
+
   it('does not take a sign at the end of the words for the end of the line', () => {
     const list = showing('-a$b', '+cb');
     const command = (real: string) =>
