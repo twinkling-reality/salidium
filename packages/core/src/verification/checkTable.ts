@@ -40,6 +40,8 @@ export interface PlannedCheck {
   /** Where it stands in the command. */
   place: number;
   shown?: Shown;
+  /** What it complains of does not come where its words come: `2>/dev/null`. */
+  muted?: true;
   /** It stands in a loop. */
   again?: true;
   /** Programs behind it in a pipe, or that show the file into which it prints. */

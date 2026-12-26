@@ -66,15 +66,27 @@ export class WhereShown {
   of(node: Node, around: Streams): Streams {
     let { words, errors } = around;
     if (node.joined) errors = words;
-    if (!node.noWords && !node.noErrors) return { words, errors };
-    const names = node.outputs
+    const beside = node.outputs.filter(({ place }) => this.isForErrors(place));
+    const outputs = node.outputs.filter((output) => !beside.includes(output));
+    if (node.noWords) words = this.intoFiles(node, outputs, words);
+    // `> out.log 2>&1` names one file for both.
+    if (node.noErrors) errors = this.intoFiles(node, beside.length > 0 ? beside : outputs, errors);
+    return { words, errors };
+  }
+
+  /** Whether `2>` stands before the name of a file. */
+  private isForErrors = (place: number) =>
+    /(?<!\d)2>>?\|?\s*$/.test(this.command.slice(Math.max(place - 10, 0), place));
+
+  private intoFiles(node: Node, outputs: readonly Word[], { shown }: Stream): Stream {
+    const names = outputs
       .map(({ text }) => nameOfReport(plain(text)))
       .filter((name) => !name.startsWith('/dev/'));
-    const shown = names.some((name) => this.isNamedAgain(name)) ? 'later' : 'none';
-    const into = names.map((name) => this.target(name, [], isOneStep(node)));
-    if (node.noWords) words = { shown: least(words.shown, shown), through: [], into };
-    if (node.noErrors) errors = { shown: least(errors.shown, shown), through: [], into };
-    return { words, errors };
+    return {
+      shown: least(shown, names.some((name) => this.isNamedAgain(name)) ? 'later' : 'none'),
+      through: [],
+      into: names.map((name) => this.target(name, [], isOneStep(node))),
+    };
   }
 
   /** Where each part of a pipe prints. `end`: where the last one does. */
@@ -137,6 +149,7 @@ export class WhereShown {
     const { shown, through, into } = streamOf(check, streams);
     check.shown = shown;
     if (through.length > 0) check.through = through;
+    if (isMuted(check, streams)) check.muted = true;
     if (shown === 'later') this.waiting.push(...into.map((one) => ({ ...one, check })));
     for (const { name } of [...streams.words.into, ...streams.errors.into]) this.reports.add(name);
     for (const name of reportsOf(words)) this.reports.add(name);
@@ -231,6 +244,13 @@ function streamOf(check: PlannedCheck, { words, errors }: Streams): Stream {
   const isHidden = isDirect(check) || errors.shown === 'none';
   return isHidden ? words : { ...errors, shown: least(errors.shown, 'cut') };
 }
+
+/** Whether the words of a check are shown, and what it complains of went somewhere else. */
+const isMuted = ({ runner }: PlannedCheck, { words, errors }: Streams) =>
+  !SAYS_BESIDE.test(runner) &&
+  words.shown !== 'none' &&
+  /^(?:none|later)$/.test(errors.shown) &&
+  !errors.into.some(({ name }) => words.into.some((one) => one.name === name));
 
 /** Options of runners that name a file for the report. */
 const REPORT =

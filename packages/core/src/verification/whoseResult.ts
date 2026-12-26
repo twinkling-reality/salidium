@@ -795,18 +795,19 @@ function leaveOpen(
 }
 
 /** Whether the record would show it for sure when this check had failed, or only when it had passed. */
-export const isSureToShow = (
-  { check, shown, through = [] }: PlannedCheck,
+export function isSureToShow(
+  check: PlannedCheck,
   runner: string,
   printed: readonly string[],
   others: boolean,
   of: 'any' | 'pass' = 'any',
-) =>
-  shown === 'all' ||
-  (shown === 'cut' &&
-    through.length > 0 &&
-    showsEnd(runner, through, printed, others, of) &&
-    (of === 'pass' || !mayHideLimit(runner, check, printed)));
+): boolean {
+  const { shown, through = [], muted } = check;
+  if (shown === 'all') return true;
+  if (shown !== 'cut' || through.length === 0) return false;
+  if (!showsEnd(runner, through, printed, others, of)) return false;
+  return of === 'pass' || !(muted || mayHideLimit(runner, check.check, printed));
+}
 
 /** Whether the later parts of a script, below its first results, all went well as far as they say. */
 function restEndsWell(text: string, others: boolean): boolean {

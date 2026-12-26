@@ -1316,6 +1316,26 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ['npm test; ls', 0, { output: vitest(3) }, 'npm test: pass (exit-hidden) 3/0'],
   ],
   [
+    'B8: where the complaints of a check were thrown away, its words alone prove no pass',
+    ['make check 2>/dev/null | tail -20', 0, {}, 'make check: unknown (exit-hidden)'],
+    ['make check 2>&1 | tail -20', 0, {}, 'make check: pass'],
+    ['make check > a.log 2>/dev/null; tail a.log', 0, {}, 'make check: unknown (exit-hidden)'],
+    ['make check > a.log 2>&1; tail a.log', 0, {}, 'make check: pass'],
+    [
+      'npx vitest run --coverage 2>/dev/null | tail -40',
+      0,
+      { output: vitest(3) },
+      'vitest run --coverage: unknown (part-hidden) 3/0',
+    ],
+    [
+      'npx vitest run 2>errors.log | tail -40',
+      0,
+      { output: vitest(3) },
+      'vitest run: unknown (part-hidden) 3/0',
+    ],
+    ['npx jest 2>&1 >/dev/null | tail -40', 0, { output: jest(3) }, 'jest: pass (exit-hidden) 3/0'],
+  ],
+  [
     'no end was seen',
     ['npx vitest run', undefined, { running: true }, 'vitest run: unknown (still-running)'],
     ['npx vitest run', undefined, { background: true }, 'vitest run: unknown (background)'],
