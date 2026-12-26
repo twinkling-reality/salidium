@@ -1394,8 +1394,34 @@ describe('a folder that was removed with all that is in it', () => {
     for (const run of [WHOLE, 'rm -r src/pay/', 'rm -rf dist src', 'cd src && rm -rf pay'])
       inEachWay([PAY, { edit: 'a.md' }, { makes: TAX }, run], ['a.md there', `${TOTAL} gone`]);
     inEachWay([PAY, 'git rm -rq src/pay'], [`${TOTAL} gone`]);
-    // A file that Git does not know stays where it is.
-    inEachWay([PAY, { makes: TAX }, 'git rm -rfq src/pay'], [`${TAX} open`, `${TOTAL} gone`]);
+  });
+
+  it('leaves a file behind that Git does not know', () => {
+    const [whole, there] = ['git rm -rfq src/pay', `${TAX} there`];
+    inEachWay([PAY, { makes: TAX }, whole], [there, `${TOTAL} gone`]);
+    inEachWay([PAY, { makes: TAX }, 'git add -A', whole], [`${TOTAL} gone`]);
+    // Somebody may have committed it.
+    const head: Step[] = [{ head: 'a1' }, { makes: TAX }, { head: 'b2' }];
+    inEachWay([PAY, ...head, whole], [`${TAX} open`, `${TOTAL} gone`]);
+  });
+
+  it('is there again when one of the steps that write it passed', () => {
+    const missing = 'cp: a.ts: No such file or directory';
+    const both = `cp b.ts ${TOTAL} && cp a.ts ${TOTAL}`;
+    inEachWay([PAY, `rm ${TOTAL}`, [both, missing, 1]], [`${TOTAL} there`]);
+    inEachWay([PAY, `rm ${TOTAL}`, [both, missing.replace('a', 'b'), 1]], [`${TOTAL} gone`]);
+    const makes = `test -f b.ts && ${both.replace('&&', ';')}`;
+    inEachWay([PAY, `rm ${TOTAL}`, [makes, missing, 1]], [`${TOTAL} open`]);
+    // It may have been either of them.
+    const restore = `git checkout -- ${TOTAL}; git checkout HEAD~1 -- ${TOTAL}`;
+    const either: Step = [`${restore}; ls`, 'fatal: invalid reference: HEAD~1'];
+    inEachWay([PAY, `rm ${TOTAL}`, either], [`${TOTAL} there`]);
+  });
+
+  it('is left as it was when Git took nothing of it', () => {
+    const refused = `error: the following file has local modifications:\n    ${TOTAL}`;
+    inEachWay([PAY, ['git rm -r src/pay', refused, 1]], [`${TOTAL} there`]);
+    inEachWay([PAY, ['git rm -r src/pay; git status', refused]], [`${TOTAL} there`]);
   });
 
   it('may have taken them, or not, like any other removal', () => {

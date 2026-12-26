@@ -28,6 +28,7 @@ import {
 import {
   applyFileChange,
   changeVerb,
+  dropKind,
   filesThatLeft,
   knownName,
   markRemovedUnknown,
@@ -38,13 +39,13 @@ import {
 import {
   AGAIN,
   comeBackFrom,
-  dropKind,
   dropOldNames,
   ELSEWHERE,
   fateOf,
   goneAgain,
   inFull,
   isFolder,
+  isKnownToGit,
   isMadeBehind,
   isThere,
   MOVED_FOLDER,
@@ -189,8 +190,13 @@ export function applyCommandWrites(
       ? inDoubt(write)
       : write,
   );
-  const isMade = ({ movedFrom, did, place, unproven, again }: Judged) =>
-    movedFrom ? did === 'yes' : !unproven && !again && passed(place);
+  /** One of the steps that write this file is enough. */
+  const someStep = ({ place, tries = [] }: Judged, isIt: (place: number) => boolean) =>
+    isIt(place) || tries.some((one) => isIt(one.place));
+  const isMade = (write: Judged) =>
+    write.movedFrom
+      ? write.did === 'yes'
+      : !write.unproven && !write.again && someStep(write, passed);
   const inFolders = (write: Judged, before: readonly Judged[]) =>
     eachFile(state, a, write, before, changed, steps);
   const each = fileByFile(named, inFolders, isMade);
@@ -259,6 +265,8 @@ export function applyCommandWrites(
         knownName(state, movedFrom) === name &&
         isRecorded(knownName(state, path)),
     ) === true;
+  const mayHaveWritten = (place: number) =>
+    mayWrite({ place }) && judged?.hasFailed(place) !== true;
   /** A step that writes this file for sure, or that may have made it again. */
   const comesBack = (file: FileState, write: Judged) => {
     if (e.ts < file.lastChangedAt) return;
@@ -270,7 +278,7 @@ export function applyCommandWrites(
       maybe = maybe.filter((one) => !isOver(one));
       if (state.unreadChanges?.some(isOver))
         state.unreadChanges = state.unreadChanges.filter((one) => !isOver(one));
-    } else if (mayWrite(write) && judged?.hasFailed(write.place) !== true) {
+    } else if (someStep(write, mayHaveWritten)) {
       if (file.gone || isEarly(e)) a.openWrites?.push(write);
       if (!file.gone) return;
       isThere(state, file);
@@ -572,10 +580,12 @@ function eachFile(
   // With a folder all goes that is in it. Git leaves a file that it does not know.
   const isFile = ownEntry(state.files, knownName(state, write.path)) !== undefined;
   if (write.change === 'delete' && write.named?.endsWith('/') && !isFile) {
-    const files = filesIn(state, a, write.path, before, write.place).there.map((path): Judged => {
+    const { there } = filesIn(state, a, write.path, before, write.place);
+    const files = there.flatMap((path): Judged[] => {
       const file = ownEntry(state.files, knownName(state, path));
-      const isSure = !write.maybe && !(write.staged && (!file || file.made));
-      return isSure ? { ...write, path } : inDoubt({ ...write, path });
+      const goes = !write.staged || (file ? isKnownToGit(state, a, file, write.place) : 'perhaps');
+      if (!goes) return [];
+      return [goes === true && !write.maybe ? { ...write, path } : inDoubt({ ...write, path })];
     });
     return { files, unread: [] };
   }

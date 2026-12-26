@@ -878,6 +878,15 @@ describe('a file of the session that a command moves or removes', () => {
     expect(into.changes.unread?.text).toMatch(/: a command that moved a folder\.$/);
   });
 
+  it('is not marked as deleted any more when it was written again', () => {
+    const kinds = (...steps: Parameters<typeof view>) =>
+      view(...steps).changes.files.map((file) => file.kinds);
+    expect(kinds(PAY, { run: `rm ${TOTAL}` })).toEqual([['update', 'delete']]);
+    expect(kinds(PAY, { run: `rm ${TOTAL}` }, PAY)).toEqual([['update']]);
+    expect(kinds({ run: `rm ${TOTAL}` }, { makes: TOTAL })).toEqual([['update', 'add']]);
+    expect(kinds({ makes: TOTAL }, { run: `rm ${TOTAL}` }, { makes: TOTAL })).toEqual([['add']]);
+  });
+
   it('left its folder that went into another one, or became it, and nobody knows which', () => {
     const run = 'mv src/pay/ src/bill/ && ls src';
     const seen = view(PAY, TESTS, { run });
