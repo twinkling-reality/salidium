@@ -1,10 +1,10 @@
-import type { StoredEvent, StoredEventOf } from '@salidium/protocol';
+import type { ExitStatus, StoredEvent, StoredEventOf } from '@salidium/protocol';
 import { deriveMcpVerification, deriveVerifications } from '../verification/deriveVerification.ts';
 import { awaitAnswer, takeAnswered, takeInRuns } from '../verification/judgeSession.ts';
 import { type ChangeLog, clip } from './changeLog.ts';
 import { applyCommandWrites } from './commandWrites.ts';
 import { missedAnEdit } from './editOrder.ts';
-import { commandVerdict, failedEventVerdict, msBetween } from './fidelity.ts';
+import { commandVerdict, endedWell, failedEventVerdict, msBetween } from './fidelity.ts';
 import { recordGitWork } from './gitWork.ts';
 import type { Activity, Issue, RunState, Turn, Verification } from './runState.ts';
 import { judgeTurnsAgain } from './settledTurns.ts';
@@ -27,7 +27,7 @@ export function onCommandCompleted(
   const verdict = commandVerdict(result.exit, e.isError);
   recordGitWork(state, a, e, log, result.outputExcerpt, verdict, result.gitOperation);
 
-  const verifications = deriveVerifications(a, e.seq, state.cwd || undefined);
+  const verifications = deriveVerifications(a, e.seq, state.cwd || undefined, state.provider);
   for (const verification of verifications)
     recordVerification(state, a, verification, e, log, turn);
   applyCommandWrites(state, a, e, log, turn);
@@ -96,13 +96,20 @@ export function recordVerification(
     for (const issue of takeAnswered(known, verification)) issue.resolvedSeq = e.seq;
 }
 
-type RunWords = { outcome: string; runner?: string; caveats?: readonly string[] };
+type RunWords = Pick<Partial<Verification>, 'runner' | 'broke' | 'exit'> & {
+  outcome: string;
+  caveats?: readonly string[];
+};
 
 /** Why the result of a run is not known. */
 function whyUnknown({ runner, caveats = [] }: RunWords): string {
   const has = (caveat: string) => caveats.includes(caveat);
   const who = runner && runner !== 'npm-script' ? runner : 'The check';
   if (has('no-tests-ran')) return `${who} found no tests to run.`;
+  if (has('not-reached'))
+    return `${who} did not run, because an earlier step of the command failed.`;
+  if (has('port-in-use'))
+    return `${who} did not start, because the address of its server was already in use.`;
   if (has('not-started')) return `${who} did not start: there is no such script or program.`;
   if (has('program-absent'))
     return 'A program of the command was not found, so the records do not show how the check ended.';
@@ -116,6 +123,20 @@ function whyUnknown({ runner, caveats = [] }: RunWords): string {
     return `${who} runs only when the step before it fails, and the records do not show whether it ran.`;
   if (has('hidden-by-negation'))
     return `${who} stands behind a "!", so the exit code says the opposite of its result.`;
+  if (has('withheld')) return 'The output was not kept, because the command read a sensitive file.';
+  if (has('failure-not-attributed'))
+    return 'The command failed, and its output does not say which of its steps did.';
+  if (has('too-many-checks')) return 'The command holds more checks than Salidium tells apart.';
+  if (has('result-shared'))
+    return 'The command printed a result, and the records do not show whether it belongs to this check.';
+  if (has('failure-shared'))
+    return 'The command printed a failure, and the records do not show whether it belongs to this check.';
+  if (has('script-goes-on'))
+    return 'The script went on after its tests, and the records do not show how it ended.';
+  if (has('script'))
+    return 'The script ended without an error, and its output does not show what it checked.';
+  if (has('part-hidden'))
+    return 'Only a part of the output came through, and it does not show how the check ended.';
   if (has('exit-hidden')) {
     const hid = has('hidden-by-pipe') ? 'the pipe' : 'a later step of the command';
     if (has('output-truncated'))
@@ -136,9 +157,12 @@ export function explainRun(run: RunWords): string | undefined {
   if (has('failure-not-attributed'))
     return 'The command ran other steps too, and its output does not say which one failed.';
   if (has('exit-summary-mismatch'))
-    return 'The printed results passed, but the command ended with an error.';
+    return endedWell(run)
+      ? 'The printed results passed, and the output says that the run failed.'
+      : 'The printed results passed, but the command ended with an error.';
   if (has('exit-masked'))
     return 'The printed results name a failure, though the command ended without an error.';
+  if (run.broke === 'command') return 'Its results passed, and the command ended with an error.';
   if (has('exit-hidden'))
     return `Read from the printed results; ${
       has('hidden-by-pipe') ? 'the pipe' : 'another step of the command'
@@ -159,6 +183,7 @@ export function describeVerification(v: {
   outcome: string;
   counts?: { passed?: number; failed?: number; skipped?: number; total?: number };
   scope?: string;
+  exit?: ExitStatus;
   caveats?: string[];
   visualObservation?: {
     captureId?: string;
@@ -167,6 +192,7 @@ export function describeVerification(v: {
   };
 }): string {
   const runner = v.runner ? ` (${v.runner})` : '';
+  const failed = endedWell(v) ? 'the run failed' : 'command failed';
   const c = v.counts;
   const partial = v.caveats?.includes('scope-unknown')
     ? ' [coverage not known]'
@@ -197,7 +223,7 @@ export function describeVerification(v: {
         return `${c.failed} of ${c.total ?? '?'} tests failed${runner}${partial}`;
       return `Tests failed${runner}${partial}`;
     }
-    if (v.outcome === 'partial') return `Tests passed but command failed${runner}`;
+    if (v.outcome === 'partial') return `Tests passed but ${failed}${runner}`;
     if (v.caveats?.includes('no-tests-ran')) return `No tests ran${runner}`;
     return `Test run result not known${runner}`;
   }
@@ -214,7 +240,7 @@ export function describeVerification(v: {
   if (v.outcome === 'pass') return `${label} passed${runner}`;
   if (v.outcome === 'fail')
     return `${label} failed${runner}${c?.failed ? ` (${c.failed} error${c.failed === 1 ? '' : 's'})` : ''}`;
-  if (v.outcome === 'partial') return `${label} passed but command failed${runner}`;
+  if (v.outcome === 'partial') return `${label} passed but ${failed}${runner}`;
   return `${label} result not known${runner}`;
 }
 
@@ -268,28 +294,22 @@ export function markSourceConflict(
   };
   state.running = state.running.filter((id) => id !== a.callId);
 
-  const [derived] = deriveVerifications(a, e.seq, state.cwd || undefined);
-  if (derived) {
+  // Of a long command whose text is not here any more only the earlier rows tell its checks.
+  const isWhole = !a.reading || a.whole !== undefined;
+  const [derived = previous] = isWhole
+    ? deriveVerifications(a, e.seq, state.cwd || undefined, state.provider)
+    : [];
+  if (derived && a.input.kind === 'command') {
+    const { sum, step, broke, printed, trial, ...known } = derived;
     const conflict: Verification = {
-      ...derived,
-      outcome: 'unknown',
-      counts: undefined,
-      exit: { observation: 'unknown' },
-      outcomeEpistemic: 'observed',
-      caveats: [...new Set([...derived.caveats, 'source-conflict'])],
-      failureExcerpt: undefined,
-    };
-    recordVerification(state, a, conflict, e, log, turn);
-  } else if (previous && a.input.kind === 'command') {
-    const conflict: Verification = {
-      ...previous,
+      ...known,
       at: endedAt,
       seq: e.seq,
       outcome: 'unknown',
       counts: undefined,
       exit: { observation: 'unknown' },
       outcomeEpistemic: 'observed',
-      caveats: [...new Set([...previous.caveats, 'source-conflict'])],
+      caveats: [...new Set([...derived.caveats, 'source-conflict'])],
       failureExcerpt: undefined,
     };
     recordVerification(state, a, conflict, e, log, turn);
@@ -336,7 +356,7 @@ export function recordToolFailure(
           : (e.exit ?? { observation: 'inferred-failure' }),
         outputExcerpt: e.errorExcerpt,
         outputChars: e.errorExcerpt.length,
-        truncated: false,
+        truncated: e.truncated === true,
         interrupted: e.interrupted || e.cause === 'interrupted' || undefined,
         timedOut: e.cause === 'timeout' || undefined,
       };
@@ -345,7 +365,7 @@ export function recordToolFailure(
     const refused = e.cause === 'rejected' || e.cause === 'denied';
     recordGitWork(state, a, e, log, e.errorExcerpt, refused ? 'refused' : failedEventVerdict(e));
     const turn = turnById(state, a.turnId);
-    const verifications = deriveVerifications(a, e.seq, state.cwd || undefined);
+    const verifications = deriveVerifications(a, e.seq, state.cwd || undefined, state.provider);
     for (const verification of verifications)
       recordVerification(state, a, verification, e, log, turn);
     applyCommandWrites(state, a, e, log, turn);

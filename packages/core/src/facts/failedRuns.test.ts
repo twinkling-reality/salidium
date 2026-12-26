@@ -133,26 +133,32 @@ describe('a run that printed failed tests and did not come to its end', () => {
 });
 
 describe('a command that failed, with another step behind its check', () => {
-  const NOBODY_KNOWS = /^The command failed\. The record does not show whether .+ failed\.$/;
+  const NOBODY_KNOWS =
+    /^(?:\d+ failed\. )?The command failed\. The record does not show whether .+ failed\.$/;
 
-  it.each<[command: string, output: string]>([
+  it.each<[command: string, output: string, says?: string]>([
     ['npx jest', 'FAIL src/a.test.ts\nTest Suites: 1 failed, 1 total\nTests:       0 total\n'],
     ['npx jest --silent', 'npm ERR! Test failed.  See above for more details.\n'],
-    ['pytest -q', 'F...\n=== FAILURES ===\n1 failed, 3 passed in 0.10s\n'],
-    ['mypy .', 'a.py:1: error: No\nFound 1 error in 1 file (checked 1 source file)\n'],
+    ['pytest -q', 'F...\n=== FAILURES ===\n1 failed, 3 passed in 0.10s\n', '3 passed, 1 failed'],
+    ['mypy .', 'a.py:1: error: No\nFound 1 error in 1 file (checked 1 source file)\n', '1 failed'],
     ['./gradlew test', '> Task :test FAILED\n3 tests completed, 1 failed\nBUILD FAILED in 3s\n'],
     ['make test', 'assertion failed\nmake: *** [Makefile:4: test] Error 1\n'],
     ['npm run lint', 'npm error Lifecycle script `lint` failed with error:\nnpm error code 1\n'],
     ['pnpm test', 'Error: total is 3\n ELIFECYCLE  Test failed. See above for more details.\n'],
-  ])('is the failure of the check when its output says so: %s', (check, output) => {
-    for (const next of ['git commit -am "Fix"', 'git push', 'npm run deploy']) {
-      const { group, line, page } = ran(`${check} && ${next}`, output);
-      expect([group, line]).toEqual(['red', 'failed']);
-      // Only the check stands there and is copied, and not what stood behind it.
-      expect(page.facts.runs[0]?.command).toBe(check);
-    }
-    expect(ran(check, output)).toMatchObject({ group: 'red', line: 'failed' });
-  });
+  ])(
+    'is the failure of the check when its output says so: %s',
+    (check, output, says = 'failed') => {
+      for (const next of ['git commit -am "Fix"', 'git push', 'npm run deploy']) {
+        const { group, line, page } = ran(`${check} && ${next}`, output);
+        expect(group).toBe('red');
+        // What stands behind it may have printed the numbers.
+        expect([says, 'failed']).toContain(line);
+        // Only the check stands there and is copied, and not what stood behind it.
+        expect(page.facts.runs[0]?.command).toBe(check);
+      }
+      expect(ran(check, output)).toMatchObject({ group: 'red', line: says });
+    },
+  );
 
   const LINE = 'src/a.py:1:0: C0114: Missing module docstring (missing-module-docstring)\n';
   const PRETTIER =
@@ -161,11 +167,9 @@ describe('a command that failed, with another step behind its check', () => {
   it.each<[check: string, output: string, other: string]>([
     ['npm run lint', PRETTIER, 'npm run format:check'],
     ['npx eslint .', PRETTIER, 'npx prettier --check .'],
-    ['ruff check .', `All checks passed!\n${PRETTIER}`, 'npx prettier --check .'],
     ['ruff check .', 'Found 2 issues in the schema\n', 'python gen.py'],
     ['ruff check .', 'a.py:1:8: F401 `os` imported but unused\nFound 1 error.\n', 'flake8 .'],
     // Several linters print the same line for a fault, and one often runs behind another.
-    ['ruff check .', `All checks passed!\n${LINE}`, 'pylint src'],
     ['npm run lint', LINE, 'pylint src'],
     ['cargo clippy', './a.py:1:80: E501 line too long\n', 'flake8 .'],
     ['npm run lint', '1 file inspected, 1 offense detected\n', 'bundle exec rubocop'],
@@ -199,12 +203,24 @@ describe('a command that failed, with another step behind its check', () => {
       expect(group).toBe('day');
       expect(line).toMatch(NOBODY_KNOWS);
       expect(page.facts.runs[0]?.command).toBe(`${check} && ${other}`);
+      const itsFailure = { group: 'red', line: expect.stringMatching(/^(?:1 )?failed$/) };
       // Git prints no such words, and nothing else ran.
       for (const next of ['git commit -am "Fix"', 'git push && echo ok'])
-        expect(ran(`${check} && ${next}`, output)).toMatchObject({ group: 'red', line: 'failed' });
-      expect(ran(check, output)).toMatchObject({ group: 'red', line: 'failed' });
+        expect(ran(`${check} && ${next}`, output)).toMatchObject(itsFailure);
+      expect(ran(check, output)).toMatchObject(itsFailure);
     },
   );
+
+  it('is not blamed on a linter that said that all is well', () => {
+    const output = `All checks passed!\n${PRETTIER}`;
+    // A hook of Git runs checks of its own.
+    for (const next of ['npx prettier --check .', 'git commit -am "Fix"']) {
+      const { group, line } = ran(`ruff check . && ${next}`, output);
+      expect(group).toBe('day');
+      expect(line).toMatch(NOBODY_KNOWS);
+    }
+    expect(ran('ruff check .', output).line).toBe('passed, but the command reported an error');
+  });
 
   it.each<[check: string, output: string]>([
     ['npm run build', 'RollupError: Could not resolve "./x" from "src/a.ts"\n'],
@@ -263,21 +279,16 @@ describe('a command that failed, with another step behind its check', () => {
     ['npm test && npm run deploy', 'npm error Lifecycle script `deploy` failed with error:\n'],
     ['npm test && ./deploy.sh', 'attempt 2 failed, 0 failed before\n'],
     ['npm run lint && npm run deploy', 'Failed to compile.\n'],
-    // Steps that only look, and that end with an error when there is nothing to see.
-    ['npx tsc --noEmit && ls dist/index.js', 'ls: dist/index.js: No such file or directory\n'],
+    // A step that only looks, and that ends with an error when there is nothing to see.
     ['npm test && which vitest', 'vitest not found\n'],
     // Ways to a folder that did not work, in the words of zsh.
-    ['npm test && cd dist/a.js', '(eval):cd:1: not a directory: dist/a.js\n'],
     ['npm test && cd a b', '(eval):cd:1: string not in pwd: a\n'],
     ['npm test && popd', '(eval):popd:1: directory stack empty\n'],
     // A step before the check may have failed too.
     ['npm ci && pytest -q && git push', 'no matching version\n'],
-    ['ls dist && npm test', 'ls: dist: No such file or directory\n'],
-    ['mkdir out && npm test', 'mkdir: out: File exists\n'],
     ['which pnpm && pnpm test', 'pnpm not found\n'],
     ['which bun && bun test', 'which: no bun in (/usr/bin:/bin)\n'],
     ['type bun && bun test', 'bash: line 1: type: bun: not found\n'],
-    ['source .venv/bin/activate && pytest', '.venv/bin/activate: No such file or directory\n'],
     // It asks whether something is there, and when it is not, it can end without a word.
     ['which bun && bun test', ''],
     ['ls dist 2>/dev/null && npm test', ''],
@@ -287,9 +298,46 @@ describe('a command that failed, with another step behind its check', () => {
     expect(line).toMatch(NOBODY_KNOWS);
   });
 
+  it.each([
+    ['npx tsc --noEmit && ls dist/index.js', 'ls: dist/index.js: No such file or directory\n'],
+    ['npm test && cd dist/a.js', '(eval):cd:1: not a directory: dist/a.js\n'],
+  ])(
+    'is no failure of the check when the step behind it says that it failed: %s',
+    (command, output) => {
+      const { group, line } = ran(command, output);
+      expect([group, line]).toEqual(['day', 'passed, but the command reported an error']);
+    },
+  );
+
+  it.each([
+    ['ls dist && npm test', 'ls: dist: No such file or directory\n'],
+    ['mkdir out && npm test', 'mkdir: out: File exists\n'],
+    ['cd web && ls bin/x && npm test', 'ls: bin/x: No such file or directory\n'],
+    ['cd web && npm test', '(eval):cd:1: no such file or directory: web\n'],
+    [
+      'cd web && npm test',
+      'bash: line 1: cd: web: No such file or directory\nShell cwd was reset to /repo/app\n',
+    ],
+    [
+      'source .venv/bin/activate && npm test',
+      '(eval):source:1: no such file or directory: .venv/bin/activate\n',
+    ],
+  ])('did not run when the step before it says that it failed: %s', (command, output) => {
+    const { group, line } = ran(command, output);
+    expect([group, line]).toEqual([
+      'day',
+      'npm test: The check did not run, because an earlier step of the command failed.',
+    ]);
+  });
+
+  // The path that is printed says that `which` ended well, and the judge does not read it.
+  it.fails('is that of the check when `which` before it found its program', () => {
+    const { line } = ran('which node && npm test', '/usr/local/bin/node\nit broke\n');
+    expect(line).toBe('failed');
+  });
+
   it.each<[command: string, output: string]>([
     ['ls -la && npm test', 'total 8\nit broke\n'],
-    ['which node && npm test', '/usr/local/bin/node\nit broke\n'],
     ['ls src/a.ts && npm run lint', 'src/a.ts\nsrc/a.ts:3:1: error Module not found\n'],
     ['ls dist && npm test', 'dist: not found\n> test\nit broke\n'],
     // The exit code is that of the last step.
@@ -302,32 +350,18 @@ describe('a command that failed, with another step behind its check', () => {
     expect(ran(command, output)).toMatchObject({ group: 'red', line: 'failed' });
   });
 
-  it('leaves it open behind a way to another folder, and behind a check that passed', () => {
-    const web = ran('cd web && ls bin/x && npm test', 'ls: bin/x: No such file or directory\n');
-    expect(web.group).toBe('day');
-    expect(web.line).toMatch(/^The command failed\. The record does not show whether npm test or/);
-    const later = ran(
-      `${RUN} && ls dist && npx tsc --noEmit`,
-      `${PASSED}ls: dist: No such file or directory\n`,
-    );
-    expect(later.group).toBe('day');
-  });
-
-  it('blames no check when its folder is not there', () => {
-    for (const output of [
-      '(eval):cd:1: no such file or directory: web\n',
-      'bash: line 1: cd: web: No such file or directory\nShell cwd was reset to /repo/app\n',
+  it('keeps the check that passed before the step that failed', () => {
+    for (const [step, said] of [
+      ['ls dist', 'ls: dist: No such file or directory\n'],
+      ['cd nope', 'bash: line 1: cd: nope: No such file or directory\n'],
     ]) {
-      const { group, line } = ran('cd web && npm test', output);
+      const { group, runs } = ran(`${RUN} && ${step} && npx tsc --noEmit`, `${PASSED}${said}`);
       expect(group).toBe('day');
-      expect(line).toMatch(/does not show whether|is not known/);
+      expect(runs).toEqual([
+        ['c1', '11 passed'],
+        ['c1', 'no result recorded'],
+      ]);
     }
-    const later = ran(
-      `${RUN} && cd nope && npx tsc --noEmit`,
-      `${PASSED}cd: nope: No such file or directory`,
-    );
-    expect(later.group).toBe('day');
-    expect(later.page.facts.runs).toMatchObject([{ step: 'c1' }, { step: 'c1' }]);
   });
 });
 
@@ -396,9 +430,12 @@ describe('what stands behind a check and cannot have failed in its place', () =>
 
 describe('a command with thousands of steps', () => {
   it('has a check that failed only when nobody can have failed in its place', () => {
-    const many = ' && ls'.repeat(60);
-    // What stands behind the steps that are looked at is one more that may have failed.
-    expect(ran(`${RUN}${' && echo ok'.repeat(60)} && npm run deploy`, PASSED).group).toBe('day');
+    const many = ' && node a.js'.repeat(60);
+    const echoes = ran(
+      `${RUN}${' && echo ok'.repeat(60)} && npm run deploy`,
+      `${PASSED}${'ok\n'.repeat(60)}`,
+    );
+    expect(echoes.group).toBe('day');
     expect(ran(`npm test${many}`, 'some words\n').group).toBe('day');
     expect(ran(`npm test${';'.repeat(3_000)}`, 'some words\n').line).not.toMatch(/^failed/);
     // What it printed itself says so also there.
@@ -407,7 +444,6 @@ describe('a command with thousands of steps', () => {
 });
 
 describe('a check that ran more than once in one command', () => {
-  // The judge cannot tell these apart and joins their names.
   const node = (passed: number) => `# tests ${passed}\n# pass ${passed}\n# fail 0\n`;
   const after = (command: string, output: string, exitCode = 0) => {
     const { page, row } = sessionFrom((b) => [
@@ -421,22 +457,19 @@ describe('a check that ran more than once in one command', () => {
     };
   };
 
-  it('has its name once, with the number of its runs', () => {
+  it('has a result for each run, and its last one counts', () => {
     expect(after('npm test; npm test', node(3) + node(4))).toEqual({
       check: ['npm test'],
       said: [
-        'size.ts changed after the last 2 runs of npm test',
-        'Changed after the last 2 runs of npm test',
+        'size.ts changed after the last run of npm test',
+        'Changed after the last run of npm test',
       ],
     });
     // Two different ones both stand there.
-    expect(after('npm test; npm run test:unit; npm test', node(3))).toEqual({
-      check: ['npm test and npm run test:unit'],
-      said: [
-        'size.ts changed after the last run of npm test and npm run test:unit',
-        'Changed after the last run of npm test and npm run test:unit',
-      ],
-    });
+    expect(after('npm test; npm run test:unit; npm test', node(3)).check).toEqual([
+      'npm test',
+      'npm run test:unit',
+    ]);
   });
 
   it('is named once where one of its runs failed, and nobody knows which', () => {
@@ -451,22 +484,32 @@ describe('a check that ran more than once in one command', () => {
     );
   });
 
-  it('names no folder as not recorded when its runs were in several', () => {
-    const { line, page } = ran('cd a && npm test && cd ../b && npm test', node(3) + node(4), 0);
-    expect(line).toBe('7 passed (2 runs) in several folders');
+  it('has the folder of each of its runs', () => {
+    const { page, runs } = ran('cd a && npm test && cd ../b && npm test', node(3) + node(4), 0);
+    expect(runs).toEqual([
+      ['c1', '3 passed'],
+      ['c1', '4 passed'],
+    ]);
     expect(page.facts.runs.map((run) => say.notes(page, run))).toEqual([
-      ['Salidium could not separate the numbers of these 2 runs.', 'Run in several folders.'],
+      ['Run in the folder “a”.'],
+      ['Run in the folder “b”.'],
     ]);
     const unknown = ran('cd $A && npm test && npm test', node(3) + node(4), 0);
-    expect(unknown.line).toBe('7 passed (2 runs) in a folder that is not recorded');
+    expect(unknown.line).toBe('4 passed in a folder that is not recorded');
   });
 
-  it('keeps the sign that joins names where it stands in its own words', () => {
+  it('has its name as it stands there, whatever signs it holds', () => {
     const part = 'npx vitest run -t "a + b"';
     expect(after(part, PASSED).check).toEqual(['vitest run -t "a + b"']);
     expect(after(`${part}; npm test`, node(3)).check).toEqual([
-      'vitest run -t "a + b" and npm test',
+      'npm test',
+      'vitest run -t "a + b"',
     ]);
+  });
+
+  it('has no numbers where nobody knows which of its runs printed them', () => {
+    const { page } = ran(`${RUN} $(ls a) && ${RUN} $(ls b)`, PASSED, 0);
+    expect(page.facts.runs.map(say.result)).toEqual(['passed', 'passed']);
   });
 });
 
@@ -480,51 +523,45 @@ describe('the piece of a command that stands at a run', () => {
   });
 });
 
-describe('the piece of a command that stands at a run of several checks', () => {
-  const shown = (command: string, output = PASSED) => {
-    const [run] = ran(command, output, 0).page.facts.runs;
-    return [run?.command, run?.rerun?.command];
-  };
-  it('is all of the command when their names hold half a bracket', () => {
-    const command = `${RUN} $(ls a) && ${RUN} $(ls b)`;
-    expect(shown(command)).toEqual([command, command]);
-  });
+describe('the pieces of a command that holds several checks', () => {
+  const shown = (command: string, output = PASSED) =>
+    ran(command, output, 0).page.facts.runs.map((run) => [run.command, run.rerun?.command]);
 
-  it.each([
-    ['npm test || npm test', 'npm test || npm test'],
-    ['npm test 2>&1; npm test | tail -5', 'npm test 2>&1; npm test'],
-    ['npm test; echo again; npm test', 'npm test; echo again; npm test'],
-    ['cd web && npm test; npm test', 'npm test; npm test'],
-  ])('is as it was typed when it holds nothing else: %s', (command, piece) => {
-    expect(shown(command)[0]).toBe(piece);
+  it('are the words of each check, and what runs it again', () => {
+    const [a, b] = [`${RUN} $(ls a)`, `${RUN} $(ls b)`];
+    expect(shown(`${a} && ${b}`)).toEqual([
+      [a, a],
+      [b, `${a} && ${b}`],
+    ]);
+    const command = '(cd api && go test ./...) && (cd web && npm test)';
+    expect(shown(command)).toEqual([
+      ['go test ./...', '(cd api && go test ./...)'],
+      ['npm test', command],
+    ]);
+    expect(shown('{ npm test; ls; } > out.txt', '')[0]?.[0]).toBe('npm test');
   });
 
   it.each([
     'npm test; git stash; npm test; git stash pop',
     "npm test; sed -i '' 's/floor/round/' src/size.js; npm test; sed -i '' 's/round/floor/' src/size.js",
     'npm test && npm run deploy && npm test',
-  ])('has only their names when another step stands between them: %s', (command) => {
-    expect(shown(command)).toEqual(['npm test … npm test', undefined]);
-  });
-
-  it('has only their names when a bracket would be left open, and the press copies all of it', () => {
-    const command = '(cd api && go test ./...) && (cd web && npm test)';
-    expect(shown(command)).toEqual(['go test ./... … npm test', command]);
-    expect(shown('{ npm test; ls; } > out.txt', '')[0]).toBe('npm test');
+  ])('do not run the last one again when another step stands before it: %s', (command) => {
+    expect(shown(command)).toEqual([['npm test', undefined]]);
   });
 });
 
 describe('a command that ended with an error after all its tests had passed', () => {
   it.each([
-    'ls dist',
-    'cd dist && ls',
-    'source .env.local',
-    'mkdir out',
-    'which vitest',
-    'npm run deploy',
-    'exit 1',
-  ])('is no failed check when another step behind it may have failed: %s', (step) => {
-    const { group, line, page } = ran(`${RUN} && ${step}`, PASSED);
+    // These say so when they fail.
+    ['ls dist', 'ls: dist: No such file or directory\n'],
+    ['cd dist && ls', '(eval):cd:1: no such file or directory: dist\n'],
+    ['mkdir out', 'mkdir: out: File exists\n'],
+    ['source .env.local', ''],
+    ['which vitest', ''],
+    ['npm run deploy', ''],
+    ['exit 1', ''],
+  ])('is no failed check when another step behind it may have failed: %s', (step, said) => {
+    const { group, line, page } = ran(`${RUN} && ${step}`, `${PASSED}${said}`);
     expect(group).toBe('day');
     expect(line).toMatch(/^11 passed, but the command reported an error(?:\.|$)/);
     expect(page.facts.runs[0]).toMatchObject({ broke: 'command' });

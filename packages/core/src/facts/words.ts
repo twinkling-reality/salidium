@@ -23,6 +23,7 @@ import type {
   WayHelper,
   WaySaid,
   WayStep,
+  Why,
   Words,
   Wrote,
 } from '@salidium/protocol';
@@ -417,17 +418,43 @@ type Late = Pick<ChangedFile, 'late' | 'lateAgain' | 'lateWhere' | 'lateRuns'>;
 const lastRun = ({ late = '', lateAgain, lateWhere, lateRuns }: Late) =>
   `last ${lateAgain ? 'completed ' : ''}${runIn(late, lateWhere, lateRuns)}`;
 
+/** Of a run without a result for one of these reasons nobody can say that it ran. */
+const mayNotHaveRun = (why: Why | undefined): boolean =>
+  why === 'maybe-refused' ||
+  why === 'not-reached' ||
+  why === 'port-in-use' ||
+  why === 'absent' ||
+  why === 'maybe-skipped';
+
+/** What is said of numbers that were printed, when nobody knows whether they are the result. */
+const ofNumbers = (why: Why | undefined): string => {
+  switch (why) {
+    case 'result-shared':
+      return 'The record does not show whether this check or another step of the command printed these numbers.';
+    case 'failure-shared':
+      return 'The command printed a failure, and the record does not show whether it belongs to this check.';
+    case 'script-goes-on':
+      return 'The script continued after these results, and the record does not show how it ended.';
+    case 'maybe-skipped':
+      return 'The record does not show whether this check ran, so these numbers may belong to another step.';
+    case 'timeout':
+      return 'The command exceeded its time limit, so these numbers may not be the final result.';
+    case 'broken':
+      return 'The command was interrupted, so these numbers may not be the final result.';
+    case 'no-end':
+      return 'No end of this command is recorded, so these numbers may not be the final result.';
+    case 'exit-hidden':
+      return 'The exit code of this check is not recorded, so these numbers may not be the final result.';
+    default:
+      return 'The recorded output is incomplete, so these numbers may not be the final result.';
+  }
+};
+
 /** What limits a result, in the order in which it is read. */
 const limitsOf = (run: ShortRun): Limits => {
   const { broke, part, conflict, sum, where, again, end, counts, why, byPerson } = run;
   const summed = `${sum && sum > 1 ? sum : 'several'} runs`;
-  const over =
-    why === 'timeout'
-      ? 'The command exceeded its time limit'
-      : why === 'broken'
-        ? 'The command was interrupted'
-        : 'The recorded output is incomplete';
-  const partly = `${over}, so these numbers may not be the final result.`;
+  const partly = ofNumbers(why);
   const contrary = 'The records of this run contradict each other.';
   return {
     // Which tests there are is not recorded: a pattern or a script may well take all of them.
@@ -453,14 +480,18 @@ const limitsOf = (run: ShortRun): Limits => {
       line: 'run by you',
       as: 'note',
     },
-    where: where && {
-      page:
-        where.name || where.several
-          ? `Run ${inFolder(where)}.`
-          : 'The folder in which it ran is not recorded.',
-      line: ` ${inFolder(where)}`,
-      as: 'behind',
-    },
+    // That it ran there is not said of one that did not.
+    where:
+      where && !mayNotHaveRun(why)
+        ? {
+            page:
+              where.name || where.several
+                ? `Run ${inFolder(where)}.`
+                : 'The folder in which it ran is not recorded.',
+            line: ` ${inFolder(where)}`,
+            as: 'behind',
+          }
+        : undefined,
     broke: broke && {
       page: 'The command itself reported an error.',
       line: ', but the command reported an error',
@@ -474,7 +505,7 @@ const limitsOf = (run: ShortRun): Limits => {
     conflict: conflict && { page: contrary, line: contrary, as: 'after' },
     // The page says when, and why that run has none.
     again: again && {
-      line: `A later ${again.why === 'maybe-refused' ? 'call of it' : 'run'} has no result.`,
+      line: `A later ${mayNotHaveRun(again.why) ? 'call of it' : 'run'} has no result.`,
       as: 'after',
     },
   };
@@ -600,6 +631,26 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
         return 'The command was interrupted, and no end of this check is recorded.';
       case 'maybe-refused':
         return 'The command was interrupted or not permitted. The record does not show which.';
+      case 'not-reached':
+        return 'The check did not run, because an earlier step of the command failed.';
+      case 'port-in-use':
+        return 'The check did not start, because the address of its server was already in use.';
+      case 'no-end':
+        return 'No end of this command is recorded.';
+      case 'exit-hidden':
+        return 'The exit code of this check is not recorded, and its output shows no result.';
+      case 'part-hidden':
+        return 'The recorded output is incomplete. It does not show whether this check passed.';
+      case 'result-shared':
+        return 'The command printed a result, and the record does not show whether it belongs to this check.';
+      case 'failure-shared':
+        return ofNumbers(run.why);
+      case 'script-goes-on':
+        return 'The script continued after its tests, and the record does not show how it ended.';
+      case 'script':
+        return 'The script ended without an error. Its output does not show what it checked.';
+      case 'maybe-skipped':
+        return 'The record does not show whether this check ran.';
       default:
         return 'Salidium could not determine the result.';
     }
@@ -679,9 +730,12 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     const pick = (as: Limit['as']) => limits.flatMap((one) => (one?.as === as ? [one.line] : []));
     // Where there is no result, nothing says less because files changed.
     const doubt = perhaps && !reason ? ['Files may have changed since.'] : [];
-    const after = [...pick('after'), ...doubt].join(' ');
+    const whose = among(run);
+    // Failed tests that were printed stand before the doubt whose they are.
+    const isBehind = whose !== undefined && Boolean(run.counts?.failed);
+    const after = [...(isBehind ? [whose] : []), ...pick('after'), ...doubt].join(' ');
     // Without a result, or where nobody knows whose it is, only its folder is left to say.
-    const first = reason ?? among(run);
+    const first = reason ?? (isBehind ? undefined : whose);
     if (first) return [{ text: s([first, place(run), after].filter(Boolean).join(' ')) }];
     const notes = pick('note').join(', ');
     const rest = `${notes && ` (${notes})`}${pick('behind').join('')}${after && `. ${after}`}`;
@@ -887,8 +941,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       if (!again) return undefined;
       const times =
         again.times === 1 ? 'once more' : `${num(again.times)} more times, most recently`;
-      // Of one that was perhaps refused nobody can say that it ran.
-      const ran = again.why === 'maybe-refused' ? 'was called' : 'ran';
+      const ran = mayNotHaveRun(again.why) ? 'was called' : 'ran';
       return s(
         `The same check ${ran} ${times} ${at(again.at, shown)}. ${why(again, false, shown)}`,
       );

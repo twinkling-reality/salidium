@@ -1,4 +1,4 @@
-import { CanonicalEventSchema, type PageWay, type SessionPage } from '@salidium/protocol';
+import { CanonicalEventSchema, type SessionPage } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
 import { moreFiles, moreTurns, pageOf } from '../facts/pageOf.ts';
 import { rowOf } from '../facts/rowOf.ts';
@@ -8,27 +8,15 @@ import { stateOf } from './examplePagesBuilder.ts';
 import { exampleAround, exampleEvents } from './examplePagesEvents.ts';
 
 /** What the judges of unit 14 will add, and the sentences that wait for it. */
-const withoutSum = <One extends { sum?: number }>({ sum: _, ...run }: One) => run;
-const waysWithoutNew = (ways: PageWay[]): PageWay[] =>
-  ways.map((way) => ({
-    ...way,
-    entries: way.entries.map((entry) =>
-      entry.is === 'step' ? { ...entry, runs: entry.runs.map(withoutSum) } : entry,
-    ),
-  }));
 function withoutNew(page: SessionPage): SessionPage {
-  const { facts, turns } = page;
+  const { facts } = page;
   return {
     ...page,
-    turns: turns.map((turn) => ({
-      ...turn,
-      did: { ...turn.did, runs: turn.did.runs.map(withoutSum) },
-    })),
     facts: {
       ...facts,
       apart: [],
       after: facts.after.map(({ held: _, ...after }) => after),
-      runs: facts.runs.map(({ failed: _, ...run }) => withoutSum(run)),
+      runs: facts.runs.map(({ failed: _, ...run }) => run),
     },
   };
 }
@@ -71,7 +59,7 @@ describe('the events of an example', () => {
     const is = made(name);
     expect(is.page).toEqual(withoutNew(page));
     expect(is.row).toEqual(row);
-    expect(is.ways).toEqual(waysWithoutNew(ways));
+    expect(is.ways).toEqual(ways);
   });
 
   it('give what comes on a press', () => {
@@ -87,7 +75,6 @@ describe('the events of an example', () => {
 describe('waits for unit 14', () => {
   const waits: Array<[sentence: string, name: ExampleName]> = [
     ['held: no later change is recorded', 'passed'],
-    ['sum: combined numbers of several runs', 'odd'],
     ['reason and copyTest: the failed test by name', 'failed'],
     ['trial and aside: runs that say nothing about the files as they are', 'trial'],
   ];

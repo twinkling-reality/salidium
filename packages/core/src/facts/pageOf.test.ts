@@ -169,7 +169,6 @@ describe('what the judges of today say', () => {
     const { state, events } = checks(['npm test; npm run lint', '', 1]);
     const [run] = Object.values(state.verifications);
     if (!run) throw new Error('no run');
-    // Today's judge has no such answer. The one after it gives it, and so may a stored state.
     Object.assign(run, {
       outcome: 'unknown',
       caveats: ['failure-not-attributed'],
@@ -875,8 +874,9 @@ describe('the last run of each check', () => {
 
   it('counts a run whose result nobody could read as a run', () => {
     const { page, row } = checks(['npm test | tail -1', 'Done in 4.2s.']);
-    expect(page.facts).toMatchObject({ known: 'runs', runs: [{ end: 'unknown', why: 'unread' }] });
-    expect(row).toMatchObject({ known: 'runs', run: { why: 'unread' } });
+    const why = 'exit-hidden';
+    expect(page.facts).toMatchObject({ known: 'runs', runs: [{ end: 'unknown', why }] });
+    expect(row).toMatchObject({ known: 'runs', run: { why } });
   });
 
   it('keeps a known result when later tries have none, and names the last reason', () => {
@@ -1077,7 +1077,7 @@ describe('the last run of each check', () => {
     const run = pageFrom(
       doing((b) => [began(b, 'c1', 'npm test'), b.toolCompleted('c1', 'Bash', result({}))]),
     ).facts.runs[0];
-    expect(run?.why).toBe('unread');
+    expect(run?.why).toBe('no-end');
   });
 
   it('tells the reasons for a missing result apart', () => {

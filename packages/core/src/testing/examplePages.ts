@@ -1093,7 +1093,7 @@ const blindRuns = [
     step: 'blind-1',
     again: { times: 2, at: at('08:40'), why: 'timeout' },
   }),
-  unknownRun('npm test', '08:44', 'unread', { step: 'blind-7' }),
+  unknownRun('npm test', '08:44', 'exit-hidden', { step: 'blind-7' }),
   unknownRun('npm run test:unit', '08:36', 'empty', { step: 'blind-6' }),
   unknownRun('pytest', '08:32', 'timeout', { step: 'blind-5' }),
   unknownRun('npm run test:e2e', '08:28', 'broken', { step: 'blind-4' }),
@@ -1208,7 +1208,7 @@ const oddRuns = [
     rerun: { command: 'cd "$ROOT" && tsc --noEmit', entire: true },
     step: 'odd-2',
   }),
-  unknownRun('cargo test', '08:57', 'unread', { counts: { passed: 40 }, step: 'odd-3' }),
+  unknownRun('cargo test', '08:57', 'part-hidden', { counts: { passed: 40 }, step: 'odd-3' }),
   run('go test ./...', '08:53', 'unknown', {
     why: 'unread',
     conflict: true,

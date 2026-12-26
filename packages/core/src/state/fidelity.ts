@@ -1,4 +1,4 @@
-import type { StoredEvent, StoredEventOf } from '@salidium/protocol';
+import type { ExitStatus, StoredEvent, StoredEventOf } from '@salidium/protocol';
 import { ownEntry, setEntry } from './keyedRecord.ts';
 import type { Activity, RunState } from './runState.ts';
 
@@ -15,6 +15,13 @@ export function sourceFidelity(e: StoredEvent): number {
       return 0;
   }
 }
+
+/** Whether a result is the one that the program of the agent wrote down itself. None is better. */
+export const isOwnRecord = (resultFidelity = 0): boolean => resultFidelity % 10 === 3;
+
+/** Behind a pipe or before another step a run can fail, and its command ends well all the same. */
+export const endedWell = ({ exit }: { exit?: ExitStatus }): boolean =>
+  exit?.observation === 'inferred-success' || (exit?.observation === 'explicit' && exit.code === 0);
 
 export function callFidelity(e: StoredEventOf<'tool.called'>): number {
   return (e.input.kind === 'other' ? 0 : 100) + sourceFidelity(e);

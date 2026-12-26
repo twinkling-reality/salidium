@@ -115,18 +115,10 @@ describe('what stands behind a check that fails', () => {
 
   /** And these can end without one. */
   it.each([
-    'npm test || (echo bad; exit 1); echo done',
     'npm test || (exit 1); git status',
     'npm test || { tail log; false; }; git diff --stat',
-    'npm test || { [ -f x ] && exit 1; echo go on; }',
-    'npm test || {\n  if [ -f x ]; then\n    exit 1\n  fi\n  echo go on\n}',
-    'npm test || { tail log || exit 1; echo go on; }',
-    'npm test || { (exit 1); echo go on; }',
-    'npm test || (echo bad; exit 1) || true',
     'npm test || (exit 1) | cat',
     '(npm test || exit 1); echo done',
-    '(cd web && npm test || exit 1; echo x); echo done',
-    'set -e; npm test && echo ok; echo done',
     'npm test; set -e; echo done',
     'set -e; set +e; npm test; echo done',
     'set -e; { npm test > t.log 2>&1; echo OK; } | tail -1',
@@ -136,7 +128,6 @@ describe('what stands behind a check that fails', () => {
     'set -e\nfor p in a b; do\n  npm test\n  echo $p\ndone | tail -3',
     'set -e\nif\n  npm test\n  echo ok\nthen echo done; fi',
     '{ npm test || exit 1; echo ok; } | tail -1',
-    '( (npm test || exit 1) || echo x )',
     'npm test || { exit 0; exit 2; }',
     'npm test || { if [ -f x ]; then exit 0; fi; exit 1; }',
   ])('hides it: %s', (run) => {
@@ -144,6 +135,28 @@ describe('what stands behind a check that fails', () => {
     expect(session(PAY, { run, prints: 'done\n' }).trust).toBe('unchecked');
     const failedBefore = session(PAY, { run: 'npm test', exit: 1 }, { run, prints: 'done\n' });
     expect(failedBefore.trust).toBe('failed');
+  });
+});
+
+describe('a line that `echo` prints only when the check before it ended one way', () => {
+  it.each([
+    // What the failure would have printed is not there.
+    ['npm test || (echo bad; exit 1); echo done', 'verified'],
+    ['npm test || { [ -f x ] && exit 1; echo go on; }; echo done', 'verified'],
+    [
+      'npm test || {\n  if [ -f x ]; then\n    exit 1\n  fi\n  echo go on\n}\necho done',
+      'verified',
+    ],
+    ['npm test || { tail log || exit 1; echo go on; }; echo done', 'verified'],
+    ['npm test || { (exit 1); echo go on; }; echo done', 'verified'],
+    ['npm test || (echo bad; exit 1) || true; echo done', 'verified'],
+    ['( (npm test || exit 1) || echo x ); echo done', 'verified'],
+    // What the pass would have printed is not there.
+    ['(cd web && npm test || exit 1; echo x); echo done', 'failed'],
+    ['npm test && echo ok; echo done', 'failed'],
+  ])('tells how it ended: %s', (run, trust) => {
+    expect(plannedChecks(run)[0]?.hiddenBy).toBeDefined();
+    expect(session(PAY, { run, prints: 'done\n' }).trust).toBe(trust);
   });
 });
 
@@ -178,45 +191,61 @@ describe('a script of the project that prints results of tests', () => {
   const said = 'scripts/check.sh ran them, and what it covers is not known.';
 
   it.each([
-    'sh scripts/check.sh',
-    'bash -e ./scripts/check.sh 2>&1 | tail -30',
-    'CI=1 LEVEL=2 sh scripts/check.sh',
-    './scripts/check.sh; echo "exit $?"',
-    'npx vitest run src/other.test.ts; sh scripts/check.sh',
-  ])('has run them, and what it covers is not known: %s', (run) => {
-    const { trust, view } = session(PAY, { run, prints: PASS });
+    ['sh scripts/check.sh', PASS],
+    ['CI=1 LEVEL=2 sh scripts/check.sh', PASS],
+    ['./scripts/check.sh; echo "exit $?"', `${PASS}exit 0\n`],
+  ])('has run them, and what it covers is not known: %s', (run, prints) => {
+    const { trust, view } = session(PAY, { run, prints });
     expect(trust).toBe('unchecked');
     expect(view.verdict.because).toContain(said);
     expect(view.verdict.because).not.toContain('part');
     expect(view.verified.runs.at(-1)?.note).not.toContain('part');
   });
 
+  it('may have failed after them when something hides its end', () => {
+    for (const run of [
+      'bash -e ./scripts/check.sh 2>&1 | tail -30',
+      './scripts/check.sh || true',
+    ]) {
+      const { trust, view } = session(PAY, { run, prints: PASS });
+      expect(trust).toBe('unchecked');
+      expect(view.verdict.because).toMatch(/^The script went on after its tests/);
+    }
+  });
+
   it('is read whatever ran in it', () => {
     const go = '?   \tshop/cmd\t[no test files]\nok  \tshop/pay\t0.4s\n';
     const { view } = session(PAY, { run: 'sh scripts/check.sh', prints: go });
     expect(view.verdict.because).toBe(`Tests passed (go). ${said}`);
-    const both = 'go test ./pay -update; sh scripts/check.sh; echo "check $?"';
-    expect(session(PAY, { run: both, prints: go }).view.verdict.because).toContain(said);
-    // Which of the two failed is not known, so the named one answers for it.
-    const bad = 'FAIL\tshop/pay\t0.4s\n';
-    const failed = session(PAY, { run: both, prints: bad }, { run: 'go test ./...', prints: go });
-    expect(failed.trust).toBe('verified');
   });
 
   it('shows a failure, which only the same script answers', () => {
     const run = './scripts/check.sh || true';
     expect(session(PAY, TESTS, { run, prints: FAIL }).trust).toBe('failed');
-    expect(session(PAY, { run, prints: FAIL }, { run, prints: PASS }).trust).toBe('unchecked');
+    // Behind `|| true` nobody sees how it ended.
+    expect(session(PAY, { run, prints: FAIL }, { run, prints: PASS }).trust).toBe('failed');
+    const seen = { run: './scripts/check.sh', prints: PASS };
+    expect(session(PAY, { run, prints: FAIL }, seen).trust).toBe('unchecked');
     // What `-q` means is written in the script.
     const quick = { run: './scripts/check.sh -q || true', prints: PASS };
     expect(session(PAY, { run, prints: FAIL }, quick).trust).toBe('failed');
   });
 
-  it('adds nothing beside a run of all tests, and none that printed no result', () => {
-    const all = session(PAY, { run: 'npm test && sh scripts/check.sh', prints: PASS });
-    expect(all.trust).toBe('verified');
-    expect(all.view.verified.runs).toHaveLength(1);
-    expect(session(PAY, { run: 'sh scripts/check.sh' }).view.verified.runs).toEqual([]);
+  it('takes nothing from a run of all tests beside it', () => {
+    const { trust, view } = session(PAY, { run: 'npm test && sh scripts/check.sh', prints: PASS });
+    expect(trust).toBe('verified');
+    expect(view.verified.runs.map(({ check, outcome }) => [check, outcome])).toEqual([
+      ['sh scripts/check.sh', 'unknown'],
+      ['npm test', 'pass'],
+    ]);
+  });
+
+  it('checked nobody knows what when it printed no result, and to print it is no check', () => {
+    const [run] = session(PAY, { run: 'sh scripts/check.sh' }).view.verified.runs;
+    expect([run?.outcome, run?.note]).toEqual([
+      'unknown',
+      'The script ended without an error, and its output does not show what it checked.',
+    ]);
     expect(session(PAY, { run: 'cat scripts/check.sh', prints: PASS }).view.verified.runs).toEqual(
       [],
     );

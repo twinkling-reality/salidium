@@ -1,3 +1,4 @@
+import type { Verification } from '../state/runState.ts';
 import { isCodeCoveringMethod } from './deriveVerification.ts';
 import { isWithinFolder, pathBelow, resolveFolder } from './folders.ts';
 import { mayLookAt, staysInFolder } from './runArguments.ts';
@@ -146,6 +147,17 @@ export function contradictingRun<T extends JudgedRun>(
 
 export const isFailure = (run: JudgedRun) => run.outcome === 'fail' || run.outcome === 'partial';
 
+/** Whether its command failed or a failure was printed, and nobody knows whether that was this run. */
+export const mayHaveFailed = ({
+  outcome,
+  caveats = [],
+  counts,
+}: Pick<Verification, 'outcome' | 'counts'> & { caveats?: readonly string[] }): boolean =>
+  outcome === 'unknown' &&
+  (caveats.includes('failure-not-attributed') ||
+    caveats.includes('failure-shared') ||
+    Boolean(counts?.failed));
+
 function sameFolder(a: string | null | undefined, b: string | null | undefined): boolean {
   return a === b || a === undefined || b === undefined;
 }
@@ -169,7 +181,7 @@ export function closes(pass: JudgedRun, failure: JudgedRun): boolean {
 }
 
 /** Every check that may be the one that failed, each as a run of its own. */
-function suspects(failure: JudgedRun): JudgedRun[] {
+export function suspects<T extends JudgedRun>(failure: T): T[] {
   if (!failure.others) return [failure];
   return [failure, ...failure.others.map((other) => ({ ...failure, ...other }))];
 }

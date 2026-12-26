@@ -386,9 +386,15 @@ describe('work that ends after its call came back', () => {
   it.each<[string, string, number, string[]]>([
     ['npx vitest run; npx tsc --noEmit', FAILED, 0, ['vitest fail', 'tsc pass']],
     ['npm test', FAILED, 0, ['vitest fail']],
-    ['npx vitest run && npx tsc --noEmit', PASSED, 1, ['vitest pass', 'tsc fail']],
+    // Below its numbers the first may have said why it failed, and that part is in no record.
+    ['npx vitest run && npx tsc --noEmit', PASSED, 1, ['vitest unknown', 'tsc unknown']],
     // Only one of the two was seen.
-    ['npx vitest run a; npx vitest run b; echo done', PASSED, 0, ['vitest unknown']],
+    [
+      'npx vitest run a; npx vitest run b; echo done',
+      PASSED,
+      0,
+      ['vitest unknown', 'vitest unknown'],
+    ],
     ['npx vitest run', PASSED, 0, ['vitest pass']],
   ])(
     'what %s printed before it went on is kept beside its end',

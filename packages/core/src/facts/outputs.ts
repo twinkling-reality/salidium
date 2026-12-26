@@ -1,14 +1,12 @@
 import type { Run, StoredEvent } from '@salidium/protocol';
-// The parser of the judge that the state still asks. The next one also counts tests left out, and
-// then the numbers of the state are not found.
+import type { RunState, Verification } from '../state/runState.ts';
 import {
   addSummaries,
   parseRunnerSummaries,
   printedFailure,
   type RunnerSummary,
   stripAnsi,
-} from '../redaction/thenParse.ts';
-import type { RunState, Verification } from '../state/runState.ts';
+} from '../verification/parseRunnerOutput.ts';
 import { keptOf, lastPrinted, type Told } from './told.ts';
 
 // What a failed run printed, up to its result. A command can print much more after its check, and
@@ -124,9 +122,10 @@ export function readOutputs(
   const newer = new Set<string>();
   for (const is of state.verifications.toReversed()) {
     const check = `${is.check ?? is.command}\n${is.folder}`;
-    if (is.outcome === 'unknown' || newer.has(check)) continue;
+    const hasFailed = is.outcome === 'fail' || is.caveats.includes('failure-not-attributed');
+    if ((is.outcome === 'unknown' && !hasFailed) || newer.has(check)) continue;
     newer.add(check);
-    if (is.outcome !== 'fail' || (is.failureExcerpt?.length ?? 0) < PRINTED) continue;
+    if (!hasFailed || !is.printed?.cut) continue;
     const printed = known.get(is.id) ?? printedOf(state, is, read(is.seq));
     if (printed) outputs.set(is.id, printed);
     if (outputs.size === OUTPUTS) break;

@@ -54,22 +54,14 @@ import { theirsOf } from './theirs.ts';
 import { isCut, isWhole, keptOf, lastPrinted, NO_TURN, readable, type Told } from './told.ts';
 import { pathIn, type Trees, treesOf } from './trees.ts';
 import {
-  complained,
-  goesOnInQuotes,
-  goesToFolder,
   hasBothEnds,
   isEndless,
   PROBE,
   runsForWords,
   STEP,
-  type Step,
-  saysItFailed,
   standsAlone,
   stepAt,
-  stepsBefore,
   stepsBehind,
-  wentNowhere,
-  withoutOthers,
   withoutTarget,
 } from './whoseError.ts';
 
@@ -149,15 +141,30 @@ export function scriptsBesideSteps(calls: readonly Activity[]): ReadonlySet<stri
 
 // ---- Runs
 
-const WHY: Array<[caveat: string, why: Why]> = [
+/** Why no result is known, by the caveat of the judge that says it. The first one that is there counts. */
+const WHY: ReadonlyArray<[caveat: string, why: Why]> = [
   ['still-running', 'open'],
   ['background', 'open'],
   ['no-tests-ran', 'empty'],
+  ['port-in-use', 'port-in-use'],
+  ['not-reached', 'not-reached'],
   ['not-started', 'absent'],
   ['program-absent', 'missing'],
   ['timed-out', 'timeout'],
   ['interrupted', 'broken'],
+  ['not-finished', 'no-end'],
+  ['withheld', 'withheld'],
+  ['exit-hidden', 'exit-hidden'],
+  ['part-hidden', 'part-hidden'],
+  ['result-shared', 'result-shared'],
+  ['failure-shared', 'failure-shared'],
+  ['script-goes-on', 'script-goes-on'],
+  ['maybe-skipped', 'maybe-skipped'],
+  ['script', 'script'],
 ];
+/** Whether another step may have printed the numbers that stand at a run without a result. */
+export const mayBeOfAnother = (why: Why | undefined): boolean =>
+  why === 'result-shared' || why === 'failure-shared' || why === 'maybe-skipped';
 
 /** A run of a check, with how it ended. */
 export interface Checked {
@@ -209,7 +216,7 @@ export function allRuns(state: RunState, told: Told): Checked[] {
         ...(end === 'unknown'
           ? { why: stopped.has(is.callId) ? 'broken' : whyOf(is, call, told, counts) }
           : {}),
-        ...errorOf(state, is, told),
+        ...errorOf(is),
       },
     ];
   });
@@ -227,29 +234,9 @@ function whyOf(is: Verification, call: Activity | undefined, told: Told, counts?
   return keptNothing(call) ? 'withheld' : 'unread';
 }
 
-/** The judge joins the names of runs that he cannot tell apart. In quotes his sign is a part of a name. */
-function partsOf({ check, command }: Verification): string[] {
-  const parts: string[] = [];
-  for (const piece of (check ?? command).split(' + ')) {
-    const last = parts.at(-1);
-    if (last !== undefined && goesOnInQuotes(last)) parts[parts.length - 1] = `${last} + ${piece}`;
-    else parts.push(piece);
-  }
-  return parts;
-}
 /** What a check is called on the page. Some name a hundred files. */
 const named = (check: string) => cut(check, 200);
-/** Each check of a run once. */
-function nameOfRun({ is }: Checked): string {
-  const names = [...new Set(partsOf(is))];
-  const last = names.pop() ?? '';
-  return named(names.length ? `${names.join(', ')} and ${last}` : last);
-}
-/** One command ran the same check so many times, and nobody can tell their results apart. */
-function timesOf({ is }: Checked): number | undefined {
-  const parts = partsOf(is);
-  return parts.length > 1 && new Set(parts).size === 1 ? parts.length : undefined;
-}
+const nameOfRun = ({ is }: Checked): string => named(is.check ?? is.command);
 
 /** A command as far as it is recorded: from its event when it is too long for the state. */
 export function commandOf({ input, callId }: Activity, { commands }: Told): string | undefined {
@@ -257,38 +244,21 @@ export function commandOf({ input, callId }: Activity, { commands }: Told): stri
   return input.command.endsWith('…') ? (commands?.get(callId) ?? input.command) : input.command;
 }
 
-/** The checks of a run in its command, where the judge finds them. */
+/** The checks of a command, as the reader finds them that says what stands around each. */
 interface Places {
   whole: string;
   all: readonly PlannedCheck[];
-  own: readonly PlannedCheck[];
   /** The folder in which the command began. */
   from: string | undefined;
 }
 
-function placesOf(state: RunState, is: Verification, told: Told): Places | undefined {
-  const call = state.activities[is.callId];
+function placesOf(state: RunState, { callId }: Verification, told: Told): Places | undefined {
+  const call = state.activities[callId];
   const whole = call && commandOf(call, told);
   if (call?.input.kind !== 'command' || whole === undefined) return undefined;
   const from = call.input.cwd ?? state.cwd;
-  const all = call.reading?.checks ?? plannedChecks(whole, from, true);
-  const last = all.find(({ place }) => place === is.place);
-  const parts = partsOf(is);
-  // The same check can stand in a command twice, each time in another folder with its own result.
-  const before = state.verifications.reduce(
-    (at, { callId, place = -1 }) =>
-      callId === is.callId && place < (is.place ?? 0) ? Math.max(at, place) : at,
-    -1,
-  );
-  const own = all.filter(
-    (one) =>
-      last &&
-      one.place > before &&
-      one.place <= last.place &&
-      one.method === last.method &&
-      parts.includes(one.check),
-  );
-  return { whole, all, own, from };
+  const kept = isCut(whole) || isEndless(whole) ? call.reading?.checks : undefined;
+  return { whole, all: kept ?? plannedChecks(whole, from, true), from };
 }
 
 /** A command from this place on, in which each check is a word that is printed. */
@@ -346,88 +316,32 @@ function endOf(whole: string, { check, place }: PlannedCheck): number | undefine
 }
 
 /**
- * The piece of a command that holds a run, as it was typed. The judge says where a check begins and
- * names it without its wrappers, so the piece goes on to the last of his words. He has to find the
- * same checks in the piece alone, else the whole command stands there. Of a check behind the end of
- * what is recorded only its name is known. The names stand there too when the piece would hold
- * another step between two checks, or one half of a bracket: nobody could run it as it was.
+ * The words of a check in its command, as they were typed. All of the command stands there where they
+ * are not known, or where they hold one half of a bracket. Of a check behind the end of what is
+ * recorded only its name is known.
  */
-function pieceOf({ whole, own }: Pick<Places, 'whole' | 'own'>): string {
-  const [first, last] = [own[0], own.at(-1)];
-  if (!first || !last) return whole;
-  const names = own.map(({ check }) => check).join(' … ');
-  if (first.place >= whole.length) return `${names}…`;
-  const end = endOf(whole, last);
-  if (end === undefined) return whole;
-  const piece = whole.slice(first.place, end);
-  if (isEndless(piece)) return names;
-  const found = plannedChecks(piece, undefined, true);
-  const isSame =
-    found.length === own.length && own.every((one, at) => one.check === found[at]?.check);
-  if (!isSame) return whole;
-  // What the record lacks in the middle stands as three dots in the piece.
-  const isOnly =
-    own.length === 1 ||
-    isCut(piece) ||
-    (standsAlone(piece) && !doesMore({ whole: piece, all: found }));
-  if (isOnly && hasBothEnds(piece)) return piece;
-  return hasBothEnds(names) ? names : whole;
+function pieceOf(whole: string, { piece, check = '' }: Verification): string {
+  if (!piece) return whole;
+  if (piece.from >= whole.length) return `${check}…`;
+  const text = whole.slice(piece.from, piece.to);
+  return hasBothEnds(text) ? text : whole;
 }
 
 /** The judge says that the command failed, and that he cannot say whether this check did. */
 const isUnowned = ({ outcome, caveats }: Verification) =>
   outcome === 'unknown' && caveats.includes('failure-not-attributed');
 
-/**
- * Whose error a command reported that gives no other sign of it. The judge names the other checks
- * that may have failed, and looks at other steps only before a check. Another step can stand behind
- * it too: after `&&` it ran because the check passed.
- */
-function errorOf(state: RunState, is: Verification, told: Told): Pick<Checked, 'among' | 'broke'> {
-  const { outcome, caveats, callId, place = 0 } = is;
-  const checks = (is.others ?? []).flatMap(({ check }) => (check ? [named(check)] : []));
-  if (isUnowned(is)) return { among: { checks, step: true } };
-  const isSilent = caveats.includes('no-summary-parsed') && !caveats.includes('failure-printed');
-  if (outcome !== 'partial' && !(outcome === 'fail' && isSilent)) return {};
-  const places = placesOf(state, is, told);
-  if (outcome === 'partial') {
-    // Any step behind it that runs then may give the command its exit code.
-    const last = places?.own.at(-1);
-    const isLast =
-      places &&
-      last &&
-      !last.hiddenBy &&
-      !isCut(places.whole) &&
-      stepsBehind(places.whole, last.place).every(
-        ({ runs, endsWell }) => runs !== 'then' || endsWell,
-      );
-    return { broke: isLast ? 'check' : 'command' };
-  }
-  if (!places) return {};
-  // The state keeps more of it in one line, and the judge its end with all lines.
-  const printed = `${printedText(state.activities[callId])}\n${is.failureExcerpt ?? ''}`;
-  const { all, whole } = places;
-  // A script of the check itself can go to a folder too.
-  if (/\b(?:cd|pushd|popd)\b/.test(whole) && wentNowhere(printed))
-    return { among: { checks, step: true } };
-  // When it could not go to a folder, the last lines say so.
-  const others = stepsBehind(whole, place).filter(
-    ({ runs, endsWell, from, to }) =>
-      runs === 'then' && !endsWell && !goesToFolder(whole.slice(from, to)),
-  );
-  const after = others.map(({ from, to }) => whole.slice(from, to));
-  if (!caveats.includes('failure-not-attributed') && saysItFailed(is, printed, after)) return {};
-  // What stands before a check that passed has passed.
-  const passed = state.verifications.findLast(
-    (one) => one.callId === callId && one.outcome === 'pass' && (one.place ?? 0) < place,
-  );
-  // The judge calls a step that only looks no work, and `ls` ends with an error too.
-  const isNoCheck = ({ from, to }: Step) => !all.some((one) => one.place >= from && one.place < to);
-  const step =
-    doesMore({ all, whole: withoutOthers(whole, place) }, passed?.place) ||
-    others.some(isNoCheck) ||
-    stepsBefore(whole, place, passed?.place).some((one) => complained(one, printed));
-  return checks.length || step ? { among: { checks, step } } : {};
+/** Whose error a command reported that gives no other sign of it. */
+function errorOf(is: Verification): Partial<Checked> {
+  const { others = [], step, broke, outcome } = is;
+  const checks = others.flatMap(({ check }) => (check ? [named(check)] : []));
+  // Where a failure was only printed, the reason of the run says so.
+  const isOther =
+    (step === true && !is.caveats.includes('failure-shared')) ||
+    (isUnowned(is) && checks.length === 0);
+  if (isOther || checks.length > 0) return { among: { checks, step: isOther } };
+  // The check of a tool knows no other step.
+  return broke || outcome === 'partial' ? { broke: broke ?? 'command' } : {};
 }
 /** Where another step of the command may have failed, all of it stands there and has to run again. */
 const isShared = ({ among, broke, why }: Checked) =>
@@ -457,19 +371,18 @@ export function shortRun(
   { tries = [], longest = SHORT }: { tries?: readonly Checked[]; longest?: number } = {},
 ): ShortRun {
   const { is, end, counts, why, among, broke } = one;
-  const places = placesOf(state, is, told);
-  const command = isShared(one) ? places?.whole : places && pieceOf(places);
+  const call = state.activities[is.callId];
+  const whole = (call && commandOf(call, told)) ?? is.command;
   const [again] = tries;
-  const runs = timesOf(one);
   // Of checks in several folders nobody knows in which one it failed.
   const isApart = among && is.others?.some(({ folder }) => folder !== is.folder);
   return {
     check: nameOfRun(one),
-    ...(runs ? { runs } : {}),
-    ...shownCommand(command ?? is.command, longest),
+    ...shownCommand(isShared(one) ? whole : pieceOf(whole, is), longest),
     at: is.at,
     end,
     ...(counts ? { counts } : {}),
+    ...(is.sum ? { sum: is.sum } : {}),
     ...(among ? { among: among.checks.slice(0, NAMED) } : {}),
     ...(among && among.checks.length > NAMED ? { amongMore: among.checks.length - NAMED } : {}),
     ...(among?.step ? { amongStep: true } : {}),
@@ -477,14 +390,14 @@ export function shortRun(
     ...(isContrary(is) ? { conflict: true } : {}),
     // Of a run without any result nobody knows what it covered.
     ...(is.scope === 'partial' && is.method === 'test' && (counts || !why) ? { part: true } : {}),
-    ...(isApart ? {} : whereOf(state, is, places)),
+    ...(isApart ? {} : whereOf(state, is)),
     ...(again?.why ? { again: { times: tries.length, at: again.is.at, why: again.why } } : {}),
     ...(why ? { why } : {}),
     ...(why === 'open' ? { since: is.startedAt ?? is.at } : {}),
     ...(why === 'open' ? lostSight(is.startedAt ?? is.at, told) : {}),
     ...(why === 'open' ? wasLeft(state, is.callId, told) : {}),
     ...(is.method === 'design' ? { tool: true } : {}),
-    ...(state.activities[is.callId]?.byPerson ? { byPerson: true } : {}),
+    ...(call?.byPerson ? { byPerson: true } : {}),
   };
 }
 
@@ -495,7 +408,11 @@ const PLAIN_PATH = /^[\w@%+=:,./-]+$/;
  * The beginning of a command up to the end of this check. Where a bracket is open there, it goes on
  * over steps that only print.
  */
-function upTo({ whole, from: folder }: Places, last: PlannedCheck, longest: number) {
+function upTo(
+  { whole, from: folder }: Places,
+  last: { place: number; end: number | undefined },
+  longest: number,
+) {
   const behind = stepsBehind(whole, last.place);
   const stop = behind.findIndex(
     ({ endsWell, runs, from, to }) =>
@@ -503,7 +420,7 @@ function upTo({ whole, from: folder }: Places, last: PlannedCheck, longest: numb
       (!endsWell || writesOrRuns(whole.slice(from, to), folder)),
   );
   const along = stop < 0 ? behind : behind.slice(0, stop + 1);
-  const ends = [endOf(whole, last) ?? longest + 1, ...along.map(({ joint }) => joint)];
+  const ends = [last.end ?? longest + 1, ...along.map(({ joint }) => joint)];
   if (stop < 0) ends.push(whole.length);
   return ends
     .filter((end) => end <= longest)
@@ -524,10 +441,15 @@ function rerunOf(
   longest: number,
 ): Pick<Run, 'rerun'> {
   if (!places || run.is.method === 'design') return {};
-  const { whole, all, own, from } = places;
+  const { whole, all, from } = places;
+  const { place: own = 0, piece } = run.is;
   // Where another check may have failed instead, or has printed the only result, it runs too.
   const isOpen = run.among !== undefined || run.why === 'missing';
-  const lasts = isOpen ? all.filter(({ place }) => place >= (own[0]?.place ?? 0)) : own.slice(-1);
+  const others = isOpen ? all.filter(({ place }) => place > own) : [];
+  const lasts = [
+    { place: own, end: piece?.to },
+    ...others.map((one) => ({ place: one.place, end: endOf(whole, one) })),
+  ];
   const last = lasts.findLast(({ place }) => {
     const before = { all, whole: whole.slice(0, place) };
     return place < longest && !doesMore(before) && !writesOrRuns(withoutChecks(before), from);
@@ -540,23 +462,14 @@ function rerunOf(
   const command = folder ? `cd ${folder} && ${text}` : text;
   // A hidden sign would run without having been seen.
   if (command.length > longest || visible(command) !== command) return {};
-  const isEntire = text === whole.trim() && text !== pieceOf(places).trim();
+  const isEntire = text === whole.trim() && text !== pieceOf(whole, run.is).trim();
   return { rerun: { command, ...(isEntire ? { entire: true } : {}) } };
 }
 
 /** Where a run took place, when that was not the folder of the session. */
-function whereOf(
-  { cwd }: RunState,
-  { folder }: Pick<Verification, 'folder'>,
-  places?: Places,
-): Pick<Run, 'where'> {
+function whereOf({ cwd }: RunState, { folder }: Pick<Verification, 'folder'>): Pick<Run, 'where'> {
   if (folder === undefined || folder === cwd) return {};
-  if (folder === null) {
-    // Of runs in several folders the judge names none.
-    const all = new Set(places?.own.map((one) => one.folder));
-    const several = all.size > 1 && !all.has(null) ? { several: true as const } : {};
-    return { where: { name: '', inside: false, ...several } };
-  }
+  if (folder === null) return { where: { name: '', inside: false } };
   if (!cwd || !isWithinFolder(cwd, folder))
     return { where: { name: nameOf(folder), inside: false } };
   const name = pathBelow(cwd, folder);
@@ -570,28 +483,26 @@ function beganIn(state: RunState, places: Places | undefined): Pick<Run, 'began'
 }
 
 /** What a failed run printed: up to its result, or the end of it, which is what the judge keeps. */
-function printedBy(
-  state: RunState,
-  { is }: Checked,
-  told: Told,
-  places: Places | undefined,
-): Pick<Run, 'printed'> {
-  if (is.outcome !== 'fail') return {};
-  const { own = [], all = [], whole = '' } = places ?? {};
-  const later = own.at(-1)?.hiddenBy;
-  const more =
-    is.method !== 'design' &&
-    (!own.length ||
-      all.length > own.length ||
-      // What a pipe leads into is no step of its own, and the judge does not tell it from one.
-      (later === 'pipe'
-        ? Boolean(own[0]?.afterOtherWork)
-        : doesMore({ whole, all }) || (later !== undefined && later !== 'negation')));
+function printedBy(state: RunState, { is, end }: Checked, told: Told): Pick<Run, 'printed'> {
+  if (end !== 'failed') return {};
   const { withheld } = keptOf(printedText(state.activities[is.callId]));
-  const { failureExcerpt: end = '' } = is;
-  const printed = told.outputs?.get(is.id) ?? lastPrinted(keptOf(end).text, end.length >= PRINTED);
+  // The check of a tool has only its end.
+  const {
+    text,
+    cut: isCutOff,
+    mixed,
+  } = is.printed ?? {
+    text: is.failureExcerpt ?? '',
+    cut: is.failureExcerpt?.length === PRINTED,
+  };
+  const printed = told.outputs?.get(is.id) ?? {
+    ...lastPrinted(keptOf(text).text, false),
+    ...(isCutOff ? { tail: true as const } : {}),
+  };
   if (!printed.text.trim() && !withheld) return {};
-  return { printed: { ...printed, more, ...(withheld ? { withheld } : {}) } };
+  return {
+    printed: { ...printed, more: mixed === true, ...(withheld ? { withheld } : {}) },
+  };
 }
 
 function wholeRun(
@@ -609,27 +520,22 @@ function wholeRun(
     step: is.callId,
     ...(raw ? { raw } : {}),
     ...rerunOf(state, run, places, longest),
-    ...printedBy(state, run, told, places),
+    ...printedBy(state, run, told),
   };
 }
 
-/**
- * Every check that this result speaks of, each as a run of its own: those whose names the judge has
- * joined, and those that may have failed instead.
- */
+/** The check of a run, and those that may have failed instead, each as a run of its own. */
 const checksOf = ({ is }: Checked): Verification[] => [
-  ...partsOf(is).map((check) => ({ ...is, check })),
+  is,
   ...(is.others ?? []).map((other) => ({ ...is, ...other })),
 ];
 
 /** Whether a later run looked at all of an earlier check, whatever came out of it. */
 const covers = ({ is: later }: Checked, earlier: Verification) =>
-  partsOf(later).some((check) => closes({ ...later, check, outcome: 'pass' }, earlier));
+  closes({ ...later, outcome: 'pass' }, earlier);
 /** Whether it is the same check, and not a larger one that holds it. */
-const isSameCheck = ({ is: { method, ...later } }: Checked, earlier: Verification) =>
-  partsOf({ method, ...later }).some(
-    (check) => essenceOf({ method, check }) === essenceOf(earlier),
-  );
+const isSameCheck = ({ is }: Checked, earlier: Verification) =>
+  essenceOf(is) === essenceOf(earlier);
 
 type Folder = Verification['folder'];
 const folderKey = (folder: Folder): Folder =>
@@ -658,19 +564,16 @@ class Known {
   }
 
   add(run: Checked): void {
-    const { method, scope } = run.is;
     if (run.among) this.#shared.add(sharedKey(run));
     const folder = folderKey(run.is.folder);
-    for (const check of partsOf(run.is)) {
-      const keys = [essenceOf({ method, check })];
-      if (scope !== 'partial') keys.push(`all ${familyOf({ method, check })}`);
-      for (const key of keys) {
-        const folders = this.#runs.get(key) ?? new Map<Folder, Checked[]>();
-        this.#runs.set(key, folders);
-        const runs = folders.get(folder);
-        if (runs) runs.push(run);
-        else folders.set(folder, [run]);
-      }
+    const keys = [essenceOf(run.is)];
+    if (run.is.scope !== 'partial') keys.push(`all ${familyOf(run.is)}`);
+    for (const key of keys) {
+      const folders = this.#runs.get(key) ?? new Map<Folder, Checked[]>();
+      this.#runs.set(key, folders);
+      const runs = folders.get(folder);
+      if (runs) runs.push(run);
+      else folders.set(folder, [run]);
     }
   }
 
@@ -727,7 +630,7 @@ const inOrder = (a: Checked, b: Checked) =>
 const newestFirst = (a: Checked, b: Checked) => compareRuns(b.is, a.is);
 
 /** Failed tests that were printed have failed, however the run ended behind them. */
-const hasFailures = ({ counts }: Checked) => Boolean(counts?.failed);
+const hasFailures = ({ counts, why }: Checked) => Boolean(counts?.failed) && !mayBeOfAnother(why);
 const hasResult = (run: Checked) => !run.why || hasFailures(run);
 
 /** The last run of a check, and its later tries without a result, the newest first. */
@@ -791,10 +694,10 @@ function wasSkipped(
 ): boolean {
   return state.verifications.some((is) => {
     if (is.callId !== callId || is.outcome !== 'pass' || (is.place ?? 0) > place) return false;
-    const { whole, own = [] } = placesOf(state, is, told) ?? {};
-    const last = own.at(-1);
-    if (!whole || !last || last.hiddenBy === 'negation') return false;
-    const behind = stepsBehind(whole, last.place);
+    const { whole, all = [] } = placesOf(state, is, told) ?? {};
+    const own = all.find((one) => one.place === is.place);
+    if (whole === undefined || !own || own.hiddenBy === 'negation') return false;
+    const behind = stepsBehind(whole, own.place);
     const at = behind.findIndex(({ to }) => place < to);
     const between = behind.slice(0, at + 1).filter(({ runs }) => runs !== 'as a pipe that prints');
     return between.length > 0 && between.every(({ runs }) => runs === 'otherwise');
@@ -1367,23 +1270,21 @@ export function lateFiles(
   state: RunState,
   list: readonly LastRun[],
   { sure }: Work,
-  told: Told,
 ): Map<string, Late> {
   const late = new Map<string, Late>();
   const runs = list.map((one) => ({
     ...one,
     check: nameOfRun(one.run),
-    ...whereOf(state, one.run.is, placesOf(state, one.run.is, told)),
+    ...whereOf(state, one.run.is),
   }));
   for (const one of runs) {
-    const [lateWhere, lateRuns] = [folderAmong(runs, one), timesOf(one.run)];
+    const lateWhere = folderAmong(runs, one);
     for (const file of sure)
       if (!late.has(file.path) && !beganAfter(one.run.is, file))
         late.set(file.path, {
           late: one.check,
           ...(one.tries.length ? { lateAgain: true } : {}),
           ...(lateWhere ? { lateWhere } : {}),
-          ...(lateRuns ? { lateRuns } : {}),
         });
   }
   return late;

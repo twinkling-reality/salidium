@@ -10,6 +10,8 @@ import {
   insert,
   isFailure,
   isFullCodePass,
+  mayHaveFailed,
+  suspects,
 } from './judgeRuns.ts';
 
 export interface SessionJudgment {
@@ -19,6 +21,8 @@ export interface SessionJudgment {
   covered: Map<string, Verification>;
   /** Files whose check passed and that failed when it was looked at again, with the failing run. */
   refuted: ReadonlyMap<string, Verification>;
+  /** Files whose check passed, with a later run of it that may have failed: nobody knows whether. */
+  doubted: ReadonlyMap<string, Verification>;
   /** Changed files no full check vouches for. */
   uncovered: FileState[];
   /**
@@ -60,13 +64,16 @@ interface Kept {
   inOrder: Verification[];
   passedParts: Verification[];
   failures: Failures<Verification>;
+  mayHaveFailed: Verification[];
+  /** Those of them that no pass has answered, the newest first. */
+  doubts: readonly Verification[] | undefined;
   /** What the files were not held against yet. */
   added: Verification[];
   removed: Set<Verification>;
   cwd: string;
   files: Map<string, KeptFile>;
-  /** The failures the files were held against. */
-  against: readonly Verification[] | undefined;
+  /** The failures and the doubts the files were held against. */
+  against: ReadonlyArray<readonly Verification[]>;
   /** The last answer, until a run or a file changes. */
   judgment: SessionJudgment | undefined;
 }
@@ -87,8 +94,9 @@ interface KeptFile {
   callId: string | undefined;
   place: number | undefined;
   run: Verification | undefined;
-  /** The failure that takes the mark of `run` away. */
+  /** The failure that takes the mark of `run` away, or the run that may have failed. */
   refuted: Verification | undefined;
+  doubted: Verification | undefined;
 }
 
 const kept = new WeakMap<RunState, Kept>();
@@ -108,11 +116,13 @@ export function takeInRuns(state: RunState): Kept {
       inOrder: [],
       passedParts: [],
       failures: new Failures(),
+      mayHaveFailed: [],
+      doubts: [],
       added: [],
       removed: new Set(),
       cwd: state.cwd,
       files: new Map(),
-      against: undefined,
+      against: [],
       judgment: undefined,
     };
     kept.set(state, known);
@@ -141,10 +151,12 @@ function replaceRuns(known: Kept, now: readonly Verification[]): void {
       continue;
     }
     known.judgment = undefined;
+    if (known.mayHaveFailed.length > 0) known.doubts = undefined;
     known.removed.add(run);
     known.failures.remove(run);
     if (known.unanswered.has(run.id)) known.asked.set(run.id, undefined);
-    for (const list of [known.passes, known.inOrder, known.passedParts, known.added]) {
+    const { passes, inOrder, passedParts, added } = known;
+    for (const list of [passes, inOrder, passedParts, known.mayHaveFailed, added]) {
       const at = list.lastIndexOf(run);
       if (at >= 0) list.splice(at, 1);
     }
@@ -170,7 +182,10 @@ function addRuns(known: Kept, added: readonly Verification[]): void {
     insert(known.inOrder, run, compareRuns);
     if (run.outcome === 'pass' && run.scope === 'partial')
       insert(known.passedParts, run, compareRuns);
+    if (mayHaveFailed(run)) insert(known.mayHaveFailed, run, compareRuns);
   }
+  // Without them nothing is open, and the files need not be held against the same list again.
+  if (known.mayHaveFailed.length > 0) known.doubts = undefined;
 }
 
 /** What waits for an answer in a session that is read from the store. */
@@ -235,7 +250,13 @@ export function judgeSession(state: RunState): SessionJudgment {
   const covered = new Map<string, Verification>();
   const uncovered: FileState[] = [];
   const refuted = new Map<string, Verification>();
-  const sameFailures = known.against === failures;
+  const doubted = new Map<string, Verification>();
+  known.doubts ??= known.mayHaveFailed
+    .filter((run) => !known.failures.isAnswered(run))
+    .reverse()
+    .flatMap(suspects);
+  const against = [failures, known.doubts];
+  const sameFailures = against.every((list, index) => list === known.against[index]);
   const aside = new Set<string>();
   const documents: FileState[] = [];
   for (const file of files) {
@@ -259,24 +280,30 @@ export function judgeSession(state: RunState): SessionJudgment {
         shared: file.shared,
         run: coveringRun(known.passes, file, base),
         refuted: undefined,
+        doubted: undefined,
       };
     if (!sameFailures || entry !== before.get(file.path) || entry.run !== lastRun)
-      entry.refuted = entry.run && contradictingRun(failures, entry.run, file, base);
+      [entry.refuted, entry.doubted] = against.map(
+        (list) => entry?.run && contradictingRun(list, entry.run, file, base),
+      );
     now.set(file.path, entry);
     if (scratch.has(file.path)) continue;
     if (recorded && file.inferred) aside.add(file.path);
-    if (!(entry.run && !entry.refuted) && isDocument(file)) {
+    const { run } = entry;
+    const isCovered = run !== undefined && !entry.refuted && !entry.doubted;
+    if (!isCovered && isDocument(file)) {
       aside.add(file.path);
       documents.push(file);
       continue;
     }
-    if (entry.run && entry.refuted) refuted.set(file.path, entry.refuted);
-    if (entry.run && !entry.refuted) covered.set(file.path, entry.run);
+    if (entry.refuted) refuted.set(file.path, entry.refuted);
+    else if (entry.doubted) doubted.set(file.path, entry.doubted);
+    if (isCovered) covered.set(file.path, run);
     else if (!aside.has(file.path)) uncovered.push(file);
   }
   known.files = now;
   known.cwd = state.cwd;
-  known.against = failures;
+  known.against = against;
   known.added = [];
   known.removed.clear();
   const [lastPass] = known.passes;
@@ -286,6 +313,7 @@ export function judgeSession(state: RunState): SessionJudgment {
     failures,
     covered,
     refuted,
+    doubted,
     uncovered,
     aside,
     documents: documents.sort((a, b) => b.lastChangeSeq - a.lastChangeSeq),

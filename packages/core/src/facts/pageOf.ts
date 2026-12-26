@@ -114,7 +114,7 @@ function read(state: RunState, around: Around): Read {
   const runs = allRuns(state, around);
   const last = lastRuns(runs);
   const work = workOf(state, around);
-  const late = lateFiles(state, last.slice(0, SIZES[0]?.runs), work, around);
+  const late = lateFiles(state, last.slice(0, SIZES[0]?.runs), work);
   const ranked = work.sure.toSorted((a, b) => b.lastChangeSeq - a.lastChangeSeq);
   const moves = movesOf(state, around);
   const branch = branchAtEnd(state, around, moves);

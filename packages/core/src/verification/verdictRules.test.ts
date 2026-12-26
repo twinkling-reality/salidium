@@ -63,6 +63,8 @@ function session(steps: readonly Step[]) {
 }
 
 const A = edit('src/pay.ts');
+/** What npm prints above a script. */
+const HEAD = (script: string, runs: string) => `\n> shop@1.0.0 ${script}\n> ${runs}\n\n`;
 type Trust = 'verified' | 'failed' | 'unchecked';
 const rows: Array<[rule: string, what: string, steps: Step[], trust: Trust, says?: string]> = [
   ['1', 'a last command that succeeds', [A, { run: 'npm test' }], 'verified', 'Tests passed'],
@@ -93,16 +95,24 @@ const rows: Array<[rule: string, what: string, steps: Step[], trust: Trust, says
     'failed',
   ],
   ['2', 'a pipe with pipefail', [A, { run: 'set -o pipefail; npx tsc | head' }], 'verified'],
-  ['2', '|| true', [A, { run: 'mypy . || true', prints: 'Found 2 errors in 1 file' }], 'unchecked'],
-  ['2', '|| exit 1 hides nothing', [A, { run: 'npm test || exit 1' }], 'verified'],
+  ['2', '|| true', [A, { run: 'mypy . || true' }], 'unchecked'],
   [
     '2',
-    'a later command',
+    '|| true after a printed failure',
+    [A, { run: 'mypy . || true', prints: 'Found 2 errors in 1 file' }],
+    'failed',
+  ],
+  ['2', '|| exit 1 hides nothing', [A, { run: 'npm test || exit 1' }], 'verified'],
+  ['2', 'a later command', [A, { run: 'npm test > out.txt; git status' }], 'unchecked'],
+  [
+    '2',
+    'a later command that prints the exit code',
     [A, { run: 'npm test > out.txt; echo code=$?', prints: 'code=1' }],
-    'unchecked',
+    'failed',
   ],
   ['2', 'a later line', [A, { run: 'npm test\necho done' }], 'unchecked'],
-  ['2', 'a later line after set -e', [A, { run: 'set -e\nnpm test\necho done' }], 'verified'],
+  // Claude Code starts zsh in a way that makes `set -e` do nothing.
+  ['2', 'a later line after set -e', [A, { run: 'set -e\nnpm test\necho done' }], 'unchecked'],
   [
     '2',
     'a failed command after a hidden check',
@@ -147,7 +157,14 @@ const rows: Array<[rule: string, what: string, steps: Step[], trust: Trust, says
   [
     '4',
     'a build that fails after checks without a printed result',
-    [A, { run: 'npm run lint && npx tsc && npm test && npm run build', prints: PASS, exit: 1 }],
+    [
+      A,
+      {
+        run: 'npm run lint && npx tsc && npm test && npm run build',
+        prints: `${HEAD('lint', 'eslint .')}${HEAD('test', 'vitest run')}${PASS}${HEAD('build', 'node a.mjs')}`,
+        exit: 1,
+      },
+    ],
     'failed',
     'Build failed',
   ],
@@ -180,7 +197,7 @@ const rows: Array<[rule: string, what: string, steps: Step[], trust: Trust, says
   ['5', 'in a group behind ||', [A, { run: 'test -f x || (cd . && npm test)' }], 'unchecked'],
   ['5', 'behind || and failed', [A, { run: 'npm run lint || npm test', exit: 1 }], 'failed'],
   ['5', 'after a group behind ||', [A, { run: 'test -f x || (cd .) && npm test' }], 'verified'],
-  ['5', 'turned around by !', [A, { run: '! npm test' }], 'unchecked'],
+  ['5', 'turned around by !', [A, { run: '! npm test' }], 'failed'],
   ['6', 'make clean', [A, { run: 'make clean' }], 'unchecked'],
   ['6', '--version', [A, { run: 'npx vitest --version' }], 'unchecked'],
   [
@@ -383,6 +400,38 @@ const rows: Array<[rule: string, what: string, steps: Step[], trust: Trust, says
   ],
   [
     '17',
+    'a later run that may have failed',
+    [A, { run: 'npm test' }, { run: 'npm test && node deploy.mjs', exit: 1 }],
+    'unchecked',
+    'A check passed, and a later run of it may have failed. The command failed, and its output does not say which of its steps did.',
+  ],
+  [
+    '17',
+    'one of several that may have failed',
+    [A, { run: 'npm test' }, { run: 'npm run lint && npm test && node deploy.mjs', exit: 1 }],
+    'unchecked',
+  ],
+  [
+    '17',
+    'a later run that may have failed, and a pass after it',
+    [A, { run: 'npm test' }, { run: 'npm test && node deploy.mjs', exit: 1 }, { run: 'npm test' }],
+    'verified',
+  ],
+  [
+    '17',
+    'types that may have failed after the tests passed',
+    [A, { run: 'npm test' }, { run: 'npx tsc && node deploy.mjs', exit: 1 }],
+    'verified',
+  ],
+  [
+    '17',
+    'a later run beside a failure of nobody',
+    [A, { run: 'npx vitest run' }, { run: 'npx vitest run | tail -9; cat a.log', prints: FAIL }],
+    'unchecked',
+    'may have failed',
+  ],
+  [
+    '17',
     'an edit after the failure',
     [A, { run: 'npm test', exit: 1 }, A],
     'failed',
@@ -409,13 +458,13 @@ describe('a failure that the output names and a pipe hides', () => {
     [
       'a script that failed',
       `${PASS} ELIFECYCLE  Test failed. See above for more details.\n`,
-      'command failed',
+      'the run failed',
     ],
-    ['npm', `${PASS}npm error Lifecycle script \`test\` failed with error:\n`, 'command failed'],
+    ['npm', `${PASS}npm error Lifecycle script \`test\` failed with error:\n`, 'the run failed'],
     [
       'too little coverage',
       `${PASS}ERROR: Coverage for lines (50%) does not meet global threshold (80%)\n`,
-      'command failed',
+      'the run failed',
     ],
     [
       'a script that printed no counts',
@@ -694,7 +743,7 @@ describe('what limits the result of a run', () => {
     const { state, view } = session([{ run: 'npx tsc --noEmit | head -5' }]);
     expect(view.verified.runs[0]?.note).toContain('the pipe hid its exit code');
     const page = recordText(state);
-    expect(page).toContain('Salidium could not determine the result of this run');
+    expect(page).toContain('The exit code of this check is not recorded');
     expect(`${JSON.stringify(view.verdict)}${page}`).not.toMatch(/exit-hidden|hidden-by/);
   });
 });

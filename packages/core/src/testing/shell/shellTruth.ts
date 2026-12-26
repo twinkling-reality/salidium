@@ -237,14 +237,11 @@ export interface Row {
   outcome: string;
 }
 
-/** A row of a judge. The state has no field yet for the last two. */
-export interface Told
-  extends Pick<Verification, 'check' | 'command' | 'method' | 'outcome' | 'caveats' | 'others'> {
-  /** With `partial`: whether the check itself ended with the error, or nobody knows what did. */
-  broke?: 'check' | 'command';
-  /** Another step, that is no check, may have failed instead. */
-  step?: true;
-}
+/** A row of a judge. */
+export type Told = Pick<
+  Verification,
+  'check' | 'command' | 'method' | 'outcome' | 'caveats' | 'others' | 'broke' | 'step'
+>;
 
 /** What a row says of its checks when it does not say which of them failed, or whether one did. */
 function openIn({ outcome, caveats, others = [], step }: Told, names: number): string | undefined {
@@ -253,8 +250,8 @@ function openIn({ outcome, caveats, others = [], step }: Told, names: number): s
   if (caveats.includes('failure-shared')) return step ? undefined : ONE_OF_THEM;
   const isNobodys = caveats.includes('failure-not-attributed');
   if (step || (outcome === 'unknown' && isNobodys)) return THIS_OR_A_STEP;
-  // Beside a result that was printed the page does not show this note.
-  const isShared = isNobodys && caveats.includes('no-summary-parsed');
+  // Of one check with a result of its own nothing is open.
+  const isShared = isNobodys && (others.length > 0 || caveats.includes('no-summary-parsed'));
   if (outcome !== 'fail' || (names === 1 && !isShared)) return undefined;
   return names + others.length > 1 ? ONE_OF_THEM : THIS_OR_A_STEP;
 }

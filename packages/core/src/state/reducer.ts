@@ -33,6 +33,7 @@ import {
   completionFidelity,
   failedEventVerdict,
   failureFidelity,
+  isOwnRecord,
   maxTs,
   msBetween,
   rememberEventId,
@@ -175,12 +176,15 @@ export function applyEvent(state: RunState, event: StoredEvent): SemanticChange[
       break;
     case 'tool.called':
       onToolCalled(state, event, log);
+      forgetWhole(state, event);
       break;
     case 'tool.completed':
       onToolCompleted(state, event, log);
+      forgetWhole(state, event);
       break;
     case 'tool.failed':
       onToolFailed(state, event, log);
+      forgetWhole(state, event);
       break;
     case 'subagent.started':
       onSubagentStarted(state, event, log);
@@ -1040,8 +1044,11 @@ function onAgentUsage(state: RunState, e: StoredEventOf<'agent.usage'>) {
   });
 }
 
-/** The input as the state keeps it. A long command is cut, so what it checks and writes is read first. */
-function keptInput(given: ToolInput, cwd: string): Pick<Activity, 'input' | 'reading' | 'writes'> {
+/** The input as the state keeps it. A long command is cut, so what it writes is read first. */
+function keptInput(
+  given: ToolInput,
+  cwd: string,
+): Pick<Activity, 'input' | 'reading' | 'whole' | 'writes'> {
   if (given.kind !== 'command') return { input: given };
   const input = given.cwd ? { ...given, cwd: wholePath(given.cwd, cwd) } : given;
   const from = input.cwd ?? (cwd || undefined);
@@ -1059,8 +1066,20 @@ function keptInput(given: ToolInput, cwd: string): Pick<Activity, 'input' | 'rea
   return {
     input: { ...input, command: `${input.command.slice(0, 1200)}…` },
     reading: readCommand(input.command, from, found),
+    whole: input.command,
     ...writes,
   };
+}
+
+/**
+ * Lets go of the text of a long command when its checks were judged for the last time. Of a command
+ * that came back while it ran the end can still come.
+ */
+function forgetWhole(state: RunState, { callId }: Pick<StoredEventOf<'tool.called'>, 'callId'>) {
+  const a = ownEntry(state.activities, callId);
+  if (a?.whole === undefined) return;
+  if (a.sourceConflict || (isOwnRecord(a.resultFidelity) && a.exit?.observation !== 'unknown'))
+    delete a.whole;
 }
 
 function onToolCalled(state: RunState, e: StoredEventOf<'tool.called'>, log: ChangeLog) {
@@ -1415,7 +1434,12 @@ function upgradeCompletedActivity(
           (id) => !previous.some((v) => v.id === id),
         );
     }
-    for (const verification of deriveVerifications(full, e.seq, state.cwd || undefined)) {
+    for (const verification of deriveVerifications(
+      full,
+      e.seq,
+      state.cwd || undefined,
+      state.provider,
+    )) {
       const before = previous.find((v) => v.id === verification.id);
       const changed = before === undefined || before.outcome !== verification.outcome;
       recordVerification(state, a, verification, e, log, turn, changed);

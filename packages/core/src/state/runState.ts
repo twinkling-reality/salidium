@@ -345,6 +345,30 @@ export interface Verification {
   outcomeEpistemic: Epistemic;
   caveats: string[];
   failureExcerpt?: string;
+  // From here on no published contract names these fields: `verificationFields.test.ts` holds that.
+  /** The numbers of so many printed results are added up in `counts`. */
+  sum?: number;
+  /** Another step of its command, which is no check, may have failed instead, or printed a failure. */
+  step?: true;
+  /**
+   * Its results passed, and the command ended with an error. 'check': it was its own. 'command':
+   * nobody knows whose.
+   */
+  broke?: 'check' | 'command';
+  /**
+   * Where its words stand in the whole command, which can be longer than `command`. `alone`: no step
+   * before it changes how it runs.
+   */
+  piece?: { from: number; to: number; alone?: true };
+  /**
+   * The last lines that the command printed, of a run that did not pass. `mixed`: other steps may
+   * have printed some of them. `cut`: more was printed than stands here.
+   */
+  printed?: { text: string; mixed?: true; cut?: true };
+  /** Programs behind it in its command that may have written files, and that no table knows. */
+  behind?: string[];
+  /** The file that was changed for this run only and put back after it, with the line. */
+  trial?: { file: string; was?: string; now?: string };
   /** Files changed after this verification ran (so it no longer covers current state). */
   stale: boolean;
 }

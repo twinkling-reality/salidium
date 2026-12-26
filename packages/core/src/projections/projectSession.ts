@@ -731,10 +731,13 @@ const scriptThatPassed = (run: Verification) =>
 
 /** Why changed files count as unverified, from the run that says the most about them. */
 export function whyUncovered(judged: SessionJudgment): string {
-  const { lastPass, subsetPass, unseen, uncovered, refuted } = judged;
+  const { lastPass, subsetPass, unseen, uncovered, refuted, doubted } = judged;
   const [failed] = refuted.values();
   if (failed && refuted.size === uncovered.length)
     return `A check passed and a later one failed: ${describeVerification(failed)}.`;
+  const [doubt] = doubted.values();
+  if (doubt && doubted.size === uncovered.length)
+    return `A check passed, and a later run of it may have failed. ${explainRun(doubt)}`;
   const script = subsetPass && scriptThatPassed(subsetPass);
   if (script) {
     const caveats = subsetPass.caveats.filter((caveat) => caveat !== 'scope-unknown');

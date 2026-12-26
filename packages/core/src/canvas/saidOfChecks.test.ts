@@ -108,7 +108,7 @@ describe('what the page says of the checks of a session', () => {
       [A, run('npx vitest run | tail -1')],
       [
         'npx vitest run: no result recorded',
-        expect.stringMatching(/^Salidium could not determine the result of this run, /),
+        'The exit code of this check is not recorded, and its output shows no result.',
       ],
     ],
     ['no command', [A], ['No commands are recorded.']],

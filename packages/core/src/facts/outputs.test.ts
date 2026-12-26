@@ -306,7 +306,10 @@ check ━━━━━━━━━━
 ];
 
 describe('the output of a failed run', () => {
-  it.each(programs)('ends with the result, whatever was printed after it: %s', (check, output) => {
+  // These print nothing when all is well, and then the words of a failure may be those of the file.
+  const QUIET = /tsc|eslint|biome/;
+  const speaking = programs.filter(([check]) => !QUIET.test(check));
+  it.each(speaking)('ends with the result, whatever was printed after it: %s', (check, output) => {
     const { run, printed } = printedBy(`${check}; cat src/total.js`, `${output}${FILE}`);
     expect(printed).toEqual({ text: output.trimEnd(), more: true, rest: true });
     expect(say.output(run)).toBe('Output up to this result');
@@ -324,9 +327,7 @@ const unittest = (name: string, more = '') =>
 
 describe('the end of a result', () => {
   it('is not looked for when the judge reads none, and then the end of the command stands there', () => {
-    // Without the lines around it nobody can tell the numbers of pytest from other words.
-    const output = `F..\n1 failed, 2 passed in 0.10s\n${FILE}`;
-    const { run, printed } = printedBy('pytest -q && cat src/total.js', output, 1);
+    const { run, printed } = printedBy('make test && cat src/total.js', `It broke.\n${FILE}`, 1);
     expect(printed).toMatchObject({ more: true, tail: true });
     expect(printed).not.toHaveProperty('rest');
     expect(FILE.endsWith(printed?.text ?? '-')).toBe(true);
@@ -377,13 +378,15 @@ describe('the end of a result', () => {
   it('is found on both sides of a hole that the recorder cut', () => {
     const hole = '\n… [9000 chars omitted by Salidium] …\n';
     const before = printedBy(
-      'python3 -m unittest; cat total.py',
+      'python3 -m unittest && cat total.py',
       unittest('test_a') + FILE + hole + FILE,
+      1,
     );
     expect(before.printed).toEqual({ text: unittest('test_a').trimEnd(), more: true, rest: true });
     const after = printedBy(
-      'python3 -m unittest; cat total.py',
+      'python3 -m unittest && cat total.py',
       FILE + hole + unittest('test_a') + FILE,
+      1,
     );
     expect(after.printed).toEqual({
       text: unittest('test_a').trimEnd(),

@@ -62,8 +62,10 @@ function unsaid(run: ShortRun, line: (run: ShortRun) => string): string[] {
   return Object.keys(rest).filter((name) => {
     // Where no other check is named, it was another step, and the line says so either way.
     if (name === 'amongStep' && !rest.among?.length) return false;
-    // It names no reason. Numbers without a result have the same words then.
-    if (name === 'why' && rest.why === 'unread' && rest.counts) return false;
+    // Numbers without a result have the same words when no reason is named and when some output is
+    // missing.
+    if (name === 'why' && /^(?:unread|part-hidden)$/.test(rest.why ?? '') && rest.counts)
+      return false;
     const { [name as keyof ShortRun]: _, ...without } = run;
     return line(without as ShortRun) === line(run);
   });

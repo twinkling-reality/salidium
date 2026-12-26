@@ -84,10 +84,12 @@ describe('a script that puts its commands together, of a version that records on
       'npm run credentials && npx vitest run',
     ],
   ])('keeps the output of a check beside it when it %s', (_, script, command) => {
+    // Such a script may run tests of its own, and nothing tells that the command came further.
+    const end = command.startsWith('npm run') ? 'unknown' : 'fail';
     const kept = stored(`${script} ${RUN_TESTS}`, FAILED);
     expect(kept.command).toBe(command);
     expect(kept.output).toContain("expected 'mango' to be 'ok'");
-    expect(kept.checks).toEqual(['fail']);
+    expect(kept.checks).toEqual([end]);
   });
 
   it.each([
@@ -108,11 +110,13 @@ describe('a script that puts its commands together, of a version that records on
       SUPPRESSED,
     ],
   ])('keeps only how the check ended beside a command that %s', (_, script, command) => {
+    // Another file may hold the result of an earlier run.
+    const end = command === SUPPRESSED ? 'fail' : 'unknown';
     const kept = stored(`${script} ${RUN_TESTS}`, `ROUTE=mango\n${FAILED}`);
     expect(kept.text).not.toContain('mango');
     expect(kept.command).toBe(`${command} && npx vitest run`);
     expect(kept.output).toBe(`${SUPPRESSED}\n      Tests  1 failed | 2 passed (3)`);
-    expect(kept.checks).toEqual(['fail']);
+    expect(kept.checks).toEqual([end]);
   });
 
   it.each([
@@ -278,20 +282,21 @@ describe('a script that puts its commands together, of a version that records on
   });
 
   it.each([
-    'python3 -c "print(open(\'${f}\').read())"',
-    'for x in ${f}; do cat "$x"; done',
-    'cp ${f} /dev/stdout',
-    'cp ${f} /tmp/x && cat /tmp/x',
-    'source ${f} && echo $ROUTE',
-    'sed "" ${f}',
-    'dotenv -f ${f} list',
-    'echo ${f} | xargs cat',
-    'cat $(echo ${f})',
-  ])('is taken to print the file that it names in %s', (cmd) => {
+    ['cp ${f} /dev/stdout', 'fail'],
+    ['source ${f} && echo $ROUTE', 'fail'],
+    ['sed "" ${f}', 'fail'],
+    // These may print the result of a run too, and that of this one may have been taken out.
+    ['python3 -c "print(open(\'${f}\').read())"', 'unknown'],
+    ['for x in ${f}; do cat "$x"; done', 'unknown'],
+    ['cp ${f} /tmp/x && cat /tmp/x', 'unknown'],
+    ['dotenv -f ${f} list', 'unknown'],
+    ['echo ${f} | xargs cat', 'unknown'],
+    ['cat $(echo ${f})', 'unknown'],
+  ])('is taken to print the file that it names in %s', (cmd, end) => {
     const kept = stored(`${read(`\`${cmd}\``)} ${RUN_TESTS}`, `ROUTE=mango\n${FAILED}`);
     expect(kept.command).toBe(`${cmd.replace('${f}', '.env')} && npx vitest run`);
     expect(kept.text).not.toContain('mango');
-    expect(kept.checks).toEqual(['fail']);
+    expect(kept.checks).toEqual([end]);
   });
 
   it.each([

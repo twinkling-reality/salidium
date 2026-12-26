@@ -43,7 +43,13 @@ export type Less<List extends string> = Partial<Record<List, number>>;
  * Why no result is known. 'absent': the check itself did not start. 'missing': another program of
  * its command was not found. 'withheld': its output was not kept, because the command read a
  * sensitive file. 'maybe-refused': its command was interrupted or never allowed to begin, and the
- * record does not show which. A reader takes a value that it does not know for 'unread'.
+ * record does not show which. 'not-reached': an earlier step of its command failed. 'port-in-use': the
+ * address of its server was taken. 'no-end': its command went on, or left no end in the record.
+ * 'exit-hidden': the command ended well, and the exit code of the check is not in the record.
+ * 'part-hidden': the output lacks something. 'result-shared', 'failure-shared': a result or a failure
+ * was printed, and it may be that of another step. 'script-goes-on', 'script': of a script of the
+ * project, whose output does not say how it ended or what it checked. 'maybe-skipped': the command may
+ * have passed the check over. A reader takes a value that it does not know for 'unread'.
  */
 export type Why =
   | 'unread'
@@ -54,7 +60,17 @@ export type Why =
   | 'broken'
   | 'maybe-refused'
   | 'open'
-  | 'withheld';
+  | 'withheld'
+  | 'not-reached'
+  | 'port-in-use'
+  | 'no-end'
+  | 'exit-hidden'
+  | 'part-hidden'
+  | 'result-shared'
+  | 'failure-shared'
+  | 'script-goes-on'
+  | 'script'
+  | 'maybe-skipped';
 
 /**
  * Where a check ran. Without a name: in the folder of the session (`inside`), in several folders, or

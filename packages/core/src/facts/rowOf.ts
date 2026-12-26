@@ -17,7 +17,7 @@ import {
   sentences,
 } from './answerText.ts';
 import { bytesOf } from './size.ts';
-import { folderAmong } from './today.ts';
+import { folderAmong, mayBeOfAnother } from './today.ts';
 
 /** The groups of the list in their order. `day` stands for one group for each day. */
 export const ROW_GROUPS = [
@@ -37,12 +37,12 @@ export const SILENT_AFTER_MS = 15 * 60_000;
 
 /**
  * A command that failed perhaps in a step that is no check is no failed check. A run that printed
- * failed tests is one, also when it did not come to its end.
+ * failed tests is one, also when it did not come to its end, unless another step may have printed them.
  */
-const hasFailed = ({ end, amongStep, broke, counts, conflict }: ShortRun) =>
+const hasFailed = ({ end, amongStep, broke, counts, conflict, why }: ShortRun) =>
   broke === 'check' ||
   (end === 'failed' && !amongStep) ||
-  (end === 'unknown' && Boolean(counts?.failed) && !conflict);
+  (end === 'unknown' && Boolean(counts?.failed) && !conflict && !mayBeOfAnother(why));
 
 /** What an older session leaves open stands in its row, and the row in its day. */
 const RECENT_MS = 7 * 24 * 60 * 60 * 1000;

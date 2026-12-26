@@ -1,4 +1,4 @@
-import type { StoredEvent } from '@salidium/protocol';
+import type { ExitStatus, StoredEvent } from '@salidium/protocol';
 import { bearsOut, readCheckClaim } from '../claims/checkClaims.ts';
 import { detectDestructiveCommand, detectGitWork } from '../verification/classifyCommand.ts';
 import { beganAfter, compareRuns } from '../verification/judgeRuns.ts';
@@ -9,6 +9,7 @@ import {
 } from '../verification/judgeSession.ts';
 import type { ChangeLog } from './changeLog.ts';
 import { clip } from './changeLog.ts';
+import { endedWell } from './fidelity.ts';
 import { groupOf } from './fileGroups.ts';
 import { ownEntry } from './keyedRecord.ts';
 import type {
@@ -352,10 +353,11 @@ function describeFailure(v: {
   outcome: string;
   runner?: string;
   counts?: { failed?: number; total?: number };
+  exit?: ExitStatus;
 }): string {
   const runner = v.runner ? ` (${v.runner})` : '';
   if (v.outcome === 'partial')
-    return `${v.method === 'test' ? 'Tests' : 'The check'} passed, but the command failed${runner}`;
+    return `${v.method === 'test' ? 'Tests' : 'The check'} passed, but the ${endedWell(v) ? 'run' : 'command'} failed${runner}`;
   if (v.method === 'test') {
     if (v.counts?.failed)
       return `${v.counts.failed} test${v.counts.failed === 1 ? '' : 's'} failing${runner}`;

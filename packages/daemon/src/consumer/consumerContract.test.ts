@@ -1374,6 +1374,44 @@ describe('consumer contract edges', () => {
     expect(report.verification.unverifiedFiles).toEqual(['/repo/src/other.ts', '/repo/README.md']);
   });
 
+  it('names of a run no field that the contract does not know', async () => {
+    const { applyEvent, createInitialState, projectSession, summarizeSession } = await import(
+      '@salidium/core'
+    );
+    const { EventBuilder } = await import('@salidium/core/testing');
+    const { redactedDocument, toSessionReport } = await import('./report.ts');
+    const b = new EventBuilder('claude-code:runs', '2026-09-20T16:00:00.000Z');
+    const state = createInitialState({
+      sessionId: 'claude-code:runs',
+      provider: 'claude-code',
+      providerSessionId: 'runs',
+      cwd: '/repo',
+    });
+    const words = 'words that a program printed which is no check';
+    for (const event of [
+      b.sessionStarted('/repo'),
+      b.turnStarted('Test and deploy'),
+      ...b.command('c1', 'pnpm vitest run && node deploy.mjs', words, { exitCode: 1 }),
+      ...b.command('c2', 'pnpm vitest run | tail -3', ' Tests  1 failed (1)', { exitCode: 0 }),
+      b.turnEnded('Done.'),
+    ])
+      applyEvent(state, event);
+    expect(state.verifications.map(({ printed }) => printed?.text)).toEqual([
+      words,
+      ' Tests  1 failed (1)',
+    ]);
+    const at = Date.parse('2026-09-20T16:01:00.000Z');
+    const report = redactedDocument((text) =>
+      toSessionReport(state, projectSession(state, at), summarizeSession(state, at), at, text),
+    );
+    exactly(SessionReportSchema, report);
+    expect(report.verification.runs.map(({ outcome }) => outcome).sort()).toEqual([
+      'fail',
+      'unknown',
+    ]);
+    expect(JSON.stringify(report)).not.toContain(words);
+  });
+
   it('labels a question read from the agent’s message as reported, and the verdict follows', async () => {
     const { applyEvent, createInitialState, projectSession } = await import('@salidium/core');
     const { EventBuilder } = await import('@salidium/core/testing');

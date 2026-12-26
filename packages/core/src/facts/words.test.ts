@@ -395,7 +395,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
     whichFailed:
       'A program that the command needs was not found. The result of the check is not known.',
     blind: [
-      'Salidium could not determine the result of this run, npm test at 08:44.',
+      'The exit code of this check is not recorded, and its output shows no result.',
       'No tests ran.',
       'The command exceeded its time limit.',
       'The command was interrupted, and no end of this check is recorded.',
@@ -415,7 +415,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
       'The command exceeded its time limit.',
       'No tests ran.',
       ...Array(2).fill('The command exceeded its time limit.'),
-      'Salidium could not determine the result.',
+      'The exit code of this check is not recorded, and its output shows no result.',
     ],
     odd: 'Salidium could not determine the result.',
     withheld: 'The output was not kept, because the command read a file that can hold credentials.',
@@ -848,7 +848,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
       requests: ['20 passed, 3 failed', '24 passed'],
       blind: [
         'passed. A later run has no result.',
-        'Salidium could not determine the result.',
+        'The exit code of this check is not recorded, and its output shows no result.',
         'No tests ran.',
       ],
       whichFailed: [
