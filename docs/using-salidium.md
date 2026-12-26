@@ -486,7 +486,8 @@ Not every secret can be recognized. These stay readable in your history:
 - a password in ordinary words, for example in a request you typed, or one made of ordinary words, such
   as `correct-horse-battery`, where it stands alone
 - a password that is broken over two lines or written in base64, and one that is a part of a longer word
-- a password that an agent gives to a program as a word of its own (`docker login -p`)
+- a password that an agent, or a command that you type in Codex, gives to a program as a word of its own
+  (`docker login -p`)
 - a file that is read by a script (`python3 -c`, `node -e`) or by a name in a variable
   (`f=.env; cat "$f"`)
 - a line of such a file that a search through a whole folder finds (`grep -r KEY .`)

@@ -443,13 +443,13 @@ itself repeats, so it does not depend on which hook came first. A command result
 names no command is withheld. The raw view asks about the whole provider record: when any event of a record is
 withheld, a patch in it names a sensitive file, or a command in it changed one, the record is.
 
-A command that a person types after `!` in Claude Code is a step of that person, and a request too when
-the agent was asked about it. One that gives its program a password as `docker login -p` does is kept as
-the name of that program, and the output of one that shows a password is not kept
-(`packages/adapters/claude-code/src/typedSecrets.ts`). What a person types into a question of the agent
-is not kept where it can be a secret (`packages/adapters/claude-code/src/typedWords.ts`). In Codex a
-typed command gets no event of its own, but its record can be opened, and versions up to 0.9.0 stored
-the command and its output as two requests for Claude Code. The same rules hold there
+A command that a person types after `!` in Claude Code or Codex is a step of that person, and in Claude
+Code a request too when the agent was asked about it. In Claude Code one that gives its program a
+password as `docker login -p` does is kept as the name of that program, and the output of one that shows
+a password is not kept (`packages/adapters/claude-code/src/typedSecrets.ts`). What a person types into a
+question of either agent is not kept where it can be a secret
+(`packages/adapter-kit/src/typedAnswers.ts`). Versions up to 0.9.0 stored a typed command of Claude Code
+and its output as two requests, and the record of each can still be opened. The same rules hold there
 (`packages/core/src/redaction/typedCommands.ts`); an output stays only when the record before it names
 the command. OpenCode's typed commands are stored as a notice with their first line, without what that
 writes into a sensitive file.

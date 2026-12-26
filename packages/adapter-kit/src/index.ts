@@ -57,3 +57,4 @@ export {
   type TrustedPathOptions,
   trustedPathEntries,
 } from './trustedExecutable.ts';
+export { canBeSecret, labelsOf, NOT_KEPT } from './typedAnswers.ts';

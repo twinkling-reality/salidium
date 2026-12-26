@@ -740,14 +740,15 @@ describe('a question to the person', () => {
     });
 
     it('without the words that were typed where the question asks for a secret', () => {
-      const [typed, kept] = [
-        'hunter-2-mango',
-        'Your answer: [not kept: the question asks for a secret]',
-      ];
+      const typed = 'hunter-2-mango';
+      // By the begin of this mark the daemon knows that the original line may not be shown.
+      const kept = 'Your answer: [contents suppressed: these words can be a secret]';
       for (const secret of [
         { ...euro, question: 'What is the password of the shop?' },
         { ...euro, header: 'API key' },
         { ...euro, isSecret: true },
+        { ...euro, question: 'What is the one-time code from your phone?' },
+        { ...euro, question: 'What is the webhook URL?' },
       ]) {
         expect(answered([secret], given({ a: [typed] }))).toBe(kept);
         const note = given({ a: ['None of the above', `user_note: ${typed}`] });

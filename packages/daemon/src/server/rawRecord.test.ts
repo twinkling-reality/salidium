@@ -257,38 +257,69 @@ it('hides in a record what its session hid, and teaches the session nothing', as
   store.close();
 });
 
-it('gives no record of an answer to a question that asks for a password', async () => {
-  const store = new SqliteStore(join(dir, 'salidium.db'));
-  const registry = new SessionRegistry(store);
-  const records = new RawRecords({ registry, eventsInRecord: eventsIn });
-  const question = 'What is the admin password?';
-  const [typed, input] = ['mango-river-4417-lamp', { questions: [{ question, options: [] }] }];
-  const call = { type: 'tool_use', id: 't1', name: 'AskUserQuestion', input };
-  const content = `The user answered: "${question}"="${typed}".`;
-  const line = (type: string, uuid: string, content: object[], more = {}) =>
-    JSON.stringify({ type, uuid, sessionId: 's', timestamp: AT, message: { content }, ...more });
-  const lines = [
-    line('assistant', 'a1', [call]),
-    line('user', 'u1', [{ type: 'tool_result', tool_use_id: 't1', content }], {
-      toolUseResult: { ...input, answers: { [question]: typed } },
-    }),
-  ];
-  const parser = claudeCodeAdapter.createRecordParser({
-    sessionId: 'claude-code:s',
-    providerSessionId: 's',
-    path: file('s.jsonl', lines),
-    observedAt: AT,
-  });
-  const events = lines.flatMap((one, i) => parser.parseRecord(one, i));
-  registry.ingest('claude-code:s', events);
-  registry.flush('claude-code:s');
-  const answer = events.find(({ kind }) => kind === 'tool.completed');
-  const found = await records.read('claude-code:s', answer?.id ?? '');
-  expect(found?.event.kind).toBe('tool.completed');
-  expect(JSON.stringify(found)).not.toContain('mango');
-  registry.close();
-  store.close();
-});
+it.each(['claude-code', 'codex'] as const)(
+  'gives no record of an answer to a question that asks for a password: %s',
+  async (provider) => {
+    const store = new SqliteStore(join(dir, 'salidium.db'));
+    const registry = new SessionRegistry(store);
+    const records = new RawRecords({ registry, eventsInRecord: eventsIn });
+    const question = 'What is the admin password?';
+    const [typed, input] = ['mango-river-4417-lamp', { questions: [{ id: 'a', question }] }];
+    const line = (type: string, uuid: string, content: object[], more = {}) =>
+      JSON.stringify({ type, uuid, sessionId: 's', timestamp: AT, message: { content }, ...more });
+    const item = (payload: object) =>
+      JSON.stringify({
+        type: 'response_item',
+        timestamp: AT,
+        payload: { call_id: 't1', ...payload },
+      });
+    const lines = {
+      'claude-code': [
+        line('assistant', 'a1', [{ type: 'tool_use', id: 't1', name: 'AskUserQuestion', input }]),
+        line(
+          'user',
+          'u1',
+          [
+            {
+              type: 'tool_result',
+              tool_use_id: 't1',
+              content: `The user answered: "${question}"="${typed}".`,
+            },
+          ],
+          { toolUseResult: { ...input, answers: { [question]: typed } } },
+        ),
+      ],
+      codex: [
+        item({
+          type: 'function_call',
+          name: 'request_user_input',
+          arguments: JSON.stringify(input),
+        }),
+        item({
+          type: 'function_call_output',
+          output: JSON.stringify({ answers: { a: { answers: [`user_note: ${typed}`] } } }),
+        }),
+      ],
+    }[provider];
+    const sessionId = `${provider}:s`;
+    const parser = adapters[provider].createRecordParser({
+      sessionId,
+      providerSessionId: 's',
+      path: file('s.jsonl', lines),
+      observedAt: AT,
+    });
+    const events = lines.flatMap((one, i) => parser.parseRecord(one, i));
+    registry.ingest(sessionId, events);
+    registry.flush(sessionId);
+    const answer = events.find(({ kind }) => kind === 'tool.completed');
+    const found = await records.read(sessionId, answer?.id ?? '');
+    expect(found?.event.kind).toBe('tool.completed');
+    expect(found?.reason).toContain('suppressed');
+    expect(JSON.stringify(found)).not.toContain('mango');
+    registry.close();
+    store.close();
+  },
+);
 
 it('gives the record of the request or the end that a hook told, and none of another', async () => {
   const store = new SqliteStore(join(dir, 'salidium.db'));

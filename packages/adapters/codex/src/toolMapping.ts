@@ -1,4 +1,13 @@
-import { asObject, asString, excerpt, pathArgumentMetadata, safeJson } from '@salidium/adapter-kit';
+import {
+  asObject,
+  asString,
+  canBeSecret,
+  excerpt,
+  labelsOf,
+  NOT_KEPT,
+  pathArgumentMetadata,
+  safeJson,
+} from '@salidium/adapter-kit';
 import {
   givesSensitiveCommand,
   literalValue,
@@ -70,10 +79,6 @@ export function questionToPerson(args: Record<string, unknown>): ToolCall {
   };
 }
 
-/** A question for something that nobody else may know. */
-const ASKS_FOR_SECRET =
-  /passw(?:or)?d|passphrase|passcode|secret|credential|token|\bpin\b|(?:\b|_)(?:pwd|pass)\b|(?:api|access|private|encryption|signing|master|account|licen[cs]e)[ _-]?key/i;
-
 /** What Codex offers besides the agent, and how it marks what the person typed. */
 const NONE = 'None of the above';
 const TYPED = /^user_note: /;
@@ -93,18 +98,17 @@ export function answersTo(args: unknown, output: string): string {
     return Array.isArray(given) ? given : [];
   };
   if (!questions.some(({ id }) => givenTo(id).length)) return '';
-  const told = questions.map(({ id, header, question = '', options, isSecret }, i) => {
+  const told = questions.map((one, i) => {
+    const { id, question = '', isSecret } = one;
     const given = givenTo(id);
     const isTyped = given.some((one) => TYPED.test(String(one)));
-    const offered = (Array.isArray(options) ? options : []).map((one) => asObject(one)?.label);
-    const hides = isSecret === true || ASKS_FOR_SECRET.test(`${header} ${question}`);
-    // What the agent offered is no secret. Typed words can be the very password that it asked for.
-    const said = given.flatMap((one) => {
-      if (one === NONE) return isTyped ? [] : [NONE];
-      if (offered.includes(one)) return [String(one)];
-      return [
-        hides ? '[not kept: the question asks for a secret]' : String(one).replace(TYPED, ''),
-      ];
+    const offered = labelsOf(one);
+    // What the agent offered is no secret.
+    const said = given.flatMap((answer) => {
+      if (answer === NONE) return isTyped ? [] : [NONE];
+      if (offered.includes(answer)) return [String(answer)];
+      const typed = String(answer).replace(TYPED, '');
+      return [isSecret === true || canBeSecret(typed, one) ? NOT_KEPT : typed];
     });
     const words = said.join(', ') || 'not given';
     return i === 0 ? words : `${question} ${words}`;
