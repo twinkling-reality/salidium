@@ -248,8 +248,10 @@ function fromItsFolder(
     return { made, isDoubtful };
   }
   const end = TAKES_THE_REST.test(command) ? '\n)' : ')';
-  return { made: `(cd '${folder.replaceAll("'", "'\\''")}' && ${command}${end}` };
+  return { made: `(${cdTo(folder)} && ${command}${end}` };
 }
+
+export const cdTo = (folder: string): string => `cd '${folder.replaceAll("'", "'\\''")}'`;
 
 /** The command in an object, and where the object ends. The last one counts, and `...` can hold another. */
 function commandIn(object: string, given: Declared): Omit<Call, 'isPatch' | 'from'> {
@@ -327,6 +329,13 @@ export function madeCommands(script: string): Array<string | undefined> {
   // The tool can be reached in another way.
   if (calls.length === 0) return [undefined];
   return calls.map(({ isPatch, made }) => (isPatch ? undefined : made));
+}
+
+/** The first folder where a script starts a command and a name can say that it is a sensitive file. */
+export function tellingFolderIn(script: string): string | undefined {
+  if (!/\b(?:workdir|cwd)\b/.test(script)) return undefined;
+  const { text, declared } = reading(script);
+  return callsIn(text, declared).flatMap(({ folders }) => folders)[0];
 }
 
 const GAP = /\$\{(?:[^{}]|\{[^{}]*\})*\}/g;

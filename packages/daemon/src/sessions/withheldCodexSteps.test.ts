@@ -6,6 +6,8 @@ import { type DaemonHandle, startDaemon } from '../daemon.ts';
 
 /** A line of a `.env` file that no text rule takes for a secret. */
 const WORDS = 'CLIENT_ROUTE=mango-tango-3';
+/** A folder in which `config` is such a file. */
+const AWS = '/Users/ada/.aws';
 const tmp = mkdtempSync(join(tmpdir(), 'salidium-withheld-codex-'));
 const sessions = join(tmp, 'home', '.codex', 'sessions', '2026', '12', '25');
 let daemon: DaemonHandle;
@@ -151,6 +153,60 @@ const STEPS: Record<string, Payload[]> = {
     returns('c2', `Wall time: 1 seconds\nProcess running with session ID 3\nOutput:\n${WORDS}`),
     calls('c3', 'write_stdin', { session_id: 3, chars: 'exit\n' }),
     returns('c3', 'Wall time: 1 seconds\nProcess exited with code 0\nOutput:\n'),
+  ],
+  'a script that names the folder of its command, of which no record tells': [
+    cell('c1', `text((await tools.exec_command({cmd: "cat config", workdir: "${AWS}"})).output);`),
+    printed('c1', WORDS),
+  ],
+  'a script that fetches what a command in the folder goes on to print, and does more': [
+    calls('c1', 'exec_command', { cmd: 'cat config; pnpm dev', workdir: AWS }),
+    returns('c1', 'Wall time: 1 seconds\nProcess running with session ID 3\nOutput:\n'),
+    cell(
+      'c2',
+      'text(await tools.write_stdin({session_id: 3})); await tools.exec_command({cmd: "ls"});',
+    ),
+    printed('c2', WORDS),
+  ],
+  'a shell that went to the folder by what was typed before': [
+    calls('c1', 'exec_command', { cmd: 'bash', tty: true }),
+    returns('c1', 'Wall time: 1 seconds\nProcess running with session ID 3\nOutput:\n$ '),
+    calls('c2', 'write_stdin', { session_id: 3, chars: `cd ${AWS}\n` }),
+    returns('c2', 'Wall time: 1 seconds\nProcess running with session ID 3\nOutput:\n$ '),
+    calls('c3', 'write_stdin', { session_id: 3, chars: 'cat config\n' }),
+    returns('c3', `Wall time: 1 seconds\nProcess running with session ID 3\nOutput:\n${WORDS}`),
+    calls('c4', 'write_stdin', { session_id: 3, chars: 'exit\n' }),
+    returns('c4', 'Wall time: 1 seconds\nProcess exited with code 0\nOutput:\n'),
+  ],
+  'a shell that was started in the folder': [
+    calls('c1', 'exec_command', { cmd: 'bash', tty: true, workdir: AWS }),
+    returns('c1', 'Wall time: 1 seconds\nProcess running with session ID 3\nOutput:\n$ '),
+    calls('c2', 'write_stdin', { session_id: 3, chars: 'cat config\nexit\n' }),
+    returns('c2', `Wall time: 1 seconds\nProcess exited with code 0\nOutput:\n${WORDS}`),
+  ],
+  'a shell into which a script typed the way there too': [
+    cell('c1', 'text(await tools.exec_command({cmd: "bash", tty: true}));'),
+    printed('c1', session(3)),
+    cell(
+      'c2',
+      `text(await tools.write_stdin({session_id: 3, chars: "cd ${AWS}\\ncat config\\n"}));`,
+    ),
+    printed('c2', WORDS),
+    ran('bash', { process_id: '3' }),
+  ],
+  'a shell that a script started in the folder to type one': [
+    cell(
+      'c1',
+      `const p = await tools.exec_command({cmd: "bash", workdir: "${AWS}"}); text(await tools.write_stdin({session_id: p.session_id, chars: "cat config\\nexit\\n"}));`,
+    ),
+    ran('bash', { process_id: '3', cwd: `file://${AWS}` }),
+    printed('c1', WORDS),
+  ],
+  'a shell that one script started in the folder and another typed into': [
+    cell('c1', `text(await tools.exec_command({cmd: "bash", tty: true, workdir: "${AWS}"}));`),
+    printed('c1', session(3)),
+    cell('c2', 'text(await tools.write_stdin({session_id: 3, chars: "cat config\\n"}));'),
+    printed('c2', WORDS),
+    ran('bash', { process_id: '3', cwd: `file://${AWS}` }),
   ],
   'a shell into which a script typed one that another script fetches': [
     cell('c1', 'text(await tools.exec_command({cmd: "bash", tty: true}));'),

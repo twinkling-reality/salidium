@@ -31,7 +31,13 @@ import {
   makeEventId,
   type ToolInput,
 } from '@salidium/protocol';
-import { commandsOfCell, madeCommands, touchSensitive } from './madeCommands.ts';
+import {
+  cdTo,
+  commandsOfCell,
+  madeCommands,
+  tellingFolderIn,
+  touchSensitive,
+} from './madeCommands.ts';
 import {
   answersTo,
   cellTitle,
@@ -81,12 +87,14 @@ interface RememberedCall {
   sensitive?: boolean;
   /** It fetches that from an earlier step, so that its own commands say nothing of the file. */
   fetches?: boolean;
+  /** Where a cell starts a process, if a name can say there that it is one of a sensitive file. */
+  folder?: string;
   /** What its script sets the plan to. It counts once the script has run to its end. */
   plans?: CellPlans;
 }
 
 /** What is known of a script from its text. */
-type Judged = Pick<RememberedCall, 'starts' | 'sensitive' | 'fetches' | 'plans'>;
+type Judged = Pick<RememberedCall, 'starts' | 'sensitive' | 'fetches' | 'folder' | 'plans'>;
 
 type CellPlans = { callId: string; updates: ReturnType<typeof extractCodeCellPlanUpdates> };
 
@@ -148,6 +156,9 @@ function asPath(value: unknown): string | undefined {
   const path = asString(value);
   return path && nativePath(path);
 }
+
+/** So much of what was typed into a process is read again with each text behind it. */
+const MAX_TYPED = 10_000;
 
 /** The number of a line, or for a second file of the same thread also which file it is. */
 type LineName = number | string;
@@ -260,6 +271,8 @@ export class CodexRolloutParser implements RecordParser {
   private readonly harmless = new Set<string>();
   /** Code cells that may have left one of the first kind running without naming it. */
   private readonly unnamed = new Set<string>();
+  /** What was typed into each process, behind the folder that it was started in. */
+  private readonly typed = new Map<string, string>();
   /** Processes into which a command on a sensitive file was typed. What they are does not tell it. */
   private readonly typedInto = new Set<string>();
   /** Scripts that still run and type one into a process which they do not name. */
@@ -696,6 +709,7 @@ export class CodexRolloutParser implements RecordParser {
               [parsed.running],
               inFolder(cwd, () => touchesSensitiveText(command)),
             );
+            this.startIn(cwd, [parsed.running]);
           }
           return [this.commandCompleted(callId, call.toolName, parsed, base)];
         }
@@ -1298,26 +1312,31 @@ export class CodexRolloutParser implements RecordParser {
   private judge(callId: string, script: string): Judged {
     const types = /\bwrite_stdin\b/.test(script);
     const texts = codeCellTexts(script);
-    const touches = touchSensitive(types ? typedTexts(texts) : texts);
-    // What a cell fetches was printed by the command of an earlier one.
-    const fetches = this.fetchesSensitive(script);
+    const isTold = touchSensitive(types ? typedTexts(texts) : texts);
+    const named = types ? (polledHandles(script) ?? []) : [];
+    // Each is asked, as each remembers what is typed into it.
+    const goesOn = named.filter((one) => this.typesSensitive(one, texts.join('\n'))).length > 0;
+    const touches = isTold || goesOn;
+    // What a cell fetches was printed by the command of an earlier one, or by one that says only
+    // behind what was typed before which file it reads.
+    const fetches = this.fetchesSensitive(script) || (goesOn && !isTold);
     const sensitive = touches || fetches;
     const starts = script.match(/\bexec_command\b/g)?.length ?? 0;
     // Its commands may go on, until the record tells that they ended or which processes they are.
     if (sensitive && starts > 0) this.unnamed.add(callId);
     if (sensitive && /\bstore\s*\(/.test(script)) this.stored = true;
     if (touches && types) {
-      const named = polledHandles(script) ?? [];
       for (const handle of named) this.typeInto(handle);
       if (named.length === 0) this.typing.add(callId);
     }
-    return { starts, sensitive, fetches };
+    return { starts, sensitive, fetches, folder: tellingFolderIn(script) };
   }
 
   /** Remembers which processes the first output of a cell names, and whether any is left unnamed. */
   private noteProcesses(callId: string, call: RememberedCall, output: string): void {
     const left = leftRunning(output);
     this.leave(left, call.sensitive === true);
+    this.startIn(call.folder, left);
     this.stopTyping(callId, output);
     const ended = [...(this.openCells.get(callId)?.exits.values() ?? [])].flat().length;
     const named = new Set(left.filter(({ kind }) => kind === 'session').map(({ id }) => id)).size;
@@ -1789,7 +1808,7 @@ export class CodexRolloutParser implements RecordParser {
         // Polls of a still-running command; not activities of their own. The output is the
         // original command's late result (see pollResult).
         const polls = runningHandleFromArgs(name, args);
-        if (touchesSensitiveText(typedTexts([asString(args.chars) ?? '']))) this.typeInto(polls);
+        if (this.typesSensitive(polls, asString(args.chars) ?? '')) this.typeInto(polls);
         this.calls.set(callId, {
           toolName: name,
           input: { kind: 'other', summary: name },
@@ -1919,6 +1938,21 @@ export class CodexRolloutParser implements RecordParser {
       this.typedInto.has(`session:${process}`) ||
       (this.typedUnnamed && mayPrintOfTyped(command, output));
     return isHidden ? SUPPRESSED : output;
+  }
+
+  private startIn(folder: string | undefined, started: RunningHandle[]): void {
+    if (!folder) return;
+    for (const handle of started) this.typed.set(runningHandleKey(handle), `${cdTo(folder)}\n`);
+  }
+
+  /** Whether a text that is typed into a process says so there, also behind what was typed before. */
+  private typesSensitive(handle: RunningHandle | undefined, text: string): boolean {
+    // A poll types nothing, and what was typed before it was read then.
+    if (!text) return false;
+    const key = handle ? runningHandleKey(handle) : '';
+    const typed = `${this.typed.get(key) ?? ''}${text}`.slice(-MAX_TYPED);
+    this.typed.set(key, typed);
+    return touchesSensitiveText(typedTexts([text, typed]));
   }
 
   private typeInto(handle: RunningHandle | undefined): void {
