@@ -108,7 +108,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
   private readonly helpers = new Map<string, string | undefined>();
   /** The short ids that are given already. */
   private readonly shortIds = new Set<string>();
-  /** The requests before which the files were kept, as far as they have not come yet. */
+  /** The requests that the beginning of a record names, as far as they have not come yet. */
   private snapshotsOf: string[] = [];
   /** What the person ran, as long as nobody knows whether the agent was asked about it. */
   private readonly typed = new Map<string | number, Typed>();
@@ -144,7 +144,8 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     const type = asString(record.type);
     const own = normalizeProviderTimestamp(record.timestamp);
     const kept = type === 'file-history-snapshot' ? asString(record.messageId) : undefined;
-    if (kept) this.snapshotsOf.push(kept);
+    // Those of two terminals that ask at the same moment come later, and they are no copy.
+    if (kept && !this.currentPromptId) this.snapshotsOf.push(kept);
     // A name given with /rename is written without an instant: it was given after the record before.
     const ts = own ?? (type === 'custom-title' ? this.lastTs : undefined);
     this.lastTs = own ?? this.lastTs;

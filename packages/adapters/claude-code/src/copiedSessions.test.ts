@@ -43,12 +43,15 @@ it('leaves the requests of a session that is no copy the ids by which the hooks 
   const b = syntheticLines({ version: '2.1.300' });
   const lines = [b.asked('One'), b.said('Done.'), b.asked('Two'), b.said('Done.')];
   // The files are kept before each request, in a line in front of it.
-  const all = lines.flatMap((line) => {
-    const { uuid, type } = JSON.parse(line);
-    const kept = { type: 'file-history-snapshot', messageId: uuid };
-    return type === 'user' ? [JSON.stringify(kept), line] : [line];
-  });
+  const kept = (line: string) =>
+    JSON.stringify({ type: 'file-history-snapshot', messageId: JSON.parse(line).uuid });
+  const all = lines.flatMap((line) =>
+    JSON.parse(line).type === 'user' ? [kept(line), line] : [line],
+  );
   const idsOf = (from: string[]) => imported(from).state.turns.map(({ id }) => id);
   expect(idsOf(all)).toEqual(idsOf(lines));
   expect(idsOf(all)).toEqual(lines.flatMap((line) => JSON.parse(line).promptId ?? []));
+  // Two terminals can ask at the same moment.
+  const [three, four] = [b.asked('Three'), b.asked('Four')];
+  expect(idsOf([...all, kept(three), kept(four), three, four]).slice(2)).toEqual(['p3', 'p4']);
 });
