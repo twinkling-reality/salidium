@@ -89,6 +89,11 @@ describe('a command that is not over when a check ran', () => {
     called(b)
       .flat()
       .map((one) => ({ ...one, source: { ...one.source, channel: 'hook' as const } }));
+  const cameBack: Tell = (b) => b.command('c2', FORMAT, 'one', { observation: 'unknown' });
+  const isOver: Tell = (b) =>
+    b
+      .command('c2', FORMAT, 'one two', ends)
+      .flatMap((one) => (one.kind === 'tool.completed' ? { ...one, id: `${one.id}:later` } : []));
   const after = (...rest: Tell[]) => {
     const { page } = sessionFrom((b) => [
       b.turnStarted('Format them'),
@@ -107,5 +112,34 @@ describe('a command that is not over when a check ran', () => {
     expect(after(check, called)).toEqual([[]]);
     const asks: Tell = (b) => [b.permission('Bash', FORMAT)];
     expect(after(check, began, asks)).toEqual([[]]);
+  });
+
+  it('wrote until its end when it came back before that', () => {
+    expect(after(cameBack, check)).toEqual([[]]);
+    expect(after(cameBack, check, isOver)).toEqual([['npx prettier --write .', 'src/b.ts']]);
+  });
+
+  it('leaves files that no check saw, also when its request was over before', () => {
+    const file = { path: '/repo/app/src/a.ts', change: 'update' as const, applied: true };
+    const files = [{ ...file, hunks: [], linesAdded: 1, linesRemoved: 1 }];
+    const listed: Tell = (b) =>
+      cameBack(b)
+        .flat()
+        .map((one) =>
+          one.kind === 'tool.completed' && one.result.kind === 'command'
+            ? { ...one, result: { ...one.result, changed: { files, complete: true } } }
+            : one,
+        );
+    const open = (...rest: Tell[]) =>
+      sessionFrom((b) => [
+        b.turnStarted('Format them'),
+        ...[listed, check].flatMap((tell) => tell(b)),
+        b.turnEnded('Done.'),
+        ...rest.flatMap((tell) => tell(b)),
+      ])
+        .state.review.filter(({ resolvedSeq }) => resolvedSeq === undefined)
+        .map(({ rule }) => rule);
+    expect(open()).toEqual([]);
+    expect(open(isOver)).toEqual(['changes-unverified']);
   });
 });

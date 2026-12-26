@@ -990,6 +990,22 @@ function onToolCompleted(state: RunState, given: StoredEventOf<'tool.completed'>
       : trimResultForState(e.result);
 }
 
+/**
+ * A command that came back while it went on was known to write up to then. Its end is known now, and
+ * a check that ran between the two did not see all that it wrote.
+ */
+function wroteUntil(state: RunState, callId: string, { ts, seq }: StoredEvent) {
+  const isOwn = (one: { callId: string }) => one.callId === callId;
+  const files = Object.values(state.files).filter((file) => file.lastCallId === callId);
+  const unread = state.unreadChanges?.filter(isOwn) ?? [];
+  if (files.length + unread.length === 0) return;
+  judgeTurnsAgain(state);
+  for (const file of files) Object.assign(file, { lastChangedAt: ts, lastChangeSeq: seq });
+  const others = state.unreadChanges?.filter((one) => !isOwn(one)) ?? [];
+  if (unread.length > 0)
+    state.unreadChanges = [...others, ...unread.map((one) => ({ ...one, at: ts, seq }))];
+}
+
 function upgradeCompletedActivity(
   state: RunState,
   a: Activity,
@@ -1011,6 +1027,7 @@ function upgradeCompletedActivity(
       return;
     }
     if (candidateFidelity <= (a.resultFidelity ?? -1)) return;
+    if (e.ts > (a.endedAt ?? '')) wroteUntil(state, a.callId, e);
     a.exit = e.result.exit;
     a.isError = e.isError;
     a.status = e.isError ? 'failed' : 'completed';
