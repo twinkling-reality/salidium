@@ -881,6 +881,31 @@ describe('a file of the session that a command moves or removes', () => {
     ]);
   });
 
+  it.each([
+    `python3 -c "import os; os.remove('${TOTAL}')"`,
+    `python3 -c "import shutil; shutil.rmtree('src/pay')"`,
+    `node -e "require('fs').renameSync('${TOTAL}', 'src/sum.ts')"`,
+    `perl -e 'unlink "${TOTAL}"'`,
+    'npx rimraf src/pay && ls',
+    `mv ${TOTAL} /tmp/ && ls`,
+  ])('may be gone when a program took it, and no check before it tells: %s', (run) => {
+    const told = ({ changes }: ReturnType<typeof view>) =>
+      changes.files.find(({ path }) => path === `${ROOT}/${TOTAL}`);
+    for (const end of [{ run }, { run, completedWith: 0, hook: true as const }]) {
+      expect(told(view(PAY, end))).toMatchObject({
+        kinds: ['update'],
+        mayHaveChanged: 'A command may have moved or removed total.ts.',
+      });
+      expect(told(view(PAY, TESTS, end))?.mayHaveChanged).toMatch(/after this check/);
+      expect(view(PAY, TESTS, end, TESTS).changes.files.map(({ path }) => path)).not.toContain(
+        `${ROOT}/src/pay`,
+      );
+    }
+    expect(
+      told(view(PAY, { run, exit: 127, prints: '(eval):1: command not found: npx' }))?.kinds,
+    ).toEqual(['update']);
+  });
+
   it('is another one when its name is a pattern, unless a file has just that name', () => {
     const page = 'src/[id].ts';
     const seen = (edit: string) => view({ edit }, { run: `rm ${page}` }).changes;

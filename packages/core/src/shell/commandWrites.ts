@@ -530,7 +530,7 @@ const GENERATED =
 
 /** A word that can write, or a redirection to a file. Most commands of an agent only look. */
 const MAY_WRITE =
-  />(?!\s*(?:&\d|\/dev\/null))|(?:^|[\n;&|(][ \t]*)[\w./-]+\.(?:sh|bash|py|rb|pl|js|mjs|cjs|ts)\b|\b(?:generate|codegen|uv|poetry|pipenv|alembic|docker|g?make|just|rake|task|gradlew?|rails|dotnet|prisma|protoc|sed|tee|perl|ruby|awk|mv|cp|rm|unlink|touch|truncate|install|dd|curl|wget|xargs|find|patch|apply_?patch|git|python[\d.]*|node|bun|deno|tsx|ts-node|sh|bash|zsh|dash|ksh|prettier|eslint|stylelint|oxlint|markdownlint|rubocop|tslint|biome|gofmt|goimports|shfmt|ruff|black|isort|autopep8|rustfmt|swiftformat|vitest|jest|playwright|cargo|go|npm|pnpm|yarn|tar|bsdtar|unzip|rsync)\b/;
+  />(?!\s*(?:&\d|\/dev\/null))|(?:^|[\n;&|(][ \t]*)[\w./-]+\.(?:sh|bash|py|rb|pl|js|mjs|cjs|ts)\b|\b(?:generate|codegen|uv|poetry|pipenv|alembic|rimraf|docker|g?make|just|rake|task|gradlew?|rails|dotnet|prisma|protoc|sed|tee|perl|ruby|awk|mv|cp|rm|unlink|touch|truncate|install|dd|curl|wget|xargs|find|patch|apply_?patch|git|python[\d.]*|node|bun|deno|tsx|ts-node|sh|bash|zsh|dash|ksh|prettier|eslint|stylelint|oxlint|markdownlint|rubocop|tslint|biome|gofmt|goimports|shfmt|ruff|black|isort|autopep8|rustfmt|swiftformat|vitest|jest|playwright|cargo|go|npm|pnpm|yarn|tar|bsdtar|unzip|rsync)\b/;
 
 /**
  * `strayed`: where a `cd` did not lead to its folder, or where nobody knows. The steps behind it ran
@@ -1085,6 +1085,13 @@ class Reading {
           this.#lost(`xargs ${rest.slice(0, rest[0] === 'git' ? 2 : 1).join(' ')}`);
         return;
       }
+      case 'rimraf':
+        for (const word of args.filter(({ text }) => !text.startsWith('-'))) {
+          const values = this.#values(word);
+          if (values) for (const value of values) this.#mayRemove(value, program, true);
+          else this.#lost(program);
+        }
+        return;
       case 'find': {
         if (options.includes('-delete')) return void this.#lost('find -delete');
         const at = args.findIndex((arg) => /^-exec(?:dir)?$/.test(arg.text));
@@ -1191,6 +1198,18 @@ class Reading {
     }
   }
 
+  /** Takes away this file or folder, and no record tells whether it did. */
+  #mayRemove(value: string, what: string, hasMore: boolean): void {
+    const text = plain(value);
+    if (this.#isAside(this.#resolve(text) ?? text)) return;
+    this.#noted.maybe = true;
+    const isFile = looksLikeFile(text.replaceAll('*', 'x'));
+    // Nobody knows which files a folder held.
+    if (!isFile && hasMore) this.#lost(what);
+    const named = isFile ? value : `${value.replace(/\/+$/, '')}/`;
+    this.#write(value, 'delete', what, undefined, true, named);
+  }
+
   #copies(words: readonly Word[], options: readonly string[], program: string): void {
     const last = words.at(-1);
     if (!last) return;
@@ -1245,6 +1264,10 @@ class Reading {
           const path = folder ? `${to.replace(/\/+$/, '')}/${name}` : to;
           const old = move && from !== undefined ? this.#resolve(from) : undefined;
           const gone = old !== undefined && !this.#isAside(old);
+          if (gone && this.#isAside(this.#resolve(path) ?? path)) {
+            this.#mayRemove(source ?? '', program, false);
+            continue;
+          }
           this.#write(
             path,
             gone ? 'move' : 'update',
@@ -1366,9 +1389,71 @@ class Reading {
     if (!text) return;
     const writes = scriptWrites(text, language);
     const what = `a ${program} script`;
-    for (const path of writes.paths) this.#write(path, 'update', what);
+    const { taken, rest } = takenAway(text, language);
+    for (const path of taken) this.#mayRemove(path, what, true);
+    // It may take a file away and then write one of the same name.
+    const again = taken.size > 0 ? new Set(scriptWrites(rest, language).paths) : taken;
+    for (const path of writes.paths)
+      if (!taken.has(path) || again.has(path)) this.#write(path, 'update', what);
     if (writes.unknown) this.#lost(what);
   }
+}
+
+/** Where a call of a script begins that takes away what its first words name. */
+const TAKES_AWAY: Record<ScriptLanguage, RegExp> = {
+  python:
+    /\b(?:os\.(?:remove|unlink|renames?|replace)|shutil\.(?:move|rmtree))\s*\(|\bPath\((?=[^()\n]*\)\.unlink\()/,
+  javascript: /\b(?:unlink|rm|rename)(?:Sync)?\s*\(/,
+  other: /\bunlink\b[\s(]/,
+};
+/** Texts and remarks. They can hold the same words, and call nothing. */
+const CALLS_NOTHING =
+  /"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\[\s\S])*`|#[^\n]*|\/\/[^\n]*|\\[\s\S]/;
+/** Texts, one behind the other, that nothing is added to. */
+const TEXTS = /^\s*[[(]?\s*((?:r?(['"`])[^'"`\n]+\2[ \t]*(?:,\s*|(?=[\]);}\n]|or\b|$)))+)/;
+const VARIABLE = /^\s*([A-Za-z_]\w*)\s*[,);:]/;
+const MAX_CALLS = 100;
+/** As far behind a call or a `=` its names are looked for. */
+const MAX_GIVEN = 2000;
+
+/** The names that a script takes away, as far as they stand in it as plain text, and what else it does. */
+function takenAway(text: string, language: ScriptLanguage): { taken: Set<string>; rest: string } {
+  const taken = new Set<string>();
+  let rest = '';
+  let from = 0;
+  const calls = new RegExp(`(${TAKES_AWAY[language].source})|${CALLS_NOTHING.source}`, 'g');
+  let count = 0;
+  for (const { index, 0: whole, 1: call } of text.matchAll(calls)) {
+    if (!call) continue;
+    count += 1;
+    if (count > MAX_CALLS) break;
+    const given = text.slice(index + whole.length, index + whole.length + MAX_GIVEN);
+    const texts = textsIn(given);
+    // `unlink "a", "b"` of Perl takes all of them. Another call moves the first to the second.
+    const names = language === 'other' ? texts : texts.slice(0, 1);
+    for (const name of names.length > 0 ? names : valuesOf(text, given)) taken.add(name);
+    rest += text.slice(from, index);
+    from = index + whole.length + given.length - given.replace(/^[^,)\n]*/, '').length;
+  }
+  return { taken, rest: rest + text.slice(from) };
+}
+
+const textsIn = (text: string) =>
+  [...(TEXTS.exec(text)?.[1] ?? '').matchAll(/(['"`])([^'"`\n]+)\1/g)]
+    .map(([, , name = '']) => name)
+    .filter((name) => !name.includes('${'));
+
+/** What the variable that is given stands for: a text, or each of some in `for f in ['a', 'b']`. */
+function valuesOf(text: string, given: string, depth = 0): string[] {
+  const [, name] = VARIABLE.exec(given) ?? [];
+  if (name === undefined || depth > 2) return [];
+  spend(text.length);
+  const set = new RegExp(`(?<![\\w.])${name}\\s*(?:=(?!=)|\\bin\\b|\\bof\\b)`).exec(text);
+  if (!set) return [];
+  const begin = set.index + set[0].length;
+  const value = text.slice(begin, begin + MAX_GIVEN);
+  const texts = textsIn(value);
+  return texts.length > 0 ? texts : valuesOf(text, value, depth + 1);
 }
 
 /** The words that are neither options nor their values. */
