@@ -45,6 +45,8 @@ interface Typed {
   promptId: string;
   turnId: string | undefined;
   from: unknown;
+  /** The number of its line. */
+  line: number;
   cwd: string | undefined;
   ts: string;
   source: EventSource;
@@ -117,6 +119,10 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
   private readonly asked: Array<{ from: string; turnId: string }> = [];
   /** The place of each of them, by that line. */
   private readonly askedFrom = new Map<string, number>();
+  /** The number of the last line that belongs to each request. */
+  private readonly lastLineOf = new Map<string, number>();
+  /** The number of the line being read. */
+  private line = 0;
   /** The turns that were taken back, each with the one from which it had gone on. */
   private readonly takenBack = new Map<string, string | undefined>();
   /** The request to which each of the last lines belongs. */
@@ -129,6 +135,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
   parseRecord(line: string, lineNo: number): CanonicalEvent[] {
     const trimmed = line.trim();
     if (!trimmed) return [];
+    this.line = lineNo;
     const record = asObject(safeJson(trimmed));
     if (!record)
       return [
@@ -463,7 +470,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     this.currentPromptId = id;
     if (!promptId) this.currentTurnId = id;
     const ex = excerpt(prompt, 4000, 1000);
-    const takesBack = this.takenBackBy(record.parentUuid, this.currentTurnId ?? id);
+    const takesBack = this.takenBackBy(record.parentUuid, this.currentTurnId ?? id, lineNo);
     // Where the person went back behind a command that had ended, the agent was not asked about it.
     for (const one of this.typed.values()) {
       const isBack = one.from === record.parentUuid || takesBack?.includes(one.stepOf ?? '');
@@ -506,6 +513,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
   ): CanonicalEvent[] {
     const request = this.requestBefore({ parentUuid });
     if (!request?.turnId) return [];
+    this.lastLineOf.set(request.turnId, this.line);
     if (!promptId || promptId === request.promptId) {
       this.currentPromptId = request.promptId;
       this.currentTurnId = request.turnId;
@@ -525,20 +533,33 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
 
   /**
    * The turns that a request takes back: it goes on from the same line as an earlier one did, and so
-   * from before that one and all that came after it.
+   * from before that one and all that came after it. `line`: where the person made it. One that went
+   * on after that line stands in another terminal, with the ones before it.
    */
-  private takenBackBy(line: unknown, turnId: string): string[] | undefined {
+  private takenBackBy(parentUuid: unknown, turnId: string, line: number): string[] | undefined {
     // The first request goes on from none, and a record without this field tells nothing.
-    const from = line === null ? '' : asString(line);
+    const from = parentUuid === null ? '' : asString(parentUuid);
     if (from === undefined) return undefined;
-    const back = this.asked.splice(this.askedFrom.get(from) ?? this.asked.length);
-    for (const one of back) {
+    const back: string[] = [];
+    const stay: typeof this.asked = [];
+    const wentOn = new Set<string | undefined>();
+    for (const one of this.asked.splice(this.askedFrom.get(from) ?? this.asked.length).reverse()) {
+      const before = this.requestOf.get(one.from)?.turnId;
       this.askedFrom.delete(one.from);
-      this.takenBack.set(one.turnId, this.requestOf.get(one.from)?.turnId);
+      if (wentOn.has(one.turnId) || (this.lastLineOf.get(one.turnId) ?? 0) > line) {
+        wentOn.add(before);
+        stay.push(one);
+      } else {
+        this.takenBack.set(one.turnId, before);
+        back.push(one.turnId);
+      }
     }
-    this.askedFrom.set(from, this.asked.length);
-    this.asked.push({ from, turnId });
-    return back.length ? back.map((one) => one.turnId) : undefined;
+    for (const one of [...stay.reverse(), { from, turnId }]) {
+      this.askedFrom.set(one.from, this.asked.length);
+      this.asked.push(one);
+    }
+    this.lastLineOf.set(turnId, this.line);
+    return back.length ? back.reverse() : undefined;
   }
 
   /**
@@ -571,6 +592,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
         promptId: promptId ?? line,
         turnId: promptId ? this.turnNamedBy(record, promptId) : line,
         from: record.parentUuid,
+        line: lineNo,
       });
       return before;
     }
@@ -631,7 +653,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
         kind: 'turn.started',
         prompt: words.text,
         promptTruncated: words.truncated || undefined,
-        takesBack: this.takenBackBy(typed.from, this.currentTurnId ?? typed.promptId),
+        takesBack: this.takenBackBy(typed.from, this.currentTurnId ?? typed.promptId, typed.line),
       });
     return events;
   }

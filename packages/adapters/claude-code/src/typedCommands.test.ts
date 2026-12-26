@@ -108,8 +108,9 @@ describe('a command that the person ran', () => {
     ]);
   });
 
+  type Line = readonly [line: string | undefined, from: number];
   /** Lines in the order of the record, each with the number of the one from which it goes on. */
-  const from = (...lines: ReadonlyArray<readonly [line: string | undefined, from: number]>) => {
+  const from = (...lines: readonly Line[]) => {
     const all = lines.map(([line = '{}']) => JSON.parse(line));
     return imported(
       lines.map(([, at], index) =>
@@ -184,6 +185,32 @@ describe('a command that the person ran', () => {
       ['And this', 'That too.', 0],
     ]);
     expect(said(session).runs).toEqual([['vitest run', '3\u00a0passed', YOURS]]);
+  });
+
+  it('takes no request back that went on in another terminal while it ran', () => {
+    const { asked, said: says, typed } = syntheticLines();
+    const [status, clean] = typed('git status', 'clean');
+    const [test, passed] = typed('npx vitest run', PASSED);
+    const start: Line[] = [
+      [asked('Fix it'), 0],
+      [says('Fixed.'), 1],
+    ];
+    const back = (...lines: readonly Line[]) => {
+      const { page, say } = from(...start, ...lines);
+      return page.turns.filter((turn) => say.ended(page, turn)).map(({ asked }) => asked?.text);
+    };
+    // It was asked after the command, or before and answered after it.
+    const [first, second] = [says('Nothing changed.'), says('Green.')];
+    expect(back([status, 2], [test, 2], [clean, 3], [first, 5], [passed, 4], [second, 7])).toEqual(
+      [],
+    );
+    const [two, three, last] = [asked('Two'), asked('Three'), says('Well.')];
+    const before: Line[] = [
+      [two, 2],
+      [first, 3],
+    ];
+    expect(back(...before, [three, 4], [test, 2], [last, 5], [passed, 6])).toEqual([]);
+    expect(back(...before, [test, 2], [passed, 5], [second, 6])).toEqual(['Two']);
   });
 
   it('is a step also where the person went back behind it, in a version that does not count', () => {
