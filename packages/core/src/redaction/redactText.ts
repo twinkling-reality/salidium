@@ -179,7 +179,7 @@ const CREDENTIAL_IN_NAME = new RegExp(
     '(?<!com|by)pass(?!ive|enger|thr)|p(?:as)?sw|pw|psk|secret|credential|token(?!i[sz])|phrase|mnemonic',
     'contrasen|kennwort|senha',
     '(?:(?<!s)pin|(?<!com|ex)pat|(?<!mon|tur|hoc|joc|don|whis)key|auth|salt|seed|otp|mfa|2fa|tfa|cvv|cvc|cred)s?(?![a-z])',
-    '(?<!(?:error|exit|status|return|response|country|lang|language|locale|region|area|zip|post|postal|currency|source)[_.-]?|bar|vs|uni|en|de|op)codes?(?![a-z])',
+    '(?<!(?:error|exit|status|return|response|country|lang|language|locale|region|area|zip|post|postal|currency|source)[_.-]?|bar|vs|uni|en|de|op|(?<![a-z])x)codes?(?![a-z])',
   ].join('|')}`,
   'i',
 );
@@ -189,6 +189,8 @@ const CREDENTIAL_IN_NAME = new RegExp(
  */
 const ABOUT_CREDENTIAL =
   /(?:^|[_.-])(?:limit|length|len|size|count|ttl|expir(?:y|es|ation)(?:[_.-]in)?|timeout|url|uri|endpoint|path|file|dir|name|(?<!secret[_.-]?)id|type|mode|method|provider|enabled|disabled|required|algorithm|alg|policy|issuer|audience|rounds|interval|days|hours|minutes|seconds|format|prefix|header|scopes?)$/i;
+/** Whether a name says that its setting is only about something: `PRICE_ID`, `APP_NAME`. */
+export const isAbout = (name: string): boolean => ABOUT_CREDENTIAL.test(name);
 const TOKEN_COUNT = /(?:^|[_.-])(?:max|min|num|total|input|output|context|prompt|completion)[_.-]/i;
 
 /** Whether the name of the key after an empty one says that its value is a credential. */
@@ -251,6 +253,8 @@ export function isPlainSetting(value: string): boolean {
 
 /** A placeholder already in the text, whose number a fresh redactor must not hand out again. */
 const PLACEHOLDER_NUMBER = /\[[A-Z_]+#(\d+)\]/g;
+const numbersIn = (text: string): { label: string; n: number }[] =>
+  [...text.matchAll(/\[([A-Z_]+)#(\d+)\]/g)].map(([, label = '', n]) => ({ label, n: Number(n) }));
 /**
  * The highest number a placeholder is taken to hold. Ours count the secrets in one session and
  * never come near it. A larger one is not ours, and reserving it would carry the counter past
@@ -589,6 +593,45 @@ const ALLOW_VALUE = [
 export const ENDS_IN_PLACEHOLDER = /^[\w.-]*\[[A-Z_]+(?:#\d+)?\]$/;
 /** A path or a web address, which after a key of its own names where the secret is. */
 const ALLOW_PLACE = /^\.{0,2}\/|^https?:\/\//i;
+/** Letters that stand as in a word. Without a vowel among them they are none. */
+const LETTERS_OF_WORD = /[A-Z]?[a-z]{2,}|[A-Z]{3,}/g;
+
+/**
+ * Whether a part of a value can only have been made at random: `Wq8821k`. Most of its letters stand
+ * in no word, or digits stand between them again and again. A name of a person, a program, a model
+ * or a flag has words with a number: `checkoutV2Page`, `utf8mb4`, `Web3Wallet`, `1920x1080`.
+ */
+export function isRandom(value: string): boolean {
+  if (!/\d/.test(value)) return false;
+  return value.split(/[^A-Za-z\d]+/).some((part) => {
+    if (part.length < 6 || /^(?:0x)?[\da-f]+$/i.test(part)) return false;
+    if (part.length >= 8 && (part.match(/\d+/g) ?? []).length >= 3) return true;
+    let inWords = 0;
+    for (const [word] of part.matchAll(LETTERS_OF_WORD))
+      if (/[aeiouy]/i.test(word)) inWords += word.length;
+    const loose = part.replace(/\d+/g, '').length - inWords;
+    return loose >= 3 && loose > inWords;
+  });
+}
+
+/**
+ * What the setting of a secret holds in its place: an address, a file or a folder, or a setting of
+ * its own. A password can begin with a `/` or a `$` and can hold a `=`.
+ */
+export const NAMES_PLACE = new RegExp(
+  [
+    '^[a-z][\\w+.-]*://',
+    String.raw`^(?:\.{1,2}|~)/`,
+    '(?:^|/)[a-z]{3,}(?:[-_.][a-z]+)*/',
+    String.raw`\.(?:json|ya?ml|toml|ini|conf|cfg|env|txt|xml|key|pem|pub|crt|cer|cert|der|csr|p8|p12|pfx|jks|keystore|gpg|asc)$`,
+    '^id_(?:rsa|dsa|ecdsa|ed25519)',
+    '(?:^|[/;&,])(?:[a-z_]{3,}|[A-Z_]{3,})=[^=]',
+  ].join('|'),
+);
+
+/** Whether a value is a path or an address. A key made at random begins with a `/` now and then. */
+const isPlace = (value: string): boolean =>
+  ALLOW_PLACE.test(value) && (NAMES_PLACE.test(value) || !isRandom(value));
 /** The same with more than one name in it. One name behind a `/` may be a password. */
 const LONG_PLACE = /^(?:\.{1,2}|\/[^/]+)\/|^https?:\/\//i;
 /** Where code reads a value (`process.env.TOKEN`), and the name of a file (`key.json`). */
@@ -850,6 +893,14 @@ export interface Redactor {
    * placeholder.
    */
   redactLines(lines: readonly string[]): { lines: string[]; findings: number };
+  /** Learns the values of a text of which nothing is stored, as the `.env` that a command printed. */
+  learnFrom(text: string, command?: string): void;
+  /**
+   * Gives the secrets of a text that was read again the numbers that they have in the stored one,
+   * where nobody remembered them. Without it one file would get a second name after a restart.
+   * Whether any number is another one now.
+   */
+  numberAs(text: string, stored: () => string | undefined): boolean;
   /** The name of a file without the values that are known. No rule reads one. */
   redactName(name: string): string;
   /**
@@ -872,22 +923,27 @@ const WRITTEN_COLOR = /\\(?:u001b|u\{1b\}|x1b|0?33|e)[[(]/i;
 
 interface PlainText {
   text: string;
-  /** Where a position in it was in the text with colors. */
+  /** Where a position in it was in the text with those signs. */
   original: (position: number) => number;
-  /** Where a position in the text with colors is in it. Inside a color, the place of the color. */
+  /** Where a position in the text with those signs is in it. Inside of one, the place of it. */
   plain: (position: number) => number;
 }
 
-/** The text without its colors; undefined without any. */
-function withoutColors(text: string): PlainText | undefined {
-  if (!text.includes('\x1b') && !WRITTEN_COLOR.test(text)) return undefined;
+/** The text with what each of some signs means in its place; undefined without any. */
+function readAs(
+  text: string,
+  signs: RegExp,
+  meant: (sign: string) => string,
+): PlainText | undefined {
   const pieces: Array<{ at: number; from: number }> = [];
   let plain = '';
   let from = 0;
-  for (const color of text.matchAll(COLOR)) {
+  for (const { 0: sign, index } of text.matchAll(signs)) {
     pieces.push({ at: plain.length, from });
-    plain += text.slice(from, color.index);
-    from = color.index + color[0].length;
+    plain += text.slice(from, index);
+    pieces.push({ at: plain.length, from: index });
+    plain += meant(sign);
+    from = index + sign.length;
   }
   if (from === 0) return undefined;
   pieces.push({ at: plain.length, from });
@@ -917,8 +973,61 @@ function withoutColors(text: string): PlainText | undefined {
   };
 }
 
+/** The text without its colors; undefined without any. */
+const withoutColors = (text: string): PlainText | undefined =>
+  text.includes('\x1b') || WRITTEN_COLOR.test(text) ? readAs(text, COLOR, () => '') : undefined;
+
+/** A sign as JSON or a program writes it in quotes, as an address has it, and as HTML has it. */
+const WRITTEN_SIGN =
+  /\\(?:u[\da-fA-F]{4}|x[\da-fA-F]{2}|[nrtbf"'`\\/])|%(?:[0-7][\da-fA-F]|[c-dC-D][\da-fA-F]%[89abAB][\da-fA-F]|[eE][\da-fA-F](?:%[89abAB][\da-fA-F]){2}|[fF][0-7](?:%[89abAB][\da-fA-F]){3})|&(?:amp|lt|gt|quot|apos|#39|#x27);/g;
+const IN_HTML: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"' };
+/** So often a text is written within another: JSON in JSON, or an address in it. */
+const MAX_WRITTEN = 4;
+
+/** A text as it was before it became a part of an address. */
+export const decoded = (text: string): string => {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+};
+
+function meantBySign(sign: string): string {
+  if (sign.startsWith('%')) return decoded(sign);
+  if (sign.startsWith('&')) return IN_HTML[sign.slice(1, -1)] ?? "'";
+  if (sign.length > 2) return String.fromCharCode(Number.parseInt(sign.slice(2), 16));
+  return ESCAPED[sign.slice(1)] ?? sign.slice(1);
+}
+
+/** Of so many secrets of a session the numbers are remembered, those of the newest. */
+const MOST_NUMBERS = 10_000;
+
 /** The rule of a finding that no rule made: the value was hidden before in the same session. */
 const KNOWN_VALUE = 'known-value';
+
+/** The values in a finding that can stand alone later. */
+function secretsIn(text: string, { ruleId, secret, start, end }: Span): string[] {
+  if (ruleId === 'cookie-header')
+    return secret.split(/;\s?/).map((pair) => pair.slice(pair.indexOf('=') + 1));
+  if (ruleId === 'url-credentials') return [secret, decoded(secret)];
+  // As it was meant, as it stands there, since a shell takes no `\\` out of single quotes, and
+  // without the end of a sentence.
+  const values = [secret, text.slice(start, end), secret.replace(/(?<![.,:;!?])[.,:;!?]+$/, '')];
+  if (ruleId === 'bearer-header' && isBasicCredential(secret))
+    values.push(atob(secret).replace(/^[^:]*:/, ''));
+  return values;
+}
+
+const NAMES =
+  /(?:user(?:name)?|login|name|db|database|schema|project|app|role)["']?[ \t]*[=:][ \t]*["']?(?![a-z][\w+.-]*:\/\/)([^\s"'`,;&|)}\]]+)|:\/\/([^\s/:@]+):|@[^\s/@"'`]+\/([\w-]+)/gi;
+/**
+ * What a text calls a user, a database or a project. On the machine of a developer the password is
+ * often the same, and then it stands in many places that have nothing to do with it.
+ */
+export function namesIn(text: string): Set<string> {
+  return new Set([...text.matchAll(NAMES)].flatMap((match) => match.slice(1)).filter(Boolean));
+}
 
 /** Values this process knows to be secret, whatever stands around them. */
 const KNOWN_SECRETS = new Map<string, { label: string; pattern: RegExp }>();
@@ -943,8 +1052,8 @@ export function redactAlways(value: string, label: string): () => void {
  * finds it adds to the `known` values, if it is given them.
  */
 export function createRedactor(used = 0, known?: KnownValues): Redactor {
-  const labels = new Map<string, number>();
-  let counter = used;
+  const labels = known?.numbers ?? new Map<string, number>();
+  let counter = Math.max(used, ...labels.values());
   let findingsCount = 0;
   const numberFor = (label: string, secret: string): number => {
     const key = `${label} ${fnv1a(secret)}`;
@@ -952,6 +1061,8 @@ export function createRedactor(used = 0, known?: KnownValues): Redactor {
     if (n === undefined) {
       n = ++counter;
       labels.set(key, n);
+      const [oldest = ''] = labels.keys();
+      if (labels.size > MOST_NUMBERS) labels.delete(oldest);
     }
     return n;
   };
@@ -965,8 +1076,22 @@ export function createRedactor(used = 0, known?: KnownValues): Redactor {
     counter = Math.max(counter, highest);
     return highest;
   };
-  const knownIn = (text: string): Span[] =>
-    (known?.placesIn(text) ?? []).map((place) => ({ ...place, ruleId: KNOWN_VALUE }));
+  /** Where known values stand, also as JSON, an address or HTML has them. */
+  const knownIn = (whole: string): Span[] => {
+    const spans: Span[] = [];
+    if (!known || known.size === 0) return spans;
+    let text = whole;
+    let inWhole = (position: number) => position;
+    for (let depth = 0; ; depth++) {
+      for (const { start, end, ...found } of known.placesIn(text))
+        spans.push({ ...found, start: inWhole(start), end: inWhole(end), ruleId: KNOWN_VALUE });
+      const read = depth < MAX_WRITTEN ? readAs(text, WRITTEN_SIGN, meantBySign) : undefined;
+      if (!read) return spans;
+      const outer = inWhole;
+      inWhole = (position) => outer(read.original(position));
+      text = read.text;
+    }
+  };
   /**
    * The secrets in a text, whatever colors a terminal gave it. It is searched without them, since a
    * color can stand inside a secret, with a space for each, since a color can be all that parts a
@@ -1086,9 +1211,9 @@ export function createRedactor(used = 0, known?: KnownValues): Redactor {
           } else if (colored) {
             // Only what is known to be no secret stays, so that a color brings nothing out.
             if (EXAMPLE_WORDS.test(secret) || PLACE_IN_CODE.test(secret)) continue;
-            if (ALLOW_PLACE.test(found.secret)) continue;
+            if (isPlace(found.secret)) continue;
             if (LONG_PLACE.test(secret) && isPlainSetting(secret)) continue;
-          } else if (ALLOW_PLACE.test(secret)) continue;
+          } else if (isPlace(secret)) continue;
           else if (WORDS_ONLY.test(secret)) {
             const words = found.wordsCount || rule.id === 'url-credentials';
             if (!words || EXAMPLE_WORD.test(secret) || /^[A-Z_]+$|\./.test(secret)) continue;
@@ -1168,13 +1293,17 @@ export function createRedactor(used = 0, known?: KnownValues): Redactor {
     findingsCount += findings.length;
     return { text: out, findings };
   };
-  /** What `find` finds, also where a value that it finds stands alone in the same text. */
-  const learning = (find: () => Span[]): Span[] => {
+  /** What `find` finds in a text, also where a value that it finds stands alone there. */
+  const learning = (text: string, find: () => Span[]): Span[] => {
     const spans = find();
-    const added = spans.filter(
-      ({ ruleId, secret, label }) => ruleId !== KNOWN_VALUE && known?.learn(secret, label),
-    );
-    return added.length > 0 ? find() : spans;
+    if (!known) return spans;
+    const found = spans.filter(({ ruleId }) => ruleId !== KNOWN_VALUE);
+    if (found.length === 0) return spans;
+    const before = known.learned;
+    const names = namesIn(text);
+    for (const span of found)
+      for (const value of secretsIn(text, span)) known.learn(value, span.label, !names.has(value));
+    return known.learned === before ? spans : find();
   };
   return {
     known,
@@ -1184,7 +1313,7 @@ export function createRedactor(used = 0, known?: KnownValues): Redactor {
     reserve,
     redactLines(lines) {
       const whole = lines.join('\n');
-      const spans = learning(() => {
+      const spans = learning(whole, () => {
         const found = search(whole);
         let from = 0;
         // Each line is searched alone too: what the next one holds must not change what it hides.
@@ -1221,11 +1350,35 @@ export function createRedactor(used = 0, known?: KnownValues): Redactor {
       findingsCount += spans.length;
       return { lines: out, findings: spans.length };
     },
+    learnFrom(text, command) {
+      if (!known) return;
+      learning(text, () => merge(text, search(text)));
+      known.learnFrom(text, command);
+    },
+    numberAs(text, stored) {
+      if (counter <= used) return false;
+      const now = numbersIn(text);
+      if (!now.some(({ n }) => n > used)) return false;
+      const then = numbersIn(stored() ?? '');
+      if (then.length !== now.length || now.some(({ label }, i) => label !== then[i]?.label))
+        return false;
+      let isOther = false;
+      for (const [i, { label, n }] of now.entries()) {
+        const before = then[i]?.n ?? n;
+        if (n <= used || n === before) continue;
+        for (const [key, number] of labels)
+          if (number === n && key.startsWith(`${label}\0`)) {
+            labels.set(key, before);
+            isOther = true;
+          }
+      }
+      return isOther;
+    },
     redactName: (name) => replaced(name, merge(name, knownIn(name))).text,
     redact: (text) =>
       replaced(
         text,
-        learning(() => merge(text, search(text))),
+        learning(text, () => merge(text, search(text))),
       ),
   };
 }
@@ -1299,3 +1452,12 @@ export function countedAlone(text: string): string {
     return `[${label}#${n}]`;
   });
 }
+
+/** One of our own placeholders. `[PR#482]` is a text of somebody else. */
+export const OWN_PLACEHOLDER = new RegExp(
+  `\\[(?:${[...new Set(RULES.map(({ label }) => label))].join('|')})#\\d+\\]`,
+);
+
+/** Whether something was hidden in a stored text. */
+export const holdsHidden = (text: string): boolean =>
+  text.includes('[contents suppressed') || OWN_PLACEHOLDER.test(text);

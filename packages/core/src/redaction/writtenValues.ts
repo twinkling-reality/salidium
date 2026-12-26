@@ -1,6 +1,6 @@
 import { spend } from '../shell/readingSteps.ts';
 
-import { createRedactor, namesCredential, type Redactor } from './redactText.ts';
+import { createRedactor, decoded, namesCredential, type Redactor } from './redactText.ts';
 import { SUPPRESSED } from './sensitivePaths.ts';
 import { sensitiveEdits, shellWords, withoutSensitiveWrites } from './sensitiveWrites.ts';
 
@@ -43,7 +43,7 @@ const ORDINARY =
   /^(?:[A-Za-z]?[a-z]{0,20}|[A-Z]{1,20}|\d{1,11}|[a-z]{1,4}\d{1,4}|\d{1,4}[a-z]{1,2}|[a-z]+(?:[A-Z][a-z]+){1,6})$/;
 
 /** What stands in a command that was stored before. */
-export const MARKS = /\[contents suppressed(?:: [^\]]*)?\]|\[[A-Z_]+#\d+\]/g;
+const MARKS = /\[contents suppressed(?:: [^\]]*)?\]|\[[A-Z_]+#\d+\]/g;
 
 /** `shop-local1`, of which other names are made: `shop-local1-db-1`. */
 export const MAKES_NAMES = /^[a-z]+\d{0,3}(?:[-_.][a-z]+\d{0,3})*$/;
@@ -144,15 +144,8 @@ function valuesAt(line: string, at: number): string[] {
   ];
 }
 
-export const decoded = (text: string): string => {
-  try {
-    return decodeURIComponent(text);
-  } catch {
-    return text;
-  }
-};
 /** A value as it stands, and as it stands in JSON and in an address. */
-export const formsOf = (value: string): string[] => [
+const formsOf = (value: string): string[] => [
   value,
   JSON.stringify(value).slice(1, -1),
   encodeURIComponent(value.toWellFormed()),

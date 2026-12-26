@@ -1,5 +1,8 @@
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import type { CanonicalEvent } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
+import { withinSteps } from '../shell/readingSteps.ts';
 import { KnownValues } from './knownValues.ts';
 import { redactEvent } from './redactEvent.ts';
 import { createRedactor } from './redactText.ts';
@@ -74,12 +77,102 @@ describe('a value is known after it', () => {
       asks(`<bash-input>cat .env</bash-input>\n<bash-stdout>ROUTE=${VALUE}</bash-stdout>`),
     ],
     ['was named in a request', asks(`The password is: password="${VALUE}"`)],
+    ['was named at the end of a sentence', asks(`Log in with TOKEN=${VALUE}. Then go on.`)],
     ['was given for the case that none is set', runs(`echo "R=\${KEY:-${VALUE}}" >> .env`)],
+    ['was a cookie', runs(`curl -H "Cookie: theme=dark; session=${VALUE}" https://shop.test`)],
+    ['was one half of a login', runs(`curl -H "Authorization: Basic ${btoa(`anna:${VALUE}`)}" x`)],
+    ['was printed of YAML', runs('cat secrets.yml'), printed(`db:\n  route: ${VALUE}\n`)],
+    ['was printed of JSON', runs('cat secrets.json'), printed(`{"db":{"route":"${VALUE}"}}`)],
+    ['was in a .netrc', runs('cat ~/.netrc'), printed(`machine a\nlogin b\npassword ${VALUE}`)],
+    ['was in one line of a .netrc', runs('cat ~/.netrc'), printed(`login b password ${VALUE}`)],
+    [
+      'was in the first line of a .pgpass',
+      runs('cat ~/.pgpass'),
+      printed(`db.test:5432:shop:anna:${VALUE}\n*:*:*:anna:heron-Zt5530p`),
+    ],
+    ['was printed without its name', runs('cut -d= -f2 .env'), printed(`3000\n${VALUE}\ntrue`)],
+    ['was printed with blanks around it', runs('cat .env'), printed(`# don't\r\n  ${VALUE}\r\n`)],
+    [
+      'was printed in an address without its begin',
+      runs('cut -d/ -f3 .env'),
+      printed(`shop:${VALUE}@db.test:5432`),
+    ],
+    ['was printed beside a command', runs('cat .env'), printed(`# curl -u admin:${VALUE} a.test`)],
+    ['was made by a command', runs('npm test; ./make | tee .env'), printed(`ok\nA=${VALUE}\nB=1`)],
+    [
+      'was printed as one half of a login',
+      runs('cat .env'),
+      printed(`# Authorization: Basic ${btoa(`anna:${VALUE}`)}`),
+    ],
   ])('%s', (_, ...before) => {
     expect(stored(...before).join()).not.toContain(VALUE);
     expect(thenSaid(`logged in with ${VALUE}, ok`, ...before)).toMatch(
       /^logged in with \[[A-Z_]+#\d+\], ok$/,
     );
+  });
+
+  it.each<[string, ...object[]]>([
+    ['3f9a1c77e0b2d446', runs('grep API_KEY .env | cut -d= -f2'), printed('3f9a1c77e0b2d446\n')],
+    [
+      '3f9a1c77e0b2d4461122aabbccdd9e0f',
+      runs('openssl rand -hex 16 | tee -a .env'),
+      printed('3f9a1c77e0b2d4461122aabbccdd9e0f\n'),
+    ],
+    ['mango!Wq#21k', runs(`psql postgres://shop:mango%21Wq%2321k@db/orders`)],
+    ['mango!Wq#21k', runs('cat .env'), printed('DB=postgres://shop:mango%21Wq%2321k@db/orders')],
+    ['mango!Wq#21k', runs('echo "DB=postgres://shop:mango%21Wq%2321k@db/orders" >> .env')],
+    ['Pz81/kLq9w2', runs('cat .env'), printed('# postgres://shop:Pz81/kLq9w2@db/orders')],
+    ['short:Kx92', runs('cat ~/.pgpass'), printed('db.test:5432:shop:anna:short\\:Kx92')],
+    ['short1A!', runs('cat ~/.netrc'), printed('machine a.test login anna password short1A!')],
+    ['rkqTbzmWd4x', runs('cat .env'), printed('ROUTE=rkqTbzmWd4x')],
+    ['mango\\21"Wq8x', runs(`export API_PASS='mango\\21"Wq8x'`)],
+    ...[
+      '/Gw81kLq9w2Tt88Rm5aB',
+      '/Gw81kLq9/2Tt88Rm5aB',
+      '$Kw81kLq9w2',
+      'Jw81=kLq9w2',
+      'kLq9w2Tt88+aB=',
+    ].flatMap((value): [string, ...object[]][] => [
+      [value, runs('cat .env'), printed(`DB_PASSWORD=${value}`)],
+      [value, runs(`export DB_PASSWORD='${value}'`)],
+    ]),
+    ['kX9!pQz2', runs('cat .env'), printed('ROUTE=kX9!pQz2')],
+    ['ab7cd2ef9gh4', runs('cat .env'), printed('ROUTE=ab7cd2ef9gh4')],
+  ])('that is %s', (value, ...before) => {
+    expect(stored(...before).join()).not.toContain(value);
+    expect(thenSaid(`logged in with ${value} there`, ...before)).toMatch(
+      /^logged in with \[[A-Z_]+#\d+\] there$/,
+    );
+  });
+
+  it('also in a part of the same entry that comes before', () => {
+    const [plan = '', call = '', patch = ''] = stored(
+      {
+        kind: 'plan.updated',
+        items: [
+          { id: '1', text: `call it with ${VALUE}`, status: 'pending' },
+          { id: '2', text: `write API_KEY=${VALUE}`, status: 'pending' },
+        ],
+      },
+      {
+        ...runs(`./try heron-Zt5530p && echo "ROUTE=heron-Zt5530p" >> .env`),
+        title: 'Try heron-Zt5530p',
+      },
+      completed({
+        kind: 'fileChanges',
+        changes: ['compose.yml', '.env'].map((path) => ({
+          path,
+          change: 'update',
+          hunks: [{ lines: ['+ROUTE=raven-Kx7741m'] }],
+          linesAdded: 1,
+          applied: true,
+        })),
+      }),
+    );
+    expect(plan).toContain('call it with [SECRET#1]');
+    expect(call).toContain('Try [SECRET#2]');
+    expect(call).not.toContain('Zt5530p');
+    expect(patch).toContain('+ROUTE=[SECRET#3]');
   });
 
   it('also where it stands a second time in the same text', () => {
@@ -143,6 +236,49 @@ describe('a value is no secret of the rest of a session', () => {
     'RUN=6E0B7C1A-1234-4B5C-8D9E-0A1B2C3D4E5F',
     'TITLE=Shop 2Go Orders4U',
     'COLORS=Red9x,Blue7y,Green5z',
+    'FEATURE=checkoutV2Page',
+    'APP_NAME=Web3Wallet',
+    'APP=K8sPortal',
+    'APP=H2OMonitor',
+    'DB_COLLATION=utf8mb4_unicode_ci',
+    'OLLAMA_MODEL=Qwen2.5-Coder-7B',
+    'SCREEN=1920x1080',
+    'TEST_USER=qaUser01',
+    'STRIPE_PRICE_ID=price_1NqXyZKiwi42Shop',
+    'BRANCH=JIRA1234-loginFlow2',
+    'DB_NAME=shop2go_dev',
+    'TARGET=ES2022Module',
+    'S3_BUCKET=shop-prod-7f3a',
+    'CACHE_KEY=node_modules-Linux-x64-9c1f2ab3',
+    'XCODE_SCHEME=Shop2goTests',
+    'JWT_SECRET=config/App2Go-x9.json',
+    'JWT_SECRET=jwtRS256.key',
+    'JWT_SECRET=keys/jwtRS256.key',
+    'JWT_SECRET=shop/dev/Db2Creds',
+    'SSH_KEY=id_ed25519_work2X',
+    'DB_PASSWORD=/run/secrets/Db2Creds',
+    'DB_PASSWORD=$DB_PASSWORD_2X',
+    'DB_PASSWORD=$dbPassword2Go',
+    'APP=MgmtSrvcCtrl',
+    'IMAGE=tools:xfsdmp12',
+    'CDN=d3xk9qz2vb7.cloudfront.net',
+    'MAIL=xk92bqz1@example.com',
+    'BRANCH=feature/Kx92bq1z',
+    'SHARDS=Kx92bq1z,Zt81mn3x',
+    'FOLDER=/Kx92bq1z',
+    'STRIPE_PRICE_ID=price_1NqXyZKx92bQ7',
+    'APP_PASSWORD=Shop2Go4U',
+    'APP_PASSWORD=Shop-2Go4u',
+    'APP_PASSWORD=shop-local1',
+    'APP_PASSWORD=myProject-myLocal',
+    'TOKEN_ROTATED=2026-12-25T10:20:30Z',
+    'JWT_SECRET=App2Go-xK92bq1.json',
+    'JWT_SECRET=./Kx92bq1z',
+    'JWT_SECRET=https://Kx92bq1z.example.com',
+    'APP_TOKEN=[SECRET#1]',
+    'APP_TOKEN=[contents suppressed]',
+    'DATABASE=postgres://shop2goDev:shop2goDev@localhost/orders',
+    'DATABASE=postgres://anna:shop2goDev@localhost/shop2goDev',
   ])('%s', (line) => {
     const value = line.slice(line.indexOf('=') + 1);
     const start = { kind: 'session.started', cwd: '/Users/anna/dev/Shop2Go4U' };
@@ -152,6 +288,44 @@ describe('a value is no secret of the rest of a session', () => {
     ])
       expect(thenSaid(`it says ${value} there`, ...before)).toBe(
         thenSaid(`it says ${value} there`, start),
+      );
+  });
+
+  it.each([
+    ['the user', 'POSTGRES_USER=shop2goDev\nPOSTGRES_PASSWORD=shop2goDev'],
+    ['the database', 'DATABASE=postgres://anna:shop2goDev@localhost/a\nDB_NAME=shop2goDev'],
+  ])('that is %s too', (_, file) => {
+    for (const before of [
+      [runs(`cat >> .env <<'EOF'\n${file}\nEOF`)],
+      [runs('cat .env'), printed(file)],
+    ])
+      expect(thenSaid('it runs in shop2goDev now', ...before)).toBe('it runs in shop2goDev now');
+  });
+
+  it('with the setting behind it', () => {
+    const line = `API_TOKEN=${VALUE} KEY=mango-2-long`;
+    expect(thenSaid(line, runs(`echo ${line} >> .env`))).toBe(
+      'API_TOKEN=[SECRET#1] KEY=mango-2-long',
+    );
+  });
+
+  it('when it is a commit that a command printed alone', () => {
+    const commit = '3f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a';
+    const before = [runs('git rev-parse HEAD | tee .env'), printed(`${commit}\n`)];
+    expect(thenSaid(`it is ${commit}`, ...before)).toBe(`it is ${commit}`);
+  });
+
+  it('with the name beside it', () => {
+    const before = runs(`perl -pi -e 's/DB_PASSWORD=x/API_TOKEN=${VALUE}/' .env`);
+    expect(thenSaid(`put x/API_TOKEN=${VALUE} there`, before)).toMatch(
+      /^put x\/API_TOKEN=\[SECRET#\d+\] there$/,
+    );
+  });
+
+  it('that a rule finds in an address, where it is the name of the project', () => {
+    for (const address of ['shop2goDev:shop2goDev@db/a', 'anna:shop2goDev@db/shop2goDev'])
+      expect(thenSaid('it runs in shop2goDev now', runs(`psql postgres://${address}`))).toBe(
+        'it runs in shop2goDev now',
       );
   });
 
@@ -190,6 +364,10 @@ describe('a known value', () => {
     '\\nX\\n',
     'tool -pX',
     '\u001b[32mX\u001b[0m',
+    'a%21X%0Ab',
+    '{"a":"x\\u0026k=X\\u0026","b":"\\u003cX\\u003e"}',
+    '{"a":"{\\"b\\":\\"\\\\nX\\\\n\\"}"}',
+    '&lt;X&gt;',
   ])('is hidden in %j', (text) => {
     const out = hidden(text.replaceAll('X', VALUE));
     expect(out).toBe(text.replaceAll('X', '[SECRET#1]'));
@@ -203,18 +381,50 @@ describe('a known value', () => {
     },
   );
 
-  it('is hidden in the forms of JSON and of an address, under one number', () => {
-    const signs = 'a "Wq8821k" & \\ more';
+  it.each<[string, (value: string) => string]>([
+    ['JSON', JSON.stringify],
+    ['JSON in JSON', (value) => JSON.stringify(JSON.stringify(value))],
+    ['JSON of Go', (value) => JSON.stringify(value).replaceAll('&', '\\u0026')],
+    ['JSON of PHP', (value) => JSON.stringify(value).replaceAll('/', '\\/')],
+    ['an address', encodeURIComponent],
+    [
+      'an address with small letters',
+      (v) => encodeURIComponent(v).replace(/%../g, (s) => s.toLowerCase()),
+    ],
+    ['an address with every sign', (v) => encodeURIComponent(v).replaceAll('!', '%21')],
+    ['an address in JSON', (value) => JSON.stringify(`/a?b=${encodeURIComponent(value)}&c`)],
+    ['HTML', (value) => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;')],
+  ])('is hidden as it is written in %s, under one number', (_, written) => {
+    const signs = 'é "Wq88/21k" & \\ more!';
     const all = new KnownValues();
     all.learn(signs);
-    const text = `${signs}|${JSON.stringify(signs)}|${encodeURIComponent(signs)}`;
-    expect(createRedactor(0, all).redact(text).text).toBe('[SECRET#1]|"[SECRET#1]"|[SECRET#1]');
+    const text = `it is ${signs} or ${written(signs)} there`;
+    const bare = written('mango').replace('mango', '[SECRET#1]');
+    expect(createRedactor(0, all).redact(text).text).toBe(`it is [SECRET#1] or ${bare} there`);
+  });
+
+  it('leaves a record that can be read when it stands in one', () => {
+    const all = new KnownValues();
+    all.learn('a\\"Wq8821k"\\');
+    const record = JSON.stringify({ a: JSON.stringify({ b: '\\a\\"Wq8821k"\\\\' }) });
+    const { text } = createRedactor(0, all).redact(record);
+    expect(JSON.parse(JSON.parse(text).a)).toEqual({ b: '\\[SECRET#1]\\' });
   });
 
   it('is hidden with the blanks in it', () => {
     const words = 'mango horse Wq8821k';
     const before = runs(`echo "API_KEY=${words}" >> .env`);
     expect(thenSaid(`it is ${words}!`, before)).toBe('it is [SECRET#1]!');
+  });
+
+  it('is hidden as a whole when a shorter one begins like it', () => {
+    const values = ['mango-Wq8821k', 'mango-Wq8821k.heron9X', 'mango-Wq8821k.heron9X!raven'];
+    for (const some of [values, values.toReversed()]) {
+      const both = new KnownValues();
+      for (const value of some) both.learn(value);
+      const { text } = createRedactor(0, both).redact(values.join(' '));
+      expect(text).toBe('[SECRET#1] [SECRET#2] [SECRET#3]');
+    }
   });
 
   it('is found wherever it begins, short or long', () => {
@@ -246,10 +456,87 @@ describe('a known value', () => {
     expect(many.isWhole).toBe(false);
   });
 
-  it('is taught by nobody who works with a copy', () => {
+  it('is taught by nobody who works with a copy, which knows all that the session knows', () => {
     const own = new KnownValues();
-    createRedactor(0, own.copy()).redact(`password="${VALUE}"`);
-    expect(own.placesIn(VALUE)).toEqual([]);
+    own.folder = '/dev/Shop2Go4U';
+    own.isWhole = true;
+    createRedactor(6, own).redact(`TOKEN=${VALUE}`);
+    const copy = own.copy();
+    const redactor = createRedactor(0, copy);
+    expect(copy.isWhole).toBe(true);
+    expect(redactor.redact(`${VALUE}, TOKEN=heron-Zt5530p, TOKEN=Shop2Go4U`).text).toBe(
+      '[SECRET#7], TOKEN=[SECRET#8], TOKEN=[SECRET#9]',
+    );
+    expect(redactor.redact('Shop2Go4U').text).toBe('Shop2Go4U');
+    expect(createRedactor(0, own).redact('heron-Zt5530p TOKEN=other-Zt5531p').text).toBe(
+      'heron-Zt5530p TOKEN=[SECRET#8]',
+    );
+  });
+
+  it('does not keep the text in memory that it was found in', () => {
+    setFlagsFromString('--expose-gc');
+    const collect = runInNewContext('gc') as () => void;
+    const used = () => {
+      collect();
+      return process.memoryUsage().heapUsed / 1e6;
+    };
+    const many = new KnownValues();
+    const before = used();
+    for (let n = 0; n < 50; n++)
+      many.learnFrom(`${'# a comment of the file\n'.repeat(40_000)}A${n}_TOKEN=mango-Wq${n}xK8812`);
+    expect(many.size).toBe(50);
+    expect(used() - before).toBeLessThan(20);
+  });
+});
+
+describe('the number of a placeholder', () => {
+  const FILE = `out/${VALUE}/a.ts`;
+
+  it('stays when the session is loaded again, and a new secret gets another one', () => {
+    const known = new KnownValues();
+    const first = createRedactor(0, known);
+    first.redact('TOKEN=heron-Zt5530p');
+    first.redact(`TOKEN=${VALUE}`);
+    const again = createRedactor(2, known);
+    expect(again.redactName(FILE)).toBe('out/[SECRET#2]/a.ts');
+    expect(again.redact('TOKEN=raven-Kx7741m').text).toBe('TOKEN=[SECRET#3]');
+  });
+
+  it('is taken from what was stored, when the same text is read again after a restart', () => {
+    const redactor = createRedactor(5, new KnownValues());
+    const fresh = redactor.redact(`TOKEN=${VALUE} TOKEN=heron-Zt5530p`).text;
+    expect(fresh).toBe('TOKEN=[SECRET#6] TOKEN=[SECRET#7]');
+    expect(redactor.numberAs(fresh, () => undefined)).toBe(false);
+    for (const other of ['TOKEN=[SECRET#1] TOKEN=[AWS_KEY#2]', `[SECRET#3] ${fresh}`])
+      expect(redactor.numberAs(fresh, () => other)).toBe(false);
+    expect(redactor.redactName(FILE)).toBe('out/[SECRET#6]/a.ts');
+    expect(redactor.numberAs(fresh, () => 'TOKEN=[SECRET#2] TOKEN=[SECRET#1]')).toBe(true);
+    expect(redactor.redactName(FILE)).toBe('out/[SECRET#2]/a.ts');
+    expect(redactor.redact('heron-Zt5530p TOKEN=raven-Kx7741m').text).toBe(
+      '[SECRET#1] TOKEN=[SECRET#8]',
+    );
+    // An older version can have given it two. The first one stays.
+    const more = redactor.redact(`${VALUE} TOKEN=robin-Jd6402p`).text;
+    expect(more).toBe('[SECRET#2] TOKEN=[SECRET#9]');
+    expect(redactor.numberAs(more, () => '[SECRET#4] TOKEN=[SECRET#5]')).toBe(true);
+    expect(redactor.redact(`${VALUE} robin-Jd6402p`).text).toBe('[SECRET#2] [SECRET#5]');
+  });
+
+  it('is looked up only for numbers that nobody remembered', () => {
+    const redactor = createRedactor(5, new KnownValues());
+    const stored = () => expect.fail('nothing to look up');
+    expect(redactor.numberAs('nothing here [SECRET#3]', stored)).toBe(false);
+    redactor.redact(`TOKEN=${VALUE}`);
+    expect(redactor.numberAs('nothing here [SECRET#3]', stored)).toBe(false);
+  });
+
+  it('is remembered for some thousand secrets', () => {
+    const known = new KnownValues();
+    const redactor = createRedactor(0, known);
+    const lines = Array.from({ length: 10_100 }, (_, n) => `TOKEN=mango-Wq${n}xK88`);
+    redactor.redactLines(lines);
+    expect(known.numbers.size).toBe(10_000);
+    expect(redactor.redact(lines.at(-1) ?? '').text).toBe('TOKEN=[SECRET#10100]');
   });
 });
 
@@ -289,10 +576,54 @@ describe('the time that known values take', () => {
     expect(seconds(reads(4000))).toBeLessThan(12 * seconds(reads(1000)) + 0.02);
   });
 
-  it.each(['A=', '"', '\\"A=\\"', '://a:', 'a9W:', 'A:-', 'A1=mango-Wq8821k\n'])(
+  it('does not grow with the values that were known before', () => {
+    const reads = (count: number) => {
+      const known = new KnownValues();
+      for (let n = 0; n < count; n++) known.learn(`${(n * 7919).toString(36)}-mango-Wq${n}xK`);
+      return () =>
+        known.placesIn('npm run build && src/cart/total.ts(12,4): 3 passed '.repeat(200_000));
+    };
+    expect(seconds(reads(40_000))).toBeLessThan(3 * seconds(reads(300)) + 0.02);
+  });
+
+  it('does not grow with the length of the values, where each of them could begin', () => {
+    const reads = (length: number) => {
+      const known = new KnownValues();
+      for (let n = 0; n < 300; n++) known.learn(`${'-'.repeat(length)}aW9x${n}`);
+      return () => known.placesIn('-'.repeat(5000));
+    };
+    expect(seconds(reads(900))).toBeLessThan(4 * seconds(reads(90)) + 0.05);
+  });
+
+  it('grows no faster where a secret holds a long run of signs', () => {
+    const reads = (length: number) => {
+      const text = `password="a9W${'.'.repeat(length)}x"`;
+      return () => createRedactor(0, new KnownValues()).redact(text);
+    };
+    expect(seconds(reads(200_000))).toBeLessThan(12 * seconds(reads(50_000)) + 0.05);
+  });
+
+  it('counts for the command that is read just then', () => {
+    const long = '-'.repeat(5000);
+    const reads = () => {
+      for (let n = 0; n < 1000; n++) full.placesIn(long);
+    };
+    expect(() => withinSteps(0, reads)).toThrow('too long');
+  });
+
+  it('is bounded for one text, of which what stands behind is not known then', () => {
+    const long = `"${'://a:b@'.repeat(20_000)}"`;
+    const known = new KnownValues();
+    known.learnFrom(`A_TOKEN=${VALUE}\nB_TOKEN=${long}\nC_TOKEN=heron-Zt5530p`);
+    expect(known.placesIn(VALUE)).toHaveLength(1);
+    expect(known.placesIn('heron-Zt5530p')).toEqual([]);
+  });
+
+  it.each(['A=', '"', "'", '\\n', ')', '\\"A=\\"', '://a:', 'a9W:', 'A:-', 'A1=mango-Wq8821k\n'])(
     'is held for a file that was made to take long: %j',
     (part) => {
-      const text = (length: number) => part.repeat(Math.ceil(length / part.length));
+      // With a sign at both ends, so that no run of the part reaches one.
+      const text = (length: number) => `x${part.repeat(Math.ceil(length / part.length))}x`;
       const [one, four] = [text(20_000), text(80_000)];
       const short = seconds(() => new KnownValues().learnFrom(one));
       expect(seconds(() => new KnownValues().learnFrom(four))).toBeLessThan(12 * short + 0.02);

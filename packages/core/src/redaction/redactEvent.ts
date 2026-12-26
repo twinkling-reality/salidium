@@ -93,11 +93,10 @@ const MAY_BE_TOO_MUCH = 1000;
  * A command as it is stored. What it did and what it printed is judged by this text, also later, so
  * a secret in it must not take the next command with it.
  */
-function storedCommand(whole: string, redactor: Redactor): StoredCommand {
-  const stored = readCommand(whole, redactor);
-  // What goes into the file can stand a second time in the same command.
-  const isNew = stored.writes && redactor.known?.learnWritten(whole);
-  return isNew ? readCommand(whole, redactor) : stored;
+function storedCommand(whole: string, redactor: Redactor): Omit<StoredCommand, 'writes'> {
+  const { writes, ...stored } = readCommand(whole, redactor);
+  if (writes) redactor.known?.learnWritten(whole);
+  return stored;
 }
 
 interface StoredCommand {
@@ -202,8 +201,19 @@ export function redactEvent(
   redactor: Redactor,
   context: RedactionContext = {},
 ): { event: CanonicalEvent; findings: number } {
+  const before = redactor.known?.learned;
+  const redacted = redactParts(event, redactor, context);
+  // One part of an event can show openly what a later one says is a secret, as the title of a
+  // command, or its first lines when a last one writes the file.
+  return redactor.known?.learned === before ? redacted : redactParts(event, redactor, context);
+}
+
+function redactParts(
+  event: CanonicalEvent,
+  redactor: Redactor,
+  context: RedactionContext,
+): { event: CanonicalEvent; findings: number } {
   let findings = 0;
-  const { known } = redactor;
   const redact: Redactor['redact'] = (s) => {
     const out = redactor.redact(s);
     findings += out.findings.length;
@@ -220,7 +230,7 @@ export function redactEvent(
   const withoutHunks = (list: FileChange[]) => list.map((c) => ({ ...c, hunks: undefined }));
   /** The mark for a text that is not stored. What it holds of values is known from here on. */
   const withheldText = (text: string): string => {
-    known?.learnFrom(text);
+    redactor.learnFrom(text);
     return SUPPRESSED;
   };
   const named = (change: FileChange): FileChange => ({
@@ -251,7 +261,7 @@ export function redactEvent(
   const printed = (...given: Parameters<typeof readPrinted>): string => {
     const [command = '', dump, output] = given;
     // Of a command that nobody knows, the output is only withheld to be sure.
-    if (dump && command) known?.learnFrom(output);
+    if (dump && command) redactor.learnFrom(output, command);
     try {
       return withinSteps(command.length + output.length, () => readPrinted(...given));
     } catch {
@@ -272,7 +282,9 @@ export function redactEvent(
     const original = context.originalForCall?.(callId) ?? command;
     const unwritten = (text: string) =>
       withoutWrittenValues(original, withoutQuotedLines(command, text), redact);
-    const left = dump ? undefined : unwritten(withoutTeedValues(command, output));
+    const untaught = withoutTeedValues(command, output);
+    if (untaught !== output) redactor.learnFrom(output, command);
+    const left = dump ? undefined : unwritten(untaught);
     const text = left === undefined ? undefined : r(left);
     if (text === output) return output;
     const input = context.inputForCall?.(callId);
@@ -289,7 +301,8 @@ export function redactEvent(
     case 'turn.started': {
       const kept = withoutProgramValues(event.prompt, context.typedBefore, redact);
       // The tags stand around a command that a person typed, and around what it printed.
-      if (kept !== event.prompt) known?.learnFrom(event.prompt.replace(/<\/?bash-[a-z]+>/g, '\n'));
+      if (kept !== event.prompt)
+        redactor.learnFrom(event.prompt.replace(/<\/?bash-[a-z]+>/g, '\n'));
       const prompt = r(kept);
       return { event: { ...event, prompt }, findings };
     }
@@ -495,7 +508,7 @@ export function redactEvent(
       };
     case 'session.started':
     case 'session.updated':
-      if (known && event.cwd) known.folder = event.cwd;
+      if (redactor.known && event.cwd) redactor.known.folder = event.cwd;
       return { event: { ...event, title: opt(event.title) }, findings };
     case 'compaction':
       return { event: { ...event, summaryExcerpt: opt(event.summaryExcerpt) }, findings };
