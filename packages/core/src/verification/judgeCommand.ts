@@ -920,6 +920,9 @@ interface Listed {
   isAsBefore: (path: string) => boolean;
 }
 
+/** How an interpreter says it, and the other programs that write a file and end without a sign. */
+const A_SCRIPT_BROKE =
+  /^(?:Traceback \(|(?:Syntax|Indentation|Tab)Error: |Node\.js v\d|Can't open |-e:\d|(?:error|fatal|curl|wget|patch|dd|install|truncate|g?awk): )|<(?:stdin|string)>|^\[(?:eval|stdin)\]| at \S+ line \d+[.,]|\bhunks? failed/i;
 /** With more of them nobody made a trial. */
 const MAX_TOUCHES = 500;
 const ANY_FILE = '';
@@ -1004,9 +1007,9 @@ function phasesOf({ plan, conclusion, ending }: Known): { phases: Wrote[][]; gro
   if (isTooMuch || touches.some(({ aside }) => !aside)) return { phases: [], groups: [] };
   const restless = touches.map(({ path = ANY_FILE }) => path);
   let isWell: boolean | undefined;
-  /** No program says that it broke. */
+  /** No script says that it broke. */
   const wentWell = () => {
-    isWell ??= ending.complete && !saysItBroke(ending.lines.join('\n'));
+    isWell ??= ending.complete && !ending.lines.some((line) => A_SCRIPT_BROKE.test(line));
     return isWell;
   };
 
@@ -1030,7 +1033,7 @@ function phasesOf({ plan, conclusion, ending }: Known): { phases: Wrote[][]; gro
   };
   const nobodyKnows = { before: '', sign: '', hasRun: true };
 
-  for (const { check = -1, work = -1, loose } of moments) {
+  for (const { check = -1, work = -1, loose, mute } of moments) {
     if (check >= 0) {
       if (groups.length < phases.length) groups.push([]);
       if (!loose) groups.at(-1)?.push(check);
@@ -1050,7 +1053,8 @@ function phasesOf({ plan, conclusion, ending }: Known): { phases: Wrote[][]; gro
       const isSure = pass && !fail && !skip;
       const sign = from !== undefined && isSure ? signOf(from) : fresh();
       signs.set(path.toLowerCase(), { path, sign });
-      if (!aside) write({ path, before, sign, hasRun: isSure || (pass && !skip && wentWell()) });
+      if (!aside)
+        write({ path, before, sign, hasRun: isSure || (pass && !skip && !mute && wentWell()) });
     }
   }
   return { phases, groups };

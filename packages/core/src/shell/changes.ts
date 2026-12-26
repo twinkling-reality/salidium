@@ -639,7 +639,8 @@ export class Changes {
     const isTold = this.files.length + this.unread.length > 0;
     const isAll = scriptOnlyReads(`${name} - <<\n${text}`);
     if (!isTold && !isAll) this.note(name, true);
-    else if (!isAll) this.touches.push({});
+    // It may start another program, or give up before it writes.
+    else if (!isAll || /\bexit\b|\bquit\b/.test(text)) this.touches.push({});
     return true;
   }
 }

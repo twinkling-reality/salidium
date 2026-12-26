@@ -172,6 +172,8 @@ export interface Moment {
   work?: number;
   /** When it happens, or how often, is not known: in a loop, in the background, in a pipe. */
   loose?: true;
+  /** What it complains of does not come into the record. */
+  mute?: true;
 }
 
 /** Where the record left out the middle of a long command. */
@@ -1016,7 +1018,11 @@ class Planner {
     });
     const work = this.works.length - 1;
     // All of a block prints into its file while it runs.
-    this.moments.push({ work, ...(plan.is === 'step' ? this.isLoose() : { loose: true }) });
+    this.moments.push({
+      work,
+      ...(plan.is === 'step' ? this.isLoose() : { loose: true }),
+      ...(this.around.errors.shown === 'all' ? {} : { mute: true }),
+    });
     // What the only step of a block changes is a work of its own.
     if (plan.work !== undefined) return { is: 'list', items: [{ plan, joint: '' }], work };
     plan.work = work;

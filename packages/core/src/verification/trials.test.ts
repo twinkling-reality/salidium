@@ -256,6 +256,34 @@ describe('a file that was copied away and back', () => {
     expect(marked).toEqual([]);
   });
 
+  /** Nothing in the end of a script tells how it went, so only the lines of the record do. */
+  it.each([
+    [`python3 -c "open('src/a.js','w').write('')"`, 'NameError: name x is not defined'],
+    [`python3 - <<'E'\nopen('src/a.js','w').write('')\nE`, '  File "<stdin>", line 1'],
+    [`node -e "fs.writeFileSync('src/a.js','')"`, '[eval]:1'],
+    ["perl -pi -e 's/a/b/' src/a.js", "Can't open src/a.js: No such file or directory."],
+    ["perl -pi -e 's/a/b' src/a.js", 'Substitution replacement not terminated at -e line 1.'],
+  ])('knows whether the script ran that changes the file: %s', (script, line) => {
+    const marks = (output: string, change = script) =>
+      trialsOf(`cp src/a.js /tmp/a; ${change}\nnpm test; cp /tmp/a src/a.js`, { output });
+    const failed = `AssertionError: 1 is not 2\n${FAILED}`;
+    expect(marks(failed)).toEqual(['npm test: src/a.js']);
+    const said = line.startsWith('NameError')
+      ? `Traceback (most recent call last):\n${line}`
+      : line;
+    expect(marks(`${said}\n${failed}`)).toEqual(['npm test: no trial']);
+    // Here it can have said so where nobody sees it.
+    const quiet = script.replace(/$/m, ' 2>/dev/null');
+    expect(marks(failed, quiet)).toEqual(['npm test: no trial']);
+  });
+
+  it('is no trial where the script may have given up without a change', () => {
+    const script = `python3 -c "s=open('src/a.js').read(); 'x' in s or sys.exit('x is not there'); open('src/a.js','w').write('')"`;
+    expect(trialsOf(`cp src/a.js /tmp/a; ${script}; npm test; cp /tmp/a src/a.js`)).toEqual([
+      'npm test: no trial',
+    ]);
+  });
+
   it('is no trial where another run may be the one that failed', () => {
     const command = `cp src/a.js /tmp/a; ${BREAK}; npm run lint; a=$?; cp /tmp/a src/a.js; npx tsc --noEmit; b=$?; [ $a -eq 0 ] && [ $b -eq 0 ]`;
     const failed = { output: '', exit: { observation: 'explicit', code: 1 } } as const;
