@@ -34,6 +34,7 @@ import {
   hasFailures,
   holdsItsEnd,
   mayFailBeside,
+  SAYS_ONCE,
   saysItBroke,
   showsEnd,
 } from './whoPrinted.ts';
@@ -573,6 +574,10 @@ function readPiece(
   const [only = 0] = group;
   if (can[only]?.untilPassed && group.length === 1)
     summaries = lastOf(summaries, checks[only], can[only]);
+  // It prints one, at its end. Those above were printed by a test of it that runs the runner.
+  const isOneRun =
+    group.length === 1 && !checks[only]?.again && isDirect(checks[only] as PlannedCheck);
+  if (isOneRun && !others && SAYS_ONCE.test(runner)) summaries = summaries.slice(-1);
   /**
    * Whether nothing is missing of what these checks printed. What stands last in the output does so
    * below a cut as well, but a script may have printed more than its last result.

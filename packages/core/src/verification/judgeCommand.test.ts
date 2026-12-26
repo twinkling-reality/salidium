@@ -1966,6 +1966,26 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ],
   ],
   [
+    'B2: a run ends with its own result, and a test of it may have printed another one above',
+    ['npx vitest run', 0, { output: vitest(11, 1) + vitest(3) }, 'vitest run: pass 3/0'],
+    [
+      'npx vitest run; git status --short',
+      0,
+      { output: vitest(11, 1) + vitest(3) },
+      'vitest run: pass 3/0',
+    ],
+    ['npx vitest run', 1, { output: vitest(11) + vitest(3, 1) }, 'vitest run: fail 3/1'],
+    ['node --test', 0, { output: lines(node(1, 1), node(2)) }, 'node --test: pass 2/0'],
+    // In a loop each round has one, and a script may start its runner twice.
+    [
+      'for i in 1 2; do npx vitest run; done',
+      0,
+      { output: vitest(11, 1) + vitest(3) },
+      'vitest run: fail 14/1 in 2 runs',
+    ],
+    ['npm test', 1, { output: vitest(11, 1) + vitest(3) }, 'npm test: fail 14/1 in 2 runs'],
+  ],
+  [
     'no end was seen',
     ['npx vitest run', undefined, { running: true }, 'vitest run: unknown (still-running)'],
     ['npx vitest run', undefined, { background: true }, 'vitest run: unknown (background)'],

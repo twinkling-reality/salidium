@@ -362,6 +362,9 @@ const ENDINGS: Readonly<Record<string, Ending>> = {
 /** They end every run that began with a result. */
 export const ALWAYS_SAYS =
   /^(?:vitest|jest|pytest|unittest|playwright|node-test|cargo|go|mocha|rspec|phpunit|xcodebuild|dotnet|mix|swift|maven)$/;
+/** Of these a run ends with one result, however many packages or files it looks at. */
+export const SAYS_ONCE =
+  /^(?:vitest|jest|pytest|unittest|playwright|node-test|mocha|rspec|phpunit)$/;
 /** They say it on the stream for complaints, so `> /dev/null` does not hide it. */
 export const SAYS_BESIDE = /^(?:jest|unittest)$/;
 
