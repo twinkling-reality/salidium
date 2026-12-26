@@ -492,6 +492,13 @@ describe('changed files', () => {
     warned.mockRestore();
   });
 
+  it('outside of the project that are not named are counted, also those that perhaps changed', async () => {
+    const outside = { files: 3, scratch: 0, perhaps: 4, paths: ['/tmp/a.log', '/tmp/b.log'] };
+    const { page } = numbers;
+    const shown = await open({ ...numbers, page: { ...page, files: { ...page.files, outside } } });
+    expect(shown.text()).toContain(say.andMore(5, 'file'));
+  });
+
   it('that hold credentials show no line and no mark of what was hidden', async () => {
     const shown = await open(withheld);
     const row = shown.place(placeOf.file('.env'));

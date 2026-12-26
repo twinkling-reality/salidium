@@ -220,7 +220,7 @@ function Outside({ page, outside }: { page: SessionPage; outside: Files['outside
           </code>
         </p>
       ))}
-      <Absent n={outside.files - outside.paths.length} what="file" />
+      <Absent n={outside.files + (outside.perhaps ?? 0) - outside.paths.length} what="file" />
     </Fold>
   );
 }
