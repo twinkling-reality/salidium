@@ -718,4 +718,24 @@ describe('what a command wrote into a sensitive file goes from its own output', 
     expect(sameEnds(before, after)).toBe(true);
     expect(after[0]).toMatchObject({ outcome: 'pass', counts: undefined });
   });
+
+  // What the `sed` of a Mac printed for these, which cuts the script behind some twenty letters.
+  it.each([
+    [
+      "sed -i '' 's/^PIN=.*/PIN=mango-Zx7qwerty/route/' .env",
+      `sed: 1: "s/^PIN=.*/PIN=mango-Zx7 ...": bad flag in substitute command: 'r'`,
+    ],
+    [
+      "sed -i '' 's/^PIN=.*/PIN=ma/n/' .env",
+      `sed: 1: "s/^PIN=.*/PIN=ma/n/\n": bad flag in substitute command: 'n'`,
+    ],
+  ])('nor is it in what `sed` repeats of a script that it cannot read: %s', (command, output) => {
+    const { result } = stored(command, ended(output, 1));
+    const text = JSON.stringify(result);
+    expect(text).not.toMatch(/mango|PIN/);
+    expect(text).toMatch(/bad flag in substitute command/);
+    // A project keeps what `sed` says of its own files.
+    const own = command.replace('.env', 'a.txt');
+    expect(JSON.stringify(stored(own, ended(output, 1)).result)).toContain('PIN=ma');
+  });
 });

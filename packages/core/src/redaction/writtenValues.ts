@@ -336,6 +336,15 @@ interface Place {
   to: number;
 }
 
+/** The start of its script that the `sed` of a Mac repeats when it cannot read it, cut anywhere. */
+const REPEATED_SCRIPT = /^sed: \d+: "([\s\S]{1,40}?)"(?=: )/gm;
+
+const placesOfScripts = (text: string): Place[] =>
+  [...text.matchAll(REPEATED_SCRIPT)].map(({ 0: whole, 1: script = '', index }) => {
+    const to = index + whole.length - 1;
+    return { from: to - script.length, to };
+  });
+
 /** Where the phrases stand in a text. Read once, however many there are. */
 function placesOfPhrases(text: string, phrases: ReadonlySet<string>): Place[] {
   if (phrases.size === 0) return [];
@@ -393,7 +402,11 @@ export function withoutWrittenValues(
   }
   const { text, findings } = redact(output);
   if (!written) return text;
-  const places = [...placesOfPhrases(output, written.phrases), ...placesOfWords(output, written)];
+  const places = [
+    ...placesOfPhrases(output, written.phrases),
+    ...placesOfWords(output, written),
+    ...placesOfScripts(output),
+  ];
   const all = [
     ...places.map((place) => ({ ...place, mark: SUPPRESSED })),
     ...findings.map(({ from, to, start, end }) => ({ from, to, mark: text.slice(start, end) })),
