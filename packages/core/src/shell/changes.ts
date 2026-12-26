@@ -54,8 +54,10 @@ export interface Touch {
   compared?: true;
   /** Nothing stands there any more. */
   gone?: true;
-  /** By the words it holds another text than before. That they found nothing to change is in none. */
+  /** By the words it holds another text than before. */
   other?: true;
+  /** With `other`: only if it found what it looks for, and it says nothing where it did not. */
+  searched?: true;
   /** What arrives may be a folder, where no file stands in its way. */
   mayBeFolder?: true;
   /** All that lies below it as well. */
@@ -191,7 +193,8 @@ export class Changes {
     const before = this.scripts;
     for (const output of node.outputs) {
       const isOther = !output.isForErrors && started !== undefined && this.prints(started, body);
-      this.noting(isOther ? { other: true } : {}, () =>
+      const isSearch = isOther && /^g?sed$/.test(nameIn(started.program));
+      this.noting(isSearch ? SEARCHED : isOther ? { other: true } : {}, () =>
         this.change([output], 'update', 'a redirection'),
       );
     }
@@ -495,7 +498,7 @@ export class Changes {
         const isGiven = has(/^-[a-zA-Z]*[ef]$|^--(?:expression|file)/);
         const by = this.textOfSed(own);
         this.changeInPlace(own, isGiven ? files : files.slice(1), 'sed -i', {
-          ...(this.textsOfSed(own).some(changesText) ? { other: true } : {}),
+          ...(this.textsOfSed(own).some(changesText) ? SEARCHED : {}),
           ...(by ? { by } : {}),
         });
         return true;
@@ -511,7 +514,7 @@ export class Changes {
           this.touches.push({});
         const isOther = text !== undefined && changesText(text);
         if (name === 'perl') this.complains = saidBy(name, '-e');
-        const how = isOther ? { other: true as const } : {};
+        const how = isOther ? SEARCHED : {};
         this.changeInPlace(args, isGiven ? files : files.slice(1), `${name} -i`, how);
         return true;
       }
@@ -797,7 +800,9 @@ export class Changes {
     const [file] = lastTold(args) < 0 ? names : [];
     this.complains = saidBy(name, file ? plain(file.text) : lastTold(args) < 0 ? '-' : '-e');
     const code = codeOf(text, language);
-    this.noting(CHANGES_TEXT.test(code) ? { other: true } : {}, () => {
+    const how =
+      SEARCHES.test(code) && !/\bassert\b/.test(code) ? SEARCHED : { other: true as const };
+    this.noting(CHANGES_TEXT.test(code) ? how : {}, () => {
       for (const path of paths) this.put(path, 'update', what);
     });
     if (unknown) {
@@ -833,6 +838,9 @@ const MAY_NOT_WRITE =
 /** It makes another text of what it read, or writes one that stands in it. What it only copies does not. */
 const CHANGES_TEXT =
   /\breplace\w*\(|\bsubn?\(|\+|\]\s*=(?!=)|\bwrite(?:_text|_bytes|lines)?\(\s*''|\bwriteFile\w*\([^,()]*,\s*''/;
+
+const SEARCHES = /\breplace\w*\(|\bsubn?\(/;
+const SEARCHED = { other: true, searched: true } as const;
 
 /**
  * What stands in the output where an interpreter complains of a text that it was given. `from`: `-e`

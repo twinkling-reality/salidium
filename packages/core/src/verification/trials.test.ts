@@ -842,6 +842,35 @@ describe('a file that sed changed and turned round', () => {
   });
 });
 
+describe('a change that looked for what it replaces', () => {
+  const around = (change: string) => `cp src/a.js /tmp/a; ${change}; npm test; cp /tmp/a src/a.js`;
+  const isUnsure = (command: string, record?: Recorded) =>
+    judgeCommand(activityOf(command, record), SHOP).runs.map(({ trial }) => trial?.unsure);
+
+  it.each([
+    BREAK,
+    'sed s/a/b/ /tmp/a > src/a.js',
+    'perl -pi -e s/a/b/ src/a.js',
+    `python3 -c "p='src/a.js'; s=open(p).read(); open(p,'w').write(s.replace('a','b'))"`,
+    `${BREAK}; perl -pi -e s/a/b/ src/a.js`,
+  ])('may have found nothing: %s', (change) => {
+    expect(trialsOf(around(change))).toEqual(['npm test: src/a.js']);
+    expect(isUnsure(around(change))).toEqual([true]);
+  });
+
+  it.each([
+    'echo 1 > src/a.js',
+    'echo 1 >> src/a.js',
+    'mv src/a.js /tmp/b',
+    `python3 -c "p='src/a.js'; s=open(p).read(); open(p,'w').write(s + 'x')"`,
+    `python3 -c "p='src/a.js'; s=open(p).read(); assert 'a' in s; open(p,'w').write(s.replace('a','b'))"`,
+    `echo 1 > src/a.js; ${BREAK}`,
+  ])('is none where the file surely held something else: %s', (change) => {
+    expect(trialsOf(around(change))).toEqual(['npm test: src/a.js']);
+    expect(isUnsure(around(change))).toEqual([undefined]);
+  });
+});
+
 describe('a command that is very long', () => {
   it('is gone through no further than a trial would need', () => {
     const trial = `cp src/a.js /tmp/a; ${BREAK}; npm test; cp /tmp/a src/a.js`;

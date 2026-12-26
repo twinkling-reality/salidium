@@ -121,9 +121,10 @@ export interface CheckedRun {
   behind?: string[];
   /**
    * The file that was changed for this run only and put back after it. `was` and `now` are the words
-   * of that change, where the record shows that it was made.
+   * of that change, where the record shows that it was made. `unsure`: the change looked for what it
+   * replaces, and nothing shows that it found it. Then the run saw the file as it is.
    */
-  trial?: { file: string; was?: string; now?: string };
+  trial?: { file: string; was?: string; now?: string; unsure?: true };
 }
 
 export interface JudgedCommand {
@@ -924,6 +925,8 @@ interface Wrote {
   of?: number;
   /** All that `sed` did to it, where that surely ran. */
   by?: string;
+  /** It may have found nothing to change. */
+  searched?: true;
 }
 
 /** What the record lists of the files that a command changed. */
@@ -1015,18 +1018,22 @@ function noteTrials(rows: readonly CheckedRun[], known: Known, listed: Listed): 
     if (!words) continue;
     signs.merge(one.sign, begin.sign);
     // Alone a word may look like a secret that was none in its line.
-    if (Object.values(words).every((word) => createRedactor().redact(word).text === word))
-      turned.set(path, words);
+    const isShown = Object.values(words).every(
+      (word) => createRedactor().redact(word).text === word,
+    );
+    turned.set(path, isShown ? words : {});
   }
-  const files = new Map<PlannedCheck | undefined, string>();
+  const files = new Map<PlannedCheck | undefined, Pick<Trial, 'file' | 'unsure'>>();
   for (const run of checked) {
     const file = run.beside ? undefined : changedFor(run, story, last);
     if (file !== undefined) files.set(known.plan.checks[run.check], file);
   }
   for (const row of rows) {
-    const [file = ''] = row.checks.map((check) => files.get(check));
-    if (file && row.checks.every((check) => files.get(check) === file))
-      row.trial = { file, ...turned.get(file) };
+    const [one, ...others] = row.checks.map((check) => files.get(check));
+    if (!one || others.some((other) => other?.file !== one.file)) continue;
+    const isUnsure = [one, ...others].some((other) => other?.unsure);
+    const words = turned.get(one.file);
+    row.trial = { file: one.file, ...(words ?? (isUnsure ? { unsure: true } : {})) };
   }
 }
 
@@ -1084,7 +1091,7 @@ function changedFor(
   { check, at }: Story['checked'][number],
   { wrote, checked, signs }: Story,
   last: ReadonlyMap<string, Wrote>,
-): string | undefined {
+): Pick<Trial, 'file' | 'unsure'> | undefined {
   /** The files that are again what they were before their change, which is this step. */
   const changed = new Map<string, number>();
   for (const [path, { sign: end }] of last) {
@@ -1105,8 +1112,9 @@ function changedFor(
     const isTwice = checked.some((other) => other.at > from && other.at <= now);
     return !isTwice && signs.isAlone(wrote[now]?.sign ?? '');
   };
-  const [file] = [...changed].sort(([, a], [, b]) => a - b).find(isAnother) ?? [];
+  const [file, begin = 0] = [...changed].sort(([, a], [, b]) => a - b).find(isAnother) ?? [];
   if (file === undefined) return undefined;
+  const isUnsure = wrote.slice(begin, at).every((one) => one.path !== file || one.searched);
 
   /** The first step of the trial: the one that made the copy, or that changed the file. */
   let start = at;
@@ -1131,7 +1139,7 @@ function changedFor(
     else if (isBack(one)) away.delete(path);
     else return undefined;
   }
-  return file;
+  return { file, ...(isUnsure ? { unsure: true } : {}) };
 
   function isAsAt(path: string, was: string): boolean {
     const now = wrote.findLast((one, i) => i < at && one.path === path);
@@ -1244,6 +1252,7 @@ function storyOf({ plan, conclusion, ending }: Known, listed: Listed): Story | u
           ...(aside ? { aside } : {}),
           ...(source?.at !== undefined ? { copied: source.at } : {}),
           ...(isSure && touch.by ? { by: touch.by } : {}),
+          ...(touch.searched ? { searched: true } : {}),
         });
       }
     }
