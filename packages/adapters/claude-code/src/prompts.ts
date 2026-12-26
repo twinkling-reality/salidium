@@ -1,5 +1,6 @@
 import { asObject, asString } from '@salidium/adapter-kit';
-import { typedCommand, withoutProgramValues } from '@salidium/core';
+import { SUPPRESSED, typedCommand, withoutProgramValues } from '@salidium/core';
+import { givesSecret, showsSecret } from './typedSecrets.ts';
 
 const NOTICE_OPENS =
   /^\s*(?:\[SYSTEM NOTIFICATION - NOT USER INPUT\]|<(?:task-notification|bash-input|bash-stdout|bash-stderr)>)/;
@@ -35,14 +36,24 @@ const unescaped = (text: string) =>
  * A command that the person ran with `!`, or what it printed. The program writes them as two records
  * in the person's place, and in neither how the command ended. `words`: the command as the program
  * shows it, with a blank behind the `!`, where the name of a setting can begin. It is without a value
- * that it puts into a sensitive file, because a request stands on the page as it is.
+ * that it puts into a sensitive file, because a request stands on the page as it is. `isWithheld`:
+ * nothing of its output may be kept.
  */
 export function typedLine(
   text: string,
-): { command: string; words: string } | { printed: string } | undefined {
+): { command: string; words: string; isWithheld: boolean } | { printed: string } | undefined {
   const command = typedCommand(text);
+  if (command !== undefined && givesSecret(command)) {
+    const [program = ''] = /^[\w./+-]+(?=\s)/.exec(command.trim()) ?? [];
+    const left = `${program} ${SUPPRESSED}`.trim();
+    return { command: left, words: `! ${left}`, isWithheld: true };
+  }
   if (command !== undefined)
-    return { command, words: `! ${typedCommand(withoutProgramValues(text))}` };
+    return {
+      command,
+      words: `! ${typedCommand(withoutProgramValues(text))}`,
+      isWithheld: showsSecret(command),
+    };
   // Without its end, a text would be tried once for each place where the first part can be over.
   if (!text.endsWith('</bash-stderr>')) return undefined;
   const [, out, err] =

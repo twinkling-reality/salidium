@@ -7,6 +7,7 @@ import {
   normalizeProviderTimestamp,
   safeJson,
 } from '@salidium/adapter-kit';
+import { SUPPRESSED } from '@salidium/core';
 import {
   type CanonicalEvent,
   type EventSource,
@@ -41,6 +42,7 @@ interface Typed {
   stepOf: string | undefined;
   command: string;
   words: string;
+  isWithheld: boolean;
   /** The ids that it has as a request, and the line from which it went on. */
   promptId: string;
   turnId: string | undefined;
@@ -599,7 +601,8 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     }
     // Without the line before it nobody knows which command printed this.
     if (!known) return [];
-    known.printed = { text: typed.printed, ts, source };
+    const text = known.isWithheld && typed.printed.trim() ? SUPPRESSED : typed.printed;
+    known.printed = { text, ts, source };
     known.turnId = asString(record.turnPromptId) ?? known.turnId;
     if (record.turnPosition !== undefined) return this.typedEvents(known, true);
     return this.countsTurns ? this.typedEvents(known, false) : [];
