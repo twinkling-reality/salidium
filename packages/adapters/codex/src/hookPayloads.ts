@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
 import type { HookedCall, HookParseContext } from '@salidium/adapter-kit';
 import { asObject, asString, excerpt, inputMark } from '@salidium/adapter-kit';
+import { SUPPRESSED } from '@salidium/core';
 import {
   type CanonicalEvent,
   type EventSource,
@@ -13,6 +14,7 @@ import {
 import {
   codexPlanItemsFromRaw,
   imageView,
+  mayPrintOfTyped,
   patchChanges,
   patchPaths,
   questionToPerson,
@@ -154,7 +156,9 @@ export function parseCodexHookPayload(payload: unknown, ctx: HookParseContext): 
             : response === undefined
               ? ''
               : JSON.stringify(response);
-        const ex = excerpt(text);
+        // Only the record tells what was typed into a program while it ran, and it can come later.
+        const isHidden = mayPrintOfTyped(mapped.input.command, text);
+        const ex = excerpt(isHidden ? SUPPRESSED : text);
         const failed = /command timed out/i.test(text.slice(0, 200));
         return [
           {

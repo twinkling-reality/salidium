@@ -4,6 +4,7 @@ import {
   literalValue,
   SUPPRESSED,
   scriptTexts,
+  stripAnsi,
   TEXT_LITERAL,
   touchesSensitiveText,
 } from '@salidium/core';
@@ -389,6 +390,39 @@ export function extractCodeCellCommands(script: string): string[] {
  */
 export function codeCellTexts(script: string): string[] {
   return [...new Set([...extractCodeCellCommands(script), ...scriptTexts(script)])];
+}
+
+/**
+ * The same for what is typed into a program that runs. It can be a line of a script itself,
+ * `print(open(".env").read())`, so its own texts count as well.
+ */
+export function typedTexts(typed: readonly string[]): string[] {
+  return [...typed, ...typed.flatMap((text) => scriptTexts(text))];
+}
+
+const SHELL = /^(?:(?:ba|z|da|k|c|tc|fi)?sh|pwsh)$/;
+/** They ask for commands, also with a host or a database behind them. */
+const ASKS_FOR_COMMANDS = /^(?:ssh|su|psql|mysql|sqlite3|redis-cli|mongosh)$/;
+/** These do it when nothing stands behind them that they should run. */
+const RUNS_WHAT_IT_IS_GIVEN = /^(?:sudo|python[\d.]*|ipython|node|deno|bun|irb|php)$/;
+/** A line that somebody typed behind the prompt of a program. */
+const TYPED_LINE = /^[^\n]{0,200}?[$%#>] +(\S.*)$/gm;
+
+/**
+ * Whether the output of a command can hold what another one printed that was typed into it, as in a
+ * shell, and that one may have read a sensitive file.
+ */
+export function mayPrintOfTyped(command: string, output: string): boolean {
+  const last = command.split(/[;&|\n]+/).findLast((step) => step.trim()) ?? '';
+  const names = last
+    .trim()
+    .split(/\s+/)
+    .filter((word) => !/^-|=/.test(word));
+  const [first = '', ...rest] = names.map((name) => name.replace(/^.*[\\/]/, ''));
+  if (SHELL.test(rest.at(-1) ?? first) || ASKS_FOR_COMMANDS.test(first)) return true;
+  if (rest.length === 0 && RUNS_WHAT_IT_IS_GIVEN.test(first)) return true;
+  const typed = [...stripAnsi(output).replaceAll('\r', '').matchAll(TYPED_LINE)];
+  return touchesSensitiveText(typedTexts(typed.map(([, line = '']) => line)));
 }
 
 /** Paths named in an apply_patch payload ("*** Update File: path", "*** Add File:", "*** Delete File:"). */

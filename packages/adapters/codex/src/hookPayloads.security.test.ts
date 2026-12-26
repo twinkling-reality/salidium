@@ -2,7 +2,7 @@ import { createRedactor, redactEvent } from '@salidium/core';
 import { type CanonicalEvent, makeSessionId, type ToolInput } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
 import { codexAdapter } from './codexAdapter.ts';
-import { mapCodexToolInput } from './hookPayloads.ts';
+import { mapCodexToolInput, parseCodexHookPayload } from './hookPayloads.ts';
 
 describe('MCP path metadata', () => {
   it('captures a sensitive path before the display excerpt is truncated', () => {
@@ -162,5 +162,51 @@ describe('encoded sensitive paths', () => {
     };
     const stored = redactEvent(result, createRedactor(), { inputForCall: () => mapped.input });
     expect(JSON.stringify(stored.event)).not.toContain('SYNTHETIC_SECRET');
+  });
+});
+
+describe('what a hook tells of a program into which something can be typed', () => {
+  const VALUE = 'CLIENT_ROUTE=mango-tango-3';
+  const toldBy = (command: string, tool_response: string) =>
+    JSON.stringify(
+      parseCodexHookPayload(
+        {
+          session_id: '01a00b4a-d527-75c2-bb45-db3d42e77300',
+          hook_event_name: 'PostToolUse',
+          turn_id: 'turn1',
+          tool_name: 'Bash',
+          tool_use_id: 'exec-1',
+          tool_input: { command },
+          tool_response,
+        },
+        { receivedAt: '2026-10-02T00:00:01.000Z' },
+      ),
+    );
+
+  it.each([
+    'bash',
+    'cd web && /bin/bash -i',
+    'docker compose exec web sh',
+    'TERM=dumb python3',
+    'ssh deploy@example.test',
+    'sudo -s',
+  ])('withholds what `%s` printed last', (command) => {
+    expect(toldBy(command, `${VALUE}\r\nexit\r\n`)).not.toContain('mango');
+  });
+
+  it.each([
+    `web$ cat .env\r\n${VALUE}\r\n`,
+    `\u001b[32m>>> \u001b[0mprint(open(".env").read())\r\n${VALUE}\r\n`,
+  ])('withholds %j, which shows what was typed, of any program', (printed) => {
+    expect(toldBy('npm run shell', printed)).not.toContain('mango');
+  });
+
+  it.each([
+    ['npm test', '> shop@1.0.0 test\n> vitest run\n\n Tests  3 passed (3)'],
+    ['zsh scripts/check.zsh', 'Tests  3 passed (3)'],
+    ['python3 tools/check.py', 'Tests  3 passed (3)'],
+    ['npm run shell', '$ ls -a\nTests  3 passed (3)'],
+  ])('keeps the output of `%s`', (command, printed) => {
+    expect(toldBy(command, printed)).toContain('3 passed');
   });
 });

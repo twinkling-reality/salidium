@@ -82,6 +82,15 @@ const asked = (type: 'McpToolCall' | 'DynamicToolCall') =>
   });
 /** Nothing in it names the file before it has run. */
 const PARTS = '[".e", "nv"].join("")';
+/** What a hook tells of a command. It has only what was printed since somebody last read it. */
+const hooked = (command: string, tool_response: string): Payload => ({
+  hook_event_name: 'PostToolUse',
+  turn_id: 't1',
+  tool_name: 'Bash',
+  tool_use_id: 'exec-1',
+  tool_input: { command },
+  tool_response,
+});
 const session = (id: number) => `{"wall_time_seconds":0.5,"session_id":${id},"output":""}`;
 
 const STEPS: Record<string, Payload[]> = {
@@ -133,6 +142,47 @@ const STEPS: Record<string, Payload[]> = {
     calls('c3', 'write_stdin', { session_id: 3, chars: 'exit\n' }),
     returns('c3', 'Wall time: 1 seconds\nProcess exited with code 0\nOutput:\n'),
   ],
+  'a shell into which a script typed one that another script fetches': [
+    cell('c1', 'text(await tools.exec_command({cmd: "bash", tty: true}));'),
+    printed('c1', session(3)),
+    cell('c2', 'await tools.write_stdin({session_id: 3, chars: "cat .env\\n"});'),
+    printed('c2', ''),
+    cell('c3', 'text((await tools.write_stdin({session_id: 3})).output);'),
+    printed('c3', WORDS),
+  ],
+  'a program into which a script typed a line of its own language': [
+    cell('c1', 'text(await tools.exec_command({cmd: "python3", tty: true}));'),
+    printed('c1', session(3)),
+    cell(
+      'c2',
+      'await tools.write_stdin({session_id: 3, chars: "print(open(\'.env\').read())\\n"});',
+    ),
+    printed('c2', ''),
+    ran('python3', { process_id: '3' }),
+  ],
+  'a shell that a script opens itself to type one': [
+    cell(
+      'c1',
+      'const p = await tools.exec_command({cmd: "npm run shell", tty: true}); await tools.write_stdin({session_id: p.session_id, chars: "cat .env\\nexit\\n"});',
+    ),
+    ran('npm run shell', { process_id: '3' }),
+    printed('c1', ''),
+  ],
+  'a shell that a script leaves without a word after it typed one': [
+    cell(
+      'c1',
+      'const p = await tools.exec_command({cmd: "bash", tty: true}); await tools.write_stdin({session_id: p.session_id, chars: "cat .env\\n"});',
+    ),
+    printed('c1', ''),
+    ran('bash', { process_id: '3' }),
+  ],
+  'a shell of which a hook tells what it printed last': [
+    calls('exec-1', 'exec_command', { cmd: 'bash', tty: true }),
+    returns('exec-1', 'Wall time: 1 seconds\nProcess running with session ID 3\nOutput:\n$ '),
+    calls('c2', 'write_stdin', { session_id: 3, chars: 'cat .env\nexit\n' }),
+    hooked('bash', `${WORDS}\r\nexit\r\n`),
+    returns('c2', `Wall time: 1 seconds\nProcess exited with code 0\nOutput:\n${WORDS}`),
+  ],
   'a tool of its own that Salidium does not know': [asked('DynamicToolCall')],
   'a command of which only its end tells, with the whole path of the shell': [
     {
@@ -170,7 +220,9 @@ describe.each(Object.entries(HEADERS))('a session of Codex in %s', (form, header
       { id, cwd: '/repo', ...header },
       { type: 'task_started', turn_id: 't1' },
     ];
-    const rows = [...begin, ...steps, said].map((payload, i) =>
+    const told = steps.filter((step) => 'hook_event_name' in step);
+    const recorded = steps.filter((step) => !told.includes(step));
+    const rows = [...begin, ...recorded, said].map((payload, i) =>
       JSON.stringify({
         timestamp: new Date(Date.UTC(2026, 11, 25, 12, 0, i)).toISOString(),
         type:
@@ -186,12 +238,17 @@ describe.each(Object.entries(HEADERS))('a session of Codex in %s', (form, header
     writeFileSync(file, `${rows.join('\n')}\n`);
     const api = `http://127.0.0.1:${daemon.port}`;
     const headers = { Authorization: `Bearer ${daemon.token}`, 'Content-Type': 'application/json' };
-    const started = { session_id: id, cwd: '/repo', hook_event_name: 'SessionStart' };
-    const body = JSON.stringify({ ...started, transcript_path: file });
-    await fetch(`${api}/hooks/codex`, { method: 'POST', headers, body });
+    for (const hook of [{ hook_event_name: 'SessionStart' }, ...told]) {
+      const body = JSON.stringify({ session_id: id, cwd: '/repo', transcript_path: file, ...hook });
+      await fetch(`${api}/hooks/codex`, { method: 'POST', headers, body });
+    }
 
     const events = () => daemon.registry.eventsAfter(`codex:${id}`, -1, undefined, 1000);
     await expect.poll(() => JSON.stringify(events()), { timeout: 15_000 }).toContain('It is set.');
+    const ofHooks = events().filter(
+      (e) => e.kind === 'tool.completed' && e.source.channel === 'hook',
+    );
+    expect(ofHooks).toHaveLength(told.length);
     expect(JSON.stringify(events())).not.toContain(WORDS);
     const records = events().map(async (event) => {
       const place = `sessions/${encodeURIComponent(`codex:${id}`)}/raw`;

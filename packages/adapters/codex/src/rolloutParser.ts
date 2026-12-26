@@ -36,6 +36,7 @@ import {
   goesOnIn,
   imageView,
   leftRunning,
+  mayPrintOfTyped,
   onlyAsks,
   type ParsedExecOutput,
   parseExecOutput,
@@ -48,6 +49,7 @@ import {
   runningHandleKey,
   serverTool,
   type ToolCall,
+  typedTexts,
   unknownTool,
   webSearch,
 } from './toolMapping.ts';
@@ -219,6 +221,10 @@ export class CodexRolloutParser implements RecordParser {
   private readonly unnamed = new Set<string>();
   /** Processes into which a command on a sensitive file was typed. What they are does not tell it. */
   private readonly typedInto = new Set<string>();
+  /** Scripts that still run and type one into a process which they do not name. */
+  private readonly typing = new Set<string>();
+  /** Whether one ended without a name for it. Such a process can print the rest much later. */
+  private typedUnnamed = false;
   /** Whether a script that may read such a file has kept something for later ones with `store`. */
   private stored = false;
   /** Plans of code cells that still run, by handle key. */
@@ -464,7 +470,8 @@ export class CodexRolloutParser implements RecordParser {
       case 'exec_command_end': {
         const callId = asString(p.call_id) ?? `exec-${lineNo}`;
         const code = typeof p.exit_code === 'number' ? p.exit_code : undefined;
-        const out = `${asString(p.stdout) ?? asString(p.aggregated_output) ?? ''}${asString(p.stderr) ? `\n${asString(p.stderr)}` : ''}`;
+        const all = `${asString(p.stdout) ?? asString(p.aggregated_output) ?? ''}${asString(p.stderr) ? `\n${asString(p.stderr)}` : ''}`;
+        const out = this.withoutTyped(shellCommand(p.command) ?? '', all, p.process_id);
         const ex = excerpt(out);
         // It may name a command that no record before it did, and that says what was printed.
         const command = this.calls.has(callId)
@@ -1133,7 +1140,9 @@ export class CodexRolloutParser implements RecordParser {
 
   /** Judges what a script may print of a sensitive file, and remembers what a later one can fetch. */
   private judge(callId: string, script: string): Judged {
-    const touches = touchesSensitiveText(codeCellTexts(script));
+    const types = /\bwrite_stdin\b/.test(script);
+    const texts = codeCellTexts(script);
+    const touches = touchesSensitiveText(types ? typedTexts(texts) : texts);
     // What a cell fetches was printed by the command of an earlier one.
     const fetches = this.fetchesSensitive(script);
     const sensitive = touches || fetches;
@@ -1141,7 +1150,11 @@ export class CodexRolloutParser implements RecordParser {
     // Its commands may go on, until the record tells that they ended or which processes they are.
     if (sensitive && starts > 0) this.unnamed.add(callId);
     if (sensitive && /\bstore\s*\(/.test(script)) this.stored = true;
-    if (touches) for (const handle of polledHandles(script) ?? []) this.typeInto(handle);
+    if (touches && types) {
+      const named = polledHandles(script) ?? [];
+      for (const handle of named) this.typeInto(handle);
+      if (named.length === 0) this.typing.add(callId);
+    }
     return { starts, sensitive, fetches };
   }
 
@@ -1149,6 +1162,7 @@ export class CodexRolloutParser implements RecordParser {
   private noteProcesses(callId: string, call: RememberedCall, output: string): void {
     const left = leftRunning(output);
     this.leave(left, call.sensitive === true);
+    this.stopTyping(callId, output);
     const ended = [...(this.openCells.get(callId)?.exits.values() ?? [])].flat().length;
     const named = new Set(left.filter(({ kind }) => kind === 'session').map(({ id }) => id)).size;
     if ((call.starts ?? 0) <= ended + named) this.unnamed.delete(callId);
@@ -1218,7 +1232,7 @@ export class CodexRolloutParser implements RecordParser {
       code === undefined
         ? { observation: 'unknown' as const }
         : { code, observation: 'explicit' as const };
-    const output = this.typedInto.has(`session:${item.process_id}`) ? SUPPRESSED : outputOf(item);
+    const output = this.withoutTyped(command, outputOf(item), item.process_id);
     const ex = excerpt(output);
     return [
       {
@@ -1571,7 +1585,7 @@ export class CodexRolloutParser implements RecordParser {
         // Polls of a still-running command; not activities of their own. The output is the
         // original command's late result (see pollResult).
         const polls = runningHandleFromArgs(name, args);
-        if (touchesSensitiveText(asString(args.chars) ?? '')) this.typeInto(polls);
+        if (touchesSensitiveText(typedTexts([asString(args.chars) ?? '']))) this.typeInto(polls);
         this.calls.set(callId, {
           toolName: name,
           input: { kind: 'other', summary: name },
@@ -1675,8 +1689,30 @@ export class CodexRolloutParser implements RecordParser {
     );
   }
 
+  /** When such a script ends, what it typed went into one of the processes that it leaves, if any. */
+  private stopTyping(callId: string, output: string): void {
+    if (!this.typing.has(callId)) return;
+    const left = leftRunning(output).filter(({ kind }) => kind === 'session');
+    for (const handle of left) this.typeInto(handle);
+    if (goesOnIn(output)) return;
+    this.typing.delete(callId);
+    if (left.length === 0) this.typedUnnamed = true;
+  }
+
+  /** What a command printed, unless it can hold what another one did that was typed into it. */
+  private withoutTyped(command: string, output: string, process: unknown): string {
+    const isHidden =
+      this.typing.size > 0 ||
+      this.typedInto.has(`session:${process}`) ||
+      (this.typedUnnamed && mayPrintOfTyped(command, output));
+    return isHidden ? SUPPRESSED : output;
+  }
+
   private typeInto(handle: RunningHandle | undefined): void {
-    if (handle?.kind === 'session') this.typedInto.add(runningHandleKey(handle));
+    if (handle?.kind !== 'session') return;
+    this.typedInto.add(runningHandleKey(handle));
+    // Such a command prints when it is done, and a later script can be the one that fetches it.
+    this.leave([handle], true);
   }
 
   /** Remembers a command whose call yielded while still running, keyed by its poll handle. */
@@ -1719,6 +1755,7 @@ export class CodexRolloutParser implements RecordParser {
     const script = key ? this.scripts.get(key) : undefined;
     if (key && script) {
       this.scripts.delete(key);
+      this.stopTyping(script.callId, output);
       return [...this.scriptPrinted(script.callId, output, base, script.printed), ...plans];
     }
     let target = key ? this.pending.get(key) : undefined;
