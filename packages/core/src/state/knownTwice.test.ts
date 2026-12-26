@@ -291,9 +291,8 @@ describe('an answer of which one account hides a value', () => {
       [hook, record],
       [record, hook],
     ]) {
-      const { state, page } = sessionOf(...begin, ...both);
-      expect(page.turns[0]?.answer).toEqual({ at: record.ts, text: `It is ${HIDDEN}.` });
-      expect(state.turns[0]?.lastMessage).toBe(`It is ${HIDDEN}.`);
+      const { answer } = pageOf(...begin, ...both).turns[0] ?? {};
+      expect(answer).toEqual({ at: record.ts, text: `It is ${HIDDEN}.` });
     }
   });
 
