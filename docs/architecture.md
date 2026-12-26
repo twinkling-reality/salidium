@@ -451,7 +451,9 @@ also within a longer word, and the value of a setting whose name has a word such
 or `KEY` in it (`DB_PASS_MAIN`), unless a word behind that says that the setting is only about one
 (`TOKEN_LIMIT`, `PASSWORD_FILE`). The words are those of the general redactor. A variable that stands
 behind such a name holds one too (`P=heron; echo "DB_PASSWORD=$P"`), and so does what a function or
-`printf` is given right after the name. An ordinary word, a word
+`printf` puts behind the name. Such a value is found as it was written and as JSON, an address, a
+shell, SQL or HTML spells it, also up to a quote in it, because a program that takes that for the end
+quotes the part before it. An ordinary word, a word
 with a number, an address or a host name, such as `production`, `quiet-heron-52w` or `localhost:3000`,
 goes only behind the name of its setting. The general redactor and this rule both read the output as it
 was printed, and what either finds goes, because neither would know the rest of a password again of which

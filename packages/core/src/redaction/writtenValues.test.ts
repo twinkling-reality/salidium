@@ -385,14 +385,27 @@ describe('what a command wrote into a sensitive file goes from its own output', 
   const quoted = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
   const inDoubleQuotes = (text: string) => `"${text.replace(/[\\"$`]/g, '\\$&')}"`;
 
+  const inHtml = (text: string) =>
+    text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+
   it.each<[name: string, write: (password: string) => string]>([
     ['an echo', (p) => `echo ${quoted(`DB_PASSWORD=${p}`)} >> .env`],
     ['an echo in double quotes', (p) => `echo ${inDoubleQuotes(`DB_PASSWORD=${p}`)} >> .env`],
     ['a here-document', (p) => `cat > .env <<'E'\nDB_PASSWORD=${p}\nPORT=3000\nE`],
     ['printf, which has the value apart', (p) => `printf 'DB_PASSWORD=%s\\n' ${quoted(p)} >> .env`],
+    ['printf, name and value apart', (p) => `printf '%s=%s\\n' DB_PASSWORD ${quoted(p)} >> .env`],
     ['a variable', (p) => `P=${quoted(p)}; echo "DB_PASSWORD=$P" >> .env`],
     ['a function', (p) => `put() { echo "$1=$2" >> .env; }; put DB_PASSWORD ${quoted(p)}`],
-    ['sed', (p) => `sed -i ${quoted(`s~^DB_PASSWORD=.*~DB_PASSWORD=${p}~g`)} .env`],
+    ['sed', (p) => `sed ${quoted(`s~^DB_PASSWORD=.*~DB_PASSWORD=${p}~g`)} a.txt > .env`],
+    ['sed, the value alone', (p) => `sed ${quoted(`s~changeme~${p}~`)} a.txt > .env`],
+    [
+      'sed, behind the sign of the setting',
+      (p) => `sed ${quoted(`/^DB_PASSWORD=/s~=.*~=${p}~`)} a.txt > .env`,
+    ],
+    [
+      'an echo with quotes of its own that end nowhere',
+      (p) => `echo ${quoted(`DB_PASSWORD="${p}"`)} >> .env`,
+    ],
     [
       'python',
       (p) =>
@@ -422,17 +435,34 @@ describe('what a command wrote into a sensitive file goes from its own output', 
       `DB_PASSWORD=${p}\nPORT=3000\n`,
       `connecting to postgres://app:${p}@db:5432/shop\n`,
       `connecting to postgres://app:${encodeURIComponent(p)}@db:5432/shop\n`,
+      `GET /login?p=${encodeURIComponent(p)} 401\n`,
+      `+ mysql ${quoted(`-p${p}`)}\n`,
+      `ALTER USER app PASSWORD '${p.replaceAll("'", "''")}';\n`,
+      `login('app', '${p.replace(/['\\]/g, '\\$&')}')\n`,
+      `<b>${inHtml(p)}</b>\n`,
+      `<b>${inHtml(p).replaceAll('"', '&quot;').replaceAll("'", '&#39;')}</b>\n`,
     ];
     const shown: string[] = [];
     for (const sign of ' !"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~') {
-      if (name === 'sed' && sign === '~') continue;
-      const password = `Kq2mV9${sign}bT4xLp8N`;
+      if (name.startsWith('sed') && sign === '~') continue;
+      // Each half is too short to be known as a word of its own.
+      const password = `Kq2m${sign}V9bT`;
       for (const output of outputs(password)) {
         const text = said(`${write(password)}; ./bin/show`, output);
-        if (/Kq2mV9|bT4xLp8N/.test(text)) shown.push(`${sign} in ${text}`);
+        if (/Kq2m|V9bT/.test(text)) shown.push(`${sign} in ${text}`);
       }
     }
     expect(shown).toEqual([]);
+  });
+
+  it('nor one that a page shows with some of its signs as names', () => {
+    const command = `echo 'DB_PASSWORD=Kq2m&V9"bT5x' >> .env; ./bin/show`;
+    expect(said(command, 'it is Kq2m&amp;V9"bT5x\n')).toBe(`it is ${SUPPRESSED}\n`);
+  });
+
+  it.each(['"', "'", '`', '\\'])('nor what stands before a %s, where a program stops', (sign) => {
+    const command = `echo ${quoted(`DB_PASSWORD=Kq2m;V9bT${sign}xY4`)} >> .env; ./bin/show`;
+    expect(said(command, 'unknown word near Kq2m;V9bT\n')).not.toMatch(/Kq2m|V9bT/);
   });
 
   it.each([
@@ -522,6 +552,20 @@ describe('what a command wrote into a sensitive file goes from its own output', 
     expect(Math.min(time(16_000), time(16_000)) / time(2_000)).toBeLessThan(24);
   });
 
+  it('and with the number of signs that `sed` could have between its texts', () => {
+    const time = (count: number) => {
+      // No two of them are the same, so each one is looked for up to the end.
+      const signs = Array.from({ length: count }, (_, i) => `s${String.fromCharCode(0x4e00 + i)}a`);
+      const command = `cat > .env <<'EOF'\nA=${signs.join(' ')}\nEOF`;
+      const from = process.threadCpuUsage();
+      withoutWrittenValues(command, 'ok');
+      const { user, system } = process.threadCpuUsage(from);
+      return (user + system) / 1000;
+    };
+    time(100);
+    expect(time(20_000) / Math.max(time(2_500), 20)).toBeLessThan(20);
+  });
+
   it.each([
     [
       'echo "NODE_ENV=production" >> .env && npx vite build',
@@ -544,6 +588,18 @@ describe('what a command wrote into a sensitive file goes from its own output', 
       'A  .env.example\n',
     ],
     ['cp .env.example .env && npm ci', 'added 412 packages in 9s\n'],
+    [
+      "printf 'MAX_TOKENS=8192\\nTHEME=keyboard\\n' >> .env; npx vitest run",
+      "expected 'keyboard' to be 'ok'\n",
+    ],
+    [
+      "printf 'DB_PASSWORD=mango77x\\nTHEME=keyboard\\n' >> .env; npx vitest run",
+      "expected 'keyboard' to be 'ok'\n",
+    ],
+    [
+      "echo 'DB_PASSWORD=mango77x # of the keyboard page' >> .env; npx vitest run",
+      "expected 'keyboard' to be 'ok'\n",
+    ],
     ['echo "ROUTE=mango12345" >> notes.md; cat notes.md', 'ROUTE=mango12345\n'],
   ])('%s keeps an output that says nothing of it', (command, output) => {
     expect(said(command, output)).toBe(output);

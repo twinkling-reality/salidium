@@ -80,9 +80,6 @@ const IN_QUOTES =
   /(?<!\\)(?:"((?:\\[^\n]|[^"\\\n])*)"|'((?:\\[^\n]|''|[^'\\\n])*)'|`((?:\\[^\n]|[^`\\\n])*)`)/g;
 const QUOTED_HERE = new RegExp(IN_QUOTES, 'y');
 const textIn = ([, double, single, back]: RegExpMatchArray) => double ?? single ?? back ?? '';
-/** What `sed` puts there, as in `s/old/new/`. */
-const NEW_TEXT =
-  /(?<![\w\\])s([^\w\s\\])(?:\\[^\n]|(?!\1)[^\\\n])*\1((?:\\[^\n]|(?!\1)[^\\\n])*)\1/g;
 const WRITTEN_AS: Record<string, string> = { n: '\n', r: '\r', t: '\t' };
 const unescaped = (text: string): string =>
   text
@@ -93,6 +90,44 @@ const unescaped = (text: string): string =>
     )
     .replaceAll("''", "'");
 const MAX_NESTED = 3;
+
+/** What `sed` puts into a line, as in `s/old/new/`. Any sign can stand for the slash. */
+function newTexts(line: string): string[] {
+  const placesOf = new Map<string, number[]>();
+  for (const { 0: sign, index } of line.matchAll(/\\.|[^\w\s]/g))
+    if (sign.length === 1) {
+      const places = placesOf.get(sign) ?? [];
+      placesOf.set(sign, places);
+      places.push(index);
+    }
+  const texts: string[] = [];
+  const passed = new Map<string, number>();
+  let from = 0;
+  for (const { 1: sign = '', index } of line.matchAll(/(?<![\w\\])s([^\w\s\\])/g)) {
+    if (index < from) continue;
+    const places = placesOf.get(sign) ?? [];
+    let at = passed.get(sign) ?? 0;
+    while ((places[at] ?? line.length) <= index + 1) at += 1;
+    passed.set(sign, at);
+    const [start, end] = [places[at], places[at + 1]];
+    if (start === undefined || end === undefined) continue;
+    texts.push(line.slice(start + 1, end));
+    from = end + 1;
+  }
+  return texts;
+}
+
+/** What `printf` makes of a format and the words behind it, as `NAME=%s` and `value`. */
+function formatted([format = '', ...words]: string[]): string[] {
+  const parts = unescaped(format).split(/%[-#0 +\d.]*[a-zA-Z]/);
+  const gaps = parts.length - 1;
+  if (gaps === 0) return [];
+  spend(format.length * (1 + words.length / gaps));
+  // It begins again for as long as there are words.
+  return Array.from({ length: Math.ceil(words.length / gaps) }, (_, round) =>
+    parts.map((part, i) => part + (i < gaps ? (words[round * gaps + i] ?? '') : '')).join(''),
+  );
+}
 
 /** The lines of a text as they stand, and as the programs mean them that read it: without quotes. */
 export function linesOf(written: string): Set<string> {
@@ -105,21 +140,18 @@ export function linesOf(written: string): Set<string> {
       if (depth === MAX_NESTED) continue;
       if (/\\|''/.test(line)) add(unescaped(line), depth + 1);
       for (const match of line.matchAll(IN_QUOTES)) add(textIn(match), depth + 1);
-      for (const [, , text = ''] of line.matchAll(NEW_TEXT)) add(text, depth + 1);
+      for (const text of newTexts(line)) add(text, depth + 1);
     }
   };
   add(written, 0);
   const words = shellWords(written);
   for (const word of words) add(word, 0);
-  // `printf '%s=%s\n' NAME value` puts the two together.
-  if (words[0]?.includes('%s'))
-    for (const [i, value] of words.entries()) {
-      const name = words[i - 1] ?? '';
-      if (IS_SETTING.test(name) && namesSecret(name, value)) add(`${name}=${value}`, 0);
-    }
+  for (const line of formatted(words).flatMap((text) => text.split('\n'))) lines.add(line);
   return lines;
 }
 
+/** A value without quotes is read so far. */
+const MAX_VALUE = 300;
 /** Signs of the text around a value, which end it. */
 export const CLOSES = /[\s"'`)\]},;|/]+$/;
 
@@ -134,22 +166,30 @@ export function textInQuotes(line: string, at: number): string[] | undefined {
 function valuesAt(line: string, at: number): string[] {
   const quoted = textInQuotes(line, at);
   if (quoted) return quoted;
-  const value = line.slice(at, at + 300).trim();
+  // A comment is no part of it, nor what stands behind a line break that is written as two signs.
+  const [value = ''] = line.slice(at, at + MAX_VALUE).split(/\s#|\\[nr]/, 1);
   return [
-    value,
-    value.replace(/\s#.*$/, '').trim(),
-    value.replace(CLOSES, ''),
-    /^\S*/.exec(value)?.[0] ?? '',
+    value.trim(),
+    value.replace(CLOSES, '').trim(),
+    /^\s*(\S*)/.exec(value)?.[1] ?? '',
     /^[^"'`]*/.exec(value)?.[0].trim() ?? '',
   ];
 }
 
-/** A value as it stands, and as it stands in JSON and in an address. */
-const formsOf = (value: string): string[] => [
-  value,
-  JSON.stringify(value).slice(1, -1),
-  encodeURIComponent(value.toWellFormed()),
-];
+/** A value as it stands, and as it stands in JSON, an address, a shell, SQL, a script and HTML. */
+function formsOf(value: string): string[] {
+  const inHtml = value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  return [
+    value,
+    JSON.stringify(value).slice(1, -1),
+    encodeURIComponent(value.toWellFormed()),
+    value.replaceAll("'", `'\\''`),
+    value.replaceAll("'", "''"),
+    value.replace(/['\\]/g, '\\$&'),
+    inHtml,
+    inHtml.replaceAll('"', '&quot;').replaceAll("'", '&#39;'),
+  ];
+}
 
 /** How long the longest of the texts is that stands at a place, or 0. */
 type LongestAt = (text: string, at: number) => number;
@@ -202,17 +242,21 @@ function writtenBy(command: string): Written | undefined {
   const secrets = new Set<string>();
   /** A whole value with signs that no word holds, so that no part of it stays beside another. */
   const learn = (value: string, isEnough: (value: string) => boolean) => {
-    if (!BETWEEN_WORDS.test(value) || !isEnough(value)) return;
-    for (const form of formsOf(value)) phrases.add(form);
+    if (!isEnough(value)) return;
+    const isWord = !BETWEEN_WORDS.test(value);
+    for (const form of formsOf(value)) if (!isWord || form !== value) phrases.add(form);
+    if (isWord) return;
     // In double quotes the shell puts the value of a variable there.
     for (const part of value.split(VARIABLE)) if (isDistinctive(part)) phrases.add(part);
+    // A program that takes a quote in it for its end repeats what stands before it.
+    for (const part of value.split(/["'`\\]/))
+      if (BETWEEN_WORDS.test(part) && isEnough(part)) phrases.add(part);
   };
+  // What a command makes or a variable holds says nothing: `$(openssl rand -hex 4)`.
+  const isSecret = (value: string) =>
+    value.length >= LEAST_OF_CREDENTIAL && (!/^[$(]/.test(value) || isUnusual(value));
   const learnSecret = (value: string) => {
-    // What a command makes or a variable holds says nothing: `$(openssl rand -hex 4)`.
-    learn(
-      value,
-      (one) => one.length >= LEAST_OF_CREDENTIAL && (!/^[$(]/.test(one) || isUnusual(one)),
-    );
+    learn(value, isSecret);
     for (const [word] of value.matchAll(WORD))
       for (const one of [word, ...word.split('/').filter((p) => !PLACE.test(word) || isUnusual(p))])
         if (one.length >= LEAST_OF_CREDENTIAL && !SAYS_NOTHING.test(one) && !one.includes('$')) {
@@ -235,13 +279,18 @@ function writtenBy(command: string): Written | undefined {
       }
       const named = [...line.matchAll(NAMED)];
       for (const { 0: whole, 1: name = '', index } of named) {
+        const at = index + whole.length;
+        // Up to the end of the line, for a password with what looks like a comment or an end of it.
+        const rest = line.slice(at, at + MAX_VALUE).trim();
         const values = names.get(name) ?? new Set();
-        names.set(name, values);
-        for (const value of new Set(valuesAt(line, index + whole.length))) {
+        names.set(name, values.add(rest.replace(CLOSES, '')));
+        for (const value of new Set(valuesAt(line, at))) {
           const bare = value.replace(CLOSES, '');
           values.add(bare);
-          if (held.has(name) || namesSecret(name, bare)) learnSecret(value);
-          else
+          if (held.has(name) || namesSecret(name, bare)) {
+            learnSecret(value);
+            learn(rest.replace(/^(["'`])(.*)\1$/, '$2'), isSecret);
+          } else
             learn(
               value,
               (one) =>
@@ -257,9 +306,9 @@ function writtenBy(command: string): Written | undefined {
       // Alone, as what `printf` is given, or behind a name without a sign. A password with a `=` in
       // it is no setting.
       if (named.some(({ 1: name = '' }) => IS_SETTING.test(name) || !isUnusual(name))) continue;
-      learn(line.trim(), isTelling);
+      learn(line.replace(/^=/, '').trim(), isTelling);
       for (const [word] of line.matchAll(/\S+/g))
-        learn(word.replace(/^["'`([{<]+|["'`)\]}>,;]+$/g, ''), isTelling);
+        learn(word.replace(/^["'`([{<=]+|["'`)\]}>,;]+$/g, ''), isTelling);
     }
   }
   // What the stored command still says is no secret of its output.
