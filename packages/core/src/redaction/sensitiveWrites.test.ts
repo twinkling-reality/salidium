@@ -405,6 +405,13 @@ describe('the name of a setting whose value goes', () => {
     expect(marked(withoutSensitiveWrites(command))).toBe(kept);
   });
 
+  it('stays only of the first hundred in a file of thousands', () => {
+    const lines = Array.from({ length: 5_000 }, (_, n) => `KEY_${n}=mango`).join('\n');
+    const kept = marked(`cat > .env <<'E'\n${lines}\nE`);
+    expect(kept).toContain('KEY_99=[-]\nE');
+    expect(kept).not.toContain('mango');
+  });
+
   it.each([
     [
       'the value of another one stands in it',

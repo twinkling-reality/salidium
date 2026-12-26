@@ -304,6 +304,15 @@ describe('a folder alone withholds nothing', () => {
     expect(ran(command, cwd, said)).toContain(said);
   });
 
+  it('of a long script that goes from folder to folder', () => {
+    const steps = (line: (n: number) => string) =>
+      Array.from({ length: 1_500 }, (_, n) => line(n)).join('\n');
+    const asks = steps((n) => `cd app${n} && v=$(git rev-parse HEAD) && npm test`);
+    expect(ran(asks, undefined, said)).toContain(said);
+    const patches = steps((n) => `cat > p${n} <<'E'\n+++ b/src/a${n}.ts\n+b\nE`);
+    expect(ran(patches, `${HOME}/shop/.git`, said)).toContain('+++ b/src/a7.ts\\n+b');
+  });
+
   it('of a command whose folder nobody recorded', () => {
     expect(ran('cat config', undefined, said, '')).toContain(said);
   });

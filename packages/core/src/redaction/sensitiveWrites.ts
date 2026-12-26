@@ -1998,6 +1998,9 @@ const SETS_ANEW = new RegExp(
   String.raw`^s([/|#,@])\^?(${SETTING})(?:\.\*)?\$?\1\2(?=[^\s"'=\\])(?!\1)`,
 );
 
+/** The mark is longer than most settings, so a file of thousands would grow by it. */
+const MOST_NAMES = 100;
+
 /** What stands in the place of a text: a mark, behind the name of each setting that gets a value. */
 function inPlaceOf(whole: string, given?: string): string {
   const quote = /^\\*["']/.exec(whole)?.[0] ?? '';
@@ -2013,7 +2016,10 @@ function inPlaceOf(whole: string, given?: string): string {
   const first = names.findIndex((name) => name !== undefined);
   if (first < 0) return given ?? SUPPRESSED;
   // What stands between two of them goes with the value of the first.
-  const said = names.slice(first).flatMap((name) => (name ? [`${name}${SUPPRESSED}`] : []));
+  const said = names
+    .slice(first)
+    .flatMap((name) => (name ? [`${name}${SUPPRESSED}`] : []))
+    .slice(0, MOST_NAMES);
   if (first > 0) said.unshift(lines.slice(0, first).some((line) => line.trim()) ? SUPPRESSED : '');
   return mark.replace(SUPPRESSED, () => said.join(text.includes('\n') ? '\n' : '\\n'));
 }
@@ -2151,7 +2157,12 @@ export function sensitiveEdits(command: string): Edit[] {
   const isPatch = command.trimStart().startsWith('*** Begin Patch');
   const found = isPatch ? NOTHING : edits(command);
   const texts = [...found.texts].sort((a, b) => a.from - b.from);
-  const folders = [...(found.folders ?? [])].sort((a, b) => a.from - b.from);
+  const folders = [...(found.folders ?? [])]
+    .sort((a, b) => a.from - b.from)
+    .filter(({ folder, isPatching }, i, all) => {
+      const before = all[i - 1];
+      return folder !== before?.folder || isPatching !== before.isPatching;
+    });
   const all = [...found.edits, ...patchedLines(command, texts, folders)];
   if (all.length === 0) return [];
   const facts = factsOfCommand(command);

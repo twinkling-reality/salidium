@@ -2162,10 +2162,10 @@ function dumpsFromHere(command: string, depth: number): boolean {
   const segments = shellSegments(outer);
   const again = segments.length;
   if (inner.length > 0) for (const one of shellSegments(command)) segments.push(one);
-  // What an `xargs` reader may be fed, worked out once per folder rather than per segment.
+  // What an `xargs` reader may be fed, worked out once per folder that tells rather than per segment.
   const fed = new Map<string, boolean>();
   for (const { index, segment, call } of inTurn(segments, again)) {
-    if (here !== innerReadFrom) {
+    if (hereTells && here !== innerReadFrom) {
       innerReadFrom = here;
       if (isInner()) return true;
     }
@@ -2207,8 +2207,9 @@ function dumpsFromHere(command: string, depth: number): boolean {
     if (anyNamesSensitive(isAll ? ['.'] : files)) return true;
     // `xargs` takes file names from its input, so a name earlier in the pipeline may be one.
     if (call.viaXargs) {
-      const isSensitive = fed.get(here) ?? anyNamesSensitive(['.', ...forwardedNames(segments)]);
-      fed.set(here, isSensitive);
+      const from = hereTells ? here : '';
+      const isSensitive = fed.get(from) ?? anyNamesSensitive(['.', ...forwardedNames(segments)]);
+      fed.set(from, isSensitive);
       if (isSensitive) return true;
     }
   }
