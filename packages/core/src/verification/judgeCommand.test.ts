@@ -1670,6 +1670,70 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ],
   ],
   [
+    'B1: a missing line proves nothing where the record would not have shown it',
+    [
+      'npx tsc --noEmit > t.log || echo wrong; echo done',
+      0,
+      { output: 'done' },
+      'tsc --noEmit: pass',
+    ],
+    [
+      'npx tsc --noEmit > t.log || echo wrong >&2; echo done',
+      0,
+      { output: 'done' },
+      'tsc --noEmit: pass',
+    ],
+    [
+      '(npx tsc --noEmit > t.log || echo wrong >&2) 2>/dev/null; echo done',
+      0,
+      { output: 'done' },
+      'tsc --noEmit: unknown (exit-hidden)',
+    ],
+    [
+      'exec 2>/dev/null; npx tsc --noEmit > t.log || echo wrong >&2; echo done',
+      0,
+      { output: 'done' },
+      'tsc --noEmit: unknown (exit-hidden)',
+    ],
+    [
+      'exec > run.log; npx tsc --noEmit || echo wrong',
+      0,
+      { output: '' },
+      'tsc --noEmit: unknown (exit-hidden)',
+    ],
+    // It stops at the sign, and in bash it takes the dash for an option.
+    [
+      'npx tsc --noEmit > t.log || printf "100% wrong\\n"; echo done',
+      0,
+      { output: '100done' },
+      'tsc --noEmit: unknown (exit-hidden)',
+    ],
+    [
+      'npx tsc --noEmit > t.log || printf "100%% wrong\\n"; echo done',
+      0,
+      { output: 'done' },
+      'tsc --noEmit: pass',
+    ],
+    [
+      'npx tsc --noEmit > t.log || printf -- "--- wrong\\n"; echo done',
+      0,
+      { output: 'done' },
+      'tsc --noEmit: unknown (exit-hidden)',
+    ],
+    [
+      'npx tsc --noEmit > t.log || printf "--- wrong\\n"; echo done',
+      0,
+      { output: 'done' },
+      'tsc --noEmit: unknown (exit-hidden)',
+    ],
+    [
+      'npx tsc --noEmit > t.log || printf "--- wrong\\n"; echo done',
+      0,
+      { output: '--- wrong\ndone' },
+      'tsc --noEmit: fail',
+    ],
+  ],
+  [
     'no end was seen',
     ['npx vitest run', undefined, { running: true }, 'vitest run: unknown (still-running)'],
     ['npx vitest run', undefined, { background: true }, 'vitest run: unknown (background)'],

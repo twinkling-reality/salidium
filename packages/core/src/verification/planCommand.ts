@@ -399,6 +399,10 @@ class Planner {
       good = reached === '||' ? meet(good, ends.good) : ends.good;
       bad = reached === '&&' ? meet(bad, ends.bad) : ends.bad;
       if (!isWaited) this.shell = meet(good, bad) ?? this.shell;
+      // `exec 2> errors.log` holds for all that comes behind it in this shell.
+      const [word, another] = node.words;
+      if (node.kind === 'step' && word?.text === 'exec' && !another)
+        this.around = { ...this.around, ...this.where.of(node, this.around) };
       const stops = this.shell.stops && !this.around.isWaited && !isWaited && mayStop(node, joint);
       out.push({ plan, joint, ...(stops ? { stops } : {}) });
       this.before = plan;
@@ -959,7 +963,8 @@ class Planner {
     return {
       line: isNumber ? '(\\d+)' : line.join(''),
       ...(status ? { status } : {}),
-      shown: words.shown,
+      // In bash `printf` takes a dash for an option and prints nothing.
+      shown: program === 'printf' && texts[0]?.startsWith('-') ? 'cut' : words.shown,
       ...(isBeside ? { behind: true } : {}),
     };
   }
@@ -1052,10 +1057,12 @@ function lineOf(program: string, texts: readonly string[]): string | undefined {
   if (program === 'echo') return /^-\w+$/.test(texts[0] ?? '') ? undefined : texts.join(' ');
   if (program !== 'printf') return undefined;
   const [form = '', ...values] = texts;
-  const parts = form.split(/%[sd]/);
-  if (!form.endsWith('\\n') || parts.length - 1 !== values.length) return undefined;
+  if (!form.endsWith('\\n')) return undefined;
+  const parts = form.slice(0, -2).split(/(%[%sd])/);
+  // At another sign of that kind it stops.
+  if (parts.some((part) => part.includes('%') && !/^%[%sd]$/.test(part))) return undefined;
+  if (parts.filter((part) => /^%[sd]$/.test(part)).length !== values.length) return undefined;
   return parts
-    .map((part, i) => part + (values[i] ?? ''))
-    .join('')
-    .slice(0, -2);
+    .map((part) => (part === '%%' ? '%' : /^%[sd]$/.test(part) ? (values.shift() ?? '') : part))
+    .join('');
 }

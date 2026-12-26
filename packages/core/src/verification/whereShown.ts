@@ -42,6 +42,9 @@ export const RECORD: Stream = { shown: 'all', through: [], into: [] };
 
 /** Of a longer pipe nobody says what comes through. The longest that was recorded has five parts. */
 const MAX_PARTS = 10;
+/** `echo wrong >&2`, past quotes and before the next step. */
+const BESIDE = /^(?:"(?:[^"\\]|\\.)*"|'[^']*'|\\.|[^;&|()"'\\]|(?<=>)&(?!2))*?(?<!\d)1?>&2(?!\d)/;
+const MAX_STEP = 2000;
 const NOBODY_KNOWS: Filter = { program: '', words: [], alone: false };
 
 const least = (a: Shown, b: Shown): Shown =>
@@ -66,6 +69,7 @@ export class WhereShown {
   of(node: Node, around: Streams): Streams {
     let { words, errors } = around;
     if (node.joined) errors = words;
+    if (node.kind === 'step' && this.goesBeside(node)) words = around.errors;
     const beside = node.outputs.filter(({ place }) => this.isForErrors(place));
     const outputs = node.outputs.filter((output) => !beside.includes(output));
     if (node.noWords) words = this.intoFiles(node, outputs, words);
@@ -73,6 +77,10 @@ export class WhereShown {
     if (node.noErrors) errors = this.intoFiles(node, beside.length > 0 ? beside : outputs, errors);
     return { words, errors };
   }
+
+  /** Whether a step prints where it complains. The reader of the shell does not say so. */
+  private goesBeside = ({ place }: Node) =>
+    BESIDE.test(this.command.slice(place, place + MAX_STEP).split('\n', 1)[0] ?? '');
 
   /** Whether `2>` stands before the name of a file. */
   private isForErrors = (place: number) =>
