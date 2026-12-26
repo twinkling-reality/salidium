@@ -188,6 +188,41 @@ Finished in 0.03 seconds
 Randomized with seed 1234
 `,
   ],
+  // With a test that was left out, which not every parser counts.
+  [
+    'node --test test/total.test.js',
+    `✖ adds the tax (1.2ms)
+  AssertionError [ERR_ASSERTION]: 11.36 !== 12.08
+ℹ tests 5
+ℹ suites 0
+ℹ pass 3
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 1
+ℹ todo 0
+ℹ duration_ms 50.1
+`,
+  ],
+  [
+    'mix test test/total_test.exs',
+    `  1) test total (TotalTest)
+     test/total_test.exs:5
+
+Finished in 0.03 seconds
+4 tests, 1 failure, 1 skipped
+
+Randomized with seed 1234
+`,
+  ],
+  [
+    'vendor/bin/phpunit',
+    `1) TotalTest::testAdds
+Failed asserting that 3 is identical to 4.
+
+FAILURES!
+Tests: 4, Assertions: 3, Failures: 1, Skipped: 1.
+`,
+  ],
   [
     'mvn test',
     `[ERROR] TotalTest.adds:8 expected: <4> but was: <3>

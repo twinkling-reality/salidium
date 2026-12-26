@@ -1,12 +1,14 @@
 import type { Run, StoredEvent } from '@salidium/protocol';
-import type { RunState, Verification } from '../state/runState.ts';
+// The parser of the judge that the state still asks. The next one also counts tests left out, and
+// then the numbers of the state are not found.
 import {
   addSummaries,
   parseRunnerSummaries,
   printedFailure,
   type RunnerSummary,
   stripAnsi,
-} from '../verification/parseRunnerOutput.ts';
+} from '../redaction/thenParse.ts';
+import type { RunState, Verification } from '../state/runState.ts';
 import { keptOf, lastPrinted, type Told } from './told.ts';
 
 // What a failed run printed, up to its result. A command can print much more after its check, and
