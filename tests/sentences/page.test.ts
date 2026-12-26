@@ -47,6 +47,7 @@ import {
   stash,
   theirs,
   together,
+  turn,
   undo,
 } from './session.ts';
 
@@ -132,6 +133,15 @@ const RARE: readonly Session[] = [
     lists: true,
   },
   { ...session(script('fresh')), lists: true },
+  // What the second script changed is as before, and the list of its command has the rest.
+  {
+    ...session(
+      together(script('test'), restore('test')),
+      turn,
+      together(script('cart'), restore('cart'), sed('pay')),
+    ),
+    lists: true,
+  },
   session(copy('copy'), run('test', 'pass', { in: 'copy' }), run('types', 'pass', { in: 'copy' })),
   session(run('part'), run('script')),
   session(run('test'), edit('pay'), remove('cart')),

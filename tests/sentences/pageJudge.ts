@@ -662,12 +662,19 @@ export const writersIn = ({ truth }: Seen) =>
       .map((one) => ({ step, command: one })),
   );
 
-/** The scripts that changed a file of which no record says it. Nobody can read that in their words. */
+/**
+ * The scripts that changed a file of which no record says it. Nobody can read that in their words. One
+ * whose change a later step of the same command took back has changed nothing, and a list of what the
+ * command changed says so.
+ */
 export const unseenIn = ({ truth }: Seen) =>
   truth.line.filter(({ step, part }, place) => {
     if (part.do !== 'script' || !part.hit) return false;
-    const files = changes(truth.before(place).files, truth.line[place]?.after.files ?? new Map());
-    return files.some(({ path }) => !truth.recorded.get(path)?.includes(step));
+    const { files: was } = truth.before(place);
+    const [is, left] = [truth.line[place]?.after.files, truth.steps[step]?.after.files];
+    return changes(was, is ?? new Map()).some(
+      ({ path }) => left?.get(path) !== was.get(path) && !truth.recorded.get(path)?.includes(step),
+    );
   });
 
 /* What changed. */
