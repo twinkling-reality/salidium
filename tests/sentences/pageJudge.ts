@@ -249,8 +249,11 @@ const standsFor = (last: Ran, one: Ran) =>
   last.place >= one.place &&
   (isSame(last, one) ||
     isAnswer(last, one) ||
-    // A run of all tests takes the place of one of a part of them too.
-    (one.name === 'part' && last.name === 'test' && last.in === one.in));
+    // A run of all tests takes the place of one of a part of them too, and of a script in which
+    // tests failed.
+    ((one.name === 'part' || (one.name === 'script' && one.end === 'fail')) &&
+      last.name === 'test' &&
+      last.in === one.in));
 /** How many more a line counts behind a list. Nothing stands there when none is left out. */
 export const moreIn = (line: string | undefined) =>
   number(/^and (\S+) more /.exec(line ?? '')?.[1]);

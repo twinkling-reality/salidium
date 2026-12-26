@@ -457,7 +457,7 @@ function rowsOf(known: Known): CheckedRun[] {
   const { someFailed, suspects } =
     isAsked && candidates.length > 0 ? conclusion.whoFailed() : NOBODY;
   const failures = { someFailed: someFailed && !known.isAbsent, suspects };
-  const { rows, written } = rowsOfSeveral(known, candidates, failures);
+  const { rows, written, oneOf } = rowsOfSeveral(known, candidates, failures);
   /** Checks that may have failed, or another step of the command did. */
   const maybe: number[] = [];
   const isFailed = failures.someFailed && candidates.length === 1;
@@ -468,8 +468,9 @@ function rowsOf(known: Known): CheckedRun[] {
     const row = summary
       ? byItsResult(known, index, check, open, isFailed, summary)
       : byTheEnd(known, index, open, isFailed, suspects);
-    if (row === 'maybe failed') maybe.push(index);
-    else if (row) {
+    if (row === 'maybe failed') {
+      if (oneOf.every((group) => canFailToo(known, index, group))) maybe.push(index);
+    } else if (row) {
       // Only what it prints shows that a script checks something.
       const isScript = check.script && !summary && row.end === 'pass';
       const reason = isScript ? 'script' : whyNothing(known, check, row);
@@ -527,10 +528,12 @@ function rowsOfSeveral(
   { plan: { checks }, conclusion: { checks: can }, printed, hasFailed: isError }: Known,
   candidates: readonly number[],
   { someFailed }: Failures,
-): { rows: CheckedRun[]; written: ReadonlySet<number> } {
+): { rows: CheckedRun[]; written: ReadonlySet<number>; oneOf: ReadonlyArray<readonly number[]> } {
   const { results, perhaps, shared, unowned, managed } = printed;
   const rows: CheckedRun[] = [];
   const written = new Set<number>();
+  /** Checks of which one failed for sure. */
+  const oneOf: Array<readonly number[]> = [];
   const canFail = (index: number) => can[index]?.fail === true;
   const isSure = (index: number) => canFail(index) && !can[index]?.pass && !can[index]?.skip;
   const add = (indices: readonly number[], row: Row) => {
@@ -549,6 +552,7 @@ function rowsOfSeveral(
     const named = indices.filter((index) => results.get(index)?.outcome !== 'pass');
     if (named.length === 0) return;
     const isOneOfThem = named.length === indices.length && named.length > 1;
+    if (isOneOfThem && isError) oneOf.push(named);
     add(named, {
       ...{ end: isOneOfThem ? 'fail' : 'unknown', caveats: ['failure-not-attributed'] },
       ...(isOneOfThem ? {} : { step: true }),
@@ -580,8 +584,19 @@ function rowsOfSeveral(
     written.has(index) || results.get(index)?.outcome === 'fail' || isSure(index);
   if (someFailed && candidates.length > 1 && !candidates.some(hasFailed)) oneFailed(candidates);
   else if (managed.length > 1 && !managed.some(hasFailed)) oneFailed(managed);
-  return { rows, written };
+  return { rows, written, oneOf };
 }
+
+/** Whether a check can have failed beside one of these. What stands behind them with `&&` never ran. */
+const canFailToo = (
+  { plan, ending, conclusion, printed }: Known,
+  index: number,
+  group: readonly number[],
+) =>
+  group.some((other) => {
+    const said = new Map(printed.said).set(other, { end: 'bad' });
+    return concludeChecks(plan, ending, said, [conclusion.trust])?.checks[index]?.fail !== false;
+  });
 
 /** How a check went that printed a result of its own. */
 function byItsResult(

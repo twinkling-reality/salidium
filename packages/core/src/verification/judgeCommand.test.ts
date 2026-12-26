@@ -818,6 +818,20 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       'npm run lint: unknown (failure-not-attributed) or a step',
     ],
     ['npm test && npm run lint', 1, {}, 'npm test or npm run lint: fail (failure-not-attributed)'],
+    // Whichever of both failed, the linter behind them did not run.
+    [
+      'npx vitest run src/cart.test.ts && npx vitest run && npx eslint .',
+      1,
+      { output: vitest(9, 1) },
+      'vitest run src/cart.test.ts or vitest run: fail (failure-not-attributed) 9/1',
+    ],
+    [
+      'npx vitest run src/cart.test.ts; npx vitest run && npx eslint .',
+      1,
+      { output: vitest(9, 1) },
+      'vitest run src/cart.test.ts or vitest run: fail (failure-not-attributed) 9/1',
+      'eslint .: unknown (failure-not-attributed) or a step',
+    ],
     [
       'npx vitest run && npx tsc --noEmit',
       1,

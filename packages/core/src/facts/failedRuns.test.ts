@@ -64,6 +64,15 @@ describe('a run that printed failed tests and did not come to its end', () => {
     expect(runs).toEqual([['c2', '9 passed, 2 failed']]);
   });
 
+  it('stands beside a check of the same command that may have failed too', () => {
+    const { group, runs } = ran('npx vitest run a.test.ts; npx vitest run && npx eslint .', FAILED);
+    expect(group).toBe('red');
+    expect(runs).toEqual([
+      ['c1', '9 passed, 2 failed'],
+      ['c1', 'failed'],
+    ]);
+  });
+
   it('is red alone too, and behind another command of the same line', () => {
     const alone = told((b) => [odd(b, 'c1', RUN, { timedOut: true, outputExcerpt: FAILED })]);
     expect(alone.group).toBe('red');
@@ -219,7 +228,8 @@ describe('a command that failed, with another step behind its check', () => {
       expect(group).toBe('day');
       expect(line).toMatch(NOBODY_KNOWS);
     }
-    expect(ran('ruff check .', output).line).toBe('passed, but the command reported an error');
+    // Alone it is the one that ended with an error.
+    expect(ran('ruff check .', output).line).toBe('failed');
   });
 
   it.each<[check: string, output: string]>([

@@ -556,15 +556,15 @@ const sharedKey = ({ is: { command, folder } }: Checked) => `${command}\0${folde
 class Known {
   /** By check, and those that are no part by the family of their check. Then by folder. */
   readonly #runs = new Map<string, Map<Folder, Checked[]>>();
-  /** Commands that failed, and nobody knows at which step. */
-  readonly #shared = new Set<string>();
+  /** Commands that failed, and nobody knows at which step, each with its call. */
+  readonly #shared = new Map<string, string>();
 
   constructor(runs: readonly Checked[] = []) {
     for (const run of runs) this.add(run);
   }
 
   add(run: Checked): void {
-    if (run.among) this.#shared.add(sharedKey(run));
+    if (run.among) this.#shared.set(sharedKey(run), run.is.callId);
     const folder = folderKey(run.is.folder);
     const keys = [essenceOf(run.is)];
     if (run.is.scope !== 'partial') keys.push(`all ${familyOf(run.is)}`);
@@ -589,10 +589,12 @@ class Known {
 
   /**
    * Whether each check of this run ran again later. Where nobody knows which one had failed, each of
-   * them has to. The same command that failed again in the same way stands for both.
+   * them has to. The same command that failed again in the same way stands for both. One command can
+   * have two such runs, and none of them stands for the other.
    */
   repeat(run: Checked): boolean {
-    if (run.among && this.#shared.has(sharedKey(run))) return true;
+    const again = run.among && this.#shared.get(sharedKey(run));
+    if (again && again !== run.is.callId) return true;
     return checksOf(run).every((one) => this.#near(one).some((later) => covers(later, one)));
   }
 

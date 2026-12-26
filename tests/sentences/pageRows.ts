@@ -162,6 +162,8 @@ const goesOn = ({ truth: { session } }: Seen, says: boolean, ran?: Ran) => {
 /** Codex has the same words for a command that was not permitted. Only a hook tells that it began. */
 const mayBeRefused = ({ truth }: Seen, { step, end }: Pick<Ran, 'step' | 'end'>) =>
   end === 'stopped' && truth.session.program === 'codex' && !truth.hasBegun(step);
+/** Whether a call was perhaps never a run: nobody permitted it, or its program was not there. */
+const wasOnlyCalled = (seen: Seen, ran: Ran) => ran.end === 'absent' || mayBeRefused(seen, ran);
 const wasStopped = (seen: Seen, ran: Pick<Ran, 'step' | 'end'>, isSure: boolean) =>
   falseBadUnless(ran.end === 'stopped', 'nobody stopped it') ??
   wrongUnless(
@@ -281,7 +283,40 @@ const JOINED: readonly Note[] = [
       ),
   ],
 ];
+/** Behind one whose output is thrown away stands another step, and the code is of that. */
+const hasOwnCode = ({ isLast, isChained, end }: Ran) =>
+  isLast && (isChained || !end.startsWith('hidden'));
+const isCodeHidden = (_: Seen, __: Said, ran: Ran) =>
+  wrongUnless(!hasOwnCode(ran), 'the record shows how the check ended');
+const mayBeOfAnother = (_: Seen, __: Said, ran: Ran) =>
+  wrongUnless(!ran.isAlone, 'no other step can have printed it');
+const isUnseenScript = (_: Seen, __: Said, ran: Ran) =>
+  wrongUnless(
+    ran.name === 'script' && !hasOwnCode(ran),
+    'it is no script, or the record shows how it ended',
+  );
+const hasRun = () => falseBadUnless(false, 'the check ran');
 const PARTLY: readonly Note[] = [
+  [
+    'The exit code of this check is not recorded, so these numbers may not be the final result.',
+    isCodeHidden,
+  ],
+  [
+    'No end of this command is recorded, so these numbers may not be the final result.',
+    (_, __, ran) => cutOff(ran, 'open'),
+  ],
+  [
+    'The record does not show whether this check or another step of the command printed these numbers.',
+    mayBeOfAnother,
+  ],
+  [
+    'The script continued after these results, and the record does not show how it ended.',
+    isUnseenScript,
+  ],
+  [
+    'The record does not show whether this check ran, so these numbers may belong to another step.',
+    hasRun,
+  ],
   [
     'The command exceeded its time limit, so these numbers may not be the final result.',
     (_, __, ran) => cutOff(ran, 'hung'),
@@ -386,6 +421,42 @@ const WHY: readonly Note[] = [
       isAt(time, ran.to) ? unknown(seen, ran) : wrongUnless(false, 'names another time'),
   ],
   ['Salidium could not determine the result.', (seen, _, ran) => unknown(seen, ran)],
+  [
+    'The exit code of this check is not recorded, and its output shows no result.',
+    (seen, said, ran) => unknown(seen, ran) ?? isCodeHidden(seen, said, ran),
+  ],
+  [
+    'The command printed a result, and the record does not show whether it belongs to this check.',
+    (seen, said, ran) => unknown(seen, ran) ?? mayBeOfAnother(seen, said, ran),
+  ],
+  [
+    'The command printed a failure, and the record does not show whether it belongs to this check.',
+    (seen, said, ran) => unknown(seen, ran) ?? mayBeOfAnother(seen, said, ran),
+  ],
+  [
+    'The recorded output is incomplete. It does not show whether this check passed.',
+    () => wrongUnless(false, 'the whole output is recorded'),
+  ],
+  [
+    'The script continued after its tests, and the record does not show how it ended.',
+    isUnseenScript,
+  ],
+  [
+    'The script ended without an error. Its output does not show what it checked.',
+    (seen, _, ran) =>
+      unknown(seen, ran) ??
+      falseGoodUnless(
+        ran.name === 'script' && ran.code === 0,
+        'it is no script, or it ended with an error',
+      ),
+  ],
+  ['No end of this command is recorded.', (_, __, ran) => cutOff(ran, 'open')],
+  ['The record does not show whether this check ran.', hasRun],
+  ['The check did not run, because an earlier step of the command failed.', hasRun],
+  [
+    'The check did not start, because the address of its server was already in use.',
+    () => falseBadUnless(false, 'the check started'),
+  ],
 ];
 const LATER: readonly Note[] = [
   [
@@ -417,7 +488,7 @@ const LATER: readonly Note[] = [
       const later = truth.runs.filter(
         (one) =>
           truth.resultsOf(one).includes(NOT_KNOWN) &&
-          mayBeRefused(seen, one) === (what !== 'run') &&
+          wasOnlyCalled(seen, one) === (what !== 'run') &&
           runs.some((ran) => isAnswer(one, ran)),
       );
       return falseBadUnless(later.length > 0, 'every later run has a result');
@@ -854,7 +925,7 @@ export const ROWS: Rows = {
           wrongUnless(later.includes(last), 'names a run of another check'),
           wrongUnless(number(n) >= least && number(n) <= most, 'counts other runs than there were'),
           wrongUnless(
-            mayBeRefused(seen, last) === (did !== 'ran'),
+            wasOnlyCalled(seen, last) === (did !== 'ran'),
             'says that it ran again, or that it was only called, and the record shows the other',
           ),
           ...notesIn(seen, why, { at: last.to }, WHY),
