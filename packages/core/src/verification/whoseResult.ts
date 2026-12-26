@@ -66,8 +66,11 @@ export interface Printed {
   results: Map<number, RunnerSummary & { sum?: number }>;
   /** A result that this check printed, or another step. */
   perhaps: Map<number, RunnerSummary>;
-  /** Results of these checks, and nobody knows which is whose. */
-  shared: Array<{ checks: number[]; summary: RunnerSummary }>;
+  /**
+   * Results of these checks, and nobody knows which is whose. `from`: below which line they stand, when
+   * the steps show that.
+   */
+  shared: Array<{ checks: number[]; summary: RunnerSummary; from?: number }>;
   /**
    * A failure that one of these checks printed, or another program that the command ran. `scripts`:
    * only these can have printed it instead, and they are checks too.
@@ -220,7 +223,7 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
         );
       const places = group.map(orderOf);
       const isLoop = group.some((index) => checks[index]?.again);
-      const before = out.results.size;
+      const [before, sharedBefore] = [out.results.size, out.shared.length];
       const ownLines = readPiece(out, plan, can, group, part.join('\n'), ending, {
         isAlone: isScripts || group.length === ran.length,
         others: (runner = '') =>
@@ -249,6 +252,8 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
         follows: beside.follows,
         below: below.join('\n'),
       });
+      const isPlaced = first === last && trust === 'order';
+      if (isPlaced) for (const one of out.shared.slice(sharedBefore)) one.from = from;
       if (out.results.size === before) continue;
       for (const index of group) {
         const result = out.results.get(index);
@@ -258,7 +263,7 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
           tellers.length > 0 || near.some((i) => i !== index && mayPrint(checks[i], result));
         const own = others ? ownLines.get(index) : part;
         if (isSureToShow(check, result.runner, part, own)) out.sure.add(index);
-        if (first === last && trust === 'order')
+        if (isPlaced)
           out.said.set(index, { ...out.said.get(index), line: placeOf(plan, index, from) });
       }
     }
@@ -278,8 +283,11 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
 }
 
 /** Where a check ran in a piece of the output that begins here: in the order of the command. */
-const placeOf = ({ checks }: Pick<CommandPlan, 'checks'>, index: number, from: number): number =>
-  from - 1 + (index + 1) / (checks.length + 1);
+export const placeOf = (
+  { checks }: Pick<CommandPlan, 'checks'>,
+  index: number,
+  from: number,
+): number => from - 1 + (index + 1) / (checks.length + 1);
 
 /** The lines in which a check printed the result of this runner. */
 interface Piece {

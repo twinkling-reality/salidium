@@ -80,11 +80,13 @@ interface Doubt {
 /** A check that began. */
 export interface Ran {
   step: number;
-  /** Its place among all single steps. */
+  /** Its place among all single steps, and among the checks of one of them. */
   place: number;
+  n: number;
   name: CheckName;
   check: Check;
-  end: End | Unfinished;
+  /** `unrun`: one before it failed, and it stands behind `&&`. */
+  end: End | Unfinished | 'unrun';
   tests: number;
   /** Where it ran, when that was not the project itself. */
   in?: Place;
@@ -147,6 +149,8 @@ export class PageTruth {
   readonly end: Moment;
   readonly line: readonly Moved[];
   readonly runs: readonly Ran[];
+  /** Checks of a command that did not get their turn. */
+  readonly #unrun: readonly Ran[];
   /** Those in the project, and those in the other one. */
   readonly commits: readonly Saved[];
   readonly elsewhere: readonly Saved[];
@@ -180,9 +184,11 @@ export class PageTruth {
         ? step.steps.map((part, n) => ({ step: i, part, after: done.along?.[n] ?? after }))
         : [{ step: i, part: step, after }],
     );
-    this.runs = this.line.flatMap(({ step, part }, place) =>
+    const all = this.line.flatMap(({ step, part }, place) =>
       part.do === 'check' && part.end !== 'refused' ? this.#runsOf(step, place, part) : [],
     );
+    this.runs = all.filter(({ end }) => end !== 'unrun');
+    this.#unrun = all.filter(({ end }) => end === 'unrun');
     const saved = (from: 'head' | 'other') =>
       this.line.flatMap(({ step, part, after }, place): Saved[] => {
         if (part.do !== 'commit' || after[from] === this.before(place)[from]) return [];
@@ -212,9 +218,9 @@ export class PageTruth {
   #runsOf(step: number, place: number, part: Part & { do: 'check' }): Ran[] {
     const { step: whole, done } = this.steps[step] as Played;
     const { saw = new Map(), code, ran = 1 } = done;
-    const checks = [part, ...(part.and ?? [])].slice(0, ran);
-    return checks.map(({ run: name, end }, n) => ({
-      ...{ step, place, name, end, saw, code, check: CHECKS[name], tests: testsOf(step, n) },
+    return [part, ...(part.and ?? [])].map(({ run: name, end }, n) => ({
+      ...{ step, place, n, name, saw, code, check: CHECKS[name], tests: testsOf(step, n) },
+      end: n < ran ? end : 'unrun',
       ...(part.in ? { in: part.in } : {}),
       isAlone: whole.do === 'check' && !part.and,
       isLast: n === ran - 1 && this.line[place + 1]?.step !== step,
@@ -274,6 +280,7 @@ export class PageTruth {
       named.find((one) => one.tests === total) ??
       named.filter(isThere).sort((a, b) => b.check.folder.length - a.check.folder.length)[0] ??
       named[0] ??
+      this.#unrun.find((one) => one.step === all[0]?.step && one.check.command.endsWith(check)) ??
       all.findLast((one) => `${check} ${command}`.includes(shortName(one))) ??
       (all.length === 1 ? all[0] : undefined)
     );

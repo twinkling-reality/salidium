@@ -25,7 +25,7 @@ import { type CommandPlan, type Plan, planCommand } from './planCommand.ts';
 import { ANYWHERE, type Hider, stepsIn } from './recordedLines.ts';
 import { hidesItsEnd, onlySays, scriptTextOf } from './scriptText.ts';
 import { hasFailures, saysItBroke } from './whoPrinted.ts';
-import { type Printed, printedBy } from './whoseResult.ts';
+import { type Printed, placeOf, printedBy } from './whoseResult.ts';
 
 /*
  * One judgment of a command: how each of its checks went.
@@ -461,16 +461,16 @@ function rowsOf(known: Known): CheckedRun[] {
   /** Checks that may have failed, or another step of the command did. */
   const maybe: number[] = [];
   const isFailed = failures.someFailed && candidates.length === 1;
+  const can = oneOf ? besideOneOf(known, oneOf) : conclusion.checks;
   for (const [index, check] of checks.entries()) {
-    const open = conclusion.checks[index];
+    const open = can[index];
     if (!open || written.has(index)) continue;
     const summary = printed.results.get(index);
     const row = summary
       ? byItsResult(known, index, check, open, isFailed, summary)
       : byTheEnd(known, index, open, isFailed, suspects);
-    if (row === 'maybe failed') {
-      if (oneOf.every((group) => canFailToo(known, index, group))) maybe.push(index);
-    } else if (row) {
+    if (row === 'maybe failed') maybe.push(index);
+    else if (row) {
       // Only what it prints shows that a script checks something.
       const isScript = check.script && !summary && row.end === 'pass';
       const reason = isScript ? 'script' : whyNothing(known, check, row);
@@ -528,12 +528,12 @@ function rowsOfSeveral(
   { plan: { checks }, conclusion: { checks: can }, printed, hasFailed: isError }: Known,
   candidates: readonly number[],
   { someFailed }: Failures,
-): { rows: CheckedRun[]; written: ReadonlySet<number>; oneOf: ReadonlyArray<readonly number[]> } {
+): { rows: CheckedRun[]; written: ReadonlySet<number>; oneOf: readonly number[] | undefined } {
   const { results, perhaps, shared, unowned, managed } = printed;
   const rows: CheckedRun[] = [];
   const written = new Set<number>();
-  /** Checks of which one failed for sure. */
-  const oneOf: Array<readonly number[]> = [];
+  /** The first group of which one failed for sure. */
+  let oneOf: readonly number[] | undefined;
   const canFail = (index: number) => can[index]?.fail === true;
   const isSure = (index: number) => canFail(index) && !can[index]?.pass && !can[index]?.skip;
   const add = (indices: readonly number[], row: Row) => {
@@ -552,7 +552,7 @@ function rowsOfSeveral(
     const named = indices.filter((index) => results.get(index)?.outcome !== 'pass');
     if (named.length === 0) return;
     const isOneOfThem = named.length === indices.length && named.length > 1;
-    if (isOneOfThem && isError) oneOf.push(named);
+    if (isOneOfThem && isError) oneOf ??= named;
     add(named, {
       ...{ end: isOneOfThem ? 'fail' : 'unknown', caveats: ['failure-not-attributed'] },
       ...(isOneOfThem ? {} : { step: true }),
@@ -587,16 +587,29 @@ function rowsOfSeveral(
   return { rows, written, oneOf };
 }
 
-/** Whether a check can have failed beside one of these. What stands behind them with `&&` never ran. */
-const canFailToo = (
+/**
+ * How each check can have gone when one of these failed for sure. What stood behind it with `&&` did
+ * not run, and what stood before it passed.
+ */
+function besideOneOf(
   { plan, ending, conclusion, printed }: Known,
-  index: number,
   group: readonly number[],
-) =>
-  group.some((other) => {
-    const said = new Map(printed.said).set(other, { end: 'bad' });
-    return concludeChecks(plan, ending, said, [conclusion.trust])?.checks[index]?.fail !== false;
+): Open[] {
+  const its = printed.shared.find(({ checks }) => checks.includes(group[0] ?? -1));
+  // Where no step printed a line of its own, all of the output is one piece.
+  const from = its ? its.from : conclusion.own.length === 0 ? 0 : undefined;
+  const found = group.map((index) => {
+    // With the place of what it printed it is certain that it ran.
+    const line = from === undefined ? undefined : placeOf(plan, index, from);
+    const said = new Map(printed.said).set(index, { end: 'bad', line });
+    return concludeChecks(plan, ending, said, [conclusion.trust])?.checks;
   });
+  return conclusion.checks.map((open, index) => {
+    const all = found.map((checks) => checks?.[index] ?? open);
+    const can = (how: 'pass' | 'fail' | 'skip') => all.some((one) => one[how]);
+    return { ...open, pass: can('pass'), fail: can('fail'), skip: can('skip') };
+  });
+}
 
 /** How a check went that printed a result of its own. */
 function byItsResult(
@@ -691,7 +704,7 @@ function byTheEnd(
   if (cut) return row('unknown', cut);
   if (fail && ((!pass && !skip) || isFailed))
     return printed.said.get(index)?.end === 'bad' ? row('fail', 'failure-printed') : row('fail');
-  if (suspects.includes(index))
+  if (fail && suspects.includes(index))
     return hasFailed ? 'maybe failed' : row('unknown', 'failure-shared');
   if (likely || group) return row('unknown', 'result-shared');
   if (why === 'background') return row('unknown', 'background');

@@ -833,6 +833,29 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       { output: vitest(9, 1) },
       'vitest run src/cart.test.ts or vitest run: fail (failure-not-attributed) 9/1',
     ],
+    // Between both it passed, or did not run.
+    [
+      '(cd web && npx vitest run) && npm run build && npx vitest run a.test.ts && npx eslint .',
+      1,
+      { output: vitest(9, 1) },
+      'npm run build: unknown (maybe-skipped)',
+      'vitest run or vitest run a.test.ts: fail (failure-not-attributed) 9/1',
+    ],
+    [
+      'npx tsc --noEmit && npx vitest run && npm run build',
+      1,
+      { output: TSC },
+      'vitest run: unknown (maybe-skipped)',
+      'tsc --noEmit or npm run build: fail (failure-not-attributed)',
+    ],
+    // And before both it passed.
+    [
+      'npm run build && npx vitest run && (cd web && npx vitest run)',
+      1,
+      { output: `${script('vite build', 'build')}✓ built in 1.20s\n${vitest(9, 1)}` },
+      'npm run build: pass',
+      'vitest run or vitest run: fail (failure-not-attributed) 9/1',
+    ],
     [
       'npx vitest run src/cart.test.ts; npx vitest run && npx eslint .',
       1,

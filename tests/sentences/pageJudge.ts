@@ -177,7 +177,7 @@ export const isSame = (one: Ran, other: Ran) =>
 export const isAnswer = (later: Ran, ran: Ran) => {
   const [own, other] = [ran, later].map(({ check }) => check.command.replace(/^cd \S+ && /, ''));
   return (
-    later.place > ran.place &&
+    (later.place > ran.place || (later.place === ran.place && later.n > ran.n)) &&
     later.in === ran.in &&
     own === other &&
     (later.end === 'empty') === (ran.end === 'empty') &&
@@ -250,7 +250,7 @@ export const listedIn = (truth: PageTruth, runs: readonly ShortRun[]): Ran[] =>
     const names = [run.check, ...(run.among ?? [])];
     const isAmong = (one: Ran) => one.step === ran?.step && names.includes(shortName(one));
     if (run.among) return truth.runs.filter(isAmong);
-    return ran ? (ran.of ?? [ran]) : [];
+    return ran && ran.end !== 'unrun' ? (ran.of ?? [ran]) : [];
   });
 /** Whether nobody misses the first one where the second stands. */
 const standsFor = (last: Ran, one: Ran) =>
@@ -258,10 +258,11 @@ const standsFor = (last: Ran, one: Ran) =>
   (isSame(last, one) ||
     isAnswer(last, one) ||
     // A run of all tests takes the place of one of a part of them too, and of a script in which
-    // tests failed.
-    ((one.name === 'part' || (one.name === 'script' && one.end === 'fail')) &&
-      last.name === 'test' &&
-      last.in === one.in));
+    // tests failed. So does a stricter run of the type check.
+    (last.in === one.in &&
+      (last.name === 'test'
+        ? one.name === 'part' || (one.name === 'script' && one.end === 'fail')
+        : last.name === 'strict' && one.name === 'types')));
 /** How many more a line counts behind a list. Nothing stands there when none is left out. */
 export const moreIn = (line: string | undefined) =>
   number(/^and (\S+) more /.exec(line ?? '')?.[1]);
@@ -332,7 +333,7 @@ export function standing(
    */
   const isLeftOut = (one: Ran) =>
     truth.shows(one) === 'nothing'
-      ? isAnswer(one, ran) && !isOpen(one)
+      ? isAnswer(one, ran) && !isOpen(one) && !isListed(one)
       : isSame(one, ran) &&
         one.place > ran.place &&
         !truth.mayStandApart(one) &&
@@ -344,7 +345,7 @@ export function standing(
     ? !run.amongStep &&
       !run.amongMore &&
       [run.check, ...run.among].every((name) =>
-        later.some((one) => one.place > ran.place && shortName(one) === name),
+        later.some((one) => one.place > ran.place && one.in === ran.in && shortName(one) === name),
       )
     : later.some((one) => isAnswer(one, ran));
   return [

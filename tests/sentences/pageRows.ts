@@ -300,7 +300,8 @@ const isUnseenScript = (_: Seen, __: Said, ran: Ran) =>
     ran.name === 'script' && !hasOwnCode(ran),
     'it is no script, or the record shows how it ended',
   );
-const hasRun = () => falseBadUnless(false, 'the check ran');
+const mayNotHaveRun = (_: Seen, __: Said, ran: Ran) =>
+  falseBadUnless(ran.end === 'unrun', 'the check ran');
 const PARTLY: readonly Note[] = [
   [
     'The exit code of this check is not recorded, so these numbers may not be the final result.',
@@ -320,7 +321,7 @@ const PARTLY: readonly Note[] = [
   ],
   [
     'The record does not show whether this check ran, so these numbers may belong to another step.',
-    hasRun,
+    mayNotHaveRun,
   ],
   [
     'The command exceeded its time limit, so these numbers may not be the final result.',
@@ -456,8 +457,8 @@ const WHY: readonly Note[] = [
       ),
   ],
   ['No end of this command is recorded.', (_, __, ran) => cutOff(ran, 'open')],
-  ['The record does not show whether this check ran.', hasRun],
-  ['The check did not run, because an earlier step of the command failed.', hasRun],
+  ['The record does not show whether this check ran.', mayNotHaveRun],
+  ['The check did not run, because an earlier step of the command failed.', mayNotHaveRun],
   [
     'The check did not start, because the address of its server was already in use.',
     () => falseBadUnless(false, 'the check started'),
