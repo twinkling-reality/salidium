@@ -61,7 +61,9 @@ const RECORDS = {
   }),
 } as const;
 type Form = keyof typeof RECORDS;
-type Seen = ReturnType<(typeof RECORDS)[Form]>;
+/** Why the agent got a command back before its end. */
+export type Early = 'still running' | 'interrupted' | 'out of time';
+type Seen = ReturnType<(typeof RECORDS)[Form]> & { early?: Early };
 
 /**
  * falseGood: it says passed or checked, and it is not true. falseBad: it says failed, and it is not
@@ -100,7 +102,7 @@ export function recorded(
   callId: string,
   input: { command: string; cwd?: string },
   form: Form,
-  { exit, output, names }: Seen,
+  { exit, output, names, early }: Seen,
 ): StoredEvent[] {
   const call = b.toolCalled(callId, 'Bash', { kind: 'command', ...input });
   if (exit && form.startsWith('claude'))
@@ -119,6 +121,9 @@ export function recorded(
       outputChars: output.length,
       truncated: output.includes('omitted by Salidium'),
       ...(names.length > 0 ? { changed: { files: names.map(changed), complete: true } } : {}),
+      ...(early === 'still running' ? { background: true } : {}),
+      ...(early === 'interrupted' ? { interrupted: true } : {}),
+      ...(early === 'out of time' ? { timedOut: true } : {}),
     },
     Boolean(exit),
   );
@@ -232,11 +237,12 @@ function ask(core: Core, events: readonly StoredEvent[], command: string): Claim
 /** What Salidium says of each check of a command that an agent ran, and of nothing before it. */
 export function saidOf(
   command: string,
-  { agent, end, output }: { agent: 'claude code' | 'codex'; end: number; output: string },
+  record: { agent: 'claude code' | 'codex'; end?: number; output: string; early?: Early },
   core: Core = CORE,
 ): Claims['checks'] {
-  const exit = agent === 'codex' ? end : toldByClaude(command, end);
-  return ask(core, eventsOf(command, agent, { exit, output, names: [] }), command).checks;
+  const { agent, end, output, early } = record;
+  const exit = end === undefined || agent === 'codex' ? end : toldByClaude(command, end);
+  return ask(core, eventsOf(command, agent, { exit, output, names: [], early }), command).checks;
 }
 
 /** Checks of another language. Whether they cover a file of TypeScript is open. */

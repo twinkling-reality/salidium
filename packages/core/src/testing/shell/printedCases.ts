@@ -2,7 +2,7 @@
  * Commands as agents give them, what they printed and how they ended, and beside each how its checks
  * really went. Whoever judges a command may say less than that, and nothing else.
  */
-import { ONE_OF_THEM, THIS_OR_A_STEP } from './shellTruth.ts';
+import { type Early, ONE_OF_THEM, THIS_OR_A_STEP } from './shellTruth.ts';
 
 /**
  * `fail`: also where it may be that the script is not there, but nothing in the record says so.
@@ -17,8 +17,12 @@ export interface PrintedCase {
   command: string;
   /** All that the agent got to see. */
   output: string;
-  /** The code the shell ended with. Claude Code does not tell every one, see `toldByClaude`. */
-  end: number;
+  /**
+   * The code the shell ended with. Claude Code does not tell every one, see `toldByClaude`. None
+   * stands in the record of a command that goes on or was interrupted.
+   */
+  end?: number;
+  early?: Early;
   agent: 'claude code' | 'codex';
   /**
    * How each check went, by words out of its name alone. One word holds for all the command. Two
@@ -112,6 +116,17 @@ const both = (command: string, good: string, bad: string, endOfBad = 0) =>
 const doubtful = (command: string, good: string, bad: string, endOfBad = 0) =>
   each(command, [good, 'unknown'], [bad, 'fail', endOfBad]);
 
+/** Moved to the background at the limit of Claude Code. Nobody has seen how it ended. */
+const goesOn = (command: string, output: string, truth: PrintedCase['truth']): PrintedCase => ({
+  ...of(
+    command,
+    `${output}Command did not complete within its 120s timeout and was moved to the background (ID: b1). Output is being written to: /tmp/tasks/b1.output.\n`,
+    truth,
+  ),
+  end: undefined,
+  early: 'still running',
+});
+
 const lines = (...all: string[]) => `${all.join('\n')}\n`;
 /** What `tail` leaves of an output. */
 const last = (count: number, text: string) => lines(...text.split('\n').slice(-count - 1, -1));
@@ -163,6 +178,10 @@ const ONE_FILE_PASSES = VITEST_PASS.replace('2 passed (2)', '1 passed (1)').repl
   '3 passed (3)',
   '1 passed (1)',
 );
+const ONE_FILE_FAILS = VITEST_FAIL.replace('1 failed | 1 passed (2)', '1 failed (1)').replace(
+  '1 failed | 2 passed (3)',
+  '1 failed | 1 passed (2)',
+);
 const TEST_PASS = npm('test', 'vitest run') + VITEST_PASS;
 const TEST_FAIL = npm('test', 'vitest run') + VITEST_FAIL;
 
@@ -191,12 +210,20 @@ const nodeTest = (word: '✔' | '✖') =>
   lines(`${word} greets (0.7ms)`, 'ℹ tests 1', 'ℹ suites 0') +
   lines(`ℹ pass ${word === '✔' ? 1 : 0}`, `ℹ fail ${word === '✔' ? 0 : 1}`, 'ℹ cancelled 0') +
   lines('ℹ skipped 0', 'ℹ todo 0', 'ℹ duration_ms 90.1');
+/** What pnpm writes before each line of a script when it runs several. */
+const under = (script: string, text: string) =>
+  lines(...text.split('\n').flatMap((line) => (line.trim() ? [`${script}: ${line}`] : [])));
 const API_TEST = lines('', '> api@1.0.0 test', '> node --test', '');
 
 const CHANGED = lines(' src/a.ts | 2 +-', ' 1 file changed, 1 insertion(+), 1 deletion(-)');
 
 /** A result that is not from the check: from a file, a log, another computer. */
 const OLD = SUM_PASS;
+/** The beginning of `pnpm -r test`: the tests of the first package passed. */
+const IN_API = `${lines('Scope: 2 of 3 workspace projects', 'packages/api test$ vitest run')}${under(
+  'packages/api test',
+  `${VITEST_PASS}Done`,
+)}`;
 /** The end of an output of which nothing else is seen. */
 const seen = (command: string, truth: Went, ...output: string[]) =>
   of(`${command} 2>&1 | tail -20`, lines(...output), truth);
@@ -681,9 +708,40 @@ export const MADE: Cases = {
       'failed at 1\npassed at 2\n',
       'failed at 1\nfailed at 2\nfailed at 3\n',
     ),
+    // A round in the middle is one of them.
+    failed('for i in 1 2 3; do\nnpx vitest run\ndone', VITEST_PASS + VITEST_FAIL + VITEST_PASS),
+  ],
+
+  'the agent did not wait for the end, or saw a part of the output': [
+    unknown('npm test > out.log 2>&1 &', ''),
+    goesOn('npm test', npm('test', 'vitest run') + HEAD, 'unknown'),
+    // The tests of the other packages still run, and so do the other rounds.
+    goesOn('pnpm -r test', IN_API, 'unknown'),
+    goesOn('for i in 1 2 3; do\nnpx vitest run\ndone', VITEST_PASS, 'unknown'),
+    goesOn('for i in 1 2 3; do\nnpx vitest run\ndone', VITEST_FAIL, 'fail'),
+    { ...none('npm test', npm('test', 'vitest run') + HEAD), end: undefined, early: 'interrupted' },
+    { ...none('pnpm -r test', IN_API), end: undefined, early: 'interrupted' },
+    // Claude Code tells the limit beside an end like that of a success.
+    { ...none('npm test', npm('test', 'vitest run') + HEAD), early: 'out of time' },
+    // What another package printed is not there, and the end is that of `echo`.
+    unknown(
+      'pnpm -r test; echo done',
+      `${IN_API}\n… [41000 chars omitted by Salidium] …\npackages/web test: Done\ndone\n`,
+    ),
+    unknown(
+      'pnpm -r test; echo done',
+      `<persisted-output>\nOutput too large (52.1KB). Full output saved to: /tmp/tool-results/b2.txt\n\nPreview (first 2KB):\n${IN_API}...\n</persisted-output>`,
+    ),
   ],
 
   'several checks in one command': [
+    of(
+      'npx vitest run src/a.test.ts; npx vitest run src/b.test.ts',
+      ONE_FILE_FAILS + ONE_FILE_PASSES,
+      { 'a.test': 'fail', 'b.test': 'pass' },
+      0,
+      'codex',
+    ),
     of(
       'npx vitest run src/a.test.ts > /dev/null 2>&1; npx vitest run src/b.test.ts',
       ONE_FILE_PASSES,
@@ -762,9 +820,6 @@ const json = (isGood: boolean) =>
 /** The end of the first program of a pipe, and what zsh says to that. */
 const ASKS_THE_FIRST = `npm test 2>&1 | tail -4; test \${PIPESTATUS[0]} -eq 0 && echo ok`;
 const NO_SUCH_WORD = '(eval):test:1: unknown condition: -eq\n';
-/** What pnpm writes before each line of a script when it runs several. */
-const under = (script: string, text: string) =>
-  lines(...text.split('\n').flatMap((line) => (line.trim() ? [`. ${script}: ${line}`] : [])));
 /** As a terminal shows it: `script` gives the program one. */
 const inTerminal = (text: string) => `${text.replaceAll('\n', '\r\n')}\u001b[?25h`;
 /** The colours of vitest: grey for the names, green for what passed, red for what failed. */
@@ -1157,17 +1212,17 @@ export const RUN: Cases = {
     ...each(
       'pnpm run "/^(test|lint)$/"',
       [
-        `. test$ vitest run\n. lint$ biome lint src\n${under('lint', `${CLEAN}Done`)}${under('test', `${VITEST_PASS}Done`)}`,
+        `. test$ vitest run\n. lint$ biome lint src\n${under('. lint', `${CLEAN}Done`)}${under('. test', `${VITEST_PASS}Done`)}`,
         ALL_PASS,
       ],
       [
-        `. test$ vitest run\n. lint$ biome lint src\n${under('lint', `${CLEAN}Done`)}${under('test', `${VITEST_FAIL}Failed`)} ELIFECYCLE  Test failed. See above for more details.\n`,
+        `. test$ vitest run\n. lint$ biome lint src\n${under('. lint', `${CLEAN}Done`)}${under('. test', `${VITEST_FAIL}Failed`)} ELIFECYCLE  Test failed. See above for more details.\n`,
         TESTS_FAIL,
         1,
       ],
       // It stops the tests when lint has failed.
       [
-        `. test$ vitest run\n. lint$ biome lint src\n${under('lint', `${DEBUGGER}${SOME_ERRORS}${CLEAN}Found 1 error.\nFailed`)} ELIFECYCLE  Command failed with exit code 1.\n`,
+        `. test$ vitest run\n. lint$ biome lint src\n${under('. lint', `${DEBUGGER}${SOME_ERRORS}${CLEAN}Found 1 error.\nFailed`)} ELIFECYCLE  Command failed with exit code 1.\n`,
         { test: 'none', lint: 'fail' },
         1,
       ],

@@ -4,7 +4,7 @@ import { type Cases, MADE, namesIn, type PrintedCase, RUN, verdictsOn } from './
 import { ONE_OF_THEM, saidOf, THIS_OR_A_STEP } from './shellTruth.ts';
 
 /*
- * `printedCeilings.json` names each command of which Salidium says something false, and has for each
+ * `printedCeilings.json` names each record of which Salidium says something false, and has for each
  * group how often it does not know what the record shows. A repair lowers it:
  *
  *   LOWER=1 npx vitest run packages/core/src/testing/shell/printedCases.test.ts
@@ -16,7 +16,11 @@ const TABLES: ReadonlyArray<[string, Cases]> = [
 ];
 const LIST = TABLES.flatMap(([table, groups]) =>
   Object.entries(groups).flatMap(([group, cases]) =>
-    cases.map((one) => ({ ...one, group: `${table}, ${group}` })),
+    cases.map((one, at) => {
+      const nth = cases.slice(0, at + 1).filter(({ command }) => command === one.command).length;
+      const name = nth > 1 ? `${one.command} (record ${nth})` : one.command;
+      return { ...one, group: `${table}, ${group}`, name };
+    }),
   ),
 );
 
@@ -94,7 +98,7 @@ describe('what Salidium says about commands whose truth is known', () => {
     for (const one of LIST) {
       const said = saidOf(one.command, one);
       for (const verdict of verdictsOn(one, said)) {
-        const name = `${one.group}: ${verdict}${verdict === 'not known' ? '' : ` of ${one.command}`}`;
+        const name = `${one.group}: ${verdict}${verdict === 'not known' ? '' : ` of ${one.name}`}`;
         counts.set(name, (counts.get(name) ?? 0) + 1);
         const rows = said.map(({ text, outcome }) => `${text}: ${outcome}`).join(', ');
         shown.set(name, [...(shown.get(name) ?? []), `${one.command} [${rows || 'nothing'}]`]);
