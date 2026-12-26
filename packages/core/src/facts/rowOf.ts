@@ -124,7 +124,7 @@ function heardIn({ heard }: PageTurn, cutOff: Cut): Pick<SessionRow, 'asked'> {
 }
 
 /** The first check in the list after whose last result something changed, with two names. */
-function lateIn({ facts }: SessionPage): Pick<SessionRow, 'late'> {
+function lateIn({ facts, files }: SessionPage): Pick<SessionRow, 'late'> {
   const run = facts.runs.find((one) => {
     const after = facts.after[one.after];
     return after?.changed.some(({ kind }) => kind === 'code');
@@ -132,7 +132,11 @@ function lateIn({ facts }: SessionPage): Pick<SessionRow, 'late'> {
   const after = run && facts.after[run.after];
   if (!run || !after) return {};
   const { changed, more = 0 } = after;
-  const where = folderAmong(facts.runs, run);
+  const first = changed.find(({ kind }) => kind === 'code');
+  // It is the first run after which this file changed. The file knows the folder also of a run that
+  // stands for checks in several folders, and names none itself.
+  const own = files.list.find(({ path }) => path === first?.path);
+  const where = own ? own.lateWhere : folderAmong(facts.runs, run);
   const gone = changed.filter((one) => one.gone).length;
   const back = changed.filter((one) => one.back).length;
   const lost = changed.filter((one) => one.lost).length;

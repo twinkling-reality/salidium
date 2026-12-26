@@ -53,6 +53,20 @@ describe('the group of a row', () => {
 
 describe('the words in a row', () => {
   const PASSED = ' Test Files  2 passed (2)\n      Tests  11 passed (11)\n';
+
+  it('name the folder of the run after which a file changed as its page does', () => {
+    const two = '(cd packages/a && npx vitest run) && npx eslint .';
+    const { row, page } = sessionFrom((b) => [
+      b.turnStarted('Do it'),
+      b.command('c1', two, '', { exitCode: 1 }),
+      b.edit('e1', '/repo/app/src/a.ts', 1, 1),
+      b.command('c2', 'npx vitest run', PASSED, { exitCode: 0 }),
+      b.turnEnded('It is done.'),
+    ]);
+    const where = { name: 'packages/a', inside: true };
+    expect(page.files.list).toMatchObject([{ late: 'vitest run', lateWhere: where }]);
+    expect(row.late).toMatchObject({ check: 'vitest run', where });
+  });
   const running = (files: number) => `npx vitest run ${'src/a.test.ts '.repeat(files)}`.trim();
 
   it('get shorter until the row has no more bytes than it may have', () => {
