@@ -432,6 +432,27 @@ describe('the script of a code cell', () => {
     ]);
   });
 
+  it('names the files of a patch when it does nothing else, for nothing tells of a refused one', () => {
+    const refused =
+      'Script failed\nOutput:\nScript error:\napply_patch verification failed: no lines';
+    const patch = (...files: string[]) =>
+      JSON.stringify(
+        [
+          '*** Begin Patch',
+          ...files.map((file) => `*** Update File: ${file}`),
+          '*** End Patch',
+        ].join('\n'),
+      );
+    const names = (input: string) =>
+      steps(written(...script('call_1', input, refused))).map(([, , title]) => title)[0];
+    const one = `const patch = ${patch('src/cart.mjs')};\ntext(await tools.apply_patch(patch));`;
+    expect(names(one)).toBe('Edit src/cart.mjs');
+    expect(names(`await tools.apply_patch(${patch('a.mjs', 'b.mjs')});`)).toBe('Edit 2 files');
+    // Which of the two failed is not known.
+    expect(names(`${one}\nawait tools.exec_command({cmd: "npm test"});`)).toBe('Code cell');
+    expect(names('await tools.apply_patch(made);')).toBe('Code cell');
+  });
+
   it('ends when it is over, also when it let go before that, so that its commands lie in it', () => {
     expect(steps(recorded('codex-0.151-script-let-go'))).toEqual([
       ['53', 'began', 'Code cell'],

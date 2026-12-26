@@ -32,6 +32,7 @@ import {
 } from '@salidium/protocol';
 import { commandsOfCell } from './madeCommands.ts';
 import {
+  cellTitle,
   codeCellPoll,
   codeCellTexts,
   codexPlanItemsFromRaw,
@@ -1139,7 +1140,7 @@ export class CodexRolloutParser implements RecordParser {
         callId,
         toolName: 'exec',
         input,
-        title: 'Code cell',
+        title: cellTitle(script),
       },
     ];
   }

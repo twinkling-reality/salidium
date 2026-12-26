@@ -242,6 +242,18 @@ export function onlyAsks(script: string): boolean {
   return named.length > 0 && named.every(([, name = '']) => ASKS.test(name));
 }
 
+/**
+ * What a cell is called. Codex records no item for a patch that it refused, so then only the script
+ * names the files, and they are what the cell was for when the script does nothing else.
+ */
+export function cellTitle(script: string): string {
+  const named = [...script.matchAll(/\btools\b(?:\s*\.\s*(\w+))?/g)];
+  const isPatch = named.length > 0 && named.every(([, name]) => name === 'apply_patch');
+  const paths = isPatch ? patchPaths(scriptTexts(script).join('\n')) : [];
+  if (paths.length > 1) return `Edit ${paths.length} files`;
+  return paths.length ? `Edit ${paths[0]}` : 'Code cell';
+}
+
 /** The cell in which a script goes on after it let go. Only the first line can say so. */
 export function goesOnIn(output: string): RunningHandle | undefined {
   const id = /^\s*Script running with cell ID (\S+)/.exec(output)?.[1];
