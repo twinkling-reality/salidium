@@ -615,7 +615,11 @@ function byItsResult(
   // until it passed, the last one counts.
   const isOtherRound = check.again === true && !open.untilPassed && isFailed;
   if (!open.pass || isOtherRound || printed.said.get(index)?.end === 'bad')
-    return { ...row('partial', 'exit-summary-mismatch'), broke: 'check' };
+    // Tests that passed did so whatever failed beside them. A build that printed it is done, or a
+    // linter that found no errors, is no more than the check, and that failed.
+    return summary.counts?.passed
+      ? { ...row('partial', 'exit-summary-mismatch'), broke: 'check' }
+      : row('fail', 'exit-summary-mismatch');
   if (!open.fail) return row('pass');
   // Only the end tells what the warnings beside its passed tests mean.
   if (summary.outcome === 'unknown') return row('unknown', 'exit-hidden', ...hiddenBy(open.why));

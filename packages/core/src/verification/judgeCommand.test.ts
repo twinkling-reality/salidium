@@ -481,6 +481,34 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ],
   ],
   [
+    'only tests can have passed in a check that ended with an error: a build or a linter failed',
+    [
+      'npm run build',
+      1,
+      { output: `${script('vite build && node after.js', 'build')}✓ built in 1.20s` },
+      'npm run build: fail (exit-summary-mismatch)',
+    ],
+    [
+      'npx vite build',
+      1,
+      { output: '✓ built in 1.20s' },
+      'vite build: fail (exit-summary-mismatch)',
+    ],
+    ['make lint', 1, { output: 'All checks passed!' }, 'make lint: fail (exit-summary-mismatch)'],
+    [
+      'npx eslint .',
+      1,
+      { output: '✖ 2 problems (0 errors, 2 warnings)' },
+      'eslint .: fail (exit-summary-mismatch) 0/0',
+    ],
+    [
+      'npm run check',
+      1,
+      { output: `${script('vitest run && eslint .', 'check')}${vitest(3)}` },
+      'npm run check: partial (exit-summary-mismatch) 3/0 broke by check',
+    ],
+  ],
+  [
     'C4: a run fails although its tests passed, when a line of its runner says so',
     [
       'npx jest --coverage 2>&1 | tail -20',
@@ -750,7 +778,7 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       1,
       { output: `${vitest(2, 1)}✖ 3 problems (0 errors, 3 warnings)` },
       'vitest run: fail 2/1',
-      'eslint .: partial (exit-summary-mismatch) 0/0 broke by check',
+      'eslint .: fail (exit-summary-mismatch) 0/0',
     ],
     [
       'npx vitest run 2>&1 | tail -20',
