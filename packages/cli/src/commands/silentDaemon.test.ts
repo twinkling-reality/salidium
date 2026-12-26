@@ -309,33 +309,44 @@ describe('show, when the daemon fails at its answer', () => {
   }, 60_000);
 });
 
-describe('beside a daemon of an older version, which does not know the question', () => {
+describe('a daemon that refuses what a command asks', () => {
   const forget = (assumeYes: boolean) =>
     runStorageCommand('forget', ['--project=/made-up/shop'], { ...quietly, assumeYes });
 
-  it.each<[string, () => Promise<number>]>([
-    ['storage forget', () => forget(false)],
-    ['storage forget --yes', () => forget(true)],
-    ['show --brief', () => runShowCommand(undefined, ['--brief'])],
-    ['maintenance queue', () => maintenanceCommand('queue', [], quietly)],
-    ['maintenance drain', () => maintenanceCommand('drain', [], quietly)],
-    ['config set', () => runConfigCommand('set', ['history.days', '30'], quietly)],
-    ['config reset', () => runConfigCommand('reset', [], quietly)],
-  ])('%s says so, and what to do', async (_, run) => {
-    await answering((path, response) => {
-      if (path === '/api/sessions') response.end(JSON.stringify([{ id: ID, cwd: '/made-up' }]));
-      else response.writeHead(404).end('{"error":"not found"}');
-    });
-    // What a command throws is printed by the program around it.
-    const code = await run().catch((error: Error) => {
-      printed += `${error.message}\n`;
-      return 1;
-    });
-    expect(code).not.toBe(0);
-    expect(printed).toBe(
-      'the daemon that runs is another version of Salidium than this command; run `npx salidium restart`\n',
-    );
-  });
+  it.each<[command: string, asks: string, run: () => Promise<number>]>([
+    ['storage forget', 'storage preview', () => forget(false)],
+    ['storage forget --yes', 'storage deletion', () => forget(true)],
+    ['show --brief', `the brief of ${ID}`, () => runShowCommand(undefined, ['--brief'])],
+    ['maintenance queue', 'queue inspection', () => maintenanceCommand('queue', [], quietly)],
+    ['maintenance drain', 'queue drain', () => maintenanceCommand('drain', [], quietly)],
+    ['config set', 'configuration', () => runConfigCommand('set', ['history.days', '30'], quietly)],
+    ['config reset', 'configuration', () => runConfigCommand('reset', [], quietly)],
+  ])(
+    'is of another version when it does not know the question, and only then: %s',
+    async (_, asks, run) => {
+      const saidTo = async (status: number, body: string) => {
+        await answering((path, response) => {
+          if (path === '/api/sessions') response.end(JSON.stringify([{ id: ID, cwd: '/made-up' }]));
+          else response.writeHead(status).end(body);
+        });
+        printed = '';
+        // What a command throws is printed by the program around it.
+        const code = await run().catch((error: Error) => {
+          printed += `${error.message}\n`;
+          return 1;
+        });
+        expect(code).not.toBe(0);
+        return printed;
+      };
+      const otherVersion =
+        'the daemon that runs is another version of Salidium than this command; run `npx salidium restart`\n';
+      expect(await saidTo(404, '{"error":"not found"}')).toBe(otherVersion);
+      const refused = await saidTo(409, '{"error":"busy"}');
+      expect(refused).toContain(asks);
+      expect(refused).toContain('409');
+      expect(refused).not.toContain('another version');
+    },
+  );
 
   it('show --brief names a session that is gone since it was listed', async () => {
     await answering((path, response) => {
