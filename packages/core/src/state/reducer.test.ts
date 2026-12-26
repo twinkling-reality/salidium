@@ -294,35 +294,6 @@ describe('reducer: waiting, interruption, failures', () => {
     expect(state.status).toBe('idle');
   });
 
-  it('goes on with the tools of the agent while a helper begins a turn of its own', () => {
-    const b = new EventBuilder();
-    const npmTest = { kind: 'command' as const, command: 'pnpm test' };
-    const helper = { turnId: 'of-helper', agentId: 'h1' };
-    const { state } = run([
-      b.sessionStarted(),
-      { ...b.turnStarted('Long task'), turnId: 't1' },
-      { ...b.toolCalled('c1', 'Bash', npmTest), turnId: 't1' },
-      { ...b.toolCalled('h1-1', 'Bash', { kind: 'command', command: 'grep -r price' }), ...helper },
-    ]);
-    expect(state.running).toEqual(['c1', 'h1-1']);
-    expect(state.turns).toMatchObject([{ id: 't1', activityIds: ['c1', 'h1-1'] }]);
-    expect(state.turns[0]?.endedAt).toBeUndefined();
-
-    run([{ ...b.turnStarted('Go on'), turnId: 't2' }], state);
-    expect(state.running).toEqual(['h1-1']);
-
-    // Its last event is no end of a turn, and the agent is done with its own.
-    const found = b.toolCompleted('h1-1', 'Bash', { kind: 'generic' });
-    run(
-      [
-        { ...found, ...helper },
-        { ...b.turnEnded('Done.'), turnId: 't2' },
-      ],
-      state,
-    );
-    expect(state.status).toBe('idle');
-  });
-
   it('leaves a request ended when the person runs a command after it', () => {
     const after = (byPerson: true | undefined, outcome: 'interrupted' | 'completed') => {
       const b = new EventBuilder();
@@ -776,6 +747,130 @@ describe('reducer: a code of -1 as 0.9.0 stored it for Codex', () => {
     expect(state.verifications.map((run) => run.outcome)).toEqual([outcome]);
     expect(state.activities.c1?.status).toBe(outcome === 'fail' ? 'failed' : 'completed');
     expect(state.counters.toolFailures).toBe(outcome === 'fail' ? 1 : 0);
+  });
+});
+
+/**
+ * A helper of Codex has turns of its own, and its hooks come at once. A helper of Claude Code names the
+ * request of the person. The record of the session itself can be read after either.
+ */
+describe('reducer: the work of a helper', () => {
+  const codexState = () =>
+    createInitialState({
+      sessionId: 'codex:test-session',
+      provider: 'codex',
+      providerSessionId: 'test-session',
+      cwd: '/repo/app',
+    });
+  const said = { source: { provider: 'codex', channel: 'hook' } } as const;
+  const at = (iso: string, event: StoredEvent) =>
+    ({ ...event, ...said, ts: `2026-08-16T${iso}.000Z` }) as StoredEvent;
+  const asked = (n: number, iso: string) =>
+    at(iso, { ...new EventBuilder().turnStarted(`Request ${n}`), turnId: `t${n}`, id: `turn${n}` });
+  const ofHelper = (iso: string, events: StoredEvent[]) =>
+    events.map((event) => ({ ...at(iso, event), turnId: 'of-helper', agentId: 'h1' }));
+  /** Each event gets the next number, in the order in which it is read. */
+  const read = (events: StoredEvent[], state = codexState()) =>
+    run(
+      events.map((event, n) => ({ ...event, seq: state.lastSeq + 1 + n })),
+      state,
+    ).state;
+  const work = ({ turns }: RunState) =>
+    turns.map(({ prompt, activityIds, verificationIds, filesTouched }) => ({
+      prompt,
+      calls: activityIds,
+      checks: verificationIds.length,
+      files: filesTouched,
+    }));
+
+  it('stands in the request of the person, and the tools of the agent go on beside it', () => {
+    const b = new EventBuilder();
+    const npmTest = { kind: 'command' as const, command: 'pnpm test' };
+    const grep = { kind: 'command' as const, command: 'grep -r price' };
+    const state = read([
+      at('10:00:00', b.sessionStarted()),
+      asked(1, '10:01:00'),
+      { ...at('10:02:00', b.toolCalled('c1', 'Bash', npmTest)), turnId: 't1' },
+      ...ofHelper('10:03:00', [b.toolCalled('h1-1', 'Bash', grep)]),
+    ]);
+    expect(state.running).toEqual(['c1', 'h1-1']);
+    expect(state.turns).toMatchObject([{ id: 't1', activityIds: ['c1', 'h1-1'] }]);
+    expect(state.turns[0]?.endedAt).toBeUndefined();
+
+    read([asked(2, '10:04:00')], state);
+    expect(state.running).toEqual(['h1-1']);
+  });
+
+  it('stands in the request in which it was done, also when that one is read last', () => {
+    const b = new EventBuilder();
+    const start = at('10:00:00', b.sessionStarted());
+    const first = [
+      ...ofHelper('10:02:00', b.edit('h1', '/repo/app/a.ts', 1, 1)),
+      ...ofHelper('10:02:10', b.command('h2', 'pnpm vitest run', VITEST_PASS, { exitCode: 0 })),
+    ];
+    const second = ofHelper('10:05:00', [
+      ...b.edit('h3', '/repo/app/a.ts', 1, 1),
+      ...b.edit('h4', '/repo/app/b.ts', 1, 1),
+      ...b.command('h5', 'pnpm vitest run', VITEST_PASS, { exitCode: 0 }),
+    ]);
+    const [one, two] = [asked(1, '10:01:00'), asked(2, '10:04:00')];
+    const right = [
+      { prompt: 'Request 1', calls: ['h1', 'h2'], checks: 1, files: ['/repo/app/a.ts'] },
+      {
+        prompt: 'Request 2',
+        calls: ['h3', 'h4', 'h5'],
+        checks: 1,
+        files: ['/repo/app/a.ts', '/repo/app/b.ts'],
+      },
+    ];
+    const orders = [
+      [start, one, ...first, two, ...second],
+      [start, one, ...first, ...second, two],
+      [start, ...first, ...second, one, two],
+      [start, ...first, ...second, two, one],
+    ];
+    for (const events of orders) {
+      const state = read(events);
+      expect(work(state)).toEqual(right);
+      expect(state.verifications.map(({ turnId }) => turnId)).toEqual(['t1', 't2']);
+      expect(state.files['/repo/app/a.ts']?.turnIds.toSorted()).toEqual(['t1', 't2']);
+      expect(state.files['/repo/app/b.ts']?.turnIds).toEqual(['t2']);
+    }
+  });
+
+  it('stands in the one request whose id a helper of Claude Code names, also when it is read first', () => {
+    const b = new EventBuilder();
+    const [start, request] = [b.sessionStarted(), b.turnStarted('Fix the label with a helper')];
+    const [call, found] = b.command('h1', 'ls src', 'label.ts', { exitCode: 0 });
+    if (!call || !found) throw new Error('two events');
+    const byHelper = [call, found].map((event) => ({ ...event, agentId: 'a1' }));
+    for (const events of [
+      [start, request, ...byHelper],
+      [...byHelper, start, request],
+    ]) {
+      const numbered = events.map((event, seq) => ({ ...event, seq }) as StoredEvent);
+      expect(run(numbered).state.turns).toMatchObject([
+        { prompt: 'Fix the label with a helper', activityIds: ['h1'] },
+      ]);
+    }
+  });
+
+  it('goes on between two of its calls when the agent has answered', () => {
+    const b = new EventBuilder();
+    const grep = (id: string) => b.command(id, 'grep -r price', '', { exitCode: 0 });
+    const state = read([
+      at('10:00:00', b.sessionStarted()),
+      asked(1, '10:01:00'),
+      at('10:01:30', b.subagentStarted('h1', 'worker', 'Look for the price')),
+      ...ofHelper('10:02:00', grep('h1')),
+      { ...at('10:03:00', b.turnEnded('A helper looks.')), turnId: 't1' },
+    ]);
+    expect(state.running).toEqual([]);
+    expect(state.status).toBe('working');
+    read(ofHelper('10:04:00', grep('h2')), state);
+    expect(state.status).toBe('working');
+    read([at('10:05:00', b.subagentEnded('h1', 'Found it.'))], state);
+    expect(state.status).toBe('idle');
   });
 });
 

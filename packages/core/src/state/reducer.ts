@@ -40,7 +40,7 @@ import {
 } from './fileChanges.ts';
 import { ownEntry, setEntry } from './keyedRecord.ts';
 import { applyReviewRulesAfterEvent } from './reviewRules.ts';
-import type { Activity, Asked, Claim, PlanList, RunState, Turn } from './runState.ts';
+import type { Activity, Asked, Claim, FileState, PlanList, RunState, Turn } from './runState.ts';
 import { judgeTurnsAgain } from './settledTurns.ts';
 import { asCodexMeant, joinHelpers } from './storedByOlder.ts';
 import {
@@ -280,13 +280,19 @@ function currentTurn(state: RunState): Turn | undefined {
   return t && !t.endedAt ? t : undefined;
 }
 
+/**
+ * A helper of Codex has turns of its own beside that of the agent, which goes on meanwhile. No event of
+ * this session would end one of them, so its work is placed by its time. A helper of Claude Code names
+ * the turn of the agent.
+ */
+const isOfCodexHelper = ({ agentId, source }: StoredEvent) =>
+  agentId !== undefined && source.provider === 'codex';
+
 function turnFor(state: RunState, event: StoredEvent): Turn | undefined {
   if (event.turnId) {
     const found = state.turns.find((t) => t.id === event.turnId);
     if (found) return found;
-    // A helper of Codex has turns of its own beside that of the agent, which goes on meanwhile. No
-    // event of this session would end one of them.
-    if (!event.agentId) return openTurn(state, event.turnId, '', event);
+    if (!isOfCodexHelper(event)) return openTurn(state, event.turnId, '', event);
   }
   const byTime = state.turns.find(
     (t) => t.startedAt <= event.ts && (!t.endedAt || event.ts <= t.endedAt),
@@ -321,6 +327,7 @@ function openTurn(state: RunState, id: string, prompt: string, by: StoredEvent):
   };
   state.turns.push(turn);
   orderTurns(state);
+  takeWorkOfHelpers(state, turn);
   const next = state.turns[turn.index + 1];
   if (next) closeTurn(turn, next.startedAt, seq, 'interrupted', true);
   state.counters.turns = state.turns.length;
@@ -334,6 +341,50 @@ function orderTurns(state: RunState): void {
     return;
   turns.sort(byStart);
   for (const [index, turn] of turns.entries()) turn.index = index;
+}
+
+/**
+ * The hook of a helper of Codex comes at once, and the request in which it works can be read after it.
+ * Until then its call stood at the request before, or at none.
+ */
+function takeWorkOfHelpers(state: RunState, turn: Turn): void {
+  if (state.provider !== 'codex') return;
+  const before = state.turns[turn.index - 1];
+  const taken = (before?.activityIds ?? state.activityOrder).filter((callId) => {
+    const call = ownEntry(state.activities, callId);
+    return call?.agentId && call.turnId === before?.id && call.startedAt >= turn.startedAt;
+  });
+  if (taken.length === 0) return;
+  judgeTurnsAgain(state);
+  for (const callId of taken) Object.assign(state.activities[callId] ?? {}, { turnId: turn.id });
+  turn.activityIds = [...taken, ...turn.activityIds];
+  const checks = state.verifications.filter(({ callId }) => taken.includes(callId));
+  for (const check of checks) check.turnId = turn.id;
+  turn.verificationIds = [...checks.map(({ id }) => id), ...turn.verificationIds];
+  const files = filesOf(state, taken);
+  turn.filesTouched = [...new Set([...files.map(({ path }) => path), ...turn.filesTouched])];
+  for (const file of files) file.turnIds = [...new Set([...file.turnIds, turn.id])];
+  if (!before) return;
+  before.activityIds = before.activityIds.filter((callId) => !taken.includes(callId));
+  before.verificationIds = before.verificationIds.filter(
+    (id) => !turn.verificationIds.includes(id),
+  );
+  const still = filesOf(state, before.activityIds);
+  for (const file of files.filter((one) => !still.includes(one))) {
+    file.turnIds = file.turnIds.filter((id) => id !== before.id);
+    before.filesTouched = before.filesTouched.filter((path) => path !== file.path);
+  }
+}
+
+/** The files that these calls changed, as their records or their words tell. */
+function filesOf(state: RunState, callIds: readonly string[]): FileState[] {
+  const paths = callIds.flatMap((callId) => {
+    const { result, writes } = ownEntry(state.activities, callId) ?? {};
+    const listed = result?.kind === 'fileChanges' ? result.changes : (writes?.files ?? []);
+    const seen = result?.kind === 'command' ? (result.changed?.files ?? []) : [];
+    return [...listed, ...seen].map(({ path }) => path);
+  });
+  return [...new Set(paths)].flatMap((path) => ownEntry(state.files, path) ?? []);
 }
 
 /** Calls whose result nobody will report any more. */
@@ -387,6 +438,7 @@ function onTurnStarted(state: RunState, e: StoredEventOf<'turn.started'>, log: C
     turn.prompt = e.prompt;
     turn.startedAt = e.ts;
     orderTurns(state);
+    takeWorkOfHelpers(state, turn);
   } else turn = openTurn(state, id, e.prompt, e);
   turn.askedBy = [wayOf(e)];
   if (wayOf(e) === 'record') wasNotAdded(state.turns[turn.index - 1], e.prompt);
