@@ -1021,7 +1021,6 @@ export const MADE: Cases = {
       ['dotnet test --list-tests', 'The following Tests are available:\n    A.Pays\n'],
       ['dotnet test', '  All projects are up-to-date for restore.\n'],
       ['bundle exec rspec --dry-run', '1 example, 0 failures\n'],
-      ['mix test --only none', 'All tests have been excluded.\n0 failures (3 excluded)\n'],
       ['phpunit --list-tests', 'Available test(s):\n - A::pays\n'],
       ['swift test list', 'A.Pays/pays\n'],
       ['turbo run test --dry', 'Tasks to Run\n'],
@@ -1033,6 +1032,12 @@ export const MADE: Cases = {
         '\n/repo/shop/dist/a.js\n  0:0  warning  File ignored because of a matching ignore pattern. Use "--no-ignore" to override\n\n✖ 1 problem (0 errors, 1 warning)\n',
       ],
     ].map(([command = '', output = '']) => none(command, output)),
+    // mix takes it for an error that `--only` left nothing.
+    none(
+      'mix test --only none',
+      'All tests have been excluded.\n0 failures (3 excluded)\nThe --only option was given to "mix test" but no test was executed\n',
+      1,
+    ),
     // It looks at the files, and only its end says nothing.
     ...both(
       'ruff check --exit-zero .',
