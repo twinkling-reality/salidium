@@ -53,6 +53,7 @@ import {
   readOnceMore,
   settle,
   settleThere,
+  TOOK_FILES,
   tookAway,
   wasMoved,
   whatIsShown,
@@ -65,7 +66,7 @@ import { judgeTurnsAgain } from './settledTurns.ts';
 export { knownName } from './fileChanges.ts';
 
 const MAX_UNREAD = 50;
-const MAX_GOES = 1000;
+const MAX_FATES = 1000;
 /** Up to this many files a command changed are told one by one. */
 const TOLD_ALONE = 5;
 
@@ -473,16 +474,28 @@ export function applyCommandWrites(
   );
   if (unread.length > 0) {
     const all = [...(state.unreadChanges ?? []), ...unread];
-    // No check tells whether a file is still there, so what comes later does not push this out.
-    const rest = new Set(all.filter(({ goes }) => !goes).slice(-MAX_UNREAD));
-    const goes = new Set(all.filter((one) => one.goes).slice(-MAX_GOES));
-    state.unreadChanges = all.filter((one) => rest.has(one) || goes.has(one));
+    const rest = all.filter((one) => !isFate(one)).slice(-MAX_UNREAD);
+    const kept = new Set([...rest, ...lastFates(all.filter(isFate))]);
+    state.unreadChanges = all.filter((one) => kept.has(one));
     if (open.length > 0) state.counters.unreadChanges = (state.counters.unreadChanges ?? 0) + 1;
   }
   settleThere(state, a, shown);
 }
 
 const MAY_HAVE = 'May have changed';
+
+/** No check tells whether a file is still there, so what comes later does not push this note out. */
+const isFate = ({ goes, what }: UnreadChange) => goes === true || what === MOVED_FOLDER;
+
+/** Of many such notes the last one of each kind for a file, so that none is without any. */
+function lastFates(fates: readonly UnreadChange[]): Iterable<UnreadChange> {
+  if (fates.length <= MAX_FATES) return fates;
+  const byFile = fates.map((one): [string, UnreadChange] => {
+    const { what, path, callId, place } = one;
+    return [path === undefined ? `${callId} ${place}` : `${what === AGAIN} ${path}`, one];
+  });
+  return new Map(byFile).values();
+}
 
 interface Judged extends CommandWrite {
   did: DidWrite;
@@ -948,8 +961,6 @@ const DID_NOTHING: ReadonlyArray<[prints: RegExp, step: RegExp, begun?: RegExp]>
 /** So does any program, but the text does not tell of which step it is. */
 const DID_NOT_BEGIN =
   /^npm (?:error|ERR!) could not determine executable to run|^\S*python[\d.]*: can't open file |^Error: Cannot find module (?:.*\n)+.*requireStack: \[\]/m;
-/** Git says so of files and never of a branch. */
-const TOOK_FILES = /^Updated \d+ paths? from the index/m;
 
 const changedBy = (e: StoredEvent) =>
   e.kind === 'tool.completed' && e.result.kind === 'command' ? e.result.changed : undefined;
@@ -1001,8 +1012,11 @@ function stepsThatMake(
   const removed = (a.writes?.files ?? []).flatMap(({ change, path }) =>
     change === 'delete' && !listed.includes(withoutPrivate(path)) ? [path] : [],
   );
+  // Of most steps it is known better what they can make.
   const beside = (a.writes?.unread ?? [])
-    .filter(({ what }) => makesOf(what) === 'any')
+    .filter(
+      ({ what, place }) => makesOf(what) === 'any' && !read.some((one) => one.place === place),
+    )
     .map(({ place, needs }): MakesAgain => ({ by: 'beside', within: removed, place, needs }));
   // A list of the changed files has such a file, unless Git brought it.
   const listsAll = list?.complete ?? tellsItsChanges(state, a, state.listsChanges === true);

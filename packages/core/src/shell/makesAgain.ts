@@ -36,11 +36,24 @@ export interface MakesAgain {
 /**
  * What a step leaves for a later one without a change to a file. `stages`: what is staged is as the
  * files are, `unstages`: as in the last commit, and `rewinds`: that is another commit now.
+ * `switches`: Git is on another branch, or a branch is another one.
  */
 export interface Leaves {
-  does: 'stages' | 'unstages' | 'commits' | 'rewinds' | 'drops the stash' | 'folder' | 'no folder';
-  /** The files and folders that it is about. Absent: all. */
+  does:
+    | 'stages'
+    | 'unstages'
+    | 'commits'
+    | 'rewinds'
+    | 'switches'
+    | 'drops the stash'
+    | 'folder'
+    | 'no folder';
+  /** The files and folders that it is about. Absent: all. Of `switches` the folder where it ran. */
   within?: string[];
+  /** The branch, or `-` for the one before. Absent: nobody knows. */
+  to?: string;
+  /** That branch begins here. */
+  begins?: true;
   /** It stages only files that Git has already, as `git commit -a` does. */
   known?: true;
   place: number;
