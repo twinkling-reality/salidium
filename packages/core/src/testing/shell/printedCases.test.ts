@@ -37,6 +37,12 @@ describe('what is wrong with a word about a check', () => {
     expect(wrong('pass', 1, ['npm test', ONE_OF_THEM])).toEqual(['wrong failure']);
   });
 
+  it('tells a pass beside an error from one without a word of it', () => {
+    expect(wrong('fail', 0, ['cargo test', 'partial'])).toEqual(['wrong pass beside an error']);
+    expect(wrong('fail', 0, ['cargo test', 'pass'])).toEqual(['wrong pass']);
+    expect(wrong('pass', 0, ['cargo test', 'partial'])).toEqual([]);
+  });
+
   it('knows a check whose name stands inside that of another one', () => {
     const truth = { 'npm test': 'fail', 'npm test -w web': 'pass' } as const;
     const said = (one: string, other: string) =>

@@ -27,7 +27,7 @@ export interface PrintedCase {
   truth: Went | Readonly<Record<string, Went | readonly Went[]>>;
 }
 
-export type Verdict = 'wrong pass' | 'wrong failure' | 'not known';
+export type Verdict = 'wrong pass' | 'wrong pass beside an error' | 'wrong failure' | 'not known';
 
 /** How often each of these names stands in a text. One inside a longer name does not count. */
 export function namesIn(text: string, names: readonly string[]): Map<string, number> {
@@ -44,7 +44,7 @@ export function namesIn(text: string, names: readonly string[]): Map<string, num
 /**
  * What is wrong with what a judge says about the checks of a command: a `pass` that was none, a
  * `fail` that was none, or that nothing says what the record shows of a check. `partial` says of a
- * check that it passed, although the command reported an error.
+ * check that it passed and that the command reported an error, which is less wrong than a `pass`.
  */
 export function verdictsOn(
   { truth, end }: Pick<PrintedCase, 'truth' | 'end'>,
@@ -74,8 +74,10 @@ export function verdictsOn(
   const doubted = rows.filter(({ outcome }) => outcome === ONE_OF_THEM);
   const hasFailed = doubted.some((row) => has(row, 'fail', 'unknown'));
   const wrong = (row: Row): Verdict | undefined => {
-    if (row.outcome === 'pass' || row.outcome === 'partial')
-      return has(row, 'fail', 'none', 'unknown') ? 'wrong pass' : undefined;
+    if (row.outcome === 'pass' || row.outcome === 'partial') {
+      if (!has(row, 'fail', 'none', 'unknown')) return undefined;
+      return row.outcome === 'pass' ? 'wrong pass' : 'wrong pass beside an error';
+    }
     if (row.outcome === 'fail') return has(row, 'fail') ? undefined : 'wrong failure';
     if (row.outcome === THIS_OR_A_STEP) return end === 0 ? 'wrong failure' : undefined;
     return row.outcome === ONE_OF_THEM && !hasFailed ? 'wrong failure' : undefined;
