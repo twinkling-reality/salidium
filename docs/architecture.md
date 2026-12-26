@@ -399,12 +399,22 @@ do not. `.git/config` counts because the address of a remote can hold a token; w
 and `git config --list` print goes through the text redaction only.
 
 A name counts as the whole path that it means. It is read from the folder of the command, or of the
-last `cd` before it, else from that of the session, so `cat config` in `~/.aws` counts like `cat
-~/.aws/config`; and so do `cat *`, `grep -r . .` and `git diff` there, a patch, a write, and a tool for
-files that is given a relative name. The folder alone withholds nothing: `ls`, `git status` and `aws s3
-ls` in it keep what they print. The folders that matter are those of the list of sensitive files
-(`TELLING_FOLDERS` in `packages/core/src/redaction/sensitivePaths.ts`); a project folder called
-`config`, `secrets` or `aws` is none.
+last `cd` before it, so `cat config` in `~/.aws` counts like `cat ~/.aws/config`; and so do `cat *`,
+`grep -r . .` and `git diff` there, a patch, a write, and a tool for files that is given a relative
+name. The folder alone withholds nothing: `ls`, `git status` and `aws s3 ls` in it keep what they print.
+The folders that matter are those of the list of sensitive files (`TELLING_FOLDERS` in
+`packages/core/src/redaction/sensitivePaths.ts`); a project folder called `config`, `secrets` or `aws`
+is none.
+
+Where a command names no folder, it runs where the program stood when it wrote the record. Each event of
+an adapter says which one that is (`folder` in `packages/protocol/src/events.ts`), because a session
+moves, and a result can be told from another folder than the call. It is stored only on a command or a
+search in a folder that matters, so that the result, the search and the original record are judged by it
+later. A hook of Codex names the folder of the session and not the one that the command was given. That
+one stands in the call, which Codex writes into its record before it runs the hook, so the adapter looks
+it up in the last megabyte of that file (`packages/adapters/codex/src/hookFolder.ts`). What is typed into
+a shell that runs on is read behind the folder that the shell was started in and behind the last 10,000
+letters that were typed into it.
 
 Shell arguments are not percent-decoded, since a shell passes them through as written. A command counts
 as printing a sensitive file when a reader is given it as a file: directly, through a prefix such as
@@ -433,7 +443,10 @@ is read inside `bash -c` and `ssh` too. The name of the file is found in a varia
 loop, a default such as `${ENV_FILE:-.env}`, the argument of a function and behind `find -exec` and
 `xargs`; `.env.$STAGE` counts as sensitive whatever the stage is. The name of a setting in capitals stays
 beside the mark, at the beginning of a line and in `sed -i 's/^PORT=.*/PORT=4100/'`: `echo
-"API_KEY=[contents suppressed: ...]" >> .env`. Of a longer text the first hundred names stay.
+"API_KEY=[contents suppressed: ...]" >> .env`. It stays only where every file that gets the text holds a
+setting on each line, as `.env` does, since in another one it can be a part of a password, and only
+while the whole command has at most 1,000 letters with it, since the state of a session keeps the first
+1,200 of a command.
 
 What is written into a file that gets into a sensitive one later goes too: by `cp`, `mv` or `ln`, over
 other files, as one of a pattern (`cat out/*.part > .env`), through a program that prints it (`sort`,
@@ -560,9 +573,11 @@ judged like any command. Where a script puts one together, its output stays only
 known to print nothing of the file, since it only writes it, copies into it or looks for it. For any
 other command, for one that cannot be finished in this way, and for another tool that is given the file,
 only the lines that say how a step ended stay. The command is stored with the names of sensitive files
-filled in. Any other name stays as the script writes it, because what it stands for can be a password. A
-command that nobody can tell, a patch of a sensitive file and another tool that is given one are stored
-as a mark, by which the original record is withheld.
+filled in, and with its folder where that makes a file a sensitive one: `(cd '/Users/ada/.aws' && cat
+config)`. A folder that nobody can tell is not guessed: when the script names one that matters, the
+output goes and the command stays as it is. Any other name stays as the script writes it, because what it
+stands for can be a password. A command that nobody can tell, a patch of a sensitive file and another
+tool that is given one are stored as a mark, by which the original record is withheld.
 
 A command nested so deep that reading it fails, or one that a rule cannot read for another reason, is
 stored as a step without its text and without its output. The steps beside it stay.
@@ -582,7 +597,8 @@ afterwards, a file name put together from pieces, a library or a tool that opens
 (`dotenvx set`, `sd`, `patch .env`), and files with names that are not known, such as `keys.csv`;
 Windows 8.3 short names are not recognized; a recursive read of a directory that
 merely contains a sensitive file (`grep -r KEY .`) is not caught, except of `~/.kube` and `~/.docker`;
-the folder of a command is not known behind a variable (`D=~/.aws; cat $D/config`), and a Windows path
+the folder of a command is not known behind a variable (`D=~/.aws; cat $D/config`), nor where a hook of
+Codex does not find the call in the last megabyte of its record, and a Windows path
 in double quotes loses its backslashes; output is suppressed per command,
 not filtered line by line where a prefix such as `path:` names a sensitive file; a name reached by
 indirection (`f=.env; cat "$f"`, `cat $(echo .env)`, a `for` list, a here-string) is not followed
