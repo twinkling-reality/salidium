@@ -1,5 +1,5 @@
 import type { Activity, Verification, VerificationOutcome } from '../state/runState.ts';
-import { mayCheck, type PlannedCheck } from './checkTable.ts';
+import { isDirect, mayCheck, type PlannedCheck } from './checkTable.ts';
 import { type Caveat, judgeCommand } from './judgeCommand.ts';
 import { RUNNER_METHOD } from './parseRunnerOutput.ts';
 import type { CommandPlan, Step } from './planCommand.ts';
@@ -81,12 +81,15 @@ export function deriveVerifications(
     // Numbers of which nobody knows whose they are stand at no run that has a result without them.
     const summary = end !== 'unknown' && has('result-shared') ? undefined : run.summary;
     const isSeen = isRead && !has('exit-hidden');
-    const parsed = runs.length === 1 && summary ? RUNNER_METHOD[summary.runner] : undefined;
+    // What a script runs only its output tells. `gradle build -x test` ends as the tests do.
+    const inside = summary && !isDirect(check) ? summary.runner : undefined;
+    const parsed = runs.length === 1 && inside ? RUNNER_METHOD[inside] : undefined;
     return [
       {
         ...row(index, check),
         ...names,
-        ...(summary ? { runner: summary.runner, counts: summary.counts } : {}),
+        ...(inside ? { runner: inside } : {}),
+        ...(summary ? { counts: summary.counts } : {}),
         ...(parsed ? { method: parsed as Verification['method'] } : {}),
         ...(others.length > 0 ? { others: others.map(namesOf) } : {}),
         outcome: end,
