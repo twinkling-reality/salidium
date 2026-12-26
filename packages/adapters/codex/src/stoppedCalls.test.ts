@@ -283,3 +283,53 @@ describe('a script that was stopped', () => {
       expect(steps(script)).toEqual([`Code cell | ${EITHER}`]);
   });
 });
+
+describe('one of two scripts that ran at the same time and both write out one command', () => {
+  const script = (call_id: string, ...commands: string[]): Payload => ({
+    ...{ type: 'custom_tool_call', name: 'exec', call_id, input: commands.map(run).join(' ') },
+  });
+  const output = (call_id: string, said: string): Payload => ({
+    ...{ type: 'custom_tool_call_output', call_id, output: said },
+  });
+  const goesOn = output(
+    'call_0',
+    'Script running with cell ID 7\nWall time 1.0 seconds\nOutput:\n',
+  );
+  const wait: Payload = {
+    ...{ type: 'function_call', name: 'wait', call_id: 'call_2' },
+    arguments: JSON.stringify({ cell_id: '7' }),
+  };
+  const test = (from: number) => ended('exec-1', 'npm test', 0, 'x', from);
+  /**
+   * The commands that the page tells as stopped. The first script stands in line 3 and lets go in line
+   * 4, and the second one begins in line 5.
+   */
+  const stopped = (first: string[], second: string[], ...then: Payload[]) => {
+    const scripts = [script('call_0', ...first), goesOn, script('call_1', ...second)];
+    const { steps } = read(record([...begin, ...scripts, ...then, aborted]));
+    const said = steps.filter((step) => step.endsWith(` | ${EITHER}`) && !/^Code cell/.test(step));
+    return said.map((step) => step.split(' | ')[0]);
+  };
+  const [one, two] = [['npm test', 'git push'], ['npm test']];
+  const [first, second] = [[wait, output('call_2', SAID)], [output('call_1', SAID)]];
+  const isOver = output('call_1', 'Script completed\nWall time 0.1 seconds\nOutput:\n');
+
+  it('names no command where nobody knows in which of them that one ended', () => {
+    for (const stop of [first, second]) {
+      expect(stopped(one, two, test(5), ...stop)).toEqual([]);
+      expect(stopped(two, one, test(5), ...stop)).toEqual([]);
+    }
+  });
+
+  it('names it where it ended in the other one, which ran to its end or alone had begun by then', () => {
+    expect(stopped(one, two, test(5), isOver, ...first)).toEqual(['npm test']);
+    expect(stopped(two, one, test(3), ...second)).toEqual(['npm test']);
+  });
+
+  it('names the one behind it where it ended in this one', () => {
+    expect(stopped(one, two, test(3), ...first)).toEqual(['git push']);
+    // The end that came before it is one of the other script then.
+    const before = ended('exec-2', 'npm test', 0, 'x', 5);
+    expect(stopped(one, two, before, test(3), isOver, ...first)).toEqual(['git push']);
+  });
+});

@@ -121,8 +121,12 @@ interface OpenCell {
   /** The commands its script names, and the exit codes that Codex recorded for each. */
   commands: string[];
   exits: Map<string, number[]>;
-  /** Commands that ended since then and that no open script writes out. It may have put one together. */
+  /**
+   * Commands that ended since then in this script, or that no open script writes out: it may have put
+   * one together. `perhaps`: that more than one writes out, so that nobody knows whose they were.
+   */
   others: string[];
+  perhaps: string[];
 }
 
 /** A call that the person stopped. Codex lets its process go on, and tells its end in an item. */
@@ -132,17 +136,29 @@ interface StoppedCall {
   inScript?: { command: string; from: string; until: string };
 }
 
+/** The commands that ended in a script, as far as somebody can tell. */
+const endedIn = ({ exits, others }: OpenCell): string[] =>
+  [...exits].flatMap(([command, codes]) => codes.map(() => command)).concat(others);
+
+/** Whether a script writes a command out more often than it ended there. */
+function awaits(cell: OpenCell, command: string): boolean {
+  const times = (commands: string[]) => commands.filter((one) => one === command).length;
+  return times(cell.commands) > times(endedIn(cell));
+}
+
 /**
  * The first command of a script that has no end yet. It was called for sure, and any later one only
- * perhaps. Nothing where a patch or a command that nobody can tell stands before it.
+ * perhaps. Nothing where a patch or a command that nobody can tell stands before it, or where it
+ * perhaps ended: then it can be the one behind it that was stopped.
  */
-function firstOpen({ script, exits, others }: OpenCell): MadeCommand | undefined {
-  const ended = [...exits].flatMap(([command, codes]) => codes.map(() => command)).concat(others);
-  return madeCommands(script).find((made) => {
+function firstOpen(cell: OpenCell): MadeCommand | undefined {
+  const ended = endedIn(cell);
+  const open = madeCommands(cell.script).find((made) => {
     const at = made ? ended.indexOf(made.command) : -1;
     if (at >= 0) ended.splice(at, 1);
     return at < 0;
   });
+  return open && cell.perhaps.includes(open.command) ? undefined : open;
 }
 
 /** Envelope builder for one record: id in, everything but `kind` out. */
@@ -1130,8 +1146,7 @@ export class CodexRolloutParser implements RecordParser {
         const cell = this.commandExecution(item, code);
         const command = shellCommand(item.command);
         if (!cell && command && code !== undefined && id?.startsWith('exec-'))
-          for (const open of this.openCells.values())
-            if (open.at <= started) open.others.push(command);
+          this.endedSomewhere(command, started);
         if (left) return this.endedByItself(...left, item, base);
         return this.nestedCommand(item, p, code, cell, base);
       }
@@ -1269,6 +1284,23 @@ export class CodexRolloutParser implements RecordParser {
     return cellId;
   }
 
+  /** Notes a command that ended for each open script in which it can have run. */
+  private endedSomewhere(command: string, started: string): void {
+    const open = [...this.openCells.values()].filter(({ at }) => at <= started);
+    const awaiting = open.filter((cell) => awaits(cell, command));
+    if (awaiting.length > 1) for (const { perhaps } of awaiting) perhaps.push(command);
+    else for (const { others } of awaiting.length ? awaiting : open) others.push(command);
+  }
+
+  /** What perhaps ended in a script did so once all of the script ran, and then in no other one. */
+  private ranToItsEnd(cell: OpenCell): void {
+    for (const command of new Set(cell.perhaps.filter((one) => awaits(cell, one))))
+      for (const { perhaps } of this.openCells.values()) {
+        const at = perhaps.indexOf(command);
+        if (at >= 0) perhaps.splice(at, 1);
+      }
+  }
+
   /**
    * A code-mode cell in an item-based rollout. The cell is JavaScript, not a shell process, and
    * every process it starts is recorded as its own `CommandExecution` item, so the cell is a step
@@ -1314,7 +1346,7 @@ export class CodexRolloutParser implements RecordParser {
   private openCell(callId: string, script: string, commands: string[], base: BaseFn): void {
     this.openCells.set(callId, {
       ...{ at: base('').ts, script, commands },
-      ...{ exits: new Map(), others: [] },
+      ...{ exits: new Map(), others: [], perhaps: [] },
     });
   }
 
@@ -1371,7 +1403,11 @@ export class CodexRolloutParser implements RecordParser {
       return [];
     }
     // A script can leave its process running; the item that finishes it may come later.
-    if (!parsed.running) this.openCells.delete(callId);
+    if (!parsed.running) {
+      const ran = this.openCells.get(callId);
+      this.openCells.delete(callId);
+      if (ran && /^\s*Script completed\b/i.test(output)) this.ranToItsEnd(ran);
+    }
     // Nothing else tells of such a process until it ends. These are the words that Codex has for it
     // where a command is no script, and the state knows by them that files may still change. They
     // stand first as there, because the state keeps only the beginning.
