@@ -23,6 +23,16 @@ describe('words that the person pasted', () => {
     expect(promptIn(command)).toBe('/ship now');
   });
 
+  it('do not grow together with a word that stands right beside the mark', () => {
+    const mark = (end = '') => `<${end}pasted_content id="77aa">`;
+    expect(promptIn(`Use this key${mark()}one${mark('/')}and go on.`)).toBe(
+      'Use this key\none\nand go on.',
+    );
+    expect(promptIn(`Is this (${mark()}\none\n${mark('/')}) right?`)).toBe(
+      'Is this (\none\n) right?',
+    );
+  });
+
   it('may name such marks themselves', () => {
     const quoted = 'a </pasted_content> and <pasted_content id="b2">x</pasted_content id="b2">';
     expect(promptIn(paste('a1', quoted))).toBe(quoted);

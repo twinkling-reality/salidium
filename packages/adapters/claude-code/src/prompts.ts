@@ -96,6 +96,8 @@ function withoutPasteMarks(text: string): string {
     open = end ? undefined : start;
     out += text.slice(from, index);
     from = index + mark.length;
+    // Words that only the mark kept apart would become one, and a key in them would not be seen.
+    if (/\S$/.test(out) && /^\S/.test(text.slice(from, from + 1))) out += '\n';
   }
   return out + text.slice(from);
 }
