@@ -628,6 +628,33 @@ describe('a file that was made here and went', () => {
     inEachWay([PAY, OWN, DROP, COMMIT, 'git restore .'], [`${TOTAL} there`]);
   });
 
+  it('was in a commit whose push was refused', () => {
+    const made = '[main 1a2b3c4] x\n 1 file changed, 3 insertions(+)\n';
+    const refused = [
+      "error: failed to push some refs to '../shop.git'",
+      'fatal: The current branch main has no upstream branch.',
+      "fatal: unable to access 'https://example.com/shop.git/': Could not resolve host",
+    ];
+    for (const says of refused)
+      inEachWay(
+        [
+          { makes: 'src/new.ts' },
+          ['git add -A && git commit -m x && git push', `${made}${says}\n`, 1],
+          'rm src/new.ts && git stash',
+        ],
+        ['src/new.ts open'],
+      );
+    // What Git says of the step that stages is no matter of the push.
+    inEachWay(
+      [
+        { makes: 'src/new.ts' },
+        ['git add src/nwe.ts; git commit -am x && git push', `fatal: pathspec\n${made}`, 1],
+        'rm src/new.ts && git stash',
+      ],
+      [],
+    );
+  });
+
   it('counts for a check only while it may be there', () => {
     const isOutdated = (steps: readonly Step[]) =>
       WAYS.map((way) => stateOf(steps, way).verifications.at(-1)?.stale);

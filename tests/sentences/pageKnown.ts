@@ -250,15 +250,6 @@ export const KNOWN = {
     'does not say that a file changed after the commit': session(
       ...[edit('pay'), commit(), sed('pay')],
     ),
-    // The push that ended the first command badly hides that its commit was made.
-    'counts more files as created and deleted': {
-      ...session(
-        make('fresh'),
-        together(commit('all'), push()),
-        together(remove('fresh'), stash()),
-      ),
-      ahead: true,
-    },
     // It stands on the page as started, and neither in the row of the list nor at its step.
     'says nothing of a check that has no end': session(run('test'), run('types', 'open')),
     'shows a step as done that did not simply end': inCodex(run('test', 'open')),

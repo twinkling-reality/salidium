@@ -222,9 +222,13 @@ function ranHere(state: RunState, { input }: Activity, { within, folder }: Leave
 export const TOOK_FILES = /^Updated \d+ paths? from the index/m;
 /** How it tells a commit: `[main 1a2b3c4] Drop it`. */
 const ON_BRANCH = /^\[(\S+)(?: \(root-commit\))? [0-9a-f]{7,40}\] /gm;
-const COMPLAINS = /^(?:fatal|error|mkdir): |^No local changes to save/m;
+/** A push that was refused says nothing against the steps before it. */
+const OF_PUSH =
+  'failed to push|The current branch|No configured push|unable to access|Could not read from remote';
+const COMPLAINT = `(?:(?:fatal|error|mkdir): (?!${OF_PUSH})|No local changes to save)`;
+const COMPLAINS = new RegExp(`^${COMPLAINT}`, 'm');
 /** Of a call that failed the text is kept in one line. */
-const COMPLAINS_INSIDE = /(?:^|\s)(?:(?:fatal|error|mkdir): |No local changes to save)/;
+const COMPLAINS_INSIDE = new RegExp(String.raw`(?:^|\s)${COMPLAINT}`);
 
 /** Calls that run beside each other end in another order than they began. */
 function insert<T extends Point>(list: T[], one: T): void {
