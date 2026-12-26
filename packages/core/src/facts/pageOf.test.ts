@@ -1934,6 +1934,22 @@ describe('requests', () => {
     expect(page.turns.map(({ asked }) => asked?.gap?.raw)).toEqual([events[1]?.id, events[3]?.id]);
   });
 
+  it('have their whole text also where the state put them into another turn than their entry', () => {
+    // All that a copied session took over has one turn, and version 0.9.0 kept its first request alone.
+    const { page } = sessionFrom((b) => {
+      const first = b.turnStarted('Build it');
+      const end = b.turnEnded('Done.');
+      const lost = b.turnStarted(`And${mark(300)}so on`);
+      return [first, end, { ...lost, id: `${first.id}:lost`, ts: first.ts }];
+    });
+    expect(page.turns).toMatchObject([
+      {
+        asked: { text: 'Build it' },
+        added: [{ gap: { n: 300, raw: expect.stringMatching(/:lost$/) } }],
+      },
+    ]);
+  });
+
   it('are answered by what a hook of the person let pass, and not by what it sent back', () => {
     const codex = (event: StoredEvent, channel: 'hook' | 'rollout') => ({
       ...event,
@@ -1967,6 +1983,36 @@ describe('requests', () => {
       b.turnEnded(),
     ]);
     expect(page.turns).toMatchObject([{ n: 1, end: { how: 'stopped' } }]);
+  });
+
+  it('end with the last turn when the agent spoke in it, or when nothing tells the end before', () => {
+    const endOf = (tell: Tell) => {
+      const { page, events } = sessionFrom((b) => [
+        ...[b.turnStarted('Run all the tests'), b.message('I run them.')],
+        ...tell(b),
+        b.turnEnded(),
+      ]);
+      const [turn] = page.turns;
+      expect(page.turns).toHaveLength(1);
+      return [turn?.end?.how, turn?.end?.at === events.at(-1)?.ts];
+    };
+    const stopped: Tell = (b) => [b.turnEnded(undefined, 'interrupted'), ...notice(b)];
+    expect(endOf((b) => [...stopped(b), b.message('One still runs.')])).toEqual(['silent', true]);
+    expect(endOf(stopped)).toEqual(['stopped', false]);
+    expect(endOf(notice)).toEqual(['silent', true]);
+    const { page, events } = sessionFrom((b) => [...notice(b), b.turnEnded()]);
+    expect(page.turns).toMatchObject([{ end: { how: 'silent', at: events.at(-1)?.ts } }]);
+  });
+
+  it('have nothing said on the way when only the number of a hidden word is another one', () => {
+    const saidIn = (words: string) =>
+      sessionFrom((b) => [
+        b.turnStarted('Set it'),
+        b.message('[API_KEY#1] is set.'),
+        b.turnEnded(words),
+      ]).page.way.said;
+    expect(saidIn('[API_KEY#2] is set.')).toBeUndefined();
+    expect(saidIn('[API_KEY#2] is in the file.')).toBe(true);
   });
 
   it('count the lines of their own steps in a file that others changed too', () => {

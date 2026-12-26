@@ -127,6 +127,16 @@ const STEPS: Record<string, Payload[]> = {
     ),
     printed('c2', WORDS),
   ],
+  'a script that fetches it and lets go before it comes, and does more': [
+    cell('c1', 'text(await tools.exec_command({cmd: "cat .env; pnpm dev"}));'),
+    printed('c1', session(3)),
+    cell(
+      'c2',
+      'yield_control(); text(await tools.write_stdin({session_id: 3})); await tools.exec_command({cmd: "ls"});',
+    ),
+    letGo('c2'),
+    ...waits(WORDS),
+  ],
   'a shell into which a script typed such a command': [
     cell('c1', 'text(await tools.exec_command({cmd: "bash", tty: true}));'),
     printed('c1', session(3)),
@@ -201,6 +211,20 @@ const STEPS: Record<string, Payload[]> = {
       status: 'completed',
       changes: {
         'file:///repo/.env%': { type: 'update', unified_diff: `@@ -1 +1 @@\n-x\n+${WORDS}\n` },
+      },
+    }),
+  ],
+  'a file that was moved to such an address': [
+    item({
+      type: 'FileChange',
+      id: 'exec-1',
+      status: 'completed',
+      changes: {
+        'file:///repo/a.txt': {
+          type: 'update',
+          unified_diff: `@@ -1 +1 @@\n-x\n+${WORDS}\n`,
+          move_path: 'file:///repo/.env%',
+        },
       },
     }),
   ],

@@ -1107,6 +1107,44 @@ describe('the folder of a command that its hook did not know', () => {
     expect(state.verifications.map(({ stale }) => stale)).toEqual([true]);
   });
 
+  it('leaves a file alone that another command wrote since', () => {
+    const b = new EventBuilder('codex:folders');
+    const state = createInitialState({
+      sessionId: 'codex:folders',
+      provider: 'codex',
+      providerSessionId: 'folders',
+      cwd: ROOT,
+    });
+    const read = (id: string, channel: 'hook' | 'rollout', second: number, cwd?: string) => {
+      const ts = `2026-08-16T10:31:${second}.000Z`;
+      const command = { kind: 'command' as const, command: 'echo 1 > a.ts', cwd };
+      for (const event of [b.toolCalled(id, 'Bash', command), ...b.command(id, 'x', '').slice(1)])
+        applyEvent(state, {
+          ...event,
+          id: `${event.id}:${channel}`,
+          ts,
+          source: { ...event.source, channel },
+        });
+    };
+    const copies = () =>
+      Object.values(state.activities).flatMap(({ callId, filesBefore = [] }) =>
+        filesBefore.map(() => callId),
+      );
+    for (const event of [b.sessionStarted(ROOT), b.turnStarted('Go')]) applyEvent(state, event);
+    read('c0', 'hook', 20);
+    // It ran before that one, and is read after it.
+    read('c1', 'hook', 10);
+    read('c2', 'hook', 30);
+    read('c1', 'rollout', 10, '/tmp/try');
+    expect(state.files[`${ROOT}/a.ts`]).toMatchObject({ lastCallId: 'c2', changeCount: 3 });
+    // As it was before stands only where the folder can still turn out to be another one.
+    expect(copies()).toEqual(['c2']);
+    read('c2', 'rollout', 30, ROOT);
+    read('c3', 'hook', 40, ROOT);
+    read('c4', 'rollout', 50);
+    expect(copies()).toEqual([]);
+  });
+
   it('is found without a look at all files for each of many commands', () => {
     const commands = Array.from({ length: 1500 }, (_, i) => `echo ${i} > note${i}.ts`);
     expect(Object.keys(reading(`${ROOT}/till`, commands).state.files)).toHaveLength(1500);

@@ -760,6 +760,10 @@ describe('a process that still ran when Codex ended', () => {
     const asked = [typed('', 'call-2'), output('call-2', over)];
     expect(told(left('t1', ended), ...asked)).toEqual(failed);
     expect(told(...asked, left('t1', ended))).toEqual(failed);
+    // Its item can leave out what it printed, and then that is what the calls brought.
+    expect(told(left('t1', { ...ended, aggregated_output: undefined }))).toEqual([
+      ['call-1', failed[0]?.[1], 'one, '],
+    ]);
     // Without a code it was only stopped with Codex.
     expect(told(left('t1', { id: 'call-1' }))).toEqual([]);
     // What was typed into it can have printed a sensitive file.

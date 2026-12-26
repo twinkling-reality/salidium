@@ -264,6 +264,20 @@ describe('a patch', () => {
     expect(files(hooks)).toEqual(expect.arrayContaining([made, [...moved, 1]]));
   });
 
+  it('has the lines of all its pieces where a patch names a file twice', () => {
+    const piece = (from: string, to: string) =>
+      `*** Update File: a.ts\n@@\n-${from}\n+${to}\n+more`;
+    const patch = `*** Begin Patch\n${piece('one', 'uno')}\n${piece('two', 'due')}\n*** End Patch`;
+    const text = 'Success. Updated the following files:\nM a.ts\n';
+    expect(Object.values(reduce(hooked(patch, text, '/repo')).files)).toMatchObject([
+      { path: '/repo/a.ts', changeCount: 1, linesAdded: 4, linesRemoved: 2 },
+    ]);
+    const anew = '*** Begin Patch\n*** Delete File: a.ts\n*** Add File: a.ts\n+one\n*** End Patch';
+    expect(Object.values(reduce(hooked(anew, text, '/repo')).files)).toMatchObject([
+      { path: '/repo/a.ts', kinds: ['add'], linesAdded: 1, linesRemoved: 0 },
+    ]);
+  });
+
   it('that a hook saw fail and the rollout saw go in is a change', () => {
     const state = reduce([
       ...hook('src/a.ts', 'apply_patch failed', '/repo'),

@@ -66,6 +66,20 @@ describe('rule 20: order is the order of the times', () => {
     expect(state.turns.every((turn) => turn.outcome === 'completed')).toBe(true);
   });
 
+  it('leaves a call at work when a turn from before it is read late', () => {
+    const b = new EventBuilder(ID);
+    const [start, first, second] = [
+      b.sessionStarted(ROOT),
+      b.turnStarted('First'),
+      b.turnStarted('Second'),
+    ];
+    const call = b.toolCalled('t', 'Bash', command('npm test'));
+    const { state } = read([start, second, call, first]);
+    expect(state.turns.map((turn) => turn.prompt)).toEqual(['First', 'Second']);
+    expect(state.running).toEqual(['t']);
+    expect(read([start, first, call, second]).state.running).toEqual(['t']);
+  });
+
   it('puts a turn before the next one also when its end was heard first, and after the next began', () => {
     const b = new EventBuilder(ID);
     const [start, first, end, second] = [

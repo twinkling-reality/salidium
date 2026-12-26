@@ -209,6 +209,14 @@ describe('a file whose place or owner changes later', () => {
     expect(after).toEqual(['1 file changed since the last passing check', before[1]]);
   });
 
+  it('leaves a check outdated when no other file has a record', () => {
+    // What is not sure to be of this session counts alone, and not beside a recorded file.
+    const stale = (...steps: Step[]) =>
+      afterTheEnd('Done.', ...steps).state.verifications.map((run) => run.stale === true);
+    expect(stale(TESTS, theirs)).toEqual([true]);
+    expect(stale(PAY, TESTS, theirs)).toEqual([false]);
+  });
+
   it('leaves words without a run behind them open, whatever a later turn ran', () => {
     const { state } = read([PAY, theirs], { says: 'All tests pass.' });
     const b = new EventBuilder(state.sessionId, '2026-08-17T00:00:00.000Z');

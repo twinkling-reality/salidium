@@ -253,5 +253,8 @@ describe('a patch that the hook names before the record tells it', () => {
     expect(outdated).toEqual([false]);
     const later = [...hookOf('q', 4, code), ...recordOf('q', 4, code)];
     expect(read([...begin, ...run('t', 2), ...both, ...later]).outdated).toEqual([true]);
+    // Only the words of this command name its file, and that counts where no file has a record.
+    const named = b.command('w', 'echo 1 > b.ts', '').map((e) => at(e, 2.5));
+    expect(read([...begin, ...run('t', 2), ...named, ...both]).outdated).toEqual([true]);
   });
 });

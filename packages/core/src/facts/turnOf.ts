@@ -178,7 +178,7 @@ function lastOf(turns: readonly Turn[], { spoke }: Told): Turn | undefined {
       outcome !== 'completed' ||
       spoke?.has(id),
   );
-  return last?.endedAt && !last.endInferred ? last : turns.at(-1);
+  return last && !last.endInferred ? last : turns.at(-1);
 }
 
 /** How a request ended whose last work has no answer. */
