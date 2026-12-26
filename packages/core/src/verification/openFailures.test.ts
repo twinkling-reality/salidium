@@ -1,4 +1,6 @@
-import type { StoredEvent } from '@salidium/protocol';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
+import type { StoredEvent, StoredEventOf } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
 import { ChangeLog } from '../state/changeLog.ts';
 import { createInitialState, reviveState } from '../state/createInitialState.ts';
@@ -493,6 +495,56 @@ function costOf(runs: readonly Verification[]): number {
   const { user, system } = process.cpuUsage(from);
   return user + system;
 }
+
+/** What the program holds, without what nobody needs any more. */
+function memoryInUse(): number {
+  setFlagsFromString('--expose-gc');
+  const collect = runInNewContext('gc') as () => void;
+  for (let round = 0; round < 4; round += 1) collect();
+  return process.memoryUsage().heapUsed;
+}
+
+describe('what is known beside the runs of a session takes less memory than they do', () => {
+  /** Claude Code tells each step twice, and the second record takes the place of the first. */
+  function eventsOf(commandOf: (n: number) => string): string[] {
+    const b = new EventBuilder('claude-code:t');
+    const events = Array.from({ length: 1_000 }, (_, n) => {
+      const [called, done] = b.command(`c${n}`, commandOf(n), '', { exitCode: 1 });
+      const [hook, transcript] = [structuredClone(done), done] as StoredEventOf<'tool.completed'>[];
+      if (!called || hook?.result.kind !== 'command') return [];
+      hook.id += ':hook';
+      hook.source.channel = 'hook';
+      hook.result.exit = { observation: 'inferred-failure' };
+      return [called, hook, transcript];
+    });
+    return events.flat().map((event, seq) => JSON.stringify({ ...event, seq }));
+  }
+
+  it.each<[string, (n: number) => string]>([
+    ['a file', (n) => `npx vitest run src/f${n}.test.ts`],
+    ['two files', (n) => `npx vitest run a${n}.test.ts && npx vitest run b${n}.test.ts`],
+  ])('also when each run fails with %s of its own and nothing ever passes', (_, commandOf) => {
+    const events = eventsOf(commandOf);
+    const sessions = Array.from({ length: 4 }, () => {
+      const state = newState();
+      for (const event of events) {
+        applyEvent(state, JSON.parse(event));
+        judgeSession(state);
+      }
+      return state;
+    });
+    const runs = JSON.stringify(sessions[0]?.verifications);
+    const withAll = memoryInUse();
+    // What is known hangs on the state itself, so a copy of the state goes without it.
+    for (const [n, state] of sessions.entries()) sessions[n] = { ...state };
+    const without = memoryInUse();
+    const copies = sessions.map(() => JSON.parse(runs) as Verification[]);
+    const ofRuns = memoryInUse() - without;
+    expect(copies.map(({ length }) => length)).toEqual([1_000, 1_000, 1_000, 1_000]);
+    expect(withAll - without).toBeGreaterThan(0);
+    expect((withAll - without) / ofRuns).toBeLessThan(1);
+  });
+});
 
 /**
  * This holds what recording a run costs. A whole session costs more: for each command and each better
