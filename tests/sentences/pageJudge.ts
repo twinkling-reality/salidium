@@ -835,17 +835,21 @@ const numbersOf = (path: string, was: Files, is: Files): Lines => {
   return { added: only(after, before), removed: only(before, after) };
 };
 
-/** How often these files were changed: at least as often as a record shows. */
+/**
+ * How often these files were changed: at least as often as a record shows. `lasting`: those of them
+ * that a sum cannot leave out.
+ */
 export function changesOf(
   { truth }: Seen,
   n: number,
   below: readonly string[],
   isIn: IsIn = () => true,
+  lasting = below,
 ): Verdict[] {
   const paths = below.map(wholePath);
   const all = paths.flatMap((path) => truth.written.get(path)?.filter(isIn) ?? []);
-  const inRecord = paths.flatMap((path) => [
-    ...new Set(truth.recorded.get(path)?.filter((step) => isIn({ step }))),
+  const inRecord = lasting.flatMap((path) => [
+    ...new Set(truth.recorded.get(wholePath(path))?.filter((step) => isIn({ step }))),
   ]);
   return [
     wrongUnless(n <= all.length, 'counts more changes than there were'),
@@ -898,6 +902,8 @@ export function linesOf(
     );
   };
   const shown = paths.filter((path) => listed.includes(path));
+  // A request that made a file and deleted it leaves nothing of it.
+  const lasting = shown.filter((path) => was.has(path) || is.has(path));
   const withLines = shown.flatMap((path) => [
     ...new Set(truth.recorded.get(path)?.filter((step) => isIn({ step }))),
   ]);
@@ -907,7 +913,7 @@ export function linesOf(
   });
   if (isRight(paths))
     return [
-      ...(over ? changesOf(seen, over, shown, isIn) : []),
+      ...(over ? changesOf(seen, over, shown, isIn, lasting) : []),
       wrongUnless(
         isLeast || isTwice || n <= withLines.length,
         'does not say that the lines of a change are missing in the number',
