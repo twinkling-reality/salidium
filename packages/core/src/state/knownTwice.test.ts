@@ -296,6 +296,40 @@ describe('an answer of which one account hides a value', () => {
       expect(answersOf(...all)).toEqual([first, second]);
   });
 
+  it('is no word on the way where only the message of the record tells it with the hook', () => {
+    // So it is in Codex, when a stop hook sent the agent back: its record ends the turn only once.
+    for (const [ofHook, ofRecord] of [
+      [KEY, HIDDEN],
+      [HIDDEN, KEY],
+    ]) {
+      const [end, message] = [
+        ends('hook', 5, `I use ${ofHook} now.`),
+        says(5, `I use ${ofRecord} now.`),
+      ];
+      for (const both of [
+        [end, message],
+        [message, end],
+      ]) {
+        const { state, events } = sessionOf(...begin, ...both, says(20, 'I go on.'));
+        const { entries = [] } = wayOf(state, events, toldIn(events), 'p1') ?? {};
+        expect(entries.map((one) => (one.is === 'said' ? one.text : one.is))).toEqual(['I go on.']);
+      }
+    }
+  });
+
+  it('is hidden in the message that it repeats, also where that was written down block by block', () => {
+    const block = (at: number, text: string) => ({ ...says(at, text), messageId: 'm' });
+    const [begins, whole] = ['The password is:', `The password is:\n\n${HIDDEN} is it.`];
+    const { state, events } = sessionOf(
+      ...begin,
+      ...[block(5, begins), ends('record', 5, begins)],
+      ...[block(5.1, `${KEY} is it.`), ends('record', 5.1, whole)],
+    );
+    const { entries } = wayOf(state, events, toldIn(events), 'p1') ?? {};
+    expect(entries).toEqual([]);
+    expect(JSON.stringify([state.turns, state.claims])).not.toContain(KEY);
+  });
+
   it('has the numbers of the record, which are the same after each start', () => {
     const [hook, record] = [
       ends('hook', 5, 'It is [SECRET#7].'),

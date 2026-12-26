@@ -12,8 +12,8 @@ import {
 } from '../state/accounts.ts';
 import { unnumbered } from '../state/changeLog.ts';
 import { maxTs } from '../state/fidelity.ts';
-import { type Values, withoutValues } from '../state/hiddenWords.ts';
-import { AT_ONCE, LATE_MS, type Way, waysOf } from '../state/ways.ts';
+import { joinedWords, type Values, withoutValues } from '../state/hiddenWords.ts';
+import { AT_ONCE, LATE_MS, type Way, wayOf, waysOf } from '../state/ways.ts';
 import { stripAnsi } from '../verification/parseRunnerOutput.ts';
 
 // What the events of a session hold and its state does not keep, and the marks that a recorder
@@ -58,8 +58,8 @@ export interface Told {
    * shows all of them.
    */
   pieces?: Map<string, boolean>;
-  /** What the agent said last. */
-  newest?: Message;
+  /** What the agent said last, and in which turn. */
+  newest?: Message & { turn: string };
   /** What the end of a turn hides that another account of it showed, by the turn. */
   hidden?: Map<string, Values>;
   /** When the agent began each of its calls. */
@@ -262,6 +262,12 @@ function nearTo(end: End, ends: readonly End[], called: readonly string[] = []):
     });
 }
 
+/** Whether a message is what a hook told at an end, and only one of the two hides a value. */
+export function isHiddenEnd(words: Said, turn: string, { ends, called }: Told): boolean {
+  const said: End = { ...words, by: ['record'] };
+  return nearTo(said, ends?.get(turn) ?? [], called).some((end) => hiddenInOne(end, said));
+}
+
 /**
  * Reads events into what is told already. Only the entries of `TOLD_KINDS` count, and of a call and a
  * request only what the state does not keep. The words of an agent that was stopped are no answer.
@@ -333,7 +339,7 @@ export function toldIn(events: Iterable<StoredEvent>, told: Told = { ends: undef
     const turn = event.turnId ?? told.turn ?? NO_TURN;
     const said = { at: event.ts };
     if (event.kind === 'agent.message' && event.text.trim()) {
-      told.newest = messageAfter(told.newest, event);
+      told.newest = { ...messageAfter(told.newest, event), turn };
       const words = hiding(
         { ...said, id: event.id, ...wordsOf(event.text.trim(), event.id) },
         told.hidden.get(turn),
@@ -360,6 +366,9 @@ export function toldIn(events: Iterable<StoredEvent>, told: Told = { ends: undef
       for (const one of [told.opens?.get(turn), told.spoke?.get(turn)])
         if (one) Object.assign(one, hiding(one, values));
     };
+    // The record tells the last words of the agent twice: as a message, block by block, and here.
+    if (!parts && wayOf(event) === 'record' && told.newest?.turn === turn)
+      hide(joinedWords(told.newest.text, text)?.values);
     const near = nearTo(words, ends, told.called);
     // Two of one way that hide a value under other numbers are two, unless they are one entry.
     const isOne = (one: End) =>

@@ -609,7 +609,7 @@ function onTurnEnded(state: RunState, e: StoredEventOf<'turn.ended'>, log: Chang
   if (!turn) return;
   const { id } = turn;
   const { before, now, isNear, hidden } = accountsAt(state, turn, e);
-  if (hidden) hideInTurn(state, turn, hidden);
+  hideInTurn(state, turn, [...(hidden ?? []), ...hiddenInMessage(state, turn, e)]);
   if (now.text && now.parts) sayWhole(state, turn, e, now, log);
   if (turn.endedAt && turn.endedAt !== e.ts) turn.otherEnds = [...(turn.otherEnds ?? []), e.ts];
   // Codex writes one end of a turn, after all of its work. Each hook tells when it arrived, which can
@@ -708,8 +708,8 @@ function onTurnEnded(state: RunState, e: StoredEventOf<'turn.ended'>, log: Chang
   if (now.text) recordClaim(state, e, now.text, 'final', log, turn);
 }
 
-/** What the agent said last. The end of an answer comes right behind it. */
-const newestMessage = new WeakMap<RunState, Message>();
+/** What the agent said last, and in which turn. The end of an answer comes right behind it. */
+const newestMessage = new WeakMap<RunState, Message & { turn: string }>();
 
 const accountOf = ({ lastMessage = '', parts: n, cut }: Turn): Account => ({
   text: lastMessage,
@@ -741,6 +741,13 @@ function accountsAt(state: RunState, turn: Turn, e: StoredEventOf<'turn.ended'>)
   const hidden = isNear ? hiddenInOne(before, now) : undefined;
   if (!hidden) return { before, now, isNear, hidden };
   return { before: hidingIn(before, hidden), now: hidingIn(now, hidden), isNear, hidden };
+}
+
+/** What is hidden now in the message that the record tells once more as the end of the turn. */
+function hiddenInMessage(state: RunState, turn: Turn, e: StoredEventOf<'turn.ended'>): Values {
+  const newest = newestMessage.get(state);
+  if (e.parts || wayOf(e) !== 'record' || newest?.turn !== turn.id) return [];
+  return joinedWords(newest.text, e.lastMessage ?? '')?.values ?? [];
 }
 
 /**
@@ -814,7 +821,7 @@ function onAgentMessage(state: RunState, e: StoredEventOf<'agent.message'>, log:
   if (turn && !e.agentId) {
     turn.headline ??= headlineOf(text, 140);
     turn.latest = headlineOf(text, 300);
-    newestMessage.set(state, messageAfter(newestMessage.get(state), e));
+    newestMessage.set(state, { ...messageAfter(newestMessage.get(state), e), turn: turn.id });
   }
   recordClaim(state, e, text, phase, log, turn);
 }

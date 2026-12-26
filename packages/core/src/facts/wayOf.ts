@@ -34,6 +34,7 @@ import {
   allPrinted,
   eventsOf,
   hiding,
+  isHiddenEnd,
   isSameText,
   isWithheld,
   keptOf,
@@ -237,7 +238,8 @@ function saidIn(
           isSameText(one, words) ||
           (told.pieces?.has(id) && one.text.includes(words.text)) ||
           (over.has(at) && one.text.includes(words.text.slice(0, OPENS))),
-      );
+      ) ||
+      isHiddenEnd({ at, ...words }, turn, told);
     return isEnd ? [] : [{ is: 'said', id, at, ...words, seq }];
   });
 }
