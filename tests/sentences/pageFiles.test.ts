@@ -252,6 +252,11 @@ describe('files that a command names after the last commit', () => {
     // It changed for sure.
     expect(said(session(...both, edit('pay'), sed('pay')), 'behind')).toEqual([`1 file ${own}`]);
     expect(said(session(edit('pay'), sed('pay'), commit()), 'behind')).toEqual([]);
+    // The commit has it, and it is gone.
+    const gone = session(make('fresh'), commit('all'), remove('fresh'));
+    expect(said(gone, 'files', 'passed', 'behind')).toEqual([
+      ...['1 file was created and later deleted.', `1 file ${own}`],
+    ]);
   });
 
   it('are as in the commit when the command only drops later changes', () => {

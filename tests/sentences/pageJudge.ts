@@ -793,8 +793,11 @@ export function countOf(seen: Seen, counted: Counted, sum: FileSum): Verdict[] {
   const canBeBack = taken.length - removed + again.length;
   const canBeLost = removed + doubted.filter(({ isNew }) => isNew).length;
   const isHinted = more > 0 || isMore || (sum === seen.page.files.sum && mayBeMore(seen));
+  // Of a file that a commit has and that is gone again another sentence tells.
+  const isTold = (path: string) =>
+    !!seen.say.passed(seen.page.files) && !range.was.has(path) && !is.has(path);
   const [left, leftNamed] = [written, named].map(
-    (paths) => paths.filter((path) => !isAsBefore(path)).length,
+    (paths) => paths.filter((path) => !isAsBefore(path) && !isTold(path)).length,
   ) as [number, number];
   return [
     wrongUnless(

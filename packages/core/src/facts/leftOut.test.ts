@@ -164,3 +164,39 @@ describe('files that a commit leaves out', () => {
     expect(told(other)).toEqual([LEFT]);
   });
 });
+
+describe('a new file that was committed and then deleted', () => {
+  const all = 'git add -A && git commit -m x';
+  const both = (files: number): Steps => {
+    return (b) => [
+      make(b, 'm1', FRESH),
+      commit(b, 'c1', all, files),
+      ran(b, 'r1', 'rm src/fresh.ts'),
+    ];
+  };
+  const CHANGED = 'ile changed after this commit.';
+
+  it('changed after that commit, though the session does not count it any more', () => {
+    expect(told(both(1))).toEqual([`1 f${CHANGED}`]);
+    // Somebody else staged a file, so Git may have left this one out.
+    expect(told(both(2))).toEqual([`Possibly 1 f${CHANGED}`]);
+  });
+
+  it('is no change when the commit did not take it, or a later one took that too', () => {
+    const tracked = 'git commit -am x';
+    expect(
+      told((b) => [
+        ...[make(b, 'm1', FRESH), edit(b, 'e1', PAY), commit(b, 'c1', tracked, 1)],
+        ran(b, 'r1', 'rm src/fresh.ts'),
+      ]),
+    ).toEqual([]);
+    expect(told((b) => [...both(1)(b), commit(b, 'c2', tracked, 1)])).toEqual([]);
+  });
+
+  it('is left out of a later commit that takes only another file', () => {
+    const one = 'git add src/pay.ts && git commit -m "Pay"';
+    expect(told((b) => [...both(1)(b), edit(b, 'e1', PAY), commit(b, 'c2', one, 1)])).toEqual([
+      LEFT,
+    ]);
+  });
+});
