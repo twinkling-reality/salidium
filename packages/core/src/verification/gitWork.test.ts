@@ -8,7 +8,6 @@ it.each([
   ['git commit -qm "x";\n', undefined],
   ['git commit -qm "$(cat <<\'EOF\'\nOne\n\nTwo; three\nEOF\n)"', undefined],
   ['git commit -qm "x" 2>&1', undefined],
-  ['git commit -qm "a" ; git commit -qm "b"', undefined],
   ['git commit -qm "x" && git push -q', 'shared'],
   ['git commit -qm "a; b" && git log -1', 'shared'],
   // The status does not fail, so a bad end is that of the commit.
@@ -27,8 +26,28 @@ it.each([
   ['git diff --cached --quiet || git commit -qm "x"', 'hidden'],
   ['git diff --quiet || { git add -A; git commit -qm "x"; }', 'hidden'],
 ])('tells what the end of %s says of the commit', (command, end) => {
-  expect(detectGitWork(command).commit).toEqual({ amend: false });
-  expect(detectGitWork(command).ends?.commit).toBe(end);
+  expect(detectGitWork(command).commit?.map((step) => step.end)).toEqual([end]);
+});
+
+it('tells of each commit and each push of a command', () => {
+  const both = 'git commit -m "x" && git push && cd ../depot && git commit -qam y && git push -q';
+  const [shared, quiet] = [{ end: 'shared' }, { quiet: true }];
+  expect(detectGitWork(both, '/me/shop')).toEqual({
+    commit: [
+      { ...shared, folder: '/me/shop' },
+      { ...shared, ...quiet, folder: '/me/depot' },
+    ],
+    push: [
+      { ...shared, folder: '/me/shop' },
+      { ...quiet, folder: '/me/depot' },
+    ],
+  });
+  expect(detectGitWork('git commit -m x; git commit --amend --quiet --no-edit').commit).toEqual([
+    { end: 'hidden' },
+    { amend: true, quiet: true },
+  ]);
+  // A message can begin right behind its option.
+  expect(detectGitWork('git commit -mquick').commit).toEqual([{}]);
 });
 
 it('tells of a status beside the commit, where that answers in words', () => {
@@ -70,12 +89,12 @@ it.each<[command: string, folder: string | null]>([
   ['cd $(mktemp -d) && git init && git commit -qm "x"', null],
 ])('tells in which folder %s commits', (command, folder) => {
   const from = folder?.startsWith('/home') ? '/home/me/shop' : '/me/shop';
-  expect(detectGitWork(command, from).folders).toEqual({ commit: folder });
+  expect(detectGitWork(command, from).commit?.map((step) => step.folder)).toEqual([folder]);
 });
 
 it('knows no folder where the command does not name it and nobody knows where it began', () => {
-  expect(detectGitWork('git commit -qm "x"').folders).toBeUndefined();
-  expect(detectGitWork('git -C /me/depot push').folders).toEqual({ push: '/me/depot' });
+  expect(detectGitWork('cd src && git commit -m "x"').commit).toEqual([{}]);
+  expect(detectGitWork('git -C /me/depot push').push).toEqual([{ folder: '/me/depot' }]);
 });
 
 it.each([
@@ -85,24 +104,18 @@ it.each([
   ['for one in core web; do (cd $one && git commit -qm "x"); done', null],
 ])('sees that %s perhaps commits', (command, folder) => {
   expect(detectGitWork(command, '/me/shop')).toEqual({
-    commit: { amend: false },
-    ends: { commit: 'hidden' },
-    folders: { commit: folder },
+    commit: [{ quiet: true, end: 'hidden', folder }],
   });
 });
 
 it('takes the removal of a branch on the other side for no push', () => {
   for (const command of ['push origin --delete fix', 'push -d origin fix', 'push origin :fix'])
     expect(detectGitWork(`git ${command}`)).toEqual({});
-  expect(detectGitWork('git push origin fix:main')).toEqual({ push: true });
+  expect(detectGitWork('git push origin fix:main')).toEqual({ push: [{}] });
 });
 
 it('tells of a push apart from the commit before it', () => {
-  const both = 'git commit -qm "x" && git push 2>&1 | tail -3';
-  expect(detectGitWork(both).ends).toEqual({ commit: 'shared', push: 'hidden' });
-  expect(detectGitWork('git commit -qm "x" && git push')).toEqual({
-    commit: { amend: false },
-    push: true,
-    ends: { commit: 'shared' },
-  });
+  const both = 'git commit -m "x" && git push';
+  expect(detectGitWork(`${both} 2>&1 | tail -3`).push).toEqual([{ end: 'hidden' }]);
+  expect(detectGitWork(both)).toEqual({ commit: [{ end: 'shared' }], push: [{}] });
 });

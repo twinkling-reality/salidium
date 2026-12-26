@@ -65,8 +65,8 @@ describe('classifyCommand', () => {
     expect(detectDestructiveCommand('git push --force origin main')?.id).toBe('git-force-push');
     expect(detectDestructiveCommand('git commit -m x --no-verify')?.id).toBe('no-verify');
     expect(detectDestructiveCommand('ls')).toBeUndefined();
-    expect(detectGitWork('git commit -m "x"')).toEqual({ commit: { amend: false } });
-    expect(detectGitWork('git -C /repo push origin HEAD')).toMatchObject({ push: true });
+    expect(detectGitWork('git commit -m "x"')).toEqual({ commit: [{}] });
+    expect(detectGitWork('git -C /repo push origin HEAD')).toEqual({ push: [{ folder: '/repo' }] });
     expect(detectGitWork('git status')).toEqual({});
   });
 });

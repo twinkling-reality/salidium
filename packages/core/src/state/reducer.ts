@@ -39,6 +39,7 @@ import {
   tellChange,
   trimResultForState,
 } from './fileChanges.ts';
+import { recordGitWork } from './gitWork.ts';
 import { ownEntry, setEntry } from './keyedRecord.ts';
 import { applyReviewRulesAfterEvent } from './reviewRules.ts';
 import type { Activity, Asked, Claim, FileState, PlanList, RunState, Turn } from './runState.ts';
@@ -56,7 +57,6 @@ import {
 import {
   markSourceConflict,
   onCommandCompleted,
-  recordGitWork,
   recordToolFailure,
   recordVerification,
 } from './verificationReducer.ts';

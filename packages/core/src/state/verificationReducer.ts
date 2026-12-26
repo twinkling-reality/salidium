@@ -1,12 +1,11 @@
-import type { GitOperation, StoredEvent, StoredEventOf } from '@salidium/protocol';
-import { detectGitWork } from '../verification/classifyCommand.ts';
+import type { StoredEvent, StoredEventOf } from '@salidium/protocol';
 import { deriveMcpVerification, deriveVerifications } from '../verification/deriveVerification.ts';
-import { isElsewhere, resolveFolder } from '../verification/folders.ts';
 import { awaitAnswer, takeAnswered, takeInRuns } from '../verification/judgeSession.ts';
-import { type ChangeLog, clip, shortSha } from './changeLog.ts';
+import { type ChangeLog, clip } from './changeLog.ts';
 import { applyCommandWrites } from './commandWrites.ts';
 import { missedAnEdit } from './editOrder.ts';
-import { commandVerdict, failedEventVerdict, msBetween, type TerminalVerdict } from './fidelity.ts';
+import { commandVerdict, failedEventVerdict, msBetween } from './fidelity.ts';
+import { recordGitWork } from './gitWork.ts';
 import type { Activity, Issue, RunState, Turn, Verification } from './runState.ts';
 import { judgeTurnsAgain } from './settledTurns.ts';
 
@@ -52,121 +51,6 @@ export function onCommandCompleted(
       'observed',
     );
   }
-}
-
-/** What Git itself prints of a commit that it made: its branch, or a detached HEAD, and its id. */
-const COMMITTED = /^[ \t]*\[([^\s\]]+)(?: [^\]\n]*)? ([0-9a-f]{7,40})\]/m;
-const NO_BRANCH = /^(?:HEAD|detached)\b/;
-/** And of one that it did not make. Any other error can be that of another step. */
-const NOT_COMMITTED =
-  /^(?:fatal: (?:not a git repository|failed to write commit object)|error: Committing is not possible|Aborting commit)/im;
-/** The status says this too, also right behind a commit that was made. */
-const NOTHING_TO_COMMIT = /nothing (?:added )?to commit|no changes added to commit/i;
-const NOT_PUSHED =
-  /^(?:error: failed to push|hint: (?:Updates were rejected|See the 'Note about fast-forwards')|fatal: (?:not a git repository|The current branch|No configured push|unable to access|Could not read from remote))/m;
-
-/**
- * What Git itself says that it pushed: `main -> main`, a line for each branch or tag. Of what it
- * fetched it names the other side: `main -> origin/main` or `main -> FETCH_HEAD`.
- */
-function pushedIn(output: string): { branch?: string } | undefined {
-  let pushed: { branch?: string } | undefined;
-  for (const line of output.split('\n')) {
-    if (line === 'Everything up-to-date') pushed ??= {};
-    const [left = '', right = ''] = /^ [ *+-] /.test(line) ? line.split(' -> ') : [];
-    const [from, [to]] = [left.trim().split(/\s+/).at(-1), right.trim().split(/\s+/)];
-    if (!to || to === 'FETCH_HEAD' || to.endsWith(`/${from}`)) continue;
-    pushed = left.includes('[new tag]') ? (pushed ?? {}) : { branch: to };
-  }
-  return pushed;
-}
-
-type Commit = RunState['git']['commits'][number];
-
-/** Puts one at its time. The record of a helper is read after the whole record of the session. */
-function putAtItsTime<T extends { at: string }>(list: T[], one: T): void {
-  list.splice(list.findLastIndex(({ at }) => at <= one.at) + 1, 0, one);
-}
-
-/**
- * The commit and the push in a command. Git's own line tells of them, else the end of the whole
- * command. What neither tells is kept as not known. A better record of the same call can tell it
- * later, and tells what is known once more.
- */
-export function recordGitWork(
-  state: RunState,
-  a: Activity,
-  e: StoredEventOf<'tool.completed'> | StoredEventOf<'tool.failed'>,
-  log: ChangeLog,
-  output: string,
-  verdict: TerminalVerdict | 'refused',
-  op?: GitOperation,
-): void {
-  if (a.input.kind !== 'command') return;
-  const { git } = state;
-  const { callId } = a;
-  // Codex can name the folder of a call from that of the session on.
-  const from = a.input.cwd ? resolveFolder(state.cwd, a.input.cwd) : state.cwd;
-  const work = a.reading?.git ?? detectGitWork(a.input.command, from ?? undefined);
-  const isNew = (known: Array<{ callId?: string }>) => !known.some((one) => one.callId === callId);
-  // An end with 1 that only means "no" can also be that of a step before the one that was asked.
-  const isAnswer =
-    e.kind === 'tool.completed' && e.result.kind === 'command' && e.result.exit.answer === 1;
-  const wasMade = (what: 'commit' | 'push', isTold: boolean, isDenied: boolean) => {
-    const end = work.ends?.[what];
-    if (verdict === 'refused') return false;
-    // Its own good end tells more than words, which can be those of another step.
-    if (isTold || (verdict === 'pass' && end !== 'hidden' && !isAnswer)) return true;
-    if (isDenied) return false;
-    return verdict === 'fail' && !end ? false : undefined;
-  };
-  if (git.unsure) git.unsure = git.unsure.filter((one) => one.callId !== callId);
-  const keepUnsure = (what: 'commit' | 'push') => {
-    git.unsure ??= [];
-    putAtItsTime(git.unsure, { what, at: e.ts, callId });
-  };
-  if (op && isNew(git.operations)) git.operations.push({ op, at: e.ts, callId });
-  if (isNew(git.commits)) {
-    const [, name, printed = ''] = COMMITTED.exec(output) ?? [];
-    const read = { sha: printed, kind: work.commit?.amend ? 'amend' : undefined, branch: name };
-    const { sha, kind, branch = '' } = op?.commit ?? read;
-    const isDenied = NOT_COMMITTED.test(output) || (!work.status && NOTHING_TO_COMMIT.test(output));
-    const made = op?.commit || (work.commit && wasMade('commit', sha !== '', isDenied));
-    if (made)
-      recordCommit(state, log, {
-        ...{ sha, at: e.ts, callId, folder: work.folders?.commit },
-        ...(kind ? { kind } : {}),
-        ...(branch && !NO_BRANCH.test(branch) ? { branch } : {}),
-      });
-    else if (work.commit && made === undefined) keepUnsure('commit');
-  }
-  if (isNew(git.pushes)) {
-    const pushed = op?.push ?? pushedIn(output);
-    const isDenied = NOT_PUSHED.test(output);
-    const made = op?.push || (work.push && wasMade('push', pushed !== undefined, isDenied));
-    const folder = work.folders?.push;
-    if (made) putAtItsTime(git.pushes, { branch: pushed?.branch, at: e.ts, callId, folder });
-    else if (work.push && made === undefined) keepUnsure('push');
-  }
-}
-
-function recordCommit(state: RunState, log: ChangeLog, commit: Commit): void {
-  const { git } = state;
-  const { sha, kind, at } = commit;
-  const otherFolder = ({ folder }: Commit) => (isElsewhere(state, folder) ? folder : undefined);
-  // An amended commit takes the place of the one before it in the same project.
-  if (/^amend/.test(kind ?? '')) {
-    const before = git.commits.findLastIndex(
-      (one) => one.at <= at && otherFolder(one) === otherFolder(commit),
-    );
-    if (before >= 0) git.commits.splice(before, 1);
-  }
-  putAtItsTime(git.commits, commit);
-  if (sha && git.commits.findLast((one) => otherFolder(one) === undefined) === commit)
-    git.head = sha;
-  log.add('what', sha ? `Committed ${shortSha(sha)}` : 'Committed', sha ? 'observed' : 'inferred', {
-    sha: sha || undefined,
-  });
 }
 
 /** Records a derived verification: state, turn linkage, issue tracking, and one history line. */

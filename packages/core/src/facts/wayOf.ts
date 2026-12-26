@@ -158,7 +158,7 @@ function stepOf(call: Activity, seen: Seen, longest?: number): WayStep {
   const raw = call.eventIds.at(-1);
   const command = readable(commandOf(call, told) ?? '');
   const isLong = longest !== undefined && command.length > LISTED.command;
-  const commit = state.git.commits.find((one) => one.callId === callId);
+  const [commit, ...others] = state.git.commits.filter((one) => one.callId === callId);
   // Of a command the agent says itself what it is for. Other steps have a name from their record.
   const isCommand = input.kind === 'command';
   const { title, name } = isCommand
@@ -189,7 +189,14 @@ function stepOf(call: Activity, seen: Seen, longest?: number): WayStep {
       return one;
     }),
     files: filesOf(call),
-    ...(commit ? { commit: commit.sha ? { sha: commit.sha.slice(0, 7) } : {} } : {}),
+    ...(commit
+      ? {
+          commit: {
+            ...(commit.sha ? { sha: commit.sha.slice(0, 7) } : {}),
+            ...(others.length ? { more: others.length } : {}),
+          },
+        }
+      : {}),
     ...printedBy(call, seen, longest),
   };
 }

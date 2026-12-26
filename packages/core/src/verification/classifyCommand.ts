@@ -1144,20 +1144,27 @@ export function detectDestructiveCommand(
   return undefined;
 }
 
+/** The commits and the pushes of a command, each in the order in which they stand there. */
 export interface GitWork {
-  commit?: { amend: boolean };
-  push?: true;
+  commit?: GitStep[];
+  push?: GitStep[];
   /** `git status` stands beside the commit. It says "nothing to commit" also right behind one. */
   status?: true;
-  /**
-   * What the end of the whole command says of them, where it is not their own. `shared`: steps
-   * behind waited for the success of this one, so a good end is also its own. `hidden`: nothing.
-   */
-  ends?: Partial<Record<'commit' | 'push', 'shared' | 'hidden'>>;
-  folders?: Partial<Record<'commit' | 'push', Folder>>;
 }
 
-/** Null: one that the command does not tell. Undefined: nobody knows where the shell began. */
+export interface GitStep {
+  amend?: true;
+  /** Git prints nothing of it when it goes well. */
+  quiet?: true;
+  /**
+   * What the end of the whole command says of it, where it is not its own. `shared`: steps behind
+   * waited for its success, so a good end is also its own. `hidden`: nothing.
+   */
+  end?: 'shared' | 'hidden';
+  folder?: Folder;
+}
+
+/** Null: one that the command does not tell. Undefined: nobody knows where the shell is. */
 type Folder = string | null | undefined;
 
 /** Options of `git` itself that take the next word as their value. */
@@ -1167,6 +1174,8 @@ const GIT_VALUED = new Set(['-c', '-C', '--git-dir', '--work-tree', '--namespace
  * has no end.
  */
 const QUOTED = /"(?:[^"\\]|\\.)*(?:"|\\?$)|'[^']*(?:'|$)|\\./g;
+/** `-q` also beside others, as in `-qam`. Behind `m` begins a message: `-mquick`. */
+const QUIETLY = /\s(?:-[a-ln-z]*q\S*|--quiet)(?=\s|$)/;
 /** With one of these `git status` answers in a list and not in words. */
 const AS_LIST = /\s(?:-[a-z]*s|--short|--porcelain)/;
 
@@ -1176,40 +1185,41 @@ const AS_LIST = /\s(?:-[a-z]*s|--short|--porcelain)/;
  * folder the shell starts in.
  */
 export function detectGitWork(command: string, from?: string): GitWork {
-  const work: GitWork = {};
-  if (!command.includes('git')) return work;
+  if (!command.includes('git')) return {};
   const segments = splitSegments(command);
-  const found = new Map<'commit' | 'push', number>();
+  const found: Array<{ what: 'commit' | 'push'; n: number }> = [];
   /** The steps that ask for the status in words. */
   const asks = new Set<number>();
-  for (const [n, segment] of segments.entries()) {
-    const words = stepOf(segment.real.replace(QUOTED, 'x')).split(' ');
+  for (const [n, { real, masked }] of segments.entries()) {
+    const words = stepOf(real.replace(QUOTED, 'x')).split(' ');
     if (words[0] !== 'git') continue;
     let at = 1;
     while (words[at]?.startsWith('-')) at += GIT_VALUED.has(words[at] ?? '') ? 2 : 1;
-    const sub = words[at];
-    if (sub === 'status' && !AS_LIST.test(segment.masked)) asks.add(n);
-    if (sub !== 'commit' && sub !== 'push') continue;
-    if (/\s(?:--dry-run|--help|-h)(?=\s|$)/.test(segment.masked)) continue;
-    if (sub === 'commit') work.commit = { amend: /\s--amend(?=\s|$)/.test(segment.masked) };
+    const what = words[at];
+    if (what === 'status' && !AS_LIST.test(masked)) asks.add(n);
+    if (what !== 'commit' && what !== 'push') continue;
+    if (/\s(?:--dry-run|--help|-h)(?=\s|$)/.test(masked)) continue;
     // `-n` only tries it. The others remove a branch on the other side.
-    else if (/\s(?:-n|-d|--delete|:\S+)(?=\s|$)/.test(segment.masked)) continue;
-    else work.push = true;
-    found.set(sub, n);
+    if (what === 'push' && /\s(?:-n|-d|--delete|:\S+)(?=\s|$)/.test(masked)) continue;
+    found.push({ what, n });
   }
-  const ends: GitWork['ends'] = {};
-  const folders: GitWork['folders'] = {};
-  for (const [what, n] of found) {
-    const [end, folder] = [endOf(segments, n, asks), folderOf(segments, n, from)];
-    if (end) ends[what] = end;
-    if (folder !== undefined) folders[what] = folder;
+  if (!found.length) return {};
+  const work: GitWork = {};
+  const [endOf, folders] = [endsOf(segments, asks), foldersOf(segments, from)];
+  for (const { what, n } of found) {
+    const { real = '', masked = '' } = segments[n] ?? {};
+    const named = IN_FOLDER.exec(stepOf(real))?.[1];
+    const folder = named === undefined ? folders[n] : goneTo(folders[n], unquoted(named));
+    const end = endOf(n);
+    work[what] ??= [];
+    work[what].push({
+      ...(what === 'commit' && /\s--amend(?=\s|$)/.test(masked) ? { amend: true } : {}),
+      ...(QUIETLY.test(masked) ? { quiet: true } : {}),
+      ...(end ? { end } : {}),
+      ...(folder !== undefined ? { folder } : {}),
+    });
   }
-  return {
-    ...work,
-    ...(work.commit && asks.size ? { status: true } : {}),
-    ...(Object.keys(ends).length ? { ends } : {}),
-    ...(Object.keys(folders).length ? { folders } : {}),
-  };
+  return { ...work, ...(work.commit && asks.size ? { status: true } : {}) };
 }
 
 /** A step without what may stand before it in the shell: `then git commit`, `do (cd core`. */
@@ -1220,44 +1230,47 @@ const stepOf = (text: string) =>
 /** `git -C ../other commit`. Behind `commit` the same letter has another meaning. */
 const IN_FOLDER = /^git\s+(?:(?!commit\s|-C\s)\S+\s+)*-C\s+((?:\\.|"[^"]*"|'[^']*'|[^\s"'\\])+)/;
 
-/** Where the step `n` takes place. */
-function folderOf(segments: readonly CommandSegment[], n: number, from?: string): Folder {
+/** The folder in which the shell is before each step. */
+function foldersOf(segments: readonly CommandSegment[], from?: string): Folder[] {
   let here: Folder = from;
   let was: Folder = from;
   /** Where the shell is again behind each open bracket. */
   const behind: Folder[] = [];
-  for (const { real, masked } of segments.slice(0, n)) {
+  return segments.map(({ real, masked }) => {
+    const at = here;
     const step = stepOf(real);
     const target = step === 'popd' ? '-' : goesTo(step);
     // Brackets that close in the same step hold a value, as in `cd $(mktemp -d)`.
     const open = count(masked, /\(/g) - count(masked, /\)/g);
     if (open > 0) behind.push(here);
     if (target === '-') [here, was] = [was, here];
-    else if (target !== undefined && !TOP.test(target))
-      [here, was] = [resolveFolder(here, target), here];
+    else if (target !== undefined && !TOP.test(target)) [here, was] = [goneTo(here, target), here];
     if (open < 0 && behind.length > 0) here = behind.pop();
-  }
-  const named = IN_FOLDER.exec(stepOf(segments[n]?.real ?? ''))?.[1];
-  return named === undefined ? here : resolveFolder(here, unquoted(named));
+    return at;
+  });
 }
 
-/** As in `GitWork.ends`, of the step `n`. */
-function endOf(
-  segments: readonly CommandSegment[],
-  n: number,
-  asks: ReadonlySet<number>,
-): 'shared' | 'hidden' | undefined {
+/** From a place that nobody knows, only a whole path leads to one that is known. */
+function goneTo(here: Folder, target: string): Folder {
+  const to = resolveFolder(here, target);
+  return to === null && here === undefined ? undefined : to;
+}
+
+/** What the end of the whole command says of a step, as in `GitStep.end`. */
+function endsOf(segments: readonly CommandSegment[], asks: ReadonlySet<number>) {
   let last = segments.findLastIndex(({ real }) => real.trim() !== '');
   // The status does not fail. Behind `&&` it leaves the end to the step before it.
-  while (last > n && asks.has(last) && segments[last - 1]?.joint === '&&') last -= 1;
+  while (last > 0 && asks.has(last) && segments[last - 1]?.joint === '&&') last -= 1;
   // From here to the end each step waits for the success of the one before it.
   const row =
     segments.findLastIndex(({ joint }, at) => at < last && !/^(?:&&|\|)$/.test(joint)) + 1;
   // What stands behind `||` did not begin when the step before it succeeded.
-  if (n < row || segments[row - 1]?.joint === '||') return 'hidden';
-  const { joint, masked } = segments[n] as CommandSegment;
-  if (joint === '|' || IN_BACKGROUND.test(masked)) return 'hidden';
-  return n < last ? 'shared' : undefined;
+  const isOther = segments[row - 1]?.joint === '||';
+  return (n: number): GitStep['end'] => {
+    const { joint, masked } = segments[n] as CommandSegment;
+    if (n < row || isOther || joint === '|' || IN_BACKGROUND.test(masked)) return 'hidden';
+    return n < last ? 'shared' : undefined;
+  };
 }
 
 /** One `&` alone, and not that of `2>&1` or `&>`. */

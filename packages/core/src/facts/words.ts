@@ -516,6 +516,11 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     where ? ` ${inFolder(where)}` : branch ? ` on branch ${branch}` : '';
   const oneCommit = (one: PageCommit, shown?: Shown) =>
     `${one.sha ? `Commit ${one.sha}` : 'A commit'}${placeOf(one)}, ${moment(one.at, shown)}.`;
+  /** The commits of one step. */
+  const commitsAt = ({ sha, more }: NonNullable<WayStep['commit']>): string => {
+    if (more && !sha) return many(more + 1, 'commit');
+    return `commit${sha ? ` ${sha}` : ''}${more ? ` and ${num(more)} more` : ''}`;
+  };
   /** Commits outside of the project. */
   const away = (
     { n, folders, last }: NonNullable<Facts['git']['elsewhere']>,
@@ -1340,7 +1345,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
         ...(isYours ? [{ text: s('run by you') }] : []),
         ...runs.filter((run) => run.counts || run.end !== 'unknown').flatMap(results),
         ...(files ? [{ text: s(many(files, 'file')) }] : []),
-        ...(commit ? [{ text: s(`commit${commit.sha ? ` ${commit.sha}` : ''}`) }] : []),
+        ...(commit ? [{ text: s(commitsAt(commit)) }] : []),
         ...(exit && !runs.length ? [{ text: s(`exit code ${exit}`) }] : []),
       ];
     },

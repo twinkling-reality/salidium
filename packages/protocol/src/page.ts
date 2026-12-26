@@ -624,7 +624,8 @@ export interface WayStep {
   /** Also a run without a result, so that its exit code never stands there alone. */
   runs: ShortRun[];
   files: number;
-  commit?: { sha?: string };
+  /** `more`: so many others were made in the same step. */
+  commit?: { sha?: string; more?: number };
   /**
    * `of`: so many characters were printed. In a list a long output has its beginning and its end:
    * then `gap` counts all that is missing between them, and `left` of that comes with the step alone.

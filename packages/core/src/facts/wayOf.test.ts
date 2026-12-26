@@ -122,6 +122,19 @@ describe('the steps of a request', () => {
     expect(way(tell, 'p3')).toBeUndefined();
   });
 
+  it('name the commits that were made in them', () => {
+    const marks = (command: string, printed: string) =>
+      way((b) => [b.turnStarted('Commit it'), b.command('c1', command, printed, { exitCode: 0 })])
+        ?.entries.flatMap((one) => (one.is === 'step' ? wordsIn('UTC').seen(one) : []))
+        .map(({ text }) => text);
+    const [loud, quiet] = ['git commit -m a && git commit -m b', 'git commit -qm a'];
+    expect(marks(loud, '[main 0a1b2c3] a\n[main 4d5e6f7] b')).toEqual([
+      'commit 0a1b2c3 and 1 more',
+    ]);
+    expect(marks(`${quiet} && ${quiet}`, '')).toEqual(['2 commits']);
+    expect(marks(quiet, '')).toEqual(['commit']);
+  });
+
   it('are found by a step, because a run and a file know nothing else', () => {
     const { state, around } = sessionFrom(tell);
     const found = ['c2', 'x'].map((step) => requestOfStep(state, around, step)?.id);

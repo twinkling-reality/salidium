@@ -45,6 +45,8 @@ describe('the branch of a commit', () => {
     ['[feature/round (root-commit) 1234567] Round it', 'feature/round'],
     ['npm notice\n  [fix 1234567] Round it', 'fix'],
     ['[detached HEAD 1234567] Round it', undefined],
+    ['[losgelöster HEAD 1234567] Round it', undefined],
+    ['[HEAD détachée 1234567] Round it', undefined],
   ])('is read from the line of Git: %s', (printed, branch) => {
     const { commits } = gitAfter(['git commit -m "Round it"', printed]);
     expect(commits.map((one) => [one.sha, one.branch])).toEqual([['1234567', branch]]);
@@ -71,12 +73,96 @@ it('stands at its time when the record of a helper is read after that of the ses
     b.toolCalled('c1', 'Bash', { kind: 'command', command: 'git commit -qm x; ls' }),
     b.toolCompleted('c1', 'Bash', ran('')),
   ];
-  const helper = [...quiet, ...made('1111111', '-m x'), ...made('2222222', '--amend -m y')];
-  const own = made('3333333', '-m z');
+  const helper = [...quiet, ...made('111111a', '-m x'), ...made('222222a', '--amend -m y')];
+  const own = made('333333a', '-m z');
   const git = gitOf([...own, ...helper].map((event, index) => ({ ...event, seq: index + 1 })));
-  expect(git.commits.map(({ sha }) => sha)).toEqual(['2222222', '3333333']);
-  expect(git.pushes.map(({ callId }) => callId)).toEqual(['1111111', '2222222', '3333333']);
-  expect(git.head).toBe('3333333');
+  expect(git.commits.map(({ sha }) => sha)).toEqual(['222222a', '333333a']);
+  expect(git.pushes.map(({ callId }) => callId)).toEqual(['111111a', '222222a', '333333a']);
+  expect(git.head).toBe('333333a');
+});
+
+const toldOf = (...commands: Command[]) => {
+  const { commits, pushes, unsure = [] } = gitAfter(...commands);
+  return {
+    commits: commits.map(({ sha, folder }) => [sha, folder?.replace('/repo/', '')]),
+    pushes: pushes.map(({ branch, folder }) => [branch, folder?.replace('/repo/', '')]),
+    unsure: unsure.map(({ what }) => what),
+  };
+};
+
+describe('a command with several commits and pushes', () => {
+  const made = (sha: string) => `[main ${sha}] Round it\n 1 file changed, 1 insertion(+)\n`;
+  const sent = 'To ../remote.git\n   cd420e9..f9a11e9  main -> main\n';
+  const refused = 'To ../remote.git\n ! [rejected]        main -> main (fetch first)\n';
+  const CLEAN = 'On branch main\nnothing to commit, working tree clean\n';
+  const [ONE, TWO] = ['1111111', '2222222'];
+  const both = 'git commit -am a && git push && cd ../site && git commit -am b && git push';
+
+  it('gives each one the folder in which it was made', () => {
+    const all = {
+      commits: [
+        [ONE, 'app'],
+        [TWO, 'site'],
+      ],
+      pushes: [
+        ['main', 'app'],
+        ['main', 'site'],
+      ],
+      unsure: [],
+    };
+    const op = {
+      commit: { sha: ONE, kind: 'committed', branch: 'main' },
+      push: { branch: 'main' },
+    };
+    expect(toldOf([both, made(ONE) + sent + made(TWO) + sent])).toEqual(all);
+    // The program of the agent tells of the first ones only.
+    expect(toldOf([both, made(ONE) + sent + made(TWO) + sent, op])).toEqual(all);
+  });
+
+  it('knows them by the end of the command where Git prints nothing', () => {
+    const quiet = 'git commit -qam a && git push -q && git -C ../site commit -qam b';
+    expect(toldOf([quiet])).toEqual({
+      commits: [
+        ['', 'app'],
+        ['', 'site'],
+      ],
+      pushes: [[undefined, 'app']],
+      unsure: [],
+    });
+  });
+
+  it('sees which one of them was not made', () => {
+    const loose = 'git commit -am a; cd ../site; git commit -am b; ls';
+    const known = ({ commits, unsure = [] }: ReturnType<typeof gitOf>) => [
+      ...commits.map(({ sha, folder }) => `${sha} ${folder}`),
+      ...unsure.map(({ what }) => what),
+    ];
+    expect(known(failed(both, made(ONE) + refused))).toEqual([`${ONE} /repo/app`]);
+    expect(known(failed(both, made(ONE) + sent + CLEAN))).toEqual([`${ONE} /repo/app`]);
+    expect(known(gitAfter([loose, CLEAN + made(TWO)]))).toEqual([`${TWO} /repo/site`]);
+    expect(known(gitAfter([loose, made(ONE) + CLEAN]))).toEqual([`${ONE} /repo/app`]);
+    // Only the end of the output is there. The first commit was made too: the last one waited for it.
+    expect(known(gitAfter([`${both} 2>&1 | tail -4`, made(TWO) + sent]))).toEqual([
+      ' /repo/app',
+      `${TWO} /repo/site`,
+    ]);
+  });
+
+  it('counts two of one project, and one that the next one amends only once', () => {
+    const { commits } = gitAfter(['git commit -am a && git commit -am b', made(ONE) + made(TWO)]);
+    expect(commits.map(({ sha }) => sha)).toEqual([ONE, TWO]);
+    const amended = gitAfter(['git commit -am a && git commit --amend', made(ONE) + made(TWO)]);
+    expect(amended.commits.map(({ sha }) => sha)).toEqual([TWO]);
+  });
+
+  it('is not in doubt about one that went through at the second try', () => {
+    const twice = 'git push || git push -u origin main';
+    expect(
+      toldOf([twice, `fatal: The current branch main has no upstream branch.\n${sent}`]),
+    ).toEqual({
+      ...{ commits: [], pushes: [['main', 'app']], unsure: [] },
+    });
+  });
 });
 
 function failed(command: string, printed: string) {
@@ -100,6 +186,25 @@ describe('a commit in a command that failed', () => {
     ['only quoted', 'cat notes.txt missing.txt', MADE],
   ])('is none when it was %s', (_, command, printed) => {
     expect(failed(command, printed).commits).toEqual([]);
+  });
+});
+
+describe('a line of a hook in the form of the line of Git', () => {
+  const HOOK = '[lint 20261225] 3 errors in src/label.mjs\n';
+  const GIT = '[main 1234567] Round it\n Date: Fri Dec 25\n';
+
+  it('is no commit when the hook refused it', () => {
+    const known = ({ commits, unsure }: ReturnType<typeof gitOf>) => [
+      commits.length,
+      unsure?.map(({ what }) => what),
+    ];
+    expect(known(failed('git commit -am x', HOOK))).toEqual([0, undefined]);
+    expect(known(failed('git commit -am x && git push', HOOK))).toEqual([0, ['commit']]);
+  });
+
+  it('does not take the place of the line of Git', () => {
+    const { commits } = failed('git commit -am x && git push', HOOK + GIT);
+    expect(commits).toMatchObject([{ sha: '1234567', branch: 'main' }]);
   });
 });
 
@@ -232,11 +337,30 @@ describe('the branch of a push', () => {
   it.each([
     ' * branch            main       -> FETCH_HEAD\n   c5ae4a0..20cb60b  main       -> origin/main',
     ' + c5ae4a0...20cb60b fix -> origin/fix  (forced update)',
+    'From ../remote\n * [new tag]         v1.0       -> v1.0',
+    'From ../remote\n * [new ref]         refs/pull/7/head -> pr-7',
+    'Von ../remote\n * [neues Tag]       v1.0       -> v1.0\n   c5ae4a0..20cb60b  fix        -> fix',
     ' ! [rejected]        main -> main (fetch first)',
+    // Code, a diff and the output of a build have arrows too.
+    '     def text(self) -> str:\n+    fn text(&self) -> String {',
+    '   src/label.mjs -> dist/label.js',
+    ' * Prices as text: cents -> euros',
   ])('is not read from one that Git only fetched or refused: %s', (printed) => {
     const { pushes, unsure } = gitAfter(['git pull origin main; git push; git status', printed]);
     expect([pushes, unsure?.map(({ what }) => what)]).toEqual([[], ['push']]);
   });
+});
+
+it('is no push when the other side refused it, whatever else the command printed', () => {
+  const REFUSED = 'To ../r.git\n ! [remote rejected] main -> main (pre-receive hook declined)';
+  const { pushes, unsure } = failed(
+    'git diff && git pull --tags && git push',
+    `+    def text(self) -> str:\nFrom ../r\n * [new tag]   v1.0   -> v1.0\n${REFUSED}`,
+  );
+  expect([pushes, unsure]).toEqual([[], undefined]);
+  // Of several branches the ones that Git names as sent are there.
+  const partly = failed('git push origin main fix', `${REFUSED}\n * [new branch] fix -> fix`);
+  expect(partly.pushes.map(({ branch }) => branch)).toEqual(['fix']);
 });
 
 it('counts a commit once when it was amended before a better record of it came', () => {
