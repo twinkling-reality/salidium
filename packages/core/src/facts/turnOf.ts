@@ -2,7 +2,7 @@ import type { FileSum, Heard, PageTurn, Said } from '@salidium/protocol';
 import { unnumbered } from '../state/changeLog.ts';
 import { ownEntry } from '../state/keyedRecord.ts';
 import type { Activity, FileState, RunState, Turn } from '../state/runState.ts';
-import { pausedAfter } from './pauses.ts';
+import { type Paused, pausedAfter } from './pauses.ts';
 import { lessOf, most, type room } from './size.ts';
 import {
   type Around as AroundRuns,
@@ -67,9 +67,21 @@ const isEmpty = ({ prompt, added, latest, lastMessage, activityIds, outcome }: T
   outcome === 'completed' &&
   !(prompt.trim() || added?.length || latest || lastMessage || activityIds.length);
 
+/**
+ * Whether a turn of Codex began while recording was paused. Version 0.9.0 stored its steps and its
+ * end all the same, without what was asked. That stays out, but they answer no earlier request.
+ */
+const beganInPause = ({ startedAt }: Turn, { pauses = [], perhapsPaused = [] }: Paused): boolean =>
+  [...pauses, ...perhapsPaused].some(({ from, to }) => from <= startedAt && startedAt <= to);
+
 export function requestsOf(
-  { turns, activityOrder, activities }: Pick<RunState, 'turns' | 'activityOrder' | 'activities'>,
-  { wordless }: Told,
+  {
+    provider,
+    turns,
+    activityOrder,
+    activities,
+  }: Pick<RunState, 'provider' | 'turns' | 'activityOrder' | 'activities'>,
+  told: Told & Paused,
 ): Request[] {
   const out: Request[] = [];
   const asked = turns.filter((turn) => !isForProgram(turn));
@@ -79,7 +91,11 @@ export function requestsOf(
   const shown = asked.length ? asked : turns;
   for (const turn of shown) {
     const last = out.at(-1);
-    const isRequest = turn.prompt.trim() || turn.added?.length || wordless?.has(turn.id);
+    const isRequest =
+      turn.prompt.trim() ||
+      turn.added?.length ||
+      told.wordless?.has(turn.id) ||
+      (provider === 'codex' && beganInPause(turn, told));
     if (last?.turns.length && !isRequest) last.turns.push(turn);
     else if (isRequest || !isEmpty(turn) || turn === shown.at(-1))
       out.push({ id: turn.id, n: out.length + 1, turns: [turn] });

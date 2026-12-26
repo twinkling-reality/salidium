@@ -308,7 +308,11 @@ interface HelperToBe {
 }
 
 /** The request that holds a step. A run or a file knows only its step. */
-export function requestOfStep(state: RunState, told: Told, step: string): Request | undefined {
+export function requestOfStep(
+  state: RunState,
+  told: Told & Paused,
+  step: string,
+): Request | undefined {
   const requests = requestsOf(state, told);
   return requests.find((one) => callsOf(state, one).some(({ callId }) => callId === step));
 }

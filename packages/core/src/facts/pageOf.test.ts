@@ -1767,6 +1767,34 @@ describe('requests', () => {
     return [];
   };
 
+  it('of Codex answers no earlier request when it began in a pause that keeps its words out', () => {
+    // So version 0.9.0 stored it: with its steps and its end, and without what was asked.
+    const b = new EventBuilder('codex:test-session');
+    const events: StoredEvent[] = [
+      ...[b.turnStarted('Where is the label?'), b.turnEnded('In the header.')],
+      ...notice(b),
+      ...b.command('c1', 'cat letter.txt', 'Dear', { exitCode: 0 }),
+      b.turnEnded('The letter says it.'),
+    ];
+    const state = stateOf(events, { id: b.sessionId, program: 'codex', cwd: '/repo/app' });
+    const span = { from: state.turns[1]?.startedAt ?? '', to: LATER };
+    const turns = (around: Partial<Around>) =>
+      pageOf(state, Date.parse(LATER), { ...toldOf(state, events), ...around }).turns.map((one) => [
+        one.asked?.text,
+        one.answer?.text,
+        ...one.later.map(({ text }) => text),
+        one.did.steps,
+      ]);
+    const [asked, answer, later] = ['Where is the label?', 'In the header.', 'The letter says it.'];
+    // As where Codex works on by itself.
+    expect(turns({})).toEqual([[asked, answer, later, 1]]);
+    for (const around of [{ pauses: [span] }, { perhapsPaused: [span] }])
+      expect(turns(around)).toEqual([
+        [asked, answer, 0],
+        [undefined, later, 1],
+      ]);
+  });
+
   it('are the words of the person: a notice of the program belongs to the one before', () => {
     const { page } = sessionFrom((b) => [
       b.turnStarted('Build it'),
