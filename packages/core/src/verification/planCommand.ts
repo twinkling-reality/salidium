@@ -170,8 +170,12 @@ export interface CommandPlan {
 export interface Moment {
   check?: number;
   work?: number;
-  /** When it happens, or how often, is not known: in a loop, in the background, in a pipe. */
+  /** How often it happens is not known, or whether before its neighbour: in a loop, in a pipe. */
   loose?: true;
+  /** It happens at any time: in the background, in a trap, or while all of a block prints. */
+  beside?: true;
+  /** The check that does this work itself. */
+  of?: number;
   /** What it complains of does not come into the record. */
   mute?: true;
 }
@@ -1005,7 +1009,7 @@ class Planner {
 
   /** Notes what a step changes, or the file into which all of a block prints. */
   private noteWork(plan: Plan, node: Node, here = this.shell.here): Plan {
-    const { files, unread, touches } = this.written.of(node, here);
+    const { files, unread, touches, complains } = this.written.of(node, here);
     this.shell = { ...this.shell, scripts: this.changes.scripts };
     const git = plan.is === 'step' ? gitWorkOf(node) : undefined;
     if (!touches && !git) return plan;
@@ -1013,6 +1017,7 @@ class Planner {
     this.works.push({
       ...{ files, unread },
       ...(touches ? { touches: this.surely(touches, node) } : {}),
+      ...(complains ? { complains } : {}),
       ...(git ? { git } : {}),
       ...(isLate ? { late: true } : {}),
     });
@@ -1020,7 +1025,8 @@ class Planner {
     // All of a block prints into its file while it runs.
     this.moments.push({
       work,
-      ...(plan.is === 'step' ? this.isLoose() : { loose: true }),
+      ...(plan.is === 'step' ? this.isLoose() : { loose: true, beside: true }),
+      ...(plan.is === 'step' && plan.check !== undefined ? { of: plan.check } : {}),
       ...(this.around.errors.shown === 'all' ? {} : { mute: true }),
     });
     // What the only step of a block changes is a work of its own.
@@ -1029,8 +1035,9 @@ class Planner {
     return plan;
   }
 
-  private isLoose(): Pick<Moment, 'loose'> {
-    return this.around.isInLoop || this.around.isBeside ? { loose: true } : {};
+  private isLoose(): Pick<Moment, 'loose' | 'beside'> {
+    if (this.around.isBeside) return { loose: true, beside: true };
+    return this.around.isInLoop ? { loose: true } : {};
   }
 
   /** What a step touches, as far as its words name one file whatever ran before it. */

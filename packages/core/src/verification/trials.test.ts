@@ -96,8 +96,24 @@ describe('a file that was copied away and back', () => {
     `back() { cp /tmp/a src/a.js; }; cp src/a.js /tmp/a; ${BREAK}; npm test; back`,
     `cd src; cp a.js /tmp/a; sed -i '' 's/a/b/' a.js; cd ..; npm test; cp /tmp/a src/a.js`,
     `cp src/a.js /tmp/a; python3 -c "open('src/a.js','w').write('')"; npm test; cp /tmp/a src/a.js`,
+    "sed -i '.bak' 's/>=/>/' src/a.js; npm test; mv src/a.js.bak src/a.js",
+    "perl -pi.bak -e 's/>=/>/' src/a.js; npm test; mv src/a.js.bak src/a.js",
+    `cp src/a.js src/a.js.bak; perl -pi.bak -e s/a/b/ src/a.js; perl -pi.bak -e s/c/d/ src/a.js; npm test; mv src/a.js.bak src/a.js`,
+    `\\cp src/a.js /tmp/a; ${BREAK}; npm test; \\cp /tmp/a src/a.js`,
+    `cp src/a.js /tmp/a; tee src/a.js <<'E'\n1\nE\nnpm test; cp /tmp/a src/a.js`,
+    `cp src/a.js /tmp/a; ${BREAK}; rm -rf /tmp/cache; npm test; cp /tmp/a src/a.js`,
+    `cp src/a.js /tmp/a; ${BREAK}; for i in 1 2; do npm test; done; cp /tmp/a src/a.js`,
+    // What was changed before the copy was made stays, and belongs to no trial.
+    `echo 1 > src/b.js; cp src/a.js /tmp/a; ${BREAK}; npm test; cp /tmp/a src/a.js`,
+    `go generate ./...; cp src/a.js /tmp/a; ${BREAK}; npm test; cp /tmp/a src/a.js`,
+    `./gen.sh; cp src/a.js /tmp/a; ${BREAK}; npm test; cp /tmp/a src/a.js`,
+    `git commit -qam x; cp src/a.js /tmp/a; ${BREAK}; npm test; cp /tmp/a src/a.js`,
   ])('%s', (command) => {
     expect(trialsOf(command)).toEqual(['npm test: src/a.js']);
+  });
+
+  it('is one where its name is no name of a source file', () => {
+    expect(trialsOf('mv .env .env.off; npm test; mv .env.off .env')).toEqual(['npm test: .env']);
   });
 
   it.each([
@@ -129,7 +145,28 @@ describe('a file that was copied away and back', () => {
     ],
     [
       'was written again by a program that keeps a copy itself',
-      `cp src/a.js src/a.js.bak; perl -pi.bak -e s/a/b/ src/a.js; perl -pi.bak -e s/c/d/ src/a.js; npm test; mv src/a.js.bak src/a.js`,
+      `cp src/a.js src/a.js.bak; perl -pi.bak -e s/a/b/ src/a.js; npm test; perl -pi.bak -e s/c/d/ src/a.js; mv src/a.js.bak src/a.js`,
+    ],
+    // A run reads that file as well, and then it saw a change that stays.
+    ['is a file of the project', `cp src/a.js src/b.js; ${BREAK}; npm test; cp src/b.js src/a.js`],
+    [
+      'is a file of the project too',
+      'cp .env .env.test; echo A=3 > .env; npm test; cp .env.test .env',
+    ],
+    // Then a folder comes back in the place of the file.
+    ['may be a folder', 'mkdir -p /tmp/bak; mv src/a.js /tmp/bak; npm test; mv /tmp/bak src/a.js'],
+    ['may be a folder from before', 'mv src/a.js /tmp/bak; npm test; mv /tmp/bak src/a.js'],
+    [
+      'is a folder with the name of a file',
+      'mkdir /tmp/a.js; mv src/a.js /tmp/a.js; npm test; mv /tmp/a.js src/a.js',
+    ],
+    [
+      'can be the same file as one in the folder for temporary files',
+      `cp src/a.js /tmp/x/a; ${BREAK}; npm test; cp src/b.js $TMPDIR/a; cp /tmp/x/a src/a.js`,
+    ],
+    [
+      'lies in a folder of which the name is written otherwise',
+      `cp src/a.js /tmp/o/a.js; cp -r old/. /tmp/O; ${BREAK}; npm test; cp /tmp/o/a.js src/a.js`,
     ],
     [
       'can have been written by a script that starts programs',
@@ -183,6 +220,10 @@ describe('a file that was copied away and back', () => {
     ['did not come back', `cp src/a.js /tmp/a; ${BREAK}; npm test`],
     ['came back before the run', `cp src/a.js /tmp/a; ${BREAK}; cp /tmp/a src/a.js; npm test`],
     [
+      'came back before the run, as the command wrote it',
+      'echo 1 > src/a.js; cp src/a.js /tmp/a; echo 2 > src/a.js; cp /tmp/a src/a.js; npm test; echo 3 > /tmp/x',
+    ],
+    [
       'came back only where the tests passed',
       `cp src/a.js /tmp/a; ${BREAK}; npm test && cp /tmp/a src/a.js; ls`,
     ],
@@ -200,7 +241,35 @@ describe('a file that was copied away and back', () => {
       'may not have been changed',
       `cp src/a.js /tmp/a; [ -n "$X" ] && ${BREAK}; npm test; cp /tmp/a src/a.js`,
     ],
+    [
+      'may not have been changed, by a name that can be of another file',
+      'F=src/b.js; [ -n "$X" ] && F=src/a.js; cp src/a.js /tmp/a; echo 1 > $F; npm test; cp /tmp/a src/a.js',
+    ],
+    [
+      'may not have been changed by a program that has words of its own for that',
+      "cp src/a.js /tmp/a; ruby -pi -e 's/a/b/' src/a.js; npm test; cp /tmp/a src/a.js",
+    ],
     ['was only touched', 'cp src/a.js /tmp/a; touch src/a.js; npm test; cp /tmp/a src/a.js'],
+    ...[
+      "sed -i '' 's/>=/>=/' src/a.js",
+      "sed -i '' 's/>=/&/' src/a.js",
+      "sed -n -i '' p src/a.js",
+      "sed 's/>=/>=/' /tmp/a > src/a.js",
+      'cat /tmp/a > src/a.js',
+      'cp /tmp/a src/a.js',
+      'truncate -s +0 src/a.js',
+      // Each of these can find that it has nothing to do, or fail in words that nobody knows here.
+      'git checkout src/a.js',
+      'git apply x.patch',
+      "git apply -q <<'E'\n--- a/src/a.js\n+++ b/src/a.js\nE\n",
+      "patch -p1 -N <<'E'\n--- a/src/a.js\n+++ b/src/a.js\nE\n",
+      'dd if=src/none of=src/a.js',
+      'curl -o src/a.js http://localhost/a.js',
+      'mv -n /tmp/new.js src/a.js',
+    ].map((step) => [
+      'may hold what it held before',
+      `cp src/a.js /tmp/a; ${step}; npm test; cp /tmp/a src/a.js`,
+    ]),
     // What stands between, or runs beside it.
     [
       'another file in the background',
@@ -243,6 +312,23 @@ describe('a file that was copied away and back', () => {
       'a file for the output',
       `cp src/a.js /tmp/a; ${BREAK}; npm test > run.log; cp /tmp/a src/a.js`,
     ],
+    ...[
+      // What a build made is read by the tests.
+      'echo 1 > src/build/conf.js',
+      'rm -rf node_modules',
+      'mv node_modules/x node_modules/y',
+    ].map((step) => [
+      'what stays there',
+      `cp src/a.js /tmp/a; ${BREAK}; ${step}; npm test; cp /tmp/a src/a.js`,
+    ]),
+    [
+      'a copy in a folder that nobody knows',
+      `cp src/a.js /tmp/a; ${BREAK}; (cd $X; cp b.js c.js); npm test; cp /tmp/a src/a.js`,
+    ],
+    [
+      'all of a folder that comes from Git behind the run',
+      `cp src/a.js /tmp/a; ${BREAK}; npm test; cp /tmp/a src/a.js; git restore src`,
+    ],
     ['a new file', `cp src/a.js /tmp/a; touch src/b.js; ${BREAK}; npm test; cp /tmp/a src/a.js`],
     // The run.
     ['ran in the background', `cp src/a.js /tmp/a; ${BREAK}; npm test & cp /tmp/a src/a.js; wait`],
@@ -252,15 +338,20 @@ describe('a file that was copied away and back', () => {
     ],
     ['ran beside the change', `cp src/a.js /tmp/a; ${BREAK} | npm test; cp /tmp/a src/a.js`],
   ])('is no trial where %s: %s', (_, command) => {
-    const marked = trialsOf(command).filter((run) => !run.endsWith('no trial'));
+    const marked = trialsOf(command).filter((run) => /^npm test: (?!no trial)/.test(run));
     expect(marked).toEqual([]);
   });
 
   /** Nothing in the end of a script tells how it went, so only the lines of the record do. */
   it.each([
-    [`python3 -c "open('src/a.js','w').write('')"`, 'NameError: name x is not defined'],
+    [`python3 -c "open('src/a.js','w').write('')"`, '  File "<string>", line 1, in <module>'],
     [`python3 - <<'E'\nopen('src/a.js','w').write('')\nE`, '  File "<stdin>", line 1'],
+    [
+      `cat > /tmp/fix.py <<'E'\nopen('src/a.js','w').write('')\nE\npython3 /tmp/fix.py`,
+      '  File "/tmp/fix.py", line 1, in <module>',
+    ],
     [`node -e "fs.writeFileSync('src/a.js','')"`, '[eval]:1'],
+    [`python3 -c "open('src/a.js','w').write('')"`, 'mutate (eval):1: command not found: python3'],
     ["perl -pi -e 's/a/b/' src/a.js", "Can't open src/a.js: No such file or directory."],
     ["perl -pi -e 's/a/b' src/a.js", 'Substitution replacement not terminated at -e line 1.'],
   ])('knows whether the script ran that changes the file: %s', (script, line) => {
@@ -268,13 +359,29 @@ describe('a file that was copied away and back', () => {
       trialsOf(`cp src/a.js /tmp/a; ${change}\nnpm test; cp /tmp/a src/a.js`, { output });
     const failed = `AssertionError: 1 is not 2\n${FAILED}`;
     expect(marks(failed)).toEqual(['npm test: src/a.js']);
-    const said = line.startsWith('NameError')
-      ? `Traceback (most recent call last):\n${line}`
-      : line;
-    expect(marks(`${said}\n${failed}`)).toEqual(['npm test: no trial']);
+    expect(marks(`${line}\n${failed}`)).toEqual(['npm test: no trial']);
     // Here it can have said so where nobody sees it.
-    const quiet = script.replace(/$/m, ' 2>/dev/null');
-    expect(marks(failed, quiet)).toEqual(['npm test: no trial']);
+    const quiet = script.replace(/$(?![\s\S]*python3 \/)/m, ' 2>/dev/null');
+    if (!script.includes('/tmp/fix.py'))
+      expect(marks(failed, quiet)).toEqual(['npm test: no trial']);
+  });
+
+  it('does not take what the tests complain of for the words of the script', () => {
+    const python = `python3 -c "p='a.py'; s=open(p).read(); open(p,'w').write(s.replace('x','y'))"`;
+    const unittest = `Traceback (most recent call last):\n  File "${SHOP}/test_a.py", line 7, in test_edge\nAssertionError: 1 != 2\n\nRan 3 tests in 0.001s\n\nFAILED (failures=1)`;
+    expect(
+      trialsOf(`cp a.py /tmp/a; ${python}; python3 -m unittest; cp /tmp/a a.py`, {
+        output: unittest,
+      }),
+    ).toEqual(['unittest: a.py']);
+    const cargo =
+      'test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n\nerror: test failed, to rerun pass `--lib`';
+    expect(
+      trialsOf(
+        "cp src/lib.rs /tmp/a; perl -pi -e 's/x/y/' src/lib.rs; cargo test; cp /tmp/a src/lib.rs",
+        { output: cargo },
+      ),
+    ).toEqual(['cargo test: src/lib.rs']);
   });
 
   it('is no trial where the script may have given up without a change', () => {
@@ -282,6 +389,24 @@ describe('a file that was copied away and back', () => {
     expect(trialsOf(`cp src/a.js /tmp/a; ${script}; npm test; cp /tmp/a src/a.js`)).toEqual([
       'npm test: no trial',
     ]);
+  });
+
+  it('is no trial where the record shows that the change did nothing', () => {
+    const command = `cp src/a.js /tmp/a; ${BREAK}; diff src/a.js /tmp/a && echo SAME; npm test; cp /tmp/a src/a.js`;
+    const says = (lines: string) => trialsOf(command, { output: `${lines}\n${FAILED}` });
+    expect(says('SAME')).toEqual(['npm test: no trial']);
+    const tests =
+      'SAME\n> shop@1.0.0 test\n> vitest run\n- Expected\n+ Received\n@@ -1 +1 @@\n+++ b/src/b.js';
+    expect(says(tests)).toEqual(['npm test: no trial']);
+    for (const line of [
+      '3c3\n< a > b\n---\n> a >= b',
+      '--- src/a.js\n+++ /tmp/a',
+      'Files src/a.js and /tmp/a differ',
+      'src/a.js /tmp/a differ: char 5, line 1',
+    ])
+      expect(says(line)).toEqual(['npm test: src/a.js']);
+    const quiet = `cp src/a.js /tmp/a; ${BREAK}; cmp -s /tmp/a src/a.js && echo SAME; npm test; cp /tmp/a src/a.js`;
+    expect(trialsOf(quiet, { output: `SAME\n${FAILED}` })).toEqual(['npm test: no trial']);
   });
 
   it('is no trial where another run may be the one that failed', () => {
@@ -296,8 +421,10 @@ describe('a file that was copied away and back', () => {
     expect(says('README.md')).toEqual(['npm test: src/a.js']);
     expect(says('cp: src/a.js: No such file or directory')).toEqual(['npm test: no trial']);
     expect(says('sed: src/a.js: No such file or directory')).toEqual(['npm test: no trial']);
+    // It can stand behind what another step printed without the end of a line.
+    expect(says('restoring... cp: src/a.js: Permission denied')).toEqual(['npm test: no trial']);
     const never = '(eval):1: no matches found: *.zzz';
-    const moved = 'rm *.zzz; mv src/a.js /tmp/a; npm test; mv /tmp/a src/a.js';
+    const moved = 'rm *.zzz; mv src/a.js /tmp/a.js; npm test; mv /tmp/a.js src/a.js';
     expect(trialsOf(moved, { output: `${never}\n${FAILED}` })).toEqual(['npm test: src/a.js']);
     expect(trialsOf(command, { cut: true })).toEqual(['npm test: no trial']);
     expect(trialsOf(command, { interrupted: true })).toEqual(['npm test: no trial']);
@@ -349,9 +476,40 @@ describe('several files, runs and trials in one command', () => {
       ['npm test: no trial', 'tsc --noEmit: no trial'],
     ],
     [
-      'a real change behind the trial',
-      `cp src/a.js /tmp/a; ${BREAK}; npm test; cp /tmp/a src/a.js; echo 1 > src/b.js; echo 1 >> src/a.js`,
+      'a real change of another file behind the trial',
+      `cp src/a.js /tmp/a; ${BREAK}; npm test; cp /tmp/a src/a.js; echo 1 > src/b.js`,
       ['npm test: src/a.js'],
+    ],
+    // What the first run saw may be what is there now.
+    [
+      'the same change behind the trial',
+      `cp src/a.js /tmp/a; ${BREAK}; npm test; cp /tmp/a src/a.js; npm run lint; ${BREAK}`,
+      ['npm test: no trial', 'npm run lint: no trial'],
+    ],
+    [
+      'an old state and the new one, which ends with the old one',
+      'cp src/a.js /tmp/a; cp /tmp/old src/a.js; npm test; cp /tmp/a src/a.js; npm run lint; cp /tmp/old src/a.js',
+      ['npm test: no trial', 'npm run lint: no trial'],
+    ],
+    [
+      'an old state and a new one that is known to be another, which ends with the old one',
+      'cp src/a.js /tmp/a; cp src/a.js /tmp/b; echo 1 > src/a.js; npm run lint; cp /tmp/b src/a.js; npm test',
+      ['npm run lint: src/a.js', 'npm test: no trial'],
+    ],
+    [
+      'a file that goes for good behind the trial',
+      'mv src/a.js /tmp/a.js; npm test; mv /tmp/a.js src/a.js; npm run lint; rm src/a.js',
+      ['npm test: no trial', 'npm run lint: no trial'],
+    ],
+    [
+      'a check that repairs what it finds behind the trial',
+      `cp src/a.js /tmp/a; ${BREAK}; npm test; cp /tmp/a src/a.js; npx eslint --fix src`,
+      ['npm test: no trial', 'eslint --fix src: no trial'],
+    ],
+    [
+      'a check that is a script of the project behind the trial',
+      `cp src/a.js /tmp/a; ${BREAK}; npm test; cp /tmp/a src/a.js; node scripts/check.js`,
+      ['npm test: src/a.js', 'node scripts/check.js: no trial'],
     ],
     [
       'a real change to the file before it was copied',
@@ -374,6 +532,8 @@ describe('a file that the record shows to be as it was', () => {
     `${BREAK}; npm test; git checkout src/a.js`,
     `${BREAK}; npm test; git checkout -- src/a.js`,
     `${BREAK}; npm test; git restore src/a.js`,
+    `${BREAK}; npm test; git restore .`,
+    `${BREAK}; npm test; git checkout -- src`,
     `rm src/a.js; npm test; git checkout src/a.js`,
     `python3 -c "open('src/a.js','w').write('')"; npm test; python3 -c "open('src/a.js','w').write(open('/tmp/o').read())"`,
   ];
@@ -413,6 +573,20 @@ describe('a file that the record shows to be as it was', () => {
     ['nobody knows a step between', `${BREAK}; npm test; ./fix.sh; git checkout src/a.js`],
     ['nobody knows a step behind it', `${BREAK}; npm test; git checkout src/a.js; ./fix.sh`],
     ['all is put aside', 'git stash; npm test; git stash pop'],
+    // The list says the same where none of it changed anything.
+    ['the way back may not have run', `${BREAK}; npm test && git restore src/a.js; ls`],
+    ['both ways lead to the same', 'git restore src/a.js; npm test; git restore src/a.js'],
+    ['both copies are of one file', 'cp /tmp/o src/a.js; npm test; cp /tmp/o src/a.js'],
+    [
+      'the second round of a loop runs behind the way back',
+      `${BREAK}; for i in 1 2; do npm test; git restore .; done`,
+    ],
+    ['Git brings back another file', `${BREAK}; npm test; git restore src/b.js`],
+    ['Git brings back another folder', `${BREAK}; npm test; git restore docs`],
+    [
+      'the file may not have been taken away',
+      '[ -n "$X" ] && rm src/a.js; npm test; git checkout src/a.js',
+    ],
     [
       'another file did not come back',
       `${BREAK}; echo 1 > src/b.js; npm test; git checkout src/a.js`,
@@ -421,9 +595,17 @@ describe('a file that the record shows to be as it was', () => {
     expect(trialsOf(command, { list: NOTHING }, [before()])).toEqual(['npm test: no trial']);
   });
 
+  it('is one for each run, where Git brings the file back between them', () => {
+    const command = `${BREAK}; npm test; git checkout src/a.js; echo 1 > src/a.js; npx tsc --noEmit; git checkout src/a.js`;
+    expect(trialsOf(command, { list: NOTHING, output: '' }, [before()])).toEqual([
+      'npm test: src/a.js',
+      'tsc --noEmit: src/a.js',
+    ]);
+  });
+
   it('is no trial where the script that should change it broke', () => {
-    const [, , , , , command = ''] = COMMANDS;
-    const output = `Traceback (most recent call last):\nNameError: x\n${FAILED}`;
+    const command = COMMANDS.at(-1) ?? '';
+    const output = `Traceback (most recent call last):\n  File "<string>", line 1\nNameError: x\n${FAILED}`;
     const record = { list: NOTHING, output };
     expect(trialsOf(command, record, [before()])).toEqual(['npm test: no trial']);
     // What it said may be in the part that was left out.
@@ -432,11 +614,29 @@ describe('a file that the record shows to be as it was', () => {
     ]);
   });
 
+  it('is no trial where Git may have brought back an older state behind it', () => {
+    const command = `cp src/a.js /tmp/a; ${BREAK}; npm test; cp /tmp/a src/a.js; git restore src`;
+    const list = listOf('src/b.js');
+    expect(trialsOf(command, { list: { ...list, shared: true } }, [before()])).toEqual([
+      'npm test: no trial',
+    ]);
+  });
+
+  it('is not taken for all below a folder where the list names a file', () => {
+    const command = `${BREAK}; npm test; git restore .`;
+    expect(trialsOf(command, { list: listOf('src/b.js') }, [before()])).toEqual([
+      'npm test: no trial',
+    ]);
+    expect(trialsOf(command, { list: { ...NOTHING, shared: true } }, [before()])).toEqual([
+      'npm test: no trial',
+    ]);
+  });
+
   it('counts more than the words, which say that the file came back', () => {
     const command = `cp src/a.js /tmp/a; ${BREAK}; npm test; cp /tmp/a src/a.js`;
     expect(trialsOf(command, { list: NOTHING })).toEqual(['npm test: src/a.js']);
     expect(trialsOf(command, { list: listOf('src/a.js') })).toEqual(['npm test: no trial']);
-    const moved = 'mv src/a.js /tmp/a; npm test; mv /tmp/a src/a.js';
+    const moved = 'mv src/a.js /tmp/a.js; npm test; mv /tmp/a.js src/a.js';
     expect(trialsOf(moved, { list: NOTHING })).toEqual(['npm test: src/a.js']);
     expect(trialsOf(moved, { list: listOf('src/a.js') })).toEqual(['npm test: no trial']);
     // Here a real change is what the list names.
@@ -457,6 +657,8 @@ describe('a file that the record shows to be as it was', () => {
     const [command = ''] = COMMANDS;
     expect(asked(command)).toBe(0);
     expect(asked('npm test', NOTHING)).toBe(0);
+    expect(asked('npm test > run.log', NOTHING)).toBe(0);
+    expect(asked('echo 1 > src/a.js; npm test; echo 1 > src/b.js', NOTHING)).toBe(0);
     expect(asked(command, NOTHING)).toBe(1);
   });
 });
@@ -530,6 +732,10 @@ describe('a file that sed changed and turned round', () => {
     ['puts it back in two ways', steps({ back: sed("s/floor/round/' -e 's/a/b/", "-i '' -e") })],
     ['has a word that nobody knows', steps({ real: sed(`s/^${OLD}$/${NEW}/`, `-i '' "$HOW"`) })],
     ['changes it once more', `${steps()}; ${BACK}`],
+    [
+      'turned it round before the run',
+      `${REAL}; ${TRIAL}; ${BACK}; npm run lint; ${sed('s/ceil/round/')}`,
+    ],
     ['changes a file of another name', steps({ between: 'echo 1 > SRC/a.js' })],
     ['has a step that nobody knows', steps({ between: './fix.sh' })],
   ])('is no trial where the command %s: %s', (_, command) => {
@@ -560,5 +766,14 @@ describe('a file that sed changed and turned round', () => {
     ['shows a sign that sed may count twice', showing(`-${OLD} // \u00e4`, `+${NEW}`)],
   ])('is no trial where the list %s', (_, list) => {
     expect(marked(steps(), { list })).toEqual([undefined, undefined]);
+  });
+});
+
+describe('a command that is very long', () => {
+  it('is gone through no further than a trial would need', () => {
+    const trial = `cp src/a.js /tmp/a; ${BREAK}; npm test; cp /tmp/a src/a.js`;
+    const many = (count: number) => `${'echo 1 > /tmp/x; '.repeat(count)}${trial}`;
+    expect(trialsOf(many(400))).toEqual(['npm test: src/a.js']);
+    expect(trialsOf(many(500))).toEqual(['npm test: no trial']);
   });
 });

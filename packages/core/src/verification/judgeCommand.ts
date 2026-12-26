@@ -1,6 +1,6 @@
 import type { CommandChanges, ExitStatus } from '@salidium/protocol';
 import { SUPPRESSED } from '../redaction/sensitivePaths.ts';
-import type { Joint } from '../shell/readShell.ts';
+import { type Joint, TEMPORARY } from '../shell/readShell.ts';
 import type { Activity, VerificationOutcome } from '../state/runState.ts';
 import { isDirect, type PlannedCheck } from './checkTable.ts';
 import { complaintsIn } from './complaints.ts';
@@ -900,12 +900,13 @@ function noteBehind(rows: readonly CheckedRun[], { body, checks }: CommandPlan):
  * are now.
  *
  * A mark that is wrong hides a real failure, so only what is proven gets one. The steps are gone
- * through once more, and each file has a sign for what it holds: as long as the sign is the same,
- * the text is. A step gives a new one to what it writes, or that of the file that it copies. The
- * steps that write stand in phases, with the checks between them.
+ * through once more, and each file has a sign for what it holds: the same sign, the same text. A
+ * step gives a new one to what it writes, or that of the file that it copies. A run is a trial of a
+ * file that held another text for it than it holds at the end, where that is the text from before
+ * the change, and where between its copy and its way back nothing else was written that stays.
  */
 
-/** A step that wrote a file of the project. */
+/** A step that wrote a file, or may have. */
 interface Wrote {
   /** Absent: nobody knows which. */
   path?: string;
@@ -914,6 +915,12 @@ interface Wrote {
   sign: string;
   /** As far as anybody can tell the step ran, and did what it says. */
   hasRun: boolean;
+  /** No run reads this file. */
+  aside?: true;
+  /** Which of these steps wrote the file that this one copies. */
+  copied?: number;
+  /** A check that is a script of the project, which may have written as well. */
+  of?: number;
   /** All that `sed` did to it, where that surely ran. */
   by?: string;
 }
@@ -921,55 +928,97 @@ interface Wrote {
 /** What the record lists of the files that a command changed. */
 interface Listed {
   names: (path: string) => boolean;
+  isEmpty: boolean;
   /** The list is complete, and would name the file if it were another one than before. */
   isAsBefore: (path: string) => boolean;
   /** What stood in the only line that is another one than before, and what stands there now. */
   lineOf: (path: string) => [was: string, is: string] | undefined;
 }
 
-/** How an interpreter says it, and the other programs that write a file and end without a sign. */
-const A_SCRIPT_BROKE =
-  /^(?:Traceback \(|(?:Syntax|Indentation|Tab)Error: |Node\.js v\d|Can't open |-e:\d|(?:error|fatal|curl|wget|patch|dd|install|truncate|g?awk): )|<(?:stdin|string)>|^\[(?:eval|stdin)\]| at \S+ line \d+[.,]|\bhunks? failed/i;
 /** With more of them nobody made a trial. */
 const MAX_TOUCHES = 500;
 const ANY_FILE = '';
 /** The sign of a file that no step has written. */
 const first = (path: string) => `0 ${path}`;
+const GONE = 'gone';
 
 const isIn = (folder: string, path: string): boolean => {
   const [outer, inner] = [folder.toLowerCase(), path.toLowerCase()];
   return folder === ANY_FILE || inner === outer || inner.startsWith(`${outer}/`);
 };
 
+/** The signs of texts. The record can show that two of them stand for the same. */
+class Signs {
+  private readonly same = new Map<string, string>();
+  private readonly doubted = new Set<string>();
+  private count = 0;
+
+  /** Of a text that is another one than before. `isOpen`: or it is the same, nobody knows. */
+  fresh(isOpen = false): string {
+    this.count += 1;
+    const sign = `new ${this.count}`;
+    if (isOpen) this.doubted.add(sign);
+    return sign;
+  }
+
+  private rootOf(sign: string): string {
+    let root = sign;
+    for (let next = this.same.get(root); next !== undefined; next = this.same.get(root))
+      root = next;
+    return root;
+  }
+
+  isSame = (a: string, b: string): boolean => this.rootOf(a) === this.rootOf(b);
+
+  /** Both hold the same, as the record shows. */
+  merge(a: string, b: string): void {
+    const [from, to] = [this.rootOf(a), this.rootOf(b)];
+    if (from !== to) this.same.set(from, to);
+  }
+
+  doubt(sign: string): void {
+    this.doubted.add(this.rootOf(sign));
+  }
+
+  /**
+   * Whether no text that has another sign can be the same. A file that no step wrote, and what Git
+   * keeps, may hold what stood here before.
+   */
+  isAlone(sign: string): boolean {
+    const root = this.rootOf(sign);
+    return root === GONE || (root.startsWith('new ') && !this.doubted.has(root));
+  }
+}
+
 /** Marks the runs for which files were changed that the command put back behind them. */
 function noteTrials(rows: readonly CheckedRun[], known: Known, listed: Listed): void {
-  const { phases, groups } = phasesOf(known);
-  if (groups.length === 0 || phases.length < 2) return;
+  const story = storyOf(known, listed);
+  if (!story) return;
+  const { wrote, checked, signs } = story;
   const last = new Map<string, Wrote>();
-  for (const one of phases.flat())
-    if (one.path === undefined) last.clear();
-    else last.set(one.path, one);
+  for (const one of wrote) if (one.path !== undefined && !one.aside) last.set(one.path, one);
+  // The words and the record contradict each other.
+  for (const [path, one] of last)
+    if (signs.isSame(one.sign, first(path)) && listed.names(path)) return;
+  const turned = new Map<string, Pick<Trial, 'was' | 'now'>>();
   for (const [path, one] of last) {
-    // The words and the record contradict each other.
-    if (one.sign === first(path) && listed.names(path)) return;
-    if (listed.isAsBefore(path)) one.sign = first(path);
-  }
-  const turned = new Map<string, { was: string; now: string }>();
-  for (const [path, one] of last) {
-    const line = listed.lineOf(path);
-    const steps = line ? phases.flat().filter((other) => other.path === path) : [];
-    const words = line && steps.length === 3 ? turnedRound(steps, line) : undefined;
+    const steps = wrote.filter((other) => other.path === path);
+    const [begin = one] = steps;
+    const [from, to] = [wrote.indexOf(begin), wrote.indexOf(one)];
+    // Of no other file the list can tell anything.
+    if (!one.hasRun || !checked.some(({ at }) => at > from && at <= to)) continue;
+    if (listed.isAsBefore(path)) signs.merge(one.sign, first(path));
+    // Of one step more nobody knows what it makes of the lines.
+    const line = steps.length === 3 ? listed.lineOf(path) : undefined;
+    const words = line && turnedRound(steps, line);
     if (!words) continue;
-    one.sign = steps[0]?.sign ?? one.sign;
+    signs.merge(one.sign, begin.sign);
     turned.set(path, words);
   }
   const files = new Map<PlannedCheck | undefined, string>();
-  /** The files that a trial put back, with their signs. */
-  let back = new Map<string, string>();
-  for (const [at, group] of groups.entries()) {
-    const trial = changedFor(phases[at] ?? [], phases[at + 1] ?? [], back);
-    back = trial?.back ?? new Map();
-    if (trial) for (const check of group) files.set(known.plan.checks[check], trial.file);
+  for (const run of checked) {
+    const file = run.beside ? undefined : changedFor(run, story, last);
+    if (file !== undefined) files.set(known.plan.checks[run.check], file);
   }
   for (const row of rows) {
     const [file = ''] = row.checks.map((check) => files.get(check));
@@ -977,6 +1026,8 @@ function noteTrials(rows: readonly CheckedRun[], known: Known, listed: Listed): 
       row.trial = { file, ...turned.get(file) };
   }
 }
+
+type Trial = NonNullable<CheckedRun['trial']>;
 
 /**
  * The words that `sed` took out of a file and put in again: `s/^const A = .*$/const A = 1;/`, then
@@ -1014,105 +1065,193 @@ function substitution(text: string) {
   return { of, to, on, isWholeLine: /^\^.*(?:\.\*|[^\\]\$)$/.test(signs) };
 }
 
-/**
- * The file that was changed for the checks between two phases and is what it was behind them.
- * Undefined: there is none, or more was changed. `backBefore`: what the trial before it put back.
- */
-function changedFor(
-  phase: readonly Wrote[],
-  next: readonly Wrote[],
-  backBefore: ReadonlyMap<string, string>,
-): { file: string; back: Map<string, string> } | undefined {
-  /** `was`: what each of them held until then. */
-  const written = new Map<string, { was: Set<string>; sign: string; hasRun: boolean }>();
-  for (const { path, before, sign, hasRun } of phase) {
-    if (path === undefined) return undefined;
-    const known = written.get(path) ?? { was: new Set<string>(), hasRun: false };
-    if (backBefore.get(path) === sign) written.delete(path);
-    else written.set(path, { was: known.was.add(before), sign, hasRun: hasRun || known.hasRun });
-  }
-  const origins = new Set([...written.values()].flatMap(({ was }) => [...was]));
-  // Any other one is what it was, or holds a copy of what one of these was.
-  const changed = new Map([...written].filter(([, { sign }]) => !origins.has(sign)));
-  const [file] = [...changed].find(([, { hasRun }]) => hasRun) ?? [];
-  if (file === undefined) return undefined;
-  const back = new Map<string, string>();
-  for (const { path, sign } of next) {
-    if (back.size === changed.size) break;
-    if (path === undefined) return undefined;
-    if (changed.get(path)?.was.has(sign)) back.set(path, sign);
-    else if (changed.has(path)) back.delete(path);
-    else if (!written.has(path) && !origins.has(sign)) return undefined;
-  }
-  return back.size === changed.size ? { file, back } : undefined;
+/** The steps that wrote, and between which of them each check ran. */
+interface Story {
+  wrote: Wrote[];
+  /** `at`: so many of them stand before it. */
+  checked: Array<{ check: number; at: number; beside: true | undefined }>;
+  signs: Signs;
 }
 
-/** What the steps wrote before the first group of checks, between them and behind the last one. */
-function phasesOf({ plan, conclusion, ending }: Known): { phases: Wrote[][]; groups: number[][] } {
-  const { moments, works } = plan;
-  const phases: Wrote[][] = [[]];
-  const groups: number[][] = [];
-  const touches = moments.flatMap(({ work, loose }) =>
-    loose && work !== undefined ? (works[work]?.touches ?? []) : [],
+/**
+ * The file that was changed for this run and is again what it was. Undefined: there is none, or more
+ * was changed. `last`: the last step that wrote each file.
+ */
+function changedFor(
+  { check, at }: Story['checked'][number],
+  { wrote, checked, signs }: Story,
+  last: ReadonlyMap<string, Wrote>,
+): string | undefined {
+  /** The files that are again what they were before their change, which is this step. */
+  const changed = new Map<string, number>();
+  for (const [path, { sign: end }] of last) {
+    for (let i = at - 1; i >= 0; i -= 1) {
+      const one = wrote[i];
+      if (one?.path !== path) continue;
+      if (signs.isSame(one.sign, end)) break;
+      if (!signs.isSame(one.before, end)) continue;
+      changed.set(path, i);
+      break;
+    }
+  }
+  const isBack = ({ path = '', sign }: Wrote) =>
+    changed.has(path) && signs.isSame(sign, last.get(path)?.sign ?? '');
+  const isAnother = ([path, from]: [string, number]) => {
+    const now = wrote.findLastIndex((one, i) => i < at && one.path === path);
+    // Behind another run a second change can have turned the first one round.
+    const isTwice = checked.some((other) => other.at > from && other.at <= now);
+    return !isTwice && signs.isAlone(wrote[now]?.sign ?? '');
+  };
+  const [file] = [...changed].sort(([, a], [, b]) => a - b).find(isAnother) ?? [];
+  if (file === undefined) return undefined;
+
+  /** The first step of the trial: the one that made the copy, or that changed the file. */
+  let start = at;
+  const away = new Set(changed.keys());
+  for (const [path, from] of changed) {
+    const back = wrote.find((one, i) => i >= at && one.path === path && isBack(one));
+    start = Math.min(start, from, back?.copied ?? from);
+  }
+  /** What each other file held when it began. */
+  const others = new Map<string, string>();
+  for (const [i, one] of wrote.entries()) {
+    const { path, before, aside, of } = one;
+    if (i === at && [...others].some(([other, was]) => !isAsAt(other, was))) return undefined;
+    if (i < start || aside) continue;
+    if (path === undefined) {
+      if (of === undefined || (of !== check && away.size > 0)) return undefined;
+      continue;
+    }
+    if ([...changed.keys()].some((own) => own !== path && isIn(path, own))) return undefined;
+    if (away.size === 0 || (i < at && changed.has(path))) continue;
+    if (i < at) others.set(path, others.get(path) ?? before);
+    else if (isBack(one)) away.delete(path);
+    else return undefined;
+  }
+  return file;
+
+  function isAsAt(path: string, was: string): boolean {
+    const now = wrote.findLast((one, i) => i < at && one.path === path);
+    return now !== undefined && signs.isSame(now.sign, was);
+  }
+}
+
+/** What `diff` or `cmp` prints of a difference. What tests and `git diff` print looks much like it. */
+const A_DIFFERENCE =
+  /^(?:\+\+\+ (?!b\/)\S|\d+(?:,\d+)?[acd]\d+(?:,\d+)?$|(?:Binary f|F)iles .+ differ$|\S+ \S+ differ: )/;
+/**
+ * A shell complains behind what another step printed without the end of a line. Where such a line
+ * begins with it, complaints.ts knows of which step it is.
+ */
+const BY_A_SHELL = /(?:\(eval\)|(?:zsh|bash|sh)):(?:\w+:)?(?: line)? ?\d+: /;
+const AT_FIRST = new RegExp(`^(?:\\S*/)?${BY_A_SHELL.source}`);
+
+/** Goes through the steps that write. Undefined: there is nothing to tell, or nobody knows when they ran. */
+function storyOf({ plan, conclusion, ending }: Known, listed: Listed): Story | undefined {
+  const { moments, works, checks } = plan;
+  const [from, to] = [
+    moments.findIndex(({ work }) => work !== undefined),
+    moments.findLastIndex(({ work }) => work !== undefined),
+  ];
+  if (!moments.some(({ check }, at) => check !== undefined && at > from && at < to))
+    return undefined;
+  const touches = moments.flatMap(({ work = -1, beside }) =>
+    beside ? (works[work]?.touches ?? []) : [],
   );
   const isTooMuch = works.reduce((sum, work) => sum + (work.touches?.length ?? 0), 0) > MAX_TOUCHES;
   // Of what is written at any time nobody knows what it holds. A temporary file may do that.
-  if (isTooMuch || touches.some(({ aside }) => !aside)) return { phases: [], groups: [] };
+  if (isTooMuch || touches.some(({ aside }) => !aside)) return undefined;
   const restless = touches.map(({ path = ANY_FILE }) => path);
-  let isWell: boolean | undefined;
-  /** No script says that it broke. */
-  const wentWell = () => {
-    isWell ??= ending.complete && !ending.lines.some((line) => A_SCRIPT_BROKE.test(line));
-    return isWell;
+  const { lines, complete } = ending;
+  // What a step complained of may be in the part that was left out.
+  if (!complete || lines.some((line) => BY_A_SHELL.test(line.replace(AT_FIRST, ''))))
+    return undefined;
+  const isDifferent = lines.some((line) => A_DIFFERENCE.test(line));
+  const complaints = new Map<string, boolean>();
+  /** Whether one of these words stands anywhere. */
+  const hasComplained = (words: readonly string[]): boolean => {
+    const key = words.join('\n');
+    const known = complaints.get(key);
+    if (known !== undefined) return known;
+    const found = lines.some((line) => words.some((word) => line.includes(word)));
+    complaints.set(key, found);
+    return found;
   };
 
-  const signs = new Map<string, { path: string; sign: string }>();
+  const wrote: Wrote[] = [];
+  const checked: Story['checked'] = [];
+  const signs = new Signs();
+  const stands = new Map<string, { path: string; sign: string; at?: number }>();
   /** Folders of which every file may be another one since. */
   const renewed: string[] = [];
-  let count = 0;
-  const fresh = () => {
-    count += 1;
-    return `new ${count}`;
-  };
   const signOf = (path: string) => {
-    const known = signs.get(path.toLowerCase());
+    const known = stands.get(path.toLowerCase());
     // On a Mac `A.ts` and `a.ts` are one file, and elsewhere two.
-    if ((known && known.path !== path) || restless.some((one) => isIn(one, path))) return fresh();
+    if ((known && known.path !== path) || restless.some((one) => isIn(one, path)))
+      return signs.fresh(true);
     return known?.sign ?? `${renewed.filter((folder) => isIn(folder, path)).length} ${path}`;
   };
-  const write = (one: Wrote) => {
-    if (groups.length === phases.length) phases.push([]);
-    phases.at(-1)?.push(one);
+  const renew = (folder: string) => {
+    renewed.push(folder);
+    for (const [key, one] of stands) if (isIn(folder, one.path)) stands.delete(key);
+  };
+  const write = (path: string, sign: string, more: Omit<Wrote, 'path' | 'before' | 'sign'>) => {
+    wrote.push({ path, before: signOf(path), sign, ...more });
+    for (const one of stands.values())
+      if (mayBeTheSame(one.path, path)) one.sign = signs.fresh(true);
+    stands.set(path.toLowerCase(), { path, sign, at: wrote.length - 1 });
   };
   const nobodyKnows = { before: '', sign: '', hasRun: true };
 
-  for (const { check = -1, work = -1, loose, mute } of moments) {
-    if (check >= 0) {
-      if (groups.length < phases.length) groups.push([]);
-      if (!loose) groups.at(-1)?.push(check);
+  for (const { check, work = -1, loose, beside, mute, of } of moments) {
+    if (check !== undefined) {
+      checked.push({ check, at: wrote.length, beside });
       continue;
     }
-    if (loose) continue;
     const { pass, fail, skip } = conclusion.works[work] ?? UNKNOWN;
-    if (works[work]?.git) write(nobodyKnows);
-    for (const { path = ANY_FILE, from, below, aside, by } of works[work]?.touches ?? []) {
-      if (path === ANY_FILE || below) {
-        renewed.push(path);
-        for (const [key, one] of signs) if (isIn(path, one.path)) signs.delete(key);
-        if (path === ANY_FILE) write(nobodyKnows);
-        continue;
+    const isSure = pass && !fail && !skip;
+    const { complains, touches = [] } = works[work] ?? {};
+    const isKnown = isSure || (complains !== undefined && pass && !skip && !mute);
+    const hasRun = isKnown && !hasComplained(complains ?? []);
+    for (const touch of touches) {
+      const { path = ANY_FILE, from, aside } = touch;
+      if (touch.compared) {
+        if (isDifferent) continue;
+        // The change of one of them may have done nothing.
+        for (const one of [path, from ?? '']) signs.doubt(signOf(one));
+      } else if (path === ANY_FILE && of !== undefined && checks[of]?.script) {
+        wrote.push({ ...nobodyKnows, of });
+      } else if (touch.below && from && !loose && listed.isEmpty) {
+        // The list shows that it put back what the command changed there, and nothing else.
+        const own = new Set(wrote.flatMap((one) => (one.aside ? [] : (one.path ?? []))));
+        for (const file of own) if (isIn(path, file)) write(file, signOf(from + file), { hasRun });
+      } else if (path === ANY_FILE || touch.below || loose) {
+        renew(path);
+        if (aside) continue;
+        if (path === ANY_FILE || loose) wrote.push(nobodyKnows);
+        else wrote.push({ path, before: '', sign: signs.fresh(), hasRun });
+      } else {
+        const source = from === undefined ? undefined : stands.get(from.toLowerCase());
+        const isArrived = !touch.mayBeFolder || signOf(path) !== GONE;
+        let sign = signs.fresh(!(hasRun && touch.other));
+        if (hasRun && touch.gone) sign = GONE;
+        else if (hasRun && from !== undefined && isArrived) sign = signOf(from);
+        write(path, sign, {
+          hasRun,
+          ...(aside ? { aside } : {}),
+          ...(source?.at !== undefined ? { copied: source.at } : {}),
+          ...(isSure && touch.by ? { by: touch.by } : {}),
+        });
       }
-      const before = signOf(path);
-      const isSure = pass && !fail && !skip;
-      const sign = from !== undefined && isSure ? signOf(from) : fresh();
-      signs.set(path.toLowerCase(), { path, sign });
-      if (aside) continue;
-      const hasRun = isSure || (pass && !skip && !mute && wentWell());
-      write({ path, before, sign, hasRun, ...(isSure && by ? { by } : {}) });
     }
   }
-  return { phases, groups };
+  return { wrote, checked, signs };
 }
+
+/** Whether a path in a folder of which nobody knows the name can be the other one: `$TMPDIR/a`. */
+const mayBeTheSame = (a: string, b: string): boolean =>
+  a.startsWith(TEMPORARY) !== b.startsWith(TEMPORARY) &&
+  a.slice(a.lastIndexOf('/')) === b.slice(b.lastIndexOf('/'));
 
 function listOf({ callId, input, result }: Activity, earlier?: () => Iterable<Activity>): Listed {
   const changed = result?.kind === 'command' ? result.changed : undefined;
@@ -1151,6 +1290,7 @@ function listOf({ callId, input, result }: Activity, earlier?: () => Iterable<Ac
   return {
     lineOf,
     names,
+    isEmpty: own.size === 0,
     isAsBefore: (path) => isWhole && folder !== undefined && !names(path) && mayBeNamed(path),
   };
 }
