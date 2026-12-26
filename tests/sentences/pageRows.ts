@@ -316,10 +316,7 @@ const PARTLY: readonly Note[] = [
     'The record does not show whether this check or another step of the command printed these numbers.',
     mayBeOfAnother,
   ],
-  [
-    'The script continued after these results, and the record does not show how it ended.',
-    isUnseenScript,
-  ],
+  ['The record does not show how the script ended after these results.', isUnseenScript],
   [
     'The record does not show whether this check ran, so these numbers may belong to another step.',
     mayNotHaveRun,
@@ -444,12 +441,9 @@ const WHY: readonly Note[] = [
     'The recorded output is incomplete. It does not show whether this check passed.',
     () => wrongUnless(false, 'the whole output is recorded'),
   ],
+  ['The record does not show how the script ended after its tests.', isUnseenScript],
   [
-    'The script continued after its tests, and the record does not show how it ended.',
-    isUnseenScript,
-  ],
-  [
-    'The script ended without an error. Its output does not show what it checked.',
+    'The script ended without an error. The record does not show what it checked.',
     (seen, _, ran) =>
       unknown(seen, ran) ??
       falseGoodUnless(
@@ -2211,7 +2205,7 @@ export const UNSAID: Readonly<Record<string, string>> = {
     'a command without an end has no numbers here',
   'notes: No end of this command is recorded.':
     'the page has its own words for a call without an end',
-  'notes: The script continued after its tests, and the record does not show how it ended.':
+  'notes: The record does not show how the script ended after its tests.':
     'the script here prints numbers',
   'notes: The record does not show whether this check ran, so these numbers may belong to another step.':
     'no check here that may not have run has numbers',

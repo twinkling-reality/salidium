@@ -434,7 +434,7 @@ const ofNumbers = (why: Why | undefined): string => {
     case 'failure-shared':
       return 'The command printed a failure, and the record does not show whether it belongs to this check.';
     case 'script-goes-on':
-      return 'The script continued after these results, and the record does not show how it ended.';
+      return 'The record does not show how the script ended after these results.';
     case 'maybe-skipped':
       return 'The record does not show whether this check ran, so these numbers may belong to another step.';
     case 'timeout':
@@ -646,9 +646,9 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       case 'failure-shared':
         return ofNumbers(run.why);
       case 'script-goes-on':
-        return 'The script continued after its tests, and the record does not show how it ended.';
+        return 'The record does not show how the script ended after its tests.';
       case 'script':
-        return 'The script ended without an error. Its output does not show what it checked.';
+        return 'The script ended without an error. The record does not show what it checked.';
       case 'maybe-skipped':
         return 'The record does not show whether this check ran.';
       default:

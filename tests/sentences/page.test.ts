@@ -200,11 +200,11 @@ const OF_NONE: Readonly<Record<string, string>> = {
   'No end of this command is recorded.': CUT,
   'The record does not show whether this check or another step of the command printed these numbers.':
     'no other step can have printed it',
-  'The script continued after these results, and the record does not show how it ended.':
+  'The record does not show how the script ended after these results.':
     'it is no script, or the record shows how it ended',
-  'The script continued after its tests, and the record does not show how it ended.':
+  'The record does not show how the script ended after its tests.':
     'it is no script, or the record shows how it ended',
-  'The script ended without an error. Its output does not show what it checked.':
+  'The script ended without an error. The record does not show what it checked.':
     'says that no result is known, and the record shows one',
   'The recorded output is incomplete. It does not show whether this check passed.':
     'the whole output is recorded',

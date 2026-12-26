@@ -209,7 +209,9 @@ describe('a script of the project that prints results of tests', () => {
     ]) {
       const { trust, view } = session(PAY, { run, prints: PASS });
       expect(trust).toBe('unchecked');
-      expect(view.verdict.because).toMatch(/^The script went on after its tests/);
+      expect(view.verdict.because).toMatch(
+        /^The records do not show how the script ended after its tests/,
+      );
     }
   });
 
@@ -288,7 +290,7 @@ describe('a script of the project that prints results of tests', () => {
     const [run] = session(PAY, { run: 'sh scripts/check.sh' }).view.verified.runs;
     expect([run?.outcome, run?.note]).toEqual([
       'unknown',
-      'The script ended without an error, and its output does not show what it checked.',
+      'The script ended without an error, and the records do not show what it checked.',
     ]);
     expect(session(PAY, { run: 'cat scripts/check.sh', prints: PASS }).view.verified.runs).toEqual(
       [],

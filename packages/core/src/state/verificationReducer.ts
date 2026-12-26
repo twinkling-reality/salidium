@@ -178,10 +178,9 @@ function whyUnknown({ runner, caveats = [] }: RunWords): string {
     return 'The command printed a result, and the records do not show whether it belongs to this check.';
   if (has('failure-shared'))
     return 'The command printed a failure, and the records do not show whether it belongs to this check.';
-  if (has('script-goes-on'))
-    return 'The script went on after its tests, and the records do not show how it ended.';
+  if (has('script-goes-on')) return 'The records do not show how the script ended after its tests.';
   if (has('script'))
-    return 'The script ended without an error, and its output does not show what it checked.';
+    return 'The script ended without an error, and the records do not show what it checked.';
   if (has('part-hidden'))
     return 'Only a part of the output came through, and it does not show how the check ended.';
   if (has('exit-hidden')) {
