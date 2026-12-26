@@ -987,7 +987,10 @@ export function workOf(state: RunState, told: Told): Work {
   const scripts = scriptsWithSteps(Object.values(state.activities));
   const unseen = unseenChanges(state).flatMap(({ what, callId, tool }) => {
     const call = state.activities[callId];
-    if (!call || known.has(callId) || scripts.has(callId) || !(tool || noCode)) return [];
+    if (!call || known.has(callId) || scripts.has(callId)) return [];
+    // Only its end puts a command among the unread ones, so one that began and has none counts here.
+    const goesOn = call.seqCompleted === undefined && !onlyCalled(call, told).called;
+    if (!tool && !noCode && !goesOn) return [];
     const [at, seq] = [call.endedAt ?? call.startedAt, call.seqCompleted ?? call.seqCalled];
     // At which place it stands is not known.
     const name = writerOf(state, { what, callId, place: -1 }, told);

@@ -79,3 +79,33 @@ describe('a page and its row say one thing of a file and a run', () => {
     expect(wrong(({ facts }) => facts.runs.push(...facts.runs))).not.toEqual([]);
   });
 });
+
+describe('a command that is not over when a check ran', () => {
+  const FORMAT = "sed -i '' s/a/b/ src/b.ts && npx prettier --write .";
+  const check: Tell = (b) => b.command('c1', 'npm test', PASSED, ends);
+  const called: Tell = (b) => b.command('c2', FORMAT, '', ends).slice(0, 1);
+  // Only a hook tells that a call began.
+  const began: Tell = (b) =>
+    called(b)
+      .flat()
+      .map((one) => ({ ...one, source: { ...one.source, channel: 'hook' as const } }));
+  const after = (...rest: Tell[]) => {
+    const { page } = sessionFrom((b) => [
+      b.turnStarted('Format them'),
+      b.edit('e1', '/repo/app/src/a.ts', 1, 1),
+      ...rest.map((tell) => tell(b).flat()),
+      b.turnEnded('Done.'),
+    ]);
+    expect(page.facts.runs).toMatchObject([{ end: 'passed' }]);
+    return page.facts.after.map(({ wrote, perhaps }) => [
+      ...wrote.map(({ what }) => what),
+      ...perhaps,
+    ]);
+  };
+  it('may have changed files after it when it began and nothing tells of its end', () => {
+    expect(after(check, began)).toEqual([['prettier --write']]);
+    expect(after(check, called)).toEqual([[]]);
+    const asks: Tell = (b) => [b.permission('Bash', FORMAT)];
+    expect(after(check, began, asks)).toEqual([[]]);
+  });
+});
