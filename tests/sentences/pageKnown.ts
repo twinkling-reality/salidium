@@ -45,7 +45,7 @@ const waiting = but({ end: 'waiting' });
 const trial = (end: 'pass' | 'fail') =>
   together(keep('pay'), sed('pay'), run('test', end), bring('pay'));
 /** What is put aside cannot come back, because a file of it changed again. */
-const stuck = (what?: 'new') => [edit('cart'), stash(what), edit('cart'), pop];
+const stuck = () => [edit('cart'), stash(), edit('cart'), pop];
 /** One file is put aside alone while a check runs. */
 const without = (end: 'pass' | 'fail') => [stash('pay'), run('test', end), pop];
 
@@ -220,10 +220,9 @@ export const KNOWN = {
       edit('pay'),
       ...stuck(),
     ),
+    // What comes back is another entry.
     'calls a file changed that is gone: its change was put aside for good': session(
-      run('test'),
-      make('fresh'),
-      ...stuck('new'),
+      ...[run('test'), make('fresh'), stash('new'), edit('cart'), stash(), pop],
     ),
     'calls a file deleted that is there: its change was put aside for good': listed(
       remove('pay'),

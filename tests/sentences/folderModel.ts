@@ -463,13 +463,14 @@ export class Folder {
       throw new Impossible('a file that was put aside is there again');
     const isInTheWay = ([path]: [string, unknown]) =>
       this.#files.has(path) && this.#files.get(path) !== head.files.get(path);
+    // Git brings the new files back first, and they stay when it stops at a change in the way.
+    this.#put(aside.fresh);
     if (other.some(isInTheWay))
       return failed(
         command,
         'error: Your local changes to the following files would be overwritten by merge:\n',
       );
     this.#put(other);
-    this.#put(aside.fresh);
     if (how === 'pop') asides.pop();
     return worked(command, how === 'pop' ? `Dropped refs/stash@{0} (${'7'.repeat(40)})\n` : '');
   }
