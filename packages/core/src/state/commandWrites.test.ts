@@ -522,6 +522,9 @@ describe('a file of the session that a command moves or removes', () => {
     [`${REMOVE}; ls`, `remove ${TOTAL}? src`, 0, 'open'],
     [`yes | rm -i ${TOTAL}; ls`, `remove ${TOTAL}? src`, 0, 'open'],
     [`rm -i ${TOTAL} 2>/dev/null`, '', 0, 'open'],
+    // Most records lose the blanks at the end of a line.
+    [REMOVE, `remove ${TOTAL}?`, 0, 'open'],
+    [`${REMOVE}; echo 'did it remove it?'`, 'did it remove it?', 0, 'gone'],
     [`rm src/a.ts && ${REMOVE}; ls`, `remove src/a.ts? remove ${TOTAL}? src`, 0, 'open'],
     [
       `rm src/a.ts ${TOTAL}; ls`,
