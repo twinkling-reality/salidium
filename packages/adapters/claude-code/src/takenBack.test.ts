@@ -86,6 +86,18 @@ describe('a request that the person took back', () => {
     ]);
   });
 
+  it('can be a typed command, and a typed command takes others back', () => {
+    const { asked, said, typed } = syntheticLines();
+    const lines = [
+      ...[asked('One'), said('Done.'), asked('Two'), said('Done.')],
+      ...[...typed('npm test'), said('It is green.'), asked('Three'), said('Done.')],
+    ].map((line) => JSON.parse(line));
+    for (const at of [4, 7]) lines[at].parentUuid = lines[1].uuid;
+    const { page, say } = imported(lines.map((line) => JSON.stringify(line)));
+    const back = page.turns.filter((turn) => say.ended(page, turn)?.startsWith('You took'));
+    expect(back.map((turn) => turn.asked?.text)).toEqual(['Two', '! npm test']);
+  });
+
   it('can be the first one, whose line follows no other', () => {
     const { asked, said } = syntheticLines();
     const lines = [asked('One'), said('Done.'), asked('One again')].map((line) => JSON.parse(line));

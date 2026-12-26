@@ -32,9 +32,10 @@ interface Typed {
   recordId: string | number;
   command: string;
   words: string;
-  /** The ids that it has as a request. */
+  /** The ids that it has as a request, and the line from which it went on. */
   promptId: string;
   turnId: string | undefined;
+  from: unknown;
   cwd: string | undefined;
   ts: string;
   source: EventSource;
@@ -523,6 +524,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
         ...{ recordId: asString(record.uuid) ?? lineNo, cwd: this.cwd, ts, source },
         promptId: promptId ?? line,
         turnId: promptId ? this.turnNamedBy(record, promptId) : line,
+        from: record.parentUuid,
       };
       return before;
     }
@@ -583,6 +585,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
         kind: 'turn.started',
         prompt: words.text,
         promptTruncated: words.truncated || undefined,
+        takesBack: this.takenBackBy(typed.from, this.currentTurnId ?? typed.promptId),
       });
     return events;
   }
