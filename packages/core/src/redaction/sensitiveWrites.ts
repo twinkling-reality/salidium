@@ -88,6 +88,8 @@ interface Stage {
   /** The bodies of its here-documents, and the words of its here-strings. */
   given: Given[];
   outputs: string[];
+  /** What it prints goes into one of them, and nothing of it on through a pipe. */
+  leaves?: true;
   /** Commands whose text it reads, as in `done < <(printf a)`. */
   inputs: Word[];
   /** The files it reads, as in `cat < draft`. */
@@ -326,6 +328,8 @@ function read(command: string): Reading {
   let leads = true;
   let piped = false;
   let expects: 'output' | 'input' | 'given' | undefined;
+  /** Not what a command prints goes there, but its errors: `2> errors.txt`. */
+  let isOther = false;
   let waiting: Array<{ word: string; isSetIn: boolean; expands: boolean; stage: Stage }> = [];
   /** The name of a function whose body comes next, which can be on another line. */
   let defines: string | undefined;
@@ -428,17 +432,25 @@ function read(command: string): Reading {
       // `2>&1` names a descriptor, not a file.
       if (sign.endsWith('&')) {
         const descriptor = at(/[\d-]+/y, command, i)?.[0];
-        if (descriptor) expects = undefined;
+        if (descriptor) {
+          expects = undefined;
+          isOther = false;
+        }
         i += descriptor?.length ?? 0;
       }
     } else {
       const word = wordAt(i);
       i = Math.max(word.to, i + 1);
-      if (/^\d$/.test(word.text) && !word.quoted && /[<>]/.test(command[i] ?? '')) continue;
+      if (/^\d$/.test(word.text) && !word.quoted && /[<>]/.test(command[i] ?? '')) {
+        isOther = word.text !== '1';
+        continue;
+      }
       piped = false;
       if (expects === 'given') stage.given.push({ from: word.from, to: word.to, word });
-      else if (expects === 'output') stage.outputs.push(word.text);
-      else if (expects === 'input' && word.runs.length > 0) stage.inputs.push(word);
+      else if (expects === 'output') {
+        stage.outputs.push(word.text);
+        if (!isOther) stage.leaves = true;
+      } else if (expects === 'input' && word.runs.length > 0) stage.inputs.push(word);
       else if (expects === 'input') stage.reads.push(word.text);
       else if (expects === undefined) {
         stage.words.push(word);
@@ -457,6 +469,7 @@ function read(command: string): Reading {
         leads &&= SHELL_KEYWORDS.has(word.text);
       }
       expects = undefined;
+      isOther = false;
     }
   }
   endStage();
@@ -1625,24 +1638,50 @@ function editsOf(
   /** One of so many files goes into a sensitive one that nobody can say which. */
   let isAnyDraft = false;
   let isAnyMoved = false;
-  /** The files that a pipeline writes, and those that are written within it. */
-  const outputsOf = new Map<number, string[]>();
-  const outputsWithin = new Map<number, string[]>();
-  for (const [k, { line, within, outputs }] of stages.entries()) {
-    const { executable = '', args = [] } = calls[k] ?? {};
-    const files = executable === 'tee' ? args.filter((arg) => !isOption(arg)) : [];
-    for (const name of [...outputs, ...files.map(({ text }) => text)]) {
-      spend(1 + within.length);
-      addTo(outputsOf, line, name);
-      for (const around of within) addTo(outputsWithin, around, name);
-    }
+  const namedIn = (k: number) =>
+    (calls[k]?.args ?? []).filter((arg) => !isOption(arg)).map(({ text }) => text);
+  const outputsOf = (k: number, outputs: string[]) =>
+    calls[k]?.executable === 'tee' ? [...outputs, ...namedIn(k)] : outputs;
+  /** All that is written within a pipeline, as by the commands of a loop. */
+  const written = new Map<number, string[]>();
+  for (const [k, { within, outputs }] of stages.entries()) {
+    const own = outputsOf(k, outputs);
+    spend(own.length * within.length);
+    for (const name of own) for (const one of within) addTo(written, one, name);
   }
-  // What a function prints goes where its call does.
-  for (const [k, { line }] of stages.entries()) {
-    const body = functions.get(calls[k]?.executable ?? '');
-    const files = body === undefined ? [] : (outputsOf.get(line) ?? []);
-    spend(files.length);
-    for (const name of files) if (body !== undefined) addTo(outputsOf, body, name);
+  /** For a command that prints a file: which one, and where that goes. */
+  const printed = new Map<number, { files: string[]; to: string[] }>();
+  /** Where goes what a function prints, by its body: where its calls do. */
+  const fromCalls = new Map<number, Set<string>>();
+  // Twice, as a function can stand behind the one that calls it.
+  for (let round = 0; round < (functions.size > 0 ? 2 : 1); round += 1) {
+    /** Where goes what comes in from before, by pipeline. */
+    const behind = new Map<number, string[]>();
+    for (const [k, stage] of [...stages.entries()].reverse()) {
+      const { line, within, outputs, leaves, reads, words } = stage;
+      const { executable = '' } = calls[k] ?? {};
+      const own = outputsOf(k, outputs);
+      const next = leaves ? own : [...own, ...(behind.get(line) ?? [])];
+      behind.set(line, next);
+      // What a loop, a group or a function prints goes where that goes.
+      const around = (leaves ? [] : within).flatMap((one) => [
+        ...(behind.get(one) ?? []),
+        ...(fromCalls.get(one) ?? []),
+      ]);
+      const to = [...next, ...around];
+      const body = functions.get(executable);
+      if (body !== undefined) fromCalls.set(body, new Set([...(fromCalls.get(body) ?? []), ...to]));
+      // `sort draft > .env`
+      const files = [
+        ...reads,
+        ...words.flatMap(({ runs }) =>
+          runs.flatMap(({ from, to }) => command.slice(from, to).split(/[\s"'`()$<>|;&]+/)),
+        ),
+        ...(PRINTS_FILES.test(executable) ? namedIn(k) : []),
+      ];
+      spend(to.length + files.length + (fromCalls.get(body ?? -1)?.size ?? 0));
+      if (files.length > 0) printed.set(k, { files, to: [...to, ...(written.get(line) ?? [])] });
+    }
   }
   const addMoves = (k: number, given: string[], to: string[], isLast: boolean): void => {
     if (given.length === 0 || to.length === 0) return;
@@ -1674,19 +1713,8 @@ function editsOf(
     const given = files.map(({ text }) => text);
     if (COPIES.has(executable) || isInBox)
       addMoves(k, given, given.splice(-1), executable === 'mv');
-    else {
-      // `sort draft > .env`, also where the loop or the group around it is what prints there.
-      const isPrinted = PRINTS_FILES.test(executable);
-      const inRuns = stage.words.flatMap(({ runs }) =>
-        runs.flatMap(({ from, to }) => command.slice(from, to).split(/[\s"'`()$<>|;&]+/)),
-      );
-      const read = [...stage.reads, ...inRuns, ...(isPrinted ? given : [])];
-      if (read.length === 0) continue;
-      const to = [stage.line, ...stage.within].flatMap((line) => outputsOf.get(line) ?? []);
-      to.push(...(outputsWithin.get(stage.line) ?? []));
-      spend(read.length + to.length);
-      addMoves(k, read, to, false);
-    }
+    const { files: read = [], to = [] } = printed.get(k) ?? {};
+    addMoves(k, read, to, false);
   }
   for (const { 1: from = '', 2: to = '', index } of command.matchAll(COPIES_IN_SCRIPT)) {
     spend(stages.length);

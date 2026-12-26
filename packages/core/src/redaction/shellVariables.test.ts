@@ -349,6 +349,15 @@ describe('a function is read once for each of its calls', () => {
     ['copied twice by a pattern', `${PUT} > a.part\ncat *.part > t\ncp t .env`],
     ['printed by a group', `${PUT} > t\n{ echo A=1; cat t; } > .env`],
     ['printed by a function', `show() { cat t; }\n${PUT} > t\nshow > .env`],
+    [
+      'printed by a function of a function',
+      `main() { show; }\nshow() { cat t; }\n${PUT} > t\nmain > .env`,
+    ],
+    [
+      'handed on to tee in a loop',
+      `${PUT} > t\ncat t | while read -r l; do echo "$l" | tee -a .env; done`,
+    ],
+    ['read with its errors apart', `${PUT} > t\ncat t 2> errors.txt | sort 2>&1 > .env`],
     ['printed in a word', `${PUT} > t\necho "$(cat t)" > .env`],
     ['read by a loop', `${PUT} > t\nwhile read -r l; do echo "$l" >> .env; done < t`],
     ['handed on to a loop', `${PUT} > t\ncat t | while read -r l; do echo "$l" >> .env; done`],
@@ -362,6 +371,9 @@ describe('a function is read once for each of its calls', () => {
     ['goes into another one', `${PUT} > a.md\nsort a.md > b.md\ncp b.env c.env\ncp c .env`],
     ['is moved away before', `${PUT} > t\nmv t a.txt\nsort b > t\nmv t .env`],
     ['takes the place of one', `cp t next\nmv next .env\n${PUT} > last\ncp last a.md`],
+    ['goes into another one of the same line', `${PUT} > t\ncat t > a.md | cat b > .env`],
+    ['goes there with its errors', `${PUT} > t\ncat t 2>&1 > a.md | cat b > .env`],
+    ['goes into another one within a group', `${PUT} > t\n{ cat t > a.md; cat b; } > .env`],
     ['runs', `${PUT} > make.js\nnode make.js > .env`],
     ['is only looked at', `${PUT} > a.md\nif grep -q x a.md; then cp .env.example .env; fi`],
   ])('and that the text of a file stays that %s', (_name, command) => {
