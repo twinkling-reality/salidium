@@ -949,8 +949,8 @@ const isLiteral = (command: string, word: Word): boolean =>
   word.runs.length === 0 && expandedIn(command, word).size === 0;
 const expanded = (text: string) => new Set(namesIn(text.replace(/\\[\s\S]/g, '')));
 const IS_ARGUMENT = /^(?:\d+|[@*])$/;
-/** Only variables, of which one can also lose an end, as in `${LINE#*=}`. */
-const ONLY_NAMES = /^(?:\$(?:\w+|\{\w+(?:\[[^\]]*\])?(?:[#%^,][^{}]*)?\})|[/:=.,_-])+$/;
+/** Only variables, of which one can also lose an end, as in `${LINE#*=}`. The `_` of `$A_$B` is of the name. */
+const ONLY_NAMES = /^(?:\$(?:\w+(?!\w)|\{\w+(?:\[[^\]]*\])?(?:[#%^,][^{}]*)?\})|[/:=.,_-])+$/;
 const IS_SETTING = /^[A-Z]+(?:_[A-Z0-9]+)*$/;
 const SAYS_LITTLE = /^(?:.{0,2}|\d+|true|false|none|null)$/i;
 

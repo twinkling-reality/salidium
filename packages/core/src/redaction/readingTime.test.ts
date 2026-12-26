@@ -167,6 +167,12 @@ describe('a text of many parts that ends in something else takes no longer for e
     ['lines of sed before a block', 2, (n) => sed(`${'    s/a/b/\n'.repeat(n)}    /a/,/b/{\n}`)],
     ['blanks in a script of sed', 150, (n) => sed(`s/a/b/;${' '.repeat(n)}y/a/b/`)],
     ['texts that sed adds', 11, (n) => sed(`${'a b;'.repeat(n)}\ny/a/b/`)],
+    [
+      'variables behind one another',
+      12,
+      (n) =>
+        withoutSensitiveWrites(`put() { echo "$1=$2" >> .env; }\nput HOSTS "${'$A_'.repeat(n)}!"`),
+    ],
   ])('%s', (_name, parts, read) => {
     const grown = growth(
       8,
