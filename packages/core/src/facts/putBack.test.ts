@@ -664,5 +664,23 @@ describe('a file that a command removed or moved', () => {
       '2 files',
       '1 file, deleted, possibly put back',
     ]);
+    // Though a later request changed the file again. The record of the command lists what it removed.
+    const listed: Told = (b) => {
+      const removed = { change: 'delete' as const, linesAdded: 0, linesRemoved: 9, applied: true };
+      return [
+        b.toolCalled('r', 'Bash', { kind: 'command', command: REMOVE }),
+        b.toolCompleted('r', 'Bash', {
+          ...{ kind: 'command', outputExcerpt: '', outputChars: 0, truncated: false },
+          exit: { observation: 'inferred-success' },
+          changed: { files: [{ path: LABEL, ...removed }], complete: true },
+        }),
+      ];
+    };
+    const again = after(turn, listed, 'git checkout main', turn, edited).page;
+    expect(again.turns.map(({ did }) => say.files(did.files))).toEqual([
+      '2 files',
+      '1 file, deleted, possibly put back',
+      '1 file',
+    ]);
   });
 });
