@@ -64,6 +64,18 @@ describe('a command typed after an exclamation mark', () => {
     expect(JSON.stringify(event)).not.toMatch(/Xq7m24Lp|pw123x/);
   });
 
+  it.each(['&', '<', '>'])('leaves no password with a %s, which Claude Code escapes', (sign) => {
+    const password = `Kq2m"${sign}V9bT`;
+    const inRecord = (text: string) =>
+      text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+    const typed = input(inRecord(`echo 'DB_PASSWORD=${password}' >> .env; ./show`));
+    for (const said of [password, JSON.stringify({ password })]) {
+      const text = withoutProgramValues(typed + printed(inRecord(`<b> ${said} </b>`)));
+      expect(text).not.toMatch(/Kq2m|V9bT/);
+      expect(text).toContain('<bash-stdout>&lt;b&gt; ');
+    }
+  });
+
   it('is told from a request that quotes one', () => {
     const request = `${printed('mango')}\nWhy does it print this?`;
     expect(withoutProgramValues(request)).toBe(request);

@@ -13,6 +13,9 @@ const ESCAPED = { apos: "'", lt: '<', gt: '>', quot: '"', amp: '&' };
 const unescaped = (text: string) =>
   text.replace(/&(lt|gt|quot|apos|amp);/g, (_, name: keyof typeof ESCAPED) => ESCAPED[name]);
 
+const escaped = (text: string) =>
+  text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+
 const TYPED = /(<bash-input>)([\s\S]*?)(<\/bash-input>|$)/g;
 const IN_BACKGROUND =
   /(<summary>Background command ")([\s\S]*?)(?=" (?:completed|failed|was)|<\/summary>|$)/g;
@@ -50,7 +53,10 @@ function withoutTypedValues(
     .replace(PRINTED, (whole, tag: string, output: string) => {
       if (output.trim() === '') return whole;
       if (command === undefined || isCredentialDumpCommand(command)) return `${tag}${SUPPRESSED}`;
-      return `${tag}${withoutWrittenValues(command, output, redact) ?? SUPPRESSED}`;
+      // A program prints a value in its own way, and Claude Code escapes that once more.
+      const plain = unescaped(output);
+      const left = withoutWrittenValues(command, plain, redact) ?? SUPPRESSED;
+      return left === plain ? whole : `${tag}${escaped(left)}`;
     });
 }
 
