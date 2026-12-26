@@ -169,6 +169,7 @@ export function readSigns(
   const lastOfOthers = texts.findLastIndex(
     (text, at) => /\S/.test(text) && !theirs.has(at) && !BY_CLAUDE_CODE.test(text),
   );
+  const always = alwaysRun(plan.body);
   for (const { group, found: all } of printers) {
     const isClosing = group.every((step) => closing.has(step));
     const found = isClosing ? all.filter(({ at }) => at > lastOfOthers) : all;
@@ -177,16 +178,17 @@ export function readSigns(
     if (group.some(({ says }) => says?.behind) || isOpen) continue;
     for (const step of group) {
       signs.prints.set(step, NONE);
-      // Where another program printed the same words, nothing follows from them.
-      if (!complete || step.says?.shown !== 'all' || found.length < all.length)
-        signs.free.add(step);
+      // Where another program printed the same words, nothing follows from them. But a last step that
+      // runs in any case prints the last line.
+      const isDoubted = found.length < all.length && !always.has(step);
+      if (!complete || step.says?.shown !== 'all' || isDoubted) signs.free.add(step);
     }
     for (const { at, isWhole, number } of found)
       if (isWhole) add(at, { steps: group, ...(number ? { number: Number(number) } : {}) });
   }
 
   if (complete)
-    for (const { step, at } of headersOf(steps, lines, alwaysRun(plan.body))) {
+    for (const { step, at } of headersOf(steps, lines, always)) {
       if (at !== undefined && printed.has(at)) continue;
       signs.prints.set(step, NONE);
       if (at !== undefined) add(at, { steps: [step] });

@@ -2978,6 +2978,31 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ],
   ],
   [
+    'what a script file holds is not printed, so it may go on unseen behind good numbers',
+    [
+      'sh scripts/check.sh 2>&1 | tail -30',
+      0,
+      { output: lines(vitest(3), 'Checked 4 files in 9ms. No fixes applied.') },
+      'sh scripts/check.sh: unknown (script-goes-on) 3/0',
+    ],
+    ['sh scripts/check.sh', 0, { output: vitest(3) }, 'sh scripts/check.sh: pass 3/0'],
+    ['npm test 2>&1 | tail -5', 0, { output: vitest(3) }, 'npm test: pass (exit-hidden) 3/0'],
+    // The number that is printed last is its own, although a file above holds the same words.
+    [
+      'cat lib.sh; sh scripts/check.sh; echo "exit $?"',
+      0,
+      { output: lines('die() {', '  exit 1', '}', vitest(3), 'exit 0') },
+      'sh scripts/check.sh: pass 3/0',
+    ],
+    // This one may not have been printed at all.
+    [
+      'cat lib.sh; sh scripts/check.sh && echo "exit $?"; true',
+      0,
+      { output: lines('die() {', '  exit 1', '}', vitest(3)) },
+      'sh scripts/check.sh: unknown (script-goes-on) 3/0',
+    ],
+  ],
+  [
     'no end was seen',
     ['npx vitest run', undefined, { running: true }, 'vitest run: unknown (still-running)'],
     ['npx vitest run', undefined, { background: true }, 'vitest run: unknown (background)'],

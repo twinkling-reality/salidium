@@ -745,9 +745,11 @@ function readPiece(
       goesOnUnseen(name, last, ending.lines, !isLast(group)),
     ),
   );
-  for (const { index, check, again } of scripts) {
-    // Of the rounds before the last one nobody knows where they end.
-    if (!isRestGood || unseen.has(check) || (again && saysItBroke(text))) out.goesOn.add(index);
+  for (const { index, check, again, script } of scripts) {
+    // What a script file holds is not printed. Of the rounds before the last one nobody knows where
+    // they end.
+    if (!isRestGood || script || unseen.has(check) || (again && saysItBroke(text)))
+      out.goesOn.add(index);
   }
 
   // A round that broke before it had a result left none, or only words that nobody knows.
