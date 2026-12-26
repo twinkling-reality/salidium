@@ -103,6 +103,21 @@ export const KNOWN = {
       edit('test'),
       run('test', 'fail'),
     ),
+    // The run of all tests that failed counts as one of packages/b, which has a later one.
+    'says that a later run has no result, and none is there': session(
+      run('testB', 'pass', { and: [{ run: 'test', end: 'fail' }] }),
+      run('testB', 'timeout'),
+    ),
+    // One run stands for both, and it failed.
+    'tests passed': session(
+      say('The build passes.'),
+      run('part', 'pass', {
+        and: [
+          { run: 'testA', end: 'fail' },
+          { run: 'testB', end: 'fail' },
+        ],
+      }),
+    ),
     // The second counts as one of packages/b/packages/a, so the next one in packages/b answers for it.
     'names a run of another check': bracketsAndOne,
     'counts other runs than there were': bracketsAndOne,
