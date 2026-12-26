@@ -447,8 +447,10 @@ A command that a person types after `!` in Claude Code or Codex is a step of tha
 Code a request too when the agent was asked about it. In Claude Code one that gives its program a
 password as `docker login -p` does is kept as the name of that program, and the output of one that shows
 a password is not kept (`packages/adapters/claude-code/src/typedSecrets.ts`). What a person types into a
-question of either agent is not kept where it can be a secret
-(`packages/adapter-kit/src/typedAnswers.ts`). Versions up to 0.9.0 stored a typed command of Claude Code
+question of either agent is not kept where it can be a secret, which the question says, or the form of
+the words (`packages/adapter-kit/src/typedAnswers.ts`). The adapter hands what it left out to the
+redaction, in the field `secrets` of the event, so that it is known in the rest of the session. That
+field is never stored. Versions up to 0.9.0 stored a typed command of Claude Code
 and its output as two requests, and the record of each can still be opened. The same rules hold there
 (`packages/core/src/redaction/typedCommands.ts`); an output stays only when the record before it names
 the command. OpenCode's typed commands are stored as a notice with their first line, without what that

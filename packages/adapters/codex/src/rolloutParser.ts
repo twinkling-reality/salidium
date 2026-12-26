@@ -688,15 +688,16 @@ export class CodexRolloutParser implements RecordParser {
           return [this.commandCompleted(callId, call.toolName, parsed, base)];
         }
         if (call.input.kind === 'plan') return [];
-        const said = call.asked ? answersTo(call.asked, output) : output;
+        const { text, secrets } = call.asked ? answersTo(call.asked, output) : { text: output };
         return [
           {
             ...base(makeEventId(sid, 'tool', callId, 'result')),
             kind: 'tool.completed',
             callId,
             toolName: call.toolName,
-            result: { kind: 'generic', excerpt: excerpt(said, 600, 200).text },
+            result: { kind: 'generic', excerpt: excerpt(text, 600, 200).text },
             isError: false,
+            secrets,
           },
         ];
       }

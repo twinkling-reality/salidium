@@ -1,6 +1,12 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { applyEvent, createInitialState } from '@salidium/core';
+import {
+  applyEvent,
+  createInitialState,
+  createRedactor,
+  KnownValues,
+  redactEvent,
+} from '@salidium/core';
 import { pageOf, rowOf, toldIn, wayOf, wordsIn } from '@salidium/core/facts';
 import {
   type CanonicalEvent,
@@ -38,10 +44,12 @@ function shownOf(id: string, events: readonly CanonicalEvent[]) {
   const state = createInitialState({ sessionId, provider: 'claude-code', providerSessionId: id });
   const stored: StoredEvent[] = [];
   const ids = new Set<string>();
+  const redactor = createRedactor(0, new KnownValues());
   for (const event of events) {
     if (ids.has(event.id)) continue; // the store keeps the first event of an id
     ids.add(event.id);
-    const one = { ...CanonicalEventSchema.parse(event), seq: ids.size };
+    const redacted = redactEvent(CanonicalEventSchema.parse(event), redactor);
+    const one = { ...redacted.event, seq: ids.size };
     stored.push(one);
     applyEvent(state, one);
   }

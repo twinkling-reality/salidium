@@ -152,6 +152,7 @@ export function parseClaudeCodeHookPayload(
           result: mapped.result,
           isError: false,
           durationMs,
+          secrets: mapped.secrets,
         },
       ];
       const plan = mapPlanUpdate(toolName, p.tool_input, p.tool_response);

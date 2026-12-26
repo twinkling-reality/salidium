@@ -261,6 +261,12 @@ const Base = z.object({
   /** Provider turn identifier (Claude Code prompt_id, Codex turn_id) when known. */
   turnId: z.string().optional(),
   source: EventSourceSchema,
+  /**
+   * What the adapter left out of these words because only it knows that it can be a secret. The
+   * redaction learns from it what is to be hidden in the rest of the session, and takes it out: it
+   * is never stored.
+   */
+  secrets: z.array(z.string()).optional(),
   /** Number of credential-shaped spans redacted from this event at ingest (stamped by the daemon). */
   redactions: z.number().int().nonnegative().optional(),
 });

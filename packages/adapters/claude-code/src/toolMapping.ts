@@ -160,6 +160,8 @@ function firstLine(s: string): string {
 export interface MappedResult {
   result: ToolResult;
   isError: boolean;
+  /** What was left out of the result because it can be a secret. */
+  secrets?: string[] | undefined;
 }
 
 /** What Claude Code says itself, after the output so far, when a command goes on in the background. */
@@ -313,8 +315,9 @@ export function mapToolResult(
       };
     }
     default: {
+      const answer = toolName === 'AskUserQuestion' ? answersIn(input, s, contentText) : undefined;
       const text =
-        (toolName === 'AskUserQuestion' ? answersIn(input, s, contentText) : undefined) ??
+        answer?.text ??
         contentText ??
         (typeof structured === 'string'
           ? structured
@@ -324,6 +327,7 @@ export function mapToolResult(
       return {
         result: { kind: 'generic', excerpt: text ? excerpt(text, 800, 400).text : undefined },
         isError: false,
+        secrets: answer?.secrets,
       };
     }
   }

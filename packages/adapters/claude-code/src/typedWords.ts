@@ -1,4 +1,11 @@
-import { asObject, asString, canBeSecret, labelsOf, NOT_KEPT } from '@salidium/adapter-kit';
+import {
+  asObject,
+  asString,
+  type Kept,
+  labelsOf,
+  NOT_KEPT,
+  withoutSecrets,
+} from '@salidium/adapter-kit';
 
 /*
  * What a person types into a question of the agent, beside an answer, or while they refuse a call.
@@ -13,32 +20,40 @@ export function answersIn(
   input: Record<string, unknown>,
   s: Record<string, unknown> | undefined,
   sentence = '',
-): string | undefined {
+): Kept | undefined {
   const questions = (Array.isArray(input.questions) ? input.questions : []).map(asObject);
+  const secrets: string[] = [];
   const answers = Object.entries(asObject(s?.answers) ?? {}).flatMap(([question, answer]) => {
     const words = asString(answer);
     if (!words) return [];
     const asked = questions.find((one) => one?.question === question);
     const isTyped = !labelsOf(asked).includes(words);
-    const isHidden = isTyped && canBeSecret(words, { ...asked, question });
+    const inAnswer = isTyped ? withoutSecrets(words, { ...asked, question }) : undefined;
     // The page says nothing of what stands beside an answer, but the original line has it.
     const note = asString(asObject(asObject(s?.annotations)?.[question])?.notes);
-    const isNoteHidden = Boolean(note?.trim()) && canBeSecret(note ?? '', { ...asked, question });
-    const said = [isHidden ? NOT_KEPT : words, ...(isNoteHidden && !isHidden ? [NOT_KEPT] : [])];
+    const inNote = note?.trim() ? withoutSecrets(note, { ...asked, question }) : undefined;
+    secrets.push(...(inAnswer?.secrets ?? []), ...(inNote?.secrets ?? []));
+    const said = [inAnswer?.text ?? words, ...(inNote && !inAnswer ? [NOT_KEPT] : [])];
     return [[...(asked && asked === questions[0] ? [] : [question]), ...said].join(' ')];
   });
-  if (answers.length) return `Your answer: ${answers.join('; ')}`;
-  return questions.some((asked) => canBeSecret(sentence, asked)) ? NOT_KEPT : undefined;
+  if (answers.length) return { text: `Your answer: ${answers.join('; ')}`, secrets };
+  return questions.map((asked) => withoutSecrets(sentence, asked)).find(Boolean);
 }
 
-/** What the person wrote while they refused a call, as the sentence of the program has it. */
-const REFUSED_WITH = /^((?:Error: )?The user doesn't want [\s\S]*?\bthe user said:\s*)([\s\S]+)$/;
+/**
+ * What the person wrote while they refused a call, or answered before they asked back, as the
+ * sentences of the program have it.
+ */
+const REFUSED_WITH =
+  /^((?:Error: )?The user (?:doesn't want [\s\S]*?\bthe user said:|wants to clarify [\s\S]*?\n *Answer:)\s*)([\s\S]+)$/;
 
 /** Such a sentence without words that can be a secret. `questions`: those that were refused. */
-export function withoutTypedSecret(sentence: string, questions: unknown): string {
-  const [, , words] = REFUSED_WITH.exec(sentence) ?? [];
-  if (words === undefined) return sentence;
-  const all = (Array.isArray(questions) ? questions : []).map(asObject);
-  const isSecret = [undefined, ...all].some((asked) => canBeSecret(words, asked));
-  return isSecret ? sentence.replace(REFUSED_WITH, (_, before) => before + NOT_KEPT) : sentence;
+export function withoutTypedSecret(sentence: string, questions: unknown): Kept {
+  const [, before, words] = REFUSED_WITH.exec(sentence) ?? [];
+  if (words === undefined) return { text: sentence };
+  const all = [undefined, ...(Array.isArray(questions) ? questions : []).map(asObject)];
+  const found = all.flatMap((asked) => withoutSecrets(words, asked) ?? []);
+  // Where one of the questions asks for a secret, none of the words stay.
+  const kept = found.find(({ text }) => text === NOT_KEPT) ?? found[0];
+  return kept ? { text: `${before}${kept.text}`, secrets: kept.secrets } : { text: sentence };
 }

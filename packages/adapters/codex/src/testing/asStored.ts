@@ -1,4 +1,4 @@
-import { createRedactor, redactEvent } from '@salidium/core';
+import { createRedactor, KnownValues, redactEvent } from '@salidium/core';
 import type { CanonicalEvent, ToolInput } from '@salidium/protocol';
 
 /**
@@ -6,7 +6,7 @@ import type { CanonicalEvent, ToolInput } from '@salidium/protocol';
  * stored and by the one that ran, so an output that has to go is still in the parser's own event.
  */
 export function asStored(events: readonly CanonicalEvent[]): CanonicalEvent[] {
-  const redactor = createRedactor();
+  const redactor = createRedactor(0, new KnownValues());
   const inputs = new Map<string, ToolInput>();
   const ran = new Map<string, string>();
   const commandOf = (input: ToolInput | undefined) =>

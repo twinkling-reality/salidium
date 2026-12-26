@@ -27,6 +27,7 @@ import {
   ranIn,
   wentOn,
 } from './toolMapping.ts';
+import { secretsShown } from './typedSecrets.ts';
 import { withoutTypedSecret } from './typedWords.ts';
 
 /** The request to which a line belongs. `typed`: the command of the person behind which it stands. */
@@ -43,7 +44,8 @@ interface Typed {
   stepOf: string | undefined;
   command: string;
   words: string;
-  isWithheld: boolean;
+  /** What was left out of the command because it can be a secret. */
+  secrets?: string[];
   /** The ids that it has as a request, and the line from which it went on. */
   promptId: string;
   turnId: string | undefined;
@@ -53,7 +55,7 @@ interface Typed {
   cwd: string | undefined;
   ts: string;
   source: EventSource;
-  printed?: { text: string; ts: string; source: EventSource };
+  printed?: { text: string; secrets?: string[]; ts: string; source: EventSource };
 }
 
 /** So many lines back it is known to which request a line belongs. */
@@ -366,6 +368,10 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
           isError ||
           (typeof structured === 'string' && /^(Error:|<tool_use_error>)/.test(structured))
         ) {
+          const said = withoutTypedSecret(
+            typeof structured === 'string' ? structured : text,
+            asObject(call?.input)?.questions,
+          );
           events.push({
             ...this.base(makeEventId(this.ctx.sessionId, 'tool', callId, 'failed'), ts, source),
             agentId,
@@ -373,15 +379,9 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
             kind: 'tool.failed',
             callId,
             toolName,
-            ...parseFailure(
-              withoutTypedSecret(
-                typeof structured === 'string' ? structured : text,
-                asObject(call?.input)?.questions,
-              ),
-              toolName,
-              record,
-            ),
+            ...parseFailure(said.text, toolName, record),
             durationMs,
+            secrets: said.secrets,
           });
         } else {
           const mapped = mapToolResult(toolName, call?.input, structured, text);
@@ -417,6 +417,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
             result: mapped.result,
             isError: false,
             durationMs,
+            secrets: mapped.secrets,
           });
           const plan = mapPlanUpdate(toolName, call?.input, structured, (id) =>
             this.taskStatuses.get(id),
@@ -609,8 +610,9 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     }
     // Without the line before it nobody knows which command printed this.
     if (!known) return [];
-    const text = known.isWithheld && typed.printed.trim() ? SUPPRESSED : typed.printed;
-    known.printed = { text, ts, source };
+    const secrets = known.secrets ? [] : secretsShown(known.command, typed.printed);
+    const text = secrets && typed.printed.trim() ? SUPPRESSED : typed.printed;
+    known.printed = { text, ts, source, ...(secrets ? { secrets } : {}) };
     known.turnId = asString(record.turnPromptId) ?? known.turnId;
     if (record.turnPosition !== undefined) return this.typedEvents(known, true);
     return this.countsTurns ? this.typedEvents(known, false) : [];
@@ -627,7 +629,8 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
       this.currentPromptId = typed.promptId;
       this.currentTurnId = typed.turnId ?? this.currentTurnId;
     }
-    const { recordId, ts, source, printed = { text: '', ts, source } } = typed;
+    const { recordId, ts, source } = typed;
+    const printed: NonNullable<Typed['printed']> = typed.printed ?? { text: '', ts, source };
     const callId = `typed:${recordId}`;
     const sid = this.ctx.sessionId;
     const turnId = isRequest ? this.currentTurnId : typed.stepOf;
@@ -643,10 +646,12 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
         input: ranIn(input, typed.cwd),
         title,
         byPerson: true,
+        secrets: typed.secrets,
       },
       {
         ...this.base(makeEventId(sid, 'tool', callId, 'result'), printed.ts, printed.source),
         ...call,
+        secrets: printed.secrets,
         kind: 'tool.completed',
         result: {
           kind: 'command',

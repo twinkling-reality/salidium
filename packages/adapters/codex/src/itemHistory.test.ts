@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { unseenChanges } from '../../../core/src/projections/unseenChanges.ts';
 import { codexAdapter } from './codexAdapter.ts';
 import { parseCodexHookPayload, toolCallFromCodexHook } from './hookPayloads.ts';
+import { asStored } from './testing/asStored.ts';
 import { pageOfLines, recorded } from './testing/recordedPage.ts';
 import { buildSyntheticRollout } from './testing/syntheticRollout.ts';
 
@@ -758,6 +759,36 @@ describe('a question to the person', () => {
       }
       expect(answered([euro], given({ of_another: [typed] }))).toBe('');
     });
+
+    it.each(['Tr0ub4dor3xQz', 'DB_PASSWORD=Tr0ub4dor3xQz'])(
+      'with a secret, and that is hidden in all that comes later: %s',
+      (typed) => {
+        const asked = { questions: [{ ...euro, header: 'API', question: 'Key for the shop?' }] };
+        const output = given({ a: ['None of the above', `user_note: ${typed}`] });
+        const call = { call_id: 'call_1', name: 'request_user_input' };
+        const ran = './seed.sh Tr0ub4dor3xQz';
+        const later = { call_id: 'call_2', name: 'exec_command' };
+        const ranOne = { tool_use_id: 'call_2', tool_name: 'Bash', tool_input: { command: ran } };
+        const recordOf = parse(
+          written(
+            { type: 'function_call', ...call, arguments: JSON.stringify(asked) },
+            { type: 'function_call_output', call_id: 'call_1', output },
+            { type: 'function_call', ...later, arguments: JSON.stringify({ cmd: ran }) },
+          ),
+        );
+        const hook = { session_id: THREAD, tool_name: call.name, tool_use_id: call.call_id };
+        const receivedAt = '2026-12-25T11:51:23.470Z';
+        const hooked = [
+          { hook_event_name: 'PostToolUse', ...hook, tool_input: asked, tool_response: output },
+          { hook_event_name: 'PreToolUse', ...hook, ...ranOne },
+        ].flatMap((one) => parseCodexHookPayload(one, { receivedAt }));
+        for (const events of [recordOf, hooked]) {
+          const stored = JSON.stringify(asStored(events));
+          expect(stored).toContain('"./seed.sh [SECRET#1]"');
+          expect(stored).not.toContain('Tr0ub4dor');
+        }
+      },
+    );
   });
 
   it('makes the session wait until it is answered', () => {

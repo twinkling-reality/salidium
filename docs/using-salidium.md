@@ -470,6 +470,7 @@ also show the original line from the agent's own file, and the same rules apply 
   out.
 - **A password that you type** in Claude Code behind `!`, such as `docker login -p`, or into a question
   that asks for one: the command is left out up to the name of its program, and the answer is left out.
+  Whatever you type there is also left out when it looks like a password, as `Mango7river` does.
 - **A value that was hidden once** is hidden in the rest of its session too, wherever it stands: in
   what a later command prints, in a request, an answer, a changed line or the name of a file, in the
   original record, and in the conversation that another agent gets. An ordinary word such as
@@ -485,6 +486,9 @@ Not every secret can be recognized. These stay readable in your history:
 
 - a password in ordinary words, for example in a request you typed, or one made of ordinary words, such
   as `correct-horse-battery`, where it stands alone
+- a password in ordinary words that you type behind `!` for a program, or into a question, that Salidium
+  does not know to take one: it knows the options of common programs, and the words for a password and
+  a key in some forty languages
 - a password that is broken over two lines or written in base64, and one that is a part of a longer word
 - a password that an agent, or a command that you type in Codex, gives to a program as a word of its own
   (`docker login -p`)

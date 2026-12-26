@@ -221,7 +221,8 @@ export function parseCodexHookPayload(payload: unknown, ctx: HookParseContext): 
           : response === undefined
             ? ''
             : JSON.stringify(response);
-      const text = mapped.input.kind === 'question' ? answersTo(p.tool_input, printed) : printed;
+      const { text, secrets } =
+        mapped.input.kind === 'question' ? answersTo(p.tool_input, printed) : { text: printed };
       const isError = asObject(response)?.isError === true;
       return [
         {
@@ -231,6 +232,7 @@ export function parseCodexHookPayload(payload: unknown, ctx: HookParseContext): 
           toolName,
           result: { kind: 'generic', excerpt: text ? excerpt(text, 600, 200).text : undefined },
           isError,
+          secrets,
         },
       ];
     }

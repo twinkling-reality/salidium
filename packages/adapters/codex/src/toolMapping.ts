@@ -1,12 +1,13 @@
 import {
   asObject,
   asString,
-  canBeSecret,
   excerpt,
+  type Kept,
   labelsOf,
   NOT_KEPT,
   pathArgumentMetadata,
   safeJson,
+  withoutSecrets,
 } from '@salidium/adapter-kit';
 import {
   givesSensitiveCommand,
@@ -87,17 +88,19 @@ const TYPED = /^user_note: /;
  * What the person answered, for the result of the call. The step is named after the first question, so
  * only the others are named. Where they left out some, that is said, or their answer to another one
  * would stand behind the first. An output that holds no answers says itself what became of the question.
+ * `secrets`: what was left out because it can be one.
  */
-export function answersTo(args: unknown, output: string): string {
+export function answersTo(args: unknown, output: string): Kept {
   const answers = asObject(asObject(safeJson(output))?.answers);
-  if (!answers) return output;
+  if (!answers) return { text: output };
   const asked = asObject(args)?.questions;
   const questions = (Array.isArray(asked) ? asked : []).map((one) => asObject(one) ?? {});
   const givenTo = (id: unknown): unknown[] => {
     const given = asObject(answers[String(id)])?.answers;
     return Array.isArray(given) ? given : [];
   };
-  if (!questions.some(({ id }) => givenTo(id).length)) return '';
+  if (!questions.some(({ id }) => givenTo(id).length)) return { text: '' };
+  const secrets: string[] = [];
   const told = questions.map((one, i) => {
     const { id, question = '', isSecret } = one;
     const given = givenTo(id);
@@ -108,12 +111,15 @@ export function answersTo(args: unknown, output: string): string {
       if (answer === NONE) return isTyped ? [] : [NONE];
       if (offered.includes(answer)) return [String(answer)];
       const typed = String(answer).replace(TYPED, '');
-      return [isSecret === true || canBeSecret(typed, one) ? NOT_KEPT : typed];
+      const kept =
+        isSecret === true ? { text: NOT_KEPT, secrets: [typed] } : withoutSecrets(typed, one);
+      secrets.push(...(kept?.secrets ?? []));
+      return [kept?.text ?? typed];
     });
     const words = said.join(', ') || 'not given';
     return i === 0 ? words : `${question} ${words}`;
   });
-  return `Your answer: ${told.join('; ')}`;
+  return { text: `Your answer: ${told.join('; ')}`, secrets };
 }
 
 /**
