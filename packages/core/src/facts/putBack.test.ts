@@ -537,6 +537,8 @@ describe('a file that a command removed or moved', () => {
 
   it('was deleted, and a later step may have brought it back', () => {
     const back = [undefined, undefined, 'deleted, possibly put back', LATER];
+    // Whether one more removal found it does not change that.
+    expect(wordsOf(REMOVE, 'git checkout main', MAYBE).slice(1)).toEqual(back);
     for (const later of [
       'npm run codegen',
       'node scripts/prepare.mjs',

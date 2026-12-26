@@ -600,8 +600,6 @@ function mayReturn(
     case 'tests':
     case 'tool':
       return remakes(make, name) || undefined;
-    case 'beside':
-      return went.call === at.call && !file.made;
     case 'copy':
       // Of a folder that was moved here before it is known what it holds.
       return make.moves && make.from && namesOf(state, history, make.from, at).length > 0

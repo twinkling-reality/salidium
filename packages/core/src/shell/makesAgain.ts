@@ -14,10 +14,9 @@ export interface MakesAgain {
   /**
    * `any`: a program that can write every file. `build`: one that writes only what is made out of the
    * source. `tool`: one that writes files of its own. `copy`: what is in another folder or an archive
-   * comes here, and nobody knows its names. `beside`: a step that names no file, and that is only
-   * asked about what its own command removed before.
+   * comes here, and nobody knows its names.
    */
-  by: GitSource | 'any' | 'build' | 'tool' | 'tests' | 'copy' | 'beside';
+  by: GitSource | 'any' | 'build' | 'tool' | 'tests' | 'copy';
   /** The program, for some tools with the first of their words, as `cargo build` and `git pull`. */
   tool?: string;
   /** The files and folders that Git was asked for, or where the copies go. Absent: all. */
@@ -123,7 +122,6 @@ const BUILDS = /(?:^|[:._/-])(?:re)?(?:builds?|compile|bundle|package|coverage)(
 const BUILDS_ALL = /^(?:g?make|just|task|rake)(?: (?:all|install|dist))?$|(?:^|\/)setup\.py$/;
 const MANAGER = /^(?:npm|pnpm|yarn|bun)$/;
 const RUNNER = /^(?:g?make|just|task|rake|turbo|nx|lerna)$/;
-const REGENERATES = /^--(?:force-)?regen/;
 
 /** What a program can make again, by its name and its words. */
 export function makerOf(
@@ -135,8 +133,7 @@ export function makerOf(
   const targets =
     RUNNER.test(program) || (MANAGER.test(program) && !MANAGES.test(tool)) ? words : [];
   const isTool = GENERATORS.test(tool) || LOCKS.some(([, writer]) => writer.test(tool));
-  const isAny =
-    targets.some((word) => WRITES_SOURCE.test(word)) || args.some((arg) => REGENERATES.test(arg));
+  const isAny = targets.some((word) => WRITES_SOURCE.test(word));
   const isBuild = targets.some((word) => BUILDS.test(word) || word === 'all');
   return [
     ...(isAny ? [{ by: 'any' as const }] : isBuild ? [{ by: 'build' as const }] : []),
@@ -150,14 +147,14 @@ const ON_WHAT_IS_THERE =
 const TIDIES =
   /(?:^|[\s:._/-])(?:clean|delete|remove|rm|uninstall|fix|format|fmt|lint)(?=[\s:._/-]|$)/;
 /** What a package manager does itself: of the project it writes only its own files. */
-export const MANAGES = new RegExp(
+const MANAGES = new RegExp(
   `^${MANAGER.source.slice(1, -1)} (?:version$|${INSTALLS})|^cargo (?!run)|^go (?:get|fmt)`,
 );
 
 /** Which missing files a step that writes can make, as it is told on the page. */
 export function makesOf(what: string): 'any' | 'build' | 'nothing' {
   const words = what.replaceAll(' ', '/');
-  if (ON_WHAT_IS_THERE.test(what)) return 'nothing';
+  if (ON_WHAT_IS_THERE.test(what) || MANAGES.test(what)) return 'nothing';
   if (WRITES_SOURCE.test(words)) return 'any';
   if (BUILDS.test(words) || BUILDS_ALL.test(what)) return 'build';
   return TIDIES.test(what) ? 'nothing' : 'any';

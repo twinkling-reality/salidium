@@ -10,12 +10,13 @@ import type { RunState } from './runState.ts';
 const ROOT = '/work/shop';
 const PASS = ' Test Files  1 passed (1)\n      Tests  12 passed (12)\n';
 
-/** A command, with what it prints and its exit code, or a file that the edit tool changes or makes. */
+/** A command, with what it prints and its exit code, or a file that the edit tool changes, makes or drops. */
 type Step =
   | string
   | [run: string, prints: string, exit?: number]
   | { edit: string }
   | { makes: string }
+  | { drops: string }
   /** The record of this command lists all files that it changed. These are those that it removed. */
   | { run: string; prints: string; removed: string[] }
   /** Another call goes on while these run. */
@@ -78,9 +79,10 @@ function eventsOf(steps: readonly Step[], way: (typeof WAYS)[number]): StoredEve
       }
       if (typeof step === 'object' && 'edit' in step)
         return b.edit(id, `${ROOT}/${step.edit}`, 3, 1);
-      if (typeof step === 'object' && 'makes' in step) {
+      if (typeof step === 'object' && ('makes' in step || 'drops' in step)) {
+        const [path, change] = 'makes' in step ? [step.makes, 'add'] : [step.drops, 'delete'];
         const lines = { linesAdded: 3, linesRemoved: 0, applied: true };
-        const changes = [{ path: `${ROOT}/${step.makes}`, change: 'add', ...lines } as const];
+        const changes = [{ path: `${ROOT}/${path}`, change: change as 'add' | 'delete', ...lines }];
         return [b.toolCompleted(id, 'Edit', { kind: 'fileChanges', changes })];
       }
       const [command, prints = '', exit = 0] = typeof step === 'string' ? [step] : step;
@@ -137,7 +139,9 @@ describe('a file that went, after a later command', () => {
     'npm run codegen',
     'npx turbo generate',
     'npm run build:gen',
+    'npx turbo run lint codegen',
     'node scripts/prepare.mjs',
+    'node scripts/gen-build.mjs',
     './scripts/generate.sh',
     'make codegen',
     'bun run codegen',
@@ -203,10 +207,12 @@ describe('a file that went, after a later command', () => {
     'npm install',
     'npm install zod',
     'npm install webpack-bundle-analyzer',
+    'npm install codegen',
     'cargo build',
     'go get example.com/x',
     'rm -rf dist',
     'npm run clean',
+    'npm run lint:fix',
     // These change what is there, and make nothing.
     [`sed -i '' s/a/b/ ${TOTAL}`, `sed: ${TOTAL}: No such file or directory`, 1],
     [`sed -i '' s/a/b/ ${TOTAL}; ls`, `sed: ${TOTAL}: No such file or directory\nsrc`],
@@ -963,6 +969,30 @@ describe('a file that a command removed, by its own record', () => {
         inEachWay([PAY, ...steps], [`${TOTAL} gone`]);
     for (const file of ['dist/index.js', 'src/gen/client.ts', 'package-lock.json'])
       inEachWay([{ edit: file }, `rm ${file}`, 'npm run build'], [`${file} open`]);
+    const drop = [{ edit: 'dist/index.js' }, { drops: 'dist/index.js' }];
+    for (const run of ['npm run build', 'npx turbo all', 'make'])
+      inEachWay([...drop, run], ['dist/index.js open']);
+    inEachWay([...drop, 'npm install'], ['dist/index.js gone']);
+  });
+
+  it('is no work of a build because a folder around the project has the name of one', () => {
+    const [cwd, provider] = ['/work/build/shop', 'claude-code'] as const;
+    const named = { sessionId: `${provider}:back`, provider, providerSessionId: 'back' };
+    const state = createInitialState({ ...named, cwd });
+    for (const event of eventsOf([PAY, REMOVE, 'npm run build'], 'once'))
+      applyEvent(state, JSON.parse(JSON.stringify(event).replaceAll(ROOT, cwd)));
+    expect(state.files[`${cwd}/${TOTAL}`]?.gone).toBe(true);
+  });
+
+  it('is not made again by the package manager in the same command', () => {
+    for (const run of ['npm version patch', 'npm install', 'go get example.com/x'])
+      inEachWay([PAY, `${REMOVE} && ${run}`], [`${TOTAL} gone`]);
+  });
+
+  it('is gone when the list of the command has it, whatever else the command did', () => {
+    const run = `${REMOVE} && cp a.ts "$NEW"`;
+    inEachWay([PAY, run], [`${TOTAL} open`]);
+    inEachWay([PAY, { run, prints: '', removed: [TOTAL] }], [`${TOTAL} gone`]);
   });
 
   it('is gone when Git says so behind the step that may have made it', () => {
@@ -971,6 +1001,7 @@ describe('a file that a command removed, by its own record', () => {
     for (const proof of [
       DROP,
       ['git status --short', ` D ${TOTAL}\n M src/b.ts`],
+      ['cd src/pay && git status --short', ' D total.ts'],
       ['git add -A && git status -s', `D  ${TOTAL}`],
       [
         'git checkout HEAD~1 && npm test; git checkout main',
@@ -993,6 +1024,30 @@ describe('a file that a command removed, by its own record', () => {
       inEachWay([...steps, other], [`${TOTAL} open`]);
   });
 
+  it('is not gone when Git does not have it any more and lists it as unknown', () => {
+    const steps = [PAY, REMOVE, 'git add -A', 'npm run codegen'];
+    const lists = (name: string): Step => ['git status --short', `D  ${TOTAL}\n?? ${name}`];
+    inEachWay([...steps, lists(TOTAL)], [`${TOTAL} there`]);
+    inEachWay([...steps, lists('src/pay/')], [`${TOTAL} open`]);
+    inEachWay([...steps, lists('src/sum.ts')], [`${TOTAL} gone`]);
+  });
+
+  it('is gone with a commit only when that was staged behind the last step', () => {
+    const print = ` delete mode 100644 ${TOTAL}\n`;
+    const staged = [PAY, `git rm -q ${TOTAL}`, 'npm run codegen'];
+    for (const run of ['git commit -m x', 'git commit -m x && git add -A'])
+      inEachWay([...staged, [run, print]], [`${TOTAL} open`]);
+    const early = [PAY, REMOVE, 'git add -A', 'npm run codegen'];
+    inEachWay([...early, ['git commit -m x', print]], [`${TOTAL} open`]);
+    inEachWay([...early, ['git add -A && git commit -m x', print]], [`${TOTAL} gone`]);
+  });
+
+  it('is found by its name when Git puts that in quotes', () => {
+    const file = 'src/pay/my total.ts';
+    const steps = [{ edit: file }, `rm "${file}"`, 'npm run codegen'];
+    inEachWay([...steps, ['git status --short', ` D "${file}"`]], [`${file} gone`]);
+  });
+
   it('is gone again after the merge of the branch that dropped it', () => {
     const [branch, drop] = [
       'git checkout -b drop',
@@ -1009,6 +1064,13 @@ describe('a file that a command removed, by its own record', () => {
     inEachWay([PAY, REMOVE, ['git checkout docs', FILES]], [`${TOTAL} gone`]);
     inEachWay([PAY, REMOVE, ['git checkout src/pay', FILES]], [`${TOTAL} open`]);
     inEachWay([PAY, REMOVE, ['git checkout docs', "Switched to branch 'docs'"]], [`${TOTAL} open`]);
+    // The other step can have said it.
+    const two = said([PAY, REMOVE, ['git checkout docs; git restore src/b.ts', FILES]]);
+    expect(two).toContain(`${TOTAL} open`);
+    const none = `Updated 0 paths from the index\n${FILES}`;
+    expect(said([PAY, REMOVE, ['git checkout src/b.ts; git checkout .', none]])).toContain(
+      `${TOTAL} open`,
+    );
     const moved = [{ edit: 'src/old/a.ts' }, 'git mv src/old src/new'];
     inEachWay([...moved, ['git checkout docs', FILES]], ['src/new/a.ts there']);
   });
@@ -1109,6 +1171,16 @@ describe('a file that was moved and not committed', () => {
     for (const run of ['git switch main', 'git checkout main'])
       for (const move of [MOVE, `git ${MOVE}`])
         inEachWay([PAY, move, [run, `D\t${TOTAL}\nSwitched to branch 'main'`]], [`${NEW} there`]);
+  });
+
+  it('is not under it any more when a later command shows that', () => {
+    const steps = [`echo x > ${TOTAL}`, MOVE, ['npm test', PASS], 'git checkout .'] as Step[];
+    const shows: Step = ['git status --short', ` D ${TOTAL}\n?? src/sum.ts`];
+    inEachWay([PAY, ...steps], [`${TOTAL} perhaps`, 'src/sum.ts there']);
+    inEachWay([PAY, ...steps, shows], ['src/sum.ts there']);
+    // The check is no older than what was written then.
+    const isStale = (...steps: Step[]) => stateOf(steps, 'once').verifications.at(-1)?.stale;
+    expect([isStale(...steps), isStale(...steps, shows)]).toEqual([true, false]);
   });
 
   it('swaps its name with another one by way of a third', () => {
