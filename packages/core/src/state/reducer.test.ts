@@ -298,19 +298,48 @@ describe('reducer: waiting, interruption, failures', () => {
     const b = new EventBuilder();
     const command = (text: string) => ({ kind: 'command' as const, command: text });
     const other = { kind: 'other' as const, summary: 'code cell' };
-    const stop = (id: string) => ({ ...b.toolFailed(id, 'exec', 'Stopped', undefined, true) });
-    const { state } = run([
+    const events = [
       b.sessionStarted(),
       b.turnStarted('Test it'),
       b.toolCalled('before', 'Bash', command('npm run dev')),
       b.toolCalled('script', 'exec', other),
+      b.toolCalled('done', 'view_image', { kind: 'other', summary: 'a.png' }),
+      b.toolCompleted('done', 'view_image', { kind: 'generic', excerpt: '' }),
       b.toolCalled('in-it', 'Bash', command('npm test')),
       { ...b.toolCalled('of-helper', 'Bash', command('ls')), agentId: 'h1' } as StoredEvent,
-      { ...stop('script'), maybeRefused: true } as StoredEvent,
-    ]);
+    ];
+    const stop = b.toolFailed('script', 'exec', 'Stopped', undefined, true);
+    // A hook can tell of what came later before the record of the stop is read.
+    const later = b.toolCalled('later', 'Bash', command('npm test'));
+    const read = [...events, later, { ...stop, maybeRefused: true } as StoredEvent];
+    const { state } = run(read.map((event, i) => ({ ...event, seq: i + 1 })));
     const stopped = { failureCause: 'interrupted', maybeRefused: true };
     expect(state.activities).toMatchObject({ script: stopped, 'in-it': stopped });
-    expect(state.running).toEqual(['before', 'of-helper']);
+    expect(state.running).toEqual(['before', 'of-helper', 'later']);
+    expect(state.activities.done?.status).toBe('completed');
+  });
+
+  it('names a stopped script after the command that it still ran, unless that is a step', () => {
+    const named = (isOver: boolean) => {
+      const b = new EventBuilder();
+      const script = b.toolCalled('script', 'exec', { kind: 'other', summary: 'code cell' });
+      const step = b.toolCalled('exec-1', 'Bash', { kind: 'command', command: 'npm test' });
+      const end = b.command('exec-1', 'npm test', 'ok', { exitCode: 0 }).slice(1);
+      const stop = b.toolFailed('script', 'exec', 'Stopped', undefined, true);
+      const late = b.command('exec-1', 'npm test', 'ok', { exitCode: 0 }).slice(1);
+      const command = { kind: 'command', command: 'npm test' } as const;
+      const call = { ...b.toolCalled('script', 'exec', command), id: 'call:stopped' };
+      const begin = [b.sessionStarted(), b.turnStarted('Test it'), script, step];
+      const events = [
+        ...begin,
+        ...(isOver ? end : []),
+        ...(isOver ? [stop] : [...late, stop]),
+        call,
+      ];
+      const read = events.map((event, i) => ({ ...event, seq: i + 1 }) as StoredEvent);
+      return run(read).state.activities.script?.input.kind;
+    };
+    expect([named(true), named(false)]).toEqual(['command', 'other']);
   });
 
   it('keeps of the better record of a stopped call that it was perhaps refused', () => {

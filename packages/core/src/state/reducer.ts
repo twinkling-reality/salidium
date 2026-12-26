@@ -881,12 +881,12 @@ function upgradeLateToolCall(
   if (a.status === 'running') a.inputMark ??= e.inputMark;
   if (e.source.channel === 'hook') a.beganAt ??= e.ts;
   if (a.input.kind !== 'other' && candidateFidelity <= (a.callFidelity ?? -1)) return;
-  // The command in a script that the person stopped. Where a hook told of it, it is a step already.
+  // The command that a script still ran when the person stopped it. Where a hook told of that one, it
+  // is a step already.
   const command = e.input.kind === 'command' ? e.input.command : undefined;
-  if (
-    openStepsOf(state, a).some(({ input: it }) => it.kind === 'command' && it.command === command)
-  )
-    return;
+  const isIt = ({ input, endedAt = '~' }: Activity) =>
+    input.kind === 'command' && input.command === command && endedAt >= (a.endedAt ?? '');
+  if (stepsOf(state, a).some(isIt)) return;
   const previousInputKind = a.input.kind;
   const previousTurn = a.turnId ? state.turns.find((t) => t.id === a.turnId) : undefined;
   const turn = turnFor(state, e);
@@ -1210,8 +1210,8 @@ function upgradeCompletedActivity(
 function onToolFailed(state: RunState, e: StoredEventOf<'tool.failed'>, log: ChangeLog) {
   onToolFailedInner(state, e, log);
   const script = e.cause === 'interrupted' && ownEntry(state.activities, e.callId);
-  for (const { callId } of script ? openStepsOf(state, script) : [])
-    onToolFailedInner(state, { ...e, callId }, log);
+  for (const { callId, seqCompleted } of script ? stepsOf(state, script) : [])
+    if (seqCompleted === undefined) onToolFailedInner(state, { ...e, callId }, log);
   const a = ownEntry(state.activities, e.callId);
   if (a) {
     a.errorExcerpt = a.errorExcerpt === undefined ? undefined : clip(a.errorExcerpt, 400);
@@ -1224,12 +1224,13 @@ function onToolFailed(state: RunState, e: StoredEventOf<'tool.failed'>, log: Cha
  * What a script of Codex had begun when the person stopped it. Its record tells the end of the script
  * alone, and only hooks tell of the calls in it.
  */
-function openStepsOf(state: RunState, script: Activity): Activity[] {
+function stepsOf(state: RunState, script: Activity): Activity[] {
   if (script.toolName !== 'exec' || script.input.kind !== 'other') return [];
-  const isIn = ({ agentId, startedAt }: Activity) =>
-    agentId === script.agentId && startedAt >= script.startedAt;
+  // The hooks of what came after it can be read before its end.
+  const { agentId, startedAt: from, endedAt: until = '~' } = script;
   return Object.values(state.activities).filter(
-    (one) => one !== script && isIn(one) && one.seqCompleted === undefined,
+    (one) =>
+      one !== script && one.agentId === agentId && one.startedAt >= from && one.startedAt <= until,
   );
 }
 

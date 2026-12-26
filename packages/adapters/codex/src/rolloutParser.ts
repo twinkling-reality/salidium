@@ -927,8 +927,8 @@ export class CodexRolloutParser implements RecordParser {
           },
         ]
       : [];
+    // Its end first, for that says which steps in the script had not ended by then.
     return [
-      ...called,
       {
         ...base(makeEventId(this.ctx.sessionId, 'tool', callId, 'failed')),
         kind: 'tool.failed',
@@ -940,6 +940,7 @@ export class CodexRolloutParser implements RecordParser {
         ...(asked ? {} : { maybeRefused: true as const }),
         interrupted: true,
       },
+      ...called,
     ];
   }
 
