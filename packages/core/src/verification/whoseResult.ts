@@ -741,10 +741,13 @@ function readPiece(
         );
       }));
   const resultsAbove = (part: string) => [...summariesIn(part).values()].flat().length - above;
-  for (const at of breaksBelow(text, hasResult)) {
+  // Only a good result is doubted by it. A compiler may print a thousand errors, each a result.
+  const isAnyGood = summaries.some(({ outcome }) => outcome === 'pass');
+  for (const at of isAnyGood ? breaksBelow(text, hasResult) : []) {
     const place = resultsAbove(text.split('\n').slice(0, at).join('\n')) - 1;
     const its = isEach && group.length > 1 ? group.slice(place, place + 1) : group;
     if (place >= 0 && place < summaries.length) for (const index of its) out.broken.add(index);
+    if (group.every((index) => out.broken.has(index))) break;
   }
   const limits =
     checks[only]?.method === 'test' ? missedLimits(text, checks[only]?.check ?? '') : [];

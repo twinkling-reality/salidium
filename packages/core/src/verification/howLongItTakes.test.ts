@@ -89,6 +89,11 @@ describe('a long record', () => {
     ],
     ['letters in the name of a package', 'npm test; ls', (n) => `> ${'a@'.repeat(n * 20)}`],
     [
+      'errors of a compiler',
+      'make test; make lint; python3 -m unittest',
+      (n) => 'error: no\n'.repeat(n * 5),
+    ],
+    [
       'scripts and results',
       (n) => 'npm test; '.repeat(n),
       (n) => ' Test Files  1 passed (1)\n      Tests  3 passed (3)\n'.repeat(n),
