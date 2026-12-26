@@ -434,6 +434,20 @@ export const hidesResult = (runner: string, through: PlannedCheck['through'] = [
     return lets !== undefined && ofResult.length > 0 && !ofResult.some(lets);
   });
 
+/**
+ * Whether these lines can be what came through: no more than a `head` or `tail` lets by, and one of
+ * them fits each `grep`. A sample in a file that is shown below them does not have to.
+ */
+export const mayComeThrough = (
+  through: PlannedCheck['through'] = [],
+  lines: readonly string[],
+): boolean =>
+  through.every(({ program, words }) => {
+    if (/^(?:head|tail)$/.test(program)) return lines.length <= (linesKept(program, words) ?? 0);
+    const lets = letsThrough(program, words);
+    return lets === undefined || lines.some(lets);
+  });
+
 /** Whether this check can fail in a way that the numbers of its last run do not tell. */
 export const mayFailBeside = (runner: string, check: string): boolean =>
   OF_EACH_PACKAGE.test(check) || ENDINGS[runner]?.asked?.[0].test(check) === true;

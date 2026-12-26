@@ -35,6 +35,7 @@ import {
   hasFailures,
   hidesResult,
   holdsItsEnd,
+  mayComeThrough,
   mayFailBeside,
   SAYS_ONCE,
   saysItBroke,
@@ -870,10 +871,15 @@ function isOwn(
     const check = checks[index];
     return check && isSureToShow(check, runner, lines, true, 'pass');
   });
-  // Where a pass may have been cut away, the result may be of another step. But a failure does not
-  // stand in a file of code or in what Git shows.
+  // Where a pass may have been cut away, the result may be of another step. But a failure seldom
+  // stands in a file of code or in what Git shows, and never where the filter of the check ends.
+  const shownLines = text.split('\n');
+  const first = shownLines.slice(0, endOfFirst(shownLines, hasResult));
   const isFailedBesideCode =
-    onlyCode && !isShared && mine.every(({ outcome }) => outcome === 'fail');
+    onlyCode &&
+    !isShared &&
+    mine.every(({ outcome }) => outcome === 'fail') &&
+    (others !== 'after' || group.every((index) => mayComeThrough(checks[index]?.through, first)));
   if (!isPassShown && !isFailedBesideCode) return false;
   // The line with which npm begins a script shows that it ran. `headersOf` in recordedLines.ts cannot
   // take it as a proof for the walk, because a step before it may have printed the same line. But one

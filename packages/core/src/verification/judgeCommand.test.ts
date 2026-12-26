@@ -2146,6 +2146,19 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       { output: '...\nRan 3 tests in 0.1s\n\nFAILED (failures=1)\nserved' },
       'unittest: unknown (result-shared) 2/1',
     ],
+    // A sample in a file stands below what the filter lets through.
+    [
+      'python3 -m unittest 2>&1 | head -2; cat README.md',
+      0,
+      { output: '...\n-----\n# When it fails\nRan 3 tests in 0.1s\n\nFAILED (failures=1)' },
+      'unittest: unknown (result-shared) 2/1',
+    ],
+    [
+      'npx vitest run 2>&1 | grep -A9 FAIL; cat README.md',
+      0,
+      { output: `# When it does not pass\n${vitest(2, 1)}` },
+      'vitest run: unknown (result-shared) 2/1',
+    ],
     [
       'python3 -m unittest 2>&1 | head -5; sh check.sh; cat a.py',
       0,
