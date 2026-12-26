@@ -294,7 +294,7 @@ function piecesOf(
   const names = own.map(({ runner }) => runner);
   const found = endsOfResults(names, lines, own[0]?.method ?? '');
   const isMixed = new Set(found.map(({ runner }) => runner)).size > 1;
-  if (!isMixed || found.length !== own.length) return out;
+  if (!isMixed || found.length !== own.length || startsSeveral(own, lines)) return out;
   const isTheirs = own.every(
     (check, i) =>
       ALWAYS_SAYS.test(found[i]?.runner ?? '') &&
@@ -725,7 +725,11 @@ function readPiece(
   const isOneEach =
     summaries.length === group.length &&
     byRunner.size === 1 &&
-    group.every((index) => !checks[index]?.again && can[index]?.why !== 'background');
+    group.every((index) => !checks[index]?.again && can[index]?.why !== 'background') &&
+    !startsSeveral(
+      group.map((index) => checks[index] as PlannedCheck),
+      ending.lines,
+    );
   const isEach =
     group.length === 1 ||
     (isOneEach &&
@@ -925,19 +929,20 @@ function mayPrintBoth(
   const scripts = checks.flatMap((check, i) =>
     isDirect(check) ? [] : { check: check.check, runner: printed[i]?.runner ?? '' },
   );
-  if (scripts.some(({ check }) => startsSeveral(check, lines))) return true;
   const names = new Set(scripts.map(({ check }) => check.replace(/^(?:\w+=\S* )+/, '')));
   const saysSo = ({ check, runner }: (typeof scripts)[number]) =>
     scriptTextOf(check, lines)?.texts.some((text) => startsItself(text, runner)) === true;
   return names.size > 1 && !scripts.every(saysSo);
 }
 
-/** Whether the text of a script is shown and starts several runners that print a result each. */
-const startsSeveral = (words: string, lines: readonly string[]) =>
-  scriptTextOf(words, lines)?.texts.some((text) => {
-    const { checks } = planCommand(text, undefined, []);
-    return checks.filter(({ runner }) => ALWAYS_SAYS.test(runner)).length > 1;
-  }) === true;
+/** Whether the text of one of these scripts is shown and starts several runners. It printed more. */
+const startsSeveral = (checks: readonly PlannedCheck[], lines: readonly string[]) =>
+  [...new Set(checks.flatMap((one) => (isDirect(one) ? [] : one.check)))].some((words) =>
+    scriptTextOf(words, lines)?.texts.some((text) => {
+      const { checks } = planCommand(text, undefined, []);
+      return checks.filter(({ runner }) => ALWAYS_SAYS.test(runner)).length > 1;
+    }),
+  );
 
 const startsItself = (script: string, runner: string) =>
   planCommand(script, undefined, []).checks.some(
