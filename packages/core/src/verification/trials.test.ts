@@ -384,8 +384,28 @@ describe('a file that was copied away and back', () => {
     ).toEqual(['cargo test: src/lib.rs']);
   });
 
-  it('is no trial where the script may have given up without a change', () => {
-    const script = `python3 -c "s=open('src/a.js').read(); 'x' in s or sys.exit('x is not there'); open('src/a.js','w').write('')"`;
+  /** Such a script says so in words of its own, or in none. */
+  it.each([
+    "s=open('src/a.js').read(); 'x' in s or sys.exit('x is not there'); open('src/a.js','w').write('')",
+    "s=open('src/a.js').read()\nif 'x' not in s: raise SystemExit('none')\nopen('src/a.js','w').write('')",
+    "s=open('src/a.js').read()\nif 'x' in s:\n  open('src/a.js','w').write(s.replace('x','y'))",
+    "try:\n  open('src/a.js','w').write('')\nexcept OSError as e:\n  print(e)",
+    "def main():\n  open('src/a.js','w').write('')",
+    "open('src/a.js','w').write(open('/tmp/a').read())",
+  ])('is no trial where the script may give up, or change nothing: %s', (script) => {
+    const command = `cp src/a.js /tmp/a; python3 - <<'E'\n${script}\nE\nnpm test; cp /tmp/a src/a.js`;
+    expect(trialsOf(command)).toEqual(['npm test: no trial']);
+  });
+
+  it('is one where the texts of the script hold such words', () => {
+    const script =
+      "s=open('src/a.js').read()\nopen('src/a.js','w').write(s.replace('if (a)','if (b)'))";
+    const command = `cp src/a.js /tmp/a; python3 - <<'E'\n${script}\nE\nnpm test; cp /tmp/a src/a.js`;
+    expect(trialsOf(command)).toEqual(['npm test: src/a.js']);
+  });
+
+  it('is no trial where a program of one line may give up', () => {
+    const script = `perl -0pi -e 's/none/x/ or die "none\\n"' src/a.js`;
     expect(trialsOf(`cp src/a.js /tmp/a; ${script}; npm test; cp /tmp/a src/a.js`)).toEqual([
       'npm test: no trial',
     ]);

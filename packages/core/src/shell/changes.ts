@@ -486,6 +486,9 @@ export class Changes {
         const isGiven = has(/^-[a-zA-Z0-9.]*e$/);
         const files = withoutValues(args, '-e');
         const text = this.textOf(isGiven ? (args[lastTold(args)]?.text ?? '') : LOST);
+        // Such a text can end the program, or reach other files.
+        if (/\b(?:die|exit|kill|open|system|exec|unlink|rename)\b|`/.test(text ?? '`'))
+          this.touches.push({});
         const isOther = text !== undefined && changesText(text);
         if (name === 'perl') this.complains = saidBy(name, '-e');
         const how = isOther ? { other: true as const } : {};
@@ -766,7 +769,8 @@ export class Changes {
     const { paths, unknown } = scriptWrites(text, language);
     const [file] = lastTold(args) < 0 ? names : [];
     this.complains = saidBy(name, file ? plain(file.text) : lastTold(args) < 0 ? '-' : '-e');
-    this.noting({ other: true }, () => {
+    const code = codeOf(text, language);
+    this.noting(CHANGES_TEXT.test(code) ? { other: true } : {}, () => {
       for (const path of paths) this.put(path, 'update', what);
     });
     if (unknown) {
@@ -777,10 +781,31 @@ export class Changes {
     const isAll = scriptOnlyReads(`${name} - <<\n${text}`);
     if (!isTold && !isAll) this.note(name, true);
     // It may start another program, or give up before it writes.
-    else if (!isAll || /\bexit\b|\bquit\b/.test(text)) this.touches.push({});
+    else if (!isAll || (paths.length > 0 && MAY_NOT_WRITE.test(code))) this.touches.push({});
     return true;
   }
 }
+
+/**
+ * The words of a script without its texts and remarks: `s.replace('if (a)', 'if (b)')` asks nothing.
+ * Of a very long one nothing is said.
+ */
+function codeOf(script: string, language: ScriptLanguage): string {
+  if (script.length > MAX_CODE) return 'if';
+  return script
+    .replace(/'''[\s\S]*?'''|"""[\s\S]*?"""|(["'`])(?:\\[\s\S]|(?!\1)[^\\\n])*\1/g, "''")
+    .replace(language === 'javascript' ? /\/\/.*/g : /(?<=^|\s)#.*/gm, '');
+}
+const MAX_CODE = 20_000;
+/**
+ * Ways past a statement of a script without a complaint of its interpreter. `assert` is none, and
+ * neither is an error that nobody catches.
+ */
+const MAY_NOT_WRITE =
+  /\b(?:if|elif|else|for|while|until|unless|do|try|except|catch|finally|rescue|switch|case|match|def|function|lambda|class|sub|and|or|raise|throw|return|yield|then|await|async|_?exit|quit|die|abort|kill|process|chdir|exec|eval)\b|=>|\?|&&|\|\|/;
+/** It makes another text of what it read, or writes one that stands in it. What it only copies does not. */
+const CHANGES_TEXT =
+  /\breplace\w*\(|\bsubn?\(|\+|\]\s*=(?!=)|\bwrite(?:_text|_bytes|lines)?\(\s*''|\bwriteFile\w*\([^,()]*,\s*''/;
 
 /**
  * What stands in the output where an interpreter complains of a text that it was given. `from`: `-e`
