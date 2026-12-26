@@ -15,6 +15,7 @@ import {
   patchesSensitiveFile,
   recordsSensitiveCommand,
   redactEvent,
+  searchesSensitiveTree,
   unnumbered,
 } from '@salidium/core';
 import type { CanonicalEvent, EventSource, StoredEvent } from '@salidium/protocol';
@@ -82,11 +83,7 @@ export class RawRecords {
     // A hook has no record to show. What it saw first may since have been read from the session file.
     const event = this.recorded(asked) ?? asked;
     const without = (reason: string | undefined): RawRecord => ({ event, raw: null, reason });
-    /** Judges names from the folder of the session. What waits for a file stands outside of it. */
-    const folder = registry.summaryOf(sessionId)?.cwd || undefined;
-    const isTrue = (read: () => boolean): boolean => inFolder(folder, read);
-    if (isTrue(() => isSuppressedRecord(asked) || isSuppressedRecord(event)))
-      return without(WITHHELD);
+    if (isSuppressedRecord(asked) || isSuppressedRecord(event)) return without(WITHHELD);
     const { provider, ref } = event.source;
     if (storeRecords?.isStoreProvider(provider)) {
       if (!ref?.path || !ref.recordId) return without('no provider record (derived event)');
@@ -100,7 +97,8 @@ export class RawRecords {
         read.paths.some(isSensitivePath) ||
         read.uris?.some(isSensitiveUri) ||
         read.commands.some(isCredentialDumpCommand);
-      if (inFolderOf(input, folder, namesSensitive)) return without(WITHHELD);
+      const { cwd } = registry.summaryOf(sessionId) ?? {};
+      if (inFolderOf(input, cwd, namesSensitive)) return without(WITHHELD);
       return {
         event,
         raw: this.cleaned(sessionId, read.raw),
@@ -116,7 +114,7 @@ export class RawRecords {
       if (!found) return without('no provider record (hook or derived event)');
       const { record, ...place } = found;
       const source = { ...event.source, ref: place };
-      if (isTrue(() => this.isWithheld({ ...event, source }, record))) return without(WITHHELD);
+      if (this.isWithheld({ ...event, source }, record)) return without(WITHHELD);
       return { event, raw: this.cleaned(sessionId, record), ...place };
     }
     // An archived Codex session moves with its name. The hash below says whether it is the record.
@@ -151,8 +149,7 @@ export class RawRecords {
       line.includes('<bash-std') && ref.line > 0
         ? await readLine(path, ref.line - 1, MAX_INGEST_PAYLOAD_BYTES)
         : undefined;
-    if (isTrue(() => recordsSensitiveCommand(line, before?.line) || this.isWithheld(event, line)))
-      return without(WITHHELD);
+    if (this.isWithheld(event, line, before?.line)) return without(WITHHELD);
     return {
       event,
       raw: this.cleaned(sessionId, line),
@@ -204,10 +201,17 @@ export class RawRecords {
    * record is read again for its events, and what was stored for each, or beside this one from the
    * same line, is asked too: a result does not say which file it came from, its stored event does.
    */
-  private isWithheld(event: StoredEvent, line: string): boolean {
+  private isWithheld(event: StoredEvent, line: string, before?: string): boolean {
     const { registry, eventsInRecord } = this.deps;
+    const events = eventsInRecord?.(event, line) ?? [];
+    // Codex says once for many records where it stands.
+    const folder =
+      events.find((read) => read.folder)?.folder ??
+      (event.kind === 'session.updated' ? event.cwd : undefined) ??
+      registry.summaryOf(event.sessionId)?.cwd;
     // A patch is one step with the name of its first file; the record holds them all.
-    if (patchesSensitiveFile(line)) return true;
+    const isSensitive = () => patchesSensitiveFile(line) || recordsSensitiveCommand(line, before);
+    if (inFolder(folder || undefined, isSensitive)) return true;
     const { ref } = event.source;
     const beside = registry
       .eventsAfter(event.sessionId, event.seq - 64, event.seq + 64, 128)
@@ -219,7 +223,7 @@ export class RawRecords {
     const call = /^(.*):(?:result|failed):final$/.exec(event.id)?.[1];
     const called = call && registry.eventById(event.sessionId, `${call}:call`);
     if (called && isSuppressedRecord(called)) return true;
-    return (eventsInRecord?.(event, line) ?? []).some((read) => {
+    return events.some((read) => {
       const stored = registry.eventById(event.sessionId, read.id);
       return (
         isSuppressedRecord(redactEvent(read, createRedactor()).event) ||
@@ -271,8 +275,8 @@ function isSuppressedRecord(event: CanonicalEvent): boolean {
       return inFolderOf(i, undefined, () => isCredentialDumpCommand(i.command));
     if (i.kind === 'other' && i.sensitive) return true;
     if (i.kind === 'mcp' && isSensitiveMcpFileRead(i)) return true;
-    if (i.kind === 'search' && i.path !== undefined && isSensitivePath(i.path)) return true;
-    return false;
+    if (i.kind !== 'search' || i.path === undefined) return false;
+    return isSensitivePath(i.path) || searchesSensitiveTree(i, event.toolName);
   }
   if (event.kind === 'tool.completed') {
     const r = event.result;

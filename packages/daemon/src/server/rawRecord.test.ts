@@ -228,6 +228,105 @@ it('gives no record of an output with a word that a shell quoted from a sensitiv
   store.close();
 });
 
+it('gives no record of a file that only the folder makes sensitive, which was stored without it', async () => {
+  const store = new SqliteStore(join(dir, 'salidium.db'));
+  const registry = new SessionRegistry(store);
+  const records = new RawRecords({ registry, eventsInRecord: eventsIn });
+  const text = '<user_shell_command>\n<command>\ncat config\n</command>\n<result>\nroute = mango';
+  const line = JSON.stringify({
+    timestamp: AT,
+    type: 'response_item',
+    payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] },
+  });
+  const recordHash = `sha256:${createHash('sha256').update(line).digest('hex')}`;
+  const ref = { path: file('rollout.jsonl', [line]), line: 0, recordHash };
+  const shows = async (sessionId: string, cwd: string) => {
+    const source = { provider: 'codex', channel: 'rollout' } as const;
+    const base = { sessionId, ts: AT, tsSource: 'provider', kind: 'session.updated' } as const;
+    registry.ingest(sessionId, [
+      { ...base, id: `${sessionId}#a`, source, cwd },
+      { ...base, id: `${sessionId}#b`, source: { ...source, ref } },
+    ]);
+    registry.flush(sessionId);
+    return JSON.stringify(await records.read(sessionId, `${sessionId}#b`)).includes('mango');
+  };
+  expect(await shows('codex:there', '/Users/ada/.aws')).toBe(false);
+  expect(await shows('codex:elsewhere', '/Users/ada/shop')).toBe(true);
+  registry.close();
+  store.close();
+});
+
+const [THERE, SHOP] = ['/Users/ada/.aws', '/Users/ada/shop'];
+const RUNS = { kind: 'command', command: 'cat config' } as const;
+const FINDS = { kind: 'search', query: 'route' } as const;
+
+it.each([
+  ['a command in the folder of its session', RUNS, true],
+  ['a command in a folder of its own', { ...RUNS, cwd: SHOP }, false],
+  ['a search below a sensitive folder', { ...FINDS, path: THERE }, true],
+  ['a search below another one', { ...FINDS, path: SHOP }, false],
+])('judges the record of a store by the step: %s', async (_, input, isWithheld) => {
+  const store = new SqliteStore(join(dir, 'salidium.db'));
+  const registry = new SessionRegistry(store);
+  const commands = input.kind === 'command' ? [input.command] : [];
+  const read = () => ({ raw: '{"output":"mango"}', paths: [], commands });
+  const storeRecords = { isStoreProvider: () => true, read };
+  const records = new RawRecords({ registry, storeRecords });
+  const sessionId = 'salidium/opencode:s';
+  const ref = { path: join(dir, 'opencode.db'), recordId: 's/m' };
+  const source = { provider: 'salidium/opencode', channel: 'transcript', ref } as const;
+  const base = { sessionId, ts: AT, tsSource: 'provider', source } as const;
+  registry.ingest(sessionId, [
+    { ...base, id: `${sessionId}#a`, kind: 'session.updated', cwd: THERE },
+    {
+      ...base,
+      id: `${sessionId}#b`,
+      kind: 'tool.called',
+      callId: 'c',
+      toolName: input.kind === 'command' ? 'shell' : 'grep',
+      title: 'A step',
+      input,
+    },
+  ]);
+  registry.flush(sessionId);
+  const found = await records.read(sessionId, `${sessionId}#b`);
+  expect(found?.raw === null).toBe(isWithheld);
+  registry.close();
+  store.close();
+});
+
+it('judges the call of a command by the folder that was stored with it', async () => {
+  const store = new SqliteStore(join(dir, 'salidium.db'));
+  const registry = new SessionRegistry(store);
+  // Nothing reads the record again here, so only what was stored can say it.
+  const records = new RawRecords({ registry });
+  const part = { type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'cat config' } };
+  const line = (cwd: string) =>
+    JSON.stringify({
+      type: 'assistant',
+      uuid: cwd,
+      sessionId: 's',
+      timestamp: AT,
+      cwd,
+      message: { content: [part] },
+    });
+  for (const [cwd, isWithheld] of [
+    [THERE, true],
+    [SHOP, false],
+  ] as const) {
+    const sessionId = `claude-code:${isWithheld}`;
+    const path = file(`${isWithheld}.jsonl`, [line(cwd)]);
+    const context = { sessionId, providerSessionId: 's', path, observedAt: AT };
+    const events = claudeCodeAdapter.createRecordParser(context).parseRecord(line(cwd), 0);
+    registry.ingest(sessionId, events);
+    registry.flush(sessionId);
+    const called = events.find(({ kind }) => kind === 'tool.called');
+    expect((await records.read(sessionId, called?.id ?? ''))?.raw === null).toBe(isWithheld);
+  }
+  registry.close();
+  store.close();
+});
+
 it('hides in a record what its session hid, and teaches the session nothing', async () => {
   const store = new SqliteStore(join(dir, 'salidium.db'));
   const registry = new SessionRegistry(store);
