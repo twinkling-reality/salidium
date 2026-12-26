@@ -11,12 +11,15 @@ import {
   safeJson,
 } from '@salidium/adapter-kit';
 import {
+  createRedactor,
   isSensitivePath,
   nativePath,
   patchesSensitiveFile,
+  redactEvent,
   SUPPRESSED,
   touchesSensitiveText,
   wholePath,
+  withoutSensitiveWrites,
 } from '@salidium/core';
 import {
   type CanonicalEvent,
@@ -251,6 +254,8 @@ export class CodexRolloutParser implements RecordParser {
     string,
     { commands: string[]; exits: Map<string, number[]> }
   >();
+  /** Commands of old code cells whose output can hold what stands in a sensitive file. */
+  private readonly withheldCells = new Map<string, string>();
   /** Exit codes Codex recorded for function-tool commands, by call id. */
   private readonly callExits = new Map<string, number[]>();
   /**
@@ -724,11 +729,12 @@ export class CodexRolloutParser implements RecordParser {
             });
             return [];
           }
-          const cmds = commandsOfCell(input);
+          const { commands: cmds, command, isWithheld } = commandsOfCell(input);
+          if (isWithheld) this.withheldCells.set(callId, withoutSensitiveWrites(command ?? ''));
           const first = cmds.find((one) => one !== SUPPRESSED);
           const call: ToolInput = {
             kind: 'command',
-            command: cmds.length ? cmds.join(' && ') : (input.trim().split('\n')[0] ?? 'code cell'),
+            command: command ?? input.trim().split('\n')[0] ?? 'code cell',
             description:
               cmds.length > 1
                 ? `Code cell with ${cmds.length} commands`
@@ -1656,7 +1662,7 @@ export class CodexRolloutParser implements RecordParser {
     const id = final
       ? makeEventId(this.ctx.sessionId, 'tool', callId, 'result', 'final')
       : makeEventId(this.ctx.sessionId, 'tool', callId, 'result');
-    return {
+    const completed: CanonicalEvent = {
       ...base(id),
       kind: 'tool.completed',
       callId,
@@ -1672,6 +1678,11 @@ export class CodexRolloutParser implements RecordParser {
         parsed.exit.observation === 'inferred-failure' ||
         (parsed.exit.observation === 'explicit' && (parsed.exit.code ?? 0) !== 0),
     };
+    const command = this.withheldCells.get(callId);
+    if (command === undefined) return completed;
+    // Only the script says so, which is not stored. How the checks ended stays.
+    const context = { commandForCall: () => command, isWithheld: () => true };
+    return redactEvent(completed, createRedactor(), context).event;
   }
 
   /** Remembers of every process that a step left running, or speaks of, whether it may print one. */

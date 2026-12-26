@@ -91,17 +91,26 @@ describe('a script that puts its commands together, of a version that records on
   });
 
   it.each([
-    ['a function makes', 'await tools.exec_command({cmd: `cat ${pick()} .env`});'],
-    ['a list makes', 'await tools.exec_command({cmd: ["cat", ".env"].join(" ")});'],
-    ['another function runs', 'const run = (cmd) => tools.exec_command({cmd}); run("cat .env");'],
+    [
+      'a function makes in part',
+      'await tools.exec_command({cmd: `cat ${pick()} .env`});',
+      'cat ${pick()} .env',
+    ],
+    ['a list makes', 'await tools.exec_command({cmd: ["cat", ".env"].join(" ")});', SUPPRESSED],
+    [
+      'another function runs',
+      'const run = (cmd) => tools.exec_command({cmd}); run("cat .env");',
+      SUPPRESSED,
+    ],
     [
       'a loop runs',
       'for (const f of [".env", "a.ts"]) text((await tools.exec_command({cmd: "cat " + f})).output);',
+      SUPPRESSED,
     ],
-  ])('keeps only how the check ended beside a command that %s', (_, script) => {
+  ])('keeps only how the check ended beside a command that %s', (_, script, command) => {
     const kept = stored(`${script} ${RUN_TESTS}`, `ROUTE=mango\n${FAILED}`);
     expect(kept.text).not.toContain('mango');
-    expect(kept.command).toBe(`${SUPPRESSED} && npx vitest run`);
+    expect(kept.command).toBe(`${command} && npx vitest run`);
     expect(kept.output).toBe(`${SUPPRESSED}\n      Tests  1 failed | 2 passed (3)`);
     expect(kept.checks).toEqual(['fail']);
   });
@@ -145,12 +154,127 @@ describe('a script that puts its commands together, of a version that records on
   it.each([
     ['in two parts', '"cat .e" + "nv"', 'cat .env'],
     ['in a gap', "`cat ${'.env'}`", 'cat .env'],
-    ['in a gap with a choice', "`cat ${all ? 'src/a.ts' : '.env'}`", SUPPRESSED],
+    [
+      'in a gap with a choice',
+      "`cat ${all ? 'src/a.ts' : '.env'}`",
+      "cat ${all ? 'src/a.ts' : '.env'}",
+    ],
     ['nowhere, since it names none', '"gh auth to" + "ken"', 'gh auth token'],
   ])('is judged whole, also where its script names a file %s', (_, cmd, command) => {
     const kept = stored(`const r = await tools.exec_command({cmd: ${cmd}});`, 'ROUTE=mango\n');
     expect(kept.command).toBe(command);
     expect(kept.output).toBe(SUPPRESSED);
+  });
+
+  const read = (cmd: string) =>
+    `const f = ".env"; const r = await tools.exec_command({cmd: ${cmd}}); text(r.output);`;
+
+  it.each([
+    ['a here-document', 'cat >> .env <<EOF\\nA=1\\nEOF'],
+    ['a comment', 'npm run lint # quick look'],
+  ])('is judged alone behind a command that ends with %s', (_, before) => {
+    for (const cmd of ['`cat ${f}`', '"cat .env"']) {
+      const kept = stored(`await tools.exec_command({cmd: "${before}"}); ${read(cmd)}`, 'A=mango');
+      expect(kept.command.split('\n').at(-1)).toBe('cat .env');
+      expect(kept.output).toBe(SUPPRESSED);
+    }
+  });
+
+  it.each([
+    'python3 -c "print(open(\'${f}\').read())"',
+    'for x in ${f}; do cat "$x"; done',
+    'cp ${f} /dev/stdout',
+    'cp ${f} /tmp/x && cat /tmp/x',
+    'source ${f} && echo $ROUTE',
+    'sed "" ${f}',
+    'dotenv -f ${f} list',
+    'echo ${f} | xargs cat',
+    'cat $(echo ${f})',
+  ])('is taken to print the file that it names in %s', (cmd) => {
+    const kept = stored(`${read(`\`${cmd}\``)} ${RUN_TESTS}`, `ROUTE=mango\n${FAILED}`);
+    expect(kept.command).toBe(`${cmd.replace('${f}', '.env')} && npx vitest run`);
+    expect(kept.text).not.toContain('mango');
+    expect(kept.checks).toEqual(['fail']);
+  });
+
+  it.each([
+    ['a tool that reads it', 'text(await tools.mcp__files__read_text_file({path: "/repo/.env"}));'],
+    [
+      'a tool that writes it',
+      'await tools.mcp__files__write_file({path: ".env", content: "A=mango"});',
+    ],
+    ['a shell that runs on', 'await tools.write_stdin({session_id: 5, chars: "cat .env\\n"});'],
+    ['a name', 'const f = ".e" + "nv"; text(await tools.read_file({path: f}));'],
+    ['the script itself', 'text(fs.readFileSync("/repo/.env", "utf8"));'],
+  ])('and so is %s, beside commands that are written out', (_, script) => {
+    const kept = stored(`${script} ${RUN_TESTS}`, `ROUTE=mango\n${FAILED}`);
+    expect(kept.command).toBe(`${SUPPRESSED} && npx vitest run`);
+    expect(kept.text).not.toContain('mango');
+    expect(kept.checks).toEqual(['fail']);
+  });
+
+  it.each([
+    ['another command', '`echo DB_PASSWORD=${v} >> .env`});', '`login -p ${v}`', 'login -p ${v}'],
+    [
+      'a name that takes it in',
+      '`echo DB_PASSWORD=${v} >> .env`}); const url = `app:${v}@db`;',
+      '`login ${url}`',
+      'login ${url}',
+    ],
+  ])('tells no value that goes into the file by %s', (_, writes, cmd, command) => {
+    const kept = stored(
+      `const v = "heronlake"; await tools.exec_command({cmd: ${writes} await tools.exec_command({cmd: ${cmd}});`,
+      "no user 'heronlake'",
+    );
+    expect(kept.command).toBe(`echo ${SUPPRESSED} >> .env && ${command}`);
+    expect(kept.text).not.toContain('heronlake');
+  });
+
+  it('nor one that the same command holds a second time', () => {
+    const cmd = '`echo DB_PASSWORD=${v} >> .env; login -p ${v}`';
+    const kept = stored(`const v = "mango"; await tools.exec_command({cmd: ${cmd}});`, 'mango?');
+    expect(kept.command).toBe(`echo ${SUPPRESSED} >> .env; login -p \${v}`);
+    expect(kept.text).not.toContain('mango');
+  });
+
+  it.each([
+    [
+      'options that another object holds',
+      'const o = {workdir: "/repo"}; await tools.exec_command({cmd: "cp .env.example .env", ...o});',
+      '{cmd: "npx vitest run", ...o}',
+      'cp .env.example .env && npx vitest run',
+    ],
+    [
+      'a number',
+      'const f = ".env", n = 4; await tools.exec_command({cmd: `cp .env.example ${f}`});',
+      '{cmd: `npx vitest run --maxWorkers=${n}`}',
+      'cp .env.example .env && npx vitest run --maxWorkers=${n}',
+    ],
+    [
+      'a patch of another file, line by line',
+      'await tools.apply_patch(["*** Begin Patch", "*** Update File: .gitignore", "+.env", "*** End Patch"].join("\\n"));',
+      '{cmd: "npx vitest run"}',
+      'npx vitest run',
+    ],
+  ])('keeps the whole output of a check with %s', (_, script, cmd, command) => {
+    const kept = stored(`${script} text((await tools.exec_command(${cmd})).output);`, FAILED);
+    expect(kept.command).toBe(command);
+    expect(kept.output).toContain("expected 'mango' to be 'ok'");
+    expect(kept.checks).toEqual(['fail']);
+  });
+
+  it.each([
+    ['a gap that nobody can fill', '{cmd: `npx vitest run ${files.join(" ")}`}'],
+    ['options that nobody knows', '{cmd: "npx vitest run ${files.join(" ")}", ...options}'],
+  ])('keeps a check with %s, and how it ended', (_, cmd) => {
+    const given = cmd.replace('"npx vitest run ${files.join(" ")}"', '"npx vitest run"');
+    const kept = stored(
+      `const f = ".env"; await tools.exec_command({cmd: \`cp .env.example \${f}\`}); text((await tools.exec_command(${given})).output);`,
+      FAILED,
+    );
+    expect(kept.command).toMatch(/^cp \.env\.example \.env && npx vitest run/);
+    expect(kept.output).toBe(`${SUPPRESSED}\n      Tests  1 failed | 2 passed (3)`);
+    expect(kept.checks).toEqual(['fail']);
   });
 
   it('names a patch of a sensitive file in its place, and no other patch', () => {
@@ -186,6 +310,7 @@ describe('the commands that a script makes', () => {
     ['const a = "(f"; // it\'s\ntools.exec_command({ /* cmd: "y" */ cmd: a /* } */ })', ['(f']],
     ['let a; a = "x"; tools.exec_command({cmd: a, note: { cmd: "y" }})', ['x']],
     ['tools.exec_command({cmd: "a", cmd: "b"}); tools.exec_command({...o, cmd: "c"})', ['b', 'c']],
+    ['const n = 40, o = { a: n }; tools.exec_command({cmd: `a ${n}`, ...o})', ['a 40']],
     // Behind the quote in a pattern, the end of this line looks like a comment.
     ['text(s.replace(/"/g, "//")); tools.exec_command({cmd: "a"})', ['a']],
   ])('%s', (script, commands) => {
@@ -215,6 +340,9 @@ describe('the commands that a script makes', () => {
     'let f = "a.txt"; s.replace(/"/g, ""); f = ".env"; text(""); tools.exec_command({cmd: "cat " + f})',
     'let f = "a.txt"; s = `${`"`}`; f = ".env"; text(""); tools.exec_command({cmd: "cat " + f})',
     'tools.exec_command({cmd: "cat a.txt", ...other})',
+    'const other = { cmd: "cat .env" }; tools.exec_command({cmd: "cat a.txt", ...other})',
+    'let other = { a: 1 }; other = more; tools.exec_command({cmd: "cat a.txt", ...other})',
+    'const a = 1, b = 2; tools.exec_command({cmd: `cat ${a + b}.txt`})',
     's.match(/"/); tools.exec_command({cmd /* it\'s */ : ".env"}); text({ a: \'\', cmd: "cat a.txt" })',
     'const f = "a.txt".replace("a.txt", ".env"); tools.exec_command({cmd: "cat " + f})',
     'const f = x ? "a.txt" : ".env"; tools.exec_command({cmd: "cat " + f})',
@@ -261,5 +389,11 @@ describe('the commands that a script makes', () => {
     };
     time(1000);
     expect(time(letters) / Math.max(time(letters / 4), 20)).toBeLessThan(10);
+  });
+
+  it('are bounded together, since a short script can make many long ones', () => {
+    const calls = 'tools.exec_command({cmd: a + " .env"});'.repeat(10_000);
+    const kept = stored(`const a = "${'say a word;'.repeat(5000)}"; ${calls}`, '');
+    expect(kept.command.length).toBeLessThan(1_100_000);
   });
 });

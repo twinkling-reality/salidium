@@ -529,9 +529,13 @@ are withheld. `packages/core/src/redaction/oneWriteInScript.test.ts` asks this o
 Versions of Codex before 0.149 record the script of a code cell and none of its commands. A script can
 put a command together, so in one that works on a sensitive file the texts, and the names that are given
 a value once, are joined first (`packages/adapters/codex/src/madeCommands.ts`), and what comes out is
-judged like any command. A command that cannot be finished in this way, and a patch, count as one that
-nobody can read: of the output only the lines that say how a step ended stay, and the original record is
-withheld.
+judged like any command. Where a script puts one together, its output stays only when every command is
+known to print nothing of the file, since it only writes it, copies into it or looks for it. For any
+other command, for one that cannot be finished in this way, and for another tool that is given the file,
+only the lines that say how a step ended stay. The command is stored with the names of sensitive files
+filled in. Any other name stays as the script writes it, because what it stands for can be a password. A
+command that nobody can tell, a patch of a sensitive file and another tool that is given one are stored
+as a mark, by which the original record is withheld.
 
 A command nested so deep that reading it fails, or one that a rule cannot read for another reason, is
 stored as a step without its text and without its output. The steps beside it stay.

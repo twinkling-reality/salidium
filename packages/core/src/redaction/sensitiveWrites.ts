@@ -1942,3 +1942,56 @@ export function touchesSensitiveText(given: string | readonly string[]): boolean
     return true;
   }
 }
+
+/** Programs that print nothing of a file that they are given: they make it, remove it or look for it. */
+const OPENS_NOTHING = /^(?:touch|rm|chmod|test|\[\[?|ls|mkdir|echo|printf)$/;
+
+/** How often a text names a sensitive file. */
+const timesNamed = (text: string): number =>
+  text.split(/[\s'"`()<>|;&,=]+/).filter((name) => name !== '' && isSensitiveShellWord(name))
+    .length;
+
+/** Whether a call leaves every file closed that is named like a sensitive one. */
+function leavesClosed({ executable, args }: Call, isNamed: (word: Word) => boolean): boolean {
+  const last = args.at(-1);
+  if (COPIES.has(executable) || executable === 'ln') return last !== undefined && isNamed(last);
+  if (OPENS_NOTHING.test(executable)) return true;
+  // The name of a script in `npm run credentials` is none of a file.
+  if (/^(?:p?npm|yarn|bun)$/.test(executable))
+    return args[0]?.text === 'run' && !args.some((word, i) => i !== 1 && isNamed(word));
+  return /sed$/.test(executable) && editsInPlace({ executable, args });
+}
+
+/** How often the words of a stage name one, where it is known to print nothing of it. */
+function timesUnopened(stage: Stage, isPiped: boolean): number {
+  const isNamed = ({ text }: Word) => timesNamed(text) > 0 || isSensitiveShellWord(text);
+  const named = stage.words.filter(isNamed);
+  if (named.length > 0) {
+    const call = callOf(stage);
+    // Its words can go on to a program that opens them, as in `echo .env | xargs cat`.
+    if (!call || isPiped || named.some(({ runs }) => runs.length > 0))
+      return Number.NEGATIVE_INFINITY;
+    if (!leavesClosed(call, isNamed)) return Number.NEGATIVE_INFINITY;
+  }
+  const names = [...named.map(({ text }) => text), ...stage.outputs];
+  return names.reduce((sum, name) => sum + timesNamed(name), 0);
+}
+
+/**
+ * Whether a command is known to print nothing of the sensitive files that it names, since it only
+ * writes them, copies into them or looks for them. A program that is not known here may print them,
+ * and so may whatever names one in another place, such as a script or `< .env`.
+ */
+export function opensNoSensitive(command: string): boolean {
+  try {
+    return withinSteps(command.length, () => {
+      const { stages } = read(command);
+      const pipelines = Map.groupBy(stages, ({ line }) => line);
+      const isPiped = ({ line }: Stage) => (pipelines.get(line)?.length ?? 0) > 1;
+      const unopened = stages.map((stage) => timesUnopened(stage, isPiped(stage)));
+      return timesNamed(command) <= unopened.reduce((sum, times) => sum + times, 0);
+    });
+  } catch {
+    return false;
+  }
+}

@@ -3,6 +3,7 @@ import { commandWrites } from '../shell/commandWrites.ts';
 import { factsOfCommand, sameFacts } from './facts.ts';
 import { SUPPRESSED } from './sensitivePaths.ts';
 import {
+  opensNoSensitive,
   patchesSensitiveFile,
   touchesSensitiveText,
   withoutSensitiveWrites,
@@ -501,5 +502,49 @@ describe('a text of a script', () => {
     [`${'word '.repeat(1000)}.env`, false],
   ])('touches a sensitive file when it names, reads or writes one: %j', (text, expected) => {
     expect(touchesSensitiveText(text)).toBe(expected);
+  });
+});
+
+describe('a command that names a sensitive file', () => {
+  it.each([
+    '[ -f .env ] || cp .env.example .env',
+    'if [ ! -f .env ]; then cp .env.example .env; fi',
+    'cp .env .env.bak',
+    'mv .env.tmp .env && chmod 600 .env',
+    'sudo install -m 600 a .env',
+    'ln -sf ../.env .env',
+    'sed -i "" s/a/b/ .env',
+    'echo A=1 >> .env && node show.js',
+    'cat > .env <<EOF\nA=1\nEOF',
+    'echo "wrote .env"',
+    'npm run credentials',
+    'npx vitest run src/a.ts',
+  ])('prints nothing of it when it only writes it or looks for it: %s', (command) => {
+    expect(opensNoSensitive(command)).toBe(true);
+  });
+
+  it.each([
+    'cat .env',
+    'cp .env /dev/stdout',
+    'cp .env x; cat x',
+    'ln -s .env x; cat x',
+    'cp a .env; cat .env',
+    'source .env && echo $A',
+    'for x in .env; do cat "$x"; done',
+    'f=.env; cat $f',
+    'cat < .env',
+    'while read l; do echo $l; done < .env',
+    'cat $(echo .env)',
+    'echo "$(cat .env)"',
+    'echo .env | xargs cat',
+    'ls .env* | xargs cat',
+    'sed -n p .env',
+    'npm exec cat .env',
+    'bash -c "cat .env"',
+    'python3 -c "print(open(\'.env\').read())"',
+    'python3 - <<EOF\nprint(open(".env").read())\nEOF',
+    'docker run --env-file .env app',
+  ])('and may print it otherwise: %s', (command) => {
+    expect(opensNoSensitive(command)).toBe(false);
   });
 });

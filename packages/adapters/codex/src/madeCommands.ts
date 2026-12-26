@@ -1,10 +1,14 @@
 import {
+  isSensitivePath,
   literalValue,
+  opensNoSensitive,
   SUPPRESSED,
   scriptTexts,
   TEXT_LITERAL,
   touchesSensitiveText,
+  withinSteps,
   withoutComments,
+  withoutSensitiveWrites,
 } from '@salidium/core';
 import { codeCellTexts, extractCodeCellCommands } from './toolMapping.ts';
 
@@ -15,37 +19,56 @@ import { codeCellTexts, extractCodeCellCommands } from './toolMapping.ts';
  * is told wrong could show a secret, so whatever is in doubt is not told.
  */
 
-type Names = ReadonlyMap<string, string>;
+/** What a name stands for. A number is kept as one: a plus between two of them makes a sum. */
+type Names = ReadonlyMap<string, string | number>;
+
+interface Told {
+  text: string | number;
+  /** Where the expression ends. */
+  to: number;
+}
 
 /** Names can double a text again and again, and no command is as long as this. */
 const MAX_CHARS = 65_536;
+/** What all names of a script, or all its commands, may hold together. */
+const MAX_TOGETHER = 1_000_000;
 
-/** One part of an expression: a text, a template or a name. */
+/** Lets texts pass until they are too long together. */
+function withRoom(): <T extends string | number>(text: T | undefined) => T | undefined {
+  let left = MAX_TOGETHER;
+  return (text) => {
+    left -= String(text ?? '').length;
+    return left < 0 ? undefined : text;
+  };
+}
+
+/** One part of an expression: a text, a template, a name or a number. */
 const PART =
-  /\s*(?:("(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\[\s\S])*')|`((?:[^`\\]|\\[\s\S])*)`|([A-Za-z_$][\w$]*))/y;
+  /\s*(?:("(?:[^"\\\n]|\\[\s\S])*"|'(?:[^'\\\n]|\\[\s\S])*')|`((?:[^`\\]|\\[\s\S])*)`|([A-Za-z_$][\w$]*)|(0|[1-9]\d{0,14})(?![\w.]))/y;
 const PLUS = /\s*\+(?![+=])/y;
 /** What stands behind an expression that is over. A word on the next line begins another one. */
 const END = /\s*(?:[,;)}\]]|$)|[ \t]*\n\s*[\w$]/y;
 
-/** The text that an expression makes, or nothing where a part of it has to be run to be known. */
-function textAt(script: string, from: number, names: Names): string | undefined {
-  let text = '';
+/** What an expression makes, or nothing where a part of it has to be run to be known. */
+function told(script: string, from: number, names: Names): Told | undefined {
+  let text: string | number | undefined;
   for (let at = from; ; at = PLUS.lastIndex) {
     PART.lastIndex = at;
-    const [whole, quoted, template, name = ''] = PART.exec(script) ?? [];
+    const [whole, quoted, template, name, digits] = PART.exec(script) ?? [];
     if (whole === undefined) return undefined;
-    const part = quoted
-      ? literalValue(quoted)
-      : template === undefined
-        ? names.get(name)
-        : filled(template, names);
-    if (part === undefined || text.length + part.length > MAX_CHARS) return undefined;
-    text += part;
-    const end = at + whole.length;
-    PLUS.lastIndex = end;
+    let part: string | number | undefined;
+    if (quoted) part = literalValue(quoted);
+    else if (template !== undefined) part = filled(template, names);
+    else part = digits ? Number(digits) : names.get(name ?? '');
+    if (part === undefined || (typeof text === 'number' && typeof part === 'number'))
+      return undefined;
+    text = text === undefined ? part : `${text}${part}`;
+    if (typeof text === 'string' && text.length > MAX_CHARS) return undefined;
+    const to = at + whole.length;
+    PLUS.lastIndex = to;
     if (PLUS.test(script)) continue;
-    END.lastIndex = end;
-    return END.test(script) ? text : undefined;
+    END.lastIndex = to;
+    return END.test(script) ? { text, to } : undefined;
   }
 }
 
@@ -55,9 +78,9 @@ function filled(template: string, names: Names): string | undefined {
   let from = 0;
   for (const { 0: whole, 1: gap, index } of template.matchAll(/\\[\s\S]|\$\{(?:([^{}]*)\})?/g)) {
     if (whole.startsWith('\\')) continue;
-    const value = gap === undefined ? undefined : textAt(gap, 0, names);
+    const value = gap === undefined ? undefined : told(gap, 0, names);
     if (value === undefined || text.length > MAX_CHARS) return undefined;
-    text += literalValue(`\`${template.slice(from, index)}\``) + value;
+    text += literalValue(`\`${template.slice(from, index)}\``) + value.text;
     from = index + whole.length;
   }
   return text + literalValue(`\`${template.slice(from)}\``);
@@ -113,61 +136,119 @@ function givenInBrackets(code: string): Set<string> {
   return words;
 }
 
+interface Declared {
+  names: Names;
+  /** The names of objects that hold no command, for `{cmd: "ls", ...options}`. */
+  options: ReadonlySet<string>;
+  /** Where the names get what they stand for. */
+  places: Array<[from: number, to: number]>;
+}
+
+const NOTHING_DECLARED: Declared = { names: new Map(), options: new Set(), places: [] };
+/** An object without another one in it. */
+const OBJECT = /\s*\{[^{}]*\}/y;
+
 /** The names that a script gives one text, and nothing else anywhere in it. */
-function namesOf(script: string, code: string): Names {
-  const names = new Map<string, string>();
+function declaredIn(script: string, code: string): Declared {
+  const names = new Map<string, string | number>();
+  const options = new Set<string>();
+  const places: Declared['places'] = [];
   const others = givenInBrackets(code);
   const given = [...code.matchAll(GIVEN)];
   const seen = new Set<string>();
+  const kept = withRoom();
   for (const [, name = ''] of given) (seen.has(name) ? others : seen).add(name);
   for (const { 0: whole, 1: name = '', 2: gives, index } of given) {
     if (!gives || others.has(name)) continue;
-    const text = textAt(script, index + whole.length, names);
-    if (text !== undefined) names.set(name, text);
+    const from = index + whole.length;
+    const value = told(script, from, names);
+    if (value && kept(value.text) !== undefined) {
+      names.set(name, value.text);
+      places.push([index, value.to]);
+      continue;
+    }
+    OBJECT.lastIndex = from;
+    const [object] = OBJECT.exec(script) ?? [];
+    if (object && !/\bcmd\b|\.{3}|\[/.test(object)) options.add(name);
   }
-  return names;
+  return { names, options, places };
 }
 
 /** The key of the command with the brace or the comma before it, or what a key can stand in. */
 const KEY = new RegExp(
-  String.raw`([{,]\s*(?:cmd|"cmd"|'cmd')\s*(?::|(?=[,}])))|[{}/]|\.{3}|${TEXT_LITERAL.source}`,
+  String.raw`([{,]\s*(?:cmd|"cmd"|'cmd')\s*(?::|(?=[,}])))|[{}/]|\.{3}([\w$]*)|${TEXT_LITERAL.source}`,
   'g',
 );
+const ONE_TEXT = new RegExp(String.raw`\s*(${TEXT_LITERAL.source})\s*[,}]`, 'y');
 
-/** The command in an object. The last one counts, and `...` can hold another. */
-function commandIn(object: string, names: Names): string | undefined {
-  let command: string | undefined;
-  let depth = 0;
-  for (const { 0: whole, 1: key, index } of object.matchAll(KEY)) {
-    // A comment, or a pattern, which could hold what looks like a text.
-    if (whole === '/') return undefined;
-    if (whole.startsWith('{')) depth += 1;
-    else if (whole === '}') depth -= 1;
-    if (depth === 0) return command;
-    if (depth > 1) continue;
-    if (whole === '...') command = undefined;
-    else if (key)
-      command = key.endsWith(':') ? textAt(object, index + key.length, names) : names.get('cmd');
-  }
-  return undefined;
+/** A call that starts a command, or one that patches a file. */
+interface Call {
+  isPatch: boolean;
+  from: number;
+  to: number;
+  /** The command that the script makes. */
+  made?: string;
+  /** What the script writes out as the command, with its gaps, where nobody can tell what it makes. */
+  written?: string;
 }
 
-/** A call that starts a command, or one that patches a file, whose lines are no command. */
-const CALL = /\bexec_command\b(\s*\(\s*(?=\{))?|\btools\s*\.\s*apply_patch\b/g;
+/** The command in an object, and where the object ends. The last one counts, and `...` can hold another. */
+function commandIn(object: string, { names, options }: Declared): Omit<Call, 'isPatch' | 'from'> {
+  let made: string | undefined;
+  let written: string | undefined;
+  let depth = 0;
+  for (const { 0: whole, 1: key, 2: spread, index } of object.matchAll(KEY)) {
+    // A comment, or a pattern, which could hold what looks like a text.
+    if (whole === '/') break;
+    if (whole.startsWith('{')) depth += 1;
+    else if (whole === '}') depth -= 1;
+    if (depth === 0) return { made, written, to: index + 1 };
+    if (depth > 1) continue;
+    if (spread !== undefined) made = options.has(spread) ? made : undefined;
+    else if (key) {
+      const from = index + key.length;
+      const value = key.endsWith(':') ? told(object, from, names)?.text : names.get('cmd');
+      made = value === undefined ? undefined : String(value);
+      ONE_TEXT.lastIndex = from;
+      const [, literal] = ONE_TEXT.exec(object) ?? [];
+      written = literal && literalValue(literal);
+    }
+  }
+  return { to: 0 };
+}
 
-/** The command of each call in turn, or undefined for one that nobody can tell, and for a patch. */
-export function madeCommands(script: string): Array<string | undefined> {
+const CALL = /\bexec_command\b(\s*\(\s*(?=\{))?|\btools\s*\.\s*apply_patch\b(\s*\()?/g;
+
+function callsIn(script: string, declared: Declared): Call[] {
+  const calls = [...script.matchAll(CALL)];
+  const kept = withRoom();
+  return calls.map(({ 0: whole, 1: opens, 2: patches, index }, i) => {
+    const [at, isPatch] = [index + whole.length, !whole.startsWith('exec')];
+    const end = calls[i + 1]?.index;
+    if (opens) {
+      const { to, made, written } = commandIn(script.slice(at, end), declared);
+      return { isPatch, from: index, to: at + to, made: kept(made), written };
+    }
+    const patch = patches ? told(script, at, declared.names) : undefined;
+    return { isPatch, from: index, to: patch?.to ?? at, made: patch && String(patch.text) };
+  });
+}
+
+/** A script as it is read here: without comments, and with the names that it declares. */
+function reading(script: string): { text: string; code: string; declared: Declared } {
   const plain = withoutComments(script);
   const code = codeOf(plain);
   // In doubt, what was taken for a comment could hold a call.
-  const read = code === undefined ? script : plain;
-  const names = code === undefined ? new Map<string, string>() : namesOf(plain, code);
-  const calls = [...read.matchAll(CALL)];
+  if (code === undefined) return { text: script, code: script, declared: NOTHING_DECLARED };
+  return { text: plain, code, declared: declaredIn(plain, code) };
+}
+
+/** The command of each call in turn, or undefined for one that nobody can tell. */
+export function madeCommands(script: string): Array<string | undefined> {
+  const { text, declared } = reading(script);
+  const calls = callsIn(text, declared).filter(({ isPatch }) => !isPatch);
   // The tool can be reached in another way.
-  if (calls.length === 0) return [undefined];
-  return calls.map(({ 0: whole, 1: opens, index }, i) =>
-    opens ? commandIn(read.slice(index + whole.length, calls[i + 1]?.index), names) : undefined,
-  );
+  return calls.length === 0 ? [undefined] : calls.map(({ made }) => made);
 }
 
 const GAP = /\$\{(?:[^{}]|\{[^{}]*\})*\}/g;
@@ -181,18 +262,158 @@ function textsAroundGaps(texts: readonly string[]): string[] {
   });
 }
 
+const PATCHED = /^\*\*\* (?:(?:Add|Update|Delete) File|Move to):(.*)$/gm;
+/** A line of a patch, or a whole one, as a script writes it in a text of its own. */
+const PATCH_LINE = /^\s*(?:\*\*\* |@@)|^[-+ ]/;
+
+/** Whether every file is known that a patch changes, and none of them is a sensitive one. */
+function patchesNoSensitive(texts: readonly string[]): boolean {
+  const files = texts.flatMap((text) =>
+    [...text.matchAll(PATCHED)].map(([, file = '']) => file.trim()),
+  );
+  return (
+    files.length > 0 &&
+    files.every((file) => file !== '' && !file.includes('${') && !isSensitivePath(file))
+  );
+}
+
+/** Another tool that a script calls, apart from the one for its plan, or a file that it opens itself. */
+const ANOTHER_TOOL =
+  /\btools\s*(?:\.\s*(?!update_plan\b)\w|\[)|\b(?:read|write|append|copy|open)\w*\s*\(/;
+
+/** Whether a command writes nothing into a sensitive file, whatever its gaps stand for. */
+const writesNothing = (text: string): boolean =>
+  ['.env', ' > .env '].every((gap) => {
+    const command = text.replace(GAP, gap);
+    return withoutSensitiveWrites(command) === command;
+  });
+
+/** One of these in a command takes in what stands behind it on its line. */
+const TAKES_THE_REST = /(?:^|\s)#|<</;
+
+const asOne = (commands: readonly string[]): string =>
+  commands
+    .map((one, i) => {
+      const before = commands[i - 1];
+      if (before === undefined) return one;
+      return `${TAKES_THE_REST.test(before) ? '\n' : ' && '}${one}`;
+    })
+    .join('');
+
+export interface CellCommands {
+  commands: string[];
+  /** All of them as one. */
+  command?: string;
+  /** The output can hold what stands in a sensitive file, and no command says so. */
+  isWithheld: boolean;
+}
+
 /**
  * The commands of a code cell as they are stored: as its script writes them out, and as it makes them
- * where it works on a sensitive file. The mark stands for one that nobody can tell. It says that a
- * file may have changed, and by it the output and the original line are withheld.
+ * where it works on a sensitive file. The mark stands for one that nobody can tell, and for another
+ * tool that is given such a file. It says that a file may have changed.
  */
-export function commandsOfCell(script: string): string[] {
+export function commandsOfCell(script: string): CellCommands {
   const written = extractCodeCellCommands(script);
-  const made = madeCommands(script);
-  if (made.length === written.length && made.every((one, i) => one === written[i])) return written;
+  const { text, code, declared } = reading(script);
+  const calls = callsIn(text, declared);
+  const commands = calls.filter(({ isPatch }) => !isPatch);
+  const isWrittenOut =
+    calls.length > 0 &&
+    commands.length === written.length &&
+    commands.every(({ made }, i) => made === written[i]);
+  const asWritten = {
+    commands: written,
+    command: written.length ? written.join(' && ') : undefined,
+    isWithheld: false,
+  };
   const texts = codeCellTexts(script);
-  const told = made.filter((one) => one !== undefined);
-  return touchesSensitiveText([...texts, ...textsAroundGaps(texts), ...told])
-    ? made.map((one) => one ?? SUPPRESSED)
-    : written;
+  const made = commands.flatMap((call) => call.made ?? []);
+  const named = [...declared.names.values()].map(String);
+  const all = new Set([...texts, ...textsAroundGaps(texts), ...named, ...made]);
+  try {
+    // A short script can make many long commands, so all of them count together.
+    return withinSteps(script.length, () =>
+      touchesSensitiveText([...all])
+        ? sensitiveCell(text, code, declared, calls, isWrittenOut)
+        : asWritten,
+    );
+  } catch {
+    return isWrittenOut
+      ? asWritten
+      : { commands: [SUPPRESSED], command: SUPPRESSED, isWithheld: true };
+  }
+}
+
+/** A text with spaces at these places, which stand in their order. */
+function without(text: string, places: Declared['places']): string {
+  let left = '';
+  for (const [from, to] of places) left += text.slice(left.length, from) + ' '.repeat(to - from);
+  return left + text.slice(left.length);
+}
+
+function sensitiveCell(
+  script: string,
+  code: string,
+  declared: Declared,
+  calls: readonly Call[],
+  isWrittenOut: boolean,
+): CellCommands {
+  const { names, places } = declared;
+  const sensitive = new Set(
+    [...names].flatMap(([name, value]) => (touchesSensitiveText(String(value)) ? name : [])),
+  );
+  // Any other name stays as it is written: what it stands for can be a secret.
+  const inPart = callsIn(script, {
+    ...declared,
+    names: new Map(
+      [...names].map(([name, value]) => [name, sensitive.has(name) ? value : `\${${name}}`]),
+    ),
+  });
+  const patches = calls.some(({ isPatch }) => isPatch);
+  const texts = scriptTexts(script);
+  let isWithheld = false;
+  const commands: string[] = [];
+  const tell = (command: string) => {
+    if (command !== SUPPRESSED || commands.at(-1) !== SUPPRESSED) commands.push(command);
+  };
+
+  // What a name stands for counts where the name is used.
+  const [restOfScript, restOfCode] = [without(script, places), without(code, places)];
+  const usesOne = (from: number, to?: number): boolean => {
+    const between = restOfCode.slice(from, to);
+    if (isWrittenOut && !ANOTHER_TOOL.test(between)) return false;
+    if (between.match(/[\w$]+/g)?.some((word) => sensitive.has(word))) return true;
+    const others = scriptTexts(restOfScript.slice(from, to)).filter(
+      (one) => !patches || !PATCH_LINE.test(one),
+    );
+    return touchesSensitiveText([...others, ...textsAroundGaps(others)]);
+  };
+
+  let from = 0;
+  for (const [i, call] of calls.entries()) {
+    if (usesOne(from, call.from)) tell(SUPPRESSED);
+    from = call.to;
+    if (call.isPatch) {
+      if (!patchesNoSensitive(call.made === undefined ? texts : [call.made])) tell(SUPPRESSED);
+    } else if (call.made === undefined) {
+      // It says what may have run, and its output can be anything.
+      const canBeTold = call.written !== undefined && writesNothing(call.written);
+      tell(canBeTold ? (call.written ?? '') : SUPPRESSED);
+      isWithheld = true;
+    } else {
+      const { made } = call;
+      const part = inPart[i]?.made ?? made;
+      const left = withoutSensitiveWrites(made);
+      // What goes into the file is told, since it is found in the output by that, and stored nowhere.
+      const isTold = touchesSensitiveText(part)
+        ? left === withoutSensitiveWrites(part)
+        : touchesSensitiveText(made);
+      tell(isTold ? made : part);
+      isWithheld ||= (!isTold && left !== made) || !(isWrittenOut || opensNoSensitive(made));
+    }
+  }
+  if (usesOne(from) || calls.length === 0) tell(SUPPRESSED);
+  isWithheld ||= commands.includes(SUPPRESSED);
+  return { commands, command: asOne(commands), isWithheld };
 }
