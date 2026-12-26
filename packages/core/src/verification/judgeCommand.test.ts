@@ -1490,6 +1490,46 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ],
   ],
   [
+    'C1: the last lines of a runner are enough where a failure would stand among them',
+    [
+      'cargo test 2>&1 | tail -2',
+      0,
+      { output: `${CARGO}\n` },
+      'cargo test: pass (exit-hidden) 12/0',
+    ],
+    // The list of the tests that failed says nothing of itself.
+    [
+      'cargo test 2>&1 | tail -2',
+      0,
+      { output: '    pay::adds\n' },
+      'cargo test: unknown (exit-hidden)',
+    ],
+    [
+      'npx playwright test 2>&1 | tail -2',
+      0,
+      { output: '\n  2 passed (1.1s)' },
+      'playwright test: pass (exit-hidden) 2/0',
+    ],
+    [
+      'npx playwright test 2>&1 | tail -3',
+      0,
+      { output: '\n  1 skipped\n  2 passed (1.1s)' },
+      'playwright test: pass (exit-hidden) 2/0',
+    ],
+    [
+      'npx playwright test 2>&1 | tail -2',
+      0,
+      { output: '    a.spec.ts:2:47 › the price is right\n  2 passed (1.1s)' },
+      'playwright test: unknown (part-hidden) 2/0',
+    ],
+    [
+      'npx playwright test 2>&1 | tail -1',
+      0,
+      { output: '  2 passed (1.1s)' },
+      'playwright test: unknown (part-hidden) 2/0',
+    ],
+  ],
+  [
     'no end was seen',
     ['npx vitest run', undefined, { running: true }, 'vitest run: unknown (still-running)'],
     ['npx vitest run', undefined, { background: true }, 'vitest run: unknown (background)'],

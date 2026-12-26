@@ -259,7 +259,7 @@ const ENDINGS: Readonly<Record<string, Ending>> = {
       ['     Errors  1 error', 'Vitest caught 1 unhandled error during the test run.'],
     ],
     last: 7,
-    decides: [/^\s*Test Files\s/, /^\s*Tests\s/],
+    decides: [/^\s*Test Files\s/m, /^\s*Tests\s/m],
   },
   jest: {
     pass: ['Tests:       12 passed, 12 total'],
@@ -269,7 +269,7 @@ const ENDINGS: Readonly<Record<string, Ending>> = {
       'Jest: "global" coverage threshold for lines (80%) not met: 71.2%',
     ],
     last: 7,
-    decides: [/^Test Suites:/, /^Tests:/],
+    decides: [/^Test Suites:/m, /^Tests:/m],
   },
   pytest: {
     pass: ['============ 12 passed in 0.31s ============'],
@@ -284,7 +284,7 @@ const ENDINGS: Readonly<Record<string, Ending>> = {
     pass: ['Ran 12 tests in 0.3s', 'OK'],
     fail: ['FAILED (failures=2)'],
     last: 3,
-    decides: [/^(?:OK|FAILED)\b/],
+    decides: [/^(?:OK|FAILED)\b/m],
   },
   'node-test': {
     pass: ['ℹ pass 12', 'ℹ fail 0'],
@@ -295,7 +295,7 @@ const ENDINGS: Readonly<Record<string, Ending>> = {
     ],
     asked: [/ --test-coverage-/, 'ℹ Error: 71.20% line coverage does not meet threshold of 80%.'],
     last: 5,
-    decides: [/^(?:ℹ|#) fail \d/, /^(?:ℹ|#) cancelled \d/],
+    decides: [/^(?:ℹ|#) fail \d/m, /^(?:ℹ|#) cancelled \d/m],
   },
   playwright: {
     pass: ['  12 passed (3.1s)'],
@@ -306,6 +306,8 @@ const ENDINGS: Readonly<Record<string, Ending>> = {
       '  1 error was not a part of any test, see above for details',
     ],
     asked: [/ --fail-on-flaky-tests\b/, '  1 flaky'],
+    // It lists what did not go well directly above, and else that line is empty.
+    decides: [/^[ \t]*\n(?: +\d+ skipped\n)? +\d+ passed \(/m],
   },
   mocha: { pass: ['  12 passing (31ms)'], fail: ['  2 failing'], last: 4 },
   cargo: {
@@ -317,7 +319,8 @@ const ENDINGS: Readonly<Record<string, Ending>> = {
       'error: test failed, to rerun pass `--lib`',
       'error: could not compile `shop` (lib) due to 1 previous error',
     ],
-    last: 8,
+    // It stops behind the first target that failed, and says so below its result.
+    decides: [/^test result: /m],
   },
   go: {
     pass: ['ok  \tshop/pay\t0.31s'],
@@ -341,7 +344,7 @@ const ENDINGS: Readonly<Record<string, Ending>> = {
     fail: ['Found 2 errors.'],
     asked: [/ --error-on-warnings\b/, '  × Some warnings were emitted while running checks.'],
     last: 4,
-    decides: [/^Checked \d+ files? in/],
+    decides: [/^Checked \d+ files? in/m],
   },
   // Its programs may say anything, and it names each target that failed.
   make: {
@@ -388,8 +391,8 @@ export function showsEnd(
 ): boolean {
   const { pass = [], fail = [], asked, last = Infinity, decides } = ENDINGS[runner] ?? {};
   const ways = asked?.[0].test(check) ? [...fail, asked[1]] : fail;
-  const isDecided =
-    !others && decides?.every((form) => lines.some((line) => form.test(line))) === true;
+  const text = lines.join('\n');
+  const isDecided = !others && decides?.every((form) => form.test(text)) === true;
   return through.every((filter) => {
     if (letsAllThrough(filter)) return true;
     const { program, words, alone } = filter;
