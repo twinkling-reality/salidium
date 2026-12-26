@@ -5,6 +5,7 @@ import { ownEntry } from '../state/keyedRecord.ts';
 import type { Activity, FileState, RunState, Turn } from '../state/runState.ts';
 import { isOneMoment } from '../state/ways.ts';
 import { isElsewhere } from '../verification/folders.ts';
+import { timesChanged } from './changes.ts';
 import { type Paused, pausedAfter } from './pauses.ts';
 import { lessOf, most, type room } from './size.ts';
 import {
@@ -14,15 +15,13 @@ import {
   lastRuns,
   linesOf,
   nameOf,
-  pathIn,
   scriptsBesideSteps,
   shortRun,
   sumOf,
-  timesChanged,
   type Work,
 } from './today.ts';
 import { cutAsked, NO_TURN, OPENS, type Told, wordsOf } from './told.ts';
-import { isApart } from './trees.ts';
+import { isApart, pathIn } from './trees.ts';
 
 /** What the page of a session needs beside its state. The daemon hands it in. */
 export interface Around extends AroundRuns {

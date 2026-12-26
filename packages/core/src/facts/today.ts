@@ -3,7 +3,6 @@ import type {
   ChangedFile,
   Counts,
   Facts,
-  FileChange,
   FileSum,
   Files,
   OtherChange,
@@ -36,6 +35,7 @@ import { essenceOf, familyOf } from '../verification/sameCheck.ts';
 import { isAddedUp } from './addedUp.ts';
 import { cut, type Here, isAbsolute, near, visible } from './answerText.ts';
 import { mayBeRefused, onlyCalled, stoppedIn, wasLeft } from './background.ts';
+import { type History, hasOnlyMoved, historyOf, type Listed, timesChanged } from './changes.ts';
 import { type Fates, fatesOf } from './fates.ts';
 import { PRINTED } from './outputs.ts';
 import { lostSight, type Paused } from './pauses.ts';
@@ -43,7 +43,7 @@ import { type PutBack, putBack } from './putBack.ts';
 import { endsOf, lessOf, most } from './size.ts';
 import { theirsOf } from './theirs.ts';
 import { isCut, isWhole, keptOf, lastPrinted, readable, type Told } from './told.ts';
-import { type Trees, treesOf } from './trees.ts';
+import { pathIn, type Trees, treesOf } from './trees.ts';
 import {
   complained,
   goesOnInQuotes,
@@ -74,8 +74,6 @@ export interface Around extends Told, Paused {
   others?: OtherChange[];
 }
 
-export const pathIn = ({ cwd }: Pick<RunState, 'cwd'>, path: string): string =>
-  cwd && isWithinFolder(cwd, path) ? pathBelow(cwd, path) : path;
 export const nameOf = (path: string): string => path.split(/[\\/]/).findLast(Boolean) ?? path;
 /** Where the session took place, for texts in which its folders are left out. */
 export function hereOf({ cwd, repoRoot, worktree }: RunState): Here {
@@ -828,7 +826,7 @@ function startedChecks(
 // ---- Files
 
 /** What a session changed, for sure and perhaps. */
-export interface Work {
+export interface Work extends History {
   /** Files of the project, in the order in which they changed first. */
   sure: FileState[];
   /** Of these only the words of a command tell. */
@@ -853,82 +851,6 @@ export interface Work {
   /** Of these commands no word names a file that they may have changed, moved or brought back. */
   silent: Array<Work['unread'][number] & { path: string }>;
   fates: Fates;
-  /** By the path that a file has now: its changes, and the path that it had first. */
-  changes: Map<string, Listed[]>;
-  from: Map<string, string>;
-}
-
-/** One change of a file, by the record of the call that made it. The state keeps no lines here. */
-export interface Listed {
-  callId: string;
-  turnId: string | undefined;
-  change: FileChange;
-}
-
-/**
- * What a call changed, as far as its record lists it. A file that Git moved stands there twice, as a
- * new one and as a deleted one, and is not new. That it moved may stand in the words alone.
- */
-function changesOf({ result, writes, status }: Activity): FileChange[] {
-  const all =
-    result?.kind === 'fileChanges'
-      ? result.changes.filter((change) => change.applied)
-      : result?.kind === 'command'
-        ? (result.changed?.files ?? [])
-        : [];
-  const moves = new Map<string, string>();
-  for (const { path, movedFrom } of writes?.files ?? []) if (movedFrom) moves.set(path, movedFrom);
-  const gone = new Map(all.flatMap((one) => (one.change === 'delete' ? [[one.path, one]] : [])));
-  const listed = all.map((change): FileChange => {
-    const from = change.change === 'add' ? moves.get(change.path) : undefined;
-    const old = from && gone.get(from);
-    moves.delete(change.path);
-    if (!old) return change;
-    gone.delete(from);
-    const more = change.linesAdded - old.linesRemoved;
-    return {
-      ...change,
-      ...{ change: 'move', movedFrom: from },
-      ...{ linesAdded: Math.max(0, more), linesRemoved: Math.max(0, -more) },
-      ...(more || old.linesUnknown ? { linesUnknown: true } : {}),
-    };
-  });
-  const onlyTold = status === 'completed' ? [...moves] : [];
-  return [
-    ...listed.filter((one) => one.change !== 'delete' || gone.has(one.path)),
-    ...onlyTold.map(
-      ([path, movedFrom]): FileChange => ({
-        ...{ path, movedFrom, change: 'move', applied: true },
-        ...{ linesAdded: 0, linesRemoved: 0 },
-      }),
-    ),
-  ];
-}
-
-const hasOnlyMoved = ({ change }: Pick<Listed, 'change'>) =>
-  change.movedFrom !== undefined &&
-  !(change.linesAdded || change.linesRemoved || change.linesUnknown);
-
-/** Follows each file through its changes and moves. */
-function historyOf(state: RunState): Pick<Work, 'changes' | 'from'> {
-  const [changes, from] = [new Map<string, Listed[]>(), new Map<string, string>()];
-  for (const id of state.activityOrder) {
-    const call = state.activities[id];
-    for (const change of call ? changesOf(call) : []) {
-      const path = pathIn(state, change.path);
-      const old = change.movedFrom && pathIn(state, change.movedFrom);
-      const list = changes.get(path) ?? changes.get(old ?? path) ?? [];
-      if (old) {
-        const first = from.get(old) ?? old;
-        for (const name of [old, path]) from.delete(name);
-        if (first !== path) from.set(path, first);
-        changes.delete(old);
-      }
-      changes.set(path, list);
-      list.push({ callId: id, turnId: call?.turnId, change });
-    }
-  }
-  return { changes, from };
 }
 
 /** So many characters of what a command was given. */
@@ -1107,12 +1029,6 @@ export function workOf(state: RunState, told: Told & Paused): Work {
     ...historyOf(state),
   };
 }
-
-/** `count` changes of a file, or those in `list`, without those that only moved it. */
-export const timesChanged = (
-  list: ReadonlyArray<Pick<Listed, 'change'>> = [],
-  count = list.length,
-): number => Math.max(1, count - list.filter(hasOnlyMoved).length);
 
 const isFloor = (file: FileState) => Boolean(file.linesUnknown || file.linesRemovedUnknown);
 /** Of a file that is new here the lines count as it stands now, of others those of each change. */

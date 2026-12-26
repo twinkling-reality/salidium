@@ -18,6 +18,7 @@ import { detectGitWork } from '../verification/classifyCommand.ts';
 import { blocks, cut, inOneLine, opening, plain, replaced, sentences } from './answerText.ts';
 import { brokenOffIn, inBackground, onlyCalled, runningNow, wasLeft } from './background.ts';
 import { leavesBranch } from './branchMoves.ts';
+import { timesChanged } from './changes.ts';
 import { lostSight, pausedAfter } from './pauses.ts';
 import { bytesOf, endsOf, lessOf, most, room } from './size.ts';
 import { theirsOf } from './theirs.ts';
@@ -35,17 +36,15 @@ import {
   lateFiles,
   linesOf,
   nameOf,
-  pathIn,
   runFacts,
   type Size as SizeOfRuns,
   sumOf,
-  timesChanged,
   type Work,
   workOf,
   writers,
 } from './today.ts';
 import { isCut, isWithheld, NO_MODEL, outputOf, readable, wentOn, wordsOf } from './told.ts';
-import { isApart, treesOf } from './trees.ts';
+import { isApart, pathIn, treesOf } from './trees.ts';
 import {
   type Around as AroundTurns,
   awaitsProgram,

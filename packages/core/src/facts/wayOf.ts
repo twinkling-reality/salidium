@@ -27,7 +27,6 @@ import {
   type Checked,
   commandOf,
   isRefused,
-  pathIn,
   refusesPatch,
   scriptsIn,
   shortRun,
@@ -48,6 +47,7 @@ import {
   toldIn,
   wordsOf,
 } from './told.ts';
+import { pathIn } from './trees.ts';
 import { callsOf, idsOf, type Request, requestsOf, saidAtEnd } from './turnOf.ts';
 
 // The steps of one request, on a press. Words and outputs come from its events, because the state

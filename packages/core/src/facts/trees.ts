@@ -1,10 +1,14 @@
 import { ownEntry } from '../state/keyedRecord.ts';
 import type { RunState } from '../state/runState.ts';
-import { isElsewhere, isWithinFolder } from '../verification/folders.ts';
+import { isElsewhere, isWithinFolder, pathBelow } from '../verification/folders.ts';
 import { isAbsolute } from './answerText.ts';
 
 // A project can have several working trees. An agent makes one for itself or for a helper, and what
 // it changes there stands in no file of the first.
+
+/** The name of a file as the page has it: from the folder of the session on. */
+export const pathIn = ({ cwd }: Pick<RunState, 'cwd'>, path: string): string =>
+  cwd && isWithinFolder(cwd, path) ? pathBelow(cwd, path) : path;
 
 /** A working tree and the first one of the same project. */
 interface Tree {
