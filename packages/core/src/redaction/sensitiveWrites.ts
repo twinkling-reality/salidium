@@ -8,6 +8,7 @@ import {
 } from '../shell/scriptWrites.ts';
 import { factsOfCommand, isInAName, mostThatKeeps, sameFacts } from './facts.ts';
 import { kindsOfNames } from './kindsOfNames.ts';
+import { namesCredential } from './redactText.ts';
 import {
   invocation,
   isCredentialDumpCommand,
@@ -880,6 +881,31 @@ const isValue = (text: string, isLiteral: boolean): boolean =>
   !isSensitiveShellWord(text) &&
   !namesFiles(text);
 
+/** The name at the end of what stands before a value: `NAME="`, `"name": "`, `[NAME]=`, `:name => '`. */
+const NAME_BEFORE =
+  /(?:^|[^\w.-])([a-z_][\w.-]*)["']?\]?[ \t]*(?:=>|[=:])[ \t]*(?:[bfru]{0,2}["'`]{1,3})?$/i;
+/** A name that is given with its value: `put NAME value`, `set_key(file, "NAME", "value")`. */
+const NAME_GIVEN = /(?:^|[^\w.-])([A-Z][A-Z0-9_]*)["']?(?:[ \t]+|[ \t]*,[ \t]*)["'`]?$/;
+
+/** A variable that is a whole value: `NAME=$value`. */
+const OF_A_NAME =
+  /(?<![\w.-])([A-Za-z_][\w.-]*)=["']?\$\{?([A-Za-z_]\w*)\}?(?=["']?(?:[\s;,)\\]|$))/g;
+
+/** The name of the setting whose value stands at a place, if the text before it says so. */
+export function nameBefore(text: string, at: number, value: string): string | undefined {
+  const before = text.slice(Math.max(0, at - 80), at);
+  const [, given = ''] = NAME_GIVEN.exec(before) ?? [];
+  return NAME_BEFORE.exec(before)?.[1] ?? (namesCredential(given, value) ? given : undefined);
+}
+
+/** Whether a value belongs to the name of a secret, so that it is one whatever it looks like. */
+function isSecretAt(text: string, at: number, value: string): boolean {
+  if (/^(?:true|false|none|null|undefined)?$/i.test(value)) return false;
+  const name = nameBefore(text, at, value) ?? '';
+  // `key = "PORT"` holds the name of a setting.
+  return namesCredential(name, value) && !(/^key$/i.test(name) && IS_SETTING.test(value));
+}
+
 /** Where a variable is given its value, or its values. */
 interface Source {
   at: number;
@@ -917,9 +943,11 @@ function sourcesOf(
     if (executable === 'printf' && args[0]?.text === '-v')
       add(args[1]?.text ?? '', { at, words: [], takes: 'text' });
     // Also behind the program, as in `ssh host NAME=value 'sh -s'`.
-    const once = !/^(?:|export|local|declare|typeset|readonly|\w+(?:\[.*)?\+?=.*)$/s.test(
-      executable,
-    );
+    // A list gets `[name]=a/b`, which ends like the path of a program.
+    const program = stage.words.at(-1 - args.length)?.text ?? '';
+    const once =
+      !/^(?:|export|local|declare|typeset|readonly)$/.test(executable) &&
+      !/^\w+(?:\[.*)?\+?=/s.test(program);
     for (const word of stage.list ? [] : stage.words) {
       // `ssh host "NAME=value; echo $NAME"` is a script, `docker exec -e "NAME=value"` is none.
       if (once && isInQuotes(word) && /[;&|\n]/.test(word.text)) continue;
@@ -1051,6 +1079,12 @@ function ownTexts(command: string, pipelines: Pipelines): { edits: Edit[]; uses:
   const uses = new Set<string>();
   let areArgumentsAsked = false;
   const waiting: Array<{ name: string; at: number }> = [];
+  /** The variables that are the value of a secret, whatever they are called. */
+  const ofSecrets = new Set(
+    [...command.matchAll(OF_A_NAME)].flatMap(([, name = '', variable = '']) =>
+      namesCredential(name, '') ? [variable] : [],
+    ),
+  );
   const met = new Set<string>();
   const use = (name: string, at: number) => {
     const key = `${name} ${at}`;
@@ -1144,7 +1178,7 @@ function ownTexts(command: string, pipelines: Pipelines): { edits: Edit[]; uses:
   }
 
   /** Takes out the values among some words, and follows the variables they are made of. */
-  function addAll(words: Source['words'], at: number): void {
+  function addAll(words: Source['words'], at: number, isOfSecret = false): void {
     for (const { word, from: start } of words) {
       const text = word.text.slice(start);
       const from = word.from + start;
@@ -1156,7 +1190,11 @@ function ownTexts(command: string, pipelines: Pipelines): { edits: Edit[]; uses:
       }
       // `[NAME]=value` in a list.
       const key = /^\[[^\]]*\]=/.exec(text)?.[0].length ?? 0;
-      if (!isValue(text.slice(key), isLiteral(command, word))) continue;
+      const value = text.slice(key);
+      const isLit = isLiteral(command, word);
+      const isSecret =
+        !isOnlyNames(value, isLit) && (isOfSecret || isSecretAt(command, from + key, value));
+      if (!isSecret && !isValue(value, isLit)) continue;
       // One word can also be a part of a name, as in `mkdir $NAME`.
       const isInList = !!stages[at]?.list || command.slice(word.from, from).includes('[');
       const fixed = isInList || IN_NO_NAME.test(text) || undefined;
@@ -1180,7 +1218,7 @@ function ownTexts(command: string, pipelines: Pipelines): { edits: Edit[]; uses:
           const { line, within } = stages[source.at] as Stage;
           if (source.takes === 'text') out.push(...texts(source.at));
           else if (source.takes) for (const l of [line, ...within]) feeds.add(l);
-          else addAll(source.words, source.at);
+          else addAll(source.words, source.at, ofSecrets.has(next.name));
         });
     // `save .env <<EOF` and `echo a | save` give a text to what a function writes.
     for (let count = -1; count !== feeds.size; ) {
@@ -1303,9 +1341,8 @@ const OF_FILES =
 const MOVES =
   /\b(?:rename|move|copy|symlink|os\.replace)\w*\s*\(|(?:["'`;(]|&&)\s*(?:cp|mv|install|ln)["'` ]/i;
 
-const isFileName = ({ text, call, nth }: ScriptText) =>
-  namesFiles(text) ||
-  (!text.includes('\n') && ((nth === 0 && OF_A_FILE.test(call)) || OF_FILES.test(call)));
+const isGivenAsFile = ({ text, call, nth }: ScriptText) =>
+  !text.includes('\n') && ((nth === 0 && OF_A_FILE.test(call)) || OF_FILES.test(call));
 
 const languageOf = (executable: string): ScriptLanguage =>
   executable.startsWith('python')
@@ -1354,13 +1391,19 @@ function literals(
   const isMoved = isInCommand || uses.includes('unknown') || MOVES.test(script);
   const out: Edit[] = [];
   for (const one of texts) {
-    if (!canBeValue(one, script) || sensitive.has(one) || isFileName(one)) continue;
+    if (sensitive.has(one) || isGivenAsFile(one)) continue;
+    const isSecret = isSecretAt(script, one.from, one.text);
+    if (isSecret) {
+      // `credentials = "draft.txt"` names a file when the script writes that.
+      if (namesFiles(one.text) && one.use() === 'written') continue;
+    } else if (!canBeValue(one, script) || namesFiles(one.text)) continue;
     if (commandNamesTarget(one)) continue;
     // An open quote is the end of a script that was cut, or none at all.
     if (!one.closed && one.to < script.length) continue;
     const files = one.files();
     if (files && (files.length === 0 || !isMoved)) continue;
-    out.push({ from: from + one.from, to: from + one.to, inScript: true });
+    const fixed = isSecret || undefined;
+    out.push({ from: from + one.from, to: from + one.to, inScript: true, fixed });
   }
   return { edits: out, writes: true };
 }

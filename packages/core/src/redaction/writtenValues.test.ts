@@ -478,6 +478,69 @@ describe('what a command wrote into a sensitive file goes from its own output', 
     expect(shown).toEqual([]);
   });
 
+  const inPython = (script: string) => `python3 - <<'PY'\n${script}\nPY\n./bin/show`;
+
+  it.each<[name: string, write: (password: string) => string]>([
+    [
+      'a dictionary',
+      (p) => inPython(`json.dump({"DB_PASSWORD": "${p}"}, open("credentials.json", "w"))`),
+    ],
+    [
+      'the environment of a script',
+      (p) =>
+        inPython(
+          `os.environ["DB_PASSWORD"] = "${p}"\nopen(".env", "w").write("A=" + os.environ["DB_PASSWORD"])`,
+        ),
+    ],
+    [
+      'a pair in a list',
+      (p) =>
+        inPython(
+          `for k, v in [("DB_PASSWORD", "${p}")]:\n    open(".env", "a").write(f"{k}={v}\\n")`,
+        ),
+    ],
+    [
+      'an object',
+      (p) =>
+        `node -e 'fs.writeFileSync("credentials.json", JSON.stringify({ dbPassword: "${p}" }))'; ./bin/show`,
+    ],
+    [
+      'a hash',
+      (p) => `ruby -e 'File.write("credentials.json", {"password" => "${p}"}.to_json)'; ./bin/show`,
+    ],
+    ['a variable', (p) => `P=${p}; echo "DB_PASSWORD=$P" >> .env; ./bin/show`],
+    [
+      'an argument of a function',
+      (p) => `put() { echo "$1=$2" >> .env; }; put DB_PASSWORD ${p}; ./bin/show`,
+    ],
+    [
+      'a list of names',
+      (p) =>
+        `declare -A c; c[DB_PASSWORD]=${p}; for k in "\${!c[@]}"; do echo "$k=\${c[$k]}" >> .env; done; ./bin/show`,
+    ],
+  ])('no secret stays that looks like a file or a number: %s', (_name, write) => {
+    for (const password of ['hunter2.txt', 'pass/word/9x', '482913']) {
+      const { command, result } = stored(write(password), ended(`saved ${password} now\n`));
+      expect(command + JSON.stringify(result), command).not.toContain(password);
+    }
+  });
+
+  it('the file that a script writes keeps its name, also where a word for a secret holds it', () => {
+    for (const command of [
+      inPython(
+        'credentials = "draft.txt"\nopen(credentials, "w").write("ROUTE=mango12345")\nos.replace(credentials, ".env")',
+      ),
+      `node -e 'const credentials = "draft.txt"; fs.writeFileSync(credentials, "ROUTE=mango12345"); fs.renameSync(credentials, ".env")'`,
+    ])
+      expect(withoutSensitiveWrites(command)).toBe(command.replace('ROUTE=mango12345', SUPPRESSED));
+  });
+
+  it('and so do the names of settings in a script, and a switch', () => {
+    const script = `key = "PORT"\nauth = "true"\nopen(".env", "a").write(key + "=3000")`;
+    const kept = withoutSensitiveWrites(inPython(script));
+    expect(kept).toBe(inPython(script.replace('=3000', SUPPRESSED)));
+  });
+
   it('nor one that a page shows with some of its signs as names', () => {
     const command = `echo 'DB_PASSWORD=Kq2m&V9"bT5x' >> .env; ./bin/show`;
     expect(said(command, 'it is Kq2m&amp;V9"bT5x\n')).toBe(`it is ${SUPPRESSED}\n`);

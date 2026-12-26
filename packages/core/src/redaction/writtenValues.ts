@@ -2,7 +2,12 @@ import { spend } from '../shell/readingSteps.ts';
 
 import { createRedactor, decoded, namesCredential, type Redactor } from './redactText.ts';
 import { SUPPRESSED } from './sensitivePaths.ts';
-import { sensitiveEdits, shellWords, withoutSensitiveWrites } from './sensitiveWrites.ts';
+import {
+  nameBefore,
+  sensitiveEdits,
+  shellWords,
+  withoutSensitiveWrites,
+} from './sensitiveWrites.ts';
 
 const IN_WORD = String.raw`[^\s"'\`\\;,(){}<>=[\]|]+`;
 const WORD = new RegExp(IN_WORD, 'g');
@@ -14,10 +19,6 @@ const PARTS = /[^:/@?&#]+/g;
 const NAME = String.raw`(?:(?<![\w.\\-])\.?|(?<=\\[nrt]))([A-Za-z_][\w.-]*)["']?[ \t]*[=:][ \t]*`;
 export const NAMED = new RegExp(NAME, 'g');
 const NAMED_WORD = new RegExp(`${NAME}["']?(${IN_WORD})`, 'g');
-/** The same at the end of what stands before a text that is written, also as `[NAME]=`. */
-const NAME_BEFORE = /(?:^|[^\w.-])([A-Za-z_][\w.-]*)["']?\]?[ \t]*[=:][ \t]*["'`]?$/;
-/** A name that a function is given with its value: `put NAME value`. */
-const NAME_GIVEN = /(?:^|[^\w.-])([A-Z][A-Z0-9_]*)["']?[ \t]+["'`]?$/;
 /** A variable that is a whole value: `NAME=$value`, `NAME={value}`, `"NAME=" + value`. */
 const HELD = new RegExp(
   String.raw`${NAME}["'\`]?(?:\$\{?|#?\{(?=\w+\})|(?<=["'\`])[ \t]*\+[ \t]*)([A-Za-z_]\w*)(?=\}?["'\`]?(?:[\s;,)\]\\]|$))`,
@@ -235,9 +236,7 @@ export function writtenTexts(command: string): Set<string>[] {
   return sensitiveEdits(command).map(({ from, to }) => {
     const written = told.slice(from, to);
     // The name can stand before what is hidden, as in `BANNER="..."`.
-    const before = told.slice(Math.max(0, from - 80), from);
-    const [, given = ''] = NAME_GIVEN.exec(before) ?? [];
-    const name = NAME_BEFORE.exec(before)?.[1] ?? (namesSecret(given, written) ? given : undefined);
+    const name = nameBefore(told, from, written);
     return linesOf(name === undefined ? written : `${name}=${written}`);
   });
 }
