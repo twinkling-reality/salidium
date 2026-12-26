@@ -4,6 +4,7 @@ import {
   addSummaries,
   endsOfResults,
   failuresBeside,
+  hasFailureBeside,
   isClosing,
   isOfOneRun,
   RUNNER_METHOD,
@@ -897,9 +898,12 @@ function readPiece(
     out.shared.push({ checks: [...group], summary: { ...plain, outcome: 'fail' } });
     return ownLines;
   }
+  const notAlone =
+    summary?.outcome === 'fail' && scripts.length > 0 && hasFailureBeside(summary, text);
   if (summary && group.length === 1)
     out.results.set(only, {
       ...summary,
+      ...(notAlone ? { notAlone } : {}),
       ...(summaries.length > 1 ? { sum: summaries.length } : {}),
     });
   else if (summary && isEach)

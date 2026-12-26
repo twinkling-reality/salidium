@@ -82,7 +82,8 @@ export function deriveVerifications(
     const summary = end !== 'unknown' && has('result-shared') ? undefined : run.summary;
     const isSeen = isRead && !has('exit-hidden');
     // What a script runs only its output tells. `gradle build -x test` ends as the tests do.
-    const inside = summary && !isDirect(check) ? summary.runner : undefined;
+    // Where two of its programs failed, it takes the name of neither, and the pass of one is no answer.
+    const inside = summary && !summary.notAlone && !isDirect(check) ? summary.runner : undefined;
     const parsed = runs.length === 1 && inside ? RUNNER_METHOD[inside] : undefined;
     return [
       {

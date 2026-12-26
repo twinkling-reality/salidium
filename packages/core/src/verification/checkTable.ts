@@ -382,14 +382,19 @@ export const textOf = ({ program, args }: Started): string =>
 
 /** Options that point a runner at another project than the folder it was started in. */
 const PROJECT_OPTION =
-  /\s(?:--manifest-path|--project|-p|--root|--rootDir|--rootdir|--package-path)(?:=|\s+)(\S+)/;
+  /\s(--manifest-path|--project|-p|--root|--rootDir|--rootdir|--package-path)(?:=|\s+)(\S+)/;
+/** The same for Vitest, where `-r` is short for `--root`. Pytest calls a report so. */
+const VITEST_PROJECT = /\s(--project|--root|-r)(?:=|\s+)(\S+)/;
 
 function projectFolder(runner: string, text: string): string | undefined {
   if (!/^(?:tsc|cargo|cargo-build|clippy|vitest|jest|pytest|swift|swift-build)$/.test(runner))
     return undefined;
-  const target = withoutQuotes(PROJECT_OPTION.exec(text)?.[1] ?? '');
+  const [, option = '', word = ''] =
+    (runner === 'vitest' ? VITEST_PROJECT : PROJECT_OPTION).exec(text) ?? [];
+  const target = withoutQuotes(word);
   // For the compiler it is always a path. Elsewhere a plain word is the name of a project.
-  if (!target || (runner !== 'tsc' && !/[./]/.test(target))) return undefined;
+  const mayBeName = runner !== 'tsc' && /^(?:-p|--project)$/.test(option);
+  if (!target || (mayBeName && !/[./]/.test(target))) return undefined;
   if (!/\.(?:json|toml)$/.test(target)) return target;
   return target.includes('/') ? target.slice(0, target.lastIndexOf('/')) : '.';
 }

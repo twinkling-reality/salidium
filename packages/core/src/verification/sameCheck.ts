@@ -237,8 +237,15 @@ export function runsAllOf(whole: NamedCheck, part: NamedCheck): boolean {
   // not known.
   if (part.outcome === 'partial' && (file || b.kind === 'script') && a.kind === 'runner')
     return false;
+  // What a word or a variable for a script means is written in the script.
   if (file)
-    return part.outcome === 'fail' && isGeneral(file) && runsAll(a) && isSameRunner(whole, part);
+    return (
+      part.outcome === 'fail' &&
+      b.essence === file &&
+      isGeneral(file) &&
+      runsAll(a) &&
+      isSameRunner(whole, part)
+    );
   if (b.wide && !a.wide) return false;
   if (!asMuch(a, b)) return false;
   if (a.kind === b.kind) {

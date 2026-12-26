@@ -418,6 +418,91 @@ describe('the failures in the state', () => {
     expect(answersOf(toldIn(state))).toBe('tests:5 tests:5');
   });
 
+  describe('are answered by a pass only when it ran all that failed', () => {
+    const vitest = (passed: number, failed = 0) =>
+      `      Tests  ${failed > 0 ? `${failed} failed | ` : ''}${passed} passed (${passed + failed})`;
+    const TYPES = 'src/pay.ts(3,7): error TS2322: Type A is not B.';
+    const RUFF = 'src/pay.py:3:8: F401 `os` imported but unused\nFound 1 error.';
+    const GOOD = ['npx vitest run', 0, vitest(20)] as const;
+    const TESTS = './scripts/test.sh';
+    type Run = readonly [command: string, exitCode: number, output: string];
+    it.each<[string, readonly Run[], string]>([
+      ['a script with nothing but its tests', [[TESTS, 1, vitest(17, 3)], GOOD], 'c0:answered'],
+      [
+        'a script in which the types failed as well',
+        [[TESTS, 1, `${TYPES}\n${vitest(17, 3)}`], GOOD],
+        'c0:open',
+      ],
+      [
+        'a script in which other tests failed as well',
+        [[TESTS, 1, `${vitest(17, 3)}\n  4 failed\n  31 passed (3.1s)`], GOOD],
+        'c0:open',
+      ],
+      ...[`${TESTS} e2e`, `${TESTS} --slow`, `E2E=1 ${TESTS}`, 'bash scripts/test.sh e2e'].map(
+        (command): [string, readonly Run[], string] => [
+          command,
+          [[command, 1, vitest(17, 3)], GOOD],
+          'c0:open',
+        ],
+      ),
+      [
+        'a script of the package that checks the types too',
+        [['npm test', 1, `${TYPES}\n${vitest(17, 3)}`], GOOD],
+        'c0:open',
+      ],
+      // Jest shows such an error of a test file itself.
+      [
+        'tests that Jest could not compile',
+        [
+          [
+            'npm test',
+            1,
+            `FAIL src/a.test.ts\n    ${TYPES}\nTests:  3 failed, 17 passed, 20 total`,
+          ],
+          ['npx jest', 0, 'Tests:       20 passed, 20 total'],
+        ],
+        'c0:answered',
+      ],
+      [
+        'make -k with a linter and tests',
+        [
+          ['make -k check', 2, `${RUFF}\n3 failed, 17 passed in 0.12s`],
+          ['pytest -q', 0, '20 passed in 0.12s'],
+        ],
+        'c0:open',
+      ],
+      [
+        'one that passed its tests and broke, and then one with failed tests',
+        [[TESTS, 2, vitest(20)], [TESTS, 1, vitest(17, 3)], GOOD],
+        'c0:open c1:answered',
+      ],
+      [
+        'the tests of gradle, and a build without them',
+        [
+          ['./gradlew test', 1, '20 tests completed, 3 failed\nBUILD FAILED in 3s'],
+          ['./gradlew build -x test', 0, 'BUILD SUCCESSFUL in 3s'],
+          ['./gradlew assemble', 0, 'BUILD SUCCESSFUL in 3s'],
+        ],
+        'c0:open',
+      ],
+      [
+        'the whole project, and a package of it',
+        [
+          ['npx vitest run', 1, vitest(17, 3)],
+          ['npx vitest run -r packages/a', 0, vitest(12)],
+          ['npx vitest run --root web', 0, vitest(12)],
+        ],
+        'c0:open',
+      ],
+    ])('%s', (_, runs, told) => {
+      const { b, read, answeredAt } = newSession();
+      for (const [i, [command, exitCode, output]] of runs.entries())
+        read(b.command(`c${i}`, command, output, { exitCode }));
+      const all = Object.entries(answeredAt());
+      expect(all.map(([id, by]) => `${id}:${by ? 'answered' : 'open'}`).join(' ')).toBe(told);
+    });
+  });
+
   it('wait for nothing more when a better record of the command no longer names them', () => {
     const { b, read, run, answeredAt } = newSession();
     const command = 'npx vitest run && npx tsc -b';

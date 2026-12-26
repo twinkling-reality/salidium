@@ -11,6 +11,8 @@ export interface RunnerSummary {
   isBefore?: true;
   /** They stand below its result, where a run behind it may have printed them. */
   isBehind?: true;
+  /** Beside its own failure stands one of another program, so more than its tests has to be repaired. */
+  notAlone?: true;
   /** Why it ended with an error although nothing failed, as it says itself. */
   stopped?: 'no-tests-ran' | 'port-in-use' | 'interrupted';
   /** Which summary rule matched, for provenance. */
@@ -809,6 +811,16 @@ const isOfTheOther = ({ rule }: RunnerSummary, text: string): boolean =>
   rule === 'biome.errors'
     ? /^\S+\.pyi?:\d+:\d+: [A-Z]+\d+ |^ *--> \S+\.pyi?:\d+|^\[\*\] \d+ fixable /m.test(text)
     : rule === 'ruff.found' && /^Checked \d+ files? in /m.test(text);
+
+/** Whether a script printed the failure of another program beside this one. */
+export const hasFailureBeside = ({ runner: read }: RunnerSummary, text: string): boolean =>
+  (ALIASES.make ?? []).some((name) => {
+    if (name === read) return false;
+    const one = parsers[name]?.(text);
+    // What Jest could not compile it shows itself, with blanks before the line.
+    if (one?.rule === 'tsc.errors' && !/^\S.*\berror TS\d+:/m.test(text)) return false;
+    return one?.outcome === 'fail' && !isOfTheOther(one, text);
+  });
 
 /**
  * The failures of other runners that a script started beside this one. `npm run check` may lint and
