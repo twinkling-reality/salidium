@@ -433,7 +433,7 @@ is read inside `bash -c` and `ssh` too. The name of the file is found in a varia
 loop, a default such as `${ENV_FILE:-.env}`, the argument of a function and behind `find -exec` and
 `xargs`; `.env.$STAGE` counts as sensitive whatever the stage is. The name of a setting in capitals stays
 beside the mark, at the beginning of a line and in `sed -i 's/^PORT=.*/PORT=4100/'`: `echo
-"API_KEY=[contents suppressed: ...]" >> .env`.
+"API_KEY=[contents suppressed: ...]" >> .env`. Of a longer text the first hundred names stay.
 
 What is written into a file that gets into a sensitive one later goes too: by `cp`, `mv` or `ln`, over
 other files, as one of a pattern (`cat out/*.part > .env`), through a program that prints it (`sort`,
