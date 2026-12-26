@@ -78,7 +78,6 @@ function stepsOfText(
       check !== undefined &&
       isDirect(check) &&
       check.shown === 'all' &&
-      !check.muted &&
       isEndShown(check, lines, others);
     return {
       runner: check && isDirect(check) ? check.runner : undefined,

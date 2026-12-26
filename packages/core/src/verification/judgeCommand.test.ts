@@ -2905,6 +2905,79 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ],
   ],
   [
+    'small rules, each of which decides an answer',
+    // Of several rounds one may have been cut away.
+    [
+      'for i in 1 2 3; do npx jest 2>&1 | tail -5; done',
+      0,
+      { output: jest(2) + jest(2) + jest(2) },
+      'jest: unknown (part-hidden) 6/0 in 3 runs',
+    ],
+    // What a script runs in a script of a script may fail unseen.
+    [
+      'npm test; git status --short',
+      0,
+      {
+        output:
+          script('npm run a') +
+          script('npm run b', 'a') +
+          script('vitest run && node check.js', 'b') +
+          vitest(2),
+      },
+      'npm test: unknown (script-goes-on) 2/0',
+    ],
+    // Its complaints were thrown away there.
+    [
+      'npm test; git status --short',
+      0,
+      { output: script('vitest run && eslint . 2>/dev/null') + vitest(2) },
+      'npm test: unknown (script-goes-on) 2/0',
+    ],
+    // Two that run at the same time print in any order.
+    [
+      'npx vitest run a & npx vitest run b & wait',
+      0,
+      { output: vitest(2) + vitest(3) },
+      'vitest run a: unknown (result-shared)',
+      'vitest run b: unknown (result-shared)',
+    ],
+    // Jest prints its result where others complain, so nothing of it is missing.
+    [
+      'npx jest 2>a.log; tail -20 a.log; ls',
+      0,
+      { output: `${lines(...Array.from({ length: 20 }, () => 'PASS a.test.js'))}\n${jest(2)}` },
+      'jest: pass (exit-hidden) 2/0',
+    ],
+    [
+      'npm test > /dev/null 2>a.log; tail -20 a.log; ls',
+      0,
+      { output: `${lines(...Array.from({ length: 20 }, () => 'PASS a.test.js'))}\n${jest(2)}` },
+      'npm test: pass (exit-hidden) 2/0',
+    ],
+    // Claude Code adds a line below all that the command printed.
+    [
+      'cd /tmp/shop && npm test; echo "exit $?"',
+      0,
+      { output: lines(vitest(2), 'exit 1', 'Shell cwd was reset to /repo/shop') },
+      'npm test: partial (exit-summary-mismatch) 2/0 broke by check',
+    ],
+    // The last step prints its line before the one that still runs beside it.
+    [
+      'npm test & npm run lint; echo "lint ended with $?"',
+      0,
+      { output: lines('lint ended with 1', vitest(2)) },
+      'npm test: pass (exit-hidden) 2/0',
+      'npm run lint: fail',
+    ],
+    // And in a loop before the next round.
+    [
+      'for p in a b; do npm run lint || echo "bad"; done',
+      0,
+      { output: lines('bad', 'some words') },
+      'npm run lint: fail',
+    ],
+  ],
+  [
     'no end was seen',
     ['npx vitest run', undefined, { running: true }, 'vitest run: unknown (still-running)'],
     ['npx vitest run', undefined, { background: true }, 'vitest run: unknown (background)'],

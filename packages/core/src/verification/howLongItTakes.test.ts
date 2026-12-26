@@ -94,6 +94,11 @@ describe('a long record', () => {
       (n) => 'error: no\n'.repeat(n * 5),
     ],
     [
+      'scripts of other names',
+      (n) => Array.from({ length: n }, (_, i) => `npm run a${i}`).join('; '),
+      (n) => 'some words\n'.repeat(n * 20),
+    ],
+    [
       'scripts and results',
       (n) => 'npm test; '.repeat(n),
       (n) => ' Test Files  1 passed (1)\n      Tests  3 passed (3)\n'.repeat(n),

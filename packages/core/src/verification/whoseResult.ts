@@ -786,20 +786,20 @@ function readPiece(
         );
       }));
   const resultsAbove = (part: string) => [...summariesIn(part).values()].flat().length - above;
-  // Only a good result is doubted by it. A compiler may print a thousand errors, each a result.
-  const isAnyGood = summaries.some(({ outcome }) => outcome === 'pass');
-  const shownLines = isAnyGood ? text.split('\n') : [];
-  const breaks = [
-    ...(isAnyGood ? breaksBelow(text, hasResult) : []).map((at) => ({ at, of: -1 })),
-    // The result that it belongs to stands below it.
-    ...shownLines.flatMap((line, at) => (brokeAbove(runner, line) ? [{ at, of: 0 }] : [])),
-  ].filter(({ at, of }) => of === 0 || !brokeAbove(runner, shownLines[at] ?? ''));
-  for (const { at, of } of breaks) {
-    const place = resultsAbove(shownLines.slice(0, at).join('\n')) + of;
+  const shownLines = text.split('\n');
+  // That stands above the result to which it belongs.
+  const isStopped = (line = '') => brokeAbove(runner, line);
+  const breaks = breaksBelow(text, hasResult).filter((at) => !isStopped(shownLines[at]));
+  for (const at of breaks) {
+    const place = resultsAbove(shownLines.slice(0, at).join('\n')) - 1;
     const its = isEach && group.length > 1 ? group.slice(place, place + 1) : group;
     if (place >= 0 && place < summaries.length) for (const index of its) out.broken.add(index);
     if (group.every((index) => out.broken.has(index))) break;
   }
+  const ownLines: ReadonlyMap<number, readonly string[]> =
+    isEach && summaries.length === group.length ? linesOfEach(group, runner, text) : new Map();
+  for (const index of group)
+    if ((ownLines.get(index) ?? shownLines).some(isStopped)) out.broken.add(index);
   const limits =
     checks[only]?.method === 'test' ? missedLimits(text, checks[only]?.check ?? '') : [];
   // What a check behind a pipe prints as an error comes out before its results.
@@ -811,7 +811,7 @@ function readPiece(
   };
   if (limits.length > 0 && !(isEach && isInOrder)) {
     out.shared.push({ checks: [...group], summary: { ...plain, outcome: 'fail' } });
-    return new Map();
+    return ownLines;
   }
   if (summary && group.length === 1)
     out.results.set(only, {
@@ -851,8 +851,7 @@ function readPiece(
     // When the exit code shows that it passed, a test printed these words.
     if (index !== undefined && can[index]?.fail) out.said.set(index, { end: 'bad' });
   }
-  const isKnown = isEach && summaries.length === group.length;
-  return isKnown ? linesOfEach(group, runner, text) : new Map();
+  return ownLines;
 }
 
 /** From below the result of the check before down to its own. */

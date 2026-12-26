@@ -288,7 +288,6 @@ const ENDINGS: Readonly<Record<string, LastWords>> = {
     pass: ['Ran 12 tests in 0.3s', 'OK'],
     fail: ['FAILED (failures=2)'],
     last: 3,
-    decides: [/^(?:OK|FAILED)\b/m],
   },
   'node-test': {
     pass: ['ℹ pass 12', 'ℹ fail 0'],
@@ -301,7 +300,6 @@ const ENDINGS: Readonly<Record<string, LastWords>> = {
     asked: [/ --test-coverage-/, 'ℹ Error: 71.20% line coverage does not meet threshold of 80%.'],
     last: 5,
     toldAbove: /^# fail \d/m,
-    decides: [/^ℹ fail \d/m, /^ℹ cancelled \d/m],
   },
   playwright: {
     pass: ['  12 passed (3.1s)'],

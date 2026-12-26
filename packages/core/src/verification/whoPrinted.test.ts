@@ -291,6 +291,8 @@ describe('whether a failure would have come through', () => {
     // An error from outside of the tests fails the run too.
     ['vitest', 'grep -E "Test|Coverage"', VITEST],
     ['playwright', 'grep -E "passed|failed|interrupted|did not run"', []],
+    ['playwright', 'grep -v interrupted', []],
+    ['playwright', 'grep -v "did not run"', []],
     ['vitest', 'grep -E "passed|failed"', VITEST],
     ['vitest', 'grep -v -E "\\<failed\\>"', VITEST],
     ['vitest', 'grep -v "[[:digit:]] failed"', VITEST],
@@ -338,6 +340,12 @@ describe('whether a failure would have come through', () => {
     expect(isShown('pytest', 'tail -1', lines)).toBe(true);
     expect(isShown('vitest', 'tail -6', lines)).toBe(false);
     expect(isShown('vitest', 'tail -7', lines)).toBe(true);
+    // The lines in which a failure would stand are there.
+    const jest = ['Test Suites: 1 passed, 1 total', 'Tests:       2 passed, 2 total', '', '', ''];
+    expect(isShown('jest', 'tail -5', jest)).toBe(true);
+    expect(isShown('jest', 'tail -5', ['', ...jest.slice(1)])).toBe(false);
+    expect(isShown('biome', 'tail -3', ['Checked 3 files in 5ms.', '', ''])).toBe(true);
+    expect(isShown('biome', 'tail -3', ['', '', ''])).toBe(false);
     // Two steps print into it, and the other one may have pushed the result out.
     expect(isShown('vitest', 'tail -7', lines, { alone: false })).toBe(false);
     // Another step may have printed the two lines.
