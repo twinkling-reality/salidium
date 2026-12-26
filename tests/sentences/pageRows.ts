@@ -12,7 +12,6 @@ import { changes, type Files, history, isFinished, type Played } from './folderM
 import {
   allStand,
   areOpenTold,
-  backBy,
   branchIs,
   cameAfterAll,
   cameAfterLast,
@@ -40,6 +39,7 @@ import {
   lastCommit,
   lateInRow,
   linesOf,
+  listedIn,
   missingIn,
   moreIn,
   NO_FOLDER,
@@ -59,6 +59,7 @@ import {
   silentOn,
   standing,
   stepsOn,
+  thereAgain,
   UNREAD,
   unseenIn,
   type Verdict,
@@ -134,18 +135,19 @@ const unknown = ({ truth }: Seen, ran: Ran) =>
     'says that no result is known, and the record shows one',
   );
 /** Whether a later run of the same check came to no result: surely, or as far as one can see. */
-const hasLater = ({ truth }: Seen, ran: Ran | undefined, isSure: boolean) =>
+const hasLater = ({ truth }: Seen, runs: readonly Ran[], isSure: boolean) =>
   truth.runs.some((one) => {
     const results = truth.resultsOf(one);
     const isIt = isSure ? results[0] === NOT_KNOWN : results.includes(NOT_KNOWN);
-    return !!ran && isAnswer(one, ran) && isIt;
+    return isIt && runs.some((ran) => isAnswer(one, ran));
   });
 /** The title over the runs of a page. */
 function areLast(seen: Seen, what: string | undefined, n: number, facts: Facts) {
   const { truth, page, say } = seen;
   const { runs, more, started } = facts;
   const shown = say.shown(page);
-  const some = (isSure: boolean) => runs.some((run) => hasLater(seen, truth.ran(run), isSure));
+  const some = (isSure: boolean) =>
+    runs.some((run) => hasLater(seen, listedIn(truth, [run]), isSure));
   const isNamed = (run: Run) => (path: string) =>
     saidOf(seen, run).every((reader) => reader.isNamed(path));
   return [
@@ -362,7 +364,11 @@ const LATER: readonly Note[] = [
   ],
   [
     'A later run has no result.',
-    (seen, _, ran) => falseBadUnless(hasLater(seen, ran, false), 'every later run has a result'),
+    (seen, _, { step }) => {
+      // One line can stand for all checks of a command.
+      const runs = seen.truth.runs.filter((one) => one.step === step);
+      return falseBadUnless(hasLater(seen, runs, false), 'every later run has a result');
+    },
   ],
 ];
 const NOTES = [AMONG, SUM, JOINED, PARTLY, PART, BROKE, CONFLICT, PLACE, WHY, LATER].flat();
@@ -758,21 +764,22 @@ export const ROWS: Rows = {
     [
       'The same check ran <once more|@N more times, most recently> @T. @X',
       (seen, [, n = '1', time, why = ''], run) => {
-        const { truth } = seen;
-        const ran = truth.ran(run);
+        const { truth, page } = seen;
+        const its = listedIn(truth, [run]);
         const last = truth.runs.find(({ from, to }) => isAt(time, from) || isAt(time, to));
-        if (!ran || !last) return wrongUnless(false, 'names a run that nobody made');
-        const later = truth.runs.filter((one) => isAnswer(one, ran));
+        if (!its.length || !last) return wrongUnless(false, 'names a run that nobody made');
+        const later = truth.runs.filter((one) => its.some((ran) => isAnswer(one, ran)));
+        const listed = listedIn(truth, page.facts.runs);
         // One with a result is listed itself, and one without an end has a line of its own. Of some
-        // the result can be read or not.
-        const [least, most] = [1, Number.POSITIVE_INFINITY].map(
-          (among) =>
-            later.filter(
-              (one) =>
-                one === last ||
-                (!isOpen(seen, one) && truth.resultsOf(one).slice(0, among).includes(NOT_KNOWN)),
-            ).length,
-        ) as [number, number];
+        // the result can be read or not, and a line for several checks can stand for one without it.
+        const least = later.filter(
+          (one) =>
+            one === last ||
+            (truth.resultsOf(one)[0] === NOT_KNOWN && !isOpen(seen, one) && !listed.includes(one)),
+        ).length;
+        const most = later.filter(
+          (one) => one === last || truth.resultsOf(one).includes(NOT_KNOWN),
+        ).length;
         return [
           wrongUnless(later.includes(last), 'names a run of another check'),
           wrongUnless(number(n) >= least && number(n) <= most, 'counts other runs than there were'),
@@ -1170,7 +1177,7 @@ export const ROWS: Rows = {
           : [
               falseBadUnless(
                 !seen.truth.end.files.has(wholePath(file.path)),
-                `calls a file deleted that is there: ${backBy(seen.truth, wholePath(file.path))}`,
+                thereAgain(seen.truth, wholePath(file.path)),
               ),
             ]),
         ...(n ? changesOf(seen, number(n), [file.path]) : []),
@@ -1214,8 +1221,8 @@ export const ROWS: Rows = {
   ],
   lines: [
     [
-      '[at least ][+@N][ ][−@N][ line[s]][ in @N changes]',
-      (seen, said, of) => linesOf(seen, said.map(number), of),
+      '[<at least >][+@N][ ][−@N][ line[s]][ in @N changes]',
+      (seen, [least, ...said], of) => linesOf(seen, said.map(number), of, !!least),
     ],
   ],
   maybe: [

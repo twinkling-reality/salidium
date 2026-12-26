@@ -15,7 +15,7 @@ import type {
 import { changes, type Files, history, type Played } from './folderModel.ts';
 import { NOT_KNOWN, type PageTruth, type Ran, shortName, type Way } from './pageTruth.ts';
 import { DAY, stepOf } from './record.ts';
-import { CWD, FILES, OTHER, PLACES, UNSEEN } from './session.ts';
+import { CWD, FILES, OTHER, PLACES, type Step, UNSEEN } from './session.ts';
 
 /*
  * What the rows of `pageRows.ts` ask: whether something that a page says holds, and if not, why. What
@@ -141,6 +141,19 @@ const BACK: { readonly [way in Way]?: string } = {
 };
 export const backBy = (truth: PageTruth, path: string, from?: number) =>
   BACK[truth.wayBack(path, from)] ?? 'nothing changed it';
+const BROUGHT: { readonly [step in Step['do']]?: string } = {
+  restore: BACK.restored,
+  stash: BACK.aside,
+  unstash: BACK.stash,
+  switch: BACK.commit,
+};
+/** Of a file that is there: what brought it back after it was deleted. */
+export const thereAgain = (truth: PageTruth, path: string) => {
+  const by = truth.line.findLast(
+    ({ after }, place) => after.files.has(path) && !truth.before(place).files.has(path),
+  );
+  return `calls a file deleted that is there: ${(by && BROUGHT[by.part.do]) ?? backBy(truth, path)}`;
+};
 
 /** The same command, so that a later run takes the place of an earlier one. */
 export const isSame = (one: Ran, other: Ran) =>
@@ -210,7 +223,7 @@ export function missingIn({ truth }: Seen, run: ShortRun, text: string): Verdict
 /* Which runs stand there, and what became of the files. */
 
 /** The runs that these lines are about. One line can stand for several of a command. */
-const listedIn = (truth: PageTruth, runs: readonly ShortRun[]): Ran[] =>
+export const listedIn = (truth: PageTruth, runs: readonly ShortRun[]): Ran[] =>
   runs.flatMap((run) => {
     const ran = truth.ran(run);
     const names = [run.check, ...(run.among ?? [])];
@@ -415,8 +428,7 @@ function cameAfter(seen: Seen, ran: Ran, one: Named): Verdict {
   const path = wholePath(below);
   const [was, now] = [truth.before(ran.place), truth.end].map(({ files }) => files.get(path));
   const back = backBy(truth, path, ran.place);
-  if (gone && !isBack)
-    return falseBadUnless(now === undefined, `calls a file deleted that is there: ${back}`);
+  if (gone && !isBack) return falseBadUnless(now === undefined, thereAgain(truth, path));
   if (!truth.lastChange(path, ran.place))
     return falseBadUnless(false, 'says that a file changed after a run, and it changed before');
   if (isBack) return isPutBack(seen, path, !!lost);
@@ -562,6 +574,11 @@ export function lateInRow(seen: Seen, said: Said): Verdict[] {
   const { truth } = seen;
   const { named, n, isNone, areMixed } = namedInRow(seen, said);
   const found = filesInRow(seen, said);
+  // One of those that are "changed or deleted" went, and it is there again.
+  const wasGone = named.find(
+    ({ path, gone, back }) =>
+      !gone && !back && truth.written.get(path)?.some(({ after }) => !after.files.has(path)),
+  );
   const from = runsMeant(seen, said.slice(2)).runs.findLast(({ place }) =>
     named.every(({ path }) => truth.wroteAfter(path, place)),
   );
@@ -585,7 +602,9 @@ export function lateInRow(seen: Seen, said: Said): Verdict[] {
     // About a file that is called something else than it is, its own fault speaks.
     wrongUnless(
       areMixed || isNone || found.some((one) => one),
-      'has words for two kinds of files, and all are of one',
+      wasGone
+        ? thereAgain(truth, wasGone.path)
+        : 'has words for two kinds of files, and all are of one',
     ),
     wrongUnless(n <= after.length, 'counts more files than changed after the run'),
     falseGoodUnless(!from || n >= inRecord.length, 'counts fewer files than changed after the run'),
@@ -736,7 +755,7 @@ export function countOf(seen: Seen, counted: Counted, sum: FileSum): Verdict[] {
     wrongUnless(gone <= range.gone.length, 'counts more deleted files than were deleted'),
     falseBadUnless(
       gone - putBack <= range.gone.length - back.length || gone > range.gone.length,
-      `calls a file deleted that is there: ${backBy(seen.truth, back[0] ?? '')}`,
+      thereAgain(seen.truth, back[0] ?? ''),
     ),
     needlessUnless(
       putBack <= range.taken.length - removed && lost <= removed,
@@ -784,11 +803,12 @@ export function changesOf(
   ];
 }
 
-/** The lines that a page counts for one file or for a sum. */
+/** The lines that a page counts for one file or for a sum. `isLeast`: it says that there are more. */
 export function linesOf(
   seen: Seen,
   [added = 0, removed = 0, over = 0]: readonly number[],
   of: FileSum | ChangedFile,
+  isLeast: boolean,
 ): Verdict | readonly Verdict[] {
   const { truth, page, say } = seen;
   const isFile = 'path' in of;
@@ -822,7 +842,7 @@ export function linesOf(
       right = next;
     }
     return [...right.values()].some((one) =>
-      of.least
+      isLeast
         ? added <= one.added && removed <= one.removed
         : added === one.added && removed === one.removed,
     );
@@ -839,7 +859,7 @@ export function linesOf(
     return [
       ...(over ? changesOf(seen, over, shown, isIn) : []),
       wrongUnless(
-        !!of.least || isTwice || n <= withLines.length,
+        isLeast || isTwice || n <= withLines.length,
         'does not say that the lines of a change are missing in the number',
       ),
     ];
@@ -853,7 +873,11 @@ export function linesOf(
       ? 'counts a change of another session'
       : 'counts other lines than differ';
   // Where the words say that they are added up, no line that changed again explains the number.
-  if (isAdded) return wrongUnless(false, other);
+  if (isAdded)
+    return wrongUnless(
+      false,
+      isBack && !isTwice && !hasTheirs ? 'counts lines of a change that is not there' : other,
+    );
   return wrongUnless(
     false,
     isBack
@@ -908,11 +932,15 @@ export function changedSince({ truth, page, say }: Seen, n: number): Verdict[] {
   const last = truth.commits.at(-1);
   // About a commit that is none, the row `commits` speaks.
   if (!last || last.at !== page.facts.git.last?.at) return [];
-  const since = truth.line[last.place]?.after.files;
   const later = [...truth.written].filter(([, by]) =>
     by.some((one) => truth.line.indexOf(one) > last.place),
   );
-  const left = later.filter(([path]) => since?.get(path) !== truth.end.files.get(path)).length;
+  // One that is as in the commit, or as it was beside the commit, did not change since.
+  const left = later.filter(([path]) =>
+    [truth.line[last.place]?.after, last.commit].every(
+      (one) => one?.files.get(path) !== truth.end.files.get(path),
+    ),
+  ).length;
   return [
     wrongUnless(
       n <= later.length,

@@ -242,6 +242,10 @@ export const KNOWN = {
     'does not say that the commit leaves out a change': session(
       ...[edit('pay'), edit('cart'), commit('pay')],
     ),
+    // The command names a file that is in the list already, so nobody is told that it may have changed.
+    'does not say that a file changed after the commit': session(
+      ...[edit('pay'), commit(), sed('pay')],
+    ),
     // It stands on the page as started, and neither in the row of the list nor at its step.
     'says nothing of a check that has no end': session(run('test'), run('types', 'open')),
     'shows a step as done that did not simply end': inCodex(run('test', 'open')),
