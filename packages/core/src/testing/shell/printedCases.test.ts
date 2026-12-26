@@ -16,6 +16,7 @@ import {
   countsOnlyPasses,
   ONE_OF_THEM,
   saidOf,
+  saysCut,
   THIS_OR_A_STEP,
 } from './shellTruth.ts';
 
@@ -174,9 +175,24 @@ describe('what Salidium says about commands whose truth is known', () => {
     expect(below, 'less often: write that down with LOWER=1').toEqual([]);
   });
 
+  it('says that a part is missing where Salidium does, and of what Claude Code cut also that it does not', () => {
+    const textOf = ({ command, output }: PrintedCase) => JSON.stringify([command, output]);
+    const isCut = ({ output }: PrintedCase) =>
+      saysCut(output) ||
+      /<persisted-output>|\.{3} \[\d+ (?:characters|lines) truncated/.test(output);
+    const some = LIST.filter(isCut);
+    expect(some.length).toBeGreaterThan(20);
+    for (const one of some) {
+      const same = LIST.filter((other) => textOf(other) === textOf(one));
+      const told = same.map(({ cut }) => cut ?? false);
+      expect(told, textOf(one).slice(0, 200)).toEqual(saysCut(one.output) ? [true] : [false, true]);
+    }
+    expect(LIST.filter((one) => one.cut && !isCut(one))).toEqual([]);
+  });
+
   it('holds each record once, each with names that are its own', () => {
-    const texts = LIST.map(({ command, output, end, agent, early }) =>
-      JSON.stringify([command, output, end, agent, early]),
+    const texts = LIST.map(({ command, output, end, agent, early, cut }) =>
+      JSON.stringify([command, output, end, agent, early, cut]),
     );
     expect(texts.filter((text, index) => texts.indexOf(text) < index)).toEqual([]);
     // A name that is not in the command would never be found in a row, and one that stands there

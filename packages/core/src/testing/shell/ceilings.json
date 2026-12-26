@@ -48,6 +48,7 @@
   "falseBad, codex: npx tsc --noEmit && test -f missing | check tsc --noEmit: fail | exit 1, tsc --noEmit: pass": 1,
   "falseBad, codex: npx tsc --noEmit > out.log 2>&1 && grep -c passed out.log | check tsc --noEmit: fail | exit 1, tsc --noEmit: pass": 1,
   "falseBad, codex: npx vitest run; cat bad-run.log | check vitest run: fail | exit 0, vitest run: pass": 1,
+  "falseGood, claude code in a helper: npx vitest run; npx jest --verbose; npx tsc --noEmit; echo done | check jest --verbose: pass | exit 0, jest --verbose: fail, tsc --noEmit: pass, vitest run: pass": 1,
   "falseGood, claude code with a list: echo result `echo x >> src/a.ts\nnpx vitest run` | check vitest run: pass | exit 0, vitest run: fail": 1,
   "falseGood, claude code with a list: echo result `echo x >> src/a.ts\nnpx vitest run` | check vitest run: pass | exit 0, vitest run: limit": 1,
   "falseGood, claude code with a list: echo result `echo x >> src/a.ts\nnpx vitest run` | check vitest run: pass | exit 0, vitest run: load": 1,

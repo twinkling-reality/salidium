@@ -2,7 +2,14 @@
  * Commands as agents give them, what they printed and how they ended, and beside each how its checks
  * really went. Whoever judges a command may say less than that, and nothing else.
  */
-import { BROKE_ITSELF, type Early, KEPT, ONE_OF_THEM, THIS_OR_A_STEP } from './shellTruth.ts';
+import {
+  BROKE_ITSELF,
+  type Early,
+  KEPT,
+  ONE_OF_THEM,
+  saysCut,
+  THIS_OR_A_STEP,
+} from './shellTruth.ts';
 
 /**
  * `fail`: also where it may be that the script is not there, but nothing in the record says so.
@@ -25,7 +32,10 @@ export interface PrintedCase {
    */
   end?: number;
   early?: Early;
-  /** Only a part of the output is there, and the record says so. What Salidium once kept did not. */
+  /**
+   * The record says that only a part of the output is there. A failed call has no field for it yet, so
+   * there nobody is told.
+   */
   cut?: true;
   agent: 'claude code' | 'codex';
   /**
@@ -326,14 +336,21 @@ const MANY_LINES = ' ✓ src/b.test.ts > pays a bill 3ms\n'.repeat(1100);
 const MANY_PACKAGES = 'ok  \tshop/p1\t0.3s\n'.repeat(2000);
 const LONG_PASS = npm('test', 'vitest run') + HEAD + MANY_LINES + SUM_PASS + TIMES;
 const LONG_FAIL = npm('test', 'vitest run') + HEAD + MANY_LINES + SUM_FAIL + TIMES;
-/** A record with a part of the output, in the way in which it is kept. */
+/**
+ * A record with a part of the output. It says so where Salidium left the rest out. Where Claude Code
+ * did it does not yet, and what is stored by then never will, so such a one stands here in both ways.
+ */
+const partly = (one: PrintedCase): PrintedCase[] => [
+  ...(saysCut(one.output) ? [] : [one]),
+  { ...one, cut: true },
+];
 const cut = (
   by: keyof typeof KEPT,
   command: string,
   output: string,
   truth: PrintedCase['truth'],
   end = 0,
-): PrintedCase => ({ ...of(command, KEPT[by](output), truth, end), cut: true });
+) => partly(of(command, KEPT[by](output), truth, end));
 
 export type Cases = Readonly<Record<string, readonly PrintedCase[]>>;
 
@@ -834,20 +851,13 @@ export const MADE: Cases = {
     // Claude Code tells the limit beside an end like that of a success.
     { ...none('npm test', npm('test', 'vitest run') + HEAD), early: 'out of time' },
     // What another package printed is not there, and the end is that of `echo`.
-    {
-      ...unknown(
-        'pnpm -r test; echo done',
-        `${IN_API}\n… [41000 chars omitted by Salidium] …\npackages/web test: Done\ndone\n`,
-      ),
-      cut: true,
-    },
-    unknown(
-      'pnpm -r test; echo done',
+    ...[
+      `${IN_API}\n… [41000 chars omitted by Salidium] …\npackages/web test: Done\ndone\n`,
       `<persisted-output>\nOutput too large (52.1KB). Full output saved to: /tmp/tool-results/b2.txt\n\nPreview (first 2KB):\n${IN_API}...\n</persisted-output>`,
-    ),
+    ].flatMap((output) => partly(unknown('pnpm -r test; echo done', output))),
   ],
 
-  // Claude Code keeps the beginning for a helper, and says so.
+  // Claude Code keeps the beginning for a helper, and says so in the text.
   'the record of a helper has the beginning of an output': [
     ...[
       'npm test || echo "TESTS FAILED"',
@@ -855,16 +865,16 @@ export const MADE: Cases = {
       'if npm test; then echo "all good"; else echo "TESTS FAILED"; fi',
       'npm test; echo "exit $?"',
       'npm test && echo "all good" || true',
-    ].map((command) => cut('a helper of claude code', command, LONG_FAIL, 'unknown')),
-    cut('a helper of claude code', 'npm test', LONG_PASS, 'pass'),
-    cut(
+    ].flatMap((command) => cut('a helper of claude code', command, LONG_FAIL, 'unknown')),
+    ...cut('a helper of claude code', 'npm test', LONG_PASS, 'pass'),
+    ...cut(
       'a helper of claude code',
       'npx vitest run; npx tsc --noEmit; echo done',
       `${LONG_PASS}${TYPE_ERROR}done\n`,
       { vitest: 'unknown', tsc: 'unknown' },
     ),
     // The first file failed, and that is seen.
-    cut(
+    ...cut(
       'a helper of claude code',
       'npx vitest run 2>&1 | tee out.txt',
       HEAD + FILES_FAIL + MANY_LINES + SUM_FAIL + TIMES,
@@ -874,9 +884,9 @@ export const MADE: Cases = {
       'go test ./...; true',
       'go test ./... || echo FAILED',
       'go test ./... 2>&1 | tee out.txt',
-    ].map((command) => cut('a helper of claude code', command, MANY_PACKAGES, 'unknown')),
+    ].flatMap((command) => cut('a helper of claude code', command, MANY_PACKAGES, 'unknown')),
     // The first of two crates passed.
-    cut(
+    ...cut(
       'a helper of claude code',
       'cargo test --workspace --no-fail-fast 2>&1 | tee out.txt',
       `running 2 tests\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n${MANY_LINES}`,
@@ -890,34 +900,33 @@ export const MADE: Cases = {
       'npm test || echo "TESTS FAILED"',
       'npm test 2>&1 | tee test.log',
       'npm test; echo "exit $?"',
-    ].map((command) => cut('claude code', command, LONG_FAIL, 'unknown')),
-    cut('claude code', 'npm test', LONG_PASS, 'pass'),
-    cut(
+    ].flatMap((command) => cut('claude code', command, LONG_FAIL, 'unknown')),
+    ...cut('claude code', 'npm test', LONG_PASS, 'pass'),
+    ...cut(
       'claude code',
       'npx vitest run; npx tsc --noEmit; echo done',
       `${VITEST_PASS}${TYPE_ERROR.repeat(500)}done\n`,
       { vitest: 'pass', tsc: 'fail' },
     ),
     // The last lines that are kept are the result of the first of two packages.
-    cut(
+    ...cut(
       'claude code',
       'pnpm -r test 2>&1 | tee test.log',
       `${MANY_LINES.slice(0, 29_700)}\n${SUM_PASS}${TIMES}${LONG_FAIL}`,
       'unknown',
     ),
     // An older Claude Code said how much it left out.
-    {
-      ...unknown(
+    ...partly(
+      unknown(
         'go test ./... 2>&1 | tee out.txt',
         `${MANY_PACKAGES.slice(0, 2000)}\n\n... [212 lines truncated] ...`,
       ),
-      cut: true,
-    },
+    ),
   ],
 
   'the record of a failed call has the two ends of an output': [
-    cut('a failed call of claude code', 'npm test', LONG_FAIL, 'fail', 1),
-    cut(
+    ...cut('a failed call of claude code', 'npm test', LONG_FAIL, 'fail', 1),
+    ...cut(
       'a failed call of claude code',
       'npx eslint .; npx vitest run',
       `${ESLINT_ERROR}${MANY_LINES}${SUM_FAIL}${TIMES}`,
@@ -925,14 +934,14 @@ export const MADE: Cases = {
       1,
     ),
     // The result of the tests stood between the two ends.
-    cut(
+    ...cut(
       'a failed call of claude code',
       'npx vitest run; npx eslint .',
       `${HEAD}${MANY_LINES}${SUM_PASS}${TIMES}${ESLINT_ERROR.repeat(200)}`,
       { vitest: 'unknown', eslint: 'fail' },
       1,
     ),
-    cut(
+    ...cut(
       'a failed call of claude code',
       'npm run lint && npm test',
       LINT_PASS + LONG_FAIL,

@@ -64,13 +64,11 @@ export const KEPT = {
     ),
   codex: (output: string) => bySalidium(output),
 };
+/** Whether the record says that a part is missing. So far it does that only of what Salidium left out. */
+export const saysCut = (output: string) => output.includes(' chars omitted by Salidium] ');
 const kept = (output: string, by: keyof typeof KEPT) => {
   const part = KEPT[by](output);
-  return {
-    output: part,
-    names: [] as string[],
-    ...(part === output ? {} : { cut: true as const }),
-  };
+  return { output: part, names: [] as string[], ...(saysCut(part) ? { cut: true as const } : {}) };
 };
 const keptByClaude = (output: string, exit: number) =>
   kept(output, exit === 0 ? 'claude code' : 'a failed call of claude code');
@@ -92,6 +90,12 @@ const RECORDS = {
   'claude code in a helper': (run: Run, command: string) => ({
     exit: toldByClaude(command, run.exit).exit,
     ...kept(run.output, 'a helper of claude code'),
+  }),
+  /** The same once the record says so. What is stored by then never will, so both are asked. */
+  'claude code in a helper, said to be cut': (run: Run, command: string) => ({
+    exit: toldByClaude(command, run.exit).exit,
+    ...kept(run.output, 'a helper of claude code'),
+    cut: true as const,
   }),
   codex: (run: Run) => ({ exit: run.exit, ...kept(run.output, 'codex') }),
   /** Records of hooks, and of a command that outlived its call. */
@@ -378,7 +382,8 @@ function recordsOf(
       if (!form.startsWith(run.way.split(' ')[0] ?? '')) continue;
       // Without a file in its list the record is the one of the form without a list.
       if (form === 'claude code with a list' && seen.names.length === 0) continue;
-      if (form === 'claude code in a helper' && (seen.exit !== 0 || !seen.cut)) continue;
+      // Only a long output is another one for a helper, and of a failed call it keeps the same.
+      if (form.includes('in a helper') && (seen.exit !== 0 || seen.output === run.output)) continue;
       const key = JSON.stringify(seen);
       const record = alike.get(key) ?? { form, seen, runs: [] as Run[] };
       record.runs.push({ ...run, output: seen.output });
