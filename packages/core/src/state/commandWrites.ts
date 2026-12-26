@@ -1,4 +1,4 @@
-import type { CommandChanges, FileChange, StoredEvent } from '@salidium/protocol';
+import type { CommandChanges, FileChange, FileChangeKind, StoredEvent } from '@salidium/protocol';
 import {
   type CommandWrite,
   commandWrites,
@@ -195,6 +195,13 @@ export function applyCommandWrites(
       });
   }
 
+  const restores = makes.filter(ran).findLast(({ what }) => RESTORES.test(what));
+  if (restores)
+    for (const { file, old } of movedSinceCommit(state, a)) {
+      named.push({ path: old, change: 'update', place: restores.place, did: 'open', again: true });
+      back.set(file, restores.place);
+    }
+
   const isOutput = outputsOf(state, a);
   const maybe: Array<{ what: string; path: string; place: number; goes?: true }> = [];
   const touched: Array<{ file: FileState; verb: string }> = [];
@@ -228,9 +235,13 @@ export function applyCommandWrites(
   for (const write of named) {
     const from = write.movedFrom && knownName(state, write.movedFrom);
     const path = knownName(state, write.path);
-    const isUndecided = undecided.has(from || path) || undecided.has(path);
+    const isUndecided = !write.again && (undecided.has(from || path) || undecided.has(path));
     const isOpen = write.did === 'open';
-    if (isOpen || write.did === 'missing') {
+    if (isOpen && !isEarly(e) && from && movesBack(state, a, e, from, path)) {
+      maybe.push({ what: 'a command', path, place: write.place, goes: true });
+      continue;
+    }
+    if ((isOpen && !write.again) || write.did === 'missing') {
       // A move that may have happened may also have replaced the file that was there.
       const names = [from || path, ...(isOpen ? [path] : [])];
       const told = names.filter((name) => (isOpen && isEarly(e)) || isRecorded(name));
@@ -380,6 +391,8 @@ const MAY_HAVE = 'May have changed';
 
 interface Judged extends CommandWrite {
   did: DidWrite;
+  /** A file of the session had this name before, and it may have it again. */
+  again?: true;
 }
 
 /** A folder that was not there leads the rest of the command to other files than its words say. */
@@ -618,11 +631,79 @@ function mayBringBack(state: RunState, file: FileState, what: string): boolean {
   return MOVES_BACK.test(what) || removed?.input.kind === 'command';
 }
 
+interface Move {
+  from: string;
+  to: string;
+  call: Activity;
+}
+
+/** What the calls before this one moved, the last move first. */
+function movesBefore(state: RunState, a: Activity): Move[] {
+  return state.activityOrder.toReversed().flatMap((id) => {
+    const call = ownEntry(state.activities, id);
+    if (!call || call === a) return [];
+    const byTool = call.result?.kind === 'fileChanges' ? call.result.changes : [];
+    return [...byTool, ...(call.writes?.files ?? [])]
+      .flatMap(({ path, movedFrom }) => (movedFrom ? { from: movedFrom, to: path, call } : []))
+      .toReversed();
+  });
+}
+
+/** The names that a file had before, the last one first, each with the call that took it away. */
+function namesBefore(state: RunState, moves: readonly Move[], path: string) {
+  let now = resolveFolder(state.cwd, path) ?? path;
+  return moves.flatMap(({ from, to, call }) => {
+    if (!isWithinFolder(to, now)) return [];
+    const rest = pathBelow(to, now);
+    now = rest === '' ? from : `${from}/${rest}`;
+    return { name: knownName(state, now), call };
+  });
+}
+
+/**
+ * Takes a move back that a later one may have undone: the file is told under its old name again. It
+ * says whether it did.
+ */
+function movesBack(state: RunState, a: Activity, e: StoredEvent, from: string, to: string) {
+  const file = ownEntry(state.files, from);
+  if (!file?.kinds.includes('move') || ownEntry(state.files, to)) return false;
+  const names = namesBefore(state, movesBefore(state, a), from).map(({ name }) => name);
+  if (!names.includes(to)) return false;
+  renameFile(state, from, to, e.ts);
+  if (names.at(-1) === to) dropKind(file, 'move');
+  return true;
+}
+
+/** Git puts the last commit back over what came after it. */
+const RESTORES = /^git (?:checkout|reset|restore|stash)$/;
+
+/** The files that were moved after the last commit, each with the name that it has there. */
+function movedSinceCommit(state: RunState, a: Activity): Array<{ file: FileState; old: string }> {
+  const { commits } = state.git;
+  const files = Object.values(state.files).filter(
+    ({ kinds, lastCallId }) => kinds.includes('move') && lastCallId !== a.callId,
+  );
+  const moves = files.length > 0 ? movesBefore(state, a) : [];
+  return files.flatMap((file) => {
+    const isCommitted = ({ callId, endedAt = '' }: Activity) =>
+      commits.some((one) => one.callId === callId || one.at > endedAt);
+    const names = namesBefore(state, moves, file.path).filter(({ call }) => !isCommitted(call));
+    const old = names.at(-1)?.name;
+    // Git does not know a file that was made here before a commit has seen it.
+    const isKnown = !file.made || commits.some(({ at }) => at >= file.firstChangedAt);
+    return old && isKnown && !ownEntry(state.files, old) ? [{ file, old }] : [];
+  });
+}
+
+function dropKind(file: FileState, dropped: FileChangeKind): void {
+  const kinds = file.kinds.filter((kind) => kind !== dropped);
+  file.kinds = kinds.length > 0 ? kinds : ['update'];
+}
+
 /** Takes back that a file is gone. */
 function isThere(state: RunState, file: FileState): void {
   delete file.gone;
-  const kinds = file.kinds.filter((kind) => kind !== 'delete');
-  file.kinds = kinds.length > 0 ? kinds : ['update'];
+  dropKind(file, 'delete');
   judgeTurnsAgain(state);
   if (!file.made) return;
   // A file that was made here and went was not counted.

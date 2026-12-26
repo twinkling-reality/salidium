@@ -662,6 +662,59 @@ describe('a file of the session that a command moves or removes', () => {
     },
   );
 
+  it('may be there again under the name that it had', () => {
+    const told = (...steps: Step[]) =>
+      view(PAY, ...steps)
+        .changes.files.map(({ path, inferred, mayHaveChanged = 'sure' }) => {
+          const says = inferred ? 'perhaps' : mayHaveChanged.replace(/^.* may have /, '');
+          return `${path.slice(ROOT.length + 1)} ${says}`;
+        })
+        .sort();
+    const moved = { run: MOVE };
+    const BOTH = ['src/pay/total.ts perhaps', 'src/sum.ts moved or removed sum.ts.'];
+    const back = 'mv src/sum.ts src/pay/total.ts';
+    const maybe = { run: `${back} 2>/dev/null; ls` };
+    const OLD = ['src/pay/total.ts moved or removed total.ts.'];
+    expect(told(moved, maybe)).toEqual(OLD);
+    expect(told(moved, { ...maybe, hook: true, completedWith: 0 })).toEqual(OLD);
+    const folder = { run: 'mv src/pay src/bill' };
+    expect(told(folder, { run: 'mv src/bill src/pay 2>/dev/null; ls' })).toEqual(OLD);
+    expect(told(moved, { run: back })).toEqual(['src/pay/total.ts sure']);
+    for (const run of ['git restore .', 'git checkout .', 'git reset --hard; ls', 'git stash']) {
+      expect(told(moved, { run })).toEqual(BOTH);
+      expect(told(moved, { run }, { run })).toEqual(BOTH);
+      expect(told(moved, { run, hook: true, completedWith: 0 })).toEqual(BOTH);
+      expect(told(folder, { run })).toEqual([
+        'src/bill/total.ts moved or removed total.ts.',
+        'src/pay/total.ts perhaps',
+      ]);
+      // Then the last commit has it under its new name.
+      expect(told({ run: `git ${MOVE} && git commit -qm x` }, { run })).toEqual([
+        'src/sum.ts sure',
+      ]);
+      expect(told(moved, { run: 'git add -A && git commit -qm x' }, { run })).toEqual([
+        'src/sum.ts sure',
+      ]);
+    }
+    const all = { run: 'mv src/sum.ts src/all.ts' };
+    expect(told(moved, all, { run: 'git restore .' })).toEqual([
+      'src/all.ts moved or removed all.ts.',
+      'src/pay/total.ts perhaps',
+    ]);
+    expect(told(moved, { run: 'git restore .' }, { run: 'rm src/sum.ts' })).toEqual([
+      'src/pay/total.ts perhaps',
+      'src/sum.ts sure',
+    ]);
+    for (const run of ['npm run build', 'git pull', 'git restore src/b.ts', 'git status'])
+      expect(told(moved, { run }).filter((file) => !file.startsWith('src/b.ts'))).toEqual([
+        'src/sum.ts sure',
+      ]);
+    // Git knows nothing of a file that was made here, before a commit has seen it.
+    expect(
+      paths(view({ makes: 'a.mjs' }, { run: 'mv a.mjs b.mjs' }, { run: 'git restore .' })),
+    ).toEqual(['b.mjs']);
+  });
+
   it('stays gone for a build when the edit tool removed it, and not for Git', () => {
     const kinds = (run: string) =>
       view(PAY, { removes: TOTAL }, { run }).changes.files.map((file) => file.kinds);

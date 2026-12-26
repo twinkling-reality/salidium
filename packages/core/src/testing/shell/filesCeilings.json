@@ -7,11 +7,8 @@
   "one command, written as it seldom is: wrong about src/legacy/old.ts after mv src/legacy/ src/archive/ && ls src": 2,
   "one command, written as it seldom is: wrong about src/legacy/older.ts after mv src/legacy/ src/archive/ && ls src": 2,
   "several steps of every day: says nothing of a file that went": 26,
-  "several steps of every day: wrong about src/tax.ts after mv src/tax.ts src/vat.ts, then mv src/vat.ts src/tax.ts 2>/dev/null; ls src": 2,
   "several steps, and the file may be there again: may have changed files, and none went": 18,
   "several steps, and the file may be there again: says nothing of a file that went": 8,
-  "several steps, and the file may be there again: wrong about src/tax.ts after mv src/tax.ts src/vat.ts, then git checkout ., then rm src/vat.ts": 2,
-  "several steps, and the file may be there again: wrong about src/tax.ts after mv src/tax.ts src/vat.ts, then git restore .": 2,
   "something asks, refuses or complains, or it is another branch: may have changed files, and none went": 2,
   "something asks, refuses or complains, or it is another branch: says nothing of a file that went": 10,
   "the command writes something else, or the same file again: says nothing of a file that went": 4
