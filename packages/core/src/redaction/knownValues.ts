@@ -59,13 +59,18 @@ function standsAlone(text: string, from: number, to: number): boolean {
 }
 
 /**
+ * A word with a short number, or a number, also one behind a `v`. Each fits in one way only: with two
+ * ways to read `v1`, a list of such parts that ends in something else takes twice as long for each.
+ */
+const PART_OF_NAME = String.raw`(?:[a-z]+\d{0,3}|v\d{4,}|\d+)`;
+/**
  * What a setting that is no secret by its name can hold: `node20-alpine3`, a version, a host with
  * its port, a file, a mail address, a branch such as `feature/V2`, a list, words with blanks, and a
  * setting of its own.
  */
 const NAMES_THING = new RegExp(
   [
-    String.raw`^(?:[a-z]+\d{0,3}|v?\d+)(?:[-_.:@+](?:[a-z]+\d{0,3}|v?\d+))*$`,
+    `^${PART_OF_NAME}(?:[-_.:@+]${PART_OF_NAME})*$`,
     String.raw`^[\w.-]+\.(?:[a-z]{2,10}|[a-z]\d{1,2})(?::\d+)?$`,
     '@.*[.]',
     '(?:^|/)@?[a-z][a-z.-]*(?:/|$)',

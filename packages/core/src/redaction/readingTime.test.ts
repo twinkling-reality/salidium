@@ -1,6 +1,7 @@
 import type { CanonicalEvent } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
 import { plannedChecks } from '../verification/classifyCommand.ts';
+import { KnownValues } from './knownValues.ts';
 import { privateKeys } from './privateKeys.ts';
 import { redactEvent } from './redactEvent.ts';
 import { createRedactor } from './redactText.ts';
@@ -153,6 +154,22 @@ describe('the time a rule takes grows with the text and not with its square', ()
     },
     60_000,
   );
+});
+
+// A pattern that can read one part in two ways takes twice as long for each part more, as soon as the
+// end does not fit. So these are short: with some ten parts more such a one would never be through.
+describe('a text of many parts that ends in something else takes no longer for each part', () => {
+  const learn = (text: string) => new KnownValues().learnFrom(text);
+  it.each([
+    ['a list of versions in a setting', 11, (n: number) => learn(`HOSTS=${'v1.'.repeat(n)}X`)],
+  ])('%s', (_name, parts, read) => {
+    const grown = growth(
+      8,
+      () => read(parts),
+      () => read(2 * parts),
+    );
+    expect(grown).toBeLessThan(8);
+  });
 });
 
 // Each addition is read for each call, up to the steps that one command may take.
