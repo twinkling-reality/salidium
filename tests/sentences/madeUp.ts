@@ -24,6 +24,7 @@ import {
   print,
   push,
   remove,
+  removeWhen,
   restore,
   run,
   type Session,
@@ -278,6 +279,14 @@ export function madeUp(seed: number): Session {
   if (chance(0.05)) {
     if (chance(0.6)) grow(make('fresh'));
     grow(together(remove(chance(0.6) ? 'fresh' : code()), chance(0.6) ? stash() : restore(code())));
+  }
+  // Nobody knows whether the file is there after this, but a list says it of a new one. In a longer
+  // session it would hide what that shows.
+  if (made.steps.length < 3 && chance(0.7)) {
+    const file = pick<FileName>(['pay', 'cart', 'rate', 'ship', made.lists ? 'pay' : 'fresh']);
+    if (chance(0.6)) grow(file === 'fresh' ? make(file) : sed(file));
+    grow(removeWhen(chance(0.6) ? 'there' : 'not there', file));
+    if (chance(0.3)) grow(chance(0.5) ? stash() : script());
   }
   return made;
 }

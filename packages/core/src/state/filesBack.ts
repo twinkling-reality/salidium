@@ -262,10 +262,11 @@ function hasHad(
   if (!file.made) return true;
   const since = file.firstChangedAt;
   const its = history.git.filter(
-    ({ within, by: call, ...step }) =>
-      (call.endedAt ?? since) >= since &&
-      isBefore(step, went) &&
-      (!within || within.some((folder) => isWithinFolder(folder, went.name))),
+    (one) =>
+      (one.does === 'stages' || one.does === 'commits') &&
+      (one.by.endedAt ?? since) >= since &&
+      isBefore(one, went) &&
+      (!one.within || one.within.some((folder) => isWithinFolder(folder, went.name))),
   );
   // A commit holds a new file only when it was staged by itself. `git commit -a` leaves it out.
   const staged = its.find(({ does, known }) => does === 'stages' && !known);
@@ -573,6 +574,31 @@ function withoutStashes(
 export const AGAIN = 'a later command';
 export const ELSEWHERE = 'a later step of Git';
 
+/**
+ * What is noted of a file that may have gone since its last change. A note of `AGAIN` says more: that
+ * change removed it, and a later step may have brought it back.
+ */
+export function fateOf(
+  { unreadChanges = [] }: RunState,
+  { path, lastChangeSeq }: FileState,
+): UnreadChange | undefined {
+  const notes = unreadChanges.filter(
+    (one) => one.goes && one.path === path && one.seq >= lastChangeSeq,
+  );
+  return notes.find(({ what }) => what === AGAIN) ?? notes.at(-1);
+}
+
+/** What is noted when nobody knows into which folder one was moved. Its files are told as gone. */
+export const MOVED_FOLDER = 'a command that moved a folder';
+export const wentWithFolder = (
+  { unreadChanges = [] }: RunState,
+  { lastCallId, lastChangePlace }: FileState,
+): UnreadChange | undefined =>
+  unreadChanges.find(
+    ({ what, callId, place }) =>
+      what === MOVED_FOLDER && callId === lastCallId && place === lastChangePlace,
+  );
+
 /** Takes back that steps of a call may have brought files back, but for those that still may have. */
 export const goneAgain = (
   state: RunState,
@@ -688,35 +714,41 @@ export function shownAsGone(
   if (own.length === 0) return undefined;
   const lines = printed.split('\n');
   const there = lines.flatMap((line) => UNKNOWN.exec(line)?.[1]?.replace(/\/$/, '') ?? []);
-  const gone = new Map<string, Shows>();
-  for (const line of lines)
+  const gone = new Map<string, Shows[]>();
+  const times = new Map<string, number>();
+  for (const line of lines) times.set(line, (times.get(line) ?? 0) + 1);
+  for (const [line, n] of times) {
+    // Each time that it stands there another step printed it, and the first ones that can are enough.
+    const by = new Map<string, Shows[]>();
     for (const one of own) {
       // Git writes a name with other signs in quotes.
       const name = PRINTS[one.how].exec(line)?.[1]?.replace(/^"([^"\\]*)"$/, '$1');
       if (!name || there.some((known) => isWithinFolder(known, name))) continue;
       const path = resolveFolder(one.fromHere ? one.folder : root, name);
-      if (path && !gone.has(path)) gone.set(path, one);
+      if (path) by.set(path, [...(by.get(path) ?? []), one]);
     }
+    for (const [path, steps] of by)
+      gone.set(path, [...(gone.get(path) ?? []), ...steps.slice(0, n)]);
+  }
   if (gone.size === 0) return undefined;
   const { order, git } = historyOf(state, a);
   const pointOf = (callId: string, place: number) => ({ call: order.get(callId) ?? 0, place });
-  return (name, callId, place) => {
-    const by = gone.get(name);
-    if (!by) return false;
-    const [then, at] = [pointOf(callId, place), pointOf(a.callId, by.place)];
-    if (isBefore(at, then)) return false;
-    // A commit holds what was staged for it, and the file can have come back after that.
-    return (
-      by.how !== 'kept' ||
-      git.some(
-        ({ does, within, ...step }) =>
-          does === 'stages' &&
-          isBefore(then, step) &&
-          !isBefore(at, step) &&
-          (!within || within.some((folder) => isWithinFolder(folder, name))),
-      )
-    );
-  };
+  return (name, callId, place) =>
+    (gone.get(name) ?? []).some((by) => {
+      const [then, at] = [pointOf(callId, place), pointOf(a.callId, by.place)];
+      if (isBefore(at, then)) return false;
+      // A commit holds what was staged for it, and the file can have come back after that.
+      return (
+        by.how !== 'kept' ||
+        git.some(
+          ({ does, within, ...step }) =>
+            does === 'stages' &&
+            isBefore(then, step) &&
+            !isBefore(at, step) &&
+            (!within || within.some((folder) => isWithinFolder(folder, name))),
+        )
+      );
+    });
 }
 
 /** Takes back what steps before this one may have brought back, and Git showed as gone. */

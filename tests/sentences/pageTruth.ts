@@ -67,6 +67,16 @@ interface Moved {
   after: Moment;
 }
 
+/**
+ * What nobody knows of a file that the step `by` removed. `mayGo`: whether it did. `since`: the steps
+ * that may have made the file again.
+ */
+interface Doubt {
+  by: number;
+  mayGo: boolean;
+  since: number[];
+}
+
 /** A check that began. */
 export interface Ran {
   step: number;
@@ -418,6 +428,31 @@ export class PageTruth {
     // The agent may have taken it back itself before, and Git had nothing left to do.
     const isThere = now === is(last) && now !== was(first);
     return isThere ? [] : steps.slice(steps.indexOf(last) + 1).filter(takes);
+  }
+
+  /**
+   * What no record tells of a file that a command removed after its last change: whether it did, when
+   * that was on a condition, and whether a script has written the file since. Git brings it back when
+   * it does, and else it lists the file as deleted.
+   */
+  doubtOf(path: string, isIn: (one: Moved) => boolean = () => true): Doubt | undefined {
+    const steps = this.line.filter(isIn);
+    const at = steps.findLastIndex(
+      ({ part }) =>
+        WRITES.has(part.do) &&
+        part.do !== 'restore' &&
+        'file' in part &&
+        !!part.file &&
+        FILES[part.file] === path,
+    );
+    const [by, ...later] = at < 0 ? [] : steps.slice(at);
+    if (by?.part.do !== 'remove') return undefined;
+    const isBack = (one: Moved) =>
+      !this.before(this.line.indexOf(one)).files.has(path) && one.after.files.has(path);
+    const since = later.filter((one) => one.part.do === 'script' || isBack(one));
+    const mayGo = !!by.part.when && !later.some(isBack);
+    if (!mayGo && since.length === 0) return undefined;
+    return { by: by.step, mayGo, since: since.map(({ step }) => step) };
   }
 
   /** What a record shows of a result. Each of them is right, and the first says the most. */

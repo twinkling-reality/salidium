@@ -557,7 +557,8 @@ const SHOWS: Readonly<Record<string, Shows['how']>> = {
   commit: 'kept',
   ...{ merge: 'merged', pull: 'merged', 'cherry-pick': 'merged', revert: 'merged' },
   ...{ checkout: 'switched', switch: 'switched', reset: 'switched' },
-  status: 'now',
+  // Behind what it takes out of a stash Git prints the status.
+  ...{ status: 'now', stash: 'now' },
 };
 
 /** A word that can write, or a redirection to a file. Most commands of an agent only look. */

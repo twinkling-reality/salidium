@@ -41,11 +41,13 @@ import {
   dropKind,
   dropOldNames,
   ELSEWHERE,
+  fateOf,
   goneAgain,
   inFull,
   isFolder,
   isMadeBehind,
   isThere,
+  MOVED_FOLDER,
   namesBefore,
   readAgain,
   readOnceMore,
@@ -239,7 +241,7 @@ export function applyCommandWrites(
     });
   const mayGo = (path: string) => maybe.some((one) => one.goes && one.path === path);
   /** Whether this file may have gone, by this command or since its last change. */
-  const isDoubted = (file: FileState) => mayGo(file.path) || mayHaveGone(state, file);
+  const isDoubted = (file: FileState) => mayGo(file.path) || fateOf(state, file) !== undefined;
   /** Whether a step behind this place has moved it when the record before this one was told. */
   const movesLater = (name: string, at: number) =>
     openWrites?.some(
@@ -481,10 +483,6 @@ interface Judged extends CommandWrite {
   again?: true;
 }
 
-const mayHaveGone = (state: RunState, { path, lastChangeSeq }: FileState) =>
-  state.unreadChanges?.some((one) => one.goes && one.path === path && one.seq >= lastChangeSeq) ===
-  true;
-
 /** So that the next record of the command, which tells the same, does not take it for proven. */
 const inDoubt = (write: Judged): Judged => ({ ...write, did: 'open', doubtful: true });
 
@@ -563,7 +561,7 @@ function eachFile(
   const goes = write.movedFrom ?? write.path;
   const isPattern = write.pattern && !ownEntry(state.files, knownName(state, goes));
   if (!isPattern && !mayBeFolder(write)) return { files: [write], unread: [] };
-  const what = isPattern ? `a command on ${write.named ?? goes}` : 'a command that moved a folder';
+  const what = isPattern ? `a command on ${write.named ?? goes}` : MOVED_FOLDER;
   return { files: inside, unread: [{ what, place: write.place }] };
 }
 
@@ -701,7 +699,8 @@ function insideOfFolder(
       // What was made here and went is not told, and this may lie in the other folder.
       const mayBeOut = before.some((one) => takesFrom(one) === old && one.did === 'open');
       const isOpen =
-        did === 'yes' && (isTaken || file?.made || mayBeOut || (file && mayHaveGone(state, file)));
+        did === 'yes' &&
+        (isTaken || file?.made || mayBeOut || (file && fateOf(state, file) !== undefined));
       const went = wentFrom(old);
       moved.set(name, isOpen || write.doubtful ? inDoubt(went) : went);
     }

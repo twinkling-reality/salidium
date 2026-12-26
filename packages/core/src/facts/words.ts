@@ -954,12 +954,17 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     },
     after({ changed }: After, since = 'after this run') {
       const left = changed.filter((one) => !one.gone);
-      const back = left.filter((one) => one.back).length;
-      const lost = left.filter((one) => one.lost).length;
-      const all = back === left.length ? ' and' : `, ${num(back)} of them`;
-      const what = undone(lost ? (lost === back ? 'all' : 'some') : undefined);
+      const mayGo = left.filter((one) => one.mayGo).length;
+      const back = left.filter((one) => one.back).length - mayGo;
+      const lost = left.filter((one) => one.lost).length - mayGo;
+      const [first, ...more] = [
+        { n: back, what: undone(lost ? (lost === back ? 'all' : 'some') : undefined) },
+        { n: mayGo, what: 'deleted' },
+      ].filter(({ n }) => n > 0);
+      const all = first?.n === left.length ? ' and' : `, ${num(first?.n ?? 0)} of them`;
+      const rest = more.map(({ n, what }) => `, ${num(n)} possibly ${what}`).join('');
       return left.length
-        ? s(`Changed ${since}${back ? `${all} possibly ${what}` : ''}`)
+        ? s(`Changed ${since}${first ? `${all} possibly ${first.what}${rest}` : ''}`)
         : undefined;
     },
     gone: ({ changed }: After, since = 'after this run') =>
@@ -1043,7 +1048,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     line: (which: 'before' | 'now') => s(which),
     /** Over quoted lines: where the first of them stands in the file. */
     atLine: ({ newStart }: Hunk) => s(`line ${newStart}`),
-    files({ files, made, gone, back = 0, lost = 0, perhaps }: FileSum) {
+    files({ files, made, gone, back = 0, lost = 0, mayGo = 0, perhaps }: FileSum) {
       if (!files) return perhaps ? s(`possibly ${many(perhaps, 'file')}`) : undefined;
       const of = (n: number, word: string) => n && (files === 1 ? word : `${num(n)} ${word}`);
       return s(
@@ -1053,6 +1058,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
           of(gone, 'deleted'),
           of(back - lost, 'possibly put back'),
           of(lost, 'possibly removed'),
+          of(mayGo, 'possibly deleted'),
           perhaps && `possibly ${num(perhaps)} more`,
         ]
           .filter(Boolean)
@@ -1061,10 +1067,10 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     },
     /** Beside the name of one changed file, before its lines. */
     newOrGone(file: ChangedFile) {
-      const { made, gone, back, lost } = file;
+      const { made, gone, back, lost, mayGo } = file;
       const is = [
         gone ? 'deleted' : made && 'new',
-        back && `possibly ${undone(lost && 'all')}`,
+        back && `possibly ${mayGo ? 'deleted' : undone(lost && 'all')}`,
         isAddedUp(file) && many(file.changes, 'change'),
       ];
       return is.some(Boolean) ? s(is.filter(Boolean).join(', ')) : undefined;
@@ -1072,8 +1078,10 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     /** Under the number of the changed files. */
     folder: ({ folder }: Files) => folder && s(`${inFolder(folder).replace(/^i/, 'I')}.`),
     /** With the way to that command. */
-    putBack: ({ back, lost }: ChangedFile) =>
-      back ? s(`Possibly ${undone(lost && 'all')} by a later command.`) : undefined,
+    putBack: ({ back, lost, mayGo }: ChangedFile) =>
+      back
+        ? s(`Possibly ${mayGo ? 'moved or deleted' : undone(lost && 'all')} by a later command.`)
+        : undefined,
     movedFrom: ({ from }: ChangedFile) => (from ? s(`Moved from ${from}`) : undefined),
     noFiles: ({ files: { sum, outside }, way }: SessionPage) =>
       way.steps && !sum.files && !sum.perhaps

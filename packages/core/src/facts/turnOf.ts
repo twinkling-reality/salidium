@@ -271,9 +271,10 @@ function changedIn(state: RunState, request: Request, work: Work): FileSum {
     const by = later.get(file.path);
     const call = state.activities[by?.step ?? ''];
     const back = call && own.has(call.turnId ?? NO_TURN) ? by : undefined;
+    const wasGone = file.gone === true || by?.gone === true;
     if (turnsOf(file).every((id) => own.has(id))) {
       const changes = timesChanged(allOf(file), file.changeCount);
-      return { ...file, ...linesOf(file), back, changes };
+      return { ...file, ...linesOf(file), gone: wasGone, back, changes };
     }
     const mine = allOf(file).filter(({ turnId }) => own.has(turnId ?? NO_TURN));
     const list = mine.map(({ change }) => change);
@@ -286,9 +287,7 @@ function changedIn(state: RunState, request: Request, work: Work): FileSum {
       made,
       back,
       changes: timesChanged(mine),
-      gone:
-        list.at(-1)?.change === 'delete' ||
-        (file.gone === true && lastOf(file).some((id) => own.has(id))),
+      gone: list.at(-1)?.change === 'delete' || (wasGone && lastOf(file).some((id) => own.has(id))),
       ...(made && !isFloor
         ? { added: Math.max(0, added - removed), removed: 0 }
         : { added, removed }),

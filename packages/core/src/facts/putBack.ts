@@ -156,10 +156,16 @@ const isFromLast = ({ does, names, from, fresh }: Does, by: Does): boolean =>
   fresh !== 'only' &&
   (does === 'aside' || (from ? LAST.test(from) : !names || by.keepsStaged === true));
 
-/** `lost`: the file was new, so when it was put back as it was before, it is gone. */
+/**
+ * The step of a command that may have put a file back. `lost`: the file was new, so when it was put
+ * back as it was before, it is gone. `gone`: a command removed it before that step. `mayGo`: it is
+ * `lost` though it was there before, because the step may have moved or removed it.
+ */
 export interface PutBack {
   step: string;
   lost?: true;
+  gone?: true;
+  mayGo?: true;
 }
 
 /**

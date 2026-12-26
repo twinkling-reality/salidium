@@ -420,6 +420,10 @@ const NOT_TAKEN = 'says that a file may have been put back, and nothing did that
 /** A file of which a page says that a later command may have put it back, or removed it. */
 export function isPutBack({ truth }: Seen, below: string, isRemoved: boolean): Verdict {
   const path = wholePath(below);
+  const doubt = truth.doubtOf(path);
+  // Only what is new here is gone when it is as before.
+  if (doubt && (isRemoved ? !truth.begin.files.has(path) : doubt.since.length > 0))
+    return undefined;
   const by = truth.takenBy(path).at(-1);
   if (!by) return needlessUnless(false, NOT_TAKEN);
   // As that command left it. What wrote it again later stands in no record, or it would count.
@@ -429,20 +433,30 @@ export function isPutBack({ truth }: Seen, below: string, isRemoved: boolean): V
     : falseGoodUnless(isThere, 'says that a file may have been put back, and it is gone');
 }
 
+/** A file of which a page says that a later command may have deleted it. */
+export const mayBeGone = ({ truth }: Seen, below: string): Verdict =>
+  needlessUnless(
+    truth.doubtOf(wholePath(below))?.mayGo === true,
+    'says that a file may have been deleted, and no command did that on a condition',
+  );
+
 /** A file as a page names it: gone, one with words and no code, or one that Git may have put back. */
-type Named = Pick<ChangedFile, 'path' | 'kind' | 'gone' | 'lost'> & { back?: string | true };
+type Named = Pick<ChangedFile, 'path' | 'kind' | 'gone' | 'lost' | 'mayGo'> & {
+  back?: string | true;
+};
 const isDocument = (path: string) => path === FILES.readme || path === FILES.guide;
 
 /** A file that is called changed or deleted after a run. */
 function cameAfter(seen: Seen, ran: Ran, one: Named): Verdict {
   const { truth } = seen;
-  const { path: below, kind, gone, back: isBack, lost } = one;
+  const { path: below, kind, gone, back: isBack, lost, mayGo } = one;
   const path = wholePath(below);
   const [was, now] = [truth.before(ran.place), truth.end].map(({ files }) => files.get(path));
   const back = backBy(truth, path, ran.place);
   if (gone && !isBack) return falseBadUnless(now === undefined, thereAgain(truth, path));
   if (!truth.lastChange(path, ran.place))
     return falseBadUnless(false, 'says that a file changed after a run, and it changed before');
+  if (mayGo) return mayBeGone(seen, path);
   if (isBack) return isPutBack(seen, path, !!lost);
   if (now === undefined) return wrongUnless(false, `calls a file changed that is gone: ${back}`);
   if (now === was)
@@ -555,10 +569,13 @@ function namedInRow({ truth }: Seen, [names = '', done, ...said]: Said) {
     const name = one.replace('the document ', '');
     const path = PATHS.find((path) => basename(path) === name) ?? name;
     const isGone = done === 'deleted' || (done !== 'changed' && !truth.end.files.has(path));
-    const by = truth.takenBy(path).at(-1);
-    const isAway = by?.after.files.has(path) === false;
+    const [by, doubt] = [truth.takenBy(path).at(-1), truth.doubtOf(path)];
+    const isAway = doubt
+      ? doubt.mayGo || !truth.begin.files.has(path)
+      : by?.after.files.has(path) === false;
     const isBoth = how === 'put back or removed';
-    const isBack = !!how && (!isSome || (!!by && (isBoth || isAway === (how === 'removed'))));
+    const isBack =
+      !!how && (!isSome || (!!(by || doubt) && (isBoth || isAway === (how === 'removed'))));
     const isLost = isBack && (isBoth ? isAway : how === 'removed');
     const kind = name === one ? 'code' : 'text';
     return {
@@ -566,6 +583,8 @@ function namedInRow({ truth }: Seen, [names = '', done, ...said]: Said) {
       ...(isGone ? { gone: true } : {}),
       ...(isBack ? { back: true } : {}),
       ...(isLost ? { lost: true } : {}),
+      // It was there before, and yet it may be gone.
+      ...(isLost && doubt?.mayGo && truth.begin.files.has(path) ? { mayGo: true } : {}),
     } as Named;
   });
   const isNone = isSome && !more && !named.some(({ back }) => back);
@@ -719,13 +738,18 @@ function rangeOf({ truth, page }: Seen, sum: FileSum) {
     return !!last && !last.after.files.has(path) && is.has(path);
   };
   const taken = written.filter((path) => truth.takenBy(path, isIn).length > 0);
-  const own = { written, known, named, inCommands, made, gone, goneInRecord, taken };
+  /** Those of which nobody knows whether they are there. */
+  const doubted = PATHS.flatMap((path) => {
+    const doubt = truth.doubtOf(path, isIn);
+    return doubt ? [{ ...doubt, isNew: !truth.begin.files.has(path) }] : [];
+  });
+  const own = { written, known, named, inCommands, made, gone, goneInRecord, taken, doubted };
   return { ...own, isAll, isIn, hasTheirs, isAsBefore, isOver, was, is };
 }
 
 /**
- * The numbers of a sum: all files, of them the new and the deleted ones and those that a later
- * command may have put back or removed, and possibly more.
+ * The numbers of a sum: all files, of them the new and the deleted ones, those that a later command
+ * may have put back or removed, and those that it may have deleted, and possibly more.
  */
 interface Counted {
   n: number;
@@ -733,6 +757,7 @@ interface Counted {
   gone: number;
   back: number;
   lost: number;
+  mayGo: number;
   more: number;
 }
 /** Something beside the number of all files says that there may be more. */
@@ -740,11 +765,15 @@ const mayBeMore = ({ page: { files }, say }: Pick<Seen, 'page' | 'say'>) =>
   !!say.maybe(files) || /possibly \S+ (?:more|files?)$/.test(say.files(files.sum) ?? '');
 /** How many files changed. */
 export function countOf(seen: Seen, counted: Counted, sum: FileSum): Verdict[] {
-  const { n, made, gone, back: putBack, lost, more } = counted;
+  const { n, made, gone, back: putBack, lost, mayGo, more } = counted;
   const range = rangeOf(seen, sum);
   const { isAll, written, named, hasTheirs, isAsBefore, is } = range;
   const back = range.gone.filter((path) => is.has(path));
   const removed = range.taken.filter((path) => !is.has(path)).length;
+  const { doubted, taken } = range;
+  const again = doubted.filter(({ isNew, since }) => !isNew && since.length > 0);
+  const canBeBack = taken.length - removed + again.length;
+  const canBeLost = removed + doubted.filter(({ isNew }) => isNew).length;
   const isHinted = more > 0 || (sum === seen.page.files.sum && mayBeMore(seen));
   const [left, leftNamed] = [written, named].map(
     (paths) => paths.filter((path) => !isAsBefore(path)).length,
@@ -775,8 +804,12 @@ export function countOf(seen: Seen, counted: Counted, sum: FileSum): Verdict[] {
       thereAgain(seen.truth, back.find((path) => isCalled(seen, path) === 'gone') ?? back[0] ?? ''),
     ),
     needlessUnless(
-      putBack <= range.taken.length - removed && lost <= removed,
+      putBack <= canBeBack && lost <= canBeLost,
       'counts more files that may have been put back or removed than were',
+    ),
+    needlessUnless(
+      mayGo <= doubted.filter((one) => one.mayGo).length,
+      'counts more files that may have been deleted than a command deleted on a condition',
     ),
     falseGoodUnless(
       gone >= range.goneInRecord.length || n < leftNamed,

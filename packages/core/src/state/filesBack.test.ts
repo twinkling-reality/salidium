@@ -284,20 +284,18 @@ it('is not asked about any more when another file took its name', () => {
 });
 
 describe('the check that a file that may be there again had', () => {
-  const doubtOf = (run: string, went = REMOVE) => {
-    const state = stateOf([PAY, went, [run, PASS]], 'once');
-    const { files } = projectSession(state, Date.parse(state.lastEventAt ?? '') + 1000).changes;
-    return files.find(({ inferred }) => !inferred)?.mayHaveChanged;
+  const isDoubted = (run: string, went = REMOVE) => {
+    const { unreadChanges = [], verifications } = stateOf([PAY, went, [run, PASS]], 'once');
+    const [note, check] = [unreadChanges.findLast(({ goes }) => goes), verifications.at(-1)];
+    return (note?.place ?? -1) > (check?.place ?? 0);
   };
 
   it('is from before the last step that may have done it', () => {
-    expect(doubtOf('npm run codegen; npm test')).toBe(
-      'A command may have moved or removed total.ts.',
-    );
+    expect(isDoubted('npm run codegen; npm test')).toBe(false);
     const abort = 'git merge --abort';
     for (const run of [`npm test; ${abort}`, `npm run codegen; npm test; ${abort}`])
-      expect(doubtOf(run)).toMatch(/after this check/);
-    expect(doubtOf(`git checkout .; npm test; ${abort}`, MOVE)).toMatch(/after this check/);
+      expect(isDoubted(run)).toBe(true);
+    expect(isDoubted(`git checkout .; npm test; ${abort}`, MOVE)).toBe(true);
   });
 });
 
@@ -922,8 +920,14 @@ describe('a file that a command removed, by its own record', () => {
       DROP,
       ['git status --short', ` D ${TOTAL}\n M src/b.ts`],
       ['git add -A && git status -s', `D  ${TOTAL}`],
+      [
+        'git checkout HEAD~1 && npm test; git checkout main',
+        `HEAD is now at 1a2b3c4 Say it\nD\t${TOTAL}\n${PASS}Switched to branch 'main'\nD\t${TOTAL}\n`,
+      ],
       ['git status', `Changes not staged for commit:\n\tdeleted:    ${TOTAL}\n`],
       [SWITCH, `D\t${TOTAL}\nSwitched to branch 'main'`],
+      // Git prints the status behind what it takes out of a stash.
+      ['git stash && npm test; git stash pop', `${PASS}\nOn branch main\n\tdeleted:    ${TOTAL}\n`],
     ] satisfies Step[])
       inEachWay([...steps, proof], [`${TOTAL} gone`]);
     for (const other of [
@@ -931,6 +935,8 @@ describe('a file that a command removed, by its own record', () => {
       ['cat notes.txt', DROPPED],
       ['git show --summary', DROPPED],
       ['git status --short; npm run codegen', ` D ${TOTAL}`],
+      // Only one of the two shows it.
+      ['git checkout HEAD~1 && npm test; git checkout main', `D\t${TOTAL}\n${PASS}`],
     ] satisfies Step[])
       inEachWay([...steps, other], [`${TOTAL} open`]);
   });

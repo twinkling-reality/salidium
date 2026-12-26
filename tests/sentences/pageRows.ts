@@ -41,6 +41,7 @@ import {
   lateInRow,
   linesOf,
   listedIn,
+  mayBeGone,
   missingIn,
   moreIn,
   NO_FOLDER,
@@ -702,7 +703,7 @@ const WRITTEN = 'is about the explanation that a model wrote';
 const NOT_LOCATED = 'stands there when the daemon found the files in another working tree';
 
 const PUT_BACK = '<put back or removed|put back|removed>';
-const BACK_TOO = `[{ and|, @N of them} possibly ${PUT_BACK}]`;
+const BACK_TOO = `[{ and|, @N of them} possibly <put back or removed|put back|removed|deleted>][, @N possibly deleted]`;
 const IN_ROW = `@X <changed or deleted|changed|deleted> after ${LAST_RUN}[<, and some of them| and> may have been ${PUT_BACK}]`;
 
 export const ROWS: Rows = {
@@ -995,17 +996,28 @@ export const ROWS: Rows = {
       `Changed ${SINCE}${BACK_TOO}`,
       (seen, said, after, since) => {
         const files = after.changed.filter((one) => !one.gone);
-        const back = files.filter((one) => one.back);
+        const back = files.filter((one) => one.back && !one.mayGo);
+        const mayGo = files.filter((one) => one.mayGo).length;
         const lost = back.filter((one) => one.lost).length;
-        const [n, how] = said.slice(3);
+        const [n, how, more] = said.slice(3);
         // What is not said of them does not excuse that they are called changed.
-        const named = how ? files : files.map(({ back: _, ...one }) => one);
-        const kind = lost ? (lost === back.length ? 'removed' : 'put back or removed') : 'put back';
+        const named = how ? files : files.map(({ back: _, mayGo: __, ...one }) => one);
+        const kind = !back.length
+          ? 'deleted'
+          : lost
+            ? lost === back.length
+              ? 'removed'
+              : 'put back or removed'
+            : 'put back';
         return [
           ...cameAfterAll(seen, said, { after, since }, named),
           wrongUnless(
-            !how || (n ? number(n) : files.length) === back.length,
+            !how || (n ? number(n) : files.length) === (back.length || mayGo),
             'counts other files that may have been put back than it lists',
+          ),
+          wrongUnless(
+            number(more) === (back.length ? mayGo : 0),
+            'counts other files that may have been deleted than it lists',
           ),
           wrongUnless(
             !how || how === kind,
@@ -1222,14 +1234,14 @@ export const ROWS: Rows = {
   atLine: 'gives the place of quoted lines out of the record',
   files: [
     [
-      '{@N file[s][, <[@N ]new>][, <[@N ]deleted>][, <[@N ]possibly put back>][, <[@N ]possibly removed>][, possibly @N more]|possibly @N file[s]}',
+      '{@N file[s][, <[@N ]new>][, <[@N ]deleted>][, <[@N ]possibly put back>][, <[@N ]possibly removed>][, <[@N ]possibly deleted>][, possibly @N more]|possibly @N file[s]}',
       (seen, [n, ...said], sum) => {
         // Of a single file it says only the word.
-        const [made, gone, back, lost] = [0, 2, 4, 6].map((i) =>
+        const [made, gone, back, lost, mayGo] = [0, 2, 4, 6, 8].map((i) =>
           said[i] ? number(said[i + 1] ?? '1') : 0,
-        ) as [number, number, number, number];
-        const more = number(said[8] ?? said[9]);
-        return countOf(seen, { n: number(n), made, gone, back, lost, more }, sum);
+        ) as [number, number, number, number, number];
+        const more = number(said[10] ?? said[11]);
+        return countOf(seen, { n: number(n), made, gone, back, lost, mayGo, more }, sum);
       },
     ],
   ],
@@ -1263,21 +1275,41 @@ export const ROWS: Rows = {
         ...(n ? changesOf(seen, number(n), [file.path]) : []),
       ],
     ],
+    [
+      'possibly deleted[, @N changes]',
+      (seen, [n], file) => [
+        mayBeGone(seen, file.path),
+        wrongUnless(!!seen.say.putBack(file), 'does not name the command that may have deleted it'),
+        ...(n ? changesOf(seen, number(n), [file.path]) : []),
+      ],
+    ],
     ['@N changes', (seen, [n], { path }) => changesOf(seen, number(n), [path])],
   ],
   putBack: [
     [
       'Possibly <put back|removed> by a later command.',
       (seen, [how], { path, back }) => {
-        const taken = seen.truth.takenBy(wholePath(path));
+        const doubt = seen.truth.doubtOf(wholePath(path));
+        const taken = seen.truth.takenBy(wholePath(path)).map(({ step }) => step);
+        // Of a new one it leads to the command that removed it.
+        const steps = doubt ? [...(how === 'removed' ? [doubt.by] : doubt.since)] : [];
         return (
           isPutBack(seen, path, how === 'removed') ??
           wrongUnless(
-            taken.some(({ step }) => step === stepOf(back)),
+            [...taken, ...steps].includes(stepOf(back)),
             'leads to another command than the one that did it',
           )
         );
       },
+    ],
+    [
+      'Possibly moved or deleted by a later command.',
+      (seen, _, { path, back }) =>
+        mayBeGone(seen, path) ??
+        wrongUnless(
+          seen.truth.doubtOf(wholePath(path))?.by === stepOf(back),
+          'leads to another command than the one that did it',
+        ),
     ],
   ],
   folder: NOT_LOCATED,

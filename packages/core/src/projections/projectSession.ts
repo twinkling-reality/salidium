@@ -12,6 +12,7 @@ import { groundSessionClaimsAndPlan, namesAFile } from '../claims/groundSessionC
 import { basename, clip, shortSha } from '../state/changeLog.ts';
 import { knownName } from '../state/commandWrites.ts';
 import { groupOf } from '../state/fileGroups.ts';
+import { fateOf } from '../state/filesBack.ts';
 import { ownEntry } from '../state/keyedRecord.ts';
 import { describeVerification, planState } from '../state/reducer.ts';
 import type {
@@ -1139,10 +1140,9 @@ function unreadAfter(state: RunState, run: Verification, only?: string): string 
 
 /** Whether a file is still there is not told by a check that passes without it. */
 function mayBeGone(state: RunState, file: FileState): string | undefined {
-  const isOpen = state.unreadChanges?.some(
-    ({ path, goes, seq }) => goes && path === file.path && seq >= file.lastChangeSeq,
-  );
-  return isOpen ? `A command may have moved or removed ${basename(file.path)}.` : undefined;
+  return fateOf(state, file)
+    ? `A command may have moved or removed ${basename(file.path)}.`
+    : undefined;
 }
 
 /** A changed file that a check should have covered and did not. */
@@ -1531,8 +1531,9 @@ function toFileRow(
   const reason = lastTurnId ? nearestReason(state, known, lastTurnId, f) : undefined;
   const verificationLevel: 'test' | 'static-check' | 'none' =
     coveredBy === undefined ? 'none' : coveredBy.method === 'test' ? 'test' : 'static-check';
+  // That it may be gone says more than that a command ran after its check.
   const mayHaveChanged =
-    (coveredBy && unreadAfter(state, coveredBy, f.path)) ?? mayBeGone(state, f);
+    mayBeGone(state, f) ?? (coveredBy && unreadAfter(state, coveredBy, f.path));
   return {
     path: f.path,
     changeCount: f.changeCount,

@@ -17,6 +17,7 @@ import { unseenChanges } from '../projections/unseenChanges.ts';
 import { isSensitivePath } from '../redaction/sensitivePaths.ts';
 import { commandWrites } from '../shell/commandWrites.ts';
 import { groupOf, scratchFiles } from '../state/fileGroups.ts';
+import { AGAIN, fateOf, wentWithFolder } from '../state/filesBack.ts';
 import type {
   Activity,
   FileState,
@@ -848,7 +849,9 @@ export interface Work {
   unread: Array<
     Pick<UnreadChange, 'what' | 'callId' | 'path' | 'place' | 'at' | 'seq'> & { tool?: true }
   >;
-  /** The later commands that may have put files back, by the path that the state has. */
+  /** Of these commands no word names a file that they may have changed, moved or brought back. */
+  silent: Array<Work['unread'][number] & { path: string }>;
+  /** What later commands may have made of files, by the path that the state has. */
   back: ReturnType<typeof putBack>;
   /** By the path that a file has now: its changes, and the path that it had first. */
   changes: Map<string, Listed[]>;
@@ -1008,6 +1011,42 @@ function beyondOf(
   };
 }
 
+/**
+ * What later steps may have made of these files. The state knows it of one that a command removed or
+ * may have removed, and the words of Git tell it of the others.
+ */
+function fatesOf(
+  state: RunState,
+  files: readonly FileState[],
+  byWords: (files: readonly FileState[]) => Map<string, PutBack>,
+): Map<string, PutBack> {
+  const fates = files.flatMap((file) => {
+    const fate = file.gone ? undefined : (fateOf(state, file) ?? wentWithFolder(state, file));
+    return fate ? [{ file, fate }] : [];
+  });
+  const removed = new Set(
+    fates.flatMap(({ file, fate }) => (fate.what === AGAIN ? [file.path] : [])),
+  );
+  const back = byWords(files.filter(({ path, gone }) => !gone && !removed.has(path)));
+  for (const { file, fate } of fates) {
+    const { path, made, lastCallId } = file;
+    const step = fate.callId;
+    const isLater = (state.activities[back.get(path)?.step ?? '']?.seqCompleted ?? 0) >= fate.seq;
+    if (removed.has(path))
+      back.set(
+        path,
+        made
+          ? { step: lastCallId, lost: true }
+          : { step, ...(step === lastCallId ? {} : { gone: true }) },
+      );
+    else if (!isLater) back.set(path, { step, lost: true, ...(made ? {} : { mayGo: true }) });
+  }
+  return back;
+}
+
+/** What stands between the names in a command. */
+const NO_NAME = /[\s'"`=:;,|&()<>/\\]+/;
+
 export function workOf(state: RunState, told: Told): Work {
   const scratch = scratchFiles(state);
   const trees = treesOf(state);
@@ -1016,8 +1055,22 @@ export function workOf(state: RunState, told: Told): Work {
     !root || isWithinFolder(root, path) || !isAbsolute(path);
   const all = Object.values(state.files).sort((a, b) => byTime(a.firstChangedAt, b.firstChangedAt));
   const kept = all.filter((file) => isInside(file) && !scratch.has(file.path));
-  const sure = kept.filter((file) => !file.inferred);
+  // One that went with its folder is not deleted, though nobody knows where it is.
+  const sure = kept
+    .filter((file) => !file.inferred)
+    .map((file) => {
+      if (!file.gone || !wentWithFolder(state, file)) return file;
+      const { gone: _, ...rest } = file;
+      return rest;
+    });
   const open = state.unreadChanges ?? [];
+  const wordsOf = (callId: string) => {
+    const call = state.activities[callId];
+    return (call && commandOf(call, told)) ?? '…';
+  };
+  /** What was cut off can have its name. */
+  const isNamed = (callId: string, path: string) =>
+    isCut(wordsOf(callId)) || wordsOf(callId).includes(nameOf(path));
   const unread = open
     .filter((one) => !wasSkipped(state, one, told))
     .map((one) => ({ ...one, what: writerOf(state, one, told) }));
@@ -1036,7 +1089,28 @@ export function workOf(state: RunState, told: Told): Work {
     const name = writerOf(state, { what, callId, place: -1 }, told);
     return [{ what: name, callId, at, seq, place: 0, ...(tool ? { tool } : {}) }];
   });
-  const perhaps = kept.filter((file) => file.inferred && !file.shared);
+  let words: Set<string> | undefined;
+  /** Git may have brought back a file of a folder that was moved, and no command names that file. */
+  const isOld = ({ path, lastCallId }: FileState) => {
+    const command = wordsOf(lastCallId);
+    const names = pathIn(state, path).split('/');
+    if (isNamed(lastCallId, path) || /[*?$`]/.test(command)) return false;
+    if (names.some((name) => command.includes(name))) return false;
+    words ??= new Set(Object.keys(state.activities).flatMap((id) => wordsOf(id).split(NO_NAME)));
+    return !words.has(nameOf(path));
+  };
+  const perhaps = kept.filter((file) => file.inferred && !file.shared && !isOld(file));
+  const itsLast = ({
+    path,
+    lastCallId,
+    lastChangedAt,
+    lastChangeSeq,
+    lastChangePlace,
+  }: FileState) => {
+    const one = { callId: lastCallId, path, place: lastChangePlace ?? 0 };
+    const what = writerOf(state, { ...one, what: 'a command' }, told);
+    return { ...one, what, at: lastChangedAt, seq: lastChangeSeq };
+  };
   return {
     sure,
     own: new Set(kept.map((file) => pathIn(state, file.path))),
@@ -1050,11 +1124,16 @@ export function workOf(state: RunState, told: Told): Work {
     ),
     folder: trees.isOther ? root : undefined,
     unread: [...unread, ...unseen],
-    back: putBack(state, sure, unread, (callId) => {
-      const call = state.activities[callId];
-      const command = call && commandOf(call, told);
-      return command === undefined ? undefined : { command, output: printedText(call) };
-    }),
+    silent: [...unread, ...perhaps.map(itsLast)].flatMap(({ path, ...one }) =>
+      path && !isNamed(one.callId, path) ? [{ ...one, path }] : [],
+    ),
+    back: fatesOf(state, sure, (files) =>
+      putBack(state, files, unread, (callId) => {
+        const call = state.activities[callId];
+        const command = call && commandOf(call, told);
+        return command === undefined ? undefined : { command, output: printedText(call) };
+      }),
+    ),
     ...historyOf(state),
   };
 }
@@ -1086,14 +1165,16 @@ export function sumOf(
   }>,
   perhaps: number,
 ): FileSum {
-  const back = files.filter((one) => one.back).length;
-  const lost = files.filter((one) => one.back?.lost).length;
+  const mayGo = files.filter((one) => one.back?.mayGo).length;
+  const back = files.filter((one) => one.back).length - mayGo;
+  const lost = files.filter((one) => one.back?.lost).length - mayGo;
   return {
     files: files.length,
     made: files.filter((one) => one.made && !one.gone).length,
-    gone: files.filter((one) => one.gone).length,
+    gone: files.filter((one) => one.gone || one.back?.gone).length,
     ...(back ? { back } : {}),
     ...(lost ? { lost } : {}),
+    ...(mayGo ? { mayGo } : {}),
     perhaps,
     added: files.reduce((sum, one) => sum + one.added, 0),
     removed: files.reduce((sum, one) => sum + one.removed, 0),
@@ -1158,9 +1239,10 @@ export function changedFile(
     step: file.lastCallId,
     ...(raw ? { raw } : {}),
     ...(isMade ? { made: true } : {}),
-    ...(file.gone ? { gone: true } : {}),
+    ...(file.gone || back?.gone ? { gone: true } : {}),
     ...(back ? { back: back.step } : {}),
     ...(back?.lost ? { lost: true } : {}),
+    ...(back?.mayGo ? { mayGo: true } : {}),
     ...(from ? { from } : {}),
     ...linesOf(file),
     changes: timesChanged(changes, file.changeCount),
@@ -1209,18 +1291,29 @@ function cameAfter(
   // Where nobody knows which step failed, the run is all of the command, and none came later.
   const ends = run.among || isCutShort ? Number.POSITIVE_INFINITY : (is.place ?? 0);
   const later = work.sure.filter((file) => !beganAfter(is, file));
-  const unread = work.unread.filter((one) =>
+  const isLater = (one: Work['unread'][number]) =>
     one.callId === is.callId
       ? one.place > ends
-      : one.at > is.at || (one.at === is.at && one.seq > is.seq),
+      : one.at > is.at || (one.at === is.at && one.seq > is.seq);
+  const unread = work.unread.filter(isLater);
+  const quiet = new Set(work.silent.map(({ callId, path }) => `${callId} ${path}`));
+  const isQuiet = (callId: string, path: string) => quiet.has(`${callId} ${path}`);
+  const told = new Set(
+    unread.flatMap(({ callId, path }) => (path && !isQuiet(callId, path) ? [path] : [])),
   );
-  const told = new Set(unread.map((one) => one.path));
+  // Of a command that does not name the file only that is said, that it may have written.
+  const writing = new Set(unread.flatMap(({ path, callId }) => (path ? [] : [callId])));
+  const silent = new Map(
+    work.silent
+      .filter((one) => isLater(one) && !writing.has(one.callId))
+      .map(({ path: _, ...one }) => [one.callId, one]),
+  );
   const guessed = most(
     [
       ...work.sure.filter((file) => told.has(file.path) && beganAfter(is, file)),
       ...work.perhaps.filter(
         (file) =>
-          (told.has(file.path) || !beganAfter(is, file)) &&
+          (told.has(file.path) || !(beganAfter(is, file) || isQuiet(file.lastCallId, file.path))) &&
           !(isCutShort && file.lastCallId === is.callId),
       ),
     ],
@@ -1240,7 +1333,7 @@ function cameAfter(
     size.list,
   );
   const shown = new Set(changed.list);
-  const wrote = most(writers(unread), size.list);
+  const wrote = most(writers([...unread, ...silent.values()]), size.list);
   const theirs = others(size.list, (one) => one.at > (is.startedAt ?? is.at));
   return {
     changed: later
@@ -1252,6 +1345,7 @@ function cameAfter(
         ...(file.gone ? { gone: true as const } : {}),
         ...(work.back.has(file.path) ? { back: true as const } : {}),
         ...(work.back.get(file.path)?.lost ? { lost: true as const } : {}),
+        ...(work.back.get(file.path)?.mayGo ? { mayGo: true as const } : {}),
       })),
     ...(changed.left ? { more: changed.left } : {}),
     perhaps: guessed.list.map((file) => pathIn(state, file.path)),
