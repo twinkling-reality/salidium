@@ -1067,7 +1067,10 @@ describe('the folder of a command that its hook did not know', () => {
   function reading(cwd: string, commands: string[]) {
     const b = new EventBuilder('codex:folders');
     const before = [b.sessionStarted(ROOT), b.turnStarted('Go')];
-    const result = { kind: 'command' as const, exit: { observation: 'unknown' as const } };
+    const result = {
+      kind: 'command' as const,
+      exit: { code: 0, observation: 'explicit' as const },
+    };
     const events = commands.flatMap((command, i) =>
       (['hook', 'rollout'] as const).flatMap((channel) => {
         const input = { kind: 'command' as const, command };
@@ -1093,7 +1096,8 @@ describe('the folder of a command that its hook did not know', () => {
   }
 
   it('leaves a file of the same name as it was before that command', () => {
-    const { b, state } = reading('/tmp/try', ['echo 1 > a.ts', 'npx vitest run', 'echo 2 > a.ts']);
+    const twice = 'mv x.ts a.ts; mv y.ts a.ts';
+    const { b, state } = reading('/tmp/try', ['echo 1 > a.ts', 'npx vitest run', twice]);
     expect(state.files[`${ROOT}/a.ts`]).toMatchObject({ lastCallId: 'c0', changeCount: 1 });
     expect(state.files['/tmp/try/a.ts']).toMatchObject({ lastCallId: 'c2' });
     expect(state.turns[0]?.filesTouched).toEqual([`${ROOT}/a.ts`, '/tmp/try/a.ts']);

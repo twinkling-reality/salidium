@@ -204,3 +204,19 @@ it('judges a turn again when it went on and another one ended it', () => {
     'Agent reports checks passing, but files were edited after the last passing check',
   ]);
 });
+
+it('keeps a file as it was only for the command that wrote it last', () => {
+  // Of a command that only a hook told the folder is not known, so its files may turn out as others.
+  const sizeOf = (requests: number) => {
+    const b = new EventBuilder('codex:folders');
+    const state = newState(b);
+    applyEvent(state, b.sessionStarted());
+    for (let i = 0; i < requests; i++) {
+      const told = [b.turnStarted('Go on'), ...b.command(`c${i}`, `echo ${i} >> notes.ts`, '')];
+      for (const event of told)
+        applyEvent(state, { ...event, source: { ...event.source, channel: 'hook' } });
+    }
+    return JSON.stringify(state).length;
+  };
+  expect(sizeOf(400)).toBeLessThan(2.5 * sizeOf(200));
+});

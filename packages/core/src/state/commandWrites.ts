@@ -250,10 +250,12 @@ export function applyCommandWrites(
       maybe.push({ what: 'a command', path, place: write.place });
       continue;
     }
+    // Only the command that wrote a file last can still leave it as it was.
+    const last = existing && ownEntry(state.activities, existing.lastCallId);
+    if (last && last !== a) last.filesBefore = last.filesBefore?.filter((one) => one.path !== path);
     if (e.source.channel === 'hook' && a.input.kind === 'command' && !a.input.cwd) {
       a.filesBefore ??= [];
-      if (!a.filesBefore.some((one) => one.path === path))
-        a.filesBefore.push({ path, ...(existing ? { file: structuredClone(existing) } : {}) });
+      a.filesBefore.push({ path, ...(existing ? { file: structuredClone(existing) } : {}) });
     }
     const file: FileState = existing ?? {
       path,
