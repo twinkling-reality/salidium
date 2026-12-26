@@ -367,7 +367,7 @@ export const mayPrint = (check: PlannedCheck | undefined, { runner }: RunnerSumm
   check !== undefined &&
   (hasOwnForm(check) ? check.runner === runner : check.method === RUNNER_METHOD[runner]);
 
-function besideOf({ body, checks }: CommandPlan, { told }: Conclusion): Beside {
+function besideOf({ body, checks }: CommandPlan, { tellers: places }: Conclusion): Beside {
   const order = new Map<number, number>();
   const tellers: Teller[] = [];
   /** Checks and programs that may print words of their own, in the order in which they stand. */
@@ -375,7 +375,7 @@ function besideOf({ body, checks }: CommandPlan, { told }: Conclusion): Beside {
   let steps = 0;
   for (const [place, step] of [...stepsIn(body)].entries()) {
     steps = place + 1;
-    const at = told.get(step);
+    const at = places.get(step);
     const { shows = [] } = step;
     for (const [i, check] of shows.entries()) order.set(check, place + i / shows.length);
     if (step.check !== undefined) {
@@ -646,6 +646,17 @@ type Reads = (part: string) => boolean;
 /**
  * Gives the results in a piece of the output to the checks that ran there. It returns the lines that
  * each of them printed itself up to its result, where that is known.
+ *
+ * A result is that of a check when two things hold. Without the first it stays open (`leaveOpen`), and
+ * without the second it belongs to all of them (`shared`).
+ * 1. No other step can have printed it, or its place and its form show that none did (`isOwn`).
+ * 2. It is the only one there, or there are as many results as checks, in the same order (`isEach`).
+ *
+ * With a hidden end a check passed by its result alone, and four more things have to hold for that.
+ * 3. Nothing is missing of what it printed (`whole`).
+ * 4. Where it had failed, that would stand there too (`sure`, which `printedBy` asks).
+ * 5. No later step of its script can have failed unseen (`goesOn`).
+ * 6. No program broke directly below it (`broken`).
  */
 function readPiece(
   out: Printed,

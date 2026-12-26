@@ -165,7 +165,7 @@ export interface Blame {
   /** The shell complains of something, and nothing tells of which step. */
   lost: boolean;
   /** Programs of which each complaint belongs to a step, so that no other step complained. */
-  told: string[];
+  explained: string[];
 }
 
 /** With more of them nobody looks for the steps. */
@@ -183,11 +183,11 @@ export function blame(tree: Script, complaints: readonly Complaint[]): Blame {
   const all = complaints.length > 0 ? [...nodesOf(tree)] : [];
   if (all.length === 0 || all.length > MAX_NODES || complaints.length > MAX_COMPLAINTS)
     return {
-      ...{ fates, reached: new Set(), told: [] },
+      ...{ fates, reached: new Set(), explained: [] },
       lost: complaints.some(({ about }) => about !== 'program'),
     };
   const reached = new Set<Node>();
-  const told = new Set(complaints.map(({ program }) => program));
+  const explained = new Set(complaints.map(({ program }) => program));
   let lost = false;
   const nodes = all.map((node) => {
     const words = node.words.map(({ text }) => plain(text));
@@ -242,7 +242,7 @@ export function blame(tree: Script, complaints: readonly Complaint[]): Blame {
           (/^(?:source|\.|bash|zsh)$/.test(own) && words.has(name)),
       );
     if (found.length === 0 || found.length > times || others.length > 0) {
-      told.delete(program);
+      explained.delete(program);
       if (about !== 'program') lost = true;
       else
         for (const { node } of [...found, ...others])
@@ -257,7 +257,7 @@ export function blame(tree: Script, complaints: readonly Complaint[]): Blame {
       else fates.set(node, about === 'into' && isOpenedFor(node, name) ? 'never' : 'failed');
     }
   }
-  return { fates, reached, lost, told: [...told] };
+  return { fates, reached, lost, explained: [...explained] };
 }
 
 /** Whether a step gives a value to this variable. */

@@ -123,13 +123,13 @@ describe('a line that is no complaint of the command', () => {
 /** The steps that the lines are about, as `cd api: failed`. */
 function blamed(command: string, ...lines: string[]) {
   const tree = readShell(command);
-  const { fates, lost, told } = blame(tree, complaintsIn(lines));
+  const { fates, lost, explained } = blame(tree, complaintsIn(lines));
   const steps = [...nodesOf(tree)].flatMap((node) => {
     const words = node.words.map(({ raw }) => raw).join(' ') || node.kind;
     const fate = fates.get(node);
     return fate ? [`${words}: ${fate}`] : [];
   });
-  return { steps, lost, told };
+  return { steps, lost, explained };
 }
 
 describe('the step that a complaint is about', () => {
@@ -196,7 +196,7 @@ describe('the step that a complaint is about', () => {
     ['cd web && npm test', '(eval):cd:1: no such file or directory: api'],
     ['npm test', 'rm: b.ts: No such file or directory'],
   ])('nobody: %s', (command, line) => {
-    expect(blamed(command, line)).toEqual({ steps: [], lost: false, told: [] });
+    expect(blamed(command, line)).toEqual({ steps: [], lost: false, explained: [] });
   });
 
   it.each([
@@ -220,7 +220,7 @@ describe('the step that a complaint is about', () => {
       ['cd api: perhaps', 'cd $d: perhaps'],
     ],
   ])('one of several: %s', (command, lines, steps) => {
-    expect(blamed(command, ...lines)).toEqual({ steps, lost: false, told: [] });
+    expect(blamed(command, ...lines)).toEqual({ steps, lost: false, explained: [] });
   });
 
   it.each([
@@ -228,7 +228,7 @@ describe('the step that a complaint is about', () => {
     ['ls $A; npm test', '(eval):1: no matches found: *.zzz'],
     ['ls; echo )', "bash: -c: line 0: syntax error near unexpected token `)'"],
   ])('of the shell, and nobody knows of which step: %s', (command, line) => {
-    expect(blamed(command, line)).toEqual({ steps: [], lost: true, told: [] });
+    expect(blamed(command, line)).toEqual({ steps: [], lost: true, explained: [] });
   });
 
   it('is each of them where it is said as often', () => {
@@ -245,8 +245,8 @@ describe('the step that a complaint is about', () => {
 
   it('tells the programs of which nobody else complained', () => {
     const [a, b] = ['rm: a.ts: No such file or directory', 'cp: c.ts: No such file or directory'];
-    expect(blamed('rm a.ts; cp $A $B; cp b.ts d.ts', a, b).told).toEqual(['rm', 'cp']);
-    expect(blamed('rm a.ts; cp x.ts d.ts', a, b).told).toEqual(['rm']);
+    expect(blamed('rm a.ts; cp $A $B; cp b.ts d.ts', a, b).explained).toEqual(['rm', 'cp']);
+    expect(blamed('rm a.ts; cp x.ts d.ts', a, b).explained).toEqual(['rm']);
   });
 });
 

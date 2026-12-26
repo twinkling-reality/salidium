@@ -116,7 +116,7 @@ export interface Conclusion {
    * Between which of the recorded lines a step printed that may print a result which is none of these
    * checks. One that never ran is not in here.
    */
-  told: ReadonlyMap<Step, Places>;
+  tellers: ReadonlyMap<Step, Places>;
   whoFailed: () => Failures;
   /** The numbers of the lines that steps of the command printed themselves. */
   own: readonly number[];
@@ -238,7 +238,7 @@ function whoFailed(
 }
 
 type Budget = { left: number };
-type Found = Pick<Conclusion, 'checks' | 'works' | 'told'>;
+type Found = Pick<Conclusion, 'checks' | 'works' | 'tellers'>;
 
 /** Walks through the command for each status that a shell can have handed on, or asked for. */
 function follow(
@@ -262,12 +262,13 @@ function follow(
   for (const statuses of worlds) {
     const walk = new Walk(plan, signs, statuses, budget);
     if (!walk.follow(plan.body, ending)) continue;
-    const { checks, works, told } = walk;
-    for (const [step, at] of out?.told ?? []) told.set(step, union(at, told.get(step) ?? NOWHERE));
+    const { checks, works, tellers } = walk;
+    for (const [step, at] of out?.tellers ?? [])
+      tellers.set(step, union(at, tellers.get(step) ?? NOWHERE));
     out = {
       checks: out?.checks.map((one, i) => joinCheck(one, checks[i] ?? one)) ?? checks,
       works: out?.works.map((one, i) => joinWork(one, works[i] ?? one)) ?? works,
-      told,
+      tellers,
     };
   }
   return out;
@@ -313,7 +314,7 @@ type Missed = false | 'outside' | 'inside';
 class Walk {
   readonly checks: Open[];
   readonly works: OpenWork[];
-  readonly told = new Map<Step, Places>();
+  readonly tellers = new Map<Step, Places>();
   private readonly lates: ReadonlyArray<true | undefined>;
   private readonly planned: CommandPlan['checks'];
   private readonly signs: Signs;
@@ -677,7 +678,7 @@ class Walk {
       to = this.signs.free.has(plan) ? union(over, at) : over;
     } else if (plan.tells && this.signs.trust !== 'none') to = onward(at);
     const ends = both(behind, all(to));
-    if (plan.tells) this.noteTold(plan, common(onward(at), backward(some(ends))));
+    if (plan.tells) this.noteTeller(plan, common(onward(at), backward(some(ends))));
     if (plan.waits) {
       for (const work of this.running) work.ends = this.tick();
       this.running.clear();
@@ -704,8 +705,8 @@ class Walk {
     return ends;
   }
 
-  private noteTold(step: Step, at: Places): void {
-    if (at) this.told.set(step, union(at, this.told.get(step) ?? NOWHERE));
+  private noteTeller(step: Step, at: Places): void {
+    if (at) this.tellers.set(step, union(at, this.tellers.get(step) ?? NOWHERE));
   }
 
   private noteWork(index: number, ends: Fits, missed: Missed): void {
@@ -807,7 +808,7 @@ class Walk {
         for (const step of stepsIn(item.plan)) {
           const check = step.check === undefined ? undefined : this.checks[step.check];
           if (check) check.at = onward(check.at);
-          this.noteTold(step, onward(this.told.get(step) ?? NOWHERE));
+          this.noteTeller(step, onward(this.tellers.get(step) ?? NOWHERE));
         }
       }
       if (item.stops) {

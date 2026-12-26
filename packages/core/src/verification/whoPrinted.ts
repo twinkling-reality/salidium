@@ -24,7 +24,7 @@ import { type Filter, gitWords, type PlannedCheck, type Started, startedBy } fro
  */
 
 /** What may print a result that is none of a check of this command. */
-export type Teller =
+export type Tells =
   /** It shows what was written before: a file, an address, the history. */
   | 'text'
   /** The same, and it may be what a run printed: a log, or a file whose name does not tell. */
@@ -36,8 +36,8 @@ export type Teller =
 export interface Left {
   /** Files into which the checks of this command print. What stands there is their own result. */
   reports: ReadonlySet<string>;
-  /** Variables that took what such a step printed. */
-  taken: ReadonlyMap<string, Teller>;
+  /** Variables that hold what such a step printed. */
+  telling: ReadonlyMap<string, Tells>;
   /** The text of the script that the step runs, where the command holds it. */
   script?: string | undefined;
 }
@@ -109,8 +109,8 @@ const has = (words: readonly string[], form: RegExp) => words.some((word) => for
 export function mayTell(
   { program, args }: Started,
   given: Pick<Node, 'input' | 'documents'>,
-  { reports, taken, script }: Left,
-): Teller | undefined {
+  { reports, telling, script }: Left,
+): Tells | undefined {
   const name = program
     .slice(program.lastIndexOf('/') + 1)
     .replace(/^(?:g(?=(?:sed|awk)$)|[efz](?=grep$))/, '');
@@ -135,7 +135,7 @@ export function mayTell(
         .map(({ raw }) => raw)
         .join(' ')
         .matchAll(/\$\{?(\w+)/g);
-      return [...values].map(([, variable = '']) => taken.get(variable)).find(Boolean);
+      return [...values].map(([, variable = '']) => telling.get(variable)).find(Boolean);
     }
     case 'git':
       return gitTells(words);
@@ -151,7 +151,7 @@ export function mayTell(
       if (!started) return undefined;
       return STARTS_FOR_FILES.test(started.program)
         ? 'program'
-        : mayTell(started, { documents: [] }, { reports, taken });
+        : mayTell(started, { documents: [] }, { reports, telling });
     }
     case 'source':
     case '.':
@@ -210,7 +210,7 @@ export const nameOfReport = (name: string): string => name.replace(/^(?:\.\/)+/,
 const GIT_SILENT =
   /^(?:add|am|apply|archive|blame|branch|check-ignore|checkout|cherry-pick|clean|clone|config|count-objects|describe|fetch|for-each-ref|gc|init|ls-files|ls-remote|ls-tree|merge|merge-base|mv|pull|rebase|reflog|remote|reset|restore|rev-list|rev-parse|revert|rm|shortlog|status|switch|symbolic-ref|tag|worktree)$/;
 
-function gitTells(words: readonly string[]): Teller | undefined {
+function gitTells(words: readonly string[]): Tells | undefined {
   const [command = '', ...rest] = gitWords(words);
   const showsLines = has(rest, /^(?:-p|-u|--patch)$/);
   switch (command) {

@@ -283,13 +283,13 @@ function endsWith(
 
 /** Steps that did not fail: their program says so when it does, and nobody complains. */
 function withoutComplaint(
-  { told }: CommandPlan,
+  { explained }: CommandPlan,
   steps: readonly Step[],
   lines: readonly string[],
 ): Set<Plan> {
   const complaints = new Set(lines.map((line) => COMPLAINT.exec(line)?.[1]));
   if (lines.some((line) => BY_GIT.test(line))) complaints.add('git');
-  for (const program of told ?? []) complaints.delete(program);
+  for (const program of explained ?? []) complaints.delete(program);
   return new Set(steps.filter(({ loud, ends }) => loud && ends !== 'bad' && !complaints.has(loud)));
 }
 

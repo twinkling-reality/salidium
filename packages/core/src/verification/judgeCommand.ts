@@ -352,7 +352,7 @@ const UNKNOWN = { pass: true, fail: true, skip: true };
 const nothingFollows = ({ checks, works, body }: CommandPlan): Conclusion => ({
   checks: checks.map(() => ({ ...UNKNOWN, at: ANYWHERE, begins: 0 })),
   works: works.map(() => ({ ...UNKNOWN, ends: 0, after: checks.length - 1 })),
-  told: new Map([...stepsIn(body)].flatMap((step) => (step.tells ? [[step, ANYWHERE]] : []))),
+  tellers: new Map([...stepsIn(body)].flatMap((step) => (step.tells ? [[step, ANYWHERE]] : []))),
   whoFailed: () => NOBODY,
   own: [],
   trust: 'none',
@@ -434,13 +434,13 @@ function rowsOf(known: Known): CheckedRun[] {
   const { someFailed, suspects } =
     isAsked && candidates.length > 0 ? conclusion.whoFailed() : NOBODY;
   const failures = { someFailed: someFailed && !known.isAbsent, suspects };
-  const { rows, told } = rowsOfSeveral(known, candidates, failures);
+  const { rows, written } = rowsOfSeveral(known, candidates, failures);
   /** Checks that may have failed, or another step of the command did. */
   const maybe: number[] = [];
   const isFailed = failures.someFailed && candidates.length === 1;
   for (const [index, check] of checks.entries()) {
     const open = conclusion.checks[index];
-    if (!open || told.has(index)) continue;
+    if (!open || written.has(index)) continue;
     const summary = printed.results.get(index);
     const row = summary
       ? byItsResult(known, index, check, open, isFailed, summary)
@@ -477,10 +477,10 @@ function rowsOfSeveral(
   { plan: { checks }, conclusion: { checks: can }, printed, hasFailed: isError }: Known,
   candidates: readonly number[],
   { someFailed }: Failures,
-): { rows: CheckedRun[]; told: ReadonlySet<number> } {
+): { rows: CheckedRun[]; written: ReadonlySet<number> } {
   const { results, perhaps, shared, unowned, managed } = printed;
   const rows: CheckedRun[] = [];
-  const told = new Set<number>();
+  const written = new Set<number>();
   const canFail = (index: number) => can[index]?.fail === true;
   const isSure = (index: number) => canFail(index) && !can[index]?.pass && !can[index]?.skip;
   const add = (indices: readonly number[], row: Row) => {
@@ -491,7 +491,7 @@ function rowsOfSeveral(
         place: group.at(-1) ?? 0,
         ...(isError ? row : { ...row, end: 'unknown', caveats: ['failure-shared'] }),
       });
-    for (const index of indices) if (!results.has(index)) told.add(index);
+    for (const index of indices) if (!results.has(index)) written.add(index);
   };
   const oneFailed = (indices: readonly number[], summary?: RunnerSummary) => {
     // One that printed its pass is never named. Its script may have failed behind the tests, so
@@ -516,9 +516,9 @@ function rowsOfSeveral(
   for (const { checks: indices, scripts } of unowned) {
     const possible = indices.filter(canFail);
     if (possible.length === 0) continue;
-    if (scripts && !possible.some((index) => told.has(index) || isSure(index)))
+    if (scripts && !possible.some((index) => written.has(index) || isSure(index)))
       oneFailed([...possible, ...scripts.filter(canFail)].sort((a, b) => a - b));
-    else if (!indices.some((index) => told.has(index) || isSure(index))) {
+    else if (!indices.some((index) => written.has(index) || isSure(index))) {
       const summary = possible.length === 1 ? perhaps.get(possible[0] ?? -1) : undefined;
       add(possible, {
         ...{ end: 'unknown', caveats: ['failure-not-attributed'], step: true },
@@ -527,10 +527,10 @@ function rowsOfSeveral(
     }
   }
   const hasFailed = (index: number) =>
-    told.has(index) || results.get(index)?.outcome === 'fail' || isSure(index);
+    written.has(index) || results.get(index)?.outcome === 'fail' || isSure(index);
   if (someFailed && candidates.length > 1 && !candidates.some(hasFailed)) oneFailed(candidates);
   else if (managed.length > 1 && !managed.some(hasFailed)) oneFailed(managed);
-  return { rows, told };
+  return { rows, written };
 }
 
 /** How a check went that printed a result of its own. */

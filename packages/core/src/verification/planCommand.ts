@@ -33,7 +33,7 @@ import {
 import { blame, type Complaint, complains, type Fate } from './complaints.ts';
 import { resolveFolder } from './folders.ts';
 import { least, RECORD, type Stream, type Streams, WhereShown } from './whereShown.ts';
-import { mayTell, type Teller } from './whoPrinted.ts';
+import { mayTell, type Tells } from './whoPrinted.ts';
 
 /*
  * What a command does, as far as the results of its checks go: its steps, how each of them can end,
@@ -117,7 +117,7 @@ export interface Step {
   /** The status that it keeps in a variable. */
   keeps?: Status;
   /** It may print a result that is none of a check of this command. */
-  tells?: Teller;
+  tells?: Tells;
   /** The program of such a step, and those behind it in a pipe. */
   by?: string;
   through?: readonly Filter[];
@@ -157,7 +157,7 @@ export interface CommandPlan {
   /** The shell complains of something, and nothing tells of which step. */
   lost?: true;
   /** Programs of which each complaint belongs to a step, so that the others did not complain. */
-  told?: string[];
+  explained?: string[];
   /** Claude Code tells an end of 1 like a success, because of the last program. */
   quiet?: true;
 }
@@ -169,7 +169,7 @@ export function planCommand(
   complaints: readonly Complaint[] = [],
 ): CommandPlan {
   const tree = readShell(command);
-  const { fates, reached, lost, told } = blame(tree, complaints);
+  const { fates, reached, lost, explained } = blame(tree, complaints);
   const planner = new Planner(command, tree, from || undefined, fates, reached);
   for (const { program } of complaints) planner.complaining.add(program);
   const planned = planner.all(tree);
@@ -187,7 +187,7 @@ export function planCommand(
     scripts: planner.scripts,
     damaged: !isUnread && (tree.damaged || planner.isDamaged),
     ...(lost && !isUnread ? { lost } : {}),
-    ...(told.length > 0 ? { told } : {}),
+    ...(explained.length > 0 ? { explained } : {}),
     ...(answersWithOne(tree) ? { quiet: true as const } : {}),
   };
 }
@@ -248,7 +248,7 @@ interface Shell {
   functions: ReadonlyMap<string, Script>;
   known: ReadonlyMap<string, Value>;
   /** Variables that hold what a step printed which may tell. */
-  taken: ReadonlyMap<string, Teller>;
+  telling: ReadonlyMap<string, Tells>;
   /** Texts of files that the command wrote itself. Another shell finds them too. */
   scripts: ReadonlyMap<string, string>;
 }
@@ -269,7 +269,7 @@ function meet(a: Shell | undefined, b: Shell | undefined): Shell | undefined {
     pipefail: a.pipefail && b.pipefail,
     functions: new Map([...a.functions, ...b.functions]),
     known: shared(a.known, b.known),
-    taken: new Map([...a.taken, ...b.taken]),
+    telling: new Map([...a.telling, ...b.telling]),
     scripts: shared(a.scripts, b.scripts),
   };
 }
@@ -332,13 +332,13 @@ class Planner {
   /** What ran last, for the status of each part of a pipe. */
   private before: Plan | undefined;
   /** Steps that may print a result that is none of a check, and where they print it. */
-  private readonly tellers: Array<{ step: Step; tells: Teller; by: string; words: Stream }> = [];
+  private readonly tellers: Array<{ step: Step; tells: Tells; by: string; words: Stream }> = [];
   /** What the steps in a `$( )` may tell. */
-  private told: Teller | undefined;
+  private innerTells: Tells | undefined;
   /** Programs with a complaint. A step in a text may have made it too. */
   readonly complaining = new Set<string>();
   /** The lines of the scripts that ran. Undefined: one may have run unseen. */
-  private begun: string[] | undefined = [];
+  private headers: string[] | undefined = [];
   constructor(
     command: string,
     tree: Script,
@@ -380,7 +380,7 @@ class Planner {
         ['HOME', { text: '~' }],
         ['TMPDIR', { text: TEMPORARY }],
       ]),
-      taken: new Map(),
+      telling: new Map(),
       scripts,
     };
   }
@@ -628,8 +628,8 @@ class Planner {
 
   private step(node: Node): Plan {
     const { here } = this.shell;
-    const { told } = this;
-    this.told = undefined;
+    const before = this.innerTells;
+    this.innerTells = undefined;
     const from = node.words.findIndex(({ text }) => !ASSIGNMENT.test(text));
     const words = from < 0 ? [] : node.words.slice(from);
     for (const { text } of node.words) this.where.renew(ASSIGNMENT.exec(text)?.[1]);
@@ -644,7 +644,7 @@ class Planner {
       isCall ? { ...node, words: [], documents: [] } : node,
       here,
     );
-    this.told = both(told, this.told);
+    this.innerTells = both(before, this.innerTells);
     // `x=$(npm test)` ends as its value does.
     if (isSetting && inner.length > 0) return inRow(inner);
     // What `exec` starts stands in the place of the shell, so nothing runs behind it.
@@ -694,12 +694,12 @@ class Planner {
         step.keeps = status;
         stands = { kept: this.idOf(step) };
       } else if (status) stands = status;
-      const teller = value.includes(LOST) ? this.told : undefined;
-      const { known, taken } = this.shell;
+      const tells = value.includes(LOST) ? this.innerTells : undefined;
+      const { known, telling } = this.shell;
       this.shell = {
         ...this.shell,
         known: noted(known, name, stands),
-        taken: teller || !isMore ? noted(taken, name, teller) : taken,
+        telling: tells || !isMore ? noted(telling, name, tells) : telling,
       };
     }
   }
@@ -755,7 +755,7 @@ class Planner {
         // The lines of a file, or of what stands before it in a pipe.
         for (const name of texts.slice(1).map(plain)) {
           const known = noted(this.shell.known, name, undefined);
-          this.shell = { ...this.shell, known, taken: noted(this.shell.taken, name, 'text') };
+          this.shell = { ...this.shell, known, telling: noted(this.shell.telling, name, 'text') };
         }
         return { is: 'step', ends: 'any' };
       case 'trap': {
@@ -823,7 +823,7 @@ class Planner {
     const check = checkOf(node.words, this.shell.here);
     if (check) return this.check(node, check);
     /** Nothing before it can have run make as well. */
-    const isFirst = this.begun?.length === 0;
+    const isFirst = this.headers?.length === 0;
     const step = this.other(node, started, texts);
     if (SETS_NAMES.test(program)) this.assign(step, words.slice(1));
     if (fate) delete step.loud;
@@ -868,9 +868,9 @@ class Planner {
       const document = node.documents[0]?.text ?? '';
       const script = this.written.textRunBy(name, args, document, this.shell.here);
       const { reports } = this.where;
-      const tells = mayTell(started, node, { reports, taken: this.shell.taken, script });
+      const tells = mayTell(started, node, { reports, telling: this.shell.telling, script });
       if (tells) this.tellers.push({ step, tells, by: name.slice(0, MAX_NAME), words });
-      this.told = both(this.told, tells);
+      this.innerTells = both(this.innerTells, tells);
       mayStart = tells === 'program' || (tells !== undefined && script !== undefined);
     }
     this.noteScript(step, node, mayStart);
@@ -972,10 +972,10 @@ class Planner {
     if (name !== undefined && words.shown === 'all' && !isInLoop && !isBeside) {
       // Its own `pretest` runs before `test`. Without a name in package.json there is none in the line.
       const line = `> (?:\\S*@[^\\s@]* )?(?:pre)?${literally(name)}(?: /.*)?`;
-      step.begins = { line, ...(this.begun ? { behind: this.begun } : {}) };
-      if (this.begun && !this.begun.includes(line))
-        this.begun = this.begun.length < MAX_SCRIPTS ? [...this.begun, line] : undefined;
-    } else if (mayStart) this.begun = undefined;
+      step.begins = { line, ...(this.headers ? { behind: this.headers } : {}) };
+      if (this.headers && !this.headers.includes(line))
+        this.headers = this.headers.length < MAX_SCRIPTS ? [...this.headers, line] : undefined;
+    } else if (mayStart) this.headers = undefined;
   }
 
   private idOf(plan: Plan): number {
@@ -1107,7 +1107,7 @@ function inRow(plans: readonly Plan[]): Plan {
 }
 
 /** What two of them may tell. In a text that was written before stands an old result, if any. */
-const both = (one: Teller | undefined, other: Teller | undefined) =>
+const both = (one: Tells | undefined, other: Tells | undefined) =>
   (['record', 'text', 'program'] as const).find((tells) => tells === one || tells === other);
 
 /** The names with one more, or without one. */

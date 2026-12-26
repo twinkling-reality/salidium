@@ -695,7 +695,9 @@ describe('what the record says did not happen', () => {
   });
 
   it('names the programs of which every complaint has its step', () => {
-    expect(planOf('rm a.ts; rm b.ts', 'rm: b.ts: No such file or directory').told).toEqual(['rm']);
+    expect(planOf('rm a.ts; rm b.ts', 'rm: b.ts: No such file or directory').explained).toEqual([
+      'rm',
+    ]);
   });
 });
 

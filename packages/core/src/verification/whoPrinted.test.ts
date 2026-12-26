@@ -12,13 +12,13 @@ import {
   saysItBroke,
   showsEnd,
   showsLines,
-  type Teller,
+  type Tells,
 } from './whoPrinted.ts';
 
 const ROOT = '/work/shop';
 
 /** Asks whether the last step of a command tells. The checks before it print into `run.log`. */
-function questionOf(command: string, taken: Record<string, Teller> = {}) {
+function questionOf(command: string, telling: Record<string, Tells> = {}) {
   const changes = new Changes(ROOT);
   const steps = [...stepsOf(readShell(command))];
   for (const node of steps) changes.of(node, ROOT);
@@ -28,13 +28,14 @@ function questionOf(command: string, taken: Record<string, Teller> = {}) {
   const document = node.documents[0]?.text ?? '';
   const left = {
     reports: new Set([nameOfReport('./run.log')]),
-    taken: new Map(Object.entries(taken)),
+    telling: new Map(Object.entries(telling)),
     script: changes.textRunBy(started.program, started.args, document, ROOT),
   };
   return () => mayTell(started, node, left);
 }
 
-const tellerIn = (command: string, taken?: Record<string, Teller>) => questionOf(command, taken)();
+const tellerIn = (command: string, telling?: Record<string, Tells>) =>
+  questionOf(command, telling)();
 
 describe('a step that shows a text which was written before', () => {
   it.each([
