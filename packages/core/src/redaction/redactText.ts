@@ -110,7 +110,7 @@ function isAnthropicKey(run: string): boolean {
  * parameter in a web address, and `#` the part after it that a sign-in link carries
  * its token in, where a value follows at once.
  */
-const KEY_START = String.raw`(?:(?<=^|[\s"'${'`'}{(\[,;?&]|\\[nrt]|(?:^|[\n"]|\\n)(?:[+-]{1,2}| [+-]))|(?<=#)(?=[\w-]{1,64}=[^\s&#]))`;
+const KEY_START = String.raw`(?:(?<=^|[\s"'${'`'}{(\[,;?&]|\\[nrt]|(?:^|[\n"]|\\n)(?:[+-]{1,2}| [+-]))|(?<=<bash-(?:input|stdout|stderr)>)|(?<=#)(?=[\w-]{1,64}=[^\s&#]))`;
 /** The same mark where the key pattern has read it as part of the name, since a name may hold `-`. */
 const DIFF_MARK = /(?<=(?:^|[\n"]|\\n) ?)-{1,2}(?=[A-Z])/y;
 /**
