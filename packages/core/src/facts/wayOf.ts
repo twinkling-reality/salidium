@@ -81,7 +81,8 @@ const HOW: Record<Activity['status'], WayStep['how']> = {
 
 function howOf(call: Activity): WayStep['how'] {
   if (isRefused(call)) return 'refused';
-  const { status, input, exit } = call;
+  const { status, input, exit, failureCause } = call;
+  if (failureCause === 'interrupted') return 'interrupted';
   if (call.byPerson && exit?.observation === 'unknown') return 'unknown';
   const isEdit = input.kind === 'fileEdit' || input.kind === 'fileWrite';
   return status === 'failed' && isEdit ? 'not-applied' : HOW[status];
@@ -126,6 +127,12 @@ function filesOf({ result }: Activity): number {
     : 0;
 }
 
+/** What the person answered at a question. An older Salidium kept the whole sentence of the program. */
+function answerTo({ input, result }: Activity): string {
+  if (input.kind !== 'question' || result?.kind !== 'generic') return '';
+  return result.excerpt?.startsWith('Your answer: ') ? ` ${result.excerpt}` : '';
+}
+
 /** `longest`: so many characters of its output. Without it the step is whole. */
 function stepOf(call: Activity, seen: Seen, longest?: number): WayStep {
   const { state, told, runs } = seen;
@@ -138,7 +145,7 @@ function stepOf(call: Activity, seen: Seen, longest?: number): WayStep {
   const isCommand = input.kind === 'command';
   const { title, name } = isCommand
     ? { title: input.description, name: undefined }
-    : { title: undefined, name: call.title };
+    : { title: undefined, name: `${call.title}${answerTo(call)}` };
   return {
     is: 'step',
     id: callId,

@@ -432,6 +432,52 @@ describe('the script of a code cell', () => {
     ]);
   });
 
+  describe('and what else was stopped by the person', () => {
+    const said = 'aborted by user after 2.2s';
+    const ends = (...payloads: Payload[]) =>
+      parse(written(...payloads)).flatMap((e) => {
+        if (e.kind === 'tool.failed') return [[e.callId, e.cause, e.errorExcerpt]];
+        return e.kind === 'tool.completed' ? [[e.callId, 'ended']] : [];
+      });
+    const RUN = 'await tools.exec_command({cmd: "sleep 9"});';
+    const call = (call_id: string, name: string, given: object) => ({
+      ...{ type: 'function_call', call_id, name },
+      arguments: JSON.stringify(given),
+    });
+    const back = (call_id: string, output: string) => ({
+      ...{ type: 'function_call_output', call_id },
+      output,
+    });
+
+    it('is no step that is done', () => {
+      const direct = (name: string, given: object) => [
+        call('call_1', name, given),
+        back('call_1', said),
+      ];
+      for (const stopped of [
+        script('call_1', RUN, said),
+        direct('exec_command', { cmd: 'sleep 9' }),
+        direct('request_user_input', { questions: [{ id: 'a', question: 'Euro?' }] }),
+        // A script that had let go before, while the agent waited for it.
+        [
+          ...script('call_1', RUN, 'Script running with cell ID 7\nOutput:\n'),
+          ...waits('call_2', '7', said),
+        ],
+      ])
+        expect(ends(...stopped)).toEqual([['call_1', 'interrupted', said]]);
+    });
+
+    it('says nothing of a process that the agent only waited for', () => {
+      const started = 'Process running with session ID 3\nOutput:\nready\n';
+      const waited = [
+        ...[call('call_1', 'exec_command', { cmd: 'npm run dev' }), back('call_1', started)],
+        ...[call('call_2', 'write_stdin', { session_id: 3 }), back('call_2', said)],
+      ];
+      expect(ends(...waited)).toEqual([['call_1', 'ended']]);
+      expect(ends(...script('call_1', POLL, said))).toEqual([]);
+    });
+  });
+
   it('names the files of a patch when it does nothing else, for nothing tells of a refused one', () => {
     const refused =
       'Script failed\nOutput:\nScript error:\napply_patch verification failed: no lines';
@@ -637,9 +683,65 @@ describe('a question to the person', () => {
     expect(parseCodexHookPayload(hook, { receivedAt })).toMatchObject([question]);
     const [called, answered] = parse(lines).filter((e) => e.kind.startsWith('tool.'));
     expect(called).toMatchObject(question);
-    expect(answered).toMatchObject({
+    const answer = {
+      kind: 'tool.completed',
       callId: call_id,
-      result: { excerpt: '{"answers":{"how":{"answers":["Yes (Recommended)"]}}}' },
+      result: { kind: 'generic', excerpt: 'Your answer: Yes (Recommended)' },
+    };
+    expect(answered).toMatchObject(answer);
+    const { output } = JSON.parse(lines[4] ?? '').payload;
+    const after = { ...hook, hook_event_name: 'PostToolUse', tool_response: output };
+    expect(parseCodexHookPayload(after, { receivedAt })).toMatchObject([answer]);
+  });
+
+  describe('is answered', () => {
+    const options = [{ label: 'Yes' }, { label: 'No' }];
+    const euro = { id: 'a', question: 'Euro?', options };
+    const tests = { id: 'b', question: 'Run the tests?', options };
+    const answered = (questions: object[], output: string) => {
+      const call = { call_id: 'call_1', name: 'request_user_input' };
+      const events = parse(
+        written(
+          { type: 'function_call', ...call, arguments: JSON.stringify({ questions }) },
+          { type: 'function_call_output', call_id: 'call_1', output },
+        ),
+      );
+      const last = events.at(-1);
+      return last?.kind === 'tool.completed' && last.result.kind === 'generic'
+        ? last.result.excerpt
+        : last;
+    };
+    const given = (answers: Record<string, string[]>) =>
+      JSON.stringify({
+        answers: Object.fromEntries(Object.entries(answers).map(([id, a]) => [id, { answers: a }])),
+      });
+
+    it('in the order of the questions, and only the first one is not named again', () => {
+      expect(answered([euro, tests], given({ b: ['No'], a: ['Yes', 'With cents'] }))).toBe(
+        'Your answer: Yes, With cents; Run the tests? No',
+      );
+      expect(answered([euro, tests], given({ b: ['No'] }))).toBe('Your answer: Run the tests? No');
+      expect(answered([euro], given({}))).toBe('');
+      expect(answered([euro], 'The question could not be shown')).toBe(
+        'The question could not be shown',
+      );
+    });
+
+    it('without the words that were typed where the question asks for a secret', () => {
+      const [typed, kept] = [
+        'hunter-2-mango',
+        'Your answer: [not kept: the question asks for a secret]',
+      ];
+      for (const secret of [
+        { ...euro, question: 'What is the password of the shop?' },
+        { ...euro, header: 'API key' },
+        { ...euro, isSecret: true },
+      ]) {
+        expect(answered([secret], given({ a: [typed] }))).toBe(kept);
+        // What the agent offered is none.
+        expect(answered([secret], given({ a: ['No'] }))).toBe('Your answer: No');
+      }
+      expect(answered([euro], given({ of_another: [typed] }))).toBe('');
     });
   });
 

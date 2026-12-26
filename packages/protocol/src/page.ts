@@ -571,7 +571,7 @@ export interface WayStep {
   name?: string;
   command?: string;
   path?: string;
-  how: 'done' | 'failed' | 'refused' | 'not-applied' | 'open' | 'unknown';
+  how: 'done' | 'failed' | 'interrupted' | 'refused' | 'not-applied' | 'open' | 'unknown';
   /** With 'open': only its call is recorded and nobody knows that it began. It may wait for a yes. */
   called?: true;
   /** With 'open': as in `ShortRun`. */

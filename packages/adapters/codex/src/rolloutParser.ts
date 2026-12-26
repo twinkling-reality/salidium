@@ -32,6 +32,7 @@ import {
 } from '@salidium/protocol';
 import { commandsOfCell } from './madeCommands.ts';
 import {
+  answersTo,
   cellTitle,
   codeCellPoll,
   codeCellTexts,
@@ -67,6 +68,8 @@ interface RememberedCall {
   polls?: RunningHandle;
   /** The harmless files of a patch that also names a sensitive one. */
   besideSensitive?: string[];
+  /** What a question to the person was called with. Its answers name the questions by their ids. */
+  asked?: Record<string, unknown>;
   /** A code-mode cell in an item-based rollout: a step whose processes are reported as items. */
   codeCell?: boolean;
   /** The script of such a cell only asks for output or sets the plan, so the cell is no step. */
@@ -647,6 +650,7 @@ export class CodexRolloutParser implements RecordParser {
         const output = outputText(p.output);
         this.calls.delete(callId);
         if (!call) return [];
+        if (this.isStopped(output)) return this.stopped(callId, call, output, base);
         if (call.toolName === 'wait' || call.toolName === 'write_stdin')
           return this.pollResult(call, output, base);
         if (call.input.kind === 'command') {
@@ -657,13 +661,14 @@ export class CodexRolloutParser implements RecordParser {
           return [this.commandCompleted(callId, call.toolName, parsed, base)];
         }
         if (call.input.kind === 'plan') return [];
+        const said = call.asked ? answersTo(call.asked, output) : output;
         return [
           {
             ...base(makeEventId(sid, 'tool', callId, 'result')),
             kind: 'tool.completed',
             callId,
             toolName: call.toolName,
-            result: { kind: 'generic', excerpt: excerpt(output, 600, 200).text },
+            result: { kind: 'generic', excerpt: excerpt(said, 600, 200).text },
             isError: false,
           },
         ];
@@ -785,9 +790,11 @@ export class CodexRolloutParser implements RecordParser {
         const output = outputText(p.output);
         this.calls.delete(callId);
         if (!call) return [];
+        const isStopped = this.isStopped(output);
         const plans = this.plansOf(call.plans, output, base);
-        if (call.polls) return [...plans, ...this.pollResult(call, output, base)];
+        if (call.polls && !isStopped) return [...plans, ...this.pollResult(call, output, base)];
         if (call.toolName === 'exec') this.noteProcesses(callId, call, output);
+        if (isStopped) return this.stopped(callId, call, output, base);
         if (call.codeCell)
           return call.asks ? plans : [...this.scriptPrinted(callId, output, base), ...plans];
         if (call.input.kind === 'plan') return plans;
@@ -846,6 +853,41 @@ export class CodexRolloutParser implements RecordParser {
       default:
         return []; // reasoning: what can be read of it stands in an event or an item of its own
     }
+  }
+
+  /** Whether the person stopped a call. In the older form of the record it stays what it was. */
+  private isStopped(output: string): boolean {
+    return this.itemBased && /^\s*aborted by user after [\d.]+s\s*$/.test(output);
+  }
+
+  /**
+   * A call that the person stopped. Where it only waited, that says nothing of the process, which can
+   * go on. A script that had let go has no other end than this.
+   */
+  private stopped(
+    callId: string,
+    { toolName, input, polls, asks }: RememberedCall,
+    said: string,
+    base: BaseFn,
+  ): CanonicalEvent[] {
+    const key = polls && runningHandleKey(polls);
+    const script = key ? this.scripts.get(key) : undefined;
+    if (key) this.scripts.delete(key);
+    const waits = polls || toolName === 'wait' || toolName === 'write_stdin';
+    if (!script && (waits || asks || input.kind === 'plan')) return [];
+    const of = script?.callId ?? callId;
+    this.openCells.delete(of);
+    return [
+      {
+        ...base(makeEventId(this.ctx.sessionId, 'tool', of, 'failed')),
+        kind: 'tool.failed',
+        callId: of,
+        toolName: script ? 'exec' : toolName,
+        errorExcerpt: said.trim(),
+        cause: 'interrupted',
+        interrupted: true,
+      },
+    ];
   }
 
   /** The plans a script set, once it ran to its end. A script that yielded reports later. */
@@ -1663,8 +1705,12 @@ export class CodexRolloutParser implements RecordParser {
       }
       case 'view_image':
         return this.called(callId, imageView(asString(args.path) ?? ''), base);
-      case 'request_user_input':
-        return this.called(callId, questionToPerson(args), base);
+      case 'request_user_input': {
+        const told = this.called(callId, questionToPerson(args), base);
+        const call = this.calls.get(callId);
+        if (call) call.asked = args;
+        return told;
+      }
       default: {
         const mcp = /^mcp__(.+?)__(.+)$/.exec(name);
         const call = mcp ? serverTool(mcp[1] ?? '', mcp[2] ?? '', args) : unknownTool(name, args);

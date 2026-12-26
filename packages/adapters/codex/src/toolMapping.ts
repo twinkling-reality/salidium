@@ -1,4 +1,4 @@
-import { asObject, asString, excerpt, pathArgumentMetadata } from '@salidium/adapter-kit';
+import { asObject, asString, excerpt, pathArgumentMetadata, safeJson } from '@salidium/adapter-kit';
 import {
   givesSensitiveCommand,
   literalValue,
@@ -68,6 +68,33 @@ export function questionToPerson(args: Record<string, unknown>): ToolCall {
     input: { kind: 'question', questions },
     title: `Ask: ${questions[0] ?? 'question'}`,
   };
+}
+
+/** A question for something that nobody else may know. */
+const ASKS_FOR_SECRET =
+  /passw(?:or)?d|passphrase|passcode|secret|credential|token|\bpin\b|(?:\b|_)(?:pwd|pass)\b|(?:api|access|private|encryption|signing|master|account|licen[cs]e)[ _-]?key/i;
+
+/**
+ * What the person answered, for the result of the call. The step is named after the first question, so
+ * only the others are named. An output that holds no answers says itself what became of the question.
+ */
+export function answersTo(args: unknown, output: string): string {
+  const answers = asObject(asObject(safeJson(output))?.answers);
+  if (!answers) return output;
+  const asked = asObject(args)?.questions;
+  const questions = (Array.isArray(asked) ? asked : []).map((one) => asObject(one) ?? {});
+  const told = questions.flatMap(({ id, header, question = '', options, isSecret }, i) => {
+    const given = asObject(answers[String(id)])?.answers;
+    if (!Array.isArray(given) || !given.length) return [];
+    const offered = (Array.isArray(options) ? options : []).map((one) => asObject(one)?.label);
+    const hides = isSecret === true || ASKS_FOR_SECRET.test(`${header} ${question}`);
+    // What the agent offered is no secret. Typed words can be the very password that it asked for.
+    const said = given.map((one) =>
+      hides && !offered.includes(one) ? '[not kept: the question asks for a secret]' : String(one),
+    );
+    return [i === 0 ? said.join(', ') : `${question} ${said.join(', ')}`];
+  });
+  return told.length ? `Your answer: ${told.join('; ')}` : '';
 }
 
 /**

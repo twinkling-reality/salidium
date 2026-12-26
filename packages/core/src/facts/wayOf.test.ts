@@ -1,4 +1,11 @@
-import type { PageWay, StoredEvent, WayEntry, WayHelper, WayStep } from '@salidium/protocol';
+import type {
+  PageWay,
+  StoredEvent,
+  ToolFailureCause,
+  WayEntry,
+  WayHelper,
+  WayStep,
+} from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
 import { SUPPRESSED } from '../redaction/sensitivePaths.ts';
 import type { RunState } from '../state/runState.ts';
@@ -189,7 +196,7 @@ describe('a report that two versions of Salidium stored', () => {
 
 describe('how a step ended', () => {
   it('is what is recorded about it', () => {
-    const failed = (cause: 'rejected' | 'denied' | 'error') =>
+    const failed = (cause: ToolFailureCause) =>
       onlyStep((b) => [
         b.turnStarted('x'),
         b.toolCalled('c1', 'Bash', { kind: 'command', command: 'rm -r build' }),
@@ -209,6 +216,7 @@ describe('how a step ended', () => {
       'refused',
       'failed',
     ]);
+    expect(failed('interrupted')).toBe('interrupted');
     const open = onlyStep((b) => [
       b.turnStarted('x'),
       b.toolCalled('c1', 'Bash', { kind: 'command', command: 'npm run dev' }),
@@ -446,6 +454,23 @@ describe('what a step printed', () => {
     expect(stepsIn(wayOf(state, events, 'p1')?.entries)[0]?.command).toHaveLength(4_001);
     expect(wholeStep(state, events, 'c1')?.command).toBe(command);
   });
+});
+
+it('has the answer of the person behind a question, and nothing else that came back of it', () => {
+  const asked = (excerpt?: string) =>
+    onlyStep((b) => [
+      b.turnStarted('Show prices'),
+      b.toolCalled(
+        'q1',
+        'AskUserQuestion',
+        { kind: 'question', questions: ['Cents?'] },
+        'Ask: Cents?',
+      ),
+      b.toolCompleted('q1', 'AskUserQuestion', { kind: 'generic', excerpt }),
+    ])?.name;
+  expect(asked('Your answer: Euros')).toBe('Ask: Cents? Your answer: Euros');
+  expect(asked('Your questions have been answered: "Cents?"="Euros".')).toBe('Ask: Cents?');
+  expect(asked()).toBe('Ask: Cents?');
 });
 
 describe('another agent', () => {

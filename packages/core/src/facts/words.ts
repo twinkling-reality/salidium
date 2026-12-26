@@ -1290,6 +1290,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
           done: undefined,
           unknown: undefined,
           failed: exit && !runs.length ? undefined : 'failed',
+          interrupted: 'interrupted',
           refused: 'not permitted',
           'not-applied': 'not applied',
           open: paused

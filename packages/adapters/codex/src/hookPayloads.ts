@@ -12,6 +12,7 @@ import {
   type ToolInput,
 } from '@salidium/protocol';
 import {
+  answersTo,
   codexPlanItemsFromRaw,
   imageView,
   mayPrintOfTyped,
@@ -208,12 +209,13 @@ export function parseCodexHookPayload(payload: unknown, ctx: HookParseContext): 
           },
         ];
       }
-      const text =
+      const printed =
         typeof response === 'string'
           ? response
           : response === undefined
             ? ''
             : JSON.stringify(response);
+      const text = mapped.input.kind === 'question' ? answersTo(p.tool_input, printed) : printed;
       const isError = asObject(response)?.isError === true;
       return [
         {
