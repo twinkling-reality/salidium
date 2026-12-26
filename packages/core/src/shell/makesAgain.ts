@@ -12,15 +12,18 @@ export type GitSource = 'staged' | 'last' | 'stash' | 'pop' | 'other' | 'newer';
 
 export interface MakesAgain {
   /**
-   * `any`: a program that can write every file. `tool`: one that writes files of its own. `copy`: what
-   * is in another folder or an archive comes here, and nobody knows its names. `beside`: a step that
-   * names no file, and that is only asked about what its own command removed before.
+   * `any`: a program that can write every file. `build`: one that writes only what is made out of the
+   * source. `tool`: one that writes files of its own. `copy`: what is in another folder or an archive
+   * comes here, and nobody knows its names. `beside`: a step that names no file, and that is only
+   * asked about what its own command removed before.
    */
-  by: GitSource | 'any' | 'tool' | 'tests' | 'copy' | 'beside';
+  by: GitSource | 'any' | 'build' | 'tool' | 'tests' | 'copy' | 'beside';
   /** A tool and the first of its words, as `cargo build`. */
   tool?: string;
   /** The files and folders that Git was asked for, or where the copies go. Absent: all. */
   within?: string[];
+  /** Of `other`: the folder that `git checkout x` means when `x` is no branch. */
+  folder?: string;
   /** The folder that is copied, and whether it is moved. */
   from?: string;
   moves?: true;
@@ -38,8 +41,20 @@ export interface Leaves {
   does: 'stages' | 'unstages' | 'commits' | 'rewinds' | 'drops the stash' | 'folder' | 'no folder';
   /** The files and folders that it is about. Absent: all. */
   within?: string[];
+  /** It stages only files that Git has already, as `git commit -a` does. */
+  known?: true;
   place: number;
   needs?: number;
+}
+
+/** A step of Git that prints which files are not there. */
+export interface Shows {
+  /** `kept`: what a commit holds. `merged` and `switched`: what is left then. `now`: a status. */
+  how: 'kept' | 'merged' | 'switched' | 'now';
+  /** The folder in which it ran, and whether its names begin there and not at the root. */
+  folder: string;
+  fromHere?: true;
+  place: number;
 }
 
 const INSTALLS =
@@ -69,6 +84,9 @@ const IS_GENERATED =
 /** Tests write the snapshots that are missing. */
 export const SNAPSHOT = /\.snap$|(?:^|\/)(?:__(?:image_)?snapshots__|[^/]+-snapshots)\//;
 
+/** Folders of what a build makes. Some projects keep files of their own there. */
+export const BUILT = /(?:^|\/)(?:build|dist|out|target)\//;
+
 /** Whether some program writes a file of this name again when it is missing, by custom. */
 export const isRemade = (path: string): boolean =>
   SNAPSHOT.test(path) || IS_GENERATED.test(path) || LOCKS.some(([file]) => file.test(path));
@@ -80,7 +98,9 @@ export function remakes({ by, tool = '' }: MakesAgain, path: string): boolean {
   return LOCKS.some(([file, writer]) => file.test(path) && writer.test(tool));
 }
 
-const BUILDS = /(?:^|[:._/-])(?:re)?(?:builds?|gen|generate|codegen|compile|bundle)(?=[:._/-]|$)/i;
+/** These are there to write source. A build leaves the source as it is. */
+const WRITES_SOURCE = /(?:^|[:._/-])(?:re)?(?:gen|generate|codegen)(?=[:._/-]|$)/i;
+const BUILDS = /(?:^|[:._/-])(?:re)?(?:builds?|compile|bundle)(?=[:._/-]|$)/i;
 const MANAGER = /^(?:npm|pnpm|yarn|bun)$/;
 const RUNNER = /^(?:g?make|just|task|rake|turbo|nx|lerna)$/;
 const REGENERATES = /^--(?:force-)?regen/;
@@ -96,10 +116,10 @@ export function makerOf(
     RUNNER.test(program) || (MANAGER.test(program) && !MANAGES.test(tool)) ? words : [];
   const isTool = GENERATORS.test(tool) || LOCKS.some(([, writer]) => writer.test(tool));
   const isAny =
-    targets.some((word) => BUILDS.test(word) || word === 'all') ||
-    args.some((arg) => REGENERATES.test(arg));
+    targets.some((word) => WRITES_SOURCE.test(word)) || args.some((arg) => REGENERATES.test(arg));
+  const isBuild = targets.some((word) => BUILDS.test(word) || word === 'all');
   return [
-    ...(isAny ? [{ by: 'any' as const }] : []),
+    ...(isAny ? [{ by: 'any' as const }] : isBuild ? [{ by: 'build' as const }] : []),
     ...(isTool ? [{ by: 'tool' as const, tool }] : []),
   ];
 }
@@ -114,6 +134,11 @@ export const MANAGES = new RegExp(
   `^${MANAGER.source.slice(1, -1)} ${INSTALLS}|^cargo (?!run)|^go (?:get|fmt)`,
 );
 
-/** Whether a step that writes, as it is told on the page, makes no file that is missing. */
-export const makesNothing = (what: string): boolean =>
-  ON_WHAT_IS_THERE.test(what) || (TIDIES.test(what) && !BUILDS.test(what.replaceAll(' ', '/')));
+/** Which missing files a step that writes can make, as it is told on the page. */
+export function makesOf(what: string): 'any' | 'build' | 'nothing' {
+  const words = what.replaceAll(' ', '/');
+  if (ON_WHAT_IS_THERE.test(what)) return 'nothing';
+  if (WRITES_SOURCE.test(words)) return 'any';
+  if (BUILDS.test(words)) return 'build';
+  return TIDIES.test(what) ? 'nothing' : 'any';
+}

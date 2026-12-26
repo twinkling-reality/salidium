@@ -7,7 +7,7 @@ import {
   stepsOf,
   type UnreadWrite,
 } from '../shell/commandWrites.ts';
-import { type MakesAgain, makesNothing, SNAPSHOT } from '../shell/makesAgain.ts';
+import { type MakesAgain, makesOf, SNAPSHOT } from '../shell/makesAgain.ts';
 import { looksLikeFile } from '../shell/scriptWrites.ts';
 import {
   checkOutputs,
@@ -37,6 +37,7 @@ import {
 } from './fileChanges.ts';
 import {
   AGAIN,
+  comeBackFrom,
   dropKind,
   dropOldNames,
   ELSEWHERE,
@@ -48,6 +49,8 @@ import {
   namesBefore,
   readAgain,
   readOnceMore,
+  settle,
+  shownAsGone,
   tookAway,
   wasMoved,
   whatMayBeBack,
@@ -114,9 +117,11 @@ export function applyCommandWrites(
   if (judged && !openWrites) followStrayed(state, a, judged.strayed);
   const writes = openWrites ? { files: openWrites, unread: [] } : a.writes;
   const mayWrite = ({ place }: { place: number }) => judged?.mayWrite(place) !== false;
+  /** Files that the record before this one has told already. */
+  let dropped = new Set<string>();
   if (openWrites) {
     goneAgain(state, a);
-    dropOldNames(state, a);
+    dropped = dropOldNames(state, a);
     readOnceMore(state, a);
     const names = openWrites.flatMap(({ path, movedFrom = path }) => [path, movedFrom]);
     const told = new Set(names.map((name) => knownName(state, name)));
@@ -128,6 +133,8 @@ export function applyCommandWrites(
       one.path ? told.has(one.path) || places.has(one.place) : !mayWrite(one) || isOfFolder(one),
     );
   }
+  const isShown = shownAsGone(state, a, read?.shows ?? [], printedBy(e));
+  if (isShown) settle(state, isShown);
   // What waits for a check that failed did not run.
   const failed = runs
     .filter((run) => !run.others)
@@ -245,6 +252,7 @@ export function applyCommandWrites(
   /** A step that writes this file for sure, or that may have made it again. */
   const comesBack = (file: FileState, write: Judged) => {
     if (e.ts < file.lastChangedAt) return;
+    if (isShown?.(inFull(state, file.path), a.callId, write.place)) return;
     if (isMade(write)) {
       if (file.gone) isThere(state, file);
       back.delete(file);
@@ -395,13 +403,13 @@ export function applyCommandWrites(
     noteEdit(state, file);
     // Beside a recorded file, what only words name takes nothing away.
     if (!hasRecordedFile(state)) outdateRuns(state, file);
-    touched.push({ file, verb: isOpen ? MAY_HAVE : changeVerb(change) });
+    if (!dropped.has(path)) touched.push({ file, verb: isOpen ? MAY_HAVE : changeVerb(change) });
   };
   for (const write of named) tell(write);
 
   // Only now it is known what went, in this command too.
   const passed = (place: number) => judged?.hasPassed(place) === true;
-  const again = whatMayBeBack(state, a, makes, passed);
+  const again = whatMayBeBack(state, a, makes, passed, isShown);
   for (const [file, place] of again.gone) {
     isThere(state, file);
     back.set(file, place);
@@ -537,6 +545,12 @@ function eachFile(
   changed: CommandChanges | undefined,
   steps: readonly CommandStep[] | undefined,
 ): EachFile {
+  if (write.outOf) {
+    const { outOf, path } = write;
+    const here = before.filter((one) => one.into === outOf && isWithinFolder(path, one.path));
+    const back = [...comeBackFrom(state, a, outOf, path), ...here.map((one) => one.path)];
+    if (back.length > 0) return { files: back.map((path) => ({ ...write, path })), unread: [] };
+  }
   // Whether each file that the session knows in a folder lay there when it went is not known.
   if (write.change === 'delete' && write.named?.endsWith('/')) {
     const isFile = ownEntry(state.files, knownName(state, write.path)) !== undefined;
@@ -613,6 +627,13 @@ const takesFrom = ({ path, movedFrom, change }: Pick<Judged, 'path' | 'movedFrom
 
 const outerOf = (path: string) => path.replace(/\/[^/]*$/, '');
 
+/** Whether `mv a.ts tmp` brought this file here, which can have made `tmp` its name. */
+function wasNamed(state: RunState, name: string): boolean {
+  const file = ownEntry(state.files, knownName(state, name));
+  const by = file && ownEntry(state.activities, file.lastCallId);
+  return by?.writes?.files.some((one) => one.guess && inFull(state, one.path) === name) === true;
+}
+
 /**
  * The moves of single files that the move of a folder stands for, as far as the files are known. When
  * nobody knows where they are now, the files that went.
@@ -636,6 +657,9 @@ function insideOfFolder(
   });
   // A file without an ending is no folder, but whether the other name is one is not known.
   if (ownEntry(state.files, knownName(state, from))) return [inDoubt(wentFrom(from))];
+  const [only, ...others] = filesIn(state, a, from, before, place).there;
+  if (only && others.length === 0 && looksLikeFile(path) && wasNamed(state, only))
+    return [{ ...write, movedFrom: only }];
   const added = (folder: string) =>
     (changed?.files ?? []).flatMap((one) =>
       one.change === 'add' && one.path !== folder && isWithinFolder(folder, one.path)
@@ -866,6 +890,8 @@ const allSteps = (state: RunState, { input, reading }: Activity) =>
     : undefined;
 
 const PUTS_BACK = /\bgit\b[^;&|\n]*\b(?:checkout|restore)\b/g;
+const NO_SCRIPT =
+  /^npm (?:error|ERR!) Missing script|^\s*ERR_PNPM_NO_SCRIPT|^error: Script not found|^error Command ".*" not found/m;
 /** What such a step prints when it found nothing to do. */
 const DID_NOTHING: Partial<Record<MakesAgain['by'], RegExp>> = {
   staged: /^Updated 0 paths from /m,
@@ -873,25 +899,35 @@ const DID_NOTHING: Partial<Record<MakesAgain['by'], RegExp>> = {
   pop: /^No stash entries found/m,
   other: /^Already on '|^(?:fatal|error): .*\b(?:in progress|to abort)\b/m,
   newer: /^Already up to date|^Current branch .* is up to date/m,
-  any: /^npm (?:error|ERR!) Missing script|^\s*ERR_PNPM_NO_SCRIPT|^error: Script not found|^error Command ".*" not found/m,
+  any: NO_SCRIPT,
+  build: NO_SCRIPT,
 };
+/** What Git says when it does not begin at all. */
+const REFUSED =
+  /^(?:(?:error|fatal): (?:cannot (?:rebase|pull|merge)\b|.* would be overwritten by |unable to access |Could not read from remote|(?:revert|cherry-pick) failed|can't open patch )|There is no tracking information for the current branch|merge: .* - not something we can merge)/m;
+/** With these it took some steps before. */
+const HAS_BEGUN = /^(?:CONFLICT |Rebasing \(|error: could not apply |\[\S.* [0-9a-f]{7,40}\] )/m;
+/** Git says so of files and never of a branch. */
+const TOOK_FILES = /^Updated \d+ paths? from the index/m;
 
 const changedBy = (e: StoredEvent) =>
   e.kind === 'tool.completed' && e.result.kind === 'command' ? e.result.changed : undefined;
+
+const printedBy = (e: StoredEvent) =>
+  e.kind === 'tool.failed'
+    ? e.errorExcerpt
+    : e.kind === 'tool.completed' && e.result.kind === 'command'
+      ? e.result.outputExcerpt
+      : '';
 
 /** The steps of a command that can make a file again, in their order. */
 function stepsThatMake(
   state: RunState,
   a: Activity,
   e: StoredEvent,
-  told: readonly MakesAgain[],
+  read: readonly MakesAgain[],
 ): MakesAgain[] {
-  const printed =
-    e.kind === 'tool.failed'
-      ? e.errorExcerpt
-      : e.kind === 'tool.completed' && e.result.kind === 'command'
-        ? e.result.outputExcerpt
-        : '';
+  const printed = printedBy(e);
   const tests = state.verifications.filter(
     (run) =>
       run.callId === a.callId && run.method === 'test' && !run.caveats.includes('not-started'),
@@ -899,26 +935,34 @@ function stepsThatMake(
   // Which of two steps found nothing to do is not known. A checkout of one file says it as well.
   const command = a.input.kind === 'command' && !a.reading ? a.input.command : '';
   const isOnlyOne = command.match(PUTS_BACK)?.length === 1;
+  const told = read.map((one) =>
+    one.folder && isOnlyOne && TOOK_FILES.test(printed)
+      ? { ...one, by: 'staged' as const, within: [one.folder] }
+      : one,
+  );
+  const hasRefused = REFUSED.test(printed) && !HAS_BEGUN.test(printed);
   const isIdle = ({ by }: MakesAgain) =>
-    DID_NOTHING[by]?.test(printed) &&
+    (DID_NOTHING[by]?.test(printed) || (hasRefused && /^(?:other|newer|pop|any)$/.test(by))) &&
     told.filter((one) => one.by === by).length === 1 &&
     (by !== 'staged' || isOnlyOne);
   // What a step does that names no file is not known. A list has what is gone at the end.
-  const listed = changedBy(e)?.files.map(({ path }) => withoutPrivate(path)) ?? [];
+  // The record before this one can have brought it.
+  const list = changedBy(e) ?? (a.result?.kind === 'command' ? a.result.changed : undefined);
+  const listed = list?.files.map(({ path }) => withoutPrivate(path)) ?? [];
   const removed = (a.writes?.files ?? []).flatMap(({ change, path }) =>
     change === 'delete' && !listed.includes(withoutPrivate(path)) ? [path] : [],
   );
   const beside = (a.writes?.unread ?? [])
-    .filter(({ what }) => !makesNothing(what))
+    .filter(({ what }) => makesOf(what) === 'any')
     .map(({ place, needs }): MakesAgain => ({ by: 'beside', within: removed, place, needs }));
   // A list of the changed files has such a file, unless Git brought it.
-  const listsAll = changedBy(e)?.complete ?? tellsItsChanges(state, a, state.listsChanges === true);
+  const listsAll = list?.complete ?? tellsItsChanges(state, a, state.listsChanges === true);
   return [
     ...told.filter((one) => !isIdle(one)),
     ...tests.map(({ place = 0 }) => ({ by: 'tests' as const, place })),
     ...(removed.length > 0 ? beside : []),
   ]
-    .filter(({ by }) => !listsAll || !/^(?:any|tool|tests)$/.test(by))
+    .filter(({ by }) => !listsAll || !/^(?:any|build|tool|tests)$/.test(by))
     .sort((one, other) => one.place - other.place);
 }
 
