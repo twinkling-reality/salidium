@@ -41,9 +41,26 @@ export interface UnreadWrite {
   open?: true;
 }
 
+/**
+ * What a step leaves in a place, temporary files too, to tell whether a file is again what it was.
+ * Behind the step nobody knows what stands there, but for what is told here.
+ */
+export interface Touch {
+  /** Absolute where the folder is known. Absent: it may be any file. */
+  path?: string;
+  /** Where the step went well, it holds to the letter what this file held before. */
+  from?: string;
+  /** All that lies below it as well. */
+  below?: true;
+  /** It is nobody's work, as a temporary file. */
+  aside?: true;
+}
+
 export interface CommandWrites {
   files: CommandWrite[];
   unread: UnreadWrite[];
+  /** In the order in which they happen. */
+  touches?: Touch[];
 }
 
 const MAX_FILES = 200;
@@ -103,6 +120,7 @@ const nameIn = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 export class Changes {
   private files: CommandWrite[] = [];
   private unread: UnreadWrite[] = [];
+  private touches: Touch[] = [];
   private here: string | null | undefined;
   private readonly from: string | undefined;
   /** What each variable can stand for. Undefined: the command does not say it. */
@@ -125,6 +143,7 @@ export class Changes {
   of(node: Node, here: string | null | undefined): CommandWrites {
     this.files = [];
     this.unread = [];
+    this.touches = [];
     this.here = here;
     this.set(node.words);
     const body = node.documents.map(({ text }) => text).join('\n');
@@ -133,7 +152,9 @@ export class Changes {
     this.change(node.outputs, 'update', 'a redirection');
     if (started) this.run(started, body);
     if (started && body) this.keepText(node, started, before);
-    return { files: this.files, unread: this.unread };
+    const { files, unread, touches } = this;
+    if (unread.length > 0) touches.push({});
+    return { files, unread, ...(touches.length > 0 ? { touches } : {}) };
   }
 
   /** Keeps the text of a file that a step writes as it stands in the command: `cat > a.sh <<'E'`. */
@@ -233,6 +254,12 @@ export class Changes {
     return values;
   }
 
+  /** The one text that a word stands for. Undefined: there are several, or it is not known. */
+  textOf(word: string): string | undefined {
+    const [only, another] = this.valuesOf({ text: word, raw: '', place: 0 }) ?? [];
+    return another === undefined ? only : undefined;
+  }
+
   /** The files that a word names, where all of them are known. */
   private pathsOf(word: Word): string[] {
     const paths = this.valuesOf(word)?.map((value) => this.resolve(plain(value))) ?? [];
@@ -254,6 +281,10 @@ export class Changes {
     return GENERATED.test(path) || /^\/(?:tmp|var\/folders|var\/tmp)(?:\/|$)/.test(path);
   }
 
+  private touch(path: string, how: Pick<Touch, 'from' | 'below'> = {}): void {
+    this.touches.push({ path, ...how, ...(this.isAside(path) ? { aside: true } : {}) });
+  }
+
   private note(what: string, isOpen = false): void {
     if (this.unread.some((known) => known.what === what)) return;
     this.unread.push({ what, ...(isOpen ? { open: true as const } : {}) });
@@ -271,6 +302,16 @@ export class Changes {
     }
   }
 
+  /** `-i.bak` keeps each file as it was beside it. */
+  private changeInPlace(args: readonly Word[], files: readonly Word[], what: string): void {
+    for (const { text } of args) {
+      const [, ending] = /^(?:-[a-zA-Z0-9]*?i|--in-place=)([\w.-]+)$/.exec(text) ?? [];
+      for (const path of ending ? files.flatMap((file) => this.pathsOf(file)) : [])
+        this.touch(path + ending, { from: path });
+    }
+    this.change(files, 'update', what);
+  }
+
   private put(name: string, change: FileChangeKind, what: string, movedFrom?: string): void {
     if (name === '' || name === '-' || name.startsWith('/dev/')) return;
     // A name that was cut or masked, or that is none at all.
@@ -280,6 +321,7 @@ export class Changes {
     const fixed = name.replace(/[^/]*[*?].*$/, '');
     const path = isName ? this.resolve(fixed || '.') : undefined;
     this.forget(path?.replace(/\/$/, ''));
+    if (path !== undefined) this.touch(path, fixed === name ? {} : { below: true });
     if (path !== undefined && this.isAside(path)) return;
     if (path === undefined || fixed !== name || this.files.length >= MAX_FILES) this.note(what);
     else this.files.push({ path, change, ...(movedFrom ? { movedFrom } : {}) });
@@ -295,8 +337,10 @@ export class Changes {
       const own = this.scriptIn({ text: program, raw: program, place: 0 }, this.here);
       if (own !== undefined && isOfShell(own)) return;
     }
-    const unread = this.worksAside(args) ? undefined : unreadBy(started);
-    if (unread) this.note(unread.what, unread.open);
+    const unread = unreadBy(started);
+    // What works on a temporary folder is no change to the project, and can still reach any file.
+    if (unread && this.worksAside(args)) this.touches.push({});
+    else if (unread) this.note(unread.what, unread.open);
   }
 
   /** Whether it was told to work in a folder that is none of the project, as `tar -C /tmp/a`. */
@@ -327,6 +371,8 @@ export class Changes {
       case 'touch':
       case 'truncate':
         this.change(withoutValues(args, '-s -t -d -r'), 'update', name);
+        // A file that is there keeps what it holds, and only a new one is empty.
+        if (name === 'touch') this.touches.push({});
         return true;
       case 'rm':
       case 'unlink':
@@ -340,7 +386,7 @@ export class Changes {
           ({ text }) => text,
         );
         const isGiven = has(/^-[a-zA-Z]*[ef]$|^--(?:expression|file)/);
-        this.change(isGiven ? files : files.slice(1), 'update', 'sed -i');
+        this.changeInPlace(args, isGiven ? files : files.slice(1), 'sed -i');
         return true;
       }
       case 'perl':
@@ -348,7 +394,7 @@ export class Changes {
         if (!has(/^-[a-zA-Z0-9]*i/)) return this.script(name, 'other', args, body);
         const isGiven = has(/^-[a-zA-Z0-9.]*e$/);
         const files = withoutValues(args, '-e');
-        this.change(isGiven ? files : files.slice(1), 'update', `${name} -i`);
+        this.changeInPlace(args, isGiven ? files : files.slice(1), `${name} -i`);
         return true;
       }
       case 'awk':
@@ -363,6 +409,8 @@ export class Changes {
           name,
           withoutValues(args, '-m -o -g -S').flatMap(spelledOut),
           has(/^-[a-zA-Z]*[rRa]/),
+          // With `-n` or `-u` it may leave the file as it is.
+          args.every((arg) => !isOption(arg) || /^-[pfv]+$/.test(arg.raw)),
         );
         return true;
       case 'dd':
@@ -431,7 +479,8 @@ export class Changes {
     }
   }
 
-  private copy(what: string, words: readonly Word[], isRecursive: boolean): void {
+  /** `isExact`: what arrives is to the letter what left. */
+  private copy(what: string, words: readonly Word[], isRecursive: boolean, isExact = false): void {
     const last = words.at(-1);
     if (!last || words.length < 2) return;
     const targets = this.valuesOf(last)?.map(plain);
@@ -444,9 +493,10 @@ export class Changes {
       }
       // In a loop the first name goes to the first place, and so on.
       const isPaired = sources?.length === targets?.length;
+      const isOne = isExact && sources?.length === 1 && targets?.length === 1;
       for (const [index, target] of targets?.entries() ?? [])
         for (const source of isPaired ? [sources?.[index]] : (sources ?? [undefined]))
-          this.copyOne(what, source, target, words.length > 2, isRecursive);
+          this.copyOne(what, source, target, words.length > 2, isRecursive, isOne);
     }
   }
 
@@ -456,22 +506,38 @@ export class Changes {
     target: string,
     isMany: boolean,
     isRecursive: boolean,
+    isExact: boolean,
   ): void {
     const isInto = isMany || goesInto(target, source);
+    const from = source === undefined ? undefined : this.resolve(source);
+    const old = what === 'mv' ? from : undefined;
+    // Nobody knows what went.
+    if (what === 'mv' && !old) this.touches.push({});
     // Which names appear in the folder is in no word.
     if (source === undefined ? isInto : isRecursive && !looksLikeFile(source)) {
       const folder = this.resolve(target);
       this.forget(folder);
+      if (folder) this.touch(folder, { below: true });
       if (!folder || !this.isAside(folder)) this.note(what);
       return;
     }
     const path = isInto ? `${target.replace(/\/+$/, '')}/${nameIn(source ?? '')}` : target;
-    const old = what === 'mv' && source !== undefined ? this.resolve(source) : undefined;
+    const { length } = this.touches;
     const to = this.resolve(path);
     for (const changed of [to, ...(old ? [old] : [])]) this.forget(changed);
     if (!old || this.isAside(old)) this.put(path, 'update', what);
     else if (to && this.isAside(to)) this.put(source ?? '', 'delete', what);
     else this.put(path, 'move', what, old);
+    this.touches.length = length;
+    // Of a folder that moves the files in it are not followed.
+    const isCopy =
+      isExact && (what !== 'mv' || looksLikeFile(source ?? '') || looksLikeFile(target));
+    // Whether `/tmp/old` is a folder is not in the words. The wrong one of the two is not there, so
+    // a step that reads it fails.
+    const other = isInto && !isMany && !IS_FOLDER.test(target) ? this.resolve(target) : undefined;
+    for (const place of [other, to])
+      if (place !== undefined) this.touch(place, isCopy && from !== undefined ? { from } : {});
+    if (old) this.touch(old);
   }
 
   /** Whether the command of Git is one of those that change files, or that surely change none. */
@@ -571,7 +637,9 @@ export class Changes {
       this.forget(undefined);
     }
     const isTold = this.files.length + this.unread.length > 0;
-    if (!isTold && !scriptOnlyReads(`${name} - <<\n${text}`)) this.note(name, true);
+    const isAll = scriptOnlyReads(`${name} - <<\n${text}`);
+    if (!isTold && !isAll) this.note(name, true);
+    else if (!isAll) this.touches.push({});
     return true;
   }
 }
@@ -625,9 +693,12 @@ export function givenFiles(name: string, args: readonly Word[]): Word[] {
   return filled(end < 0 ? given : given.slice(0, end));
 }
 
+/** `src/`, `.` and `..` */
+const IS_FOLDER = /(?:^|\/)\.{0,2}$/;
+
 /** Whether a file is copied into a folder of this name, and not to a file of this name. */
 const goesInto = (target: string, source: string | undefined): boolean =>
-  /(?:^|\/)\.{0,2}$/.test(target) ||
+  IS_FOLDER.test(target) ||
   ((source === undefined || looksLikeFile(source)) &&
     !looksLikeFile(target) &&
     // `pay.log` and `pay.ts.bak` are files, `conf.d` and `Shop.app` folders.

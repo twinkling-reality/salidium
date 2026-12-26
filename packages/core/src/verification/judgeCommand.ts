@@ -1,4 +1,4 @@
-import type { ExitStatus } from '@salidium/protocol';
+import type { CommandChanges, ExitStatus } from '@salidium/protocol';
 import { SUPPRESSED } from '../redaction/sensitivePaths.ts';
 import type { Joint } from '../shell/readShell.ts';
 import type { Activity, VerificationOutcome } from '../state/runState.ts';
@@ -13,6 +13,7 @@ import {
   type Open,
   type OpenWork,
 } from './concludeChecks.ts';
+import { resolveFolder } from './folders.ts';
 import {
   absentProgram,
   notBegun,
@@ -147,8 +148,16 @@ const OUT_OF_TIME = 124;
 /** A shell ends so when it did not find a program, or could not start it. */
 const NOT_FOUND: ReadonlySet<number | undefined> = new Set([126, 127]);
 
-/** Holds a command against its record. `from` is the session's folder. */
-export function judgeCommand(activity: Activity, from?: string, provider?: string): JudgedCommand {
+/**
+ * Holds a command against its record. `from` is the session's folder. `earlier`: what the session did
+ * before it, which is only looked at where a run may be a trial.
+ */
+export function judgeCommand(
+  activity: Activity,
+  from?: string,
+  provider?: string,
+  earlier?: () => Iterable<Activity>,
+): JudgedCommand {
   const input = activity.input.kind === 'command' ? activity.input : undefined;
   const { cwd = from } = input ?? {};
   const command = activity.whole ?? input?.command ?? '';
@@ -195,6 +204,7 @@ export function judgeCommand(activity: Activity, from?: string, provider?: strin
   const runs = rowsOf(known).map((row) =>
     open ? leftOpen(row, open) : isTaken ? withoutOutput(row) : row,
   );
+  if (isKnown) noteTrials(runs, known, listOf(activity, earlier));
   return { runs, works: known.conclusion.works, plan, ...judged };
 }
 
@@ -880,3 +890,201 @@ function noteBehind(rows: readonly CheckedRun[], { body, checks }: CommandPlan):
     if (behind.size > 0) row.behind = [...behind];
   }
 }
+
+/*
+ * The trials. A command can change a file for one run and put it back behind it: `cp a.ts /tmp/a;
+ * sed -i s/1/2/ a.ts; npm test; cp /tmp/a a.ts`. What that run says is not about the files as they
+ * are now.
+ *
+ * A mark that is wrong hides a real failure, so only what is proven gets one. The steps are gone
+ * through once more, and each file has a sign for what it holds: as long as the sign is the same,
+ * the text is. A step gives a new one to what it writes, or that of the file that it copies. The
+ * steps that write stand in phases, with the checks between them.
+ */
+
+/** A step that wrote a file of the project. */
+interface Wrote {
+  /** Absent: nobody knows which. */
+  path?: string;
+  /** The signs of the file before the step and behind it. */
+  before: string;
+  sign: string;
+  /** As far as anybody can tell the step ran, and did what it says. */
+  hasRun: boolean;
+}
+
+/** What the record lists of the files that a command changed. */
+interface Listed {
+  names: (path: string) => boolean;
+  /** The list is complete, and would name the file if it were another one than before. */
+  isAsBefore: (path: string) => boolean;
+}
+
+/** With more of them nobody made a trial. */
+const MAX_TOUCHES = 500;
+const ANY_FILE = '';
+/** The sign of a file that no step has written. */
+const first = (path: string) => `0 ${path}`;
+
+const isIn = (folder: string, path: string): boolean => {
+  const [outer, inner] = [folder.toLowerCase(), path.toLowerCase()];
+  return folder === ANY_FILE || inner === outer || inner.startsWith(`${outer}/`);
+};
+
+/** Marks the runs for which files were changed that the command put back behind them. */
+function noteTrials(rows: readonly CheckedRun[], known: Known, listed: Listed): void {
+  const { phases, groups } = phasesOf(known);
+  if (groups.length === 0 || phases.length < 2) return;
+  const last = new Map<string, Wrote>();
+  for (const one of phases.flat())
+    if (one.path === undefined) last.clear();
+    else last.set(one.path, one);
+  for (const [path, one] of last) {
+    // The words and the record contradict each other.
+    if (one.sign === first(path) && listed.names(path)) return;
+    if (listed.isAsBefore(path)) one.sign = first(path);
+  }
+  const files = new Map<PlannedCheck | undefined, string>();
+  /** The files that a trial put back, with their signs. */
+  let back = new Map<string, string>();
+  for (const [at, group] of groups.entries()) {
+    const trial = changedFor(phases[at] ?? [], phases[at + 1] ?? [], back);
+    back = trial?.back ?? new Map();
+    if (trial) for (const check of group) files.set(known.plan.checks[check], trial.file);
+  }
+  for (const row of rows) {
+    const [file = ''] = row.checks.map((check) => files.get(check));
+    if (file && row.checks.every((check) => files.get(check) === file)) row.trial = { file };
+  }
+}
+
+/**
+ * The file that was changed for the checks between two phases and is what it was behind them.
+ * Undefined: there is none, or more was changed. `backBefore`: what the trial before it put back.
+ */
+function changedFor(
+  phase: readonly Wrote[],
+  next: readonly Wrote[],
+  backBefore: ReadonlyMap<string, string>,
+): { file: string; back: Map<string, string> } | undefined {
+  /** `was`: what each of them held until then. */
+  const written = new Map<string, { was: Set<string>; sign: string; hasRun: boolean }>();
+  for (const { path, before, sign, hasRun } of phase) {
+    if (path === undefined) return undefined;
+    const known = written.get(path) ?? { was: new Set<string>(), hasRun: false };
+    if (backBefore.get(path) === sign) written.delete(path);
+    else written.set(path, { was: known.was.add(before), sign, hasRun: hasRun || known.hasRun });
+  }
+  const origins = new Set([...written.values()].flatMap(({ was }) => [...was]));
+  // Any other one is what it was, or holds a copy of what one of these was.
+  const changed = new Map([...written].filter(([, { sign }]) => !origins.has(sign)));
+  const [file] = [...changed].find(([, { hasRun }]) => hasRun) ?? [];
+  if (file === undefined) return undefined;
+  const back = new Map<string, string>();
+  for (const { path, sign } of next) {
+    if (back.size === changed.size) break;
+    if (path === undefined) return undefined;
+    if (changed.get(path)?.was.has(sign)) back.set(path, sign);
+    else if (changed.has(path)) back.delete(path);
+    else if (!written.has(path) && !origins.has(sign)) return undefined;
+  }
+  return back.size === changed.size ? { file, back } : undefined;
+}
+
+/** What the steps wrote before the first group of checks, between them and behind the last one. */
+function phasesOf({ plan, conclusion, ending }: Known): { phases: Wrote[][]; groups: number[][] } {
+  const { moments, works } = plan;
+  const phases: Wrote[][] = [[]];
+  const groups: number[][] = [];
+  const touches = moments.flatMap(({ work, loose }) =>
+    loose && work !== undefined ? (works[work]?.touches ?? []) : [],
+  );
+  const isTooMuch = works.reduce((sum, work) => sum + (work.touches?.length ?? 0), 0) > MAX_TOUCHES;
+  // Of what is written at any time nobody knows what it holds. A temporary file may do that.
+  if (isTooMuch || touches.some(({ aside }) => !aside)) return { phases: [], groups: [] };
+  const restless = touches.map(({ path = ANY_FILE }) => path);
+  let isWell: boolean | undefined;
+  /** No program says that it broke. */
+  const wentWell = () => {
+    isWell ??= ending.complete && !saysItBroke(ending.lines.join('\n'));
+    return isWell;
+  };
+
+  const signs = new Map<string, { path: string; sign: string }>();
+  /** Folders of which every file may be another one since. */
+  const renewed: string[] = [];
+  let count = 0;
+  const fresh = () => {
+    count += 1;
+    return `new ${count}`;
+  };
+  const signOf = (path: string) => {
+    const known = signs.get(path.toLowerCase());
+    // On a Mac `A.ts` and `a.ts` are one file, and elsewhere two.
+    if ((known && known.path !== path) || restless.some((one) => isIn(one, path))) return fresh();
+    return known?.sign ?? `${renewed.filter((folder) => isIn(folder, path)).length} ${path}`;
+  };
+  const write = (one: Wrote) => {
+    if (groups.length === phases.length) phases.push([]);
+    phases.at(-1)?.push(one);
+  };
+  const nobodyKnows = { before: '', sign: '', hasRun: true };
+
+  for (const { check = -1, work = -1, loose } of moments) {
+    if (check >= 0) {
+      if (groups.length < phases.length) groups.push([]);
+      if (!loose) groups.at(-1)?.push(check);
+      continue;
+    }
+    if (loose) continue;
+    const { pass, fail, skip } = conclusion.works[work] ?? UNKNOWN;
+    if (works[work]?.git) write(nobodyKnows);
+    for (const { path = ANY_FILE, from, below, aside } of works[work]?.touches ?? []) {
+      if (path === ANY_FILE || below) {
+        renewed.push(path);
+        for (const [key, one] of signs) if (isIn(path, one.path)) signs.delete(key);
+        if (path === ANY_FILE) write(nobodyKnows);
+        continue;
+      }
+      const before = signOf(path);
+      const isSure = pass && !fail && !skip;
+      const sign = from !== undefined && isSure ? signOf(from) : fresh();
+      signs.set(path.toLowerCase(), { path, sign });
+      if (!aside) write({ path, before, sign, hasRun: isSure || (pass && !skip && wentWell()) });
+    }
+  }
+  return { phases, groups };
+}
+
+function listOf({ callId, input, result }: Activity, earlier?: () => Iterable<Activity>): Listed {
+  const changed = result?.kind === 'command' ? result.changed : undefined;
+  // Names that differ in upper and lower case only can be one file.
+  const own = new Set(namesIn(changed).map((path) => path.toLowerCase()));
+  const names = (path: string) => own.has(path.toLowerCase());
+  const isWhole = changed?.complete === true && !changed.shared;
+  const folder = input.kind === 'command' ? input.cwd : undefined;
+  let before: Set<string> | undefined;
+  /** An ignored file is in no list. One that a list from the same folder named is not ignored. */
+  const mayBeNamed = (path: string) => {
+    before ??= new Set(
+      [...(earlier?.() ?? [])].flatMap((one) =>
+        one.callId !== callId &&
+        one.input.kind === 'command' &&
+        one.input.cwd === folder &&
+        one.result?.kind === 'command'
+          ? namesIn(one.result.changed)
+          : [],
+      ),
+    );
+    return before.has(path);
+  };
+  return {
+    names,
+    isAsBefore: (path) => isWhole && folder !== undefined && !names(path) && mayBeNamed(path),
+  };
+}
+
+const namesIn = (changed: CommandChanges | undefined): string[] =>
+  (changed?.files ?? [])
+    .flatMap(({ path, movedFrom = path }) => [path, movedFrom])
+    .map((path) => resolveFolder('/', path) ?? path);

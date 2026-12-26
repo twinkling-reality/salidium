@@ -1,4 +1,4 @@
-import { Changes, type CommandWrites, isOfShell } from '../shell/changes.ts';
+import { Changes, type CommandWrites, isOfShell, type Touch } from '../shell/changes.ts';
 import {
   END,
   isOnlyValues,
@@ -162,6 +162,16 @@ export interface CommandPlan {
   explained?: string[];
   /** Claude Code tells an end of 1 like a success, because of the last program. */
   quiet?: true;
+  /** What tells whether a file that was changed for a check is again what it was. */
+  moments: Moment[];
+}
+
+/** A check or a work, in the order in which the command comes to them. */
+export interface Moment {
+  check?: number;
+  work?: number;
+  /** When it happens, or how often, is not known: in a loop, in the background, in a pipe. */
+  loose?: true;
 }
 
 /** Where the record left out the middle of a long command. */
@@ -207,6 +217,7 @@ export function planCommand(
     handed: planner.handed,
     asked: planner.asked,
     scripts: planner.scripts,
+    moments: planner.moments,
     damaged: !isUnread && (tree.damaged || planner.isDamaged || cut !== undefined),
     ...(lost && !isUnread ? { lost } : {}),
     ...(explained.length > 0 ? { explained } : {}),
@@ -321,6 +332,7 @@ class Planner {
   readonly works: Work[] = [];
   readonly handed: number[] = [];
   readonly asked: number[] = [];
+  readonly moments: Moment[] = [];
   scripts = 0;
   isDamaged = false;
   /** A trap may end the shell with a number of its own. */
@@ -329,6 +341,8 @@ class Planner {
   hasTexts = false;
 
   private readonly command: string;
+  /** How often `mktemp` ran, and once more for `$TMPDIR`: what they name is read as one name. */
+  private temporaries: number;
   private readonly fates: ReadonlyMap<Node, Fate>;
   private readonly changes: Changes;
   private readonly where: WhereShown;
@@ -369,6 +383,7 @@ class Planner {
     reached: ReadonlySet<Node>,
   ) {
     this.command = command;
+    this.temporaries = command.includes('TMPDIR') ? 1 : 0;
     this.fates = fates;
     this.reached = reached;
     this.changes = new Changes(from);
@@ -510,10 +525,12 @@ class Planner {
     if (this.isRepeated()) return { is: 'case', arms: [plan(), givenUp], all: true };
     // Its checks stand in the plan, but no step is one of them.
     const { length } = this.works;
+    const { length: moments } = this.moments;
     const { shell } = this;
     this.where.aside(plan);
     this.shell = shell;
     this.works.length = length;
+    this.moments.length = moments;
     return givenUp;
   }
 
@@ -631,6 +648,7 @@ class Planner {
     const { words: end } = last ? this.where.of(last, this.around) : this.around;
     const streams = this.where.ofPipe(nodes, end);
     const { shell } = this;
+    const { length: from } = this.moments;
     const plans: Plan[] = [];
     for (const [index, part] of nodes.entries()) {
       if (this.isTooLong()) break;
@@ -643,6 +661,9 @@ class Planner {
         part === last ? plan() : this.within({ words, mayBeStopped }, () => this.apart(plan)),
       );
     }
+    const inside = this.moments.slice(from);
+    if (inside.length > 1)
+      for (const moment of inside) if (moment.work !== undefined) moment.loose = true;
     // Zsh runs the last part itself, and bash in a shell of its own.
     this.shell = { ...meet(shell, this.shell), scripts: this.shell.scripts };
     return { is: 'pipe', parts: plans, ...(shell.pipefail ? { anyFails: true } : {}) };
@@ -877,6 +898,7 @@ class Planner {
     this.where.note(check, node.words, this.around);
     this.checks.push(check);
     const step: Step = { is: 'step', ends: 'any', check: this.checks.length - 1 };
+    this.moments.push({ check: this.checks.length - 1, ...this.isLoose() });
     this.noteScript(step, node, !isDirect(check));
     return step;
   }
@@ -887,6 +909,7 @@ class Planner {
     const { program, args } = started;
     const name = nameIn(program);
     if (RUNS_SCRIPTS.test(name)) this.scripts += 1;
+    if (name === 'mktemp') this.temporaries += 1;
     // `export $(cat .env)` fails where the file holds a word that is no name.
     const isGiven = SETS_NAMES.test(name) && args.some(({ text }) => text.startsWith(LOST));
     const step: Step = { is: 'step', ends: ENDS_WELL.test(name) && !isGiven ? 'ok' : 'any' };
@@ -980,21 +1003,42 @@ class Planner {
 
   /** Notes what a step changes, or the file into which all of a block prints. */
   private noteWork(plan: Plan, node: Node, here = this.shell.here): Plan {
-    const { files, unread } = this.written.of(node, here);
+    const { files, unread, touches } = this.written.of(node, here);
     this.shell = { ...this.shell, scripts: this.changes.scripts };
     const git = plan.is === 'step' ? gitWorkOf(node) : undefined;
-    if (files.length + unread.length === 0 && !git) return plan;
+    if (!touches && !git) return plan;
     const isLate = plan.is === 'step' && plan.check !== undefined && node.outputs.length > 0;
     this.works.push({
       ...{ files, unread },
+      ...(touches ? { touches: this.surely(touches, node) } : {}),
       ...(git ? { git } : {}),
       ...(isLate ? { late: true } : {}),
     });
     const work = this.works.length - 1;
+    // All of a block prints into its file while it runs.
+    this.moments.push({ work, ...(plan.is === 'step' ? this.isLoose() : { loose: true }) });
     // What the only step of a block changes is a work of its own.
     if (plan.work !== undefined) return { is: 'list', items: [{ plan, joint: '' }], work };
     plan.work = work;
     return plan;
+  }
+
+  private isLoose(): Pick<Moment, 'loose'> {
+    return this.around.isInLoop || this.around.isBeside ? { loose: true } : {};
+  }
+
+  /** What a step touches, as far as its words name one file whatever ran before it. */
+  private surely(touches: Touch[], { words, outputs }: Node): Touch[] {
+    // `[ -n "$CI" ] && F=b.ts; cp $F /tmp/a`
+    const isOpen = ({ text }: { text: string }) =>
+      text.includes(VAR) && this.valueOf(text) !== this.changes.textOf(text);
+    if (words.some(isOpen) || outputs.some(isOpen)) return [{}];
+    if (this.temporaries < 2) return touches;
+    return touches.map(({ from, ...touch }) =>
+      from === undefined || `${from} ${touch.path}`.includes(TEMPORARY)
+        ? touch
+        : { ...touch, from },
+    );
   }
 
   /**
