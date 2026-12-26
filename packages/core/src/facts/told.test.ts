@@ -147,6 +147,30 @@ describe('what the events tell beyond the state', () => {
     expect(toldIn([first, second]).ends?.get('p1')).toHaveLength(2);
   });
 
+  it('takes such an answer for one while its last message is written down in pieces', () => {
+    const b = new EventBuilder();
+    const start = [b.turnStarted('Do it'), b.message('Cut in the mid')];
+    const parts = [start[1]?.id ?? ''];
+    const [thinking, first, last] = ['', 'dle.', 'dle.\n\nDone.'].map((text, index) => {
+      const lastMessage = `Cut in the mid${text}`;
+      return b.raw({
+        ...{ id: `end-${index}`, kind: 'turn.ended', turnId: 'p1', outcome: 'completed' },
+        ...{ lastMessage, parts: text ? [...parts, 'm2'] : parts },
+      });
+    });
+    const hook = b.turnEnded('dle.\n\nDone.');
+    if (!thinking || !first || !last) throw new Error('missing');
+    for (const ends of [
+      [hook, thinking, first, last],
+      [thinking, hook, first, last],
+      [thinking, first, hook, last],
+      [thinking, first, last, hook],
+    ])
+      expect(toldIn([...start, ...ends]).ends?.get('p1')).toMatchObject([
+        { text: 'Cut in the middle.\n\nDone.' },
+      ]);
+  });
+
   it('has the last words of an agent, but not those of its helpers', () => {
     const b = new EventBuilder();
     const [first, last] = [b.message('I look at it.'), b.message('I found it.')];

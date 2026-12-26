@@ -294,15 +294,19 @@ export function toldIn(events: Iterable<StoredEvent>, told: Told = { ends: undef
     // Of several messages the first one was as long as its limit, so most of a hole lies in it.
     const words = { ...wordsOf(text, parts?.[0] ?? id), ...(parts ? { parts: parts.length } : {}) };
     const ends = told.ends.get(turn) ?? [];
-    const before = ends.find((one) => isSameAccount(one, words));
+    const [before, ...others] = ends.filter((one) => isSameAccount(one, words));
     if (!before) ends.push({ ...said, ...words });
     else if (tellsMore(words, before)) Object.assign(before, words);
+    // Of an answer that was cut and went on, a piece from the middle is neither the beginning nor the
+    // end of what a hook told. Only the whole of it shows that both are one.
+    const parted = new Set(others.filter((one) => tellsMore(words, one)));
     const { provider, channel } = event.source;
     if (provider === 'codex' && channel !== 'hook') told.over.set(turn, { ...said, ...words });
     // What a hook tells before the end that Codex writes was sent back by a hook of the person. The
     // agent went on, so that was no answer.
     const over = told.over.get(turn);
-    const isEnd = (one: Said) => !over || one.at >= over.at || isSameAccount(one, over);
+    const isEnd = (one: Said) =>
+      !parted.has(one) && (!over || one.at >= over.at || isSameAccount(one, over));
     told.ends.set(
       turn,
       ends.filter(isEnd).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)),
