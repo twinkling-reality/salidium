@@ -236,6 +236,17 @@ export const KNOWN = {
       run('part', 'timeout'),
       run('test', 'fail'),
     ),
+    // Nothing stands as changed after a check that perhaps never ran, so the press leaves it out.
+    'calls other checks the oldest': session(
+      run('testB', 'fail', {
+        and: [
+          { run: 'build', end: 'pass' },
+          { run: 'testA', end: 'pass' },
+        ],
+      }),
+      run('strict', 'pass', { during: 'pay' }),
+      run('test'),
+    ),
     // The one that was cut off counts as failed, so it is the last completed one.
     'names another folder': inCodex(
       run('test', 'timeout'),

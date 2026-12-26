@@ -274,13 +274,17 @@ export function allStand(
   isIn: IsIn = () => true,
 ): Verdict {
   const listed = listedIn(truth, runs);
-  const left = truth.runs.filter(
+  const unseen = truth.runs.filter(
     (one) =>
       isIn(one) &&
       truth.shows(one) !== 'nothing' &&
       // One that looked at something else is none of the last runs.
       !truth.mayStandApart(one) &&
       !listed.some((last) => isSame(last, one) || standsFor(last, one)),
+  );
+  // Among those that are only counted a later one can stand for an earlier one too.
+  const left = unseen.filter(
+    (one) => !unseen.some((last) => last.place > one.place && standsFor(last, one)),
   );
   const checks = new Set(left.map((one) => `${one.name} ${one.in} ${one.end === 'empty'}`));
   const isFailure = left.some((one) => truth.shows(one) === 'failed');
