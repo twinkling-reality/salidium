@@ -52,6 +52,7 @@ function read(block: string, group: string): Case {
   const steps: Step[] = [];
   const one: Case = { group, agents: AGENTS, steps, went: new Map() };
   let times = 1;
+  let isTold = false;
   for (const line of block.trimEnd().split('\n')) {
     const last = steps.at(-1);
     const [, folder, command] = /^([\w/]*)\$ (.*)$/.exec(line) ?? [];
@@ -66,6 +67,7 @@ function read(block: string, group: string): Case {
     else if (word === 'the agent writes')
       steps.push({ writes: rest, folder: '', command: '', output: [], end: 0, times });
     else if (word === '=') {
+      isTold = true;
       const ends = rest === 'all are there' ? [] : rest.split(', ');
       for (const [file = '', place] of ends.map((end) => end.split(' is ')))
         one.went.set(file, place === 'gone' ? undefined : place);
@@ -74,13 +76,20 @@ function read(block: string, group: string): Case {
       steps.push({ folder: '', command: 'npx vitest run', output: [PASSED], end: 0, times });
     else throw new Error(`Not understood: ${line}`);
   }
+  if (!isTold) throw new Error(`Where are the files after this? ${block}`);
+  for (const file of one.went.keys())
+    if (!filesOf(one).has(file)) throw new Error(`No such file in the project: ${file}`);
   return one;
 }
 
+/** The files of the project, with those that the agent writes on the way. */
+const filesOf = ({ steps }: Case) =>
+  new Set([...FILES, ...steps.flatMap(({ writes = [] }) => writes)]);
+
 function readAll(): Case[] {
-  const [, ...blocks] = readFileSync(new URL('./filesThatWent.txt', import.meta.url), 'utf8').split(
-    /\n{2,}(?=\S)/,
-  );
+  // Git for Windows writes other ends of lines.
+  const text = readFileSync(new URL('./filesThatWent.txt', import.meta.url), 'utf8');
+  const [, ...blocks] = text.replaceAll('\r\n', '\n').split(/\n{2,}(?=\S)/);
   const cases: Case[] = [];
   let group = '';
   for (const block of blocks)
@@ -115,32 +124,53 @@ function pageAfter({ steps }: Case, agent: Agent): SessionPage {
   return pageOf(state, Date.parse(state.lastEventAt ?? '') + 1000, toldIn(events));
 }
 
+/** The files of which the page says that they may have changed. */
+const namedIn = ({ files, facts }: SessionPage) => [
+  ...files.perhaps,
+  ...facts.after.flatMap((after) => after.perhaps),
+];
+/** Whether it says that some command may have changed files. */
+const doubts = ({ files }: SessionPage) => files.wrote.length > 0 || Boolean(files.wroteMore);
+
 /** Whether the page is wrong about a file, or says nothing although the file went. */
 function wrongAbout(
-  { files, facts }: SessionPage,
+  page: SessionPage,
   file: string,
   went: Case['went'],
 ): 'wrong' | 'silent' | undefined {
-  const row = files.list.find(({ path }) => path === file);
-  const perhaps = [...files.perhaps, ...facts.after.flatMap((after) => after.perhaps)];
-  const isNamed = perhaps.includes(file);
+  const { list } = page.files;
+  const row = list.find(({ path }) => path === file);
+  const isNamed = namedIn(page).includes(file);
   // Each file was changed, so one without a row is said to be somewhere else.
   if (!went.has(file)) return row?.gone || !(row || isNamed) ? 'wrong' : undefined;
   if (row?.gone) return undefined;
   const place = went.get(file);
-  if (!row) return place && !files.list.some(({ path }) => path === place) ? 'wrong' : undefined;
-  return isNamed || files.wrote.length > 0 || files.wroteMore ? undefined : 'silent';
+  if (!row) return place && !list.some(({ path }) => path === place) ? 'wrong' : undefined;
+  return isNamed || doubts(page) ? undefined : 'silent';
 }
 
 describe('what the page says about files that a command removed or moved', () => {
+  it('is asked about every run', () => {
+    expect(readAll().flatMap(({ agents }) => agents)).toHaveLength(600);
+  });
+
+  it('knows each file whose end is told', () => {
+    const told = (end: string) => () => read(`$ rm src/price.ts\n${end}`, 'a group');
+    expect(told('= src/price.ts is gone')).not.toThrow();
+    expect(told('= src/pirce.ts is gone')).toThrow('No such file in the project: src/pirce.ts');
+    expect(told('| gone')).toThrow('Where are the files after this?');
+  });
+
   it('says of no other file that it went, and is not silent more often than it was', () => {
     const counts = new Map<string, number>();
     const count = (name: string) => counts.set(name, (counts.get(name) ?? 0) + 1);
     for (const one of readAll())
       for (const agent of one.agents) {
         const page = pageAfter(one, agent);
-        const written = one.steps.flatMap(({ writes = [] }) => writes);
-        for (const file of new Set([...FILES, ...written])) {
+        // Not every doubt here is wrong, because the command may have written to a file.
+        if (one.went.size === 0 && (doubts(page) || namedIn(page).length > 0))
+          count(`${one.group}: may have changed files, and none went`);
+        for (const file of filesOf(one)) {
           const verdict = wrongAbout(page, file, one.went);
           const steps = one.steps.map(({ writes, command }) => command || `writes ${writes}`);
           if (verdict === 'wrong')
