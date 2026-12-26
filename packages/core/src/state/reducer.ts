@@ -1127,7 +1127,7 @@ function upgradeCompletedActivity(
     a.resultDurationExplicit = e.durationMs !== undefined;
     a.resultFidelity = candidateFidelity;
     // Of the rest nothing new can be told.
-    if (state.git.unsure?.some(({ callId }) => callId === a.callId)) {
+    if (a.gitWork === 'unsure') {
       const { outputExcerpt, gitOperation } = e.result;
       recordGitWork(state, a, e, log, outputExcerpt, incomingVerdict, gitOperation);
     }

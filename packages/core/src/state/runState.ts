@@ -194,6 +194,8 @@ export interface Activity {
   maybeRefused?: true;
   /** As on its event: a hook kept it from beginning. */
   byHook?: true;
+  /** What it committed and pushed stands in `git`, or some of that only in `git.unsure`. */
+  gitWork?: 'read' | 'unsure';
   exit?: ExitStatus;
   seqCalled: number;
   seqCompleted?: number;
@@ -482,6 +484,8 @@ export interface GitState {
   }>;
   /** All as they were made, in the order of their times. `commits` has none that was amended since. */
   made?: GitState['commits'];
+  /** There is an amended one among them. */
+  hasAmended?: true;
   /** HEAD changes observed without a corresponding commit (checkout, reset, pull). */
   headMoves: Array<{ from?: string; to: string; at: string }>;
   pushes: Array<{ branch?: string; at: string; callId?: string; folder?: string | null }>;

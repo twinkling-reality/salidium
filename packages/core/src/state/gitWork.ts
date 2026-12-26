@@ -14,9 +14,20 @@ const NOT_PUSHED =
 
 type Commit = RunState['git']['commits'][number];
 
+/** The place in a list by time behind all that are not later. */
+function placeBehind(list: ReadonlyArray<{ at: string }>, time: string): number {
+  let [place, end] = [0, list.length];
+  while (place < end) {
+    const middle = (place + end) >> 1;
+    if ((list[middle] as { at: string }).at <= time) place = middle + 1;
+    else end = middle;
+  }
+  return place;
+}
+
 /** Puts one at its time, and says where. The record of a helper is read after that of the session. */
 function putAtItsTime<T extends { at: string }>(list: T[], one: T): number {
-  const place = list.findLastIndex(({ at }) => at <= one.at) + 1;
+  const place = placeBehind(list, one.at);
   list.splice(place, 0, one);
   return place;
 }
@@ -127,8 +138,9 @@ export function recordGitWork(
   if (a.input.kind !== 'command') return;
   const { git } = state;
   const { callId } = a;
+  const before = a.gitWork;
   const isNew = (known: Array<{ callId?: string }> = []) =>
-    !known.some((one) => one.callId === callId);
+    !before || !known.some((one) => one.callId === callId);
   if (op && isNew(git.operations)) git.operations.push({ op, at: e.ts, callId });
   // The folder of a call is whole here, but the shell of Git for Windows writes the drive C as `/c`.
   const from = a.input.cwd ? resolveFolder(state.cwd, a.input.cwd) : state.cwd;
@@ -145,15 +157,16 @@ export function recordGitWork(
 
   /** Keeps those of which nobody knows whether they were made, in the place of what stood there. */
   const keepUnsure = (what: 'commit' | 'push', all: readonly Judged[]) => {
-    const isOld = (one: { what: string; callId: string }) =>
-      one.callId === callId && one.what === what;
-    if (git.unsure?.some(isOld)) git.unsure = git.unsure.filter((one) => !isOld(one));
+    if (before === 'unsure')
+      git.unsure = git.unsure?.filter((one) => one.callId !== callId || one.what !== what);
     for (const { made, step } of all) {
       if (made !== undefined) continue;
+      a.gitWork = 'unsure';
       git.unsure ??= [];
       putAtItsTime(git.unsure, { what, at: e.ts, callId, folder: placeOf(step) });
     }
   };
+  if (commits || pushes) a.gitWork = 'read';
   if (verdict === 'refused') {
     keepUnsure('commit', []);
     keepUnsure('push', []);
@@ -217,25 +230,31 @@ function recordCommit(state: RunState, log: ChangeLog, commit: Commit): void {
   const isOther = ({ folder }: Commit) => isElsewhere(state, folder);
   const isBeside = (one: Commit) =>
     isOther(commit) ? one.folder === commit.folder : !isOther(one);
+  if (!git.made && git.commits.some(isAmended)) git.hasAmended = true;
   git.made ??= [...git.commits];
+  if (isAmended(commit)) git.hasAmended = true;
   const { made, commits } = git;
   const at = putAtItsTime(made, commit);
   const next = (way: 1 | -1): Commit | undefined => {
     for (let n = at + way; made[n]; n += way) if (isBeside(made[n] as Commit)) return made[n];
     return undefined;
   };
-  const later = at < made.length - 1 && made.some(isAmended) ? next(1) : undefined;
+  const later = git.hasAmended ? next(1) : undefined;
   if (later && isAmended(later)) {
     // One that came late is the one that was amended, and not the one before it.
     const before = isAmended(commit) ? undefined : next(-1);
     if (before) putAtItsTime(commits, before);
   } else {
     const before = isAmended(commit) ? next(-1) : undefined;
-    const gone = before ? commits.findLastIndex((one) => isSame(one, before)) : -1;
-    if (gone >= 0) commits.splice(gone, 1);
+    if (before) {
+      let gone = placeBehind(commits, before.at) - 1;
+      while (gone >= 0 && !isSame(commits[gone] as Commit, before)) gone -= 1;
+      if (gone >= 0) commits.splice(gone, 1);
+    }
     putAtItsTime(commits, commit);
   }
-  if (sha && commits.findLast((one) => !isOther(one)) === commit) git.head = sha;
+  if (sha && !isOther(commit) && commits.findLast((one) => !isOther(one)) === commit)
+    git.head = sha;
   log.add('what', sha ? `Committed ${shortSha(sha)}` : 'Committed', sha ? 'observed' : 'inferred', {
     sha: sha || undefined,
   });

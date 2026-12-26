@@ -532,3 +532,42 @@ it('is no push when there was nothing to send, or when it was only tried', () =>
     expect([pushes, unsure]).toEqual([[], undefined]);
   }
 });
+
+describe('one more commit after thousands', () => {
+  const at = (n: number) => new Date(Date.parse('2026-12-25T10:00:00.000Z') + n * 1000);
+  /** How often it looks at an earlier one, when it comes in the middle of so many. */
+  const looksFor = (command: string, length: number) => {
+    let looks = 0;
+    const listOf = (more: object) =>
+      new Proxy(
+        Array.from({ length }, (_, n) => ({ callId: `n${n}`, at: at(n).toISOString(), ...more })),
+        {
+          get: (list, key) => {
+            if (typeof key === 'string' && /^\d+$/.test(key)) looks += 1;
+            // That it moves those behind its place is no look at each.
+            return key === 'splice' ? list.splice.bind(list) : Reflect.get(list, key);
+          },
+        },
+      );
+    const state = stateOf('/repo/app', []);
+    const made = { sha: '1a2b3c4', kind: 'committed', folder: '/repo/app' };
+    Object.assign(state.git, {
+      ...{ commits: listOf(made), made: listOf(made), pushes: listOf({}), hasAmended: true },
+      unsure: listOf({ what: 'commit' }),
+    });
+    const b = new EventBuilder('claude-code:t', at(length / 2).toISOString());
+    applyEvent(state, b.toolCalled('c', 'Bash', { kind: 'command', command }));
+    looks = 0;
+    applyEvent(state, b.toolCompleted('c', 'Bash', ran('')));
+    return looks;
+  };
+
+  it.each(['git commit -qam x && git push -q', 'git commit -qam x; ls', 'git commit -q --amend'])(
+    'does not look at all of them: %s',
+    (command) => {
+      // It finds its place by halves, so a hundred times as many are few looks more.
+      const [few = 0, many = 0] = [40, 4000].map((n) => looksFor(command, n));
+      expect(many).toBeLessThan(few * 3);
+    },
+  );
+});
