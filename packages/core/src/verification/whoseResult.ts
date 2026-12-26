@@ -506,6 +506,9 @@ const sayBad = (out: Printed, index: number) =>
 /** What make says when something in it failed, and a shell when there is no make. */
 const MAKE_BROKE =
   /\bg?make(?:\[\d+\]|')?: (?:\*\*\* |(?:command )?not found|No such file)|not found: g?make$|^xcrun: error: /;
+/** What bash says of a make that was killed: that one says nothing itself. */
+const MAKE_KILLED =
+  /: line \d+: +\d+ (?:Killed|Terminated|[A-Z]\w+ (?:trap|fault|error))\b.*\sg?make\b/;
 /** The same with the target that failed. One that it was told to ignore has no stars. */
 const MAKE_FAILED = /^g?make: (\*\*\* )?\[(?:[^\]\s]+: )?([^\]\s]+)\] Error \d+/;
 
@@ -537,7 +540,7 @@ function sayByMake(
     if (failures.length < possible.length) out.managed = possible;
     else for (const index of possible) sayBad(out, index);
   }
-  const troubles = lines.filter((line) => MAKE_BROKE.test(line)).length;
+  const troubles = lines.filter((line) => MAKE_BROKE.test(line) || MAKE_KILLED.test(line)).length;
   const isRestWell = complete && troubles === (isTold ? 1 : 0);
   for (const index of made) {
     const check = checks[index] as PlannedCheck;

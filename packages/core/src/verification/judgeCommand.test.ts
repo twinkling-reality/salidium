@@ -2286,6 +2286,22 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ],
   ],
   [
+    'G: a make that was killed says nothing itself, and bash says it instead',
+    [
+      'make test; echo done',
+      0,
+      { output: 'working\nbash: line 1: 71345 Killed: 9               make test\ndone' },
+      'make test: unknown (exit-hidden)',
+    ],
+    // That of a program in a recipe is told by make, or make was told to go on.
+    [
+      'make test; echo done',
+      0,
+      { output: 'run.sh: line 2: 71345 Killed: 9               node serve.mjs\ndone' },
+      'make test: pass',
+    ],
+  ],
+  [
     'no end was seen',
     ['npx vitest run', undefined, { running: true }, 'vitest run: unknown (still-running)'],
     ['npx vitest run', undefined, { background: true }, 'vitest run: unknown (background)'],
