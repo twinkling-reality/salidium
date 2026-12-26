@@ -19,8 +19,8 @@ export function orderTurns({ turns }: RunState, turn: Turn): void {
   for (const [index, one] of turns.entries()) one.index = index;
 }
 
-export const workedAfter = (state: RunState, turn: Turn, ts: string): boolean =>
+export const workedAfter = (state: RunState, turn: Turn, ts: string, until = '~'): boolean =>
   turn.activityIds.some((callId) => {
     const a = ownEntry(state.activities, callId);
-    return a !== undefined && !a.agentId && !a.byPerson && a.startedAt > ts;
+    return a !== undefined && !a.agentId && !a.byPerson && a.startedAt > ts && a.startedAt < until;
   });

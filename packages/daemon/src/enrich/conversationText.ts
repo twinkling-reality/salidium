@@ -1,6 +1,18 @@
 import { setImmediate as othersFirst } from 'node:timers/promises';
 import { contentText, promptIn } from '@salidium/adapter-claude-code';
-import { askedWords, createRedactor, holdsHidden, KnownValues, unnumbered } from '@salidium/core';
+import {
+  AT_ONCE,
+  askedWords,
+  createRedactor,
+  holdsHidden,
+  isOneMoment,
+  joinedWords,
+  KnownValues,
+  unnumbered,
+  type Way,
+  wayOf,
+  withoutValues,
+} from '@salidium/core';
 import type {
   FileChange,
   StoredEvent,
@@ -119,6 +131,8 @@ export function wholeText(
   return fitting.length === 1 ? fitting[0] : undefined;
 }
 
+const isBetween = (ts: string, a: string, b: string) => (ts > a && ts < b) || (ts > b && ts < a);
+
 /** The end of a text without its blanks, which differ between a message and its two parts. */
 const endOf = (text: string) => text.slice(-END_CHARS).replace(/\s+/g, '');
 
@@ -221,25 +235,53 @@ export async function conversationText(
   const items: Item[] = [];
   const calls = new Map<string, Item>();
   /** What the person said, with who told it. A hook and the record both tell each of it once. */
-  const asked: Array<{ turn: string | undefined; words: string; ways: Set<string> }> = [];
+  type Asked = { words: string; ways: Way[]; item: Item | undefined };
+  const asked = new Map<string | undefined, Asked[]>();
+  let lastAsked: Asked | undefined;
   /** Calls that asked the person: what they approved or answered belongs to the request. */
   const askedPerson = new Set<string>();
   /** The call whose list of steps comes next. */
   let plan: Item | undefined;
   const helpers = new Map<string, { item: Item; steps: Set<string> }>();
   /** Reports that stand there already, most of them as the result of the call. */
-  const reports: Array<{ helper: string | undefined; text: string }> = [];
+  const reports: Array<{
+    helper: string | undefined;
+    text: string;
+    words: string;
+    ts: string;
+    item: Item;
+  }> = [];
   // The first entry of a session has the number 0.
   let seq = -1;
   /**
    * How the words of each turn ended after each message. A turn's end repeats its last message,
    * which can come in several parts, and only the messages lead to their record.
    */
-  const spoken = new Map<string, string[]>();
-  const speak = (turn: string, text: string) => {
-    const ends = spoken.get(turn) ?? [];
-    ends.push(((ends.at(-1) ?? '') + endOf(text)).slice(-END_CHARS));
-    spoken.set(turn, ends);
+  const spoken = new Map<string, Array<{ ends: string; item: Item }>>();
+  const speak = (turn: string, item: Item) => {
+    const said = spoken.get(turn) ?? [];
+    const ends = ((said.at(-1)?.ends ?? '') + endOf(item.text)).slice(-END_CHARS);
+    said.push({ ends, item });
+    spoken.set(turn, said);
+  };
+  /** Whether one thing can have been told at these two times: nothing else came in between. */
+  const isOneOf = (kind: string, a: string, b: string) =>
+    isOneMoment(a, b) && !items.some((item) => item.kind !== kind && isBetween(item.ts, a, b));
+  /** Whether the end of a turn repeats what was said. What of it stands there hides the same then. */
+  const isSpoken = (turn: string, { ts, text }: Item) => {
+    const all = spoken.get(turn) ?? [];
+    const said = all
+      .map(({ item }) => item)
+      .filter((item) => isOneMoment(item.ts, ts))
+      .slice(-AT_ONCE);
+    if (said.at(-1)?.text === text) return true;
+    for (const some of [said.slice(-1), said]) {
+      const words = joinedWords(some.map((item) => item.text).join('\n\n'), text);
+      if (!words || !some.every((item) => isOneOf(item.kind, item.ts, ts))) continue;
+      for (const item of some) item.text = withoutValues(item.text, words.values);
+      return true;
+    }
+    return all.some(({ ends }) => ends.endsWith(endOf(text)));
   };
   let compacted: Item | undefined;
   let isForgotten: boolean | undefined;
@@ -269,10 +311,12 @@ export async function conversationText(
     );
   };
   const say = async (event: StoredEvent, kind: string, kept: string, isLast?: true) => {
-    if (!kept.trim()) return;
+    if (!kept.trim()) return undefined;
     const [turn, text] = [event.turnId ?? '', (await whole(event, kept)).trim()];
-    items.push({ ts: event.ts, kind, text, endOf: isLast && turn });
-    if (event.kind === 'agent.message') speak(turn, text);
+    const item: Item = { ts: event.ts, kind, text, endOf: isLast && turn };
+    items.push(item);
+    if (event.kind === 'agent.message') speak(turn, item);
+    return item;
   };
   const take = async (event: StoredEvent) => {
     if (event.agentId) {
@@ -283,21 +327,36 @@ export async function conversationText(
     switch (event.kind) {
       case 'turn.started': {
         if (!event.prompt.trim()) break;
-        const { turnId: turn, source } = event;
-        const words = askedWords(event.prompt);
+        const { turnId: turn = '', prompt, ts } = event;
+        const [words, way] = [askedWords(prompt), wayOf(event)];
         // The hook of one that waited for stop hooks has the prompt id of the request before.
-        const told = asked.find(
-          (one) =>
-            one.words === words &&
-            !one.ways.has(source.channel) &&
-            (one.turn === turn || one === asked.at(-1)),
-        );
+        const inTurn = asked.get(turn) ?? [];
+        const toldIn = (some: Asked[]) => {
+          const untold = some.filter(({ ways }) => !ways.includes(way));
+          const isSame = (one: Asked) => one.words === words;
+          const isNear = ({ item }: Asked) => item && isOneOf(item.kind, item.ts, ts);
+          const near = untold
+            .filter(({ item }) => item && isOneMoment(item.ts, ts))
+            .slice(0, AT_ONCE);
+          const hidden = near.find(
+            (one) => !isSame(one) && joinedWords(one.item?.text ?? '', prompt) && isNear(one),
+          );
+          return (
+            (hidden && near.find((one) => isSame(one) && isNear(one))) ??
+            hidden ??
+            untold.find(isSame)
+          );
+        };
+        const told = toldIn(inTurn) ?? toldIn(lastAsked ? [lastAsked] : []);
         if (told) {
-          told.ways.add(source.channel);
+          told.ways.push(way);
+          if (told.item)
+            told.item.text = joinedWords(told.item.text, prompt)?.text.trim() ?? told.item.text;
           break;
         }
-        asked.push({ turn, words, ways: new Set([source.channel]) });
-        await say(event, 'person says', event.prompt);
+        const item = await say(event, 'person says', prompt);
+        lastAsked = { words, ways: [way], item };
+        asked.set(turn, [...inTurn, lastAsked]);
         break;
       }
       case 'agent.message':
@@ -310,12 +369,13 @@ export async function conversationText(
         break;
       // A hook and the provider's own record tell of the same call. The record says more.
       case 'tool.called': {
-        if (calls.has(event.callId)) break;
-        const item = {
-          ts: event.ts,
-          kind: event.toolName,
-          text: inputText(event.input, event.title),
-        };
+        const text = inputText(event.input, event.title);
+        const before = calls.get(event.callId);
+        if (before) {
+          before.text = joinedWords(before.text, text)?.text ?? before.text;
+          break;
+        }
+        const item = { ts: event.ts, kind: event.toolName, text };
         calls.set(event.callId, item);
         if (event.input.kind === 'plan' || event.input.kind === 'question')
           askedPerson.add(event.callId);
@@ -328,7 +388,13 @@ export async function conversationText(
         if (!item || (item.result && event.source.channel === 'hook')) break;
         const kept = resultText(event.result);
         if (event.result.kind === 'subagent')
-          reports.push({ helper: event.result.agentId, text: unnumbered(kept) });
+          reports.push({
+            helper: event.result.agentId,
+            text: unnumbered(kept),
+            words: kept,
+            ts: event.ts,
+            item,
+          });
         const text = askedPerson.has(event.callId) ? await whole(event, kept) : kept;
         item.result = `--- result${isError(event) ? ' (error)' : ''}\n${text || '(nothing)'}`;
         break;
@@ -390,19 +456,26 @@ export async function conversationText(
     steps: { size },
   } of helpers.values())
     item.result = `(${size} ${size === 1 ? 'step' : 'steps'} of this helper, not part of this text)`;
-  const isNew = ({ endOf: turn, reportOf: helper, text }: Item) => {
+  const isNew = (item: Item) => {
+    const { endOf: turn, reportOf: helper, text, ts } = item;
     if (turn !== undefined) {
-      if (spoken.get(turn)?.some((words) => words.endsWith(endOf(text)))) return false;
-      speak(turn, text);
+      if (isSpoken(turn, item)) return false;
+      speak(turn, item);
     }
     if (helper === undefined) return true;
     const begin = unnumbered(text).slice(0, REPORT_BEGIN);
     // Two helpers can say the same. Not every call says which one it started.
-    const isTold = reports.some(
-      (told) => (told.helper ?? helper) === helper && told.text.includes(begin),
-    );
-    if (!isTold) reports.push({ helper, text: begin });
-    return !isTold;
+    const ofThis = reports.filter((told) => (told.helper ?? helper) === helper);
+    if (ofThis.some((told) => told.text.includes(begin))) return false;
+    for (const told of ofThis) {
+      const words = isOneMoment(told.ts, ts) && joinedWords(told.words, text);
+      if (!words) continue;
+      told.item.text = withoutValues(told.item.text, words.values);
+      if (told.item.result) told.item.result = withoutValues(told.item.result, words.values);
+      return false;
+    }
+    reports.push({ helper, text: begin, words: text, ts, item });
+    return true;
   };
   // What a hook tells comes in earlier than what stands in the provider's record. OpenCode gives the
   // words before a call the time of the whole step, a later one: mend that before it is offered.

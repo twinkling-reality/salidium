@@ -7,10 +7,20 @@ import {
 import { plainText } from '../claims/markdown.ts';
 import { type ChangeLog, clip, unnumbered } from './changeLog.ts';
 import { byStart } from './fidelity.ts';
+import { joinedWords } from './hiddenWords.ts';
 import { ownEntry, setEntry } from './keyedRecord.ts';
 import type { Activity, Round, RunState, SubagentState } from './runState.ts';
 import { stopWaiting } from './waiting.ts';
-import { beginsAlike, earliest, type Told, type Way, wayOf, waysOf } from './ways.ts';
+import {
+  beginsAlike,
+  earliest,
+  isOneMoment,
+  LATE_MS,
+  type Told,
+  type Way,
+  wayOf,
+  waysOf,
+} from './ways.ts';
 
 /*
  * A subagent works in rounds: it begins, it ends with a report, and whoever sends it on begins the
@@ -27,9 +37,6 @@ const KEPT = 8;
 
 /** Hooks that began together are read in any order. */
 const TOGETHER_MS = 200;
-
-/** A hook arrives earlier than so long after what it tells. */
-const LATE_MS = 5_000;
 
 const before = (ts: string, ms: number) => new Date(Date.parse(ts) - ms).toISOString();
 
@@ -158,21 +165,26 @@ export function onSubagentStarted(
 /** So much of a report the state keeps. */
 export const keptReport = (report: string): string => clip(plainText(report), 600);
 
-/** A report without what differs in its two accounts: white space, and how a secret is numbered. */
-const wordsOf = (report = '') => unnumbered(report).replace(/\s+/g, ' ').trim().slice(0, 600);
+/** A report without what differs in its two accounts. */
+const wordsOf = (report = '') => report.replace(/\s+/g, ' ').trim().slice(0, 600);
 
 /** The record can put a warning before the words. */
-function isSame(a: string, b: string): boolean {
+function isSame(...reports: [string, string]): boolean {
+  const [a, b] = reports.map(unnumbered) as [string, string];
   const [long, short] = a.length > b.length ? [a, b] : [b, a];
   return short ? long.endsWith(short) || beginsAlike(long, short) : !long;
 }
 
+/** Of a cut report a hidden value leaves another length than its placeholder. */
+const oneReport = (a: string, b: string) => joinedWords(a, b, true)?.text;
+
 /** The round whose end this is: by its words, else by its time. Undefined when it says nothing. */
 function roundOfEnd(lane: SubagentState, way: Way, words: string, ts: string): Round | undefined {
   const isUntold = ({ end }: Round) => end !== undefined && !end.at[way];
-  const same = lane.rounds.find(
-    (round) => isUntold(round) && isSame(round.end?.words ?? '', words),
-  );
+  const isHidden = ({ end }: Round) =>
+    isOneMoment(earliest(end?.at ?? {}) ?? '', ts) && oneReport(end?.words ?? '', words);
+  const untold = lane.rounds.filter(isUntold);
+  const same = untold.find(({ end }) => isSame(end?.words ?? '', words)) ?? untold.find(isHidden);
   if (same) return same;
   const began = ({ start, end }: Round) =>
     start[way] ?? earliest(start) ?? earliest(end?.at ?? {}) ?? '';
@@ -207,7 +219,9 @@ function endRound(
   { id }: StoredEvent,
   report = '',
 ): void {
-  const { at = {}, words = '' } = round.end ?? {};
+  const { at = {}, words: before = '' } = round.end ?? {};
+  // The words that hide a value stay, whichever account they are of.
+  const words = (oneReport(before, wordsOf(report)) ?? before) === before ? before : '';
   round.end = { at: { ...told, ...at }, words: words || wordsOf(report) };
   if (!words && report) {
     if (lane.rounds.findLast((one) => one.end?.words) === round) {

@@ -3,6 +3,8 @@ import { SUPPRESSED, UNTOLD } from '../redaction/sensitivePaths.ts';
 import { type Account, isSameAccount, tellsMore } from '../state/accounts.ts';
 import { unnumbered } from '../state/changeLog.ts';
 import { maxTs } from '../state/fidelity.ts';
+import { joinedWords, type Values, withoutValues } from '../state/hiddenWords.ts';
+import { AT_ONCE, isOneMoment, type Way, waysOf } from '../state/ways.ts';
 import { stripAnsi } from '../verification/parseRunnerOutput.ts';
 
 // What the events of a session hold and its state does not keep, and the marks that a recorder
@@ -32,15 +34,22 @@ interface Asked {
   mark?: string;
 }
 
+/** An account at the end of a turn, and which ways told it. */
+export type End = Said & Account & { by?: Way[] };
+
 /** What the events tell beyond the state. The daemon reads them once and then only the new ones. */
 export interface Told {
   /**
    * Each account with which the agent ended a turn, in their order. The state has only the last, and
    * that can be a word about a command in the background. So a caller without them has to say so.
    */
-  ends: Map<string, Array<Said & Account>> | undefined;
+  ends: Map<string, End[]> | undefined;
   /** The messages of the accounts that were cut at their limit and went on. */
   pieces?: Set<string>;
+  /** What the end of a turn hides that another account of it showed, by the turn. */
+  hidden?: Map<string, Values>;
+  /** When the agent began each of its calls. */
+  called?: string[];
   /** The last words of the agent in a turn, whether it had ended or not. */
   spoke?: Map<string, Said & { id: string }>;
   /** How the first words of the agent in a turn begin. */
@@ -212,6 +221,23 @@ export function isSameText(a: Words, b: Words): boolean {
   return x.length + a.gap.n === y.length + b.gap.n;
 }
 
+/** The words with what is hidden in another account of them. */
+export function hiding<Some extends Words>(words: Some, values: Values = []): Some {
+  const { text, gap } = words;
+  const [begin, end] = [text.slice(0, gap?.at), gap ? text.slice(gap.at) : ''].map((part) =>
+    withoutValues(part, values),
+  ) as [string, string];
+  return { ...words, text: begin + end, ...(gap ? { gap: { ...gap, at: begin.length } } : {}) };
+}
+
+/** What only one of two accounts of one end hides. The two ways told them, and nothing came between. */
+function hiddenAt(end: End, other: End, called: readonly string[]): Values | undefined {
+  if (other.by?.some((way) => end.by?.includes(way))) return undefined;
+  const [from = '', to = ''] = [end.at, other.at].sort();
+  if (called.some((at) => at > from && at < to)) return undefined;
+  return joinedWords(end.text, other.text, true)?.values;
+}
+
 /**
  * Reads events into what is told already. Only the entries of `TOLD_KINDS` count, and of a call and a
  * request only what the state does not keep. The words of an agent that was stopped are no answer.
@@ -225,6 +251,8 @@ export function toldIn(events: Iterable<StoredEvent>, told: Told = { ends: undef
   told.commands ??= new Map();
   told.requests ??= new Map();
   told.over ??= new Map();
+  told.hidden ??= new Map();
+  told.called ??= [];
   told.branches ??= [];
   told.models ??= new Set();
   told.asked ??= [];
@@ -244,6 +272,7 @@ export function toldIn(events: Iterable<StoredEvent>, told: Told = { ends: undef
       told.asked.push({ at: Date.parse(ts), ...(agentId ? { agentId } : {}), ...of });
     }
     if (event.agentId) continue;
+    if (event.kind === 'tool.called') told.called.push(event.ts);
     if (event.kind === 'session.started' || event.kind === 'session.updated') {
       const [before, name] = [told.branches.at(-1), event.gitBranch];
       if (name && name !== before?.name) {
@@ -291,19 +320,48 @@ export function toldIn(events: Iterable<StoredEvent>, told: Told = { ends: undef
     const text = event.lastMessage?.trim();
     if (!text) continue;
     const { parts, id } = event;
+    const by = waysOf(event, 'turn', turn, 'end');
     // Of several messages the first one was as long as its limit, so most of a hole lies in it.
-    const words = { ...wordsOf(text, parts?.[0] ?? id), ...(parts ? { parts: parts.length } : {}) };
-    const ends = told.ends.get(turn) ?? [];
+    let words: End = {
+      ...said,
+      ...wordsOf(text, parts?.[0] ?? id),
+      ...(parts ? { parts: parts.length } : {}),
+      by,
+    };
+    let ends = told.ends.get(turn) ?? [];
+    const near = ends.filter(({ at }) => isOneMoment(at, event.ts)).slice(-AT_ONCE);
+    for (const one of ends.some((end) => isSameText(end, words)) ? [] : near) {
+      const values = hiddenAt(one, words, told.called);
+      if (!values) continue;
+      told.hidden.set(turn, [...(told.hidden.get(turn) ?? []), ...values]);
+      words = hiding(words, values);
+      ends = ends.map((end) => hiding(end, values));
+      break;
+    }
     const [before, ...others] = ends.filter((one) => isSameAccount(one, words));
-    // One in pieces is over with the last of them. A hook tells the same a little later.
-    if (!before) ends.push({ ...said, ...words });
-    else if (tellsMore(words, before) || (said.at < before.at && !tellsMore(before, words)))
-      Object.assign(before, said, words);
+    if (!before) ends.push(words);
+    else {
+      const ways = [...(before.by ?? []), ...by];
+      const isMore = tellsMore(words, before);
+      const isAsMuch = !isMore && !tellsMore(before, words);
+      // The numbers of the record are the same after each start.
+      const isNumbered = (one: End) => one.by?.includes('record') && SECRET.test(one.text);
+      // One in pieces is over with the last of them. A hook tells the same a little later.
+      const at = isMore || (isAsMuch && said.at < before.at) ? said.at : before.at;
+      const isSame = unnumbered(before.text) === unnumbered(words.text);
+      if (
+        isMore ||
+        (isSame && isNumbered(words)) ||
+        (isAsMuch && at < before.at && !isNumbered(before))
+      )
+        Object.assign(before, words);
+      Object.assign(before, { at, by: ways });
+    }
     // Of an answer that was cut and went on, a piece from the middle is neither the beginning nor the
     // end of what a hook told. Only the whole of it shows that both are one.
     const parted = new Set(others.filter((one) => tellsMore(words, one)));
     const { provider, channel } = event.source;
-    if (provider === 'codex' && channel !== 'hook') told.over.set(turn, { ...said, ...words });
+    if (provider === 'codex' && channel !== 'hook') told.over.set(turn, words);
     // What a hook tells before the end that Codex writes was sent back by a hook of the person. The
     // agent went on, so that was no answer.
     const over = told.over.get(turn);

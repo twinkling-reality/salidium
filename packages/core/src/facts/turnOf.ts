@@ -148,7 +148,7 @@ export const saidAtEnd = ({ turns }: Request, { ends }: Told): Said[] =>
     ? turns
         .flatMap(({ id, lastMessage, endedAt, outcome }) => {
           const told = ends?.get(id);
-          if (told) return told.map(({ parts: _, ...said }) => said);
+          if (told) return told.map(({ by, parts, ...said }) => said);
           const text = lastMessage?.trim();
           const isOver = endedAt && (outcome ?? 'completed') === 'completed';
           return text && isOver ? [{ at: endedAt, ...wordsOf(text) }] : [];

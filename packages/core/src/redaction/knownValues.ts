@@ -8,18 +8,19 @@ import {
   NAMES_PLACE,
   namesIn,
 } from './redactText.ts';
+import type { StoredNames } from './storedNames.ts';
 import {
   ADDRESS,
-  BETWEEN_WORDS,
   CLOSES,
-  isDistinctive,
-  isUnusual,
+  holdingSecrets,
   LEAST,
+  leavesSecretOut,
   linesOf,
   MAKES_NAMES,
   NAMED,
   namesSecret,
   PLACE,
+  saysEnough,
   textInQuotes,
   writtenTexts,
 } from './writtenValues.ts';
@@ -94,10 +95,7 @@ function isWorthKnowing(value: string, isSecret: boolean): boolean {
   // A variable, which can also be the begin of a password.
   if (/^\$\w+$/.test(value) && !isRandom(value)) return false;
   if (isPlainSetting(value)) return false;
-  // With a `=` or a `#` behind a blank it is the rest of a line, not one value.
-  return BETWEEN_WORDS.test(value)
-    ? isUnusual(value) && !/\s.*[=#]/.test(value)
-    : isDistinctive(value);
+  return saysEnough(value);
 }
 
 /*
@@ -125,10 +123,26 @@ export class KnownValues {
   isWhole = false;
   /** The number that the placeholder of each secret has, by its label and a hash. */
   readonly numbers = new Map<string, number>();
+  /** When the entry happened that is read now, and the folder it happened in. */
+  at = '';
+  where = '';
+  /**
+   * The last entry when this session was loaded again. A name that a hook tells after that can hold
+   * a value that was hidden before, which nobody knows until the files are read again.
+   */
+  loadedAt = '';
+  /** The folders and files that the session has stored, once somebody asked. Most never need them. */
+  names: StoredNames | undefined;
+  /** Reads those from the session. */
+  readNames: (() => StoredNames) | undefined;
   /** How many values were learned so far. */
   learned = 0;
   /** With the label of the placeholder, the oldest first. */
   private readonly labels = new Map<string, string>();
+  /** The label that a value had in the store before anybody remembered it. */
+  private readonly storedLabels = new Map<string, string>();
+  /** When the entry happened that said of a value that it is hidden. */
+  private readonly since = new Map<string, string>();
   /** The values by their first letters, the longest first. */
   private starts = new Map<string, string[]>();
   /** For three letters, how far behind the begin of a value they stand, as one bit for each. */
@@ -142,26 +156,79 @@ export class KnownValues {
   learn(value: string, label = 'SECRET', isSecret = true): void {
     // Some ten patterns read it.
     spend(10 * value.length);
-    if (this.labels.has(value) || !isWorthKnowing(value, isSecret)) return;
+    if (this.labels.has(value)) {
+      // The files of a session can be read in another order than they were written.
+      if (this.at < (this.since.get(value) ?? '')) this.since.set(value, this.at);
+      return;
+    }
+    if (!isWorthKnowing(value, isSecret)) return;
+    const { at, loadedAt } = this;
+    if (!isSecret && this.isNamed(value, loadedAt && loadedAt < at ? `${loadedAt}~` : at)) return;
     if (this.folder.split(/[\\/]/).some((name) => inOneWord(name) === inOneWord(value))) return;
     if (this.labels.size === MOST_VALUES) {
-      const kept = [...this.labels].slice(DROPPED);
+      const [dropped, kept] = [[...this.labels].slice(0, DROPPED), [...this.labels].slice(DROPPED)];
       this.isWhole = false;
       this.labels.clear();
+      for (const [value] of dropped) this.since.delete(value);
       this.starts = new Map();
       this.places.fill(0);
       for (const one of kept) this.add(...one);
     }
     // One that is cut out of a text would keep all of that text in memory.
-    this.add(JSON.parse(JSON.stringify(value)) as string, label);
+    const one = JSON.parse(JSON.stringify(value)) as string;
+    this.add(one, this.storedLabels.get(one) ?? label);
+    this.since.set(one, this.at);
     this.learned += 1;
+  }
+
+  /** The values that were learned last. */
+  newest(count: number): string[] {
+    return count > 0 ? [...this.labels.keys()].slice(-count) : [];
+  }
+
+  /** Two labels for one value would be two names for one file. */
+  labelAs(value: string, label: string): void {
+    if (this.labels.has(value)) this.labels.set(value, label);
+    else this.storedLabels.set(value, label);
+  }
+
+  /**
+   * Whether a path with a value in it stays open, because the session stored it so before the value
+   * was known, or before it was loaded again. Hidden now, the page would have that file twice. A new
+   * file in such a folder is one too, unless only a `known` one counts.
+   */
+  isOpenPath(path: string, value: string, known = false): boolean {
+    const [since = '', loaded] = [this.since.get(value), `${this.loadedAt}~`];
+    const before = this.loadedAt && since < loaded ? loaded : since;
+    return this.storedNames()?.hasPath(path, before, known ? '' : value) === true;
+  }
+
+  /** Whether the session has stored the folders and files of a path that have a text in their name. */
+  isStored(path: string, text: string): boolean {
+    return this.storedNames()?.hasPath(path, '~', text) === true;
+  }
+
+  /** Whether the session has stored a value as the name of a folder or a file before a moment. */
+  isNamed(value: string, before = '~'): boolean {
+    for (const name of this.storedNames()?.namesWith(value, before) ?? [])
+      for (let from = name.indexOf(value); from >= 0; from = name.indexOf(value, from + 1))
+        if (standsAlone(name, from, from + value.length)) return true;
+    return false;
+  }
+
+  private storedNames(): StoredNames | undefined {
+    this.names ??= this.readNames?.();
+    return this.names;
   }
 
   /** Learns what a command writes into a sensitive file. */
   learnWritten(command: string): void {
     this.read(command, () => {
       const names = namesIn(command);
-      for (const lines of writtenTexts(command)) this.learnLines(lines, names);
+      const texts = writtenTexts(command);
+      const held = holdingSecrets(command, texts);
+      const isGiven = texts.some((lines) => [...lines].some(leavesSecretOut));
+      for (const lines of texts) this.learnLines(lines, names, held, isGiven);
     });
   }
 
@@ -177,7 +244,7 @@ export class KnownValues {
         [...command.matchAll(/[A-Za-z_]\w*/g)].some(([name]) => namesSecret(name, one));
       // As `openssl rand -hex 32` makes one. A commit has 40 such signs.
       const isKey = /^[\da-f]{32,}$/i.test(one) && one.length !== 40;
-      if (isAsked || isKey) this.learn(one);
+      if (isAsked || isKey) this.learn(withoutQuotes(one));
       this.learnLines(linesOf(text), namesIn(text));
     });
   }
@@ -245,12 +312,20 @@ export class KnownValues {
     }
   }
 
-  /** `names` are those of a user, a database or a project, which are often the password too. */
-  private learnLines(lines: Iterable<string>, names: ReadonlySet<string>): void {
+  /**
+   * `names` are those of a user, a database or a project, which are often the password too. `held`:
+   * the variables that hold a secret. `isGiven`: one stands alone, as what a function is given.
+   */
+  private learnLines(
+    lines: Iterable<string>,
+    names: ReadonlySet<string>,
+    held: ReadonlySet<string> = new Set(),
+    isGiven = false,
+  ): void {
     for (const line of lines) {
       for (const { 0: whole, 1: name = '', index } of line.matchAll(NAMED))
         for (const value of settingAt(line, index, index + whole.length)) {
-          const isSecret = namesSecret(name, value) && !OPEN_KEY.test(name);
+          const isSecret = (namesSecret(name, value) && !OPEN_KEY.test(name)) || held.has(name);
           if (isSecret || !isAbout(name.replace(/([a-z\d])(?=[A-Z])/g, '$1_')))
             this.learn(value, 'SECRET', isSecret && !names.has(value));
         }
@@ -261,10 +336,18 @@ export class KnownValues {
       const [, password] = PGPASS.exec(line) ?? [];
       if (password) this.learn(password.replace(/\\([:\\])/g, '$1'));
       // A line that holds nothing but a value, as when the names were cut off.
-      const word = line.trim();
-      if (!/\s/.test(word)) for (const one of word.split(/[:@]/)) this.learn(one, 'SECRET', false);
+      const word = withoutQuotes(line.trim());
+      if (/\s/.test(word)) continue;
+      const isSecret = isGiven && !PLACE.test(word) && !NAMES_THING.test(word) && !names.has(word);
+      for (const one of word.split(/[:@]/)) this.learn(one, 'SECRET', isSecret);
     }
   }
+}
+
+/** With them it would be another value than the same one without. */
+function withoutQuotes(word: string): string {
+  const [, , inside] = /^(["'`])(.*)\1$/.exec(word) ?? [];
+  return inside === undefined ? word : withoutQuotes(inside);
 }
 
 /** `login anna password value`, also over several lines. */

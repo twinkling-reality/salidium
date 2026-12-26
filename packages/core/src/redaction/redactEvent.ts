@@ -1,4 +1,5 @@
 import type { CanonicalEvent, ExitStatus, FileChange, ToolInput } from '@salidium/protocol';
+import { wholePath } from '../shell/nativePath.ts';
 import { withinSteps } from '../shell/readingSteps.ts';
 import { factsOfCommand, resultReader, sameEnds, sameFacts } from './facts.ts';
 import { runsOnSensitiveFile } from './givenCommands.ts';
@@ -105,7 +106,7 @@ const exitOf = (event: CanonicalEvent): ExitStatus =>
  * `curl http://localhost:3000;MAIL=a@b npm test`.
  */
 function redactApart(text: string, ends: number[], redactor: Redactor, depth = 0): string {
-  const { text: hidden, findings } = redactor.redact(text);
+  const { text: hidden, findings } = redactor.redactCommand(text);
   const cuts = findings.flatMap(({ ruleId, from, to }) => {
     const end = ends.find((at) => from < at && at < to);
     if (end === undefined) return [];
@@ -162,7 +163,7 @@ function withoutSecrets(
   command: string,
   redactor: Redactor,
 ): { text: string; findings: number } {
-  const stored = redactor.redact(command);
+  const stored = redactor.redactCommand(command);
   const { text } = stored;
   const findings = stored.findings.length;
   if (text === command) return { text, findings };
@@ -233,22 +234,37 @@ function refusesSensitiveFile(output: string): boolean {
  * Never modifies the caller's object.
  */
 export function redactEvent(
-  { secrets, folder, ...event }: CanonicalEvent,
+  { secrets, folder, ...given }: CanonicalEvent,
   redactor: Redactor,
   context: RedactionContext = {},
 ): { event: CanonicalEvent; findings: number } {
+  const { known } = redactor;
+  if (known) known.at = given.ts;
   for (const secret of secrets ?? []) {
-    redactor.known?.learn(secret);
+    known?.learn(secret);
     // It can also be a text or an address with a secret in it.
     redactor.learnFrom(secret);
   }
-  const before = redactor.known?.learned;
-  const redacted = () => redactParts(withItsFolder(event, folder), redactor, context);
+  let event: CanonicalEvent = given;
+  if ('withheld' in given) {
+    const { withheld = '', ...others } = given;
+    redactor.learnFrom(withheld);
+    event = others;
+  }
+  const before = known?.learned;
+  const redacted = () => {
+    const whole = withItsFolder(event, folder);
+    if (known) {
+      const { cwd = '' } = whole.kind === 'tool.called' && 'cwd' in whole.input ? whole.input : {};
+      known.where = cwd ? wholePath(cwd, known.folder) : known.folder;
+    }
+    return redactParts(whole, redactor, context);
+  };
   return inFolderOf(inputOf(event, context), folder, () => {
     const once = redacted();
     // One part of an event can show openly what a later one says is a secret, as the title of a
     // command, or its first lines when a last one writes the file.
-    return redactor.known?.learned === before ? once : redacted();
+    return known?.learned === before ? once : redacted();
   });
 }
 

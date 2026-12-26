@@ -193,6 +193,166 @@ Look at [Image #1]
 `);
   });
 
+  describe('with a value that one account hides and the other shows', () => {
+    const [open, hidden, other] = [
+      'It is mango-Wq8821k.',
+      'It is [SECRET#1].',
+      'It is heron-Zt5530p.',
+    ];
+    const asks = (time: string, prompt: string, channel?: string) =>
+      at(time, 'turn.started', { prompt }, channel);
+    const ends = (time: string, lastMessage: string, channel?: string) =>
+      at(time, 'turn.ended', { outcome: 'completed', lastMessage }, channel);
+    const says = (time: string, text: string) => at(time, 'agent.message', { text });
+    /** The words of the person and of the agent. */
+    const told = async (...events: StoredEvent[]) =>
+      (await conversationText(events)).text
+        .split(/\n*^\[\d+\] .*\n/m)
+        .filter(Boolean)
+        .map((words) => words.trim());
+
+    it.each([
+      [open, hidden],
+      [hidden, open],
+    ])('tells a request once and hides it: %s, then %s', async (first, second) => {
+      const [hook, record] = [asks('10:00:01', first, 'hook'), asks('10:00:02', `${second}\n`)];
+      const { text } = await conversationText([hook, record]);
+      expect(text).toBe(`[1] 10:00:01 person says\n${hidden}\n`);
+    });
+
+    it('finds the request behind many that only the hooks told', async () => {
+      const others = Array.from({ length: 10 }, (_, n) => asks(`10:00:${10 + n}`, `${n}?`, 'hook'));
+      const both = [asks('10:01:00', open, 'hook'), asks('10:01:01', 'Is it?', 'hook')];
+      const all = await told(...others, ...both, asks('10:01:00', hidden));
+      expect(all.slice(10)).toEqual([hidden, 'Is it?']);
+    });
+
+    it('tells two requests that the person made at two moments', async () => {
+      // Of the first one the record is missing, and of the second one the hook.
+      expect(await told(asks('10:00:01', other, 'hook'), asks('10:00:31', hidden))).toEqual([
+        other,
+        hidden,
+      ]);
+      const between = [asks('10:00:01', other, 'hook'), command('10:00:02', 'c1', 'ls')];
+      expect((await told(...between, asks('10:00:03', hidden))).at(-1)).toBe(hidden);
+    });
+
+    it('takes the one of the same moment, whatever a later one hides', async () => {
+      const hooks = [asks('10:00:01', open, 'hook'), asks('10:01:00', hidden, 'hook')];
+      const records = [asks('10:00:01', hidden), asks('10:01:00', hidden)];
+      expect(await told(...hooks, ...records)).toEqual([hidden, hidden]);
+      const close = [asks('10:00:01', other, 'hook'), asks('10:00:03', hidden, 'hook')];
+      const back = [asks('10:00:03', hidden), asks('10:00:01', other)];
+      expect(await told(...close, ...back)).toEqual([other, hidden]);
+    });
+
+    it.each([
+      [open, hidden],
+      [hidden, open],
+    ])('tells the end of a turn once and hides it: %s, then %s', async (hook, record) => {
+      const more = [says('10:00:05', record), ends('10:00:05', record)];
+      expect(await told(ends('10:00:05', hook, 'hook'), ...more)).toEqual([hidden]);
+      const parts = [says('10:00:04', 'First.'), says('10:00:05', record)];
+      for (const last of [hook, `First.\n\n${hook}`]) {
+        const all = [says('09:50:00', 'I look.'), ends('10:00:05', last, 'hook'), ...parts];
+        expect(await told(...all)).toEqual(['I look.', 'First.', hidden]);
+      }
+    });
+
+    it('tells an end once whose value was known only when the record told it', async () => {
+      const both = [says('10:00:04', open), ends('10:00:06', open, 'hook')];
+      for (const time of ['10:00:05', '10:00:07'])
+        expect(await told(...both, ends(time, hidden))).toEqual([hidden]);
+    });
+
+    it('hides it also far before the end, and where both hide it under other numbers', async () => {
+      const long = ' The tests are green.'.repeat(80);
+      const hook = ends('10:00:05', hidden + long, 'hook');
+      expect(await told(hook, says('10:00:05', open + long))).toEqual([hidden + long]);
+      const other = ends('10:00:05', 'It is [SECRET#7].', 'hook');
+      expect(await told(other, says('10:00:05', hidden))).toEqual([hidden]);
+    });
+
+    it('tells an end that differs from what was said before it', async () => {
+      const work = command('10:00:03', 'c1', 'ls');
+      const all = await told(says('10:00:02', other), work, ends('10:00:04', hidden, 'hook'));
+      expect([all[0], all.at(-1)]).toEqual([other, hidden]);
+      const late = ends('10:00:30', hidden, 'hook');
+      expect(await told(says('10:00:02', other), late)).toEqual([other, hidden]);
+    });
+
+    it('tells a command once and hides it', async () => {
+      const [hook, record] = ['npm test -- mango-Wq8821k', 'npm test -- [SECRET#1]'];
+      const commands = [command('10:00:03', 'c1', hook, 'hook'), command('10:00:03', 'c1', record)];
+      expect(await told(...commands)).toEqual([`$ ${record}`]);
+      expect(await told(...commands.toReversed())).toEqual([`$ ${record}`]);
+    });
+
+    it.each([
+      [open, hidden],
+      [hidden, open],
+    ])('tells the report of a helper once and hides it: %s, then %s', async (hook, record) => {
+      const helper = {
+        kind: 'subagent',
+        agentId: 'a1',
+        status: 'completed',
+        summaryExcerpt: record,
+      };
+      const all = await told(
+        at('10:00:01', 'tool.called', {
+          ...{ callId: 'c1', toolName: 'Agent', title: 'Look' },
+          input: { kind: 'subagent', description: 'Look' },
+        }),
+        at('10:00:04', 'subagent.ended', { subagentId: 'a1', lastMessage: hook }, 'hook'),
+        at('10:00:05', 'tool.completed', {
+          ...{ callId: 'c1', toolName: 'Agent', isError: false },
+          result: helper,
+        }),
+      );
+      expect(all.join('\n').match(/It is .*/g)).toEqual([hidden]);
+      // One that works in the background has no result.
+      const ended = (lastMessage: string, channel?: string) =>
+        at('10:00:04', 'subagent.ended', { subagentId: 'a1', lastMessage }, channel);
+      expect(await told(ended(hook, 'hook'), ended(record))).toEqual([hidden]);
+    });
+
+    it('takes no longer for each message where all of them are alike', async () => {
+      const spent = async (n: number) => {
+        const all = Array.from({ length: n }, () => says('10:00:02', 'I try [SECRET#1] again.'));
+        const last = `I try [SECRET#1] again. It works. ${'It was the port. '.repeat(400)}`;
+        const from = process.cpuUsage();
+        await conversationText([...all, ends('10:00:05', last, 'hook'), ends('10:00:05', last)]);
+        const { user, system } = process.cpuUsage(from);
+        return user + system;
+      };
+      await spent(100);
+      expect(await spent(1600)).toBeLessThan((await spent(200)) * 8 * 4);
+    });
+
+    it('tells each report of a helper that was sent on', async () => {
+      const report = (time: string, lastMessage: string, channel?: string) =>
+        at(time, 'subagent.ended', { subagentId: 'a1', lastMessage }, channel);
+      const all = [report('10:00:04', other, 'hook'), report('10:00:34', hidden)];
+      expect(await told(...all)).toEqual([other, hidden]);
+    });
+  });
+
+  it('tells the same request of two turns twice when the value in it was known only for the second', async () => {
+    const [open, hidden] = ['Use mango-Wq8821k', 'Use [SECRET#1]'];
+    const { text } = await conversationText([
+      at('10:00:01', 'turn.started', { prompt: open }, 'hook'),
+      at('10:00:09', 'turn.started', { turnId: 't2', prompt: hidden }, 'hook'),
+      at('10:00:01', 'turn.started', { prompt: hidden }),
+      at('10:00:09', 'turn.started', { turnId: 't2', prompt: hidden }),
+    ]);
+    expect(text).toBe(`[1] 10:00:01 person says
+${hidden}
+
+[2] 10:00:09 person says
+${hidden}
+`);
+  });
+
   it.each([
     ['hook', 'hook'],
     ['hook', 'transcript'],

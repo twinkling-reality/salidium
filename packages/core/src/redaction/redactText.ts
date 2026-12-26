@@ -1,4 +1,5 @@
 import type { KnownValues } from './knownValues.ts';
+import { inOpenPath, inOpenPaths } from './openPaths.ts';
 import { OWN_KEY, ownKeys, qrCodes } from './ownKeys.ts';
 import { PEM_MARK, privateKeys } from './privateKeys.ts';
 
@@ -255,6 +256,16 @@ export function isPlainSetting(value: string): boolean {
 const PLACEHOLDER_NUMBER = /\[[A-Z_]+#(\d+)\]/g;
 const numbersIn = (text: string): { label: string; n: number }[] =>
   [...text.matchAll(/\[([A-Z_]+)#(\d+)\]/g)].map(([, label = '', n]) => ({ label, n: Number(n) }));
+const withoutNumbers = (text: string): string => text.replace(/(\[[A-Z_]+#)\d+\]/g, '$1]');
+
+/** The texts that stand at the same place of two accounts of one entry. */
+function* textsIn(a: unknown, b: unknown): Generator<[string, string]> {
+  if (typeof a === 'string' && typeof b === 'string') yield [a, b];
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return;
+  for (const [key, one] of Object.entries(a))
+    yield* textsIn(one, (b as Record<string, unknown>)[key]);
+}
+
 /**
  * The highest number a placeholder is taken to hold. Ours count the secrets in one session and
  * never come near it. A larger one is not ours, and reserving it would carry the counter past
@@ -262,6 +273,17 @@ const numbersIn = (text: string): { label: string; n: number }[] =>
  * where the number prints as `1e+21`.
  */
 const MAX_PLACEHOLDER_NUMBER = 1e9;
+
+/** The highest number that a placeholder has in a text, or 0. */
+export function highestNumber(text: string): number {
+  let highest = 0;
+  if (text.includes('#'))
+    for (const placeholder of text.matchAll(PLACEHOLDER_NUMBER)) {
+      const n = Number(placeholder[1]);
+      if (n <= MAX_PLACEHOLDER_NUMBER) highest = Math.max(highest, n);
+    }
+  return highest;
+}
 
 /**
  * A token begins at a word boundary, or after an escaped line break or tab: a raw record is JSON
@@ -896,13 +918,20 @@ export interface Redactor {
   /** Learns the values of a text of which nothing is stored, as the `.env` that a command printed. */
   learnFrom(text: string, command?: string): void;
   /**
-   * Gives the secrets of a text that was read again the numbers that they have in the stored one,
+   * Gives the secrets of an entry that was read again the numbers that they have in the stored one,
    * where nobody remembered them. Without it one file would get a second name after a restart.
    * Whether any number is another one now.
    */
-  numberAs(text: string, stored: () => string | undefined): boolean;
+  numberAs(event: unknown, stored: () => unknown): boolean;
+  /**
+   * Gives a value the placeholder that stands for it in the store, also before it is known again. In
+   * the name of a file it has the label under which it was known.
+   */
+  remember(value: string, placeholder: string, isName: boolean): void;
   /** The name of a file without the values that are known. No rule reads one. */
   redactName(name: string): string;
+  /** As `redact`, for a command, which can name a file that the session has stored open. */
+  redactCommand(command: string, folder?: string): RedactionResult;
   /**
    * Takes every placeholder number already in `text`, so this redactor never hands one of them out
    * for a different secret, and returns the highest, or 0. `redact` does this for its own text; a
@@ -1067,12 +1096,7 @@ export function createRedactor(used = 0, known?: KnownValues): Redactor {
     return n;
   };
   const reserve = (text: string): number => {
-    let highest = 0;
-    if (text.includes('#'))
-      for (const placeholder of text.matchAll(PLACEHOLDER_NUMBER)) {
-        const n = Number(placeholder[1]);
-        if (n <= MAX_PLACEHOLDER_NUMBER) highest = Math.max(highest, n);
-      }
+    const highest = highestNumber(text);
     counter = Math.max(counter, highest);
     return highest;
   };
@@ -1293,6 +1317,25 @@ export function createRedactor(used = 0, known?: KnownValues): Redactor {
     findingsCount += findings.length;
     return { text: out, findings };
   };
+  /** What is known in a path stays open where the session has stored that path with it. */
+  const outsideOpenPaths = (
+    text: string,
+    spans: Span[],
+    find: typeof inOpenPaths,
+    folder = known?.where ?? '',
+  ): Span[] => {
+    const isKnown = ({ ruleId }: Span) => ruleId === KNOWN_VALUE;
+    if (!known || !spans.some((span) => isKnown(span) && known.isNamed(span.secret))) return spans;
+    const isOpen = (path: string, value: string, isKnownPath?: boolean) => {
+      const { label = '' } = spans.find(({ secret }) => secret === value) ?? {};
+      const hidden = `[${label}#${labels.get(`${label}\0${fnv1a(value)}`)}]`;
+      // Hooks that came after a start can have told a file open that was hidden before.
+      const isHidden = known.isStored(path.replaceAll(value, hidden), hidden);
+      return !isHidden && known.isOpenPath(path, value, isKnownPath);
+    };
+    const open = find(text, spans.filter(isKnown), folder, isOpen);
+    return spans.filter((span) => !open.includes(span));
+  };
   /** What `find` finds in a text, also where a value that it finds stands alone there. */
   const learning = (text: string, find: () => Span[]): Span[] => {
     const spans = find();
@@ -1355,26 +1398,38 @@ export function createRedactor(used = 0, known?: KnownValues): Redactor {
       learning(text, () => merge(text, search(text)));
       known.learnFrom(text, command);
     },
-    numberAs(text, stored) {
-      if (counter <= used) return false;
-      const now = numbersIn(text);
-      if (!now.some(({ n }) => n > used)) return false;
-      const then = numbersIn(stored() ?? '');
-      if (then.length !== now.length || now.some(({ label }, i) => label !== then[i]?.label))
-        return false;
+    numberAs(event, stored) {
+      const isNew = ({ n }: { n: number }) => n > used;
+      if (counter <= used || !numbersIn(JSON.stringify(event)).some(isNew)) return false;
       let isOther = false;
-      for (const [i, { label, n }] of now.entries()) {
-        const before = then[i]?.n ?? n;
-        if (n <= used || n === before) continue;
-        for (const [key, number] of labels)
-          if (number === n && key.startsWith(`${label}\0`)) {
-            labels.set(key, before);
-            isOther = true;
-          }
+      for (const [now, then] of textsIn(event, stored())) {
+        // Another number of placeholders, or other words around them, and they stand for others.
+        if (now === then || withoutNumbers(now) !== withoutNumbers(then)) continue;
+        const before = numbersIn(then);
+        for (const [i, { label, n }] of numbersIn(now).entries()) {
+          const number = before[i]?.n ?? n;
+          if (n <= used || n === number) continue;
+          for (const [key, known] of labels)
+            if (known === n && key.startsWith(`${label}\0`)) {
+              labels.set(key, number);
+              isOther = true;
+            }
+        }
       }
       return isOther;
     },
-    redactName: (name) => replaced(name, merge(name, knownIn(name))).text,
+    remember(value, placeholder, isName) {
+      const [, label = '', n] = /\[([A-Z_]+)#(\d+)\]$/.exec(placeholder) ?? [];
+      if (!label || reserve(placeholder) === 0) return;
+      labels.set(`${label}\0${fnv1a(value)}`, Number(n));
+      if (isName) known?.labelAs(value, label);
+    },
+    redactName: (name) =>
+      replaced(name, outsideOpenPaths(name, merge(name, knownIn(name)), inOpenPath)).text,
+    redactCommand(text, folder) {
+      const spans = learning(text, () => merge(text, search(text)));
+      return replaced(text, outsideOpenPaths(text, spans, inOpenPaths, folder));
+    },
     redact: (text) =>
       replaced(
         text,

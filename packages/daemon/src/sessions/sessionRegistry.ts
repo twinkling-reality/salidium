@@ -8,6 +8,7 @@ import {
   REDUCER_VERSION,
   type RunState,
   replayEvents,
+  storedNames,
   summarizeSession,
 } from '@salidium/core';
 import {
@@ -278,6 +279,10 @@ export class SessionRegistry {
     const known = this.known.get(sessionId) ?? new KnownValues();
     // Of one that is stored already, nobody knows what was hidden before.
     if (!this.known.has(sessionId)) known.isWhole = this.store.latestSeq(sessionId) < 0;
+    known.readNames = () => {
+      const session = this.live.get(sessionId) ?? this.readSession(sessionId);
+      return storedNames(session?.state ?? { activities: {}, files: {} });
+    };
     this.known.delete(sessionId);
     this.known.set(sessionId, known);
     for (const oldest of this.known.keys()) {

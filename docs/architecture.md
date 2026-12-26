@@ -522,19 +522,45 @@ store the same, and what stands before the first sign that a value is a secret s
 helper is a file of its own, and its agent can repeat what the helper found. So before the first file of
 a session is stored, the others that are to be read are read once only for their secrets
 (`secretTeacher.ts`), which is the price of it: the records of helpers are read twice in an import. In
-OpenCode this reaches as far as one look into its store, and the title of a session is stored after the
-entries that came with it.
+OpenCode this reaches as far as one look into its store, and the title of a session is stored once all
+of its entries are read.
 
 After a restart the memory is empty. The transcripts of Claude Code and Codex are read from their begin
 when they grow, which teaches it again. Of the other files of that session those are read once more that
-hold something hidden. A secret keeps the number that it has in the store, so that a file with one in its
-name stays one file. A hook that comes before that finds the memory empty. The store of OpenCode is read
-from where it stopped, so there it stays empty until a value is hidden anew. Cleaning the stored history
-teaches nothing and hides nothing by it. The original record and the conversation that another agent gets
-are searched for the values that are known when they are asked for. So after a restart the record of an
-older entry can show a value that the entry hides, until the session goes on. Where something was hidden
-and the memory does not go back to the begin of the session, that conversation is not completed from the
-original records, so a long message keeps the gap that it has in the store.
+hold something hidden. In the store of OpenCode a session that goes on is read once from its first row
+too. A secret keeps the label and the number that it has in the store, so that a file with one in its
+name stays one file, and a new one gets a number behind the highest. A hook that comes before that finds
+the memory empty.
+
+So one account of a thing can show a value that the other one hides. The state decides from what is
+stored whether both are one, and the page and the conversation for another agent do the same. The words
+alone never make them one (`packages/core/src/state/hiddenWords.ts`): a placeholder can stand for any
+words of one line that can have been a secret, and an answer that names one build can so look like the
+next one that names a password. The two also have to be told by the hook and by the record, less than
+five seconds apart, and the agent began nothing between them (`ways.ts`). Of several the same words come
+first. The one that is left has the placeholder, and so has what the turn told before. A placeholder says
+nothing about another session, where it stands for another value.
+
+The name of a file that was stored before its value was known stays open, because the entries before
+cannot be changed and it would be two files. That holds for the same path only: a file of this name in
+another folder is hidden. In a command the reader of the shell says which places belong to such a file or
+to its folder (`packages/core/src/redaction/openPaths.ts`). Beside a pattern (`src/Wq8821k*.ts`) it stays
+hidden, since nothing says which files are meant. A value that nobody called a secret is taken for a name
+when a file or a folder that is stored already has it in its name, also between two dots, and is hidden
+nowhere. After a restart what the store shows openly counts as stored before, and what a hook names since
+then does not. A file that is stored with the placeholder too stays hidden.
+
+Whether a check ran again that names a value cannot be told from two texts, since the placeholder can
+stand for another password with which it passed. There the next call that is stored says where the
+commands of earlier checks show what is hidden by now (`hiddenNow`), and the state tells those checks
+with the placeholder. Commands of more than 1,200 characters are kept in part only, and can stay two.
+
+Cleaning the stored history teaches nothing and hides nothing by it. The original record and the
+conversation that another agent gets are searched for the values that are known when they are asked
+for. So after a restart the record of an older entry can show a value that the entry hides, until the
+session goes on. Where something was hidden and the memory does not go back to the begin of the
+session, that conversation is not completed from the original records, so a long message keeps the gap
+that it has in the store.
 `packages/daemon/src/sessions/knownValues.test.ts` asks this of one story in the three programs.
 
 Of an output that is withheld, the lines that say how a step ended stay. Of a line that begins with

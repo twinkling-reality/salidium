@@ -1902,7 +1902,10 @@ export class CodexRolloutParser implements RecordParser {
     if (command === undefined) return completed;
     // Only the script says so, which is not stored. How the checks ended stays.
     const context = { commandForCall: () => command, isWithheld: () => true };
-    return redactEvent(completed, createRedactor(), context).event;
+    return {
+      ...redactEvent(completed, createRedactor(), context).event,
+      withheld: parsed.body,
+    } as CanonicalEvent;
   }
 
   /** Remembers of every process that a step left running, or speaks of, whether it may print one. */

@@ -207,6 +207,62 @@ describe('a value is known after it', () => {
   });
 });
 
+describe('a password that does not look like one', () => {
+  const PASSWORD = 'harbor-9mango-boat';
+  const isKnown = (command: string) =>
+    !thenSaid(`logged in with ${PASSWORD}, ok`, runs(command)).includes(PASSWORD);
+
+  it.each([
+    ['itself', `echo "DB_PASSWORD=${PASSWORD}" >> .env`],
+    ['a variable', `P=${PASSWORD}; echo "DB_PASSWORD=$P" >> .env`],
+    ['a variable in a text', `P=${PASSWORD}\ncat >> .env <<EOF\nDB_PASSWORD=\${P}\nEOF`],
+    ['a function', `put() { echo "DB_PASSWORD=$1" >> .env; }; put ${PASSWORD}`],
+    [
+      'a function that is told the name',
+      `put() { echo "$1=$2" >> .env; }; put DB_PASSWORD ${PASSWORD}`,
+    ],
+    [
+      'a name in Python',
+      `python3 -c "p='${PASSWORD}'; open('.env','a').write('DB_PASSWORD=' + p)"`,
+    ],
+    [
+      'a function in Python',
+      `python3 - <<'EOF'\ndef put(v):\n    open('.env','a').write("DB_PASSWORD=" + v)\nput("${PASSWORD}")\nEOF`,
+    ],
+    [
+      'a function in JavaScript',
+      `node <<'EOF'\nconst put = (v) => fs.appendFileSync('.env', 'DB_PASSWORD=' + v);\nput('${PASSWORD}');\nEOF`,
+    ],
+  ])('is known after %s carried it into an .env', (_, command) => {
+    expect(isKnown(command)).toBe(true);
+  });
+
+  it.each([
+    ['a variable of another setting', `N=${PASSWORD}; echo "SHOP_THEME=$N" >> .env`],
+    ['a function for another setting', `put() { echo "THEME=$1" >> .env; }; put ${PASSWORD}`],
+  ])('stays an ordinary word in %s', (_, command) => {
+    expect(isKnown(command)).toBe(false);
+  });
+
+  it('is no name of a thing that such a function is given too', () => {
+    const command = `put() { echo "DB_PASSWORD=$2" >> .env; }; put node20-alpine3 ${PASSWORD}`;
+    expect(thenSaid(`node20-alpine3 and ${PASSWORD}`, runs(command))).toBe(
+      'node20-alpine3 and [SECRET#1]',
+    );
+  });
+});
+
+describe('a value in quotes that is all of a sensitive file', () => {
+  it.each<[string, ...object[]]>([
+    ['is written', runs(`echo '"${VALUE}"' > .env.key`)],
+    ['is written in the other ones', runs(`echo "'${VALUE}'" > .env.key`)],
+    ['is printed', runs('cat .env.key'), printed(`"${VALUE}"\n`)],
+    ['is asked for', runs('grep API_KEY .env | cut -d= -f2'), printed(`"${VALUE}"\n`)],
+  ])('is the same value without them, when it %s', (_, ...before) => {
+    expect(thenSaid(`"${VALUE}" is ${VALUE}`, ...before)).toBe('"[SECRET#1]" is [SECRET#1]');
+  });
+});
+
 describe('a value is no secret of the rest of a session', () => {
   it.each([
     'ROUTE=production',
@@ -507,7 +563,12 @@ describe('the number of a placeholder', () => {
     const fresh = redactor.redact(`TOKEN=${VALUE} TOKEN=heron-Zt5530p`).text;
     expect(fresh).toBe('TOKEN=[SECRET#6] TOKEN=[SECRET#7]');
     expect(redactor.numberAs(fresh, () => undefined)).toBe(false);
-    for (const other of ['TOKEN=[SECRET#1] TOKEN=[AWS_KEY#2]', `[SECRET#3] ${fresh}`])
+    for (const other of [
+      'TOKEN=[SECRET#1] TOKEN=[AWS_KEY#2]',
+      `[SECRET#3] ${fresh}`,
+      // Another value was hidden then, and this one stands open.
+      `TOKEN=[SECRET#1] or ${VALUE}, TOKEN=[SECRET#2]`,
+    ])
       expect(redactor.numberAs(fresh, () => other)).toBe(false);
     expect(redactor.redactName(FILE)).toBe('out/[SECRET#6]/a.ts');
     expect(redactor.numberAs(fresh, () => 'TOKEN=[SECRET#2] TOKEN=[SECRET#1]')).toBe(true);
@@ -520,6 +581,19 @@ describe('the number of a placeholder', () => {
     expect(more).toBe('[SECRET#2] TOKEN=[SECRET#9]');
     expect(redactor.numberAs(more, () => '[SECRET#4] TOKEN=[SECRET#5]')).toBe(true);
     expect(redactor.redact(`${VALUE} robin-Jd6402p`).text).toBe('[SECRET#2] [SECRET#5]');
+  });
+
+  it('is taken from each text of an entry that is the same but for its numbers', () => {
+    const redactor = createRedactor(5, new KnownValues());
+    const prompt = redactor.redact(`TOKEN=heron-Zt5530p here and TOKEN=${VALUE} there`).text;
+    const title = redactor.redact(VALUE).text;
+    // Of the request only one of the two was known to be a secret when it was stored.
+    const stored = {
+      prompt: `TOKEN=[SECRET#1] here and TOKEN=${VALUE} there`,
+      title: '[SECRET#4]',
+    };
+    expect(redactor.numberAs({ prompt, title }, () => stored)).toBe(true);
+    expect(redactor.redact(`heron-Zt5530p ${VALUE}`).text).toBe('[SECRET#6] [SECRET#4]');
   });
 
   it('is looked up only for numbers that nobody remembered', () => {

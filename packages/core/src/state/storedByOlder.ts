@@ -1,5 +1,6 @@
 import { makeEventId, type StoredEventOf } from '@salidium/protocol';
 import { wholePath } from '../shell/nativePath.ts';
+import { joinedWords } from './hiddenWords.ts';
 import { ownEntry } from './keyedRecord.ts';
 import type { Asked, RunState, SubagentState, Turn } from './runState.ts';
 import { turnById } from './turns.ts';
@@ -72,7 +73,7 @@ export function wasTyped(state: RunState, e: StoredEventOf<'tool.called'>): Turn
 
 /** Whether a helper ended with these words in any of its rounds. */
 const ended = ({ rounds }: SubagentState, words: string) =>
-  rounds.some(({ end }) => end?.words === words);
+  rounds.some(({ end }) => end?.words === words || joinedWords(end?.words ?? '', words, true));
 
 /**
  * Version 0.9.0 did not read the start of a helper in the newest form, and stored its end under its

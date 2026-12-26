@@ -7,6 +7,7 @@ import type {
 } from '@salidium/protocol';
 import { extractClaims, headlineOf } from '../claims/classifyAgentMessage.ts';
 import { canBeHelperFolder, isOwnText } from '../redaction/ownSessions.ts';
+import { highestNumber, holdsHidden } from '../redaction/redactText.ts';
 import { commandWrites } from '../shell/commandWrites.ts';
 import { wholePath } from '../shell/nativePath.ts';
 import { readCommand } from '../verification/classifyCommand.ts';
@@ -38,6 +39,9 @@ import {
   trimResultForState,
 } from './fileChanges.ts';
 import { recordGitWork } from './gitWork.ts';
+import { hideInChecks } from './hiddenCommands.ts';
+import { hideNames } from './hiddenNames.ts';
+import { joinedWords, type Values, withoutPlaceholders, withoutValues } from './hiddenWords.ts';
 import { ownEntry, setEntry } from './keyedRecord.ts';
 import { applyReviewRulesAfterEvent } from './reviewRules.ts';
 import type { Activity, Asked, Claim, FileState, PlanList, RunState, Turn } from './runState.ts';
@@ -68,12 +72,13 @@ import {
 } from './verificationReducer.ts';
 import {
   agentMovedOn,
+  hideInWait,
   onNotification,
   onPermissionRequested,
   startWaiting,
   stopWaiting,
 } from './waiting.ts';
-import { beginsAlike, earliest, type Told, wayOf } from './ways.ts';
+import { AT_ONCE, beginsAlike, earliest, isOneMoment, type Told, wayOf, waysOf } from './ways.ts';
 
 export { describeVerification } from './verificationReducer.ts';
 
@@ -106,6 +111,7 @@ export function applyEvent(state: RunState, event: StoredEvent): SemanticChange[
     if (state.endedAt && event.ts > state.endedAt) state.endedAt = undefined;
   }
   if (event.redactions) state.counters.redactions += event.redactions;
+  noteNumber(state, event);
   if (absorbed(state, event)) return log.changes;
   if (event.kind.startsWith('session.') || event.kind.startsWith('turn.')) judgeTurnsAgain(state);
 
@@ -253,6 +259,18 @@ export function applyEvent(state: RunState, event: StoredEvent): SemanticChange[
 }
 
 const EXPLAINER_CWD = /\.salidium[/\\]explainer$/;
+
+/** Two secrets must not share a number after a start, so the highest of all entries is kept. */
+function noteNumber({ counters }: RunState, event: StoredEvent): void {
+  const names =
+    event.kind === 'tool.called' && 'path' in event.input
+      ? event.input.path
+      : event.kind === 'tool.completed' && event.result.kind === 'fileChanges'
+        ? event.result.changes.map(({ path }) => path).join('\n')
+        : '';
+  const highest = highestNumber(event.redactions ? JSON.stringify(event) : (names ?? ''));
+  if (highest > (counters.lastHidden ?? 0)) counters.lastHidden = highest;
+}
 
 function onSessionStarted(state: RunState, e: StoredEventOf<'session.started'>, log: ChangeLog) {
   // One start in another folder makes it a person's session, whatever its prompt says.
@@ -468,7 +486,7 @@ function onTurnStarted(state: RunState, e: StoredEventOf<'turn.started'>, log: C
     takeWorkOfHelpers(state, turn);
   } else turn = openTurn(state, id, e.prompt, e);
   turn.askedBy = [wayOf(e)];
-  if (wayOf(e) === 'record') wasNotAdded(state.turns[turn.index - 1], e.prompt);
+  if (wayOf(e) === 'record') wasNotAdded(state.turns[turn.index - 1], e);
   personAnswered(state, e.ts);
   const head = headlineOf(e.prompt, 140);
   log.add('why', head ? `Asked: ${head}` : 'New request', 'reported', {
@@ -488,6 +506,10 @@ function isSameRequest(a: string, b: string): boolean {
   return x === y || beginsAlike(x, y);
 }
 
+/** Whether the two ways can have told one thing of this turn: the agent began nothing in between. */
+const isOneMomentOf = (state: RunState, turn: Turn, a: string, b: string) =>
+  isOneMoment(a, b) && !workedAfter(state, turn, a < b ? a : b, a < b ? b : a);
+
 /**
  * One more account of what the person said in this turn: the second of a message that the other way
  * told, or a message that was sent while the agent was already working.
@@ -502,13 +524,22 @@ function addPrompt(
   const way = wayOf(e);
   // In a copy of a session all requests can have one turn. The agent begins with the next of them.
   if (way === 'record') goOn(state, turn, e.ts);
-  const { prompt, startedAt, startSeq, askedBy = [] } = turn;
+  const { prompt, startedAt, startSeq, askedBy: by = [] } = turn;
   const asked: Asked[] = [
-    { text: prompt, at: startedAt, seq: startSeq, by: askedBy },
+    { text: prompt, at: startedAt, seq: startSeq, by },
     ...(turn.added ?? []),
   ];
-  const told = asked.find((one) => !one.by.includes(way) && isSameRequest(one.text, text));
+  const untold = asked.filter((one) => !one.by.includes(way));
+  const isSame = (one: Asked) => isSameRequest(one.text, text);
+  const isNear = (one: Asked) => isOneMomentOf(state, turn, one.at, e.ts);
+  const near = untold.filter((one) => isOneMoment(one.at, e.ts)).slice(0, AT_ONCE);
+  const hidden = near.find((one) => !isSame(one) && joinedWords(one.text, text) && isNear(one));
+  const told =
+    (hidden && near.find((one) => isSame(one) && isNear(one))) ?? hidden ?? untold.find(isSame);
   if (told) {
+    // The numbers of the record are the same after each start.
+    const [first, second] = way === 'record' ? [text, told.text] : [told.text, text];
+    told.text = joinedWords(first, second)?.text ?? [first, second].find(holdsHidden) ?? told.text;
     told.by = [...told.by, way];
     if (way === 'record') told.at = e.ts;
   } else {
@@ -533,9 +564,14 @@ function addPrompt(
 }
 
 /** Takes back what a hook added to a turn whose end was not known yet, when it was the next request. */
-function wasNotAdded(before: Turn | undefined, prompt: string): void {
+function wasNotAdded(
+  before: Turn | undefined,
+  { prompt, ts }: StoredEventOf<'turn.started'>,
+): void {
   const others = before?.added?.filter(
-    ({ text, by }) => by.includes('record') || !isSameRequest(text, prompt),
+    ({ text, by, at }) =>
+      by.includes('record') ||
+      !(isSameRequest(text, prompt) || (isOneMoment(at, ts) && joinedWords(text, prompt))),
   );
   if (!before || !others) return;
   if (others.length > 0) before.added = others;
@@ -575,14 +611,19 @@ function onTurnEnded(state: RunState, e: StoredEventOf<'turn.ended'>, log: Chang
   if (turn.endedAt && !turn.endInferred && !wentOn) {
     const before = { text: turn.lastMessage ?? '', parts: turn.parts };
     const now = { text: e.lastMessage ?? '', parts: e.parts?.length };
-    const same = !now.text || !before.text || isSameAccount(now, before);
+    const hidden = hiddenAccount(state, turn, e);
+    const same = hidden || !now.text || !before.text || isSameAccount(now, before);
     // A stop hook can send the agent back to work: the last account counts, not the first.
     if (same || staysSo || (!isLast && e.ts <= turn.endedAt)) {
-      if (same && now.text && tellsMore(now, before)) {
-        turn.lastMessage = now.text;
-        turn.parts = now.parts;
-        recordClaim(state, e, now.text, 'final', log, turn);
+      if (hidden) hideInTurn(state, turn, hidden.values);
+      const isMore = same && now.text !== '' && tellsMore(now, before);
+      const account = hidden?.text ?? (isMore && now.text);
+      if (account) {
+        turn.lastMessage = account;
+        if (isMore) turn.parts = now.parts;
+        recordClaim(state, e, account, 'final', log, turn);
       }
+      if (same) turn.endedBy = [...(turn.endedBy ?? []), wayOf(e)];
       const { endedAt } = turn;
       stopWaiting(
         state,
@@ -597,6 +638,7 @@ function onTurnEnded(state: RunState, e: StoredEventOf<'turn.ended'>, log: Chang
   turn.outcome = e.outcome;
   turn.lastMessage = e.lastMessage ?? turn.lastMessage;
   if (e.lastMessage) turn.parts = e.parts?.length;
+  turn.endedBy = waysOf(e, 'turn', id, 'end');
   turn.error = e.error;
   // While the main agent waits for a subagent it can be stopped, but it cannot end well.
   const stopped = e.outcome === 'completed' ? new Set([undefined]) : waitedFor(state);
@@ -649,6 +691,38 @@ function onTurnEnded(state: RunState, e: StoredEventOf<'turn.ended'>, log: Chang
     { turn: turn.index },
   );
   if (e.lastMessage) recordClaim(state, e, e.lastMessage, 'final', log, turn);
+}
+
+/** The account at the end of a turn that the other way told, when only one of the two hides a value. */
+function hiddenAccount(state: RunState, turn: Turn, e: StoredEventOf<'turn.ended'>) {
+  const { endedAt = '', endedBy = [], lastMessage = '' } = turn;
+  if (lastMessage === e.lastMessage || endedBy.includes(wayOf(e))) return undefined;
+  if (!isOneMomentOf(state, turn, endedAt, e.ts)) return undefined;
+  return joinedWords(lastMessage, e.lastMessage ?? '', true);
+}
+
+/** What the end of a turn hides now stands open in what was read of that turn before. */
+function hideInTurn(state: RunState, turn: Turn, values: Values): void {
+  if (turn.headline) turn.headline = withoutValues(turn.headline, values);
+  if (turn.latest) turn.latest = withoutValues(turn.latest, values);
+  for (const wait of state.waits ?? [])
+    if (!wait.agentId) wait.summary = withoutValues(wait.summary, values);
+  const known = claimsSoFar(state);
+  const mine = state.claims.filter((claim) => claim.turnId === turn.id && !claim.agentId);
+  for (const claim of mine) {
+    known.byText.delete(claimKey(turn.id, claim.text));
+    claim.text = withoutValues(claim.text, values);
+  }
+  // The record can have told these words already, and hidden the value in them.
+  const twice = new Set<Claim>();
+  for (const claim of mine) {
+    const key = claimKey(turn.id, claim.text);
+    if (known.byText.has(key)) twice.add(claim);
+    else known.byText.set(key, claim);
+  }
+  if (twice.size === 0) return;
+  state.claims = state.claims.filter((claim) => !twice.has(claim));
+  Object.assign(known, { list: state.claims, read: state.claims.length });
 }
 
 function onAgentMessage(state: RunState, e: StoredEventOf<'agent.message'>, log: ChangeLog) {
@@ -803,6 +877,10 @@ function keptInput(given: ToolInput, cwd: string): Pick<Activity, 'input' | 'rea
   const input = given.cwd ? { ...given, cwd: wholePath(given.cwd, cwd) } : given;
   const from = input.cwd ?? (cwd || undefined);
   const found = commandWrites(input.command, from);
+  // The brackets of a placeholder look like a pattern to a shell, and no shell has seen them.
+  for (const write of found.files)
+    if (write.pattern && !withoutPlaceholders(write.named ?? '').includes('['))
+      delete write.pattern;
   const writes = found.files.length + found.unread.length > 0 ? { writes: found } : {};
   if (input.command.length <= 1200) return { input, ...writes };
   return {
@@ -813,6 +891,7 @@ function keptInput(given: ToolInput, cwd: string): Pick<Activity, 'input' | 'rea
 }
 
 function onToolCalled(state: RunState, e: StoredEventOf<'tool.called'>, log: ChangeLog) {
+  if (e.hiddenNow) hideInChecks(state, e.hiddenNow);
   const existing = ownEntry(state.activities, e.callId);
   if (existing) {
     upgradeLateToolCall(state, existing, e, log);
@@ -903,8 +982,11 @@ function upgradeLateToolCall(
   a.toolName = e.toolName;
   a.kind = e.input.kind;
   a.title = clip(e.title, 200);
+  hideInWait(state, a);
   const folder = folderOf(state, a);
+  const { files: named = [] } = a.writes ?? {};
   Object.assign(a, keptInput(e.input, state.cwd));
+  hideNames(state, a, named, a.writes?.files ?? []);
   if (folderOf(state, a) !== folder) ranInOtherFolder(state, a);
   delete a.filesBefore;
   a.startedAt = e.ts;
@@ -1177,6 +1259,7 @@ function upgradeCompletedActivity(
     if (candidateFidelity <= (a.resultFidelity ?? -1)) return;
     judgeTurnsAgain(state);
     const known = a.result.changes;
+    hideNames(state, a, known, e.result.changes);
     for (const change of e.result.changes) {
       const old =
         known.find((c) => c.path === change.path) ??

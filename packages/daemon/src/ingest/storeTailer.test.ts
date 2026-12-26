@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { StoreSource } from '@salidium/adapter-kit';
+import { createOpenCodeStoreSource } from '@salidium/adapter-opencode';
 import {
   idleData,
   SyntheticOpenCodeStore,
@@ -14,11 +15,11 @@ import {
 } from '@salidium/adapter-opencode/testing';
 import { SessionLookupSchema, SessionReportSchema } from '@salidium/consumer-contract';
 import type { StoredEvent } from '@salidium/protocol';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createConsumerCredential } from '../consumer/credentials.ts';
 import { type DaemonHandle, startDaemon } from '../daemon.ts';
 import type { Logger } from '../logging/logger.ts';
-import type { SessionRegistry } from '../sessions/sessionRegistry.ts';
+import { SessionRegistry } from '../sessions/sessionRegistry.ts';
 import type { SalidiumStore } from '../storage/salidiumStore.ts';
 import { SqliteStore } from '../storage/sqliteStore.ts';
 import { StoreTailer } from './storeTailer.ts';
@@ -659,5 +660,94 @@ describe('StoreTailer multi-store contract (locateAll)', () => {
       else process.env.SALIDIUM_EXPLAINER = prevExplainer;
       rmSync(multiTmp, { recursive: true, force: true });
     }
+  });
+});
+
+describe('the title of a session that a program made from what was said in it', () => {
+  let folder: string;
+  let openCode: SyntheticOpenCodeStore;
+  beforeEach(() => {
+    folder = mkdtempSync(join(tmpdir(), 'salidium-opencode-titles-'));
+    mkdirSync(join(folder, 'opencode'));
+    openCode = new SyntheticOpenCodeStore(join(folder, 'opencode', 'opencode.db'));
+  });
+  afterEach(() => {
+    openCode.close();
+    rmSync(folder, { recursive: true, force: true });
+  });
+
+  const tell = (title: string, value: string) => {
+    const id = openCode.session({ directory: '/made/up/shop', title, timeCreated: T0 });
+    openCode.message(id, 'user', userData('Set the login up', T0));
+    const printed = `HOOK_ROUTE=${value}\n${'# A line of the file.\n'.repeat(250)}`;
+    const reads = tools.shell('call_1', T0 + 1000, 'cat .env', 0, printed);
+    openCode.message(id, 'assistant', stepData(T0 + 1000, [reads], { finish: 'tool-calls' }));
+    openCode.message(id, 'idle', idleData('succeeded', T0 + 2000));
+    return id;
+  };
+
+  /** The titles that are stored after Salidium started and read all, or only its first round. */
+  const readTitles = async (ids: string[], budget: object = {}, isStopped = false) => {
+    const database = new SqliteStore(join(folder, 'salidium.db'));
+    const registry = new SessionRegistry(database);
+    const source = createOpenCodeStoreSource();
+    const poll: typeof source.poll = (request) => {
+      if (isStopped) queueMicrotask(() => tailer.stop());
+      return source.poll({ ...request, ...budget });
+    };
+    const nothing = () => {};
+    const tailer = new StoreTailer({
+      providers: [{ id: 'salidium/opencode', source: { ...source, poll } }],
+      registry,
+      store: database,
+      log: { info: nothing, warn: nothing, debug: nothing, error: nothing } as unknown as Logger,
+      env: { XDG_DATA_HOME: folder },
+      pollIntervalMs: 60_000,
+    });
+    await tailer.start(folder, 36_500);
+    const titles = ids.map((id) =>
+      registry
+        .eventsAfter(`salidium/opencode:${id}`, -1)
+        .flatMap((event) => (event.kind === 'session.updated' && event.title) || []),
+    );
+    await tailer.stop();
+    registry.close();
+    database.close();
+    return titles;
+  };
+
+  it.each([
+    ['one row', { rowBudget: 1 }],
+    // The long row of each session waits, and the next session is begun.
+    ['less than its longest row', { byteBudget: 3000 }],
+  ])('is stored only when all is read, with rounds of %s', async (_, budget) => {
+    // Only what the command printed says that the word in the title is a secret.
+    const told = [
+      tell('Login with heron-Zt5530p', 'heron-Zt5530p'),
+      tell('Again with raven-Kx7741m', 'raven-Kx7741m'),
+      tell('Login of the shop', 'none'),
+    ];
+    expect(await readTitles(told, budget)).toEqual([
+      ['Login with [SECRET#1]'],
+      ['Again with [SECRET#1]'],
+      ['Login of the shop'],
+    ]);
+  });
+
+  it('hides the value also when Salidium was stopped before it was stored', async () => {
+    const told = [
+      tell('Login with heron-Zt5530p', 'heron-Zt5530p'),
+      tell('Again with raven-Kx7741m', 'raven-Kx7741m'),
+    ];
+    // Three rows are the first session.
+    expect(await readTitles(told, { rowBudget: 3 }, true)).toEqual([[], []]);
+    expect(await readTitles(told)).toEqual([['Login with [SECRET#1]'], ['Again with [SECRET#1]']]);
+  });
+
+  it('hides the value also when nothing but the title is new after a start', async () => {
+    const id = tell('Login of the shop', 'heron-Zt5530p');
+    await readTitles([id]);
+    openCode.setTitle(id, 'Login with heron-Zt5530p', T0 + 5000);
+    expect(await readTitles([id])).toEqual([['Login of the shop', 'Login with [SECRET#1]']]);
   });
 });

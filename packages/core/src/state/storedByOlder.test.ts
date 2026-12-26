@@ -5,6 +5,7 @@ import { createInitialState } from './createInitialState.ts';
 import { applyEvent } from './reducer.ts';
 
 const THREAD = '01a00002-0000-7000-8000-000000000002';
+const LONG = ' is the key of the shop.'.repeat(40);
 
 function helpersOf(provider: 'codex' | 'claude-code', tell: (b: EventBuilder) => StoredEvent[]) {
   const b = new EventBuilder(`${provider}:s`);
@@ -42,6 +43,19 @@ describe('a helper whose end version 0.9.0 stored under its path', () => {
     const last = helpersOf('codex', (b) => [hooked(b), its(b), stored(b)]);
     expect(last.map(([id, path]) => [id, path])).toEqual([[THREAD, '/root/label']]);
     expect(helpersOf('codex', (b) => [hooked(b), stored(b)])).toHaveLength(2);
+  });
+
+  it.each([
+    ['The key is mango-Wq8821k.', 'The key is [SECRET#1].'],
+    ['The key is [SECRET#2].', 'The key is [SECRET#1].'],
+    // The state keeps only the first letters, and the placeholder is shorter than the value.
+    [`mango-Wq8821k-0${LONG}`, `[SECRET#1]${LONG}`],
+  ])('is one helper when only its report now hides a value: %s', (before, now) => {
+    const last = helpersOf('codex', (b) => [
+      ...[byHook(b, THREAD), b.subagentEnded('/root/label', before)],
+      b.subagentEnded(THREAD, now),
+    ]);
+    expect(last).toMatchObject([[THREAD, '/root/label', expect.stringContaining('[SECRET#1]')]]);
   });
 
   it('is told apart from another one with the same report', () => {

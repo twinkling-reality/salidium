@@ -6,12 +6,15 @@ import {
   createInitialState,
   createRedactor,
   isOwnText,
+  joinedWords,
   KnownValues,
+  noteNames,
   ownEntry,
   REDUCER_VERSION,
   type Redactor,
   type RunState,
   redactEvent,
+  storedNames,
   summarizeSession,
   unnumbered,
   type Way,
@@ -46,6 +49,8 @@ import {
 } from '../enrich/explainerBackends.ts';
 import { isExplainerFolder } from '../enrich/explainerFolder.ts';
 import type { SalidiumStore } from '../storage/salidiumStore.ts';
+import { EarlierChecks } from './earlierChecks.ts';
+import { rememberHidden } from './hiddenBefore.ts';
 import { WithheldSteps } from './withheldSteps.ts';
 
 /**
@@ -55,13 +60,18 @@ import { WithheldSteps } from './withheldSteps.ts';
 const WRITTEN_AGAIN = /:item-\d+(?::\d+)?$/;
 
 /** The same words of a history have the same moment and turn, whatever their name. */
-function wordsOf(event: CanonicalEvent): string | undefined {
+function wordsOf(event: CanonicalEvent): { place: string; text: string } | undefined {
   const { kind, ts, turnId = '' } = event;
-  if (kind === 'compaction') return `${kind} ${ts}`;
+  if (kind === 'compaction') return { place: `${kind} ${ts}`, text: '' };
   if (kind !== 'turn.started' && kind !== 'agent.message') return undefined;
-  const text = unnumbered(kind === 'turn.started' ? event.prompt : event.text);
-  // Versions cut a long text at other places.
-  return `${kind} ${ts} ${turnId} ${text.slice(0, 200)}`;
+  const text = kind === 'turn.started' ? event.prompt : event.text;
+  return { place: `${kind} ${ts} ${turnId}`, text };
+}
+
+/** Versions cut a long text at other places, and a value can be known only since the first one. */
+function areSameWords(a: string, b: string): boolean {
+  const [x, y] = [a, b].map((text) => unnumbered(text).slice(0, 200));
+  return x === y || joinedWords(a, b, true) !== undefined;
 }
 
 export interface CoordinatorListener {
@@ -246,6 +256,7 @@ export class SessionCoordinator {
    */
   private readonly originals = new Map<string, string>();
   private readonly withheld: WithheldSteps;
+  private readonly earlier: EarlierChecks;
   private nextSeq: number;
   private pendingEvents: StoredEvent[] = [];
   private pendingChanges: SemanticChange[] = [];
@@ -301,7 +312,11 @@ export class SessionCoordinator {
     this.explainerChoice = explainerChoice;
     this.withheld = new WithheldSteps(state);
     opts.known.folder = state.cwd;
-    this.redactor = createRedactor(state.counters.redactions, opts.known);
+    opts.known.readNames ??= () => storedNames(state);
+    if (!opts.known.isWhole) opts.known.loadedAt ||= state.lastEventAt ?? '';
+    const { redactions, lastHidden = 0 } = state.counters;
+    this.redactor = createRedactor(Math.max(redactions, lastHidden), opts.known);
+    this.earlier = new EarlierChecks(state, this.redactor);
     this.nextSeq = state.latestSeq + 1;
     this.lastCheckpointSeq = state.latestSeq;
     this.eventsSinceCheckpoint = 0;
@@ -541,8 +556,9 @@ export class SessionCoordinator {
       if (this.seen.has(eventId) || persisted.has(eventId)) {
         // After a restart a secret has the number that it had before, or the files that it stands in
         // the name of would be there twice.
-        const stored = () => JSON.stringify(this.store.eventById(this.sessionId, eventId));
-        if (red && this.redactor.numberAs(JSON.stringify(red.event), stored)) red = redacted();
+        const stored = () => this.store.eventById(this.sessionId, eventId);
+        if (parsed.success) rememberHidden(this.state, parsed.data, this.redactor);
+        if (red && this.redactor.numberAs(red.event, stored)) red = redacted();
         // Re-ingestion must be able to strengthen old provenance even when the canonical event id
         // dedupes. Compare the same redacted shape that was stored; a changed raw record must never
         // authenticate older immutable event payload under a newly observed hash. A new event
@@ -550,7 +566,9 @@ export class SessionCoordinator {
         if (red) this.recordFingerprint(red.event, fingerprintOrigin);
         continue;
       }
-      if (red && WRITTEN_AGAIN.test(eventId) && storedWords.has(wordsOf(red.event))) continue;
+      const again = red && WRITTEN_AGAIN.test(eventId) ? wordsOf(red.event) : undefined;
+      if (again && storedWords.get(again.place)?.some((text) => areSameWords(text, again.text)))
+        continue;
       let stored: StoredEvent;
       let c: SemanticChange[];
       if (!parsed.success) {
@@ -562,10 +580,13 @@ export class SessionCoordinator {
       } else {
         stored = {
           ...red?.event,
+          ...this.earlier.hiddenNow(red?.event),
           seq: this.nextSeq,
           ...(red && red.findings > 0 ? { redactions: red.findings } : {}),
         } as StoredEvent;
         c = applyEvent(this.state, stored);
+        const call = 'callId' in stored && ownEntry(this.state.activities, stored.callId);
+        if (call && this.redactor.known?.names) noteNames(this.redactor.known.names, call);
       }
       this.seen.add(stored.id);
       this.nextSeq += 1;
@@ -603,17 +624,19 @@ export class SessionCoordinator {
   }
 
   /** What an older reading stored of the same history, before Codex wrote it down again. */
-  private storedWords(events: CanonicalEvent[]): Set<string | undefined> {
+  private storedWords(events: CanonicalEvent[]): Map<string, string[]> {
     const times = events.flatMap(({ id, ts }) => (WRITTEN_AGAIN.test(id) ? [ts] : []));
-    if (times.length === 0) return new Set();
+    const words = new Map<string, string[]>();
+    if (times.length === 0) return words;
     const stored = [...this.pendingEvents, ...this.store.wordsAt(this.sessionId, times)];
     // An older version can have stored a secret that this one hides.
     const redactor = createRedactor();
-    return new Set(
-      stored.flatMap((event) =>
-        WRITTEN_AGAIN.test(event.id) ? [] : wordsOf(redactEvent(event, redactor).event),
-      ),
-    );
+    for (const event of stored) {
+      if (WRITTEN_AGAIN.test(event.id)) continue;
+      const said = wordsOf(redactEvent(event, redactor).event);
+      if (said) words.set(said.place, [...(words.get(said.place) ?? []), said.text]);
+    }
+    return words;
   }
 
   /** What is stored instead of an event that does not fit. */

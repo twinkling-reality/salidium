@@ -24,8 +24,18 @@ export type Told = Partial<Record<Way, string>>;
 export const earliest = ({ hook, record }: Told): string | undefined =>
   hook && record && hook < record ? hook : (record ?? hook);
 
+/** A hook arrives earlier than so long after what it tells. */
+export const LATE_MS = 5_000;
+
+/** Whether the hook and the record can have told one thing at these two times. */
+export const isOneMoment = (a: string, b: string): boolean =>
+  Math.abs(Date.parse(a) - Date.parse(b)) < LATE_MS;
+
+/** More is never told in one moment, unless a session was made to take long to compare. */
+export const AT_ONCE = 8;
+
 /** So much of a long text tells it from others. */
-const BEGINNING = 200;
+export const BEGINNING = 200;
 
 /** Two accounts of a long text can be cut in other places, and one can have something before it. */
 export function beginsAlike(a: string, b: string): boolean {

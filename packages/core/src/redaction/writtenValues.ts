@@ -24,6 +24,7 @@ const HELD = new RegExp(
   String.raw`${NAME}["'\`]?(?:\$\{?|#?\{(?=\w+\})|(?<=["'\`])[ \t]*\+[ \t]*)([A-Za-z_]\w*)(?=\}?["'\`]?(?:[\s;,)\]\\]|$))`,
   'g',
 );
+const LEFT_OUT = new RegExp(String.raw`${NAME}["']?(?:\$?\{\w+\}|\$\w+)?["']?$`);
 /**
  * An address with the user, the password up to the last `@`, and the database behind the host.
  * `http://localhost:3000/@vite/client` has none.
@@ -59,6 +60,14 @@ export function isDistinctive(word: string): boolean {
 /** Whether a part of a value is no ordinary word or number, whatever signs stand between them. */
 export const isUnusual = (value: string): boolean =>
   value.split(/[^\p{L}\p{N}]+/u).some((part) => !ORDINARY.test(part));
+/** Whether a value can be hidden wherever it stands. */
+export function saysEnough(value: string): boolean {
+  if (value.length < LEAST) return false;
+  // With a `=` or a `#` behind a blank it is the rest of a line, not one value.
+  return BETWEEN_WORDS.test(value)
+    ? isUnusual(value) && !/\s.*[=#]/.test(value)
+    : isDistinctive(value);
+}
 
 /** What a setting says of a secret, a login or a code, as in `AUTH_ROLE` and `KEY_COLUMN`. */
 const ABOUT_ONE =
@@ -241,6 +250,24 @@ export function writtenTexts(command: string): Set<string>[] {
   });
 }
 
+/** Variables whose value is that of a secret, whatever they are called. */
+export function holdingSecrets(command: string, texts: Iterable<Iterable<string>>): Set<string> {
+  const held = new Set<string>();
+  for (const text of [toldBy(command), ...[...texts].flatMap((lines) => [...lines])])
+    for (const [, name = '', variable = ''] of text.matchAll(HELD))
+      if (namesSecret(name, variable)) held.add(variable);
+  return held;
+}
+
+/**
+ * Whether a line gives a secret no value of its own: `DB_PASSWORD=$1`, or `"DB_PASSWORD=" + value`.
+ * Then the value stands alone somewhere else in the command, as what a function is given.
+ */
+export function leavesSecretOut(line: string): boolean {
+  const [, name] = LEFT_OUT.exec(line) ?? [];
+  return name !== undefined && namesSecret(name, '');
+}
+
 function writtenBy(command: string): Written | undefined {
   const texts = writtenTexts(command);
   if (texts.length === 0) return undefined;
@@ -274,11 +301,7 @@ function writtenBy(command: string): Written | undefined {
         }
   };
   const isTelling = (value: string) => value.length >= LEAST && isUnusual(value);
-  /** Variables whose value is that of a secret, whatever they are called. */
-  const held = new Set<string>();
-  for (const text of [toldBy(command), ...texts.flatMap((lines) => [...lines])])
-    for (const [, name = '', variable = ''] of text.matchAll(HELD))
-      if (namesSecret(name, variable)) held.add(variable);
+  const held = holdingSecrets(command, texts);
   for (const lines of texts) {
     for (const line of lines) {
       for (const [word] of line.matchAll(WORD)) {

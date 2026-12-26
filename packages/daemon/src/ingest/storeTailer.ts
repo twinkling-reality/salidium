@@ -19,6 +19,8 @@ interface Tracked {
   /** Size and modification time of the source's change indicators at the last completed read. */
   signature: string;
   cursors: Map<string, StoreCursor>;
+  /** Titles that wait until all is read, by the key of the cursor. */
+  titles: Map<string, { sessionId: string; events: CanonicalEvent[] }>;
 }
 
 const DEFAULT_POLL_MS = 1000;
@@ -45,6 +47,8 @@ export class StoreTailer {
   private readonly rowBudget: number;
   /** Per provider and store path (`trackKey`): one provider may read several stores. */
   private readonly tracked = new Map<string, Tracked>();
+  /** Sessions of which it is known what was hidden in them. */
+  private readonly taught = new Set<string>();
   private readonly failures = new Map<
     string,
     { attempts: number; retryAt: number; message: string }
@@ -240,7 +244,7 @@ export class StoreTailer {
       const cursor = sourceToStoreCursor(source);
       if (cursor) cursors.set(cursor.key, cursor);
     }
-    const tracked: Tracked = { provider, path, signature: '', cursors };
+    const tracked: Tracked = { provider, path, signature: '', cursors, titles: new Map() };
     this.tracked.set(key, tracked);
     return tracked;
   }
@@ -298,11 +302,20 @@ export class StoreTailer {
         result.batches,
         ({ cursor }) => cursor.sessionId,
       )) {
+        if (this.isMore(sessionId, batches) && !(await this.readAgain(tracked, sessionId))) {
+          complete = false;
+          break;
+        }
         // A helper is read after the agent that sent it, which can repeat what the helper found.
         for (const { events } of batches.slice(1)) this.registry.teacher(sessionId)(events);
         for (const { events, cursor } of batches) {
-          if (events.length)
-            this.registry.ingest(sessionId, titleLast(events), { fingerprintOrigin: origin });
+          const titles = events.filter(isTitle);
+          const others = events.filter((event) => !isTitle(event));
+          tracked.titles.delete(cursor.key);
+          // A session can go on in the next round, and only there show that its title holds a secret.
+          if (result.more) tracked.titles.set(cursor.key, { sessionId, events: titles });
+          else others.push(...titles);
+          if (others.length) this.registry.ingest(sessionId, others, { fingerprintOrigin: origin });
           // The cursor is the recovery boundary: persist the events first. On failure the old cursor
           // stays, and the next poll reads the same rows again; event ids make that harmless.
           if (!this.registry.flush(sessionId)) {
@@ -313,7 +326,12 @@ export class StoreTailer {
           tracked.cursors.set(cursor.key, cursor);
         }
       }
-      if (!result.more) break;
+      if (!result.more) {
+        for (const { sessionId, events } of tracked.titles.values())
+          if (events.length) this.registry.ingest(sessionId, events, { fingerprintOrigin: origin });
+        tracked.titles.clear();
+        break;
+      }
       // Each round is bounded in rows, bytes and time; yield after every one so requests are served.
       await yieldToLoop();
     }
@@ -324,6 +342,51 @@ export class StoreTailer {
         complete ? 'completed' : 'failed',
         complete ? undefined : 'read or persistence failed; retry on next daemon start',
       );
+  }
+
+  /** A title is told at each start, so only one that is not stored yet shows that a session goes on. */
+  private isMore(sessionId: string, batches: ReadonlyArray<{ events: CanonicalEvent[] }>): boolean {
+    const events = batches.flatMap((batch) => batch.events);
+    const titles = events.filter(isTitle).map(({ id }) => id);
+    return (
+      events.some(({ kind }) => !kind.startsWith('session.')) ||
+      this.store.existingEventIds(sessionId, titles).length < new Set(titles).size
+    );
+  }
+
+  /**
+   * After a start nobody knows any more what a session showed to be a secret. So one that goes on is
+   * read once more from its first row, as the files of other programs are, and stores nothing new
+   * with that. Whether it was read to its end.
+   */
+  private async readAgain({ provider, path, cursors }: Tracked, sessionId: string) {
+    if (this.taught.has(sessionId)) return true;
+    const read = [...cursors].filter(([, one]) => one.sessionId === sessionId && one.position >= 0);
+    const again = new Map(read.map(([key, one]) => [key, { ...one, position: -1, count: 0 }]));
+    for (let isMore = again.size > 0; isMore; await yieldToLoop()) {
+      if (this.stopped || this.paused) return false;
+      const { batches, more } = provider.source.poll({
+        path,
+        // Only the rows of this session.
+        activeSinceMs: Number.POSITIVE_INFINITY,
+        cursors: again,
+        observedAt: new Date().toISOString(),
+        maxRecordBytes: MAX_INGEST_PAYLOAD_BYTES,
+        rowBudget: this.rowBudget,
+      });
+      for (const { cursor, events } of batches) {
+        const ids = events.map(({ id }) => id);
+        const stored = new Set(this.store.existingEventIds(sessionId, ids));
+        this.registry.ingest(
+          sessionId,
+          events.filter(({ id }) => stored.has(id)),
+        );
+        again.set(cursor.key, cursor);
+      }
+      isMore = more && batches.length > 0;
+    }
+    this.taught.add(sessionId);
+    return true;
   }
 
   /**
@@ -344,13 +407,10 @@ export class StoreTailer {
 
 /**
  * OpenCode makes the title of a session from what was said in it, so it can repeat a secret that
- * only the entries show to be one.
+ * only the entries show to be one. It is stored behind them.
  */
-function titleLast(events: readonly CanonicalEvent[]): CanonicalEvent[] {
-  const isTitle = (event: CanonicalEvent) =>
-    event.kind === 'session.updated' && event.title !== undefined;
-  return [...events.filter((event) => !isTitle(event)), ...events.filter(isTitle)];
-}
+const isTitle = (event: CanonicalEvent): boolean =>
+  event.kind === 'session.updated' && event.title !== undefined;
 
 function trackKey(provider: ProviderId, path: string): string {
   return JSON.stringify([provider, path]);

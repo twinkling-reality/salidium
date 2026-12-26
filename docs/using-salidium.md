@@ -476,14 +476,15 @@ also show the original line from the agent's own file, and the same rules apply 
   Whatever you type there is also left out when it looks like a password, as `Mango7river` does.
 - **A value that was hidden once** is hidden in the rest of its session too, wherever it stands: in
   what a later command prints, in a request, an answer, a changed line or the name of a file, in the
-  original record, and in the conversation that another agent gets. An ordinary word such as
-  `production` or `test1234`, the name of the project, and a value of less than eight characters are not
-  looked for: they stand in many places that have nothing to do with the password.
+  original record, and in the conversation that another agent gets. The name of a file or a folder that
+  the session had before Salidium recognized the password in it stays readable, also in a command that
+  names the file. An ordinary word such as `production` or `test1234`, the name of the project, and a
+  value of less than eight characters are not looked for: they stand in many places that have nothing to
+  do with the password.
 
 Salidium keeps these values in memory only and never writes them down, so it forgets them when it
-stops. For Claude Code and Codex it knows them again when the session goes on and its files are read
-anew. Until then the original record of an older step can show such a value where it stands alone. For
-OpenCode it stays forgotten: there a value is readable that is printed alone after a restart.
+stops. It knows them again when the session goes on and what its agent recorded is read anew. Until then
+the original record of an older step can show such a value where it stands alone.
 
 Not every secret can be recognized. These stay readable in your history:
 
@@ -504,7 +505,9 @@ Not every secret can be recognized. These stay readable in your history:
 - a value of a file that the agent read or made with its own tool for files, and not with a command, when
   it stands alone later
 - the value of a setting whose name does not say that it is a secret, unless it looks as if it was made
-  at random (`Wq8821k`)
+  at random (`Wq8821k`), and also then when a file or a folder that the session had before is named after
+  it, such as `Wq8821k/` or `src/backup.Wq8821k.sql`: then it is taken for a name and stays readable
+  everywhere
 
 If a secret got in, change the secret first, then delete the session. The agent's own file of the
 session still holds it.

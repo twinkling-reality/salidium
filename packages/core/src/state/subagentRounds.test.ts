@@ -668,3 +668,37 @@ describe('an end that version 0.9.0 stored', () => {
     expect(lane).toMatchObject({ endedAt: at(31), lastMessage: 'Done.' });
   });
 });
+
+describe('a report of which one account hides a value', () => {
+  // What was hidden once is hidden in all later entries, so one of the two can still show it.
+  const [open, hiding] = ['It is mango-Wq8821k.', 'It is [SECRET#1].'];
+  const other = 'It is heron-Zt5530p.';
+  const end = (tell: typeof hook, seconds: number, lastMessage: string) =>
+    tell(seconds, 'subagent.ended', { ...a, lastMessage });
+
+  it.each([
+    ['later', open, hiding],
+    ['first', hiding, open],
+  ])('is one with the other, and hidden when that comes %s', (_, first, later) => {
+    const { lane } = read([...begin(), end(hook, 10, first), end(record, 11, later)]);
+    expect(lane).toMatchObject({ lastMessage: hiding, rounds: [{ end: { words: hiding } }] });
+    expect(lane?.rounds).toHaveLength(1);
+  });
+
+  it('is the same words before others that it can hide', () => {
+    const { lane } = read([
+      ...begin(),
+      ...[end(hook, 10, other), hook(11, 'subagent.started', a), end(hook, 12, hiding)],
+      ...[end(record, 12, hiding), end(record, 10, other)],
+    ]);
+    expect(lane?.rounds.map((round) => round.end)).toEqual([
+      { at: { hook: at(10), record: at(10) }, words: other },
+      { at: { hook: at(12), record: at(12) }, words: hiding },
+    ]);
+  });
+
+  it('is another one at another moment', () => {
+    const { lane } = read([...begin(), end(hook, 10, other), end(record, 40, hiding)]);
+    expect(lane?.rounds.map((round) => round.end?.words)).toEqual([other, hiding]);
+  });
+});

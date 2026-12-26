@@ -11,12 +11,15 @@ import {
   isSensitiveMcpFileRead,
   isSensitivePath,
   isSensitiveUri,
+  joinedWords,
   KnownValues,
   patchesSensitiveFile,
   recordsSensitiveCommand,
   redactEvent,
   searchesSensitiveTree,
   unnumbered,
+  valuesIn,
+  withoutValues,
 } from '@salidium/core';
 import type { CanonicalEvent, EventSource, StoredEvent } from '@salidium/protocol';
 import { MAX_INGEST_PAYLOAD_BYTES } from '../ingest/limits.ts';
@@ -81,7 +84,8 @@ export class RawRecords {
     const asked = registry.eventById(sessionId, eventId);
     if (!asked) return undefined;
     // A hook has no record to show. What it saw first may since have been read from the session file.
-    const event = this.recorded(asked) ?? asked;
+    const told = this.recorded(asked) ?? asked;
+    const event = withTheSameHidden(told, asked);
     const without = (reason: string | undefined): RawRecord => ({ event, raw: null, reason });
     if (isSuppressedRecord(asked) || isSuppressedRecord(event)) return without(WITHHELD);
     const { provider, ref } = event.source;
@@ -101,7 +105,7 @@ export class RawRecords {
       if (inFolderOf(input, cwd, namesSensitive)) return without(WITHHELD);
       return {
         event,
-        raw: this.cleaned(sessionId, read.raw),
+        raw: this.cleaned(asked, read.raw),
         path: ref.path,
         recordId: ref.recordId,
       };
@@ -112,10 +116,10 @@ export class RawRecords {
         eventsInRecord &&
         (await findRequest(event, registry.sourcePaths(sessionId), eventsInRecord));
       if (!found) return without('no provider record (hook or derived event)');
-      const { record, ...place } = found;
+      const { record, words, ...place } = found;
       const source = { ...event.source, ref: place };
       if (this.isWithheld({ ...event, source }, record)) return without(WITHHELD);
-      return { event, raw: this.cleaned(sessionId, record), ...place };
+      return { event, raw: this.cleaned(asked, record, words), ...place };
     }
     // An archived Codex session moves with its name. The hash below says whether it is the record.
     const { path: readFrom } = ref;
@@ -152,7 +156,7 @@ export class RawRecords {
     if (this.isWithheld(event, line, before?.line)) return without(WITHHELD);
     return {
       event,
-      raw: this.cleaned(sessionId, line),
+      raw: this.cleaned(asked, line, textOf(told)),
       path: ref.path,
       line: ref.line,
       ...(sidecar
@@ -173,20 +177,25 @@ export class RawRecords {
     if (!name || !hook) return found;
     const words = wordsOf(asked);
     if (!words) return undefined;
-    if (found && wordsOf(found) === words) return found;
-    return registry
-      .eventsAfter(asked.sessionId, asked.seq - NEAR, undefined, 2 * NEAR)
-      .find(
-        (event) =>
-          event.source.channel !== 'hook' &&
-          event.id.startsWith(`${name}:`) &&
-          wordsOf(event) === words,
-      );
+    const told = [
+      ...(found ? [found] : []),
+      ...registry
+        .eventsAfter(asked.sessionId, asked.seq - NEAR, undefined, 2 * NEAR)
+        .filter(({ id, source }) => source.channel !== 'hook' && id.startsWith(`${name}:`)),
+    ];
+    return (
+      told.find((event) => wordsOf(event) === words) ??
+      told.find((event) => isOneText(textOf(event), textOf(asked)))
+    );
   }
 
-  /** Without its secrets, also those that the session hid elsewhere. A look teaches it none. */
-  private cleaned(sessionId: string, record: string): unknown {
-    const known = this.deps.registry.knownValues(sessionId)?.copy() ?? new KnownValues();
+  /**
+   * Without its secrets, also those that the session hid elsewhere. A look teaches it none. After a
+   * start nobody remembers them, but where the entry has a placeholder, `words` show the value.
+   */
+  private cleaned(asked: StoredEvent, record: string, words = ''): unknown {
+    const known = this.deps.registry.knownValues(asked.sessionId)?.copy() ?? new KnownValues();
+    for (const [value] of hiddenIn(asked, words)) known.learn(value);
     const { text } = createRedactor(0, known).redact(record);
     try {
       return JSON.parse(text);
@@ -233,11 +242,32 @@ export class RawRecords {
   }
 }
 
-/** What was asked or reported, as both accounts have it. */
+/** What was asked or reported. */
+const textOf = (event: StoredEvent) =>
+  (event.kind === 'turn.started' ? event.prompt : 'lastMessage' in event && event.lastMessage) ||
+  '';
+
+/** The same, as both accounts have it. */
 const wordsOf = (event: StoredEvent) =>
-  event.kind === 'turn.started'
-    ? askedWords(event.prompt)
-    : unnumbered(('lastMessage' in event && event.lastMessage) || '').trim();
+  event.kind === 'turn.started' ? askedWords(event.prompt) : unnumbered(textOf(event)).trim();
+
+/** So much of the begin or of the end has to be the same in a request of the same turn. */
+const SAME_LETTERS = 200;
+
+/** Whether only one of two accounts hides what the other shows. */
+const isOneText = (a: string, b: string) => joinedWords(a, b, true) !== undefined;
+
+/** What an entry hides of the words that another account of it shows. */
+const hiddenIn = (asked: StoredEvent, words: string) => valuesIn(textOf(asked), words, true) ?? [];
+
+/** What the record tells in place of a hook, which can have come when more was known to be secret. */
+function withTheSameHidden(told: StoredEvent, asked: StoredEvent): StoredEvent {
+  const text = withoutValues(textOf(told), hiddenIn(asked, textOf(told)));
+  if (text === textOf(told)) return told;
+  return told.kind === 'turn.started'
+    ? { ...told, prompt: text }
+    : ({ ...told, lastMessage: text } as StoredEvent);
+}
 
 function recordHash(line: string): string {
   return `sha256:${createHash('sha256').update(line).digest('hex')}`;
@@ -293,8 +323,6 @@ function isSuppressedRecord(event: CanonicalEvent): boolean {
 const WHOLE_REQUEST = 5_000;
 /** One of these stands in every record that can hold a request. */
 const REQUESTS = ['"user"', '"user_message"', '"UserMessage"', '"queued_command"'];
-/** So much of the begin or of the end has to be the same in a request of the same turn. */
-const SAME_LETTERS = 200;
 /** A program can write a request down a moment before its hook has arrived, and not much earlier. */
 const BEFORE_HOOK_MS = 5_000;
 
@@ -303,6 +331,8 @@ interface FoundRecord {
   path: string;
   line: number;
   record: string;
+  /** The request in it. */
+  words: string;
 }
 
 /**
@@ -337,14 +367,16 @@ export async function findRequest(
         // The rules for secrets can have changed since, and then not every letter is the same.
         const isSimilar =
           words.slice(0, SAME_LETTERS) === asked.slice(0, SAME_LETTERS) ||
-          words.slice(-SAME_LETTERS) === asked.slice(-SAME_LETTERS);
-        if (read.turnId === turnId && isSimilar) return { path, line, record };
+          words.slice(-SAME_LETTERS) === asked.slice(-SAME_LETTERS) ||
+          isOneText(words, asked);
+        if (read.turnId === turnId && isSimilar) return { path, line, record, words };
         // The parser names a turn after the line when the record names none.
-        if (read.turnId !== `line${line}` || words !== asked) continue;
+        if (read.turnId !== `line${line}`) continue;
+        if (words !== asked && !isOneText(words, asked)) continue;
         const later = Date.parse(read.ts) - Date.parse(event.ts);
         const away = Math.abs(later);
         if (later >= -BEFORE_HOOK_MS && away < (nearest?.away ?? Number.POSITIVE_INFINITY))
-          nearest = { path, line, record, away };
+          nearest = { path, line, record, words, away };
       }
     }
   if (!nearest) return undefined;

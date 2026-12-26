@@ -135,6 +135,8 @@ export interface Turn {
   lastMessage?: string;
   /** So many messages make up the last one, because it was cut at its limit and went on. */
   parts?: number;
+  /** Which ways told that this is the last message. */
+  endedBy?: Way[];
   /** Which ways told what the person asked. */
   askedBy?: Way[];
   /** What the person added while the agent was working on this turn, in the order of its time. */
@@ -520,6 +522,8 @@ export interface Counters {
   compactions: number;
   ingestWarnings: number;
   redactions: number;
+  /** The highest number of a placeholder. A name counts as no redaction, and can hold the highest. */
+  lastHidden?: number;
 }
 
 /**

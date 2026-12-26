@@ -32,9 +32,11 @@ import {
 import {
   allPrinted,
   eventsOf,
+  hiding,
   isSameText,
   isWithheld,
   keptOf,
+  NO_TURN,
   OPENS,
   outputOf,
   readable,
@@ -205,14 +207,17 @@ function stepOf(call: Activity, seen: Seen, longest?: number): WayStep {
 function saidIn(
   events: readonly StoredEvent[],
   ends: readonly Words[],
-  { pieces }: Told,
+  { hidden, pieces }: Told,
 ): Array<WaySaid & Placed> {
   const over = new Set(
     events.flatMap((event) => (event.kind === 'turn.ended' && !event.agentId ? [event.ts] : [])),
   );
   return events.flatMap((event) => {
     if (event.kind !== 'agent.message' || event.agentId || !event.text.trim()) return [];
-    const words = wordsOf(event.text.trim(), event.id);
+    const words = hiding(
+      wordsOf(event.text.trim(), event.id),
+      hidden?.get(event.turnId ?? NO_TURN),
+    );
     // A long account is written down in pieces, each at the moment at which the request ends.
     const isEnd = ends.some(
       (one) =>

@@ -9,7 +9,6 @@ import { WithheldSteps } from './withheldSteps.ts';
 export function teacherOf(known: KnownValues): (events: readonly CanonicalEvent[]) => void {
   const inputs = new Map<string, ToolInput>();
   const withheld = new WithheldSteps();
-  const numbers = new Map(known.numbers);
   const redactor = createRedactor(0, known);
   const inputForCall = (id: string) => inputs.get(id);
   const commandForCall = (id: string) => {
@@ -17,6 +16,8 @@ export function teacherOf(known: KnownValues): (events: readonly CanonicalEvent[
     return input?.kind === 'command' ? input.command : undefined;
   };
   return (events) => {
+    // Between two parts of a long file others are stored, which have numbers of their own.
+    const numbers = new Map(known.numbers);
     for (const event of events) {
       if (event.kind === 'tool.called') inputs.set(event.callId, event.input);
       const { event: stored } = redactEvent(event, redactor, {

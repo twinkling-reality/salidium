@@ -485,6 +485,23 @@ describe('what a session knows of its hidden values', () => {
     expect(events(session)).toEqual([expect.objectContaining({ text: 'It is [SECRET#1].' })]);
   });
 
+  it('keeps its number while a long file of a helper is read ahead in pieces', () => {
+    const session = 'claude-code:known-pieces';
+    const { registry } = daemon;
+    const teach = registry.teacher(session);
+    const [first, second, ...pieces] = entriesOf(
+      session,
+      ...[says(`TOKEN=${WRITTEN}`), says(`It is ${WRITTEN}.`)],
+      ...[says('TOKEN=raven-Kx7741m'), says('TOKEN=robin-Jd6402p')],
+    ) as [CanonicalEvent, CanonicalEvent, ...CanonicalEvent[]];
+    teach(pieces.slice(0, 1));
+    registry.ingest(session, [first]);
+    teach(pieces.slice(1));
+    registry.ingest(session, [second]);
+    expect(told(session)).toContain('TOKEN=[SECRET#1]');
+    expect(told(session)).toContain('It is [SECRET#1].');
+  });
+
   it('is not left out of the text for another agent, also where it stood before', async () => {
     const session = 'claude-code:known-asked';
     daemon.registry.ingest(session, entriesOf(session, says(`first ${WRITTEN}`), WRITES));

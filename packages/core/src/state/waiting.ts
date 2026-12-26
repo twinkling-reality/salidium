@@ -1,5 +1,6 @@
 import type { StoredEventOf } from '@salidium/protocol';
 import { clip } from './changeLog.ts';
+import { joinedWords } from './hiddenWords.ts';
 import { ownEntry } from './keyedRecord.ts';
 import type { Activity, RunState, WaitingState } from './runState.ts';
 
@@ -61,8 +62,23 @@ export function agentMovedOn(
   });
 }
 
-const isAskedBy = (a: Activity, words: string) =>
-  a.endedAt === undefined && a.title === clip(words, 200);
+/** The request comes by a hook, and the call that it names can hide what stands open in it. */
+function isCalled({ title }: Activity, words: string): boolean {
+  const asked = clip(words, 200);
+  const [a, b] = [title, asked].map((one) => one.replace(/…$/, '')) as [string, string];
+  return title === asked || joinedWords(a, b, a !== title || b !== asked) !== undefined;
+}
+
+const isAskedBy = (a: Activity, words: string) => a.endedAt === undefined && isCalled(a, words);
+
+/** A request of which the call is known tells no more than the call. */
+export function hideInWait(state: RunState, { callId, title }: Activity): void {
+  for (const wait of state.waits ?? []) {
+    if (wait.callId !== callId) continue;
+    const words = joinedWords(title.replace(/…$/, ''), wait.summary, title.endsWith('…'));
+    if (words) wait.summary = words.text;
+  }
+}
 
 /** A hook of Codex calls each command tool Bash, and its record has the name of the tool. */
 const COMMAND_TOOL = /^(?:Bash|shell|shell_command|exec_command)$/;
@@ -109,7 +125,7 @@ export function onPermissionRequested(
   const call = next(running) ?? (e.agentId ? undefined : next(calls));
   // The record of a command that a script of Codex started begins only after the answer.
   const isOver = (a: Activity) =>
-    a.agentId === e.agentId && a.title === clip(e.summary, 200) && (a.endedAt ?? '') >= e.ts;
+    a.agentId === e.agentId && isCalled(a, e.summary) && (a.endedAt ?? '') >= e.ts;
   if (!call && all.some(isOver)) return;
   // A hook of the person can change the input between the call and its request.
   const like = running.filter((a) => isAskedBy(a, e.summary));
@@ -126,6 +142,7 @@ export function onPermissionRequested(
     ...(call ? { callId: call.callId } : {}),
     ...(!call && among.length > 0 ? { among: together(among).map((a) => a.callId) } : {}),
   });
+  if (call) hideInWait(state, call);
 }
 
 /**

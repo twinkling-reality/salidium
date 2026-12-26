@@ -110,7 +110,7 @@ describe('the record of a long request that a hook delivered', () => {
       '',
     );
     const found = await findRequest(hooked('codex', asked), [path], eventsIn);
-    expect(found).toEqual({ path, line: 2, record: codex(asked, 1) });
+    expect(found).toMatchObject({ path, line: 2, record: codex(asked, 1) });
     // The last line has no end yet.
     const late = file('late.jsonl', [codex(asked, 1)], '');
     const both = [join(dir, 'gone'), late];
@@ -176,6 +176,26 @@ describe('the record of a long request that a hook delivered', () => {
     const others = file('t.jsonl', [claude(asked, 'p7')]);
     expect(await findRequest(cleaned, [others], eventsIn)).toBeUndefined();
   });
+
+  it.each([
+    ['its turn', 'claude-code', claude],
+    ['its words', 'codex', (words: string) => codex(words)],
+  ] as const)(
+    'is found by %s although a value at both ends is hidden now',
+    async (_, by, record) => {
+      const value = 'mango-Wq8821k';
+      const asked = long(`Take ${value}.`, 'With the tax.', `It is ${value}.`);
+      const event = hooked(by, asked);
+      const hidden = String(requestOf(event)).replaceAll(value, '[SECRET#1]');
+      const path = file('s.jsonl', [record(asked, 'p1')]);
+      const found = await findRequest(
+        { ...event, prompt: hidden } as StoredEvent,
+        [path],
+        eventsIn,
+      );
+      expect(found).toMatchObject({ path, line: 0 });
+    },
+  );
 
   it('is not looked for when nothing is missing, and not found in other words', async () => {
     const path = file('s.jsonl', [

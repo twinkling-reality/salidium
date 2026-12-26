@@ -383,6 +383,13 @@ export const ToolCalledEventSchema = Base.extend({
   parentCallId: z.string().optional(),
   /** The person ran it in the program of the agent, and not the agent. */
   byPerson: z.literal(true).optional(),
+  /**
+   * Where earlier checks show a value that is known since then: its place in the command of that
+   * call, and its placeholder. With another name one check would be two.
+   */
+  hiddenNow: z
+    .array(z.object({ callId: z.string(), from: z.number(), to: z.number(), as: z.string() }))
+    .optional(),
 });
 
 export const ToolCompletedEventSchema = Base.extend({
@@ -392,6 +399,11 @@ export const ToolCompletedEventSchema = Base.extend({
   result: ToolResultSchema,
   isError: z.boolean(),
   durationMs: z.number().int().nonnegative().optional(),
+  /**
+   * What it printed where only the adapter knows that this must not be shown. The redaction learns
+   * from it which values are to be hidden later, and takes it out. It is never stored.
+   */
+  withheld: z.string().optional(),
 });
 
 export const ToolFailureCauseSchema = z.enum([
