@@ -571,7 +571,7 @@ const CLOSES: readonly RegExp[] = [
   /^\s*(?:Tasks|Cached|Packages):|^\s*g?make(?:\[\d+\])?: (?:Entering|Leaving|Nothing)|report (?:is )?(?:written|generated)/i,
 ];
 
-const closes = (line: string) => CLOSES.some((form) => form.test(line));
+export const closes = (line: string) => CLOSES.some((form) => form.test(line));
 
 /**
  * The lines in which a program broke directly below a result, behind nothing but what a runner prints

@@ -450,6 +450,7 @@ class Planner {
     // Its checks stand in the plan, but no step is one of them.
     const { length } = this.works;
     this.apart(plan);
+    if (fate === 'never') this.where.forget(node);
     this.works.length = length;
     return givenUp;
   }

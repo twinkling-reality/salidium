@@ -29,6 +29,7 @@ import { saysItFailed } from './signsOfFailure.ts';
 import {
   ALWAYS_SAYS,
   breaksBelow,
+  closes,
   endsWell,
   hasFailures,
   holdsItsEnd,
@@ -551,8 +552,10 @@ function readPiece(
       summariesOf(name, part, RUNNER_METHOD[name]).some((one) => mayBeIts(one) && !ranNothing(one)),
     );
   const [runner = ''] = byRunner.size === 1 ? byRunner.keys() : [];
-  const others = around.others(runner);
   const group = all.filter((index) => !cutsAway(runner, checks[index]?.through));
+  // Of the results in a file that was only added to nobody can tell which are the new ones.
+  const isInOldFile = group.some((index) => checks[index]?.shown === 'later');
+  const others = around.others(runner) && isInOldFile ? 'any' : around.others(runner);
   // They end well for sure, so a test printed the words of a failure.
   if (group.every((index) => !can[index]?.fail)) summaries = summaries.flatMap(asProven);
   const [only = 0] = group;
@@ -723,6 +726,12 @@ function isOwn(
   // One run of a runner prints one result. A script may have printed the others too.
   if (scripts.length > 0 && summaries.some((one) => one.outcome === 'fail' && !mine.includes(one)))
     return false;
+  // A step that shows a file prints something. Where nothing stands below the only results, they are
+  // the old ones of that file, and a run that was killed printed none.
+  if (others === 'after' && hasRecord && summaries.length === mine.length) {
+    const below = behindLast(text, hasResult).split('\n');
+    if (below.every((line) => !/\S/.test(line) || closes(line))) return false;
+  }
   const isPassShown = group.every((index) => {
     const check = checks[index];
     return check && isSureToShow(check, runner, lines, true, 'pass');

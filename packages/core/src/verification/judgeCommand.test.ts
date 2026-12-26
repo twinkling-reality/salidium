@@ -983,7 +983,7 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     [
       'npm test; cat last-run.log',
       0,
-      { output: script('vitest run') + vitest(3) },
+      { output: lines(script('vitest run'), vitest(3), 'served 3 requests') },
       'npm test: pass (exit-hidden) 3/0',
     ],
     // What stands above the line with which npm begins is not of the script, and what stands below is.
@@ -1822,6 +1822,58 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       0,
       { output: 'ℹ tests 2\nℹ pass 2\nℹ fail 0\nℹ cancelled 0' },
       'node --test --test-coverage-lines=95: pass (exit-hidden) 2/0',
+    ],
+  ],
+  [
+    'B2: an old result in a file is not that of a run that printed none',
+    [
+      'npx vitest run; cat last-run.log',
+      0,
+      { output: vitest(3) },
+      'vitest run: unknown (result-shared) 3/0',
+    ],
+    [
+      'npx vitest run; cat last-run.log',
+      0,
+      { output: lines(vitest(3), 'served 3 requests') },
+      'vitest run: pass 3/0',
+    ],
+    [
+      'npx vitest run >> run.log 2>&1; tail -20 run.log',
+      0,
+      { output: vitest(3) },
+      'vitest run: unknown (result-shared) 3/0',
+    ],
+    [
+      'npx vitest run >> run.log 2>&1; tail -20 run.log',
+      0,
+      { output: vitest(3) + vitest(4) },
+      'vitest run: unknown (result-shared)',
+    ],
+    [
+      'npx vitest run | tee -a run.log > /dev/null; tail -20 run.log',
+      0,
+      { output: vitest(3) },
+      'vitest run: unknown (result-shared) 3/0',
+    ],
+    // Here the file was new.
+    [
+      'rm -f run.log; npx vitest run >> run.log 2>&1; tail -20 run.log',
+      0,
+      { output: vitest(3) },
+      'vitest run: pass (exit-hidden) 3/0',
+    ],
+    [
+      'date > run.log; npx vitest run >> run.log 2>&1; tail -20 run.log',
+      0,
+      { output: vitest(3) },
+      'vitest run: pass (exit-hidden) 3/0',
+    ],
+    [
+      'set -o noclobber; npx vitest run > run.log 2>&1; cat run.log',
+      0,
+      { output: `(eval):1: file exists: run.log\n${vitest(3)}` },
+      'vitest run: unknown (result-shared) 3/0',
     ],
   ],
   [

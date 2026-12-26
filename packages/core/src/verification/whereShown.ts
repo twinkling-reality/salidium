@@ -36,6 +36,8 @@ interface Target {
   through: readonly Filter[];
   /** Only one step prints into it. */
   alone: boolean;
+  /** It was not emptied before, so it may hold what an earlier command printed. */
+  old?: true;
 }
 
 export const RECORD: Stream = { shown: 'all', through: [], into: [] };
@@ -58,6 +60,8 @@ export class WhereShown {
   private readonly tree: Script;
   /** Where checks print that no step has shown yet. */
   private waiting: Array<Target & { check: PlannedCheck }> = [];
+  /** Files that this command emptied or removed. */
+  private readonly emptied = new Set<string>();
   private names: Record<'files' | 'variables' | 'written', ReadonlyMap<string, number>> | undefined;
 
   constructor(command: string, tree: Script) {
@@ -87,14 +91,30 @@ export class WhereShown {
     /(?<!\d)2>>?\|?\s*$/.test(this.command.slice(Math.max(place - 10, 0), place));
 
   private intoFiles(node: Node, outputs: readonly Word[], { shown }: Stream): Stream {
-    const names = outputs
-      .map(({ text }) => nameOfReport(plain(text)))
-      .filter((name) => !name.startsWith('/dev/'));
+    const files = outputs
+      .map(({ text, place }) => ({
+        name: nameOfReport(plain(text)),
+        adds: />>\|?\s*$/.test(this.command.slice(Math.max(place - 10, 0), place)),
+      }))
+      .filter(({ name }) => !name.startsWith('/dev/'));
     return {
-      shown: least(shown, names.some((name) => this.isNamedAgain(name)) ? 'later' : 'none'),
+      shown: least(shown, files.some(({ name }) => this.isNamedAgain(name)) ? 'later' : 'none'),
       through: [],
-      into: names.map((name) => this.target(name, [], isOneStep(node))),
+      into: files.map(({ name, adds }) => this.file(name, [], isOneStep(node), adds)),
     };
+  }
+
+  private file(name: string, through: readonly Filter[], isAlone: boolean, adds: boolean): Target {
+    if (!adds) this.emptied.add(name);
+    const target = this.target(name, through, isAlone);
+    return this.emptied.has(name) ? target : { ...target, old: true };
+  }
+
+  /** A step that never ran left the files as they were into which it would have printed. */
+  forget({ outputs }: Node): void {
+    const names = new Set(outputs.map(({ text }) => nameOfReport(plain(text))));
+    for (const name of names) this.reports.delete(name);
+    this.waiting = this.waiting.filter(({ name }) => !names.has(name));
   }
 
   /** Where each part of a pipe prints. `end`: where the last one does. */
@@ -116,7 +136,9 @@ export class WhereShown {
       program === 'tee'
         ? words
             .filter((word) => !word.startsWith('-'))
-            .map((word) => this.target(nameOfReport(word), behind.slice(0, i), alone))
+            .map((word) =>
+              this.file(nameOfReport(word), behind.slice(0, i), alone, words.includes('-a')),
+            )
         : [],
     );
     // Only these let every line through, and each where it stood.
@@ -158,13 +180,17 @@ export class WhereShown {
     check.shown = shown;
     if (through.length > 0) check.through = through;
     if (isMuted(check, streams)) check.muted = true;
-    if (shown === 'later') this.waiting.push(...into.map((one) => ({ ...one, check })));
-    for (const { name } of [...streams.words.into, ...streams.errors.into]) this.reports.add(name);
+    // What stands in an old file may be of another run, so a step that shows it tells for itself.
+    if (shown === 'later')
+      this.waiting.push(...into.filter(({ old }) => !old).map((one) => ({ ...one, check })));
+    for (const { name, old } of [...streams.words.into, ...streams.errors.into])
+      if (!old) this.reports.add(name);
     for (const name of reportsOf(words)) this.reports.add(name);
   }
 
   /** A step that shows the file or the variable of a check shows what that check said. */
   show({ input }: Node, { program, args }: Started, { words }: Streams): void {
+    if (program === 'rm') for (const { text } of args) this.emptied.add(nameOfReport(plain(text)));
     const isEcho = /^(?:echo|printf|print)$/.test(program);
     if (words.shown === 'later' || !(isEcho || showsLines(program))) return;
     const nameOf = ({ text }: Word) => (isEcho ? text : nameOfReport(plain(text)));
