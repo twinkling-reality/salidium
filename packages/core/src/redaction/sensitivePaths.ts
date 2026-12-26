@@ -1847,8 +1847,7 @@ const OF_NO_FOLDER =
 const OF_A_SETTING = /^\$\{?[A-Z][A-Z0-9_]*\}?\//;
 const WORKING_FOLDER = /\$\{PWD\}|\$PWD\b|\$\(pwd\)|`pwd`/g;
 
-export const hasOwnPlace = (path: string): boolean =>
-  OF_NO_FOLDER.test(path) || OF_A_SETTING.test(path);
+const hasOwnPlace = (path: string): boolean => OF_NO_FOLDER.test(path) || OF_A_SETTING.test(path);
 
 /** The whole path of a file that is named from the folder where the command runs, if that says more. */
 export function wholeName(name: string): string | undefined {

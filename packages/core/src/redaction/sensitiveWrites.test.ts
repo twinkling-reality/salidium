@@ -430,6 +430,8 @@ describe('the name of a setting whose value goes', () => {
     'cat >> .env <<E\nKEY="line one\nMANGO=heron9\n"\nE',
     'echo "KEY=\\"line one\nMANGO=heron9\\"" > .env',
     "cat > .env <<E\nPORT=1\nE\nprintf 'MANGO=heron9' > ~/.ssh/pass",
+    "apply_patch <<'E'\n*** Begin Patch\n*** Update File: /Users/ada/.ssh/pass\n@@\n-MANGO=heron8\n+MANGO=heron9\n*** End Patch\nE",
+    "git apply <<'E'\n--- a/.env\n+++ b/.ssh/pass\n@@ -1 +1 @@\n-PORT=1\n+MANGO=heron9\nE",
     "cd ~/.aws && printf 'MANGO=heron9' > pw; echo PORT=1 > ~/shop/.env",
   ])('goes where it can be a part of a secret: %s', (command) => {
     expect(withoutSensitiveWrites(command)).not.toMatch(/MANGO|heron/);
@@ -453,6 +455,13 @@ describe('the name of a setting whose value goes', () => {
       "sed -i 's/^A=.*/B=1\\nMANGO=/' .env",
       "sed -i '[-]' .env",
     ],
+    [
+      'it is one before the end of another `sed`',
+      "sed -i 's/^#end$/\\nMANGO=/g' .env",
+      "sed -i '[-]' .env",
+    ],
+    ['`sed` gives it no value', "sed -i 's/^MANGO=.*/MANGO=/' .env", "sed -i '[-]' .env"],
+    ['`sed` gives it a sign', "sed -i 's/^MANGO=.*/MANGO==/' .env", "sed -i '[-]' .env"],
     ['it could be a password', 'echo "Mango7=x" > .env', 'echo [-] > .env'],
     ['it is a variable', 'echo "$MANGO=1" > .env', 'echo [-] > .env'],
   ])('goes where %s', (_, command, kept) => {

@@ -17,7 +17,6 @@ import {
   goInto,
   goTo,
   HOLDS_SETTINGS,
-  hasOwnPlace,
   inFolder,
   invocation,
   isCredentialDumpCommand,
@@ -862,8 +861,8 @@ function optionValues(
   });
 }
 
-const SETTING = String.raw`(?:export )?[A-Z]+(?:_[A-Z0-9]+)*=`;
-const ONLY_A_SETTING = new RegExp(String.raw`^["']?${SETTING}$`);
+const SETTING = '(?:export )?[A-Z]+(?:_[A-Z0-9]+)*=';
+const ONLY_A_SETTING = new RegExp(`^["']?${SETTING}$`);
 
 /**
  * What stands around the commands in the words of an `echo`, as in `echo "A=$(npm test)"`, from
@@ -1712,10 +1711,9 @@ function editsOf(
   const known = new Map<string, boolean>();
   const isSensitiveName = (k: number, name: string, folder = folders[k] ?? start): boolean => {
     const key = folder ? `${folder}\n${name}` : name;
-    const isUnknown = hasOwnPlace(name) ? isSensitiveShellWord : isSensitiveFileWord;
     const sensitive =
       known.get(key) ??
-      inFolder(folder, () => isSensitiveFileWord(name) || isUnknown(withUnknown(name)));
+      inFolder(folder, () => isSensitiveFileWord(name) || isSensitiveShellWord(withUnknown(name)));
     known.set(key, sensitive);
     return sensitive;
   };
