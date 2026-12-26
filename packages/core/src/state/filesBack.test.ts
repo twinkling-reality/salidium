@@ -577,11 +577,6 @@ describe('a folder that another one is moved to', () => {
 
   it('gets its name when it is not known to be there', () => {
     inEachWay([PAY, FOLDER], ['src/bill/total.ts there']);
-    const failed: Step = ['npm test && mkdir -p src/bill && git restore docs', '', 1];
-    inEachWay(
-      [PAY, { edit: 'docs/a.md' }, 'rm docs/a.md', failed, FOLDER],
-      ['docs/a.md gone', 'src/bill/total.ts there'],
-    );
     inEachWay([PAY, 'mkdir -p src/bill', 'rmdir src/bill', FOLDER], ['src/bill/total.ts there']);
     inEachWay([PAY, 'mkdir -p src/bill', 'rm -rf src/bill', FOLDER], ['src/bill/total.ts there']);
     // That a folder in it was to go does not say that it was there.
@@ -590,14 +585,39 @@ describe('a folder that another one is moved to', () => {
     inEachWay([PAY, other, FOLDER], ['src/b.ts perhaps', 'src/bill/total.ts there']);
   });
 
-  it('may be there when a file lay in it', () => {
+  it('may be there when a step may have made it, or a file lay in it', () => {
+    const failed: Step = ['npm test && mkdir -p src/bill && git restore docs', '', 1];
+    inEachWay(
+      [PAY, { edit: 'docs/a.md' }, 'rm docs/a.md', failed, FOLDER],
+      ['docs/a.md gone', `${TOTAL} open`],
+    );
+    inEachWay(
+      [PAY, ['mkdir src/bill/x', 'mkdir: src/bill: No such file or directory', 1], FOLDER],
+      [`${TOTAL} open`],
+    );
+    inEachWay(
+      [PAY, `cp ../a.ts src/bill/a.ts && ${FOLDER}`],
+      ['src/bill/a.ts perhaps', `${TOTAL} open`],
+    );
+    const missing: Step = [
+      `mv x.ts src/bill/a.ts; ${FOLDER}`,
+      'mv: x.ts: No such file or directory',
+    ];
+    inEachWay([PAY, missing], ['src/bill/total.ts there']);
     for (const went of ['rm src/bill/tax.ts', 'git rm -q src/bill/tax.ts'])
       expect(said([PAY, { edit: 'src/bill/tax.ts' }, went, FOLDER])).toEqual([
         // The folder that came can hold one of that name.
         'src/bill/tax.ts open',
-        `${TOTAL} there`,
+        `${TOTAL} open`,
       ]);
   });
+});
+
+it('says no more than the names when every file of a folder is known', () => {
+  for (const way of WAYS) {
+    const all = stateOf([PAY, 'mv src/pay src/bill'], way);
+    expect(all.unreadChanges ?? []).toEqual([]);
+  }
 });
 
 it('says the same of a state that was stored and read again', () => {
@@ -609,6 +629,35 @@ it('says the same of a state that was stored and read again', () => {
   expect(JSON.parse(JSON.stringify(once))).toEqual(read);
 });
 
+describe('a folder that another one is moved to, after a move that nobody can prove', () => {
+  const AWAY = 'mv src/pay src/b/';
+
+  it.each<Step>([
+    'mv src/b/x src/b/y 2>/dev/null; ls',
+    '[ -d src/b ] && mv src/b/x src/b/y; ls',
+    ['mv src/b/x src/b/y; ls', 'mv: src/b/x: No such file or directory'],
+    ['mv src/b/x src/b/y', 'mv: src/b/x: No such file or directory', 1],
+  ])('may not be there: %s', (step) => {
+    // It went from its place, and nobody knows whether to `src/b` or to `src/b/pay`.
+    inEachWay([PAY, step, AWAY], [`${TOTAL} gone`]);
+    inEachWay([PAY, step, `${AWAY} 2>/dev/null`], [`${TOTAL} gone`]);
+  });
+
+  it('may have gone itself', () => {
+    const quiet = 'mv src/b ../x 2>/dev/null; ls';
+    inEachWay([PAY, 'mkdir src/b', quiet, AWAY], [`${TOTAL} gone`]);
+    inEachWay([PAY, 'mkdir src/b', quiet, 'mv src/pay src/b'], [`${TOTAL} open`]);
+    inEachWay([PAY, 'mkdir src/b', 'mv src/b ../x', AWAY], ['src/b/total.ts there']);
+    const failed: Step = ['mv src/b ../x; npx tsc --noEmit', 'a.ts(1,1): error TS2304: x', 2];
+    inEachWay([PAY, 'mkdir src/b', failed, AWAY], ['src/b/total.ts there']);
+  });
+
+  it('is there when a move out of it surely passed', () => {
+    inEachWay([PAY, 'mv src/b/x src/b/y', AWAY], ['src/b/pay/total.ts there']);
+    inEachWay([PAY, `mv src/b/x src/b/y && ${AWAY}`], ['src/b/pay/total.ts there']);
+  });
+});
+
 describe('a file whose folder moves away and back', () => {
   const [AWAY, BACK] = ['mv src/pay src/a/', 'mv src/a/pay src/pay'];
   const [OUT, HOME] = ['mv src/pay ../bill', 'mv ../bill src/pay'];
@@ -618,6 +667,14 @@ describe('a file whose folder moves away and back', () => {
       inEachWay([PAY, ...steps], [`${TOTAL} there`]);
     for (const steps of [[AWAY, BACK], [`${AWAY} && ${BACK}`], [OUT, HOME], [`${OUT} && ${HOME}`]])
       inEachWay([PAY, REMOVE, ...steps], [`${TOTAL} gone`]);
+  });
+
+  it('does not come back with a folder that is not there, or may be another', () => {
+    const missing: Step = [`${BACK}; ls`, 'mv: src/a/pay: No such file or directory'];
+    inEachWay([PAY, AWAY, missing], [`${TOTAL} gone`]);
+    // `src/a` is the folder itself, or holds it.
+    inEachWay([PAY, AWAY, 'mv src/a src/pay'], [`${TOTAL} open`]);
+    inEachWay([PAY, AWAY, `${BACK} 2>/dev/null; ls`], [`${TOTAL} open`]);
   });
 
   it('does not come back when a step took it before its folder', () => {
@@ -656,6 +713,9 @@ describe('a file whose folder moves away and back', () => {
     inEachWay([PAY, AWAY, `rm src/a/pay/total.ts ${quiet}`, BACK], [`${TOTAL} open`]);
     const between = `${OUT} && rm ../bill/total.ts ${quiet}; ${HOME}`;
     inEachWay([PAY, between], ['/work/bill/total.ts open', `${TOTAL} open`]);
+    // Another file says nothing of it.
+    const other = `${OUT} && rm src/q.ts ${quiet}; ${HOME}`;
+    inEachWay([PAY, other], [`${TOTAL} there`, 'src/q.ts open']);
     const inside = `${AWAY} && rm src/a/pay/total.ts ${quiet}; ${BACK}`;
     expect(said([PAY, inside])).toContain(`${TOTAL} open`);
   });
@@ -666,17 +726,28 @@ describe('a file whose folder moves away and back', () => {
     inEachWay([PAY, `${REMOVE}; ${copy}; ${move}`], ['src/bill/total.ts there']);
     inEachWay([PAY, REMOVE, `${copy}; ${move}`], ['src/bill/total.ts there']);
     inEachWay([PAY, REMOVE, `${copy} 2>/dev/null; ${move}`], [`${TOTAL} open`]);
+    const both = ['src/bill/total.ts there', 'src/pay/b.ts perhaps'];
+    inEachWay([PAY, `${move}; mkdir src/pay; cp ../a.ts src/pay/b.ts`], both);
+    const inside = ['src/bill/b.ts perhaps', 'src/bill/total.ts there'];
+    inEachWay([PAY, `cp ../a.ts src/pay/b.ts; ${move}`], inside);
   });
 });
 
 describe('a doubt about a file', () => {
   it('is about its own name when nobody knows whether it has another now', () => {
     inEachWay([PAY, MOVE, 'mv src/sum.ts src/z.ts 2>/dev/null; ls'], ['src/sum.ts open']);
+    const back = `mv src/sum.ts ${TOTAL} 2>/dev/null; ls`;
+    inEachWay([PAY, `${MOVE}; ${back}`], [`${TOTAL} open`]);
+    inEachWay([PAY, `${MOVE} 2>/dev/null; ${back}`], [`${TOTAL} open`]);
+    const other = `${MOVE}; mv q.ts src/z.ts 2>/dev/null; ls`;
+    inEachWay([PAY, other], ['src/sum.ts there', 'src/z.ts perhaps']);
   });
 
   it('is not about a move any more when the file may have its first name again', () => {
-    for (const way of WAYS) {
-      const { files } = stateOf([PAY, MOVE, `mv src/sum.ts ${TOTAL} 2>/dev/null; ls`], way);
+    for (const [way, quiet] of WAYS.flatMap((way) =>
+      ['', ' 2>/dev/null; ls'].map((q) => [way, q] as const),
+    )) {
+      const { files } = stateOf([PAY, MOVE, `mv src/sum.ts ${TOTAL}${quiet}`], way);
       expect(Object.values(files).map(({ path, kinds }) => [path, kinds])).toEqual([
         [`${ROOT}/${TOTAL}`, ['update']],
       ]);

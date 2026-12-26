@@ -28,7 +28,8 @@ interface Move extends Point {
 }
 
 interface Step extends Point {
-  does: Leaves['does'] | 'stashes' | 'moved';
+  /** `may move` and `may make`: nobody knows whether it did. */
+  does: Leaves['does'] | 'stashes' | 'moved' | 'may move' | 'may make';
   within?: readonly string[] | undefined;
   by: Activity;
 }
@@ -113,7 +114,7 @@ function takeIn(state: RunState, history: History, call: Activity): void {
   const writes = call.writes ?? (isAsked ? readAgain(call, state) : undefined);
   const printed =
     (call.result?.kind === 'command' ? call.result.outputExcerpt : call.errorExcerpt) ?? '';
-  for (const { path, movedFrom, place = 0, staged, whole } of writesOf(call)) {
+  for (const { path, movedFrom, place = 0, staged, whole, doubtful } of writesOf(call)) {
     if (whole) history.whole.add(inFull(state, path));
     if (!movedFrom) continue;
     const [from, to] = [inFull(state, movedFrom), inFull(state, path)];
@@ -122,8 +123,8 @@ function takeIn(state: RunState, history: History, call: Activity): void {
     history.moves.set(to, known);
     history.moved.add(from);
     if (!known.some((one) => one.call === at && one.place === place)) insert(known, move);
-    if (!call.isError)
-      insert(history.folders, { does: 'moved', within: [from], call: at, place, by: call });
+    const does = doubtful ? 'may move' : 'moved';
+    insert(history.folders, { does, within: [from], call: at, place, by: call });
   }
   if (!writes?.leaves && !writes?.makes) return;
   const hasCommitted = state.git.commits.some(({ callId }) => callId === call.callId);
@@ -134,9 +135,9 @@ function takeIn(state: RunState, history: History, call: Activity): void {
     );
   const hasRun = ({ place, needs }: Pick<Leaves, 'place' | 'needs'>) =>
     needs === undefined || hasCommitted || !(call.isError || hasFailed(needs, place));
-  const isDone = !COMPLAINS.test(printed);
+  const isDone = !(call.isError ? COMPLAINS_INSIDE : COMPLAINS).test(printed);
   const leaves = (does: Step['does'], { place, within }: Pick<Leaves, 'place' | 'within'>) => {
-    insert(/folder/.test(does) ? history.folders : history.git, {
+    insert(/folder|make/.test(does) ? history.folders : history.git, {
       ...{ does, within, call: at, place, by: call },
     });
     // Git can hold again what it did not hold any more.
@@ -146,11 +147,14 @@ function takeIn(state: RunState, history: History, call: Activity): void {
     const isSure = one.does === 'commits' ? hasCommitted : isDone && hasRun(one);
     // Of what makes less sure that a file is gone it is enough that it can have happened.
     if (isSure || /^(?:unstages|rewinds|no folder)$/.test(one.does)) leaves(one.does, one);
+    else if (one.does === 'folder') leaves('may make', one);
   }
   for (const one of writes.makes ?? []) if (one.by === 'stash' && isDone) leaves('stashes', one);
 }
 const LEAVES = /\b(?:git|mkdir|rmdir)\b/;
 const COMPLAINS = /^(?:fatal|error|mkdir): |^No local changes to save/m;
+/** Of a call that failed the text is kept in one line. */
+const COMPLAINS_INSIDE = /(?:^|\s)(?:(?:fatal|error|mkdir): |No local changes to save)/;
 
 /** Calls that run beside each other end in another order than they began. */
 function insert<T extends Point>(list: T[], one: T): void {
@@ -164,6 +168,7 @@ interface Told extends Pick<CommandWrite, 'path' | 'change' | 'movedFrom'> {
   place?: number;
   staged?: true;
   whole?: true;
+  doubtful?: true;
 }
 
 /** What the record of a call tells of files, and then what its words do. */
@@ -280,29 +285,32 @@ export const namesBefore = (
 
 /**
  * Whether a folder is there before this step, as far as the calls tell it. `holds`: a file of the
- * session was in it, and nobody saw it go.
+ * session was in it, and nobody saw it go. `perhaps`: a step may have made it, or taken it away.
  */
 export function isFolder(
   state: RunState,
   a: Activity,
   folder: string,
   place: number,
-): boolean | 'holds' | undefined {
+): boolean | 'holds' | 'perhaps' | undefined {
   const { folders, order } = historyOf(state, a);
   const until = { call: order.get(a.callId) ?? 0, place };
   // What was moved out of it, or made in it, shows that it was there.
   const shows = ({ does, within: [one = ''] = [] }: Step) =>
-    does === 'folder' ? isWithinFolder(folder, one) : isBelow(folder, one) && does === 'moved';
+    does === 'moved' ? isBelow(folder, one) : MAKES.test(does) && isWithinFolder(folder, one);
   const takes = ({ does, within = [] }: Step) =>
-    does !== 'folder' && within.some((one) => isWithinFolder(one, folder));
+    !MAKES.test(does) && within.some((one) => isWithinFolder(one, folder));
   const last = folders.findLast((step) => isBefore(step, until) && (shows(step) || takes(step)));
   const isNewer = ({ lastCallId, lastChangePlace = 0 }: FileState) =>
     !last || isBefore(last, { call: order.get(lastCallId) ?? 0, place: lastChangePlace });
   const holdsOne = Object.values(state.files).some(
     (file) => isWithinFolder(folder, inFull(state, file.path)) && isNewer(file),
   );
-  return last && shows(last) ? true : holdsOne ? 'holds' : last && false;
+  const isSure = !last?.does.startsWith('may ');
+  if (last && isSure && shows(last)) return true;
+  return holdsOne ? 'holds' : isSure ? last && false : 'perhaps';
 }
+const MAKES = /^(?:folder|may make)$/;
 
 const isBelow = (folder: string, path: string) => path !== folder && isWithinFolder(folder, path);
 
