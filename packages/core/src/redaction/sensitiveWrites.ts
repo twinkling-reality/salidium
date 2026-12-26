@@ -26,6 +26,7 @@ import {
   type Place,
   SHELL_KEYWORDS,
   SUPPRESSED,
+  tellsOfFiles,
   WORDS_OF_RULES,
 } from './sensitivePaths.ts';
 import { type Calls, type FunctionCall, NO_CALL, ShellNames, withUnknown } from './shellNames.ts';
@@ -1546,9 +1547,18 @@ interface Found {
   writes: boolean;
   /** The here-documents that are the text of another file. */
   texts: Array<{ from: number; to: number }>;
-  /** Where its commands run. */
-  folders?: string[];
+  /** Where its commands run, if one is a folder that can tell. */
+  folders?: FolderFrom[];
 }
+
+/** The folder in which a command runs, from where its words begin, or a here-document of it. */
+interface FolderFrom {
+  from: number;
+  folder: string;
+  /** It applies a patch that it is given. Another one can hand it to a command behind it. */
+  isPatching: boolean;
+}
+const PATCHES = /^(?:git|patch|apply_patch)$/;
 
 const NOTHING: Readonly<Found> = { edits: [], uses: [], writes: false, texts: [] };
 
@@ -1967,7 +1977,18 @@ function editsOf(
       out.push(...moved(surely(edits(line, depth + 1, quotes).edits, 'commands'), index));
       goAfter(line);
     }
-  return { edits: out, uses, writes: writes || isWriting, texts, folders };
+  const from = folders.some(tellsOfFiles)
+    ? stages.flatMap(({ words, given }, k) =>
+        [...words.slice(0, 1), ...given].map(
+          ({ from }): FolderFrom => ({
+            from,
+            folder: folders[k] ?? start,
+            isPatching: PATCHES.test(calls[k]?.executable ?? ''),
+          }),
+        ),
+      )
+    : [];
+  return { edits: out, uses, writes: writes || isWriting, texts, folders: from };
 }
 
 /** A line that gives a setting its value. A key in Base64 ends in `=`, and nothing stands behind it. */
@@ -2026,16 +2047,26 @@ export function patchesSensitiveFile(text: string): boolean {
 
 /**
  * The lines that a patch sets in a sensitive file. A patch in one of `texts` is only the text of
- * another file. It names its files from one of `folders`, and it does not say from which.
+ * another file.
  */
 function patchedLines(
   command: string,
   texts: Array<{ from: number; to: number }>,
-  folders: ReadonlySet<string>,
+  folders: readonly FolderFrom[],
 ): Edit[] {
   if (!/\*\*\* |^\+\+\+ /m.test(command)) return [];
-  const isSensitive = (name: string): boolean =>
-    isSensitivePath(name) || [...folders].some((one) => inFolder(one, () => isSensitivePath(name)));
+  const isSensitive = (name: string, at: number): boolean => {
+    const own = Math.max(
+      folders.findLastIndex(({ from }) => from <= at),
+      0,
+    );
+    const asked = folders[own]?.isPatching ? folders.slice(own, own + 1) : folders.slice(own);
+    spend(asked.length);
+    return (
+      isSensitivePath(name) ||
+      asked.some(({ folder }) => inFolder(folder, () => isSensitivePath(name)))
+    );
+  };
   const out: Edit[] = [];
   let kind: 'patch' | 'diff' | undefined;
   let sensitive = false;
@@ -2062,12 +2093,14 @@ function patchedLines(
     const patched = patchedFiles(line);
     const diff = DIFF_FILE.exec(line);
     if (patched.length > 0) {
-      sensitive = patched.some(isSensitive) || (sensitive && line.includes('Move to: '));
+      sensitive =
+        patched.some((name) => isSensitive(name, from)) ||
+        (sensitive && line.includes('Move to: '));
       kind = 'patch';
       endScript();
       if (!sensitive) script.name = patched.at(-1) ?? '';
     } else if (diff && kind !== 'patch') {
-      sensitive = isSensitive(diff[1] ?? '') || (sensitive && line.startsWith('+'));
+      sensitive = isSensitive(diff[1] ?? '', from) || (sensitive && line.startsWith('+'));
       kind = 'diff';
       endScript();
       if (!sensitive) script.name = diff[1] ?? '';
@@ -2115,7 +2148,7 @@ export function sensitiveEdits(command: string): Edit[] {
   const isPatch = command.trimStart().startsWith('*** Begin Patch');
   const found = isPatch ? NOTHING : edits(command);
   const texts = [...found.texts].sort((a, b) => a.from - b.from);
-  const folders = new Set(found.folders);
+  const folders = [...(found.folders ?? [])].sort((a, b) => a.from - b.from);
   const all = [...found.edits, ...patchedLines(command, texts, folders)];
   if (all.length === 0) return [];
   const facts = factsOfCommand(command);

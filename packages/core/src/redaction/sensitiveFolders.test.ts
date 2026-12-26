@@ -147,6 +147,21 @@ describe('a file that only its folder makes sensitive', () => {
       const command = `(cd ~/.aws && ls); echo "${line}" > config`;
       expect(ran(command, undefined, 'done')).toContain(line);
     });
+
+    const patch = `--- a/config\n+++ b/config\n@@ -1 +1 @@\n-route = none\n+${line}`;
+    it.each([
+      `git apply <<'E' && cd ~/shop\n${patch}\nE`,
+      `cat > a.patch <<'E'\n${patch}\nE\ncd ~/.aws && git apply ../a.patch`,
+    ])('as a patch, by the folder where it is applied: %s', (command) => {
+      expect(ran(command, `${HOME}/.aws`, 'done')).not.toContain(VALUE);
+    });
+
+    it.each([
+      `git apply <<'E'\n${patch}\nE\ncd ~/.aws && ls`,
+      `cd ~/.aws && ls; cd ~/shop && git apply <<'E'\n${patch}\nE`,
+    ])('and a patch of a project stays: %s', (command) => {
+      expect(ran(command, undefined, 'done')).toContain(line);
+    });
   });
 
   describe('is not shown by a tool of the agent that names it from there', () => {
