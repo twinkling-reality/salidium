@@ -119,7 +119,10 @@ describe.each([
     expect(read(lines, hooks(id, 'npm test', 'PreToolUse', 'PermissionRequest'))).toEqual(either);
     expect(read(lines, hooks(id, 'npm test', 'PreToolUse'))).toEqual({
       steps: ['npm test | interrupted'],
-      check: ['no result recorded', 'The command was interrupted before it finished.'],
+      check: [
+        'no result recorded',
+        'The command was interrupted, and no end of this check is recorded.',
+      ],
     });
   });
 });
