@@ -29,6 +29,32 @@ describe('what the person decided on the way', () => {
   });
 
   it.each([
+    'DB_PASSWORD',
+    'Which password?',
+    'What is the admin password?',
+    'Value for STRIPE_API_KEY?',
+    'Which API key should I use?',
+    'What should be the value of JWT_SECRET',
+    'Your PIN:',
+  ])(
+    'is not kept where the question asks for a secret, unless the agent offered it: %s',
+    (question) => {
+      const answered = (answer: string) => {
+        const input = { questions: [{ question, options: [{ label: 'The one in the vault' }] }] };
+        const { result } = mapToolResult(
+          'AskUserQuestion',
+          input,
+          { answers: { [question]: answer } },
+          answer,
+        );
+        return JSON.stringify(result);
+      };
+      expect(answered('mango-river-4417-lamp')).not.toContain('mango');
+      expect(answered('The one in the vault')).toContain('Your answer: The one in the vault');
+    },
+  );
+
+  it.each([
     ['user_temporary', ['shorter']],
     ['config', []],
     [undefined, []],

@@ -328,12 +328,23 @@ export function mapToolResult(
   }
 }
 
+/** A question for something that nobody else may know. */
+const ASKS_FOR_SECRET =
+  /passw(?:or)?d|passphrase|passcode|secret|credential|token|\bpin\b|(?:\b|_)(?:pwd|pass)\b|(?:api|access|private|encryption|signing|master|account|licen[cs]e)[ _-]?key/i;
+
 /** What the person answered. The step is named after the first question, so only others are named. */
 function answersIn(input: Record<string, unknown>, s: Record<string, unknown> | undefined) {
-  const first = asObject(Array.isArray(input.questions) ? input.questions[0] : undefined)?.question;
-  const answers = Object.entries(asObject(s?.answers) ?? {}).flatMap(([question, answer]) =>
-    asString(answer) ? [question === first ? answer : `${question} ${answer}`] : [],
-  );
+  const questions = (Array.isArray(input.questions) ? input.questions : []).map(asObject);
+  const answers = Object.entries(asObject(s?.answers) ?? {}).flatMap(([question, answer]) => {
+    if (!asString(answer)) return [];
+    const asked = questions.find((one) => one?.question === question);
+    const offered = Array.isArray(asked?.options) ? asked.options.map(asObject) : [];
+    // What the agent offered is no secret. Typed words can be the very password that it asked for.
+    const isSecret =
+      ASKS_FOR_SECRET.test(question) && !offered.some((option) => option?.label === answer);
+    const said = isSecret ? '[not kept: the question asks for a secret]' : answer;
+    return [asked && asked === questions[0] ? said : `${question} ${said}`];
+  });
   return answers.length ? `Your answer: ${answers.join('; ')}` : undefined;
 }
 
