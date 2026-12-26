@@ -3,7 +3,6 @@ import {
   type Claim,
   createRedactor,
   type FileState,
-  inFolder,
   isSensitivePath,
   ownEntry,
   plainText,
@@ -345,7 +344,6 @@ const stepsOf = (state: RunState): Activity[] =>
  */
 function cleanerOf(state: RunState) {
   const redactor = createRedactor();
-  const inSession = <T>(read: () => T): T => inFolder(state.cwd || undefined, read);
   const envelope = {
     id: '',
     sessionId: state.sessionId,
@@ -355,11 +353,11 @@ function cleanerOf(state: RunState) {
   } as const;
   /** As such an event is cleaned when it is recorded, which never changes its kind. */
   const cleaned = <E extends CanonicalEvent>(event: E, context?: RedactionContext): E =>
-    inSession(() => redactEvent(event, redactor, context).event as E);
+    redactEvent(event, redactor, context).event as E;
 
   const steps = stepsOf(state);
   /** Knows the steps that show what another one read of a sensitive file, by the order of all. */
-  const withheld = new WithheldSteps(undefined, state.cwd);
+  const withheld = new WithheldSteps();
   const events = steps.flatMap(({ callId, toolName, title, input, result, ...step }) => {
     const own = { ...envelope, callId, toolName };
     const call: CanonicalEvent = { ...own, kind: 'tool.called', title, input };
@@ -378,8 +376,7 @@ function cleanerOf(state: RunState) {
 
   /** Files that were moved out of a sensitive one. Their changed lines can be lines of that one. */
   const movedOut = new Set<string>();
-  const isSensitive = (path: string): boolean =>
-    inSession(() => isSensitivePath(path)) || movedOut.has(path);
+  const isSensitive = (path: string): boolean => isSensitivePath(path) || movedOut.has(path);
   for (const { result } of steps)
     for (const { path, movedFrom } of changesIn(result))
       if (movedFrom && isSensitive(movedFrom)) movedOut.add(path);

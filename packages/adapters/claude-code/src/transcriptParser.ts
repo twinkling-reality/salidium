@@ -7,7 +7,7 @@ import {
   normalizeProviderTimestamp,
   safeJson,
 } from '@salidium/adapter-kit';
-import { SUPPRESSED } from '@salidium/core';
+import { inFolder, SUPPRESSED } from '@salidium/core';
 import {
   type CanonicalEvent,
   type EventSource,
@@ -299,7 +299,8 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
   }
 
   private base(id: string, ts: string, source: EventSource) {
-    return { id, sessionId: this.ctx.sessionId, ts, tsSource: 'provider' as const, source };
+    const { sessionId } = this.ctx;
+    return { id, sessionId, ts, tsSource: 'provider' as const, source, folder: this.cwd };
   }
 
   private warning(
@@ -790,7 +791,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
           if (!callId) return;
           // What was said before a step is no part of the answer.
           if (!agentId) this.cutIn = undefined;
-          const mapped = mapToolInput(toolName, b.input);
+          const mapped = inFolder(this.cwd, () => mapToolInput(toolName, b.input));
           this.calls.set(callId, { toolName, input: b.input, agentId, turnId });
           events.push({
             ...this.base(makeEventId(this.ctx.sessionId, 'tool', callId, 'call'), ts, source),

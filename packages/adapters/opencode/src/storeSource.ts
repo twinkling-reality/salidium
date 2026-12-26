@@ -21,6 +21,7 @@ import {
   assistantText,
   isCopiedForkRow,
   isFinalRow,
+  locationIn,
   mapInProgressTools,
   mapMessage,
   mapSession,
@@ -465,6 +466,13 @@ export function createOpenCodeStoreSource(): StoreSource {
           budget -= rows.length;
           bytesLeft -= read.bytes;
           if (rows.length > 0) {
+            const went = readLatestBefore(
+              store,
+              session.id,
+              'location-switched',
+              position + 1,
+              request.maxRecordBytes,
+            );
             const turn: TurnState = {
               turnId: readLatestBefore(store, session.id, 'user', position + 1, 0)?.id,
               lastAssistantText: assistantText(
@@ -476,6 +484,7 @@ export function createOpenCodeStoreSource(): StoreSource {
                   request.maxRecordBytes,
                 ),
               ),
+              folder: went && locationIn(parseRowData(went)),
             };
             for (const [index, row] of rows.entries()) {
               const data = parseRowData(row);

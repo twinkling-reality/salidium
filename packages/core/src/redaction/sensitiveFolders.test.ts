@@ -22,23 +22,34 @@ const base = {
 
 const event = (extra: object) => ({ ...base, ...extra }) as unknown as CanonicalEvent;
 
-/** What is stored of a call and its result, in a session that began in `folder`. */
+/**
+ * What is stored of a call and its result. The program stands in `folder` when it calls, and in
+ * `after` when it tells the result, which is judged by what was stored of the call.
+ */
 function stored(
   input: ToolInput,
   result: object,
-  { folder = `${HOME}/shop`, toolName = 'Bash', kind = 'tool.completed' } = {},
+  {
+    folder = `${HOME}/shop`,
+    after = folder as string | undefined,
+    toolName = 'Bash',
+    kind = 'tool.completed',
+  } = {},
 ): string {
   const redactor = createRedactor(0, new KnownValues());
-  redactEvent(event({ kind: 'session.started', cwd: folder }), redactor);
   const call = redactEvent(
-    event({ kind: 'tool.called', toolName, title: 'A step', input }),
+    event({ kind: 'tool.called', toolName, title: 'A step', input, folder }),
     redactor,
-  );
-  const end = redactEvent(event({ kind, toolName, isError: false, ...result }), redactor, {
-    commandForCall: () => (input.kind === 'command' ? input.command : undefined),
-    inputForCall: () => input,
+  ).event;
+  const kept = (call.kind === 'tool.called' && call.input) || input;
+  const ended = event({ kind, toolName, isError: false, ...result, folder: after });
+  const end = redactEvent(ended, redactor, {
+    commandForCall: () => (kept.kind === 'command' ? kept.command : undefined),
+    inputForCall: () => kept,
+    originalForCall: () => (input.kind === 'command' ? input.command : undefined),
   });
-  return JSON.stringify([call.event, end.event]);
+  expect([call, end.event].some((one) => 'folder' in one)).toBe(false);
+  return JSON.stringify([call, end.event]);
 }
 
 const printed = (outputExcerpt: string) => ({
@@ -159,6 +170,16 @@ describe('a file that only its folder makes sensitive', () => {
       expect(ran('cat config', undefined, `route = ${VALUE}`, `${HOME}/.aws`)).not.toContain(VALUE);
     });
 
+    it.each([undefined, '', `${HOME}/shop`])(
+      'also where the program is told to be in %s by then',
+      (after) => {
+        const folder = `${HOME}/.aws`;
+        const input: ToolInput = { kind: 'command', command: 'cat config; cd ~/shop' };
+        const output = printed(`route = ${VALUE}`);
+        expect(stored(input, output, { folder, after })).not.toContain(VALUE);
+      },
+    );
+
     it('where the command names its folder from that of the session', () => {
       expect(ran('cat config', '.aws', `route = ${VALUE}`, HOME)).not.toContain(VALUE);
     });
@@ -184,6 +205,9 @@ describe('a file that only its folder makes sensitive', () => {
       `f() { echo "${line}"; }; f > config`,
       `cat <(echo "${line}") > config`,
       `echo "it's here"\necho "${line}" > config`,
+      `echo "${line}" > $F`,
+      `env -C ~/shop echo "${line}" > config`,
+      `echo "${line}" > /tmp/draft; env -C / cat /tmp/draft > config`,
     ])('%s', (command) => {
       expect(ran(command, `${HOME}/.aws`, `it is ${VALUE}`)).not.toContain(VALUE);
       expect(ran(`cd ~/.aws && ${command}`, undefined, `it is ${VALUE}`)).not.toContain(VALUE);
@@ -196,6 +220,7 @@ describe('a file that only its folder makes sensitive', () => {
       `echo "${line}" | env -C ~/.aws tee config`,
       `sudo --chdir=/root/.aws sed -i 's/route = .*/${line}/' config`,
       `docker exec -w /root/.aws web sh -c 'echo "${line}" > config'`,
+      `echo none > config; cd ~/.aws && echo "${line}" > config`,
     ])('nor by one that goes there itself: %s', (command) => {
       expect(ran(command, undefined, `it is ${VALUE}`)).not.toContain(VALUE);
     });
@@ -205,6 +230,8 @@ describe('a file that only its folder makes sensitive', () => {
       [`${HOME}/.aws`, `docker exec web sh -c 'echo "${line}" > config'`],
       [`${HOME}/.aws`, `ssh web 'echo "${line}" > config'`],
       [`${HOME}/.aws`, `echo "${line}" > "$REPO/config"`],
+      [undefined, `env -C ~/.aws echo "${line}" > config`],
+      [undefined, `cd ~/.aws && echo none > config; cd ~/shop && echo "${line}" > config`],
     ])('and another file keeps what it is given: in %s, %s', (cwd, command) => {
       expect(ran(command, cwd, 'done')).toContain(line);
     });
@@ -290,6 +317,26 @@ describe('a file that only its folder makes sensitive', () => {
       expect(stored(input, found, { folder, toolName: 'Grep' })).not.toContain(VALUE);
     });
 
+    it.each([
+      ['Grep', { kind: 'search', query: 'route' }],
+      ['Grep', { kind: 'search', query: 'route', path: 'config' }],
+      ['mcp__files__read', { kind: 'mcp', server: 'files', tool: 'read', pathArgs: ['config'] }],
+    ] as Array<[string, ToolInput]>)(
+      'also where the program is somewhere else by the time that it tells them: %s, %j',
+      (toolName, input) => {
+        const found = generic(`config:3:route = ${VALUE}`);
+        const text = stored(input, found, { folder, after: `${HOME}/shop`, toolName });
+        expect(text).not.toContain(VALUE);
+      },
+    );
+
+    it('in the message of a search that failed', () => {
+      const input: ToolInput = { kind: 'search', query: 'route' };
+      const failed = { errorExcerpt: `config:3:route = ${VALUE}\nrg: x: No such file` };
+      const text = stored(input, failed, { folder, toolName: 'Grep', kind: 'tool.failed' });
+      expect(text).not.toContain(VALUE);
+    });
+
     it('in what a tool of another server read or ran', () => {
       const read = {
         kind: 'mcp',
@@ -364,6 +411,7 @@ describe('a folder alone withholds nothing', () => {
   });
 
   it.each([
+    [`${HOME}/.ssh`, 'grep -rn route $TMPDIR'],
     [`${HOME}/shop/config`, 'cat config'],
     [`${HOME}/shop/config`, 'grep -r . .'],
     [`${HOME}/shop/secrets`, 'cat routes.ts'],
@@ -395,6 +443,10 @@ describe('a folder alone withholds nothing', () => {
 
   it('of a command whose folder nobody recorded', () => {
     expect(ran('cat config', undefined, said, '')).toContain(said);
+  });
+
+  it('and one that can say nothing of a file is not stored', () => {
+    expect(ran('cat config', undefined, said)).not.toContain('shop');
   });
 
   it.each([

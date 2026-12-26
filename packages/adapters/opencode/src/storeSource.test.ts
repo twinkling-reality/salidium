@@ -382,6 +382,34 @@ describe('OpenCode store source', () => {
     expect(h.poll()).toEqual([]);
   });
 
+  it('says of each entry where the session is by then, however few rows it reads at once', () => {
+    const id = store.session({ directory: PROJECT });
+    store.message(id, 'user', userData('look at it', T0 + 1));
+    const step = (n: number) => {
+      const shell = tools.running(`call_${n}`, T0 + n, 'shell', { command: 'cat config' });
+      return store.message(id, 'assistant', stepData(T0 + n, [shell], { running: true }));
+    };
+    const finish = (row: { id: string }, n: number) => {
+      const shell = tools.shell(`call_${n}`, T0 + n, 'cat config', 0, 'route = mango');
+      store.update(id, row.id, stepData(T0 + n, [shell], { finish: 'tool-calls' }));
+    };
+    const h = harness();
+    const foldersOf = (events: CanonicalEvent[]) =>
+      events.filter(({ kind }) => /^tool/.test(kind)).map(({ folder }) => folder);
+
+    const first = step(2);
+    expect(foldersOf(h.poll({ rowBudget: 1 }))).toEqual([PROJECT]);
+    finish(first, 2);
+    expect(foldersOf(h.poll({ rowBudget: 1 }))).toEqual([PROJECT]);
+    const data = { location: { directory: '/Users/ada/.aws' }, time: { created: T0 + 3 } };
+    store.message(id, 'location-switched', data);
+    h.poll({ rowBudget: 1 });
+    const second = step(4);
+    expect(foldersOf(h.poll({ rowBudget: 1 }))).toEqual(['/Users/ada/.aws']);
+    finish(second, 4);
+    expect(foldersOf(h.poll({ rowBudget: 1 }))).toEqual(['/Users/ada/.aws']);
+  });
+
   it('emits a finished read while its step is still running, without spinning', () => {
     const id = store.session({ directory: PROJECT });
     store.message(id, 'user', userData('read it', T0 + 1));

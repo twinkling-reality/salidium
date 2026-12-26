@@ -12,6 +12,7 @@ import {
 } from '@salidium/adapter-kit';
 import {
   createRedactor,
+  inFolder,
   isSensitivePath,
   nativePath,
   patchesSensitiveFile,
@@ -309,6 +310,11 @@ export class CodexRolloutParser implements RecordParser {
   }
 
   parseRecord(line: string, lineNo: number): CanonicalEvent[] {
+    // From where the session stands a name can say that it is one of a sensitive file.
+    return inFolder(this.folder, () => this.eventsOf(line, lineNo));
+  }
+
+  private eventsOf(line: string, lineNo: number): CanonicalEvent[] {
     const trimmed = line.trim();
     if (!trimmed) return [];
     const record = asObject(safeJson(trimmed));
@@ -349,6 +355,7 @@ export class CodexRolloutParser implements RecordParser {
       tsSource: 'provider' as const,
       turnId: this.currentTurnId,
       source,
+      folder: this.folder,
     });
     const sid = this.ctx.sessionId;
     const name = this.nameOf(lineNo);
@@ -683,8 +690,13 @@ export class CodexRolloutParser implements RecordParser {
         if (call.input.kind === 'command') {
           const parsed = parseExecOutput(output);
           this.trackRunning(callId, call.toolName, parsed);
-          if (parsed.running)
-            this.leave([parsed.running], touchesSensitiveText(call.input.command));
+          if (parsed.running) {
+            const { command, cwd } = call.input;
+            this.leave(
+              [parsed.running],
+              inFolder(cwd, () => touchesSensitiveText(command)),
+            );
+          }
           return [this.commandCompleted(callId, call.toolName, parsed, base)];
         }
         if (call.input.kind === 'plan') return [];
@@ -872,8 +884,10 @@ export class CodexRolloutParser implements RecordParser {
         if (asString(p.role) === 'user' && /^\s*<user_shell_command>/.test(outputText(p.content))) {
           this.typedIn = this.currentTurnId;
           const id = asString(p.id) ?? `typed-${lineNo}`;
+          const used = base(makeEventId(sid, 'session', 'used', lineNo));
           return [
-            { ...base(makeEventId(sid, 'session', 'used', lineNo)), kind: 'session.updated' },
+            // Its record is read again when somebody opens it, and does not say where it ran.
+            { ...used, kind: 'session.updated', cwd: this.folder },
             ...(this.typedHaveItems ? [] : this.typedInMessage(id, outputText(p.content), base)),
           ];
         }

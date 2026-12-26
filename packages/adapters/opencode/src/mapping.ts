@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { asObject, asString, excerpt, safeJson } from '@salidium/adapter-kit';
-import { createRedactor, SUPPRESSED, withoutSensitiveWrites } from '@salidium/core';
+import { createRedactor, inFolder, SUPPRESSED, withoutSensitiveWrites } from '@salidium/core';
 import {
   type CanonicalEvent,
   CanonicalTimestampSchema,
@@ -57,6 +57,8 @@ export interface TurnState {
   turnId?: string;
   /** Text of the newest assistant step, which an `idle` row reports as the turn's last message. */
   lastAssistantText?: string;
+  /** The folder that the session went to, if it is not the one it began in. */
+  folder?: string | undefined;
 }
 
 export function canonicalTime(ms: number | undefined): string | undefined {
@@ -172,6 +174,7 @@ export function mapInProgressTools(
           tsSource: 'provider',
           agentId: ctx.agentId,
           source: messageSource(ctx, row, index),
+          folder: folderOf(ctx, turn),
         },
         created,
         created,
@@ -180,6 +183,13 @@ export function mapInProgressTools(
   });
   return events;
 }
+
+const folderOf = (ctx: SessionContext, turn: TurnState): string =>
+  turn.folder ?? ctx.session.directory;
+
+/** The folder that a session went to, as its record says. */
+export const locationIn = (data: Record<string, unknown> | undefined): string | undefined =>
+  asString(asObject(data?.location)?.directory);
 
 /** Whether OpenCode has finished writing the row. */
 export function isFinalRow(row: MessageRow, data: Record<string, unknown> | undefined): boolean {
@@ -338,6 +348,7 @@ export function mapMessage(
     tsSource: 'provider' as const,
     agentId: ctx.agentId,
     source,
+    folder: folderOf(ctx, turn),
   };
   const id = (...parts: Array<string | number>) => makeEventId(ctx.sessionId, row.id, ...parts);
 
@@ -417,7 +428,8 @@ export function mapMessage(
         : [];
     }
     case 'location-switched': {
-      const directory = asString(asObject(data.location)?.directory);
+      const directory = locationIn(data);
+      turn.folder = directory ?? turn.folder;
       return directory
         ? [{ ...base, id: id('location'), ts: created, kind: 'session.updated', cwd: directory }]
         : [];
@@ -426,7 +438,7 @@ export function mapMessage(
       // A command the person ran in the session, not the agent. Kept as a notification so it is
       // visible without being counted as the agent's work.
       const typed = asString(data.command) ?? '';
-      const command = withoutSensitiveWrites(typed);
+      const command = inFolder(base.folder, () => withoutSensitiveWrites(typed));
       const [first = ''] = command.split('\n', 1);
       const line = excerpt(first, 200, 0).text;
       // The original record is withheld by the mark, so it stands there for the lines after it too.
@@ -467,6 +479,7 @@ type Base = {
   tsSource: 'provider';
   agentId?: string;
   source: EventSource;
+  folder: string;
 };
 
 function mapAssistant(
@@ -624,7 +637,9 @@ function mapToolPart(
       ? Math.round(endMs - startMs)
       : undefined;
   const text = contentText(state?.content);
-  const { input, title } = mapToolInput(rawName, state?.input, text, migrated);
+  const { input, title } = inFolder(base.folder, () =>
+    mapToolInput(rawName, state?.input, text, migrated),
+  );
   const events: CanonicalEvent[] = [
     {
       ...base,
@@ -657,7 +672,7 @@ function mapToolPart(
       state?.input,
       state?.metadata,
       text,
-      ctx.session.directory,
+      base.folder,
       migrated,
     );
     events.push({

@@ -200,6 +200,11 @@ SESSIONS.push(
     ['secret', ...FETCHED],
   ],
   [
+    'one of which nothing tells yet that it runs',
+    [{ call: run('secret', 'tail -f config', { background: true, ...AWS }) }, ...FETCHES],
+    FETCHED,
+  ],
+  [
     'one of the same words in a folder of a project',
     [...started(run('open', 'tail -f config', { background: true, ...SHOP })), ...FETCHES],
     [],

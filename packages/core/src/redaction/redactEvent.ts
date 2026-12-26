@@ -13,6 +13,7 @@ import {
   namesSensitiveMcpFile,
   namesSensitiveTree,
   SUPPRESSED,
+  tellsOfFiles,
   UNTOLD,
   wholeName,
   withoutTeedValues,
@@ -72,10 +73,10 @@ const LISTS_FILES = /^(?:glob|ls|list)$/i;
 const ONLY_FILES = /^(?:Found \d+ files?\b|No (?:files|matches) found)/;
 
 /** Whether a search printed lines out of a folder where every file is sensitive. */
-const searchesSensitiveTree = (
+export const searchesSensitiveTree = (
   input: ToolInput | undefined,
   toolName: string,
-  printed: string,
+  printed = '',
 ): boolean =>
   input?.kind === 'search' &&
   !LISTS_FILES.test(toolName) &&
@@ -232,7 +233,7 @@ function refusesSensitiveFile(output: string): boolean {
  * Never modifies the caller's object.
  */
 export function redactEvent(
-  { secrets, ...event }: CanonicalEvent,
+  { secrets, folder, ...event }: CanonicalEvent,
   redactor: Redactor,
   context: RedactionContext = {},
 ): { event: CanonicalEvent; findings: number } {
@@ -242,12 +243,26 @@ export function redactEvent(
     redactor.learnFrom(secret);
   }
   const before = redactor.known?.learned;
-  return inFolderOf(inputOf(event, context), redactor.known?.folder, () => {
-    const redacted = redactParts(event, redactor, context);
+  const redacted = () => redactParts(withItsFolder(event, folder), redactor, context);
+  return inFolderOf(inputOf(event, context), folder, () => {
+    const once = redacted();
     // One part of an event can show openly what a later one says is a secret, as the title of a
     // command, or its first lines when a last one writes the file.
-    return redactor.known?.learned === before ? redacted : redactParts(event, redactor, context);
+    return redactor.known?.learned === before ? once : redacted();
   });
+}
+
+/**
+ * A command and a search with the folder that they were started in, where only that can say what they
+ * read. Their result is judged by them, and it can be told from another folder, or from none.
+ */
+function withItsFolder(event: CanonicalEvent, folder: string | undefined): CanonicalEvent {
+  if (event.kind !== 'tool.called' || !folder || !tellsOfFiles(folder)) return event;
+  const { input } = event;
+  if (input.kind === 'command' && !input.cwd) return { ...event, input: { ...input, cwd: folder } };
+  if (input.kind === 'search' && !input.path)
+    return { ...event, input: { ...input, path: folder } };
+  return event;
 }
 
 function inputOf(event: CanonicalEvent, { inputForCall }: RedactionContext): ToolInput | undefined {

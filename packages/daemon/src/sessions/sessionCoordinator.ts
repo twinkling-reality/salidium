@@ -511,8 +511,14 @@ export class SessionCoordinator {
       ),
     );
     const storedWords = this.storedWords(data);
-    const inputForCall = (id: string) =>
-      call?.callId === id ? call.input : ownEntry(this.state.activities, id)?.input;
+    const inputForCall = (id: string) => {
+      const stored = ownEntry(this.state.activities, id)?.input;
+      if (call?.callId !== id) return stored;
+      // The hook of a result says where the shell is by then, and not where the command began.
+      return stored?.kind === 'command' && call.input.kind === 'command'
+        ? { ...call.input, cwd: call.input.cwd ?? stored.cwd }
+        : call.input;
+    };
     for (const { parsed, told, eventId } of prepared) {
       const isWithheld = (id: string) =>
         parsed.success &&

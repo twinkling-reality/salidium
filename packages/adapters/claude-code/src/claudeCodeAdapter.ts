@@ -1,5 +1,7 @@
 import { join } from 'node:path';
 import {
+  asObject,
+  asString,
   expandSourceList,
   type HookParseContext,
   PROVIDER_ADAPTER_CONTRACT_VERSION,
@@ -8,6 +10,7 @@ import {
   type RecordParserContext,
   type SessionFileMatch,
 } from '@salidium/adapter-kit';
+import { inFolder } from '@salidium/core';
 import { makeSessionId } from '@salidium/protocol';
 import {
   CLAUDE_CODE_HOOK_EVENT_BUDGET,
@@ -45,6 +48,9 @@ export function extraClaudeDirs(env: NodeJS.ProcessEnv = process.env): string[] 
 export function claudeCodeConfigDir(home: string, env: NodeJS.ProcessEnv = process.env): string {
   return env.CLAUDE_CONFIG_DIR || join(home, '.claude');
 }
+
+/** Where the shell is, as a hook says. */
+const folderIn = (payload: unknown) => asString(asObject(payload)?.cwd);
 
 export const claudeCodeAdapter: ProviderAdapter = {
   id: 'claude-code',
@@ -99,10 +105,12 @@ export const claudeCodeAdapter: ProviderAdapter = {
     return new ClaudeCodeTranscriptParser(ctx);
   },
   parseHookPayload(payload: unknown, ctx: HookParseContext) {
-    return parseClaudeCodeHookPayload(payload, ctx);
+    const folder = folderIn(payload);
+    const events = inFolder(folder, () => parseClaudeCodeHookPayload(payload, ctx));
+    return events.map((event) => ({ ...event, folder }));
   },
   toolCallFromHook(payload: unknown) {
-    return toolCallFromClaudeCodeHook(payload);
+    return inFolder(folderIn(payload), () => toolCallFromClaudeCodeHook(payload));
   },
   transcriptPathFromHook(payload: unknown) {
     return transcriptPathFromClaudeCodeHook(payload);

@@ -25,12 +25,9 @@ export class WithheldSteps {
   /** Commands of code cells that read or wrote a sensitive file and have no result yet. */
   private readonly running = new Set<string>();
   private inBackground = false;
-  /** That of the session, from which a command runs that names no other. */
-  private folder: string | undefined;
 
   /** `state` is what was read before, for a session that is loaded again. */
-  constructor(state?: RunState, folder = state?.cwd) {
-    this.folder = folder;
+  constructor(state?: RunState) {
     const calls = Object.values(state?.activities ?? {});
     const open = calls.filter(
       (a) => isCell(a.toolName) && (a.seqCompleted === undefined || wentOn(a.result)),
@@ -40,41 +37,39 @@ export class WithheldSteps {
       const { callId, input, result, seqCalled, seqCompleted, status } = call;
       const withheld = isWithheld(call);
       // What a command wrote stands in the output of its cell, though its own does not show it.
-      const touches = touchesSensitive(input, folder);
+      const touches = touchesSensitive(input);
       if (open.length > 0 && ranInACell(callId) && (withheld || touches)) {
         if (seqCompleted === undefined) this.running.add(callId);
         for (const cell of open)
           if (cell.seqCalled < (seqCompleted ?? seqCalled)) this.around.add(cell.callId);
       }
-      if (!withheld || input.kind !== 'command') continue;
-      if (input.background || (status === 'completed' && wentOn(result))) this.inBackground = true;
+      if (input.kind !== 'command') continue;
+      if (withheld && status === 'completed' && wentOn(result)) this.inBackground = true;
+      if (input.background && (withheld || printsSensitive(input))) this.inBackground = true;
     }
   }
 
   /** Whether the calls of a session leave anything to withhold, so that its events must be read. */
-  static concern(calls: ReadonlyMap<string, ToolInput>, folder?: string): boolean {
+  static concern(calls: ReadonlyMap<string, ToolInput>): boolean {
     const all = [...calls];
     return (
       all.some(
         ([id, input]) => input.kind === 'other' || ranInACell(id) || readsOutputFile(input),
-      ) && all.some(([, input]) => input.kind === 'mcp' || touchesSensitive(input, folder))
+      ) && all.some(([, input]) => input.kind === 'mcp' || touchesSensitive(input))
     );
   }
 
   /** Reads the next event of the session, as it is stored. */
   read(event: CanonicalEvent): void {
-    if (event.kind === 'session.started' || event.kind === 'session.updated')
-      this.folder = event.cwd || this.folder;
-    else if (event.kind === 'tool.called') {
+    if (event.kind === 'tool.called') {
       const { callId, input, parentCallId } = event;
       if (isCell(event.toolName)) this.openCells.add(callId);
       if (input.kind !== 'command') return;
       const inACell = ranInACell(callId);
       if (!parentCallId && !inACell && !input.background) return;
-      if (!touchesSensitive(input, this.folder)) return;
+      if (!touchesSensitive(input)) return;
       if (inACell) this.running.add(callId);
-      const isDump = () => isCredentialDumpCommand(input.command);
-      if (input.background && inFolderOf(input, this.folder, isDump)) this.inBackground = true;
+      if (input.background && printsSensitive(input)) this.inBackground = true;
       if (parentCallId) this.around.add(parentCallId);
       // The command went on after its cell had ended, so an open one may print what it printed.
       if (parentCallId ? !this.openCells.has(parentCallId) : inACell)
@@ -98,9 +93,13 @@ export class WithheldSteps {
   }
 }
 
-/** Whether a call is a command that reads or writes a sensitive file, in a session of `folder`. */
-export const touchesSensitive = (input: ToolInput, folder: string | undefined): boolean =>
-  input.kind === 'command' && inFolderOf(input, folder, () => touchesSensitiveText(input.command));
+const printsSensitive = (input: ToolInput & { kind: 'command' }): boolean =>
+  inFolderOf(input, undefined, () => isCredentialDumpCommand(input.command));
+
+/** Whether a call is a command that reads or writes a sensitive file. */
+export const touchesSensitive = (input: ToolInput): boolean =>
+  input.kind === 'command' &&
+  inFolderOf(input, undefined, () => touchesSensitiveText(input.command));
 
 /**
  * Whether nothing of what a call gave back is stored. The mark is a line of its own then. Within a

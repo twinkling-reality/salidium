@@ -1,6 +1,7 @@
-import { createRedactor, redactEvent } from '@salidium/core';
+import { createRedactor, redactEvent, SUPPRESSED } from '@salidium/core';
 import type { CanonicalEvent, ToolInput, ToolResult } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
+import { claudeCodeAdapter } from './claudeCodeAdapter.ts';
 import { mapToolInput, mapToolResult } from './toolMapping.ts';
 
 describe('MCP path metadata', () => {
@@ -24,6 +25,28 @@ describe('MCP path metadata', () => {
     expect(JSON.stringify(input)).not.toContain('mango');
     const kept = mapToolInput('mcp__shell__run_command', { command: 'echo mango' });
     expect(JSON.stringify(kept.input)).toContain('mango');
+  });
+
+  it('withholds one that names it from the folder where the shell is, in a hook too', () => {
+    const inputsIn = (cwd: string) => {
+      const payload = {
+        session_id: 's',
+        cwd,
+        hook_event_name: 'PreToolUse',
+        tool_name: 'mcp__shell__run_command',
+        tool_use_id: 'toolu_1',
+        tool_input: { padding: 'x'.repeat(400), command: 'cat config' },
+      };
+      const events = claudeCodeAdapter.parseHookPayload(payload, {
+        receivedAt: '2026-12-25T00:00:00.000Z',
+      });
+      const called = events.flatMap((event) => (event.kind === 'tool.called' ? event.input : []));
+      return [...called, claudeCodeAdapter.toolCallFromHook?.(payload)?.input];
+    };
+    const withheld = { argsExcerpt: SUPPRESSED };
+    expect(inputsIn('/Users/ada/.aws')).toMatchObject([withheld, withheld]);
+    const kept = { argsExcerpt: expect.stringContaining('padding') };
+    expect(inputsIn('/Users/ada/shop')).toMatchObject([kept, kept]);
   });
 });
 

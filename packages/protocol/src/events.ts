@@ -267,6 +267,11 @@ const Base = z.object({
    * is never stored.
    */
   secrets: z.array(z.string()).optional(),
+  /**
+   * Where the program stood when it wrote this record. Only from there a name such as `config` can
+   * say that it is one of a sensitive file. It is not stored.
+   */
+  folder: z.string().optional(),
   /** Number of credential-shaped spans redacted from this event at ingest (stamped by the daemon). */
   redactions: z.number().int().nonnegative().optional(),
 });
