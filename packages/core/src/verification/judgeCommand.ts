@@ -21,7 +21,8 @@ import {
 } from './parseRunnerOutput.ts';
 import { type CommandPlan, planCommand } from './planCommand.ts';
 import { ANYWHERE, type Hider, stepsIn } from './recordedLines.ts';
-import { hidesFailure, onlySays, scriptTextOf } from './scriptText.ts';
+import { hidesItsEnd, onlySays, scriptTextOf } from './scriptText.ts';
+import { hasFailures, saysItBroke } from './whoPrinted.ts';
 import { type Printed, printedBy } from './whoseResult.ts';
 
 /*
@@ -284,11 +285,28 @@ function whatFollows(
   ending: Ending,
   first: Conclusion,
   output: string,
-  { command }: Recorded,
+  { command, folder }: Recorded,
 ): Omit<Known, keyof Recorded | 'hasFailed'> {
   const { checks } = plan;
-  const printed = printedBy(plan, first, ending);
+  const hiding = checks.map(
+    (check, index) =>
+      first.checks[index]?.pass === true &&
+      !first.checks[index]?.fail &&
+      !isDirect(check) &&
+      hidesItsEnd(check, command, folder, ending.lines),
+  );
+  // Such a script ends well whatever became of its checks, so its own end tells nothing of them.
+  const withHidden = (one: Conclusion): Conclusion => ({
+    ...one,
+    checks: one.checks.map((open, index) => (hiding[index] ? { ...open, fail: true } : open)),
+  });
+  const printed = printedBy(plan, withHidden(first), ending);
   const { said } = printed;
+  const killed = killedIn(plan, first, command, ending.lines);
+  if (killed !== undefined) printed.killed.add(killed);
+  const text = ending.lines.join('\n');
+  if (hiding.includes(true) && (hasFailures(text) || saysItBroke(text)))
+    for (const [index, isHiding] of hiding.entries()) if (isHiding) printed.broken.add(index);
   // The script or the program that is not there checked nothing, so it did not fail.
   const code =
     ending.ends === 'bad'
@@ -309,14 +327,18 @@ function whatFollows(
     );
     if (script !== undefined && another === undefined) said.set(script, { end: 'bad' });
   }
+  const ends = new Map(
+    [...said].map(([index, one]) => [index, hiding[index] ? { line: one.line } : one]),
+  );
   // Tests can pass, and their run can still fail for another reason.
   const without = new Map(
-    [...said].map(([index, { end, line }]) => [index, end === 'ok' ? { line } : { end, line }]),
+    [...ends].map(([index, { end, line }]) => [index, end === 'ok' ? { line } : { end, line }]),
   );
-  const conclusion =
-    (said.size === 0 ? first : concludeChecks(plan, ending, said, [first.trust])) ??
-    concludeChecks(plan, ending, without, [first.trust]) ??
-    first;
+  const conclusion = withHidden(
+    (ends.size === 0 ? first : concludeChecks(plan, ending, ends, [first.trust])) ??
+      concludeChecks(plan, ending, without, [first.trust]) ??
+      first,
+  );
   const isAbsent = absent !== undefined;
   return { plan, ending, first, conclusion, printed, isAbsent, missing };
 }
@@ -359,11 +381,43 @@ function namesProgram({ check, place }: PlannedCheck, name: string, command: str
   return [...check.split(/\s+/), starts ?? ''].some((word) => base(word) === base(name));
 }
 
+/** How a shell says that a program was ended from outside, with its words where it knows them. */
+const KILLED =
+  /^(?:\S*sh: (?:line \d+: +)?(?:\d+ +)?)?(?:killed|terminated)(?:: \d+)?(?: +(\S.*?))?\s*$/i;
+/** The same of a package manager. */
+const KILLED_BY =
+  /^npm (?:ERR!|error) signal SIG|^\s*\[?ELIFECYCLE\b.*\bkilled (?:with|by) |^error Command failed with signal /;
+
+/** The check that was ended from outside, as the output says. It printed no result below that. */
+function killedIn(
+  { checks }: CommandPlan,
+  { checks: can }: Conclusion,
+  command: string,
+  lines: readonly string[],
+): number | undefined {
+  const at = lines.findLastIndex((line) => KILLED.test(line) || KILLED_BY.test(line));
+  if (at < 0) return undefined;
+  const [, words = ''] = KILLED.exec(lines[at] ?? '') ?? [];
+  const possible = [...checks.keys()].filter((index) => can[index]?.fail);
+  const named = possible.filter((index) => words.includes(checks[index]?.check ?? ''));
+  // It may have been another step: a server that the command stopped itself.
+  const isOther = words !== '' && named.length === 0 && command.includes(words);
+  const [only = -1, another] = named.length > 0 ? named : possible;
+  const { runner = '', method } = checks[only] ?? {};
+  const isOpen = isOther || only < 0 || another !== undefined;
+  const below = lines.slice(at + 1).join('\n');
+  return isOpen || parseRunnerSummaries(runner, below, method).length > 0 ? undefined : only;
+}
+
 /** A run that was ended from outside did not fail, although a number says so. */
-function cutOff({ command }: Known, { fail, code }: Open): Reason | undefined {
+function cutOff(known: Known, index: number, open: Open): Reason | undefined {
+  const { command, printed } = known;
+  const { fail, code } = open;
   if (!fail) return undefined;
   if (STOPPED.has(code)) return 'interrupted';
-  return code === OUT_OF_TIME && /\bg?timeout\s/.test(command) ? 'timed-out' : undefined;
+  const hasLimit = /\bg?timeout\s/.test(command);
+  if (printed.killed.has(index)) return hasLimit ? 'timed-out' : 'interrupted';
+  return code === OUT_OF_TIME && hasLimit ? 'timed-out' : undefined;
 }
 
 function rowsOf(known: Known): CheckedRun[] {
@@ -371,7 +425,8 @@ function rowsOf(known: Known): CheckedRun[] {
   const { checks } = plan;
   const candidates = [...checks.keys()].filter((index) => conclusion.checks[index]?.fail);
   // An answer is no failure of anything, and neither is an end from outside.
-  const isAsked = !known.isAnswer && !conclusion.checks.some((open) => cutOff(known, open));
+  const isAsked =
+    !known.isAnswer && !conclusion.checks.some((open, index) => cutOff(known, index, open));
   const { someFailed, suspects } =
     isAsked && candidates.length > 0 ? conclusion.whoFailed() : NOBODY;
   const failures = { someFailed: someFailed && !known.isAbsent, suspects };
@@ -491,7 +546,7 @@ function byItsResult(
   if (index === missing) return row('unknown', 'not-started');
   // Some runners end with an error where there is no test, and say so. Another error is a failure.
   if (summary.stopped === 'port-in-use') return row('unknown', 'not-started', 'port-in-use');
-  const cut = cutOff(known, open);
+  const cut = cutOff(known, index, open);
   if (ranNothing(summary)) {
     if (cut) return row('unknown', cut);
     return open.pass || summary.stopped ? row('unknown', 'no-tests-ran') : row('fail');
@@ -556,7 +611,7 @@ function byTheEnd(
   }
   if (known.isAbsent && fail && (hasFailed || NOT_FOUND.has(open.code)))
     return row('unknown', 'program-absent');
-  const cut = cutOff(known, open);
+  const cut = cutOff(known, index, open);
   if (cut) return row('unknown', cut);
   if (fail && ((!pass && !skip) || isFailed))
     return printed.said.get(index)?.end === 'bad' ? row('fail', 'failure-printed') : row('fail');
@@ -575,7 +630,7 @@ const hiddenBy = (why: Hider | undefined): Caveat[] => (why ? [`hidden-by-${why}
 
 /** Why the end of a check does not tell how it went, by its words and by what was printed. */
 function whyNothing(
-  { ending: { lines, complete }, command, folder }: Known,
+  { ending: { lines, complete }, command }: Known,
   { check, method, runner, shown, place }: PlannedCheck,
   { end, summary }: Row,
 ): Reason | undefined {
@@ -595,7 +650,6 @@ function whyNothing(
   const { texts = [], isSilent } = script ?? {};
   if (texts.length > 0 && texts.every(onlySays)) return 'no-tests-ran';
   if (end !== 'pass') return undefined;
-  if (texts.some((text) => hidesFailure(text, folder))) return 'exit-hidden';
   // It says nothing then.
   if (/ --pass-with-no-tests\b/.test(words) && shown === 'all' && complete) return 'no-tests-ran';
   if (/ --if-present\b/.test(words)) {

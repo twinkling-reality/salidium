@@ -359,6 +359,12 @@ const ENDINGS: Readonly<Record<string, LastWords>> = {
   },
 };
 
+/** Whether a runner says it when it failed, and also when all went well. Undefined: nobody knows. */
+export const saysHowItEnds = (runner: string): 'both' | 'failure' | undefined => {
+  const { pass } = ENDINGS[runner] ?? {};
+  return pass && (pass.length > 0 ? 'both' : 'failure');
+};
+
 /** They end every run that began with a result. */
 export const ALWAYS_SAYS =
   /^(?:vitest|jest|pytest|unittest|playwright|node-test|cargo|go|mocha|rspec|phpunit|xcodebuild|dotnet|mix|swift|maven)$/;
@@ -561,6 +567,8 @@ const BREAKS: readonly RegExp[] = [
   /^\s*(?:[\w./()[\]-]+: ){0,2}(?:error|fatal|panic|traceback|usage|abort(?:ed)?|abort trap|killed|segmentation fault|bus error|[\w.]*(?:error|exception))\b/i,
   /\bno tests? (?:files? )?(?:found|ran|to run)\b|\bnothing to test\b/i,
   /\b(?:command not found|not found: |cannot find|can't (?:find|open|resolve)|could not (?:find|resolve|load|read|open|determine)|failed to (?:load|start|resolve|parse|run)|no such file or directory|permission denied|is not recognized|module_not_found|ERR_[A-Z_]{3,})\b/i,
+  // What ESLint says when it could not begin.
+  /^Oops! Something went wrong! :\($/,
   /\bnpm (?:ERR!|error)|ELIFECYCLE|\bexited with (?:code|status)\b|\bexit code:? [1-9]/,
   // Node begins so where nobody caught an error.
   /^(?:file:\/\/|node:|\/)\S*:\d+$/,

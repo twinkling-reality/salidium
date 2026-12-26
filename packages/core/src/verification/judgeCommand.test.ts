@@ -454,7 +454,12 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ['npm test', 0, { output: script('vitest run; echo done') }, 'npm test: unknown (exit-hidden)'],
     ['npm test', 0, { output: script('vitest run && echo done') }, 'npm test: pass'],
     ['npm test', 1, { output: script('vitest run || true') }, 'npm test: fail'],
-    ['npm test', 0, { output: script('vitest run || true') + vitest(3) }, 'npm test: pass 3/0'],
+    [
+      'npm test',
+      0,
+      { output: script('vitest run || true') + vitest(3) },
+      'npm test: pass (exit-hidden) 3/0',
+    ],
     [
       'npm test',
       0,
@@ -2318,7 +2323,7 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       'make test; echo done',
       0,
       { output: 'working\nbash: line 1: 71345 Killed: 9               make test\ndone' },
-      'make test: unknown (exit-hidden)',
+      'make test: unknown (interrupted)',
     ],
     // That of a program in a recipe is told by make, or make was told to go on.
     [
@@ -2509,6 +2514,185 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       { output: 'Found 1 error in src/a.ts:1' },
       'npm run lint: unknown (exit-hidden)',
       'npm run typecheck: fail 0/1',
+    ],
+  ],
+  [
+    'a script that hides the end of its checks ends well whatever became of them',
+    [
+      'npm run ci',
+      0,
+      {
+        output: lines(
+          script('npm run lint; npm test', 'ci') + script('eslint .', 'lint'),
+          '✖ 1 problem (1 error, 0 warnings)',
+          script('vitest run') + vitest(2),
+        ),
+      },
+      'npm run ci: unknown (exit-hidden) 2/0',
+    ],
+    [
+      'npm test',
+      0,
+      { output: script('vitest run --coverage || true') + vitest(2) + LIMIT },
+      'npm test: partial (exit-summary-mismatch) 2/0 broke by check',
+    ],
+    // The script that it runs hides it.
+    [
+      'npm run ci',
+      0,
+      {
+        output:
+          script('npm test', 'ci') +
+          script('vitest run --coverage | tee a.log') +
+          vitest(2) +
+          LIMIT,
+      },
+      'npm run ci: unknown (script-goes-on) 2/0',
+    ],
+    // And so may a recipe, which make prints before it runs it.
+    [
+      'make test',
+      0,
+      {
+        output: lines(
+          'cargo build; pytest -q',
+          'error[E0425]: cannot find value `x` in this scope',
+          'error: could not compile `shop` (lib) due to 1 previous error',
+          '2 passed in 0.01s',
+        ),
+      },
+      'make test: unknown (exit-hidden) 2/0',
+    ],
+    [
+      'make lint',
+      0,
+      { output: lines('ruff check . || true', 'Found 1 error.') },
+      'make lint: fail (exit-masked) 0/1',
+    ],
+    // Make was told not to print it, and then only the words of the failure are there.
+    [
+      'make test',
+      0,
+      { output: lines('✖ 1 problem (1 error, 0 warnings)', '2 passed in 0.01s') },
+      'make test: unknown (exit-hidden) 2/0',
+    ],
+    [
+      'make typecheck 2>&1 | tail -5',
+      0,
+      { output: lines('mypy src || true', 'Found 1 error in 1 file (checked 3 source files)') },
+      'make typecheck: fail 0/1',
+    ],
+    [
+      'make test',
+      0,
+      {
+        output: lines(
+          'FAIL Required test coverage of 80% not reached. Total coverage: 70.00%',
+          '2 passed in 0.02s',
+          'make: [test] Error 1 (ignored)',
+        ),
+      },
+      'make test: partial (exit-summary-mismatch) 2/0 broke by check',
+    ],
+    [
+      'make test',
+      0,
+      { output: lines('2 passed in 0.02s', 'make: [test] Error 1 (ignored)') },
+      'make test: partial (exit-summary-mismatch) 2/0 broke by check',
+    ],
+  ],
+  [
+    'a later step of a script can break in words of its own',
+    ...(
+      [
+        ['eslint .', 'Oops! Something went wrong! :('],
+        ['golangci-lint run', '1 issues:'],
+        // Biome says at its end what it looked at.
+        ['biome check src', '  × Biome exited because the configuration resulted in errors.'],
+      ] as const
+    ).map(
+      ([step, words]): Row => [
+        'npm test; git status --short',
+        0,
+        { output: lines(script(`vitest run && ${step}`) + vitest(2), words) },
+        'npm test: unknown (script-goes-on) 2/0',
+      ],
+    ),
+    [
+      'npm test; git status --short',
+      0,
+      {
+        output: lines(
+          script('vitest run && biome check src') + vitest(2),
+          'Checked 3 files in 5ms. No fixes applied.',
+        ),
+      },
+      'npm test: pass (exit-hidden) 2/0',
+    ],
+    // With nothing behind it all that stands there is its own.
+    [
+      'npm test 2>&1 | cat',
+      0,
+      { output: script('vitest run && golangci-lint run') + vitest(2) },
+      'npm test: pass (exit-hidden) 2/0',
+    ],
+  ],
+  [
+    'a check that was ended from outside did not fail, and the output may say so without a number',
+    [
+      'npm test && echo "ok" || echo "tests failed"',
+      0,
+      { output: lines(script('vitest run'), 'Killed: 9', 'tests failed') },
+      'npm test: unknown (interrupted)',
+    ],
+    [
+      '{ npm test; echo "status $?"; } 2>&1 | tail -12',
+      0,
+      { output: lines(script('vitest run'), 'Killed: 9', 'status 137') },
+      'npm test: unknown (interrupted)',
+    ],
+    [
+      'npm test; git status --short',
+      0,
+      {
+        output: lines(
+          script('vitest run && eslint .') + vitest(2),
+          'sh: line 1: 59240 Killed: 9               eslint .',
+        ),
+      },
+      'npm test: unknown (interrupted) 2/0',
+    ],
+    [
+      'npm test || true',
+      0,
+      { output: lines(script('vitest run'), 'npm error signal SIGTERM') },
+      'npm test: unknown (interrupted)',
+    ],
+    ['make test', 2, { output: 'make: *** [test] Killed: 9' }, 'make test: unknown (interrupted)'],
+    [
+      'timeout 60 make test; echo done',
+      0,
+      { output: lines('make: *** [test] Terminated: 15', 'done') },
+      'make test: unknown (timed-out)',
+    ],
+    // A test of the project may print that word. Its run came to its result.
+    [
+      'npx vitest run 2>&1 | tail -20; git status --short',
+      0,
+      { output: lines('Killed: 9', vitest(2)) },
+      'vitest run: pass (exit-hidden) 2/0',
+    ],
+    // That was the server.
+    [
+      'node server.js & npm test; kill $!; wait',
+      0,
+      {
+        output: lines(
+          script('vitest run') + vitest(2),
+          '/bin/bash: line 1: 1234 Terminated: 15          node server.js',
+        ),
+      },
+      'npm test: pass (exit-hidden) 2/0',
     ],
   ],
   [

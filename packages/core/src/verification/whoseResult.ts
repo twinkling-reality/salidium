@@ -78,6 +78,8 @@ export interface Printed {
   broken: Set<number>;
   /** Scripts of which their package manager, or make, says that one failed. */
   managed: number[];
+  /** Targets of make of which it says that they were ended from outside. */
+  killed: Set<number>;
   /** Checks whose failure the output tells in words that are no result, if it is theirs. */
   worded: Set<number>;
   /** Checks that printed a result, and where they had failed that would stand there too. */
@@ -135,6 +137,7 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
     goesOn: new Set(),
     broken: new Set(),
     managed: [],
+    killed: new Set(),
     worded: new Set(),
     sure: new Set(),
     whole: new Set(),
@@ -517,8 +520,11 @@ const MAKE_BROKE =
 /** What bash says of a make that was killed: that one says nothing itself. */
 const MAKE_KILLED =
   /: line \d+: +\d+ (?:Killed|Terminated|[A-Z]\w+ (?:trap|fault|error))\b.*\sg?make\b/;
-/** The same with the target that failed. One that it was told to ignore has no stars. */
-const MAKE_FAILED = /^g?make: (\*\*\* )?\[(?:[^\]\s]+: )?([^\]\s]+)\] Error \d+/;
+/**
+ * The same with the target that failed, or was ended by a signal: `make: *** [test] Killed: 9`. One
+ * that it was told to ignore has no stars.
+ */
+const MAKE_FAILED = /^g?make: (\*\*\* )?\[(?:[^\]\s]+: )?([^\]\s]+)\] (Error \d+|[A-Z]\w+)/;
 
 /**
  * Make names the target that failed, once for each time that it was started. So where that could be
@@ -535,8 +541,9 @@ function sayByMake(
   if (made.length === 0) return;
   const wordsOf = (index: number) => checks[index]?.check.split(' ') ?? [];
   const failures = lines.flatMap((line) => {
-    const [, isLast, target = ''] = MAKE_FAILED.exec(line) ?? [];
-    return target ? [{ target, isLast: isLast !== undefined }] : [];
+    const [, isLast, target = '', how = ''] = MAKE_FAILED.exec(line) ?? [];
+    const isKilled = /^(?:Killed|Terminated|Interrupt)$/.test(how);
+    return target ? [{ target, isLast: isLast !== undefined, isKilled }] : [];
   });
   const possible = made.filter((index) => can[index]?.fail);
   const [first, another] = failures.filter(({ isLast }) => isLast);
@@ -554,10 +561,14 @@ function sayByMake(
     const check = checks[index] as PlannedCheck;
     const result = out.results.get(index);
     const words = wordsOf(index);
+    if (possible.includes(index) && failures.some(({ isKilled }) => isKilled))
+      out.killed.add(index);
     if (out.said.get(index)?.end) continue;
     // It goes on behind such an error and ends well, and the check failed all the same.
-    if (!result && failures.some(({ target, isLast }) => !isLast && words.includes(target)))
-      out.results.set(index, { runner: 'make', rule: 'make.ignored', outcome: 'fail' });
+    if (failures.some(({ target, isLast }) => !isLast && words.includes(target))) {
+      if (result) sayBad(out, index);
+      else out.results.set(index, { runner: 'make', rule: 'make.ignored', outcome: 'fail' });
+    }
     // `make -q` only asks, and says nothing of what it finds.
     else if (
       isRestWell &&
@@ -717,7 +728,7 @@ function readPiece(
   const last = summaries.at(-1)?.runner ?? '';
   const unseen = new Set(
     [...new Set(scripts.map(({ check }) => check))].filter((name) =>
-      goesOnUnseen(name, last, ending.lines),
+      goesOnUnseen(name, last, ending.lines, !isLast(group)),
     ),
   );
   for (const { index, check, again } of scripts) {

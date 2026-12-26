@@ -629,7 +629,9 @@ const ALIASES: Record<string, string[]> = {
   'go-build': ['go'],
   'swift-build': ['swift'],
   'vite-build': [],
-  make: ['vitest', 'jest', 'pytest', 'cargo', 'go', 'unittest', 'mocha', 'node-test', 'playwright'],
+  make: 'vitest jest pytest cargo go unittest mocha node-test playwright tsc mypy pyright eslint biome ruff'.split(
+    ' ',
+  ),
   // Go last: its lines begin with a word that others print too.
   script:
     'vitest jest pytest unittest cargo node-test mocha playwright rspec mix phpunit dotnet go'.split(
