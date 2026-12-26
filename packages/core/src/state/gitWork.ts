@@ -141,13 +141,15 @@ export function recordGitWork(
 function recordCommit(state: RunState, log: ChangeLog, commit: Commit): void {
   const { git } = state;
   const { sha } = commit;
-  const otherFolder = ({ folder }: Commit) => (isElsewhere(state, folder) ? folder : undefined);
+  const isOther = ({ folder }: Commit) => isElsewhere(state, folder);
   const add = (list: Commit[], one: Commit) => {
     // An amended commit takes the place of the one before it in the same project.
-    const before = /^amend/.test(one.kind ?? '')
-      ? list.findLastIndex((other) => otherFolder(other) === otherFolder(one))
-      : -1;
-    if (before >= 0) list.splice(before, 1);
+    if (/^amend/.test(one.kind ?? '')) {
+      const before = isOther(one)
+        ? list.findLastIndex(({ folder }) => folder === one.folder)
+        : list.findLastIndex((other) => !isOther(other));
+      if (before >= 0) list.splice(before, 1);
+    }
     list.push(one);
     return list;
   };
@@ -156,8 +158,7 @@ function recordCommit(state: RunState, log: ChangeLog, commit: Commit): void {
   // One that came late can be the one that another amended since.
   if (git.made.at(-1) === commit) add(git.commits, commit);
   else git.commits = git.made.reduce(add, []);
-  if (sha && git.commits.findLast((one) => otherFolder(one) === undefined) === commit)
-    git.head = sha;
+  if (sha && git.commits.findLast((one) => !isOther(one)) === commit) git.head = sha;
   log.add('what', sha ? `Committed ${shortSha(sha)}` : 'Committed', sha ? 'observed' : 'inferred', {
     sha: sha || undefined,
   });

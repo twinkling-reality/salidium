@@ -1142,7 +1142,7 @@ function upgradeCompletedActivity(
     a.durationMs = e.durationMs ?? msBetween(a.startedAt, e.ts);
     a.resultDurationExplicit = e.durationMs !== undefined;
     a.resultFidelity = candidateFidelity;
-    // A commit that was told already can have been amended since, and would come back.
+    // Of the rest nothing new can be told.
     if (state.git.unsure?.some(({ callId }) => callId === a.callId)) {
       const { outputExcerpt, gitOperation } = e.result;
       recordGitWork(state, a, e, log, outputExcerpt, incomingVerdict, gitOperation);
