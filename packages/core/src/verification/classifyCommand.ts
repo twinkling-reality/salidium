@@ -4,6 +4,7 @@ import { looksByName, runsUnread } from '../shell/programsOfTheProject.ts';
 import { onlyLooks, scriptOnlyReads } from '../shell/programsThatLook.ts';
 import { spend } from '../shell/readingSteps.ts';
 import type { VerificationMethod } from '../state/runState.ts';
+import { subjectOf } from './commitMessage.ts';
 import { resolveFolder } from './folders.ts';
 import { checkingScript, isNarrowed, MAY_NAME_A_SCRIPT, reportsNothing } from './runArguments.ts';
 
@@ -1150,12 +1151,24 @@ export interface GitWork {
   push?: GitStep[];
   /** `git status` stands beside the commit. It says "nothing to commit" also right behind one. */
   status?: true;
+  /** One was only tried, and Git prints nearly the same of that as of a real one. */
+  tried?: true;
 }
 
 export interface GitStep {
   amend?: true;
+  /** It takes over what is committed already, and nothing that only the files have. */
+  takes?: 'revert' | 'cherry-pick' | 'merge';
+  /** What Git prints behind the id of the commit, where the command tells it. */
+  subject?: string;
   /** Git prints nothing of it when it goes well. */
   quiet?: true;
+  /** What it prints goes through a pipe, into a file or into a variable. */
+  unseen?: true;
+  /** It can stand for several: in a loop, or where one step takes over more than one commit. */
+  many?: true;
+  /** Another program ran before it, which can have printed anything. */
+  after?: true;
   /**
    * What the end of the whole command says of it, where it is not its own. `shared`: steps behind
    * waited for its success, so a good end is also its own. `hidden`: nothing.
@@ -1169,6 +1182,16 @@ type Folder = string | null | undefined;
 
 /** Options of `git` itself that take the next word as their value. */
 const GIT_VALUED = new Set(['-c', '-C', '--git-dir', '--work-tree', '--namespace']);
+/** By the words of Git: what makes a commit, and what sends them. */
+const GIT_WORK: Readonly<Record<string, Pick<GitStep, 'takes' | 'many'> & { is: Done }>> = {
+  commit: { is: 'commit' },
+  push: { is: 'push' },
+  revert: { is: 'commit', takes: 'revert', many: true },
+  'cherry-pick': { is: 'commit', takes: 'cherry-pick', many: true },
+  merge: { is: 'commit', takes: 'merge' },
+  pull: { is: 'commit', takes: 'merge' },
+};
+type Done = 'commit' | 'push';
 /**
  * What stands in quotes, or behind a backslash. Of a text with several lines the first is known, which
  * has no end.
@@ -1178,6 +1201,10 @@ const QUOTED = /"(?:[^"\\]|\\.)*(?:"|\\?$)|'[^']*(?:'|$)|\\./g;
 const QUIETLY = /\s(?:-[a-ln-z]*q\S*|--quiet)(?=\s|$)/;
 /** With one of these `git status` answers in a list and not in words. */
 const AS_LIST = /\s(?:-[a-z]*s|--short|--porcelain)/;
+/** The revert and the cherry-pick that make no commit, or give up the one that was begun. */
+const TAKES_NONE = /\s(?:-n|--no-commit|--abort|--quit|--skip)(?=\s|$)/;
+/** `out=$(git commit -m x)` */
+const INTO_VARIABLE = /^\s*\w+="?\$\(/;
 
 /**
  * Whether a command commits or pushes. Read word by word from the start of each step, so a search for
@@ -1187,39 +1214,95 @@ const AS_LIST = /\s(?:-[a-z]*s|--short|--porcelain)/;
 export function detectGitWork(command: string, from?: string): GitWork {
   if (!command.includes('git')) return {};
   const segments = splitSegments(command);
-  const found: Array<{ what: 'commit' | 'push'; n: number }> = [];
+  const found: Array<{ what: string; n: number; after: boolean }> = [];
   /** The steps that ask for the status in words. */
   const asks = new Set<number>();
+  let after = false;
+  let tried = false;
   for (const [n, { real, masked }] of segments.entries()) {
-    const words = stepOf(real.replace(QUOTED, 'x')).split(' ');
-    if (words[0] !== 'git') continue;
+    const step = stepOf(real.replace(INTO_VARIABLE, '').replace(QUOTED, 'x'));
+    const words = step.split(' ');
+    if (words[0] !== 'git') {
+      after ||=
+        !SHELL_WORD.test(step) && !(SETUP.test(step) ? !PRINTS.test(step) : onlyLooks(step));
+      continue;
+    }
     let at = 1;
     while (words[at]?.startsWith('-')) at += GIT_VALUED.has(words[at] ?? '') ? 2 : 1;
-    const what = words[at];
+    const what = words[at] ?? '';
     if (what === 'status' && !AS_LIST.test(masked)) asks.add(n);
-    if (what !== 'commit' && what !== 'push') continue;
-    if (/\s(?:--dry-run|--help|-h)(?=\s|$)/.test(masked)) continue;
-    // `-n` only tries it. The others remove a branch on the other side.
-    if (what === 'push' && /\s(?:-n|-d|--delete|:\S+)(?=\s|$)/.test(masked)) continue;
-    found.push({ what, n });
+    const work = Object.hasOwn(GIT_WORK, what) ? GIT_WORK[what] : undefined;
+    if (!work || /\s(?:--help|-h)(?=\s|$)/.test(masked)) continue;
+    // `-n` only tries a push. The others remove a branch on the other side.
+    if (/\s--dry-run(?=\s|$)/.test(masked) || (what === 'push' && /\s-n(?=\s|$)/.test(masked))) {
+      tried = true;
+      continue;
+    }
+    if (what === 'push' && /\s(?:-d|--delete|:\S+)(?=\s|$)/.test(masked)) continue;
+    if (work.takes && TAKES_NONE.test(masked)) continue;
+    found.push({ what, n, after });
   }
-  if (!found.length) return {};
+  if (!found.length) return tried ? { tried } : {};
   const work: GitWork = {};
   const [endOf, folders] = [endsOf(segments, asks), foldersOf(segments, from)];
-  for (const { what, n } of found) {
-    const { real = '', masked = '' } = segments[n] ?? {};
-    const named = IN_FOLDER.exec(stepOf(real))?.[1];
+  const { inLoop, unseen } = groupsOf(segments);
+  for (const { what, n, after } of found) {
+    const { real = '', whole = '', masked = '' } = segments[n] ?? {};
+    const { is, takes, many } = GIT_WORK[what] as (typeof GIT_WORK)[string];
+    const named = IN_FOLDER.exec(stepOf(real.replace(INTO_VARIABLE, '')))?.[1];
     const folder = named === undefined ? folders[n] : goneTo(folders[n], unquoted(named));
     const end = endOf(n);
-    work[what] ??= [];
-    work[what].push({
+    const subject = what === 'commit' ? subjectOf(whole, masked) : undefined;
+    work[is] ??= [];
+    work[is].push({
       ...(what === 'commit' && /\s--amend(?=\s|$)/.test(masked) ? { amend: true } : {}),
+      ...(takes ? { takes } : {}),
+      ...(subject ? { subject } : {}),
       ...(QUIETLY.test(masked) ? { quiet: true } : {}),
+      ...(unseen.has(n) ? { unseen: true } : {}),
+      ...(many || inLoop.has(n) ? { many: true } : {}),
+      ...(after ? { after } : {}),
       ...(end ? { end } : {}),
       ...(folder !== undefined ? { folder } : {}),
     });
   }
-  return { ...work, ...(work.commit && asks.size ? { status: true } : {}) };
+  return {
+    ...work,
+    ...(work.commit && asks.size ? { status: true } : {}),
+    ...(tried ? { tried } : {}),
+  };
+}
+
+/** A step that is only a word of the shell, or nothing. */
+const SHELL_WORD = /^(?:then|do|else|fi|done|[{}()])?$/;
+/** Steps that set the shell up, but print words of the command. */
+const PRINTS = /^(?:echo|printf|source|\.)\s/;
+
+/** Into a file, and not only what goes wrong as in `2>&1`. */
+const INTO_FILE = /(?:^|\s|&)1?>>?\s*[^&\s]/;
+const [OPENS, CLOSES] = [/[({]|^\s*do(?=\s|$)/g, /[)}]|^\s*done(?=\s|$)/g];
+
+/**
+ * The steps that stand in a loop, and those whose words the record of the command lacks, also when
+ * only the group around them goes through a pipe. Read from the end, where such a group closes.
+ */
+function groupsOf(segments: readonly CommandSegment[]): Record<'inLoop' | 'unseen', Set<number>> {
+  const [inLoop, unseen] = [new Set<number>(), new Set<number>()];
+  /** The groups that are open here, each with whether its words are lacking. */
+  const groups: boolean[] = [];
+  let loops = 0;
+  for (let n = segments.length - 1; n >= 0; n -= 1) {
+    const { real, masked, joint } = segments[n] as CommandSegment;
+    const isLost = joint === '|' || INTO_FILE.test(masked);
+    const open = count(masked, OPENS) - count(masked, CLOSES);
+    for (let more = open; more < 0; more += 1) groups.push(isLost || groups.at(-1) === true);
+    if (/^\s*done(?=\s|$)/.test(masked)) loops += 1;
+    if (loops > 0) inLoop.add(n);
+    if (isLost || groups.at(-1) || INTO_VARIABLE.test(real)) unseen.add(n);
+    if (/^\s*do(?=\s|$)/.test(masked)) loops -= 1;
+    groups.length = Math.max(0, groups.length - Math.max(0, open));
+  }
+  return { inLoop, unseen };
 }
 
 /** A step without what may stand before it in the shell: `then git commit`, `do (cd core`. */
@@ -1274,10 +1357,10 @@ function endsOf(segments: readonly CommandSegment[], asks: ReadonlySet<number>) 
   const isOther = segments[row - 1]?.joint === '||';
   return (n: number): GitStep['end'] => {
     const { joint, masked } = segments[n] as CommandSegment;
-    if (n < row || isOther || joint === '|' || IN_BACKGROUND.test(masked)) return 'hidden';
+    if (n < row || isOther || joint === '|' || TURNED.test(masked)) return 'hidden';
     return n < last ? 'shared' : undefined;
   };
 }
 
-/** One `&` alone, and not that of `2>&1` or `&>`. */
-const IN_BACKGROUND = /(?<![&<>])&(?![&>])/;
+/** Its end is not that of the shell: `! git commit`, or one `&` alone and not that of `2>&1`. */
+const TURNED = /^\s*!\s|(?<![&<>])&(?![&>])/;

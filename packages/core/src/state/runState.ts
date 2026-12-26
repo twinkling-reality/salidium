@@ -486,7 +486,12 @@ export interface GitState {
   headMoves: Array<{ from?: string; to: string; at: string }>;
   pushes: Array<{ branch?: string; at: string; callId?: string; folder?: string | null }>;
   /** Commits and pushes in commands of which the record does not show whether they were made. */
-  unsure?: Array<{ what: 'commit' | 'push'; at: string; callId: string }>;
+  unsure?: Array<{
+    what: 'commit' | 'push';
+    at: string;
+    callId: string;
+    folder?: string | null;
+  }>;
   operations: Array<{ op: GitOperation; at: string; callId?: string }>;
 }
 

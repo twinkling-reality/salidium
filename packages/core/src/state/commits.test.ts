@@ -67,7 +67,11 @@ it('stands at its time when the record of a helper is read after that of the ses
   const b = new EventBuilder();
   const made = (sha: string, words: string) => [
     b.toolCalled(sha, 'Bash', { kind: 'command', command: `git commit ${words}; git push -q` }),
-    b.toolCompleted(sha, 'Bash', ran(`[main ${sha}] x\n   1a2b3c4..${sha}  main -> main`)),
+    b.toolCompleted(
+      sha,
+      'Bash',
+      ran(`[main ${sha}] ${words.at(-1)}\n   1a2b3c4..${sha}  main -> main`),
+    ),
   ];
   const quiet = [
     b.toolCalled('c1', 'Bash', { kind: 'command', command: 'git commit -qm x; ls' }),
@@ -104,11 +108,13 @@ const toldOf = (...commands: Command[]) => {
 };
 
 describe('a command with several commits and pushes', () => {
-  const made = (sha: string) => `[main ${sha}] Round it\n 1 file changed, 1 insertion(+)\n`;
+  const [ONE, TWO] = ['1111111', '2222222'];
+  // Git prints the message behind the id.
+  const made = (sha: string) =>
+    `[main ${sha}] ${sha === ONE ? 'a' : 'b'}\n 1 file changed, 1 insertion(+)\n`;
   const sent = 'To ../remote.git\n   cd420e9..f9a11e9  main -> main\n';
   const refused = 'To ../remote.git\n ! [rejected]        main -> main (fetch first)\n';
   const CLEAN = 'On branch main\nnothing to commit, working tree clean\n';
-  const [ONE, TWO] = ['1111111', '2222222'];
   const both = 'git commit -am a && git push && cd ../site && git commit -am b && git push';
 
   it('gives each one the folder in which it was made', () => {
@@ -219,7 +225,7 @@ it('is neither a commit nor a doubt when nobody permitted the command', () => {
 
 describe('a line of a hook in the form of the line of Git', () => {
   const HOOK = '[lint 20261225] 3 errors in src/label.mjs\n';
-  const GIT = '[main 1234567] Round it\n Date: Fri Dec 25\n';
+  const GIT = '[main 1234567] x\n Date: Fri Dec 25\n';
 
   it('is no commit when the hook refused it', () => {
     const known = ({ commits, unsure }: ReturnType<typeof gitOf>) => [
@@ -366,7 +372,6 @@ describe('the branch of a push', () => {
     [`${to} + c5ae4a0...20cb60b fix -> fix (forced update)`, 'fix'],
     [`${to} * [new branch]      fix -> fix\n * [new tag]         v1.0 -> v1.0`, 'fix'],
     [`${to} * [new tag]         v1.0 -> v1.0`, undefined],
-    ['Everything up-to-date', undefined],
   ])('is read from the line of Git: %s', (printed, branch) => {
     const { pushes, unsure } = gitAfter(['git push; git status', printed]);
     expect([pushes.map((one) => one.branch), unsure]).toEqual([[branch], undefined]);
@@ -416,4 +421,114 @@ it('counts a commit once when it was amended before a better record of it came',
     ...[called('c2', 'git commit -q --amend -m y'), ended('c2', first), ended('c1', better)],
   ]);
   expect(commits.map(({ callId }) => callId)).toEqual(['c2']);
+});
+
+describe('a line of Git that another program printed', () => {
+  // The tests of a program that uses Git make commits and pushes of their own.
+  const TESTS = '[main (root-commit) 1a2b3c4] first\n 1 file changed, 1 insertion(+)\n';
+  const OWN = '[main 9f8e7d6] Raise it\n 1 file changed, 1 insertion(+)\n';
+  const SENT = 'To ../made-up.git\n * [new branch]      trial -> trial\n';
+  const OWN_SENT = 'To ../remote.git\n   c4f3c93..1049825  main -> main\n';
+  const told = ({ commits, pushes, unsure = [] }: ReturnType<typeof gitOf>) => [
+    ...commits.map(({ sha }) => sha),
+    ...pushes.map(({ branch }) => branch),
+    ...unsure.map(({ what }) => `${what}?`),
+  ];
+  it.each([
+    ['git commit -am "Raise it"', `${TESTS}not ok 1`],
+    ['git commit -qam "Raise it"', `${TESTS}not ok 1`],
+    ['git commit -am "Raise it"', '[lint 8f3c2a1] 3 errors'],
+    ['npm test && git commit -am "Raise it"', `${TESTS}not ok 1`],
+    ['npm test && git push', `${SENT}not ok 1`],
+  ])('makes nothing of %s when that failed', (command, printed) => {
+    expect(told(failed(command, printed))).toEqual([]);
+  });
+
+  it.each([
+    ['git commit -am "Raise it" && npm test', OWN + TESTS],
+    ['git commit -am "Raise it"', TESTS + OWN],
+    ['git commit -am "Raise it"', `[eslint 9d4f1c22] clean\n${OWN}`],
+    // A hook puts the name of the task in front of the message.
+    ['git commit -am "Raise it"; ls', TESTS + OWN.replace('Raise', 'SHOP-1 Raise')],
+  ])('is no second commit beside that of %s', (command, printed) => {
+    expect(told(gitAfter([command, printed]))).toEqual(['9f8e7d6']);
+    // The program of the agent names the first line of that form.
+    const [, branch, sha = ''] = /\[(\w+).* (\w+)\]/.exec(printed) ?? [];
+    const commit = { sha, kind: 'committed', branch };
+    expect(told(gitAfter([command, printed, { commit }]))).toEqual(['9f8e7d6']);
+  });
+
+  it('does not name the branch of a push', () => {
+    expect(told(gitAfter(['npm test && git push', SENT + OWN_SENT]))).toEqual(['main']);
+  });
+
+  it('leaves in doubt what the end of the command does not tell', () => {
+    const command = 'git commit -am "Raise it"; git status --short';
+    const lint = '[lint 20261225] 3 errors\n M src/label.mjs';
+    const named = { commit: { sha: '20261225', kind: 'committed', branch: 'lint' } };
+    expect(told(gitAfter([command, lint, named]))).toEqual(['commit?']);
+    expect(told(gitAfter(['npm test; git push; ls', SENT]))).toEqual(['push?']);
+  });
+});
+
+describe('a commit whose words went through a pipe', () => {
+  const line = (sha: string, words: string) => `[main ${sha}] ${words}\n 1 file changed\n`;
+  const [ONE, TWO, REST] = [line('1111111', 'One'), line('2222222', 'Two'), ' 1 file changed\n'];
+
+  it.each([
+    ['git commit -m One a | tail -1; git commit -m Two b', REST + TWO, '2222222 app', 'app'],
+    [
+      'git commit -am One; cd ../depot && git commit -am Two | tail -1',
+      ONE + REST,
+      '1111111 app',
+      'depot',
+    ],
+    ['git commit -am One; git commit --amend -m Two | tail -1', ONE + REST, '1111111 app', 'app'],
+    ['git commit -m One a > /dev/null; git commit -m Two b', TWO, '2222222 app', 'app'],
+  ])('keeps its own place and lends no id: %s', (command, printed, sure, unsure) => {
+    const git = gitAfter([command, printed]);
+    const nameOf = (folder?: string | null) => folder?.replace('/repo/', '');
+    expect(git.commits.map(({ sha, folder }) => `${sha} ${nameOf(folder)}`)).toEqual([sure]);
+    expect(git.unsure?.map(({ folder }) => nameOf(folder))).toEqual([unsure]);
+  });
+
+  it('is in doubt when the shell keeps them for itself', () => {
+    const command = 'out=$(git commit -am x); echo "$out" | tail -1';
+    expect(gitAfter([command, REST])).toMatchObject({ commits: [], unsure: [{ what: 'commit' }] });
+  });
+});
+
+describe('what goes without `git commit`', () => {
+  const PRINTED = '[main 9f8e7d6] Revert "Raise it"\n 1 file changed, 1 deletion(-)\n';
+
+  it('is a commit when Git says so', () => {
+    const kinds = (command: string, printed: string) =>
+      gitAfter([command, printed]).commits.map(({ sha, kind }) => [sha, kind]);
+    expect(kinds('git revert --no-edit HEAD', PRINTED)).toEqual([['9f8e7d6', 'revert']]);
+    expect(kinds('git cherry-pick a b', PRINTED + PRINTED.replace('9f8e7d6', 'a1b2c3d'))).toEqual([
+      ['9f8e7d6', 'cherry-pick'],
+      ['a1b2c3d', 'cherry-pick'],
+    ]);
+    const merged = "Merge made by the 'ort' strategy.\n a.txt | 1 +\n";
+    expect(kinds('git merge --no-ff fix', merged)).toEqual([['', 'merge']]);
+    expect(kinds('git pull', 'Updating c4f3c93..1049825\nFast-forward\n')).toEqual([]);
+  });
+
+  it('is none when it failed', () => {
+    const { commits, unsure } = failed('git revert --no-edit HEAD', 'CONFLICT (content): a.txt');
+    expect([commits, unsure]).toEqual([[], undefined]);
+  });
+});
+
+it('is no push when there was nothing to send, or when it was only tried', () => {
+  const sent = 'To ../remote.git\n   c4f3c93..1049825  main -> main';
+  const op = { push: { branch: 'main' } };
+  for (const command of [
+    ['git push', 'Everything up-to-date'],
+    ['git push --dry-run', sent, op],
+    ['git push -n; ls', sent, op],
+  ] satisfies Command[]) {
+    const { pushes, unsure } = gitAfter(command);
+    expect([pushes, unsure]).toEqual([[], undefined]);
+  }
 });

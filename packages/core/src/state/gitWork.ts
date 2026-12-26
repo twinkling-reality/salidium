@@ -14,47 +14,98 @@ const NOT_PUSHED =
 
 type Commit = RunState['git']['commits'][number];
 
-/** Puts one at its time. The record of a helper is read after the whole record of the session. */
-function putAtItsTime<T extends { at: string }>(list: T[], one: T): void {
-  list.splice(list.findLastIndex(({ at }) => at <= one.at) + 1, 0, one);
+/** Puts one at its time, and says where. The record of a helper is read after that of the session. */
+function putAtItsTime<T extends { at: string }>(list: T[], one: T): number {
+  const place = list.findLastIndex(({ at }) => at <= one.at) + 1;
+  list.splice(place, 0, one);
+  return place;
 }
 
-/** What the end of a command says: of all its steps, or with `isAnswer` perhaps only of the last. */
-type End = { verdict: TerminalVerdict; isAnswer: boolean };
+/**
+ * What the end of a command says: of all its steps, or with `isAnswer` perhaps only of the last.
+ * `isCut`: not all that it printed is there.
+ */
+type End = { verdict: TerminalVerdict; isAnswer: boolean; isCut: boolean };
+type Judged = { step: GitStep; made: boolean | undefined; lines: GitLine[] };
+
+/** Whether Git printed this line of that commit. A hook can put the mark of a task beside its words. */
+function isOf({ sha, subject: said, isMerge }: GitLine, { subject, takes }: GitStep): boolean {
+  if (takes === 'merge') return isMerge === true;
+  if (!sha || !said || !subject) return false;
+  return said === subject || said.endsWith(` ${subject}`) || said.startsWith(`${subject} `);
+}
 
 /**
- * Whether each step was made, with the lines that Git printed of it, null for one that it refused.
- * `isDenied`: it said of one of them in other words that it was not made.
+ * The lines of Git by the steps that made them, null where it refused one. A commit is known by its
+ * message (`isNamed`). The others get the lines that are left in the order in which they stand.
+ */
+function share(
+  steps: readonly GitStep[],
+  told: ReadonlyArray<GitLine | null>,
+  verdict: TerminalVerdict,
+) {
+  let rest = [...told];
+  const of = new Map<GitStep, { lines: Array<GitLine | null>; isNamed: boolean }>();
+  for (const step of steps) {
+    const own = rest.filter((line) => line && isOf(line, step)).slice(0, step.many ? undefined : 1);
+    rest = rest.filter((line) => !line || !own.includes(line));
+    of.set(step, { lines: own, isNamed: own.length > 0 });
+  }
+  const isSure = rest.some((line) => line && !line.isGuess);
+  rest = rest.filter((line) => !line?.isMerge && !(isSure && line?.isGuess));
+  const open = steps.filter((step) => step.takes !== 'merge' && !of.get(step)?.isNamed);
+  const loud = open.filter(({ quiet }) => !quiet);
+  const from = loud.length ? loud : open;
+  // Where some are missing, a command that failed did not come to its last steps, and of one that
+  // went well `tail` cut off what the first ones told.
+  const missing = verdict === 'pass' ? Math.max(0, from.length - rest.length) : 0;
+  for (const [n, line] of rest.entries()) {
+    const step = from[Math.min(missing + n, from.length - 1)];
+    if (step) of.get(step)?.lines.push(line);
+  }
+  return of;
+}
+
+/**
+ * Whether each step was made, with the lines that Git printed of it. The tests of a program that uses
+ * Git, or a hook with them, print the same lines, so one that can be theirs shows nothing.
+ * `isDenied`: Git said of one step in other words that it was not made.
  */
 function judge(
   steps: readonly GitStep[],
   told: ReadonlyArray<GitLine | null>,
-  { verdict, isAnswer }: End,
+  { verdict, isAnswer, isCut }: End,
   isDenied: boolean,
-): Array<{ step: GitStep; made: boolean | undefined; lines: GitLine[] }> {
-  const loud = steps.filter(({ quiet }) => !quiet);
-  const from = loud.length ? loud : steps;
-  const isWhole = told.length === from.length;
-  const lines = isWhole ? told : told.filter((one) => one !== null);
-  let denials = told.length - lines.length + (isDenied ? 1 : 0);
-  // Where some are missing, a command that failed did not come to its last steps, and of one that
-  // went well `tail` cut off what the first ones told.
-  const missing = verdict === 'pass' ? Math.max(0, from.length - lines.length) : 0;
-  const of = new Map(steps.map((step): [GitStep, Array<GitLine | null>] => [step, []]));
-  for (const [n, line] of lines.entries())
-    of.get(from[Math.min(missing + n, from.length - 1)] ?? {})?.push(line);
-  return steps.map((step) => {
+): Judged[] {
+  const of = share(steps, told, verdict);
+  let denials = isDenied ? 1 : 0;
+  return steps.map((step): Judged => {
+    const { lines: all = [], isNamed } = of.get(step) ?? {};
     // Its own good end tells more than words, which can be those of another step.
-    const isGood = verdict === 'pass' && step.end !== 'hidden' && !isAnswer;
-    const all = of.get(step) ?? [];
-    const own = all.filter((line) => line !== null).filter(({ isGuess }) => isGood || !isGuess);
-    if (isGood || own.length) return { step, made: true, lines: own };
+    const isGood =
+      verdict === 'pass' && step.end !== 'hidden' && !isAnswer && step.takes !== 'merge';
+    const isBad = verdict === 'fail' && !step.end;
+    // What the last step prints stands behind all other lines. Of several nobody knows it before that.
+    const own = all.length < 2 || step.many ? all : step.end ? [] : all.slice(-1);
+    const lines = own.filter((line): line is GitLine => {
+      if (!line || line.isIdle) return false;
+      if (isNamed) return true;
+      if (isGood) return !step.quiet && !step.unseen;
+      const isOther = step.subject !== undefined && line.subject !== undefined;
+      return !line.isGuess && !isOther && (!step.after || line.isFar === true);
+    });
+    if (own.some((line) => line?.isIdle)) return { step, made: false, lines: [] };
+    // A step that ended badly itself made nothing, but for the first ones of several.
+    const isMade = isBad && !step.many ? lines.some(({ isPart }) => isPart) : lines.length > 0;
+    if (isGood || isMade) return { step, made: true, lines };
     const isNone =
+      isBad ||
+      step.takes === 'merge' ||
       all.includes(null) ||
       denials-- > 0 ||
-      (verdict === 'fail' && !step.end) ||
       // Git told of another one, and so it would have told of this one.
-      (!step.quiet && lines.some((line) => line && !line.isGuess));
+      (!(step.quiet || step.unseen || isCut || all.length) &&
+        told.some((line) => line && !line.isGuess));
     return { step, made: isNone ? false : undefined, lines: [] };
   });
 }
@@ -82,14 +133,26 @@ export function recordGitWork(
   // The folder of a call is whole here, but the shell of Git for Windows writes the drive C as `/c`.
   const from = a.input.cwd ? resolveFolder(state.cwd, a.input.cwd) : state.cwd;
   const work = a.reading?.git ?? detectGitWork(a.input.command, from || undefined);
-  const { commit: commits = op?.commit && [{}], push: pushes = op?.push && [{}] } = work;
+  // The program of the agent finds what it says in the output, also behind a step that only tried.
+  const said = work.tried ? undefined : op;
+  const { commit: commits = said?.commit && [{}], push: pushes = said?.push && [{}] } = work;
+  // Where the shell could not go, the steps behind took place where it was.
+  const [, nowhere = ''] = /^.*\bcd: (.+)$/m.exec(output) ?? [];
+  const placeOf = ({ folder }: GitStep) => {
+    const name = folder?.split('/').at(-1);
+    return name && nowhere.includes(name) ? undefined : folder;
+  };
 
   /** Keeps those of which nobody knows whether they were made, in the place of what stood there. */
-  const keepUnsure = (what: 'commit' | 'push', all: ReturnType<typeof judge>) => {
-    const unsure = (git.unsure ?? []).filter((one) => one.callId !== callId || one.what !== what);
-    for (const { made } of all)
-      if (made === undefined) putAtItsTime(unsure, { what, at: e.ts, callId });
-    if (git.unsure || unsure.length) git.unsure = unsure;
+  const keepUnsure = (what: 'commit' | 'push', all: readonly Judged[]) => {
+    const isOld = (one: { what: string; callId: string }) =>
+      one.callId === callId && one.what === what;
+    if (git.unsure?.some(isOld)) git.unsure = git.unsure.filter((one) => !isOld(one));
+    for (const { made, step } of all) {
+      if (made !== undefined) continue;
+      git.unsure ??= [];
+      putAtItsTime(git.unsure, { what, at: e.ts, callId, folder: placeOf(step) });
+    }
   };
   if (verdict === 'refused') {
     keepUnsure('commit', []);
@@ -99,28 +162,24 @@ export function recordGitWork(
   // An end with 1 that only means "no" can also be that of a step before the one that was asked.
   const isAnswer =
     e.kind === 'tool.completed' && e.result.kind === 'command' && e.result.exit.answer === 1;
-  const end = { verdict, isAnswer };
-  // Where the shell could not go, the steps behind took place where it was.
-  const [, nowhere = ''] = /^.*\bcd: (.+)$/m.exec(output) ?? [];
-  const placeOf = ({ folder }: GitStep) => {
-    const name = folder?.split('/').at(-1);
-    return name && nowhere.includes(name) ? undefined : folder;
-  };
+  const isCut = e.kind === 'tool.failed' ? e.truncated === true : isCutOff(e);
+  const end = { verdict, isAnswer, isCut };
 
   if (commits && isNew(git.made)) {
     const own = op?.commit;
     const read = commitsIn(output, work.status);
-    // What the program of the agent says of a commit is right, but it says it of one alone.
-    const isRead = read.some((line) => line && !line.isGuess && line.sha === own?.sha);
+    // The program of the agent finds one line of Git, or what looks like it. When that line is there,
+    // it is judged like the others.
+    const isRead = read.some((line) => own && line?.sha && isSameId(line.sha, own.sha));
     const told = own && !isRead ? [{ sha: own.sha, branch: branchNamed(own.branch) }] : read;
     const all = judge(commits, told, end, NOT_COMMITTED.test(output));
     for (const { step, made, lines } of all) {
       if (!made) continue;
-      const kind = (commits.length === 1 && own?.kind) || (step.amend && 'amend');
+      const kind = step.takes ?? (step.amend ? 'amend' : commits.length === 1 && own?.kind);
       for (const [n, { sha = '', branch }] of (lines.length ? lines : [{}]).entries())
         recordCommit(state, log, {
           ...{ sha, at: e.ts, callId, folder: placeOf(step) },
-          ...(kind && n === 0 ? { kind } : {}),
+          ...(kind && (step.takes || n === 0) ? { kind } : {}),
           ...(branch ? { branch } : {}),
         });
     }
@@ -128,7 +187,7 @@ export function recordGitWork(
   }
   if (pushes && isNew(git.pushes)) {
     const read = pushesIn(output);
-    const told = op?.push && !read.some((line) => line) ? [op.push] : read;
+    const told = said?.push && !read.some((line) => line) ? [said.push] : read;
     const all = judge(pushes, told, end, !read.includes(null) && NOT_PUSHED.test(output));
     for (const { step, made, lines } of all) {
       const { branch } = lines.find((line) => line.branch) ?? {};
@@ -138,27 +197,45 @@ export function recordGitWork(
   }
 }
 
+const isSameId = (a: string, b: string) => a.startsWith(b) || b.startsWith(a);
+/** The same one, also when the two lists were read back from the store. */
+const isSame = (a: Commit, b: Commit) =>
+  a.callId === b.callId && a.at === b.at && isSameId(a.sha, b.sha);
+
+const isCutOff = ({ result }: StoredEventOf<'tool.completed'>) =>
+  result.kind === 'command' && result.truncated;
+
+const isAmended = ({ kind = '' }: Commit) => kind.startsWith('amend');
+
+/**
+ * Keeps a commit at its time. An amended one takes the place of the one before it in the same project,
+ * so of all that were made those stand on the page behind which no amended one comes.
+ */
 function recordCommit(state: RunState, log: ChangeLog, commit: Commit): void {
   const { git } = state;
   const { sha } = commit;
   const isOther = ({ folder }: Commit) => isElsewhere(state, folder);
-  const add = (list: Commit[], one: Commit) => {
-    // An amended commit takes the place of the one before it in the same project.
-    if (/^amend/.test(one.kind ?? '')) {
-      const before = isOther(one)
-        ? list.findLastIndex(({ folder }) => folder === one.folder)
-        : list.findLastIndex((other) => !isOther(other));
-      if (before >= 0) list.splice(before, 1);
-    }
-    list.push(one);
-    return list;
-  };
+  const isBeside = (one: Commit) =>
+    isOther(commit) ? one.folder === commit.folder : !isOther(one);
   git.made ??= [...git.commits];
-  putAtItsTime(git.made, commit);
-  // One that came late can be the one that another amended since.
-  if (git.made.at(-1) === commit) add(git.commits, commit);
-  else git.commits = git.made.reduce(add, []);
-  if (sha && git.commits.findLast((one) => !isOther(one)) === commit) git.head = sha;
+  const { made, commits } = git;
+  const at = putAtItsTime(made, commit);
+  const next = (way: 1 | -1): Commit | undefined => {
+    for (let n = at + way; made[n]; n += way) if (isBeside(made[n] as Commit)) return made[n];
+    return undefined;
+  };
+  const later = at < made.length - 1 && made.some(isAmended) ? next(1) : undefined;
+  if (later && isAmended(later)) {
+    // One that came late is the one that was amended, and not the one before it.
+    const before = isAmended(commit) ? undefined : next(-1);
+    if (before) putAtItsTime(commits, before);
+  } else {
+    const before = isAmended(commit) ? next(-1) : undefined;
+    const gone = before ? commits.findLastIndex((one) => isSame(one, before)) : -1;
+    if (gone >= 0) commits.splice(gone, 1);
+    putAtItsTime(commits, commit);
+  }
+  if (sha && commits.findLast((one) => !isOther(one)) === commit) git.head = sha;
   log.add('what', sha ? `Committed ${shortSha(sha)}` : 'Committed', sha ? 'observed' : 'inferred', {
     sha: sha || undefined,
   });
