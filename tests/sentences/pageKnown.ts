@@ -49,6 +49,12 @@ const stuck = () => [edit('cart'), stash(), edit('cart'), pop];
 /** One file is put aside alone while a check runs. */
 const without = (end: 'pass' | 'fail') => [stash('pay'), run('test', end), pop];
 
+/** Two checks in brackets with a folder each, and one of them again without a result. */
+const bracketsAndOne = session(
+  run('testB', 'hiddenPass', { and: [{ run: 'testA', end: 'hiddenPass' }] }),
+  run('testB', 'stopped'),
+);
+
 export const KNOWN = {
   /**
    * The new judge of checks: a bracket is a shell of its own, and each run of a command stands on its
@@ -97,6 +103,9 @@ export const KNOWN = {
       edit('test'),
       run('test', 'fail'),
     ),
+    // The second counts as one of packages/b/packages/a, so the next one in packages/b answers for it.
+    'names a run of another check': bracketsAndOne,
+    'counts other runs than there were': bracketsAndOne,
     'counts other runs than the command had': session(
       run('test', 'fail', { and: [{ run: 'testA', end: 'pass' }] }),
     ),
