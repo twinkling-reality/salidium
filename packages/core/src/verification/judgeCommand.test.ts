@@ -2146,6 +2146,21 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ],
   ],
   [
+    'B4: a sed that only takes the colours out of the lines leaves every line there',
+    [
+      "npx vitest run 2>&1 | sed -E 's/\\x1b\\[[0-9;]*m//g' | tail -20",
+      0,
+      { output: vitest(3) },
+      'vitest run: pass (exit-hidden) 3/0',
+    ],
+    [
+      "npx vitest run 2>&1 | sed -E 's/failed/passed/g' | tail -20",
+      0,
+      { output: vitest(3) },
+      'vitest run: unknown (part-hidden) 3/0',
+    ],
+  ],
+  [
     'no end was seen',
     ['npx vitest run', undefined, { running: true }, 'vitest run: unknown (still-running)'],
     ['npx vitest run', undefined, { background: true }, 'vitest run: unknown (background)'],

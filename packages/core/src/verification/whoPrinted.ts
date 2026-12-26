@@ -368,9 +368,13 @@ export const SAYS_ONCE =
 /** They say it on the stream for complaints, so `> /dev/null` does not hide it. */
 export const SAYS_BESIDE = /^(?:jest|unittest)$/;
 
+/** `sed -E 's/\x1b\[[0-9;]*m//g'`: it takes the colours out of each line and leaves the words. */
+const TAKES_COLOURS = /^(?:-[Erul]+|s([/|,#])(?:\\x1[bB]|\\033|\\o33|\\e)\\?\[[^/|,#]*\1\1g)$/;
+
 /** Whether a program lets every line through as it is, though perhaps in another order. */
 export const letsAllThrough = ({ program, words }: Pick<Filter, 'program' | 'words'>): boolean =>
   /^(?:tee|sort|less|more)$/.test(program) ||
+  (program === 'sed' && words.every((word) => TAKES_COLOURS.test(word))) ||
   // With an option they number the lines, or leave some out.
   (/^(?:cat|uniq)$/.test(program) && !words.some((word) => /^-./.test(word)));
 
