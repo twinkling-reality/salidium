@@ -45,8 +45,8 @@ export interface CommandWrite {
   edits?: true;
   /** That the step passed does not show that the file is there. */
   unproven?: true;
-  /** Set where the state tells it: also when it went, nobody knows where it is now. */
-  elsewhere?: true;
+  /** Set where the state tells it: that the step passed does not prove what became of the file. */
+  doubtful?: true;
   /** Set there too: it did not happen. */
   failed?: true;
 }
@@ -1350,11 +1350,10 @@ class Reading {
   }
 
   /** Files whose names nobody knows go from one folder to another. */
-  #brings(from: string, to: string, moves: boolean): void {
-    const [folder, place] = [
-      this.#folder(from.replace(/\/?[^/]*\*.*$/, '') || '.'),
-      this.#folder(to),
-    ];
+  #brings(from: string | undefined, to: string, moves: boolean): void {
+    const folder =
+      from === undefined ? null : this.#folder(from.replace(/\/?[^/]*\*.*$/, '') || '.');
+    const place = this.#folder(to);
     this.#makes(
       { by: 'copy', ...(folder ? { from: folder } : {}), ...(moves ? { moves } : {}) },
       place === null ? [] : [place],
@@ -1409,8 +1408,10 @@ class Reading {
           const isMany = from?.includes('*') || to.includes('*');
           const name = from?.replace(/\/+$/, '').replace(/^.*\//, '') ?? '';
           const path = folder ? `${to.replace(/\/+$/, '')}/${name}` : to;
-          if (from !== undefined && !to.includes('*') && (isMany || !looksLikeFile(from)))
-            this.#brings(from, isMany || /^\.*$/.test(name) ? to : path, move);
+          // On a Mac `cp -R a/ b` copies what is in the folder, and elsewhere the folder.
+          const isOpened = !move && from?.endsWith('/') === true;
+          if (!to.includes('*') && (from === undefined ? folder : isMany || !looksLikeFile(from)))
+            this.#brings(from, isMany || isOpened || /^\.*$/.test(name) ? to : path, move);
           if (isMany || (from === undefined ? folder : whole && !looksLikeFile(from))) {
             this.#lost(program, false, 'nothing');
             continue;
@@ -1475,7 +1476,7 @@ class Reading {
           this.#leaves('stages', names);
         return;
       case 'commit': {
-        if (this.#maybe || has(/^--dry-run$/)) return;
+        if (this.#maybe) return;
         const valued =
           '-m --message -F --file -C -c -t --template --author --date --fixup --squash';
         const files = withoutValues(rest, valued);
@@ -1510,12 +1511,9 @@ class Reading {
           if (has(/^(?:-f|--force)$/)) this.#lost(what, false, 'last');
           return;
         }
-        const files = names.filter((arg) => looksLikeFile(plain(arg.text)));
-        const isPath = files.includes(names[0] as Word) || /^\.{1,2}(?:\/|$)|\/$/.test(first);
-        const by = isPath ? 'staged' : outOf(first, 'staged');
-        if (files.length > 0) this.#restores(files, what, by);
-        else if (isPath) this.#restores(names, what, by);
-        else if (second !== undefined) this.#restores(names.slice(1), what, by);
+        const isPath = looksLikeFile(plain(first)) || /^\.{1,2}(?:\/|$)|\/$/.test(first);
+        if (isPath) this.#restores(names, what, 'staged');
+        else if (second !== undefined) this.#restores(names.slice(1), what, outOf(first, 'staged'));
         else {
           this.#lost(what, false, 'other');
           if (has(/^(?:-f|--force)$/)) this.#makes({ by: 'last' });
