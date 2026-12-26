@@ -950,8 +950,10 @@ const BY_A_MANAGER =
 /** Lines at the end of an output that are looked at, because tests may print such words too. */
 const LAST_LINES = 15;
 
-/** npm looked for the project and found none. */
-const NO_PACKAGE = /^(npm) (?:ERR!|error) enoent Could not read package\.json/m;
+/** npm reads this file before it begins a script. So it began none, unless one is announced. */
+const NO_PACKAGE = /^npm (?:ERR!|error) (?:enoent |Error: )?Could not read package\.json/i;
+const BY_NPM = /^(?:npm (?:ERR!|error)|$)/i;
+const SCRIPT_BEGAN = /^> \S/m;
 /**
  * How others say that they did not begin: there is no project, no configuration of the name that they
  * were given, or TypeScript was given files beside its configuration.
@@ -980,8 +982,10 @@ export function absentProgram(
   };
   const script = NO_SCRIPT.exec(lines.join('\n'));
   if (script) return nameIn(script);
-  const [, manager] = NO_PACKAGE.exec(lines.join('\n')) ?? [];
-  if (manager) return { name: manager };
+  const noPackage = lines.findIndex((line) => NO_PACKAGE.test(line));
+  // A test can print such words of another npm. What stopped the command stands at its end.
+  if (noPackage >= 0 && lines.slice(noPackage).every((line) => BY_NPM.test(line)))
+    return SCRIPT_BEGAN.test(rawOutput) ? {} : { name: 'npm' };
   if (code === 127 || code === 126) return nameIn(NO_PROGRAM.exec(lines.join('\n')));
   const last = lines.findLast((line) => !BY_A_MANAGER.test(line)) ?? '';
   return BY_A_SHELL.test(last) && NO_PROGRAM.test(last) ? nameIn(NO_PROGRAM.exec(last)) : undefined;

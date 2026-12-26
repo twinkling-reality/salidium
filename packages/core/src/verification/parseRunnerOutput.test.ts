@@ -397,7 +397,18 @@ it('knows when a package manager says that a script of it failed', () => {
 it('names npm as what is missing where there is no project', () => {
   const none = 'npm error code ENOENT\nnpm error enoent Could not read package.json: Error: ENOENT';
   expect(absentProgram(none, 254)).toEqual({ name: 'npm' });
+  // In the words of older ones, and with what it says after it.
+  const old = 'npm ERR! code ENOENT\nnpm ERR! enoent Could not read package.json: Error: ENOENT\n';
+  expect(
+    absentProgram(`${old}npm ERR! enoent\n\nnpm ERR! A complete log of this run\n`, 254),
+  ).toEqual({ name: 'npm' });
+  expect(absentProgram('npm error Error: Could not read package.json: EJSONPARSE', 1)).toEqual({
+    name: 'npm',
+  });
   expect(absentProgram('npm error code ELIFECYCLE', 1)).toBeUndefined();
+  // A test of a tool can print the same words, and the script that began calls another npm.
+  expect(absentProgram(`${none}\nnot ok 1 - installs\n# fail 1\n`, 1)).toBeUndefined();
+  expect(absentProgram(`> shop@1.0.0 test\n> npm --prefix web test\n\n${none}`, 254)).toEqual({});
 });
 
 describe('a run that had nothing to check', () => {
