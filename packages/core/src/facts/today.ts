@@ -1036,8 +1036,10 @@ export function workOf(state: RunState, told: Told & Paused): Work {
   const counted = (file: FileState) => {
     const list = history.changes.get(pathIn(state, file.path)) ?? [];
     const recorded = asRecorded(state, file, list, fates.takers(file));
-    // A command that names it too may have changed more of its lines.
-    const isMore = naming.has(pathIn(state, file.path)) && !fates.back.has(file.path);
+    // A command that names it too may have changed more of its lines, but not the one that may have
+    // put it back.
+    const by = fates.back.get(file.path)?.step;
+    const isMore = naming.get(pathIn(state, file.path))?.some((callId) => callId !== by);
     return isMore ? { ...recorded, linesUnknown: true as const } : recorded;
   };
   const passing = all.filter((file) => {

@@ -291,7 +291,7 @@ function changedIn(state: RunState, request: Request, work: Work): FileSum {
       its.length === takers.length &&
       byWords.every(isOwn) &&
       file.turnIds.every((id) => own.has(id));
-    const isMore = byWords.some(isOwn) && !back;
+    const isMore = byWords.some((callId) => isOwn(callId) && callId !== back?.step);
     const counted = isWhole
       ? file
       : { ...addUp(mine, its, made), ...(isMore ? { linesUnknown: true as const } : {}) };

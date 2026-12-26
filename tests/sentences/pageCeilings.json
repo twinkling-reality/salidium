@@ -19,7 +19,7 @@
   "counts a file for a request that left it as it was | files": 24,
   "counts a file that is as before | files": 32,
   "counts a file that is as in the commit | behind": 2,
-  "counts lines of a change that is not there | lines": 26,
+  "counts lines of a change that is not there | lines": 25,
   "counts other runs than the command had | brief": 1,
   "counts other runs than the command had | fact": 1,
   "counts other runs than the command had | notes": 1,

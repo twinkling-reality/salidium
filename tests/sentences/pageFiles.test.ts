@@ -182,6 +182,13 @@ describe('the number of changed files and lines', () => {
     ]);
   });
 
+  it('is the least also where Git may have put back what a command changed after that', () => {
+    const own = '1 file, possibly put back at least +1 −1 lines in 1 change';
+    expect(counted(session(edit('pay'), sed('pay'), stash()))).toEqual([
+      ...[own, own.replace(' at', ', possibly more at')],
+    ]);
+  });
+
   it('has what was deleted once, also when it came back and was deleted again', () => {
     const again = session(remove('pay'), stash('pay'), remove('pay'));
     const own = '1 file, deleted at least −4 lines in 2 changes';
