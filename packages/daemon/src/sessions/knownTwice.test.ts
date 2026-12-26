@@ -588,39 +588,64 @@ describe('a code cell of an older Codex that puts its command together', () => {
   });
 });
 
-describe('a check that a helper repairs after a start', () => {
-  const check = `npm test -- ${KEY}`;
-  const ends = { ends: 'It passes.' };
-
-  it.each([
-    ['its hooks and its record', check],
-    ['its record alone', check],
+describe('a check that an agent and its helper run, with a start between them', () => {
+  const forms = [
+    ['its hooks and its record', `npm test -- ${KEY}`],
+    ['its record alone', `npm test -- ${KEY}`],
+    ['its record alone', `npx vitest run --token ${KEY}`],
     ['its record alone', `SHOP_PASSWORD=${KEY} npm test`],
-  ])('does not stay failed beside its own pass, told by %s: %s', async (told, runs) => {
+    // Such a name is hidden only where it is given to a setting.
+    ['its record alone', 'SHOP_PASSWORD=quiet-heron-7 npm test'],
+    ['its record alone', 'DATABASE_URL=postgres://shop:quiet-heron-7@localhost/shop npm test'],
+  ] as const;
+  // Another secret comes first, so that a count that begins anew gives another number.
+  const reads = { runs: 'cat .env', prints: `ADMIN_PASSWORD=${OTHER}\nSHOP_PASSWORD=${KEY}` };
+  const failed = { prints: 'Tests  1 failed (1)', code: 1 };
+  const passed = { prints: 'Tests  1 passed (1)' };
+  const asks = `Make ${OTHER} pass`;
+
+  /** How the check ended for the page, with a start between two parts of the session. */
+  const ran = async (told: string, tell: (story: Story) => [before: Piece[], after: Piece[]]) => {
     const story = recorder.story('claude-code');
-    const isAlone = told === 'its record alone';
-    const give = async (pieces: Piece[]) => {
-      for (const piece of isAlone ? only('record', pieces) : pieces) {
+    await recorder.start();
+    for (const [i, part] of tell(story).entries()) {
+      if (i > 0) await recorder.restart();
+      for (const piece of told === 'its record alone' ? only('record', part) : part) {
         recorder.give(story, [piece]);
         await recorder.read();
       }
-    };
-    await recorder.start();
-    // Another secret comes first, so that a count that begins anew gives another number.
-    const reads = { runs: 'cat .env', prints: `ADMIN_PASSWORD=${OTHER}\nSHOP_PASSWORD=${KEY}` };
-    const failed = { runs, prints: 'Tests  1 failed (1)', code: 1 };
-    await give(story.tell({ asks: `Make ${OTHER} pass` }, reads, failed));
-    const prints = 'Tests  1 passed (1)';
-    const helped = story.tell({ helper: 'Repair it and test it', does: runs, prints }, ends);
-    // Its file is begun, and it did nothing yet.
-    const begun = helped.findIndex(({ file }) => file) + 1;
-    await give(helped.slice(0, begun));
-    await recorder.restart();
-    await give(helped.slice(begun));
+    }
     const { facts } = await recorder.page(story);
-    expect(facts.runs.map(({ end }) => end)).toEqual(['passed']);
     expect(JSON.stringify(facts)).not.toContain(KEY);
-  });
+    return facts.runs.map(({ end }) => end);
+  };
+
+  it.each(forms)(
+    'is not failed beside the pass of the helper, told by %s: %s',
+    async (told, runs) => {
+      const ends = await ran(told, (story) => {
+        const failing = story.tell({ asks }, reads, { runs, ...failed });
+        const helper = { helper: 'Repair it and test it', does: runs, ...passed };
+        const helped = story.tell(helper, { ends: 'It passes.' });
+        // Its file is begun, and it did nothing yet.
+        const begun = helped.findIndex(({ file }) => file) + 1;
+        return [[...failing, ...helped.slice(0, begun)], helped.slice(begun)];
+      });
+      expect(ends).toEqual(['passed']);
+    },
+  );
+
+  it.each(forms)(
+    'is not passed beside the failure of the agent, told by %s: %s',
+    async (told, runs) => {
+      const helper = { helper: 'Test it', does: runs, ...passed };
+      const ends = await ran(told, (story) => [
+        story.tell({ asks }, reads, helper),
+        story.tell({ runs, ...failed }, { ends: 'It fails.' }),
+      ]);
+      expect(ends).toEqual(['failed']);
+    },
+  );
 });
 
 describe('the placeholder of a value', () => {
