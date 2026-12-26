@@ -124,6 +124,23 @@ describe('what the events tell beyond the state', () => {
     expect(told.ends?.get('p1')?.map(({ text }) => text.length)).toEqual([long.length]);
   });
 
+  it('has it at the time of its last piece, whatever the hook says a little later', () => {
+    const b = new EventBuilder();
+    const [asked, first, last, hook] = [
+      b.turnStarted('Do it'),
+      ...['One.', 'One.\n\nTwo.', 'One.\n\nTwo.'].map((text) => b.turnEnded(text)),
+    ];
+    if (!asked || !first || !last || !hook) throw new Error('missing');
+    for (const ends of [
+      [first, last, hook],
+      [first, hook, last],
+      [hook, first, last],
+    ])
+      expect(toldIn([asked, ...ends]).ends?.get('p1')).toMatchObject([
+        { text: 'One.\n\nTwo.', at: last.ts },
+      ]);
+  });
+
   it('takes an answer that was cut at its limit and its last part for one', () => {
     const b = new EventBuilder();
     const start = [b.turnStarted('Do it'), b.message('Cut in the mid'), b.message('dle. Done.')];

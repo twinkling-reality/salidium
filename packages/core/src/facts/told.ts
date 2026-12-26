@@ -295,8 +295,10 @@ export function toldIn(events: Iterable<StoredEvent>, told: Told = { ends: undef
     const words = { ...wordsOf(text, parts?.[0] ?? id), ...(parts ? { parts: parts.length } : {}) };
     const ends = told.ends.get(turn) ?? [];
     const [before, ...others] = ends.filter((one) => isSameAccount(one, words));
+    // One in pieces is over with the last of them. A hook tells the same a little later.
     if (!before) ends.push({ ...said, ...words });
-    else if (tellsMore(words, before)) Object.assign(before, words);
+    else if (tellsMore(words, before) || (said.at < before.at && !tellsMore(before, words)))
+      Object.assign(before, said, words);
     // Of an answer that was cut and went on, a piece from the middle is neither the beginning nor the
     // end of what a hook told. Only the whole of it shows that both are one.
     const parted = new Set(others.filter((one) => tellsMore(words, one)));

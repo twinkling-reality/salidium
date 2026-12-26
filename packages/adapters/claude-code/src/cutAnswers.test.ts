@@ -28,6 +28,16 @@ describe('an answer that was cut at its limit and went on', () => {
     expect(answers(lines)).toEqual(['One.\n\nCut in the middle, and again.\n\nTwo.']);
   });
 
+  it('is over with the last piece when it is one message in several', () => {
+    const b = syntheticLines();
+    const pieces = [b.said('One.', 'end_turn', 'a'), b.said('Two.', 'end_turn', 'a')];
+    const { page, row } = imported([b.asked('Why?'), ...pieces]);
+    expect(page.turns.map(({ answer, end }) => [answer?.text, end])).toEqual([
+      ['One.\n\nTwo.', undefined],
+    ]);
+    expect(row.state).toBe('answered');
+  });
+
   it('has nothing of what was said before a step, or for another request', () => {
     const b = syntheticLines();
     const lines = [
