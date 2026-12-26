@@ -159,13 +159,24 @@ describe('parseRunnerOutput', () => {
     expect(parseRunnerOutput('npm-script', 'nothing recognizable')).toBeUndefined();
   });
 
-  it('attributes an ambiguous summary line to the method being run', () => {
-    // Both tsc and biome end with "Found N errors"; `pnpm lint` must not be reported as tsc.
+  it('tells the sums of tsc, of Biome and of mypy apart by what stands behind them', () => {
     const biome = 'Checked 105 files in 68ms. No fixes applied.\nFound 2 errors.';
-    expect(parseRunnerOutput('npm-script', biome, 'lint')?.runner).toBe('biome');
-    expect(parseRunnerOutput('npm-script', biome, 'typecheck')?.runner).toBe('tsc');
-    // With no method the historical alias order still applies and must not throw.
-    expect(parseRunnerOutput('npm-script', biome)?.runner).toBeTruthy();
+    const tsc = [
+      'Found 2 errors in the same file, starting at: src/a.ts:3',
+      'Found 1 error in src/a.ts:1',
+      'Found 3 errors in 2 files.',
+      'Found 0 errors. Watching for file changes.',
+    ];
+    for (const method of ['lint', 'typecheck', undefined]) {
+      expect(parseRunnerOutput('npm-script', biome, method)?.runner).toBe('biome');
+      for (const line of tsc)
+        expect(parseRunnerOutput('npm-script', line, method)?.runner, line).toBe('tsc');
+    }
+    expect(parseRunnerOutput('tsc', biome)).toBeUndefined();
+    expect(parseRunnerOutput('tsc', 'Found 1 error in 1 file (checked 3 source files)')).toBe(
+      undefined,
+    );
+    for (const line of tsc) expect(parseRunnerOutput('biome', line)).toBeUndefined();
   });
 });
 

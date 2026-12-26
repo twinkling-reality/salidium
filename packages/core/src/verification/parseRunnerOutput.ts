@@ -106,6 +106,10 @@ const EXITS = /exiting with code [1-9]/;
 /** `==== 1 failed, 2 passed in 0.31s ====`, and with -q the same without the signs around it. */
 const PYTEST_END =
   /^(?:=+\s+(.+?)\s+in\s+[\d.]+s(?:\s+\([^)]*\))?\s+=+|(\d+ [a-z]+(?: passed)?(?:, \d+ [a-z]+(?: passed)?)*) in [\d.]+s(?: \([^)]*\))?)\s*$/m;
+/** `Found 2 errors in 1 file.`, and of one that watches `Found 0 errors. Watching for file changes.` */
+const TSC_END = /\bFound (\d+) errors?(?= in (?!\d+ files? \(checked )|\. Watching )/m;
+/** The same words end the line of Biome, as they do that of Ruff. */
+const BIOME_END = /\bFound (\d+) errors?\.\s*$/m;
 const UNITTEST_END = /^Ran (\d+) tests? in [\d.]+s\s*^(OK|FAILED|NO TESTS RAN)(?: \(([^)\n]*)\))?/m;
 
 const parsers: Record<string, Parser> = {
@@ -557,7 +561,7 @@ const parsers: Record<string, Parser> = {
       : undefined;
   },
   tsc: (t) => {
-    const found = lastMatch(/Found (\d+) errors?/, t);
+    const found = lastMatch(TSC_END, t);
     if (found)
       return {
         runner: 'tsc',
@@ -588,7 +592,7 @@ const parsers: Record<string, Parser> = {
     return undefined;
   },
   biome: (t) => {
-    const m = lastMatch(/Found (\d+) errors?/, t);
+    const m = lastMatch(BIOME_END, t);
     if (m)
       return {
         runner: 'biome',
@@ -735,8 +739,8 @@ const SUMMARY_END: Readonly<Record<string, RegExp>> = {
     /^(?:ℹ|#) fail \d+[ \t]*$(?:\r?\n(?:ℹ|#) (?:cancelled|skipped|todo|duration_ms) .*$)*/gm,
   mocha: /^\s*\d+ passing(?: \(.*\))?[ \t]*$(?:\n\s*\d+ (?:pending|failing)[ \t]*$)*/gm,
   mypy: /^(?:Found \d+ errors? in \d+ files?\b|Success: no issues found in \d+ source files?).*$/gm,
-  tsc: /Found \d+ errors?/g,
-  biome: /Found \d+ errors?/g,
+  tsc: new RegExp(TSC_END.source, 'gm'),
+  biome: new RegExp(BIOME_END.source, 'gm'),
   eslint: /✖ \d+ problems? \(\d+ errors?, \d+ warnings?\)/g,
 };
 
