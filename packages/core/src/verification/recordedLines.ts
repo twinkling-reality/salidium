@@ -197,7 +197,8 @@ export function readSigns(
     const byCheck = Map.groupBy(steps, ({ check = -1 }) => check);
     for (const [index, { line }] of said) {
       const [step, another] = byCheck.get(index) ?? [];
-      if (line === undefined || !step || another || plan.checks[index]?.again) continue;
+      const { again, elsewhere } = plan.checks[index] ?? {};
+      if (line === undefined || !step || another || again || elsewhere) continue;
       if (signs.prints.has(step)) continue;
       signs.prints.set(step, NONE);
       printed.set(line, [{ steps: [step] }]);

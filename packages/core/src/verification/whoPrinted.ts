@@ -49,7 +49,7 @@ export interface Left {
 const SILENT = new Set(
   `cd pushd popd pwd export unset local declare typeset readonly shift umask set alias let trap
   true false : test [ [[ read wait jobs kill pkill pgrep type which command sleep
-  break continue exit return
+  break continue exit return exec
   mkdir rmdir touch cp mv rm ln chmod chown mktemp tar unzip open
   ls wc date basename dirname realpath readlink stat file du df ps lsof uname whoami id seq cmp
   uptime shasum sha1sum sha256sum md5 md5sum cksum xxd od hexdump`.split(/\s+/),

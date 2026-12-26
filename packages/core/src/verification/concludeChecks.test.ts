@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noTemplateCurlyInString: variables of the shell are the subject.
 import { describe, expect, it } from 'vitest';
 import { complaintsIn } from './complaints.ts';
 import { concludeChecks, type Ending, type Open } from './concludeChecks.ts';
@@ -5,7 +6,7 @@ import { planCommand } from './planCommand.ts';
 import type { Said } from './recordedLines.ts';
 
 /*
- * Commands that really ran, on 25 December 2026, in zsh 5.9 as Claude Code starts it and in bash 3.2
+ * Commands that really ran, on 25 and 26 December 2026, in zsh 5.9 as Claude Code starts it and in bash 3.2
  * as Codex does, once for each way in which their checks can end. The checks were the stand-ins of
  * testing/shell, which write down how they ended. `new Machine().explore(command, 'claude in zsh')`
  * of testing/shell/shellRuns.ts records another one.
@@ -276,11 +277,94 @@ const IN_BOTH: readonly Command[] = [
       'passed or failed, failed',
     ],
   ],
+  [
+    'npx tsc --noEmit; code=$?; [ $code -eq 0 ] && echo YES || echo NO',
+    [0, 'YES', 'passed'],
+    [0, 'NO', 'failed'],
+  ],
+  [
+    'npx tsc --noEmit; code=$?; git status --short; if [ $code -ne 0 ]; then exit 3; fi',
+    [0, '', 'passed'],
+    [3, '', 'failed'],
+  ],
+  // What `cp` says shows that it ran.
+  [
+    'npx tsc --noEmit; npx eslint . && cp nowhere/x src',
+    [1, 'cp: nowhere/x: No such file or directory', 'passed or failed, passed'],
+    [1, '', 'passed or failed, failed'],
+  ],
+  [
+    'npx tsc --noEmit || cp nowhere/x src',
+    [0, '', 'passed or failed', 'passed'],
+    [1, 'cp: nowhere/x: No such file or directory', 'failed'],
+  ],
+  [
+    'if npx tsc --noEmit; then cp nowhere/x src; else npx eslint .; fi',
+    [1, 'cp: nowhere/x: No such file or directory', 'passed, left out'],
+    [0, '', 'passed or failed, passed or left out', 'failed, passed'],
+    [1, '', 'failed, failed'],
+  ],
+  [
+    'if npx tsc --noEmit; then true; else cp nowhere/x src; fi',
+    [0, '', 'passed or failed', 'passed'],
+    [1, 'cp: nowhere/x: No such file or directory', 'failed'],
+  ],
+  // In a shell that the command starts itself `set -e` holds.
+  [
+    "bash -c 'set -e; npx tsc --noEmit; npx eslint .'",
+    [0, '', 'passed, passed'],
+    [1, '', 'passed or failed, failed or left out'],
+  ],
+  [
+    "bash -c 'npx tsc --noEmit | tail -5; exit ${PIPESTATUS[0]}'",
+    [0, '', 'passed'],
+    [1, '', 'failed'],
+  ],
+  ['exec npx tsc --noEmit; npx eslint .', [0, '', 'passed, left out'], [1, '', 'failed, left out']],
+  // `head` read one line and went, and that ended `cat` without a word.
+  [
+    'seq 100000 > big.txt; set -o pipefail; cat big.txt | head -1 && npx eslint .',
+    [141, '1', 'failed or left out', 'left out'],
+  ],
+  [
+    'for f in a b; do npx tsc --noEmit; r=$?; if [ $f = b ]; then exit $r; fi; done',
+    [0, '', 'passed or failed'],
+    [1, '', 'passed or failed'],
+  ],
+  [
+    'for i in 1 2; do npx tsc --noEmit && break; echo "again $i"; done',
+    [0, '', 'passed'],
+    [0, 'again 1', 'passed or failed', 'passed'],
+    [0, 'again 1\nagain 2', 'passed or failed', 'failed'],
+  ],
 ];
 
 const IN_ZSH: readonly Command[] = [
+  // Zsh keeps this name for itself.
   [
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: a variable of the shell is the subject.
+    'npx tsc --noEmit; status=$?; npx eslint .',
+    [1, '(eval):1: read-only variable: status', 'passed or failed, left out'],
+  ],
+  [
+    'lint() { npx tsc --noEmit; status=$?; npx eslint .; }; lint; echo END',
+    [1, 'lint: read-only variable: status', 'passed or failed, left out'],
+  ],
+  // It has no `PIPESTATUS`.
+  ['npx tsc --noEmit | tail -5; exit ${PIPESTATUS[0]}', [0, '', 'passed or failed']],
+  [
+    'npx tsc --noEmit | tail -5; [ ${PIPESTATUS[0]} -eq 0 ] && echo YES || echo NO',
+    [0, '(eval):[:1: unknown condition: -eq\nNO', 'passed or failed'],
+  ],
+  [
+    'npx tsc --noEmit | tail -5; exit $pipestatus[1]',
+    [0, '', 'passed or failed', 'passed'],
+    [1, '', 'failed'],
+  ],
+  [
+    'builtin cd nowhere && npx tsc --noEmit',
+    [1, '(eval):cd:1: no such file or directory: nowhere', 'left out'],
+  ],
+  [
     'npx tsc --noEmit | tail -5; echo "exit ${pipestatus[1]}"',
     [0, 'exit 0', 'passed'],
     [0, 'exit 1', 'failed'],
@@ -305,12 +389,17 @@ const IN_ZSH: readonly Command[] = [
 ];
 
 const IN_BASH: readonly Command[] = [
+  // Without the name of the shell nobody knows that it was bash.
   [
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: a variable of the shell is the subject.
-    'npx tsc --noEmit | tail -5; echo "${PIPESTATUS[0]}"',
-    [0, '0', 'passed'],
-    [0, '1', 'failed'],
+    'npx tsc --noEmit | tail -5; exit ${PIPESTATUS[0]}',
+    [0, '', 'passed or failed', 'passed'],
+    [1, '', 'failed'],
   ],
+  [
+    'npx tsc --noEmit | tail -5; exit $pipestatus[1]',
+    [255, '/bin/bash: line 0: exit: [1]: numeric argument required', 'passed or failed'],
+  ],
+  ['npx tsc --noEmit | tail -5; echo "${PIPESTATUS[0]}"', [0, '0', 'passed'], [0, '1', 'failed']],
   ['set -e\nnpx tsc --noEmit\necho DONE', [0, 'DONE', 'passed'], [1, '', 'failed']],
   [
     'set -e; npx tsc --noEmit; npx eslint .',

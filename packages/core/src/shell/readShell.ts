@@ -23,7 +23,10 @@ export const SET = mark(1);
 export const OPEN = mark(2);
 export const COMMA = mark(3);
 export const CLOSE = mark(4);
-/** A variable is VAR, its name and END. The status of one part of a pipe is called `pipestatus 1`. */
+/**
+ * A variable is VAR, its name and END. The status of the first part of a pipe is called `pipestatus 1`
+ * where it is written as zsh knows it, and `PIPESTATUS 1` as bash does. In the other shell it is empty.
+ */
 export const VAR = mark(5);
 export const END = mark(6);
 /** A value that the command does not tell: `$(date)`, `${name:-x}`, a sum. */
@@ -58,6 +61,14 @@ export interface Word {
   place: number;
 }
 
+/** A file into which a step prints. */
+export interface Output extends Word {
+  /** It keeps what stood in it: `>>`. */
+  adds?: true;
+  /** Only the complaints go there: `2>`. */
+  isForErrors?: true;
+}
+
 /** What stands between a step and the next one. */
 export type Joint = '&&' | '||' | ';' | '&' | '';
 
@@ -86,15 +97,17 @@ export interface Node {
   /** The words of a step, those behind `for`, the word and the patterns of `case`, a name. */
   words: Word[];
   /** Files into which it prints. */
-  outputs: Word[];
+  outputs: Output[];
   /** The file that it reads as its input. */
   input?: Word;
   /** What it prints goes there and not on. */
   noWords?: true;
   /** What it complains of goes there and not on. */
   noErrors?: true;
-  /** What it complains of goes where its words go. */
+  /** What it complains of goes where its words go: `2>&1`. */
   joined?: true;
+  /** Its words go where it complains: `>&2`. */
+  beside?: true;
   /**
    * Its here-documents, and what stands behind `<<<`. `isFilled`: the shell writes the values of
    * variables into it before the step reads it.
@@ -139,7 +152,7 @@ const DOUBLE = /[^"\\$`]+/y;
 const QUOTED = /"(?:[^"\\]|\\[\s\S])*"|'[^']*'/g;
 const VARIABLE = /\$(?:([A-Za-z_]\w*|[0-9@*#?!$-])|\{([A-Za-z_]\w*|\?)\})/y;
 /** The status of one part of a pipe. Zsh counts them from 1 and bash from 0. */
-const PIPESTATUS = /\$(?:pipestatus\[(\d)\]|\{pipestatus\[(\d)\]\}|\{PIPESTATUS\[(\d)\]\})/y;
+const PIPESTATUS = /\$(?:(pipestatus)\[(\d)\]|\{(pipestatus|PIPESTATUS)\[(\d)\]\})/y;
 
 /** `place`: where the text begins, for one that stands inside of another. */
 export const readShell = (text: string, place = 0): Reading => new Reader(text, place, 0).read();
@@ -469,7 +482,7 @@ class Reader {
         isText: /["'\\]/.test(raw),
         node,
       });
-    else if (sign.startsWith('>')) goesTo(node, word, stream, sign === '>&');
+    else if (sign.startsWith('>')) goesTo(node, word, stream, sign);
   }
 
   /** One word, with everything that the shell puts in it. */
@@ -562,11 +575,11 @@ class Reader {
 
   /** The name of a variable, or of the status of one part of a pipe. */
   private name(): string {
-    const [status, zsh, zshInBraces, bash] = this.match(PIPESTATUS) ?? [];
+    const [status, zsh, first, own = zsh, digit = first] = this.match(PIPESTATUS) ?? [];
     const [variable, bare, inBraces = ''] = this.match(VARIABLE) ?? [];
     this.at += (status ?? variable ?? '').length;
     if (status === undefined) return bare ?? inBraces;
-    return `pipestatus ${bash === undefined ? (zsh ?? zshInBraces) : Number(bash) + 1}`;
+    return `${own} ${Number(digit) + (own === 'PIPESTATUS' ? 1 : 0)}`;
   }
 
   private backquoted(): string {
@@ -605,20 +618,32 @@ function together(items: Script['items']): Script['items'][number] {
   return { node, joint: '&' };
 }
 
-/** Notes where the words of a step and its complaints go. */
-function goesTo(node: Node, target: Word, stream: string | undefined, isShared: boolean): void {
-  if (isShared && /^[\d-]$/.test(target.text)) {
+/** Notes where the words of a step and its complaints go. `sign`: `>`, `>>`, `>|` or `>&`. */
+function goesTo(node: Node, target: Word, stream: string | undefined, sign: string): void {
+  const { text } = target;
+  const isShared = sign === '>&';
+  const isErrors = stream === '2';
+  const isWords = stream === undefined || stream === '1';
+  if (isShared && /^\d$/.test(text)) {
+    if (isWords && text === '2') node.beside = true;
     // `2>&1`: the complaints go where the words go now.
-    if (stream !== '2' || target.text !== '1') return;
+    if (!isErrors || text !== '1') return;
     if (node.noWords) node.noErrors = true;
     else node.joined = true;
     return;
   }
-  if (target.text) node.outputs.push(target);
-  if (/^\/dev\/(?:tty|stdout|stderr|fd\/\d)$/.test(target.text)) return;
-  const isBoth = stream === '&' || isShared;
-  if (isBoth || stream === undefined || stream === '1') node.noWords = true;
-  if (isBoth || stream === '2') node.noErrors = true;
+  // `2>&-` closes the stream, and what is printed there is gone.
+  const isClosed = isShared && text === '-';
+  if (text && !isClosed)
+    node.outputs.push({
+      ...target,
+      ...(sign === '>>' ? { adds: true } : {}),
+      ...(isErrors ? { isForErrors: true } : {}),
+    });
+  if (/^\/dev\/(?:tty|stdout|stderr|fd\/\d)$/.test(text)) return;
+  const isBoth = stream === '&' || (isShared && !isClosed);
+  if (isBoth || isWords) node.noWords = true;
+  if (isBoth || isErrors) node.noErrors = true;
 }
 
 /** The place of the bracket that closes the one at `open`, past quotes. -1: none does. */
@@ -643,7 +668,6 @@ function closing(text: string, open: number): number {
 function substituted(script: string): string {
   const text = script.trim();
   if (/^mktemp\b/.test(text)) return TEMPORARY;
-  if (text === 'git rev-parse --show-toplevel') return `${VAR}TOP${END}`;
   if (text === 'pwd') return `${VAR}PWD${END}`;
   const [, from = 1, to = 0] = /^seq (?:(\d{1,6}) )?(\d{1,6})$/.exec(text) ?? [];
   if (Number(from) <= Number(to)) return `${OPEN}${from}..${to}${CLOSE}`;

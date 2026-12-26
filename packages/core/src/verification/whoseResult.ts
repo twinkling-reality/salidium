@@ -102,7 +102,7 @@ const isText = ({ tells }: Teller) => tells === 'text' || tells === 'record';
 
 /** What a step prints besides the results of its checks. */
 interface Beside {
-  /** The place of each check among the steps. */
+  /** The place of each check among the steps, or of the step that shows what it printed. */
   order: ReadonlyMap<number, number>;
   /** The steps that may have printed a result which is none of these checks. */
   tellers: readonly Teller[];
@@ -140,10 +140,15 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
     whole: new Set(),
     said: new Map(),
   };
-  const ran = checks.flatMap(({ shown }, index) =>
-    shown !== 'none' && (can[index]?.pass || can[index]?.fail) ? [index] : [],
-  );
   const beside = besideOf(plan, conclusion);
+  const orderOf = (index: number) => beside.order.get(index) ?? 0;
+  const ran = checks
+    .flatMap(({ shown, elsewhere }, index) => {
+      const hasRun = can[index]?.pass || can[index]?.fail;
+      // Where the step that shows its file did not run, nothing of it stands there.
+      return shown !== 'none' && hasRun && !(elsewhere && !can[index]?.at) ? [index] : [];
+    })
+    .sort((a, b) => orderOf(a) - orderOf(b));
   const hasText = beside.tellers.some(isText);
   // Of a script called `check` nobody knows what it prints. It gets what no other can have printed.
   const isAnything = (index: number) =>
@@ -188,6 +193,7 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
   for (const alike of families) {
     const isScripts = alike === scripts;
     for (const { span, group } of apart(alike, spanOf)) {
+      group.sort((a, b) => orderOf(a) - orderOf(b));
       const [first, last] = span;
       const piece = pieces.get(group[0] ?? -1);
       const from = piece?.from ?? (first > 0 ? (own[first - 1] ?? -1) + 1 : 0);
@@ -208,7 +214,7 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
         near.filter(
           (index) => scripts.includes(index) && !cutsAway(runner, checks[index]?.through),
         );
-      const places = group.map((index) => beside.order.get(index) ?? 0);
+      const places = group.map(orderOf);
       const isLoop = group.some((index) => checks[index]?.again);
       const before = out.results.size;
       readPiece(out, plan, can, group, part.join('\n'), ending, {
@@ -218,9 +224,7 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
             places,
             [
               ...tellers.map(({ place }) => place),
-              ...(isScripts ? [] : mayRunTests(runner)).map(
-                (index) => beside.order.get(index) ?? 0,
-              ),
+              ...(isScripts ? [] : mayRunTests(runner)).map(orderOf),
             ],
             isLoop,
           ),
@@ -337,7 +341,6 @@ function apart(
       before.group.push(index);
     } else out.push({ span: [first, last], group: [index] });
   }
-  for (const { group } of out) group.sort((a, b) => a - b);
   return out;
 }
 
@@ -367,6 +370,8 @@ function besideOf({ body, checks }: CommandPlan, { told }: Conclusion): Beside {
   for (const [place, step] of [...stepsIn(body)].entries()) {
     steps = place + 1;
     const at = told.get(step);
+    const { shows = [] } = step;
+    for (const [i, check] of shows.entries()) order.set(check, place + i / shows.length);
     if (step.check !== undefined) {
       order.set(step.check, place);
       prints[place] = checks[step.check]?.check ?? '';
@@ -381,7 +386,8 @@ function besideOf({ body, checks }: CommandPlan, { told }: Conclusion): Beside {
     return check !== undefined && saysItFailed(check, text, behind);
   };
   const follows = (one: number, next: number) =>
-    (order.get(one) ?? 0) + (checks[one]?.through?.length ?? 0) + 1 === order.get(next);
+    Math.floor(order.get(next) ?? 0) <=
+    Math.floor(order.get(one) ?? 0) + (checks[one]?.through?.length ?? 0) + 1;
   return { order, tellers, steps, follows, isFailureOf };
 }
 
@@ -398,10 +404,11 @@ function sayByWords(
     const [only, another] = alike.filter((index) => can[index]?.fail);
     if (only === undefined || another !== undefined) continue;
     if (out.results.has(only) || out.said.has(only)) continue;
-    // A type check prints what a build prints too.
-    const isOfOthers = ran.some(
-      (index) => checks[index]?.method !== checks[only]?.method && isFailureOf(index, text),
-    );
+    // A type check prints what a build prints too, and nothing tells which of the two it was.
+    const isOfOthers = ran.some((index) => {
+      const other = checks[index];
+      return other && other.method !== checks[only]?.method && saysItFailed(other, text, []);
+    });
     if (!isOfOthers && isFailureOf(only, text)) out.said.set(only, { end: 'bad' });
   }
 }
@@ -655,7 +662,10 @@ function readPiece(
   );
   // Of the results in a file that was only added to nobody can tell which are the new ones.
   const isInOldFile = group.some((index) => checks[index]?.shown === 'later');
-  const others = around.others(runner) && isInOldFile ? 'any' : around.others(runner);
+  /** A check that never ran left its file as it was, with the result of an earlier run. */
+  const mayBeOld = group.some((index) => checks[index]?.elsewhere && can[index]?.skip);
+  const isOther = around.others(runner) !== undefined || mayBeOld;
+  const others = isOther && (isInOldFile || mayBeOld) ? 'any' : around.others(runner);
   // They end well for sure, so a test printed the words of a failure.
   if (group.every((index) => !can[index]?.fail)) summaries = summaries.flatMap(asProven);
   const [only = 0] = group;
@@ -688,7 +698,9 @@ function readPiece(
   if (others && summaries.length > 0) {
     const mine = byOrder(summaries, group.length, byRunner.size === 1, others);
     const read = { checks, can, group, text, summaries };
-    if (!mine || !isAllThere(mine) || !isOwn(mine, others, hasResult, read, ending, around)) {
+    const isTheirs =
+      mine && !mayBeOld && isAllThere(mine) && isOwn(mine, others, hasResult, read, ending, around);
+    if (!isTheirs) {
       leaveOpen(out, checks, group, summaries, mine, text, others, around);
       return;
     }
@@ -727,6 +739,8 @@ function readPiece(
     summaries.length === group.length &&
     byRunner.size === 1 &&
     group.every((index) => !checks[index]?.again && can[index]?.why !== 'background') &&
+    // Of a file that no known step shows nobody knows where its result stands.
+    !isInOldFile &&
     !startsSeveral(
       group.map((index) => checks[index] as PlannedCheck),
       ending.lines,

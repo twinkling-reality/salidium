@@ -64,13 +64,14 @@ describe('the words of a step', () => {
     ['A=1 B= npm test', ['A=1', 'B=', 'npm', 'test']],
     ['echo $a "${b}c" $?', ['echo', variable('a'), `${variable('b')}c`, variable('?')]],
     // Bash counts the parts of a pipe from 0, and zsh from 1.
-    ['echo ${PIPESTATUS[0]}', ['echo', variable('pipestatus 1')]],
+    ['echo ${PIPESTATUS[0]}', ['echo', variable('PIPESTATUS 1')]],
     [
       'echo $pipestatus[1] ${pipestatus[2]}',
       ['echo', variable('pipestatus 1'), variable('pipestatus 2')],
     ],
     ['echo ${a:-b} $((1 + 2)) $(date) `date`', ['echo', LOST, LOST, LOST, LOST]],
-    ['cd $(git rev-parse --show-toplevel)/a', ['cd', `${variable('TOP')}/a`]],
+    // It is the folder of the session or one above it, and nobody knows which.
+    ['cd $(git rev-parse --show-toplevel)/a', ['cd', `${LOST}/a`]],
     ['cp a $(mktemp -d)/b', ['cp', 'a', `${TEMPORARY}/b`]],
     ['list=(a "b c") c=()', [`list=${LOST}`, `c=${LOST}`]],
     ['echo $ a$', ['echo', '$', 'a$']],
@@ -138,35 +139,45 @@ describe('the tree of a command', () => {
 describe('where the words and the complaints of a step go', () => {
   const streams = (command: string) => {
     const [{ node } = {}] = readShell(command).items;
-    const { noWords, noErrors, joined, outputs = [], input } = node ?? {};
+    const { noWords, noErrors, joined, beside, outputs = [], input } = node ?? {};
     return [
       noWords && 'no words',
       noErrors && 'no errors',
       joined && 'joined',
-      ...outputs.map(({ text }) => text),
+      beside && 'beside',
+      ...outputs.map(({ text, adds, isForErrors }) =>
+        [text, adds && 'adds', isForErrors && 'for errors'].filter(Boolean).join(' '),
+      ),
       input && `reads ${input.text}`,
     ].filter(Boolean);
   };
 
   it.each([
     ['a > b', ['no words', 'b']],
-    ['a 1>>b', ['no words', 'b']],
+    ['a 1>>b', ['no words', 'b adds']],
     ['a >| b', ['no words', 'b']],
-    ['a 2> b', ['no errors', 'b']],
+    ['a 2> b', ['no errors', 'b for errors']],
+    ['a 2>>b >c', ['no words', 'no errors', 'b adds for errors', 'c']],
     ['a &> b', ['no words', 'no errors', 'b']],
+    ['a &>> b', ['no words', 'no errors', 'b adds']],
     ['a >& b', ['no words', 'no errors', 'b']],
     ['a > b 2>&1', ['no words', 'no errors', 'b']],
     // The complaints go where the words went before.
     ['a 2>&1 > b', ['no words', 'joined', 'b']],
     ['a 2>&1', ['joined']],
     ['a > /dev/stderr', ['/dev/stderr']],
-    ['a >&2', []],
+    ['a >&2', ['beside']],
+    ['a 1>&2', ['beside']],
+    ['a "> x >&2"', []],
+    // A stream that is closed takes nothing.
+    ['a 2>&-', ['no errors']],
+    ['a >&-', ['no words']],
     ['a < b', ['reads b']],
     ['a <b >c', ['no words', 'c', 'reads b']],
     ['while read i; do a; done < b', ['reads b']],
     ['a <&3', []],
     ['{ a; } > b', ['no words', 'b']],
-    ['for i in 1; do a; done 2> b', ['no errors', 'b']],
+    ['for i in 1; do a; done 2> b', ['no errors', 'b for errors']],
     ['a 3> b', ['b']],
   ])('%s', (command, expected) => {
     expect(streams(command)).toEqual(expected);

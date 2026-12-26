@@ -21,10 +21,11 @@ export interface Complaint {
    * What did not happen.
    * syntax: the shell could not read the command. Zsh then runs nothing of it, bash the lines before.
    * pattern: no file fits a pattern, or no program `=name`, so the step with it never ran.
+   * variable: zsh keeps this name for itself, as `status`, and gives up where a step sets it.
    * into: the shell could not open a file. The step that prints into it, reads or runs it never started.
    * program: a step ran and failed, or there is no such program or script.
    */
-  about: 'syntax' | 'pattern' | 'into' | 'program';
+  about: 'syntax' | 'pattern' | 'variable' | 'into' | 'program';
   /** Who says it, or which program is not there. */
   program: string;
   /** What it could not find, read or change, as far as it says so. */
@@ -91,12 +92,16 @@ const failed = (program: string, name?: string): Found => ({
 });
 
 function ofShell(line: string): Found | undefined {
+  // In a function its name stands before it instead of that of the shell.
+  const variable = /^\S+: read-only variable: (\w+)$/.exec(line)?.[1];
+  if (variable) return { about: 'variable', program: 'zsh', names: [variable] };
   const [all, zsh, bash, said = ''] = BY_SHELL.exec(line) ?? [];
   if (all === undefined) return undefined;
   const [, behind, before] = NOT_OPENED.exec(said) ?? [];
   const file = behind ?? before;
   const word = zsh ?? bash;
   if (word) return failed(word, file);
+  if (/^exit: .*: numeric argument required$/.test(said)) return failed('exit');
   if (/^(?:parse error near|unmatched .$)/.test(said))
     return { about: 'syntax', program: 'zsh', names: [] };
   if (/\bsyntax error(?: near| on|:)|\bunexpected EOF\b/.test(said))
@@ -155,6 +160,8 @@ export type Fate = 'failed' | 'perhaps' | 'never' | 'ends';
 
 export interface Blame {
   fates: ReadonlyMap<Node, Fate>;
+  /** Steps to which the shell came for sure, because the complaint names what only they name. */
+  reached: ReadonlySet<Node>;
   /** The shell complains of something, and nothing tells of which step. */
   lost: boolean;
   /** Programs of which each complaint belongs to a step, so that no other step complained. */
@@ -165,7 +172,7 @@ export interface Blame {
 const MAX_COMPLAINTS = 100;
 const MAX_NODES = 2000;
 
-const ASSIGNMENT = /^[A-Za-z_]\w*\+?=/;
+const ASSIGNMENT = /^([A-Za-z_]\w*)\+?=/;
 /** Zsh ends where it cannot make out the words of these, because it runs them itself. */
 const RUN_BY_ZSH =
   /^(?:echo|print|printf|test|\[|cd|pushd|popd|export|local|typeset|declare|readonly|set|unset|shift|source|\.|eval|exec|builtin|:|true|false|read|let|trap|umask|wait|kill|type|which|alias|pwd|exit|return)$/;
@@ -175,12 +182,18 @@ export function blame(tree: Script, complaints: readonly Complaint[]): Blame {
   const fates = new Map<Node, Fate>();
   const all = complaints.length > 0 ? [...nodesOf(tree)] : [];
   if (all.length === 0 || all.length > MAX_NODES || complaints.length > MAX_COMPLAINTS)
-    return { fates, lost: complaints.some(({ about }) => about !== 'program'), told: [] };
+    return {
+      ...{ fates, reached: new Set(), told: [] },
+      lost: complaints.some(({ about }) => about !== 'program'),
+    };
+  const reached = new Set<Node>();
   const told = new Set(complaints.map(({ program }) => program));
   let lost = false;
   const nodes = all.map((node) => {
     const words = node.words.map(({ text }) => plain(text));
-    const program = words.find((word) => !ASSIGNMENT.test(word)) ?? '';
+    // `builtin cd` and `command cd` are told as `cd`.
+    const program =
+      words.find((word) => !ASSIGNMENT.test(word) && !/^(?:builtin|command)$/.test(word)) ?? '';
     return { node, words: new Set(words), program: node.kind === 'step' ? program : '' };
   });
   const functions = new Set(
@@ -198,7 +211,11 @@ export function blame(tree: Script, complaints: readonly Complaint[]): Blame {
   for (const { about, program, names, times } of complaints) {
     const [name = ''] = names;
     const endsZsh = ({ node, program: own }: (typeof nodes)[number]) =>
-      name.startsWith('=') || node.kind !== 'step' || RUN_BY_ZSH.test(own) || functions.has(own);
+      name.startsWith('=') ||
+      own === '' ||
+      node.kind !== 'step' ||
+      RUN_BY_ZSH.test(own) ||
+      functions.has(own);
     const isNamed = ({ words }: (typeof nodes)[number]) => words.has(name);
     let found: typeof nodes = [];
     /** Steps that may have said it as well, as `cd $d`. */
@@ -212,8 +229,8 @@ export function blame(tree: Script, complaints: readonly Complaint[]): Blame {
         found = found.slice(-times);
       if (found.length === 0) found = rest.filter(({ node }) => mayName(node.words, name));
       else others = rest.filter(({ node }) => node.words.some(({ text }) => UNKNOWN.test(text)));
-    } else if (about === 'pattern') {
-      found = nodes.filter(isNamed);
+    } else if (about === 'pattern' || about === 'variable') {
+      found = nodes.filter(about === 'pattern' ? isNamed : ({ node }) => sets(node, name));
       const [first] = found;
       // It came to the first of them, and to no other.
       if (first && always.has(first.node) && endsZsh(first)) found = [first];
@@ -234,12 +251,19 @@ export function blame(tree: Script, complaints: readonly Complaint[]): Blame {
     }
     for (const one of found) {
       const { node } = one;
-      if (about === 'pattern') fates.set(node, endsZsh(one) ? 'ends' : 'never');
+      if (about !== 'program' || isNamed(one)) reached.add(node);
+      if (about === 'pattern' || about === 'variable')
+        fates.set(node, endsZsh(one) ? 'ends' : 'never');
       else fates.set(node, about === 'into' && isOpenedFor(node, name) ? 'never' : 'failed');
     }
   }
-  return { fates, lost, told: [...told] };
+  return { fates, reached, lost, told: [...told] };
 }
+
+/** Whether a step gives a value to this variable. */
+const sets = ({ kind, words }: Node, name: string): boolean =>
+  words.some(({ text }) => ASSIGNMENT.exec(text)?.[1] === name) ||
+  ((kind === 'for' || words[0]?.text === 'read') && words.some(({ text }) => text === name));
 
 /** Whether the shell opens a file of this name before the step begins. */
 const isOpenedFor = ({ outputs, input }: Node, name: string) =>

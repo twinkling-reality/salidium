@@ -21,7 +21,8 @@ export interface Filter {
 
 /**
  * How much of what a step prints comes out in the record. Cut: it went through `tail` and the like,
- * or only a part of it. Later: it went into a file or a variable that another step may show.
+ * or only a part of it. Later: it went into a file or a variable that the command names again. A
+ * check stays so where no step is known that shows it.
  */
 export type Shown = 'all' | 'cut' | 'later' | 'none';
 
@@ -40,6 +41,8 @@ export interface PlannedCheck {
   /** Where it stands in the command. */
   place: number;
   shown?: Shown;
+  /** Not where it ran, but where a step behind it shows the file or the variable: `cat out.log`. */
+  elsewhere?: true;
   /** What it complains of does not come where its words come: `2>/dev/null`. */
   muted?: true;
   /** It stands in a loop. */
@@ -187,6 +190,7 @@ const STARTERS: Readonly<Record<string, { words: number; valued: string }>> = {
   stdbuf: { words: 0, valued: '-i -o -e' },
   caffeinate: { words: 0, valued: '-t -w' },
   command: { words: 0, valued: '' },
+  builtin: { words: 0, valued: '' },
   exec: { words: 0, valued: '-a' },
   sudo: { words: 0, valued: '-u -g' },
 };

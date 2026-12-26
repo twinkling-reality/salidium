@@ -1,4 +1,13 @@
-import { END, type Node, nodesOf, plain, type Script, VAR, type Word } from '../shell/readShell.ts';
+import {
+  END,
+  type Node,
+  nodesOf,
+  type Output,
+  plain,
+  type Script,
+  VAR,
+  type Word,
+} from '../shell/readShell.ts';
 import {
   type Filter,
   isDirect,
@@ -44,24 +53,21 @@ export const RECORD: Stream = { shown: 'all', through: [], into: [] };
 
 /** Of a longer pipe nobody says what comes through. The longest that was recorded has five parts. */
 const MAX_PARTS = 10;
-/** `echo wrong >&2`, past quotes and before the next step. */
-const BESIDE = /^(?:"(?:[^"\\]|\\.)*"|'[^']*'|\\.|[^;&|()"'\\]|(?<=>)&(?!2))*?(?<!\d)1?>&2(?!\d)/;
-const MAX_STEP = 2000;
 const NOBODY_KNOWS: Filter = { program: '', words: [], alone: false };
 
-const least = (a: Shown, b: Shown): Shown =>
+export const least = (a: Shown, b: Shown): Shown =>
   (['none', 'later', 'cut'] as const).find((one) => one === a || one === b) ?? 'all';
 
 export class WhereShown {
   /** Files and variables into which checks print or report. */
-  readonly reports = new Set<string>();
+  reports = new Set<string>();
 
   private readonly command: string;
   private readonly tree: Script;
   /** Where checks print that no step has shown yet. */
   private waiting: Array<Target & { check: PlannedCheck }> = [];
   /** Files that this command emptied or removed. */
-  private readonly emptied = new Set<string>();
+  private emptied = new Set<string>();
   private names: Record<'files' | 'variables' | 'written', ReadonlyMap<string, number>> | undefined;
 
   constructor(command: string, tree: Script) {
@@ -73,8 +79,8 @@ export class WhereShown {
   of(node: Node, around: Streams): Streams {
     let { words, errors } = around;
     if (node.joined) errors = words;
-    if (node.kind === 'step' && this.goesBeside(node)) words = around.errors;
-    const beside = node.outputs.filter(({ place }) => this.isForErrors(place));
+    if (node.beside) words = around.errors;
+    const beside = node.outputs.filter(({ isForErrors }) => isForErrors);
     const outputs = node.outputs.filter((output) => !beside.includes(output));
     if (node.noWords) words = this.intoFiles(node, outputs, words);
     // `> out.log 2>&1` names one file for both.
@@ -82,20 +88,9 @@ export class WhereShown {
     return { words, errors };
   }
 
-  /** Whether a step prints where it complains. The reader of the shell does not say so. */
-  private goesBeside = ({ place }: Node) =>
-    BESIDE.test(this.command.slice(place, place + MAX_STEP).split('\n', 1)[0] ?? '');
-
-  /** Whether `2>` stands before the name of a file. */
-  private isForErrors = (place: number) =>
-    /(?<!\d)2>>?\|?\s*$/.test(this.command.slice(Math.max(place - 10, 0), place));
-
-  private intoFiles(node: Node, outputs: readonly Word[], { shown }: Stream): Stream {
+  private intoFiles(node: Node, outputs: readonly Output[], { shown }: Stream): Stream {
     const files = outputs
-      .map(({ text, place }) => ({
-        name: nameOfReport(plain(text)),
-        adds: />>\|?\s*$/.test(this.command.slice(Math.max(place - 10, 0), place)),
-      }))
+      .map(({ text, adds = false }) => ({ name: nameOfReport(plain(text)), adds }))
       .filter(({ name }) => !name.startsWith('/dev/'));
     return {
       shown: least(shown, files.some(({ name }) => this.isNamedAgain(name)) ? 'later' : 'none'),
@@ -110,11 +105,23 @@ export class WhereShown {
     return this.emptied.has(name) ? target : { ...target, old: true };
   }
 
-  /** A step that never ran left the files as they were into which it would have printed. */
-  forget({ outputs }: Node): void {
-    const names = new Set(outputs.map(({ text }) => nameOfReport(plain(text))));
-    for (const name of names) this.reports.delete(name);
-    this.waiting = this.waiting.filter(({ name }) => !names.has(name));
+  /** Plans a step that never ran, which left all files as they were. */
+  aside(plan: () => void): void {
+    const { waiting, reports, emptied } = this;
+    this.waiting = [...waiting];
+    this.reports = new Set(reports);
+    this.emptied = new Set(emptied);
+    plan();
+    Object.assign(this, { waiting, reports, emptied });
+  }
+
+  /** A variable has another value from here on, and a file that is named by it is another file. */
+  renew(name: string | undefined): void {
+    if (name === undefined) return;
+    const isOther = (known: string) => !known.includes(`${VAR}${name}${END}`);
+    this.waiting = this.waiting.filter((one) => isOther(one.name));
+    this.reports = new Set([...this.reports].filter(isOther));
+    this.emptied = new Set([...this.emptied].filter(isOther));
   }
 
   /** Where each part of a pipe prints. `end`: where the last one does. */
@@ -165,8 +172,6 @@ export class WhereShown {
   ofValue(inner: Script, name: string | undefined): Stream {
     if (name === undefined) return { shown: 'later', through: [], into: [] };
     const target = { name: `${VAR}${name}${END}`, through: [], alone: isOneStep(inner.items) };
-    // It has another value from here on.
-    this.waiting = this.waiting.filter((one) => one.name !== target.name);
     return {
       shown: this.isNamedAgain(name) ? 'later' : 'none',
       through: [],
@@ -188,25 +193,36 @@ export class WhereShown {
     for (const name of reportsOf(words)) this.reports.add(name);
   }
 
-  /** A step that shows the file or the variable of a check shows what that check said. */
-  show({ input }: Node, { program, args }: Started, { words }: Streams): void {
+  /** The checks whose file or variable a step shows, in the order in which it does. */
+  show({ input }: Node, { program, args }: Started, { words }: Streams): PlannedCheck[] {
     if (program === 'rm') for (const { text } of args) this.emptied.add(nameOfReport(plain(text)));
     const isEcho = /^(?:echo|printf|print)$/.test(program);
-    if (words.shown === 'later' || !(isEcho || showsLines(program))) return;
-    const nameOf = ({ text }: Word) => (isEcho ? text : nameOfReport(plain(text)));
-    const names = new Set([...args, ...(input ? [input] : [])].map(nameOf));
-    const [only, another] = this.waiting.filter(({ name }) => names.has(name));
-    // In a loop each round prints into it anew.
-    if (!only || another || only.check.again) return;
-    const { check, name, alone } = only;
-    const rest = args.filter((word) => nameOf(word) !== name).map(({ text }) => plain(text));
-    const filter: Filter = isEcho
-      ? { program: 'cat', words: [], alone }
-      : { program, words: rest, alone };
-    if (letsNoneThrough(filter)) return;
-    check.through = [...only.through, filter, ...words.through];
-    check.shown = 'cut';
-    this.waiting = this.waiting.filter((one) => one.check !== check);
+    if (words.shown === 'later' || !(isEcho || showsLines(program))) return [];
+    const namesOf = ({ text }: Word) =>
+      isEcho ? (text.match(VARIABLES) ?? []) : [nameOfReport(plain(text))];
+    const names = new Set([...args, ...(input ? [input] : [])].flatMap(namesOf));
+    const shown = [...names].flatMap((name) => this.waiting.filter((one) => one.name === name));
+    // In a loop each round prints into it anew. Of several files `grep` names each before its lines.
+    const isInOrder = isEcho || /^(?:cat|tail|head)$/.test(program);
+    if (shown.some(({ check }) => check.again) || (shown.length > 1 && !isInOrder)) return [];
+    const rest = args.flatMap((word) =>
+      shown.some(({ name }) => namesOf(word).includes(name)) ? [] : plain(word.text),
+    );
+    for (const { check, alone, through, name } of shown) {
+      // `echo "a: $a"` puts its own words into the first line.
+      const isBare = args.some(({ text }) => text === name);
+      const filter: Filter = !isEcho
+        ? { program, words: rest, alone }
+        : isBare
+          ? { program: 'cat', words: [], alone }
+          : NOBODY_KNOWS;
+      if (letsNoneThrough(filter)) return [];
+      check.through = [...through, filter, ...words.through];
+      check.shown = 'cut';
+      check.elsewhere = true;
+    }
+    this.waiting = this.waiting.filter((one) => !shown.some(({ check }) => check === one.check));
+    return shown.map(({ check }) => check);
   }
 
   private target(name: string, through: readonly Filter[], isAlone: boolean): Target {
@@ -240,8 +256,13 @@ export class WhereShown {
 /** The names in a text, each part of a path for itself. */
 const NAMES = /[^\s"'`/;|&<>(){}=]+/g;
 
-/** `${name}` as `$name`, because one step may write it so and the next one otherwise. */
-const asWritten = (text: string) => text.replace(/\$\{(\w+)\}/g, '$$$1');
+const VARIABLES = new RegExp(`${VAR}[^${END}]*${END}`, 'g');
+/**
+ * `${name}` as `$name`, because one step may write it so and the next one otherwise. So is a variable
+ * as the reader of the shell marks it.
+ */
+const asWritten = (text: string) =>
+  text.replace(/\$\{(\w+)\}/g, '$$$1').replace(VARIABLES, (name) => `$${name.slice(1, -1)}`);
 
 function countOf(names: readonly string[]): ReadonlyMap<string, number> {
   const out = new Map<string, number>();

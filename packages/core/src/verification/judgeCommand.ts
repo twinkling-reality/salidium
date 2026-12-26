@@ -340,6 +340,8 @@ function isPrintedByNobody({ checks }: CommandPlan, { checks: can }: Conclusion,
     (check, index) =>
       !hasRun(index) &&
       isDirect(check) &&
+      // A file into which it did not print may hold the result of an earlier run.
+      !(check.elsewhere || check.shown === 'later') &&
       !ran.has(check.runner) &&
       parseRunnerSummaries(check.runner, output, check.method).some(
         ({ runner }) => runner === check.runner,
@@ -497,8 +499,9 @@ function byItsResult(
     return first.checks[index]?.fail === false ? row('fail', 'exit-masked') : row('fail');
   const cut = cutOff(known, open);
   if (cut) return row('unknown', cut);
-  // In a loop the rounds that printed a pass are not the one that failed.
-  const isOtherRound = check.again === true && isFailed;
+  // In a loop the rounds that printed a pass are not the one that failed. Where it only ran again
+  // until it passed, the last one counts.
+  const isOtherRound = check.again === true && !open.untilPassed && isFailed;
   if (!open.pass || isOtherRound || printed.said.get(index)?.end === 'bad')
     return { ...row('partial', 'exit-summary-mismatch'), broke: 'check' };
   if (!open.fail) return row('pass');

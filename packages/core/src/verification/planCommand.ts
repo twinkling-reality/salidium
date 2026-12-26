@@ -32,7 +32,7 @@ import {
 } from './checkTable.ts';
 import { blame, type Complaint, complains, type Fate } from './complaints.ts';
 import { resolveFolder } from './folders.ts';
-import { RECORD, type Stream, type Streams, WhereShown } from './whereShown.ts';
+import { least, RECORD, type Stream, type Streams, WhereShown } from './whereShown.ts';
 import { mayTell, type Teller } from './whoPrinted.ts';
 
 /*
@@ -56,14 +56,19 @@ export type Plan = {
   id?: number;
   /** Which of the works it is: what it changes itself, or the file into which all of it prints. */
   work?: number;
+  /** How it ended, because the record shows that the step behind its `&&` or `||` ran. */
+  went?: 'ok' | 'bad';
 } & (
   | Step
   | Leave
   | { is: 'list'; items: PlanItem[] }
   /** `anyFails`: `set -o pipefail` holds. */
   | { is: 'pipe'; parts: Plan[]; anyFails?: true }
-  /** `( )`, `bash -c` and `$( )`. `loose`: a trap may end it otherwise. */
-  | { is: 'shell'; body: Plan; loose?: true }
+  /**
+   * `( )`, `bash -c` and `$( )`. `own`: a shell that the command starts itself, in which `set -e`
+   * holds in any case. `loose`: a trap may end it otherwise.
+   */
+  | { is: 'shell'; body: Plan; own?: true; loose?: true }
   | { is: 'call'; body: Plan }
   | { is: 'not'; body: Plan }
   | { is: 'if'; arms: Array<{ test: Plan; body: Plan }>; other?: Plan }
@@ -80,8 +85,12 @@ export interface PlanItem {
   stops?: true;
 }
 
-/** The status of what ran before, of a part of the plan, or the one that a step found and kept. */
-export type Status = 'last' | { of: number } | { kept: number };
+/**
+ * The status of what ran before, of a part of the plan, or the one that a step found and kept.
+ * `mayBeEmpty`: only one of zsh and bash knows the name by which it is asked for, and nobody knows
+ * which of them runs the command.
+ */
+export type Status = 'last' | { of: number; mayBeEmpty?: true } | { kept: number };
 
 export interface Step {
   is: 'step';
@@ -90,6 +99,7 @@ export interface Step {
   /** Which of the checks it is. */
   check?: number;
   work?: number;
+  went?: 'ok' | 'bad';
   /** It waits for what runs beside it. */
   waits?: true;
   /**
@@ -113,6 +123,8 @@ export interface Step {
   through?: readonly Filter[];
   /** `[ $? -eq 0 ]`: it ends well when the status is, or is not, 0. */
   asks?: { status: Status; zero: boolean };
+  /** The checks whose output it shows, in this order: `cat out.log`. */
+  shows?: number[];
 }
 
 export interface Leave {
@@ -136,6 +148,8 @@ export interface CommandPlan {
   works: Work[];
   /** The parts whose status a shell ends with: `npm test; code=$?; ls; exit $code`. */
   handed: number[];
+  /** The same where the command asks for it: `npm test; code=$?; ls; [ $code -eq 0 ]`. */
+  asked: number[];
   /** How many scripts a package manager or make runs that are no check. */
   scripts: number;
   /** Not all of it could be read, so nothing follows from it. */
@@ -155,8 +169,8 @@ export function planCommand(
   complaints: readonly Complaint[] = [],
 ): CommandPlan {
   const tree = readShell(command);
-  const { fates, lost, told } = blame(tree, complaints);
-  const planner = new Planner(command, tree, from || undefined, fates);
+  const { fates, reached, lost, told } = blame(tree, complaints);
+  const planner = new Planner(command, tree, from || undefined, fates, reached);
   for (const { program } of complaints) planner.complaining.add(program);
   const planned = planner.all(tree);
   /** Zsh reads all of a text before it runs the first step of it. */
@@ -169,6 +183,7 @@ export function planCommand(
     checks: planner.checks,
     works: planner.works,
     handed: planner.handed,
+    asked: planner.asked,
     scripts: planner.scripts,
     damaged: !isUnread && (tree.damaged || planner.isDamaged),
     ...(lost && !isUnread ? { lost } : {}),
@@ -194,6 +209,8 @@ function answersWithOne({ items }: Script): boolean {
 }
 
 const SHELL = /^(?:ba|z|da|k)?sh$/;
+/** The first line of a script: `#!/bin/bash -e`, `#!/usr/bin/env -S bash -e`. */
+const FIRST_LINE = /^#![ \t]*(?:\S*\/env[ \t]+(?:-S[ \t]+)?)?(\S+)([^\n]*)/;
 const ASSIGNMENT = /^([A-Za-z_]\w*)(\+?)=/;
 const ENDS_WELL = /^(?:echo|printf|print|export|unset|local|declare|readonly|typeset|umask)$/;
 const SETS_NAMES = /^(?:export|local|declare|readonly|typeset)$/;
@@ -232,7 +249,13 @@ interface Shell {
   known: ReadonlyMap<string, Value>;
   /** Variables that hold what a step printed which may tell. */
   taken: ReadonlyMap<string, Teller>;
+  /** Texts of files that the command wrote itself. Another shell finds them too. */
+  scripts: ReadonlyMap<string, string>;
 }
+
+/** What stands in both of them with the same value. */
+const shared = <T>(a: ReadonlyMap<string, T>, b: ReadonlyMap<string, T>) =>
+  a === b ? a : new Map([...a].filter(([name, value]) => b.get(name) === value));
 
 /** What holds whichever of the two it is. Undefined: it cannot be that one. */
 function meet(a: Shell, b: Shell | undefined): Shell;
@@ -245,8 +268,9 @@ function meet(a: Shell | undefined, b: Shell | undefined): Shell | undefined {
     stops: a.stops && b.stops,
     pipefail: a.pipefail && b.pipefail,
     functions: new Map([...a.functions, ...b.functions]),
-    known: new Map([...a.known].filter(([name, value]) => b.known.get(name) === value)),
+    known: shared(a.known, b.known),
     taken: new Map([...a.taken, ...b.taken]),
+    scripts: shared(a.scripts, b.scripts),
   };
 }
 
@@ -262,6 +286,10 @@ interface Around extends Streams {
   isInText: boolean;
   /** The place of the step that runs a text which stands otherwise in the command. */
   place: number | undefined;
+  /** The shell that runs it, where the command names one of the two that differ here. */
+  reader: 'zsh' | 'bash' | undefined;
+  /** With `pipefail`: what stands behind it in a pipe may stop reading, which ends it without a word. */
+  mayBeStopped: boolean;
 }
 
 const NOTHING: Script = { items: [] };
@@ -270,6 +298,7 @@ class Planner {
   readonly checks: PlannedCheck[] = [];
   readonly works: Work[] = [];
   readonly handed: number[] = [];
+  readonly asked: number[] = [];
   scripts = 0;
   isDamaged = false;
   /** A trap may end the shell with a number of its own. */
@@ -278,7 +307,6 @@ class Planner {
   hasTexts = false;
 
   private readonly command: string;
-  private readonly from: string | undefined;
   private readonly fates: ReadonlyMap<Node, Fate>;
   private readonly changes: Changes;
   private readonly where: WhereShown;
@@ -292,7 +320,13 @@ class Planner {
     calls: 0,
     isInText: false,
     place: undefined,
+    reader: undefined,
+    mayBeStopped: false,
   };
+  /** Steps of which the record shows that the shell came to them. */
+  private readonly reached: ReadonlySet<Node>;
+  /** How many of them were planned. */
+  private seen = 0;
   private steps = 0;
   private ids = 0;
   /** What ran last, for the status of each part of a pipe. */
@@ -310,13 +344,14 @@ class Planner {
     tree: Script,
     from: string | undefined,
     fates: ReadonlyMap<Node, Fate>,
+    reached: ReadonlySet<Node>,
   ) {
     this.command = command;
-    this.from = from;
     this.fates = fates;
+    this.reached = reached;
     this.changes = new Changes(from);
     this.where = new WhereShown(command, tree);
-    this.shell = this.fresh(from);
+    this.shell = this.fresh(from, new Map());
   }
 
   /** Plans the whole command. */
@@ -334,21 +369,19 @@ class Planner {
   }
 
   /** A shell in which nothing ran yet. */
-  private fresh(here: Shell['here']): Shell {
-    const known: Array<[string, Value]> = [
-      ['HOME', { text: '~' }],
-      ['TMPDIR', { text: TEMPORARY }],
-    ];
-    // The top of the repository. The folder of the session is the best that is known.
-    if (this.from) known.push(['TOP', { text: this.from }]);
+  private fresh(here: Shell['here'], scripts: Shell['scripts']): Shell {
     return {
       here,
       back: null,
       stops: false,
       pipefail: false,
       functions: new Map(),
-      known: new Map(known),
+      known: new Map([
+        ['HOME', { text: '~' }],
+        ['TMPDIR', { text: TEMPORARY }],
+      ]),
       taken: new Map(),
+      scripts,
     };
   }
 
@@ -369,11 +402,11 @@ class Planner {
     return { is: 'step', ends: 'any' };
   }
 
-  /** Plans what runs in a shell of its own. */
+  /** Plans what runs in a shell of its own. The files that it writes are those of all. */
   private apart<T>(plan: () => T): T {
     const { shell } = this;
     const planned = plan();
-    this.shell = shell;
+    this.shell = { ...shell, scripts: this.shell.scripts };
     return planned;
   }
 
@@ -390,15 +423,19 @@ class Planner {
       const before = start ?? this.shell;
       this.shell = before;
       const isWaited = joint === '&&' || joint === '||';
+      const { seen } = this;
       const plan =
         joint === '&'
           ? this.within({ isBeside: true }, () => this.apart(() => this.node(node)))
           : this.within(isWaited ? { isWaited } : {}, () => this.node(node));
+      // Nobody knows when it writes.
+      if (joint === '&') this.shell = meet(before, this.shell);
       // What only runs where a step failed that would have said so did not run.
       const ends = start ? this.endsOf(plan, before) : {};
       good = reached === '||' ? meet(good, ends.good) : ends.good;
       bad = reached === '&&' ? meet(bad, ends.bad) : ends.bad;
       if (!isWaited) this.shell = meet(good, bad) ?? this.shell;
+      if (this.seen > seen) noteWay(out);
       // `exec 2> errors.log` holds for all that comes behind it in this shell.
       const [word, another] = node.words;
       if (node.kind === 'step' && word?.text === 'exec' && !another)
@@ -430,7 +467,7 @@ class Planner {
     }
     if (plan.is !== 'step') return { good: shell, bad: shell };
     // A `cd` that failed left the folder as it was.
-    const bad = { bad: meet(before, shell) };
+    const bad = { bad: { ...meet(before, shell), here: before.here, back: before.back } };
     if (plan.ends === 'bad') return bad;
     const saysSo = plan.ends === 'ok' || plan.loud !== undefined;
     return { good: shell, ...(saysSo ? {} : bad) };
@@ -438,19 +475,22 @@ class Planner {
 
   private node(node: Node): Plan {
     this.steps += 1;
+    if (this.reached.has(node) && !this.isRepeated()) this.seen += 1;
     const plan = () => this.within(this.where.of(node, this.around), () => this.planned(node));
     const fate = this.fates.get(node);
     if (fate !== 'never' && fate !== 'ends') return plan();
     const givenUp: Plan =
       fate === 'never'
         ? { is: 'step', ends: node.not ? 'ok' : 'bad' }
-        : { is: 'leave', how: 'exit', code: 'bad' };
+        : // Out of a function zsh takes along the status of what ran before it.
+          { is: 'leave', how: 'exit', code: this.around.calls > 0 ? 'any' : 'bad' };
     // Of several rounds, or of several calls, it was one.
     if (this.isRepeated()) return { is: 'case', arms: [plan(), givenUp], all: true };
     // Its checks stand in the plan, but no step is one of them.
     const { length } = this.works;
-    this.apart(plan);
-    if (fate === 'never') this.where.forget(node);
+    const { shell } = this;
+    this.where.aside(plan);
+    this.shell = shell;
     this.works.length = length;
     return givenUp;
   }
@@ -501,14 +541,20 @@ class Planner {
     let at = 0;
     for (; at + 1 < parts.length; at += 2) {
       const [test = NOTHING, body = NOTHING] = parts.slice(at);
+      const { seen } = this;
       const asked = this.within({ isWaited: true }, () => this.script(test));
-      const { shell } = this;
-      arms.push({ test: asked, body: this.script(body) });
+      const { shell, seen: seenHere } = this;
+      const taken = this.script(body);
+      if (this.seen > seenHere) asked.went = 'ok';
+      if (this.seen > seen) for (const before of arms) before.test.went = 'bad';
+      arms.push({ test: asked, body: taken });
       ends.push(this.shell);
       this.shell = shell;
     }
     const last = parts[at];
+    const { seen } = this;
     const other = last && this.script(last);
+    if (this.seen > seen) for (const { test } of arms) test.went = 'bad';
     this.shell = ends.reduce((a, b) => meet(a, b), this.shell);
     return { is: 'if', arms, ...(other ? { other } : {}) };
   }
@@ -541,6 +587,8 @@ class Planner {
     ]);
     const rounds = asked ? 0 : roundsOf(node.words.slice(2));
     for (const check of this.checks.slice(from)) check.rounds = rounds * (check.rounds ?? 1);
+    // The next round runs another text than the first one.
+    if (shared(start.scripts, this.shell.scripts).size < start.scripts.size) this.isDamaged = true;
     // The second round begins where the first one ended.
     if (this.shell.here !== start.here)
       for (const check of this.checks.slice(from)) check.folder = null;
@@ -566,10 +614,15 @@ class Planner {
       if (this.isTooLong()) break;
       const plan = () => this.node(part);
       const words = streams[index] ?? end;
-      plans.push(part === last ? plan() : this.within({ words }, () => this.apart(plan)));
+      const mayBeStopped =
+        this.around.mayBeStopped ||
+        (shell.pipefail && !nodes.slice(index + 1).every(readsToTheEnd));
+      plans.push(
+        part === last ? plan() : this.within({ words, mayBeStopped }, () => this.apart(plan)),
+      );
     }
     // Zsh runs the last part itself, and bash in a shell of its own.
-    this.shell = meet(shell, this.shell);
+    this.shell = { ...meet(shell, this.shell), scripts: this.shell.scripts };
     return { is: 'pipe', parts: plans, ...(shell.pipefail ? { anyFails: true } : {}) };
   }
 
@@ -579,6 +632,7 @@ class Planner {
     this.told = undefined;
     const from = node.words.findIndex(({ text }) => !ASSIGNMENT.test(text));
     const words = from < 0 ? [] : node.words.slice(from);
+    for (const { text } of node.words) this.where.renew(ASSIGNMENT.exec(text)?.[1]);
     const isSetting = words.length === 0 && node.words.length > 0;
     const inner = this.valuesOf(node, isSetting ? node.words : []);
     const isCall = this.shell.functions.has(plain(words[0]?.text ?? ''));
@@ -592,7 +646,14 @@ class Planner {
     );
     this.told = both(told, this.told);
     // `x=$(npm test)` ends as its value does.
-    return inRow(isSetting && inner.length > 0 ? inner : [...inner, plan]);
+    if (isSetting && inner.length > 0) return inRow(inner);
+    // What `exec` starts stands in the place of the shell, so nothing runs behind it.
+    const isLast = words.length > 1 && plain(words[0]?.text ?? '') === 'exec';
+    return inRow([
+      ...inner,
+      plan,
+      ...(isLast ? [{ is: 'leave', how: 'exit', code: 'last' } as const] : []),
+    ]);
   }
 
   /**
@@ -676,7 +737,10 @@ class Planner {
       case 'continue':
         return { is: 'leave', how: program, code: 'ok' };
       case 'exit':
-        return this.leave(program, texts[1]);
+        // Bash ends with a number of its own where it cannot read this one, as in `$pipestatus[1]`.
+        return hasFailed && !isRepeated
+          ? { is: 'leave', how: program, code: 'bad' }
+          : this.leave(program, texts[1]);
       case 'return': {
         // Bash says that it cannot return from here, and goes on.
         const line = '.*: return: can only .*';
@@ -710,12 +774,39 @@ class Planner {
       }
       case '[':
       case '[[':
-      case 'test':
-        return {
-          is: 'step',
-          ends: hasFailed && !isRepeated ? 'bad' : 'any',
-          ...this.asksFor(texts),
-        };
+      case 'test': {
+        const step: Step = { is: 'step', ends: hasFailed && !isRepeated ? 'bad' : 'any' };
+        const asks = hasFailed ? undefined : this.asksFor(texts);
+        if (!asks) return step;
+        const { status } = asks;
+        if (!isUnsure(status)) {
+          if (typeof status === 'object' && !this.around.isInLoop)
+            this.asked.push('of' in status ? status.of : status.kept);
+          return { ...step, asks };
+        }
+        // Where the name is not known, `[ -eq 0 ]` is an error. In quotes it is compared as 0.
+        const isError = program !== '[[' && !/^["']/.test(words[1]?.raw ?? '');
+        return isError
+          ? {
+              is: 'case',
+              arms: [
+                { ...step, asks },
+                { is: 'step', ends: 'bad' },
+              ],
+              all: true,
+            }
+          : step;
+      }
+      case 'builtin':
+      case 'command': {
+        if (!/^(?:cd|pushd|popd)$/.test(next)) break;
+        const { shell } = this;
+        const plan = this.run(node, words.slice(1));
+        // With `command` zsh starts a program that is called so, and stays where it is.
+        const isUnknown = program === 'command' && this.around.reader !== 'bash';
+        if (isUnknown) this.shell = { ...shell, here: null };
+        return plan;
+      }
       case 'cd':
       case 'pushd':
       case 'popd':
@@ -761,19 +852,21 @@ class Planner {
 
   /** A step that checks nothing. */
   private other(node: Node, started: Started, texts: readonly string[]): Step {
-    const { words, errors } = this.around;
+    const { words, errors, mayBeStopped } = this.around;
     const { program, args } = started;
     const name = nameIn(program);
     if (RUNS_SCRIPTS.test(name)) this.scripts += 1;
     const step: Step = { is: 'step', ends: ENDS_WELL.test(name) ? 'ok' : 'any' };
-    if (errors.shown === 'all' && complains(name, args.map(textOf))) step.loud = name;
+    if (errors.shown === 'all' && !mayBeStopped && complains(name, args.map(textOf)))
+      step.loud = name;
     let mayStart = false;
     if (words.shown !== 'none') {
       const says = this.says(node, texts);
       if (says) step.says = says;
-      this.where.show(node, { ...started, program: name }, this.around);
+      const shows = this.where.show(node, { ...started, program: name }, this.around);
+      if (shows.length > 0) step.shows = shows.map((check) => this.checks.indexOf(check));
       const document = node.documents[0]?.text ?? '';
-      const script = this.changes.textRunBy(name, args, document, this.shell.here);
+      const script = this.written.textRunBy(name, args, document, this.shell.here);
       const { reports } = this.where;
       const tells = mayTell(started, node, { reports, taken: this.shell.taken, script });
       if (tells) this.tellers.push({ step, tells, by: name.slice(0, MAX_NAME), words });
@@ -795,28 +888,35 @@ class Planner {
       return isOnlyValues(text) ? undefined : this.text(text, node);
     }
     const { here } = this.shell;
-    if (!SHELL.test(nameIn(program))) {
-      const own = this.changes.scriptIn({ text: program, raw: program, place: 0 }, here);
-      return own !== undefined && isOfShell(own) ? this.text(own, node, []) : undefined;
+    const name = nameIn(program);
+    if (!SHELL.test(name)) {
+      const own = this.written.scriptIn({ text: program, raw: program, place: 0 }, here);
+      if (own === undefined || !isOfShell(own)) return undefined;
+      const [, shell = '', options = ''] = FIRST_LINE.exec(own) ?? [];
+      return this.text(own, node, { shell: nameIn(shell), options: options.split(/\s+/) });
     }
-    const at = args.findIndex(({ raw }) => /^-[a-z]*c$/.test(raw));
-    const options = args.slice(0, at + 1).map(textOf);
-    const file = args.find(({ raw }) => !raw.startsWith('-'));
+    const { options, rest } = toldToShell(args);
+    const [file] = rest;
     const [document] = node.documents;
-    const text =
-      at >= 0
-        ? args[at + 1]?.text
-        : file
-          ? this.changes.scriptIn(file, here)
-          : // Another shell put the values into it before this one reads it.
-            document?.isFilled && document.text.includes('$')
-            ? document.text + LOST
-            : document?.text;
-    return text === undefined || isOnlyValues(text) ? undefined : this.text(text, node, options);
+    const text = options.some((word) => /^-[a-z]*c[a-z]*$/.test(word))
+      ? file?.text
+      : file
+        ? this.written.scriptIn(file, here)
+        : // Another shell put the values into it before this one reads it.
+          document?.isFilled && document.text.includes('$')
+          ? document.text + LOST
+          : document?.text;
+    return text === undefined || isOnlyValues(text)
+      ? undefined
+      : this.text(text, node, { shell: name, options });
   }
 
-  /** What a shell reads that stands in the command as a text. `options`: it is one of its own. */
-  private text(text: string, node: Node, options?: readonly string[]): Plan {
+  /** What a shell reads that stands in the command as a text. `own`: it is one of its own. */
+  private text(
+    text: string,
+    node: Node,
+    own?: { shell: string; options: readonly string[] },
+  ): Plan {
     this.hasTexts = true;
     const whole = plain(text).replaceAll(LOST, '');
     const from = this.command.indexOf(whole, node.place);
@@ -825,19 +925,28 @@ class Planner {
     this.isDamaged ||= read.damaged || !isToldWhole(text);
     const place = at < 0 ? (this.around.place ?? node.place) : undefined;
     return this.called({ place, isInText: true }, () => {
-      if (!options) return this.script(read);
+      if (!own) return this.script(read);
+      const { shell, options } = own;
+      const reader = shell === 'zsh' || shell === 'bash' ? shell : undefined;
       const body = this.apart(() => {
-        this.shell = this.fresh(this.shell.here);
+        this.shell = this.fresh(this.shell.here, this.shell.scripts);
         this.set(options);
-        return this.within({ isWaited: false }, () => this.script(read));
+        return this.within({ isWaited: false, reader }, () => this.script(read));
       });
-      return { is: 'shell', body };
+      return { is: 'shell', body, own: true };
     });
+  }
+
+  /** What the steps change, with the files as they stand here. */
+  private get written(): Changes {
+    this.changes.scripts = this.shell.scripts;
+    return this.changes;
   }
 
   /** Notes what a step changes, or the file into which all of a block prints. */
   private noteWork(plan: Plan, node: Node, here = this.shell.here): Plan {
-    const { files, unread } = this.changes.of(node, here);
+    const { files, unread } = this.written.of(node, here);
+    this.shell = { ...this.shell, scripts: this.changes.scripts };
     const git = plan.is === 'step' ? gitWorkOf(node) : undefined;
     if (files.length + unread.length === 0 && !git) return plan;
     const isLate = plan.is === 'step' && plan.check !== undefined && node.outputs.length > 0;
@@ -880,14 +989,17 @@ class Planner {
     if (!text.startsWith(VAR) || text.indexOf(END) !== text.length - 1) return undefined;
     const name = text.slice(1, -1);
     if (name === '?') return 'last';
-    const index = Number(/^pipestatus (\d)$/.exec(name)?.[1]);
-    if (!(index > 0)) {
+    const [, how, digit] = /^(pipestatus|PIPESTATUS) (\d)$/.exec(name) ?? [];
+    if (!how) {
       const value = this.shell.known.get(name);
       return value && !('text' in value) ? value : undefined;
     }
     const { before } = this;
-    const plan = before?.is === 'pipe' ? before.parts[index - 1] : index === 1 ? before : undefined;
-    return plan && { of: this.idOf(plan) };
+    const { reader } = this.around;
+    const plan =
+      before?.is === 'pipe' ? before.parts[Number(digit) - 1] : digit === '1' ? before : undefined;
+    if (!plan || (reader && (reader === 'bash') !== (how === 'PIPESTATUS'))) return undefined;
+    return { of: this.idOf(plan), ...(reader ? {} : { mayBeEmpty: true }) };
   }
 
   private leave(how: 'exit' | 'return', text: string | undefined): Plan {
@@ -901,14 +1013,16 @@ class Planner {
     // In a loop each round has a status of its own.
     if (this.around.isInLoop) return { is: 'leave', how, code: 'any' };
     this.handed.push('of' in code ? code.of : code.kept);
-    return { is: 'leave', how, code };
+    if (!isUnsure(code)) return { is: 'leave', how, code };
+    // Without a number it ends with what ran last, and with nothing in quotes well.
+    const ways = [code, 'last', 'ok'] as const;
+    return { is: 'case', arms: ways.map((way) => ({ is: 'leave', how, code: way })), all: true };
   }
 
-  private asksFor([, status = '', sign = '', number, end = '']: readonly string[]): Partial<Step> {
+  private asksFor([, status = '', sign = '', number, end = '']: readonly string[]): Step['asks'] {
     const found = number === '0' && /^\]{0,2}$/.test(end) ? this.status(status) : undefined;
     const zero = /^(?:-eq|==?)$/.test(sign);
-    if (!found || !(zero || /^(?:-ne|!=|-gt)$/.test(sign))) return {};
-    return { asks: { status: found, zero } };
+    return found && (zero || /^(?:-ne|!=|-gt)$/.test(sign)) ? { status: found, zero } : undefined;
   }
 
   private set(words: readonly string[]): void {
@@ -964,8 +1078,12 @@ class Planner {
     return {
       line: isNumber ? '(\\d+)' : line.join(''),
       ...(status ? { status } : {}),
-      // In bash `printf` takes a dash for an option and prints nothing.
-      shown: program === 'printf' && texts[0]?.startsWith('-') ? 'cut' : words.shown,
+      // In bash `printf` takes a dash for an option and prints nothing. A status with another name
+      // leaves an empty line.
+      shown:
+        (program === 'printf' && texts[0]?.startsWith('-')) || (isNumber && isUnsure(status))
+          ? least(words.shown, 'cut')
+          : words.shown,
       ...(isBeside ? { behind: true } : {}),
     };
   }
@@ -1029,9 +1147,43 @@ function* namesSetIn(loop: Node): Generator<string> {
   }
 }
 
+/** Whether the shell may not know the name of a status. */
+const isUnsure = (status: Status | undefined): boolean =>
+  typeof status === 'object' && 'of' in status && status.mayBeEmpty === true;
+
+/** The words of a shell: its options, and what stands behind them. */
+function toldToShell(args: readonly Word[]): { options: string[]; rest: readonly Word[] } {
+  let at = 0;
+  while (/^[-+]./.test(args[at]?.raw ?? '') && args[at]?.raw !== '--')
+    // `-o pipefail` is one option.
+    at += /^[-+][a-zA-Z]*[oO]$|^--(?:rcfile|init-file)$/.test(args[at]?.raw ?? '') ? 2 : 1;
+  const options = args.slice(0, at).map(textOf);
+  return { options, rest: args.slice(args[at]?.raw === '--' ? at + 1 : at) };
+}
+
+/** Whether a part of a pipe surely reads all that comes, so that no other one is stopped by it. */
+function readsToTheEnd({ kind, words }: Node): boolean {
+  const { program = '', args = [] } = (kind === 'step' && startedBy(words)) || {};
+  return (
+    /^(?:cat|tee|tail|sort|uniq|wc|cut|tr|[ef]?grep)$/.test(nameIn(program)) &&
+    !args.some(({ raw }) => /^-[a-zA-Z]*[qmlL]|^--(?:quiet|silent|max-count|files-with)/.test(raw))
+  );
+}
+
+/** The step behind these ran. So what stands before its `&&` ended well, and before its `||` badly. */
+function noteWay(before: readonly PlanItem[]): void {
+  const way = before.at(-1)?.joint;
+  if (way !== '&&' && way !== '||') return;
+  for (const { plan, joint } of before.toReversed()) {
+    if (joint !== way) return;
+    plan.went = way === '&&' ? 'ok' : 'bad';
+  }
+}
+
 /** Whether nothing behind it runs. */
 const leaves = (plan: Plan): boolean =>
   plan.is === 'leave' ||
+  (plan.is === 'case' && plan.all === true && plan.arms.every(leaves)) ||
   (plan.is === 'list' &&
     plan.items.some(({ plan: one, joint }, i) => {
       const reached = plan.items[i - 1]?.joint;

@@ -1874,7 +1874,6 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       'set -o noclobber; npx vitest run > run.log 2>&1; cat run.log',
       0,
       { output: `(eval):1: file exists: run.log\n${vitest(3)}` },
-      'vitest run: unknown (result-shared) 3/0',
     ],
   ],
   [
@@ -2327,6 +2326,140 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       0,
       { output: 'run.sh: line 2: 71345 Killed: 9               node serve.mjs\ndone' },
       'make test: pass',
+    ],
+  ],
+  [
+    'a result that went into a file stands where the step ran that shows it',
+    [
+      'npx vitest run a > a.log 2>&1; npx vitest run b; cat a.log',
+      0,
+      { output: vitest(11, 1) + vitest(12) },
+      'vitest run a: pass (exit-hidden) 12/0',
+      'vitest run b: fail 11/1',
+    ],
+    [
+      'A=$(npx vitest run a 2>&1); npx vitest run b; echo "$A"',
+      0,
+      { output: vitest(11, 1) + vitest(12) },
+      'vitest run a: pass (exit-hidden) 12/0',
+      'vitest run b: fail 11/1',
+    ],
+    [
+      'npx vitest run a > a.log 2>&1; npx vitest run b > b.log 2>&1; cat b.log a.log',
+      0,
+      { output: vitest(11, 1) + vitest(12) },
+      'vitest run a: pass (exit-hidden) 12/0',
+      'vitest run b: fail 11/1',
+    ],
+    [
+      'LOG=out.log; npm test > "$LOG" 2>&1; tail -20 "$LOG"; rm "$LOG"; npx vitest run b',
+      0,
+      { output: script('vitest run') + vitest(11, 1) + vitest(12) },
+      'npm test: fail 11/1',
+      'vitest run b: pass 12/0',
+    ],
+    // What the first one printed is gone.
+    [
+      'A=$(npx vitest run a 2>&1); A=$(npx vitest run b 2>&1); echo "$A"',
+      0,
+      { output: vitest(12) },
+      'vitest run a: unknown (result-shared) 12/0',
+      'vitest run b: unknown (result-shared) 12/0',
+    ],
+  ],
+  [
+    'a file of a check that may not have run holds the result of an earlier run',
+    [
+      'npm run typecheck > /dev/null 2>&1 && npm test > a.log 2>&1; tail -5 a.log',
+      0,
+      { output: vitest(2) },
+      'npm run typecheck: unknown (exit-hidden)',
+      'npm test: unknown (result-shared) 2/0',
+    ],
+    [
+      'test -d web && npx vitest run > a.log 2>&1; cat a.log',
+      0,
+      { output: vitest(2) },
+      'vitest run: unknown (result-shared) 2/0',
+    ],
+    [
+      'cd web && npx vitest run > a.log 2>&1; cat a.log',
+      0,
+      { output: `(eval):cd:1: no such file or directory: web\n${vitest(2)}` },
+    ],
+    [
+      'cd web && npx vitest run > a.log 2>&1; cat a.log',
+      0,
+      { output: vitest(2) },
+      'vitest run: pass (exit-hidden) 2/0',
+    ],
+  ],
+  [
+    'of a check that ran again only until it passed the last run counts',
+    [
+      'for i in 1 2 3; do npm test && break; echo "attempt $i failed"; done',
+      0,
+      {
+        output: lines(
+          script('vitest run') + vitest(11, 1),
+          'attempt 1 failed',
+          script('vitest run') + vitest(12),
+        ),
+      },
+      'npm test: pass (exit-hidden) 12/0',
+    ],
+    [
+      'for i in 1 2; do npm test && break; echo "attempt $i failed"; done',
+      0,
+      {
+        output: lines(
+          ...[script('vitest run') + vitest(11, 1), 'attempt 1 failed'],
+          ...[script('vitest run') + vitest(11, 1), 'attempt 2 failed'],
+        ),
+      },
+      'npm test: fail 11/1',
+    ],
+    // Here each round counts.
+    [
+      'for i in 1 2; do npm test || echo "round $i failed"; done',
+      0,
+      {
+        output: lines(
+          ...[script('vitest run') + vitest(11, 1), 'round 1 failed'],
+          script('vitest run') + vitest(12),
+        ),
+      },
+      'npm test: fail 23/1 in 2 runs',
+    ],
+  ],
+  [
+    'words of a failure that two checks print say nothing of either',
+    [
+      'npx tsc --noEmit > types.log 2>&1; npm run build; cat types.log',
+      0,
+      { output: lines(script('vite build', 'build'), '✓ built in 2.10s', TSC) },
+      'tsc --noEmit: unknown (failure-shared)',
+      'npm run build: unknown (failure-shared)',
+    ],
+    [
+      'npx tsc --noEmit; go vet ./... && git status --short',
+      128,
+      { output: lines(TSC, 'fatal: not a git repository: .git') },
+      'tsc --noEmit: fail 0/1',
+      'go vet ./...: unknown (failure-not-attributed) or a step',
+    ],
+    [
+      'npx tsc --noEmit; npm run build && cp dist/x out',
+      1,
+      {
+        output: lines(
+          TSC,
+          script('node build.js', 'build'),
+          'cp: dist/x: No such file or directory',
+        ),
+      },
+      'tsc --noEmit: fail (failure-printed)',
+      'npm run build: pass',
     ],
   ],
   [

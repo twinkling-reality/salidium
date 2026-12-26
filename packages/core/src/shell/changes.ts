@@ -110,13 +110,15 @@ export class Changes {
     ['TMPDIR', [TEMPORARY]],
     ['HOME', ['~']],
   ]);
-  /** Scripts that the command wrote itself, by their path. */
-  private readonly scripts = new Map<string, string>();
+  /**
+   * Texts of files that the command wrote itself, by their path, as they stand behind the last step.
+   * Who knows that a step may not have run sets here what holds all the same.
+   */
+  scripts: ReadonlyMap<string, string> = new Map();
 
   /** `from`: the folder of the session. */
   constructor(from: string | undefined) {
     this.from = from;
-    if (from) this.variables.set('TOP', [from]);
   }
 
   /** What a step changes that stands in the folder `here`. For a block: what it prints into. */
@@ -126,15 +128,45 @@ export class Changes {
     this.here = here;
     this.set(node.words);
     const body = node.documents.map(({ text }) => text).join('\n');
-    this.change(node.outputs, 'update', 'a redirection');
-    if (body)
-      for (const word of node.outputs) {
-        const [path] = this.pathsOf(word);
-        if (path) this.scripts.set(path, body);
-      }
     const started = node.kind === 'step' ? startedBy(node.words) : undefined;
+    const before = this.scripts;
+    this.change(node.outputs, 'update', 'a redirection');
     if (started) this.run(started, body);
+    if (started && body) this.keepText(node, started, before);
     return { files: this.files, unread: this.unread };
+  }
+
+  /** Keeps the text of a file that a step writes as it stands in the command: `cat > a.sh <<'E'`. */
+  private keepText(
+    { documents, outputs }: Node,
+    { program, args }: Started,
+    before: ReadonlyMap<string, string>,
+  ): void {
+    const name = nameIn(program);
+    const files = args.filter((arg) => !isOption(arg) && arg.text !== '-');
+    if (name !== 'tee' && (name !== 'cat' || files.length > 0)) return;
+    const adds = args.some(({ raw }) => /^(?:-[a-z]*a|--append$)/.test(raw));
+    const targets = [
+      ...outputs.filter(({ isForErrors }) => !isForErrors),
+      ...(name === 'tee' ? files.map((file) => ({ ...file, adds })) : []),
+    ];
+    const text = documents.map(textWritten).join('');
+    const scripts = new Map(this.scripts);
+    for (const target of targets) {
+      const [path] = this.pathsOf(target);
+      // What stood in a file that it only adds to is known where the command wrote that too.
+      const old = path && target.adds ? before.get(path) : '';
+      if (path && old !== undefined) scripts.set(path, old + text);
+    }
+    this.scripts = scripts;
+  }
+
+  /** The text of a file, or of all in a folder, is another one now. Undefined: of any file. */
+  private forget(changed: string | undefined): void {
+    if (this.scripts.size === 0) return;
+    const isIts = (path: string) =>
+      changed === undefined || path === changed || path.startsWith(`${changed}/`);
+    this.scripts = new Map([...this.scripts].filter(([path]) => !isIts(path)));
   }
 
   /** `for name in a b`: from here on the name stands for each of them. */
@@ -230,7 +262,10 @@ export class Changes {
   private change(words: readonly Word[], change: FileChangeKind, what: string): void {
     for (const word of words.flatMap(spelledOut)) {
       const values = this.valuesOf(word);
-      if (!values) this.note(what);
+      if (!values) {
+        this.note(what);
+        this.forget(undefined);
+      }
       for (const value of values ?? []) this.put(plain(value), change, what);
     }
   }
@@ -243,6 +278,7 @@ export class Changes {
     // How many files a pattern stands for is not known, but the folder before it is.
     const fixed = name.replace(/[^/]*[*?].*$/, '');
     const path = isName ? this.resolve(fixed || '.') : undefined;
+    this.forget(path?.replace(/\/$/, ''));
     if (path !== undefined && this.isAside(path)) return;
     if (path === undefined || fixed !== name || this.files.length >= MAX_FILES) this.note(what);
     else this.files.push({ path, change, ...(movedFrom ? { movedFrom } : {}) });
@@ -389,6 +425,7 @@ export class Changes {
     // The names in a folder that goes are not known.
     for (const folder of folders) {
       const paths = this.pathsOf(folder);
+      for (const path of paths.length > 0 ? paths : [undefined]) this.forget(path);
       if (paths.length === 0 || paths.some((path) => !this.isAside(path))) this.note(`${what} -r`);
     }
   }
@@ -423,12 +460,14 @@ export class Changes {
     // Which names appear in the folder is in no word.
     if (source === undefined ? isInto : isRecursive && !looksLikeFile(source)) {
       const folder = this.resolve(target);
+      this.forget(folder);
       if (!folder || !this.isAside(folder)) this.note(what);
       return;
     }
     const path = isInto ? `${target.replace(/\/+$/, '')}/${nameIn(source ?? '')}` : target;
     const old = what === 'mv' && source !== undefined ? this.resolve(source) : undefined;
     const to = this.resolve(path);
+    for (const changed of [to, ...(old ? [old] : [])]) this.forget(changed);
     if (!old || this.isAside(old)) this.put(path, 'update', what);
     else if (to && this.isAside(to)) this.put(source ?? '', 'delete', what);
     else this.put(path, 'move', what, old);
@@ -526,11 +565,23 @@ export class Changes {
     const what = `a ${language === 'python' ? language : name} script`;
     const { paths, unknown } = scriptWrites(text, language);
     for (const path of paths) this.put(path, 'update', what);
-    if (unknown) this.note(what);
+    if (unknown) {
+      this.note(what);
+      this.forget(undefined);
+    }
     const isTold = this.files.length + this.unread.length > 0;
     if (!isTold && !scriptOnlyReads(`${name} - <<\n${text}`)) this.note(name, true);
     return true;
   }
+}
+
+/** What the shell gives to a step as this document. Where it puts a value into it, some is not known. */
+function textWritten({ text: given, isFilled }: Node['documents'][number]): string {
+  // Behind `<<<` the shell adds the end of the line.
+  const text = given === '' || given.endsWith('\n') ? given : `${given}\n`;
+  if (!isFilled) return text;
+  const written = text.replace(/\\([$`\\\n])/g, (_, sign: string) => (sign === '\n' ? '' : sign));
+  return /(?<!\\)(?:\\\\)*[$`]/.test(text) ? written + LOST : written;
 }
 
 const PATCHED =

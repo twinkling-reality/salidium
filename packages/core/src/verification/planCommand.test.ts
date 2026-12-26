@@ -9,10 +9,14 @@ const ROOT = '/work/shop';
 const planOf = (command: string, ...said: string[]) =>
   planCommand(command, ROOT, complaintsIn(said));
 
-const nameOf = (status: Status) =>
-  typeof status === 'string' ? status : 'of' in status ? `of ${status.of}` : `kept ${status.kept}`;
+function nameOf(status: Status): string {
+  if (typeof status === 'string') return status;
+  if ('kept' in status) return `kept ${status.kept}`;
+  return `of ${status.of}${status.mayBeEmpty ? ' or nothing' : ''}`;
+}
 
-function drawStep({ ends, check, id, keeps, asks, waits, says, loud, tells, by }: Step): string {
+function drawStep(step: Step): string {
+  const { ends, check, id, keeps, asks, waits, says, shows, loud, tells, by } = step;
   return [
     check === undefined ? { any: '?', ok: 'ok', bad: 'bad' }[ends] : `#${check}`,
     id && `as ${id}`,
@@ -21,6 +25,7 @@ function drawStep({ ends, check, id, keeps, asks, waits, says, loud, tells, by }
     waits && 'waits',
     says && `"${says.line}"${says.behind ? ' some time' : ''}`,
     says?.status && nameOf(says.status),
+    shows && `shows #${shows.join(' #')}`,
     loud && `or ${loud} complains`,
     tells && `may show a ${tells === 'text' ? 'text' : 'result'}`,
     tells && `of ${by}`,
@@ -103,6 +108,13 @@ describe('the steps of a command', () => {
     ["bash <<'E'\nnpm test\nE\n", '( #0 )'],
     ["cat > t.sh <<'E'\nnpm test\nE\nsh t.sh", '? or cat complains ; ( #0 )'],
     ["cat > t.sh <<'E'\nnpm test\nE\n./t.sh", '? or cat complains ; ( #0 )'],
+    [
+      "cat > t.sh <<'E'\nnpm test\nE\ncat >> t.sh <<'E'\nnpx eslint .\nE\nsh t.sh",
+      '? or cat complains ; ? or cat complains ; ( #0 ; #1 )',
+    ],
+    // What `exec` starts takes the place of the shell. With a file alone it starts nothing.
+    ['exec npm test; ls', '{ #0 ; exit last } ; ? or ls complains'],
+    ['exec 2> a.log; npm test', '? ; #0'],
     ['timeout 60 npm test', '#0'],
     // What stands in `$( )` runs first, and an assignment ends as it does.
     ['out=$(npm test)', '( #0 )'],
@@ -122,10 +134,39 @@ describe('the steps of a command', () => {
       'npm test "',
       'bash -c "$SETUP; npm test"',
       'bash <<E\n$SETUP\nnpm test\nE\n',
+      'cat > t.sh <<E\nnpm test\nexit $?\nE\nsh t.sh',
       `${'true; '.repeat(2100)}npm test`,
       `npm test${' | cat'.repeat(2100)}`,
     ])
       expect(planOf(command)).toMatchObject({ damaged: true });
+  });
+
+  it.each([
+    "echo 'npx eslint .' > t.sh",
+    "sed -i '' 's/a/b/' t.sh",
+    "perl -pi -e 's/a/b/' t.sh",
+    "printf 'npx eslint .' > t.sh",
+    ': > t.sh',
+    '> t.sh',
+    'mv other.sh t.sh',
+    'cp other.sh t.sh',
+    'git checkout t.sh',
+    'rm t.sh',
+    'echo "npx eslint ." >> t.sh',
+    '[ -f a ] && rm t.sh',
+    'for i in 1 2; do rm t.sh; done',
+  ])('does not know a script which the command may have changed: %s', (change) => {
+    const write = "cat > t.sh <<'E'\nnpm test\nE\n";
+    expect(planOf(`${write}sh t.sh`).checks).toHaveLength(1);
+    expect(planOf(`${write}${change}\nsh t.sh`).checks).toEqual([]);
+  });
+
+  it('does not know a script which the command may not have written', () => {
+    const text = "<<'E'\nnpm test\nE\n";
+    // `grep` leaves some of it out.
+    for (const write of [`[ -f t.sh ] || cat > t.sh ${text}`, `grep -v lint > t.sh ${text}`])
+      expect(planOf(`${write}sh t.sh`).checks, write).toEqual([]);
+    expect(planOf(`tee t.sh ${text}sh t.sh`).checks).toHaveLength(1);
   });
 
   it('is a program that nobody knows where all of the text is a value', () => {
@@ -157,11 +198,39 @@ describe('the end of one part that another one asks for', () => {
     ],
     ['npm test; [ $? -eq 0 ] && ls', '#0 ; ? asks last = 0 && ? or ls complains'],
     ['npm test; if [[ $? != 0 ]]; then false; fi', '#0 ; if ? asks last > 0 then bad'],
+    // Bash has a name of its own for it and zsh another one, and counts from 1. A name that the shell
+    // does not know leaves nothing.
     [
       'npm test | tail -5; echo "exit ${PIPESTATUS[0]}"',
-      '[ #0 as 1 | ? or tail complains ] ; ok "exit (\\d*)" of 1',
+      '[ #0 as 1 | ? or tail complains ] ; ok "exit (\\d*)" of 1 or nothing',
     ],
-    ['npm test; echo "${PIPESTATUS[0]}"', '#0 as 1 ; ok "(\\d+)" of 1'],
+    ['npm test; echo "${pipestatus[1]}"', '#0 as 1 ; ok "(\\d+)" of 1 or nothing'],
+    [
+      'npm test | tail -5; exit ${PIPESTATUS[0]}',
+      '[ #0 as 1 | ? or tail complains ] ; case all exit of 1 or nothing | exit last | exit ok',
+    ],
+    [
+      "bash -c 'npm test | tail -5; exit ${PIPESTATUS[0]}'",
+      '( [ #0 as 1 | ? or tail complains ] ; exit of 1 )',
+    ],
+    [
+      "zsh -c 'npm test | tail -5; exit $pipestatus[1]'",
+      '( [ #0 as 1 | ? or tail complains ] ; exit of 1 )',
+    ],
+    [
+      "bash -c 'npm test | tail -5; exit $pipestatus[1]'",
+      '( [ #0 | ? or tail complains ] ; exit any )',
+    ],
+    [
+      "bash -c 'npm test | tail -5; [ ${PIPESTATUS[0]} -eq 0 ]'",
+      '( [ #0 as 1 | ? or tail complains ] ; ? asks of 1 = 0 )',
+    ],
+    // `[ -eq 0 ]` is an error, and what stands in quotes is compared as 0.
+    [
+      'npm test | tail -5; [ ${PIPESTATUS[0]} -eq 0 ]',
+      '[ #0 as 1 | ? or tail complains ] ; case all ? asks of 1 or nothing = 0 | bad',
+    ],
+    ['npm test | tail -5; [ "${PIPESTATUS[0]}" -eq 0 ]', '[ #0 as 1 | ? or tail complains ] ; ?'],
     // Behind `$( )` it is the status of what ran in there, and before it the one of the step before.
     [
       'npm test; echo "exit $? at $(date)"',
@@ -182,6 +251,8 @@ describe('the end of one part that another one asks for', () => {
     expect(planOf('npm test; code=$?; ls; exit $code').handed).toEqual([1]);
     expect(planOf('npm test | tail -5; exit ${PIPESTATUS[0]}').handed).toEqual([1]);
     expect(planOf('npm test; exit $?').handed).toEqual([]);
+    expect(planOf('npm test; code=$?; ls; [ $code -eq 0 ]').asked).toEqual([1]);
+    expect(planOf('for i in 1 2; do npm test; c=$?; [ $c -eq 0 ]; done').asked).toEqual([]);
   });
 });
 
@@ -197,7 +268,15 @@ describe('the steps at which `set -e` ends the shell', () => {
     ['set -e; npm test & wait', 'ok! ; #0 & ok waits!'],
     ['set -e; t() { npm test; }; t; t || true', 'ok! ; ok ; call #0!! ; call #1 || ok!'],
     ['(set -e; npm test); npx eslint .', '( ok! ; #0! ) ; #1'],
-    ["bash -ec 'npm test; ls'", '( #0! ; ? or ls complains! )'],
+    ...['-ec', '-e -c', '-o errexit -c', '-xeuo pipefail -c'].map((options): [string, string] => [
+      `bash ${options} 'npm test; ls'`,
+      '( #0! ; ? or ls complains! )',
+    ]),
+    ["bash -e <<'E'\nnpm test\nE\n", '( #0! )'],
+    ["cat > t.sh <<'E'\nnpm test\nE\nsh -ex t.sh", '? or cat complains ; ( #0! )'],
+    ["cat > t.sh <<'E'\n#!/bin/bash -e\nnpm test\nE\n./t.sh", '? or cat complains ; ( #0! )'],
+    // Whoever starts the script reads the first line. For `sh` it is a remark.
+    ["cat > t.sh <<'E'\n#!/bin/bash -e\nnpm test\nE\nsh t.sh", '? or cat complains ; ( #0 )'],
     // Only zsh takes it along into `$( )`.
     ['set -e; x=$(npm test; ls)', 'ok! ; ( #0 ; ? or ls complains )!'],
     ['true && set -e; npm test', 'ok && ok! ; #0!'],
@@ -220,18 +299,28 @@ describe('the folder in which a check runs', () => {
     ['pushd api && npm test; popd; npx eslint .', ['/api', NOBODY_KNOWS]],
     ['cd api; pushd; npm test', [NOBODY_KNOWS]],
     ['! cd api 2>/dev/null; npm test', [NOBODY_KNOWS]],
+    ['! cd api 2>/dev/null && npm test', ['']],
+    // It moves the shell too. With `command` zsh starts a program that moves only itself.
+    ['builtin cd api && npm test', ['/api']],
+    ["bash -c 'command cd api && npm test'", ['/api']],
+    ['command cd api && npm test', [NOBODY_KNOWS]],
     ['cd api & npm test', ['']],
     ['t() { cd api; }; t; npm test', ['/api']],
     ["bash -c 'cd api && npm test'; npx eslint .", ['/api', '']],
-    ['cd "$(git rev-parse --show-toplevel)" && npm test', ['']],
+    // The session may have begun in a folder of the repository.
+    ['cd "$(git rev-parse --show-toplevel)" && npm test', [NOBODY_KNOWS]],
+    ['cd $(git rev-parse --show-toplevel)/web && npm test', [NOBODY_KNOWS]],
     ['npm --prefix api test', ['/api']],
     // What the command itself says of a variable.
     ['A=api; cd $A && npm test', ['/api']],
     ['A=api B=$A/v2; cd "$B" && npm test', ['/api/v2']],
     ['A=api; A=$(pick); cd $A && npm test', [NOBODY_KNOWS]],
+    ['A=a; A+=pi; cd $A && npm test', [NOBODY_KNOWS]],
+    ["A=api; bash -c 'cd $A && npm test'", [NOBODY_KNOWS]],
     // Zsh runs the last part of a pipe itself, and bash in a shell of its own.
     ['A=api; cat a.txt | read -r A; cd $A && npm test', [NOBODY_KNOWS]],
     ['A=api; cd web | cat; cd $A && npm test', ['/api']],
+    ['true | cd web; npm test', [NOBODY_KNOWS]],
     ['cd $1 && npm test', [NOBODY_KNOWS]],
     // `cd` complains when it fails, and nobody would hear that here.
     ['cd api 2>/dev/null; npm test', [NOBODY_KNOWS]],
@@ -248,6 +337,7 @@ describe('the folder in which a check runs', () => {
     ['if [ -d api ]; then cd api; fi; npm test', [NOBODY_KNOWS]],
     ['if cd api; then npm test; fi', ['/api']],
     ['case $1 in a) cd api ;; esac; npm test', [NOBODY_KNOWS]],
+    ['case $1 in a) cd api ;; b) npm test ;; esac', ['']],
     ['for p in api web; do (cd $p && npm test); done; npx eslint .', [NOBODY_KNOWS, '']],
     ['for i in 1 2; do cd api; npm test; cd ..; done; npx eslint .', ['/api', '']],
     ['for i in 1 2; do cd api; npm test; done', [NOBODY_KNOWS]],
@@ -304,6 +394,8 @@ describe('what of a check is shown', () => {
     ['npx vitest run', 'all'],
     ['npx vitest run 2>&1', 'all'],
     ['npx vitest run 2>/dev/null', 'cut'],
+    ['npx vitest run 2>&-', 'cut'],
+    ['npx vitest run >&-', 'none'],
     ['npx vitest run > /dev/null', 'none'],
     ['npx vitest run &> /dev/null', 'none'],
     // Jest prints its result where others complain.
@@ -330,6 +422,9 @@ describe('what of a check is shown', () => {
     ['npx vitest run > out.log || tail -5 < out.log', 'cut | tail -5'],
     ['npx vitest run | tee out.log >/dev/null; tail -5 out.log', 'cut | tail -5'],
     ['npx vitest run > $T/out.log; grep Tests "${T}/out.log"', 'cut | grep Tests'],
+    ['npx vitest run > "$T"; tail -5 "$T"', 'cut | tail -5'],
+    ['npx vitest run > "$T"; T=b.log; tail -5 "$T"', 'later'],
+    ['npx vitest run > "$T"; tail -5 "$T"; rm "$T"', 'cut | tail -5'],
     ['{ npx vitest run; } > out.log 2>&1; tail -5 out.log', 'cut | tail -5'],
     ['npx vitest run > out.log; ls >> out.log; tail -5 out.log', 'cut | tail -5 +'],
     ['out=$(npx vitest run 2>&1); echo "$out" | tail -5', 'cut | cat | tail -5'],
@@ -344,15 +439,20 @@ describe('what of a check is shown', () => {
     expect(shownIn(command)).toEqual([shown]);
   });
 
-  it('is of none where the file holds what several checks print', () => {
-    expect(shownIn('npx vitest run > a.log; npx eslint . >> a.log; cat a.log')).toEqual([
-      'later',
-      'later',
-    ]);
-    expect(shownIn('npx vitest run > a.log; npx eslint . > b.log; cat a.log; cat b.log')).toEqual([
-      'cut | cat',
-      'cut | cat',
-    ]);
+  it.each<[command: string, ...shown: string[]]>([
+    ['npx vitest run > a.log; npx eslint . > b.log; cat a.log; cat b.log', '0', '1'],
+    // The step that shows them says in which order.
+    ['npx vitest run > a.log; npx eslint . > b.log; cat b.log a.log', '1 #0'],
+    ['a=$(npx vitest run); b=$(npx eslint .); echo "$b$a"', '1 #0'],
+    ['npx vitest run > a.log; npx eslint . >> a.log; cat a.log', '0 #1'],
+    // `grep` puts the name of the file before each line then.
+    ['npx vitest run > a.log; npx eslint . > b.log; grep x b.log a.log'],
+    // The second value takes the place of the first one, which nobody saw.
+    ['a=$(npx vitest run a); a=$(npx vitest run b); echo "$a"', '1'],
+    ['npx vitest run | tee a.log; cat a.log'],
+  ])('by which step: %s', (command, ...shown) => {
+    const found = [...drawn(command).matchAll(/shows #(\d(?: #\d)*)/g)].map(([, one]) => one);
+    expect(found).toEqual(shown);
   });
 });
 

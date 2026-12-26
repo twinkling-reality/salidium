@@ -34,6 +34,9 @@ describe('what a shell says', () => {
     ['zsh:.:1: no such file or directory: ./env.sh', '.: ./env.sh'],
     ['zsh:[:1: integer expression expected: a', '['],
     ["bash: line 0: return: can only `return' from a function or sourced script", 'return'],
+    ['/bin/bash: line 0: exit: [1]: numeric argument required', 'exit'],
+    ['(eval):1: read-only variable: status', 'variable: status'],
+    ['lint: read-only variable: status', 'variable: status'],
     ['zsh:1: command not found: gen', 'gen'],
     ['zsh: command not found: gen', 'gen'],
     ['bash: gen: command not found', 'gen'],
@@ -163,6 +166,18 @@ describe('the step that a complaint is about', () => {
     // Of several it came to the first one, and to no other.
     ['echo === a ===; ls; echo === b ===', '(eval):1: == not found', ['echo === a ===: ends']],
     ['ls && echo *.zzz; echo *.zzz', '(eval):1: no matches found: *.zzz', []],
+    // Zsh keeps this name for itself.
+    ...['status=$?', 'export status=$?', 'read status', 'for status in a b; do ls; done'].map(
+      (step): [string, string, string[]] => [
+        `npm test; ${step}; ls`,
+        '(eval):1: read-only variable: status',
+        [step.startsWith('for') ? 'status in a b: ends' : `${step}: ends`],
+      ],
+    ),
+    // It is set for another program, and only that one does not start.
+    ['status=1 ls', '(eval):1: read-only variable: status', ['status=1 ls: never']],
+    // `builtin` starts the `cd` that complains.
+    ['builtin cd api && npm test', NO_API, ['builtin cd api: failed']],
     ['for f in *.zzz; do rm $f; done', '(eval):1: no matches found: *.zzz', ['f in *.zzz: ends']],
     [
       'run() { npx eslint $1; }; run *.zzz; ls',
