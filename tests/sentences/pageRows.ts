@@ -1339,11 +1339,14 @@ export const ROWS: Rows = {
       '@N file[s] {was|were} created and later deleted.',
       ({ truth }, [n]) => {
         const { written, begin, end } = truth;
-        const passed = [...written].filter(
-          ([path, by]) =>
-            ![begin, end].some(({ files }) => files.has(path)) &&
-            by.some(({ after }) => after.files.has(path)),
-        );
+        const passed = [...written].filter(([path, by]) => {
+          const isThere = by.map(({ after }) => after.files.has(path));
+          const [made, gone] = [isThere.indexOf(true), isThere.lastIndexOf(false)];
+          // A script can have made it again since, and no record shows that.
+          const isUnseen =
+            gone > made && by.slice(gone + 1).every(({ part }) => part.do === 'script');
+          return !begin.files.has(path) && made >= 0 && (!end.files.has(path) || isUnseen);
+        });
         return wrongUnless(number(n) <= passed.length, 'counts more files as created and deleted');
       },
     ],

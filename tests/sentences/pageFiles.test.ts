@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import type { Say } from '../../packages/core/src/facts/index.ts';
 import { judged } from './pageSurface.ts';
 import {
+  bring,
   commit,
   edit,
+  keep,
   make,
   remove,
   removeWhen,
@@ -15,6 +17,7 @@ import {
   sed,
   session,
   stash,
+  together,
   turn,
   undo,
 } from './session.ts';
@@ -58,6 +61,11 @@ describe('files of which nothing is left', () => {
     const one = '1 file was created and later deleted.';
     expect(said(session(make('fresh'), remove('fresh')), 'passed', 'noFiles')).toEqual([one]);
     expect(said(session(make('fresh')), 'passed', 'noFiles')).toEqual([]);
+    // A script can make it again, and no record shows that.
+    const again = session(make('fresh'), remove('fresh'), script('fresh'));
+    expect(said(again, 'passed', 'maybe')).toEqual([
+      ...[one, '1 command may have modified more files.'],
+    ]);
   });
 });
 
@@ -250,6 +258,16 @@ describe('files that a command names after the last commit', () => {
     const of = session(edit('pay'), commit(), turn, restore('pay'));
     expect(said(of, 'behind')).toEqual([]);
     expect(counted(of)).toEqual(['1 file +1 −1 lines', '1 file +1 −1 lines', '']);
+  });
+});
+
+describe('a file of an earlier request', () => {
+  it('counts for a later one only when that one changed it, whichever commit took it', () => {
+    const trial = together(keep('rate'), sed('rate'), bring('rate'), sed('pay'));
+    const of = { ...session(edit('rate'), turn, commit(), trial, turn), lists: true };
+    expect(counted(of)).toEqual([
+      ...['2 files +2 −2 lines', '1 file +1 −1 lines', '1 file +1 −1 lines', ''],
+    ]);
   });
 });
 

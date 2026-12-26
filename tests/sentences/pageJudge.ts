@@ -740,12 +740,14 @@ function rangeOf({ truth, page }: Seen, sum: FileSum) {
       const { before, after } = truth.steps[one.step] as Played;
       return !isIn(one) || before.files.get(path) === after.files.get(path);
     });
-  /** The request, or the session, left it as it was, and no commit says otherwise. */
+  /** The request, or the session, left it as it was, and no commit has a change of it. */
   const isAsBefore = (path: string) =>
     (was.get(path) === is.get(path) || isByOthers(path)) &&
     !truth.commits.some(
-      ({ step, commit: { files, parent } }) =>
-        isIn({ step }) && files.get(path) !== parent?.files.get(path),
+      ({ step, place, commit: { files, parent } }) =>
+        isIn({ step }) &&
+        files.get(path) !== parent?.files.get(path) &&
+        truth.written.get(path)?.some((one) => isIn(one) && truth.line.indexOf(one) < place),
     );
   /** It was deleted, and is there again out of another commit. */
   const isOver = (path: string) => {

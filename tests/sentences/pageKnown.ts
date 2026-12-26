@@ -274,12 +274,6 @@ export const KNOWN = {
       edit('pay'),
       stash('new'),
     ),
-    // The list of that command names the file, so it counts as changed by it.
-    'calls a file changed that is as the run saw it: Git put it back': listed(
-      run('test'),
-      theirs('pay'),
-      restore('pay'),
-    ),
     // What was put aside is that the file was deleted.
     'calls a file changed that is gone: its change was put aside and came back': session(
       remove('pay'),
@@ -378,6 +372,20 @@ export const KNOWN = {
       stash(),
       theirs('pay'),
       pop,
+    ),
+    // The list of that command names the file, and no record tells that another session changed it.
+    'calls a file changed that is as the run saw it: Git put it back': listed(
+      run('test'),
+      theirs('pay'),
+      restore('pay'),
+    ),
+    // The last recorded change made the file again what the commit has, and Git took only the other.
+    'says that a file may have been put back, and nothing did that': session(
+      ...[edit('pay'), commit(), sed('pay'), undo('pay'), sed('pay'), stash()],
+    ),
+    // A script made it again, and no record shows that.
+    'calls a file deleted that is there: its change was taken back': session(
+      ...[make('fresh'), turn, remove('fresh'), script('fresh'), turn],
     ),
     'calls a file changed that is as the run saw it: another commit was checked out': session(
       run('test'),
