@@ -61,6 +61,15 @@ describe('the branch of a commit', () => {
   it('is not known of a quiet commit', () => {
     expect(gitAfter(['git commit -qm "Round it"']).commits[0]).not.toHaveProperty('branch');
   });
+
+  it('is known of a quiet commit when the agent knows it, and not from the output', () => {
+    const commit = { sha: '1234567', kind: 'committed', branch: 'fix' };
+    const quiet = 'git commit -qm "Round it" && npm test';
+    expect(gitAfter([quiet, '', { commit }]).commits).toMatchObject([commit]);
+    // A test printed it, not in the form of Git.
+    const { commits } = gitAfter([quiet, 'ok 1 - [fix 1234567] Round it', { commit }]);
+    expect(commits.map(({ sha, branch }) => [sha, branch])).toEqual([['', undefined]]);
+  });
 });
 
 it('stands at its time when the record of a helper is read after that of the session', () => {

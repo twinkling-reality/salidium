@@ -100,7 +100,7 @@ function judge(
     const own = all.length < 2 || step.many ? all : step.end ? [] : all.slice(-1);
     const lines = own.filter((line): line is GitLine => {
       if (!line || line.isIdle) return false;
-      if (isNamed) return true;
+      if (isNamed || line.isKnown) return true;
       if (isGood) return !step.quiet && !step.unseen;
       const isOther = step.subject !== undefined && line.subject !== undefined;
       return !line.isGuess && !isOther && (!step.after || line.isFar === true);
@@ -184,7 +184,11 @@ export function recordGitWork(
     // The program of the agent finds one line of Git, or what looks like it. When that line is there,
     // it is judged like the others.
     const isRead = read.some((line) => own && line?.sha && isSameId(line.sha, own.sha));
-    const told = own && !isRead ? [{ sha: own.sha, branch: branchNamed(own.branch) }] : read;
+    const isKnown = own && !isCut && !output.includes(own.sha);
+    const told: typeof read =
+      own && !isRead
+        ? [{ sha: own.sha, branch: branchNamed(own.branch), ...(isKnown ? { isKnown } : {}) }]
+        : read;
     const all = judge(commits, told, end, NOT_COMMITTED.test(output));
     for (const { step, made, lines } of all) {
       if (!made) continue;

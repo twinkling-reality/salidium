@@ -13,6 +13,8 @@ export interface GitLine {
   isPart?: true;
   /** It went to another computer. The tests of a program that uses Git push only on this one. */
   isFar?: true;
+  /** The program of the agent says it of this call, and not because the output has it. */
+  isKnown?: true;
 }
 
 /**
