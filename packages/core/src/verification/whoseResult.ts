@@ -37,7 +37,14 @@ import {
   saysItBroke,
   showsEnd,
 } from './whoPrinted.ts';
-import { cutsAway, linesLeft, mayHideLimit, missedCoverage, saysAbove } from './wordsOfRunners.ts';
+import {
+  cutsAway,
+  linesLeft,
+  mayHideLimit,
+  missedCoverage,
+  missedLimits,
+  saysAbove,
+} from './wordsOfRunners.ts';
 
 /*
  * Which check of a command printed which result.
@@ -640,7 +647,8 @@ function readPiece(
     const its = isEach && group.length > 1 ? group.slice(place, place + 1) : group;
     if (place >= 0 && place < summaries.length) for (const index of its) out.broken.add(index);
   }
-  const limits = checks[only]?.method === 'test' ? missedCoverage(text) : [];
+  const limits =
+    checks[only]?.method === 'test' ? missedLimits(text, checks[only]?.check ?? '') : [];
   // What a check behind a pipe prints as an error comes out before its results.
   const isInOrder = group.length === 1 || group.every((index) => checks[index]?.shown === 'all');
   // The sum of several is the number of none.

@@ -66,6 +66,14 @@ const COVERAGE_MISSED = `^\\s*(?:${either(
 export const missedCoverage = (output: string): number[] =>
   [...output.matchAll(new RegExp(COVERAGE_MISSED, 'gm'))].map(({ index }) => index);
 
+/** Where a run says that it missed a limit which the person set. The words of a check ask for one. */
+export const missedLimits = (output: string, check: string): number[] => [
+  ...missedCoverage(output),
+  ...(/ --fail-on-flaky-tests\b/.test(check)
+    ? [...output.matchAll(/^ +[1-9]\d* flaky$/gm)].map(({ index }) => index)
+    : []),
+];
+
 /** Lines by which a run says that it failed although its tests passed. */
 const FAILED_ANYWAY: Readonly<Record<string, RegExp>> = {
   cargo: /^error: (?:(?:doc)?test failed|\d+ targets? failed|could not compile |aborting due to )/m,

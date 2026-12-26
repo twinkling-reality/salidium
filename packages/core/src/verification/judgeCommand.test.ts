@@ -1951,6 +1951,21 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ],
   ],
   [
+    'C4: a flaky test breaks a run that was told not to take one',
+    [
+      'npx playwright test --retries=1 --fail-on-flaky-tests; git status --short',
+      0,
+      { output: '\n  1 flaky\n    a.spec.ts:2:47 › the price\n  2 passed (1.1s)' },
+      'playwright test --retries=1 --fail-on-flaky-tests: partial (exit-summary-mismatch) 2/0 broke by check',
+    ],
+    [
+      'npx playwright test --retries=1; git status --short',
+      0,
+      { output: '\n  1 flaky\n    a.spec.ts:2:47 › the price\n  2 passed (1.1s)' },
+      'playwright test --retries=1: pass 2/0',
+    ],
+  ],
+  [
     'no end was seen',
     ['npx vitest run', undefined, { running: true }, 'vitest run: unknown (still-running)'],
     ['npx vitest run', undefined, { background: true }, 'vitest run: unknown (background)'],
