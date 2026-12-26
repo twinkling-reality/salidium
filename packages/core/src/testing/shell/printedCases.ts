@@ -1695,8 +1695,8 @@ export const RUN: Cases = {
         nodeCounts({ pass: 2 }).repeat(2),
       `${npm('test', "node --test 'a/*.test.js' && node --test 'b/*.test.js'")}${nodeCounts({ pass: 2 })}${nodeCounts({ pass: 1, fail: 1 })}\n✖ failing tests:\n\ntest at b/b.test.js:3:1\n✖ case 1 (0.7ms)\n`,
     ),
-    // Only the words of the script say that something went wrong.
-    failed(
+    // The words sound like a failure, and nobody knows how the script behind the tests ended.
+    unknown(
       'npm test 2>&1 | tail -40',
       `${npm('test', 'vitest run && node scripts/smoke.mjs')}${VITEST_PASS}smoke: the shop does not answer\n`,
     ),
