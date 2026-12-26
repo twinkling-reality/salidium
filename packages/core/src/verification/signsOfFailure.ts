@@ -24,8 +24,8 @@ const SIGNS: Partial<Record<VerificationMethod, { own?: RegExp; common: RegExp; 
     any: /\bRollupError\b|\[ERROR\] /,
   },
   typecheck: {
-    own: /\berror TS\d+:|\bFound [1-9]\d* errors? in [1-9]\d* files? \(checked /i,
-    common: /\bFound [1-9]\d* (?:type )?errors?\b/i,
+    own: /\bFound [1-9]\d* errors? in [1-9]\d* files? \(checked /i,
+    common: /\berror TS\d+:|\bFound [1-9]\d* (?:type )?errors?\b/i,
   },
   lint: {
     own: /(?:^|\s)[1-9]\d* problems? \([1-9]\d* errors?\b/i,

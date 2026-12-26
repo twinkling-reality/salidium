@@ -726,11 +726,20 @@ class Planner {
     if (text) return text;
     const check = checkOf(node.words, this.shell.here);
     if (check) return this.check(node, check);
+    /** Nothing before it can have run make as well. */
+    const isFirst = this.begun?.length === 0;
     const step = this.other(node, started, texts);
     if (SETS_NAMES.test(program)) this.assign(step, words.slice(1));
     if (fate) delete step.loud;
     // Of several rounds, or of several calls, one failed.
-    if (hasFailed && !isRepeated) step.ends = 'bad';
+    if (hasFailed && !isRepeated) {
+      step.ends = 'bad';
+      const targets = /^g?make$/.test(nameIn(program)) ? texts.slice(1).filter(isTarget) : [];
+      // This line shows that it did begin, so what stands before its `&&` ended well. It may be
+      // missing, because make can name a target behind this one.
+      if (isFirst && targets.length > 0)
+        step.says = { line: brokenIn(targets.map(plain)), shown: 'cut' };
+    }
     return step;
   }
 
@@ -958,6 +967,12 @@ class Planner {
 
 const A_VARIABLE = new RegExp(`${VAR}([^${END}]*)${END}`, 'g');
 const PIECES = new RegExp(`(${VAR}[^${END}]*${END}|[${LOST}${STAR}${SET}])`);
+
+/** Whether a word of `make` is one of its targets, and no option or value. */
+const isTarget = (text: string) => /^[\w./-]+$/.test(text) && !text.startsWith('-');
+/** What make says when one of these targets failed. */
+const brokenIn = (targets: readonly string[]) =>
+  `g?make: \\*\\*\\* \\[(?:[^\\]\\s]+: )?(?:${targets.map(literally).join('|')})\\] Error \\d+`;
 
 /** Plans that run one behind the other. */
 function inRow(plans: readonly Plan[]): Plan {

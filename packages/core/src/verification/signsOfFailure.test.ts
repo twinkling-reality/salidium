@@ -15,7 +15,6 @@ describe('whose failure an output shows', () => {
     ['test', 'npx jest', 'Test Suites: 1 failed, 1 total\nTests:       0 total\n'],
     ['test', 'npx jest --silent', 'npm ERR! Test failed.  See above for more details.\n'],
     ['test', './gradlew test', '3 tests completed, 1 failed\nBUILD FAILED in 3s\n'],
-    ['typecheck', 'npm run typecheck', 'src/a.ts(3,7): error TS2322: No\n'],
     ['typecheck', 'mypy .', 'Found 1 error in 1 file (checked 1 source file)\n'],
     ['lint', 'npx eslint .', '✖ 3 problems (1 error, 2 warnings)\n'],
     ['test', 'make test', 'make: *** [Makefile:4: test] Error 1\n'],
@@ -32,6 +31,7 @@ describe('whose failure an output shows', () => {
     ['build', 'npx vite build', 'error during build:\n', 'npm run build:docs'],
     ['build', 'go build ./...', 'cmd/a/main.go:5:2: undefined: foo\n', 'go run ./cmd/a'],
     ['typecheck', 'mypy .', 'Found 1 error\n', 'python manage.py check'],
+    ['typecheck', 'npm run typecheck', 'a.ts(3,7): error TS2322: No\n', './build.sh'],
     ['test', 'npm test', 'Assertions: 3 failed\n', 'npx lighthouse-ci'],
     ['test', 'npm test', 'Smoke checks: 1 failed, 4 passed\n', 'npm run deploy'],
   ])(

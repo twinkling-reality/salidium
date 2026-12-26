@@ -14,6 +14,7 @@ import {
 } from './parseRunnerOutput.ts';
 import { type CommandPlan, planCommand, type Step } from './planCommand.ts';
 import {
+  ANYWHERE,
   backward,
   behindLines,
   common,
@@ -129,10 +130,9 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
   // Their errors look alike, so another line has to tell whose they are.
   const compilers = COMPILERS.map((one) => ({
     ...one,
-    alike: known.filter((index) => one.runs.test(checks[index]?.runner ?? '')),
+    alike: known.filter((index) => one.runs(checks[index] as PlannedCheck)),
   })).filter(({ alike }) => alike.length > 1);
-  const isOfCompiler = ({ rule, runner }: RunnerSummary) =>
-    rule.endsWith('.compile-error') && compilers.some(({ runs }) => runs.test(runner));
+  const isOfCompiler = (one: RunnerSummary) => compilers.some(({ rule }) => rule === one.rule);
   // A script of the shell, of a package manager or of make often runs the tests itself. A file of
   // code that is named after a check has its own work.
   const families = [...familiesOf(checks, known), ...(scripts.length > 0 ? [scripts] : [])];
@@ -223,7 +223,7 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
   sayByManager(out, plan, can, ran, lines);
   sayByMake(out, plan, can, ran, ending);
   for (const { alike, ...compiler } of compilers)
-    sayByCompiler(out, plan, can, alike, compiler, ending);
+    sayByCompiler(out, plan, conclusion, alike, compiler, ending);
   const open = ran.filter((index) => can[index]?.pass && can[index]?.fail);
   if (out.results.size + out.perhaps.size + out.shared.length === 0 && !hasText)
     for (const [method, alike] of Map.groupBy(open, (index) => checks[index]?.method ?? 'other'))
@@ -315,19 +315,35 @@ function sayByWords(
   }
 }
 
-/** The compiler of a language runs under several checks. `done`: with it, it says that it is through. */
+/** The compiler of a language runs under several checks. */
 interface Compiler {
-  runs: RegExp;
+  runs: (check: PlannedCheck) => boolean;
+  /** The result that its errors are read as. */
+  rule: string;
   error: RegExp;
-  done: RegExp;
+  /** With it, it says that it is through. Absent: it says nothing then. */
+  done?: RegExp;
 }
 const COMPILERS: readonly Compiler[] = [
   {
-    runs: /^(?:cargo|cargo-build|clippy)$/,
+    runs: ({ runner }) => /^(?:cargo|cargo-build|clippy)$/.test(runner),
+    rule: 'cargo.compile-error',
     error: /^error\[E\d+\]: |^error: could not compile /,
     done: /^\s*Finished\s/,
   },
-  { runs: /^swift(?:-build)?$/, error: /^(?:\S+:\d+: )?error: /, done: /^Build complete!/ },
+  {
+    runs: ({ runner }) => /^swift(?:-build)?$/.test(runner),
+    rule: 'swift.compile-error',
+    error: /^(?:\S+:\d+: )?error: /,
+    done: /^Build complete!/,
+  },
+  {
+    runs: ({ method, runner }) =>
+      /^(?:typecheck|build)$/.test(method) &&
+      !/^(?:cargo|clippy|go|swift|xcodebuild|dotnet|maven|gradle|mypy|pyright)/.test(runner),
+    rule: 'tsc.errors',
+    error: /^(?!\S+?:\d+:\D).*\berror TS\d+:/,
+  },
 ];
 /** What a compiler could not compile was a test: `(lib test)`, `(test "pay")`. */
 const OF_A_TEST = /^error: could not compile .*\((?:.* )?test\b.*\)/;
@@ -336,30 +352,40 @@ const OF_A_TEST = /^error: could not compile .*\((?:.* )?test\b.*\)/;
 function sayByCompiler(
   out: Printed,
   { body, checks }: CommandPlan,
-  can: readonly Open[],
+  { checks: can, own, trust }: Conclusion,
   alike: readonly number[],
   { error, done }: Compiler,
   { lines, complete }: Ending,
 ): void {
   const at = lines.findIndex((line) => error.test(line));
   if (at < 0) return;
+  const hasProgram = [...stepsIn(body)].some(({ tells }) => tells === 'program');
   const isTold =
+    done !== undefined &&
     complete &&
+    !hasProgram &&
     alike.every((index) => {
       const { check = '', shown } = checks[index] ?? {};
       return shown === 'all' && !/ (?:-q|--quiet)\b/.test(check);
-    }) &&
-    ![...stepsIn(body)].some(({ tells }) => tells === 'program');
+    });
   const tests = alike.filter((index) => /^test$/.test(checks[index]?.method ?? ''));
-  const past = lines.slice(0, at).filter((line) => done.test(line)).length;
+  const past = lines.slice(0, at).filter((line) => done?.test(line)).length;
+  /** Those that may have run between the lines around it, and failed. */
+  const here = trust === 'order' ? behindLines(own.filter((line) => line < at).length) : ANYWHERE;
+  const possible = alike.filter(
+    (index) => can[index]?.fail && common(can[index]?.at ?? NOWHERE, here) !== NOWHERE,
+  );
   const index = isTold
     ? alike[past]
     : tests.length === 1 && lines.some((line) => OF_A_TEST.test(line))
       ? tests[0]
-      : undefined;
+      : possible.length === 1 && !hasProgram
+        ? possible[0]
+        : undefined;
   // With the line of the error, because it shows that this check did run.
   if (index !== undefined && can[index]?.fail) out.said.set(index, { end: 'bad', line: at });
-  else if (index === undefined) out.unowned.push({ checks: [...alike], scripts: [] });
+  else if (index === undefined)
+    out.unowned.push({ checks: [...alike], ...(hasProgram ? {} : { scripts: [] }) });
 }
 
 /** A package manager says when a script of it failed. */

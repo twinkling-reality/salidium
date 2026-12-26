@@ -1557,6 +1557,51 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ],
   ],
   [
+    'B6: a build prints the errors of TypeScript too, so beside one they name no type check',
+    ['npx tsc --noEmit', 2, { output: TSC }, 'tsc --noEmit: fail 0/1'],
+    [
+      'npx tsc --noEmit && node build.mjs',
+      2,
+      { output: TSC },
+      'tsc --noEmit: unknown (failure-not-attributed) or a step',
+    ],
+    [
+      'npx tsc --noEmit && npm run -s build',
+      2,
+      { output: TSC },
+      'tsc --noEmit or npm run build: fail (failure-not-attributed)',
+    ],
+    // The line with which npm begins the build shows that the type check ended well.
+    [
+      'npx tsc --noEmit && npm run build',
+      2,
+      { output: lines(script('tsc -p .', 'build'), TSC) },
+      'tsc --noEmit: pass',
+      'npm run build: fail (failure-printed)',
+    ],
+    [
+      'npx tsc --noEmit; npm run build',
+      0,
+      { output: lines(TSC, script('vite build', 'build')) },
+      'tsc --noEmit: fail (failure-printed)',
+      'npm run build: pass',
+    ],
+    // So does the line with which make names the target that failed.
+    [
+      'npx tsc --noEmit && make dist',
+      2,
+      { output: lines(TSC, 'make: *** [dist] Error 2') },
+      'tsc --noEmit: pass broke by command',
+    ],
+    ['npx tsc --noEmit && make dist', 2, { output: TSC }, 'tsc --noEmit: fail 0/1'],
+    [
+      'npm test && make dist',
+      2,
+      { output: 'make: *** [fixtures] Error 2' },
+      'npm test: unknown (failure-not-attributed) or a step',
+    ],
+  ],
+  [
     'no end was seen',
     ['npx vitest run', undefined, { running: true }, 'vitest run: unknown (still-running)'],
     ['npx vitest run', undefined, { background: true }, 'vitest run: unknown (background)'],
