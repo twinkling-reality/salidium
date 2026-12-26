@@ -94,6 +94,9 @@ export const KNOWN = {
       run('part', 'fail', { and: [{ run: 'test', end: 'pass' }] }),
       run('part'),
     ),
+    'says that a run of all tests may have left some out': session(
+      run('test', 'fail', { and: [{ run: 'part', end: 'pass' }] }),
+    ),
     'says that no folder is recorded, and the command names it': session(
       run('test', 'pass', {
         and: [
@@ -195,8 +198,8 @@ export const KNOWN = {
     ),
   },
   /**
-   * Words that the page does not have yet: the scope of a script, and a stash that is still open.
-   * Today a `git stash pop` that failed counts as one that brought everything back.
+   * Words that the page does not have yet: a stash that is still open. Today a `git stash pop` that
+   * failed counts as one that brought everything back.
    */
   T4: {
     'calls a file changed that is as the run saw it: its change was put aside for good': session(
@@ -213,7 +216,6 @@ export const KNOWN = {
       remove('pay'),
       ...stuck(),
     ),
-    'calls a run of all tests a part of them': session(run('script')),
   },
   /** No unit of that plan has it, and the record shows what is true. */
   open: {
@@ -229,7 +231,12 @@ export const KNOWN = {
       run('test', 'hung'),
     ),
     'does not say that the numbers may not be the last ones': inCodex(run('test', 'hung')),
-    'counts a line again each time that it changed': session(edit('pay'), edit('pay')),
+    // The lines of a new file only came, so nobody says that they are added up.
+    'counts a line again each time that it changed': session(
+      make('fresh'),
+      remove('fresh'),
+      make('fresh'),
+    ),
     'counts a change twice that two steps name': listed(run('test', 'pass', { during: 'pay' })),
     // A commit has it already, so Git found nothing to put back.
     'says that a file may have been put back, and nothing did that': session(
@@ -290,6 +297,12 @@ export const KNOWN = {
     'counts more changes than there were': session(sed('pay', false), edit('pay')),
     // A request that deletes the file of an earlier one says nothing of it.
     'counts fewer files than were changed': session(
+      make('fresh'),
+      edit('pay'),
+      turn,
+      remove('fresh'),
+    ),
+    'leaves out the lines of a file that a later request deleted': session(
       make('fresh'),
       edit('pay'),
       turn,
@@ -390,8 +403,13 @@ export const KNOWN = {
       edit('pay'),
       undo('pay'),
     ),
-    'counts lines of a change that is not there': session(edit('pay'), undo('pay')),
-    'counts lines of a change that was taken back': session(edit('pay'), edit('pay'), undo('pay')),
+    'counts lines of a change that is not there': session(edit('pay'), stash()),
+    'counts lines of a change that was taken back': session(
+      remove('pay'),
+      edit('pay'),
+      restore('pay'),
+      sed('pay'),
+    ),
     'says that a number changed that is the old one': session(edit('test'), restore('test')),
     'calls a file changed that is as the run saw it: another commit was checked out': session(
       run('test'),

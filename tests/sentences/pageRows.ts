@@ -9,6 +9,7 @@ import {
   cameAfterAll,
   cameAfterLast,
   changedAgain,
+  changesOf,
   commitAt,
   countOf,
   type Fault,
@@ -80,6 +81,8 @@ const reached = (form: string, faults: readonly Verdict[]) => {
 };
 
 const WAITS = 'counts a command that waits for the permission and did not run';
+/** Nobody pauses Salidium in a session here. */
+const PAUSED = wrongUnless(false, 'says that recording was paused, and it was not');
 
 /* What stands beside a result, on the page as sentences of their own and in the list behind it. */
 
@@ -208,11 +211,12 @@ const PARTLY: readonly Note[] = [
     (_, __, ran) => cutOff(ran, 'hung'),
   ],
 ];
+const PARTIAL = 'This run may have covered only a part of the tests.';
 const PART: readonly Note[] = [
   [
-    'This run covered only a part of the tests.',
-    (_, __, ran) =>
-      falseBadUnless(ran.check.scope === 'part', 'calls a run of all tests a part of them'),
+    PARTIAL,
+    (_, __, { check: { scope } }) =>
+      needlessUnless(scope !== 'full', 'says that a run of all tests may have left some out'),
   ],
 ];
 const BROKE: readonly Note[] = [
@@ -263,6 +267,7 @@ const WHY: readonly Note[] = [
     '{Started|Called} @T. No completion is recorded.',
     (seen, [time], ran) => began(seen, ran, time) ?? goesOn(seen, false),
   ],
+  ['{Started|Called} @T. Its result is not known: recording was paused @T.', () => PAUSED],
   ['No tests ran.', (_, __, ran) => falseBadUnless(ran.end === 'empty', 'tests ran')],
   [
     'The check did not start. Its script or program was not found.',
@@ -364,7 +369,7 @@ function lineOf(seen: Seen, text: string, run: ShortRun): Verdict[] {
   };
   take(/^ \(([^)]*)\)/, (words) =>
     words
-      .replace(/partial run(?:, )?/, 'This run covered only a part of the tests. ')
+      .replace(/possibly partial(?:, )?/, `${PARTIAL} `)
       .replace(/(\S+) runs combined/, 'Combined numbers of $1 runs.')
       .replace(/^(\d+) runs/, 'Salidium could not separate the numbers of these $1 runs.')
       .trim(),
@@ -457,6 +462,7 @@ const ENDED = [
     'The last recorded activity was @T.',
     ({ truth }: Seen, [time]: Said) => wrongUnless(isAt(time, truth.last), 'names another time'),
   ],
+  ['[The last recorded activity was @T. ]Recording was paused @T.', () => PAUSED],
 ] as const;
 
 /** What was printed is the run's own, unless the words say that the command printed it. */
@@ -596,10 +602,10 @@ export const ROWS: Rows = {
   notes: [['@X', (seen, [text = ''], _, run) => notesIn(seen, text, run)]],
   ofAll: [
     [
-      'These @N [passed ]runs covered only a part of the tests.',
+      'These @N [passed ]runs may have covered only a part of the tests.',
       (seen, [n], runs) => [
         wrongUnless(number(n) === runs.length, 'counts other runs than it stands under'),
-        ...runs.flatMap((run) => notesIn(seen, 'This run covered only a part of the tests.', run)),
+        ...runs.flatMap((run) => notesIn(seen, PARTIAL, run)),
       ],
     ],
     [
@@ -985,26 +991,33 @@ export const ROWS: Rows = {
   ],
   newOrGone: [
     [
-      'new[, possibly <put back|removed>]',
-      (seen, [how], { path }) => [
+      'new[, possibly <put back|removed>][, @N changes]',
+      (seen, [how, n], { path }) => [
         isNew(seen, path),
         how ? isPutBack(seen, path, how === 'removed') : undefined,
+        ...(n ? changesOf(seen, number(n), [path]) : []),
       ],
     ],
     [
-      'deleted[, possibly <put back|removed>]',
-      (seen, [how], { path }) =>
+      'deleted[, possibly <put back|removed>][, @N changes]',
+      (seen, [how, n], { path }) => [
         how
           ? isPutBack(seen, path, how === 'removed')
           : falseBadUnless(
               !seen.truth.end.files.has(wholePath(path)),
               `calls a file deleted that is there: ${backBy(seen.truth, wholePath(path))}`,
             ),
+        ...(n ? changesOf(seen, number(n), [path]) : []),
+      ],
     ],
     [
-      'possibly <put back|removed>',
-      (seen, [how], { path }) => isPutBack(seen, path, how === 'removed'),
+      'possibly <put back|removed>[, @N changes]',
+      (seen, [how, n], { path }) => [
+        isPutBack(seen, path, how === 'removed'),
+        ...(n ? changesOf(seen, number(n), [path]) : []),
+      ],
     ],
+    ['@N changes', (seen, [n], { path }) => changesOf(seen, number(n), [path])],
   ],
   putBack: [
     [
@@ -1038,7 +1051,10 @@ export const ROWS: Rows = {
     ],
   ],
   lines: [
-    ['[at least ][+@N][ ][−@N][ line[s]]', (seen, said, of) => linesOf(seen, said.map(number), of)],
+    [
+      '[at least ][+@N][ ][−@N][ line[s]][ in @N changes]',
+      (seen, said, of) => linesOf(seen, said.map(number), of),
+    ],
   ],
   maybe: [
     [
@@ -1133,6 +1149,7 @@ export const ROWS: Rows = {
     ],
   ],
   hole: 'gives back the time in which the person paused Salidium',
+  paused: 'stands there while the person has paused Salidium, and tells of no check and no file',
   plan: [
     [
       'The agent marked @N of the @N steps in its plan as complete.[ Not marked: @X.]',
@@ -1241,16 +1258,7 @@ export const ROWS: Rows = {
   lastOf: [
     [
       'Lines of the last of @N changes',
-      ({ truth }, [n], { path }) => [
-        wrongUnless(
-          number(n) <= (truth.written.get(wholePath(path))?.length ?? 0),
-          'counts more changes than there were',
-        ),
-        wrongUnless(
-          number(n) >= new Set(truth.recorded.get(wholePath(path))).size,
-          'counts fewer changes than are recorded',
-        ),
-      ],
+      (seen, [n], { path }) => changesOf(seen, number(n), [path]),
     ],
   ],
   earlierLines: [
@@ -1353,6 +1361,7 @@ export const ROWS: Rows = {
         );
       },
     ],
+    ['result not known, recording was paused @T', () => PAUSED],
   ],
   helper: 'gives back what the agent calls its helper',
   noReport: 'says that the report of a helper is not there',
@@ -1598,6 +1607,11 @@ export const UNSAID: Readonly<Record<string, string>> = {
   'notes: The recorded output is incomplete, so these numbers may not be the final result.':
     'no output here is cut',
   'notes: The folder in which it ran is not recorded.': 'every command here names its folder',
+  'notes: {Started|Called} @T. Its result is not known: recording was paused @T.':
+    'nobody pauses Salidium in a session here',
+  'how: result not known, recording was paused @T': 'the same',
+  'ended: [The last recorded activity was @T. ]Recording was paused @T.': 'the same',
+  'rowEnded: [The last recorded activity was @T. ]Recording was paused @T.': 'the same',
   'notes: The output was not kept, because the command read a file that can hold credentials.':
     'no step here reads such a file',
   'group: Archived, nothing is deleted': 'only a press of the person puts a session there',

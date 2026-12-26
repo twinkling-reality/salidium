@@ -141,6 +141,7 @@ const aside = (time: string, passed: number) =>
   `vitest run ran at ${time} while the changes were stashed (git stash): ${failedWith(passed)}.`;
 const [OLD, NEW] = ['“export const amount = 1;”', '“export const amount = 101;”'];
 const CUT = 'says that a run was cut off, and it was not';
+const PAUSED = 'says that recording was paused, and it was not';
 const firstRun = ({ facts }: SessionPage) => [facts.runs[0]];
 const itsNotes = (page: SessionPage) => [page, page.facts.runs[0]];
 const itsAfter = ({ facts }: SessionPage) => [facts.after[0]];
@@ -260,6 +261,34 @@ const EXAMPLES: ReadonlyArray<
     'The output was not kept, because the command read a file that can hold credentials.',
     itsNotes,
     'the command read no such file',
+  ],
+  [
+    session(run('test')),
+    'notes',
+    'Started at 08:03. Its result is not known: recording was paused at 08:04.',
+    itsNotes,
+    PAUSED,
+  ],
+  [
+    session(run('test')),
+    'how',
+    'result not known, recording was paused at 08:04',
+    ({ facts }) => [facts.runs[0]],
+    PAUSED,
+  ],
+  [
+    session(run('test')),
+    'ended',
+    'The last recorded activity was at 08:04. Recording was paused at 08:05.',
+    () => [],
+    PAUSED,
+  ],
+  [
+    session(run('test')),
+    'rowEnded',
+    'The last recorded activity was at 08:04. Recording was paused at 08:05.',
+    () => [],
+    PAUSED,
   ],
   [
     session(failed),

@@ -62,7 +62,7 @@
   "consumerReport: leaves out that a check of the file failed later | field: checked files": 2,
   "delta: a check of this kind is failing | field: a kind of check now": 1,
   "delta: leaves out that only a part ran, or that nobody knows which | field: a kind of check now": 5,
-  "explainer: leaves out that only a part of the tests ran | Model: checks": 33,
+  "explainer: leaves out that only a part of the tests ran | Model: checks": 32,
   "filter: counts a type check of another project for every file | filter: checked files": 12,
   "filter: counts a type check of another project for every file | filter: files without a check": 11,
   "filter: does not say that a command nobody can read may have changed files | filter: checked files": 11,

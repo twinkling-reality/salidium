@@ -11,7 +11,7 @@ import type {
   ShortRun,
   WayStep,
 } from '../../packages/protocol/src/index.ts';
-import { changes, type Files } from './folderModel.ts';
+import { changes, type Files, type Played } from './folderModel.ts';
 import { NOT_KNOWN, type PageTruth, type Ran, shortName, type Way } from './pageTruth.ts';
 import { DAY, stepOf } from './record.ts';
 import { CWD, FILES, OTHER, PLACES, UNSEEN } from './session.ts';
@@ -158,7 +158,7 @@ export function missingIn({ truth }: Seen, run: ShortRun, text: string): Verdict
   const has = (words: RegExp) => words.test(text);
   return [
     falseGoodUnless(
-      ran.check.scope !== 'part' || has(/only a part of|partial run/),
+      ran.check.scope !== 'part' || has(/only a part of|possibly partial/),
       'does not say that only a part of the tests ran',
     ),
     falseGoodUnless(
@@ -579,7 +579,7 @@ function rangeOf({ truth, page }: Seen, sum: FileSum) {
   };
   const taken = written.filter((path) => truth.takenBy(path, isIn).length > 0);
   const own = { written, known, named, inCommands, made, gone, goneInRecord, taken };
-  return { ...own, isAll, hasTheirs, isAsBefore, isOver, was, is };
+  return { ...own, isAll, isIn, hasTheirs, isAsBefore, isOver, was, is };
 }
 
 /**
@@ -643,44 +643,97 @@ export function countOf(seen: Seen, counted: Counted, sum: FileSum): Verdict[] {
 }
 
 const TAKEN_BACK: readonly string[] = ['undo', 'bring', 'restore'];
-const numbersOf = (path: string, was: Files, is: Files) => {
+interface Lines {
+  added: number;
+  removed: number;
+}
+const plus = (one: Lines, other: Lines): Lines => ({
+  added: one.added + other.added,
+  removed: one.removed + other.removed,
+});
+const numbersOf = (path: string, was: Files, is: Files): Lines => {
   const [before = [], after = []] = [was, is].map((files) => files.get(path)?.split('\n') ?? []);
   const only = (one: string[], other: string[]) =>
     one.filter((line) => line && !other.includes(line)).length;
   return { added: only(after, before), removed: only(before, after) };
 };
 
+/** How often these files were changed: at least as often as a record shows. */
+export function changesOf(
+  { truth }: Seen,
+  n: number,
+  below: readonly string[],
+  isIn: IsIn = () => true,
+): Verdict[] {
+  const paths = below.map(wholePath);
+  const all = paths.flatMap((path) => truth.written.get(path)?.filter(isIn) ?? []);
+  const inRecord = paths.flatMap((path) => [
+    ...new Set(truth.recorded.get(path)?.filter((step) => isIn({ step }))),
+  ]);
+  return [
+    wrongUnless(n <= all.length, 'counts more changes than there were'),
+    wrongUnless(n >= inRecord.length, 'counts fewer changes than are recorded'),
+  ];
+}
+
 /** The lines that a page counts for one file or for a sum. */
 export function linesOf(
   seen: Seen,
-  [added = 0, removed = 0]: readonly number[],
+  [added = 0, removed = 0, over = 0]: readonly number[],
   of: FileSum | ChangedFile,
-): Verdict {
-  const { truth, page } = seen;
+): Verdict | readonly Verdict[] {
+  const { truth, page, say } = seen;
   const isFile = 'path' in of;
-  const { isAll, known, hasTheirs, isOver, was, is } = rangeOf(seen, isFile ? page.files.sum : of);
+  const range = rangeOf(seen, isFile ? page.files.sum : of);
+  const { isAll, isIn, known, hasTheirs, isOver, was, is } = range;
   const listed = page.files.list.map(({ path }) => wholePath(path));
   const paths = isFile ? [wholePath(of.path)] : isAll ? listed : known;
+  // Beside the name of a file, or behind a sum, stands when the lines of all changes are added up.
+  const isAdded = over > 0 || (isFile && /\d changes$/.test(say.newOrGone(of) ?? ''));
+  const addedUp = (path: string) =>
+    [...new Set(truth.recorded.get(path)?.filter((step) => isIn({ step })))]
+      .map((step) => {
+        const { before, after } = truth.steps[step] as Played;
+        return numbersOf(path, before.files, after.files);
+      })
+      .reduce(plus, { added: 0, removed: 0 });
   // A change may stand in a commit of a branch that was left again.
   const all = [is, ...truth.commits.map(({ commit }) => commit.files)];
-  let right = new Map([['0 0', { added: 0, removed: 0 }]]);
-  for (const path of paths) {
-    const next: typeof right = new Map();
-    for (const own of all.map((files) => numbersOf(path, was, files)))
-      for (const one of right.values()) {
-        const sum = { added: one.added + own.added, removed: one.removed + own.removed };
-        next.set(`${sum.added} ${sum.removed}`, sum);
-      }
-    right = next;
-  }
-  const isRight = [...right.values()].some((one) =>
-    of.least
-      ? added <= one.added && removed <= one.removed
-      : added === one.added && removed === one.removed,
-  );
-  if (isRight) return undefined;
+  const isRight = (paths: readonly string[]) => {
+    let right = new Map([['0 0', { added: 0, removed: 0 }]]);
+    for (const path of paths) {
+      const next: typeof right = new Map();
+      const net = all.map((files) => numbersOf(path, was, files));
+      for (const own of isAdded ? [...net, addedUp(path)] : net)
+        for (const one of right.values()) {
+          const sum = plus(one, own);
+          next.set(`${sum.added} ${sum.removed}`, sum);
+        }
+      right = next;
+    }
+    return [...right.values()].some((one) =>
+      of.least
+        ? added <= one.added && removed <= one.removed
+        : added === one.added && removed === one.removed,
+    );
+  };
+  const shown = paths.filter((path) => listed.includes(path));
+  if (isRight(paths)) return over ? changesOf(seen, over, shown, isIn) : undefined;
+  if (isRight(shown))
+    return wrongUnless(false, 'leaves out the lines of a file that a later request deleted');
   const isBack = paths.some((path) => was.get(path) === is.get(path) || isOver(path));
   const by = paths.map((path) => truth.written.get(path) ?? []);
+  const isTwice = paths.some((path) => {
+    const all = truth.recorded.get(path) ?? [];
+    return all.length > new Set(all).size;
+  });
+  const other = isTwice
+    ? 'counts a change twice that two steps name'
+    : hasTheirs
+      ? 'counts a change of another session'
+      : 'counts other lines than differ';
+  // Where the words say that they are added up, no line that changed again explains the number.
+  if (isAdded) return wrongUnless(false, other);
   return wrongUnless(
     false,
     isBack
@@ -689,11 +742,7 @@ export function linesOf(
         ? 'counts lines of a change that was taken back'
         : by.some((all) => all.length > 1)
           ? 'counts a line again each time that it changed'
-          : paths.some((path) => (truth.recorded.get(path)?.length ?? 0) > 1)
-            ? 'counts a change twice that two steps name'
-            : hasTheirs
-              ? 'counts a change of another session'
-              : 'counts other lines than differ',
+          : other,
   );
 }
 
