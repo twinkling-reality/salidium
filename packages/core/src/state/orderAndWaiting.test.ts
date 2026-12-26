@@ -56,6 +56,52 @@ describe('rule 20: order is the order of the times', () => {
     expect(late.view.review.items.map((item) => item.rule)).not.toContain('changes-unverified');
   });
 
+  it.each(['add', 'update'] as const)(
+    'knows a file as gone that the session removed, when the helper that wrote it is read last: %s',
+    (change) => {
+      const { b, start } = begin();
+      const path = `${ROOT}/src/try.ts`;
+      const [call, done] = b.edit('e1', path, 2, 0);
+      if (!call || done?.kind !== 'tool.completed' || done.result.kind !== 'fileChanges')
+        throw new Error('no edit');
+      const changes = done.result.changes.map((one) => ({ ...one, change }));
+      const helper = [call, { ...done, result: { ...done.result, changes } }];
+      const again = b.edit('e2', path, 1, 1);
+      const session = [
+        ...b.edit('e3', `${ROOT}/src/pay.ts`, 1, 0),
+        ...b.command('c1', 'rm src/try.ts', '', { exitCode: 0 }),
+        ...b.command('c2', 'npm test', PASS, { exitCode: 0 }),
+      ];
+      const known = (events: readonly StoredEvent[]) => {
+        const { state, summary } = read(events);
+        const { made, gone, inferred, firstChangedAt } = state.files[path] ?? {};
+        return { made, gone, inferred, firstChangedAt, trust: summary.trust?.state };
+      };
+      const inOrder = known([...start, ...helper, ...again, ...session]);
+      expect(inOrder).toMatchObject({ gone: true, trust: 'verified' });
+      expect(inOrder.made).toBe(change === 'add' ? true : undefined);
+      expect(known([...start, ...session, ...helper, ...again])).toEqual(inOrder);
+    },
+  );
+
+  it('knows whether a file was new by its first change, also when that is read last', () => {
+    const { b, start } = begin();
+    const path = `${ROOT}/src/try.ts`;
+    const [first, then] = ['e1', 'e2'].map((id) => b.edit(id, path, 1, 0));
+    const as = (change: 'add' | 'update', events: StoredEvent[] = []) =>
+      events.map((e) =>
+        e.kind === 'tool.completed' && e.result.kind === 'fileChanges'
+          ? {
+              ...e,
+              result: { ...e.result, changes: e.result.changes.map((c) => ({ ...c, change })) },
+            }
+          : e,
+      );
+    const isNew = (events: StoredEvent[]) => read([...start, ...events]).state.files[path]?.made;
+    expect(isNew([...as('update', then), ...as('add', first)])).toBe(true);
+    expect(isNew([...as('add', then), ...as('update', first)])).toBeUndefined();
+  });
+
   it('puts a turn that is read late before the ones that followed it', () => {
     const b = new EventBuilder(ID);
     const first = [b.sessionStarted(ROOT), b.turnStarted('First'), b.turnEnded('One.')];

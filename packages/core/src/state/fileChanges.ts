@@ -263,9 +263,16 @@ export function applyFileChange(
   file.linesAdded += change.linesAdded;
   file.linesRemoved += change.linesRemoved;
   if (!file.kinds.includes(change.change)) file.kinds.push(change.change);
+  // The record of a helper is read after that of the session, and can tell how the file began.
+  if (e.ts < file.firstChangedAt) {
+    file.firstChangedAt = e.ts;
+    if (change.change === 'add' && !change.movedFrom) file.made = true;
+    else delete file.made;
+  }
   // An older edit that is read late adds its lines, but the newest edit stays the last one. What
-  // only words said of the file gives way to the record.
-  if (e.ts >= file.lastChangedAt || file.inferred) {
+  // only words said of the file gives way to the record, but for its end: no record tells that.
+  const isGone = file.inferred && file.gone && e.ts < file.lastChangedAt;
+  if (!isGone && (e.ts >= file.lastChangedAt || file.inferred)) {
     file.lastChangedAt = e.ts;
     file.lastChangeSeq = e.seq;
     file.lastCallId = a.callId;
@@ -274,7 +281,7 @@ export function applyFileChange(
     else file.lastChangePlace = place;
     noteFate(file, change.change, printed);
     if (change.hunks) file.lastHunks = change.hunks.slice(0, 20);
-  } else if (e.ts < file.firstChangedAt) file.firstChangedAt = e.ts;
+  }
   delete file.inferred;
   if (byTool) file.meant = true;
   if (change.userModifiedBefore) file.userModifiedBefore = true;
