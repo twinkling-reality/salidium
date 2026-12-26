@@ -675,9 +675,13 @@ function readPiece(
     const kinds = Map.groupBy(all, (index) => `${checks[index]?.runner} ${checks[index]?.method}`);
     for (const [index = 0] of kinds.values()) {
       const { runner = '', method = '' } = checks[index] ?? {};
-      const found = summariesOf(started ?? runner, part, method).filter(
-        (one) => (isAlone || (RUNNER_METHOD[one.runner] ?? method) === method) && mayBeIts(one),
+      const near = summariesOf(started ?? runner, part, method).filter(
+        (one) => isAlone || (RUNNER_METHOD[one.runner] ?? method) === method,
       );
+      const found = near.filter(mayBeIts);
+      // Errors without an end below them are given to nobody, but something failed there.
+      if (near.some((one) => one.outcome === 'fail' && !mayBeIts(one) && !not?.(one)))
+        for (const one of all) if (can[one]?.pass && can[one]?.fail) out.worded.add(one);
       if (found[0]) byRunner.set(found[0].runner, found);
     }
     return byRunner;

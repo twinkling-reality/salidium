@@ -162,8 +162,16 @@ const goesOn = ({ truth: { session } }: Seen, says: boolean, ran?: Ran) => {
 /** Codex has the same words for a command that was not permitted. Only a hook tells that it began. */
 const mayBeRefused = ({ truth }: Seen, { step, end }: Pick<Ran, 'step' | 'end'>) =>
   end === 'stopped' && truth.session.program === 'codex' && !truth.hasBegun(step);
-/** Whether a call was perhaps never a run: nobody permitted it, or its program was not there. */
-const wasOnlyCalled = (seen: Seen, ran: Ran) => ran.end === 'absent' || mayBeRefused(seen, ran);
+/** Behind one whose output is thrown away stands another step, and the code is of that. */
+const hasOwnCode = ({ isLast, isChained, end }: Ran) =>
+  isLast && (isChained || !end.startsWith('hidden'));
+/**
+ * Whether a call was perhaps never a run: nobody permitted it, or its program was not there. A script
+ * whose program is not there did begin.
+ */
+const wasOnlyCalled = (seen: Seen, ran: Ran) =>
+  (ran.end === 'absent' && hasOwnCode(ran) && !/^(?:npm run|sh) /.test(ran.check.command)) ||
+  mayBeRefused(seen, ran);
 const wasStopped = (seen: Seen, ran: Pick<Ran, 'step' | 'end'>, isSure: boolean) =>
   falseBadUnless(ran.end === 'stopped', 'nobody stopped it') ??
   wrongUnless(
@@ -283,9 +291,6 @@ const JOINED: readonly Note[] = [
       ),
   ],
 ];
-/** Behind one whose output is thrown away stands another step, and the code is of that. */
-const hasOwnCode = ({ isLast, isChained, end }: Ran) =>
-  isLast && (isChained || !end.startsWith('hidden'));
 const isCodeHidden = (_: Seen, __: Said, ran: Ran) =>
   wrongUnless(!hasOwnCode(ran), 'the record shows how the check ended');
 const mayBeOfAnother = (_: Seen, __: Said, ran: Ran) =>

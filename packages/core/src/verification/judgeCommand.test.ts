@@ -749,6 +749,14 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
   ],
   [
     'I: where no result came through, and words of a failure did, those are told',
+    // The file can hold such errors too.
+    [
+      'npx tsc --noEmit; cat notes.md',
+      0,
+      { output: lines(TSC, 'Some notes') },
+      'tsc --noEmit: unknown (failure-shared)',
+    ],
+    ['npx tsc --noEmit; cat notes.md', 0, {}, 'tsc --noEmit: unknown (exit-hidden)'],
     [
       'npm run test:a --silent | tail -2; npm run test:b --silent | tail -2',
       0,

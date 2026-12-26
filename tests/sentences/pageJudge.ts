@@ -193,8 +193,16 @@ export function resultOf({ truth }: Seen, run: ShortRun, text: string): Verdict 
   const ran = truth.ran(run);
   if (!ran) return falseBadUnless(false, 'gives a result of a check that did not run');
   const isBad = text.includes('failed');
-  // Which of several failed stands beside it.
-  if (run.among && isBad) return falseBadUnless(ran.code !== 0, 'the command did not fail');
+  // Which of several failed stands beside it, and the numbers are of one of them.
+  if (run.among && isBad) {
+    const isPrinted = truth.runs.some(
+      (one) => one.step === ran.step && truth.resultsOf(one).includes(text),
+    );
+    return (
+      falseBadUnless(ran.code !== 0, 'the command did not fail') ??
+      wrongUnless(!/\d/.test(text) || isPrinted, 'gives other numbers than were printed')
+    );
+  }
   if (truth.resultsOf(ran).includes(text)) return undefined;
   if (text === NOT_KNOWN) return needlessUnless(false, 'gives no result, and the record shows one');
   if (isBad && isCutOff(ran.end))
