@@ -27,6 +27,7 @@ import {
   falseGoodUnless,
   filesInRow,
   folderOf,
+  inBrief,
   isAnswer,
   isAt,
   isCutOff,
@@ -1484,10 +1485,12 @@ export const ROWS: Rows = {
             isAt(from, truth.work.from) && isAt(to, truth.work.to),
             'names another time than that of the first and the last step',
           ),
-          falseGoodUnless(
-            stepsOn(seen).every((step) => isEndTold(seen, step)),
-            'shows a step as done that did not simply end',
-          ),
+          wrongUnless(stepsOn(seen).length === steps, 'counts other steps than it shows'),
+          ...stepsOn(seen).flatMap((one) => [
+            falseGoodUnless(isEndTold(seen, one), 'shows a step as done that did not simply end'),
+            // A step has all of its checks, and says of none that it leaves it out.
+            allStand(seen, inBrief(seen, one.runs), 0, ({ step }) => one.id === `c${step}`),
+          ]),
         ];
       },
     ],

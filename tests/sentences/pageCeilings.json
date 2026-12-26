@@ -57,6 +57,7 @@
   "does not say which of several runs it means | late": 3,
   "leaves out a check | asked": 2,
   "leaves out a check | lastRun": 3,
+  "leaves out a check | way": 1,
   "leaves out a commit | asked": 2,
   "leaves out a commit | commits": 3,
   "leaves out a failure of the files as they are, for a run on another commit | lastRun": 2,

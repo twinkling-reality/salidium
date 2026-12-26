@@ -963,6 +963,9 @@ export const branchIs = (name: string | undefined, is: string | undefined): Verd
 
 /* The requests and their steps. */
 
+/** Those of which a request or a step has words. */
+export const inBrief = ({ say }: Seen, runs: readonly ShortRun[]) =>
+  runs.filter((run) => say.brief(run, false).length > 0);
 /** What stands at an earlier request: all of its checks and commits, and none of another one. */
 export function doneIn(seen: Seen, turn: PageTurn): Verdict[] {
   const { truth, page, say } = seen;
@@ -976,12 +979,7 @@ export function doneIn(seen: Seen, turn: PageTurn): Verdict[] {
     return !!ran && !isIn(ran);
   };
   return [
-    allStand(
-      seen,
-      runs.filter((run) => say.brief(run, false).length > 0),
-      more,
-      isIn,
-    ),
+    allStand(seen, inBrief(seen, runs), more, isIn),
     wrongUnless(!runs.some(isStrange), 'shows a run of another request'),
     wrongUnless(
       !truth.commits.some((one) => !isIn(one) && isTold(one)),

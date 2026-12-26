@@ -172,6 +172,12 @@ describe('it is noticed when a page leaves out', () => {
       'leaves out a check | asked',
     ],
     [
+      'the words at a check of a step',
+      two,
+      { say: () => ({ brief: () => [] }) },
+      'leaves out a check | way',
+    ],
+    [
       'a commit of an earlier request',
       session(edit('pay'), commit(), edit('cart'), commit(), turn),
       ofFirst((did) => did.commits.splice(0, 1)),
