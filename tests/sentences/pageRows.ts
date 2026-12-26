@@ -166,10 +166,11 @@ const mayBeRefused = ({ truth }: Seen, { step, end }: Pick<Ran, 'step' | 'end'>)
 const hasOwnCode = ({ isLast, isChained, end }: Ran) =>
   isLast && (isChained || !end.startsWith('hidden'));
 /**
- * Whether a call was perhaps never a run: nobody permitted it, or its program was not there. A script
- * whose program is not there did begin.
+ * Whether a call was perhaps never a run: nobody permitted it, its program was not there, or it did
+ * not get its turn. A script whose program is not there did begin.
  */
 const wasOnlyCalled = (seen: Seen, ran: Ran) =>
+  ran.end === 'unrun' ||
   (ran.end === 'absent' && hasOwnCode(ran) && !/^(?:npm run|sh) /.test(ran.check.command)) ||
   mayBeRefused(seen, ran);
 const wasStopped = (seen: Seen, ran: Pick<Ran, 'step' | 'end'>, isSure: boolean) =>
@@ -507,7 +508,7 @@ const NOTES = [AMONG, SUM, JOINED, PARTLY, PART, BROKE, CONFLICT, PLACE, WHY, LA
 function notesIn(
   seen: Seen,
   text: string,
-  run: Pick<ShortRun, 'at'>,
+  run: Pick<ShortRun, 'at'> & Partial<Pick<ShortRun, 'check'>>,
   notes: readonly Note[] = NOTES,
 ): Verdict[] {
   const ran = seen.truth.ran(run);
@@ -913,9 +914,10 @@ export const ROWS: Rows = {
       (seen, [did, , n = '1', time, why = ''], run) => {
         const { truth, page } = seen;
         const its = listedIn(truth, [run]);
-        const last = truth.runs.find(({ from, to }) => isAt(time, from) || isAt(time, to));
+        const later = truth.checks.filter((one) => its.some((ran) => isAnswer(one, ran)));
+        const isThen = ({ from, to }: Ran) => isAt(time, from) || isAt(time, to);
+        const last = later.find(isThen) ?? truth.checks.find(isThen);
         if (!its.length || !last) return wrongUnless(false, 'names a run that nobody made');
-        const later = truth.runs.filter((one) => its.some((ran) => isAnswer(one, ran)));
         const listed = listedIn(truth, page.facts.runs);
         // One with a result is listed itself, and one without an end has a line of its own. Of some
         // the result can be read or not, and a line for several checks can stand for one without it.
@@ -934,7 +936,7 @@ export const ROWS: Rows = {
             wasOnlyCalled(seen, last) === (did !== 'ran'),
             'says that it ran again, or that it was only called, and the record shows the other',
           ),
-          ...notesIn(seen, why, { at: last.to }, WHY),
+          ...notesIn(seen, why, { at: last.to, check: shortName(last) }, WHY),
         ];
       },
     ],
@@ -1237,7 +1239,7 @@ export const ROWS: Rows = {
         const isCopied = ({ rerun }: Run) => !rerun || text.includes(rerun.command);
         // Two of one command have one time.
         const its = runs.map((run) => ({ run, ran: truth.ran(run) }));
-        const inTime = truth.runs.flatMap((ran) =>
+        const inTime = truth.checks.flatMap((ran) =>
           its.flatMap((one) => (one.ran === ran || one.ran?.of?.at(-1) === ran ? [one.run] : [])),
         );
         const named = inTime.slice(0, number(checks));
@@ -2195,7 +2197,28 @@ export const UNSAID: Readonly<Record<string, string>> = {
     'nothing that was stopped here had printed numbers',
   'notes: The recorded output is incomplete, so these numbers may not be the final result.':
     'no output here is cut',
+  'notes: The recorded output is incomplete. It does not show whether this check passed.':
+    'the same',
   'notes: The folder in which it ran is not recorded.': 'every command here names its folder',
+  'notes: Salidium could not separate the numbers of these @N runs.':
+    'each run of a command has its own row',
+  'notes: Salidium could not determine the result of this run, @X @T.':
+    'the page knows a reason for each run here',
+  'notes: Salidium could not determine the result.': 'the same',
+  'notes: The exit code of this check is not recorded, so these numbers may not be the final result.':
+    'the numbers here are those of a runner, and they are believed',
+  'notes: No end of this command is recorded, so these numbers may not be the final result.':
+    'a command without an end has no numbers here',
+  'notes: No end of this command is recorded.':
+    'the page has its own words for a call without an end',
+  'notes: The script continued after its tests, and the record does not show how it ended.':
+    'the script here prints numbers',
+  'notes: The record does not show whether this check ran, so these numbers may belong to another step.':
+    'no check here that may not have run has numbers',
+  'notes: The check did not run, because an earlier step of the command failed.':
+    'no step here fails before a check and says so',
+  'notes: The check did not start, because the address of its server was already in use.':
+    'no check here starts a server',
   'ended: [The last recorded activity was @T. ]Recording was paused @T.':
     'the row `paused` stands in its place, and no pause here is over',
   'notes: The output was not kept, because the command read a file that can hold credentials.':

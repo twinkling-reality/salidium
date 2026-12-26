@@ -149,6 +149,18 @@ const RARE: readonly Session[] = [
   session(run('test'), edit('pay'), edit('cart'), restore('cart'), removeWhen('there', 'pay')),
   session(together(run('test', 'fail'), print)),
   session(together(print, run('test', 'fail'))),
+  session(run('build', 'pass', { and: [{ run: 'test', end: 'hiddenFail' }] })),
+  session(together(run('lint', 'fail'), print)),
+  session(together(run('script'), print)),
+  session(run('script', 'hiddenPass', { and: [{ run: 'test', end: 'pass' }] })),
+  session(
+    run('testB', 'fail', {
+      and: [
+        { run: 'build', end: 'pass' },
+        { run: 'part', end: 'pass' },
+      ],
+    }),
+  ),
   ...ANSWERS.filter(({ asks, ends }) => asks || ends).map(({ text }) => session(say(text))),
 ];
 
@@ -174,8 +186,38 @@ const rowApart = (page: SessionPage) => [
 ];
 const firstFile = ({ files }: SessionPage) => [files.list[0]];
 const failed = run('test', 'fail');
+/** What no page here may say of a check that ran and passed, and why it is false there. */
+const OF_NONE: Readonly<Record<string, string>> = {
+  'Salidium could not separate the numbers of these 2 runs.':
+    'counts other runs than the command had',
+  'Salidium could not determine the result of this run, npx vitest run at 08:04.':
+    'says that no result is known, and the record shows one',
+  'Salidium could not determine the result.':
+    'says that no result is known, and the record shows one',
+  'The exit code of this check is not recorded, so these numbers may not be the final result.':
+    'the record shows how the check ended',
+  'No end of this command is recorded, so these numbers may not be the final result.': CUT,
+  'No end of this command is recorded.': CUT,
+  'The record does not show whether this check or another step of the command printed these numbers.':
+    'no other step can have printed it',
+  'The script continued after these results, and the record does not show how it ended.':
+    'it is no script, or the record shows how it ended',
+  'The script continued after its tests, and the record does not show how it ended.':
+    'it is no script, or the record shows how it ended',
+  'The script ended without an error. Its output does not show what it checked.':
+    'says that no result is known, and the record shows one',
+  'The recorded output is incomplete. It does not show whether this check passed.':
+    'the whole output is recorded',
+  'The record does not show whether this check ran, so these numbers may belong to another step.':
+    'the check ran',
+  'The record does not show whether this check ran.': 'the check ran',
+  'The check did not run, because an earlier step of the command failed.': 'the check ran',
+  'The check did not start, because the address of its server was already in use.':
+    'the check started',
+};
+
 const EXAMPLES: ReadonlyArray<
-  [
+  readonly [
     of: Session,
     name: keyof Say,
     text: string,
@@ -455,6 +497,9 @@ const EXAMPLES: ReadonlyArray<
     firstFile,
     'sends to the list of files for lines that are not recorded',
   ],
+  ...Object.entries(OF_NONE).map(
+    ([text, why]) => [session(run('test')), 'notes', text, itsNotes, why] as const,
+  ),
 ];
 
 /** The same sentence with another number, time or quoted name, once for each that it has. */

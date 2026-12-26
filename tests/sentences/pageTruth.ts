@@ -149,8 +149,8 @@ export class PageTruth {
   readonly end: Moment;
   readonly line: readonly Moved[];
   readonly runs: readonly Ran[];
-  /** Checks of a command that did not get their turn. */
-  readonly #unrun: readonly Ran[];
+  /** The same with the checks of a command that did not get their turn. */
+  readonly checks: readonly Ran[];
   /** Those in the project, and those in the other one. */
   readonly commits: readonly Saved[];
   readonly elsewhere: readonly Saved[];
@@ -184,11 +184,10 @@ export class PageTruth {
         ? step.steps.map((part, n) => ({ step: i, part, after: done.along?.[n] ?? after }))
         : [{ step: i, part: step, after }],
     );
-    const all = this.line.flatMap(({ step, part }, place) =>
+    this.checks = this.line.flatMap(({ step, part }, place) =>
       part.do === 'check' && part.end !== 'refused' ? this.#runsOf(step, place, part) : [],
     );
-    this.runs = all.filter(({ end }) => end !== 'unrun');
-    this.#unrun = all.filter(({ end }) => end === 'unrun');
+    this.runs = this.checks.filter(({ end }) => end !== 'unrun');
     const saved = (from: 'head' | 'other') =>
       this.line.flatMap(({ step, part, after }, place): Saved[] => {
         if (part.do !== 'commit' || after[from] === this.before(place)[from]) return [];
@@ -280,7 +279,7 @@ export class PageTruth {
       named.find((one) => one.tests === total) ??
       named.filter(isThere).sort((a, b) => b.check.folder.length - a.check.folder.length)[0] ??
       named[0] ??
-      this.#unrun.find((one) => one.step === all[0]?.step && one.check.command.endsWith(check)) ??
+      this.checks.find((one) => one.step === all[0]?.step && one.check.command.endsWith(check)) ??
       all.findLast((one) => `${check} ${command}`.includes(shortName(one))) ??
       (all.length === 1 ? all[0] : undefined)
     );
@@ -463,13 +462,17 @@ export class PageTruth {
   }
 
   /** What a record shows of a result. Each of them is right, and the first says the most. */
-  resultsOf({ check: { kind }, end, tests, code, isLast, isChained }: Ran): readonly string[] {
+  resultsOf(ran: Ran): readonly string[] {
+    const { name, end, tests, code, isLast, isChained } = ran;
+    const { kind } = ran.check;
     const numbers = `${tests}\u00a0passed`;
     // Its words may stand there, but the code of its command is the one of another step.
     const orNot = isLast ? [] : [NOT_KNOWN];
     switch (end) {
       case 'pass':
-        return kind === 'test' ? [numbers] : ['passed', ...orNot];
+        // Its numbers may be those of another run of tests in its command.
+        if (kind === 'test') return isChained && !isLast ? [numbers, 'passed'] : [numbers];
+        return ['passed', ...orNot];
       case 'fail':
         return kind === 'test'
           ? [`${tests - 1}\u00a0passed, 1\u00a0failed`]
@@ -481,7 +484,8 @@ export class PageTruth {
       case 'hung':
         return [numbers, NOT_KNOWN];
       case 'hiddenPass':
-        return isChained && code === 0 ? ['passed'] : [NOT_KNOWN];
+        // A script that printed nothing does not say what it checked.
+        return isChained && code === 0 && name !== 'script' ? ['passed'] : [NOT_KNOWN];
       default:
         return [NOT_KNOWN];
     }

@@ -327,13 +327,17 @@ export function standing(
   );
   const isHidden = aside && before && !isListed(before) && truth.shows(before) !== truth.shows(ran);
   /**
-   * A later run of the same check that stands nowhere, and no later one stands there for it. Or one
-   * without a result, of which only a sentence beside this run can tell. Of one without an end
+   * A later run of the same check that stands nowhere, and no later one stands there for it. Of one
+   * without a result a sentence beside this run can tell as well, and of one without an end
    * `areOpenTold` speaks.
    */
   const isLeftOut = (one: Ran) =>
     truth.shows(one) === 'nothing'
-      ? isAnswer(one, ran) && !isOpen(one) && !isListed(one)
+      ? isAnswer(one, ran) &&
+        !isOpen(one) &&
+        !isListed(one) &&
+        // It is told beside another run, or a newer one with a result stands there.
+        !listed.some((last) => isAnswer(last, one) || (last !== ran && isAnswer(one, last)))
       : isSame(one, ran) &&
         one.place > ran.place &&
         !truth.mayStandApart(one) &&
@@ -341,12 +345,13 @@ export function standing(
   const accuses = { passed: falseGoodUnless, failed: falseBadUnless, nothing: wrongUnless };
   const later = truth.runs.filter((one) => isListed(one) && truth.shows(one) !== 'nothing');
   // One that stands for several is old once each of them ran again.
+  const names = [run.check, ...(run.among ?? [])];
   const isOld = run.among
     ? !run.amongStep &&
       !run.amongMore &&
-      [run.check, ...run.among].every((name) =>
-        later.some((one) => one.place > ran.place && one.in === ran.in && shortName(one) === name),
-      )
+      truth.checks
+        .filter((one) => one.step === ran.step && names.includes(shortName(one)))
+        .every((its) => later.some((one) => one.step > ran.step && isAnswer(one, its)))
     : later.some((one) => isAnswer(one, ran));
   return [
     accuses[truth.shows(ran)](!isOld, 'stands beside a later run of the same check'),

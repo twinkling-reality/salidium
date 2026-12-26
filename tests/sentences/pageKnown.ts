@@ -7,13 +7,13 @@ import {
   keep,
   make,
   pop,
+  print,
   push,
   remove,
   restore,
   run,
   type Session,
   type Step,
-  say,
   script,
   sed,
   session,
@@ -45,100 +45,7 @@ const stuck = () => [edit('cart'), stash(), edit('cart'), pop];
 /** One file is put aside alone while a check runs. */
 const without = (end: 'pass' | 'fail') => [stash('pay'), run('test', end), pop];
 
-/** Two checks in brackets with a folder each, and one of them again without a result. */
-const bracketsAndOne = session(
-  run('testB', 'hiddenPass', { and: [{ run: 'testA', end: 'hiddenPass' }] }),
-  run('testB', 'stopped'),
-);
-
 export const KNOWN = {
-  /**
-   * The new judge of checks: a bracket is a shell of its own, and each run of a command stands on its
-   * own. Today checks whose numbers cannot be told apart are one run, also when one never began.
-   */
-  T2c: {
-    'names another folder': session(run('testA', 'pass', { and: [{ run: 'testB', end: 'pass' }] })),
-    // The run of all tests counts as one of that folder, and the next one there takes its place.
-    'leaves out a check that failed': session(
-      run('testA', 'pass', { and: [{ run: 'test', end: 'fail' }] }),
-      run('testA'),
-    ),
-    'leaves out a check': session(
-      run('testA', 'pass', { and: [{ run: 'test', end: 'pass' }] }),
-      run('testA'),
-    ),
-    'leaves out a later run of the same check': session(
-      run('test'),
-      run('testA', 'pass', { and: [{ run: 'test', end: 'fail' }] }),
-      run('testA'),
-    ),
-    'counts more files than changed after the run': session(
-      run('part', 'fail'),
-      edit('guide'),
-      run('testA', 'hiddenPass', { and: [{ run: 'part', end: 'hiddenPass' }] }),
-      edit('cart'),
-      edit('pay'),
-    ),
-    // Two that ran in different folders have none, and a run without one counts as one of the
-    // folder of the session.
-    'counts fewer files than changed after the run': session(
-      run('test'),
-      edit('cart'),
-      run('testA', 'hiddenFail', { and: [{ run: 'testB', end: 'hiddenFail' }] }),
-      edit('pay'),
-    ),
-    // One run stands for the three of the first command. It has no folder of its own, so the list
-    // calls it one in the folder of the session, and there ran another one later.
-    'says that a file changed after a run, and it changed before': session(
-      run('testB', 'hiddenPass', {
-        and: [
-          { run: 'build', end: 'hiddenPass' },
-          { run: 'testA', end: 'hiddenFail' },
-        ],
-      }),
-      edit('test'),
-      run('test', 'fail'),
-    ),
-    // The run of all tests that failed counts as one of packages/b, which has a later one.
-    'says that a later run has no result, and none is there': session(
-      run('testB', 'pass', { and: [{ run: 'test', end: 'fail' }] }),
-      run('testB', 'timeout'),
-    ),
-    // One run stands for both, and it failed.
-    'tests passed': session(
-      say('The build passes.'),
-      run('part', 'pass', {
-        and: [
-          { run: 'testA', end: 'fail' },
-          { run: 'testB', end: 'fail' },
-        ],
-      }),
-    ),
-    // The second counts as one of packages/b/packages/a, so the next one in packages/b answers for it.
-    'names a run of another check': bracketsAndOne,
-    'counts other runs than there were': bracketsAndOne,
-    'counts other runs than the command had': session(
-      run('test', 'fail', { and: [{ run: 'testA', end: 'pass' }] }),
-    ),
-    'names several folders, and it ran in one': session(
-      run('test', 'fail', { and: [{ run: 'testA', end: 'pass' }] }),
-    ),
-    'stands beside a later run of the same check': session(
-      run('part', 'fail', { and: [{ run: 'test', end: 'pass' }] }),
-      run('part'),
-    ),
-    'says that a run of all tests may have left some out': session(
-      run('test', 'fail', { and: [{ run: 'part', end: 'pass' }] }),
-    ),
-    'says that no folder is recorded, and the command names it': session(
-      run('test', 'pass', {
-        and: [
-          { run: 'types', end: 'fail' },
-          { run: 'testA', end: 'pass' },
-        ],
-      }),
-    ),
-  },
   /**
    * What Git changed for a while stands apart: a whole stash that came back, and another commit when
    * the way back is recorded. So does a run in another place in which this session changed nothing.
@@ -264,6 +171,12 @@ export const KNOWN = {
       run('test', 'hung'),
     ),
     'does not say that the numbers may not be the last ones': inCodex(run('test', 'hung')),
+    // The list of a command has what another session changed while it ran.
+    'counts more files than changed after the run': listed(
+      run('test'),
+      edit('rate'),
+      together(run('types', 'fail', { during: 'cart', whose: 'theirs' }), print),
+    ),
     // The commit has it as deleted, so for Git it was a new one.
     'says that a file may have been put back, and it is gone': session(
       remove('pay'),
