@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { LIVE, replay, WAYS, type Way } from './testing/recording.ts';
+import { claudeCodeAdapter } from './index.ts';
+import { imported, LIVE, replay, WAYS, type Way } from './testing/recording.ts';
+import { syntheticLines } from './testing/syntheticTranscript.ts';
 
 /** What the page says of the last step that is not done, of the last check and of changes. */
 function said(name: string, way: Way) {
@@ -77,5 +79,41 @@ it.each(WAYS)('says that the end of the program cut a command off (%s)', (way) =
   expect(said('2.1.346-cut-by-the-end-of-the-program', way)).toEqual({
     ...{ step: 'interrupted', check: `npm test: ${NO_END}` },
     ...{ changed: ['src/label.mjs'], perhaps: ['scripts/slow.mjs'], after: [] },
+  });
+});
+
+describe('a run that failed in tests about a time limit and an interruption', () => {
+  const words = 'Command timed out after 2m 0s\n    [Request interrupted by user for tool use]';
+  const output = (first: string) =>
+    `${first}\n✖ says how a job ended\n    ${words}\nℹ tests 2\nℹ pass 1\nℹ fail 1`;
+  const b = syntheticLines();
+  const command = 'npm test';
+  const read = (error: string) =>
+    imported([
+      ...[b.asked('Test it.'), b.called('c1', 'Bash', { command })],
+      ...[b.result('c1', error, `Error: ${error}`), b.said('It ended.')],
+    ]);
+
+  it('is failed, and not one that did not end', () => {
+    const { runs } = read(output('Exit code 1')).page.facts;
+    expect(runs).toMatchObject([{ end: 'failed', counts: { passed: 1, failed: 1 } }]);
+  });
+
+  it.each([
+    ['1', undefined, 'error'],
+    ['143', 'Command timed out after 2m 0s', 'timeout'],
+    ['137', '[Request interrupted by user for tool use]', 'interrupted'],
+  ])('is told alike by the record and by the hook: exit code %s', (code, first, cause) => {
+    const error = output([`Exit code ${code}`, ...(first ? [first] : [])].join('\n'));
+    const hook = {
+      ...{ hook_event_name: 'PostToolUseFailure', session_id: 's1', cwd: '/repo/app' },
+      ...{ tool_name: 'Bash', tool_input: { command }, tool_use_id: 'c1', error },
+    };
+    const told = [
+      ...read(error).events,
+      ...claudeCodeAdapter.parseHookPayload(hook, { receivedAt: '2026-12-25T10:00:00.000Z' }),
+    ];
+    const causes = told.flatMap((event) => (event.kind === 'tool.failed' ? [event.cause] : []));
+    expect(causes).toEqual([cause, cause]);
   });
 });

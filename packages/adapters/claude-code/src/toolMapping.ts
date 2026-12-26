@@ -500,6 +500,9 @@ function unfinishedIn(body: string): Unfinished | undefined {
   return body.startsWith('[Tool call interrupted: ') ? { cause: 'interrupted' } : undefined;
 }
 
+/** `Command timed out after 2m 0s`. Other programs name a number of milliseconds, or nothing. */
+const ITS_TIME_LIMIT = /^Command timed out after (?:\d+h )?(?:\d+m )?\d+(?:\.\d+)?s(?!\S)/;
+
 /** These two only wait for the person, so whoever ended one has refused it. */
 const ONLY_WAITS = new Set(['AskUserQuestion', 'ExitPlanMode']);
 
@@ -527,8 +530,10 @@ export function parseFailure(
   const told = unfinishedBy(line) ?? (m ? undefined : unfinishedIn(body));
   const unfinished: Unfinished | undefined =
     told?.maybeRefused && ONLY_WAITS.has(toolName) ? { cause: 'rejected' } : told;
-  const interrupted = /interrupted by user|\[Request interrupted/i.test(body);
-  const timeout = /Command timed out/i.test(body);
+  // Of a command with an exit code the program puts its own words in front of the output.
+  const words = body.slice(m ? m[0].length : 0).trimStart();
+  const interrupted = (m ? /^\[Request interrupted/ : /^.*interrupted by user/i).test(words);
+  const timeout = (m ? ITS_TIME_LIMIT : /^Command timed out/i).test(words);
   const cause = unfinished?.cause ?? (interrupted ? 'interrupted' : timeout ? 'timeout' : 'error');
   // The program's own words for a call that was interrupted are no output of it.
   const ex = excerpt(unfinished?.cause === 'interrupted' ? '' : body, 3000, 3000);
