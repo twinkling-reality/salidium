@@ -207,8 +207,8 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     }
 
     const isOwn = !agentId && record.isSidechain !== true;
-    if (isOwn && (type === 'user' || type === 'assistant'))
-      events.push(...this.goesOn(record, ts, source));
+    const isSpoken = type === 'user' || type === 'assistant';
+    if (isOwn && isSpoken) events.push(...this.goesOn(record, ts, source));
 
     // A session opened again repeats its opening events, which are stored already.
     const opening = events.length;
@@ -245,10 +245,14 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
         break;
     }
     const uuid = asString(record.uuid);
-    if (isOwn && uuid) {
+    // A line of the program itself can stand before the one that it belongs to.
+    const request = isSpoken
+      ? { promptId: this.currentPromptId, turnId: this.currentTurnId }
+      : this.requestOf.get(asString(record.parentUuid) ?? '');
+    if (isOwn && uuid && request) {
       const [first = ''] = this.requestOf.size < KNOWN_LINES ? [] : this.requestOf.keys();
       this.requestOf.delete(first);
-      this.requestOf.set(uuid, { promptId: this.currentPromptId, turnId: this.currentTurnId });
+      this.requestOf.set(uuid, request);
     }
     if (events.length === opening && !agentId && this.sessionStarted && isUse(record, type))
       events.push({

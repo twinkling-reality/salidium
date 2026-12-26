@@ -86,6 +86,16 @@ describe('a request that the person took back', () => {
     ]);
   });
 
+  it('is not looked for behind a line of the program that stands before its own', () => {
+    const { asked, said } = syntheticLines();
+    const lines = [asked('One'), said('Done.'), asked('Two'), said('Two is done.')];
+    const [one, answer, two, last] = lines.map((line) => JSON.parse(line));
+    const beside = { ...answer, type: 'attachment', uuid: 'a1', parentUuid: two.uuid };
+    const all = [one, answer, beside, two, { ...last, parentUuid: beside.uuid }];
+    const { turns } = imported(all.map((line) => JSON.stringify(line))).page;
+    expect(turns.map((turn) => turn.answer?.text)).toEqual(['Done.', 'Two is done.']);
+  });
+
   it('takes no other one back when a terminal goes on from a line that was left', () => {
     expect(
       record(
