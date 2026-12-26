@@ -498,6 +498,8 @@ function unfinishedIn(body: string): Unfinished | undefined {
 
 /** `Command timed out after 2m 0s`. Other programs name a number of milliseconds, or nothing. */
 const ITS_TIME_LIMIT = /^Command timed out after (?:\d+h )?(?:\d+m )?\d+(?:\.\d+)?s(?!\S)/;
+/** The exit codes of a command that Claude Code ended itself: with SIGKILL and with SIGTERM. */
+const ENDED_BY_IT = new Set(['137', '143']);
 
 /** These two only wait for the person, so whoever ended one has refused it. */
 const ONLY_WAITS = new Set(['AskUserQuestion', 'ExitPlanMode']);
@@ -530,8 +532,10 @@ export function parseFailure(
     told?.maybeRefused && ONLY_WAITS.has(toolName) ? { cause: 'rejected' } : told;
   // Of a command with an exit code the program puts its own words in front of the output.
   const words = body.slice(m ? m[0].length : 0).trimStart();
-  const interrupted = (m ? /^\[Request interrupted/ : /^.*interrupted by user/i).test(words);
-  const timeout = (m ? ITS_TIME_LIMIT : /^Command timed out/i).test(words);
+  const isItsOwn = !m || ENDED_BY_IT.has(m[1] ?? '');
+  const interrupted =
+    isItsOwn && (m ? /^\[Request interrupted/ : /^.*interrupted by user/i).test(words);
+  const timeout = isItsOwn && (m ? ITS_TIME_LIMIT : /^Command timed out/i).test(words);
   const cause = unfinished?.cause ?? (interrupted ? 'interrupted' : timeout ? 'timeout' : 'error');
   // The program's own words for a call that was interrupted are no output of it.
   const ex = excerpt(unfinished?.cause === 'interrupted' ? '' : body, 3000, 3000);

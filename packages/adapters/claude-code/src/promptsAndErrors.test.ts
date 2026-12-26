@@ -157,6 +157,8 @@ it.each([
   // A test can be about just these words, and a script of the project can have a time limit.
   ['Exit code 1\n✖ a job\n  Command timed out after 2m 0s\n1 failed', 'error'],
   ['Exit code 1\n✖ a job\n  [Request interrupted by user]\n1 failed', 'error'],
+  ['Exit code 1\nCommand timed out after 30s\n1 failed', 'error'],
+  ['Exit code 1\n[Request interrupted by user]\n1 failed', 'error'],
   ['Exit code 1\n✖ says that it was interrupted by user', 'error'],
   ['Exit code 1\nCommand timed out after 5000 milliseconds: node wait.mjs', 'error'],
   ['Error: Permission for this action was denied by the Claude Code auto mode', 'denied'],
