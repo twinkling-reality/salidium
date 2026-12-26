@@ -368,7 +368,8 @@ export class SessionRegistry {
     const wanted = tombstone ? this.eventsAfterRemoval(sessionId, tombstone, outside) : outside;
     if (wanted.length === 0) return 0;
     const session = this.get(sessionId, hint);
-    const letGo = this.watchPutAway(sessionId, session.state);
+    const isReadAgain = hint?.fingerprintOrigin === 'backfill';
+    const letGo = this.watchPutAway(sessionId, session.state, isReadAgain);
     try {
       return session.ingest(wanted, hint?.fingerprintOrigin, hint?.call);
     } finally {
@@ -378,15 +379,21 @@ export class SessionRegistry {
 
   /**
    * An archived session comes back when an entry is newer than the last one it was archived with. As
-   * long as nobody goes on in it, that last one moves along instead.
+   * long as nobody goes on in it, that last one moves along instead. A file that is read again can
+   * tell more of the work before the session was archived.
    */
-  private watchPutAway(sessionId: string, state: RunState): (() => void) | undefined {
+  private watchPutAway(
+    sessionId: string,
+    state: RunState,
+    isReadAgain: boolean,
+  ): (() => void) | undefined {
     const away = this.pages.putAwayOf(sessionId);
     const last = away?.lastEventAt ?? '';
     if (!away || (state.lastEventAt ?? '') > last) return undefined;
+    const known = isReadAgain && away.at > last ? away.at : last;
     // A throw ends here, since a subscriber never disturbs the recording. Then the session comes back.
     return this.subscribeAll((id, events) => {
-      if (id !== sessionId || events.some((event) => event.ts > last && goesOn(event))) return;
+      if (id !== sessionId || events.some((event) => event.ts > known && goesOn(event))) return;
       const now = state.lastEventAt ?? '';
       if (now > last) this.pages.putAway(sessionId, away.at, now);
     });

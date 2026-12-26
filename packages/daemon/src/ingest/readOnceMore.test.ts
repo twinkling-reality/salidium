@@ -159,6 +159,34 @@ describe('a session of the newest Codex that version 0.9.0 read without its word
     expect(store.getSession(`codex:${THREAD}`)).toBeUndefined();
   });
 
+  it('stays archived until somebody goes on in it', async () => {
+    const { lines } = buildSyntheticRollout({ threadId: THREAD, history: 'paginated' });
+    const said = lines.findLastIndex((line) => line.includes('"AgentMessage"'));
+    const upTo = (end: number) =>
+      writeFileSync(fileOf(THREAD), `${lines.slice(0, end).join('\n')}\n`);
+    upTo(said + 1);
+    await readByOlder();
+    open();
+    const id = `codex:${THREAD}`;
+    const last = () => registry.summaryOf(id)?.lastEventAt ?? '';
+    const before = last();
+    registry.pages.putAway(id, '2026-08-17T10:00:00.000Z', before);
+
+    await restart();
+    expect(last() > before).toBe(true);
+    expect(registry.pages.putAwayOf(id)?.lastEventAt).toBe(last());
+
+    const goesOn = lines[said]?.replace(
+      /"timestamp":"[^"]+"/,
+      '"timestamp":"2026-08-17T11:00:00.000Z"',
+    );
+    lines.splice(said + 1, lines.length, goesOn?.replace(/"id":"[^"]+"/, '"id":"msg_later"') ?? '');
+    upTo(said + 2);
+    await restart();
+    expect(last()).toBe('2026-08-17T11:00:00.000Z');
+    expect(registry.pages.putAwayOf(id)?.lastEventAt).not.toBe(last());
+  });
+
   it('is the only one that is read again: not an older form, and none that is new', async () => {
     write('legacy');
     await readByOlder();
