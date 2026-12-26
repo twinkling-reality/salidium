@@ -13,6 +13,7 @@ import {
 } from '@salidium/protocol';
 import { readCheckClaim } from '../claims/checkClaims.ts';
 import { WORKING_STALE_MS } from '../projections/summarizeSession.ts';
+import { isTestFile } from '../state/fileGroups.ts';
 import type { Activity, FileState, RunState } from '../state/runState.ts';
 import { waitingEpistemic } from '../state/runState.ts';
 import { detectGitWork } from '../verification/classifyCommand.ts';
@@ -217,12 +218,6 @@ function waitsFor({ state, around }: Read): Pick<SessionPage, 'waits'> {
 
 // ---- The facts beside the answer
 
-/** A file in a language that tests are written in. A list of settings can be called test.yml. */
-const SOURCE =
-  /\.(?:[cm]?[jt]sx?|vue|svelte|py|rb|go|rs|java|kts?|scala|groovy|swift|cs|fs|php|exs?|dart|cc?|cpp|hh?|hpp|mm?|sh|bats|lua|jl|r|pl|t|hs|cljs?|zig)$/i;
-/** One that its folder or its own name calls a test. */
-const OF_TESTS =
-  /(?:^|[/.])(?:tests?|specs?|__tests__)\/|(?:^|[/._-])(?:tests?|specs?)[._-][^/]*$|[a-z\d](?:Tests?|Specs?)\.\w+$/;
 /** The title of a test in the languages that are met most. */
 const TITLE =
   /\b(?:test|it|specify)(?:\.\w+)*\(\s*(['"`])(.+?)\1|\bdef (test_\w+)|\bfunc (Test\w+)|\bfn (\w+)\(/;
@@ -238,7 +233,7 @@ function changedNumbers({ state, work, around }: Read): Facts['numbers'] {
   const deep = (line: string) => line.slice(1).search(/\S|$/);
   // The name of the project and of the folders over it says nothing about a file.
   const { root } = treesOf(state);
-  const isTest = (path: string) => SOURCE.test(path) && OF_TESTS.test(pathIn({ cwd: root }, path));
+  const isTest = (path: string) => isTestFile(pathIn({ cwd: root }, path));
   const tells = tellsOf(state, around);
   const seqOf = (step: string) => state.activities[step]?.seqCompleted ?? 0;
   /** The other calls that wrote the file or may have. */

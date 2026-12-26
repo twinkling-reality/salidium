@@ -24,6 +24,15 @@ const MEMORY = /\/\.(?:claude\/(?:projects|plans|todos)|codex\/(?:memories|sessi
 /** `.mdx` can be imported by code, and nobody looked whether it is. */
 const DOCUMENT = /\.(?:md|markdown|rst|adoc|log)$|(?:^|\/)docs?\/(?:.*\/)?[^/]*\.txt$/i;
 
+/** A file in a language that tests are written in. A list of settings can be called test.yml. */
+const SOURCE =
+  /\.(?:[cm]?[jt]sx?|vue|svelte|py|rb|go|rs|java|kts?|scala|groovy|swift|cs|fs|php|exs?|dart|cc?|cpp|hh?|hpp|mm?|sh|bats|lua|jl|r|pl|t|hs|cljs?|zig)$/i;
+/** One that its folder or its own name calls a test. */
+const OF_TESTS =
+  /(?:^|[/.])(?:tests?|specs?|__tests__)\/|(?:^|[/._-])(?:tests?|specs?)[._-][^/]*$|[a-z\d](?:Tests?|Specs?)\.\w+$/;
+/** `path`: seen from the project, because the folders over it say nothing about a file. */
+export const isTestFile = (path: string) => SOURCE.test(path) && OF_TESTS.test(path);
+
 const known = new WeakMap<RunState, { cwd: string; groups: Map<string, FileGroup> }>();
 
 function groupOfPath(state: RunState, file: FileState): FileGroup {

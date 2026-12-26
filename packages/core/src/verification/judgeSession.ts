@@ -1,5 +1,6 @@
-import { groupOf, scratchFiles } from '../state/fileGroups.ts';
+import { groupOf, isTestFile, scratchFiles } from '../state/fileGroups.ts';
 import type { FileState, Issue, RunState, Verification } from '../state/runState.ts';
+import { isWithinFolder, pathBelow } from './folders.ts';
 import {
   closes,
   compareRuns,
@@ -26,6 +27,11 @@ export interface SessionJudgment {
   doubted: ReadonlyMap<string, Verification>;
   /** Changed files no full check vouches for. */
   uncovered: FileState[];
+  /**
+   * Those of them that are test files and gone. Nothing shows any more what they tested, so a check
+   * that passes without them does not cover them.
+   */
+  lostTests: readonly FileState[];
   /**
    * Shown, and no check has to cover them: files that only words name beside recorded ones, and
    * documents that changed after the checks.
@@ -260,11 +266,14 @@ export function judgeSession(state: RunState): SessionJudgment {
   const sameFailures = against.every((list, index) => list === known.against[index]);
   const aside = new Set<string>();
   const documents: FileState[] = [];
+  const lostTests: FileState[] = [];
   for (const file of files) {
+    const isLost = file.gone === true && isTestFile(nameInside(base, file.path));
     let entry = before.get(file.path);
     const lastRun = entry?.run;
     if (entry && isSameChange(entry, file) && !(entry.run && known.removed.has(entry.run))) {
-      for (const run of known.added) if (coversBetter(run, entry.run, file, base)) entry.run = run;
+      for (const run of known.added)
+        if (!isLost && coversBetter(run, entry.run, file, base)) entry.run = run;
     } else
       entry = {
         file,
@@ -279,7 +288,7 @@ export function judgeSession(state: RunState): SessionJudgment {
         gone: file.gone,
         printed: file.printed,
         shared: file.shared,
-        run: coveringRun(known.passes, file, base),
+        run: isLost ? undefined : coveringRun(known.passes, file, base),
         refuted: undefined,
         doubted: undefined,
       };
@@ -300,7 +309,10 @@ export function judgeSession(state: RunState): SessionJudgment {
     if (entry.refuted) refuted.set(file.path, entry.refuted);
     else if (entry.doubted) doubted.set(file.path, entry.doubted);
     if (isCovered) covered.set(file.path, run);
-    else if (!aside.has(file.path)) uncovered.push(file);
+    else if (!aside.has(file.path)) {
+      uncovered.push(file);
+      if (isLost) lostTests.push(file);
+    }
   }
   known.files = now;
   known.cwd = state.cwd;
@@ -316,6 +328,7 @@ export function judgeSession(state: RunState): SessionJudgment {
     refuted,
     doubted,
     uncovered,
+    lostTests,
     aside,
     documents: documents.sort((a, b) => b.lastChangeSeq - a.lastChangeSeq),
     scratch,
@@ -325,6 +338,9 @@ export function judgeSession(state: RunState): SessionJudgment {
   };
   return known.judgment;
 }
+
+const nameInside = (base: string | undefined, path: string) =>
+  base !== undefined && isWithinFolder(base, path) ? pathBelow(base, path) : path;
 
 /** Whether these are the files of the last look, unchanged and in the same order. */
 function areSame(before: ReadonlyMap<string, KeptFile>, files: readonly FileState[]): boolean {

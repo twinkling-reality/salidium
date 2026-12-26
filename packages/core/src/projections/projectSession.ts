@@ -730,7 +730,13 @@ const scriptThatPassed = (run: Verification) =>
 
 /** Why changed files count as unverified, from the run that says the most about them. */
 export function whyUncovered(judged: SessionJudgment): string {
-  const { lastPass, subsetPass, unseen, uncovered, refuted, doubted } = judged;
+  const { lastPass, subsetPass, unseen, uncovered, refuted, doubted, lostTests } = judged;
+  const [lost] = lostTests;
+  const isBehind = (file: FileState) => lastPass && beganAfter(lastPass, file);
+  if (lost && lostTests.length === uncovered.length && lostTests.every(isBehind))
+    return lostTests.length === 1
+      ? `The test file ${basename(lost.path)} was deleted, and no check shows what it tested.`
+      : `${lostTests.length} test files were deleted, and no check shows what they tested.`;
   const [failed] = refuted.values();
   if (failed && refuted.size === uncovered.length)
     return `A check passed and a later one failed: ${describeVerification(failed)}.`;
