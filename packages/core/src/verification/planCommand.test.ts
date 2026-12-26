@@ -83,6 +83,13 @@ describe('the steps of a command', () => {
     ['{ npm test; npx eslint .; }; ls', '{ #0 ; #1 } ; ? or ls complains'],
     ['npm test | tail -5', '[ #0 | ? or tail complains ]'],
     ['set -o pipefail; npm test | cat', 'ok ; [ #0 | ? or cat complains ] any'],
+    // `head` ends what prints to it without a word, and `sort` reads to the end.
+    ['set -o pipefail; ls | sort', 'ok ; [ ? or ls complains | ? or sort complains ] any'],
+    ['set -o pipefail; ls | head -3', 'ok ; [ ? | ? or head complains ] any'],
+    [
+      'set -o pipefail; { ls | sort; } | head -3',
+      'ok ; [ [ ? | ? ] any | ? or head complains ] any',
+    ],
     ['if npm test; then echo GOOD; else echo BAD; fi', 'if #0 then ok "GOOD" else ok "BAD"'],
     [
       'if npm test; then true; elif npx eslint .; then false; fi',
@@ -106,8 +113,14 @@ describe('the steps of a command', () => {
     ['eval "npm test"', '#0'],
     ["bash -c 'npm test; npx eslint .'", '( #0 ; #1 )'],
     ["bash <<'E'\nnpm test\nE\n", '( #0 )'],
+    ['bash <<E\nnpm test\nE\n', '( #0 )'],
     ["cat > t.sh <<'E'\nnpm test\nE\nsh t.sh", '? or cat complains ; ( #0 )'],
     ["cat > t.sh <<'E'\nnpm test\nE\n./t.sh", '? or cat complains ; ( #0 )'],
+    ["cat > t.sh <<'E'\nnpm test\nexit $?\nE\nsh t.sh", '? or cat complains ; ( #0 ; exit last )'],
+    [
+      'cat > t.sh <<< "npm test"; cat >> t.sh <<< "npx eslint ."; sh t.sh',
+      '? or cat complains ; ? or cat complains ; ( #0 ; #1 )',
+    ],
     [
       "cat > t.sh <<'E'\nnpm test\nE\ncat >> t.sh <<'E'\nnpx eslint .\nE\nsh t.sh",
       '? or cat complains ; ? or cat complains ; ( #0 ; #1 )',
@@ -135,6 +148,8 @@ describe('the steps of a command', () => {
       'bash -c "$SETUP; npm test"',
       'bash <<E\n$SETUP\nnpm test\nE\n',
       'cat > t.sh <<E\nnpm test\nexit $?\nE\nsh t.sh',
+      // Its next round runs another text.
+      'cat > t.sh <<E\nnpm test\nE\nfor i in 1 2; do sh t.sh; echo "npx eslint ." > t.sh; done',
       `${'true; '.repeat(2100)}npm test`,
       `npm test${' | cat'.repeat(2100)}`,
     ])
@@ -150,6 +165,8 @@ describe('the steps of a command', () => {
     '> t.sh',
     'mv other.sh t.sh',
     'cp other.sh t.sh',
+    'echo "npx eslint ." > $FILE',
+    'python3 -c \'import sys; open(sys.argv[1], "w").write("")\' t.sh',
     'git checkout t.sh',
     'rm t.sh',
     'echo "npx eslint ." >> t.sh',
@@ -161,17 +178,39 @@ describe('the steps of a command', () => {
     expect(planOf(`${write}${change}\nsh t.sh`).checks).toEqual([]);
   });
 
+  it('does not know a script in a folder that went away', () => {
+    const write = "mkdir out; cat > out/t.sh <<'E'\nnpm test\nE\n";
+    expect(planOf(`${write}sh out/t.sh`).checks).toHaveLength(1);
+    expect(planOf(`${write}rm -r out\nsh out/t.sh`).checks).toEqual([]);
+  });
+
   it('does not know a script which the command may not have written', () => {
     const text = "<<'E'\nnpm test\nE\n";
     // `grep` leaves some of it out.
     for (const write of [`[ -f t.sh ] || cat > t.sh ${text}`, `grep -v lint > t.sh ${text}`])
       expect(planOf(`${write}sh t.sh`).checks, write).toEqual([]);
     expect(planOf(`tee t.sh ${text}sh t.sh`).checks).toHaveLength(1);
+    expect(planOf(`cat - > t.sh ${text}sh t.sh`).checks).toHaveLength(1);
+    // Its text comes from another program, or a part of it stood in the file before.
+    for (const write of [
+      `cat > t.sh ${text}./gen | tee -a t.sh\n`,
+      `cat >> t.sh ${text}`,
+      `cat a.sh - > t.sh ${text}`,
+    ])
+      expect(drawn(`${write}sh t.sh`), write).toMatch(/; \? may show a result of sh$/);
+    // Nobody knows when a step writes that runs beside the others.
+    expect(planOf("cat > t.sh <<'E' &\nnpm test\nE\nsh t.sh").checks).toEqual([]);
   });
 
   it('is a program that nobody knows where all of the text is a value', () => {
     expect(planOf('eval "$X"; npm test')).toMatchObject({ damaged: false, checks: [{}] });
     expect(drawn('eval "$X"; npm test')).toBe('? may show a result of eval ; #0');
+    expect(planOf('bash -c "$X"; npm test')).toMatchObject({ damaged: false, checks: [{}] });
+  });
+
+  it('is no script of the shell where its first line names another program', () => {
+    const text = '#!/usr/bin/env python3\nnpm test\nE\n./t.py';
+    expect(planOf(`cat > t.py <<'E'\n${text}`).checks).toEqual([]);
   });
 
   it('ends for functions that call themselves', () => {
@@ -198,6 +237,7 @@ describe('the end of one part that another one asks for', () => {
     ],
     ['npm test; [ $? -eq 0 ] && ls', '#0 ; ? asks last = 0 && ? or ls complains'],
     ['npm test; if [[ $? != 0 ]]; then false; fi', '#0 ; if ? asks last > 0 then bad'],
+    ['npm test; [ $? -ge 0 ] && ls', '#0 ; ? && ? or ls complains'],
     // Bash has a name of its own for it and zsh another one, and counts from 1. A name that the shell
     // does not know leaves nothing.
     [
@@ -304,6 +344,7 @@ describe('the folder in which a check runs', () => {
     ['builtin cd api && npm test', ['/api']],
     ["bash -c 'command cd api && npm test'", ['/api']],
     ['command cd api && npm test', [NOBODY_KNOWS]],
+    ['command -v bun; npm test', ['']],
     ['cd api & npm test', ['']],
     ['t() { cd api; }; t; npm test', ['/api']],
     ["bash -c 'cd api && npm test'; npx eslint .", ['/api', '']],
@@ -367,12 +408,13 @@ describe('the folder in which a check runs', () => {
   });
 
   it('is not known where nobody knows the folder of the session', () => {
-    const [here, there, elsewhere] = planCommand(
-      'npm test; cd api; npm test; cd /a; npm test',
-    ).checks;
-    expect(here).not.toHaveProperty('folder');
-    expect(there?.folder).toBeNull();
-    expect(elsewhere?.folder).toBe('/a');
+    const command = 'npm test; cd api; npm test; cd /a; npm test';
+    for (const { checks } of [planCommand(command), planCommand(command, '')]) {
+      const [here, there, elsewhere] = checks;
+      expect(here).not.toHaveProperty('folder');
+      expect(there?.folder).toBeNull();
+      expect(elsewhere?.folder).toBe('/a');
+    }
   });
 });
 
@@ -675,7 +717,22 @@ describe('what the record says did not happen', () => {
       NO_FILE,
       'loop once ( ? or cd complains && case all #0 | bad )',
     ],
+    [
+      'for i in 1 2; do exit $x; done',
+      'bash: line 0: exit: x: numeric argument required',
+      'loop once exit any',
+    ],
+    [
+      'for i in 1 2; do [ $x -eq 1 ]; done',
+      '(eval):[:1: integer expression expected: a',
+      'loop once ?',
+    ],
     // Bash goes on behind it, and zsh does not say it.
+    [
+      'for i in 1 2; do return 1; done',
+      "bash: line 0: return: can only `return' from a function or sourced script",
+      'loop once return 1',
+    ],
     [
       'npm test || return 1; ls',
       "bash: line 0: return: can only `return' from a function or sourced script",

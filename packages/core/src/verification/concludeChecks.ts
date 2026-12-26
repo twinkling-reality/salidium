@@ -693,7 +693,7 @@ class Walk {
       check.why ??= behind.why;
       // What it prints comes after the line with which its script begins.
       if (!this.planned[plan.check ?? -1]?.elsewhere)
-        check.at = union(check.at, plan.begins && prints ? to : at);
+        check.at = union(check.at, plan.begins ? to : at);
       // In a loop it is the last round that counts, unless this one may be left out.
       if (missed !== 'inside' || check.begins === 0) check.begins = this.tick();
     }

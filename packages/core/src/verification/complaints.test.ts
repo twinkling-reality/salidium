@@ -174,6 +174,11 @@ describe('the step that a complaint is about', () => {
         [step.startsWith('for') ? 'status in a b: ends' : `${step}: ends`],
       ],
     ),
+    [
+      'for f in a b; do ls; done; status=$?',
+      '(eval):1: read-only variable: status',
+      ['status=$?: ends'],
+    ],
     // It is set for another program, and only that one does not start.
     ['status=1 ls', '(eval):1: read-only variable: status', ['status=1 ls: never']],
     // `builtin` starts the `cd` that complains.

@@ -60,6 +60,7 @@ const IN_BOTH: readonly Command[] = [
     [0, '', 'passed or failed, passed or left out'],
     [1, '', 'passed, failed'],
   ],
+  ['npx tsc --noEmit && echo $?; git status --short', [0, '0', 'passed'], [0, '', 'failed']],
   [
     'npx tsc --noEmit; code=$?; git status --short; exit $code',
     [0, '', 'passed'],
@@ -309,6 +310,24 @@ const IN_BOTH: readonly Command[] = [
     [0, '', 'passed or failed', 'passed'],
     [1, 'cp: nowhere/x: No such file or directory', 'failed'],
   ],
+  // Here the end says nothing, and what `cp` says still does.
+  [
+    'npx tsc --noEmit || cp nowhere/x src; echo END',
+    [0, 'cp: nowhere/x: No such file or directory\nEND', 'failed'],
+  ],
+  [
+    'if npx tsc --noEmit; then true; else cp nowhere/x src; fi; echo END',
+    [0, 'cp: nowhere/x: No such file or directory\nEND', 'failed'],
+  ],
+  [
+    'if npx tsc --noEmit; then true; elif npx eslint .; then cp nowhere/x src; fi; echo END',
+    [0, 'cp: nowhere/x: No such file or directory\nEND', 'failed, passed'],
+  ],
+  // In one round it ran, and in the other one perhaps not.
+  [
+    'for f in a b; do npx tsc --noEmit && cp nowhere/x src; done; echo END',
+    [0, 'cp: nowhere/x: No such file or directory\nEND', 'passed or failed'],
+  ],
   // In a shell that the command starts itself `set -e` holds.
   [
     "bash -c 'set -e; npx tsc --noEmit; npx eslint .'",
@@ -351,6 +370,11 @@ const IN_ZSH: readonly Command[] = [
   ],
   // It has no `PIPESTATUS`.
   ['npx tsc --noEmit | tail -5; exit ${PIPESTATUS[0]}', [0, '', 'passed or failed']],
+  [
+    'npx tsc --noEmit | tail -5; echo "${PIPESTATUS[0]}"; npx eslint . && echo OK; git status --short',
+    [0, '\nOK', 'passed or failed, passed'],
+    [0, '', 'passed or failed, failed'],
+  ],
   [
     'npx tsc --noEmit | tail -5; [ ${PIPESTATUS[0]} -eq 0 ] && echo YES || echo NO',
     [0, '(eval):[:1: unknown condition: -eq\nNO', 'passed or failed'],

@@ -196,11 +196,11 @@ export function readSigns(
 
   // A check that printed a result ran.
   if (trust === 'order') {
-    const byCheck = Map.groupBy(steps, ({ check = -1 }) => check);
+    const byCheck = new Map(steps.map((step) => [step.check, step]));
     for (const [index, { line }] of said) {
-      const [step, another] = byCheck.get(index) ?? [];
+      const step = byCheck.get(index);
       const { again, elsewhere } = plan.checks[index] ?? {};
-      if (line === undefined || !step || another || again || elsewhere) continue;
+      if (line === undefined || !step || again || elsewhere) continue;
       if (signs.prints.has(step)) continue;
       signs.prints.set(step, NONE);
       printed.set(line, [{ steps: [step] }]);

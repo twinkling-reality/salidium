@@ -1154,16 +1154,15 @@ const isUnsure = (status: Status | undefined): boolean =>
 /** The words of a shell: its options, and what stands behind them. */
 function toldToShell(args: readonly Word[]): { options: string[]; rest: readonly Word[] } {
   let at = 0;
-  while (/^[-+]./.test(args[at]?.raw ?? '') && args[at]?.raw !== '--')
+  while (/^[-+]./.test(args[at]?.raw ?? ''))
     // `-o pipefail` is one option.
     at += /^[-+][a-zA-Z]*[oO]$|^--(?:rcfile|init-file)$/.test(args[at]?.raw ?? '') ? 2 : 1;
-  const options = args.slice(0, at).map(textOf);
-  return { options, rest: args.slice(args[at]?.raw === '--' ? at + 1 : at) };
+  return { options: args.slice(0, at).map(textOf), rest: args.slice(at) };
 }
 
 /** Whether a part of a pipe surely reads all that comes, so that no other one is stopped by it. */
-function readsToTheEnd({ kind, words }: Node): boolean {
-  const { program = '', args = [] } = (kind === 'step' && startedBy(words)) || {};
+function readsToTheEnd({ words }: Node): boolean {
+  const { program = '', args = [] } = startedBy(words) ?? {};
   return (
     /^(?:cat|tee|tail|sort|uniq|wc|cut|tr|[ef]?grep)$/.test(nameIn(program)) &&
     !args.some(({ raw }) => /^-[a-zA-Z]*[qmlL]|^--(?:quiet|silent|max-count|files-with)/.test(raw))
@@ -1183,7 +1182,6 @@ function noteWay(before: readonly PlanItem[]): void {
 /** Whether nothing behind it runs. */
 const leaves = (plan: Plan): boolean =>
   plan.is === 'leave' ||
-  (plan.is === 'case' && plan.all === true && plan.arms.every(leaves)) ||
   (plan.is === 'list' &&
     plan.items.some(({ plan: one, joint }, i) => {
       const reached = plan.items[i - 1]?.joint;

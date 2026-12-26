@@ -168,6 +168,9 @@ describe('where the words and the complaints of a step go', () => {
     ['a > /dev/stderr', ['/dev/stderr']],
     ['a >&2', ['beside']],
     ['a 1>&2', ['beside']],
+    // Where the third stream goes, another step said.
+    ['a >&3', []],
+    ['a 2>&3', []],
     ['a "> x >&2"', []],
     // A stream that is closed takes nothing.
     ['a 2>&-', ['no errors']],

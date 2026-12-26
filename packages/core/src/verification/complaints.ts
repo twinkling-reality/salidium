@@ -210,12 +210,8 @@ export function blame(tree: Script, complaints: readonly Complaint[]): Blame {
   );
   for (const { about, program, names, times } of complaints) {
     const [name = ''] = names;
-    const endsZsh = ({ node, program: own }: (typeof nodes)[number]) =>
-      name.startsWith('=') ||
-      own === '' ||
-      node.kind !== 'step' ||
-      RUN_BY_ZSH.test(own) ||
-      functions.has(own);
+    const endsZsh = ({ program: own }: (typeof nodes)[number]) =>
+      name.startsWith('=') || own === '' || RUN_BY_ZSH.test(own) || functions.has(own);
     const isNamed = ({ words }: (typeof nodes)[number]) => words.has(name);
     let found: typeof nodes = [];
     /** Steps that may have said it as well, as `cd $d`. */

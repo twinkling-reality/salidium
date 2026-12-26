@@ -2363,6 +2363,23 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       'npm test: fail 11/1',
       'vitest run b: pass 12/0',
     ],
+    // That line is the place where `cat` ran, and the first check ran before all others.
+    [
+      'npx vitest run a > a.log 2>&1; echo ===; npx eslint . && npx vitest run b; cat a.log',
+      0,
+      { output: `===\n${vitest(11, 1)}${vitest(12)}` },
+      'vitest run a: pass (exit-hidden) 12/0',
+      'eslint .: pass',
+      'vitest run b: fail 11/1',
+    ],
+    // Where it ran it showed nothing.
+    [
+      'npx vitest run a > a.log 2>&1; npx vitest run b; echo ===; cat a.log',
+      0,
+      { output: `${vitest(12)}===\n` },
+      'vitest run a: unknown (exit-hidden)',
+      'vitest run b: pass 12/0',
+    ],
     // What the first one printed is gone.
     [
       'A=$(npx vitest run a 2>&1); A=$(npx vitest run b 2>&1); echo "$A"',

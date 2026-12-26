@@ -163,7 +163,6 @@ export class Changes {
 
   /** The text of a file, or of all in a folder, is another one now. Undefined: of any file. */
   private forget(changed: string | undefined): void {
-    if (this.scripts.size === 0) return;
     const isIts = (path: string) =>
       changed === undefined || path === changed || path.startsWith(`${changed}/`);
     this.scripts = new Map([...this.scripts].filter(([path]) => !isIts(path)));
@@ -577,8 +576,8 @@ export class Changes {
 
 /** What the shell gives to a step as this document. Where it puts a value into it, some is not known. */
 function textWritten({ text: given, isFilled }: Node['documents'][number]): string {
-  // Behind `<<<` the shell adds the end of the line.
-  const text = given === '' || given.endsWith('\n') ? given : `${given}\n`;
+  // Behind `<<<` the shell adds the end of the line. One more says nothing in a script.
+  const text = `${given}\n`;
   if (!isFilled) return text;
   const written = text.replace(/\\([$`\\\n])/g, (_, sign: string) => (sign === '\n' ? '' : sign));
   return /(?<!\\)(?:\\\\)*[$`]/.test(text) ? written + LOST : written;
