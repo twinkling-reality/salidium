@@ -1,5 +1,6 @@
 import type { Run, Said, StoredEvent, StoredEventOf, ToolResult, Words } from '@salidium/protocol';
 import { SUPPRESSED, UNTOLD } from '../redaction/sensitivePaths.ts';
+import { unnumbered } from '../state/changeLog.ts';
 import { maxTs } from '../state/fidelity.ts';
 import { stripAnsi } from '../verification/parseRunnerOutput.ts';
 
@@ -43,8 +44,10 @@ export interface Told {
   opens?: Map<string, Said & { id: string }>;
   /** Commands that are too long for the state, whole, by the id of their call. */
   commands?: Map<string, string>;
-  /** The entry that holds a request, or what was added to it, by its words. Only for cut ones. */
+  /** The entry that holds a request, or what was added to it, see `cutAsked`. Only for cut ones. */
   requests?: Map<string, string>;
+  /** The one end that Codex writes for a turn, by the turn. */
+  over?: Map<string, Said>;
   /** Requests without words, as one that is only a picture. A turn that a notice opened is none. */
   wordless?: Set<string>;
   /** The branches that the record names, in their order. */
@@ -153,6 +156,13 @@ export function isWithheld(output: string | undefined): boolean {
 /** What a program printed, without colours and without the line that its caller put over it. */
 const printed = (output: string) => stripAnsi(output).replace(/^Exit code \d+\s*/, '');
 
+/**
+ * The entry that holds a request of which only a part is here. Another one can look the same without
+ * its middle, so its turn counts first. The state can have put it into another turn than its entry.
+ */
+export const cutAsked = ({ requests }: Told, asked: string, turn: string): string | undefined =>
+  requests?.get(`${turn}\n${asked}`) ?? requests?.get(asked);
+
 /** All of it that is recorded. */
 export const allPrinted = (output: string): Words => wordsOf(printed(output));
 
@@ -193,8 +203,21 @@ export function eventsOf(events: readonly StoredEvent[], turns: ReadonlySet<stri
  * message is written down in pieces, each with all that was said so far.
  */
 export function isSameAccount(a: Words, b: Words): boolean {
-  const [x = '', y = ''] = [a, b].map(({ text }) => text.replace(/\s+/g, ' ').slice(0, 1_000));
+  const [x = '', y = ''] = [a, b].map(({ text }) =>
+    unnumbered(text).replace(/\s+/g, ' ').slice(0, 1_000),
+  );
   return x.startsWith(y) || y.startsWith(x);
+}
+
+/**
+ * The same words in two entries that different versions stored, or that were read before and after a
+ * start: the numbers of what was cut out differ then, and the place at which a long text was cut.
+ */
+export function isSameText(a: Words, b: Words): boolean {
+  const [x, y] = [unnumbered(a.text), unnumbered(b.text)];
+  if (x === y) return true;
+  if (!a.gap || !b.gap || x.slice(0, OPENS) !== y.slice(0, OPENS)) return false;
+  return x.length + a.gap.n === y.length + b.gap.n;
 }
 
 /**
@@ -208,6 +231,7 @@ export function toldIn(events: Iterable<StoredEvent>, told: Told = { ends: undef
   told.opens ??= new Map();
   told.commands ??= new Map();
   told.requests ??= new Map();
+  told.over ??= new Map();
   told.branches ??= [];
   told.models ??= new Set();
   told.asked ??= [];
@@ -255,7 +279,8 @@ export function toldIn(events: Iterable<StoredEvent>, told: Told = { ends: undef
     if (event.kind === 'turn.started') {
       told.turn = event.turnId ?? told.turn;
       const asked = event.prompt.trim();
-      if (HOLE.test(asked)) told.requests.set(asked, event.id);
+      if (HOLE.test(asked))
+        for (const key of [asked, `${told.turn}\n${asked}`]) told.requests.set(key, event.id);
       if (!asked && event.turnId) told.wordless.add(event.turnId);
     }
     const turn = event.turnId ?? told.turn ?? NO_TURN;
@@ -275,9 +300,15 @@ export function toldIn(events: Iterable<StoredEvent>, told: Told = { ends: undef
     const before = ends.find((one) => isSameAccount(one, words));
     if (!before) ends.push({ ...said, ...words });
     else if (before.text.length < words.text.length) Object.assign(before, words);
+    const { provider, channel } = event.source;
+    if (provider === 'codex' && channel !== 'hook') told.over.set(turn, { ...said, ...words });
+    // What a hook tells before the end that Codex writes was sent back by a hook of the person. The
+    // agent went on, so that was no answer.
+    const over = told.over.get(turn);
+    const isEnd = (one: Said) => !over || one.at >= over.at || isSameAccount(one, over);
     told.ends.set(
       turn,
-      ends.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)),
+      ends.filter(isEnd).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)),
     );
   }
   return told;

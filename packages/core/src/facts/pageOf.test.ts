@@ -1825,6 +1825,50 @@ describe('requests', () => {
     ]);
   });
 
+  it('have their own whole text where another one looks the same without its middle', () => {
+    const cut = `Begin${mark(1_200)}end`;
+    const { page, events } = sessionFrom((b) => [
+      ...[b.turnStarted(cut), b.turnEnded('One.')],
+      ...[b.turnStarted(cut), b.turnEnded('Two.')],
+    ]);
+    expect(page.turns.map(({ asked }) => asked?.gap?.raw)).toEqual([events[1]?.id, events[3]?.id]);
+  });
+
+  it('are answered by what a hook of the person let pass, and not by what it sent back', () => {
+    const codex = (event: StoredEvent, channel: 'hook' | 'rollout') => ({
+      ...event,
+      id: `${event.id}:${channel}:${event.seq}`,
+      source: { provider: 'codex' as const, channel },
+    });
+    const pages = [false, true].map((isRecordFirst) => {
+      const { page, state, events, around } = sessionFrom((b) => {
+        const asked = b.turnStarted('Repair the sum');
+        const [first, back] = [b.message('Repaired.', 'final'), b.turnEnded('Repaired.')];
+        const answer = 'Now it is repaired.';
+        const last = b.message(answer, 'final');
+        const [hook, end] = [b.turnEnded(answer), b.turnEnded(answer)];
+        const hooks = [codex(back, 'hook'), codex(hook, 'hook')];
+        const record = [first, last, codex(end, 'rollout')];
+        return [asked, isRecordFirst ? [...record, ...hooks] : [...hooks, ...record]];
+      });
+      return [page.turns, wayOf(state, events, around, 'p1')?.entries];
+    });
+    for (const [turns, entries] of pages) {
+      expect(turns).toMatchObject([{ answer: { text: 'Now it is repaired.' }, later: [] }]);
+      expect(entries).toMatchObject([{ is: 'said', text: 'Repaired.' }]);
+    }
+  });
+
+  it('stay stopped when the person only had the conversation compacted after that', () => {
+    const { page } = sessionFrom((b) => [
+      ...[b.turnStarted('Run all the tests'), b.message('I run them.')],
+      b.turnEnded(undefined, 'interrupted'),
+      ...notice(b),
+      b.turnEnded(),
+    ]);
+    expect(page.turns).toMatchObject([{ n: 1, end: { how: 'stopped' } }]);
+  });
+
   it('count the lines of their own steps in a file that others changed too', () => {
     const { page } = sessionFrom((b) => [
       b.turnStarted('One'),

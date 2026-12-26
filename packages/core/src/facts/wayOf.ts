@@ -22,6 +22,7 @@ import { allRuns, byTime, type Checked, commandOf, isRefused, pathIn, shortRun }
 import {
   allPrinted,
   eventsOf,
+  isSameText,
   isWithheld,
   keptOf,
   OPENS,
@@ -169,8 +170,9 @@ function saidIn(events: readonly StoredEvent[], ends: readonly Words[]): Array<W
     const words = wordsOf(event.text.trim(), event.id);
     // A long account is written down in pieces, each at the moment at which the request ends.
     const isEnd = ends.some(
-      ({ text }) =>
-        text === words.text || (over.has(event.ts) && text.includes(words.text.slice(0, OPENS))),
+      (one) =>
+        isSameText(one, words) ||
+        (over.has(event.ts) && one.text.includes(words.text.slice(0, OPENS))),
     );
     return isEnd ? [] : [{ is: 'said', id: event.id, at: event.ts, ...words, seq: event.seq }];
   });

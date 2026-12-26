@@ -1,4 +1,5 @@
 import type { FileSum, Heard, PageTurn, Said } from '@salidium/protocol';
+import { unnumbered } from '../state/changeLog.ts';
 import { ownEntry } from '../state/keyedRecord.ts';
 import type { Activity, FileState, RunState, Turn } from '../state/runState.ts';
 import { pausedAfter } from './pauses.ts';
@@ -16,7 +17,7 @@ import {
   timesChanged,
   type Work,
 } from './today.ts';
-import { isSameAccount, NO_TURN, OPENS, type Told, wordsOf } from './told.ts';
+import { cutAsked, isSameAccount, NO_TURN, OPENS, type Told, wordsOf } from './told.ts';
 
 /** What the page of a session needs beside its state. The daemon hands it in. */
 export interface Around extends AroundRuns {
@@ -129,12 +130,29 @@ export function saidOnTheWay(request: Request, around: Told): boolean {
   return [...idsOf(request)].some((turn) => {
     const [first, last] = [around.opens?.get(turn), around.spoke?.get(turn)];
     if (!first || (!ends.length && first.id === last?.id)) return false;
+    const words = unnumbered(first.text);
     return !ends.some(({ at, text }) =>
       at === first.at || first.text.length >= OPENS
-        ? text.includes(first.text)
-        : text === first.text,
+        ? unnumbered(text).includes(words)
+        : unnumbered(text) === words,
     );
   });
+}
+
+/**
+ * The turn that tells how a request ended. One in which nobody said or did anything, as where the
+ * person only had the conversation compacted, began after that end and changes nothing of it.
+ */
+function lastOf(turns: readonly Turn[], { spoke }: Told): Turn | undefined {
+  const last = turns.findLast(
+    ({ id, prompt, added, activityIds, outcome }) =>
+      prompt.trim() ||
+      added?.length ||
+      activityIds.length ||
+      outcome !== 'completed' ||
+      spoke?.has(id),
+  );
+  return last?.endedAt && !last.endInferred ? last : turns.at(-1);
 }
 
 /** How a request ended whose last work has no answer. */
@@ -174,10 +192,10 @@ function pausedIn(state: RunState, request: Request, around: Around): string | u
 function brokenOff(
   { activities }: RunState,
   turns: readonly Turn[],
+  last: Turn | undefined,
   account: Said,
   spoke: PageTurn['spoke'],
 ): Pick<PageTurn, 'end' | 'spoke'> {
-  const last = turns.at(-1);
   const words =
     spoke && spoke.at > account.at && !isSameAccount(spoke, account) ? spoke : undefined;
   const steps = turns.flatMap(({ activityIds }) =>
@@ -256,7 +274,7 @@ export function turnOf(
   around: Around,
 ): PageTurn {
   const { id, n, turns } = request;
-  const [first, last] = [turns[0], turns.at(-1)];
+  const [first, last] = [turns[0], lastOf(turns, around)];
   const own = idsOf(request);
   const isOwn = (turnId: string | undefined) => own.has(turnId ?? NO_TURN);
   const [answer, ...said] = saidAtEnd(request, around);
@@ -274,7 +292,7 @@ export function turnOf(
   );
   const [at, asked] = [first?.startedAt ?? state.startedAt, first?.prompt.trim()];
   const ends: Pick<PageTurn, 'answer' | 'end' | 'spoke'> = answer
-    ? { answer, ...brokenOff(state, turns, said.at(-1) ?? answer, spoke) }
+    ? { answer, ...brokenOff(state, turns, last, said.at(-1) ?? answer, spoke) }
     : { end: endOf(last), ...(spoke ? { spoke } : {}) };
   // An end without a time is only a record that goes no further.
   const isOpen = ends.end?.how === 'silent' && !ends.end.at;
@@ -283,10 +301,10 @@ export function turnOf(
     id,
     n,
     ...(at ? { at } : {}),
-    ...(asked ? { asked: wordsOf(asked, around.requests?.get(asked)) } : {}),
+    ...(asked ? { asked: wordsOf(asked, cutAsked(around, asked, id)) } : {}),
     added: added.list.map(({ at, text }) => ({
       at,
-      ...wordsOf(text, around.requests?.get(text)),
+      ...wordsOf(text, cutAsked(around, text, id)),
     })),
     ...ends,
     ...(paused ? { end: { how: 'silent', paused } } : {}),

@@ -171,6 +171,18 @@ describe('the steps of a request', () => {
   });
 });
 
+describe('a report that two versions of Salidium stored', () => {
+  const told = (one: string, other: string) =>
+    way((b) => [b.turnStarted('Look'), b.message(one), b.turnEnded(other)])?.entries;
+
+  it('is one, whatever the numbers of what was cut out of it and the place of its hole', () => {
+    const long = 'The sum is right again. '.repeat(20);
+    expect(told('The key is [SECRET#1].', 'The key is [SECRET#2].')).toEqual([]);
+    expect(told(`${long}${mark(40)}Good.`, `${long}Goo${mark(37)}Good.`)).toEqual([]);
+    expect(told(`${long}${mark(40)}Good.`, `${long}${mark(40)}Not good.`)).toHaveLength(1);
+  });
+});
+
 describe('how a step ended', () => {
   it('is what is recorded about it', () => {
     const failed = (cause: 'rejected' | 'denied' | 'error') =>
