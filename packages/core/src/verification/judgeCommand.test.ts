@@ -2057,6 +2057,14 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       'npm run test:unit: unknown (result-shared) 5/0',
       'npm run test:e2e: unknown (result-shared) 5/0',
     ],
+    // Its text says that it started both.
+    [
+      'npm test; npx vitest run; git status --short',
+      0,
+      { output: lines(script('node --test && vitest run'), node(4), vitest(2)) },
+      'npm test: unknown (result-shared) 2/0',
+      'vitest run: unknown (result-shared) 2/0',
+    ],
     // As many results as checks, or nobody knows whose they are.
     [
       'npm test; npm test --prefix web',

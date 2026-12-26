@@ -925,11 +925,19 @@ function mayPrintBoth(
   const scripts = checks.flatMap((check, i) =>
     isDirect(check) ? [] : { check: check.check, runner: printed[i]?.runner ?? '' },
   );
+  if (scripts.some(({ check }) => startsSeveral(check, lines))) return true;
   const names = new Set(scripts.map(({ check }) => check.replace(/^(?:\w+=\S* )+/, '')));
   const saysSo = ({ check, runner }: (typeof scripts)[number]) =>
     scriptTextOf(check, lines)?.texts.some((text) => startsItself(text, runner)) === true;
   return names.size > 1 && !scripts.every(saysSo);
 }
+
+/** Whether the text of a script is shown and starts several runners that print a result each. */
+const startsSeveral = (words: string, lines: readonly string[]) =>
+  scriptTextOf(words, lines)?.texts.some((text) => {
+    const { checks } = planCommand(text, undefined, []);
+    return checks.filter(({ runner }) => ALWAYS_SAYS.test(runner)).length > 1;
+  }) === true;
 
 const startsItself = (script: string, runner: string) =>
   planCommand(script, undefined, []).checks.some(
