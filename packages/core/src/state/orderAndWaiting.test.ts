@@ -140,6 +140,19 @@ describe('rule 20: order is the order of the times', () => {
     ]);
   });
 
+  it('keeps a copied request with the one with which version 0.9.0 stored it and its answer', () => {
+    const b = new EventBuilder(ID);
+    const one = [b.sessionStarted(ROOT), b.turnStarted('One'), b.message('First.')];
+    const two = b.turnStarted('Two');
+    const { turnId } = one[1] as StoredEvent;
+    const rest = [b.message('Second.'), b.turnEnded('Second.')].map((e) => ({ ...e, turnId }));
+    const readNow = { ...two, id: `${one[1]?.id}:record-2` };
+    const { state } = read([...one, ...rest, readNow]);
+    expect(
+      state.turns.map(({ prompt, added }) => [prompt, added?.map(({ text }) => text)]),
+    ).toEqual([['One', ['Two']]]);
+  });
+
   it('counts a compaction once that two channels report in either order', () => {
     const { b, start } = begin();
     const one = b.raw({ id: 'compact:a', kind: 'compaction', trigger: 'auto' });
