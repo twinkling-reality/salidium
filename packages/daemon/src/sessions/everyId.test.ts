@@ -111,9 +111,9 @@ adapters/codex/src/rolloutParser.ts
   <...parts>:<lineNo>                                            | maker    | maker
   session:start:rollout                                          | only     | again
   session:used:<lineNo>                                          | line     | alone
-  session:model:<model>:<lineNo>                                 | line     | alone
+  session:model:<model>:<name>                                   | line     | alone
   turn:<turnId>:start                                            | first    | words
-  turn:<turnId>:start:<lineNo>                                   | line     | words
+  turn:<turnId>:start:<name>                                     | record   | words
   turn:<turnId>:end                                              | only     | words
   tool:<callId>:call                                             | call     | call
   tool:<callId>:call:item                                        | call     | call
@@ -127,12 +127,16 @@ adapters/codex/src/rolloutParser.ts
   plan:proposed:<idTag>:<idx>                                    | record   | alone
   subagent:<agentId>:start                                       | only     | helper
   subagent:<agentId>:end                                         | first    | helper
+  subagent:<agentId>:end:<name>                                  | record   | helper
+  subagent:<id>:start                                            | only     | helper
+  subagent:<id>:end:<...which>                                   | first    | helper
   subagent:<lane>:end                                            | first    | helper
-  msg:<lineNo>                                                   | line     | alone
-  reason:<lineNo>                                                | line     | alone
+  msg:<name>                                                     | record   | alone
+  reason:<name>                                                  | record   | alone
   agentmsg:<author>:<lineNo>                                     | line     | alone
   compact:<lineNo>                                               | line     | minute
-  ingest:warning:<lineNo>                                        | line     | alone
+  compact:<name>                                                 | record   | minute
+  ingest:warning:<this.nameOf(lineNo)>                           | line     | alone
 
 adapters/opencode/src/mapping.ts
   <row.id>:<...parts>                                            | maker    | maker
