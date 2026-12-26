@@ -156,6 +156,8 @@ const CHECKS_NOTHING: Readonly<Record<string, RegExp>> = {
   ruff: / --show-(?:files|settings)(?=\s|$)/,
   // It builds the tests and starts none.
   go: / -c(?=\s|$)/,
+  // It calls all that it would make new, and makes nothing.
+  make: / (?:-t|--touch)(?=\s|$)/,
   // A dry run.
   gradle: / -m(?=\s|$)/,
   mix: / --only none(?=\s|$)/,

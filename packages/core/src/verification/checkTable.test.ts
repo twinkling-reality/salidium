@@ -168,6 +168,7 @@ describe('a program of the table that checks nothing this time', () => {
     'npx playwright test --list',
     'pytest --collect-only',
     'make -n test',
+    'make -t test',
     // It never comes to a result.
     'npx vitest --watch',
     'npm run test:watch',

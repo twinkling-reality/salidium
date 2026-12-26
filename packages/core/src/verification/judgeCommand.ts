@@ -587,12 +587,17 @@ function whyNothing(
   if (texts.length > 0 && texts.every(onlySays)) return 'no-tests-ran';
   if (end !== 'pass') return undefined;
   if (texts.some((text) => hidesFailure(text, folder))) return 'exit-hidden';
+  // It says nothing then.
+  if (/ --pass-with-no-tests\b/.test(words) && shown === 'all' && complete) return 'no-tests-ran';
   if (/ --if-present\b/.test(words)) {
     if (texts.length > 0) return undefined;
     return script && complete && !isSilent ? 'no-tests-ran' : 'maybe-skipped';
   }
   if (!/ (?:--filter|-F|-r|--recursive)\b/.test(words)) return undefined;
-  if (says(/^No projects matched the filters/) > 0) return 'no-tests-ran';
+  if (
+    says(/^No(?:ne of the selected packages has a ".+" script| projects matched the filters)/) > 0
+  )
+    return 'no-tests-ran';
   return shown === 'all' ? undefined : 'maybe-skipped';
 }
 

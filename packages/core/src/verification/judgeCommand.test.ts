@@ -1917,6 +1917,40 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ],
   ],
   [
+    'D: a run that says it left everything out checked nothing',
+    [
+      'pnpm -r lint',
+      0,
+      { output: 'Scope: 3 of 4 projects\nNone of the selected packages has a "lint" script' },
+      'pnpm -r lint: unknown (no-tests-ran)',
+    ],
+    [
+      'python3 -m unittest; git status --short',
+      0,
+      { output: 'ss\n-----\nRan 2 tests in 0.000s\n\nOK (skipped=2)' },
+      'unittest: unknown (no-tests-ran) 0/0',
+    ],
+    [
+      'python3 -m unittest',
+      0,
+      { output: 'ss\n-----\nRan 2 tests in 0.000s\n\nOK (skipped=1)' },
+      'unittest: pass 1/0',
+    ],
+    // Playwright says nothing then.
+    [
+      'npx playwright test --pass-with-no-tests',
+      0,
+      { output: '' },
+      'playwright test --pass-with-no-tests: unknown (no-tests-ran)',
+    ],
+    [
+      'npx playwright test --pass-with-no-tests',
+      0,
+      { output: '\n  2 passed (1.1s)' },
+      'playwright test --pass-with-no-tests: pass 2/0',
+    ],
+  ],
+  [
     'no end was seen',
     ['npx vitest run', undefined, { running: true }, 'vitest run: unknown (still-running)'],
     ['npx vitest run', undefined, { background: true }, 'vitest run: unknown (background)'],

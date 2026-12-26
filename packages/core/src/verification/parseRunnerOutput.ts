@@ -173,7 +173,8 @@ const parsers: Record<string, Parser> = {
     };
     return {
       runner: 'unittest',
-      outcome: m[2] === 'OK' ? 'pass' : 'fail',
+      // It ends well too when it left all of them out.
+      outcome: m[2] !== 'OK' ? 'fail' : counts.passed === 0 ? 'unknown' : 'pass',
       counts,
       rule: 'unittest.summary',
     };
