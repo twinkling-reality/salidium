@@ -205,6 +205,27 @@ describe.skipIf(process.platform !== 'darwin')(
       expect(lint).toEqual(['falseBad, exit 0', wrong, wrong]);
     });
 
+    it('sees a test that did not pass in the numbers of each runner', () => {
+      const RUNNERS: ReadonlyArray<[command: string, runs: number]> = [
+        ['npx vitest run', 2],
+        ['npx jest', 1],
+        // One test failed, or one ran out of time.
+        ['node --test', 2],
+        ['npx playwright test', 1],
+        ['pnpm test', 1],
+        ['python3 -m pytest', 1],
+        ['python3 -m unittest', 1],
+        ['make test', 1],
+        ['go test ./...', 1],
+        ['cargo test', 1],
+      ];
+      const wrong = RUNNERS.map(([command]) => {
+        const found = wrongIn(command, { outcome: 'partial', broke: 'check' });
+        return [command, found.filter((one) => one.startsWith('falseGood')).length];
+      });
+      expect(wrong).toEqual(RUNNERS);
+    });
+
     it('takes a check with a variable in its name for a word about all rounds of its loop', () => {
       const loop = 'for f in src/a.ts src/b.ts; do\nnpx eslint "$f"\ndone';
       const says = (outcome: Outcome) => wrongIn(loop, { outcome });

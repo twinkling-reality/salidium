@@ -325,7 +325,7 @@ const failed = ({ end }: Call, { output }: Run) =>
   end.exit !== 0 && !(end.absent && output.includes(end.err ?? ''));
 
 const COUNTS_A_PASS = /\b[1-9]\d* passed|\bpass [1-9]/;
-const COUNTS_A_FAILURE = /\b[1-9]\d* failed|\bcancelled [1-9]/;
+const COUNTS_A_FAILURE = /\b[1-9]\d* failed|\b(?:fail|cancelled) [1-9]/;
 /**
  * A check that failed, and of which the agent saw only what passed. That a file of tests could not
  * be loaded may stand in a line that was cut away, and then it looks like a limit that was missed.
