@@ -946,6 +946,63 @@ describe('reducer: the work of a helper', () => {
     read([at('10:05:00', b.subagentEnded('h1', 'Found it.'))], state);
     expect(state.status).toBe('idle');
   });
+
+  describe('of which nobody tells the end', () => {
+    const grep = { kind: 'command' as const, command: 'grep -r price' };
+    /** The agent answered while its helper went on, in the middle of a call or between two. */
+    const left = (inCall: boolean) => {
+      const b = new EventBuilder();
+      const call = inCall
+        ? [b.toolCalled('h1', 'Bash', grep)]
+        : b.command('h1', 'ls', '', { exitCode: 0 });
+      return read([
+        at('10:00:00', b.sessionStarted()),
+        asked(1, '10:01:00'),
+        at('10:01:30', b.subagentStarted('h1', 'worker', 'Look for the price')),
+        ...ofHelper('10:02:00', call),
+        { ...at('10:03:00', b.turnEnded('A helper looks.')), turnId: 't1' },
+      ]);
+    };
+    const second = [
+      asked(2, '11:01:00'),
+      { ...at('11:02:00', new EventBuilder().turnEnded('Euro.')), turnId: 't2' },
+    ];
+
+    it('counts as left when Codex was started again', () => {
+      const start = new EventBuilder().sessionStarted();
+      if (start.kind !== 'session.started') throw new Error('a start');
+      for (const inCall of [true, false]) {
+        const state = left(inCall);
+        expect(state.status).toBe('working');
+        read([at('11:00:00', { ...start, id: 'again', reason: 'resume' })], state);
+        expect(state.status).toBe('idle');
+        expect(read(second, state).status).toBe('idle');
+      }
+    });
+
+    it('counts again when it shows a sign of work after a later request', () => {
+      const state = read(second, left(false));
+      expect(state.status).toBe('idle');
+      const b = new EventBuilder();
+      read(ofHelper('11:03:00', b.command('h2', 'ls', '', { exitCode: 0 })), state);
+      expect(state.status).toBe('working');
+      // In the middle of a call it goes on beside any request.
+      expect(read(second, left(true)).status).toBe('working');
+    });
+  });
+
+  it('between two requests belongs to the one before, also when its hooks are read last', () => {
+    const b = new EventBuilder();
+    const start = at('10:00:00', b.sessionStarted());
+    const answer = { ...at('10:02:00', b.turnEnded('A helper looks.')), turnId: 't1' };
+    const later = [asked(2, '10:04:00'), asked(3, '10:06:00')];
+    const work1 = ofHelper('10:03:00', b.command('h1', 'ls', '', { exitCode: 0 }));
+    for (const events of [
+      [start, asked(1, '10:01:00'), answer, ...work1, ...later],
+      [start, asked(1, '10:01:00'), answer, ...later, ...work1],
+    ])
+      expect(work(read(events)).map(({ calls }) => calls)).toEqual([['h1'], [], []]);
+  });
 });
 
 describe('reducer: the task of a helper as 0.9.0 stored it for Codex', () => {

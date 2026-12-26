@@ -260,6 +260,7 @@ function onSessionStarted(state: RunState, e: StoredEventOf<'session.started'>, 
   if (e.reason === 'compact' || e.reason === 'clear') return;
   // Who asked before the program was closed does not ask any more.
   if (e.reason) stopWaiting(state, (wait) => wait.since < e.ts);
+  if (e.reason && e.reason !== 'startup') state.begunAt = maxTs(state.begunAt, e.ts);
   const where = basename(state.cwd || '') || state.cwd;
   if (resumed) {
     log.add('status', `Session resumed in ${where}`, 'observed', {
@@ -294,6 +295,7 @@ function turnFor(state: RunState, event: StoredEvent): Turn | undefined {
     if (found) return found;
     if (!isOfCodexHelper(event)) return openTurn(state, event.turnId, '', event);
   }
+  if (isOfCodexHelper(event)) return state.turns.findLast((t) => t.startedAt <= event.ts);
   const byTime = state.turns.find(
     (t) => t.startedAt <= event.ts && (!t.endedAt || event.ts <= t.endedAt),
   );
@@ -981,6 +983,33 @@ function completeActivity(state: RunState, callId: string, e: StoredEvent): Acti
 /** A call its turn left unfinished, whose result arrives after all: take it like any other. */
 function awaitResult(state: RunState, a: Activity): void {
   if (a.status !== 'unknown' || a.seqCompleted !== undefined || a.sourceConflict) return;
+  waitAgain(state, a);
+}
+
+/**
+ * The person stopped an edit or a tool, and it came to its end all the same: that is told after the
+ * stop. A command keeps its stop until then, for its checks are judged again with the better record.
+ */
+function forgetStop(state: RunState, a: Activity, { result }: StoredEventOf<'tool.completed'>) {
+  if (a.failureCause !== 'interrupted' || a.sourceConflict) return;
+  if (a.input.kind === 'command' || a.kind === 'subagent' || result.kind === 'command') return;
+  state.issues = state.issues.filter(({ callId }) => callId !== a.callId);
+  const checks = state.verifications.filter(({ callId }) => callId === a.callId);
+  if (checks.length > 0) {
+    judgeTurnsAgain(state);
+    state.verifications = state.verifications.filter((one) => !checks.includes(one));
+    const turn = state.turns.find(({ id }) => id === a.turnId);
+    if (turn)
+      turn.verificationIds = turn.verificationIds.filter((id) => !checks.some((v) => v.id === id));
+  }
+  state.counters.toolFailures -= 1;
+  a.isError = false;
+  for (const key of ['errorExcerpt', 'failureCause', 'maybeRefused', 'seqCompleted'] as const)
+    delete a[key];
+  waitAgain(state, a);
+}
+
+function waitAgain(state: RunState, a: Activity): void {
   a.status = 'running';
   a.endedAt = undefined;
   state.running.push(a.callId);
@@ -1013,6 +1042,7 @@ function onToolCompleted(state: RunState, given: StoredEventOf<'tool.completed'>
     state.running.push(e.callId);
   }
   awaitResult(state, a);
+  forgetStop(state, a, e);
   if (a.status !== 'running') {
     upgradeCompletedActivity(state, a, e, log);
     return;
@@ -1092,7 +1122,9 @@ function upgradeCompletedActivity(
   if (e.result.kind === 'command' && a.result?.kind === 'command') {
     const existingVerdict = commandVerdict(a.result.exit, a.isError);
     const incomingVerdict = commandVerdict(e.result.exit, e.isError);
-    if (terminalVerdictsConflict(existingVerdict, incomingVerdict)) {
+    // It was stopped, and its process went on to this end. The stop says nothing of how it ended.
+    const wasStopped = a.failureCause === 'interrupted' && a.result.exit.code === undefined;
+    if (!wasStopped && terminalVerdictsConflict(existingVerdict, incomingVerdict)) {
       markSourceConflict(state, a, e, log);
       return;
     }
@@ -1101,7 +1133,6 @@ function upgradeCompletedActivity(
     a.exit = e.result.exit;
     a.isError = e.isError;
     a.status = e.isError ? 'failed' : 'completed';
-    // It was stopped, and its process went on to this end.
     a.failureCause = undefined;
     a.maybeRefused = undefined;
     a.endedAt = e.ts;

@@ -1100,7 +1100,7 @@ export class CodexRolloutParser implements RecordParser {
         return this.nestedCommand(item, p, code, cell, base);
       }
       case 'FileChange':
-        return this.fileChange(item, base);
+        return this.fileChange(item, p, base);
       default:
         return id ? this.toolItem(id, item, p, base) : [];
     }
@@ -1175,14 +1175,18 @@ export class CodexRolloutParser implements RecordParser {
    * the `exec-<uuid>` id that Codex's hook reports for the nested call, so the hook's zero-line
    * placeholder and this record reduce to one activity.
    */
-  private fileChange(item: Record<string, unknown>, base: BaseFn): CanonicalEvent[] {
+  private fileChange(
+    item: Record<string, unknown>,
+    p: Record<string, unknown>,
+    base: BaseFn,
+  ): CanonicalEvent[] {
     const callId = asString(item.id);
     if (!callId) return [];
     const status = asString(item.status);
     const applied = status === undefined || status === 'completed';
     const changes = fileChangesFrom(item.changes, applied);
     if (changes.length === 0) return [];
-    return this.patchApplied(callId, changes, !applied, base);
+    return this.patchApplied(callId, changes, !applied, base, timesOf(item, p, base));
   }
 
   /**
@@ -1502,6 +1506,7 @@ export class CodexRolloutParser implements RecordParser {
     changes: FileChange[],
     failed: boolean,
     base: BaseFn,
+    { started }: Times = {},
   ): CanonicalEvent[] {
     const sid = this.ctx.sessionId;
     const events: CanonicalEvent[] = [];
@@ -1509,6 +1514,7 @@ export class CodexRolloutParser implements RecordParser {
       const first = changes[0]?.path ?? 'files';
       events.push({
         ...base(makeEventId(sid, 'tool', callId, 'call')),
+        ...(started ? { ts: started } : {}),
         kind: 'tool.called',
         callId,
         toolName: 'apply_patch',

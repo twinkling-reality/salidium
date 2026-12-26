@@ -66,6 +66,8 @@ export interface RunState {
   transcriptPath?: string;
 
   startedAt?: string;
+  /** When its program was last started again. */
+  begunAt?: string;
   endedAt?: string;
   lastEventAt?: string;
   status: SessionStatus;

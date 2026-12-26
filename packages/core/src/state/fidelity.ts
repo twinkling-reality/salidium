@@ -82,10 +82,40 @@ export function absorbed(state: RunState, e: StoredEvent): boolean {
     parentId = e.parentCallId;
     setEntry(state.absorbedCalls, e.callId, parentId);
   }
+  if (!parentId && e.kind === 'tool.called') {
+    parentId = stoppedScriptOf(state, e);
+    if (parentId) setEntry(state.absorbedCalls, e.callId, parentId);
+  }
   if (!parentId) return false;
   const parent = ownEntry(state.activities, parentId);
   if (parent) rememberEventId(parent, e.id);
   return true;
+}
+
+/**
+ * The script of Codex that the person stopped while this command ran in it. The record names the script
+ * by the command, and a hook of the command can be read after that. It tells that the command began.
+ */
+function stoppedScriptOf(state: RunState, e: StoredEventOf<'tool.called'>): string | undefined {
+  const { source, input, ts, turnId, agentId, callId } = e;
+  const isLate = source.provider === 'codex' && source.channel === 'hook' && !agentId;
+  if (!isLate || input.kind !== 'command' || ts >= (state.lastEventAt ?? '')) return undefined;
+  if (ownEntry(state.activities, callId)) return undefined;
+  const steps = state.turns.find(({ id }) => id === turnId)?.activityIds ?? [];
+  const script = steps
+    .map((id) => ownEntry(state.activities, id))
+    .find(
+      (one) =>
+        one?.toolName === 'exec' &&
+        one.input.kind === 'command' &&
+        one.input.command === input.command &&
+        one.startedAt <= ts &&
+        ts <= (one.endedAt ?? ''),
+    );
+  if (!script || Object.values(state.absorbedCalls).includes(script.callId)) return undefined;
+  script.beganAt ??= ts;
+  script.inputMark ??= e.inputMark;
+  return script.callId;
 }
 
 export function rememberEventId(a: Activity, id: string): void {

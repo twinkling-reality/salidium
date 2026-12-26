@@ -14,7 +14,11 @@ export const recorded = (name: string): string[] =>
 type Arrival = { at: string; events: () => CanonicalEvent[] };
 
 /** What the rollout of a session tells, and what its hooks told while it went on. */
-function arrivalsOf(lines: readonly string[], hookLines: readonly string[]): Arrival[] {
+function arrivalsOf(
+  lines: readonly string[],
+  hookLines: readonly string[],
+  late?: number,
+): Arrival[] {
   const { id } = JSON.parse(lines[0] ?? '{}').payload;
   const parser = codexAdapter.createRecordParser({
     sessionId: `codex:${id}`,
@@ -30,6 +34,7 @@ function arrivalsOf(lines: readonly string[], hookLines: readonly string[]): Arr
     const { at, payload } = JSON.parse(line);
     return { at, events: () => codexAdapter.parseHookPayload(payload, { receivedAt: at }) };
   });
+  if (late !== undefined) return [...record.slice(0, late), ...hooks, ...record.slice(late)];
   return [...hooks, ...record].sort((a, b) => a.at.localeCompare(b.at));
 }
 
@@ -42,10 +47,17 @@ export function recordedPage(name: string, how: 'live' | 'imported') {
   return pageOfLines(recorded(name), hasHooks ? recorded(`${name}.hooks`) : []);
 }
 
-/** The same of the lines of a rollout, and of its hooks if there are any. */
-export function pageOfLines(lines: readonly string[], hookLines: readonly string[] = []) {
+/**
+ * The same of the lines of a rollout, and of its hooks if there are any. They are read in the order in
+ * which they were written, or the hooks behind so many lines as `late` says.
+ */
+export function pageOfLines(
+  lines: readonly string[],
+  hookLines: readonly string[] = [],
+  late?: number,
+) {
   const known = new Set<string>();
-  const told = arrivalsOf(lines, hookLines).flatMap(({ events }) => events());
+  const told = arrivalsOf(lines, hookLines, late).flatMap(({ events }) => events());
   const events = asStored(told).flatMap((event): StoredEvent[] => {
     if (known.has(event.id)) return [];
     known.add(event.id);

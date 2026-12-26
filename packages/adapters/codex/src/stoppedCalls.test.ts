@@ -63,8 +63,9 @@ const hooks = (tool_use_id: string, command: string, ...names: string[]) =>
       },
     }),
   );
-const read = (lines: string[], told: string[] = []) => {
-  const { steps, page, say } = pageOfLines(lines, told);
+/** `late`: the hooks are read behind so many lines of the rollout, and not by their time. */
+const read = (lines: string[], told: string[] = [], late?: number | 'last') => {
+  const { steps, page, say } = pageOfLines(lines, told, late === 'last' ? lines.length : late);
   const check = page.facts.runs.flatMap((one) => [say.result(one), ...say.notes(page, one)]);
   return { steps: steps.flat(), check };
 };
@@ -80,6 +81,16 @@ describe.each([
       expect(read(lines, told)).toEqual({
         steps: ['npm test | failed | 3\u00a0passed | 1\u00a0failed'],
         check: ['3\u00a0passed, 1\u00a0failed'],
+      });
+  });
+
+  it('has also a good result, which the stop does not contradict', () => {
+    const passed = ended(id, 'npm test', 0, '# pass 4\n# fail 0\n');
+    const lines = record([...begin, ...stopped('npm test'), aborted, passed]);
+    for (const told of [[], hooks(id, 'npm test', 'PreToolUse')])
+      expect(read(lines, told)).toEqual({
+        steps: ['npm test | 4\u00a0passed'],
+        check: ['4\u00a0passed'],
       });
   });
 
@@ -166,6 +177,43 @@ it('is no more than its words in an older record, which has no items for its pro
   const older = { history_mode: 'legacy', cli_version: '0.140.0' };
   const lines = record([...begin.slice(0, 1), ...direct('npm test')], older);
   expect(read(lines).steps).toEqual(['npm test']);
+});
+
+it('is one step also where its hook is read after the stop, and then it began for sure', () => {
+  const lines = record([...begin, ...scripted(run('npm test')), aborted]);
+  const result = ended('exec-1', 'npm test', 1);
+  const [hook = ''] = hooks('exec-1', 'npm test', 'PreToolUse');
+  expect(read(lines, [hook], 'last').steps).toEqual(['npm test | interrupted']);
+  expect(
+    read(record([...begin, ...scripted(run('npm test')), aborted, result]), [hook], 6),
+  ).toEqual({
+    steps: ['npm test | failed | 3\u00a0passed | 1\u00a0failed'],
+    check: ['3\u00a0passed, 1\u00a0failed'],
+  });
+  // A second one in the same script is another step.
+  const twice = record([...begin, ...scripted(`${run('npm test')} ${run('npm test')}`), aborted]);
+  const [second = ''] = hooks('exec-2', 'npm test', 'PreToolUse');
+  expect(read(twice, [hook, second], 'last').steps).toHaveLength(2);
+});
+
+it('is an edit with its file where that one ended after the stop', () => {
+  const patch = '*** Begin Patch\n*** Update File: src/a.ts\n@@\n-a\n+b\n*** End Patch';
+  const change = { type: 'update', unified_diff: '@@ -1 +1 @@\n-a\n+b\n', move_path: null };
+  const changes = { '/Users/me/shop/src/a.ts': change };
+  const lines = record([
+    ...[...begin, ...scripted(`await tools.apply_patch(${JSON.stringify(patch)});`)],
+    {
+      ...{ type: 'item_completed', ...turn, started_at_ms: Date.parse(at(3)) + 700 },
+      item: { type: 'FileChange', id: 'exec-p', status: 'completed', changes },
+    },
+    aborted,
+  ]);
+  const [hook = ''] = hooks('exec-p', patch, 'PreToolUse');
+  const told = hook.replace('"Bash"', '"apply_patch"');
+  for (const { page, steps } of [pageOfLines(lines), pageOfLines(lines, [told])]) {
+    expect(steps.flat()).toEqual(['Edit /Users/me/shop/src/a.ts | 1 file']);
+    expect(page.files.sum).toMatchObject({ files: 1, added: 1, removed: 1 });
+  }
 });
 
 describe('a script that was stopped', () => {
