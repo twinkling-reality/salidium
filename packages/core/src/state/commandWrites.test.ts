@@ -113,7 +113,7 @@ const paths = (of: ReturnType<typeof view>) =>
 
 describe('files changed by a command', () => {
   it('stay as they are listed when the record of a copy comes twice', () => {
-    const copy = { run: 'cp -R lib/ src/', recorded: ['src/a.ts'], twice: true };
+    const copy = { run: 'cp -R lib/ src/', recorded: ['src/a.ts'], twice: true as const };
     const { files } = view({ edit: 'src/a.ts' }, { run: 'mv src/a.ts src/b.ts' }, copy).changes;
     expect(files.find(({ path }) => path.endsWith('a.ts'))).toMatchObject({ linesAdded: 4 });
   });
