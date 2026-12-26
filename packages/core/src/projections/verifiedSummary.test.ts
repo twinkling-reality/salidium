@@ -101,3 +101,25 @@ describe('verified summary', () => {
     expect(v.verified.summary[0]?.laterUnreadable).toBe(0);
   });
 });
+
+describe('the row of a check', () => {
+  // `check-session --json` and the tool for agents hand it on, and that form is published.
+  it('says of the end of its command what it said before the answer of a program was known', () => {
+    const b = new EventBuilder('claude-code:s', '2026-08-18T09:00:00.000Z');
+    const state = createInitialState({
+      sessionId: 'claude-code:s',
+      provider: 'claude-code',
+      providerSessionId: 's',
+    });
+    const exit = { observation: 'inferred-success', answer: 0 } as const;
+    const [called, completed] = b.command('c1', 'pnpm vitest run', PASS);
+    if (completed?.kind !== 'tool.completed') throw new Error('no end');
+    applyEvent(state, called as never);
+    applyEvent(state, { ...completed, result: { ...completed.result, exit } as never });
+    expect(state.verifications[0]?.exit).toEqual(exit);
+    const view = projectSession(state, Date.parse('2026-08-18T10:00:00.000Z'));
+    expect(view.verified.runs.map((row) => row.exit)).toEqual([
+      { observation: 'inferred-success' },
+    ]);
+  });
+});

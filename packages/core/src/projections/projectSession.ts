@@ -1435,6 +1435,8 @@ function toVerificationRow(state: RunState, known: LookedUp, v: Verification): V
   const sawAll = (v.startedAt ?? v.at) > known.latestEdit && !known.callsThatEdited.has(v.callId);
   const agentId = ownEntry(state.activities, v.callId)?.agentId;
   const note = explainRun(v);
+  // `check-session --json` and the tool for agents hand this row on, and that form is published.
+  const { answer: _answer, ...exit } = v.exit;
   return {
     id: v.id,
     callId: v.callId,
@@ -1448,7 +1450,7 @@ function toVerificationRow(state: RunState, known: LookedUp, v: Verification): V
     outcome: v.outcome,
     counts: v.counts,
     scope: v.scope,
-    exit: v.exit,
+    exit,
     epistemic: v.outcomeEpistemic,
     caveats: v.caveats,
     // Judged from the files, so a run that is recorded after the edit it missed is stale as well.
