@@ -20,6 +20,13 @@ const newState = (): RunState =>
     cwd: '/repo/app',
   });
 
+/** Records a run as the reducer does it when the event of that number has come. */
+function record(state: RunState, run: Verification, seq: number): void {
+  const event = { id: `e${seq}`, seq, ts: run.at } as StoredEvent;
+  const log = new ChangeLog(state.sessionId, event);
+  recordVerification(state, { callId: run.callId } as Activity, run, event, log, undefined);
+}
+
 /** The same numbers in every run. */
 function numbers(seed: number): (below: number) => number {
   let last = seed * 7919 + 13;
@@ -29,8 +36,14 @@ function numbers(seed: number): (below: number) => number {
   };
 }
 
+/** A failure that was recorded, and the number of the event that answered it. */
+interface Told {
+  id: string;
+  answeredBy?: number;
+}
+
 /**
- * The same answer without any shortcut: every failure against every pass and against every newer
+ * The same answers without any shortcut: every failure against every pass and against every newer
  * failure. Too slow for a long session, and short enough to be believed.
  */
 const plain = {
@@ -64,6 +77,21 @@ const plain = {
       if (!open.some((newer) => plain.isAgain(run, newer)) && !plain.isAnswered(runs, run))
         open.push(run);
     return open;
+  },
+  /** A run is recorded. A pass is held against all that waits, with the run that has its id now. */
+  record(told: Told[], runs: readonly Verification[], run: Verification, seq: number): void {
+    if (run.outcome === 'fail' || run.outcome === 'partial')
+      told.push({ id: run.id, ...(plain.isAnswered(runs, run) ? { answeredBy: seq } : {}) });
+    if (run.outcome !== 'pass') return;
+    for (const one of told) {
+      const failure = runs.find(({ id }) => id === one.id);
+      const isAnswered =
+        !failure ||
+        (failure.others
+          ? plain.isAnswered(runs, failure)
+          : plain.order(run, failure) > 0 && plain.repeats(run, failure));
+      if (isAnswered) one.answeredBy ??= seq;
+    }
   },
 };
 
@@ -108,7 +136,10 @@ function runsOf(next: (below: number) => number) {
   const checks = Array.from({ length: 2 + next(5) }, () => pick(CHECKS));
   const folders = Array.from({ length: 1 + next(3) }, () => pick(FOLDERS));
   const checked = () => {
-    const [{ method, runner, scope, check }, folder] = [pick(checks), pick(folders)];
+    const [{ scope, check, ...known }, folder] = [pick(checks), pick(folders)];
+    // What a script ran can be read in its output, and that is not the same each time.
+    const { method } = next(12) === 0 ? pick(checks) : known;
+    const { runner } = next(12) === 0 ? pick(checks) : known;
     const words = { method, runner, scope: next(15) === 0 ? pick(SCOPES) : scope };
     const joined = next(9) === 0 ? { check: `${check} + ${pick(checks).check}` } : { check };
     return { ...words, ...joined, ...(folder === undefined ? {} : { folder }) };
@@ -145,28 +176,45 @@ function runsOf(next: (below: number) => number) {
 const named = (runs: readonly JudgedRun[]) =>
   (runs as Verification[]).map(({ id }) => id).join(' ');
 
+/** Each failure that was recorded, with the event that answered it. */
+const answersOf = (told: readonly Told[]) =>
+  told.map(({ id, answeredBy }) => `${id}:${answeredBy ?? 'waits'}`).join(' ');
+const toldIn = ({ issues }: RunState): Told[] =>
+  issues.map(({ id, resolvedSeq }) => ({
+    id: id.replace('verification:', ''),
+    ...(resolvedSeq === undefined ? {} : { answeredBy: resolvedSeq }),
+  }));
+
 describe('open failures, kept from run to run', () => {
-  it('are those that comparing all runs with all others gives, after every step of 2,000 sessions', () => {
+  it('and what answers them are as comparing all runs with all others says, after every step of 2,000 sessions', () => {
     const different: string[] = [];
     let open = 0;
+    let answered = 0;
     for (let seed = 1; seed <= 2_000; seed += 1) {
       const next = numbers(seed);
       const made = runsOf(next);
       let state = newState();
+      let seq = 0;
+      const told: Told[] = [];
+      const read = (run: Verification) => {
+        seq += 1;
+        record(state, run, seq);
+        plain.record(told, state.verifications, run, seq);
+      };
       const takeOut = () => {
         const [run] = state.verifications.slice(-1 - next(4));
         state.verifications = state.verifications.filter((one) => one !== run);
         return run;
       };
       const steps = [
-        () => state.verifications.push(made()),
-        () => state.verifications.push(made()),
-        () => state.verifications.push(made(), made()),
-        () => state.verifications.push(made(1 + next(20))),
+        () => read(made()),
+        () => read(made()),
+        () => [made(), made()].forEach(read),
+        () => read(made(1 + next(20))),
         // A better record of the same run: another result, another moment, now and then other words.
         () => {
           const [run, better] = [takeOut(), made(next(4))];
-          if (run) state.verifications.push(next(3) ? { ...run, outcome: better.outcome } : better);
+          if (run) read({ ...(next(3) ? run : better), id: run.id, outcome: better.outcome });
         },
         takeOut,
         // The daemon starts again, and the session is read from the store.
@@ -176,21 +224,24 @@ describe('open failures, kept from run to run', () => {
       ];
       for (let step = 5 + next(20); step > 0; step -= 1) {
         steps[next(steps.length)]?.();
+        // Several steps can come before somebody asks.
+        if (next(4) === 0) continue;
         const runs = state.verifications;
-        const [right, kept, list] = [
-          plain.openFailures(runs),
-          sessionFailures(state),
-          openFailures(runs),
-        ].map(named);
+        const lists = [plain.openFailures(runs), sessionFailures(state), openFailures(runs)];
+        const [right, kept, list] = lists.map(named);
+        const [rightAnswers, answers] = [told, toldIn(state)].map(answersOf);
         open += right === '' ? 0 : 1;
-        if (right === kept && right === list) continue;
+        if (right === kept && right === list && rightAnswers === answers) continue;
         different.push(`session ${seed}: ${right} | kept ${kept} | list ${list}`);
+        different.push(`its answers: ${rightAnswers} | kept ${answers}`);
         break;
       }
+      answered += told.filter(({ answeredBy }) => answeredBy !== undefined).length;
     }
     expect(different).toEqual([]);
-    // They say something only when failures stay open in most of them.
-    expect(open).toBeGreaterThan(10_000);
+    // They say something only when many failures stay open and many are answered.
+    expect(open).toBeGreaterThan(8_000);
+    expect(answered).toBeGreaterThan(2_000);
   }, 120_000);
 
   it('are the same list until one of them changes, because files are held against that list', () => {
@@ -287,9 +338,7 @@ describe('the failures in the state', () => {
       },
       /** The number of the event that answered each of them. */
       answeredAt: () =>
-        Object.fromEntries(
-          state.issues.map(({ id, resolvedSeq }) => [id.replace('verification:', ''), resolvedSeq]),
-        ),
+        Object.fromEntries(toldIn(state).map(({ id, answeredBy }) => [id, answeredBy])),
     };
   }
 
@@ -317,6 +366,23 @@ describe('the failures in the state', () => {
       { ...done, ts: '2026-08-16T10:30:12.000Z' } as StoredEvent,
     ]);
     expect(answeredAt()).toEqual({ ...answered, late: seen });
+  });
+
+  it('wait when the pass came before them, or was only of the part that one of them ran', () => {
+    const { read, run, answeredAt } = newSession();
+    const failures = [run('first', 'npx vitest run', 1), run('second', 'npx vitest run', 1)];
+    for (const events of failures) read(events);
+    // It ended when the second one began, and is read after both.
+    const [called, done] = run('between', 'npx vitest run', 0);
+    const ts = failures[1]?.[0]?.ts;
+    const seen = read([called, { ...done, ts }] as StoredEvent[]);
+    expect(answeredAt()).toEqual({ first: seen, second: undefined });
+
+    read(run('part', 'npx vitest run src/a.test.ts', 1));
+    read(run('all', 'npx vitest run', 1));
+    const repaired = read(run('part again', 'npx vitest run src/a.test.ts', 0));
+    const open = { second: undefined, all: undefined };
+    expect(answeredAt()).toEqual({ first: seen, part: repaired, ...open });
   });
 
   it('wait for nothing more when a better record of the command no longer names them', () => {
@@ -390,15 +456,17 @@ function costOf(runs: readonly Verification[]): number {
   const state = newState();
   const from = process.cpuUsage();
   for (const run of runs) {
-    const event = { id: run.id, seq: run.seq, ts: run.at } as StoredEvent;
-    const log = new ChangeLog(state.sessionId, event);
-    recordVerification(state, { callId: run.callId } as Activity, run, event, log, undefined);
+    record(state, run, run.seq);
     sessionFailures(state);
   }
   const { user, system } = process.cpuUsage(from);
   return user + system;
 }
 
+/**
+ * This holds what recording a run costs. A whole session costs more: for each command and each better
+ * record the reducer and commandWrites.ts still go through all runs, and that is not measured here.
+ */
 describe('four times the runs take about four times as long', () => {
   it.each(Object.entries(SESSIONS))(
     'in %s',
