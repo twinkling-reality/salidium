@@ -123,6 +123,26 @@ export function noteFate(file: FileState, change: FileChangeKind, printed = fals
   delete file.shared;
 }
 
+/**
+ * The files of a session that went, so that a command that can bring one back need not look at every
+ * file. Of a state that was read back from a checkpoint all files are looked at once.
+ */
+const went = new WeakMap<RunState, Set<FileState>>();
+
+/** Has to be told of each file that a change left as gone. */
+export function noteGone(state: RunState, file: FileState): void {
+  if (file.gone) went.get(state)?.add(file);
+}
+
+/** In the same order for every state that holds the same. */
+export function goneFiles(state: RunState): FileState[] {
+  const files = went.get(state) ?? new Set(Object.values(state.files));
+  went.set(state, files);
+  for (const file of files)
+    if (!file.gone || ownEntry(state.files, file.path) !== file) files.delete(file);
+  return [...files].sort((a, b) => (a.path < b.path ? -1 : 1));
+}
+
 /** A change of which only the file is known, as a hook can tell it. */
 export const isNameOnly = (change: FileChange): boolean =>
   change.change === 'update' &&
@@ -160,6 +180,7 @@ export function tellChange(
   if (file.changeCount === 1) file.kinds = [];
   if (!file.kinds.includes(change.change)) file.kinds.push(change.change);
   if (file.lastCallId === a.callId) noteFate(file, change.change);
+  noteGone(state, file);
   if (change.change === 'add' && file.firstChangedAt === toldAt) {
     const group = groupOf(state, file);
     file.made = true;
@@ -184,6 +205,7 @@ function goOnAs(state: RunState, file: FileState, later: FileState): void {
   });
   delete state.files[later.path];
   state.counters.filesChanged -= 1;
+  noteGone(state, file);
   forgetEdits(state);
 }
 
@@ -293,6 +315,7 @@ export function applyFileChange(
   if (turn && !turn.filesTouched.includes(change.path)) turn.filesTouched.push(change.path);
   state.counters.linesAdded += change.linesAdded;
   state.counters.linesRemoved += change.linesRemoved;
+  noteGone(state, file);
   noteEdit(state, file);
   outdateRuns(state, file);
 
