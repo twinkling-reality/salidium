@@ -403,6 +403,8 @@ describe('a file that Git put away for a while', () => {
     // The second one took nothing.
     const NONE = 'No local changes to save';
     inEachWay([PAY, REMOVE, 'git stash', ['git stash; ls', NONE], POP], [`${TOTAL} gone`]);
+    // Which of the two took nothing is not said.
+    inEachWay([PAY, REMOVE, ['git stash; git stash', NONE]], [`${TOTAL} open`]);
   });
 
   it('may come out of the stash when it went after that', () => {
@@ -830,6 +832,8 @@ describe('a doubt about a file', () => {
     for (const run of [REMOVE, MOVE, 'mv src/pay src/bill'])
       inEachWay([PAY, `${run} 2>/dev/null; cp ../a.ts ${TOTAL}`], [`${TOTAL} there`]);
     inEachWay([PAY, REMOVE, `sed -i '' s/a/b/ ${TOTAL}`], [`${TOTAL} there`]);
+    const quiet = `sed -i '' s/a/b/ ${TOTAL} 2>/dev/null`;
+    inEachWay([PAY, REMOVE, `${quiet}; ${quiet}; ls`], [`${TOTAL} gone`]);
     const copy = 'cp ../a.ts src/b.ts';
     inEachWay([copy, 'rm src/b.ts', copy], ['src/b.ts perhaps']);
     inEachWay([copy, 'rm src/b.ts', `${copy} 2>/dev/null; ls`], ['src/b.ts open']);
