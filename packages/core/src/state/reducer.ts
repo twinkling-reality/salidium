@@ -1,10 +1,9 @@
-import {
-  makeEventId,
-  type PlanItem,
-  type SemanticChange,
-  type StoredEvent,
-  type StoredEventOf,
-  type ToolInput,
+import type {
+  PlanItem,
+  SemanticChange,
+  StoredEvent,
+  StoredEventOf,
+  ToolInput,
 } from '@salidium/protocol';
 import { extractClaims, headlineOf } from '../claims/classifyAgentMessage.ts';
 import { canBeHelperFolder, isOwnText } from '../redaction/ownSessions.ts';
@@ -19,7 +18,6 @@ import { deriveStatus } from './deriveStatus.ts';
 import { hasRecordedFile, noteEdit, outdateRuns } from './editOrder.ts';
 import {
   absorbed,
-  byStart,
   callFidelity,
   commandVerdict,
   completionFidelity,
@@ -44,7 +42,7 @@ import { ownEntry, setEntry } from './keyedRecord.ts';
 import { applyReviewRulesAfterEvent } from './reviewRules.ts';
 import type { Activity, Asked, Claim, FileState, PlanList, RunState, Turn } from './runState.ts';
 import { judgeTurnsAgain } from './settledTurns.ts';
-import { asCodexMeant, joinHelpers, wasTyped } from './storedByOlder.ts';
+import { asCodexMeant, holderOf, joinHelpers, wasTyped } from './storedByOlder.ts';
 import {
   closeSubagents,
   onSubagentCalled,
@@ -54,6 +52,7 @@ import {
   onSubagentStopped,
   waitedFor,
 } from './subagentRounds.ts';
+import { orderTurns, turnById, workedAfter } from './turns.ts';
 import {
   markSourceConflict,
   onCommandCompleted,
@@ -116,8 +115,7 @@ export function applyEvent(state: RunState, event: StoredEvent): SemanticChange[
       }
       // A hook tells where the shell of the agent went. The session stays in its folder.
       if (event.cwd && event.source.channel !== 'hook') state.cwd = event.cwd;
-      if (event.wentOn)
-        for (const turn of state.turns) if (event.wentOn.includes(turn.id)) delete turn.takenBack;
+      if (event.wentOn) for (const id of event.wentOn) delete turnById(state, id)?.takenBack;
       break;
     case 'session.ended':
       if (state.lastWorkAt && event.ts < state.lastWorkAt) break;
@@ -297,11 +295,11 @@ const isOfCodexHelper = ({ agentId, source }: StoredEvent) =>
 
 function turnFor(state: RunState, event: StoredEvent): Turn | undefined {
   if (event.turnId) {
-    const found = state.turns.find((t) => t.id === event.turnId);
+    const found = turnById(state, event.turnId);
     // A subagent can work on for long after its turn, and its file can be the first one to be read.
     if (found && !found.prompt && event.ts < found.startedAt) {
       found.startedAt = event.ts;
-      orderTurns(state);
+      orderTurns(state, found);
     }
     if (found) return found;
     if (!isOfCodexHelper(event)) return openTurn(state, event.turnId, '', event);
@@ -342,21 +340,12 @@ function openTurn(state: RunState, id: string, prompt: string, by: StoredEvent):
     startSeq: seq,
   };
   state.turns.push(turn);
-  orderTurns(state);
+  orderTurns(state, turn);
   takeWorkOfHelpers(state, turn);
   const next = state.turns[turn.index + 1];
   if (next) closeTurn(turn, next.startedAt, seq, 'interrupted', true);
   state.counters.turns = state.turns.length;
   return turn;
-}
-
-/** Turns in the order they began. Nearly always they are already. */
-function orderTurns(state: RunState): void {
-  const { turns } = state;
-  if (turns.every((turn, i) => i === 0 || (turns[i - 1]?.startedAt ?? '') <= turn.startedAt))
-    return;
-  turns.sort(byStart);
-  for (const [index, turn] of turns.entries()) turn.index = index;
 }
 
 /**
@@ -444,9 +433,12 @@ function onTurnStarted(state: RunState, e: StoredEventOf<'turn.started'>, log: C
   if (e.agentId && e.source.provider === 'codex') return;
   if (state.turns.every((t) => !t.prompt) && isOwnText(e.prompt))
     state.internal = !state.ranElsewhere;
-  for (const back of state.turns) if (e.takesBack?.includes(back.id)) back.takenBack = true;
+  for (const id of e.takesBack ?? []) {
+    const back = turnById(state, id);
+    if (back) back.takenBack = true;
+  }
   const id = e.turnId ?? `turn-${state.turns.length + 1}`;
-  let turn = state.turns.find((t) => t.id === id) ?? holderOf(state, e);
+  let turn = turnById(state, id) ?? holderOf(state, e);
   if (turn?.prompt) {
     addPrompt(state, turn, e, log);
     return;
@@ -454,7 +446,7 @@ function onTurnStarted(state: RunState, e: StoredEventOf<'turn.started'>, log: C
   if (turn) {
     turn.prompt = e.prompt;
     turn.startedAt = e.ts;
-    orderTurns(state);
+    orderTurns(state, turn);
     takeWorkOfHelpers(state, turn);
   } else turn = openTurn(state, id, e.prompt, e);
   turn.askedBy = [wayOf(e)];
@@ -465,20 +457,6 @@ function onTurnStarted(state: RunState, e: StoredEventOf<'turn.started'>, log: C
     author: 'user',
     turn: turn.index,
   });
-}
-
-/**
- * The turn that has the work of this request already. All that a forked session copied has one prompt
- * id, and version 0.9.0 took that for one turn and lost all but its first request. When its store gets
- * them back, their work stays where it is. The event of each but the first has that id in its own.
- */
-function holderOf(state: RunState, e: StoredEventOf<'turn.started'>): Turn | undefined {
-  const [first = '', record] = e.id.split(':start:');
-  if (!record) return undefined;
-  const id = first.slice(makeEventId(e.sessionId, 'turn', '').length);
-  const turn = state.turns.find((t) => t.id === id);
-  if (!turn || turn.startedAt > e.ts) return undefined;
-  return e.ts < (turn.endedAt ?? '') || workedAfter(state, turn, e.ts) ? turn : undefined;
 }
 
 /** A new prompt answers whatever the main agent asked before it. */
@@ -532,7 +510,7 @@ function addPrompt(
   const [first, ...added] = asked;
   if (first) Object.assign(turn, { prompt: first.text, startedAt: first.at, askedBy: first.by });
   if (added.length > 0) turn.added = added;
-  orderTurns(state);
+  orderTurns(state, turn);
 }
 
 /** Takes back what a hook added to a turn whose end was not known yet, when it was the next request. */
@@ -553,14 +531,8 @@ function goOn(state: RunState, turn: Turn, ts: string): void {
   turn.outcome = undefined;
 }
 
-const workedAfter = (state: RunState, turn: Turn, ts: string) =>
-  turn.activityIds.some((callId) => {
-    const a = ownEntry(state.activities, callId);
-    return a !== undefined && !a.agentId && !a.byPerson && a.startedAt > ts;
-  });
-
 function onTurnEnded(state: RunState, e: StoredEventOf<'turn.ended'>, log: ChangeLog) {
-  let turn = e.turnId ? state.turns.find((t) => t.id === e.turnId) : currentTurn(state);
+  let turn = e.turnId ? turnById(state, e.turnId) : currentTurn(state);
   if (!turn && e.turnId) {
     turn = openTurn(state, e.turnId, '', e);
   }
@@ -904,7 +876,7 @@ function upgradeLateToolCall(
     input.kind === 'command' && input.command === command && endedAt >= (a.endedAt ?? '');
   if (stepsOf(state, a).some(isIt)) return;
   const previousInputKind = a.input.kind;
-  const previousTurn = a.turnId ? state.turns.find((t) => t.id === a.turnId) : undefined;
+  const previousTurn = turnById(state, a.turnId);
   const turn = turnFor(state, e);
   if (previousTurn && turn && previousTurn.id !== turn.id)
     previousTurn.activityIds = previousTurn.activityIds.filter((id) => id !== a.callId);
@@ -1012,7 +984,7 @@ function forgetStop(state: RunState, a: Activity, { result }: StoredEventOf<'too
   if (checks.length > 0) {
     judgeTurnsAgain(state);
     state.verifications = state.verifications.filter((one) => !checks.includes(one));
-    const turn = state.turns.find(({ id }) => id === a.turnId);
+    const turn = turnById(state, a.turnId);
     if (turn)
       turn.verificationIds = turn.verificationIds.filter((id) => !checks.some((v) => v.id === id));
   }
@@ -1071,7 +1043,7 @@ function onToolCompleted(state: RunState, given: StoredEventOf<'tool.completed'>
   if (e.result.kind === 'command') a.exit = e.result.exit;
   if (e.isError) state.counters.toolFailures += 1;
 
-  const turn = a.turnId ? state.turns.find((t) => t.id === a.turnId) : undefined;
+  const turn = turnById(state, a.turnId);
 
   switch (e.result.kind) {
     case 'fileChanges':
@@ -1132,7 +1104,7 @@ function upgradeCompletedActivity(
   }
   const candidateFidelity = completionFidelity(e);
   rememberEventId(a, e.id);
-  const turn = a.turnId ? state.turns.find((t) => t.id === a.turnId) : undefined;
+  const turn = turnById(state, a.turnId);
   if (e.result.kind === 'command' && a.result?.kind === 'command') {
     const existingVerdict = commandVerdict(a.result.exit, a.isError);
     const incomingVerdict = commandVerdict(e.result.exit, e.isError);
@@ -1366,7 +1338,7 @@ function upgradeFailedActivity(
   rememberEventId(a, e.id);
   if (candidateFidelity <= (a.resultFidelity ?? -1)) return;
   const evidenceIds = new Set(a.eventIds);
-  const turn = a.turnId ? state.turns.find((candidate) => candidate.id === a.turnId) : undefined;
+  const turn = turnById(state, a.turnId);
   judgeTurnsAgain(state);
   state.verifications = state.verifications.filter(
     (verification) => verification.callId !== a.callId,

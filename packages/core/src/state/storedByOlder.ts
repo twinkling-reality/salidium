@@ -1,16 +1,28 @@
-import type { StoredEventOf } from '@salidium/protocol';
+import { makeEventId, type StoredEventOf } from '@salidium/protocol';
 import { wholePath } from '../shell/nativePath.ts';
 import { ownEntry } from './keyedRecord.ts';
-import type { RunState, SubagentState } from './runState.ts';
+import type { RunState, SubagentState, Turn } from './runState.ts';
+import { turnById, workedAfter } from './turns.ts';
 
 /*
  * An event stays in the store as it was written. What version 0.9.0 and those before it stored, and
  * what says something else than the program meant, is put right here when it is read.
  */
 
-/** Whether a helper ended with these words in any of its rounds. */
-const ended = ({ rounds }: SubagentState, words: string) =>
-  rounds.some(({ end }) => end?.words === words);
+/**
+ * The turn that has the work of a request already. All that a forked session of Claude Code copied
+ * has one prompt id, and they took that for one turn and lost all but its first request. When their
+ * store gets them back, their work stays where it is. The event of each has that id in its own.
+ */
+export function holderOf(state: RunState, e: StoredEventOf<'turn.started'>): Turn | undefined {
+  const [first = '', record] = e.id.split(':start:');
+  if (!record) return undefined;
+  const id = first.slice(makeEventId(e.sessionId, 'turn', '').length);
+  // Any other request names its own turn, which is a new one here.
+  const turn = id === e.turnId ? undefined : turnById(state, id);
+  if (!turn || turn.startedAt > e.ts) return undefined;
+  return e.ts < (turn.endedAt ?? '') || workedAfter(state, turn, e.ts) ? turn : undefined;
+}
 
 /**
  * They stored each command that the person typed in Claude Code as a request, with the marks of its
@@ -26,6 +38,10 @@ export function wasTyped(state: RunState, e: StoredEventOf<'tool.called'>, comma
     state.counters.turns = state.turns.length;
   }
 }
+
+/** Whether a helper ended with these words in any of its rounds. */
+const ended = ({ rounds }: SubagentState, words: string) =>
+  rounds.some(({ end }) => end?.words === words);
 
 /**
  * Version 0.9.0 did not read the start of a helper in the newest form, and stored its end under its
@@ -71,7 +87,7 @@ export function asCodexMeant(
   if (result.kind === 'command' && result.exit.code === -1) {
     // Codex writes it where it knows no code: for what it ended itself when it was closed, which is
     // told after the request, and for what never ran, which is told at once and with the reason.
-    const end = state.turns.find(({ id }) => id === e.turnId)?.endedAt;
+    const end = turnById(state, e.turnId)?.endedAt;
     const neverRan = result.outputExcerpt !== '' && (!end || e.ts < end);
     if (!neverRan)
       return { ...e, isError: false, result: { ...result, exit: { observation: 'unknown' } } };

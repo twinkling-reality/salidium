@@ -20,6 +20,7 @@ import type {
   Verification,
 } from './runState.ts';
 import { isSettled, judgeTurnsAgain, markSettled } from './settledTurns.ts';
+import { turnById } from './turns.ts';
 
 /**
  * Deterministic rules that decide what a human should look at. Each rule owns a stable id
@@ -195,14 +196,12 @@ export function applyReviewRulesAfterEvent(
       }
       // What a finished turn said is judged again when more of its work comes in.
       const known = ownEntry(state.activities, event.callId)?.turnId;
-      const turn = state.turns.find((t) => t.id === known);
+      const turn = turnById(state, known);
       if (turn?.endedAt && !isSettled(state, turn)) judgeEndedTurn(state, turn, event, log);
       break;
     }
     case 'turn.ended': {
-      const turn = state.turns.find(
-        (t) => t.id === (event.turnId ?? state.turns[state.turns.length - 1]?.id),
-      );
+      const turn = event.turnId ? turnById(state, event.turnId) : state.turns.at(-1);
       if (event.outcome === 'failed') {
         open(state, event, log, {
           id: `turn-failed:${turn?.id ?? event.seq}`,
@@ -222,7 +221,7 @@ export function applyReviewRulesAfterEvent(
       // A file that turns out to be of another session asks for nothing, also when its turn is over.
       // It takes away and opens nothing, or it would judge work that a later turn is still at.
       const of = event.shared && ownEntry(state.activities, event.shared.callId)?.turnId;
-      const turn = of === undefined ? undefined : state.turns.find((t) => t.id === of);
+      const turn = turnById(state, of);
       const asks = (r: ReviewItem) =>
         r.resolvedSeq === undefined &&
         (r.rule === 'changes-unverified' || r.id === `claim-without-evidence:${turn?.id}`);

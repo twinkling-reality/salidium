@@ -8,6 +8,7 @@ import { commandVerdict, failedEventVerdict, msBetween } from './fidelity.ts';
 import { recordGitWork } from './gitWork.ts';
 import type { Activity, Issue, RunState, Turn, Verification } from './runState.ts';
 import { judgeTurnsAgain } from './settledTurns.ts';
+import { turnById } from './turns.ts';
 
 const READ_ONLY_COMMAND =
   /^\s*(ls|cat|head|tail|grep|rg|find|fd|pwd|which|echo|wc|tree|stat|file|du|df|env|printenv|git\s+(status|log|diff|show|blame|branch|remote|rev-parse|ls-files)|sed\s+-n|awk|jq|less|more|type|node\s+-e|python3?\s+-c|open|curl\s+-s)\b/;
@@ -232,7 +233,7 @@ export function markSourceConflict(
   const priorFailureCounted = a.status === 'failed' || a.isError;
   if (incomingIsFailure && !priorFailureCounted) state.counters.toolFailures += 1;
 
-  const turn = a.turnId ? state.turns.find((candidate) => candidate.id === a.turnId) : undefined;
+  const turn = turnById(state, a.turnId);
   const previous = state.verifications.find((v) => v.callId === a.callId);
   judgeTurnsAgain(state);
   state.verifications = state.verifications.filter((v) => v.callId !== a.callId);
@@ -343,7 +344,7 @@ export function recordToolFailure(
     if (inconclusive) a.exit = { observation: 'unknown' };
     const refused = e.cause === 'rejected' || e.cause === 'denied';
     recordGitWork(state, a, e, log, e.errorExcerpt, refused ? 'refused' : failedEventVerdict(e));
-    const turn = a.turnId ? state.turns.find((t) => t.id === a.turnId) : undefined;
+    const turn = turnById(state, a.turnId);
     const verifications = deriveVerifications(a, e.seq, state.cwd || undefined);
     for (const verification of verifications)
       recordVerification(state, a, verification, e, log, turn);
@@ -365,7 +366,7 @@ export function recordToolFailure(
     return;
   }
   if (a.kind === 'mcp' || a.input.kind === 'mcp') {
-    const turn = a.turnId ? state.turns.find((t) => t.id === a.turnId) : undefined;
+    const turn = turnById(state, a.turnId);
     const verification = deriveMcpVerification(a, e.seq, Object.keys(state.files));
     if (verification) {
       recordVerification(state, a, verification, e, log, turn);
