@@ -162,6 +162,12 @@ export const thereAgain = (truth: PageTruth, path: string) => {
   return `calls a file deleted that is there: ${(by && BROUGHT[by.part.do]) ?? backBy(truth, path)}`;
 };
 
+/** What the list of the files says of one: that it is gone, or that it changed. */
+const isCalled = ({ page }: Pick<Seen, 'page'>, path: string) => {
+  const file = page.files.list.find((one) => wholePath(one.path) === path);
+  return file && (file.gone ? 'gone' : 'changed');
+};
+
 /** The same command, so that a later run takes the place of an earlier one. */
 export const isSame = (one: Ran, other: Ran) =>
   one.name === other.name &&
@@ -585,6 +591,8 @@ export function lateInRow(seen: Seen, said: Said): Verdict[] {
     ({ path, gone, back }) =>
       !gone && !back && truth.written.get(path)?.some(({ after }) => !after.files.has(path)),
   );
+  // Or it is gone, and the page has it as changed.
+  const isGone = named.find(({ path, gone }) => gone && isCalled(seen, path) === 'changed');
   const from = runsMeant(seen, said.slice(2)).runs.findLast(({ place }) =>
     named.every(({ path }) => truth.wroteAfter(path, place)),
   );
@@ -610,7 +618,9 @@ export function lateInRow(seen: Seen, said: Said): Verdict[] {
       areMixed || isNone || found.some((one) => one),
       wasGone
         ? thereAgain(truth, wasGone.path)
-        : 'has words for two kinds of files, and all are of one',
+        : isGone
+          ? `calls a file changed that is gone: ${backBy(truth, isGone.path, place)}`
+          : 'has words for two kinds of files, and all are of one',
     ),
     wrongUnless(n <= after.length, 'counts more files than changed after the run'),
     falseGoodUnless(!from || n >= inRecord.length, 'counts fewer files than changed after the run'),
@@ -734,8 +744,6 @@ export function countOf(seen: Seen, counted: Counted, sum: FileSum): Verdict[] {
   const range = rangeOf(seen, sum);
   const { isAll, written, named, hasTheirs, isAsBefore, is } = range;
   const back = range.gone.filter((path) => is.has(path));
-  const isCalledGone = (path: string) =>
-    seen.page.files.list.some((file) => file.gone && wholePath(file.path) === path);
   const removed = range.taken.filter((path) => !is.has(path)).length;
   const isHinted = more > 0 || (sum === seen.page.files.sum && mayBeMore(seen));
   const [left, leftNamed] = [written, named].map(
@@ -764,7 +772,7 @@ export function countOf(seen: Seen, counted: Counted, sum: FileSum): Verdict[] {
     falseBadUnless(
       gone - putBack <= range.gone.length - back.length || gone > range.gone.length,
       // The sum is false because of the one that the page calls deleted, not because of another one.
-      thereAgain(seen.truth, back.find(isCalledGone) ?? back[0] ?? ''),
+      thereAgain(seen.truth, back.find((path) => isCalled(seen, path) === 'gone') ?? back[0] ?? ''),
     ),
     needlessUnless(
       putBack <= range.taken.length - removed && lost <= removed,
