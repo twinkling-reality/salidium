@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { holdToCeilings } from '../ceilings.ts';
-import { type Cases, MADE, type PrintedCase, RUN, verdictsOn } from './printedCases.ts';
+import { type Cases, MADE, namesIn, type PrintedCase, RUN, verdictsOn } from './printedCases.ts';
 import { ONE_OF_THEM, saidOf, THIS_OR_A_STEP } from './shellTruth.ts';
 
 /*
@@ -36,6 +36,49 @@ describe('what is wrong with a word about a check', () => {
     expect(wrong('pass', 1, ['npm test', THIS_OR_A_STEP])).toEqual(['not known']);
     expect(wrong('pass', 1, ['npm test', ONE_OF_THEM])).toEqual(['wrong failure']);
   });
+
+  it('knows a check whose name stands inside that of another one', () => {
+    const truth = { 'npm test': 'fail', 'npm test -w web': 'pass' } as const;
+    const said = (one: string, other: string) =>
+      wrong(truth, 0, ['npm test', one], ['npm test -w web', other]);
+    expect(said('fail', 'pass')).toEqual([]);
+    expect(said('pass', 'fail')).toEqual(['wrong pass', 'wrong failure']);
+  });
+
+  it('knows two checks of one name by their order', () => {
+    const truth = { test: ['pass', 'fail'] } as const;
+    expect(wrong(truth, 1, ['npm test', 'pass'], ['npm test', 'fail'])).toEqual([]);
+    expect(wrong(truth, 1, ['npm test', 'fail'], ['npm test', 'pass'])).toEqual([
+      'wrong failure',
+      'wrong pass',
+    ]);
+    // One row for both of them.
+    expect(wrong(truth, 1, ['npm test', 'fail'])).toEqual([]);
+    expect(wrong(truth, 1, ['npm test', 'pass'])).toEqual(['wrong pass']);
+  });
+
+  it('takes a row that names several checks, or none, for a word about all of them', () => {
+    const truth = { test: 'pass', lint: 'fail' } as const;
+    for (const row of ['pnpm run /^(test|lint)$/', 'npm run $script']) {
+      expect(wrong(truth, 1, [row, 'fail'])).toEqual([]);
+      expect(wrong(truth, 1, [row, 'pass'])).toEqual(['wrong pass']);
+      expect(wrong(truth, 1, [row, 'unknown'])).toEqual(['not known', 'not known']);
+    }
+  });
+
+  it('wants a failure among those that are named when one of them failed', () => {
+    const truth = { test: 'pass', lint: 'pass', build: 'fail' } as const;
+    expect(wrong(truth, 1, ['npm test', ONE_OF_THEM], ['npm run build', ONE_OF_THEM])).toEqual([
+      'not known',
+      'not known',
+      'not known',
+    ]);
+    expect(wrong(truth, 1, ['npm test', ONE_OF_THEM], ['npm run lint', ONE_OF_THEM])).toEqual([
+      'wrong failure',
+      'wrong failure',
+      'not known',
+    ]);
+  });
 });
 
 describe('what Salidium says about commands whose truth is known', () => {
@@ -66,9 +109,11 @@ describe('what Salidium says about commands whose truth is known', () => {
     );
     expect(texts.filter((text, index) => texts.indexOf(text) < index)).toEqual([]);
     expect(texts.filter((text) => /\/(?:Users|home|private)\//.test(text))).toEqual([]);
-    // A name that is not in the command would never be found in a row.
+    // A name that is not in the command would never be found in a row, and one that stands there
+    // more often than it has checks may be that of another one.
     for (const { command, truth } of LIST)
       if (typeof truth !== 'string')
-        for (const name of Object.keys(truth)) expect(command).toContain(name);
+        for (const [name, times] of namesIn(command, Object.keys(truth)))
+          expect([name, times], command).toEqual([name, [truth[name]].flat().length]);
   });
 });

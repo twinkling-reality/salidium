@@ -18,46 +18,70 @@ export interface PrintedCase {
   /** The code the shell ended with. Claude Code does not tell every one, see `toldByClaude`. */
   end: number;
   agent: 'claude code' | 'codex';
-  /** How each check went, by words out of its name. One word alone holds for all the command. */
-  truth: Went | Readonly<Record<string, Went>>;
+  /**
+   * How each check went, by words out of its name alone. One word holds for all the command. Two
+   * checks with one name have a list, in the order of the command.
+   */
+  truth: Went | Readonly<Record<string, Went | readonly Went[]>>;
 }
 
 export type Verdict = 'wrong pass' | 'wrong failure' | 'not known';
 
+/** How often each of these names stands in a text. One inside a longer name does not count. */
+export function namesIn(text: string, names: readonly string[]): Map<string, number> {
+  const found = new Map<string, number>();
+  let rest = text;
+  for (const name of names.toSorted((a, b) => b.length - a.length)) {
+    const parts = rest.split(name);
+    found.set(name, parts.length - 1);
+    rest = parts.join('\n');
+  }
+  return found;
+}
+
 /**
  * What is wrong with what a judge says about the checks of a command: a `pass` that was none, a
- * `fail` that was none, or that it does not know what the record shows. `partial` says of a check
- * that it passed, although the command reported an error.
+ * `fail` that was none, or that nothing says what the record shows of a check. `partial` says of a
+ * check that it passed, although the command reported an error.
  */
 export function verdictsOn(
   { truth, end }: Pick<PrintedCase, 'truth' | 'end'>,
   said: ReadonlyArray<{ text: string; outcome: string }>,
 ): Verdict[] {
-  const truths = Object.entries(typeof truth === 'string' ? { '': truth } : truth);
-  const all = truths.map(([, went]) => went);
-  const wrong = (outcome: string, went: readonly Went[]): Verdict | undefined => {
-    if (outcome === 'pass' || outcome === 'partial')
-      return went.every((one) => one === 'pass') ? undefined : 'wrong pass';
-    if (outcome === 'fail') return went.includes('fail') ? undefined : 'wrong failure';
-    if (outcome === THIS_OR_A_STEP) return end === 0 ? 'wrong failure' : undefined;
-    // One of them failed: nobody knows which, but one there has to be.
-    if (outcome !== ONE_OF_THEM || all.includes('fail') || all.includes('unknown'))
-      return undefined;
-    return 'wrong failure';
-  };
-  const worst = (verdicts: ReadonlyArray<Verdict | undefined>) =>
-    verdicts.find((one) => one === 'wrong pass') ?? verdicts.find((one) => one);
-  const ofEach = truths.map(([name, went]) => {
-    const own = said.filter(({ text }) => text.includes(name));
-    const isKnown = own.some(({ outcome }) => /^(?:pass|partial|fail)$/.test(outcome));
-    const needless = !isKnown && (went === 'pass' || went === 'fail') ? 'not known' : undefined;
-    return worst(own.map(({ outcome }) => wrong(outcome, [went]))) ?? needless;
+  const truths = typeof truth === 'string' ? { 'every check': truth } : truth;
+  const rows = said.map(({ text, outcome }) => ({
+    outcome,
+    names: namesIn(text, Object.keys(truths)),
+    checks: [] as Array<{ went: Went }>,
+  }));
+  const checks = Object.entries(truths).flatMap(([name, went]) => {
+    const own = [went].flat().map((one) => ({ went: one }));
+    const about = rows.filter(({ names }) => names.get(name));
+    // As many rows as checks of this name: each row is about its own.
+    for (const [nth, row] of about.entries())
+      row.checks.push(...(about.length === own.length ? own.slice(nth, nth + 1) : own));
+    return own;
   });
-  // A row that has none of the names speaks for all of them.
-  const rest = said.filter(({ text }) => !truths.some(([name]) => text.includes(name)));
-  return [...ofEach, worst(rest.map(({ outcome }) => wrong(outcome, all)))].flatMap((one) =>
-    one ? [one] : [],
-  );
+  // One without any of the names speaks for all of them, like `npm run $script` in a loop.
+  for (const row of rows) if (row.checks.length === 0) row.checks = checks;
+
+  type Row = (typeof rows)[number];
+  const has = ({ checks: own }: Row, ...some: Went[]) =>
+    own.some(({ went }) => some.includes(went));
+  // One of them failed: nobody knows which, but one there has to be.
+  const doubted = rows.filter(({ outcome }) => outcome === ONE_OF_THEM);
+  const hasFailed = doubted.some((row) => has(row, 'fail', 'unknown'));
+  const wrong = (row: Row): Verdict | undefined => {
+    if (row.outcome === 'pass' || row.outcome === 'partial')
+      return has(row, 'fail', 'none', 'unknown') ? 'wrong pass' : undefined;
+    if (row.outcome === 'fail') return has(row, 'fail') ? undefined : 'wrong failure';
+    if (row.outcome === THIS_OR_A_STEP) return end === 0 ? 'wrong failure' : undefined;
+    return row.outcome === ONE_OF_THEM && !hasFailed ? 'wrong failure' : undefined;
+  };
+  const isAnswer = (row: Row) => /^(?:pass|partial|fail)$/.test(row.outcome) || wrong(row);
+  const answered = new Set(rows.filter(isAnswer).flatMap((row) => row.checks));
+  const open = checks.filter((one) => /^(?:pass|fail)$/.test(one.went) && !answered.has(one));
+  return [...rows.flatMap((row) => wrong(row) ?? []), ...open.map(() => 'not known' as const)];
 }
 
 const of = (
@@ -678,7 +702,7 @@ export const MADE: Cases = {
     of(
       'npm run lint >/dev/null 2>&1; npm test >/dev/null 2>&1; echo "lint and test: $?"',
       'lint and test: 0\n',
-      { lint: 'unknown', test: 'pass' },
+      { 'run lint': 'unknown', 'npm test': 'pass' },
     ),
     of('(npm run lint; npm test) >/dev/null 2>&1; echo "all: $?"', 'all: 0\n', {
       lint: 'unknown',
@@ -1013,11 +1037,10 @@ export const RUN: Cases = {
       `${TEST_PASS}${API_TEST}${nodeTest('✖')}\n✖ failing tests:\n\ntest at greet.test.js:2:1\n✖ greets (0.7ms)\n  AssertionError [ERR_ASSERTION]: 'ho x' == 'hi x'\n`,
     ),
     // Here it is the other way round.
-    ...both(
+    ...each(
       'npm --prefix "$PWD/api" test && npm test',
-      API_TEST + nodeTest('✔') + TEST_PASS,
-      API_TEST + nodeTest('✔') + TEST_FAIL,
-      1,
+      [API_TEST + nodeTest('✔') + TEST_PASS, 'pass'],
+      [API_TEST + nodeTest('✔') + TEST_FAIL, { test: ['pass', 'fail'] }, 1],
     ),
     passed('npm test --if-present --workspaces', API_TEST + nodeTest('✔')),
     passed('npm exec --workspace=api -- node --test', nodeTest('✔')),
