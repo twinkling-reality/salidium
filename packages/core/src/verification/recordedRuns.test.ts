@@ -280,15 +280,22 @@ describe('what the judge knows of a run beside its result', () => {
     expect(both).toMatchObject(Array(2).fill({ outcome: 'unknown', step: true }));
   });
 
-  it('is gone where two records contradict each other, for each of them is that of one', () => {
-    const ran = 'for i in 1 2; do npx vitest run; done';
-    const state = read(begin('claude-code'), record('transcript', ran, { output: PASS + PASS }));
-    expect(state.verifications[0]).toHaveProperty('sum');
-    read(state, record('hook', ran, { output: PASS + FAIL, code: 1 }).slice(1));
+  // The text of a long command is not here any more then, and the row of the first record is taken.
+  it.each([
+    ['sum', 'for i in 1 2; do npx vitest run; done', { output: PASS + PASS }],
+    ['broke', 'npx vitest run', { output: PASS, code: 1 }],
+    ['printed', 'npx vitest run', { output: FAIL, code: 1 }],
+    ['step', 'npx vitest run && npm run deploy', { output: '', code: 1 }],
+  ] as const)('is gone with its result where two records differ: %s', (name, ran, first) => {
+    const long = NOTES + ran;
+    const state = read(begin('claude-code'), record('transcript', long, first));
+    expect(state.verifications[0]).toHaveProperty(name);
+    const other = 'code' in first ? { output: PASS } : { output: FAIL, code: 1 };
+    read(state, record('hook', long, other).slice(1));
     const [row] = state.verifications;
+    expect(row).toMatchObject({ outcome: 'unknown', counts: undefined });
     expect(row?.caveats).toContain('source-conflict');
-    for (const one of ['sum', 'step', 'broke', 'printed', 'trial'])
-      expect(row).not.toHaveProperty(one);
+    expect(row).not.toHaveProperty(name);
   });
 });
 
