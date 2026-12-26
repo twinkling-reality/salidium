@@ -243,12 +243,13 @@ function reading(script: string): { text: string; code: string; declared: Declar
   return { text: plain, code, declared: declaredIn(plain, code) };
 }
 
-/** The command of each call in turn, or undefined for one that nobody can tell. */
+/** The command of each call in turn, or undefined for one that nobody can tell, and for a patch. */
 export function madeCommands(script: string): Array<string | undefined> {
   const { text, declared } = reading(script);
-  const calls = callsIn(text, declared).filter(({ isPatch }) => !isPatch);
+  const calls = callsIn(text, declared);
   // The tool can be reached in another way.
-  return calls.length === 0 ? [undefined] : calls.map(({ made }) => made);
+  if (calls.length === 0) return [undefined];
+  return calls.map(({ isPatch, made }) => (isPatch ? undefined : made));
 }
 
 const GAP = /\$\{(?:[^{}]|\{[^{}]*\})*\}/g;
