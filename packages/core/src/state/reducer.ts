@@ -115,7 +115,11 @@ export function applyEvent(state: RunState, event: StoredEvent): SemanticChange[
       }
       // A hook tells where the shell of the agent went. The session stays in its folder.
       if (event.cwd && event.source.channel !== 'hook') state.cwd = event.cwd;
-      if (event.wentOn) for (const id of event.wentOn) delete turnById(state, id)?.takenBack;
+      for (const id of event.takesBack ?? []) {
+        const back = turnById(state, id);
+        if (back) back.takenBack = true;
+      }
+      for (const id of event.wentOn ?? []) delete turnById(state, id)?.takenBack;
       break;
     case 'session.ended':
       if (state.lastWorkAt && event.ts < state.lastWorkAt) break;
@@ -441,10 +445,6 @@ function onTurnStarted(state: RunState, e: StoredEventOf<'turn.started'>, log: C
   if (e.agentId && e.source.provider === 'codex') return;
   if (state.turns.every((t) => !t.prompt) && isOwnText(e.prompt))
     state.internal = !state.ranElsewhere;
-  for (const id of e.takesBack ?? []) {
-    const back = turnById(state, id);
-    if (back) back.takenBack = true;
-  }
   const id = e.turnId ?? `turn-${state.turns.length + 1}`;
   let turn = turnById(state, id) ?? holderOf(state, e);
   if (turn?.prompt) {

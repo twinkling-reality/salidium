@@ -290,7 +290,9 @@ export const SessionUpdatedEventSchema = Base.extend({
   title: z.string().optional(),
   gitBranch: z.string().optional(),
   cwd: z.string().optional(),
-  /** Turns that a later one seemed to take back, and that went on after it. */
+  /** Turns that the person took back: the conversation goes on from before the first of them. */
+  takesBack: z.array(z.string()).optional(),
+  /** Turns that were taken back, and that went on after it. */
   wentOn: z.array(z.string()).optional(),
 });
 
@@ -303,8 +305,6 @@ export const TurnStartedEventSchema = Base.extend({
   kind: z.literal('turn.started'),
   prompt: z.string(),
   promptTruncated: z.boolean().optional(),
-  /** Turns that the person took back: the conversation goes on from before the first of them. */
-  takesBack: z.array(z.string()).optional(),
 });
 
 export const TurnEndedEventSchema = Base.extend({

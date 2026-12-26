@@ -519,6 +519,15 @@ export function syntheticLines({
       return result(id, words, beside, { ...fields, ...(patch < 346 ? older : {}) });
     },
     stopped: () => user([{ type: 'text', text: '[Request interrupted by user]' }]),
+    /**
+     * Version 2.1.346 marks it like this behind the request that the person made after they went back.
+     * Without that the line only names the last request.
+     */
+    lastPrompt(wentBack: boolean) {
+      const leafUuid = wentBack ? '00000000-0000-0000-0000-000000000000' : `r${n}`;
+      const said = wentBack ? { explicit: true } : { lastPrompt: 'Go on' };
+      return JSON.stringify({ type: 'last-prompt', leafUuid, ...said, sessionId });
+    },
     /** A command typed after `!`, and what it printed. `begins`: the agent is asked about it. */
     typed(command: string, printed = '', begins = true) {
       turns += 1;

@@ -49,13 +49,18 @@ interface Typed {
   /** The ids that it has as a request, and the line from which it went on. */
   promptId: string;
   turnId: string | undefined;
-  from: unknown;
-  /** The number of its line. */
-  line: number;
+  from: string | undefined;
   cwd: string | undefined;
   ts: string;
   source: EventSource;
   printed?: { text: string; secrets?: string[]; ts: string; source: EventSource };
+}
+
+/** A request with the line from which it goes on, and the turn to which that line belongs. */
+interface Asked {
+  turnId: string;
+  from: string;
+  after: string | undefined;
 }
 
 /** So many lines back it is known to which request a line belongs. */
@@ -120,16 +125,13 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
   private lastTyped: string | number = '';
   /** Whether a line of this record that begins a turn counts it. */
   private countsTurns = false;
-  /** The requests that were not taken back, each with the line from which it went on. */
-  private readonly asked: Array<{ from: string; turnId: string }> = [];
-  /** The place of each of them, by that line. */
-  private readonly askedFrom = new Map<string, number>();
-  /** The number of the last line that belongs to each request. */
-  private readonly lastLineOf = new Map<string, number>();
-  /** The number of the line being read. */
-  private line = 0;
-  /** The turns that were taken back, each with the one from which it had gone on. */
-  private readonly takenBack = new Map<string, string | undefined>();
+  /** The requests that go on from each line, without those that were taken back. */
+  private readonly askedFrom = new Map<string, Map<string, Asked>>();
+  /** The same by the turn to which that line belongs. */
+  private readonly askedAfter = new Map<string, Map<string, Asked>>();
+  private readonly takenBack = new Map<string, Asked>();
+  /** What the person asked or ran last. */
+  private newest: { recordId: string | number; from: string; turnId?: string } | undefined;
   /** The request to which each of the last lines belongs. */
   private readonly requestOf = new Map<string, OfRequest>();
 
@@ -140,7 +142,6 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
   parseRecord(line: string, lineNo: number): CanonicalEvent[] {
     const trimmed = line.trim();
     if (!trimmed) return [];
-    this.line = lineNo;
     const record = asObject(safeJson(trimmed));
     if (!record)
       return [
@@ -152,7 +153,9 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     // Those of two terminals that ask at the same moment come later, and they are no copy.
     if (kept && !this.currentPromptId) this.snapshotsOf.push(kept);
     // A name given with /rename is written without an instant: it was given after the record before.
-    const ts = own ?? (type === 'custom-title' ? this.lastTs : undefined);
+    // So is the mark that the person went back, which stands behind the request that they made then.
+    const wentBack = type === 'last-prompt' && record.explicit === true;
+    const ts = own ?? (type === 'custom-title' || wentBack ? this.lastTs : undefined);
     this.lastTs = own ?? this.lastTs;
     if (!ts)
       if (type !== 'user' && type !== 'assistant' && type !== 'system')
@@ -263,8 +266,11 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
         }
         break;
       }
+      case 'last-prompt':
+        if (wentBack && !agentId) events.push(...this.takesBack(ts, source));
+        break;
       default:
-        // last-prompt, mode, permission-mode, pr-link, file-history-*, bridge-session, ...
+        // mode, permission-mode, pr-link, file-history-*, bridge-session, ...
         break;
     }
     const uuid = asString(record.uuid);
@@ -482,11 +488,16 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     this.currentPromptId = id;
     if (!promptId) this.currentTurnId = id;
     const ex = excerpt(prompt, 4000, 1000);
-    const takesBack = this.takenBackBy(record.parentUuid, this.currentTurnId ?? id, lineNo);
+    const from = lineBefore(record.parentUuid);
     // Where the person went back behind a command that had ended, the agent was not asked about it.
+    const left = this.typed.size && from !== undefined ? this.branchAt(from) : [];
     for (const one of this.typed.values()) {
-      const isBack = one.from === record.parentUuid || takesBack?.includes(one.stepOf ?? '');
+      const isBack = one.from === from || left.some(({ turnId }) => turnId === one.stepOf);
       if (one.printed && isBack) events.push(...this.typedEvents(one, false));
+    }
+    if (from !== undefined) {
+      this.newest = { recordId, from };
+      this.isAsked(recordId, from, this.currentTurnId ?? id);
     }
     events.push({
       ...this.base(this.ownId(recordId, 'turn', id, 'start'), ts, source),
@@ -494,7 +505,6 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
       kind: 'turn.started',
       prompt: ex.text,
       promptTruncated: ex.truncated || undefined,
-      takesBack,
     });
     return events;
   }
@@ -516,7 +526,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
   /**
    * Goes back to the request to which a line belongs. A session can be open in two terminals, and then
    * the lines of both stand in one record, each behind the line from which it goes on. A request that
-   * seemed to be taken back, because the other terminal had asked from before it, was not.
+   * was taken back in one of them stands again where the other one goes on from it.
    */
   private goesOn(
     { parentUuid, promptId, uuid }: Record<string, unknown>,
@@ -525,53 +535,76 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
   ): CanonicalEvent[] {
     const request = this.requestBefore({ parentUuid });
     if (!request?.turnId) return [];
-    this.lastLineOf.set(request.turnId, this.line);
     if (!promptId || promptId === request.promptId) {
       this.currentPromptId = request.promptId;
       this.currentTurnId = request.turnId;
     }
     const wentOn: string[] = [];
-    let turnId: string | undefined = request.turnId;
-    while (turnId && this.takenBack.has(turnId)) {
-      wentOn.push(turnId);
-      const before = this.takenBack.get(turnId);
-      this.takenBack.delete(turnId);
-      turnId = before;
+    let back = this.takenBack.get(request.turnId);
+    while (back) {
+      wentOn.push(back.turnId);
+      this.takenBack.delete(back.turnId);
+      this.stands(back);
+      back = this.takenBack.get(back.after ?? '');
     }
     if (!wentOn.length) return [];
     const id = makeEventId(this.ctx.sessionId, 'session', 'went-on', asString(uuid) ?? ts);
     return [{ ...this.base(id, ts, source), kind: 'session.updated', wentOn }];
   }
 
+  /** Notes that a request stands behind a line. */
+  private isAsked(recordId: string | number, from: string, turnId: string): void {
+    if (this.newest?.recordId === recordId) this.newest.turnId = turnId;
+    this.stands({ turnId, from, after: this.requestOf.get(from)?.turnId });
+  }
+
+  private stands(one: Asked): void {
+    for (const [all, at] of [
+      [this.askedFrom, one.from],
+      [this.askedAfter, one.after],
+    ] as const) {
+      if (at === undefined) continue;
+      const beside = all.get(at) ?? new Map<string, Asked>();
+      all.set(at, beside.set(one.turnId, one));
+    }
+  }
+
   /**
-   * The turns that a request takes back: it goes on from the same line as an earlier one did, and so
-   * from before that one and all that came after it. `line`: where the person made it. One that went
-   * on after that line stands in another terminal, with the ones before it.
+   * The requests that stand behind a line, each on the one before it. None where more than one goes on
+   * from there: a second terminal has the session open too, and nobody knows which of them is whose.
+   * `but`: a request that is not looked for.
    */
-  private takenBackBy(parentUuid: unknown, turnId: string, line: number): string[] | undefined {
-    // The first request goes on from none, and a record without this field tells nothing.
-    const from = parentUuid === null ? '' : asString(parentUuid);
-    if (from === undefined) return undefined;
-    const back: string[] = [];
-    const stay: typeof this.asked = [];
-    const wentOn = new Set<string | undefined>();
-    for (const one of this.asked.splice(this.askedFrom.get(from) ?? this.asked.length).reverse()) {
-      const before = this.requestOf.get(one.from)?.turnId;
-      this.askedFrom.delete(one.from);
-      if (wentOn.has(one.turnId) || (this.lastLineOf.get(one.turnId) ?? 0) > line) {
-        wentOn.add(before);
-        stay.push(one);
-      } else {
-        this.takenBack.set(one.turnId, before);
-        back.push(one.turnId);
-      }
+  private branchAt(from: string, but?: string): Asked[] {
+    const branch = new Map<string, Asked>();
+    let next = this.askedFrom.get(from);
+    while (next) {
+      const isBeside = but !== undefined && next.has(but);
+      if (next.size - (isBeside ? 1 : 0) > 1) return [];
+      const one = [...next.values()].find(({ turnId }) => turnId !== but && !branch.has(turnId));
+      if (!one) break;
+      branch.set(one.turnId, one);
+      next = this.askedAfter.get(one.turnId);
     }
-    for (const one of [...stay.reverse(), { from, turnId }]) {
-      this.askedFrom.set(one.from, this.asked.length);
-      this.asked.push(one);
+    return [...branch.values()];
+  }
+
+  /**
+   * What the person took back with their newest request: those that stood behind the line from which
+   * it goes on. That line alone does not tell it, because another terminal can have asked from there.
+   */
+  private takesBack(ts: string, source: EventSource): CanonicalEvent[] {
+    if (!this.newest) return [];
+    const { recordId, from, turnId } = this.newest;
+    const branch = this.branchAt(from, turnId);
+    if (!branch.length) return [];
+    for (const one of branch) {
+      this.askedFrom.get(one.from)?.delete(one.turnId);
+      this.askedAfter.get(one.after ?? '')?.delete(one.turnId);
+      this.takenBack.set(one.turnId, one);
     }
-    this.lastLineOf.set(turnId, this.line);
-    return back.length ? back.reverse() : undefined;
+    const id = makeEventId(this.ctx.sessionId, 'session', 'took-back', recordId);
+    const takesBack = branch.map((one) => one.turnId);
+    return [{ ...this.base(id, ts, source), kind: 'session.updated', takesBack }];
   }
 
   /**
@@ -597,15 +630,15 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
       const promptId = asString(record.promptId);
       const line = `line${lineNo}`;
       const recordId = asString(record.uuid) ?? lineNo;
+      const from = lineBefore(record.parentUuid);
       this.lastTyped = recordId;
       this.typed.set(recordId, {
         ...typed,
-        ...{ recordId, cwd: this.cwd, ts, source, stepOf: this.currentTurnId },
+        ...{ recordId, cwd: this.cwd, ts, source, stepOf: this.currentTurnId, from },
         promptId: promptId ?? line,
         turnId: promptId ? this.turnNamedBy(record, promptId) : line,
-        from: record.parentUuid,
-        line: lineNo,
       });
+      if (from !== undefined) this.newest = { recordId, from };
       return before;
     }
     // Without the line before it nobody knows which command printed this.
@@ -628,6 +661,8 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     if (isRequest) {
       this.currentPromptId = typed.promptId;
       this.currentTurnId = typed.turnId ?? this.currentTurnId;
+      if (typed.from !== undefined)
+        this.isAsked(typed.recordId, typed.from, this.currentTurnId ?? typed.promptId);
     }
     const { recordId, ts, source } = typed;
     const printed: NonNullable<Typed['printed']> = typed.printed ?? { text: '', ts, source };
@@ -670,7 +705,6 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
         kind: 'turn.started',
         prompt: words.text,
         promptTruncated: words.truncated || undefined,
-        takesBack: this.takenBackBy(typed.from, this.currentTurnId ?? typed.promptId, typed.line),
       });
     return events;
   }
@@ -1101,6 +1135,9 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     }
   }
 }
+
+/** The line from which one goes on. The first one goes on from none. Without the field nobody knows. */
+const lineBefore = (parentUuid: unknown) => (parentUuid === null ? '' : asString(parentUuid));
 
 /**
  * Whether a record shows that somebody used the session at its time, also when nothing in it is

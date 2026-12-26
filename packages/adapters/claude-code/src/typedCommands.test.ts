@@ -108,14 +108,18 @@ describe('a command that the person ran', () => {
     ]);
   });
 
-  type Line = readonly [line: string | undefined, from: number];
-  /** Lines in the order of the record, each with the number of the one from which it goes on. */
+  type Line = readonly [line: string | undefined, from: number, how?: 'went back'];
+  /**
+   * Lines in the order of the record, each with the number of the one from which it goes on.
+   * `went back`: the mark of the program stands behind it.
+   */
   const from = (...lines: readonly Line[]) => {
     const all = lines.map(([line = '{}']) => JSON.parse(line));
     return imported(
-      lines.map(([, at], index) =>
+      lines.flatMap(([, at, how], index) => [
         JSON.stringify({ ...all[index], parentUuid: at ? all[at - 1].uuid : null }),
-      ),
+        ...(how ? [syntheticLines().lastPrompt(true)] : []),
+      ]),
     );
   };
 
@@ -201,16 +205,15 @@ describe('a command that the person ran', () => {
     };
     // It was asked after the command, or before and answered after it.
     const [first, second] = [says('Nothing changed.'), says('Green.')];
-    expect(back([status, 2], [test, 2], [clean, 3], [first, 5], [passed, 4], [second, 7])).toEqual(
-      [],
-    );
+    const again: Line = [test, 2, 'went back'];
+    expect(back([status, 2], again, [clean, 3], [first, 5], [passed, 4], [second, 7])).toEqual([]);
     const [two, three, last] = [asked('Two'), asked('Three'), says('Well.')];
     const before: Line[] = [
       [two, 2],
       [first, 3],
     ];
-    expect(back(...before, [three, 4], [test, 2], [last, 5], [passed, 6])).toEqual([]);
-    expect(back(...before, [test, 2], [passed, 5], [second, 6])).toEqual(['Two']);
+    expect(back(...before, [three, 4], again, [last, 5], [passed, 6])).toEqual([]);
+    expect(back(...before, again, [passed, 5], [second, 6])).toEqual(['Two']);
   });
 
   it('is a step also where the person went back behind it, in a version that does not count', () => {

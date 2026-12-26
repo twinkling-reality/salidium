@@ -2188,12 +2188,8 @@ describe('requests', () => {
     const { page } = sessionFrom((b) => [
       ...[b.turnStarted('To 99'), b.edit('e1', '/repo/app/a.ts', 1, 1), b.turnEnded('It is 99.')],
       ...[b.turnStarted('Why?'), b.turnEnded('You asked for it.')],
-      // The hook does not know it. The record tells it a moment later.
       b.turnStarted('To 20'),
-      b.raw({
-        ...{ id: 'record', kind: 'turn.started', turnId: 'p3', prompt: 'To 20' },
-        takesBack: ['p1', 'p2'],
-      }),
+      b.raw({ id: 'record', kind: 'session.updated', takesBack: ['p1', 'p2'] }),
     ]);
     const [first, second, third] = page.turns.map((turn) => say.ended(page, turn));
     expect([first, second]).toEqual([
