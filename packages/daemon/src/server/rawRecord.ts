@@ -53,8 +53,8 @@ export interface RawRecord {
 
 const WITHHELD = 'suppressed: sensitive file contents or credential dump';
 const CHANGED = 'provider record changed since ingestion';
-/** How each mark begins, for a whole text and for a part of a line. */
-const MARK = '[contents suppressed';
+/** How each mark begins, for a whole text and for a part of a line. An earlier build wrote the second one. */
+const MARKS = ['[contents suppressed', '[not kept: the question asks for a secret]'];
 
 /** The hook and the record of one happening are stored so close to each other. */
 const NEAR = 1_000;
@@ -252,7 +252,8 @@ function providerRecordId(line: string): string | undefined {
  */
 function isSuppressedRecord(event: CanonicalEvent): boolean {
   // Whatever ingest withheld, in any field: a command that writes `.env`, a failed edit of it.
-  if (JSON.stringify(event).includes(MARK)) return true;
+  const words = JSON.stringify(event);
+  if (MARKS.some((mark) => words.includes(mark))) return true;
   if (event.kind === 'tool.called') {
     const i = event.input;
     if (

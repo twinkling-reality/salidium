@@ -257,9 +257,13 @@ it('hides in a record what its session hid, and teaches the session nothing', as
   store.close();
 });
 
-it.each(['claude-code', 'codex'] as const)(
-  'gives no record of an answer to a question that asks for a password: %s',
-  async (provider) => {
+it.each([
+  ['claude-code', false],
+  ['codex', false],
+  ['codex', true],
+] as const)(
+  'gives no record of an answer to a question that asks for a password: %s, stored earlier: %s',
+  async (provider, isOlder) => {
     const store = new SqliteStore(join(dir, 'salidium.db'));
     const registry = new SessionRegistry(store);
     const records = new RawRecords({ registry, eventsInRecord: eventsIn });
@@ -309,9 +313,15 @@ it.each(['claude-code', 'codex'] as const)(
       observedAt: AT,
     });
     const events = lines.flatMap((one, i) => parser.parseRecord(one, i));
+    const answer = events.find(({ kind }) => kind === 'tool.completed');
+    // An earlier version stored another mark in the place of what was typed.
+    if (isOlder && answer?.kind === 'tool.completed')
+      answer.result = {
+        kind: 'generic',
+        excerpt: 'Your answer: [not kept: the question asks for a secret]',
+      };
     registry.ingest(sessionId, events);
     registry.flush(sessionId);
-    const answer = events.find(({ kind }) => kind === 'tool.completed');
     const found = await records.read(sessionId, answer?.id ?? '');
     expect(found?.event.kind).toBe('tool.completed');
     expect(found?.reason).toContain('suppressed');
