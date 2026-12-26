@@ -14,6 +14,7 @@ import {
 } from './concludeChecks.ts';
 import {
   absentProgram,
+  notBegun,
   parseRunnerSummaries,
   type RunnerSummary,
   ranNothing,
@@ -41,7 +42,10 @@ import { type Printed, printedBy } from './whoseResult.ts';
 export const REASONS = [
   /** It ran and had nothing to check. */
   'no-tests-ran',
-  /** There is no such script or program, or, with `port-in-use` beside it, its address was taken. */
+  /**
+   * There is no such script, program or project, or, with `port-in-use` beside it, its address was
+   * taken.
+   */
   'not-started',
   /** A program that it needs is not there. */
   'program-absent',
@@ -312,9 +316,9 @@ function whatFollows(
     ending.ends === 'bad'
       ? ending.code
       : first.checks.find((one) => one.fail && NOT_FOUND.has(one.code))?.code;
-  const absent =
-    ending.ends === 'bad' || code !== undefined ? absentProgram(output, code) : undefined;
-  const { name } = absent ?? {};
+  const isBad = ending.ends === 'bad' || code !== undefined;
+  const absent = isBad ? absentProgram(output, code) : undefined;
+  const name = absent ? absent.name : isBad ? notBegun(output) : undefined;
   const missing =
     name === undefined ? -1 : checks.findIndex((check) => namesProgram(check, name, command));
   if (missing >= 0) {
@@ -546,6 +550,7 @@ function byItsResult(
   if (index === missing) return row('unknown', 'not-started');
   // Some runners end with an error where there is no test, and say so. Another error is a failure.
   if (summary.stopped === 'port-in-use') return row('unknown', 'not-started', 'port-in-use');
+  if (summary.stopped === 'interrupted') return row('unknown', 'interrupted');
   const cut = cutOff(known, index, open);
   if (ranNothing(summary)) {
     if (cut) return row('unknown', cut);
@@ -650,6 +655,10 @@ function whyNothing(
   const { texts = [], isSilent } = script ?? {};
   if (texts.length > 0 && texts.every(onlySays)) return 'no-tests-ran';
   if (end !== 'pass') return undefined;
+  // It names the file that it built from each project with tests, and what became of them.
+  const isRestored =
+    runner === 'dotnet' && says(/^\s*All projects are up-to-date for restore\./) > 0;
+  if (isRestored && shown === 'all' && says(/\.dll\b|^Test /) === 0) return 'no-tests-ran';
   // It says nothing then.
   if (/ --pass-with-no-tests\b/.test(words) && shown === 'all' && complete) return 'no-tests-ran';
   if (/ --if-present\b/.test(words)) {

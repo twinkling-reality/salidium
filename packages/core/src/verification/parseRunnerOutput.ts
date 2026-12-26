@@ -9,8 +9,8 @@ export interface RunnerSummary {
   byWords?: true;
   /** The words of its failure stand above all of its tests, so an earlier run printed them. */
   isBefore?: true;
-  /** Why it ended with an error before its first test, as it says itself. */
-  stopped?: 'no-tests-ran' | 'port-in-use';
+  /** Why it ended with an error although nothing failed, as it says itself. */
+  stopped?: 'no-tests-ran' | 'port-in-use' | 'interrupted';
   /** Which summary rule matched, for provenance. */
   rule: string;
 }
@@ -322,9 +322,13 @@ const parsers: Record<string, Parser> = {
     counts.total = (counts.passed ?? 0) + (counts.failed ?? 0) + (counts.skipped ?? 0);
     // Tests that it did not come to, because it was stopped or gave up, stand beside those that passed.
     const isWhole = !/^\s+[1-9]\d* (?:interrupted|did not run)\s*$/m.test(t);
+    // It interrupts them as well where too many failed, or where all of them took too long.
+    const isStopped =
+      !counts.failed && /^\s+[1-9]\d* interrupted\s*$/m.test(t) && !/\bTimed out waiting\b/.test(t);
     return {
       runner: 'playwright',
       outcome: isWhole ? outcomeFromCounts(counts) : 'fail',
+      ...(isStopped ? { stopped: 'interrupted' as const } : {}),
       counts,
       // Other programs print `12 passed` as well, and only this one says the time behind it.
       rule: /\(/.test(passed?.[0] ?? '') ? 'playwright.summary' : 'playwright.part',
@@ -589,7 +593,11 @@ const parsers: Record<string, Parser> = {
         counts: { failed: num(m[2]) },
         rule: 'eslint.summary',
       };
-    return undefined;
+    return /^(?:No files matching the pattern .* were found\.|You are linting .* all of the files .* are ignored\.)/m.test(
+      t,
+    )
+      ? nothing('eslint', true)
+      : undefined;
   },
   biome: (t) => {
     const m = lastMatch(BIOME_END, t);
@@ -602,7 +610,9 @@ const parsers: Record<string, Parser> = {
       };
     if (/Checked [1-9]\d* files? in/.test(t))
       return { runner: 'biome', outcome: 'pass', rule: 'biome.checked' };
-    return /Checked 0 files in/.test(t) ? nothing('biome') : undefined;
+    return /Checked 0 files in/.test(t)
+      ? nothing('biome', /^\s*× No files were processed\b/m.test(t))
+      : undefined;
   },
 };
 
@@ -908,6 +918,18 @@ const LAST_LINES = 15;
 
 /** npm looked for the project and found none. */
 const NO_PACKAGE = /^(npm) (?:ERR!|error) enoent Could not read package\.json/m;
+/**
+ * How others say that they did not begin: there is no project, no configuration of the name that they
+ * were given, or TypeScript was given files beside its configuration.
+ */
+const NOT_BEGUN: Readonly<Record<string, RegExp>> = {
+  cargo: /^error: could not find `Cargo\.toml` in /m,
+  go: /^go: (?:go\.mod file not found|cannot find main module)|^pattern \S+: directory prefix \S+ does not contain main module/m,
+  tsc: /^error TS(?:5057|5058|5112):/m,
+};
+/** The program that says that it did not begin. */
+export const notBegun = (output: string): string | undefined =>
+  Object.entries(NOT_BEGUN).find(([, says]) => says.test(output))?.[0];
 
 /**
  * The script or program that is not there, when that is why a command failed. Shells say so with

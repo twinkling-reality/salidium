@@ -3003,6 +3003,187 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ],
   ],
   [
+    'one that says that it had nothing to check, or did not begin, did not fail',
+    [
+      'npx eslint src',
+      2,
+      {
+        output: lines(
+          'Oops! Something went wrong! :(',
+          "No files matching the pattern 'src' were found.",
+          'Please check for typing mistakes in the pattern.',
+        ),
+      },
+      'eslint src: unknown (no-tests-ran)',
+    ],
+    [
+      'npx eslint dist',
+      2,
+      {
+        output:
+          'You are linting "dist", but all of the files matching the glob pattern "dist" are ignored.',
+      },
+      'eslint dist: unknown (no-tests-ran)',
+    ],
+    [
+      'npx eslint src',
+      2,
+      { output: 'Oops! Something went wrong! :(\nTypeError: x is not a function' },
+      'eslint src: fail (failure-printed)',
+    ],
+    [
+      'npx biome check src/empty',
+      1,
+      {
+        output: lines(
+          'Checked 0 files in 9ms. No fixes applied.',
+          '  × No files were processed in the specified paths.',
+        ),
+      },
+      'biome check src/empty: unknown (no-tests-ran)',
+    ],
+    [
+      'npx biome check src/empty',
+      1,
+      { output: 'Checked 0 files in 9ms. No fixes applied.\nsomething else broke' },
+      'biome check src/empty: fail',
+    ],
+    [
+      'npx tsc --noEmit -p tsconfig.gone.json; npx eslint src',
+      0,
+      {
+        output: "error TS5058: The specified path does not exist: '/repo/shop/tsconfig.gone.json'.",
+      },
+      'tsc --noEmit -p tsconfig.gone.json: fail 0/1',
+      'eslint src: pass',
+    ],
+    [
+      'npx tsc --noEmit -p tsconfig.gone.json',
+      1,
+      {
+        output: "error TS5058: The specified path does not exist: '/repo/shop/tsconfig.gone.json'.",
+      },
+      'tsc --noEmit -p tsconfig.gone.json: unknown (not-started) 0/1',
+    ],
+    [
+      'npx tsc --noEmit',
+      1,
+      { output: "tsconfig.json(3,5): error TS5023: Unknown compiler option 'x'." },
+      'tsc --noEmit: fail 0/1',
+    ],
+    // The script is there, and it is wrong.
+    [
+      'npm run typecheck',
+      1,
+      {
+        output:
+          script('tsc -p gone.json', 'typecheck') +
+          "error TS5058: The specified path does not exist: '/repo/shop/gone.json'.",
+      },
+      'npm run typecheck: fail 0/1',
+    ],
+    [
+      'cargo test',
+      101,
+      { output: 'error: could not find `Cargo.toml` in `/repo/shop` or any parent directory' },
+      'cargo test: unknown (not-started)',
+    ],
+    [
+      'go test ./...',
+      1,
+      {
+        output: lines(
+          '# ./...',
+          'pattern ./...: directory prefix . does not contain main module or its selected dependencies',
+          'FAIL\t./... [setup failed]',
+          'FAIL',
+        ),
+      },
+      'go test ./...: unknown (not-started)',
+    ],
+    [
+      'go test ./...',
+      1,
+      {
+        output: lines(
+          '# shop/pay',
+          'pay/pay.go:4:2: no required module provides package example.invalid/x',
+          'FAIL\tshop/pay [setup failed]',
+          'FAIL',
+        ),
+      },
+      'go test ./...: fail',
+    ],
+    [
+      'dotnet test',
+      0,
+      {
+        output: '  Determining projects to restore...\n  All projects are up-to-date for restore.',
+      },
+      'dotnet test: unknown (no-tests-ran)',
+    ],
+    [
+      'set -o pipefail; dotnet test 2>&1 | tail -2',
+      0,
+      {
+        output: '  Determining projects to restore...\n  All projects are up-to-date for restore.',
+      },
+      'dotnet test: pass',
+    ],
+    [
+      'dotnet test',
+      0,
+      {
+        output: lines(
+          '  All projects are up-to-date for restore.',
+          '  shop.tests -> /repo/shop/bin/Debug/net9.0/shop.tests.dll',
+        ),
+      },
+      'dotnet test: pass',
+    ],
+    // Somebody stopped it. It says the same of a run that took too long, and that one failed.
+    [
+      'npx playwright test 2>&1 | tail -20',
+      0,
+      {
+        output: lines(
+          '  1 interrupted',
+          '    a.spec.ts:3:1 › pays',
+          '  2 did not run',
+          '  11 passed (9.2s)',
+        ),
+      },
+      'playwright test: unknown (interrupted) 11/0',
+    ],
+    [
+      'npx playwright test 2>&1 | tail -20',
+      0,
+      {
+        output: lines(
+          'Timed out waiting 60s for the test suite to run',
+          '  1 interrupted',
+          '    a.spec.ts:3:1 › pays',
+          '  2 did not run',
+          '  11 passed (9.2s)',
+        ),
+      },
+      'playwright test: fail 11/0',
+    ],
+    [
+      'npx playwright test 2>&1 | tail -20',
+      0,
+      {
+        output: lines(
+          '  1 failed',
+          '    a.spec.ts:3:1 › pays',
+          '  1 interrupted',
+          '  11 passed (9.2s)',
+        ),
+      },
+      'playwright test: fail 11/1',
+    ],
+  ],
+  [
     'no end was seen',
     ['npx vitest run', undefined, { running: true }, 'vitest run: unknown (still-running)'],
     ['npx vitest run', undefined, { background: true }, 'vitest run: unknown (background)'],
