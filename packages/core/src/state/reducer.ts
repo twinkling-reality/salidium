@@ -381,7 +381,6 @@ function onTurnStarted(state: RunState, e: StoredEventOf<'turn.started'>, log: C
   if (turn) {
     turn.prompt = e.prompt;
     turn.startedAt = e.ts;
-    turn.startSeq = e.seq;
     orderTurns(state);
   } else turn = openTurn(state, id, e.prompt, e);
   turn.askedBy = [wayOf(e)];

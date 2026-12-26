@@ -287,6 +287,28 @@ describe('groundSessionClaimsAndPlan', () => {
     expect(view.grounding.counts.superseded).toBe(3);
   });
 
+  it('keeps a plan of the last request current when the requests are read after their work', () => {
+    const b = new EventBuilder('codex:late-requests', '2026-11-20T15:00:00.000Z');
+    const requests: StoredEvent[] = [];
+    const work = [1, 2, 3].flatMap((k) => {
+      const request = b.turnStarted(`Repair part ${k}`);
+      requests.push(request);
+      return [
+        ...(k === 3 ? [b.plan([{ id: '1', text: 'Write a note', status: 'pending' }])] : []),
+        ...b.edit(`e${k}`, `/repo/salidium/src/part${k}.ts`, 1, 1),
+        ...b.command(`t${k}`, 'npx vitest run', 'Tests  3 passed (3)', { exitCode: 0 }),
+        b.turnEnded(`Part ${k} is repaired.`),
+      ];
+    });
+    const last = work.at(-1)?.seq ?? 0;
+    const later = requests.map((request, i) => ({ ...request, seq: last + 1 + i }));
+    const state = buildState([...work, ...later], 'codex:late-requests');
+    expect(state.turns.map(({ prompt }) => prompt)).toEqual(
+      [1, 2, 3].map((k) => `Repair part ${k}`),
+    );
+    expect(projectSession(state).grounding.stalePlan).toBe(false);
+  });
+
   it('flags stalePlan when open plan items were last updated >1 turn ago and later turns completed with verified edits', () => {
     const b = new EventBuilder('claude-code:stale-plan', '2026-11-20T15:00:00.000Z');
     const state = buildState(
