@@ -254,6 +254,7 @@ describe('a folder alone withholds nothing', () => {
     'npm test',
     'npm test 2>&1 | tail -n 20',
     'find . -name "*.bak"',
+    'rg --files',
     'wc -l config',
     'cat ~/notes.txt',
     'cat ../notes.txt',

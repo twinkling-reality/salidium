@@ -595,6 +595,25 @@ const readsAllOfFolder = (executable: string, flags: ReadonlySet<string>): boole
   executable === 'rg' ||
   (/grep$/.test(executable) && ['r', 'R', '--recursive'].some((one) => flags.has(one)));
 
+/** The options with which a search says whether, where or how often, and prints no line of a file. */
+const NO_LINES: Record<string, string[]> = {
+  grep: ['q', 'c', 'l', 'L', '--quiet', '--silent', '--count'],
+  rg: ['q', 'c', 'l', '--quiet', '--count', '--count-matches', '--files'],
+};
+for (const each of ['grep', 'rg'])
+  NO_LINES[each]?.push('--files-with-matches', '--files-without-match');
+
+/** Whether a reader prints nothing of its files. `sed -i` writes them, unless its script says more. */
+function printsNoLine(executable: string, args: string[], flags: ReadonlySet<string>): boolean {
+  if (executable === 'sed')
+    return (
+      (flags.has('i') || flags.has('--in-place')) &&
+      !args.some((arg) => /\/dev\/|^-[a-zA-Z]*f|^--(?:file|debug)/.test(arg))
+    );
+  const names = NO_LINES[executable.replace(/^[ef]grep$/, 'grep')];
+  return names?.some((name) => flags.has(name)) ?? false;
+}
+
 /**
  * Commands that run the command after them, with the options that take a value and the number of
  * operands before that command (`timeout 5 cat .env`).
@@ -2173,6 +2192,7 @@ function dumpsFromHere(command: string, depth: number): boolean {
     }
     if (!FILE_OUTPUT_COMMANDS.has(executable)) continue;
     const { files, flags } = readerWords(executable, args);
+    if (printsNoLine(executable, args, flags)) continue;
     const isFed = segments[index - 1]?.taken === 'pipe' || segment.inputs.length > 0;
     const isAll = files.length === 0 && !isFed && readsAllOfFolder(executable, flags);
     if (anyNamesSensitive(isAll ? ['.'] : files)) return true;

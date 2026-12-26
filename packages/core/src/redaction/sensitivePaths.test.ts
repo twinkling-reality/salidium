@@ -345,7 +345,7 @@ describe('shell commands that print a sensitive file', () => {
     "grep -E 'KEY|TOKEN' .env",
     'grep -e KEY .env*',
     'grep -r KEY ~/.aws',
-    'rg --files-with-matches KEY ~/.ssh',
+    'rg --hidden KEY ~/.ssh',
     // Input redirection from a sensitive file.
     '< .env cat',
     'cat < .env',
@@ -621,7 +621,7 @@ describe('the last option-parsing cases', () => {
     "gawk -d/tmp/x '{print}' .env",
     "gawk -d/tmp/v '{print}' .env",
     "awk -F/tmp/f '{print}' .env",
-    'sed -i.bak -n p .env',
+    'sed -i.bak -n "w /dev/stdout" .env',
     // Prefix options that need a value.
     'doas -a style cat .env',
     'env -L user cat .env',
@@ -1209,5 +1209,49 @@ describe('.git/config, where the address of a remote can hold a token', () => {
       'git config user.name "Ada" && git remote set-url origin https://a.example/b.git';
     expect(withoutSensitiveWrites(command)).toBe(command);
     expect(withoutSensitiveWrites('echo "url = mango" >> .git/config')).not.toContain('mango');
+  });
+});
+
+describe('a command that reads a sensitive file and prints nothing of it', () => {
+  it.each([
+    "sed -i 's/^PORT=.*/PORT=4100/' .env && curl -sI localhost:4100",
+    "sed -i '' -e 's/a/b/' .env; npm test",
+    "sed -Ei.bak 's/a/b/' .env",
+    "sed --in-place 's/a/b/' .env",
+    'grep -q KEY .env && echo set',
+    'grep -qE "^KEY=" .env',
+    'grep -c . .env',
+    'grep -rl KEY ~/.aws',
+    'rg -c KEY .env',
+    'rg --files ~/.ssh',
+    'git ls-files | grep env; git log --oneline -- .env',
+    'git log -5 --format=%h -- .env',
+    'git log --stat -- .env',
+    'git diff --name-only -- .env',
+    'git diff --stat HEAD~1 .env',
+    'git show --name-status HEAD -- .env',
+  ])('is no reason to withhold the output: %s', (command) => {
+    expect(isCredentialDumpCommand(command)).toBe(false);
+  });
+
+  it.each([
+    "sed -i 's/a/b/' .env && cat .env",
+    "sed -i 's/a/b/w /dev/stdout' .env",
+    'sed -i -f change.sed .env',
+    "sed -n 's/a/b/p' .env",
+    'grep -q KEY .env; grep KEY .env',
+    'grep -A c KEY .env',
+    'grep -e -c .env',
+    'rg -L KEY .env',
+    'git log -p --oneline -- .env',
+    'git log -U5 -- .env',
+    'git diff --stat -p .env',
+    'git diff --stat --patch .env',
+    'git diff --cached .env',
+    'git show --stat HEAD:.env',
+    'git show --oneline HEAD -- .env',
+    'git log --cc -- .env',
+  ])('and one that prints a line of it is: %s', (command) => {
+    expect(isCredentialDumpCommand(command)).toBe(true);
   });
 });
