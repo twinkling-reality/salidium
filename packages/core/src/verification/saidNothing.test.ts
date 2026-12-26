@@ -384,6 +384,18 @@ describe('a check of Go in one folder', () => {
 });
 
 describe('a check that is not there', () => {
+  const NO_PACKAGE = [
+    'npm error code ENOENT',
+    'npm error syscall open',
+    'npm error path /x/package.json',
+    'npm error errno -2',
+    "npm error enoent Could not read package.json: Error: ENOENT: no such file or directory, open '/x/package.json'",
+    'npm error enoent This is related to npm not being able to find a file.',
+    'npm error enoent',
+    'npm error A complete log of this run can be found in: /x/a.log\n',
+  ].join('\n');
+  const BEGAN = '\n> shop@1.0.0 test\n> sh test.sh\n\n';
+
   /** What npm, pnpm, make, deno, cargo, uv, Python and the shells print; yarn, bun and gradle by their sources. */
   it.each<[string, string, number]>([
     ['npm run check', 'npm error Missing script: "check"\nnpm error\nnpm error   npm run\n', 1],
@@ -400,11 +412,7 @@ describe('a check that is not there', () => {
     ['yarn check', 'error Command "check" not found.\n', 1],
     ['bun run check', 'error: Script not found "check"\n', 1],
     ['npm run typecheck', 'npm ERR! Missing script: "typecheck"\n', 1],
-    [
-      'npm test',
-      "npm error code ENOENT\nnpm error syscall open\nnpm error path /x/package.json\nnpm error errno -2\nnpm error enoent Could not read package.json: Error: ENOENT: no such file or directory, open '/x/package.json'\nnpm error enoent This is related to npm not being able to find a file.\nnpm error enoent\nnpm error A complete log of this run can be found in: /x/a.log\n",
-      254,
-    ],
+    ['npm test', NO_PACKAGE, 254],
     ['make test', "make: *** No rule to make target `test'.  Stop.\n", 2],
     ['./gradlew check', "FAILURE: Build failed\nTask 'check' not found in root project 'x'.\n", 1],
     ['python3 -m pytest', '/opt/homebrew/bin/python3.15: No module named pytest\n', 1],
@@ -432,6 +440,10 @@ describe('a check that is not there', () => {
     expect(JSON.stringify(missing.view.verified.runs)).toContain(
       'there is no such script or program',
     );
+    const nowhere = session(PAY, { run: 'cd web && npm test', prints: NO_PACKAGE, exit: 254 });
+    expect(JSON.stringify(nowhere.view.verified.runs)).toContain(
+      'there is no such script or program',
+    );
     const inside = session(PAY, {
       run: 'pnpm test',
       prints:
@@ -439,15 +451,18 @@ describe('a check that is not there', () => {
       exit: 1,
     });
     expect(inside.trust).toBe('unchecked');
-    expect(JSON.stringify(inside.view.verified.runs)).toContain(
-      'A program of the command was not found',
-    );
+    const another = session(PAY, { run: 'npm test', prints: BEGAN + NO_PACKAGE, exit: 254 });
+    for (const { view } of [inside, another])
+      expect(JSON.stringify(view.verified.runs)).toContain(
+        'A program of the command was not found',
+      );
   });
 
   it.each<[string, string, number]>([
     ['npm test', 'sh: gsed: command not found\n1 failing\n  AssertionError: 1 is not 2\n', 1],
     ['npm test', 'cat: notes.txt: No such file or directory\n', 1],
     ['npx vitest run', 'sh: x: command not found\n Tests  2 failed | 10 passed (12)\n', 127],
+    ['npm test', `${BEGAN}${NO_PACKAGE}not ok 1 - packs\n`, 1],
   ])('failed where the words are about something else: %s', (run, prints, exit) => {
     expect(session(PAY, TESTS, { run, prints, exit }).trust).toBe('failed');
   });
