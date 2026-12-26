@@ -178,7 +178,7 @@ export function recordedLines(say: Say, page: SessionPage): string[] {
       ...(index ? [] : [say.numbers(facts) ?? '']),
       inOneLine(`${one.path}${one.test ? `, ${one.test}` : ''}`),
       `${say.line('before')}: ${inOneLine(one.before)}`,
-      `${say.line('now')}: ${inOneLine(one.now)}`,
+      `${say.line('after')}: ${inOneLine(one.now)}`,
     ]),
     ...andMore(facts.less?.numbers ?? 0, 'number'),
     ...facts.started.map((one) => `${inOneLine(one.label)}: ${say.started(page, one)}`),

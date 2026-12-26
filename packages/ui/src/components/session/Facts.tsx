@@ -52,7 +52,7 @@ function Numbers({ facts }: { facts: Recordings }) {
               )}
               <p className="sp-note">{say.line('before')}</p>
               <Swapped line={one.before} other={one.now} />
-              <p className="sp-note">{say.line('now')}</p>
+              <p className="sp-note">{say.line('after')}</p>
               <Swapped line={one.now} other={one.before} />
             </div>
           ))

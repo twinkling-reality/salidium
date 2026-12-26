@@ -1045,7 +1045,8 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
               : 'Numbers in test files were changed',
           )
         : undefined,
-    line: (which: 'before' | 'now') => s(which),
+    /** `after` is after that change. What a later command did to the line is not always recorded. */
+    line: (which: 'before' | 'after') => s(which),
     /** Over quoted lines: where the first of them stands in the file. */
     atLine: ({ newStart }: Hunk) => s(`line ${newStart}`),
     files({ files, made, gone, back = 0, lost = 0, mayGo = 0, perhaps, more }: FileSum) {

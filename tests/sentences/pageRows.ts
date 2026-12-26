@@ -1225,11 +1225,11 @@ export const ROWS: Rows = {
         wrongUnless(which.startsWith('A') === (numbers.length === 1), 'counts other numbers'),
         ...numbers.flatMap(({ path: below, before, now }) => {
           const path = wholePath(below);
-          const [own] = truth.written.get(path) ?? [];
-          const begin = own ? truth.before(truth.line.indexOf(own)) : truth.begin;
-          const [first, last] = [begin, truth.end].map(
-            ({ files }) => files.get(path)?.split('\n')[1],
-          );
+          const own = truth.written.get(path) ?? [];
+          const lineIn = ({ files }: { files: ReadonlyMap<string, string> }) =>
+            files.get(path)?.split('\n')[1];
+          const first = lineIn(own[0] ? truth.before(truth.line.indexOf(own[0])) : truth.begin);
+          const last = lineIn(truth.end);
           return [
             wrongUnless(
               first === before,
@@ -1240,8 +1240,8 @@ export const ROWS: Rows = {
               'says that a number changed that is the old one',
             ),
             wrongUnless(
-              first === last || last === now,
-              'quotes a line as the present one that was changed again since',
+              own.some(({ after }) => lineIn(after) === now),
+              'quotes a line as the new one that no change left',
             ),
           ];
         }),

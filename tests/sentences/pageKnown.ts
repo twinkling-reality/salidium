@@ -323,10 +323,6 @@ export const KNOWN = {
       run('test'),
       theirs('pay'),
     ),
-    'quotes a line as the present one that was changed again since': session(
-      edit('test'),
-      script('test'),
-    ),
   },
   /** The record does not prove it, or the plan leaves it as it is, so that a mistake hides nothing. */
   nobody: {

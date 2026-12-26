@@ -259,7 +259,7 @@ function rowsOf({ page, say, groups }: Seen): Pieces[] {
     ]),
     ...(common ? [common.notes, ...below(common)] : []),
     ...facts.numbers.map(({ path, before, now }) => [
-      ...[path, say.line('before'), before, say.line('now'), now],
+      ...[path, say.line('before'), before, say.line('after'), now],
     ]),
     ...facts.started.map((one) => [one.label, say.started(page, one)]),
     under(

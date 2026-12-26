@@ -1522,7 +1522,7 @@ describe('small texts', () => {
       'and 3 more messages',
     ]);
     expect([say.goesOn(0), say.goesOn(2)]).toEqual([undefined, 'The answer continues']);
-    expect([say.line('before'), say.line('now')]).toEqual(['before', 'now']);
+    expect([say.line('before'), say.line('after')]).toEqual(['before', 'after']);
     const hunk = { oldStart: 40, oldLines: 2, newStart: 42, newLines: 2, lines: [] };
     expect(say.atLine(hunk)).toBe('line 42');
   });

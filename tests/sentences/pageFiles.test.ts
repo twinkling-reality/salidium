@@ -206,8 +206,14 @@ describe('files of which no commit has the last change', () => {
 });
 
 describe('a number in a test file', () => {
-  it('stands there with the line before and the present one', () => {
+  it('stands there with the line before it', () => {
     expect(said(session(edit('test')), 'numbers')).toEqual(['A number in a test file was changed']);
+  });
+
+  it('stands there with the line after that change, whatever a later command did', () => {
+    expect(said(session(edit('test'), script('test')), 'numbers', 'line')).toEqual([
+      ...['A number in a test file was changed', 'before', 'after'],
+    ]);
   });
 
   it('is left out when a command names that file too, or when it was taken back', () => {
