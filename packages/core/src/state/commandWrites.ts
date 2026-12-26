@@ -7,7 +7,7 @@ import {
   stepsOf,
   type UnreadWrite,
 } from '../shell/commandWrites.ts';
-import { type MakesAgain, makesOf, SNAPSHOT } from '../shell/makesAgain.ts';
+import { type MakesAgain, SNAPSHOT } from '../shell/makesAgain.ts';
 import { looksLikeFile } from '../shell/scriptWrites.ts';
 import {
   checkOutputs,
@@ -1015,25 +1015,13 @@ function stepsThatMake(
         (one.by !== 'staged' || isOnlyOne)
       );
     });
-  // What a step does that names no file is not known. A list has what is gone at the end.
+  // A list of the changed files has such a file, unless Git brought it.
   // The record before this one can have brought it.
   const list = changedBy(e) ?? (a.result?.kind === 'command' ? a.result.changed : undefined);
-  const listed = list?.files.map(({ path }) => withoutPrivate(path)) ?? [];
-  const removed = (a.writes?.files ?? []).flatMap(({ change, path }) =>
-    change === 'delete' && !listed.includes(withoutPrivate(path)) ? [path] : [],
-  );
-  // Of most steps it is known better what they can make.
-  const beside = (a.writes?.unread ?? [])
-    .filter(
-      ({ what, place }) => makesOf(what) === 'any' && !read.some((one) => one.place === place),
-    )
-    .map(({ place, needs }): MakesAgain => ({ by: 'beside', within: removed, place, needs }));
-  // A list of the changed files has such a file, unless Git brought it.
   const listsAll = list?.complete ?? tellsItsChanges(state, a, state.listsChanges === true);
   return [
     ...told.filter((one) => !isIdle(one)),
     ...tests.map(({ place = 0 }) => ({ by: 'tests' as const, place })),
-    ...(removed.length > 0 ? beside : []),
   ]
     .filter(({ by }) => !listsAll || !/^(?:any|build|tool|tests)$/.test(by))
     .sort((one, other) => one.place - other.place);

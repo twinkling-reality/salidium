@@ -5,7 +5,6 @@ import {
   BUILT,
   type GitSource,
   type Leaves,
-  MANAGES,
   type MakesAgain,
   makerOf,
   makesOf,
@@ -885,7 +884,7 @@ class Reading {
   #lost(
     what: string,
     guess = false,
-    by: MakesAgain['by'] | 'nothing' = MANAGES.test(what) ? 'nothing' : makesOf(what),
+    by: MakesAgain['by'] | 'nothing' = makesOf(what),
     within?: string[],
   ): void {
     if (by !== 'nothing') this.#makes({ by }, within);
