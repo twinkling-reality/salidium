@@ -175,7 +175,7 @@ describe('what Salidium says about commands whose truth is known', () => {
     expect(below, 'less often: write that down with LOWER=1').toEqual([]);
   });
 
-  it('says that a part is missing where Salidium does, and of what Claude Code cut also that it does not', () => {
+  it('says that a part is missing, and of what Claude Code cut also that it does not, as an older one', () => {
     const textOf = ({ command, output }: PrintedCase) => JSON.stringify([command, output]);
     const isCut = ({ output }: PrintedCase) =>
       saysCut(output) ||
@@ -191,8 +191,8 @@ describe('what Salidium says about commands whose truth is known', () => {
   });
 
   it('holds each record once, each with names that are its own', () => {
-    const texts = LIST.map(({ command, output, end, agent, early, cut }) =>
-      JSON.stringify([command, output, end, agent, early, cut]),
+    const texts = LIST.map(({ command, output, end, agent, early, cut, older }) =>
+      JSON.stringify([command, output, end, agent, early, cut, older]),
     );
     expect(texts.filter((text, index) => texts.indexOf(text) < index)).toEqual([]);
     // A name that is not in the command would never be found in a row, and one that stands there

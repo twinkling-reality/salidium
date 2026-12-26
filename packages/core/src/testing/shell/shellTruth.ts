@@ -28,8 +28,7 @@ const SAYS_NO =
 /**
  * The end of a command as Claude Code tells it. When such a program stands last, it tells a 1 like a
  * success, also when the 1 is that of a check before it. `answer` is the end that a field beside a
- * success gives away. No event of Salidium holds it yet, so no judge is told it here. Codex tells
- * every end.
+ * success gives away. Codex tells every end.
  */
 export function toldByClaude(command: string, exit: number): { exit: number; answer?: 0 | 1 } {
   const words = command.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, '""').replace(/\s#[^\n]*$/, '');
@@ -64,7 +63,7 @@ export const KEPT = {
     ),
   codex: (output: string) => bySalidium(output),
 };
-/** Whether the record says that a part is missing. So far it does that only of what Salidium left out. */
+/** Whether the text itself says in the words of Salidium that a part is missing. */
 export const saysCut = (output: string) => output.includes(' chars omitted by Salidium] ');
 const kept = (output: string, by: keyof typeof KEPT) => {
   const part = KEPT[by](output);
@@ -77,21 +76,24 @@ const keptByClaude = (output: string, exit: number) =>
 const RECORDS = {
   /** No code for a command that succeeds, and a sentence with the code for one that fails. */
   'claude code': (run: Run, command: string) => {
-    const { exit } = toldByClaude(command, run.exit);
-    return { exit, ...keptByClaude(run.output, exit) };
+    const end = toldByClaude(command, run.exit);
+    return { ...end, ...keptByClaude(run.output, end.exit) };
   },
   /** The same with the list of files that changed, which it adds to some commands. */
   'claude code with a list': (run: Run, command: string) => {
-    const { exit } = toldByClaude(command, run.exit);
-    const names = SOURCES.filter((name) => exit === 0 && run.before[name] !== run.after[name]);
-    return { exit, ...keptByClaude(run.output, exit), names };
+    const end = toldByClaude(command, run.exit);
+    const names = SOURCES.filter((name) => end.exit === 0 && run.before[name] !== run.after[name]);
+    return { ...end, ...keptByClaude(run.output, end.exit), names };
   },
-  /** An agent that Claude Code sent out. It is told less of a long output, and nothing else. */
+  /**
+   * Nothing but the text of the result, as older versions of Claude Code wrote it down for an agent
+   * that they sent out. An older Salidium kept no `answer` of any other record either.
+   */
   'claude code in a helper': (run: Run, command: string) => ({
     exit: toldByClaude(command, run.exit).exit,
     ...kept(run.output, 'a helper of claude code'),
   }),
-  /** The same once the record says so. What is stored by then never will, so both are asked. */
+  /** The same where Salidium says that the text is cut. An older one did not, so both are asked. */
   'claude code in a helper, said to be cut': (run: Run, command: string) => ({
     exit: toldByClaude(command, run.exit).exit,
     ...kept(run.output, 'a helper of claude code'),
@@ -105,6 +107,7 @@ type Form = keyof typeof RECORDS;
 /** Why the agent got a command back before its end. */
 export type Early = 'still running' | 'interrupted' | 'out of time';
 type Seen = ReturnType<(typeof RECORDS)[Form]> & {
+  answer?: 0 | 1;
   early?: Early;
   /** Only a part of the output is there. */
   cut?: true;
@@ -147,11 +150,13 @@ export function recorded(
   callId: string,
   input: { command: string; cwd?: string },
   form: Form,
-  { exit, output, names, early, cut }: Seen,
+  { exit, answer, output, names, early, cut }: Seen,
 ): StoredEvent[] {
   const call = b.toolCalled(callId, 'Bash', { kind: 'command', ...input });
-  if (exit && form.startsWith('claude'))
-    return [call, b.toolFailed(callId, 'Bash', `Exit code ${exit}\n${output}`, exit)];
+  if (exit && form.startsWith('claude')) {
+    const failure = b.toolFailed(callId, 'Bash', `Exit code ${exit}\n${output}`, exit);
+    return [call, { ...failure, ...(cut ? { truncated: true } : {}) } as StoredEvent];
+  }
   const told = form === 'codex' ? 'explicit' : 'inferred-success';
   const end = b.toolCompleted(
     callId,
@@ -161,7 +166,7 @@ export function recorded(
       exit:
         exit === undefined
           ? { observation: 'unknown' }
-          : { observation: told, ...(form === 'codex' ? { code: exit } : {}) },
+          : { observation: told, answer, ...(form === 'codex' ? { code: exit } : {}) },
       outputExcerpt: output,
       outputChars: output.length,
       truncated: Boolean(cut),
@@ -312,12 +317,16 @@ export function saidOf(
     output: string;
     early?: Early;
     cut?: true;
+    older?: true;
   },
   core: Core = CORE,
 ): Claims['checks'] {
-  const { agent, end, output, early, cut } = record;
-  const exit = end === undefined || agent === 'codex' ? end : toldByClaude(command, end).exit;
-  return ask(core, eventsOf(command, agent, { exit, output, names: [], early, cut }), command)
+  const { agent, end, output, early, cut, older } = record;
+  const told: Pick<Seen, 'exit' | 'answer'> =
+    end === undefined || agent === 'codex' ? { exit: end } : toldByClaude(command, end);
+  // Of one that was stopped at its limit nobody asked the end.
+  if (older || early) delete told.answer;
+  return ask(core, eventsOf(command, agent, { ...told, output, names: [], early, cut }), command)
     .checks;
 }
 

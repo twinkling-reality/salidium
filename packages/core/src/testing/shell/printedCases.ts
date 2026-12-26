@@ -32,11 +32,10 @@ export interface PrintedCase {
    */
   end?: number;
   early?: Early;
-  /**
-   * The record says that only a part of the output is there. A failed call has no field for it yet, so
-   * there nobody is told.
-   */
+  /** The record says that only a part of the output is there. */
   cut?: true;
+  /** As an older Salidium wrote it down, without the `answer` of `toldByClaude`. */
+  older?: true;
   agent: 'claude code' | 'codex';
   /**
    * How each check went, by words out of its name alone. One word holds for all the command. Two
@@ -338,8 +337,8 @@ const MANY_PACKAGES = 'ok  \tshop/p1\t0.3s\n'.repeat(2000);
 const LONG_PASS = npm('test', 'vitest run') + HEAD + MANY_LINES + SUM_PASS + TIMES;
 const LONG_FAIL = npm('test', 'vitest run') + HEAD + MANY_LINES + SUM_FAIL + TIMES;
 /**
- * A record with a part of the output. It says so where Salidium left the rest out. Where Claude Code
- * did it does not yet, and what is stored by then never will, so such a one stands here in both ways.
+ * A record with a part of the output. It says so. An older Salidium said it only where it left the
+ * rest out itself and not where Claude Code did, so such a one stands here in both ways.
  */
 const partly = (one: PrintedCase): PrintedCase[] => [
   ...(saysCut(one.output) ? [] : [one]),
@@ -2161,8 +2160,10 @@ export const RUN: Cases = {
       'npm run lint >/dev/null 2>&1 && git -C . diff --stat',
       'npm test >/dev/null 2>&1 && git diff --stat',
     ].flatMap((command) => [
-      ...each(command, [CHANGED, 'pass'], ['', 'unknown', 1]),
+      ...each(command, [CHANGED, 'pass'], ['', 'fail', 1]),
       of(command, '', 'fail', 1, 'codex'),
+      // Without the answer it can as well have found that nothing changed.
+      { ...unknown(command, '', 1), older: true as const },
     ]),
   ],
 };
