@@ -182,7 +182,7 @@ export class PageTruth {
         if (isInProject(path)) this.written.set(path, [...(this.written.get(path) ?? []), one]);
     });
     for (const event of events) {
-      if (event.kind === 'tool.completed' || event.kind === 'tool.failed')
+      if (event.kind === 'tool.completed' || (event.kind === 'tool.failed' && !event.maybeRefused))
         this.#begun.add(event.callId);
       if (event.kind !== 'tool.completed') continue;
       const { result, callId } = event;

@@ -192,7 +192,11 @@ export function record(session: Session): Recorded {
     const printed =
       part.end === 'hung' ? output(CHECKS[part.run].kind, 'pass', testsOf(at)).text : '';
     const unknown = { observation: 'unknown' } as const;
-    const failed = (errorExcerpt: string, cause: 'timeout' | 'interrupted' | 'rejected') =>
+    const failed = (
+      errorExcerpt: string,
+      cause: 'timeout' | 'interrupted' | 'rejected',
+      more: { maybeRefused?: true } = {},
+    ) =>
       b.raw({
         id: `failed:${call}`,
         kind: 'tool.failed',
@@ -202,6 +206,7 @@ export function record(session: Session): Recorded {
         cause,
         interrupted: cause === 'interrupted',
         ...(cause === 'timeout' ? { exit: { code: 143, observation: 'explicit' } } : {}),
+        ...more,
       });
     switch (part.end) {
       case 'timeout':
@@ -218,9 +223,10 @@ export function record(session: Session): Recorded {
         ];
       case 'stopped':
         if (isClaude) return [failed('[Request interrupted by user for tool use]', 'interrupted')];
-        return session.program === 'opencode'
-          ? [completed(call, '', unknown, { interrupted: true })]
-          : [];
+        if (session.program === 'opencode')
+          return [completed(call, '', unknown, { interrupted: true })];
+        // Codex has the same words for a command that was not permitted.
+        return [failed('aborted by user after 2.1s', 'interrupted', { maybeRefused: true })];
       case 'open':
         return wentOn(call, at);
       default:

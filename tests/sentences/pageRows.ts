@@ -111,7 +111,7 @@ type Note = readonly [says: string, when: (seen: Seen, said: Said, ran: Ran) => 
 /** A check without an end. Of one that the record only has as a call nobody knows that it began. */
 const began = (seen: Seen, ran: Ran, what: string | undefined, clock: string | undefined) =>
   falseBadUnless(
-    isOpen(seen, ran) && isAt(clock, ran.from),
+    isOpen(ran) && isAt(clock, ran.from),
     'says that a run has no end, and it has one',
   ) ?? knowsBegin(seen, ran.step, what);
 const knowsBegin = ({ truth }: Seen, step: number, what = '') =>
@@ -139,6 +139,17 @@ const goesOn = ({ truth: { session } }: Seen, says: boolean, ran?: Ran) => {
         : 'says that it goes on, and the agent does not work',
   );
 };
+/** Codex has the same words for a command that was not permitted. Only a hook tells that it began. */
+const mayBeRefused = ({ truth }: Seen, { step, end }: Pick<Ran, 'step' | 'end'>) =>
+  end === 'stopped' && truth.session.program === 'codex' && !truth.hasBegun(step);
+const wasStopped = (seen: Seen, ran: Pick<Ran, 'step' | 'end'>, isSure: boolean) =>
+  falseBadUnless(ran.end === 'stopped', 'nobody stopped it') ??
+  wrongUnless(
+    mayBeRefused(seen, ran) !== isSure,
+    isSure
+      ? 'does not say that it may not have been permitted'
+      : 'says that it may not have been permitted, and the record shows that it began',
+  );
 const cutOff = (ran: Ran, end: string) =>
   needlessUnless(ran.end === end, 'says that a run was cut off, and it was not');
 const unknown = ({ truth }: Seen, ran: Ran) =>
@@ -343,7 +354,11 @@ const WHY: readonly Note[] = [
   ],
   [
     'The command was interrupted before it finished.',
-    (_, __, ran) => falseBadUnless(ran.end === 'stopped', 'nobody stopped it'),
+    (seen, _, ran) => wasStopped(seen, ran, true),
+  ],
+  [
+    'The command was interrupted or not permitted. The record does not show which.',
+    (seen, _, ran) => wasStopped(seen, ran, false),
   ],
   [
     'Salidium could not determine the result of this run, @X @T.',
@@ -360,8 +375,7 @@ const LATER: readonly Note[] = [
         // One that began before and has no end can still have written.
         writersIn(seen).some(
           ({ step }) =>
-            step >= ran.step ||
-            seen.truth.runs.some((one) => one.step === step && isOpen(seen, one)),
+            step >= ran.step || seen.truth.runs.some((one) => one.step === step && isOpen(one)),
         ) ||
           seen.truth.steps
             .slice(ran.step)
@@ -375,11 +389,18 @@ const LATER: readonly Note[] = [
       ),
   ],
   [
-    'A later run has no result.',
-    (seen, _, { step }) => {
+    'A later <run|call of it> has no result.',
+    (seen, [what], { step }) => {
+      const { truth } = seen;
       // One line can stand for all checks of a command.
-      const runs = seen.truth.runs.filter((one) => one.step === step);
-      return falseBadUnless(hasLater(seen, runs, false), 'every later run has a result');
+      const runs = truth.runs.filter((one) => one.step === step);
+      const later = truth.runs.filter(
+        (one) =>
+          truth.resultsOf(one).includes(NOT_KNOWN) &&
+          mayBeRefused(seen, one) === (what !== 'run') &&
+          runs.some((ran) => isAnswer(one, ran)),
+      );
+      return falseBadUnless(later.length > 0, 'every later run has a result');
     },
   ],
 ];
@@ -774,8 +795,8 @@ export const ROWS: Rows = {
   brief: [['@X', (seen, [text = ''], run) => lineOf(seen, text, run)]],
   again: [
     [
-      'The same check ran <once more|@N more times, most recently> @T. @X',
-      (seen, [, n = '1', time, why = ''], run) => {
+      'The same check <ran|was called> <once more|@N more times, most recently> @T. @X',
+      (seen, [did, , n = '1', time, why = ''], run) => {
         const { truth, page } = seen;
         const its = listedIn(truth, [run]);
         const last = truth.runs.find(({ from, to }) => isAt(time, from) || isAt(time, to));
@@ -787,7 +808,7 @@ export const ROWS: Rows = {
         const least = later.filter(
           (one) =>
             one === last ||
-            (truth.resultsOf(one)[0] === NOT_KNOWN && !isOpen(seen, one) && !listed.includes(one)),
+            (truth.resultsOf(one)[0] === NOT_KNOWN && !isOpen(one) && !listed.includes(one)),
         ).length;
         const most = later.filter(
           (one) => one === last || truth.resultsOf(one).includes(NOT_KNOWN),
@@ -795,6 +816,10 @@ export const ROWS: Rows = {
         return [
           wrongUnless(later.includes(last), 'names a run of another check'),
           wrongUnless(number(n) >= least && number(n) <= most, 'counts other runs than there were'),
+          wrongUnless(
+            mayBeRefused(seen, last) === (did !== 'ran'),
+            'says that it ran again, or that it was only called, and the record shows the other',
+          ),
           ...notesIn(seen, why, { at: last.to }, WHY),
         ];
       },
@@ -1026,7 +1051,7 @@ export const ROWS: Rows = {
         const isIt = withList('wrote', list, since);
         /** A command without an end may still write. */
         const goesOn = (step: number) =>
-          seen.truth.runs.some((ran) => ran.step === step && isOpen(seen, ran));
+          seen.truth.runs.some((ran) => ran.step === step && isOpen(ran));
         const writers = writersIn(seen).map(({ step }) => step);
         const verdicts = stepsAfter(seen, isLater, isIt).flatMap((from) =>
           list.map((one) => {
@@ -1574,6 +1599,15 @@ export const ROWS: Rows = {
       },
     ],
     [
+      '<interrupted|interrupted or not permitted; the record does not show which>',
+      (seen, [how], { id, at }) => {
+        const ran = seen.truth.ran({ step: id, at });
+        return ran
+          ? wasStopped(seen, ran, how === 'interrupted')
+          : falseBadUnless(false, 'nobody stopped it');
+      },
+    ],
+    [
       'not applied',
       (seen, _, { id }) =>
         falseBadUnless(isInVain(playedAt(seen, id)?.step), 'the change was applied'),
@@ -1583,7 +1617,7 @@ export const ROWS: Rows = {
       (seen, [how, paused], { id, at }) => {
         const { step } = playedAt(seen, id) ?? {};
         const ran = seen.truth.ran({ step: id, at });
-        const hasNoEnd = id === 'waits' || step?.do === 'serve' || (!!ran && isOpen(seen, ran));
+        const hasNoEnd = id === 'waits' || step?.do === 'serve' || (!!ran && isOpen(ran));
         if (!hasNoEnd) return falseBadUnless(false, 'the step has ended');
         if (paused) return isPaused(seen, paused);
         if (seen.truth.paused) return wrongUnless(false, 'does not say that recording was paused');
@@ -1704,7 +1738,7 @@ export const ROWS: Rows = {
           return [
             ...lineOf(seen, why ?? text, run),
             ...standing(seen, run, {
-              saysLater: text.includes('A later run has no result.'),
+              saysLater: /A later (?:run|call of it) has no result\./.test(text),
               isNamed: ran ? namedInRow(seen, ran) : () => false,
             }),
             // Without a result nobody takes the files for checked.

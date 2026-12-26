@@ -148,9 +148,6 @@ export const KNOWN = {
     'counts a commit of another project': session(edit('lib'), commit('other')),
     'leaves out a commit': refused(edit('pay'), together(commit(), push())),
     'says pushed, and the server has no such commit': refused(push('piped')),
-    'names another branch': inCodex(goTo('later')),
-    'names a branch, and none is checked out': inCodex(goTo('before')),
-    'names one branch as if all was done on it': inCodex(goTo('next'), run('types'), goTo('main')),
     // Each commit keeps its branch then, and the page can say that it is another one.
     'names a commit beside a branch that does not have it': session(
       ...[edit('pay'), commit(), goTo('next')],

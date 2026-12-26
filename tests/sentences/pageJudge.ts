@@ -266,13 +266,12 @@ export function allStand(
 }
 
 /** No end of it is recorded. */
-export const isOpen = ({ truth }: Seen, { end }: Ran) =>
-  end === 'open' || (end === 'stopped' && truth.session.program === 'codex');
+export const isOpen = ({ end }: Ran) => end === 'open';
 /** Every check without an end is named in one of these lines, by the time at which it began. */
 export const areOpenTold = (seen: Seen, lines: ReadonlyArray<string | undefined>): Verdict =>
   falseGoodUnless(
     seen.truth.runs
-      .filter((ran) => isOpen(seen, ran))
+      .filter((ran) => isOpen(ran))
       .every(({ from }) => lines.some((line) => line?.includes(clockOf(from)))),
     'says nothing of a check that has no end',
   );
@@ -309,7 +308,7 @@ export function standing(
    */
   const isLeftOut = (one: Ran) =>
     truth.shows(one) === 'nothing'
-      ? isAnswer(one, ran) && !isOpen(seen, one)
+      ? isAnswer(one, ran) && !isOpen(one)
       : isSame(one, ran) &&
         one.place > ran.place &&
         !truth.mayStandApart(one) &&
