@@ -409,7 +409,7 @@ const lastRun = ({ late = '', lateAgain, lateWhere, lateRuns }: Late) =>
 
 /** What limits a result, in the order in which it is read. */
 const limitsOf = (run: ShortRun): Limits => {
-  const { broke, part, conflict, sum, where, again, end, counts, why } = run;
+  const { broke, part, conflict, sum, where, again, end, counts, why, byPerson } = run;
   const summed = `${sum && sum > 1 ? sum : 'several'} runs`;
   const over =
     why === 'timeout'
@@ -438,6 +438,11 @@ const limitsOf = (run: ShortRun): Limits => {
             as: 'note',
           }
         : undefined,
+    byPerson: byPerson && {
+      page: 'You ran this, not the agent.',
+      line: 'run by you',
+      as: 'note',
+    },
     where: where && {
       page:
         where.name || where.several
@@ -604,7 +609,8 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     );
   };
   const noted = (name: keyof Limits) => (run: ShortRun) => maybe(limitsOf(run)[name]?.page);
-  const [partly, sum, joined, part, broke, conflict, place] = [
+  const [byPerson, partly, sum, joined, part, broke, conflict, place] = [
+    noted('byPerson'),
     noted('partly'),
     noted('sum'),
     noted('runs'),
@@ -801,7 +807,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     why: whyHere,
     /** All that a run needs beside its numbers, in this order. */
     notes: (page: SessionPage, run: Run): Sentence[] =>
-      [among, sum, joined, partly, part, broke, conflict, place]
+      [byPerson, among, sum, joined, partly, part, broke, conflict, place]
         .map((note) => note(run))
         .concat(whyHere(page, run))
         .filter((one) => one !== undefined),
@@ -1260,8 +1266,9 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
         ? s('The agent’s last message is shown at the top of the page.')
         : undefined,
     /** What a step shows while it is closed. */
-    seen({ runs, files, commit, exit }: WayStep): Mark[] {
+    seen({ runs, files, commit, exit, byPerson: isYours }: WayStep): Mark[] {
       return [
+        ...(isYours ? [{ text: s('run by you') }] : []),
         ...runs.filter((run) => run.counts || run.end !== 'unknown').flatMap(results),
         ...(files ? [{ text: s(many(files, 'file')) }] : []),
         ...(commit ? [{ text: s(`commit${commit.sha ? ` ${commit.sha}` : ''}`) }] : []),

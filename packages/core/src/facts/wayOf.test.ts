@@ -218,6 +218,71 @@ describe('how a step ended', () => {
   });
 });
 
+describe('a command that the person ran', () => {
+  const say = wordsIn('UTC');
+  const byPerson = (event: StoredEvent) => ({ ...event, byPerson: true }) as StoredEvent;
+  const typed = (b: EventBuilder) =>
+    b.command('c1', 'npx vitest run', FAILED, { observation: 'unknown' }).map(byPerson);
+
+  it('is a step and a run of theirs, and nobody knows its exit code', () => {
+    const { state, events, page, row } = sessionFrom((b) => [
+      b.turnStarted('!npx vitest run'),
+      ...typed(b),
+      b.turnEnded('Two tests fail.'),
+    ]);
+    const [step] = stepsIn(wayOf(state, events, 'p1')?.entries);
+    expect(step).toMatchObject({ how: 'unknown', runs: [{ end: 'failed' }] });
+    expect(step && say.seen(step).map(({ text }) => text)).toEqual([
+      'run by you',
+      '9\u00a0passed',
+      '2\u00a0failed',
+    ]);
+    const [run] = page.facts.runs;
+    expect(run && say.notes(page, run)).toEqual(['You ran this, not the agent.']);
+    expect(say.fact(row, page.last ?? '')).toBe('9\u00a0passed, 2\u00a0failed (run by you)');
+  });
+
+  it('leaves the request before it as it was, when the agent was not asked about it', () => {
+    const { page } = sessionFrom((b) => [
+      b.turnStarted('Fix the tests'),
+      b.turnEnded('They are fixed.'),
+      ...typed(b),
+    ]);
+    expect(page.state).toBe('answered');
+    expect(page.turns).toMatchObject([{ answer: { text: 'They are fixed.' }, did: { steps: 1 } }]);
+    expect(page.turns[0]).not.toHaveProperty('end');
+  });
+
+  it('is no request without words when it was the first thing in a session', () => {
+    const { state, events, page } = sessionFrom((b) => [
+      ...typed(b),
+      b.turnStarted('Why do they fail?'),
+      b.turnEnded('Because of the date.'),
+    ]);
+    expect(page.turns).toMatchObject([{ n: 1, asked: { text: 'Why do they fail?' } }]);
+    expect(page.turns[0]?.did).toMatchObject({ steps: 1, runs: [{ end: 'failed' }] });
+    expect(stepsIn(wayOf(state, events, 'p1')?.entries)).toMatchObject([{ id: 'c1' }]);
+  });
+
+  it('is nothing that the agent did while its own command runs, or its script', () => {
+    const works: Tell = (b) => [
+      b.turnStarted('Start it'),
+      b.toolCalled('own', 'Bash', { kind: 'command', command: 'npm start' }),
+      ...['c1', 'c2'].flatMap((id) => b.command(id, 'ls', 'x').map(byPerson)),
+    ];
+    const { page } = sessionFrom(works, {}, Date.parse('2026-08-16T10:31:00.000Z'));
+    expect(page.now).toMatchObject({ command: 'npm start' });
+    const script = sessionFrom((b) => [
+      b.turnStarted('Look'),
+      b.toolCalled('call-1', 'exec', { kind: 'other', summary: 'code cell' }),
+      ...typed(b),
+      b.toolCompleted('call-1', 'exec', { kind: 'generic', excerpt: 'done' }),
+    ]);
+    const { entries } = wayOf(script.state, script.events, 'p1') ?? {};
+    expect(stepsIn(entries).map(({ id }) => id)).toEqual(['call-1', 'c1']);
+  });
+});
+
 describe('what a step printed', () => {
   const printing = (output: string, command = 'ls') =>
     sessionFrom((b) => [b.turnStarted('x'), b.command('c1', command, output, { exitCode: 0 })]);

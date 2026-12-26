@@ -120,6 +120,8 @@ export interface ShortRun {
   half?: true;
   /** The check of a tool. `command` is its name and no command line. */
   tool?: true;
+  /** The person ran it, and not the agent. Of the run at a step the step says it. */
+  byPerson?: true;
 }
 
 export interface Run extends ShortRun {
@@ -573,6 +575,8 @@ export interface WayStep {
   /** With 'open': as in `ShortRun`. */
   paused?: string;
   exit?: number;
+  /** As in `ShortRun`. */
+  byPerson?: true;
   /** Also a run without a result, so that its exit code never stands there alone. */
   runs: ShortRun[];
   files: number;

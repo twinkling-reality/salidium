@@ -48,10 +48,18 @@ export function awaitsProgram({ turns, running }: Pick<RunState, 'turns' | 'runn
   return !last || (last.endedAt !== undefined && !last.endInferred);
 }
 
+/** What ran before the first turn. */
+const earlyOf = ({ activities, activityOrder }: Pick<RunState, 'activityOrder' | 'activities'>) =>
+  activityOrder.flatMap((id) => {
+    const call = activities[id];
+    return call && call.turnId === undefined ? [call] : [];
+  });
+
 /**
  * A request of the person. A turn that they did not begin is none: the program of the agent told it
  * something, as a rule that a command in the background has ended. It belongs to the request before.
  * One without turns stands for what was recorded before the first of them: its beginning is missing.
+ * A command that the person ran before the first needs none.
  */
 export interface Request {
   id: string;
@@ -75,17 +83,13 @@ const beganInPause = ({ startedAt }: Turn, { pauses = [], perhapsPaused = [] }: 
   [...pauses, ...perhapsPaused].some(({ from, to }) => from <= startedAt && startedAt <= to);
 
 export function requestsOf(
-  {
-    provider,
-    turns,
-    activityOrder,
-    activities,
-  }: Pick<RunState, 'provider' | 'turns' | 'activityOrder' | 'activities'>,
+  state: Pick<RunState, 'provider' | 'turns' | 'activityOrder' | 'activities'>,
   told: Told & Paused,
 ): Request[] {
+  const { provider, turns } = state;
   const out: Request[] = [];
   const asked = turns.filter((turn) => !isForProgram(turn));
-  if (!turns.length || activityOrder.some((id) => activities[id]?.turnId === undefined))
+  if (!turns.length || earlyOf(state).some((call) => !call.byPerson))
     out.push({ id: 'start', n: 1, turns: [] });
   // Where nothing else was asked, such a command is all that there is to show.
   const shown = asked.length ? asked : turns;
@@ -126,10 +130,9 @@ export function stepsOf({ activities, subagents }: RunState, ids: readonly strin
   });
 }
 
-export function callsOf(state: RunState, { turns }: Request): Activity[] {
-  const { activities, activityOrder } = state;
-  const early = () => activityOrder.filter((id) => activities[id]?.turnId === undefined);
-  return stepsOf(state, turns.length ? turns.flatMap((turn) => turn.activityIds) : early());
+export function callsOf(state: RunState, { n, turns }: Request): Activity[] {
+  const early = n === 1 ? earlyOf(state).map(({ callId }) => callId) : [];
+  return stepsOf(state, [...early, ...turns.flatMap((turn) => turn.activityIds)]);
 }
 
 /**
@@ -227,7 +230,8 @@ function brokenOff(
   const steps = turns.flatMap(({ activityIds }) =>
     activityIds.flatMap((id) => {
       const call = activities[id];
-      return call && !call.agentId && call.startedAt > account.at ? [call.startedAt] : [];
+      const isAgents = call && !call.agentId && !call.byPerson;
+      return isAgents && call.startedAt > account.at ? [call.startedAt] : [];
     }),
   );
   const latest = steps.reduce((a, b) => (a > b ? a : b), words?.at ?? '');

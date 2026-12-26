@@ -81,7 +81,8 @@ const HOW: Record<Activity['status'], WayStep['how']> = {
 
 function howOf(call: Activity): WayStep['how'] {
   if (isRefused(call)) return 'refused';
-  const { status, input } = call;
+  const { status, input, exit } = call;
+  if (call.byPerson && exit?.observation === 'unknown') return 'unknown';
   const isEdit = input.kind === 'fileEdit' || input.kind === 'fileWrite';
   return status === 'failed' && isEdit ? 'not-applied' : HOW[status];
 }
@@ -157,7 +158,11 @@ function stepOf(call: Activity, seen: Seen, longest?: number): WayStep {
         }
       : {}),
     ...(exit?.code ? { exit: exit.code } : {}),
-    runs: (runs.get(callId) ?? []).map((run) => shortRun(state, run, told)),
+    ...(call.byPerson ? { byPerson: true } : {}),
+    runs: (runs.get(callId) ?? []).map((run) => {
+      const { byPerson: _, ...one } = shortRun(state, run, told);
+      return one;
+    }),
     files: filesOf(call),
     ...(commit ? { commit: commit.sha ? { sha: commit.sha.slice(0, 7) } : {} } : {}),
     ...printedBy(call, seen, longest),

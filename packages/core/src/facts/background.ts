@@ -122,7 +122,8 @@ export function wasLeft(state: RunState, callId: string, told: Told): { left?: t
 function waitedFor(state: RunState, { spoke }: Told, without: readonly Activity[]): Activity[] {
   if (!without.length) return [];
   const { activities, subagents, turns } = state;
-  const calls = Object.values(activities);
+  // What the person ran meanwhile says nothing about the agent.
+  const calls = Object.values(activities).filter(({ byPerson }) => !byPerson);
   const [lastCall, lastEnd] = [new Map<string, number>(), new Map<string, number>()];
   const later = (of: Map<string, number>, { agentId = '' }: Activity, seq: number) =>
     of.set(agentId, Math.max(seq, of.get(agentId) ?? -1));

@@ -102,6 +102,7 @@ export function scriptsWithSteps(calls: readonly Activity[]): ReadonlySet<string
     (a, b) => byTime(a.startedAt, b.startedAt) || Number(isScript(b)) - Number(isScript(a)),
   );
   for (const call of inOrder) {
+    if (call.byPerson) continue;
     const around = open.get(call.agentId);
     if (isScript(call)) open.set(call.agentId, call);
     else if (around && call.startedAt <= (around.endedAt ?? call.startedAt)) out.add(around.callId);
@@ -445,6 +446,7 @@ export function shortRun(
     ...(why === 'open' ? lostSight(is.startedAt ?? is.at, told) : {}),
     ...(why === 'open' ? wasLeft(state, is.callId, told) : {}),
     ...(is.method === 'design' ? { tool: true } : {}),
+    ...(state.activities[is.callId]?.byPerson ? { byPerson: true } : {}),
   };
 }
 
