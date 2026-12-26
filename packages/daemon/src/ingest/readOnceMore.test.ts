@@ -236,6 +236,63 @@ describe('a session of the newest Codex that version 0.9.0 read without its word
     expect(asked()).toEqual(ASKED);
   });
 
+  it('holds up no new session when it was broken off and nothing can be written after that', async () => {
+    write('paginated');
+    await readByOlder();
+    open();
+    // Salidium ends before the job is done.
+    store.finishReingestJob = () => tailer.stop();
+    await tailer.start(home, 30);
+    expect(store.pendingReingestJobs()).toHaveLength(1);
+    close();
+
+    write('paginated', LATER);
+    open();
+    store.startReingestJob = () => {
+      throw new Error('database or disk is full');
+    };
+    await expect(tailer.start(home, 30)).resolves.toBeUndefined();
+    expect(asked(LATER)).toEqual(ASKED);
+  });
+
+  it('is looked for once when a pause ends while that goes on', async () => {
+    write('paginated');
+    write('paginated', LATER);
+    await readByOlder();
+    open();
+    // The end of the pause looks through the folders first, and that can be over at once.
+    const scans = tailer as unknown as { scanRoots(): Promise<void> };
+    vi.spyOn(scans, 'scanRoots').mockResolvedValue();
+    const nextReadByOlder = store.nextReadByOlder.bind(store);
+    const looks: string[] = [];
+    store.nextReadByOlder = (provider, after) => {
+      if (looks.push(after) === 1) {
+        tailer.pause();
+        tailer.resume();
+      }
+      return nextReadByOlder(provider, after);
+    };
+    await tailer.start(home, 30);
+    expect(looks).toEqual(['', fileOf(THREAD), fileOf(LATER)]);
+    expect(read).toEqual([fileOf(THREAD), fileOf(LATER)]);
+  });
+
+  it.each(['stop', 'pause'] as const)('is not looked for any more after a %s', async (ends) => {
+    write('legacy');
+    write('legacy', LATER);
+    await readByOlder();
+    open();
+    const nextReadByOlder = store.nextReadByOlder.bind(store);
+    const looks: string[] = [];
+    store.nextReadByOlder = (provider, after) => {
+      looks.push(after);
+      tailer[ends]();
+      return nextReadByOlder(provider, after);
+    };
+    await tailer.start(home, 30);
+    expect(looks).toEqual(['']);
+  });
+
   it('leaves a turn for other work also between files that need no second reading', async () => {
     write('legacy');
     write('legacy', LATER);

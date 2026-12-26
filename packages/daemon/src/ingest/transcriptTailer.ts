@@ -182,7 +182,7 @@ export class TranscriptTailer {
   }
 
   private async startBackfill(historyDays: number): Promise<void> {
-    await this.processReingestJobs();
+    await this.readOnceMore(() => this.processReingestJobs());
     if (!this.stopped && !this.paused) await this.scanRoots(historyDays, true);
     // Mostly sessions that are over, so whatever is new comes first.
     await this.readHalfRead();
@@ -191,13 +191,18 @@ export class TranscriptTailer {
   private async readHalfRead(): Promise<void> {
     if (this.isReadingHalfRead) return;
     this.isReadingHalfRead = true;
-    try {
+    await this.readOnceMore(async () => {
       if (await this.queueHalfRead()) await this.processReingestJobs();
+    });
+    this.isReadingHalfRead = false;
+  }
+
+  /** What cannot be written, on a full disk as a rule, holds up nothing new. The next start tries again. */
+  private async readOnceMore(read: () => Promise<void>): Promise<void> {
+    try {
+      await read();
     } catch (err) {
-      // A full disk, as a rule. All that is new was read before, and the next start tries again.
       this.log.warn('stored sessions could not be read once more', { err: String(err) });
-    } finally {
-      this.isReadingHalfRead = false;
     }
   }
 
@@ -587,8 +592,6 @@ export class TranscriptTailer {
         complete ? 'completed' : 'failed',
         complete ? undefined : 'read or persistence failed; retry on next daemon start',
       );
-      // After an update these can be hundreds of small files, and the page waits for its answers.
-      await yieldToLoop();
     }
   }
 
