@@ -294,6 +294,38 @@ describe('reducer: waiting, interruption, failures', () => {
     expect(state.status).toBe('idle');
   });
 
+  it('stops with a script of Codex what that had begun, and nothing else', () => {
+    const b = new EventBuilder();
+    const command = (text: string) => ({ kind: 'command' as const, command: text });
+    const other = { kind: 'other' as const, summary: 'code cell' };
+    const stop = (id: string) => ({ ...b.toolFailed(id, 'exec', 'Stopped', undefined, true) });
+    const { state } = run([
+      b.sessionStarted(),
+      b.turnStarted('Test it'),
+      b.toolCalled('before', 'Bash', command('npm run dev')),
+      b.toolCalled('script', 'exec', other),
+      b.toolCalled('in-it', 'Bash', command('npm test')),
+      { ...b.toolCalled('of-helper', 'Bash', command('ls')), agentId: 'h1' } as StoredEvent,
+      { ...stop('script'), maybeRefused: true } as StoredEvent,
+    ]);
+    const stopped = { failureCause: 'interrupted', maybeRefused: true };
+    expect(state.activities).toMatchObject({ script: stopped, 'in-it': stopped });
+    expect(state.running).toEqual(['before', 'of-helper']);
+  });
+
+  it('keeps of the better record of a stopped call that it was perhaps refused', () => {
+    const b = new EventBuilder();
+    const failed = () => b.toolFailed('c1', 'WebFetch', '', undefined, true);
+    const { state } = run([
+      b.sessionStarted(),
+      b.turnStarted('Look it up'),
+      b.toolCalled('c1', 'WebFetch', { kind: 'other' }),
+      { ...failed(), source: { provider: 'claude-code', channel: 'hook' } } as StoredEvent,
+      { ...failed(), id: 'of the record', maybeRefused: true } as StoredEvent,
+    ]);
+    expect(state.activities.c1).toMatchObject({ failureCause: 'interrupted', maybeRefused: true });
+  });
+
   it('leaves a request ended when the person runs a command after it', () => {
     const after = (byPerson: true | undefined, outcome: 'interrupted' | 'completed') => {
       const b = new EventBuilder();
@@ -772,7 +804,7 @@ describe('reducer: the work of a helper', () => {
   /** Each event gets the next number, in the order in which it is read. */
   const read = (events: StoredEvent[], state = codexState()) =>
     run(
-      events.map((event, n) => ({ ...event, seq: state.lastSeq + 1 + n })),
+      events.map((event, n) => ({ ...event, seq: state.latestSeq + 1 + n })),
       state,
     ).state;
   const work = ({ turns }: RunState) =>

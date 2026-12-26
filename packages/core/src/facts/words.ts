@@ -463,7 +463,10 @@ const limitsOf = (run: ShortRun): Limits => {
         : undefined,
     conflict: conflict && { page: contrary, line: contrary, as: 'after' },
     // The page says when, and why that run has none.
-    again: again && { line: 'A later run has no result.', as: 'after' },
+    again: again && {
+      line: `A later ${again.why === 'maybe-refused' ? 'call of it' : 'run'} has no result.`,
+      as: 'after',
+    },
   };
 };
 
@@ -551,6 +554,8 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
         return 'The command exceeded its time limit.';
       case 'broken':
         return 'The command was interrupted before it finished.';
+      case 'maybe-refused':
+        return 'The command was interrupted or not permitted. The record does not show which.';
       default:
         return 'Salidium could not determine the result.';
     }
@@ -828,7 +833,11 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       if (!again) return undefined;
       const times =
         again.times === 1 ? 'once more' : `${num(again.times)} more times, most recently`;
-      return s(`The same check ran ${times} ${at(again.at, shown)}. ${why(again, false, shown)}`);
+      // Of one that was perhaps refused nobody can say that it ran.
+      const ran = again.why === 'maybe-refused' ? 'was called' : 'ran';
+      return s(
+        `The same check ${ran} ${times} ${at(again.at, shown)}. ${why(again, false, shown)}`,
+      );
     },
     /** Where the reason of a failed test was printed, when that was another step. */
     reason: (run: Run, test: { reason?: string; at?: string }, shown?: Shown) =>
@@ -1292,6 +1301,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
           failed: exit && !runs.length ? undefined : 'failed',
           interrupted: 'interrupted',
           refused: 'not permitted',
+          'maybe-refused': 'interrupted or not permitted; the record does not show which',
           'not-applied': 'not applied',
           open: paused
             ? `result not known, ${pausedAt(paused, shown)}`

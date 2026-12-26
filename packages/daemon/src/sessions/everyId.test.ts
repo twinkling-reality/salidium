@@ -117,6 +117,7 @@ adapters/codex/src/rolloutParser.ts
   turn:<turnId>:end                                              | only     | words
   tool:<callId>:call                                             | call     | call
   tool:<callId>:call:item                                        | call     | call
+  tool:<callId>:call:stopped                                     | call     | call
   tool:<callId>:result                                           | call     | call
   tool:<callId>:failed                                           | call     | call
   tool:<callId>:result:final                                     | call     | call

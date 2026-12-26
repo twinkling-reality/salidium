@@ -42,7 +42,8 @@ export type Less<List extends string> = Partial<Record<List, number>>;
 /**
  * Why no result is known. 'absent': the check itself did not start. 'missing': another program of
  * its command was not found. 'withheld': its output was not kept, because the command read a
- * sensitive file. A reader takes a value that it does not know for 'unread'.
+ * sensitive file. 'maybe-refused': its command was interrupted or never allowed to begin, and the
+ * record does not show which. A reader takes a value that it does not know for 'unread'.
  */
 export type Why =
   | 'unread'
@@ -51,6 +52,7 @@ export type Why =
   | 'missing'
   | 'timeout'
   | 'broken'
+  | 'maybe-refused'
   | 'open'
   | 'withheld';
 
@@ -571,7 +573,16 @@ export interface WayStep {
   name?: string;
   command?: string;
   path?: string;
-  how: 'done' | 'failed' | 'interrupted' | 'refused' | 'not-applied' | 'open' | 'unknown';
+  /** 'maybe-refused': as in `Why`. */
+  how:
+    | 'done'
+    | 'failed'
+    | 'interrupted'
+    | 'refused'
+    | 'maybe-refused'
+    | 'not-applied'
+    | 'open'
+    | 'unknown';
   /** With 'open': only its call is recorded and nobody knows that it began. It may wait for a yes. */
   called?: true;
   /** With 'open': as in `ShortRun`. */

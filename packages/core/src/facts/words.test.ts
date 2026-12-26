@@ -1151,6 +1151,15 @@ describe('a run', () => {
     );
   });
 
+  it('does not say of a further try that it ran when it was perhaps refused', () => {
+    const again = { times: 1, at: '2026-12-24T09:50:00.000Z', why: 'maybe-refused' as const };
+    expect(say.again({ ...run, again }, shown(passed))).toMatch(
+      /^The same check was called once more at 09:50\. /,
+    );
+    const [line] = say.brief({ ...run, again }, false).slice(-1);
+    expect(line?.text).toMatch(/\. A later call of it has no result\.$/);
+  });
+
   it('says of an output that only its end stands there', () => {
     const labels = (more: boolean) => {
       const printed = { text: 'FAIL', more, tail: true as const };

@@ -881,6 +881,12 @@ function upgradeLateToolCall(
   if (a.status === 'running') a.inputMark ??= e.inputMark;
   if (e.source.channel === 'hook') a.beganAt ??= e.ts;
   if (a.input.kind !== 'other' && candidateFidelity <= (a.callFidelity ?? -1)) return;
+  // The command in a script that the person stopped. Where a hook told of it, it is a step already.
+  const command = e.input.kind === 'command' ? e.input.command : undefined;
+  if (
+    openStepsOf(state, a).some(({ input: it }) => it.kind === 'command' && it.command === command)
+  )
+    return;
   const previousInputKind = a.input.kind;
   const previousTurn = a.turnId ? state.turns.find((t) => t.id === a.turnId) : undefined;
   const turn = turnFor(state, e);
@@ -1095,6 +1101,9 @@ function upgradeCompletedActivity(
     a.exit = e.result.exit;
     a.isError = e.isError;
     a.status = e.isError ? 'failed' : 'completed';
+    // It was stopped, and its process went on to this end.
+    a.failureCause = undefined;
+    a.maybeRefused = undefined;
     a.endedAt = e.ts;
     a.seqCompleted = e.seq;
     a.durationMs = e.durationMs ?? msBetween(a.startedAt, e.ts);
@@ -1200,12 +1209,28 @@ function upgradeCompletedActivity(
 
 function onToolFailed(state: RunState, e: StoredEventOf<'tool.failed'>, log: ChangeLog) {
   onToolFailedInner(state, e, log);
+  const script = e.cause === 'interrupted' && ownEntry(state.activities, e.callId);
+  for (const { callId } of script ? openStepsOf(state, script) : [])
+    onToolFailedInner(state, { ...e, callId }, log);
   const a = ownEntry(state.activities, e.callId);
   if (a) {
     a.errorExcerpt = a.errorExcerpt === undefined ? undefined : clip(a.errorExcerpt, 400);
     if (a.result?.kind === 'command')
       a.result = { ...a.result, outputExcerpt: clip(a.result.outputExcerpt, 240) };
   }
+}
+
+/**
+ * What a script of Codex had begun when the person stopped it. Its record tells the end of the script
+ * alone, and only hooks tell of the calls in it.
+ */
+function openStepsOf(state: RunState, script: Activity): Activity[] {
+  if (script.toolName !== 'exec' || script.input.kind !== 'other') return [];
+  const isIn = ({ agentId, startedAt }: Activity) =>
+    agentId === script.agentId && startedAt >= script.startedAt;
+  return Object.values(state.activities).filter(
+    (one) => one !== script && isIn(one) && one.seqCompleted === undefined,
+  );
 }
 
 function onToolFailedInner(state: RunState, e: StoredEventOf<'tool.failed'>, log: ChangeLog) {
@@ -1247,11 +1272,14 @@ function onToolFailedInner(state: RunState, e: StoredEventOf<'tool.failed'>, log
     else upgradeFailedActivity(state, a, e, log);
     return;
   }
+  const { inputMark } = a;
   completeActivity(state, e.callId, e);
   a.status = 'failed';
   a.isError = true;
   a.errorExcerpt = e.errorExcerpt;
   a.failureCause = e.cause;
+  // By this mark a request for a permission is found, and that decides whether the call began.
+  if (e.maybeRefused) Object.assign(a, { maybeRefused: true, inputMark });
   a.resultFidelity = failureFidelity(e);
   a.resultDurationExplicit = e.durationMs !== undefined;
   a.durationMs = e.durationMs ?? msBetween(a.startedAt, e.ts);
@@ -1299,6 +1327,7 @@ function upgradeFailedActivity(
   a.isError = true;
   a.errorExcerpt = e.errorExcerpt;
   a.failureCause = e.cause;
+  a.maybeRefused = e.maybeRefused;
   a.exit = e.exit;
   a.result = undefined;
   a.durationMs = e.durationMs ?? msBetween(a.startedAt, e.ts);

@@ -30,7 +30,7 @@ import {
   makeEventId,
   type ToolInput,
 } from '@salidium/protocol';
-import { commandsOfCell } from './madeCommands.ts';
+import { commandsOfCell, madeCommands } from './madeCommands.ts';
 import {
   answersTo,
   cellTitle,
@@ -101,6 +101,36 @@ interface PendingCommand {
   chunks: string[];
   /** See `RememberedCall`. */
   fetches?: boolean;
+}
+
+/** A code cell whose result has not arrived. */
+interface OpenCell {
+  /** When it was called. */
+  at: string;
+  script: string;
+  /** The commands its script names, and the exit codes that Codex recorded for each. */
+  commands: string[];
+  exits: Map<string, number[]>;
+}
+
+/** A call that the person stopped. Codex lets its process go on, and tells its end in an item. */
+interface StoppedCall {
+  callId: string;
+  /** Of a script: the command it had begun, whose process has an id of its own, and when it ran. */
+  inScript?: { command: string; from: string; until: string };
+}
+
+/**
+ * The first command of a script that has no end yet. It was called for sure, and any later one only
+ * perhaps. Nothing where a patch or a command that nobody can tell stands before it.
+ */
+function firstOpen({ script, exits }: OpenCell): string | undefined {
+  const ended = [...exits].flatMap(([command, codes]) => codes.map(() => command));
+  return madeCommands(script).find((command = '') => {
+    const at = ended.indexOf(command);
+    if (at >= 0) ended.splice(at, 1);
+    return at < 0;
+  });
 }
 
 /** Envelope builder for one record: id in, everything but `kind` out. */
@@ -251,16 +281,11 @@ export class CodexRolloutParser implements RecordParser {
   private readonly agentThreadByPath = new Map<string, string>();
   /** The short ids that are given already. */
   private readonly shortIds = new Set<string>();
-  /**
-   * Code cells whose result has not arrived, with the commands their script names and the exit
-   * codes Codex recorded for each (see `commandExecution`).
-   */
-  private readonly openCells = new Map<
-    string,
-    { commands: string[]; exits: Map<string, number[]> }
-  >();
+  private readonly openCells = new Map<string, OpenCell>();
   /** Commands of old code cells whose output can hold what stands in a sensitive file. */
   private readonly withheldCells = new Map<string, string>();
+  /** Those of which no end is told yet. */
+  private stoppedCalls: StoppedCall[] = [];
   /** Exit codes Codex recorded for function-tool commands, by call id. */
   private readonly callExits = new Map<string, number[]>();
   /**
@@ -755,7 +780,7 @@ export class CodexRolloutParser implements RecordParser {
             turnId: this.currentTurnId,
             ...judged,
           });
-          if (cmds.length) this.openCells.set(callId, { commands: cmds, exits: new Map() });
+          if (cmds.length) this.openCell(callId, input, cmds, base);
           const title =
             first === undefined
               ? 'Code cell'
@@ -861,23 +886,45 @@ export class CodexRolloutParser implements RecordParser {
   }
 
   /**
-   * A call that the person stopped. Where it only waited, that says nothing of the process, which can
-   * go on. A script that had let go has no other end than this.
+   * A call that the person stopped, or did not permit: the words are the same. Where it only waited,
+   * that says nothing of the process, which can go on. A script that had let go has no other end than
+   * this. Its first command without an end was called for sure, and nothing else tells of it.
    */
   private stopped(
     ended: string,
-    { toolName, input, polls, asks }: RememberedCall,
+    { toolName, input, polls, asks, asked }: RememberedCall,
     said: string,
     base: BaseFn,
   ): CanonicalEvent[] {
     const key = polls && runningHandleKey(polls);
     const script = key ? this.scripts.get(key) : undefined;
-    if (key) this.scripts.delete(key);
     const waits = polls || toolName === 'wait' || toolName === 'write_stdin';
     if (!script && (waits || asks || input.kind === 'plan')) return [];
     const callId = script?.callId ?? ended;
+    const cell = this.openCells.get(callId);
+    const command = cell && firstOpen(cell);
     this.openCells.delete(callId);
+    if (command)
+      this.stoppedCalls.push({
+        callId,
+        inScript: { command, from: cell.at, until: base('').ts },
+      });
+    else if (input.kind === 'command') this.stoppedCalls.push({ callId });
+    const called: CanonicalEvent[] = command
+      ? [
+          {
+            ...base(makeEventId(this.ctx.sessionId, 'tool', callId, 'call', 'stopped')),
+            ts: cell.at,
+            kind: 'tool.called',
+            callId,
+            toolName: 'exec',
+            input: { kind: 'command', command },
+            title: `Run: ${excerpt(command.split('\n')[0] ?? '', 120, 0).text}`,
+          },
+        ]
+      : [];
     return [
+      ...called,
       {
         ...base(makeEventId(this.ctx.sessionId, 'tool', callId, 'failed')),
         kind: 'tool.failed',
@@ -885,8 +932,29 @@ export class CodexRolloutParser implements RecordParser {
         toolName: script ? 'exec' : toolName,
         errorExcerpt: said.trim(),
         cause: 'interrupted',
+        // Nobody has to permit a question.
+        ...(asked ? {} : { maybeRefused: true as const }),
         interrupted: true,
       },
+    ];
+  }
+
+  /** The end of a process whose call the person had stopped. One without a code ended with Codex. */
+  private endedAfterStop(
+    stopped: StoppedCall,
+    item: Record<string, unknown>,
+    p: Record<string, unknown>,
+    code: number | undefined,
+    base: BaseFn,
+  ): CanonicalEvent[] {
+    this.stoppedCalls = this.stoppedCalls.filter((one) => one !== stopped);
+    if (code === undefined) return [];
+    const { callId } = stopped;
+    const [, ended] = this.commandOfItem({ ...item, id: callId }, p, code, {}, base);
+    const id = makeEventId(this.ctx.sessionId, 'tool', callId, 'result', 'final');
+    return [
+      ...this.nestedCommand(item, p, code, callId, base),
+      ...(ended ? [{ ...ended, id }] : []),
     ];
   }
 
@@ -1010,6 +1078,14 @@ export class CodexRolloutParser implements RecordParser {
         if (item.source === 'user_shell') return this.typedCommand(item, p, base);
         if (id?.startsWith('exec-')) this.itemBased = true;
         const code = this.exitCode(item, turnId);
+        const { started = '' } = timesOf(item, p, base);
+        const stopped = this.stoppedCalls.find(({ callId, inScript }) => {
+          if (!inScript) return callId === id;
+          const { command, from, until } = inScript;
+          // The same command can run again after that, in another script.
+          return command === shellCommand(item.command) && from <= started && started <= until;
+        });
+        if (stopped) return this.endedAfterStop(stopped, item, p, code, base);
         const left = [...this.pending.entries()].find(([, { callId }]) => callId === id);
         const cell = this.commandExecution(item, code);
         if (left) return this.endedByItself(...left, item, base);
@@ -1173,7 +1249,7 @@ export class CodexRolloutParser implements RecordParser {
       asks,
       ...judged,
     });
-    if (commands.length) this.openCells.set(callId, { commands, exits: new Map() });
+    if (commands.length) this.openCell(callId, script, commands, base);
     if (asks) return [];
     return [
       {
@@ -1185,6 +1261,10 @@ export class CodexRolloutParser implements RecordParser {
         title: cellTitle(script),
       },
     ];
+  }
+
+  private openCell(callId: string, script: string, commands: string[], base: BaseFn): void {
+    this.openCells.set(callId, { at: base('').ts, script, commands, exits: new Map() });
   }
 
   /** Judges what a script may print of a sensitive file, and remembers what a later one can fetch. */

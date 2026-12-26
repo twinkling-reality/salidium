@@ -387,6 +387,11 @@ export const ToolFailedEventSchema = Base.extend({
   errorExcerpt: z.string(),
   /** error = the tool itself failed; rejected/denied = a human or policy stopped it (not an agent failure). */
   cause: ToolFailureCauseSchema,
+  /**
+   * With 'interrupted': the record tells a call that was stopped and one that never began because it
+   * was refused in the same words, so this one may be either.
+   */
+  maybeRefused: z.literal(true).optional(),
   exit: ExitStatusSchema.optional(),
   interrupted: z.boolean().optional(),
   durationMs: z.number().int().nonnegative().optional(),

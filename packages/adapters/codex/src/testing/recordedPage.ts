@@ -14,8 +14,7 @@ export const recorded = (name: string): string[] =>
 type Arrival = { at: string; events: () => CanonicalEvent[] };
 
 /** What the rollout of a session tells, and what its hooks told while it went on. */
-function arrivalsOf(name: string, how: 'live' | 'imported'): Arrival[] {
-  const lines = recorded(name);
+function arrivalsOf(lines: readonly string[], hookLines: readonly string[]): Arrival[] {
   const { id } = JSON.parse(lines[0] ?? '{}').payload;
   const parser = codexAdapter.createRecordParser({
     sessionId: `codex:${id}`,
@@ -27,8 +26,7 @@ function arrivalsOf(name: string, how: 'live' | 'imported'): Arrival[] {
     at: JSON.parse(line).timestamp as string,
     events: () => parser.parseRecord(line, i),
   }));
-  if (how === 'imported' || !existsSync(file(`${name}.hooks`))) return record;
-  const hooks = recorded(`${name}.hooks`).map((line) => {
+  const hooks = hookLines.map((line) => {
     const { at, payload } = JSON.parse(line);
     return { at, events: () => codexAdapter.parseHookPayload(payload, { receivedAt: at }) };
   });
@@ -40,8 +38,14 @@ function arrivalsOf(name: string, how: 'live' | 'imported'): Arrival[] {
  * it while the session goes on, imported from the rollout alone.
  */
 export function recordedPage(name: string, how: 'live' | 'imported') {
+  const hasHooks = how === 'live' && existsSync(file(`${name}.hooks`));
+  return pageOfLines(recorded(name), hasHooks ? recorded(`${name}.hooks`) : []);
+}
+
+/** The same of the lines of a rollout, and of its hooks if there are any. */
+export function pageOfLines(lines: readonly string[], hookLines: readonly string[] = []) {
   const known = new Set<string>();
-  const told = arrivalsOf(name, how).flatMap(({ events }) => events());
+  const told = arrivalsOf(lines, hookLines).flatMap(({ events }) => events());
   const events = asStored(told).flatMap((event): StoredEvent[] => {
     if (known.has(event.id)) return [];
     known.add(event.id);

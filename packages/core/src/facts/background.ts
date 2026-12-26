@@ -88,16 +88,25 @@ const TOGETHER_MS = 200;
  * of a program that asks the person for a yes. A hook tells it before that question, and no entry
  * has the answer, so it is not sure either once the program asked for this call.
  */
-function hasBegun({ beganAt, agentId, inputMark }: Activity, { asked = [] }: Told): boolean {
+function hasBegun(
+  { beganAt, endedAt, agentId, inputMark }: Activity,
+  { asked = [] }: Told,
+): boolean {
   if (beganAt === undefined) return false;
   const from = Date.parse(beganAt) - TOGETHER_MS;
+  const until = endedAt === undefined ? Number.POSITIVE_INFINITY : Date.parse(endedAt);
   return !asked.some(
     (one) =>
       one.at >= from &&
+      one.at <= until &&
       (one.agentId === undefined || one.agentId === agentId) &&
       (one.mark === undefined || inputMark === undefined || one.mark === inputMark),
   );
 }
+
+/** Whether a call that seems to have been interrupted may never have been allowed to begin. */
+export const mayBeRefused = (call: Activity, told: Told): boolean =>
+  call.maybeRefused === true && !hasBegun(call, told);
 
 /** Of a call without a result: whether nobody knows that it began. */
 export const onlyCalled = (call: Activity, told: Told): { called?: true } =>

@@ -15,7 +15,7 @@ import type { Activity, RunState, SubagentState } from '../state/runState.ts';
 import { keptReport } from '../state/subagentRounds.ts';
 import { compareRuns } from '../verification/judgeRuns.ts';
 import { cut, inOneLine } from './answerText.ts';
-import { onlyCalled, wasLeft } from './background.ts';
+import { mayBeRefused, onlyCalled, wasLeft } from './background.ts';
 import { lostSight, type Paused } from './pauses.ts';
 import { endsOf, most } from './size.ts';
 import {
@@ -88,11 +88,12 @@ const HOW: Record<Activity['status'], WayStep['how']> = {
   unknown: 'unknown',
 };
 
-function howOf(state: RunState, call: Activity): WayStep['how'] {
+function howOf(state: RunState, call: Activity, told: Told): WayStep['how'] {
   if (isRefused(call)) return 'refused';
   if (isRefusedPatch(state, call)) return 'not-applied';
   const { status, input, exit, failureCause } = call;
-  if (failureCause === 'interrupted') return 'interrupted';
+  if (failureCause === 'interrupted')
+    return mayBeRefused(call, told) ? 'maybe-refused' : 'interrupted';
   if (call.byPerson && exit?.observation === 'unknown') return 'unknown';
   const isEdit = input.kind === 'fileEdit' || input.kind === 'fileWrite';
   return status === 'failed' && isEdit ? 'not-applied' : HOW[status];
@@ -166,7 +167,7 @@ function stepOf(call: Activity, seen: Seen, longest?: number): WayStep {
     ...(name ? { name } : {}),
     ...(command ? { command: isLong ? `${command.slice(0, LISTED.command)}…` : command } : {}),
     ...('path' in input && input.path ? { path: pathIn(state, input.path) } : {}),
-    how: howOf(state, call),
+    how: howOf(state, call, told),
     ...(call.status === 'running'
       ? {
           ...onlyCalled(call, told),

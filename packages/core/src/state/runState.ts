@@ -184,6 +184,8 @@ export interface Activity {
   failureCause?: ToolFailureCause;
   /** As on its event: the person ran it, and not the agent. */
   byPerson?: true;
+  /** As on its event: it was interrupted or refused, and the record does not show which. */
+  maybeRefused?: true;
   exit?: ExitStatus;
   seqCalled: number;
   seqCompleted?: number;

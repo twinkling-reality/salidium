@@ -34,7 +34,7 @@ import { beganAfter, closes, compareRuns } from '../verification/judgeRuns.ts';
 import { essenceOf, familyOf } from '../verification/sameCheck.ts';
 import { isAddedUp } from './addedUp.ts';
 import { cut, type Here, isAbsolute, near, visible } from './answerText.ts';
-import { onlyCalled, stoppedIn, wasLeft } from './background.ts';
+import { mayBeRefused, onlyCalled, stoppedIn, wasLeft } from './background.ts';
 import { PRINTED } from './outputs.ts';
 import { lostSight, type Paused } from './pauses.ts';
 import { type PutBack, putBack } from './putBack.ts';
@@ -186,7 +186,7 @@ export function allRuns(state: RunState, told: Told): Checked[] {
         end,
         ...(counts ? { counts } : {}),
         ...(end === 'unknown'
-          ? { why: stopped.has(is.callId) ? 'broken' : whyOf(is, call, counts) }
+          ? { why: stopped.has(is.callId) ? 'broken' : whyOf(is, call, told, counts) }
           : {}),
         ...errorOf(state, is, told),
       },
@@ -196,9 +196,10 @@ export function allRuns(state: RunState, told: Told): Checked[] {
 
 const isContrary = ({ caveats }: Verification) => caveats.includes('source-conflict');
 
-function whyOf(is: Verification, call: Activity | undefined, counts?: Counts): Why {
+function whyOf(is: Verification, call: Activity | undefined, told: Told, counts?: Counts): Why {
   // Two records that contradict each other leave no result, and nothing broke the run off.
   if (isContrary(is)) return 'unread';
+  if (call && mayBeRefused(call, told)) return 'maybe-refused';
   const why = WHY.find(([caveat]) => is.caveats.includes(caveat))?.[1];
   // One that printed its numbers has more to show than that it goes on.
   if (why && !(why === 'open' && counts)) return why;
