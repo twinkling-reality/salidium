@@ -74,6 +74,17 @@ export const missedLimits = (output: string, check: string): number[] => [
     : []),
 ];
 
+/**
+ * How pytest says that it did not come to its end: it was stopped, or broke itself. The numbers below
+ * it are those of the tests that ran until then.
+ */
+const STOPPED_ABOVE: Readonly<Record<string, RegExp>> = {
+  pytest: /^!{3,} .+ !{3,}\s*$|^INTERNALERROR> /,
+};
+/** Whether a line above the result of this runner says that it broke. */
+export const brokeAbove = (runner: string, line: string): boolean =>
+  STOPPED_ABOVE[runner]?.test(line) === true;
+
 /** Lines by which a run says that it failed although its tests passed. */
 const FAILED_ANYWAY: Readonly<Record<string, RegExp>> = {
   cargo: /^error: (?:(?:doc)?test failed|\d+ targets? failed|could not compile |aborting due to )/m,

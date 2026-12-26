@@ -43,6 +43,7 @@ import {
 } from './whoPrinted.ts';
 import {
   cutsAway,
+  brokeAbove,
   linesLeft,
   mayHideLimit,
   missedCoverage,
@@ -774,8 +775,14 @@ function readPiece(
   const resultsAbove = (part: string) => [...summariesIn(part).values()].flat().length - above;
   // Only a good result is doubted by it. A compiler may print a thousand errors, each a result.
   const isAnyGood = summaries.some(({ outcome }) => outcome === 'pass');
-  for (const at of isAnyGood ? breaksBelow(text, hasResult) : []) {
-    const place = resultsAbove(text.split('\n').slice(0, at).join('\n')) - 1;
+  const shownLines = isAnyGood ? text.split('\n') : [];
+  const breaks = [
+    ...(isAnyGood ? breaksBelow(text, hasResult) : []).map((at) => ({ at, of: -1 })),
+    // The result that it belongs to stands below it.
+    ...shownLines.flatMap((line, at) => (brokeAbove(runner, line) ? [{ at, of: 0 }] : [])),
+  ].filter(({ at, of }) => of === 0 || !brokeAbove(runner, shownLines[at] ?? ''));
+  for (const { at, of } of breaks) {
+    const place = resultsAbove(shownLines.slice(0, at).join('\n')) + of;
     const its = isEach && group.length > 1 ? group.slice(place, place + 1) : group;
     if (place >= 0 && place < summaries.length) for (const index of its) out.broken.add(index);
     if (group.every((index) => out.broken.has(index))) break;
