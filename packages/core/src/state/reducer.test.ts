@@ -274,7 +274,7 @@ describe('reducer: waiting, interruption, failures', () => {
     expect(state.status).toBe('idle');
   });
 
-  it('ends the tools of a turn that broke off when the next request comes', () => {
+  it('is at work on no tool of a turn that broke off when the next request comes', () => {
     // The program was closed in the middle of the first turn, so nothing tells how that one ended.
     const b = new EventBuilder();
     const { state } = run([
@@ -284,12 +284,30 @@ describe('reducer: waiting, interruption, failures', () => {
       { ...b.turnStarted('Go on'), turnId: 't2' },
       { ...b.turnEnded('Done.'), turnId: 't2' },
     ]);
-    expect(state.activities.c1?.status).toBe('unknown');
     expect(state.status).toBe('idle');
+    // When it ended is not known, and the time of the next request is not that.
+    expect(state.activities.c1).toMatchObject({ status: 'running' });
+    expect(state.activities.c1?.endedAt).toBeUndefined();
     // Its result can still be written down.
     run(b.command('c1', 'pnpm test', VITEST_PASS, { exitCode: 0 }), state);
     expect(state.activities.c1?.status).toBe('completed');
     expect(state.status).toBe('idle');
+  });
+
+  it('goes on with the tools of the agent while a helper begins a turn of its own', () => {
+    const b = new EventBuilder();
+    const npmTest = { kind: 'command' as const, command: 'pnpm test' };
+    const helper = { turnId: 'of-helper', agentId: 'h1' };
+    const { state } = run([
+      b.sessionStarted(),
+      { ...b.turnStarted('Long task'), turnId: 't1' },
+      { ...b.toolCalled('c1', 'Bash', npmTest), turnId: 't1' },
+      { ...b.toolCalled('h1-1', 'Bash', { kind: 'command', command: 'grep -r price' }), ...helper },
+    ]);
+    expect(state.running).toEqual(['c1', 'h1-1']);
+
+    run([{ ...b.turnStarted('Go on'), turnId: 't2' }], state);
+    expect(state.running).toEqual(['h1-1']);
   });
 
   it('derives verification from a failed tool with explicit exit code', () => {

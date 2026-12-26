@@ -282,7 +282,7 @@ function turnFor(state: RunState, event: StoredEvent): Turn | undefined {
   if (event.turnId) {
     const found = state.turns.find((t) => t.id === event.turnId);
     if (found) return found;
-    return openTurn(state, event.turnId, '', event.ts, event.seq);
+    return openTurn(state, event.turnId, '', event);
   }
   const byTime = state.turns.find(
     (t) => t.startedAt <= event.ts && (!t.endedAt || event.ts <= t.endedAt),
@@ -290,8 +290,11 @@ function turnFor(state: RunState, event: StoredEvent): Turn | undefined {
   return byTime ?? currentTurn(state) ?? state.turns[state.turns.length - 1];
 }
 
-function openTurn(state: RunState, id: string, prompt: string, ts: string, seq: number): Turn {
+function openTurn(state: RunState, id: string, prompt: string, by: StoredEvent): Turn {
+  const { ts, seq } = by;
   judgeTurnsAgain(state);
+  // A helper of Codex has turns of its own beside that of the agent, whose calls go on meanwhile.
+  if (!by.agentId) leaveRunningCalls(state, id, ts);
   const open = currentTurn(state);
   if (open && open.id !== id && open.activityIds.length === 0 && open.prompt === '') {
     open.id = id;
@@ -299,11 +302,7 @@ function openTurn(state: RunState, id: string, prompt: string, ts: string, seq: 
     return open;
   }
   // A turn that is read late belongs before the ones that began after it, and ends none of them.
-  if (open && open.id !== id && ts >= open.startedAt) {
-    closeTurn(open, ts, seq, 'interrupted', true);
-    // As at an end that is told: a call of the agent itself does not outlive its request.
-    endRunningCalls(state, ts, (a) => a.turnId === open.id && !a.agentId);
-  }
+  if (open && open.id !== id && ts >= open.startedAt) closeTurn(open, ts, seq, 'interrupted', true);
   const turn: Turn = {
     id,
     index: state.turns.length,
@@ -342,6 +341,17 @@ function endRunningCalls(state: RunState, ts: string, ends: (a: Activity) => boo
   });
 }
 
+/**
+ * A call of the agent itself does not outlive its request, so when a later one begins, the agent is
+ * at work on no call from before it. How such a call ended, and when, nobody saw.
+ */
+function leaveRunningCalls(state: RunState, turnId: string, ts: string): void {
+  state.running = state.running.filter((callId) => {
+    const a = ownEntry(state.activities, callId);
+    return a && (a.agentId || a.turnId === turnId || a.startedAt > ts);
+  });
+}
+
 function closeTurn(
   turn: Turn,
   ts: string,
@@ -372,7 +382,7 @@ function onTurnStarted(state: RunState, e: StoredEventOf<'turn.started'>, log: C
     turn.startedAt = e.ts;
     turn.startSeq = e.seq;
     orderTurns(state);
-  } else turn = openTurn(state, id, e.prompt, e.ts, e.seq);
+  } else turn = openTurn(state, id, e.prompt, e);
   turn.askedBy = [wayOf(e)];
   if (wayOf(e) === 'record') wasNotAdded(state.turns[turn.index - 1], e.prompt);
   personAnswered(state, e.ts);
@@ -483,7 +493,7 @@ const workedAfter = (state: RunState, turn: Turn, ts: string) =>
 function onTurnEnded(state: RunState, e: StoredEventOf<'turn.ended'>, log: ChangeLog) {
   let turn = e.turnId ? state.turns.find((t) => t.id === e.turnId) : currentTurn(state);
   if (!turn && e.turnId) {
-    turn = openTurn(state, e.turnId, '', e.ts, e.seq);
+    turn = openTurn(state, e.turnId, '', e);
   }
   if (!turn) return;
   const { id } = turn;
