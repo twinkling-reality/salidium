@@ -29,6 +29,8 @@ export function judgeCommand(
   mayWrite: (place: number) => boolean;
   /** Whether it ran and passed for sure. */
   hasPassed: (place: number) => boolean;
+  /** Whether it is a step that says so when it fails, and it did, or it did not run. */
+  hasFailed: (place: number) => boolean;
   strayed: Strayed;
 } {
   const end = endOf(e, steps);
@@ -46,6 +48,8 @@ export function judgeCommand(
     (end.ran === 'yes' && asks(place, (step, isGood) => isGood || !didNothing(step)) !== 'no');
   const passed = (place: number) => asks(place, (_, isGood) => isGood);
   const hasPassed = (place: number) => end.ran === 'yes' && passed(place) === 'yes';
+  const hasFailed = (place: number) =>
+    end.ran === 'yes' && SMALL.test(at.get(place)?.program ?? '') && passed(place) === 'no';
   const strayed = new Map<number, 'no' | 'open'>();
   for (const { program, place } of judged) {
     const went = GOES.test(program) ? passed(place) : 'yes';
@@ -73,7 +77,7 @@ export function judgeCommand(
     if (end.ran === 'yes') return answer;
     return answer === 'yes' ? 'open' : answer === 'no' ? 'missing' : answer;
   };
-  return { did, mayWrite, hasPassed, strayed };
+  return { did, mayWrite, hasPassed, hasFailed, strayed };
 }
 
 const isTestFor = ({ program, words: [, option, of = ''], not }: CommandStep, name: string) =>
@@ -227,7 +231,7 @@ function readOutput(judged: readonly Judged[], { lines }: End): void {
     const named = ofKind.filter((step) => held.get(step) === most);
     const isNamed = named.length > 0;
     const isOpen = ({ unknown, words }: Judged) =>
-      unknown || (!isNamed && words.some((word) => word.includes('*')));
+      unknown || (!isNamed && words.some((word) => /[*?[]/.test(word)));
     const steps = [...named, ...ofKind.filter((step) => isOpen(step) && !named.includes(step))];
     return { steps: steps.length > 0 ? steps : ofKind, isNamed };
   };
@@ -246,7 +250,7 @@ function readOutput(judged: readonly Judged[], { lines }: End): void {
     const text = line.slice(asked.length, 1000);
     if (asked !== '')
       for (const step of judged)
-        if (/^(?:rm|mv|cp)$/.test(step.program)) Object.assign(step, { maybe: true, fails: true });
+        if (MAY_ASK.test(step.program)) Object.assign(step, { maybe: true, fails: true });
     const alone = readComplaint(text);
     const complaint = alone ?? readComplaint(BEHIND.exec(text)?.[1] ?? '');
     if (!complaint) continue;
@@ -288,6 +292,42 @@ export function questionsOf(line: string): string {
     asked += one[0].length;
   }
   return line.slice(0, asked);
+}
+
+/**
+ * The record without lines that end with a question that no step asks: a list of things to do has them
+ * too, as in `remove the old rates?`. Behind the question of a program stands the answer or what it
+ * prints next, so nobody can tell those apart. Redaction does not leave such lines out, so this is no
+ * part of `judgeCommand`.
+ */
+export function withoutOthersQuestions(e: StoredEvent, steps: readonly CommandStep[]): StoredEvent {
+  const isAsked = asksOf(steps);
+  const isOfOthers = (line: string) =>
+    line.endsWith('?') && questionsOf(line.slice(0, 1000)) === line && !isAsked(line);
+  const read = (text: string) =>
+    text.includes('?')
+      ? text
+          .split('\n')
+          .map((line) => (isOfOthers(line) ? '' : line))
+          .join('\n')
+      : text;
+  if (e.kind === 'tool.failed') return { ...e, errorExcerpt: read(e.errorExcerpt) };
+  if (e.kind !== 'tool.completed' || e.result.kind !== 'command') return e;
+  return { ...e, result: { ...e.result, outputExcerpt: read(e.result.outputExcerpt) } };
+}
+
+const MAY_ASK = /^(?:rm|mv|cp)$/;
+const partsOf = (text: string) => text.split(/[\s'"`‘’?/]+/).filter(Boolean);
+
+/** Whether a question can be of a step that asks: it has one of its names, or one that is hidden. */
+function asksOf(steps: readonly CommandStep[]): (asked: string) => boolean {
+  const asking = steps.filter(({ program }) => MAY_ASK.test(program));
+  const words = asking.flatMap((step) => step.words.slice(1)).filter((word) => !/^-/.test(word));
+  if (asking.some(({ unknown }) => unknown) || words.some((word) => /[*?[]/.test(word)))
+    return () => true;
+  const names = new Set(words.map((word) => partsOf(word).at(-1)));
+  return (asked) =>
+    asked.includes('[contents suppressed]') || partsOf(asked).some((part) => names.has(part));
 }
 
 /** Git tells each file that it removes, and the commit it made, whose number redaction can hide. */
