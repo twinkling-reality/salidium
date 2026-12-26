@@ -54,7 +54,11 @@ export function givenBack(state: RunState, turnId: string): Asked | undefined {
  */
 export function wasTyped(state: RunState, e: StoredEventOf<'tool.called'>): Turn | undefined {
   if (!e.byPerson || e.input.kind !== 'command') return undefined;
-  const turn = state.turns.find((t) => t.startedAt === e.ts && t.prompt.startsWith('<bash-input>'));
+  // They stand in the order of their starts, and it is mostly the last.
+  const before = state.turns.findLastIndex((t) => t.startedAt < e.ts);
+  const turn = state.turns
+    .slice(before + 1)
+    .find((t) => t.startedAt === e.ts && t.prompt.startsWith('<bash-input>'));
   if (!turn) return undefined;
   if (turn.id === e.turnId || turn.lastMessage || turn.activityIds.length) {
     turn.prompt = `! ${e.input.command}`;
