@@ -18,7 +18,7 @@ const GAPS = /(?:\s|\[image\])+/g;
 const WORD = /^\S+?(?=[.,:;!?]*(?:\s|$))/;
 
 /** So long a secret can be. */
-const LONGEST = 1_000;
+export const LONGEST = 1_000;
 
 /** Each value with the placeholder that stands for it. */
 export type Values = ReadonlyArray<readonly [value: string, placeholder: string]>;

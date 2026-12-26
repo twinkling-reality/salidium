@@ -76,6 +76,42 @@ describe('an answer that was cut at its limit and went on', () => {
   });
 });
 
+describe('an answer that was cut in the middle of a password', () => {
+  const LONG = 'Please look at every file of the shop. '.repeat(60);
+  const HIDDEN = '[SECRET#1]';
+  const stepsOf = (pieces: string[], lastMessage: string) =>
+    way((b) => {
+      const said = pieces.map(
+        (text, i) => ({ ...b.message(text), messageId: `m${i}` }) as StoredEvent,
+      );
+      const parts = said.map(({ id }) => id);
+      const more = { turnId: 'p1', outcome: 'completed', parts } as const;
+      const end = b.raw({ id: 'end', kind: 'turn.ended', ...more, lastMessage });
+      return [b.turnStarted('Do it'), ...said, end];
+    })?.entries.map((one) => (one.is === 'said' ? one.text : one.is));
+
+  it('has none of its pieces among the steps', () => {
+    const whole = `The word is ${HIDDEN} and it ends.`;
+    expect(stepsOf(['The word is mango-', 'Wq8821k and it ends.'], whole)).toEqual([]);
+    expect(stepsOf(['The word is mango-', 'Wq', '8821k and it ends.'], whole)).toEqual([]);
+  });
+
+  it('shows of a longer one what the answer leaves out, without the halves', () => {
+    const pieces = [
+      `${LONG}It is mango-`,
+      `Wq88`,
+      `21k. ${LONG}And heron-`,
+      `Zt5530p. ${LONG}End.`,
+    ];
+    const whole = `${LONG.slice(0, 1_000)}${mark(9_000)}End.`;
+    const long = LONG.trim();
+    expect(stepsOf(pieces, whole)).toEqual([`${long} It is`, `${long} And`, `${long} End.`]);
+    // Nothing is missing where it was cut between two words.
+    const between = [`${LONG}It is `, `here. ${LONG}End.`];
+    expect(stepsOf(between, whole)).toEqual([`${long} It is`, `here. ${long} End.`]);
+  });
+});
+
 describe('the steps of a request', () => {
   const tell: Tell = (b) => [
     b.turnStarted('Add a limit'),

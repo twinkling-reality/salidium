@@ -164,6 +164,26 @@ describe('what the events tell beyond the state', () => {
     expect(toldIn([first, second]).ends?.get('p1')).toHaveLength(2);
   });
 
+  it('knows by its last piece what a hook told, whatever stands at the cut', () => {
+    const b = new EventBuilder();
+    const start = [b.turnStarted('Do it'), b.message('It is mango-'), b.message('Wq8821k.')];
+    const parts = start.slice(1).map(({ id }) => id);
+    const ended = { kind: 'turn.ended', turnId: 'p1', outcome: 'completed' } as const;
+    const whole = b.raw({ ...ended, id: 'whole', lastMessage: 'It is [SECRET#1].', parts });
+    // Late as it comes, it is the same end. Other words at the end are another one.
+    const [part, other] = [b.turnEnded('Wq8821k.'), b.turnEnded('Done.')];
+    const late = { ...part, ts: '2026-08-16T23:00:00.000Z' } as typeof part;
+    for (const ends of [
+      [whole, part, other],
+      [part, other, whole],
+      [whole, other, late],
+    ]) {
+      const told = toldIn([...start, ...ends]);
+      expect(told.ends?.get('p1')?.map(({ text }) => text)).toEqual(['It is [SECRET#1].', 'Done.']);
+      expect(told.opens?.size).toBe(0);
+    }
+  });
+
   it('takes such an answer for one while its last message is written down in pieces', () => {
     const b = new EventBuilder();
     const start = [b.turnStarted('Do it'), b.message('Cut in the mid')];

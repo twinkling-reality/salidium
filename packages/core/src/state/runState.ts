@@ -135,6 +135,8 @@ export interface Turn {
   lastMessage?: string;
   /** So many messages make up the last one, because it was cut at its limit and went on. */
   parts?: number;
+  /** The entry of the first of these messages and the words of the last one, see `Parts`. */
+  cut?: { first?: string | undefined; last?: string | undefined };
   /** Which ways told that this is the last message. */
   endedBy?: Way[];
   /** Which ways told what the person asked. */

@@ -12,7 +12,16 @@ import { commandWrites } from '../shell/commandWrites.ts';
 import { wholePath } from '../shell/nativePath.ts';
 import { readCommand } from '../verification/classifyCommand.ts';
 import { deriveMcpVerification, deriveVerifications } from '../verification/deriveVerification.ts';
-import { isSameAccount, tellsMore } from './accounts.ts';
+import {
+  type Account,
+  hiddenInOne,
+  isSameAccount,
+  type Message,
+  messageAfter,
+  partsHiding,
+  partsOf,
+  tellsMore,
+} from './accounts.ts';
 import { askedWords, basename, ChangeLog, clip, shortSha, unnumbered } from './changeLog.ts';
 import { applyCommandWrites, markShared, ranInOtherFolder } from './commandWrites.ts';
 import { deriveStatus } from './deriveStatus.ts';
@@ -599,6 +608,9 @@ function onTurnEnded(state: RunState, e: StoredEventOf<'turn.ended'>, log: Chang
   if (!turn && e.turnId) turn = openForWork(state, e.turnId, e);
   if (!turn) return;
   const { id } = turn;
+  const { before, now, hidden } = accountsAt(state, turn, e);
+  if (hidden) hideInTurn(state, turn, hidden);
+  if (now.text && now.parts) sayWhole(state, turn, e, now, log);
   if (turn.endedAt && turn.endedAt !== e.ts) turn.otherEnds = [...(turn.otherEnds ?? []), e.ts];
   // Codex writes one end of a turn, after all of its work. Each hook tells when it arrived, which can
   // be seconds after that.
@@ -617,19 +629,13 @@ function onTurnEnded(state: RunState, e: StoredEventOf<'turn.ended'>, log: Chang
       (!staysSo && (e.ts > turn.endedAt || (e.ts === turn.endedAt && e.outcome === 'completed'))));
   if (wentOn) state.issues = state.issues.filter((issue) => issue.id !== `turn-failed:${id}`);
   if (turn.endedAt && !turn.endInferred && !wentOn) {
-    const before = { text: turn.lastMessage ?? '', parts: turn.parts };
-    const now = { text: e.lastMessage ?? '', parts: e.parts?.length };
-    const hidden = hiddenAccount(state, turn, e);
     const same = hidden || !now.text || !before.text || isSameAccount(now, before);
     // A stop hook can send the agent back to work: the last account counts, not the first.
     if (same || staysSo || (!isLast && e.ts <= turn.endedAt)) {
-      if (hidden) hideInTurn(state, turn, hidden.values);
       const isMore = same && now.text !== '' && tellsMore(now, before);
-      const account = hidden?.text ?? (isMore && now.text);
-      if (account) {
-        turn.lastMessage = account;
-        if (isMore) turn.parts = now.parts;
-        recordClaim(state, e, account, 'final', log, turn);
+      if (isMore || hidden) {
+        setAccount(turn, isMore ? now : before);
+        recordClaim(state, e, turn.lastMessage ?? '', 'final', log, turn);
       }
       if (same) turn.endedBy = [...(turn.endedBy ?? []), wayOf(e)];
       const { endedAt } = turn;
@@ -644,8 +650,7 @@ function onTurnEnded(state: RunState, e: StoredEventOf<'turn.ended'>, log: Chang
   turn.endedAt = e.ts;
   turn.endSeq = e.seq;
   turn.outcome = e.outcome;
-  turn.lastMessage = e.lastMessage ?? turn.lastMessage;
-  if (e.lastMessage) turn.parts = e.parts?.length;
+  if (e.lastMessage !== undefined) setAccount(turn, now);
   turn.endedBy = waysOf(e, 'turn', id, 'end');
   turn.error = e.error;
   // While the main agent waits for a subagent it can be stopped, but it cannot end well.
@@ -691,26 +696,83 @@ function onTurnEnded(state: RunState, e: StoredEventOf<'turn.ended'>, log: Chang
     log.add('status', 'Turn interrupted', 'observed');
     return;
   }
-  const head = e.lastMessage ? headlineOf(e.lastMessage, 140) : '';
+  const head = now.text ? headlineOf(now.text, 140) : '';
   log.add(
     'status',
     head ? `Turn complete: ${head}` : 'Turn complete',
     head ? 'reported' : 'observed',
     { turn: turn.index },
   );
-  if (e.lastMessage) recordClaim(state, e, e.lastMessage, 'final', log, turn);
+  if (now.text) recordClaim(state, e, now.text, 'final', log, turn);
 }
 
-/** The account at the end of a turn that the other way told, when only one of the two hides a value. */
-function hiddenAccount(state: RunState, turn: Turn, e: StoredEventOf<'turn.ended'>) {
-  const { endedAt = '', endedBy = [], lastMessage = '' } = turn;
-  if (lastMessage === e.lastMessage || endedBy.includes(wayOf(e))) return undefined;
-  if (!isOneMomentOf(state, turn, endedAt, e.ts)) return undefined;
-  return joinedWords(lastMessage, e.lastMessage ?? '', true);
+/** What the agent said last. The end of an answer comes right behind it. */
+const newestMessage = new WeakMap<RunState, Message>();
+
+const accountOf = ({ lastMessage = '', parts: n, cut }: Turn): Account => ({
+  text: lastMessage,
+  parts: n === undefined ? undefined : { n, ...cut },
+});
+const hidingIn = ({ text, parts }: Account, values: Values): Account => ({
+  text: withoutValues(text, values),
+  parts: partsHiding(parts, values),
+});
+function setAccount(turn: Turn, { text, parts }: Account): void {
+  Object.assign(turn, { lastMessage: text, parts: parts?.n });
+  if (parts) turn.cut = { first: parts.first, last: parts.last };
+  else delete turn.cut;
 }
+
+/** The account that a turn ended with and the one that comes in, each with what the other one hides. */
+function accountsAt(state: RunState, turn: Turn, e: StoredEventOf<'turn.ended'>) {
+  const { endedAt, endInferred, endedBy } = turn;
+  const before = accountOf(turn);
+  const now: Account = {
+    text: e.lastMessage ?? '',
+    parts: partsOf(e.parts, newestMessage.get(state)),
+  };
+  const isNear =
+    endedAt !== undefined &&
+    !endInferred &&
+    !endedBy?.includes(wayOf(e)) &&
+    isOneMomentOf(state, turn, endedAt, e.ts);
+  const hidden = isNear ? hiddenInOne(before, now) : undefined;
+  if (!hidden) return { before, now, hidden };
+  return { before: hidingIn(before, hidden), now: hidingIn(now, hidden), hidden };
+}
+
+/**
+ * The whole of an answer that was cut at its limit, said in the place of its pieces. They stand
+ * nowhere by themselves then, except for the lines that the cut left whole.
+ */
+function sayWhole(
+  state: RunState,
+  turn: Turn,
+  e: StoredEventOf<'turn.ended'>,
+  { text, parts }: Account,
+  log: ChangeLog,
+): void {
+  recordClaim(state, e, text, 'commentary', log, turn);
+  const [own, whole] = [parts?.last ?? '', text].map(
+    (words) => new Set(extractClaims(words, 'commentary', Number.POSITIVE_INFINITY).map(textOf)),
+  );
+  const ids = new Set(e.parts);
+  const isPiece = ({ id, eventId = id, phase, ...claim }: Claim) =>
+    claim.turnId === turn.id &&
+    !claim.agentId &&
+    // A hook told the last piece as the end of the turn.
+    (ids.has(eventId) || (phase === 'final' && own?.has(claim.text)));
+  const first = state.claims.find((claim) => claim.turnId === turn.id && !claim.agentId);
+  if (first && isPiece(first)) turn.headline = headlineOf(text, 140);
+  turn.latest = headlineOf(text, 300);
+  const isLeft = (claim: Claim) => !isPiece(claim) || whole?.has(claim.text);
+  dropClaims(state, new Set(state.claims.filter((claim) => !isLeft(claim))));
+}
+const textOf = ({ text }: { text: string }) => text;
 
 /** What the end of a turn hides now stands open in what was read of that turn before. */
 function hideInTurn(state: RunState, turn: Turn, values: Values): void {
+  if (values.length === 0) return;
   if (turn.headline) turn.headline = withoutValues(turn.headline, values);
   if (turn.latest) turn.latest = withoutValues(turn.latest, values);
   for (const wait of state.waits ?? [])
@@ -728,8 +790,17 @@ function hideInTurn(state: RunState, turn: Turn, values: Values): void {
     if (known.byText.has(key)) twice.add(claim);
     else known.byText.set(key, claim);
   }
-  if (twice.size === 0) return;
-  state.claims = state.claims.filter((claim) => !twice.has(claim));
+  dropClaims(state, twice);
+}
+
+function dropClaims(state: RunState, dropped: ReadonlySet<Claim>): void {
+  if (dropped.size === 0) return;
+  const known = claimsSoFar(state);
+  for (const claim of dropped) {
+    const key = claimKey(claim.turnId, claim.text);
+    if (known.byText.get(key) === claim) known.byText.delete(key);
+  }
+  state.claims = state.claims.filter((claim) => !dropped.has(claim));
   Object.assign(known, { list: state.claims, read: state.claims.length });
 }
 
@@ -741,6 +812,7 @@ function onAgentMessage(state: RunState, e: StoredEventOf<'agent.message'>, log:
   if (turn && !e.agentId) {
     turn.headline ??= headlineOf(text, 140);
     turn.latest = headlineOf(text, 300);
+    newestMessage.set(state, messageAfter(newestMessage.get(state), e));
   }
   recordClaim(state, e, text, phase, log, turn);
 }

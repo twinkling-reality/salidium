@@ -9,6 +9,7 @@ import type {
   Words,
 } from '@salidium/protocol';
 import { isSensitivePath } from '../redaction/sensitivePaths.ts';
+import { cutWord } from '../state/accounts.ts';
 import { unnumbered } from '../state/changeLog.ts';
 import { ownEntry } from '../state/keyedRecord.ts';
 import type { Activity, RunState, SubagentState } from '../state/runState.ts';
@@ -207,25 +208,37 @@ function stepOf(call: Activity, seen: Seen, longest?: number): WayStep {
 function saidIn(
   events: readonly StoredEvent[],
   ends: readonly Words[],
-  { hidden, pieces }: Told,
+  told: Told,
 ): Array<WaySaid & Placed> {
   const over = new Set(
     events.flatMap((event) => (event.kind === 'turn.ended' && !event.agentId ? [event.ts] : [])),
   );
-  return events.flatMap((event) => {
-    if (event.kind !== 'agent.message' || event.agentId || !event.text.trim()) return [];
-    const words = hiding(
-      wordsOf(event.text.trim(), event.id),
-      hidden?.get(event.turnId ?? NO_TURN),
-    );
+  const said = events.flatMap((event) =>
+    event.kind === 'agent.message' && !event.agentId && event.text.trim() ? [event] : [],
+  );
+  type Message = (typeof said)[number] | undefined;
+  /** The halves of the word in which an answer was cut between two of its messages. */
+  const halves = (a: Message, b: Message) => {
+    const isOne = a?.messageId !== undefined && a.messageId === b?.messageId;
+    const isCut = !isOne && a && b && [a, b].every(({ id }) => told.pieces?.has(id));
+    return isCut ? cutWord(a.text, b.text) : (['', ''] as const);
+  };
+  return said.flatMap((event, i) => {
+    const { id, ts: at, turnId: turn = NO_TURN, seq } = event;
+    if (told.pieces?.get(id)) return [];
+    const [begin, end] = [halves(said[i - 1], event)[1], halves(event, said[i + 1])[0]];
+    const text = event.text.slice(begin.length, event.text.length - end.length).trim();
+    const words = hiding(wordsOf(text, id), told.hidden?.get(turn));
     // A long account is written down in pieces, each at the moment at which the request ends.
-    const isEnd = ends.some(
-      (one) =>
-        isSameText(one, words) ||
-        (pieces?.has(event.id) && one.text.includes(words.text)) ||
-        (over.has(event.ts) && one.text.includes(words.text.slice(0, OPENS))),
-    );
-    return isEnd ? [] : [{ is: 'said', id: event.id, at: event.ts, ...words, seq: event.seq }];
+    const isEnd =
+      !text ||
+      ends.some(
+        (one) =>
+          isSameText(one, words) ||
+          (told.pieces?.has(id) && one.text.includes(words.text)) ||
+          (over.has(at) && one.text.includes(words.text.slice(0, OPENS))),
+      );
+    return isEnd ? [] : [{ is: 'said', id, at, ...words, seq }];
   });
 }
 

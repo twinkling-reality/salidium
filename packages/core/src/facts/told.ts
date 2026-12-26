@@ -1,10 +1,19 @@
 import type { Run, Said, StoredEvent, StoredEventOf, ToolResult, Words } from '@salidium/protocol';
 import { SUPPRESSED, UNTOLD } from '../redaction/sensitivePaths.ts';
-import { type Account, isSameAccount, tellsMore } from '../state/accounts.ts';
+import {
+  type Account,
+  hiddenInOne,
+  isSameAccount,
+  type Message,
+  messageAfter,
+  partsHiding,
+  partsOf,
+  tellsMore,
+} from '../state/accounts.ts';
 import { unnumbered } from '../state/changeLog.ts';
 import { maxTs } from '../state/fidelity.ts';
-import { joinedWords, type Values, withoutValues } from '../state/hiddenWords.ts';
-import { AT_ONCE, isOneMoment, type Way, waysOf } from '../state/ways.ts';
+import { type Values, withoutValues } from '../state/hiddenWords.ts';
+import { AT_ONCE, LATE_MS, type Way, waysOf } from '../state/ways.ts';
 import { stripAnsi } from '../verification/parseRunnerOutput.ts';
 
 // What the events of a session hold and its state does not keep, and the marks that a recorder
@@ -44,8 +53,13 @@ export interface Told {
    * that can be a word about a command in the background. So a caller without them has to say so.
    */
   ends: Map<string, End[]> | undefined;
-  /** The messages of the accounts that were cut at their limit and went on. */
-  pieces?: Set<string>;
+  /**
+   * The messages of the accounts that were cut at their limit and went on, and whether the account
+   * shows all of them.
+   */
+  pieces?: Map<string, boolean>;
+  /** What the agent said last. */
+  newest?: Message;
   /** What the end of a turn hides that another account of it showed, by the turn. */
   hidden?: Map<string, Values>;
   /** When the agent began each of its calls. */
@@ -230,12 +244,22 @@ export function hiding<Some extends Words>(words: Some, values: Values = []): So
   return { ...words, text: begin + end, ...(gap ? { gap: { ...gap, at: begin.length } } : {}) };
 }
 
-/** What only one of two accounts of one end hides. The two ways told them, and nothing came between. */
-function hiddenAt(end: End, other: End, called: readonly string[]): Values | undefined {
-  if (other.by?.some((way) => end.by?.includes(way))) return undefined;
-  const [from = '', to = ''] = [end.at, other.at].sort();
-  if (called.some((at) => at > from && at < to)) return undefined;
-  return joinedWords(end.text, other.text, true)?.values;
+/**
+ * Those of some ends that another way can have told once more, the nearest first: at one moment, and
+ * the agent began nothing in between.
+ */
+function nearTo(end: End, ends: readonly End[], called: readonly string[] = []): End[] {
+  const at = Date.parse(end.at ?? '');
+  return ends
+    .filter(({ by }) => !by?.some((way) => end.by?.includes(way)))
+    .map((other) => ({ other, away: Math.abs(Date.parse(other.at ?? '') - at) }))
+    .filter(({ away }) => away < LATE_MS)
+    .sort((a, b) => a.away - b.away)
+    .slice(0, AT_ONCE)
+    .flatMap(({ other }) => {
+      const [from = '', to = ''] = [end.at, other.at].sort();
+      return called.some((call) => call > from && call < to) ? [] : [other];
+    });
 }
 
 /**
@@ -244,7 +268,7 @@ function hiddenAt(end: End, other: End, called: readonly string[]): Values | und
  */
 export function toldIn(events: Iterable<StoredEvent>, told: Told = { ends: undefined }): Told {
   told.ends ??= new Map();
-  told.pieces ??= new Set();
+  told.pieces ??= new Map();
   told.wordless ??= new Set();
   told.spoke ??= new Map();
   told.opens ??= new Map();
@@ -309,35 +333,36 @@ export function toldIn(events: Iterable<StoredEvent>, told: Told = { ends: undef
     const turn = event.turnId ?? told.turn ?? NO_TURN;
     const said = { at: event.ts };
     if (event.kind === 'agent.message' && event.text.trim()) {
-      const words = { ...said, id: event.id, ...wordsOf(event.text.trim(), event.id) };
+      told.newest = messageAfter(told.newest, event);
+      const words = hiding(
+        { ...said, id: event.id, ...wordsOf(event.text.trim(), event.id) },
+        told.hidden.get(turn),
+      );
       const [first, last] = [told.opens.get(turn), told.spoke.get(turn)];
       if (!first || first.at > event.ts)
         told.opens.set(turn, { ...said, id: event.id, text: words.text.slice(0, OPENS) });
       if (!last || last.at <= event.ts) told.spoke.set(turn, words);
     }
     if (event.kind !== 'turn.ended' || event.outcome !== 'completed') continue;
-    for (const id of event.parts ?? []) told.pieces.add(id);
     const text = event.lastMessage?.trim();
     if (!text) continue;
-    const { parts, id } = event;
     const by = waysOf(event, 'turn', turn, 'end');
+    const parts = partsOf(event.parts, told.newest);
     // Of several messages the first one was as long as its limit, so most of a hole lies in it.
-    let words: End = {
-      ...said,
-      ...wordsOf(text, parts?.[0] ?? id),
-      ...(parts ? { parts: parts.length } : {}),
-      by,
+    const kept = wordsOf(text, parts?.first ?? event.id);
+    const words: End = { ...said, ...kept, ...(parts ? { parts } : {}), by };
+    const ends = told.ends.get(turn) ?? [];
+    const hide = (values: Values = []) => {
+      if (!values.length) return;
+      told.hidden?.set(turn, [...(told.hidden.get(turn) ?? []), ...values]);
+      for (const end of [words, ...ends])
+        Object.assign(end, hiding(end, values), { parts: partsHiding(end.parts, values) });
+      for (const one of [told.opens?.get(turn), told.spoke?.get(turn)])
+        if (one) Object.assign(one, hiding(one, values));
     };
-    let ends = told.ends.get(turn) ?? [];
-    const near = ends.filter(({ at }) => isOneMoment(at, event.ts)).slice(-AT_ONCE);
-    for (const one of ends.some((end) => isSameText(end, words)) ? [] : near) {
-      const values = hiddenAt(one, words, told.called);
-      if (!values) continue;
-      told.hidden.set(turn, [...(told.hidden.get(turn) ?? []), ...values]);
-      words = hiding(words, values);
-      ends = ends.map((end) => hiding(end, values));
-      break;
-    }
+    const near = nearTo(words, ends, told.called);
+    if (!ends.some((one) => isSameText(one, words)))
+      hide(near.map((one) => hiddenInOne(one, words)).find((values) => values));
     const [before, ...others] = ends.filter((one) => isSameAccount(one, words));
     if (!before) ends.push(words);
     else {
@@ -360,6 +385,11 @@ export function toldIn(events: Iterable<StoredEvent>, told: Told = { ends: undef
     // Of an answer that was cut and went on, a piece from the middle is neither the beginning nor the
     // end of what a hook told. Only the whole of it shows that both are one.
     const parted = new Set(others.filter((one) => tellsMore(words, one)));
+    // What was said on the way begins behind its pieces, where the whole of it stands on the page.
+    for (const id of event.parts ?? []) {
+      told.pieces.set(id, !words.gap);
+      if (!words.gap && told.opens.get(turn)?.id === id) told.opens.delete(turn);
+    }
     const { provider, channel } = event.source;
     if (provider === 'codex' && channel !== 'hook') told.over.set(turn, words);
     // What a hook tells before the end that Codex writes was sent back by a hook of the person. The

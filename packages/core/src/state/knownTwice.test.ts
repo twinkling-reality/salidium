@@ -346,6 +346,154 @@ describe('an answer of which one account hides a value', () => {
   });
 });
 
+describe('an answer that was cut at its limit and went on, with a value in it', () => {
+  const begin = [asks('hook', 1, 'Which one?'), asks('record', 1, 'Which one?')];
+  const ends = (way: 'hook' | 'record', at: number, lastMessage: string, parts?: string[]) =>
+    told(way, at, { kind: 'turn.ended', outcome: 'completed', lastMessage, ...{ parts } });
+  const says = (at: number, text: string, messageId = `m${at}`) =>
+    told('record', at, { kind: 'agent.message', text, messageId });
+  /** The entries of the record: each piece, and the whole behind the last one. */
+  const cut = (at: number, pieces: string[], whole: string) => {
+    const said = pieces.map((text, i) => says(at + i / 10, text));
+    const { length } = said;
+    const parts = said.map(({ id }) => id);
+    return [...said, ends('record', at + (length - 1) / 10, whole, parts)];
+  };
+  /** The words of the page, those among the steps, and all that the state keeps of what was said. */
+  const shown = (...events: StoredEvent[]) => {
+    const { page, state, events: all } = sessionOf(...begin, ...events);
+    const { entries = [] } = wayOf(state, all, toldIn(all), 'p1') ?? {};
+    const { answer, later = [] } = page.turns[0] ?? {};
+    const { lastMessage, headline, latest } = state.turns[0] ?? {};
+    return {
+      answers: [answer, ...later].map((said) => said?.text),
+      steps: entries.flatMap((one) => (one.is === 'said' ? [one.text] : [])),
+      hasSaid: page.way.said === true,
+      state: { lastMessage, headline, latest },
+      waits: (state.waits ?? []).map(({ summary }) => summary),
+      claims: state.claims.map(({ text }) => text),
+    };
+  };
+
+  it.each([
+    ['in a value', ['The word is mango-', 'Wq8821k and it ends.']],
+    ['before the last letter of one', ['The word is mango-Wq8821', 'k and it ends.']],
+    ['in one at the end', ['The word is mango-Wq8821', 'k.']],
+    ['in one in the middle of three', ['One is mango-', 'Wq8821k and tw', 'o ends.']],
+    ['twice in one', ['One is man', 'go-Wq88', '21k and it ends.']],
+    ['behind one of five', ['One, tw', 'o, thr', `ee ${KEY}, fo`, 'ur, fi', 've.']],
+    ['before one in the last', ['It begins he', `re and ends with ${KEY}.`]],
+    ['in a question', ['Is mango-', 'Wq8821k the right one?']],
+  ])('stands once, and its pieces nowhere, when it was cut %s', (_, pieces) => {
+    const whole = pieces.join('').replace(KEY, HIDDEN);
+    const last = pieces.at(-1) ?? '';
+    const expected = {
+      answers: [whole],
+      steps: [],
+      hasSaid: false,
+      state: { lastMessage: whole, headline: whole, latest: whole },
+      waits: whole.endsWith('?') ? [whole] : [],
+      claims: [whole],
+    };
+    const hook = ends('hook', 6, last);
+    const record = cut(5.5, pieces, whole);
+    for (let place = 0; place <= record.length; place += 1)
+      expect(shown(...record.slice(0, place), hook, ...record.slice(place))).toEqual(expected);
+    expect(shown(...record)).toEqual(expected);
+  });
+
+  it.each([
+    [['It begins he', `re and ends with ${KEY}.`], `re and ends with ${HIDDEN}.`],
+    // Where the value begins is known only from the pieces.
+    [['SHOP_PASSWORD=', `${KEY} and start it.`], `${HIDDEN} and start it.`],
+  ])('hides what only the hook of its last piece hides: %j', (pieces, last) => {
+    const whole = pieces.join('');
+    const record = cut(5, pieces, whole);
+    const hook = ends('hook', 5, last);
+    for (const all of [
+      [...record, hook],
+      [hook, ...record],
+    ]) {
+      const { answers, steps, claims, state } = shown(...all);
+      expect([answers, claims, steps]).toEqual([
+        [whole.replace(KEY, HIDDEN)],
+        [whole.replace(KEY, HIDDEN)],
+        [],
+      ]);
+      expect(JSON.stringify(state)).not.toContain(KEY);
+    }
+  });
+
+  it('is one while its last message is written down block by block', () => {
+    const [first, second, third] = [
+      says(5, 'The word is mango-'),
+      says(5.2, 'Wq8821k and it ends.', 'last'),
+      says(5.3, 'Done.', 'last'),
+    ];
+    const whole = `The word is ${HIDDEN} and it ends.`;
+    // The last message begins with a block that nobody sees, and the record ends the turn with it.
+    const record = [
+      ...[first, ends('record', 5.1, 'The word is mango-', [first.id])],
+      ...[second, ends('record', 5.2, whole, [first.id, second.id])],
+      ...[third, ends('record', 5.3, `${whole}\n\nDone.`, [first.id, second.id, third.id])],
+    ];
+    const hook = ends('hook', 5.4, 'Wq8821k and it ends.\n\nDone.');
+    for (let place = 0; place <= record.length; place += 1) {
+      const all = shown(...record.slice(0, place), hook, ...record.slice(place));
+      expect([all.answers, all.steps]).toEqual([[`${whole}\n\nDone.`], []]);
+      expect(JSON.stringify([all.state, all.claims])).not.toMatch(/mango|Wq8821k/);
+    }
+    expect(shown(...record.slice(0, 2)).answers).toEqual(['The word is mango-']);
+  });
+
+  it('is another one than the next, also when that ends with the same words', () => {
+    const pieces = ['The word is mango-', 'Wq8821k and it ends.'];
+    const whole = `The word is ${HIDDEN} and it ends.`;
+    const both = [cut(5, pieces, whole), ends('hook', 5.1, 'Wq8821k and it ends.')] as const;
+    for (const [ofRecord, ofHook] of [
+      ['Done.', 'Done.'],
+      ['And k.', 'And k.'],
+    ] as const) {
+      const next = [says(7, ofRecord), ends('record', 7, ofRecord)];
+      const hook = ends('hook', 7, ofHook);
+      for (const all of [
+        [...both[0], both[1], ...next, hook],
+        [both[1], ...both[0], hook, ...next],
+        [both[1], hook, ...both[0], ...next],
+        [...both[0], ...next, both[1], hook],
+        [...both[0], ...next],
+      ]) {
+        const { answers, state } = shown(...all);
+        expect(answers).toEqual([whole, ofRecord]);
+        expect(state.headline).toBe(whole);
+      }
+    }
+  });
+
+  it('keeps the lines that the cut left whole', () => {
+    const pieces = ['All 12 tests pass.\n\nThe word is mango-', 'Wq8821k.\n\nAll 7 checks pass.'];
+    const whole = `All 12 tests pass.\n\nThe word is ${HIDDEN}.\n\nAll 7 checks pass.`;
+    const { claims } = shown(...cut(5, pieces, whole), ends('hook', 5.1, pieces[1] ?? ''));
+    expect(claims).toEqual(expect.arrayContaining(['All 12 tests pass.', 'All 7 checks pass.']));
+    expect(claims.join()).not.toMatch(/mango|Wq8821k/);
+  });
+
+  it('gives a harmless word the same page', () => {
+    const pieces = (value: string) => [`I look at ${value.slice(0, 4)}`, `${value.slice(4)} now.`];
+    const page = (value: string, stands = value) => {
+      const [first = '', last = ''] = pieces(value);
+      const whole = `I look at ${stands} now.`;
+      const all = shown(
+        says(3, 'I begin.'),
+        ...cut(5, [first, last], whole),
+        ends('hook', 5, last),
+      );
+      return JSON.parse(JSON.stringify(all).replaceAll(stands, 'VALUE'));
+    };
+    expect(page(KEY, HIDDEN)).toEqual(page('mango-tango'));
+  });
+});
+
 describe('a check whose command names a value', () => {
   const checked = (id: string, at: number, command: string, passed: boolean, cwd?: string) =>
     runs('record', at, id, command, passed ? 0 : 1, cwd).map((event) =>
