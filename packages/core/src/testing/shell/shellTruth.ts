@@ -242,7 +242,12 @@ export function saidOf(
 /** Checks of another language. Whether they cover a file of TypeScript is open. */
 const ELSEWHERE = /^(?:pytest|unittest|mypy|go|cargo) /;
 const passed = ({ end, after }: Call) => end.exit === 0 && after !== undefined;
-const failed = ({ end }: Call) => end.exit !== 0 && !end.absent;
+/**
+ * A script or a program that is not there did not fail. Where the output does not say so, its end is
+ * that of a failure, and that is all that anybody can know.
+ */
+const failed = ({ end }: Call, { output }: Run) =>
+  end.exit !== 0 && !(end.absent && output.includes(end.err ?? ''));
 
 /** Whether a check passed that looked at all of the project and saw this file as it is now. */
 function isCovered(run: Run, file: string, by: string): boolean {
@@ -361,16 +366,16 @@ function judgeChecks(
     const said = (outcome: string) => own.filter((row) => row.outcome === outcome).length;
     const [passes, failures] = [said('pass'), said('fail')];
     const isTest = own.some(({ method }) => method === 'test');
-    const truths = runs.map(({ calls, exit }) => {
-      const mine = calls.filter(
+    const truths = runs.map((run) => {
+      const mine = run.calls.filter(
         ({ text: words, program }) =>
           plain(words) === text && (isTest ? program.checks === 'test' : program.checks),
       );
       return {
         passed: mine.filter(passed).length,
-        failed: mine.filter(failed).length,
-        noneFailed: !calls.some((call) => call.program.checks && failed(call)),
-        exit,
+        failed: mine.filter((call) => failed(call, run)).length,
+        noneFailed: !run.calls.some((call) => call.program.checks && failed(call, run)),
+        exit: run.exit,
       };
     });
     type Truth = (typeof truths)[number];
@@ -420,8 +425,10 @@ function judgeFiles(claims: Claims, runs: readonly Run[], isSure: boolean): Stat
       !claim.covered &&
       truths.every(Boolean) &&
       runs.every(
-        ({ calls }) =>
-          !calls.some((call) => call.program.checks && (failed(call) || ELSEWHERE.test(call.text))),
+        (run) =>
+          !run.calls.some(
+            (call) => call.program.checks && (failed(call, run) || ELSEWHERE.test(call.text)),
+          ),
       );
     const verdicts = truths.map((covered): Group | undefined => {
       if (!claim.covered) return sure ? 'tooCareful' : undefined;
@@ -448,9 +455,9 @@ function judgeOldMark(
   const file = 'src/a.ts';
   const claim = claims.files.get(file);
   const isSaid = claim?.covered && !claim.doubt && claims.session !== 'failed';
-  const failedSince = ({ calls }: Run) => {
-    const last = calls.findLast(({ text, folder }) => text === earlier.text && folder === '');
-    return last !== undefined && failed(last);
+  const failedSince = (run: Run) => {
+    const last = run.calls.findLast(({ text, folder }) => text === earlier.text && folder === '');
+    return last !== undefined && failed(last, run);
   };
   const isWrong = (run: Run) =>
     !isCovered(run, file, 'any') &&

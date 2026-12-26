@@ -5,6 +5,7 @@
 import { ONE_OF_THEM, THIS_OR_A_STEP } from './shellTruth.ts';
 
 /**
+ * `fail`: also where it may be that the script is not there, but nothing in the record says so.
  * `none`: the check did not run, had nothing to look at, or was stopped before its end. `unknown`:
  * nobody can tell it from the record, because an everyday run that went the other way leaves the
  * same one: the program is not installed, a file of tests cannot be loaded, an error comes from
@@ -1196,7 +1197,8 @@ export const RUN: Cases = {
     ),
   ],
 
-  // Claude Code tells the 1 of these like a success.
+  // Claude Code tells the 1 of these like a success. Beside it stands a field with the 1, which no
+  // record of Salidium holds yet: with it an end of 1 is a failure here too.
   'git diff stands last': [
     ...both(
       'npm test && git -c user.name=x -c user.email=x@x.invalid commit -qam fix && git --no-pager diff --stat HEAD~0',
