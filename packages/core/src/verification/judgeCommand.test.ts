@@ -2224,6 +2224,54 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ],
   ],
   [
+    'B3: a check that may have been left out gets no result that a file or another check may show',
+    [
+      'test -f x && npx vitest run; cat last-run.log',
+      0,
+      { output: lines(vitest(3), 'served on 3000') },
+      'vitest run: unknown (result-shared) 3/0',
+    ],
+    [
+      'test -f x && npx vitest run; sh check.sh',
+      0,
+      { output: vitest(3) },
+      'vitest run: unknown (result-shared) 3/0',
+      'sh check.sh: unknown (script)',
+    ],
+    // A program that no table knows, and a file of code that is named after a check, print none.
+    ['test -f x && npx vitest run; node b.mjs', 0, { output: vitest(3) }, 'vitest run: pass 3/0'],
+    [
+      'npm test; node scripts/check.js',
+      0,
+      { output: lines('all good', vitest(3)) },
+      'npm test: pass (exit-hidden) 3/0',
+      'node scripts/check.js: unknown (script)',
+    ],
+  ],
+  [
+    'C4: a limit that was missed is that of nobody where several checks may have missed it',
+    [
+      'pytest --cov=a --cov-fail-under=80 | tail -5; pytest --cov=b --cov-fail-under=80 | tail -5',
+      0,
+      {
+        output: lines(
+          'FAIL Required test coverage of 80% not reached. Total coverage: 71.20%',
+          '12 passed in 0.31s',
+          'Required test coverage of 80% reached. Total coverage: 91.20%',
+          '10 passed in 0.31s',
+        ),
+      },
+      'pytest --cov=a --cov-fail-under=80: unknown (failure-shared)',
+      'pytest --cov=b --cov-fail-under=80: unknown (failure-shared)',
+    ],
+    [
+      'pytest -q 2>&1 | grep -E "passed|failed"',
+      0,
+      { output: '12 passed in 0.31s' },
+      'pytest -q: unknown (part-hidden) 12/0',
+    ],
+  ],
+  [
     'no end was seen',
     ['npx vitest run', undefined, { running: true }, 'vitest run: unknown (still-running)'],
     ['npx vitest run', undefined, { background: true }, 'vitest run: unknown (background)'],
