@@ -23,6 +23,7 @@ import {
 } from '@salidium/core';
 import {
   type CanonicalEvent,
+  type CanonicalEventOf,
   type EventSource,
   type ExitStatus,
   type FileChange,
@@ -963,8 +964,7 @@ export class CodexRolloutParser implements RecordParser {
           lineNo,
         );
       case 'CommandExecution': {
-        // What the person typed after `!`. No call of the agent waits for its code.
-        if (item.source === 'user_shell') return [];
+        if (item.source === 'user_shell') return this.typedCommand(item, p, base);
         if (id?.startsWith('exec-')) this.itemBased = true;
         const code = this.exitCode(item, turnId);
         const left = [...this.pending.entries()].find(([, { callId }]) => callId === id);
@@ -1230,9 +1230,39 @@ export class CodexRolloutParser implements RecordParser {
     parentCallId: string | undefined,
     base: BaseFn,
   ): CanonicalEvent[] {
+    if (!asString(item.id)?.startsWith('exec-')) return [];
+    return this.commandOfItem(item, p, code, parentCallId ? { parentCallId } : {}, base);
+  }
+
+  /**
+   * A command that the person typed after `!`. No call of the agent waits for its code, and Codex never
+   * asks the agent about it. While the agent rests, Codex gives it a turn of its own. No request begins
+   * with that turn, so the command is a step behind the request before.
+   */
+  private typedCommand(
+    item: Record<string, unknown>,
+    p: Record<string, unknown>,
+    base: BaseFn,
+  ): CanonicalEvent[] {
+    const inTurn = asString(p.turn_id);
+    const turnId = inTurn && this.startedTurns.has(inTurn) ? inTurn : [...this.startedTurns].at(-1);
+    // One that the person stopped, or that could not begin, has a code that no process ends with.
+    const code = item.exit_code === -1 ? undefined : this.exitCode(item, inTurn);
+    const at: BaseFn = (id) => ({ ...base(id), turnId });
+    return this.commandOfItem(item, p, code, { byPerson: true }, at);
+  }
+
+  /** One finished process with all that its item tells. */
+  private commandOfItem(
+    item: Record<string, unknown>,
+    p: Record<string, unknown>,
+    code: number | undefined,
+    whose: Pick<CanonicalEventOf<'tool.called'>, 'parentCallId' | 'byPerson'>,
+    base: BaseFn,
+  ): CanonicalEvent[] {
     const callId = asString(item.id);
     const command = shellCommand(item.command);
-    if (!callId?.startsWith('exec-') || !command) return [];
+    if (!callId || !command) return [];
     const sid = this.ctx.sessionId;
     const { started, durationMs } = timesOf(item, p, base);
     const exit =
@@ -1250,7 +1280,7 @@ export class CodexRolloutParser implements RecordParser {
         toolName: 'exec_command',
         input: { kind: 'command', command, cwd: asPath(item.cwd) },
         title: `Run: ${excerpt(command.split('\n')[0] ?? '', 120, 0).text}`,
-        ...(parentCallId ? { parentCallId } : {}),
+        ...whose,
       },
       {
         ...base(makeEventId(sid, 'tool', callId, 'result')),

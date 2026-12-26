@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { applyEvent, createInitialState } from '@salidium/core';
 import {
   type CanonicalEvent,
@@ -10,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { unseenChanges } from '../../../core/src/projections/unseenChanges.ts';
 import { codexAdapter } from './codexAdapter.ts';
 import { parseCodexHookPayload } from './hookPayloads.ts';
+import { recorded } from './testing/recordedPage.ts';
 import { buildSyntheticRollout } from './testing/syntheticRollout.ts';
 
 /*
@@ -18,11 +18,6 @@ import { buildSyntheticRollout } from './testing/syntheticRollout.ts';
  */
 
 const THREAD = '01a00001-0000-7000-8000-000000000001';
-
-const recorded = (name: string) =>
-  readFileSync(new URL(`./testing/fixtures/${name}.jsonl`, import.meta.url), 'utf8')
-    .split('\n')
-    .filter(Boolean);
 
 type Payload = Record<string, unknown>;
 
@@ -361,7 +356,8 @@ describe('the processes of a code cell', () => {
   });
 
   it('are not the same command that the person typed while the script ran', () => {
-    const typed = process('0b8f7a52-3f0e-4c57-9c1d-2b6a8e4f0a11', 'npm test', {
+    const id = '0b8f7a52-3f0e-4c57-9c1d-2b6a8e4f0a11';
+    const typed = process(id, 'npm test', {
       source: 'user_shell',
       status: 'failed',
       exit_code: 1,
@@ -372,6 +368,7 @@ describe('the processes of a code cell', () => {
     );
     expect(calls(lines)).toEqual([
       ['call_1', 'Code cell', undefined],
+      [id, 'npm test', undefined],
       ['exec-1', 'npm test', 'call_1'],
     ]);
   });
@@ -694,6 +691,66 @@ describe('a turn that ends without a last message', () => {
       ['t1', 'asked', 'Go on.'],
       ['t1', 'interrupted', undefined],
     ]);
+  });
+});
+
+describe('a command that the person typed after an exclamation mark', () => {
+  const lines = recorded('codex-0.151-typed-command');
+  const typed = (events: CanonicalEvent[]) =>
+    events.flatMap((e) =>
+      e.kind === 'tool.called' && e.input.kind === 'command' && e.byPerson
+        ? [[e.turnId?.slice(-4), e.input.command]]
+        : [],
+    );
+  const TESTS = 'npm test -- test/label.test.mjs';
+
+  it('is a step of theirs with its result, in the request in which they typed it', () => {
+    const events = parse(lines);
+    expect(typed(events)).toEqual([
+      [undefined, TESTS],
+      [undefined, 'echo open > door.txt'],
+      ['d288', TESTS],
+      ['d288', 'echo closed > gate.txt'],
+    ]);
+    const { activities, turns, counters } = stateAfter(events);
+    const own = Object.values(activities).filter((call) => call.byPerson);
+    expect(own.map(({ status, exit, input }) => [status, exit?.code, input])).toEqual(
+      typed(events).map(([, command]) => [
+        'completed',
+        0,
+        { kind: 'command', command, cwd: '/Users/me/shop' },
+      ]),
+    );
+    expect(own[0]?.result).toMatchObject({ outputExcerpt: expect.stringContaining('# pass 1') });
+    expect([turns.length, counters.commands]).toEqual([1, 5]);
+  });
+
+  it('stands at the request before it, where the agent had finished that one', () => {
+    const own = (id: string) =>
+      item('t2', {
+        ...{ type: 'CommandExecution', id, source: 'user_shell', exit_code: 0 },
+        command: ['/bin/zsh', '-lc', 'ls'],
+      });
+    const complete = (turn_id: string) => ({ type: 'task_complete', turn_id });
+    const events = parse(
+      written(
+        ...[begin('t1'), item('t1', asks('u1', text('Go on.'))), complete('t1')],
+        ...[begin('t2'), own('0b8f7a52-3f0e-4c57-9c1d-2b6a8e4f0a11'), complete('t2')],
+      ),
+    );
+    expect(typed(events)).toEqual([['t1', 'ls']]);
+  });
+
+  it('has no result where it was stopped, or never began', () => {
+    const { id, ...body } = JSON.parse(lines[2] ?? '').payload.item;
+    for (const said of ['command aborted by user', '']) {
+      const stopped = { ...body, id, exit_code: -1, status: 'failed', aggregated_output: said };
+      const [call] = Object.values(
+        stateAfter(parse(written(begin('t1'), item('t1', stopped)))).activities,
+      );
+      expect(call).toMatchObject({ byPerson: true, exit: { observation: 'unknown' } });
+      expect(call?.isError).toBe(false);
+    }
   });
 });
 
