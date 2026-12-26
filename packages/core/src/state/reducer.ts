@@ -16,7 +16,6 @@ import {
   type Account,
   hiddenInOne,
   isSameAccount,
-  type Message,
   messageAfter,
   partsHiding,
   partsOf,
@@ -708,9 +707,6 @@ function onTurnEnded(state: RunState, e: StoredEventOf<'turn.ended'>, log: Chang
   if (now.text) recordClaim(state, e, now.text, 'final', log, turn);
 }
 
-/** What the agent said last, and in which turn. The end of an answer comes right behind it. */
-const newestMessage = new WeakMap<RunState, Message & { turn: string }>();
-
 const accountOf = ({ lastMessage = '', parts: n, cut }: Turn): Account => ({
   text: lastMessage,
   parts: n === undefined ? undefined : { n, ...cut },
@@ -731,7 +727,7 @@ function accountsAt(state: RunState, turn: Turn, e: StoredEventOf<'turn.ended'>)
   const before = accountOf(turn);
   const now: Account = {
     text: e.lastMessage ?? '',
-    parts: partsOf(e.parts, newestMessage.get(state)),
+    parts: partsOf(e.parts, state.newest),
   };
   const isNear =
     endedAt !== undefined &&
@@ -745,7 +741,7 @@ function accountsAt(state: RunState, turn: Turn, e: StoredEventOf<'turn.ended'>)
 
 /** What is hidden now in the message that the record tells once more as the end of the turn. */
 function hiddenInMessage(state: RunState, turn: Turn, e: StoredEventOf<'turn.ended'>): Values {
-  const newest = newestMessage.get(state);
+  const { newest } = state;
   if (e.parts || wayOf(e) !== 'record' || newest?.turn !== turn.id) return [];
   return joinedWords(newest.text, e.lastMessage ?? '')?.values ?? [];
 }
@@ -784,6 +780,7 @@ function hideInTurn(state: RunState, turn: Turn, values: Values): void {
   if (values.length === 0) return;
   if (turn.headline) turn.headline = withoutValues(turn.headline, values);
   if (turn.latest) turn.latest = withoutValues(turn.latest, values);
+  if (state.newest?.turn === turn.id) state.newest.text = withoutValues(state.newest.text, values);
   for (const wait of state.waits ?? [])
     if (!wait.agentId) wait.summary = withoutValues(wait.summary, values);
   const known = claimsSoFar(state);
@@ -821,7 +818,7 @@ function onAgentMessage(state: RunState, e: StoredEventOf<'agent.message'>, log:
   if (turn && !e.agentId) {
     turn.headline ??= headlineOf(text, 140);
     turn.latest = headlineOf(text, 300);
-    newestMessage.set(state, { ...messageAfter(newestMessage.get(state), e), turn: turn.id });
+    state.newest = { ...messageAfter(state.newest, e), turn: turn.id };
   }
   recordClaim(state, e, text, phase, log, turn);
 }

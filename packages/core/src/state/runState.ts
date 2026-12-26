@@ -15,6 +15,7 @@ import type {
 } from '@salidium/protocol';
 import type { CommandWrite, CommandWrites } from '../shell/commandWrites.ts';
 import type { CommandReading } from '../verification/classifyCommand.ts';
+import type { Message } from './accounts.ts';
 import type { Told, Way } from './ways.ts';
 
 /**
@@ -96,6 +97,8 @@ export interface RunState {
   verifications: Verification[];
   plan: PlanState;
   claims: Claim[];
+  /** What the agent said last, and in which turn. The end of an answer comes right behind it. */
+  newest?: Message & { turn: string };
   review: ReviewItem[];
   issues: Issue[];
   subagents: Record<string, SubagentState>;

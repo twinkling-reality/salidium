@@ -2,6 +2,7 @@ import type { StoredEvent } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
 import { toldIn } from '../facts/told.ts';
 import { wayOf } from '../facts/wayOf.ts';
+import { cloneState, replayEvents } from '../history/replay.ts';
 import { sessionFrom, stateOf } from '../testing/examplePagesBuilder.ts';
 
 /*
@@ -40,6 +41,8 @@ const byOlder = (event: StoredEvent, name: string): StoredEvent => ({
 const sessionOf = (...events: StoredEvent[]) =>
   sessionFrom(() => events.map((event, i) => ({ ...event, seq: i + 1 })));
 const pageOf = (...events: StoredEvent[]) => sessionOf(...events).page;
+const stateFrom = (events: StoredEvent[]) =>
+  stateOf(events, { id: 'claude-code:test-session', program: 'claude-code', cwd: '/repo/app' });
 const runs = (
   way: 'hook' | 'record',
   at: number,
@@ -390,7 +393,7 @@ describe('an answer of which one account hides a value', () => {
         return all.map((event): StoredEvent => ({ ...event, turnId: `p${i}` }));
       }).flat();
       const from = process.cpuUsage();
-      stateOf(events, { id: 'claude-code:test-session', program: 'claude-code', cwd: '/repo/app' });
+      stateFrom(events);
       const { user, system } = process.cpuUsage(from);
       return user + system;
     };
@@ -499,6 +502,64 @@ describe('an answer that was cut at its limit and went on, with a value in it', 
       expect(JSON.stringify([all.state, all.claims])).not.toMatch(/mango|Wq8821k/);
     }
     expect(shown(...record.slice(0, 2)).answers).toEqual(['The word is mango-']);
+  });
+
+  it('is one also when its last message is long, and no more is kept than tells it from others', () => {
+    /** As the recorder cuts it. */
+    const kept = (text: string) =>
+      text.length > 8_000
+        ? `${text.slice(0, 6_000)}\n… [${text.length - 8_000} chars omitted by Salidium] …\n${text.slice(-2_000)}`
+        : text;
+    const first = says(5, 'The word is mango-');
+    const [record, parts] = [[first], [first.id]];
+    let last = '';
+    for (let i = 0; i < 100; i += 1) {
+      const block = i ? `${LONG}Part ${i}.` : 'Wq8821k and it goes on.';
+      last += (i ? '\n\n' : '') + block;
+      const said = says(5.1, block, 'last');
+      parts.push(said.id);
+      const whole = kept(`The word is ${HIDDEN}${last.slice(7)}`);
+      record.push(said, ends('record', 5.1, whole, [...parts]));
+    }
+    const hook = ends('hook', 5.2, kept(last));
+    for (const all of [
+      [...record, hook],
+      [hook, ...record],
+    ]) {
+      const { page, state } = sessionOf(...begin, ...all);
+      const { answer, later } = page.turns[0] ?? {};
+      expect([answer?.text.slice(0, 22), later]).toEqual([`The word is ${HIDDEN}`, []]);
+      expect(state.newest?.text.length).toBeLessThan(10_000);
+    }
+  });
+
+  it('stays one when the daemon begins again between two of its entries', () => {
+    const [half, rest, done] = [
+      says(5, 'The word is mango-'),
+      says(5.2, 'Wq8821k and it ends.', 'last'),
+      says(5.3, 'Done.', 'last'),
+    ];
+    const whole = `The word is ${HIDDEN} and it ends.`;
+    const [begins, value] = [says(5, 'The word is:', 'm'), says(5.1, `${KEY} is it.`, 'm')];
+    for (const all of [
+      [
+        ...[half, rest, ends('record', 5.2, whole, [half.id, rest.id])],
+        ...[done, ends('record', 5.3, `${whole}\n\nDone.`, [half.id, rest.id, done.id])],
+        ends('hook', 5.4, 'Wq8821k and it ends.\n\nDone.'),
+      ],
+      [
+        ...[begins, ends('record', 5, 'The word is:')],
+        ...[value, ends('record', 5.1, `The word is:\n\n${HIDDEN} is it.`)],
+      ],
+    ]) {
+      const { state, events } = sessionOf(...begin, ...all);
+      expect(JSON.stringify(state.claims)).not.toMatch(/mango|Wq8821k/);
+      for (const { seq } of events) {
+        const again = cloneState(stateFrom(events.filter((event) => event.seq <= seq)));
+        replayEvents(again, events);
+        expect(again).toEqual(state);
+      }
+    }
   });
 
   it('is another one than the next, also when that ends with the same words', () => {

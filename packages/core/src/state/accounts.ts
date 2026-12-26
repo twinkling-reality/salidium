@@ -24,13 +24,18 @@ export interface Parts {
   last?: string | undefined;
 }
 
-/** The newest message of the agent, with all of its blocks so far. */
+/** The newest message of the agent, with all of its blocks so far. Of a long one only both ends. */
 export interface Message {
-  id: string | undefined;
+  id?: string | undefined;
   /** The entry of its newest block. */
   entry: string;
   text: string;
 }
+
+/** The recorder cuts the middle out of a longer text, so no more of a message is compared. */
+const [WHOLE, BEGIN, END] = [8_000, 6_000, 2_000];
+const bothEnds = (text: string): string =>
+  text.length > WHOLE ? text.slice(0, BEGIN) + text.slice(-END) : text;
 
 /** The newest message after one more entry. The record writes down each block of it as its own. */
 export const messageAfter = (
@@ -39,7 +44,7 @@ export const messageAfter = (
 ): Message => ({
   id,
   entry,
-  text: id !== undefined && before?.id === id ? `${before.text}\n\n${text}` : text,
+  text: id !== undefined && before?.id === id ? bothEnds(`${before.text}\n\n${text}`) : text,
 });
 
 /** The messages that the end of a turn names. `newest`: the one that was told before it. */
