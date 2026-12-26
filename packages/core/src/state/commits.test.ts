@@ -1,6 +1,7 @@
 import type { GitOperation, StoredEvent, ToolResult } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
 import { EventBuilder } from '../testing/eventBuilders.ts';
+import { isElsewhere } from '../verification/folders.ts';
 import { createInitialState } from './createInitialState.ts';
 import { applyEvent } from './reducer.ts';
 
@@ -11,26 +12,32 @@ const ran = (output: string, more: Partial<CommandResult> = {}): CommandResult =
   ...{ outputExcerpt: output, outputChars: output.length, truncated: false, ...more },
 });
 
-function gitOf(events: StoredEvent[]) {
+function stateOf(cwd: string, events: StoredEvent[]) {
   const [sessionId, providerSessionId] = ['claude-code:t', 't'];
   const state = createInitialState({ sessionId, provider: 'claude-code', providerSessionId });
-  state.cwd = '/repo/app';
+  state.cwd = cwd;
   for (const event of events) applyEvent(state, event);
-  return state.git;
+  return state;
 }
+const gitOf = (events: StoredEvent[]) => stateOf('/repo/app', events).git;
 
-/** What the state keeps of commits and pushes after these commands, each with what it printed. */
-function gitAfter(
-  ...commands: Array<[command: string, printed?: string, op?: GitOperation, cwd?: string]>
-) {
+type Command = [command: string, printed?: string, op?: GitOperation, cwd?: string];
+
+/** The state after these commands, each with what it printed and the folder in which it began. */
+function stateAfter(cwd: string, commands: Command[]) {
   const b = new EventBuilder();
-  return gitOf(
-    commands.flatMap(([command, printed = '', gitOperation, cwd], index) => [
-      b.toolCalled(`c${index}`, 'Bash', { kind: 'command', command, ...(cwd ? { cwd } : {}) }),
+  return stateOf(
+    cwd,
+    commands.flatMap(([command, printed = '', gitOperation, from], index) => [
+      b.toolCalled(`c${index}`, 'Bash', {
+        ...{ kind: 'command', command },
+        ...(from ? { cwd: from } : {}),
+      }),
       b.toolCompleted(`c${index}`, 'Bash', ran(printed, { gitOperation })),
     ]),
   );
 }
+const gitAfter = (...commands: Command[]) => stateAfter('/repo/app', commands).git;
 
 describe('the branch of a commit', () => {
   it.each([
@@ -166,6 +173,36 @@ describe('the folder of a commit', () => {
       '/repo/app',
       '/repo/depot',
     ]);
+  });
+
+  it.each([
+    ['/Users/me/shop', 'file:///Users/me/shop'],
+    ['/Users/me/my shop', 'file:///Users/me/my%20shop'],
+    ['/Users/me/shop', 'packages/a'],
+    ['/Users/me/shop', '/Users/me/Shop'],
+    ['/Users/me/shop', '~/shop'],
+    ['C:\\Users\\me\\shop', 'c:/Users/me/shop'],
+    ['C:\\Users\\me\\shop', '/c/Users/me/shop'],
+    ['C:\\Users\\me\\shop', 'file:///C:/Users/me/shop/src'],
+    ['C:\\Users\\me\\shop', '~/shop'],
+  ])('is that of the project %s under its other name %s', (cwd, name) => {
+    const isAddress = name.startsWith('file:');
+    const { git, ...state } = stateAfter(cwd, [
+      ['git commit -qm x && git push -q', '', undefined, name],
+      [`cd ${isAddress ? '.' : name} && git commit -qm y`],
+    ]);
+    const folders = [...git.commits, ...git.pushes].map(({ folder }) => folder);
+    expect(folders).toHaveLength(3);
+    expect(folders.filter((folder) => isElsewhere(state, folder))).toEqual([]);
+  });
+
+  it.each([
+    ['/Users/me/shop', 'file:///Users/me/depot'],
+    ['/Users/me/shop', '/Users/me/Shopping'],
+    ['C:\\Users\\me\\shop', '/d/Users/me/shop'],
+  ])('is not that of the project %s when it is %s', (cwd, name) => {
+    const { git, ...state } = stateAfter(cwd, [['git commit -qm x', '', undefined, name]]);
+    expect(git.commits.map(({ folder }) => isElsewhere(state, folder))).toEqual([true]);
   });
 
   it('says nothing of the head of the project when it is another one', () => {

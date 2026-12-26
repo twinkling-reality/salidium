@@ -1,7 +1,7 @@
 import type { GitOperation, StoredEvent, StoredEventOf } from '@salidium/protocol';
 import { detectGitWork } from '../verification/classifyCommand.ts';
 import { deriveMcpVerification, deriveVerifications } from '../verification/deriveVerification.ts';
-import { isElsewhere } from '../verification/folders.ts';
+import { isElsewhere, resolveFolder } from '../verification/folders.ts';
 import { awaitAnswer, takeAnswered, takeInRuns } from '../verification/judgeSession.ts';
 import { type ChangeLog, clip, shortSha } from './changeLog.ts';
 import { applyCommandWrites } from './commandWrites.ts';
@@ -105,7 +105,9 @@ export function recordGitWork(
   if (a.input.kind !== 'command') return;
   const { git } = state;
   const { callId } = a;
-  const work = a.reading?.git ?? detectGitWork(a.input.command, a.input.cwd ?? state.cwd);
+  // Codex can name the folder of a call from that of the session on.
+  const from = a.input.cwd ? resolveFolder(state.cwd, a.input.cwd) : state.cwd;
+  const work = a.reading?.git ?? detectGitWork(a.input.command, from ?? undefined);
   const isNew = (known: Array<{ callId?: string }>) => !known.some((one) => one.callId === callId);
   // An end with 1 that only means "no" can also be that of a step before the one that was asked.
   const isAnswer =

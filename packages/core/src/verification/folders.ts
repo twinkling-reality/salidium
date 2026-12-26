@@ -17,7 +17,10 @@ function clean(path: string): string {
 
 function cleanPath(path: string): string {
   const parts: string[] = [];
-  const text = path.replaceAll('\\', '/').replace(/^\/private(?=\/(?:tmp|var)(?:\/|$))/, '');
+  const text = fromAddress(path)
+    .replaceAll('\\', '/')
+    .replace(/^[a-z](?=:\/)/, (drive) => drive.toUpperCase())
+    .replace(/^\/private(?=\/(?:tmp|var)(?:\/|$))/, '');
   const root = /^(?:[A-Za-z]:)?\//.exec(text)?.[0] ?? '';
   for (const part of text.slice(root.length).split('/')) {
     if (part === '' || part === '.') continue;
@@ -25,6 +28,17 @@ function cleanPath(path: string): string {
     else if (part !== '..' || !root) parts.push(part);
   }
   return root + parts.join('/');
+}
+
+/** Codex names some folders as an address: `file:///Users/me/my%20shop`. */
+function fromAddress(path: string): string {
+  if (!path.startsWith('file://')) return path;
+  const text = path.replace(/^file:\/\/[^/]*/, '').replace(/^\/(?=[A-Za-z]:)/, '');
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
 }
 
 /**
@@ -36,19 +50,24 @@ export function isElsewhere(
   folder: string | null | undefined,
 ): boolean {
   if (!cwd || !folder) return folder === null;
-  const isApart = (place: string) =>
-    !isWithinFolder(place, folder) && !isWithinFolder(folder, place);
-  return isApart(cwd) && (!repoRoot || isApart(repoRoot));
+  // On a Mac and on Windows two names that differ only in upper and lower case are one folder.
+  const at = folder.toLowerCase();
+  const isApart = (place: string) => !isWithinFolder(place, at) && !isWithinFolder(at, place);
+  return isApart(cwd.toLowerCase()) && (!repoRoot || isApart(repoRoot.toLowerCase()));
 }
 
 /** `target` seen from `base`, or null when that depends on something the text does not say. */
 export function resolveFolder(base: string | null | undefined, target: string): string | null {
-  const home = /^\/(?:Users|home)\/[^/]+/.exec(base ?? '')?.[0];
-  const text = home ? target.replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/, home) : target;
+  const from = base ? clean(base) : '';
+  const home = /^(?:[A-Z]:)?\/(?:Users|home)\/[^/]+/.exec(from)?.[0];
+  const to = fromAddress(target);
+  const named = home ? to.replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/, home) : to;
+  // The shell of Git for Windows calls the drive C: `/c`.
+  const text = /^[A-Z]:/.test(from) ? named.replace(/^\/([A-Za-z])(?=\/|$)/, '$1:/') : named;
   if (/[$`*?]|^~/.test(text)) return null;
   if (ABSOLUTE.test(text)) return clean(text);
-  if (!base || !ABSOLUTE.test(base)) return null;
-  return clean(`${base}/${text}`);
+  if (!ABSOLUTE.test(from)) return null;
+  return clean(`${from}/${text}`);
 }
 
 /** The way from `folder` down to `path`, empty when they are the same, or `path` when it is elsewhere. */
