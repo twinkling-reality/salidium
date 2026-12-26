@@ -855,7 +855,7 @@ export class CodexRolloutParser implements RecordParser {
     }
   }
 
-  /** Whether the person stopped a call. In the older form of the record it stays what it was. */
+  /** Whether the person stopped a call. A record without items for its processes is read as before. */
   private isStopped(output: string): boolean {
     return this.itemBased && /^\s*aborted by user after [\d.]+s\s*$/.test(output);
   }
