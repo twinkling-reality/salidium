@@ -1,6 +1,12 @@
 import { join, posix } from 'node:path';
 import type { Redactor, RunState, RevisionAnchor as RunStateAnchor } from '@salidium/core';
-import { createRedactor, judgeSession, ownEntry, WORKING_STALE_MS } from '@salidium/core';
+import {
+  createRedactor,
+  judgeSession,
+  OWN_PLACEHOLDER,
+  ownEntry,
+  WORKING_STALE_MS,
+} from '@salidium/core';
 import {
   type ChangedFile,
   EXECUTION_LINKS_LIMITS,
@@ -88,8 +94,6 @@ export type ReverseImportGraph =
   | ((filePath: string) => Iterable<string>);
 
 const FULL_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-/** What stands in a stored name in the place of a secret. */
-const HIDDEN = /\[[A-Z_]+#\d+\]/;
 /** Documents kept, by session, and for how long one may be served again unchanged. */
 const DOCUMENTS = 64;
 const DOCUMENT_MS = 60_000;
@@ -182,7 +186,7 @@ export function createSessionLinks(deps: SessionLinksDeps) {
 
     const redactor = redactorFor();
     const unchanged = (value: string) =>
-      !HIDDEN.test(value) && redactor.redact(value).text === value;
+      !OWN_PLACEHOLDER.test(value) && redactor.redact(value).text === value;
     const all = changedFiles(state);
     // An identifier is carried whole or not at all: a changed path or root the redactor would
     // alter names something else, so the file is counted as withheld rather than half-shown.

@@ -1,6 +1,6 @@
 import { setImmediate as othersFirst } from 'node:timers/promises';
 import { contentText, promptIn } from '@salidium/adapter-claude-code';
-import { askedWords, createRedactor, KnownValues, unnumbered } from '@salidium/core';
+import { askedWords, createRedactor, holdsHidden, KnownValues, unnumbered } from '@salidium/core';
 import type {
   FileChange,
   StoredEvent,
@@ -66,8 +66,6 @@ export async function orGivenUp<T>(work: T | Promise<T>, signal?: AbortSignal): 
   }
 }
 
-/** What stands in a stored text in the place of a secret. */
-const HIDDEN = /\[contents suppressed|\[[A-Z_]+#\d+\]/;
 /** What stands in a cut text where its middle was, see `excerpt` of the adapters. */
 const GAP = /\n… \[(\d+) chars omitted by Salidium\] …\n/;
 /** So much of the last words of a turn tells whether they stand there already. No cut leaves less. */
@@ -249,7 +247,7 @@ export async function conversationText(
   const hasForgotten = async () => {
     for (let after = -1; !known?.isWhole; ) {
       const events = eventsAfter(after, untilSeq, EVENTS_AT_ONCE);
-      if (events.some((event) => HIDDEN.test(JSON.stringify(event)))) return true;
+      if (events.some((event) => holdsHidden(JSON.stringify(event)))) return true;
       if (events.length < EVENTS_AT_ONCE) break;
       after = events.at(-1)?.seq ?? after;
       await othersFirst();

@@ -590,6 +590,22 @@ describe('carried whole or withheld', () => {
     expect(pay?.neighboursTotal).toBe(1);
   });
 
+  test('a file is withheld whose stored name holds a placeholder, and no other in brackets', async () => {
+    const id = 'claude-code:hidden-name';
+    const b = new EventBuilder(id, '2026-10-02T10:00:00.000Z');
+    const events = provider([
+      b.sessionStarted(REPO, 'model'),
+      b.turnStarted('Use TOKEN=mango-Wq8821k'),
+      ...b.edit('c1', `${REPO}/src/mango-Wq8821k.ts`, 1, 1),
+      ...b.edit('c2', `${REPO}/notes/[PR#482].md`, 1, 1),
+    ]);
+    registry.ingest(id, events, { cwd: REPO });
+    registry.flush(id);
+    const doc = await createSessionLinks({ registry, log }).document(steadyService().service, id);
+    expect(doc?.files.map(({ path }) => path)).toEqual([`${REPO}/notes/[PR#482].md`]);
+    expect(doc?.filesOmitted).toBe(1);
+  });
+
   test('a second request on an unchanged session does no redactor work over the map', async () => {
     const { service, calls } = steadyService();
     const { seen, factory } = countingRedactor();
