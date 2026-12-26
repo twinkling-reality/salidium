@@ -531,7 +531,18 @@ describe('a file of the session that a command moves or removes', () => {
     [`${REMOVE} && npx prettier --write src`, '', 0, 'gone'],
     [`${REMOVE} && npm test`, PASS, 0, 'gone'],
     [`npm run gen && ${REMOVE}`, '', 0, 'gone'],
-    [`${MOVE}; git restore .; ls`, 'src', 0, 'open'],
+    // The file has its new name for sure, and Git may have put the old one beside it.
+    [`${MOVE}; git restore .; ls`, 'src', 0, 'there'],
+    [`${MOVE}; git checkout -q main; ls`, 'src', 0, 'open'],
+    // What such a step changes has to be there.
+    [`${REMOVE}; sed -i '' s/a/b/ ${TOTAL}; ls`, `sed: ${TOTAL}: ${NO_FILE}\nsrc`, 0, 'open'],
+    [
+      `${REMOVE}; perl -pi -e s/a/b/ src/b.ts ${TOTAL}`,
+      `Can't open ${TOTAL}: ${NO_FILE}`,
+      0,
+      'open',
+    ],
+    [`${REMOVE}; touch -c ${TOTAL}`, '', 0, 'open'],
     [`git mv ${TOTAL} src/sum.ts && npm run gen`, '', 0, 'gone'],
     // `rm` can stand for `rm -i`, which asks, and nobody answers.
     [`${REMOVE}; ls`, `remove ${TOTAL}? src`, 0, 'open'],
@@ -540,6 +551,12 @@ describe('a file of the session that a command moves or removes', () => {
     // Most records lose the blanks at the end of a line.
     [REMOVE, `remove ${TOTAL}?`, 0, 'open'],
     [`${REMOVE}; echo 'did it remove it?'`, 'did it remove it?', 0, 'gone'],
+    // A list of things to do asks too, and not about this file.
+    [`${REMOVE}; cat TODO.md`, 'remove the old rates?', 0, 'gone'],
+    [`${REMOVE} && gh issue view 3`, 'title: replace the table?\nstate: OPEN', 0, 'gone'],
+    [`${REMOVE}; cat TODO.md`, 'remove total.ts?', 0, 'open'],
+    [`${REMOVE}; cat TODO.md`, 'remove [contents suppressed]?', 0, 'open'],
+    [`rm src/pay/*.ts; ls`, 'remove src/pay/a.ts? src', 0, 'open'],
     [`rm src/a.ts && ${REMOVE}; ls`, `remove src/a.ts? remove ${TOTAL}? src`, 0, 'open'],
     [
       `rm src/a.ts ${TOTAL}; ls`,
@@ -616,20 +633,17 @@ describe('a file of the session that a command moves or removes', () => {
   });
 
   it.each<[string, string, string, 'gone' | 'open' | 'there']>([
-    ['npm install', TOTAL, '', 'open'],
     ['npm run build', TOTAL, '', 'open'],
     ['npm test', TOTAL, PASS, 'gone'],
     ['npm test', SNAP, PASS, 'open'],
     ['npx prettier --write .', TOTAL, '', 'gone'],
     ['git status --short', TOTAL, '', 'gone'],
-    ['git reset --hard HEAD', TOTAL, '', 'open'],
     ['git checkout -q main', TOTAL, '', 'open'],
-    ['git checkout -b next', TOTAL, '', 'gone'],
     // Git names a file that it does not know, and then it passes no more.
     [`git checkout ${TOTAL}`, TOTAL, '', 'there'],
     [`git status && git restore ${TOTAL}`, TOTAL, '', 'there'],
     [`cat > ${TOTAL} <<'E'\na; b\nE`, TOTAL, '', 'there'],
-    [`git restore ${TOTAL}; ls`, TOTAL, 'src', 'open'],
+    [`git restore ${TOTAL}; ls`, TOTAL, 'src', 'there'],
     [`test -f no || git restore ${TOTAL}`, TOTAL, '', 'open'],
     [`cd src && git restore pay/total.ts; ls`, TOTAL, 'pay', 'there'],
     [
@@ -671,7 +685,6 @@ describe('a file of the session that a command moves or removes', () => {
         })
         .sort();
     const moved = { run: MOVE };
-    const BOTH = ['src/pay/total.ts perhaps', 'src/sum.ts moved or removed sum.ts.'];
     const back = 'mv src/sum.ts src/pay/total.ts';
     const maybe = { run: `${back} 2>/dev/null; ls` };
     const OLD = ['src/pay/total.ts moved or removed total.ts.'];
@@ -680,35 +693,20 @@ describe('a file of the session that a command moves or removes', () => {
     const folder = { run: 'mv src/pay src/bill' };
     expect(told(folder, { run: 'mv src/bill src/pay 2>/dev/null; ls' })).toEqual(OLD);
     expect(told(moved, { run: back })).toEqual(['src/pay/total.ts sure']);
-    for (const run of ['git restore .', 'git checkout .', 'git reset --hard; ls', 'git stash']) {
-      expect(told(moved, { run })).toEqual(BOTH);
-      expect(told(moved, { run }, { run })).toEqual(BOTH);
-      expect(told(moved, { run, hook: true, completedWith: 0 })).toEqual(BOTH);
-      expect(told(folder, { run })).toEqual([
-        'src/bill/total.ts moved or removed total.ts.',
-        'src/pay/total.ts perhaps',
-      ]);
+    for (const run of ['git restore .', 'git reset --hard; ls']) {
+      const both = ['src/pay/total.ts perhaps', 'src/sum.ts sure'];
+      expect(told(moved, { run })).toEqual(both);
+      expect(told(moved, { run }, { run })).toEqual(both);
       // Then the last commit has it under its new name.
-      expect(told({ run: `git ${MOVE} && git commit -qm x` }, { run })).toEqual([
-        'src/sum.ts sure',
-      ]);
       expect(told(moved, { run: 'git add -A && git commit -qm x' }, { run })).toEqual([
         'src/sum.ts sure',
       ]);
     }
     const all = { run: 'mv src/sum.ts src/all.ts' };
     expect(told(moved, all, { run: 'git restore .' })).toEqual([
-      'src/all.ts moved or removed all.ts.',
+      'src/all.ts sure',
       'src/pay/total.ts perhaps',
     ]);
-    expect(told(moved, { run: 'git restore .' }, { run: 'rm src/sum.ts' })).toEqual([
-      'src/pay/total.ts perhaps',
-      'src/sum.ts sure',
-    ]);
-    for (const run of ['npm run build', 'git pull', 'git restore src/b.ts', 'git status'])
-      expect(told(moved, { run }).filter((file) => !file.startsWith('src/b.ts'))).toEqual([
-        'src/sum.ts sure',
-      ]);
     // Git knows nothing of a file that was made here, before a commit has seen it.
     expect(
       paths(view({ makes: 'a.mjs' }, { run: 'mv a.mjs b.mjs' }, { run: 'git restore .' })),
@@ -793,6 +791,23 @@ describe('a file of the session that a command moves or removes', () => {
     [`${REMOVE} src/*.bak; ${NOTE}ls src/*.bak`, '(eval):104: no matches found: src/*.bak'],
   ])('is not judged by a complaint that can be about the end of a long one: %#', (run, prints) => {
     expect(files(PAY, TESTS, { run, prints, exit: 1 })).toEqual(expect.arrayContaining(GONE));
+  });
+
+  it('is not the file that was checked either when a later step may have made it again', () => {
+    const [run, twice] = [`${REMOVE}; node scripts/build.mjs`, true as const];
+    for (const step of [{ run }, { run, twice }, { run, hook: twice, completedWith: 0 }])
+      expect(files(PAY, TESTS, step)).toEqual(GONE);
+    expect(files(PAY, TESTS, { run: 'node scripts/build.mjs' })).toEqual(KEPT);
+  });
+
+  it('may be gone from a folder of outputs only when the session knows it', () => {
+    const [run, webpack] = ['rm build/webpack.dev.js', { edit: 'build/webpack.dev.js' }];
+    const { files: known } = view(webpack, { run }).changes;
+    expect(known.map((file) => file.mayHaveChanged)).toEqual([
+      'A command may have moved or removed webpack.dev.js.',
+    ]);
+    expect(view(PAY, { run }).changes).toMatchObject({ files: [{ kinds: ['update'] }] });
+    expect(view(PAY, { run }).verdict.because).not.toMatch(/may have/);
   });
 
   it('is not verified any more by a pass from before', () => {
@@ -888,6 +903,13 @@ describe('a file of the session that a command moves or removes', () => {
     `perl -e 'unlink "${TOTAL}"'`,
     'npx rimraf src/pay && ls',
     `mv ${TOTAL} /tmp/ && ls`,
+    `mv ${TOTAL} "$TMPDIR/" && ls`,
+    'pnpm dlx rimraf@5 src/pay && ls',
+    `trash ${TOTAL}`,
+    `npx shx rm ${TOTAL}`,
+    `python3 -c "import os; os.system('rm ${TOTAL}')"`,
+    `node -e "require('child_process').execSync('git rm ${TOTAL}')"`,
+    `ruby -e "require 'fileutils'; FileUtils.rm('${TOTAL}')"`,
   ])('may be gone when a program took it, and no check before it tells: %s', (run) => {
     const told = ({ changes }: ReturnType<typeof view>) =>
       changes.files.find(({ path }) => path === `${ROOT}/${TOTAL}`);

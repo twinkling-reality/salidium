@@ -1,10 +1,19 @@
 import type { FileChange, FileChangeKind, StoredEvent, StoredEventOf } from '@salidium/protocol';
+import { isWithinFolder, pathBelow } from '../verification/folders.ts';
 import { basename, type ChangeLog, clip } from './changeLog.ts';
 import { forgetEdits, judgeRunsAgain, noteEdit, outdateRuns } from './editOrder.ts';
 import { groupOf } from './fileGroups.ts';
 import { ownEntry, setEntry } from './keyedRecord.ts';
 import type { Activity, FileState, RunState, Turn } from './runState.ts';
 import { judgeTurnsAgain } from './settledTurns.ts';
+
+/** The name the session already has for a path: whole, or seen from the session's folder. */
+export function knownName(state: RunState, path: string): string {
+  if (ownEntry(state.files, path)) return path;
+  const others = [path.startsWith('/private/') ? path.slice('/private'.length) : `/private${path}`];
+  if (state.cwd && isWithinFolder(state.cwd, path)) others.push(pathBelow(state.cwd, path));
+  return others.find((other) => ownEntry(state.files, other)) ?? path;
+}
 
 /**
  * Sticky: once any change replaced a file without saying what it held, its removed count and the
@@ -124,23 +133,22 @@ export function noteFate(file: FileState, change: FileChangeKind, printed = fals
 }
 
 /**
- * The files of a session that went, so that a command that can bring one back need not look at every
- * file. Of a state that was read back from a checkpoint all files are looked at once.
+ * The files of a session that went or were moved, so that a command that can bring one back need not
+ * look at every file. Of a state that was read back from a checkpoint all files are looked at once.
  */
-const went = new WeakMap<RunState, Set<FileState>>();
+const left = new WeakMap<RunState, FileState[]>();
+const hasLeft = ({ gone, kinds }: FileState) => gone === true || kinds.includes('move');
 
-/** Has to be told of each file that a change left as gone. */
-export function noteGone(state: RunState, file: FileState): void {
-  if (file.gone) went.get(state)?.add(file);
+/** Has to be told of each file that a change left as gone or under another name. */
+export function noteLeft(state: RunState, file: FileState): void {
+  if (hasLeft(file)) left.get(state)?.push(file);
 }
 
-/** In the same order for every state that holds the same. */
-export function goneFiles(state: RunState): FileState[] {
-  const files = went.get(state) ?? new Set(Object.values(state.files));
-  went.set(state, files);
-  for (const file of files)
-    if (!file.gone || ownEntry(state.files, file.path) !== file) files.delete(file);
-  return [...files].sort((a, b) => (a.path < b.path ? -1 : 1));
+/** One can stand here twice, and one can be there again. New ones come at the end. */
+export function filesThatLeft(state: RunState): readonly FileState[] {
+  const files = left.get(state) ?? Object.values(state.files).filter(hasLeft);
+  left.set(state, files);
+  return files;
 }
 
 /** A change of which only the file is known, as a hook can tell it. */
@@ -180,7 +188,7 @@ export function tellChange(
   if (file.changeCount === 1) file.kinds = [];
   if (!file.kinds.includes(change.change)) file.kinds.push(change.change);
   if (file.lastCallId === a.callId) noteFate(file, change.change);
-  noteGone(state, file);
+  noteLeft(state, file);
   if (change.change === 'add' && file.firstChangedAt === toldAt) {
     const group = groupOf(state, file);
     file.made = true;
@@ -205,7 +213,7 @@ function goOnAs(state: RunState, file: FileState, later: FileState): void {
   });
   delete state.files[later.path];
   state.counters.filesChanged -= 1;
-  noteGone(state, file);
+  noteLeft(state, file);
   forgetEdits(state);
 }
 
@@ -315,7 +323,7 @@ export function applyFileChange(
   if (turn && !turn.filesTouched.includes(change.path)) turn.filesTouched.push(change.path);
   state.counters.linesAdded += change.linesAdded;
   state.counters.linesRemoved += change.linesRemoved;
-  noteGone(state, file);
+  noteLeft(state, file);
   noteEdit(state, file);
   outdateRuns(state, file);
 
