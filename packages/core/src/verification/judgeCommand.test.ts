@@ -3184,6 +3184,25 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ],
   ],
   [
+    'below the numbers of a run that passed a hook of Git prints its own failure',
+    [
+      'npm test && git commit -am "Repair it"',
+      1,
+      {
+        output:
+          script('vitest run src/b.test.ts') +
+          lines(vitest(1), ' ❯ src/a.test.ts (2 tests | 1 failed) 2ms', vitest(1, 1)),
+      },
+      'npm test: unknown (failure-not-attributed) 1/0 or a step',
+    ],
+    [
+      'npm test && git commit -am "Repair it"',
+      1,
+      { output: lines(script('node check.js'), 'checks: 1 failed') },
+      'npm test: fail (failure-printed)',
+    ],
+  ],
+  [
     'no end was seen',
     ['npx vitest run', undefined, { running: true }, 'vitest run: unknown (still-running)'],
     ['npx vitest run', undefined, { background: true }, 'vitest run: unknown (background)'],

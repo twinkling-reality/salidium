@@ -410,6 +410,8 @@ function sayByWords(
     const [only, another] = alike.filter((index) => can[index]?.fail);
     if (only === undefined || another !== undefined) continue;
     if (out.results.has(only) || out.said.has(only)) continue;
+    // It passed, and what stands below that was printed by something else: by a hook of Git.
+    if (out.perhaps.get(only)?.outcome === 'pass') continue;
     // A type check prints what a build prints too, and nothing tells which of the two it was.
     const isOfOthers = ran.some((index) => {
       const other = checks[index];
