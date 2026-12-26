@@ -305,9 +305,22 @@ describe('reducer: waiting, interruption, failures', () => {
       { ...b.toolCalled('h1-1', 'Bash', { kind: 'command', command: 'grep -r price' }), ...helper },
     ]);
     expect(state.running).toEqual(['c1', 'h1-1']);
+    expect(state.turns).toMatchObject([{ id: 't1', activityIds: ['c1', 'h1-1'] }]);
+    expect(state.turns[0]?.endedAt).toBeUndefined();
 
     run([{ ...b.turnStarted('Go on'), turnId: 't2' }], state);
     expect(state.running).toEqual(['h1-1']);
+
+    // Its last event is no end of a turn, and the agent is done with its own.
+    const found = b.toolCompleted('h1-1', 'Bash', { kind: 'generic' });
+    run(
+      [
+        { ...found, ...helper },
+        { ...b.turnEnded('Done.'), turnId: 't2' },
+      ],
+      state,
+    );
+    expect(state.status).toBe('idle');
   });
 
   it('leaves a request ended when the person runs a command after it', () => {

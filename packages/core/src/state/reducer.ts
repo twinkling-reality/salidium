@@ -284,7 +284,9 @@ function turnFor(state: RunState, event: StoredEvent): Turn | undefined {
   if (event.turnId) {
     const found = state.turns.find((t) => t.id === event.turnId);
     if (found) return found;
-    return openTurn(state, event.turnId, '', event);
+    // A helper of Codex has turns of its own beside that of the agent, which goes on meanwhile. No
+    // event of this session would end one of them.
+    if (!event.agentId) return openTurn(state, event.turnId, '', event);
   }
   const byTime = state.turns.find(
     (t) => t.startedAt <= event.ts && (!t.endedAt || event.ts <= t.endedAt),
@@ -298,8 +300,7 @@ function turnFor(state: RunState, event: StoredEvent): Turn | undefined {
 function openTurn(state: RunState, id: string, prompt: string, by: StoredEvent): Turn {
   const { ts, seq } = by;
   judgeTurnsAgain(state);
-  // A helper of Codex has turns of its own beside that of the agent, whose calls go on meanwhile.
-  if (!by.agentId) leaveRunningCalls(state, id, ts);
+  leaveRunningCalls(state, id, ts);
   const open = currentTurn(state);
   if (open && open.id !== id && open.activityIds.length === 0 && open.prompt === '') {
     open.id = id;

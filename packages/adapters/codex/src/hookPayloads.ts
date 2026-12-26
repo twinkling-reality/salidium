@@ -53,6 +53,13 @@ export const CODEX_HOOK_EVENT_BUDGET = {
   })),
 } as const;
 
+/** A hook writes the group of a tool before its name (`collaborationwait_agent`), a record beside it. */
+const toolOf = (p: Record<string, unknown>): string =>
+  (asString(p.tool_name) ?? 'tool').replace(
+    /^(?:collaboration|multi_agent_v\d+)(?=[a-z]+_(?:agents?|task|message)$)/,
+    '',
+  );
+
 /**
  * Codex hooks use the Claude Code wire shape (session_id, transcript_path, cwd, hook_event_name,
  * tool_name, tool_input, tool_response, tool_use_id, last_assistant_message) plus `model` and
@@ -81,6 +88,7 @@ export function parseCodexHookPayload(payload: unknown, ctx: HookParseContext): 
   });
   // What no record tells has no other name than that of the hook that told it.
   const run = ctx.run ?? randomUUID();
+  const toolName = toolOf(p);
 
   switch (eventName) {
     case 'SessionStart':
@@ -114,7 +122,6 @@ export function parseCodexHookPayload(payload: unknown, ctx: HookParseContext): 
     }
     case 'PreToolUse': {
       const callId = asString(p.tool_use_id);
-      const toolName = asString(p.tool_name) ?? 'tool';
       if (!callId) return [];
       const mapped = mapCodexToolInput(toolName, p.tool_input);
       const events: CanonicalEvent[] = [
@@ -141,7 +148,6 @@ export function parseCodexHookPayload(payload: unknown, ctx: HookParseContext): 
     }
     case 'PostToolUse': {
       const callId = asString(p.tool_use_id);
-      const toolName = asString(p.tool_name) ?? 'tool';
       if (!callId) return [];
       const mapped = mapCodexToolInput(toolName, p.tool_input);
       const response = p.tool_response;
@@ -229,7 +235,6 @@ export function parseCodexHookPayload(payload: unknown, ctx: HookParseContext): 
       ];
     }
     case 'PermissionRequest': {
-      const toolName = asString(p.tool_name) ?? 'tool';
       const mapped = mapCodexToolInput(toolName, p.tool_input);
       return [
         {
@@ -357,7 +362,7 @@ export function toolCallFromCodexHook(payload: unknown): HookedCall | undefined 
   const p = asObject(payload);
   const callId = asString(p?.tool_use_id);
   if (!p || !callId || p.tool_input === undefined) return undefined;
-  return { callId, input: mapCodexToolInput(asString(p.tool_name) ?? 'tool', p.tool_input).input };
+  return { callId, input: mapCodexToolInput(toolOf(p), p.tool_input).input };
 }
 
 export function transcriptPathFromCodexHook(

@@ -108,4 +108,20 @@ describe.each(['live', 'imported'] as const)('the page of a recorded session, %s
     ]);
     expect(page.files.perhaps).toEqual(['till/door.txt']);
   });
+
+  it('is over when the agent has answered, also after the work of a helper', () => {
+    const { page, steps } = recordedPage('codex-0.151-helper-older-kind', how);
+    expect(page.state).toBe('answered');
+    expect(page.turns).toMatchObject([
+      {
+        asked: { text: 'Let a helper write euro on the label.' },
+        answer: { text: expect.stringMatching(/^The helper wrote euro on the label/) },
+      },
+    ]);
+    // The rollout of the helper is a session of its own. The hooks tell its work here too.
+    const its = ['Edit src/label.mjs | 1 file', 'npm test | 1\u00a0passed | 2\u00a0failed'];
+    expect(steps).toEqual([
+      ['Delegate: agent', ...(how === 'live' ? its : []), 'wait_agent', 'close_agent'],
+    ]);
+  });
 });
