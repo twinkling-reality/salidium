@@ -24,6 +24,7 @@ import type {
   OperationsHealthSnapshot,
   QueueInspection,
 } from '@salidium/protocol';
+import { refusal } from '../daemonAnswer.ts';
 import { inspectMacOSService, missingNodeAdvice } from '../macosService.ts';
 import {
   checkDaemonCanStart,
@@ -497,7 +498,7 @@ export async function maintenanceCommand(
           signal: AbortSignal.timeout(2_000),
         },
       );
-      if (!response.ok) throw new Error(`daemon refused queue inspection (${response.status})`);
+      if (!response.ok) throw new Error(refusal('queue inspection', response.status));
       queue = (await response.json()) as QueueInspection;
     } else queue = inspectQueue(salidiumHome, { entryLimit: Math.trunc(limit) });
     if (!options.quiet) {
@@ -554,7 +555,7 @@ export async function maintenanceCommand(
           signal: AbortSignal.timeout(5_000),
         },
       );
-      if (!response.ok) throw new Error(`daemon refused queue drain (${response.status})`);
+      if (!response.ok) throw new Error(refusal('queue drain', response.status));
       const next = (await response.json()) as NonNullable<typeof result>;
       result = next;
       if (next.after.totalFiles === 0 || Date.now() >= deadline) break;

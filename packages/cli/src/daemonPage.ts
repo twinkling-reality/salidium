@@ -1,8 +1,6 @@
 import { PAGE_FORMAT, type SessionPage } from '@salidium/protocol';
-import { askDaemon, RefusedError } from './daemonAnswer.ts';
+import { askDaemon, notFound, OTHER_VERSION, RefusedError } from './daemonAnswer.ts';
 
-const OTHER_VERSION =
-  'the daemon that runs is another version of Salidium than this command; run `npx salidium restart`';
 /** How often a page is asked for once more, while the daemon still compares other sessions. */
 const TRIES = 3;
 const PAUSE_MS = 250;
@@ -20,10 +18,7 @@ export async function daemonPage(
     const answer = await askDaemon(daemon, route);
     if (answer.status === 204) return undefined;
     if (answer.status === 410) throw new Error(`no session ${sessionId}`);
-    if (answer.status === 404) {
-      const { error } = (await answer.json().catch(() => ({}))) as { error?: string };
-      throw new Error(error === 'unknown session' ? `no session ${sessionId}` : OTHER_VERSION);
-    }
+    if (answer.status === 404) throw await notFound(answer, sessionId);
     if (!answer.ok) throw new RefusedError(`the page of ${sessionId}`, answer.status, sessionId);
     const page = (await answer.json()) as SessionPage;
     if (page.format !== PAGE_FORMAT) throw new Error(OTHER_VERSION);

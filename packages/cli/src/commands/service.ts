@@ -17,6 +17,7 @@ import {
   ExplainerSettingsSchema,
   OperationalConfigPatchSchema,
 } from '@salidium/protocol';
+import { refusal } from '../daemonAnswer.ts';
 import { explanationMode, parseExplanationMode } from '../explanationMode.ts';
 import type { IntegrationContext } from '../integrations.ts';
 import { integrationById, providerIntegrations } from '../integrations.ts';
@@ -222,7 +223,7 @@ export async function runConfigCommand(
         },
         signal: AbortSignal.timeout(10_000),
       }).catch(changeNotAnswered);
-      if (!response.ok) throw new Error(`daemon refused configuration (${response.status})`);
+      if (!response.ok) throw new Error(refusal('configuration', response.status));
       effective = (await response.json()) as EffectiveOperationalConfig;
     } else {
       settleOfflineRetention({ key: configKey });

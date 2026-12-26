@@ -44,3 +44,17 @@ export class RefusedError extends Error {
     this.sessionId = sessionId;
   }
 }
+
+/** The daemon knows each question of its own version, so a 404 comes from one of another version. */
+export const OTHER_VERSION =
+  'the daemon that runs is another version of Salidium than this command; run `npx salidium restart`';
+
+/** Why the daemon did not do what it was asked. */
+export const refusal = (what: string, status: number): string =>
+  status === 404 ? OTHER_VERSION : `daemon refused ${what} (${status})`;
+
+/** With a question about a session, a 404 can also mean that the session is gone. The answer says so. */
+export async function notFound(answer: Response, sessionId: string): Promise<Error> {
+  const { error } = (await answer.json().catch(() => ({}))) as { error?: string };
+  return new Error(error === 'unknown session' ? `no session ${sessionId}` : OTHER_VERSION);
+}

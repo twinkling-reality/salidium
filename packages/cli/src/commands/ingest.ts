@@ -27,7 +27,7 @@ import {
   type StorageDeletionScope,
 } from '@salidium/protocol';
 import { auditClaims, renderAudit } from '../auditClaims.ts';
-import { askDaemon, RefusedError } from '../daemonAnswer.ts';
+import { askDaemon, notFound, RefusedError, refusal } from '../daemonAnswer.ts';
 import { daemonPage } from '../daemonPage.ts';
 import { pageText } from '../pageText.ts';
 import { type BriefPayload, plainLine, renderBriefReport } from '../render.ts';
@@ -187,6 +187,7 @@ async function showSession(arg: string | undefined, argv: string[]): Promise<num
       process.stderr.write(`${error}\n`);
       return 2;
     }
+    if (response.status === 404) throw await notFound(response, picked.id);
     if (!response.ok)
       throw new RefusedError(`the brief of ${picked.id}`, response.status, picked.id);
     const briefPayload = (await response.json()) as BriefPayload;
@@ -627,7 +628,7 @@ export async function runStorageCommand(
           },
         );
         if (!response.ok) {
-          process.stderr.write(`daemon refused storage preview (${response.status})\n`);
+          process.stderr.write(`${refusal('storage preview', response.status)}\n`);
           return 1;
         }
         preview = StorageDeletionPreviewSchema.parse(await response.json());
@@ -670,7 +671,7 @@ export async function runStorageCommand(
         return 1;
       }
       if (!answer.body) {
-        process.stderr.write(`daemon refused storage deletion (${answer.status})\n`);
+        process.stderr.write(`${refusal('storage deletion', answer.status)}\n`);
         return 1;
       }
       const result = StorageDeletionResultSchema.parse(answer.body);

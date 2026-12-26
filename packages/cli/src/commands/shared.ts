@@ -56,6 +56,7 @@ import {
   PROTOCOL_VERSION,
   RetentionDaysSchema,
 } from '@salidium/protocol';
+import { refusal } from '../daemonAnswer.ts';
 import { explanationMode } from '../explanationMode.ts';
 import { explanationWriter } from '../explanationWriter.ts';
 import type { IntegrationContext, IntegrationValidation } from '../integrations.ts';
@@ -182,7 +183,7 @@ export async function changeLiveConfig(
     body: JSON.stringify(patch),
     signal: AbortSignal.timeout(answerWithinMs),
   }).catch(changeNotAnswered);
-  if (!response.ok) throw new Error(`daemon refused configuration (${response.status})`);
+  if (!response.ok) throw new Error(refusal('configuration', response.status));
   return EffectiveOperationalConfigSchema.parse(await response.json());
 }
 
