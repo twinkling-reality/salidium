@@ -19,6 +19,8 @@ type Step =
   | { drops: string }
   /** The record of this command lists all files that it changed. These are those that it removed. */
   | { run: string; prints: string; removed: string[] }
+  /** This command begins in another folder than the session. */
+  | { run: string; prints: string; from: string }
   /** Another call goes on while these run. */
   | { run: string; during: Step[] }
   /** Somebody has committed in the project, or it is on this branch when the session begins. */
@@ -73,6 +75,10 @@ function eventsOf(steps: readonly Step[], way: (typeof WAYS)[number]): StoredEve
         const called = b.toolCalled(id, 'Bash', { kind: 'command', command: step.run });
         return [called, ...tellSteps(step.during, `${id}-`), ...ended(id, '', 0)];
       }
+      if (typeof step === 'object' && 'from' in step) {
+        const input = { kind: 'command' as const, command: step.run, cwd: step.from };
+        return [b.toolCalled(id, 'Bash', input), ...ended(id, step.prints, 0)];
+      }
       if (typeof step === 'object' && 'removed' in step) {
         const called = b.toolCalled(id, 'Bash', { kind: 'command', command: step.run });
         return [called, ...ended(id, step.prints, 0, step.removed)];
@@ -126,6 +132,10 @@ const inEachWay = (steps: readonly Step[], expected: string[]) =>
   expect(Object.fromEntries(WAYS.map((way) => [way, said(steps, way)]))).toEqual(
     Object.fromEntries(WAYS.map((way) => [way, expected])),
   );
+
+/** The same steps for as many files. */
+const numbered = (count: number, steps: (file: string) => Step[]) =>
+  Array.from({ length: count }, (_, nth) => steps(`t${nth}.mjs`)).flat();
 
 const TOTAL = 'src/pay/total.ts';
 const PAY = { edit: TOTAL };
@@ -919,23 +929,32 @@ describe('a doubt about a file', () => {
   });
 });
 
-it.each<[string, number, (file: string) => Step[]]>([
-  // Each kind of step asks a file that went once.
-  ['a stash', 1600, (file) => [{ makes: file }, `rm ${file}`, 'git stash']],
+it.each<[string, sizes: [number, number], most: number, (count: number) => Step[]]>([
+  // Each kind of step asks a file that went once. All of them each time would be 64 times as much.
   [
-    'a branch and back',
-    400,
-    (file) => [
-      { edit: file },
-      `git rm -q ${file} && git commit -qm x`,
-      'git checkout next',
-      'git checkout main',
+    'stashes',
+    [200, 1600],
+    40,
+    (count) => numbered(count, (file) => [{ makes: file }, `rm ${file}`, 'git stash']),
+  ],
+  // Each return asks all of them, 16 times as much, and it was 48 when each one judged the runs again.
+  [
+    'returns to a branch',
+    [50, 200],
+    26,
+    (count) => [
+      ...numbered(2 * count, (file) => [{ edit: file }]),
+      ...numbered(count, (file) => [
+        [`git rm -q ${file} && git commit -m x`, '[main 1a2b3c4] x'],
+        'git checkout next',
+        ['npm test', PASS],
+        'git checkout main',
+      ]),
     ],
   ],
-])('follows the files that went in a long session as in a short one: %s', (_, most, stepsOf) => {
+])('follows the files that went in a long session as in a short one: %s', (_, sizes, most, all) => {
   const spent = (count: number) => {
-    const steps = Array.from({ length: count }, (_, nth) => stepsOf(`t${nth}.mjs`));
-    const events = eventsOf(steps.flat(), 'once');
+    const events = eventsOf(all(count), 'once');
     const start = { sessionId: 'claude-code:back', provider: 'claude-code' as const };
     const state = createInitialState({ ...start, providerSessionId: 'back', cwd: ROOT });
     const before = process.cpuUsage();
@@ -944,8 +963,8 @@ it.each<[string, number, (file: string) => Step[]]>([
     return user + system;
   };
   const least = (count: number) => Math.min(spent(count), spent(count), spent(count));
-  // Eight times the files would cost 64 times as much, or more, if each command asked all again.
-  expect(least(most) / least(most / 8)).toBeLessThan(40);
+  const [few, many] = sizes;
+  expect(least(many) / least(few)).toBeLessThan(most);
 });
 
 describe('a file that a command removed, by its own record', () => {
@@ -1234,6 +1253,48 @@ describe('a file that was moved and not committed', () => {
   });
 });
 
+describe('a step of Git in another project', () => {
+  const [OTHER, UNKNOWN] = ['cd /work/other', 'cd "$PROJECT"'];
+  const STAGED = `git ${REMOVE}`;
+  const COMMITTED: Step = [`${STAGED} && git commit -m x`, '[main 1a2b3c4] x'];
+
+  it('commits and stages nothing here', () => {
+    for (const where of [OTHER, UNKNOWN])
+      for (const run of ['git commit -am y', 'git add -A && git commit -m y']) {
+        const there: Step = [`${where} && ${run}`, '[main 5d6e7f8] y'];
+        inEachWay([PAY, REMOVE, there, 'git checkout .'], [`${TOTAL} open`]);
+        const back = ['git switch next', 'git switch main'];
+        inEachWay([PAY, REMOVE, there, ...back], [`${TOTAL} open`]);
+      }
+    const prints = '[main 5d6e7f8] y';
+    for (const there of [
+      ['git -C /work/other commit -am y', prints],
+      { run: 'git commit -am y', prints, from: '/work/other' },
+    ] as Step[])
+      inEachWay([PAY, REMOVE, there, 'git checkout .'], [`${TOTAL} open`]);
+    // Below the root it is the same project.
+    for (const where of ['cd src', `cd ${ROOT}/src/pay`])
+      inEachWay([PAY, REMOVE, `${where} && git commit -am y`, 'git checkout .'], [`${TOTAL} gone`]);
+  });
+
+  it('takes nothing back that was staged or committed here', () => {
+    for (const [went, run] of [
+      [STAGED, 'git reset -q'],
+      [COMMITTED, 'git reset -q HEAD~1'],
+    ] as const) {
+      inEachWay([PAY, went, `${OTHER} && ${run}`, 'git checkout .'], [`${TOTAL} gone`]);
+      // It can have been this one, or the one around it.
+      for (const where of [UNKNOWN, 'cd /work'])
+        inEachWay([PAY, went, `${where} && ${run}`, 'git checkout .'], [`${TOTAL} open`]);
+    }
+  });
+
+  it('has its own branches', () => {
+    const there: Step = [`${OTHER} && git commit -am y`, '[main 5d6e7f8] y'];
+    inEachWay([PAY, COMMITTED, 'git checkout old', there, 'git checkout main'], [`${TOTAL} gone`]);
+  });
+});
+
 describe('what the steps of a command print', () => {
   const GONE = `D\t${TOTAL}\n`;
   const DROPPED = ` delete mode 100644 ${TOTAL}\n`;
@@ -1372,6 +1433,41 @@ describe('a file that went from a branch, when Git goes there again', () => {
     `[${branch} 1a2b3c4] Drop\n 1 file changed, 4 deletions(-)`,
   ];
   const DROPS = [PAY, drop('main'), 'npm test'];
+
+  it('is there again each time that Git is on the other branch', () => {
+    const [NEXT, BACK] = ['git checkout next', 'git checkout main'];
+    inEachWay([...DROPS, NEXT, BACK, NEXT], [`${TOTAL} open`]);
+    inEachWay([...DROPS, NEXT, BACK, NEXT, BACK], [`${TOTAL} gone`]);
+    inEachWay([...DROPS, 'git switch next', 'git switch -', NEXT], [`${TOTAL} open`]);
+    // Git was on `main` when the session began, and a quiet commit does not name it.
+    const quiet = [{ head: 'a'.repeat(40), on: 'main' }, PAY, `git ${REMOVE} && git commit -qm x`];
+    inEachWay([...quiet, NEXT, BACK, NEXT], [`${TOTAL} open`]);
+    inEachWay([...quiet, NEXT, BACK, NEXT, BACK], [`${TOTAL} gone`]);
+    const moved: Step = [`git ${MOVE} && git commit -m x`, '[main 1a2b3c4] x'];
+    const open = [`${TOTAL} perhaps`, 'src/sum.ts open'];
+    inEachWay([PAY, moved, NEXT, BACK, NEXT], open);
+    inEachWay([PAY, moved, NEXT, BACK, NEXT, BACK], ['src/sum.ts there']);
+  });
+
+  it('is gone on a branch that began without it, and not on one from elsewhere', () => {
+    const on = (begins: string) => [...DROPS, begins, 'git checkout main', 'git checkout feature'];
+    for (const begins of ['git checkout -b feature', 'git switch -c feature'])
+      inEachWay(on(begins), [`${TOTAL} gone`]);
+    for (const begins of ['git checkout -b feature old', 'git switch -c feature old'])
+      inEachWay(on(begins), [`${TOTAL} open`]);
+    // What is made on it afterwards is on it, wherever it began.
+    const begins = 'git checkout -b feature old';
+    const work = [PAY, begins, drop('feature'), 'git checkout main', 'git checkout feature'];
+    inEachWay(work, [`${TOTAL} gone`]);
+  });
+
+  it('can be back on a branch that was put to another commit', () => {
+    for (const run of ['git branch -f main old', 'git fetch origin main:main']) {
+      const steps = [...DROPS, 'git checkout next', run, 'git checkout main'];
+      inEachWay(steps, [`${TOTAL} open`]);
+      inEachWay([...steps, 'git checkout next', 'git checkout main'], [`${TOTAL} open`]);
+    }
+  });
 
   it('may be on the other branch, and is gone on its own', () => {
     inEachWay([...DROPS, 'git checkout other'], [`${TOTAL} open`]);
