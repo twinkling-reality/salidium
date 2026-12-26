@@ -121,12 +121,24 @@ const knowsBegin = ({ truth }: Seen, step: number, what = '') =>
       ? 'does not say that it began, and the record shows it'
       : 'says that it began, and the record has only the call',
   );
-/** What has no end yet goes on as long as the agent works. Later nobody knows it. */
-const goesOn = ({ truth: { session } }: Seen, says: boolean) =>
-  wrongUnless(
-    (session.end === 'working') === says,
-    says ? 'says that it goes on, and the agent does not work' : 'does not say that it goes on',
+/**
+ * What has no end yet goes on as long as the agent works. Later nobody knows it. Claude Code lets a
+ * check run on beside later requests. The others left it behind, and only its end is not recorded.
+ */
+const goesOn = ({ truth: { session } }: Seen, says: boolean, ran?: Ran) => {
+  const isLeft =
+    !!ran &&
+    session.program !== 'claude-code' &&
+    session.steps.slice(ran.step + 1).some((one) => one.do === 'turn');
+  return wrongUnless(
+    (session.end === 'working' && !isLeft) === says,
+    !says
+      ? 'does not say that it goes on'
+      : isLeft
+        ? 'says that it goes on, and the agent went on without it'
+        : 'says that it goes on, and the agent does not work',
   );
+};
 const cutOff = (ran: Ran, end: string) =>
   needlessUnless(ran.end === end, 'says that a run was cut off, and it was not');
 const unknown = ({ truth }: Seen, ran: Ran) =>
@@ -301,11 +313,11 @@ const PLACE: readonly Note[] = [
 const WHY: readonly Note[] = [
   [
     '<Running|No result> since @T.',
-    (seen, [what, time], ran) => began(seen, ran, what, time) ?? goesOn(seen, true),
+    (seen, [what, time], ran) => began(seen, ran, what, time) ?? goesOn(seen, true, ran),
   ],
   [
     '<Started|Called> @T. No completion is recorded.',
-    (seen, [what, time], ran) => began(seen, ran, what, time) ?? goesOn(seen, false),
+    (seen, [what, time], ran) => began(seen, ran, what, time) ?? goesOn(seen, false, ran),
   ],
   [
     '<Started|Called> @T. Its result is not known: recording was paused @T.',
@@ -1576,7 +1588,9 @@ export const ROWS: Rows = {
         if (paused) return isPaused(seen, paused);
         if (seen.truth.paused) return wrongUnless(false, 'does not say that recording was paused');
         const isOver = how === 'no completion recorded';
-        return goesOn(seen, !isOver) ?? (isOver ? undefined : knowsBegin(seen, stepOf(id), how));
+        return (
+          goesOn(seen, !isOver, ran) ?? (isOver ? undefined : knowsBegin(seen, stepOf(id), how))
+        );
       },
     ],
   ],
