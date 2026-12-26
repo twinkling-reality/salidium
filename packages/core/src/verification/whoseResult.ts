@@ -203,6 +203,9 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
             }),
         ...(tellers.length === 0 && !isScripts ? { scripts: mayRunTests('') } : {}),
         isLast,
+        follows: (one, next) =>
+          (beside.order.get(one) ?? 0) + (checks[one]?.through?.length ?? 0) + 1 ===
+          beside.order.get(next),
         below: below.join('\n'),
       });
       if (out.results.size === before) continue;
@@ -508,6 +511,8 @@ interface Around {
   not?: (one: RunnerSummary) => boolean;
   /** No step stands behind them, so what is printed below their results is their own. */
   isLast: (group: readonly number[]) => boolean;
+  /** Whether no step stands between these two, but for what the first one goes through. */
+  follows: (one: number, next: number) => boolean;
   /** What stands there below the last cut. Of that nothing is missing. */
   below: string;
 }
@@ -526,7 +531,7 @@ function readPiece(
   ending: Ending,
   around: Around,
 ): void {
-  const { isAlone, not, isLast, below } = around;
+  const { isAlone, not, isLast, follows, below } = around;
   const isBeside = around.others() !== undefined;
   const mayBeIts = (one: RunnerSummary) => (!isBeside || isClosing(one)) && !not?.(one);
   const summariesIn = (part: string): ByRunner => {
@@ -609,11 +614,26 @@ function readPiece(
   const isWhole = hasEachRound && isAllThere(summaries);
   if (isWhole) for (const index of group) out.whole.add(index);
   const summary = addSummaries(summaries);
+  /** By their number each of these checks can have printed one of the results. */
+  const isOneEach =
+    summaries.length === group.length &&
+    byRunner.size === 1 &&
+    group.every((index) => !checks[index]?.again && can[index]?.why !== 'background');
   const isEach =
     group.length === 1 ||
-    (summaries.length === group.length &&
-      byRunner.size === 1 &&
-      group.every((index) => !checks[index]?.again && can[index]?.why !== 'background'));
+    (isOneEach &&
+      !group.some((index, i) => {
+        const before = group[i - 1];
+        return (
+          before !== undefined &&
+          follows(before, index) &&
+          mayPrintBoth(
+            [before, index].map((one) => checks[one]),
+            runner,
+            ending.lines,
+          )
+        );
+      }));
   const resultsAbove = (part: string) => [...summariesIn(part).values()].flat().length - above;
   for (const at of breaksBelow(text, hasResult)) {
     const place = resultsAbove(text.split('\n').slice(0, at).join('\n')) - 1;
@@ -645,7 +665,10 @@ function readPiece(
       checks: [...group],
       summary: bad && !another ? bad : { ...plain, outcome: summary.outcome },
     });
-    if (summaries.length === 1) for (const index of group) showAt(out, checks, index, summary);
+    for (const [i, index] of group.entries()) {
+      const likely = summaries.length === 1 ? summary : isOneEach ? summaries[i] : undefined;
+      if (likely) showAt(out, checks, index, likely);
+    }
   }
 
   for (const index of group) {
@@ -763,6 +786,22 @@ function whatItSays(
   return isAlone || texts.some((text) => startsItself(text, runner)) ? 'yes' : 'maybe';
 }
 const NO_TEXT: ScriptText = { isSilent: true, texts: [], begins: [] };
+
+/**
+ * Whether one of two scripts may have printed the results of both, and the other one none. It is
+ * believed that each printed its own where npm says what they run, or where it is one script twice.
+ */
+function mayPrintBoth(
+  checks: ReadonlyArray<PlannedCheck | undefined>,
+  runner: string,
+  lines: readonly string[],
+): boolean {
+  const scripts = checks.flatMap((check) => (check && !isDirect(check) ? check.check : []));
+  const names = new Set(scripts.map((check) => check.replace(/^(?:\w+=\S* )+/, '')));
+  const saysSo = (check: string) =>
+    scriptTextOf(check, lines)?.texts.some((text) => startsItself(text, runner)) === true;
+  return names.size > 1 && !scripts.every(saysSo);
+}
 
 const startsItself = (script: string, runner: string) =>
   planCommand(script, undefined, []).checks.some(

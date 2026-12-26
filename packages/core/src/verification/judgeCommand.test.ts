@@ -1877,6 +1877,46 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ],
   ],
   [
+    'B2: one of two scripts that follow each other may have printed both results',
+    [
+      'npm run -s test:unit 2>&1 | tail -30; npm run -s test:e2e 2>&1 | tail -30',
+      0,
+      { output: lines(node(1), node(2)) },
+      'npm run test:unit: unknown (result-shared) 1/0',
+      'npm run test:e2e: unknown (result-shared) 2/0',
+    ],
+    // Npm says what each of them runs.
+    [
+      'npm run test:unit; npm run test:e2e; echo done',
+      0,
+      {
+        output: lines(
+          script('node --test a', 'test:unit') + node(1),
+          script('node --test b', 'test:e2e') + node(2),
+          'done',
+        ),
+      },
+      'npm run test:unit: pass (exit-hidden) 1/0',
+      'npm run test:e2e: pass (exit-hidden) 2/0',
+    ],
+    // One script, so each time it prints as many.
+    [
+      'npm test 2>&1 | tail -30; CI=1 npm test 2>&1 | tail -30',
+      0,
+      { output: lines(node(1), node(2)) },
+      'npm test: pass (exit-hidden) 1/0',
+      'npm test: pass (exit-hidden) 2/0',
+    ],
+    // What the step between them prints tells the two apart.
+    [
+      'npm run -s test:unit | tail -30; npm run size | tail -2; npm run -s test:tz | tail -30',
+      0,
+      { output: lines(node(1), 'packed 3,768 of 3,800 bytes', node(2)) },
+      'npm run test:unit: pass (exit-hidden) 1/0',
+      'npm run test:tz: pass (exit-hidden) 2/0',
+    ],
+  ],
+  [
     'no end was seen',
     ['npx vitest run', undefined, { running: true }, 'vitest run: unknown (still-running)'],
     ['npx vitest run', undefined, { background: true }, 'vitest run: unknown (background)'],
