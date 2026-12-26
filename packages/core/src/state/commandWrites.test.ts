@@ -599,7 +599,8 @@ describe('a file of the session that a command moves or removes', () => {
   it('is said to be gone perhaps until it is written again, whatever check passes', () => {
     const told = (...steps: Step[]) => view(PAY, ...steps).changes.files[0]?.mayHaveChanged;
     const open = { run: `${REMOVE} 2>/dev/null; ls` };
-    expect(told(TESTS, open)).toBe('A command may have changed total.ts after this check.');
+    // That it may be gone says more than that a command came after its check.
+    expect(told(TESTS, open)).toBe('A command may have moved or removed total.ts.');
     expect(told(open)).toBe('A command may have moved or removed total.ts.');
     expect(told(open, TESTS)).toBe('A command may have moved or removed total.ts.');
     expect(told(open, { edit: TOTAL }, TESTS)).toBeUndefined();
@@ -924,11 +925,11 @@ describe('a file of the session that a command moves or removes', () => {
     const told = ({ changes }: ReturnType<typeof view>) =>
       changes.files.find(({ path }) => path === `${ROOT}/${TOTAL}`);
     for (const end of [{ run }, { run, completedWith: 0, hook: true as const }]) {
-      expect(told(view(PAY, end))).toMatchObject({
-        kinds: ['update'],
-        mayHaveChanged: 'A command may have moved or removed total.ts.',
-      });
-      expect(told(view(PAY, TESTS, end))?.mayHaveChanged).toMatch(/after this check/);
+      for (const seen of [view(PAY, end), view(PAY, TESTS, end)])
+        expect(told(seen)).toMatchObject({
+          kinds: ['update'],
+          mayHaveChanged: 'A command may have moved or removed total.ts.',
+        });
       expect(view(PAY, TESTS, end, TESTS).changes.files.map(({ path }) => path)).not.toContain(
         `${ROOT}/src/pay`,
       );

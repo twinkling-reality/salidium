@@ -152,6 +152,14 @@ class Repository {
   get where() {
     return this.branch ?? 'detached HEAD';
   }
+
+  /** The changes to files that it knows, as Git lists them behind what it did. */
+  listed(files: Files, how: 'switched' | 'status'): string {
+    const words = how === 'switched' ? ['D\t', 'M\t'] : ['\tdeleted:    ', '\tmodified:   '];
+    return [...this.local(files).tracked]
+      .map(([path, text]) => `${words[text === undefined ? 0 : 1]}${named(path)}\n`)
+      .join('');
+  }
 }
 
 export class Folder {
@@ -327,9 +335,14 @@ export class Folder {
       case 'remove': {
         const path = FILES[part.file];
         this.#read(path);
-        this.#files.delete(path);
-        this.#changes.delete(path);
-        return worked(`rm ${named(path)}`);
+        if (part.when !== 'not there') {
+          this.#files.delete(path);
+          this.#changes.delete(path);
+        }
+        const folder = part.when === 'there' ? 'src' : 'old';
+        return worked(
+          part.when ? `test -d ${folder} && rm ${named(path)}; true` : `rm ${named(path)}`,
+        );
       }
       case 'keep':
       case 'bring': {
@@ -472,7 +485,8 @@ export class Folder {
       );
     this.#put(other);
     if (how === 'pop') asides.pop();
-    return worked(command, how === 'pop' ? `Dropped refs/stash@{0} (${'7'.repeat(40)})\n` : '');
+    const dropped = how === 'pop' ? `Dropped refs/stash@{0} (${'7'.repeat(40)})\n` : '';
+    return worked(command, this.#shop.listed(this.#files, 'status') + dropped);
   }
 
   #switch(to: 'main' | 'next' | 'before' | 'later'): Done {
@@ -485,7 +499,8 @@ export class Folder {
     }[to];
     if (to === 'later' && shop.branches.has(to))
       return failed(command, `fatal: a branch named 'later' already exists\n`, 128);
-    if (to === shop.branch) return worked(command, `Already on '${to}'\n`);
+    if (to === shop.branch)
+      return worked(command, `Already on '${to}'\n${shop.listed(this.#files, 'switched')}`);
     const target =
       to === 'later' ? shop.head : to === 'before' ? shop.head.parent : shop.branches.get(to);
     if (!target)
@@ -505,12 +520,12 @@ export class Folder {
     shop.head = target;
     shop.branch = to === 'before' ? undefined : to;
     if (to === 'later') shop.branches.set(to, target);
-    return worked(
-      command,
+    if (to === 'later') return worked(command, `Switched to a new branch 'later'\n`);
+    const on =
       to === 'before'
         ? `HEAD is now at ${target.sha} ${target.says}\n`
-        : `Switched to ${to === 'later' ? 'a new ' : ''}branch '${to}'\n`,
-    );
+        : `Switched to branch '${to}'\n`;
+    return worked(command, on + shop.listed(this.#files, 'switched'));
   }
 
   #commitAll(what: 'tracked' | 'all' | 'other' | FileName): Done {

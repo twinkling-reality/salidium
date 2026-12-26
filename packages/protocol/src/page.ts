@@ -189,7 +189,7 @@ export interface Wrote {
 
 /** What came after a run. */
 export interface After {
-  /** `back`, `lost`: as in `ChangedFile`. */
+  /** `back`, `lost`, `mayGo`: as in `ChangedFile`. One that may be there again is not `gone`. */
   changed: Array<{
     path: string;
     at: string;
@@ -197,6 +197,7 @@ export interface After {
     gone?: true;
     back?: true;
     lost?: true;
+    mayGo?: true;
   }>;
   /** So many more changed. They stand in the list of files, with `late`. */
   more?: number;
@@ -293,9 +294,10 @@ export interface FileSum {
   files: number;
   made: number;
   gone: number;
-  /** So many of them a later command of Git may have put back as they were. `lost`: of those. */
+  /** So many of them a later command may have put back. `lost`: of those. `mayGo`: none of those. */
   back?: number;
   lost?: number;
+  mayGo?: number;
   perhaps: number;
   added: number;
   removed: number;
@@ -316,10 +318,12 @@ export interface ChangedFile {
   raw?: string;
   made?: true;
   gone?: true;
-  /** The step of a later command of Git that may have put it back as it was, by its words. */
+  /** The step of a later command that may have put it back as it was. */
   back?: string;
   /** With `back`: it was new, so then it is gone. */
   lost?: true;
+  /** With `lost`: it was not new, and that command may have moved or deleted it. */
+  mayGo?: true;
   /** Its path before it was moved. */
   from?: string;
   added: number;

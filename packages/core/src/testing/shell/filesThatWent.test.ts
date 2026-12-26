@@ -143,8 +143,10 @@ function wrongAbout(
   const { list } = page.files;
   const row = list.find(({ path }) => path === file);
   const isNamed = namedIn(page).includes(file);
-  // Each file was changed, so one without a row is said to be somewhere else.
-  if (!went.has(file)) return row?.gone || !(row || isNamed) ? 'wrong' : undefined;
+  // Each file was changed, so one without a row is said to be somewhere else. Of one that a command
+  // removed it can say that a later one may have put it back.
+  const isGone = row?.gone && !row.back;
+  if (!went.has(file)) return isGone || !(row || isNamed) ? 'wrong' : undefined;
   if (row?.gone) return undefined;
   const place = went.get(file);
   if (!row) return place && !list.some(({ path }) => path === place) ? 'wrong' : undefined;

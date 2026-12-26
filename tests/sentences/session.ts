@@ -90,7 +90,8 @@ export type Part =
   | { do: 'sed'; file: FileName; hit: boolean }
   /** A command nobody can read. `hit`: the file that it changed. */
   | { do: 'script'; hit?: FileName | 'unseen' }
-  | { do: 'remove'; file: FileName }
+  /** `when`: only when a folder is there, and no record tells whether it was. */
+  | { do: 'remove'; file: FileName; when?: 'there' | 'not there' }
   /** The file is copied away, and the copy is brought back. */
   | { do: 'keep' | 'bring'; file: FileName }
   /** Exactly the last change of the file, backwards. */
@@ -172,6 +173,9 @@ export const edit = (file: FileName, by?: 'helper'): Step => ({ do: 'edit', file
 export const editInVain = (file: FileName): Step => ({ do: 'edit', file, fails: true });
 export const make = (file: FileName): Step => ({ do: 'make', file });
 export const remove = (file: FileName): Part => ({ do: 'remove', file });
+export const removeWhen = (when: 'there' | 'not there', file: FileName): Part => ({
+  ...{ do: 'remove', file, when },
+});
 export const sed = (file: FileName, hit = true): Part => ({ do: 'sed', file, hit });
 export const script = (hit?: FileName | 'unseen'): Part => ({ do: 'script', hit });
 export const undo = (file: FileName): Part => ({ do: 'undo', file });
@@ -215,9 +219,9 @@ export const testsOf = (step: number, inChain = 0): number => 11 + step + 100 * 
 const PROGRAMS = { test: 'vitest', typecheck: 'tsc', lint: 'eslint', build: 'vite' } as const;
 
 export function output(kind: Kind, end: End, tests: number): { text: string; code: number } {
-  if (end === 'hiddenPass' || end === 'hiddenFail') return { text: 'done', code: 0 };
+  if (end === 'hiddenPass' || end === 'hiddenFail') return { text: 'done\n', code: 0 };
   if (end === 'absent') return { text: `sh: ${PROGRAMS[kind]}: command not found\n`, code: 127 };
-  if (end === 'empty') return { text: 'No test files found, exiting with code 0', code: 0 };
+  if (end === 'empty') return { text: 'No test files found, exiting with code 0\n', code: 0 };
   const bad = end === 'fail';
   const code = end === 'pass' ? 0 : 1;
   switch (kind) {

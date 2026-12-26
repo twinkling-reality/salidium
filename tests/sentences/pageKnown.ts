@@ -1,5 +1,4 @@
 import {
-  apply,
   bring,
   commit,
   copy,
@@ -238,10 +237,6 @@ export const KNOWN = {
     'calls a file changed that is gone: its change was put aside for good': session(
       ...[run('test'), make('fresh'), stash('new'), edit('cart'), stash(), pop],
     ),
-    'calls a file deleted that is there: its change was put aside for good': listed(
-      remove('pay'),
-      ...stuck(),
-    ),
   },
   /** No unit of that plan has it, and the record shows what is true. */
   open: {
@@ -264,10 +259,6 @@ export const KNOWN = {
     'shows a step as done that did not simply end': inCodex(run('test', 'open')),
     // The steps show both changes, and so many lines as the file had then.
     'says that no change is recorded, and one is': session(make('fresh'), remove('fresh')),
-    // The command holds a `git stash` too, and nobody looks for the files that it deleted.
-    'calls a file changed that is gone: its change was taken back': session(
-      ...[run('test'), make('fresh'), together(remove('fresh'), stash())],
-    ),
     // Its first printed line says that the time was over. The new judge looks only for `timeout`.
     'says failed of a run that was cut off': inCodex(run('test', 'timeout')),
     'calls a check failed that was cut off': inCodex(run('test', 'timeout')),
@@ -305,24 +296,11 @@ export const KNOWN = {
       edit('pay'),
       stash('new'),
     ),
-    // The list of files says it, and the words at a run do not.
-    'calls a file deleted that is there: Git put it back': session(
-      run('test'),
-      edit('pay'),
-      remove('pay'),
-      restore('pay'),
-    ),
     // The list of that command names the file, so it counts as changed by it.
     'calls a file changed that is as the run saw it: Git put it back': listed(
       run('test'),
       theirs('pay'),
       restore('pay'),
-    ),
-    'calls a file deleted that is there: its change was put aside and came back': session(
-      edit('pay'),
-      stash(),
-      remove('pay'),
-      pop,
     ),
     // What was put aside is that the file was deleted.
     'calls a file changed that is gone: its change was put aside and came back': session(
@@ -333,9 +311,6 @@ export const KNOWN = {
       undo('pay'),
       pop,
     ),
-    // The row names two files as "changed or deleted", and one of them is as before.
-    'calls a file changed that is as the run saw it: its change was put aside and came back':
-      session(edit('test'), run('lint', 'fail'), edit('pay'), stash(), remove('test'), apply),
     // At the first step stands that the list has the lines of the last change.
     'sends to the list of files for lines that are not recorded': session(
       edit('pay'),
@@ -484,11 +459,6 @@ export const KNOWN = {
       make('fresh'),
       commit('all'),
       goTo('before'),
-    ),
-    'calls a file deleted that is there: another commit was checked out': listed(
-      run('test'),
-      remove('cart'),
-      goTo('next'),
     ),
     'quotes a line as the old one that a command had changed before': session(
       script('test'),

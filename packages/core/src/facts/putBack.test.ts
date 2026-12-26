@@ -519,3 +519,150 @@ describe('a file that changed after a check and may have been put back', () => {
     );
   });
 });
+
+describe('a file that a command removed or moved', () => {
+  const run: Told = (b) => b.command('t1', 'npx vitest run', PASSED, { exitCode: 0 });
+  const edited: Told = (b) => b.edit('e3', LABEL, 2, 1);
+  const turn: Told = (b) => [b.turnEnded('Done.'), b.turnStarted('Go on')];
+  const REMOVE = 'rm src/label.mjs';
+  const MAYBE = 'rm src/label.mjs 2>/dev/null; ls';
+  const wordsOf = (...told: Array<string | Told>) => {
+    const { list, sum } = after(...told);
+    const words = list.flatMap((file) => [say.newOrGone(file), say.putBack(file)]);
+    // That it was changed and then removed makes two changes.
+    return [sum, ...words.map((one) => one?.replace(/(?:, )?2 changes$/, '') || undefined)];
+  };
+  const LATER = 'Possibly put back by a later command.';
+  const MAY_GO = 'Possibly moved or deleted by a later command.';
+
+  it('was deleted, and a later step may have brought it back', () => {
+    const back = [undefined, undefined, 'deleted, possibly put back', LATER];
+    for (const later of [
+      'npm run codegen',
+      'node scripts/prepare.mjs',
+      'cp -r ../backup/. src',
+      'git checkout main',
+    ]) {
+      expect(wordsOf(REMOVE, later), later).toEqual([
+        '2 files, 1 deleted, 1 possibly put back',
+        ...back,
+      ]);
+      expect(after(REMOVE, later).back).toEqual({ 'src/label.mjs': 'c2' });
+    }
+    expect(after(REMOVE, 'git stash').sum).toBe('2 files, 1 deleted, 2 possibly put back');
+  });
+
+  it('is only said to be put back when one command did both', () => {
+    for (const both of [`${REMOVE} && npm run codegen`, `${REMOVE} && git restore src/label.mjs`])
+      expect(wordsOf(both), both).toEqual([
+        '2 files, 1 possibly put back',
+        ...[undefined, undefined, 'possibly put back', LATER],
+      ]);
+  });
+
+  it('is deleted when nothing can have brought it back, whatever Git did since', () => {
+    const commit: Told = (b) =>
+      b.command('g', 'git add -A && git commit -m "Drop"', '[main 1a2b3c4] Drop\n', {
+        exitCode: 0,
+      });
+    const gone = ['2 files, 1 deleted', undefined, undefined, 'deleted', undefined];
+    expect(wordsOf(REMOVE)).toEqual(gone);
+    expect(wordsOf(REMOVE, 'npm run build')).toEqual(gone);
+    expect(wordsOf(REMOVE, commit, 'git stash')).toEqual(gone);
+  });
+
+  it('may have gone by a command that does not prove it', () => {
+    const says = [undefined, undefined, 'possibly deleted', MAY_GO];
+    expect(wordsOf(MAYBE)).toEqual(['2 files, 1 possibly deleted', ...says]);
+    expect(after(MAYBE).back).toEqual({ 'src/label.mjs': 'c1' });
+    // Of a folder that was moved nobody knows whether it lies in the other one now.
+    const folder = wordsOf('mv src/ lib/ && ls');
+    expect(folder).toEqual(['2 files, 2 possibly deleted', ...says.slice(2), ...says.slice(2)]);
+  });
+
+  it('may have gone when it is new here, and then it is as if a command had removed it', () => {
+    const path = '/repo/app/src/new.mjs';
+    const make: Told = (b) => [
+      b.toolCalled('n1', 'Write', { kind: 'fileWrite', path }),
+      b.toolCompleted('n1', 'Write', {
+        kind: 'fileChanges',
+        changes: [{ path, change: 'add', linesAdded: 5, linesRemoved: 0, applied: true }],
+      }),
+    ];
+    const commit: Told = (b) =>
+      b.command('g', 'git add -A && git commit -m "New"', '[main 1a2b3c4] New\n', { exitCode: 0 });
+    const says = ['new, possibly removed', 'Possibly removed by a later command.'];
+    for (const told of [
+      [make, 'rm src/new.mjs 2>/dev/null; ls'],
+      [make, commit, 'rm src/new.mjs', 'git checkout .'],
+    ])
+      expect(wordsOf(...told).slice(-2)).toEqual(says);
+  });
+
+  it('is told by what came last, the step of Git or the one that may have removed it', () => {
+    const [, , , , words] = wordsOf('git checkout -- src/label.mjs', MAYBE);
+    expect(words).toBe(MAY_GO);
+    expect(wordsOf(MAYBE, 'git checkout -- src/label.mjs').at(-1)).toBe(LATER);
+  });
+
+  it('is told at a run by what came after it', () => {
+    const said = (...told: Array<string | Told>) => {
+      const { page, row } = after(...told);
+      const [came] = page.facts.after;
+      return {
+        changed: came && say.after(came),
+        gone: came && say.gone(came),
+        perhaps: came?.perhaps,
+        wrote: came?.wrote.map(({ what }) => what),
+        row: say.changedAfter(row),
+      };
+    };
+    expect(said(run, REMOVE, 'npm run codegen')).toEqual({
+      changed: 'Changed after this run and possibly put back',
+      ...{ gone: undefined, perhaps: [], wrote: ['npm run codegen'] },
+      row: 'label.mjs changed after the last vitest run and may have been put back',
+    });
+    expect(said(run, edited, MAYBE)).toMatchObject({
+      changed: 'Changed after this run and possibly deleted',
+      ...{
+        gone: undefined,
+        row: 'label.mjs changed after the last vitest run and may have been removed',
+      },
+    });
+    // Another one was changed for sure.
+    const other: Told = (b) => b.edit('e4', OTHER, 2, 1);
+    expect(said(run, edited, other, MAYBE).changed).toBe(
+      'Changed after this run, 1 of them possibly deleted',
+    );
+    expect(said(run, edited, other, 'git restore src/other.mjs', MAYBE).changed).toBe(
+      'Changed after this run, 1 of them possibly put back, 1 possibly deleted',
+    );
+  });
+
+  it('is called referenced by a command only when that names it', () => {
+    const came = (...told: Array<string | Told>) => after(...told).page.facts.after[0];
+    const codegen = came(REMOVE, run, 'npm run codegen');
+    expect([codegen?.perhaps, codegen?.wrote]).toMatchObject([[], [{ what: 'npm run codegen' }]]);
+    const folder = came(edited, run, 'mv src lib 2>/dev/null; ls');
+    expect([folder?.perhaps, folder?.wrote]).toMatchObject([[], [{ step: 'c3', times: 1 }]]);
+    expect(came(run, MAYBE)).toMatchObject({ perhaps: ['src/label.mjs'], wrote: [] });
+    // Git may have brought back the old name, and of a folder only the folder was named.
+    const old = (move: string) => after(edited, move, 'git checkout .').page.files.perhaps;
+    expect(old('mv src/label.mjs src/title.mjs')).toEqual(['src/label.mjs']);
+    expect(old('mv src lib')).toEqual([]);
+  });
+
+  it('counts as deleted in the request that did it, and as put back only there', () => {
+    const { page, sum } = after(REMOVE, turn, 'npm run codegen');
+    expect(sum).toBe('2 files, 1 deleted, 1 possibly put back');
+    expect(page.turns.map(({ did }) => say.files(did.files))).toEqual([
+      '2 files, 1 deleted',
+      undefined,
+    ]);
+    const both = after(turn, REMOVE, 'npm run codegen').page;
+    expect(both.turns.map(({ did }) => say.files(did.files))).toEqual([
+      '2 files',
+      '1 file, deleted, possibly put back',
+    ]);
+  });
+});
