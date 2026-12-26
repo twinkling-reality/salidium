@@ -320,7 +320,7 @@ function normalize(segment: string): Words | undefined {
     if (!HARMLESS_VARIABLE.test(word)) words.settings.push(word);
   };
   // A value in quotes may hold spaces: `NODE_OPTIONS="--a --b" npx jest`.
-  let tokens: string[] = shellFree(segment).match(/(?:"[^"]*"|'[^']*'|\S)+/g) ?? [];
+  let tokens: string[] = shellFree(segment).match(/(?:\\ |"[^"]*"|'[^']*'|\S)+/g) ?? [];
   for (let guard = 0; guard < 8; guard += 1) {
     while (ASSIGNMENT.test(tokens[0] ?? '')) assign();
     const t0 = tokens[0] ?? '';
@@ -699,7 +699,7 @@ export function plannedChecks(command: string, from?: string, scripts = false): 
     let folder: string | null | undefined = here;
     const project = projectFolder(rule.runner, words.text);
     for (const step of project ? [...words.folders, project] : words.folders)
-      folder = resolveFolder(folder, step.replace(/^["']|["']$/g, ''));
+      folder = resolveFolder(folder, unquoted(step));
     const narrowed = script || words.narrowed || isNarrowed(rule.runner, rule.method, words.text);
     const hiddenBy = /^[\s({]*!\s/.test(segment.masked)
       ? 'negation'
@@ -734,7 +734,16 @@ function goesTo(step: string): string | undefined {
   const moved = /^(?:cd|pushd)(?:\s+(?:--\s+)?(.*))?$/.exec(step);
   return moved ? unquoted((moved[1] ?? '~').trim()) : undefined;
 }
-const unquoted = (word: string) => word.replace(/^(["'])(.*)\1$/, '$2');
+/**
+ * A word as the shell reads it, without its quotes and without a backslash in front of a blank or
+ * another sign. In front of a letter it can be that of a path of Windows.
+ */
+const unquoted = (word: string) =>
+  word.replace(
+    /"((?:[^"\\]|\\.)*)"|'([^']*)'|\\([^\w.:\\/-])/g,
+    (_, double?: string, single?: string, sign?: string) =>
+      sign ?? single ?? double?.replace(/\\(["\\$`])/g, '$1') ?? '',
+  );
 /** The top of the repository. Without quotes around it, its bracket is taken for one of the shell. */
 const TOP = /^\$\(git rev-parse --show-toplevel\)?$/;
 
@@ -1153,8 +1162,11 @@ type Folder = string | null | undefined;
 
 /** Options of `git` itself that take the next word as their value. */
 const GIT_VALUED = new Set(['-c', '-C', '--git-dir', '--work-tree', '--namespace']);
-/** What stands in quotes. Of a text with several lines the first is known, which has no end. */
-const QUOTED = /"(?:[^"\\]|\\.)*(?:"|\\?$)|'[^']*(?:'|$)/g;
+/**
+ * What stands in quotes, or behind a backslash. Of a text with several lines the first is known, which
+ * has no end.
+ */
+const QUOTED = /"(?:[^"\\]|\\.)*(?:"|\\?$)|'[^']*(?:'|$)|\\./g;
 /** With one of these `git status` answers in a list and not in words. */
 const AS_LIST = /\s(?:-[a-z]*s|--short|--porcelain)/;
 
@@ -1206,7 +1218,7 @@ const stepOf = (text: string) =>
   '';
 
 /** `git -C ../other commit`. Behind `commit` the same letter has another meaning. */
-const IN_FOLDER = /^git\s+(?:(?!commit\s|-C\s)\S+\s+)*-C\s+("[^"]*"|'[^']*'|\S+)/;
+const IN_FOLDER = /^git\s+(?:(?!commit\s|-C\s)\S+\s+)*-C\s+((?:\\.|"[^"]*"|'[^']*'|[^\s"'\\])+)/;
 
 /** Where the step `n` takes place. */
 function folderOf(segments: readonly CommandSegment[], n: number, from?: string): Folder {

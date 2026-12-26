@@ -46,6 +46,15 @@ it.each<[command: string, folder: string | null]>([
   ['cd "/me/my depot" && git commit -qm "cd elsewhere"', '/me/my depot'],
   ['git -C ../depot commit -qm "x"', '/me/depot'],
   ['git -c user.name=me -C "/me/my depot" commit -qm "x"', '/me/my depot'],
+  // One word can hold a blank in several ways.
+  ['cd /me/my\\ depot && git commit -qm "x"', '/me/my depot'],
+  ['cd /me/"my depot" && git commit -qm "x"', '/me/my depot'],
+  ['cd ~/"my work"/depot && git commit -qm "x"', '/home/me/my work/depot'],
+  ["cd ../Sam\\'s\\ \\(new\\)\\ depot && git commit -qm x", "/home/me/Sam's (new) depot"],
+  ['git -C ../my\\ depot commit -qm "x"', '/me/my depot'],
+  ["git -C ../'my depot' commit -qm x", '/me/my depot'],
+  ['cd "C:\\Users\\me\\my depot"; git commit -qm x', 'C:/Users/me/my depot'],
+  ['cd C:\\Users\\me\\depot; git commit -qm x', 'C:/Users/me/depot'],
   // Here it names the commit whose message is taken.
   ['git commit -C HEAD~1', '/me/shop'],
   ['cd src && git commit -qm "x"', '/me/shop/src'],
@@ -60,7 +69,8 @@ it.each<[command: string, folder: string | null]>([
   ['cd "$(mktemp -d)" && git init && git commit -qm "x"', null],
   ['cd $(mktemp -d) && git init && git commit -qm "x"', null],
 ])('tells in which folder %s commits', (command, folder) => {
-  expect(detectGitWork(command, '/me/shop').folders).toEqual({ commit: folder });
+  const from = folder?.startsWith('/home') ? '/home/me/shop' : '/me/shop';
+  expect(detectGitWork(command, from).folders).toEqual({ commit: folder });
 });
 
 it('knows no folder where the command does not name it and nobody knows where it began', () => {
