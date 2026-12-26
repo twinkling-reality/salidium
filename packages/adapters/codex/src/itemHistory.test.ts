@@ -448,8 +448,10 @@ describe('the script of a code cell', () => {
   });
 
   it('says of a process that it left running that files may change, until that has a record', () => {
+    // More than the state keeps of it.
+    const words = 'one of many files. '.repeat(40);
     const printed = (more: string) =>
-      `Script completed\nOutput:\n{"chunk_id":"a1","wall_time_seconds":1,${more},"output":"one"}`;
+      `Script completed\nOutput:\n{"chunk_id":"a1","wall_time_seconds":1,"output":"${words}",${more}}`;
     const run = 'text(JSON.stringify(await tools.exec_command({cmd: "npm run format"})));';
     const mayHaveChanged = (output: string) => {
       const events = parse(written(begin('t1'), ...script('call_1', run, output)));
