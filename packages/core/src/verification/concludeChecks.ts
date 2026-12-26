@@ -57,7 +57,8 @@ import {
  * 3. `npm test | tail -5` ended well.
  *    A pipe ends as its last part does. The rest fits however the tests ended, so both stay
  *    possible, and `why` says that a pipe is the reason. What the tests printed may still tell it.
- *    That is asked in judgeCommand.ts, which then walks once more with what they said (`said`).
+ *    That is read in whoseResult.ts, and judgeCommand.ts then walks once more with what they said
+ *    (`said`).
  *
  * TO CHANGE SOMETHING HERE, bring a recorded run: a command, what it printed and how it ended, from
  * a shell that ran it. The table in concludeChecks.test.ts is made of such runs. What a shell does

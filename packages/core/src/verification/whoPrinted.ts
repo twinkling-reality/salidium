@@ -236,7 +236,7 @@ function gitTells(words: readonly string[]): Teller | undefined {
 }
 
 /** What a runner prints at its end, in lines of its own. */
-interface Ending {
+interface LastWords {
   /** When all went well. None: it then says nothing. */
   pass: readonly string[];
   /** When something failed, one line for each way. Of a way with several lines one is enough. */
@@ -249,7 +249,7 @@ interface Ending {
   decides?: readonly RegExp[];
 }
 
-const ENDINGS: Readonly<Record<string, Ending>> = {
+const ENDINGS: Readonly<Record<string, LastWords>> = {
   vitest: {
     pass: [' Test Files  4 passed (4)', '      Tests  12 passed (12)'],
     fail: [

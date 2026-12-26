@@ -60,7 +60,10 @@ export const REASONS = [
   'part-hidden',
   /** This check printed the result, or another step. */
   'result-shared',
-  /** It failed, or another step did. */
+  /**
+   * A failure was printed, by this check or by another step, in a command that ended well or of
+   * which nobody knows the end. With `failure-not-attributed` the command itself failed.
+   */
   'failure-shared',
   /** Its script goes on behind the tests that passed. */
   'script-goes-on',
