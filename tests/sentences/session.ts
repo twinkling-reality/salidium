@@ -157,9 +157,12 @@ export interface Session {
   /**
    * How the agent stands at the end. With `ended` and `idle` it gave its answer. `asks`: it waits
    * until the person allows a check. `left`: it did, and for days nobody answered. `stopped`: by the
-   * person. `silent`: for an hour it said nothing.
+   * person. `silent`: for an hour it said nothing. `paused`: it was at work when the person paused
+   * Salidium, so nobody knows how it stands.
    */
-  end: 'ended' | 'idle' | 'working' | 'waiting' | 'asks' | 'left' | 'failed' | 'stopped' | 'silent';
+  end:
+    | ('ended' | 'idle' | 'working' | 'waiting' | 'asks')
+    | ('left' | 'failed' | 'stopped' | 'silent' | 'paused');
   steps: Step[];
 }
 

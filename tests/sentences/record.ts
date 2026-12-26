@@ -49,7 +49,9 @@ export interface Recorded {
   times: ReadonlyArray<{ from: string; to: string }>;
   /** What another session changed in this folder. No event says it, the daemon compares. */
   others: OtherChange[];
-  /** When the page is read: a minute after the last event, or later when nothing more came. */
+  /** Since when the person has paused Salidium. */
+  paused?: string;
+  /** When the page is read: a minute after all of this, or later when nothing more came. */
   now: number;
 }
 
@@ -350,6 +352,7 @@ export function record(session: Session): Recorded {
       break;
     case 'working':
     case 'silent':
+    case 'paused':
       // It says nothing while it waits for a command.
       if (events.at(-1)?.kind !== 'tool.called') push(b.message(said));
       break;
@@ -363,6 +366,9 @@ export function record(session: Session): Recorded {
       endTurn(last);
       if (session.end === 'ended') push(b.sessionEnded());
   }
+  if (session.end === 'paused') clock += 1;
+  const paused = session.end === 'paused' ? { paused: minute(clock) } : {};
   const later = { silent: 60, left: 4 * 24 * 60 }[session.end as string] ?? 1;
-  return { events, times, others: [...others.values()], now: Date.parse(minute(clock + later)) };
+  const now = Date.parse(minute(clock + later));
+  return { events, times, others: [...others.values()], ...paused, now };
 }

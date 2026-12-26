@@ -125,6 +125,7 @@ export class PageTruth {
   readonly theirs: Recorded['others'];
   /** When something of the session was recorded last. What Salidium looks up itself is not of it. */
   readonly last: string;
+  readonly paused?: string;
   /** When the first step began, and when the last one was over. */
   readonly work: { from?: string; to?: string };
   readonly begin: Moment;
@@ -139,10 +140,11 @@ export class PageTruth {
   /** The commands with a list of the files that they changed. */
   readonly #listed = new Set<number>();
 
-  constructor(session: Session, { times, events, others }: Omit<Recorded, 'now'>) {
+  constructor(session: Session, { times, events, others, paused }: Omit<Recorded, 'now'>) {
     this.session = session;
     this.times = times;
     this.theirs = others;
+    this.paused = paused;
     this.last = events.findLast(({ kind }) => kind !== 'git.snapshot')?.ts ?? '';
     const calls = events.flatMap((one) => (one.kind === 'tool.called' ? [one] : []));
     const ends = calls.map(({ callId, ts }) => {

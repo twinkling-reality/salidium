@@ -81,8 +81,11 @@ const reached = (form: string, faults: readonly Verdict[]) => {
 };
 
 const WAITS = 'counts a command that waits for the permission and did not run';
-/** Nobody pauses Salidium in a session here. */
-const PAUSED = wrongUnless(false, 'says that recording was paused, and it was not');
+const isPaused = ({ truth }: Seen, time: string | undefined) =>
+  wrongUnless(
+    !!truth.paused && isAt(time, truth.paused),
+    'says that recording was paused then, and it was not',
+  );
 
 /* What stands beside a result, on the page as sentences of their own and in the list behind it. */
 
@@ -267,7 +270,10 @@ const WHY: readonly Note[] = [
     '{Started|Called} @T. No completion is recorded.',
     (seen, [time], ran) => began(seen, ran, time) ?? goesOn(seen, false),
   ],
-  ['{Started|Called} @T. Its result is not known: recording was paused @T.', () => PAUSED],
+  [
+    '{Started|Called} @T. Its result is not known: recording was paused @T.',
+    (seen, [time, paused], ran) => began(seen, ran, time) ?? isPaused(seen, paused),
+  ],
   ['No tests ran.', (_, __, ran) => falseBadUnless(ran.end === 'empty', 'tests ran')],
   [
     'The check did not start. Its script or program was not found.',
@@ -424,7 +430,7 @@ const isWorking = ({ truth: { session, last } }: Seen, [time]: Said) =>
   wrongUnless(session.end === 'working' && (!time || isAt(time, last)), 'the agent does not work');
 const isOver = ({ truth: { session } }: Seen) =>
   wrongUnless(
-    ['failed', 'stopped', 'silent', 'left'].includes(session.end),
+    ['failed', 'stopped', 'silent', 'left', 'paused'].includes(session.end),
     'the agent gave an answer',
   );
 /** The commands that have no end, by the time of one or all of them. */
@@ -462,7 +468,13 @@ const ENDED = [
     'The last recorded activity was @T.',
     ({ truth }: Seen, [time]: Said) => wrongUnless(isAt(time, truth.last), 'names another time'),
   ],
-  ['[The last recorded activity was @T. ]Recording was paused @T.', () => PAUSED],
+  [
+    '[The last recorded activity was @T. ]Recording was paused @T.',
+    (seen: Seen, [last, paused]: Said) =>
+      last && !isAt(last, seen.truth.last)
+        ? wrongUnless(false, 'names another time')
+        : isPaused(seen, paused),
+  ],
 ] as const;
 
 /** What was printed is the run's own, unless the words say that the command printed it. */
@@ -747,10 +759,10 @@ export const ROWS: Rows = {
       '<Still running in the background|Started in the background, no completion recorded>: @X.',
       (seen, [how = '', names = '']) => [
         areServers(seen, names),
-        // After an hour nobody knows it any more.
+        // After an hour, or behind a pause, nobody knows it any more.
         wrongUnless(
-          how.startsWith('Still') !== /^(?:silent|left)$/.test(seen.truth.session.end),
-          'says that it still runs, and the last entry is old, or the other way round',
+          how.startsWith('Still') !== /^(?:silent|left|paused)$/.test(seen.truth.session.end),
+          'says that it still runs, and nobody can know it, or the other way round',
         ),
       ],
     ],
@@ -1149,7 +1161,12 @@ export const ROWS: Rows = {
     ],
   ],
   hole: 'gives back the time in which the person paused Salidium',
-  paused: 'stands there while the person has paused Salidium, and tells of no check and no file',
+  paused: [
+    [
+      'Recording has been paused since @T. What happens now is not recorded.',
+      (seen, [time]) => isPaused(seen, time),
+    ],
+  ],
   plan: [
     [
       'The agent marked @N of the @N steps in its plan as complete.[ Not marked: @X.]',
@@ -1350,18 +1367,17 @@ export const ROWS: Rows = {
         falseBadUnless(isInVain(playedAt(seen, id)?.step), 'the change was applied'),
     ],
     [
-      '<running|no result yet|no completion recorded>',
-      (seen, [how], { id, at }) => {
+      '<running|no result yet|no completion recorded|result not known, recording was paused @T>',
+      (seen, [how, paused], { id, at }) => {
         const { step } = playedAt(seen, id) ?? {};
         const ran = seen.truth.ran({ step: id, at });
         const hasNoEnd = id === 'waits' || step?.do === 'serve' || (!!ran && isOpen(seen, ran));
         return (
           falseBadUnless(hasNoEnd, 'the step has ended') ??
-          goesOn(seen, how !== 'no completion recorded')
+          (paused ? isPaused(seen, paused) : goesOn(seen, how !== 'no completion recorded'))
         );
       },
     ],
-    ['result not known, recording was paused @T', () => PAUSED],
   ],
   helper: 'gives back what the agent calls its helper',
   noReport: 'says that the report of a helper is not there',
@@ -1607,11 +1623,8 @@ export const UNSAID: Readonly<Record<string, string>> = {
   'notes: The recorded output is incomplete, so these numbers may not be the final result.':
     'no output here is cut',
   'notes: The folder in which it ran is not recorded.': 'every command here names its folder',
-  'notes: {Started|Called} @T. Its result is not known: recording was paused @T.':
-    'nobody pauses Salidium in a session here',
-  'how: result not known, recording was paused @T': 'the same',
-  'ended: [The last recorded activity was @T. ]Recording was paused @T.': 'the same',
-  'rowEnded: [The last recorded activity was @T. ]Recording was paused @T.': 'the same',
+  'ended: [The last recorded activity was @T. ]Recording was paused @T.':
+    'the row `paused` stands in its place, and no pause here is over',
   'notes: The output was not kept, because the command read a file that can hold credentials.':
     'no step here reads such a file',
   'group: Archived, nothing is deleted': 'only a press of the person puts a session there',

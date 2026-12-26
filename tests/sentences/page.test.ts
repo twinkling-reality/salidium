@@ -117,6 +117,8 @@ const RARE: readonly Session[] = [
     }),
   ),
   { ...session(run('test', 'open')), program: 'codex', end: 'silent' },
+  { ...session(run('test', 'open')), end: 'paused' },
+  { ...session(serve), program: 'codex', end: 'paused' },
   session(run('test', 'refused')),
   session(run('test', 'absent')),
   session(run('build', 'absent')),
@@ -141,7 +143,7 @@ const aside = (time: string, passed: number) =>
   `vitest run ran at ${time} while the changes were stashed (git stash): ${failedWith(passed)}.`;
 const [OLD, NEW] = ['“export const amount = 1;”', '“export const amount = 101;”'];
 const CUT = 'says that a run was cut off, and it was not';
-const PAUSED = 'says that recording was paused, and it was not';
+const PAUSED = 'says that recording was paused then, and it was not';
 const firstRun = ({ facts }: SessionPage) => [facts.runs[0]];
 const itsNotes = (page: SessionPage) => [page, page.facts.runs[0]];
 const itsAfter = ({ facts }: SessionPage) => [facts.after[0]];
@@ -263,30 +265,30 @@ const EXAMPLES: ReadonlyArray<
     'the command read no such file',
   ],
   [
-    session(run('test')),
+    { ...session(run('test', 'open')), program: 'codex', end: 'paused' },
     'notes',
-    'Started at 08:03. Its result is not known: recording was paused at 08:04.',
-    itsNotes,
+    'Started at 08:03. Its result is not known: recording was paused at 08:06.',
+    (page) => [page, page.facts.started[0]],
     PAUSED,
   ],
   [
-    session(run('test')),
+    { ...session(run('test')), end: 'paused' },
     'how',
-    'result not known, recording was paused at 08:04',
-    ({ facts }) => [facts.runs[0]],
-    PAUSED,
+    'result not known, recording was paused at 08:06',
+    ({ facts }) => [{ ...facts.runs[0], id: 'c0' }],
+    'the step has ended',
   ],
   [
     session(run('test')),
     'ended',
-    'The last recorded activity was at 08:04. Recording was paused at 08:05.',
+    'The last recorded activity was at 08:05. Recording was paused at 08:06.',
     () => [],
     PAUSED,
   ],
   [
     session(run('test')),
     'rowEnded',
-    'The last recorded activity was at 08:04. Recording was paused at 08:05.',
+    'The last recorded activity was at 08:05. Recording was paused at 08:06.',
     () => [],
     PAUSED,
   ],

@@ -110,7 +110,7 @@ function onPage(say: Say, seen: Seen): void {
   }
   say.there(page);
   say.waits(page);
-  if (!say.works(page) && last?.end && page.state !== 'waits') {
+  if (!(say.paused(page, shown) ?? say.works(page)) && last?.end && page.state !== 'waits') {
     say.silent(last);
     say.ended(page, last);
   }
@@ -232,7 +232,7 @@ export interface Judged {
 
 export function judged(session: Session): Judged {
   const recorded = record(session);
-  const { events, others, now } = recorded;
+  const { events, others, paused, now } = recorded;
   const state = createInitialState({
     sessionId: events[0]?.sessionId ?? '',
     provider: events[0]?.source.provider ?? '',
@@ -240,7 +240,7 @@ export function judged(session: Session): Judged {
     cwd: CWD,
   });
   for (const event of events) applyEvent(state, event);
-  const told = toldIn(events);
+  const told = { ...toldIn(events), ...(paused ? { pausedSince: paused } : {}) };
   readOutputs(state, told, (seq) => events.filter((event) => event.seq === seq));
   // Another agent can be asked about a session of Claude Code, and here it always was.
   const isAsked = session.program === 'claude-code';
