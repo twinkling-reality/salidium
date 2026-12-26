@@ -49,10 +49,15 @@ export interface Leaves {
     | 'no folder';
   /** The files and folders that it is about. Absent: all. Of `switches` the folder where it ran. */
   within?: string[];
+  /**
+   * The folder where a step about all ran, when the command had left the one where it began. `null`:
+   * nobody knows which.
+   */
+  folder?: string | null;
   /** The branch, or `-` for the one before. Absent: nobody knows. */
   to?: string;
-  /** That branch begins here. */
-  begins?: true;
+  /** That branch begins with this step: from the one before, or from a commit that is named. */
+  begins?: 'here' | 'elsewhere';
   /** It stages only files that Git has already, as `git commit -a` does. */
   known?: true;
   place: number;

@@ -918,6 +918,7 @@ class Reading {
     this.leaves.push({
       does,
       ...(within.length > 0 ? { within } : {}),
+      ...(within.length > 0 || this.#here === this.#from ? {} : { folder: this.#here ?? null }),
       ...(isKnown ? { known: true as const } : {}),
       place: this.#place,
       ...needs,
@@ -925,7 +926,7 @@ class Reading {
   }
 
   /** Without a name, or when it may not run, nobody knows on which branch Git is then. */
-  #switches(to?: string, begins = false): void {
+  #switches(to?: string, begins?: Leaves['begins']): void {
     const isKnown = to !== undefined && !this.#maybe && this.#here;
     // Of so many steps the ones before it are not all known.
     const isFull = this.leaves.length >= MAX_LEAVES;
@@ -934,7 +935,7 @@ class Reading {
       does: 'switches',
       ...(this.#here ? { within: [this.#here] } : {}),
       ...(isKnown && !isFull ? { to } : {}),
-      ...(begins ? { begins: true as const } : {}),
+      ...(begins ? { begins } : {}),
       place: this.#place,
       ...(this.#needs === undefined ? {} : { needs: this.#needs }),
     });
@@ -1610,7 +1611,7 @@ class Reading {
         }
         // A new branch begins here, or at the commit that is named behind it.
         if (has(/^-[bB]$|^--orphan$/)) {
-          this.#switches(first, true);
+          this.#switches(first, second === undefined ? 'here' : 'elsewhere');
           return void (second !== undefined && !has(/^--orphan$/) && this.#makes({ by: 'other' }));
         }
         if (first === undefined) {
@@ -1668,7 +1669,7 @@ class Reading {
         return;
       case 'switch':
         if (has(/^(?:-c|-C|--(?:force-)?create|--orphan)$/)) {
-          this.#switches(first, true);
+          this.#switches(first, second === undefined ? 'here' : 'elsewhere');
           if (second !== undefined) this.#makes({ by: 'other' });
         } else {
           this.#switches(has(/^(?:-t|--track|-d|--detach)$/) ? undefined : first);

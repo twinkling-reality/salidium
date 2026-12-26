@@ -40,7 +40,7 @@ interface Step extends Point {
   /** As in `Leaves`. */
   known?: true | undefined;
   to?: string | undefined;
-  begins?: true | undefined;
+  begins?: Leaves['begins'] | undefined;
   /** The branch of a commit, as Git printed it. */
   on?: string | undefined;
   by: Activity;
@@ -57,9 +57,8 @@ interface History {
   /** Each file and folder that was moved, by the name it had. */
   moved: Set<string>;
   git: Step[];
-  /** Those of them that change what is staged or in the last commit, and the last one that rewinds. */
+  /** Those of them that change what is staged or in the last commit. */
   index: Step[];
-  rewound?: Step | undefined;
   folders: Step[];
   /** Files whose whole text stood in a command. */
   whole: Set<string>;
@@ -178,9 +177,7 @@ function takeIn(state: RunState, history: History, call: Activity): void {
     const { place, within, known, to, begins, on } = one;
     const step = { does, within, known, to, begins, on, call: at, place, by: call };
     insert(/folder|make/.test(does) ? history.folders : history.git, step);
-    if (/^(?:(?:un)?stages|commits|rewinds)$/.test(does)) insert(history.index, step);
-    const { rewound } = history;
-    if (does === 'rewinds' && !(rewound && isBefore(step, rewound))) history.rewound = step;
+    if (OF_INDEX.test(does)) insert(history.index, step);
     // Git can hold again what it did not hold any more.
     if (/^(?:unstages|rewinds)$/.test(does)) pools.delete(state);
   };
@@ -188,14 +185,19 @@ function takeIn(state: RunState, history: History, call: Activity): void {
   const on = [...printed.matchAll(ON_BRANCH)].map(([, name]) => name);
   const isEach = on.length === all.filter(({ does }) => does === 'commits').length;
   for (const one of all) {
-    const isSure = one.does === 'commits' ? hasCommitted : isDone && hasRun(one);
+    const branch = one.does === 'commits' && isEach ? on.shift() : undefined;
+    const isHere = !OF_INDEX.test(one.does) || ranHere(state, call, one);
+    // Another project has other commits, and other files staged.
+    if (isHere === false) continue;
+    const isSure =
+      isHere === true && (one.does === 'commits' ? hasCommitted : isDone && hasRun(one));
     if (one.does === 'switches') {
       const { within: [folder = rootOf(state)] = [], to, ...step } = one;
       // Another working tree has another branch.
       if (!isWithinFolder(rootOf(state), folder)) continue;
       leaves('switches', isSure && !TOOK_FILES.test(printed) ? { ...step, to } : step);
     } else if (one.does === 'commits' && isSure)
-      leaves('commits', isEach ? { ...one, on: on.shift() } : one);
+      leaves('commits', branch ? { ...one, on: branch } : one);
     // Of what makes less sure that a file is gone it is enough that it can have happened.
     else if (isSure || /^(?:unstages|rewinds|no folder)$/.test(one.does)) leaves(one.does, one);
     else if (one.does === 'folder') leaves('may make', one);
@@ -203,6 +205,18 @@ function takeIn(state: RunState, history: History, call: Activity): void {
   for (const one of writes.makes ?? []) if (one.by === 'stash' && isDone) leaves('stashes', one);
 }
 const LEAVES = /\b(?:gh|git|mkdir|rmdir)\b/;
+const OF_INDEX = /^(?:(?:un)?stages|commits|rewinds)$/;
+
+/** Whether a step of Git was about this project. A step that names files says so by their names. */
+function ranHere(state: RunState, { input }: Activity, { within, folder }: Leaves) {
+  if (within) return true;
+  const root = rootOf(state);
+  const ranIn = folder === undefined ? (input.kind === 'command' && input.cwd) || root : folder;
+  if (ranIn !== null && isWithinFolder(root, ranIn)) return true;
+  // A session can have begun in a folder below the one that Git knows.
+  return ranIn === null || isWithinFolder(ranIn, root) ? undefined : false;
+}
+
 /** Git says this of files and never of a branch. */
 export const TOOK_FILES = /^Updated \d+ paths? from the index/m;
 /** How it tells a commit: `[main 1a2b3c4] Drop it`. */
@@ -253,32 +267,26 @@ export function tookAway(
 
 /** Whether a removal that stood at this point is staged, and committed, when a later step begins. */
 function isKept(
-  { index, rewound }: History,
+  { index }: History,
   path: string,
   went: Point & { isStaged: boolean },
   until: Point,
 ) {
-  let [next, end] = [0, index.length];
-  while (next < end) {
-    const half = (next + end) >> 1;
-    if (isBefore(went, index[half] as Step)) end = half;
-    else next = half + 1;
-  }
+  let next = index.length;
+  while (next > 0 && isBefore(went, index[next - 1] as Step)) next -= 1;
   let isStaged = went.isStaged;
-  let isCommitted = false;
+  let commit: Step | undefined;
   for (; next < index.length; next += 1) {
     const step = index[next] as Step;
-    // What is committed stays so until a step that rewinds.
-    if (isCommitted && !(rewound && isBefore(step, rewound)) && step !== rewound) break;
     if (!isBefore(step, until)) break;
     const { does, within } = step;
     if (within && !within.some((folder) => isWithinFolder(folder, path))) continue;
     if (does === 'stages') isStaged = true;
-    else if (does === 'commits') isCommitted ||= isStaged;
+    else if (does === 'commits') commit ??= isStaged ? step : undefined;
     else if (does === 'unstages') isStaged = false;
-    else [isStaged, isCommitted] = [false, false];
+    else [isStaged, commit] = [false, undefined];
   }
-  return { isStaged: isStaged || isCommitted, isCommitted };
+  return { isStaged: isStaged || commit !== undefined, commit };
 }
 
 /** The removal of a file, which is the last that changed it. */
@@ -296,6 +304,8 @@ function isRemovalStaged(state: RunState, { path, lastCallId, lastChangePlace }:
 interface Return {
   since: Step;
   at: Point;
+  /** What that branch had when Git left it, as far as this session made it. */
+  commits: ReadonlySet<Step>;
 }
 
 /** Whether what this step of Git brought is gone again after the return, which can be this step. */
@@ -307,8 +317,11 @@ const isOut = (
   history: History,
   name: string,
   went: Point & { isStaged: boolean },
-  { since }: Return,
-) => isKept(history, name, went, since).isCommitted;
+  { since, commits }: Return,
+) => {
+  const { commit } = isKept(history, name, went, since);
+  return commit !== undefined && commits.has(commit);
+};
 
 /** The same for a file, by its removal or by its last move. */
 function wentBefore(
@@ -346,6 +359,32 @@ function leftAt({ git }: History, to: string, at: Point, first: string | undefin
   return to === first ? left : undefined;
 }
 
+/** The commits of this session on the branch that Git left with this step. */
+function commitsOf({ git }: History, until: Step, first: string | undefined): ReadonlySet<Step> {
+  const branches = new Map<string, Set<Step>>();
+  const named = (name: string | undefined) => {
+    const its = (name && branches.get(name)) || new Set<Step>();
+    if (name) branches.set(name, its);
+    return its;
+  };
+  // Where nobody knows the name of a branch it has only what was made since Git came to it.
+  let [before, now] = [named(undefined), named(first)];
+  for (const step of git) {
+    if (step === until) break;
+    const { does, to, on, begins } = step;
+    if (does === 'commits') {
+      if (on) now = named(on);
+      now.add(step);
+    } else if (does === 'switches') {
+      const here = now;
+      if (to && begins) branches.set(to, new Set(begins === 'here' ? here : []));
+      now = to === '-' ? before : named(to);
+      before = here;
+    }
+  }
+  return now;
+}
+
 /** A commit is no branch. What is there can be another one the next time. */
 const IS_COMMIT = /^(?:HEAD|@)|[~^:]|@\{|^[0-9a-f]{7,40}$|^(?:origin|upstream)\/|^v?\d/;
 
@@ -363,8 +402,9 @@ function returnsOf(
     const step = git.findLast((one) => one.by === a && one.place === place);
     if (step?.does !== 'switches' || step.begins || !step.to || IS_COMMIT.test(step.to)) return [];
     const at = { call: order.get(a.callId) ?? 0, place };
-    const since = leftAt(history, step.to, at, state.git.atStart?.branch);
-    return since ? [{ since, at }] : [];
+    const first = state.git.atStart?.branch;
+    const since = leftAt(history, step.to, at, first);
+    return since ? [{ since, at, commits: commitsOf(history, since, first) }] : [];
   });
 }
 
@@ -635,7 +675,7 @@ function mayReturn(
   if (!hasHad(state, history, file, make.by, went)) return false;
   if (!/^(?:staged|last|stash)$/.test(make.by)) return true;
   const kept = isKept(history, name, { ...went, isStaged: isRemovalStaged(state, file) }, at);
-  return !(make.by === 'staged' ? kept.isStaged : kept.isCommitted);
+  return !(make.by === 'staged' ? kept.isStaged : kept.commit);
 }
 
 /** The names under which a step of Git may have put a moved file again. */
@@ -658,7 +698,7 @@ function namesAgain(
   for (const [n, move] of namesOf(state, history, file.path, at).entries()) {
     if (since && isBefore(move, since)) break;
     const kept = isKept(history, move.from, move, at);
-    if (!isAny && (by === 'staged' ? kept.isStaged : kept.isCommitted)) break;
+    if (!isAny && (by === 'staged' ? kept.isStaged : kept.commit)) break;
     if (!hasHad(state, history, file, by, { ...move, name: move.from })) break;
     // Git takes away what it knows, and a file that only was moved it does not know.
     if (n === 0 && by !== 'pop') isLost ||= kept.isStaged;
