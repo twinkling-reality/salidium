@@ -348,6 +348,19 @@ describe('reducer: waiting, interruption, failures', () => {
     expect(after(undefined, 'completed').status).toBe('working');
   });
 
+  it('ends a request also when the end is read after a command that the person ran behind it', () => {
+    const b = new EventBuilder();
+    const begin = [b.sessionStarted(), b.turnStarted('Fix it')];
+    const end = b.turnEnded('Fixed.');
+    const typed = b
+      .command('c1', 'npm test', 'ok')
+      .map((event) => ({ ...event, byPerson: true }) as StoredEvent);
+    const read = [...begin, ...typed, end].map((event, i) => ({ ...event, seq: i + 1 }));
+    const { turns, status } = run(read).state;
+    expect(turns).toMatchObject([{ outcome: 'completed', lastMessage: 'Fixed.' }]);
+    expect(status).toBe('idle');
+  });
+
   it('derives verification from a failed tool with explicit exit code', () => {
     const b = new EventBuilder();
     const { state } = run([

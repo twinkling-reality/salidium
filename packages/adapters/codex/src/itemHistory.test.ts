@@ -959,6 +959,24 @@ describe('a command that the person typed after an exclamation mark', () => {
   });
 });
 
+it('a command that the agent called by itself is told by its call, and its item gives only the code', () => {
+  const direct = { type: 'function_call', call_id: 'call_1', name: 'exec_command' };
+  const events = parse(
+    written(
+      ...[begin('t1'), { ...direct, arguments: JSON.stringify({ cmd: 'npm test' }) }],
+      item('t1', {
+        ...{ type: 'CommandExecution', id: 'call_1', exit_code: 1, aggregated_output: '# fail 1' },
+        command: ['/bin/zsh', '-lc', 'npm test'],
+      }),
+      { type: 'function_call_output', call_id: 'call_1', output: '# fail 1' },
+    ),
+  ).filter(({ kind }) => kind.startsWith('tool.'));
+  expect(events).toMatchObject([
+    { kind: 'tool.called', callId: 'call_1' },
+    { kind: 'tool.completed', result: { exit: { code: 1, observation: 'explicit' } } },
+  ]);
+});
+
 describe('a process that still ran when Codex ended', () => {
   const results = (lines: string[]) =>
     parse(lines).flatMap((e) =>

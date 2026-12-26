@@ -338,6 +338,8 @@ describe('a command that the person ran', () => {
       '9\u00a0passed',
       '2\u00a0failed',
     ]);
+    // The step says it for all that ran in it.
+    expect(step?.runs[0]).not.toHaveProperty('byPerson');
     const [run] = page.facts.runs;
     expect(run && say.notes(page, run)).toEqual(['You ran this, not the agent.']);
     expect(say.fact(row, page.last ?? '')).toBe('9\u00a0passed, 2\u00a0failed (run by you)');
