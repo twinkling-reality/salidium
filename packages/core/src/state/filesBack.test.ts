@@ -137,6 +137,12 @@ describe('a file that went, after a later command', () => {
     'npm run build:gen',
     'node scripts/prepare.mjs',
     './scripts/generate.sh',
+    'make codegen',
+    'bun run codegen',
+    'bun run scripts/prepare.ts',
+    'bun x prisma generate',
+    'deno task gen',
+    'deno run -A prepare.ts',
     // What is in the folder or in the archive has names that nobody knows.
     'cp -r ../backup/pay src/',
     'cp -R ../backup/pay/ src/pay/',
@@ -177,6 +183,21 @@ describe('a file that went, after a later command', () => {
     'npx turbo build',
     'npx turbo all',
     'node scripts/build.mjs',
+    'make',
+    'make -j8 all',
+    'make install',
+    'make -C web',
+    'rake',
+    'just',
+    'bun run build',
+    'bun install',
+    'bun add zod',
+    'deno task build',
+    'deno compile main.ts',
+    'python3 setup.py build',
+    'npm run coverage',
+    'npm version patch',
+    'node --check src/index.ts',
     'npm install',
     'npm install zod',
     'npm install webpack-bundle-analyzer',
@@ -237,8 +258,37 @@ describe('a file that went, after a later command', () => {
   });
 
   it('may be there again when a script that wrote it failed later', () => {
-    const run = `python3 - <<'E'\nopen('${TOTAL}', 'w').write('x')\nraise SystemExit(1)\nE`;
+    const run = `python3 - <<'E'\nopen('${TOTAL}', 'w').write('x')\nraise ValueError(1)\nE`;
     inEachWay([PAY, REMOVE, [run, '', 1]], [`${TOTAL} open`]);
+  });
+
+  it.each([
+    `python3 -c "open('${TOTAL}','w').write('x')"`,
+    `python3 -c "import os; open('${TOTAL}', 'w').write('x')"`,
+    `python3 - <<'E'\nfrom pathlib import Path\nPath('${TOTAL}').write_text('x')\nE`,
+    `python3 - <<'E'\nwith open('${TOTAL}', 'w') as f:\n    f.write('x')\nE`,
+    `node -e "require('fs').writeFileSync('${TOTAL}', 'x')"`,
+    `node - <<'E'\nconst fs = require('fs');\nfs.writeFileSync('${TOTAL}', 'x');\nE`,
+  ])('is there again when a script wrote it in a line that waits for nothing: %s', (run) => {
+    inEachWay([PAY, REMOVE, run], [`${TOTAL} there`]);
+    inEachWay([PAY, `${REMOVE} && ${run}`], [`${TOTAL} there`]);
+  });
+
+  it.each([
+    `python3 -c "import sys; sys.argv[1:] or sys.exit(); open('${TOTAL}','w').write('x')"`,
+    `python3 - <<'E'\nif 0: open('${TOTAL}', 'w').write('x')\nE`,
+    `python3 - <<'E'\ndef put():\n    open('${TOTAL}', 'w').write('x')\nE`,
+    `python3 - <<'E'\ntext = '''\nopen('${TOTAL}', 'w')\n'''\ndef put():\n    open('${TOTAL}', 'w').write(text)\nE`,
+    `node - <<'E'\nconst fs = require('fs');\nfunction put() {\nfs.writeFileSync('${TOTAL}', 'x');\n}\nE`,
+  ])('may be there again when the line waits for something: %s', (run) => {
+    expect(said([PAY, REMOVE, run])).toContain(`${TOTAL} open`);
+    expect(said([PAY, `${REMOVE} && ${run}`])).toContain(`${TOTAL} open`);
+  });
+
+  it('is still gone when the line only stands in a text', () => {
+    const text = `'''\nopen('${TOTAL}', 'w').write('x')\n'''`;
+    const run = `python3 - <<'E'\nopen('docs/a.md', 'w').write(${text})\nE`;
+    inEachWay([PAY, REMOVE, run], ['docs/a.md perhaps', `${TOTAL} gone`]);
   });
 
   it.each<[file: string, open: string[], gone: Step[]]>([
@@ -1160,6 +1210,7 @@ describe('what the steps of a command print', () => {
     ['git commit -am x; git pull', `[main 1a2b3c4] x\n${NO_REMOTE}`],
     ['git pull', 'fatal: Need to specify how to reconcile divergent branches.'],
     ['tar xzf old.tgz', "tar: Error opening archive: Failed to open 'old.tgz'"],
+    ['tar xzf old.tgz && ls', 'tar: old.tgz: Cannot open: No such file or directory'],
     ['unzip old.zip; ls', 'unzip:  cannot find or open old.zip, old.zip.zip or old.zip.ZIP.'],
     ['make codegen', "make: *** No rule to make target `codegen'.  Stop."],
     ['npx tsx scripts/seed.ts', 'npm error could not determine executable to run'],
@@ -1226,5 +1277,27 @@ describe('a file that a later step shows where it was', () => {
   ])('is not shown by this: %s', (shows) => {
     inEachWay([PAY, FAILED, shows], [`${TOTAL} open`]);
     inEachWay([PAY, REMOVE, shows], [`${TOTAL} gone`]);
+  });
+});
+
+describe('a folder that was removed with all that is in it', () => {
+  const [TAX, WHOLE] = ['src/pay/tax.ts', 'rm -rf src/pay'];
+
+  it('takes the files of the session along', () => {
+    for (const run of [WHOLE, 'rm -r src/pay/', 'rm -rf dist src', 'cd src && rm -rf pay'])
+      inEachWay([PAY, { edit: 'a.md' }, { makes: TAX }, run], ['a.md there', `${TOTAL} gone`]);
+    inEachWay([PAY, 'git rm -rq src/pay'], [`${TOTAL} gone`]);
+    // A file that Git does not know stays where it is.
+    inEachWay([PAY, { makes: TAX }, 'git rm -rfq src/pay'], [`${TAX} open`, `${TOTAL} gone`]);
+  });
+
+  it('may have taken them, or not, like any other removal', () => {
+    for (const run of [`${WHOLE} 2>/dev/null; ls docs`, 'rm -rf src/pay/*', 'rm -rf src/*'])
+      inEachWay([PAY, run], [`${TOTAL} open`]);
+    for (const run of ['rm -rf src/pa', 'rm -rf src/tax', '[ -d web ] || rm -rf src/pay'])
+      expect(said([PAY, run])).not.toContain(`${TOTAL} gone`);
+    inEachWay([PAY, 'rm -rf src/tax'], [`${TOTAL} there`]);
+    inEachWay([PAY, `cp -R src/pay ../aside && ${WHOLE} && git checkout .`], [`${TOTAL} open`]);
+    inEachWay([PAY, `${WHOLE} && mkdir src/pay && cp ../a.ts ${TOTAL}`], [`${TOTAL} there`]);
   });
 });

@@ -556,12 +556,15 @@ function eachFile(
     const back = [...comeBackFrom(state, a, outOf, path), ...here.map((one) => one.path)];
     if (back.length > 0) return { files: back.map((path) => ({ ...write, path })), unread: [] };
   }
-  // Whether each file that the session knows in a folder lay there when it went is not known.
-  if (write.change === 'delete' && write.named?.endsWith('/')) {
-    const isFile = ownEntry(state.files, knownName(state, write.path)) !== undefined;
-    const there = isFile ? [] : filesIn(state, a, write.path, before, write.place).there;
-    const files = there.map((path) => inDoubt({ ...write, path }));
-    if (files.length > 0 || (write.maybe && !isFile)) return { files, unread: [] };
+  // With a folder all goes that is in it. Git leaves a file that it does not know.
+  const isFile = ownEntry(state.files, knownName(state, write.path)) !== undefined;
+  if (write.change === 'delete' && write.named?.endsWith('/') && !isFile) {
+    const files = filesIn(state, a, write.path, before, write.place).there.map((path): Judged => {
+      const file = ownEntry(state.files, knownName(state, path));
+      const isSure = !write.maybe && !(write.staged && (!file || file.made));
+      return isSure ? { ...write, path } : inDoubt({ ...write, path });
+    });
+    return { files, unread: [] };
   }
   const inside = write.movedFrom ? insideOfFolder(state, a, write, before, changed, steps) : [];
   if (inside.some(({ movedFrom }) => movedFrom)) return { files: inside, unread: [] };
@@ -900,7 +903,7 @@ const PUTS_BACK = /^git (?:checkout|restore)$/;
 const NO_SCRIPT =
   /^npm (?:error|ERR!) Missing script|^\s*ERR_PNPM_NO_SCRIPT|^error: Script not found|^error Command ".*" not found/m;
 const NO_ARCHIVE =
-  /^unzip:\s+cannot find|^(?:bsd|g)?tar: (?:Error opening archive|.*Cannot open: No such)/m;
+  /^unzip:\s+cannot find|^(?:bsd|g)?tar: (?:Error opening archive|\S+\.(?:tar|t[a-z0-9]{2,3}|tar\.\w+): .*No such file)/m;
 const NO_TARGET =
   /^g?make: (?:\*\*\* (?:No targets specified|No rule to make target [^,\n]*\. )|Nothing to be done)/m;
 /** With these it did something. */
