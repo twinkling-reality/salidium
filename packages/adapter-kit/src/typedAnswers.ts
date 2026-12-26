@@ -114,13 +114,35 @@ function isFile(words: string): boolean {
 
 /** `TokenPanel58`, `qaUser01`: of a component or a user that is called so, the session goes on to speak. */
 const NUMBERED = /^(?:[a-z]*(?:[A-Z][a-z]+)*|[A-Z]+)\d{1,2}$/;
-/** `the password is mango58`, `token: mango58`: the word that somebody called a secret. */
-const CALLED_ONE = new RegExp(
-  String.raw`(?:${SECRET.source})(?: (?:is|are|was))?[\s:=]{1,3}["'(]?([A-Za-z]+\d{1,2})\b`,
+/** What stands before a word that is something else than the secret beside it: `in LoginForm12`. */
+const ELSE_BEFORE =
+  /\b(?:in|into|inside|on|onto|of|for|from|at|by|like|user(?:name)?|account|component|class|page|panel|file|branch|called|named)\s+["'`(]?$/i;
+const ONE = `(?:${SECRET.source})(?:e?s)?`;
+/** Up to the secrets of its clause. One behind an `and` can be asked for itself: `and its password`. */
+const TO_SECRET = String.raw`(?:(?!\b(?:and|or)\b)[^,;.?\n]){0,80}${ONE}(?: (?:and|or) (?!(?:what|which|who|how|its) )(?:[\w-]{1,30} ){0,2}${ONE}){0,3}`;
+/**
+ * What speaks of a secret and means something else: a thing that has its name from one, as the `token
+ * file`, `token.json` or `TokenPanel58`, how one is called, who has it, and where to put it.
+ */
+const OF_ANOTHER = new RegExp(
+  [
+    String.raw`${ONE}(?:\.[a-z]|[a-z]{2,40}\d{1,2}\b)`,
+    String.raw`${ONE}[ -](?:file|folder|panel|page|component|module|class|function|table|column|test|check|service|store|manager|endpoint|route)(?:e?s)?\b`,
+    String.raw`${ONE}\w{0,30}(?: [\w-]{1,30}){0,3} (?:called|named)\s{0,5}(?:\?|$)`,
+    String.raw`\bnames? (?:of|for) (?:(?:the|this|an?) )?(?:[\w-]{1,30} )?${ONE}`,
+    String.raw`\b(?:(?:who(?:se)?|when|why|how (?:long|many|much|often))\b|where (?!(?:is|are|can|could|do (?:i|we|you) (?:find|get))\b))${TO_SECRET}`,
+  ].join('|'),
   'gi',
 );
-/** A question for the place or the name of something, which can speak of a secret and asks for none. */
-const ASKS_ABOUT = /\bwhere\b|\b(?:called|named)\b|\bname (?:of|for|the|it|this)\b/i;
+/** What asks for the place of a secret. A path is a good answer to it. */
+const FOR_ITS_PLACE = new RegExp(
+  String.raw`\b(?:where|(?:which|what) (?:file|folder|path|module|component|script|place)|(?:file|folder|path|place) (?:of|to|for|with|that))\b${TO_SECRET}`,
+  'gi',
+);
+
+/** Whether a text says that somebody is asked for a secret, or names one. */
+const speaksOfSecret = (text: string) =>
+  [SECRET, SECRET_ELSEWHERE, CODE].some((one) => one.test(text));
 
 /** What the agent offered to choose from. */
 export const labelsOf = (asked: Record<string, unknown> | undefined) =>
@@ -148,25 +170,32 @@ export function withoutSecrets(
   words: string,
   asked?: Record<string, unknown>,
 ): Required<Kept> | undefined {
+  const [header = '', question = ''] = [asked?.header, asked?.question].map((one) =>
+    (asString(one) ?? '').normalize(),
+  );
   // The header is often the begin of the question: `API` and `Key for the payment service?`.
-  const question = [asked?.header, asked?.question]
-    .map((one) => asString(one) ?? '')
-    .join(' ')
-    .normalize();
+  const both = `${header} ${question}`;
   const labels = labelsOf(asked).join('\n');
-  const isAsked = [SECRET, SECRET_ELSEWHERE, CODE].some((one) => one.test(question));
+  const isAsked = speaksOfSecret(both);
   const isOffered = SECRET.test(labels);
   const isSaid = SECRET.test(words);
-  if (isFile(words)) return undefined;
+  // Beside a question that speaks of one the header says nothing more.
+  const inOrder = [question, `${question.replace(/[\s?]{1,9}$/, '')} ${header}`, both];
+  const asking = (inOrder.find(speaksOfSecret) ?? '').replace(OF_ANOTHER, '; ');
+  if (isFile(words) && !speaksOfSecret(asking.replace(FOR_ITS_PLACE, '; '))) return undefined;
 
-  const isFree = !(isAsked || isOffered || isSaid || PERHAPS.test(question));
-  const likely = likelySecrets(words, isFree ? namesBehind(`${question}\n${labels}`) : undefined);
-  const all = words.split(/\s+/);
-  if (isAsked || (!isFree && (likely.length > 0 || all.some(canBeValue)))) {
-    const isSure = isOffered || (isAsked && !ASKS_ABOUT.test(question));
-    const called = [...words.matchAll(CALLED_ONE)].map(([, word = '']) => word);
-    const isKnown = (word: string) => isSure || called.includes(word) || !NUMBERED.test(word);
-    return { text: NOT_KEPT, secrets: [...new Set([words, ...all, ...likely])].filter(isKnown) };
+  const isFree = !(isAsked || isOffered || isSaid || PERHAPS.test(both));
+  const likely = likelySecrets(words, isFree ? namesBehind(`${both}\n${labels}`) : undefined);
+  const each = words.split(/\s+/);
+  if (isAsked || (!isFree && (likely.length > 0 || each.some(canBeValue)))) {
+    const isSure = isOffered || speaksOfSecret(asking);
+    const isCalledOne = speaksOfSecret(words.replace(OF_ANOTHER, '; '));
+    const isKnown = (word: string) =>
+      isSure ||
+      !NUMBERED.test(word) ||
+      (isCalledOne && !ELSE_BEFORE.test(words.slice(0, words.indexOf(word))));
+    const parts = [words, ...each, ...each.map(bare), ...likely];
+    return { text: NOT_KEPT, secrets: [...new Set(parts)].filter(isKnown) };
   }
   if (!likely.length) return undefined;
   // The longest first: a shorter one can be a part of it.
