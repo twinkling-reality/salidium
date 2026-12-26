@@ -144,7 +144,7 @@ describe('a file that Git may have put back', () => {
     expect(sum).toBe('2 files, 1 possibly put back');
   });
 
-  it('is not one that was committed, unless the command goes behind that commit or names it', () => {
+  it('is not one that was committed, unless the command goes behind that commit', () => {
     const commit: Told = (b) =>
       b.command('g', 'git commit -am "Longer"', '[main 1a2b3c4] Longer\n', { exitCode: 0 });
     for (const command of [
@@ -158,7 +158,17 @@ describe('a file that Git may have put back', () => {
       'src/label.mjs': 'c2',
       'src/other.mjs': 'c2',
     });
-    expect(after(commit, 'git checkout -- src/label.mjs').back).toEqual({ 'src/label.mjs': 'c2' });
+    expect(after(commit, 'git checkout HEAD~1 -- src/label.mjs').back).toEqual({
+      'src/label.mjs': 'c2',
+    });
+    expect(after(commit, 'git checkout -- src/label.mjs').back).toEqual({});
+    // Its words do not say that this commit took the file that the later command names.
+    const other: Told = (b) =>
+      b.command('g', 'git add src/other.mjs && git commit -m "Longer"', '[main 1a2b3c4] Longer\n', {
+        exitCode: 0,
+      });
+    expect(after(other, 'git checkout -- src/label.mjs').back).toEqual({ 'src/label.mjs': 'c2' });
+    expect(after(other, 'git checkout -- src/other.mjs').back).toEqual({});
     const inOne = (command: string): Told => {
       return (b) => b.command('c1', command, '[main 1a2b3c4] Longer\n', { exitCode: 0 });
     };
@@ -180,6 +190,8 @@ describe('a file that Git may have put back', () => {
   it('is none after a commit of which only the end is not known', () => {
     const quiet = 'git commit -qam "Longer"; git status --short';
     expect(after(quiet, 'git checkout -- .').back).toEqual({});
+    // Nobody knows then that it took the file that the later command names.
+    expect(after(quiet, 'git checkout -- src/label.mjs').back).toEqual({ 'src/label.mjs': 'c2' });
   });
 
   it('stays committed when that commit was amended after the command', () => {
@@ -574,7 +586,7 @@ describe('a file that a command removed or moved', () => {
   });
 
   it('may have gone by a command that does not prove it', () => {
-    const says = [undefined, undefined, 'possibly deleted', MAY_GO];
+    const says = [undefined, undefined, 'possibly deleted, 1 change', MAY_GO];
     expect(wordsOf(MAYBE)).toEqual(['2 files, 1 possibly deleted', ...says]);
     expect(after(MAYBE).back).toEqual({ 'src/label.mjs': 'c1' });
     // Of a folder that was moved nobody knows whether it lies in the other one now.

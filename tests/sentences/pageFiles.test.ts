@@ -6,6 +6,8 @@ import {
   edit,
   make,
   remove,
+  removeWhen,
+  restore,
   run,
   type Session,
   type Step,
@@ -172,6 +174,23 @@ describe('the number of changed files and lines', () => {
     ]);
   });
 
+  it('is the least of a file that may be gone', () => {
+    const own = '1 file, possibly deleted at least +1 −1 lines in 1 change';
+    expect(counted(session(edit('pay'), removeWhen('there', 'pay')))).toEqual([own, own]);
+    expect(counted(session(edit('pay'), turn, removeWhen('not there', 'pay')))).toEqual([
+      ...[own, '1 file +1 −1 lines', 'possibly 1 file'],
+    ]);
+  });
+
+  it('has what was deleted once, also when it came back and was deleted again', () => {
+    const again = session(remove('pay'), stash('pay'), remove('pay'));
+    const own = '1 file, deleted at least −4 lines in 2 changes';
+    expect(counted({ ...again, lists: true })).toEqual([
+      own,
+      `${own.replace(' at', ', possibly more at')}`,
+    ]);
+  });
+
   it('has of a new file what it holds, however often it was made', () => {
     const again = [make('fresh'), remove('fresh'), make('fresh')];
     expect(counted(session(...again))).toEqual(['1 file, new +2 lines', '1 file, new +2 lines']);
@@ -202,6 +221,28 @@ describe('files of which no commit has the last change', () => {
     }
     const before = session(edit('pay'), edit('cart'), undo('cart'), commit('pay'));
     expect(said(before, 'leftOut')).toEqual([]);
+  });
+});
+
+describe('files that a command names after the last commit', () => {
+  it('may have changed after it', () => {
+    const [both, own] = [[edit('pay'), edit('cart'), commit()], 'changed after this commit.'];
+    expect(said(session(...both, sed('pay')), 'behind')).toEqual([`Possibly 1 file ${own}`]);
+    expect(said(session(...both, edit('cart'), sed('pay')), 'behind')).toEqual([
+      `1 file, possibly 1 more, ${own}`,
+    ]);
+    expect(said(session(...both, removeWhen('there', 'pay')), 'behind')).toEqual([
+      `Possibly 1 file ${own}`,
+    ]);
+    // It changed for sure.
+    expect(said(session(...both, edit('pay'), sed('pay')), 'behind')).toEqual([`1 file ${own}`]);
+    expect(said(session(edit('pay'), sed('pay'), commit()), 'behind')).toEqual([]);
+  });
+
+  it('are as in the commit when the command only drops later changes', () => {
+    const of = session(edit('pay'), commit(), turn, restore('pay'));
+    expect(said(of, 'behind')).toEqual([]);
+    expect(counted(of)).toEqual(['1 file +1 −1 lines', '1 file +1 −1 lines', '']);
   });
 });
 

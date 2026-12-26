@@ -298,7 +298,7 @@ function changedIn(state: RunState, request: Request, work: Work): FileSum {
     return [
       {
         ...{ made, gone, back, changes: timesChanged(mine, counted.changeCount) },
-        ...linesOf({ ...counted, made, gone }),
+        ...linesOf({ ...counted, made, gone, back }),
       },
     ];
   });

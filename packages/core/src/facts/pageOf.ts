@@ -305,9 +305,23 @@ function gitOf(from: Read, status: State): Facts['git'] {
   if (!last) return { commits: 0, ...more };
   const { at, callId } = last;
   const seq = state.activities[callId ?? '']?.seqCompleted ?? 0;
-  const later = files.filter(
-    ({ lastChangedAt, lastChangeSeq }) =>
-      lastChangedAt > at || (lastChangedAt === at && lastChangeSeq > seq),
+  const isLater = (time = '', order = 0) => time > at || (time === at && order > seq);
+  const later = files.filter(({ lastChangedAt, lastChangeSeq }) =>
+    isLater(lastChangedAt, lastChangeSeq),
+  );
+  // One that may have been put back is as in a commit then.
+  const isBack = ({ path }: FileState) => {
+    const back = work.fates.back.get(path);
+    return !!back && !back.mayGo;
+  };
+  const perhaps = files.filter(
+    (file) =>
+      !isLater(file.lastChangedAt, file.lastChangeSeq) &&
+      !isBack(file) &&
+      work.naming.get(pathIn(state, file.path))?.some((id) => {
+        const { endedAt, seqCompleted } = state.activities[id] ?? {};
+        return isLater(endedAt, seqCompleted);
+      }),
   );
   const left = leftOut(state, work, tellsOf(state, from.around), treesOf(state).root);
   return {
@@ -315,6 +329,7 @@ function gitOf(from: Read, status: State): Facts['git'] {
     last: {
       ...commitOf(state, last, work, page),
       changedAfter: later.length,
+      ...(perhaps.length ? { perhapsAfter: perhaps.length } : {}),
       ...(left ? { leftOut: left } : {}),
     },
     ...more,
@@ -605,7 +620,8 @@ function filesOf(from: Read, size: Size): Files {
   return {
     sum: sumOf(
       sure.map((file) => ({
-        ...{ ...file, ...linesOf(file), back: work.fates.back.get(file.path) },
+        ...{ ...file, ...linesOf({ ...file, back: work.fates.back.get(file.path) }) },
+        back: work.fates.back.get(file.path),
         changes: timesChanged(work.changes.get(pathIn(state, file.path)), file.changeCount),
       })),
       perhaps.length + shared.length,

@@ -3,8 +3,8 @@ import type { RunState } from '../state/runState.ts';
 import { isWithinFolder } from '../verification/folders.ts';
 import { folderOf, has, isPath, LONGEST, namesIn, reachOf, STAGED } from './gitWords.ts';
 
-// Which new files Git knows. A step like `git stash` takes a new file away once it was staged, and
-// leaves it where it is before.
+// Which new files Git knows, and what a commit takes. A step like `git stash` takes a new file away
+// once it was staged, and leaves it where it is before.
 
 /** A command as far as it is recorded, and what it printed. */
 export type TellsOf = (callId: string) => { command: string; output: string } | undefined;
@@ -105,4 +105,63 @@ export function stagingIn(state: RunState, told: TellsOf, root: string): Staging
     });
   });
   return steps.sort(inOrder);
+}
+
+/** What a call did to a file. */
+export interface Change extends Spot {
+  /** Only its words name the file, so it may have left it as it was. */
+  isGuess: boolean;
+  /** It removed the file. */
+  takes: boolean;
+}
+
+/** What the words of the commands say of a file: which commits have it, and what none of them has. */
+export interface Way<One extends Change> {
+  /** The commits that took it, by their number. */
+  taken: number[];
+  /** The changes that no commit took, each with the number of the first one that could. */
+  open: Array<One & { next: number }>;
+  /** Git knows the file after the last commit. */
+  isTracked: boolean;
+  /** It changed for sure after the last commit. */
+  isLater: boolean;
+}
+
+const isStaging = (one: Change | Staging): one is Staging => 'isMeant' in one;
+
+/** Follows a file from step to step. `isNew`: Git does not know it before them. */
+export function followed<One extends Change>(
+  path: string,
+  isNew: boolean,
+  changes: readonly One[],
+  steps: readonly Staging[],
+): Way<One> {
+  let [isTracked, isLater, n] = [!isNew, false, 0];
+  let [staged, unstaged]: [Way<One>['open'], Way<One>['open']] = [[], []];
+  const taken: number[] = [];
+  const own = steps.filter((one) => one.takes || one.isMeant(path));
+  for (const step of [...changes, ...own].sort(inOrder)) {
+    if (!isStaging(step)) {
+      unstaged.push({ ...step, next: n });
+      isLater ||= !step.isGuess;
+    } else if (!step.takes) {
+      const all = [...staged, ...unstaged];
+      [staged, unstaged] = step.isKnown ? [all, []] : [[], all];
+    } else {
+      // One that names files takes those as they are, and leaves what else is staged.
+      const isWhole = step.takes === 'named' ? step.isMeant(path) : step.takes === 'all';
+      const its = step.takes === 'named' && !isWhole ? [] : staged;
+      const more = isWhole && (isTracked || its.length > 0) ? unstaged : [];
+      const last = [...its, ...more].at(-1);
+      if (last) {
+        taken.push(n);
+        isTracked = !last.takes;
+        if (its.length) staged = [];
+        if (more.length) unstaged = [];
+      }
+      isLater = false;
+      n += 1;
+    }
+  }
+  return { taken, open: [...staged, ...unstaged], isTracked, isLater };
 }

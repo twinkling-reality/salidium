@@ -148,6 +148,10 @@ export function addUp(
 ): Counted {
   const again = made ? list.findLastIndex(({ change }) => change.change === 'add') : 0;
   const lasting = list.slice(Math.max(0, again)).map(({ change }) => change);
+  // Something without a record brought it back, with lines that no change here has.
+  const cameBack = lasting.some(
+    ({ change }, n) => lasting[n - 1]?.change === 'delete' && change !== 'add',
+  );
   const calls = new Set(list.map(({ callId }) => callId));
   const unlisted = made ? 0 : takers.filter((callId) => !calls.has(callId)).length;
   const sum = (of: 'linesAdded' | 'linesRemoved') =>
@@ -156,7 +160,7 @@ export function addUp(
     changeCount: list.length + unlisted,
     linesAdded: sum('linesAdded'),
     linesRemoved: sum('linesRemoved'),
-    ...(lasting.some((change) => change.linesUnknown) ? { linesUnknown: true } : {}),
+    ...(cameBack || lasting.some((change) => change.linesUnknown) ? { linesUnknown: true } : {}),
     ...(unlisted || lasting.some((change) => change.linesRemovedUnknown)
       ? { linesRemovedUnknown: true }
       : {}),

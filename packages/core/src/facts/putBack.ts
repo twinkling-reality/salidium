@@ -2,7 +2,7 @@ import { commandWrites } from '../shell/commandWrites.ts';
 import type { FileState, RunState, UnreadChange } from '../state/runState.ts';
 import { isWithinFolder, resolveFolder } from '../verification/folders.ts';
 import { folderOf, has, isPath, LONGEST, namesIn, reachOf, STAGED } from './gitWords.ts';
-import { isBefore, type Staging, stagingIn, type TellsOf } from './staged.ts';
+import { followed, isBefore, type Staging, stagingIn, type TellsOf } from './staged.ts';
 import { isApart, treesOf } from './trees.ts';
 
 // Which files a later command of Git may have put back as they were. Its words say which files it is
@@ -127,6 +127,31 @@ function stepsAt(command: string, all: readonly number[], from: string): GitStep
   return found.reverse();
 }
 
+const LAST = /^(?:HEAD|@)$/;
+
+/** The steps of Git at these places of a call that is recorded with its command. */
+function stepsOf(
+  state: RunState,
+  callId: string,
+  places: Iterable<number>,
+  told: TellsOf,
+): GitStep[] {
+  const [call, text] = [state.activities[callId], told(callId)];
+  if (call?.input.kind !== 'command' || !text) return [];
+  const inOrder = [...places].sort((a, b) => a - b);
+  return stepsAt(text.command, inOrder, call.input.cwd ?? state.cwd);
+}
+
+/** Whether this step only drops what the last commit does not have, so that it writes nothing new. */
+export const onlyDrops = (
+  state: RunState,
+  { callId, place }: Pick<UnreadChange, 'callId' | 'place'>,
+  told: TellsOf,
+): boolean =>
+  stepsOf(state, callId, [place], told).some(
+    (step) => step.place === place && step.does === 'back' && (!step.from || LAST.test(step.from)),
+  );
+
 /** What Git prints when it left all files as they were. */
 const NOTHING = /^(?:No local changes to save|Updated 0 paths |error: pathspec )/m;
 
@@ -148,8 +173,6 @@ function commitsOf(state: RunState, other: string | undefined): Array<{ seq: num
     return call ? [{ seq: call.seqCompleted ?? 0, at: call.endedAt ?? '' }] : [];
   });
 }
-
-const LAST = /^(?:HEAD|@)$/;
 
 /** Whether a step takes a file from the last commit, after the step `by` took it from another. */
 const isFromLast = ({ does, names, from, fresh }: Does, by: Does): boolean =>
@@ -187,16 +210,9 @@ export function putBack(
     if (changeCount > 1 && lastChangePlace !== undefined) add(lastCallId, lastChangePlace);
   const { root, isOther } = treesOf(state);
   const steps = [...places].flatMap(([callId, at]) => {
-    const [call, text] = [state.activities[callId], told(callId)];
-    if (call?.input.kind !== 'command' || !text) return [];
-    const { command, output } = text;
-    const from = call.input.cwd ?? state.cwd;
-    const all = stepsAt(
-      command,
-      [...at].sort((a, b) => a - b),
-      from,
-    );
-    if (all.length === 1 && NOTHING.test(output)) return [];
+    const all = stepsOf(state, callId, at, told);
+    const call = state.activities[callId];
+    if (!call || (all.length === 1 && NOTHING.test(told(callId)?.output ?? ''))) return [];
     const seq = call.seqCompleted ?? call.seqCalled;
     return all
       .filter(({ does, isLast }) => does === 'brings' || !isLast || call.status !== 'failed')
@@ -209,6 +225,7 @@ export function putBack(
   steps.sort((a, b) => a.seq - b.seq || a.place - b.place);
 
   const commits = steps.length ? commitsOf(state, isOther ? root : undefined) : [];
+  const inCommits = new Set((state.git.made ?? state.git.commits).map(({ callId }) => callId));
   const back = new Map<string, PutBack>();
   let staging: Staging[] | undefined;
   for (const file of files) {
@@ -220,9 +237,10 @@ export function putBack(
     let passed = 0;
     /** Whether Git knew this new file. What only drops later changes leaves it as it was staged. */
     const isKnown = (step: (typeof steps)[number]) => {
-      staging ??= stagingIn(state, told, root).filter((one) => !one.takes);
+      staging ??= stagingIn(state, told, root);
       its ??= staging.filter(
         (one) =>
+          !one.takes &&
           one.at >= file.firstChangedAt &&
           (changeCount > 1 || isBefore(last, one)) &&
           one.isMeant(where),
@@ -231,6 +249,15 @@ export function putBack(
       while (its[passed] && isBefore(its[passed] as Staging, step)) passed += 1;
       const newest = its[passed - 1];
       return newest?.isKnown === true && (step.fresh === 'staged' || isBefore(newest, last));
+    };
+    /** Whether a commit that was made took it after its last change, by the words of the commands. */
+    const isHeld = (step: (typeof steps)[number]) => {
+      staging ??= stagingIn(state, told, root);
+      const before = staging.filter(
+        (one) => isBefore(one, step) && (!one.takes || inCommits.has(one.callId)),
+      );
+      const change = { ...last, isGuess: false, takes: file.gone === true };
+      return followed(where, made === true, [change], before).open.length === 0;
     };
     let by: (typeof steps)[number] | undefined;
     for (const step of steps) {
@@ -258,7 +285,9 @@ export function putBack(
         const isSafe = isCommitted
           ? !from || LAST.test(from)
           : made && !takesNew && !isNamed && !isKnown(step);
-        if (!(fresh === 'only' && !made) && (isNamed || !isSafe)) by = step;
+        // A commit of which the words do not say that can have left out what the step names.
+        const isLeft = isNamed && !(isSafe && isCommitted && isHeld(step));
+        if (!(fresh === 'only' && !made) && (isLeft || !isSafe)) by = step;
       }
     }
     if (!by) continue;

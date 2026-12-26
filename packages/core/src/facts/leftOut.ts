@@ -1,7 +1,7 @@
 import type { FileState, RunState } from '../state/runState.ts';
 import { resolveFolder } from '../verification/folders.ts';
 import { putBack } from './putBack.ts';
-import { inOrder, type Spot, type Staging, stagingIn, type TellsOf } from './staged.ts';
+import { type Change, followed, stagingIn, type TellsOf, type Way } from './staged.ts';
 import type { Work } from './today.ts';
 import { isApart, pathIn } from './trees.ts';
 
@@ -15,72 +15,16 @@ import { isApart, pathIn } from './trees.ts';
 const SIZE =
   /(?:^|\s)\[[^\]]+ [0-9a-f]{7,40}\] [\s\S]*?\b(\d+) files? changed, \d+ (?:insertion|deletion)/g;
 
-/** What a call did to a file. */
-interface Change extends Spot {
-  /** Only its words name the file, so it may have left it as it was. */
-  isGuess: boolean;
-  /** It removed the file. */
-  takes: boolean;
-  /** The file has so many lines more after it. Undefined: nobody knows. */
+/** A change of a file, with so many lines more than before. Undefined: nobody knows. */
+interface Counted extends Change {
   more: number | undefined;
-}
-
-/** What the words of the commands say of a file: which commits have it, and what none of them has. */
-interface Way {
-  /** The commits that took it, by their number. */
-  taken: number[];
-  /** The changes that no commit took, each with the number of the first one that could. */
-  open: Array<Change & { next: number }>;
-  /** Git knows the file after the last commit. */
-  isTracked: boolean;
-  /** It changed for sure after the last commit. */
-  isLater: boolean;
-}
-
-const isStep = (one: Change | Staging): one is Staging => 'isMeant' in one;
-
-/** Follows a file from step to step. */
-function followed(
-  path: string,
-  isNew: boolean,
-  changes: readonly Change[],
-  steps: readonly Staging[],
-): Way {
-  let [isTracked, isLater, n] = [!isNew, false, 0];
-  let [staged, unstaged]: [Way['open'], Way['open']] = [[], []];
-  const taken: number[] = [];
-  const own = steps.filter((one) => one.takes || one.isMeant(path));
-  for (const step of [...changes, ...own].sort(inOrder)) {
-    if (!isStep(step)) {
-      unstaged.push({ ...step, next: n });
-      isLater ||= !step.isGuess;
-    } else if (!step.takes) {
-      const all = [...staged, ...unstaged];
-      [staged, unstaged] = step.isKnown ? [all, []] : [[], all];
-    } else {
-      // One that names files takes those as they are, and leaves what else is staged.
-      const isWhole = step.takes === 'named' ? step.isMeant(path) : step.takes === 'all';
-      const its = step.takes === 'named' && !isWhole ? [] : staged;
-      const more = isWhole && (isTracked || its.length > 0) ? unstaged : [];
-      const last = [...its, ...more].at(-1);
-      if (last) {
-        taken.push(n);
-        isTracked = !last.takes;
-        if (its.length) staged = [];
-        if (more.length) unstaged = [];
-      }
-      isLater = false;
-      n += 1;
-    }
-  }
-  return { taken, open: [...staged, ...unstaged], isTracked, isLater };
 }
 
 /**
  * Whether these changes made another file of it. A file that is as it was before has as many lines as
  * before, so only the sum of all changes proves that it is not.
  */
-function differs({ open, isTracked }: Way, isGone: boolean): boolean {
+function differs({ open, isTracked }: Way<Counted>, isGone: boolean): boolean {
   if (isGone) return isTracked;
   if (!isTracked) return open.some(({ isGuess }) => !isGuess);
   if (open.some(({ isGuess }) => isGuess)) return false;
@@ -118,7 +62,7 @@ export function leftOut(
     return all.map((_, i) => (printed.length === all.length ? Number(printed[i]?.[1]) : undefined));
   });
 
-  const changesOf = (file: FileState): Change[] => {
+  const changesOf = (file: FileState): Counted[] => {
     const name = pathIn(state, file.path);
     const list = changes.get(name) ?? [];
     const takers = new Set(fates.takers(file));

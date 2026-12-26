@@ -47,7 +47,7 @@ import {
 import { type Fates, fatesOf } from './fates.ts';
 import { PRINTED } from './outputs.ts';
 import { lostSight, type Paused } from './pauses.ts';
-import { type PutBack, putBack } from './putBack.ts';
+import { onlyDrops, type PutBack, putBack } from './putBack.ts';
 import { endsOf, lessOf, most } from './size.ts';
 import type { TellsOf } from './staged.ts';
 import { theirsOf } from './theirs.ts';
@@ -1063,10 +1063,17 @@ export function workOf(state: RunState, told: Told & Paused): Work {
       const last = { lastCallId: callId, lastChangedAt: endedAt, lastChangeSeq: seqCompleted ?? 0 };
       sharedAgain.set(file.path, { ...rest, ...last });
     }
+  /** Git found the file as a commit has it, so a step that puts it back left it as it was. */
+  const isHeld = (one: (typeof unread)[number], path: string) => {
+    const file = mine.get(pathIn(state, path));
+    return file && !fates.back.has(file.path) && onlyDrops(state, one, tellsOf(state, told));
+  };
   // Where the program lists what its commands change, one that names a file and does not list it is no
   // doubt.
-  for (const { path, callId } of state.listsChanges ? [] : unread)
-    if (path !== undefined && isNamed(callId, path)) names(callId, path);
+  for (const one of state.listsChanges ? [] : unread) {
+    const { path, callId } = one;
+    if (path !== undefined && isNamed(callId, path) && !isHeld(one, path)) names(callId, path);
+  }
   const mayWrite: Work['unread'] = [...unread, ...unseen];
   return {
     sure: sure.map(counted),
@@ -1097,9 +1104,12 @@ export function workOf(state: RunState, told: Told & Paused): Work {
   };
 }
 
-const isFloor = (file: Counted) => Boolean(file.linesUnknown || file.linesRemovedUnknown);
+type Fated = Counted & { made?: boolean; gone?: boolean; back?: PutBack | undefined };
+/** With a file that may be gone all its lines may be. */
+const isFloor = (file: Fated) =>
+  Boolean(file.linesUnknown || file.linesRemovedUnknown || file.back?.mayGo);
 /** Of a file that is new here the lines count as it stands now, of others those of each change. */
-export const linesOf = (file: Counted & { made?: boolean; gone?: boolean }) => ({
+export const linesOf = (file: Fated) => ({
   ...(file.made && !file.gone && !isFloor(file)
     ? { added: Math.max(0, file.linesAdded - file.linesRemoved), removed: 0 }
     : { added: file.linesAdded, removed: file.linesRemoved }),
@@ -1197,7 +1207,7 @@ export function changedFile(
     ...(back?.lost ? { lost: true } : {}),
     ...(back?.mayGo ? { mayGo: true } : {}),
     ...(from ? { from } : {}),
-    ...linesOf(file),
+    ...linesOf({ ...file, back }),
     changes: timesChanged(changes, file.changeCount),
     ...late,
     ...(file.userModifiedBefore ? { yours: true } : {}),

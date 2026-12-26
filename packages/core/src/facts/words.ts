@@ -1131,12 +1131,14 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     },
     /** One commit, at an earlier request. */
     commit: (one: PageCommit, shown?: Shown) => s(oneCommit(one, shown)),
-    behind: ({ git: { last, commits } }: Facts) =>
-      last?.changedAfter
-        ? s(
-            `${many(last.changedAfter, 'file')} changed after ${commits > 1 ? 'the last' : 'this'} commit.`,
-          )
-        : undefined,
+    behind({ git: { last, commits } }: Facts) {
+      const { changedAfter = 0, perhapsAfter = 0 } = last ?? {};
+      if (!changedAfter && !perhapsAfter) return undefined;
+      const which = changedAfter
+        ? `${many(changedAfter, 'file')}${perhapsAfter ? `, possibly ${num(perhapsAfter)} more,` : ''}`
+        : `Possibly ${many(perhapsAfter, 'file')}`;
+      return s(`${which} changed after ${commits > 1 ? 'the last' : 'this'} commit.`);
+    },
     /** Beside `behind`, which counts what came after it. */
     leftOut({ git: { last } }: Facts) {
       if (!last?.leftOut) return undefined;

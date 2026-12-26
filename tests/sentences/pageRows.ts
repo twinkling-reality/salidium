@@ -1468,13 +1468,13 @@ export const ROWS: Rows = {
   ],
   behind: [
     [
-      '@N file[s] changed after <this|the last> commit.',
-      (seen, [n, which]) => [
+      '<@N file[s][, possibly @N more,]|Possibly @N file[s]> changed after <this|the last> commit.',
+      (seen, [, n, more, only, which]) => [
         wrongUnless(
           (which === 'this') === !/\S+ commits, the/.test(seen.say.commits(seen.page) ?? ''),
           'names one of several commits as if it were the only one, or the other way round',
         ),
-        ...changedSince(seen, number(n)),
+        ...changedSince(seen, number(n), number(more ?? only)),
       ],
     ],
   ],
@@ -1490,8 +1490,9 @@ export const ROWS: Rows = {
           !!least || number(n) >= leftOutOf(seen).length,
           'does not say that the commit leaves out a change',
         ),
+        // One that a command only names after the commit can be one of these.
         wrongUnless(
-          !!other === !!seen.say.behind(seen.page.facts),
+          !!other === /^\d/.test(seen.say.behind(seen.page.facts) ?? ''),
           'says other files, and no others stand there, or the other way round',
         ),
       ],

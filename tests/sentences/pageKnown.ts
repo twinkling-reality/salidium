@@ -246,10 +246,6 @@ export const KNOWN = {
     'names a commit beside a branch that does not have it': session(
       ...[goTo('before'), edit('pay'), commit(), goTo('main')],
     ),
-    // The command names a file that is in the list already, so nobody is told that it may have changed.
-    'does not say that a file changed after the commit': session(
-      ...[edit('pay'), commit(), sed('pay')],
-    ),
     // It stands on the page as started, and neither in the row of the list nor at its step.
     'says nothing of a check that has no end': session(run('test'), run('types', 'open')),
     'shows a step as done that did not simply end': inCodex(run('test', 'open')),
@@ -265,25 +261,14 @@ export const KNOWN = {
       run('test', 'hung'),
     ),
     'does not say that the numbers may not be the last ones': inCodex(run('test', 'hung')),
-    // Git brought the file back in between, and no record tells of that.
-    'counts a line again each time that it changed': listed(
-      remove('pay'),
-      stash('pay'),
-      remove('pay'),
-    ),
-    // A commit has it already, so Git found nothing to put back.
-    'says that a file may have been put back, and nothing did that': session(
-      edit('pay'),
-      commit(),
-      restore('pay'),
-    ),
-    'counts more files that may have been put back or removed than were': session(
-      edit('pay'),
-      commit(),
-      restore('pay'),
-    ),
     // The commit has it as deleted, so for Git it was a new one.
     'says that a file may have been put back, and it is gone': session(
+      remove('pay'),
+      commit(),
+      edit('pay'),
+      stash('new'),
+    ),
+    'counts more files that may have been put back or removed than were': session(
       remove('pay'),
       commit(),
       edit('pay'),

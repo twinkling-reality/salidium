@@ -687,6 +687,16 @@ export const namesTheirs = (truth: PageTruth, isIn: IsIn): boolean =>
     return !!truth.recorded.get(FILES[part.during])?.includes(step);
   });
 
+/** The files that a command names, or that another session changed while one ran. */
+const inCommandsOf = (truth: PageTruth, isIn: (one: PageTruth['line'][number]) => boolean) =>
+  PATHS.filter((path) =>
+    truth.line.some((one) => {
+      const { step, part } = one;
+      const isOthers = part.do === 'check' && !!part.whose && FILES[part.during ?? 'pay'] === path;
+      return isIn(one) && (isOthers || namesFile(truth.steps[step]?.done.command ?? '', path));
+    }),
+  );
+
 /** The steps that a sum is about: those of one request, or all. */
 function rangeOf({ truth, page }: Seen, sum: FileSum) {
   const turn = page.turns.findIndex((one) => one.did.files === sum);
@@ -704,15 +714,7 @@ function rangeOf({ truth, page }: Seen, sum: FileSum) {
   );
   const hasTheirs = namesTheirs(truth, isIn);
   const [was, is] = [(from ?? truth.begin).files, (to ?? truth.end).files];
-  /** Those that a command names, or that another session changed while one ran. */
-  const inCommands = PATHS.filter((path) =>
-    truth.line.some(
-      ({ step, part }) =>
-        isIn({ step }) &&
-        (namesFile(truth.steps[step]?.done.command ?? '', path) ||
-          (part.do === 'check' && !!part.whose && FILES[part.during ?? 'pay'] === path)),
-    ),
-  );
+  const inCommands = inCommandsOf(truth, isIn);
   /** Those that a step made, or deleted. */
   const [made, gone] = [true, false].map((isMade) =>
     written.filter((path) =>
@@ -1060,7 +1062,7 @@ export function lastCommit(seen: Seen, n: number, named: NamedCommit): Verdict[]
 }
 
 /** Whether what this session changed after its last commit is counted. `n`: so many files are. */
-export function changedSince({ truth, page, say }: Seen, n: number): Verdict[] {
+export function changedSince({ truth, page, say }: Seen, n: number, perhaps = 0): Verdict[] {
   const last = truth.commits.at(-1);
   // About a commit that is none, the row `commits` speaks.
   if (!last || last.at !== page.facts.git.last?.at) return [];
@@ -1073,6 +1075,8 @@ export function changedSince({ truth, page, say }: Seen, n: number): Verdict[] {
       (one) => one?.files.get(path) !== truth.end.files.get(path),
     ),
   ).length;
+  // Also those that such a command left as they were.
+  const named = inCommandsOf(truth, (one) => truth.line.indexOf(one) > last.place);
   return [
     wrongUnless(
       n <= later.length,
@@ -1081,9 +1085,10 @@ export function changedSince({ truth, page, say }: Seen, n: number): Verdict[] {
         : 'counts more files than were changed',
     ),
     wrongUnless(n <= left || n > later.length, 'counts a file that is as in the commit'),
+    wrongUnless(perhaps <= named.length, 'counts more files than commands name after the commit'),
     falseGoodUnless(
-      n >= left || mayBeMore({ page, say }),
-      n
+      n + perhaps >= left || mayBeMore({ page, say }),
+      n || perhaps
         ? 'counts fewer files than were changed'
         : 'does not say that a file changed after the commit',
     ),
