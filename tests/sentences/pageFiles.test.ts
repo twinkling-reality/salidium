@@ -125,6 +125,26 @@ describe('the number of changed files and lines', () => {
     }
   });
 
+  it('may be higher at a request whose commands do not say what they changed', () => {
+    for (const hit of ['cart', undefined] as const) {
+      const of = session(edit('pay'), script(hit), turn, edit('rate'));
+      expect(counted(of)).toEqual([
+        ...['2 files +2 −2 lines', '1 file, possibly more +1 −1 lines', '1 file +1 −1 lines'],
+      ]);
+      expect(said(of, 'maybe')).toEqual(['1 command may have modified more files.']);
+    }
+    // Alone it is said of the session, and the request has no number that could be wrong.
+    expect(counted(session(script('cart'), turn, edit('pay')))).toEqual([
+      ...['1 file +1 −1 lines', '', '1 file +1 −1 lines'],
+    ]);
+    // Of a file that a command names nobody can say either that there is no other one.
+    expect(counted(session(edit('pay'), sed('cart'), script('rate'), turn))[1]).toBe(
+      '1 file, possibly more +1 −1 lines',
+    );
+    // The program lists what its commands change, so there are no others.
+    expect(counted(listed(edit('pay'), script('cart'), turn))[1]).toBe('2 files +2 −2 lines');
+  });
+
   it('is at least that of the record when the words of a command name the file too', () => {
     const [once, twice] = ['+1 −1 lines in 1 change', '+2 −2 lines in 2 changes'];
     for (const steps of [

@@ -252,7 +252,7 @@ function brokenOff(
 
 /** What one request changed. In files that others changed too, the lines of its own steps count. */
 function changedIn(state: RunState, request: Request, work: Work): FileSum {
-  const { sure, passing, named, shared, naming, changes, fates } = work;
+  const { sure, passing, named, shared, naming, changes, fates, unreadIn } = work;
   const own = idsOf(request);
   const allOf = (file: FileState) => changes.get(pathIn(state, file.path)) ?? [];
   const isOwn = (callId: string) => {
@@ -302,7 +302,8 @@ function changedIn(state: RunState, request: Request, work: Work): FileSum {
       },
     ];
   });
-  return sumOf(lines, guesses.length);
+  const isMore = [...own].some((id) => unreadIn.has(id));
+  return { ...sumOf(lines, guesses.length), ...(isMore ? { more: true } : {}) };
 }
 
 /** The branch that the record names last. */

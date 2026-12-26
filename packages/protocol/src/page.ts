@@ -300,6 +300,8 @@ export interface FileSum {
   lost?: number;
   mayGo?: number;
   perhaps: number;
+  /** Of a request: a command of it may have changed files that nobody can name. */
+  more?: true;
   added: number;
   removed: number;
   /** The lines of some changes are not recorded, so more were changed. */

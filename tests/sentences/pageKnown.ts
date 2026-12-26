@@ -313,11 +313,6 @@ export const KNOWN = {
       undo('pay'),
       pop,
     ),
-    'does not say that a command may have changed more files': session(
-      edit('pay'),
-      script('cart'),
-      turn,
-    ),
     // The later one stands below as started.
     'calls a run the last one, and a later one has no result': session(
       run('build'),

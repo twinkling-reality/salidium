@@ -51,7 +51,7 @@ import { type PutBack, putBack } from './putBack.ts';
 import { endsOf, lessOf, most } from './size.ts';
 import type { TellsOf } from './staged.ts';
 import { theirsOf } from './theirs.ts';
-import { isCut, isWhole, keptOf, lastPrinted, readable, type Told } from './told.ts';
+import { isCut, isWhole, keptOf, lastPrinted, NO_TURN, readable, type Told } from './told.ts';
 import { pathIn, type Trees, treesOf } from './trees.ts';
 import {
   complained,
@@ -861,6 +861,8 @@ export interface Work extends History {
   unread: Array<
     Pick<UnreadChange, 'what' | 'callId' | 'path' | 'place' | 'at' | 'seq'> & { tool?: true }
   >;
+  /** The requests in which one of them ran that names no file. */
+  unreadIn: Set<string>;
   /** Of these commands no word names a file that they may have changed, moved or brought back. */
   silent: Array<Work['unread'][number] & { path: string }>;
   /** By the path of a file: the commands that name or list it, and of which nobody knows more. */
@@ -1065,6 +1067,7 @@ export function workOf(state: RunState, told: Told & Paused): Work {
   // doubt.
   for (const { path, callId } of state.listsChanges ? [] : unread)
     if (path !== undefined && isNamed(callId, path)) names(callId, path);
+  const mayWrite: Work['unread'] = [...unread, ...unseen];
   return {
     sure: sure.map(counted),
     passing: passing.filter(({ path }) => !isBack.has(path)).map(counted),
@@ -1079,7 +1082,12 @@ export function workOf(state: RunState, told: Told & Paused): Work {
       trees,
     ),
     folder: trees.isOther ? root : undefined,
-    unread: [...unread, ...unseen],
+    unread: mayWrite,
+    unreadIn: new Set(
+      mayWrite.flatMap(({ path, callId }) =>
+        path ? [] : [state.activities[callId]?.turnId ?? NO_TURN],
+      ),
+    ),
     silent: [...unread, ...perhaps.map(itsLast)].flatMap(({ path, ...one }) =>
       path && !isNamed(one.callId, path) ? [{ ...one, path }] : [],
     ),

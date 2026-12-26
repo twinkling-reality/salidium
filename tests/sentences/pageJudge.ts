@@ -765,13 +765,14 @@ interface Counted {
   lost: number;
   mayGo: number;
   more: number;
+  isMore: boolean;
 }
 /** Something beside the number of all files says that there may be more. */
 const mayBeMore = ({ page: { files }, say }: Pick<Seen, 'page' | 'say'>) =>
   !!say.maybe(files) || /possibly \S+ (?:more|files?)$/.test(say.files(files.sum) ?? '');
 /** How many files changed. */
 export function countOf(seen: Seen, counted: Counted, sum: FileSum): Verdict[] {
-  const { n, made, gone, back: putBack, lost, mayGo, more } = counted;
+  const { n, made, gone, back: putBack, lost, mayGo, more, isMore } = counted;
   const range = rangeOf(seen, sum);
   const { isAll, written, named, hasTheirs, isAsBefore, is } = range;
   const back = range.gone.filter((path) => is.has(path));
@@ -780,7 +781,7 @@ export function countOf(seen: Seen, counted: Counted, sum: FileSum): Verdict[] {
   const again = doubted.filter(({ isNew, since }) => !isNew && since.length > 0);
   const canBeBack = taken.length - removed + again.length;
   const canBeLost = removed + doubted.filter(({ isNew }) => isNew).length;
-  const isHinted = more > 0 || (sum === seen.page.files.sum && mayBeMore(seen));
+  const isHinted = more > 0 || isMore || (sum === seen.page.files.sum && mayBeMore(seen));
   const [left, leftNamed] = [written, named].map(
     (paths) => paths.filter((path) => !isAsBefore(path)).length,
   ) as [number, number];
@@ -822,6 +823,10 @@ export function countOf(seen: Seen, counted: Counted, sum: FileSum): Verdict[] {
       'does not say that a file was deleted',
     ),
     wrongUnless(more <= range.inCommands.length, 'counts more files than the commands name'),
+    needlessUnless(
+      !isMore || writersIn(seen).some(range.isIn),
+      'says that there may be more files, and no command ran that can write any',
+    ),
   ];
 }
 

@@ -1048,7 +1048,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     line: (which: 'before' | 'now') => s(which),
     /** Over quoted lines: where the first of them stands in the file. */
     atLine: ({ newStart }: Hunk) => s(`line ${newStart}`),
-    files({ files, made, gone, back = 0, lost = 0, mayGo = 0, perhaps }: FileSum) {
+    files({ files, made, gone, back = 0, lost = 0, mayGo = 0, perhaps, more }: FileSum) {
       if (!files) return perhaps ? s(`possibly ${many(perhaps, 'file')}`) : undefined;
       const of = (n: number, word: string) => n && (files === 1 ? word : `${num(n)} ${word}`);
       return s(
@@ -1059,7 +1059,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
           of(back - lost, 'possibly put back'),
           of(lost, 'possibly removed'),
           of(mayGo, 'possibly deleted'),
-          perhaps && `possibly ${num(perhaps)} more`,
+          more ? 'possibly more' : perhaps && `possibly ${num(perhaps)} more`,
         ]
           .filter(Boolean)
           .join(', '),

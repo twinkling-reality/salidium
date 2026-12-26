@@ -209,6 +209,8 @@ function example({
   const perhaps = files?.perhaps ?? [];
   const list = files?.list ?? [];
   const sum = files?.sum ?? sumOf(list, perhaps.length);
+  // The commands that may have written more belong to the newest request.
+  const newest = { ...sum, ...(files?.wrote?.length ? { more: true as const } : {}) };
   const all = asked.map((one, index): { turn: PageTurn; way: WayEntry[] } => {
     const { way = [], did, asked: words, ...turn } = one;
     const text = typeof words === 'string' ? { text: words } : words;
@@ -225,7 +227,7 @@ function example({
           steps: stepsOf(way).length,
           runs: [],
           more: 0,
-          files: index === asked.length - 1 ? sum : sumOf([]),
+          files: index === asked.length - 1 ? newest : sumOf([]),
           commits: [],
           ...did,
         },

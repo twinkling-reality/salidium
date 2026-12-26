@@ -666,7 +666,7 @@ describe('a file that a command removed or moved', () => {
     const both = after(turn, REMOVE, 'npm run codegen').page;
     expect(both.turns.map(({ did }) => say.files(did.files))).toEqual([
       '2 files',
-      '1 file, deleted, possibly put back',
+      '1 file, deleted, possibly put back, possibly more',
     ]);
     // Though a later request changed the file again. The record of the command lists what it removed.
     const listed: Told = (b) => {
@@ -683,14 +683,17 @@ describe('a file that a command removed or moved', () => {
     const again = after(turn, listed, 'git checkout main', turn, edited).page;
     expect(again.turns.map(({ did }) => say.files(did.files))).toEqual([
       '2 files',
-      '1 file, deleted, possibly put back',
+      '1 file, deleted, possibly put back, possibly more',
       '1 file',
     ]);
   });
 
-  /** What each request says of its files. */
+  /** What each request says of the files that it names. */
   const inTurns = (...told: Array<string | Told>) =>
-    after(...told).page.turns.map(({ did }) => say.files(did.files));
+    after(...told).page.turns.map(({ did }) => {
+      const { more: _, ...files } = did.files;
+      return say.files(files);
+    });
   const NEW = '/repo/app/src/old/new.mjs';
   const write =
     (id: string, path = NEW): Told =>
@@ -769,6 +772,19 @@ describe('a file that a command removed or moved', () => {
     // Git leaves a new file that it does not know.
     const left = [write('n1'), turn, 'git rm -rq src/old', turn, write('n2')];
     expect(inTurns(turn, ...left)[2]).toBeUndefined();
+  });
+
+  it('may not be all in a request with a command that names no file', () => {
+    const mayBeMore = (command: string) => {
+      const { page } = after(turn, edited, command, turn, 'ls');
+      const [before, its, later] = page.turns.map(({ did }) => did.files);
+      expect([before?.more, later?.more]).toEqual([undefined, undefined]);
+      return / possibly more$/.test((its && say.files(its)) ?? '');
+    };
+    for (const command of ['npm run codegen', 'rm -rf src/old', 'mv src/ lib/', 'git stash'])
+      expect(mayBeMore(command), command).toBe(true);
+    for (const command of [REMOVE, 'cat src/label.mjs', 'git status', 'git diff > /dev/null'])
+      expect(mayBeMore(command), command).toBe(false);
   });
 
   it('has the doubt in each request whose steps leave one', () => {

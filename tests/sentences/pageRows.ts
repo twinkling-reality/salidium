@@ -1246,14 +1246,16 @@ export const ROWS: Rows = {
   atLine: 'gives the place of quoted lines out of the record',
   files: [
     [
-      '{@N file[s][, <[@N ]new>][, <[@N ]deleted>][, <[@N ]possibly put back>][, <[@N ]possibly removed>][, <[@N ]possibly deleted>][, possibly @N more]|possibly @N file[s]}',
+      '{@N file[s][, <[@N ]new>][, <[@N ]deleted>][, <[@N ]possibly put back>][, <[@N ]possibly removed>][, <[@N ]possibly deleted>][, possibly <more|@N more>]|possibly @N file[s]}',
       (seen, [n, ...said], sum) => {
         // Of a single file it says only the word.
         const [made, gone, back, lost, mayGo] = [0, 2, 4, 6, 8].map((i) =>
           said[i] ? number(said[i + 1] ?? '1') : 0,
         ) as [number, number, number, number, number];
-        const more = number(said[10] ?? said[11]);
-        return countOf(seen, { n: number(n), made, gone, back, lost, mayGo, more }, sum);
+        // Without a number of a command that names no file.
+        const isMore = said[10] === 'more';
+        const more = number(said[11] ?? said[12]);
+        return countOf(seen, { n: number(n), made, gone, back, lost, mayGo, more, isMore }, sum);
       },
     ],
   ],
