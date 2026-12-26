@@ -112,7 +112,17 @@ const TSC_END = /\bFound (\d+) errors?(?= in (?!\d+ files? \(checked )|\. Watchi
 const BIOME_END = /\bFound (\d+) errors?\.\s*$/m;
 const UNITTEST_END = /^Ran (\d+) tests? in [\d.]+s\s*^(OK|FAILED|NO TESTS RAN)(?: \(([^)\n]*)\))?/m;
 
+/** A compiler run of cargo alone. Its errors are read as those of `cargo test`. */
+const compiled =
+  (runner: string): Parser =>
+  (t) =>
+    /^\s*Finished .* target\(s\) in /m.test(t) && !/^error(?:\[E\d+\])?: /m.test(t)
+      ? { runner, outcome: 'pass', rule: 'cargo.finished' }
+      : undefined;
+
 const parsers: Record<string, Parser> = {
+  'cargo-build': compiled('cargo-build'),
+  clippy: compiled('clippy'),
   // `go test` prints these errors as well, with FAIL below them.
   'go-build': (t) =>
     /^(?:vet: )?[\w./-]+\.go:\d+(?::\d+)?: /m.test(t) && !/^FAIL\b/m.test(t)
@@ -519,7 +529,23 @@ const parsers: Record<string, Parser> = {
       tasks.length > 0 && tasks.every(([, state]) => /^(?:NO-SOURCE|SKIPPED)$/.test(state ?? ''));
     if (/^BUILD FAILED\b/m.test(t))
       return { runner: 'gradle', outcome: 'fail', rule: 'gradle.end' };
-    return none ? nothing('gradle') : undefined;
+    if (none) return nothing('gradle');
+    if (!/^BUILD SUCCESSFUL\b/m.test(t)) return undefined;
+    const rule = tasks.length > 0 ? 'gradle.end' : 'gradle.built';
+    return { runner: 'gradle', outcome: 'pass', rule };
+  },
+  'vite-build': (t) => {
+    const isBad = /^(?:✗ Build failed in |error during build:)/m.test(t);
+    return isBad || /^✓ built in /m.test(t)
+      ? { runner: 'vite-build', outcome: isBad ? 'fail' : 'pass', rule: 'vite.end' }
+      : undefined;
+  },
+  'golangci-lint': (t) => {
+    const issues = lastMatch(/^(\d+) issues[.:]\s*$/m, t);
+    if (!issues) return undefined;
+    const failed = Number(issues[1]);
+    const outcome = failed > 0 ? 'fail' : 'pass';
+    return { runner: 'golangci-lint', outcome, counts: { failed }, rule: 'golangci.issues' };
   },
   // It runs the scripts of several packages, and says at its end how many went well.
   turbo: (t) => {
@@ -630,12 +656,12 @@ const ALIASES: Record<string, string[]> = {
     'pytest',
     'unittest',
     'astro',
+    'vite-build',
   ],
   clippy: ['cargo'],
   'cargo-build': ['cargo'],
   'go-build': ['go'],
   'swift-build': ['swift'],
-  'vite-build': [],
   make: 'vitest jest pytest cargo go unittest mocha node-test playwright tsc mypy pyright eslint biome ruff'.split(
     ' ',
   ),
@@ -644,7 +670,6 @@ const ALIASES: Record<string, string[]> = {
     'vitest jest pytest unittest cargo node-test mocha playwright rspec mix phpunit dotnet go'.split(
       ' ',
     ),
-  'golangci-lint': [],
 };
 
 /**
@@ -672,13 +697,17 @@ export const RUNNER_METHOD: Record<string, string> = {
   phpunit: 'test',
   deno: 'test',
   astro: 'build',
+  'vite-build': 'build',
   'go-build': 'build',
+  'cargo-build': 'build',
+  clippy: 'lint',
   mypy: 'typecheck',
   pyright: 'typecheck',
   tsc: 'typecheck',
   eslint: 'lint',
   biome: 'lint',
   ruff: 'lint',
+  'golangci-lint': 'lint',
 };
 
 /** A run whose numbers are good, and which says in another line that it failed. */
@@ -729,8 +758,10 @@ function summaryOf(runner: string, text: string, method?: string): RunnerSummary
 
 function firstOf(runner: string, text: string, method?: string): RunnerSummary | undefined {
   const direct = parsers[runner]?.(text);
-  // `gradle build` builds also where there is no test.
-  if (direct && !(runner === 'gradle' && method !== 'test' && ranNothing(direct))) return direct;
+  // `gradle build` builds also where there is no test, and that it did says nothing of the tests.
+  const isOther =
+    method === 'test' ? direct?.rule === 'gradle.built' : direct?.rule === 'gradle.none';
+  if (direct && !isOther) return direct;
   const aliases = ALIASES[runner] ?? [];
   const ordered =
     method === undefined
@@ -770,6 +801,9 @@ const SUMMARY_END: Readonly<Record<string, RegExp>> = {
   tsc: new RegExp(TSC_END.source, 'gm'),
   biome: new RegExp(BIOME_END.source, 'gm'),
   eslint: /✖ \d+ problems? \(\d+ errors?, \d+ warnings?\)/g,
+  'golangci-lint': /^\d+ issues[.:][ \t]*$/gm,
+  gradle: /^BUILD (?:SUCCESSFUL|FAILED)\b/gm,
+  'vite-build': /^(?:✓ built in|✗ Build failed in) /gm,
 };
 
 /**

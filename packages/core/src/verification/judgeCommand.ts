@@ -598,7 +598,7 @@ function byTheEnd(
   const likely = printed.perhaps.get(index);
   const group = printed.shared.find(({ checks }) => checks.includes(index))?.summary;
   const row = (end: VerificationOutcome, ...caveats: Caveat[]): Row => {
-    const isShown = likely && (end === 'unknown' || end === likely.outcome);
+    const isShown = likely && (end === 'unknown' || (likely.counts && end === likely.outcome));
     const isMarked = isShown && end !== 'unknown';
     return {
       end,

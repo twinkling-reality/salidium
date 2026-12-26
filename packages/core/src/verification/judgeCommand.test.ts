@@ -2442,7 +2442,7 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     [
       'npx tsc --noEmit > types.log 2>&1; npm run build; cat types.log',
       0,
-      { output: lines(script('vite build', 'build'), '✓ built in 2.10s', TSC) },
+      { output: lines(script('node build.js', 'build'), 'wrote dist/x', TSC) },
       'tsc --noEmit: unknown (failure-shared)',
       'npm run build: unknown (failure-shared)',
     ],
@@ -3201,6 +3201,107 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       { output: lines(script('node check.js'), 'checks: 1 failed') },
       'npm test: fail (failure-printed)',
     ],
+  ],
+  [
+    'tools without numbers say when they are done',
+    ...(
+      [
+        ['npx vite build', '✓ built in 512ms'],
+        ['npm run build', '✓ built in 512ms'],
+        ['./gradlew build', 'BUILD SUCCESSFUL in 3s\n3 actionable tasks: 3 executed'],
+        [
+          './gradlew test',
+          '> Task :test\n\nBUILD SUCCESSFUL in 3s\n3 actionable tasks: 3 executed',
+        ],
+        ['cargo build', FINISHED],
+        ['cargo clippy', FINISHED],
+        ['golangci-lint run', '0 issues.', ' 0/0'],
+      ] as const
+    ).map(
+      ([command, output, numbers = '']): Row => [
+        `${command} 2>&1 | tail -5`,
+        0,
+        { output },
+        `${command.replace(/^(?:npx |\.\/)/, '')}: pass (exit-hidden)${numbers}`,
+      ],
+    ),
+    ...(
+      [
+        ['npx vite build', '✗ Build failed in 31ms\nerror during build:\nx'],
+        ['npx vite build', 'error during build:\nx\n    at y (z.js:1:2)'],
+        ['./gradlew test', '> Task :test FAILED\n\nBUILD FAILED in 3s'],
+        ['golangci-lint run', '1 issues:\n* errcheck: 1', ' 0/1'],
+      ] as const
+    ).map(
+      ([command, output, numbers = '']): Row => [
+        `${command} 2>&1 | tail -5`,
+        0,
+        { output },
+        `${command.replace(/^(?:npx |\.\/)/, '')}: fail${numbers}`,
+      ],
+    ),
+    // Several of them, each by its own words.
+    [
+      'npx vite build 2>&1 | tail -1; cargo build 2>&1 | tail -1; golangci-lint run 2>&1 | tail -3; cargo clippy 2>&1 | tail -1',
+      0,
+      { output: lines('✓ built in 512ms', '0 issues.') },
+      'vite build: pass (exit-hidden)',
+      'cargo build: unknown (exit-hidden)',
+      'golangci-lint run: pass (exit-hidden) 0/0',
+      'cargo clippy: unknown (exit-hidden)',
+    ],
+    [
+      './gradlew :a:build 2>&1 | tail -1; ./gradlew :b:build 2>&1 | tail -1',
+      0,
+      { output: 'BUILD FAILED in 3s\nBUILD SUCCESSFUL in 1s' },
+      'gradlew :a:build: fail',
+      'gradlew :b:build: pass (exit-hidden)',
+    ],
+    [
+      'npx vite build 2>&1 | tail -2; npx vite build --ssr a.ts 2>&1 | tail -2',
+      0,
+      { output: '✓ built in 1.2s\n✗ Build failed in 31ms\nerror during build:' },
+      'vite build: pass (exit-hidden)',
+      'vite build --ssr a.ts: fail',
+    ],
+    [
+      '(cd a && golangci-lint run 2>&1 | tail -3); (cd b && golangci-lint run 2>&1 | tail -3)',
+      0,
+      { output: '1 issues:\n* errcheck: 1\n0 issues.' },
+      'golangci-lint run: fail 0/1',
+      'golangci-lint run: pass (exit-hidden) 0/0',
+    ],
+    // A build is good without a test.
+    [
+      './gradlew build',
+      0,
+      { output: '> Task :test NO-SOURCE\n\nBUILD SUCCESSFUL in 3s' },
+      'gradlew build: pass',
+    ],
+    // There may be no test, and Gradle says so above.
+    [
+      './gradlew test 2>&1 | tail -3',
+      0,
+      { output: 'BUILD SUCCESSFUL in 3s\n1 actionable task: 1 up-to-date' },
+      'gradlew test: unknown (exit-hidden)',
+    ],
+    // The tests of cargo and a program that it runs print the same line.
+    [
+      'cargo clippy 2>&1 | tail -1; cargo test',
+      0,
+      { output: lines(FINISHED, FINISHED, CARGO) },
+      'cargo clippy: unknown (exit-hidden)',
+      'cargo test: pass 12/0',
+    ],
+    [
+      'cargo build 2>&1 | tail -1; cargo run',
+      0,
+      { output: FINISHED },
+      'cargo build: unknown (result-shared)',
+    ],
+    ['cargo build 2>&1 | tail -20', 0, { output: lines(FINISHED, RUST) }, 'cargo build: fail'],
+    // Without numbers there is nothing that may be of another step.
+    ['npx vite build && ./deploy.sh', 0, { output: '✓ built in 512ms\nsent' }, 'vite build: pass'],
   ],
   [
     'no end was seen',

@@ -253,6 +253,11 @@ interface LastWords {
   decides?: readonly RegExp[];
 }
 
+const COMPILED: LastWords = {
+  pass: ['    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.31s'],
+  fail: ['error: could not compile `shop` (lib) due to 1 previous error'],
+  decides: [/^\s*Finished .* target\(s\) in /m],
+};
 const ENDINGS: Readonly<Record<string, LastWords>> = {
   vitest: {
     pass: [' Test Files  4 passed (4)', '      Tests  12 passed (12)'],
@@ -356,6 +361,24 @@ const ENDINGS: Readonly<Record<string, LastWords>> = {
     pass: [],
     fail: ['make: *** [test] Error 1', 'make: *** [Makefile:3: test] Error 1'],
     last: 1,
+  },
+  gradle: {
+    pass: ['BUILD SUCCESSFUL in 3s'],
+    fail: ['BUILD FAILED in 3s'],
+    decides: [/^BUILD (?:SUCCESSFUL|FAILED)\b/m],
+  },
+  'vite-build': {
+    pass: ['✓ built in 512ms'],
+    fail: ['error during build:'],
+    decides: [/^✓ built in /m],
+  },
+  'cargo-build': COMPILED,
+  clippy: COMPILED,
+  // The first version says nothing when all went well.
+  'golangci-lint': {
+    pass: [],
+    fail: ['3 issues:'],
+    decides: [/^\d+ issues[.:]/m],
   },
   mypy: {
     pass: ['Success: no issues found in 3 source files'],
@@ -594,7 +617,7 @@ export const saysItBroke = (text: string): boolean => text.split('\n').some(isTr
 
 /** Words of a failure. */
 const FAILS =
-  /✖ \d+ problems?|\berror TS\d+|\b[1-9]\d* (?:errors?|failed|failures?|failing|problems?)\b|\b(?:FAIL|FAILED|BUILD FAILURE)\b|\*\*\* \[|^(?:ℹ|#) (?:fail|cancelled) [1-9]/;
+  /✖ \d+ problems?|\berror TS\d+|\b[1-9]\d* (?:(?:errors?|failed|failures?|failing|problems?)\b|issues?:)|\b(?:FAIL|FAILED|BUILD FAILURE)\b|\*\*\* \[|^(?:ℹ|#) (?:fail|cancelled) [1-9]/;
 const PASSED_BY_NAME = /^\s*(?:[✔✓√○↓•]|ok\b)/;
 
 /** Whether a line holds the words of a failure, and is not the name of a test that passed. */

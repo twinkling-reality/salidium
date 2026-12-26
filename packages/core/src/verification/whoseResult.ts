@@ -163,7 +163,7 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
     ...one,
     alike: known.filter((index) => one.runs(checks[index] as PlannedCheck)),
   })).filter(({ alike }) => alike.length > 1);
-  const isOfCompiler = (one: RunnerSummary) => compilers.some(({ rule }) => rule === one.rule);
+  const isOfCompiler = (one: RunnerSummary) => compilers.some(({ rules }) => rules.test(one.rule));
   // A script of the shell, of a package manager or of make often runs the tests itself. A file of
   // code that is named after a check has its own work.
   const pieces = new Map<number, Piece>();
@@ -424,8 +424,8 @@ function sayByWords(
 /** The compiler of a language runs under several checks. */
 interface Compiler {
   runs: (check: PlannedCheck) => boolean;
-  /** The result that its errors are read as. */
-  rule: string;
+  /** The results that what it prints is read as. */
+  rules: RegExp;
   error: RegExp;
   /** With it, it says that it is through. Absent: it says nothing then. */
   done?: RegExp;
@@ -433,13 +433,13 @@ interface Compiler {
 const COMPILERS: readonly Compiler[] = [
   {
     runs: ({ runner }) => /^(?:cargo|cargo-build|clippy)$/.test(runner),
-    rule: 'cargo.compile-error',
+    rules: /^cargo\.(?:compile-error|finished)$/,
     error: /^error\[E\d+\]: |^error: could not compile /,
     done: /^\s*Finished\s/,
   },
   {
     runs: ({ runner }) => /^swift(?:-build)?$/.test(runner),
-    rule: 'swift.compile-error',
+    rules: /^swift\.compile-error$/,
     error: /^(?:\S+:\d+: )?error: /,
     done: /^Build complete!/,
   },
@@ -447,7 +447,7 @@ const COMPILERS: readonly Compiler[] = [
     runs: ({ method, runner }) =>
       /^(?:typecheck|build)$/.test(method) &&
       !/^(?:cargo|clippy|go|swift|xcodebuild|dotnet|maven|gradle|mypy|pyright)/.test(runner),
-    rule: 'tsc.errors',
+    rules: /^tsc\.errors$/,
     error: /^(?!\S+?:\d+:\D).*\berror TS\d+:/,
   },
 ];
@@ -460,7 +460,7 @@ function sayByCompiler(
   { body, checks }: CommandPlan,
   { checks: can, own, trust }: Conclusion,
   alike: readonly number[],
-  { rule, error, done }: Compiler,
+  { rules, error, done }: Compiler,
   { lines, complete }: Ending,
 ): void {
   const at = lines.findIndex((line) => error.test(line));
@@ -477,7 +477,8 @@ function sayByCompiler(
   const tests = alike.filter((index) => /^test$/.test(checks[index]?.method ?? ''));
   const past = lines.slice(0, at).filter((line) => done?.test(line)).length;
   /** One that printed a result came past the compiler. */
-  const isPast = (index: number) => (out.results.get(index)?.rule ?? rule) !== rule;
+  const isPast = (index: number) =>
+    out.results.has(index) && !rules.test(out.results.get(index)?.rule ?? '');
   /** Those that may have run between the lines around it, and failed. */
   const before = own.filter((line) => line < at);
   const here = trust === 'order' ? behindLines(before.length) : ANYWHERE;
