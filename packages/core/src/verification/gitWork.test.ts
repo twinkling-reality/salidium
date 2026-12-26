@@ -92,6 +92,17 @@ it.each<[command: string, folder: string | null]>([
   expect(detectGitWork(command, from).commit?.map((step) => step.folder)).toEqual([folder]);
 });
 
+it.each([
+  ['cd ../depot 2>/dev/null || true; git commit -qm "x"', undefined],
+  ['cd ../depot || cd ../press; cd src && git commit -qm "x"', undefined],
+  ['test -d src || cd ..; git commit -qm "x"', undefined],
+  ['cd ../depot || true; cd /me/press && git commit -qm "x"', '/me/press'],
+  // Without the folder nothing of this runs.
+  ['cd ../depot || exit 1; git commit -qm "x"', '/me/depot'],
+])('names no folder of %s that the shell perhaps did not reach', (command, folder) => {
+  expect(detectGitWork(command, '/me/shop').commit?.map((step) => step.folder)).toEqual([folder]);
+});
+
 it('knows no folder where the command does not name it and nobody knows where it began', () => {
   expect(detectGitWork('cd src && git commit -m "x"').commit).toEqual([{}]);
   expect(detectGitWork('git -C /me/depot push').push).toEqual([{ folder: '/me/depot' }]);

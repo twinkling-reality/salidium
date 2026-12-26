@@ -1236,7 +1236,7 @@ function foldersOf(segments: readonly CommandSegment[], from?: string): Folder[]
   let was: Folder = from;
   /** Where the shell is again behind each open bracket. */
   const behind: Folder[] = [];
-  return segments.map(({ real, masked }) => {
+  return segments.map(({ real, masked, joint }, n) => {
     const at = here;
     const step = stepOf(real);
     const target = step === 'popd' ? '-' : goesTo(step);
@@ -1244,7 +1244,13 @@ function foldersOf(segments: readonly CommandSegment[], from?: string): Folder[]
     const open = count(masked, /\(/g) - count(masked, /\)/g);
     if (open > 0) behind.push(here);
     if (target === '-') [here, was] = [was, here];
-    else if (target !== undefined && !TOP.test(target)) [here, was] = [goneTo(here, target), here];
+    else if (target !== undefined && !TOP.test(target)) {
+      // `cd core || true` can fail, and `test -d core || cd ..` perhaps does not begin.
+      const isSure =
+        segments[n - 1]?.joint !== '||' && (joint !== '||' || passesOn(segments, n + 1) === 'exit');
+      const to = goneTo(here, target);
+      [here, was] = [isSure || to === here ? to : undefined, here];
+    }
     if (open < 0 && behind.length > 0) here = behind.pop();
     return at;
   });

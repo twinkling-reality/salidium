@@ -100,6 +100,13 @@ export function recordGitWork(
   const isAnswer =
     e.kind === 'tool.completed' && e.result.kind === 'command' && e.result.exit.answer === 1;
   const end = { verdict, isAnswer };
+  // Where the shell could not go, the steps behind took place where it was.
+  const [, nowhere = ''] = /^.*\bcd: (.+)$/m.exec(output) ?? [];
+  const placeOf = ({ folder }: GitStep) => {
+    const name = folder?.split('/').at(-1);
+    return name && nowhere.includes(name) ? undefined : folder;
+  };
+
   if (commits && isNew(git.made)) {
     const own = op?.commit;
     const read = commitsIn(output, work.status);
@@ -112,7 +119,7 @@ export function recordGitWork(
       const kind = (commits.length === 1 && own?.kind) || (step.amend && 'amend');
       for (const [n, { sha = '', branch }] of (lines.length ? lines : [{}]).entries())
         recordCommit(state, log, {
-          ...{ sha, at: e.ts, callId, folder: step.folder },
+          ...{ sha, at: e.ts, callId, folder: placeOf(step) },
           ...(kind && n === 0 ? { kind } : {}),
           ...(branch ? { branch } : {}),
         });
@@ -125,7 +132,7 @@ export function recordGitWork(
     const all = judge(pushes, told, end, !read.includes(null) && NOT_PUSHED.test(output));
     for (const { step, made, lines } of all) {
       const { branch } = lines.find((line) => line.branch) ?? {};
-      if (made) putAtItsTime(git.pushes, { branch, at: e.ts, callId, folder: step.folder });
+      if (made) putAtItsTime(git.pushes, { branch, at: e.ts, callId, folder: placeOf(step) });
     }
     keepUnsure('push', all);
   }

@@ -323,6 +323,16 @@ describe('the folder of a commit', () => {
     expect(git.commits.map(({ folder }) => isElsewhere(state, folder))).toEqual([true]);
   });
 
+  it('is the one the shell was in when it could not go to the other one', () => {
+    const lost = 'zsh: cd: no such file or directory: ../nothing';
+    const { git, ...state } = stateAfter('/repo/app', [
+      ['cd ../nothing; git commit -qm x && git push -q', lost],
+      ['cd ../nothing 2>/dev/null || true; git commit -qm x'],
+    ]);
+    const all = [...git.commits, ...git.pushes].map(({ folder }) => isElsewhere(state, folder));
+    expect(all).toEqual([false, false, false]);
+  });
+
   it('says nothing of the head of the project when it is another one', () => {
     const [first, second] = ['[main 1234567] Round it', '[main 7654321] Open it'];
     const { head } = gitAfter(
