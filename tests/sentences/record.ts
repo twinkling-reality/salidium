@@ -75,11 +75,14 @@ function fileChange({ path, before, after }: Change): FileChange {
 
 /** What Claude Code reads out of the words that Git prints. */
 function gitOperation({ command = '', text }: Played['done']): CommandResult['gitOperation'] {
-  const sha = /^\[.+ ([0-9a-f]{7})\] /m.exec(text)?.[1];
+  const [, on = '', sha] = /^\[(.+) ([0-9a-f]{7})\] /m.exec(text) ?? [];
+  // On no branch Git says so in two words.
+  const branch = on.includes(' ') ? {} : { branch: on };
   const pushed = /^ {3}\w+\.\.\w+ {2}(\S+) -> \S+$/m.exec(text)?.[1];
   const push = pushed && !command.includes('--dry-run') ? { branch: pushed } : undefined;
   if (!sha && !push) return undefined;
-  return { ...(sha ? { commit: { sha, kind: 'committed' } } : {}), ...(push ? { push } : {}) };
+  const commit = sha ? { commit: { sha, kind: 'committed', ...branch } } : {};
+  return { ...commit, ...(push ? { push } : {}) };
 }
 
 export function record(session: Session): Recorded {
@@ -172,7 +175,8 @@ export function record(session: Session): Recorded {
     return completed(
       call,
       text,
-      { observation: 'inferred-success' },
+      // It writes no code for a good end, and says when a program answered "no" with a 1.
+      { observation: 'inferred-success', answer: 0 },
       {
         ...(changed ? { changed } : {}),
         ...(git ? { gitOperation: git } : {}),
@@ -181,11 +185,8 @@ export function record(session: Session): Recorded {
   };
 
   /** Claude Code goes on beside a command and says so. The others write nothing before its end. */
-  const wentOn = (call: string, at: number): StoredEvent[] => {
-    const text = `Command running in background with ID: b${at}. Output is being written to: /tmp/tasks/b${at}.output`;
-    const unknown = { observation: 'unknown' } as const;
-    return isClaude ? [completed(call, text, unknown, { background: true })] : [];
-  };
+  const wentOn = (call: string): StoredEvent[] =>
+    isClaude ? [completed(call, '', { observation: 'unknown' }, { background: true })] : [];
 
   /** What stands there of a check that did not come to its end. */
   const unfinished = (call: string, part: Part & { do: 'check' }, at: number): StoredEvent[] => {
@@ -222,13 +223,14 @@ export function record(session: Session): Recorded {
           }),
         ];
       case 'stopped':
-        if (isClaude) return [failed('[Request interrupted by user for tool use]', 'interrupted')];
+        // It writes the same sentence as for a refusal, and beside it that this was none.
+        if (isClaude) return [failed('', 'interrupted')];
         if (session.program === 'opencode')
           return [completed(call, '', unknown, { interrupted: true })];
         // Codex has the same words for a command that was not permitted.
         return [failed('aborted by user after 2.1s', 'interrupted', { maybeRefused: true })];
       case 'open':
-        return wentOn(call, at);
+        return wentOn(call);
       default:
         return [
           failed(
@@ -316,7 +318,7 @@ export function record(session: Session): Recorded {
             const path = FILES[step.during];
             for (const change of changed) if (change.path === path) edit(`${call}d`, change);
           }
-          if (step.do === 'serve') push(...wentOn(call, i));
+          if (step.do === 'serve') push(...wentOn(call));
           else if (step.do === 'check' && !isFinished(step.end)) push(...unfinished(call, step, i));
           else push(ended(call, one));
         }

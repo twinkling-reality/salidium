@@ -190,6 +190,30 @@ describe('it is noticed when a page leaves out', () => {
       'does not name the commit, and the record does | commits',
     ],
     [
+      'a commit in another project',
+      session(edit('pay'), commit(), edit('lib'), commit('other')),
+      otherwise(({ facts }) => delete facts.git.elsewhere),
+      'leaves out a commit | commits',
+    ],
+    [
+      'that there were several branches',
+      session(edit('pay'), goTo('later')),
+      otherwise((page) => delete page.switched),
+      'names one branch as if all was done on it | branch',
+    ],
+    [
+      'the branch of a commit that is not on this one',
+      session(edit('pay'), commit(), goTo('next')),
+      otherwise(({ facts }) => delete facts.git.last?.branch),
+      'names a commit beside a branch that does not have it | commits',
+    ],
+    [
+      'which branch was pushed',
+      session(edit('pay'), commit(), push(), goTo('next')),
+      otherwise(({ facts }) => delete facts.git.pushedBranch),
+      'does not say that another branch was pushed | pushed',
+    ],
+    [
       'that lines of a change are missing in the number',
       session(sed('pay'), edit('pay')),
       shorter('lines', 'at least '),

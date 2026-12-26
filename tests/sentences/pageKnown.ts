@@ -37,8 +37,6 @@ const but =
 const inCodex = but({ program: 'codex' });
 /** A newer Claude Code writes down which files a command changed. */
 const listed = but({ lists: true });
-/** Somebody else pushed before, so the server refuses what is pushed from here. */
-const refused = but({ ahead: true });
 const waiting = but({ end: 'waiting' });
 
 /** One command that changes a file, runs the tests and brings the copy back that it made before. */
@@ -141,16 +139,6 @@ export const KNOWN = {
           { run: 'testA', end: 'pass' },
         ],
       }),
-    ),
-  },
-  /** Commits and pushes count only when they worked, and in this repository. */
-  T3a: {
-    'counts a commit of another project': session(edit('lib'), commit('other')),
-    'leaves out a commit': refused(edit('pay'), together(commit(), push())),
-    'says pushed, and the server has no such commit': refused(push('piped')),
-    // Each commit keeps its branch then, and the page can say that it is another one.
-    'names a commit beside a branch that does not have it': session(
-      ...[edit('pay'), commit(), goTo('next')],
     ),
   },
   /**
@@ -258,7 +246,11 @@ export const KNOWN = {
   /** No unit of that plan has it, and the record shows what is true. */
   open: {
     'says pushed beside a later commit that the server does not have': session(
-      ...[push(), edit('pay'), commit()],
+      ...[edit('pay'), commit(), push(), edit('pay'), commit()],
+    ),
+    // The record of a commit on no branch names none, and the page has no words for that.
+    'names a commit beside a branch that does not have it': session(
+      ...[goTo('before'), edit('pay'), commit(), goTo('main')],
     ),
     'does not say that the commit leaves out a change': session(
       ...[edit('pay'), edit('cart'), commit('pay')],

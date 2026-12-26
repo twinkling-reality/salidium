@@ -91,11 +91,12 @@ export interface Ran {
   of?: readonly Ran[];
 }
 
-/** A commit that this session made in the project. */
-interface Saved {
+/** A commit that this session made, and the branch on which it did. */
+export interface Saved {
   step: number;
   place: number;
   commit: Commit;
+  branch?: string;
   at: string;
 }
 
@@ -136,7 +137,9 @@ export class PageTruth {
   readonly end: Moment;
   readonly line: readonly Moved[];
   readonly runs: readonly Ran[];
+  /** Those in the project, and those in the other one. */
   readonly commits: readonly Saved[];
+  readonly elsewhere: readonly Saved[];
   /** The files of the project that this session wrote itself, each with all steps that did. */
   readonly written = new Map<string, Moved[]>();
   /** The files that a record names as changed, each with the steps. */
@@ -170,11 +173,14 @@ export class PageTruth {
     this.runs = this.line.flatMap(({ step, part }, place) =>
       part.do === 'check' && part.end !== 'refused' ? this.#runsOf(step, place, part) : [],
     );
-    this.commits = this.line.flatMap(({ step, part, after }, place) =>
-      part.do === 'commit' && part.what !== 'other' && after.head !== this.before(place).head
-        ? [{ step, place, commit: after.head, at: times[step]?.to ?? '' }]
-        : [],
-    );
+    const saved = (from: 'head' | 'other') =>
+      this.line.flatMap(({ step, part, after }, place): Saved[] => {
+        if (part.do !== 'commit' || after[from] === this.before(place)[from]) return [];
+        const branch = from === 'head' ? after.branch : 'main';
+        return [{ step, place, commit: after[from], branch, at: times[step]?.to ?? '' }];
+      });
+    this.commits = saved('head');
+    this.elsewhere = saved('other');
     this.line.forEach((one, place) => {
       const { part } = one;
       if (!WRITES.has(part.do) || (part.do === 'check' && part.whose)) return;
@@ -490,5 +496,15 @@ export class PageTruth {
   /** The files outside of the project that a record names as changed. */
   get outside(): string[] {
     return [...this.recorded.keys()].filter((path) => !isInProject(path));
+  }
+
+  /** Those that only the words of the command name that changed them. */
+  get perhapsOutside(): string[] {
+    const named = this.steps.flatMap(({ done: { command = '' }, before, after }) =>
+      changes(before.files, after.files).flatMap(({ path }) =>
+        isInProject(path) || !command.includes(path) ? [] : path,
+      ),
+    );
+    return [...new Set(named)].filter((path) => !this.recorded.has(path));
   }
 }

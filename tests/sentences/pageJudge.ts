@@ -13,7 +13,14 @@ import type {
   WayStep,
 } from '../../packages/protocol/src/index.ts';
 import { changes, type Files, history, type Played } from './folderModel.ts';
-import { NOT_KNOWN, type PageTruth, type Ran, shortName, type Way } from './pageTruth.ts';
+import {
+  NOT_KNOWN,
+  type PageTruth,
+  type Ran,
+  type Saved,
+  shortName,
+  type Way,
+} from './pageTruth.ts';
 import { DAY, stepOf } from './record.ts';
 import { CWD, FILES, OTHER, PLACES, type Step, UNSEEN } from './session.ts';
 
@@ -902,28 +909,67 @@ function strangeCommit({ truth }: Seen, step: number): Verdict {
   );
 }
 
-export const commitAt = (seen: Seen, sha: string | undefined, time: string | undefined): Verdict =>
-  seen.truth.commits.some(({ at, commit }) => isAt(time, at) && (!sha || commit.sha === sha))
-    ? undefined
-    : strangeCommit(seen, seen.truth.stepAt(time));
+/** What a sentence says of a commit, or of the last one of several: its name, where and when. */
+export interface NamedCommit {
+  sha?: string;
+  branch?: string;
+  /** Another project, with the name of its folder. */
+  place?: string;
+  time?: string;
+}
+const isIt =
+  ({ sha, time }: NamedCommit) =>
+  ({ at, commit }: Saved) =>
+    isAt(time, at) && (!sha || commit.sha === sha);
+const hasName = ({ sha }: NamedCommit) =>
+  needlessUnless(!!sha, 'does not name the commit, and the record does');
+/** Where a commit was made. */
+function besideCommit({ truth }: Seen, { branch, place }: NamedCommit, saved: Saved) {
+  const isOther = truth.elsewhere.includes(saved);
+  return [
+    wrongUnless(!branch || branch === saved.branch, 'names another branch than that of the commit'),
+    wrongUnless(
+      place === (isOther ? basename(OTHER) : undefined),
+      'names another folder than that of the commit',
+    ),
+  ];
+}
 
-export function lastCommit(
-  seen: Seen,
-  n: number,
-  sha: string | undefined,
-  time: string | undefined,
-): Verdict {
+export function commitAt(seen: Seen, named: NamedCommit): Verdict[] {
+  const { commits, elsewhere } = seen.truth;
+  const saved = [...commits, ...(named.place ? elsewhere : [])].find(isIt(named));
+  return saved
+    ? [hasName(named), ...besideCommit(seen, named, saved)]
+    : [strangeCommit(seen, seen.truth.stepAt(named.time))];
+}
+
+/** So many commits in the other project, and the last of them. */
+export function lastElsewhere(seen: Seen, n: number, named: NamedCommit): Verdict[] {
+  const { elsewhere } = seen.truth;
+  const last = elsewhere.at(-1);
+  if (!last || !isIt(named)(last))
+    return [wrongUnless(false, 'names another commit in another folder than the last one')];
+  return [
+    // Of several there only the number stands, and when the last one was made.
+    n > 1 ? undefined : hasName(named),
+    wrongUnless(n === elsewhere.length, 'counts other commits in another folder than there are'),
+    ...besideCommit(seen, named, last),
+  ];
+}
+
+export function lastCommit(seen: Seen, n: number, named: NamedCommit): Verdict[] {
   const { commits, steps } = seen.truth;
-  const named = commits.findLast((one) => isAt(time, one.at) && (!sha || one.commit.sha === sha));
-  const isLast = named !== undefined && named === commits.at(-1);
-  if (isLast && n === commits.length) return undefined;
-  if (n < commits.length || (named && !isLast)) return wrongUnless(false, 'leaves out a commit');
+  const saved = commits.findLast(isIt(named));
+  const isLast = saved !== undefined && saved === commits.at(-1);
+  if (isLast && n === commits.length) return [hasName(named), ...besideCommit(seen, named, saved)];
+  if (n < commits.length || (saved && !isLast)) return [wrongUnless(false, 'leaves out a commit')];
   // The last one is none of this project, or one before it.
   const strange = steps.flatMap(({ done: { command = '' } }, step) =>
     command.includes('git commit') && !commits.some((one) => one.step === step) ? [step] : [],
   );
   const elsewhere = strange.find((step) => steps[step]?.done.command?.includes(`cd ${OTHER}`));
-  return strangeCommit(seen, isLast ? (elsewhere ?? strange[0] ?? -1) : seen.truth.stepAt(time));
+  const step = isLast ? (elsewhere ?? strange[0] ?? -1) : seen.truth.stepAt(named.time);
+  return [strangeCommit(seen, step)];
 }
 
 /** Whether what this session changed after its last commit is counted. `n`: so many files are. */
@@ -970,11 +1016,14 @@ export function savedIn(seen: Seen): Verdict[] {
     const isOwn = truth.written.has(path) && !isLater;
     return isOwn && [then, files].every((all) => all?.get(path) !== saved);
   };
+  // Where the page tells of several branches, only the last commit seems to be on the one it names.
+  const beside = say.branch(page) === `Branch ${branch}.` ? truth.commits : [last];
   return [
     falseGoodUnless(
       // About a branch that is another one, the row `branch` speaks.
-      say.branch(page) !== `Branch ${branch}.` ||
-        truth.commits.every(({ commit }) => onBranch.includes(commit)),
+      !say.branch(page)?.endsWith(` ${branch}.`) ||
+        !!page.facts.git.last.branch ||
+        beside.every(({ commit }) => onBranch.includes(commit)),
       'names a commit beside a branch that does not have it',
     ),
     falseGoodUnless(
@@ -987,6 +1036,9 @@ export function savedIn(seen: Seen): Verdict[] {
 
 export const branchIs = (name: string | undefined, is: string | undefined): Verdict =>
   wrongUnless(name === is, is ? 'names another branch' : 'names a branch, and none is checked out');
+/** Whether something was done on another branch than the one at the end, or on none. */
+export const wasElsewhere = ({ truth: { steps, end } }: Seen): boolean =>
+  steps.some(({ step, after }) => step.do !== 'switch' && after.branch !== end.branch);
 
 /* The requests and their steps. */
 
@@ -999,6 +1051,7 @@ export function doneIn(seen: Seen, turn: PageTurn): Verdict[] {
   const steps = truth.stepsIn(page.turns.indexOf(turn));
   const isIn: IsIn = ({ step }) => steps.includes(step);
   const { runs, more } = turn.did;
+  const saved = [...truth.commits, ...truth.elsewhere];
   const commits = turn.did.commits.map((one) => say.commit(one));
   const isTold = ({ at }: { at: string }) => commits.some((text) => text.includes(clockOf(at)));
   const isStrange = (run: ShortRun) => {
@@ -1009,10 +1062,10 @@ export function doneIn(seen: Seen, turn: PageTurn): Verdict[] {
     allStand(seen, inBrief(seen, runs), more, isIn),
     wrongUnless(!runs.some(isStrange), 'shows a run of another request'),
     wrongUnless(
-      !truth.commits.some((one) => !isIn(one) && isTold(one)),
+      !saved.some((one) => !isIn(one) && isTold(one)),
       'shows a commit of another request',
     ),
-    wrongUnless(truth.commits.filter(isIn).every(isTold), 'leaves out a commit'),
+    wrongUnless(saved.filter(isIn).every(isTold), 'leaves out a commit'),
   ];
 }
 

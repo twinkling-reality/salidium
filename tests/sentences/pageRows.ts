@@ -37,6 +37,7 @@ import {
   LAST_RUN,
   LOOKED,
   lastCommit,
+  lastElsewhere,
   lateInRow,
   linesOf,
   listedIn,
@@ -63,6 +64,7 @@ import {
   UNREAD,
   unseenIn,
   type Verdict,
+  wasElsewhere,
   wholePath,
   writersIn,
   wrongUnless,
@@ -97,11 +99,26 @@ const reached = (form: string, faults: readonly Verdict[]) => {
 };
 
 const WAITS = 'counts a command that waits for the permission and did not run';
-const NO_NAME = 'does not name the commit, and the record does';
+const ONE_BRANCH = 'names one branch as if all was done on it';
+const MORE_OUTSIDE = 'counts more files outside the project than the commands changed';
+const NO_HOOK = 'no hook stopped it';
 const isPaused = ({ truth }: Seen, time: string | undefined) =>
   wrongUnless(
     !!truth.paused && isAt(time, truth.paused),
     'says that recording was paused then, and it was not',
+  );
+
+/** The commits in the project stand behind those in the other one. */
+const moreCommits = (seen: Seen, rest: string | undefined): Verdict[] =>
+  rest
+    ? faultsIn(seen, { name: 'commits', text: rest, from: [seen.page] })
+    : [wrongUnless(seen.truth.commits.length === 0, 'leaves out a commit')];
+
+/** Whether those in the other project stand before the last one in this one. */
+const tellsElsewhere = ({ truth, page, say }: Seen) =>
+  wrongUnless(
+    truth.elsewhere.length === 0 || / in (?:another|other) folders?,/.test(say.commits(page) ?? ''),
+    'leaves out a commit',
   );
 
 /* What stands beside a result, on the page as sentences of their own and in the list behind it. */
@@ -267,7 +284,7 @@ const PARTLY: readonly Note[] = [
     (_, __, ran) => cutOff(ran, 'hung'),
   ],
   [
-    'The command was interrupted before it finished, so these numbers may not be the final result.',
+    'The command was interrupted, so these numbers may not be the final result.',
     (_, __, ran) => cutOff(ran, 'stopped'),
   ],
   [
@@ -353,7 +370,7 @@ const WHY: readonly Note[] = [
       falseBadUnless(ran.end === 'timeout' || ran.end === 'hung', 'it was within its limit'),
   ],
   [
-    'The command was interrupted before it finished.',
+    'The command was interrupted, and no end of this check is recorded.',
     (seen, _, ran) => wasStopped(seen, ran, true),
   ],
   [
@@ -755,7 +772,13 @@ export const ROWS: Rows = {
     ],
   ],
   silent: [['No answer is recorded.', isOver]],
-  ended: ENDED,
+  ended: [
+    ...ENDED,
+    [
+      '[@X ]You took this request back.[ The record does not show whether its changes were undone.]',
+      () => wrongUnless(false, 'says that a request was taken back, and nobody did'),
+    ],
+  ],
 
   lastRun: [
     ['Last <run|run with a result>', (seen, [what], facts) => areLast(seen, what, 1, facts)],
@@ -898,6 +921,7 @@ export const ROWS: Rows = {
       'A check was not permitted. None has run.',
       ({ truth }) => falseBadUnless(truth.runs.length === 0, 'a check has run'),
     ],
+    ['A check was blocked by a hook. None has run.', () => falseBadUnless(false, NO_HOOK)],
     [
       'Salidium recognizes none of the recorded commands as a test or other check.',
       ({ truth }) => falseBadUnless(truth.runs.length === 0, 'a check has run'),
@@ -1307,33 +1331,73 @@ export const ROWS: Rows = {
       },
     ],
   ],
-  branch: [['Branch @X.', ({ truth }, [name]) => branchIs(name, truth.end.branch)]],
+  branch: [
+    [
+      'Branch @X.',
+      (seen, [name]) => [
+        branchIs(name, seen.truth.end.branch),
+        falseGoodUnless(!wasElsewhere(seen), ONE_BRANCH),
+      ],
+    ],
+    [
+      'Most recently on branch @X.',
+      ({ truth }, [name]) => [
+        branchIs(name, truth.end.branch),
+        needlessUnless(
+          truth.line.some(({ after }) => after.branch !== truth.begin.branch),
+          'tells of several branches, and there was one',
+        ),
+      ],
+    ],
+  ],
   commits: [
     [
-      '<Commit @W|A commit>, @T.',
-      (seen, [, sha, time]) => [
-        lastCommit(seen, 1, sha, time),
-        needlessUnless(!!sha, NO_NAME),
+      'The record does not show whether {the commit @T was made|@N commits were made, the last @T}.[ @X]',
+      (seen, [, , , rest]) => [
+        needlessUnless(false, 'says that a commit is not known, and every one here is recorded'),
+        ...moreCommits(seen, rest),
+      ],
+    ],
+    [
+      '<Commit @W|A commit> in another folder, “@X”, @T.[ @X]',
+      (seen, [, sha, place, time, rest]) => [
+        ...lastElsewhere(seen, 1, { sha, place, time }),
+        ...moreCommits(seen, rest),
+      ],
+    ],
+    [
+      '@N commits in {another folder, “@X”, the last|other folders, the last in “@X”} @T.[ @X]',
+      (seen, [n, one, other, time, rest]) => [
+        ...lastElsewhere(seen, number(n), { place: one ?? other, time }),
+        ...moreCommits(seen, rest),
+      ],
+    ],
+    [
+      '<Commit @W|A commit>[ on branch @X], @T.',
+      (seen, [, sha, branch, time]) => [
+        ...lastCommit(seen, 1, { sha, branch, time }),
+        tellsElsewhere(seen),
         ...savedIn(seen),
       ],
     ],
     [
-      '@N commits, the last[ @W], @T.',
-      (seen, [n, sha, time]) => [
-        lastCommit(seen, number(n), sha, time),
-        needlessUnless(!!sha, NO_NAME),
+      '@N commits, the last[ @W][ on branch @X], @T.',
+      (seen, [n, sha, branch, time]) => [
+        ...lastCommit(seen, number(n), { sha, branch, time }),
+        tellsElsewhere(seen),
         ...savedIn(seen),
       ],
     ],
     [
       'No commit is recorded in this session.',
-      ({ truth }) => wrongUnless(truth.commits.length === 0, 'leaves out a commit'),
+      ({ truth: { commits, elsewhere } }) =>
+        wrongUnless(commits.length + elsewhere.length === 0, 'leaves out a commit'),
     ],
   ],
   commit: [
     [
-      '<Commit @W|A commit>, @T.',
-      (seen, [, sha, time]) => [commitAt(seen, sha, time), needlessUnless(!!sha, NO_NAME)],
+      '<Commit @W|A commit>[ on branch @X][ in another folder, “@X”], @T.',
+      (seen, [, sha, branch, place, time]) => commitAt(seen, { sha, branch, place, time }),
     ],
   ],
   behind: [
@@ -1341,7 +1405,7 @@ export const ROWS: Rows = {
       '@N file[s] changed after <this|the last> commit.',
       (seen, [n, which]) => [
         wrongUnless(
-          (which === 'this') === !/^\S+ commits,/.test(seen.say.commits(seen.page) ?? ''),
+          (which === 'this') === !/\S+ commits, the/.test(seen.say.commits(seen.page) ?? ''),
           'names one of several commits as if it were the only one, or the other way round',
         ),
         ...changedSince(seen, number(n)),
@@ -1350,20 +1414,31 @@ export const ROWS: Rows = {
   ],
   pushed: [
     [
-      'Pushed @T.',
-      ({ truth, page }, [time]) => {
+      '[Pushed[ branch @X] @T. ]The record does not show whether {the push @T went through|@N pushes went through, the last @T}.',
+      () => needlessUnless(false, 'says that a push is not known, and every one here is recorded'),
+    ],
+    [
+      'Pushed[ branch @X] @T.',
+      ({ truth, page, say }, [branch, time]) => {
         const isPush = ({ done: { command = '' } }: Played) =>
           /git push(?! --dry-run)/.test(command);
-        const hasIt = ({ after: { server, head } }: Played) => server === head;
+        // One that found nothing to send changed nothing, and the one before it counts.
+        const hasSent = ({ before, after }: Played) => after.server !== before.server;
         const step = truth.steps[truth.stepAt(time)];
         if (!step || !isPush(step)) return wrongUnless(false, 'names a time without a push');
-        if (!hasIt(step))
+        if (!hasSent(step))
           return falseGoodUnless(false, 'says pushed, and the server has no such commit');
         const last = truth.commits.at(-1);
+        const { branch: own } = step.after;
         return [
           wrongUnless(
-            step === truth.steps.findLast((one) => isPush(one) && hasIt(one)),
+            step === truth.steps.findLast(hasSent),
             'names an earlier push than the last one',
+          ),
+          branch ? branchIs(branch, own) : undefined,
+          falseGoodUnless(
+            !!branch || !say.branch(page) || page.branch === own,
+            'does not say that another branch was pushed',
           ),
           falseGoodUnless(
             !page.facts.git.last || !last || history(truth.end.server).includes(last.commit),
@@ -1458,13 +1533,22 @@ export const ROWS: Rows = {
   yours: 'says what the record says of the person, and no step here is an edit by hand',
   outside: [
     [
-      '@N file[s] outside the project[, <[@N of them ]in temporary folders>]',
-      ({ truth: { outside } }, [n, isIn, some = n]) =>
+      '@N file[s] outside the project[, possibly @N more][, <[@N of them ]in temporary folders>]',
+      ({ truth: { outside, perhapsOutside } }, [n, more, isIn, some = n]) => [
         wrongUnless(
           number(n) === outside.length &&
             (isIn ? number(some) : 0) <= outside.filter((path) => path.startsWith('/tmp/')).length,
           'counts other files outside the project',
         ),
+        wrongUnless(number(more) <= perhapsOutside.length, MORE_OUTSIDE),
+      ],
+    ],
+    [
+      'Possibly @N file[s] changed outside the project',
+      ({ truth: { outside, perhapsOutside } }, [n]) => [
+        wrongUnless(number(n) <= perhapsOutside.length, MORE_OUTSIDE),
+        falseGoodUnless(!outside.length, 'says possibly of files outside that surely changed'),
+      ],
     ],
   ],
   noLines: [
@@ -1567,12 +1651,20 @@ export const ROWS: Rows = {
       },
     ],
     [
-      'commit[ @W]',
-      (seen, [sha = ''], { id }) => {
-        const { text = '', code } = playedAt(seen, id)?.done ?? {};
-        return falseGoodUnless(code === 0 && text.includes(sha), 'the step made no commit');
+      'commit[ @W][ and @N more]',
+      ({ truth }, [sha, more], { id }) => {
+        const { commits, elsewhere } = truth;
+        const own = [...commits, ...elsewhere].filter(({ step }) => step === stepOf(id));
+        return [
+          falseGoodUnless(
+            own.some(({ commit }) => !sha || commit.sha === sha),
+            'the step made no commit',
+          ),
+          wrongUnless(number(more) + 1 === own.length, 'counts other commits than the step made'),
+        ];
       },
     ],
+    ['@N commits', () => needlessUnless(false, 'does not name the commits, and the record does')],
     [
       'exit code @N',
       (seen, [code], { id }) => {
@@ -1598,6 +1690,7 @@ export const ROWS: Rows = {
         return falseBadUnless(step?.do === 'check' && step.end === 'refused', 'it ran');
       },
     ],
+    ['blocked by a hook', () => falseBadUnless(false, NO_HOOK)],
     [
       '<interrupted|interrupted or not permitted; the record does not show which>',
       (seen, [how], { id, at }) => {
@@ -1832,18 +1925,19 @@ export const ROWS: Rows = {
   forAgent: [
     [
       'An AI agent worked in @X[, [<most recently >]on branch @W[< at the end>]]. Below {is|are} @X.',
-      ({ truth, page }, [place, lately, branch, atEnd]) => {
+      (seen, [place, lately, branch, atEnd]) => {
+        const { truth, page } = seen;
         const goesOn = page.state === 'works' || page.state === 'waits';
-        const isElsewhere = truth.steps.some(
-          ({ step, after }) => step.do !== 'switch' && after.branch !== truth.end.branch,
-        );
         return [
           wrongUnless(place === CWD, 'names another folder'),
           branch ? branchIs(branch, truth.end.branch) : undefined,
           // About a branch that is another one, the line above speaks.
           falseGoodUnless(
-            !branch || branch !== truth.end.branch || !isElsewhere || !!(goesOn ? lately : atEnd),
-            'names one branch as if all was done on it',
+            !branch ||
+              branch !== truth.end.branch ||
+              !wasElsewhere(seen) ||
+              !!(goesOn ? lately : atEnd),
+            ONE_BRANCH,
           ),
         ];
       },
@@ -1904,7 +1998,16 @@ export const UNSAID: Readonly<Record<string, string>> = {
   'held: No later changes are recorded in this session.': 'nobody fills it before T4',
   'conflict: @X': 'each run here has one record',
   'notes: The records of this run contradict each other.': 'the same',
-  'notes: The command was interrupted before it finished, so these numbers may not be the final result.':
+  'commits: The record does not show whether {the commit @T was made|@N commits were made, the last @T}.[ @X]':
+    'every command here that commits prints what came of it',
+  'pushed: [Pushed[ branch @X] @T. ]The record does not show whether {the push @T went through|@N pushes went through, the last @T}.':
+    'every command here that pushes prints what came of it',
+  'seen: @N commits': 'Git prints the name of each commit here',
+  'ended: [@X ]You took this request back.[ The record does not show whether its changes were undone.]':
+    'nobody here takes a request back',
+  'none: A check was blocked by a hook. None has run.': 'no program here has a hook',
+  'how: blocked by a hook': 'the same',
+  'notes: The command was interrupted, so these numbers may not be the final result.':
     'nothing that was stopped here had printed numbers',
   'notes: The recorded output is incomplete, so these numbers may not be the final result.':
     'no output here is cut',
