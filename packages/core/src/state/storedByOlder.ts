@@ -1,23 +1,45 @@
 import type { StoredEventOf } from '@salidium/protocol';
 import { wholePath } from '../shell/nativePath.ts';
 import { ownEntry } from './keyedRecord.ts';
-import type { RunState } from './runState.ts';
+import type { RunState, SubagentState } from './runState.ts';
 
 /*
  * An event stays in the store as it was written. What version 0.9.0 and those before it stored of a
  * Codex session, and what says something else than Codex meant, is put right here when it is read.
  */
 
+/** Whether a helper ended with these words in any of its rounds. */
+const ended = ({ rounds }: SubagentState, words: string) =>
+  rounds.some(({ end }) => end?.words === words);
+
 /**
  * Version 0.9.0 did not read the start of a helper in the newest form, and stored its end under its
- * path (`/root/label`). The start names its thread, and all of its ends are told again under that.
+ * path (`/root/label`). All of its ends are told again under its thread. The start in the record
+ * names both. Where a hook had told the start before, it has the same id and is not stored again,
+ * and then both are known by the words of the report.
  */
-export function forgetPathOfHelper(
+export function joinHelpers(
   state: RunState,
-  { source, subagentId, description: path }: StoredEventOf<'subagent.started'>,
+  { source, subagentId }: StoredEventOf<'subagent.started' | 'subagent.ended'>,
 ): void {
-  if (source.provider !== 'codex' || !path || path === subagentId) return;
-  if (ownEntry(state.subagents, path)?.toolCalls === 0) delete state.subagents[path];
+  if (source.provider !== 'codex') return;
+  const all = Object.values(state.subagents);
+  const paths = all.filter(({ id, toolCalls }) => id.startsWith('/') && toolCalls === 0);
+  if (paths.length === 0) return;
+  const named = ownEntry(state.subagents, subagentId)?.description ?? '';
+  if (paths.some(({ id }) => id === named && id !== subagentId)) delete state.subagents[named];
+  for (const { id, rounds } of paths) {
+    const words = rounds.at(-1)?.end?.words;
+    if (!words) continue;
+    const [same, threads] = [paths, all.filter((one) => !one.id.startsWith('/'))].map((ones) =>
+      ones.filter((one) => ended(one, words)),
+    );
+    // Of two that report the same, one can still be on its way.
+    if (!same || !threads || threads.length < same.length) continue;
+    delete state.subagents[id];
+    const [thread] = threads;
+    if (thread && threads.length === 1) thread.description ??= id;
+  }
 }
 
 export function asCodexMeant(
