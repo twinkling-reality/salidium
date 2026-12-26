@@ -975,9 +975,19 @@ function isOwn(
       ? !check.muted && top.length > 0 && top.every(closes)
       : whatItSays(check, runner, lines, others) === 'cut away' &&
         isWithin(check, runner, text, others));
+  // One that was killed may have printed nothing. Then the last lines are those of the step before it,
+  // and a file of code does not end with a result.
+  const isBottom = (check: PlannedCheck) =>
+    others === 'before' &&
+    onlyCode &&
+    group.length === 1 &&
+    isLastSaid(check, runner, text, hasResult);
   const isPassShown = group.every((index) => {
     const check = checks[index];
-    return check && (isSureToShow(check, runner, lines, undefined, 'pass') || isTop(check));
+    return (
+      check &&
+      (isSureToShow(check, runner, lines, undefined, 'pass') || isTop(check) || isBottom(check))
+    );
   });
   // Where a pass may have been cut away, the result may be of another step. But a failure seldom
   // stands in a file of code or in what Git shows, and never where the filter of the check ends.
@@ -1065,6 +1075,21 @@ function isWithin(
   if (lines.length < kept) return false;
   const its = others === 'before' ? lines.slice(-kept) : lines.slice(0, kept);
   return summariesOf(runner, its.join('\n')).length > 0;
+}
+
+/**
+ * Whether the last lines that a check printed are shown, and the output ends with a result in them.
+ * Had it broken, its own words would stand below that.
+ */
+function isLastSaid(check: PlannedCheck, runner: string, text: string, hasResult: Reads): boolean {
+  const { through = [], muted } = check;
+  const kept = linesLeft(through);
+  if (!isDirect(check) || muted || !Number.isFinite(kept)) return false;
+  if (!through.every(({ program }) => /^(?:tail|tee)$/.test(program))) return false;
+  const its = text.split('\n').slice(-kept).join('\n');
+  if (summariesOf(runner, its).length === 0) return false;
+  const below = behindLast(text, hasResult).split('\n');
+  return below.every((line) => !/\S/.test(line) || closes(line));
 }
 
 /**

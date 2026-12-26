@@ -1114,6 +1114,48 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ],
   ],
   [
+    'B3: what stands last in the output is of the last check when only a tail stands behind it',
+    [
+      'cat src/a.ts; npx vitest run 2>&1 | tail -6',
+      0,
+      { output: `export const a = 1;\n\n\n${vitest(8)}` },
+      'vitest run: pass (exit-hidden) 8/0',
+    ],
+    [
+      'cat src/a.ts; npx vitest run 2>&1 | tail -6',
+      0,
+      { output: `export const a = 1;\n${vitest(8)}Error: EPIPE: broken pipe, write\n` },
+      'vitest run: unknown (result-shared) 8/0',
+    ],
+    // Those two lines are the end of a run, and its result stands above them in the page.
+    [
+      'cat docs/page.txt; npx vitest run 2>&1 | tail -2',
+      0,
+      { output: `${vitest(3)}   Start at  10:00:00\n   Duration  300ms\n` },
+      'vitest run: unknown (exit-hidden)',
+    ],
+    // One that broke may have printed nothing that the filter lets through.
+    [
+      'cat src/a.ts; npx vitest run 2>&1 | grep -E "Tests|Duration" | tail -3',
+      0,
+      { output: `export const a = 1;\n${vitest(8)}` },
+      'vitest run: unknown (result-shared) 8/0',
+    ],
+    [
+      'cat src/a.ts; npx vitest run 2> /dev/null | tail -6',
+      0,
+      { output: `export const a = 1;\n${vitest(8)}` },
+      'vitest run: unknown (result-shared) 8/0',
+    ],
+    // One that was killed may have printed nothing, and an old run ends like this one.
+    [
+      'cat last-run.log; npx vitest run 2>&1 | tail -6',
+      0,
+      { output: `served 3 requests\n${vitest(8)}` },
+      'vitest run: unknown (result-shared) 8/0',
+    ],
+  ],
+  [
     'B4: a result that another step may have printed keeps its numbers, and only where it can stand',
     [
       'npm test | tail -30; npx vitest run | tail -30; node scripts/other.mjs',
