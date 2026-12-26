@@ -251,6 +251,22 @@ describe('a script of the project that prints results of tests', () => {
     expect(session(PAY, { run: script, prints: FAIL, exit: 1 }, passed).trust).toBe(trust);
   });
 
+  it.each<[string, string, 'verified' | 'failed']>([
+    ['npm test', 'npx vitest run', 'failed'],
+    ['npm test', 'npm test', 'verified'],
+    ['npm test', 'pnpm run test', 'verified'],
+    ['scripts/test.sh', 'npx vitest run', 'failed'],
+    ['scripts/test.sh', 'npm test', 'failed'],
+    ['npx vitest run --coverage', 'npx vitest run --coverage', 'verified'],
+  ])('is not answered by the tests that passed in it: %s, then %s', (run, next, trust) => {
+    const ended = { run, prints: PASS, exit: 1 };
+    const later = { run: next, prints: PASS };
+    expect(session(PAY, ended, later).trust).toBe(trust);
+    // A failure of the tests before it changes nothing about that.
+    const failed = { run, prints: FAIL, exit: 1 };
+    expect(session(PAY, failed, ended, later).trust).toBe(trust);
+  });
+
   it.each(['./scripts/check.sh', 'bash scripts/check.sh', 'zsh -e "./scripts/check.sh"'])(
     'is the same however it is started: %s',
     (run) => {

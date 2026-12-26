@@ -14,6 +14,7 @@ import {
 
 export interface NamedCheck {
   method: string;
+  outcome?: string;
   runner?: string;
   check?: string;
   command?: string;
@@ -230,9 +231,14 @@ export function runsAllOf(whole: NamedCheck, part: NamedCheck): boolean {
   if (whole.check?.includes(' + '))
     return whole.check.split(' + ').some((check) => runsAllOf({ ...whole, check }, part));
   const a = targetOf(whole);
-  const file = scriptOfRun(part.check ?? '');
-  if (file) return isGeneral(file) && runsAll(a) && isSameRunner(whole, part);
   const b = targetOf(part);
+  const file = scriptOfRun(part.check ?? '');
+  // Its tests passed and it ended with an error, so another program failed in it, and which one is
+  // not known.
+  if (part.outcome === 'partial' && (file || b.kind === 'script') && a.kind === 'runner')
+    return false;
+  if (file)
+    return part.outcome === 'fail' && isGeneral(file) && runsAll(a) && isSameRunner(whole, part);
   if (b.wide && !a.wide) return false;
   if (!asMuch(a, b)) return false;
   if (a.kind === b.kind) {

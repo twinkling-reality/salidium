@@ -236,6 +236,8 @@ const wordsOf = ({ others, check, command }: JudgedRun) => (others ? command : (
 /** Whether runs with the same words and folder are of one check: `repeats` looks at no more. */
 function isSameCheck(a: JudgedRun, b: JudgedRun): boolean {
   if (a.method !== b.method || a.scope !== b.scope || a.runner !== b.runner) return false;
+  // What answers a failure of its tests may not answer an error behind tests that passed.
+  if (a.outcome !== b.outcome) return false;
   // Only in a check does ` + ` join several, so one told by its command is never the same.
   if (a.check !== b.check) return false;
   return a.others === b.others || JSON.stringify(a.others) === JSON.stringify(b.others);
