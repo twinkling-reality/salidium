@@ -251,6 +251,8 @@ export class CodexRolloutParser implements RecordParser {
   private outcome: { turnId: string | undefined; text: string } | undefined;
   /** The last turn in which the person ran something themselves, typed after `!`. */
   private typedIn: string | undefined;
+  /** Whether such a command has an item. It stands before the message that the agent gets. */
+  private typedHaveItems = false;
   private lastProposedPlanSignature: string | undefined;
   /** Processes left running that may print a sensitive file, by handle key, and those that do not. */
   private readonly sensitive = new Set<string>();
@@ -868,8 +870,10 @@ export class CodexRolloutParser implements RecordParser {
         // A command typed after `!` is not the agent's work, but the session was used then.
         if (asString(p.role) === 'user' && /^\s*<user_shell_command>/.test(outputText(p.content))) {
           this.typedIn = this.currentTurnId;
+          const id = asString(p.id) ?? `typed-${lineNo}`;
           return [
             { ...base(makeEventId(sid, 'session', 'used', lineNo)), kind: 'session.updated' },
+            ...(this.typedHaveItems ? [] : this.typedInMessage(id, outputText(p.content), base)),
           ];
         }
         return asString(p.role) === 'user'
@@ -1075,7 +1079,10 @@ export class CodexRolloutParser implements RecordParser {
           lineNo,
         );
       case 'CommandExecution': {
-        if (item.source === 'user_shell') return this.typedCommand(item, p, base);
+        if (item.source === 'user_shell') {
+          this.typedHaveItems = true;
+          return this.typedCommand(item, p, base);
+        }
         if (id?.startsWith('exec-')) this.itemBased = true;
         const code = this.exitCode(item, turnId);
         const { started = '' } = timesOf(item, p, base);
@@ -1375,6 +1382,21 @@ export class CodexRolloutParser implements RecordParser {
     return this.commandOfItem(item, p, code, { byPerson: true }, at);
   }
 
+  /** The same in the older form of a record, where only the message to the agent tells of it. */
+  private typedInMessage(id: string, message: string, base: BaseFn): CanonicalEvent[] {
+    const [, command, result = ''] =
+      /<command>\n([\s\S]*?)\n<\/command>\n<result>\n([\s\S]*)\n<\/result>/.exec(message) ?? [];
+    if (!command) return [];
+    const { exit, body, truncated } = parseExecOutput(result);
+    const over = Date.parse(base('').ts);
+    const seconds = Number(/^Duration: ([\d.]+) seconds$/m.exec(result)?.[1] ?? 0);
+    return this.typedCommand(
+      { id, command: [command], exit_code: exit.code, aggregated_output: body, truncated },
+      { started_at_ms: over - seconds * 1000, completed_at_ms: over },
+      base,
+    );
+  }
+
   /** One finished process with all that its item tells. */
   private commandOfItem(
     item: Record<string, unknown>,
@@ -1415,7 +1437,7 @@ export class CodexRolloutParser implements RecordParser {
           exit,
           outputExcerpt: ex.text,
           outputChars: output.length,
-          truncated: ex.truncated,
+          truncated: ex.truncated || item.truncated === true,
         },
         isError: exit.observation === 'explicit' && exit.code !== 0,
         durationMs,

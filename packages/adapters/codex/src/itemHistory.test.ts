@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { unseenChanges } from '../../../core/src/projections/unseenChanges.ts';
 import { codexAdapter } from './codexAdapter.ts';
 import { parseCodexHookPayload } from './hookPayloads.ts';
-import { recorded } from './testing/recordedPage.ts';
+import { pageOfLines, recorded } from './testing/recordedPage.ts';
 import { buildSyntheticRollout } from './testing/syntheticRollout.ts';
 
 /*
@@ -862,6 +862,53 @@ describe('a command that the person typed after an exclamation mark', () => {
       ),
     );
     expect(typed(events)).toEqual([['t1', 'ls']]);
+  });
+
+  it('is told by the message to the agent alone in the older form', () => {
+    const older = lines
+      .filter((line) => !line.includes('"source":"user_shell"'))
+      .map((line, i) => (i ? line : line.replace('"paginated"', '"legacy"')));
+    expect(older[0]).toContain('"legacy"');
+    const results = (some: string[]) =>
+      Object.values(stateAfter(parse(some)).activities).flatMap(({ byPerson, input, result }) =>
+        byPerson && result?.kind === 'command' ? [[input, result.exit, result.outputExcerpt]] : [],
+      );
+    expect(results(older)).toHaveLength(4);
+    const inFolder = results(lines).map(([, exit, printed], i) => [
+      results(older)[i]?.[0],
+      exit,
+      printed,
+    ]);
+    expect(results(older)).toEqual(inFolder);
+    expect(typed(parse(older))).toEqual(typed(parse(lines)));
+  });
+
+  it('stands on the page of the older form as one of theirs, with what that message tells', () => {
+    const words = ['<user_shell_command>', '<command>', 'npm test', '</command>', '<result>'];
+    const typedIn = (code: number, ...printed: string[]) => {
+      const result = [`Exit code: ${code}`, 'Duration: 1.5000 seconds', 'Output:', ...printed];
+      const message = [...words, ...result, '</result>', '</user_shell_command>'].join('\n');
+      return { type: 'message', role: 'user', content: [{ type: 'input_text', text: message }] };
+    };
+    const tap = '# tests 4\n# pass 3\n# fail 1';
+    const { state, steps } = pageOfLines(
+      writtenWith(
+        ...[{ history_mode: 'legacy' }, begin('t1'), typedIn(1, tap)],
+        ...[typedIn(1, 'Total output lines: 900', '…6000 tokens truncated…', tap)],
+        ...[typedIn(-1, 'command aborted by user'), { type: 'task_complete', turn_id: 't1' }],
+      ),
+    );
+    const failed = 'npm test | failed | run by you | 3\u00a0passed | 1\u00a0failed';
+    expect(steps).toEqual([[failed, failed, 'npm test | run by you']]);
+    const calls = Object.values(state.activities).map(({ startedAt, endedAt = '', result }) => [
+      ...[startedAt.slice(17, 23), endedAt.slice(17, 23)],
+      result?.kind === 'command' && result.truncated,
+    ]);
+    expect(calls).toEqual([
+      ['00.500', '02.000', false],
+      ['01.500', '03.000', true],
+      ['02.500', '04.000', false],
+    ]);
   });
 
   it('has no result where it was stopped, or never began', () => {
