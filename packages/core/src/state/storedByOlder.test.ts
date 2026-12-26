@@ -74,3 +74,106 @@ describe('a helper whose end version 0.9.0 stored under its path', () => {
     expect(helpersOf('claude-code', (b) => [stored(b), ...again(b)])).toHaveLength(2);
   });
 });
+
+describe('a forked session of Claude Code that version 0.9.0 stored as one request', () => {
+  const at = (minute: number, second = 0) =>
+    new Date(Date.UTC(2026, 11, 25, 10, minute, second)).toISOString();
+  const [FORK, COPY] = ['fork', 'copied'];
+
+  /** Its events in the order of the store. All that it copied has the id of the fork. */
+  function read(tell: (add: ReturnType<typeof adding>) => void) {
+    const b = new EventBuilder('claude-code:s');
+    const { sessionId } = b;
+    const state = createInitialState({
+      sessionId,
+      provider: 'claude-code',
+      providerSessionId: 's',
+    });
+    applyEvent(state, b.sessionStarted());
+    tell(adding(b, (event) => applyEvent(state, event)));
+    return state.turns.map(({ id, prompt, added = [], lastMessage, activityIds }) => [
+      ...[id, [prompt, ...added.map(({ text }) => text)], lastMessage, activityIds.length],
+    ]);
+  }
+
+  const adding = (b: EventBuilder, apply: (event: StoredEvent) => void) => {
+    const add = (turnId: string, ts: string, event: StoredEvent, id = event.id) =>
+      apply({ ...event, id, turnId, ts });
+    return {
+      /** Its event names the turn of the fork too, and the line of the record. */
+      asked: (turnId: string, ts: string, text: string, record = '') =>
+        add(turnId, ts, b.turnStarted(text), `${b.sessionId}#turn:${FORK}:start:${record}`),
+      heard: (ts: string, text: string) => {
+        const event = b.turnStarted(text);
+        const source = { ...event.source, channel: 'hook' as const };
+        add(FORK, ts, { ...event, source }, `${b.sessionId}#turn:${FORK}:start`);
+      },
+      worked: (turnId: string, ts: string) =>
+        add(turnId, ts, b.toolCalled(`c${ts}`, 'Bash', { kind: 'command', command: 'ls' })),
+      ended: (turnId: string, ts: string, text: string) =>
+        add(turnId, ts, b.turnEnded(text), `${b.sessionId}#turn:${turnId}:end:${ts}`),
+    };
+  };
+
+  it('has the copied requests in the turn that has their work, whichever was stored first', () => {
+    for (const first of ['Copied', 'In the fork']) {
+      const all = read(({ asked, heard, worked, ended }) => {
+        // A hook can have told the last request before the record told the ones before it.
+        if (first === 'Copied') asked(FORK, at(0), first);
+        else heard(at(20), first);
+        if (first !== 'Copied') ended(FORK, at(21), 'Forked.');
+        worked(FORK, at(10, 5));
+        ended(FORK, at(11), 'Tested.');
+        ended(FORK, at(13), 'Talked.');
+        if (first === 'Copied') ended(FORK, at(21), 'Forked.');
+        // After the update.
+        asked(COPY, at(10), 'Test it', COPY);
+        asked('talk', at(12), 'Only talk', 'talk');
+        asked(FORK, at(20), 'In the fork', 'last');
+      });
+      const before = first === 'Copied' ? ['Copied'] : [];
+      expect(all).toEqual([
+        [FORK, [...before, 'Test it', 'Only talk', 'In the fork'], 'Forked.', 1],
+      ]);
+    }
+  });
+
+  it('gives a request its own turn when none of its work, or only the begin of it, was stored', () => {
+    const stored = [FORK, ['Copied'], 'Labeled.', 1];
+    const all = read(({ asked, worked, ended }) => {
+      asked(FORK, at(0), 'Copied');
+      worked(FORK, at(0, 5));
+      ended(FORK, at(1), 'Labeled.');
+      asked(COPY, at(10), 'Test it', COPY);
+      worked(COPY, at(10, 5));
+      ended(COPY, at(11), 'Tested.');
+    });
+    expect(all).toEqual([stored, [COPY, ['Test it'], 'Tested.', 1]]);
+    const begun = read(({ asked, worked, ended }) => {
+      asked(FORK, at(0), 'Copied');
+      ended(FORK, at(1), 'Labeled.');
+      worked(FORK, at(10, 5));
+      asked(COPY, at(10), 'Test it', COPY);
+      ended(COPY, at(11), 'Tested.');
+    });
+    expect(begun).toEqual([stored, [COPY, ['Test it'], 'Tested.', 0]]);
+  });
+});
+
+it('counts the requests that are left when a command of the person was none', () => {
+  const b = new EventBuilder('claude-code:s');
+  const { sessionId } = b;
+  const state = createInitialState({ sessionId, provider: 'claude-code', providerSessionId: 's' });
+  const [start, first, typed] = [
+    b.sessionStarted(),
+    b.turnStarted('Label it'),
+    b.turnStarted('<bash-input>git status</bash-input>'),
+  ];
+  const step = b.toolCalled('typed:1', 'Bash', { kind: 'command', command: 'git status' });
+  const again = { ...step, ts: typed.ts, turnId: first.turnId, byPerson: true as const };
+  for (const event of [start, first, typed, again]) applyEvent(state, event as StoredEvent);
+  expect([state.turns.map(({ prompt }) => prompt), state.counters.turns]).toEqual([
+    ['Label it'],
+    1,
+  ]);
+});

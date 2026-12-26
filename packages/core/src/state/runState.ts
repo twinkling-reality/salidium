@@ -121,6 +121,8 @@ export interface Asked {
   at: string;
   seq: number;
   by: Way[];
+  /** Its own turn, when it stands in that of an earlier one. See `holderOf`. */
+  turnId?: string;
 }
 
 export interface Turn {
@@ -153,6 +155,8 @@ export interface Turn {
   endInferred?: boolean;
   /** Its record told the end, and it tells one only, after all work of the turn. */
   isOver?: true;
+  /** When it ended once more. */
+  otherEnds?: string[];
 }
 
 export type ActivityStatus = 'running' | 'completed' | 'failed' | 'unknown';

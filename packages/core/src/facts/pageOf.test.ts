@@ -381,6 +381,16 @@ describe('the last commit', () => {
   });
 });
 
+it('tells what the agent said in the order of its times, also of two turns of one request', () => {
+  const { turns } = pageFrom((b) => {
+    const asked = b.turnStarted('Do it');
+    const own = (event: StoredEvent) => ({ ...event, turnId: 'own' });
+    const [first, second] = [own(b.turnEnded('One.')), b.turnEnded('Two.')];
+    return [asked, own(b.message('One.')), second, { ...first, seq: second.seq + 1 }];
+  });
+  expect(turns).toMatchObject([{ answer: { text: 'One.' }, later: [{ text: 'Two.' }] }]);
+});
+
 describe('a commit or a push that may never have been made', () => {
   type Ran = [command: string, output?: string, exitCode?: number];
   const saidOn = (page: SessionPage) => [say.commits(page), say.pushed(page)];

@@ -42,7 +42,7 @@ import { ownEntry, setEntry } from './keyedRecord.ts';
 import { applyReviewRulesAfterEvent } from './reviewRules.ts';
 import type { Activity, Asked, Claim, FileState, PlanList, RunState, Turn } from './runState.ts';
 import { judgeTurnsAgain } from './settledTurns.ts';
-import { asCodexMeant, holderOf, joinHelpers, wasTyped } from './storedByOlder.ts';
+import { asCodexMeant, givenBack, holderOf, joinHelpers, wasTyped } from './storedByOlder.ts';
 import {
   closeSubagents,
   onSubagentCalled,
@@ -302,7 +302,7 @@ function turnFor(state: RunState, event: StoredEvent): Turn | undefined {
       orderTurns(state, found);
     }
     if (found) return found;
-    if (!isOfCodexHelper(event)) return openTurn(state, event.turnId, '', event);
+    if (!isOfCodexHelper(event)) return openForWork(state, event.turnId, event);
   }
   if (isOfCodexHelper(event)) return state.turns.findLast((t) => t.startedAt <= event.ts);
   const byTime = state.turns.find(
@@ -312,6 +312,14 @@ function turnFor(state: RunState, event: StoredEvent): Turn | undefined {
   const [first] = state.turns;
   if (!byTime && first && event.ts < first.startedAt) return undefined;
   return byTime ?? currentTurn(state) ?? state.turns[state.turns.length - 1];
+}
+
+/** A turn whose request nobody told yet, or only as one in the turn of another. */
+function openForWork(state: RunState, id: string, by: StoredEvent): Turn {
+  const asked = givenBack(state, id);
+  const turn = openTurn(state, id, asked?.text ?? '', asked ? { ...by, ts: asked.at } : by);
+  if (asked) turn.askedBy = asked.by;
+  return turn;
 }
 
 function openTurn(state: RunState, id: string, prompt: string, by: StoredEvent): Turn {
@@ -498,7 +506,8 @@ function addPrompt(
     // stop hooks, and has the prompt id of the turn before. The record tells it with the right one.
     const isNext = way === 'hook' && turn.endedAt && e.source.provider === 'claude-code';
     if (!text || isNext) return;
-    asked.push({ text, at: e.ts, seq: e.seq, by: [way] });
+    const own = e.turnId === turn.id ? undefined : e.turnId;
+    asked.push({ text, at: e.ts, seq: e.seq, by: [way], ...(own ? { turnId: own } : {}) });
     personAnswered(state, e.ts);
     log.add('why', `Added: ${headlineOf(text, 140)}`, 'reported', {
       author: 'user',
@@ -533,11 +542,10 @@ function goOn(state: RunState, turn: Turn, ts: string): void {
 
 function onTurnEnded(state: RunState, e: StoredEventOf<'turn.ended'>, log: ChangeLog) {
   let turn = e.turnId ? turnById(state, e.turnId) : currentTurn(state);
-  if (!turn && e.turnId) {
-    turn = openTurn(state, e.turnId, '', e);
-  }
+  if (!turn && e.turnId) turn = openForWork(state, e.turnId, e);
   if (!turn) return;
   const { id } = turn;
+  if (turn.endedAt && turn.endedAt !== e.ts) turn.otherEnds = [...(turn.otherEnds ?? []), e.ts];
   // Codex writes one end of a turn, after all of its work. Each hook tells when it arrived, which can
   // be seconds after that.
   const isLast = e.source.channel === 'rollout';

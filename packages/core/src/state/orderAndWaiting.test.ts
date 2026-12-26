@@ -43,6 +43,18 @@ function begin() {
 }
 
 describe('rule 20: order is the order of the times', () => {
+  it('has a turn without its request before the ones that began after its first step', () => {
+    const { b, start } = begin();
+    const step = (id: string, seconds: number) =>
+      later({ ...b.toolCalled(id, 'Bash', command('ls')), turnId: 'unasked' }, seconds);
+    // A helper works on for long, and its file can be read from the end of the work on.
+    const { state } = read([...start, step('c2', 300), step('c1', -60)]);
+    expect(state.turns.map(({ id, index }) => [id, index])).toEqual([
+      ['unasked', 0],
+      ['p1', 1],
+    ]);
+  });
+
   it('judges a check by when it began, whether the edit is read before or after it', () => {
     const { b, start } = begin();
     const edit = b.edit('e', `${ROOT}/src/pay.ts`, 1, 0);

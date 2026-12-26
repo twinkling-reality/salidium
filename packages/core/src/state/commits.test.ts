@@ -317,6 +317,7 @@ describe('the folder of a commit', () => {
   it.each([
     ['/Users/me/shop', 'file:///Users/me/shop'],
     ['/Users/me/my shop', 'file:///Users/me/my%20shop'],
+    ['file:///Users/me/my%20shop', '/Users/me/my shop'],
     ['/Users/me/shop', 'packages/a'],
     ['/Users/me/shop', '/Users/me/Shop'],
     ['/Users/me/shop', '~/shop'],
@@ -404,6 +405,29 @@ it('is no push when the other side refused it, whatever else the command printed
   // Of several branches the ones that Git names as sent are there.
   const partly = failed('git push origin main fix', `${REFUSED}\n * [new branch] fix -> fix`);
   expect(partly.pushes.map(({ branch }) => branch)).toEqual(['fix']);
+});
+
+it('knows which commit a late one follows, also in what an earlier version kept', () => {
+  const commit = (callId: string, at: string) => ({
+    sha: '',
+    at: `2026-12-25T10:${at}:00.000Z`,
+    callId,
+  });
+  const state = stateOf('/repo/app', []);
+  // It kept no list of all that were made.
+  Object.assign(state.git, { commits: [commit('a', '00'), commit('d', '10')], made: undefined });
+  const late = (id: string, at: string, command: string) => {
+    const b = new EventBuilder('claude-code:t', `2026-12-25T10:${at}:00.000Z`);
+    const events = [
+      b.toolCalled(id, 'Bash', { kind: 'command', command }),
+      b.toolCompleted(id, 'Bash', ran('')),
+    ];
+    for (const event of events) applyEvent(state, { ...event, seq: (state.latestSeq ?? 0) + 1 });
+    return state.git.commits.map(({ callId }) => callId);
+  };
+  expect(late('c', '05', 'git commit -q --amend --no-edit')).toEqual(['c', 'd']);
+  // The amended one took the place of this one.
+  expect(late('b', '02', 'git commit -qm b')).toEqual(['a', 'c', 'd']);
 });
 
 it('counts a commit once when it was amended before a better record of it came', () => {

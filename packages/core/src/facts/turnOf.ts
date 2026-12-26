@@ -145,13 +145,15 @@ export function callsOf(state: RunState, { n, turns }: Request): Activity[] {
  */
 export const saidAtEnd = ({ turns }: Request, { ends }: Told): Said[] =>
   turns.length
-    ? turns.flatMap(({ id, lastMessage, endedAt, outcome }) => {
-        const told = ends?.get(id);
-        if (told) return told.map(({ parts: _, ...said }) => said);
-        const text = lastMessage?.trim();
-        const isOver = endedAt && (outcome ?? 'completed') === 'completed';
-        return text && isOver ? [{ at: endedAt, ...wordsOf(text) }] : [];
-      })
+    ? turns
+        .flatMap(({ id, lastMessage, endedAt, outcome }) => {
+          const told = ends?.get(id);
+          if (told) return told.map(({ parts: _, ...said }) => said);
+          const text = lastMessage?.trim();
+          const isOver = endedAt && (outcome ?? 'completed') === 'completed';
+          return text && isOver ? [{ at: endedAt, ...wordsOf(text) }] : [];
+        })
+        .sort((a, b) => byTime(a.at, b.at))
     : (ends?.get(NO_TURN) ?? []);
 
 /**

@@ -19,6 +19,7 @@ function clean(path: string): string {
 
 function cleanPath(path: string): string {
   const parts: string[] = [];
+  // Version 0.9.0 stored the folder of a session of Codex as the address that Codex writes.
   const text = nativePath(path)
     .replaceAll('\\', '/')
     .replace(/^[a-z](?=:\/)/, (drive) => drive.toUpperCase())
@@ -51,8 +52,7 @@ export function isElsewhere(
 export function resolveFolder(base: string | null | undefined, target: string): string | null {
   const from = base ? clean(base) : '';
   const home = /^(?:[A-Z]:)?\/(?:Users|home)\/[^/]+/.exec(from)?.[0];
-  const to = nativePath(target);
-  const named = home ? to.replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/, home) : to;
+  const named = home ? target.replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/, home) : target;
   // The shell of Git for Windows calls the drive C: `/c`.
   const text = /^[A-Z]:/.test(from) ? named.replace(/^\/([A-Za-z])(?=\/|$)/, '$1:/') : named;
   if (/[$`*?]|^~/.test(text)) return null;

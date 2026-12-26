@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { RunState, Turn } from './runState.ts';
-import { orderTurns } from './turns.ts';
+import { orderTurns, turnById } from './turns.ts';
 
 /** So many turns, a second apart, that note how often one of them is looked at. */
 function counted(length: number) {
@@ -21,6 +21,16 @@ it('looks at no more turns of a long session than of a short one while they are 
     const { state, all, seen } = counted(length);
     for (const turn of [all[0], all[length / 2], all[length - 1]])
       if (turn) orderTurns(state, turn);
+    return seen.looks;
+  };
+  expect(looksIn(4000)).toBe(looksIn(10));
+});
+
+it('finds the newest turn without a look at those before it', () => {
+  const looksIn = (length: number) => {
+    const { state, all, seen } = counted(length);
+    for (const [index, turn] of all.entries()) turn.id = `t${index}`;
+    expect(turnById(state, `t${length - 1}`)).toBe(all[length - 1]);
     return seen.looks;
   };
   expect(looksIn(4000)).toBe(looksIn(10));

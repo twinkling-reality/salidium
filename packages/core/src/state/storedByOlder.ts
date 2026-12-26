@@ -1,8 +1,8 @@
 import { makeEventId, type StoredEventOf } from '@salidium/protocol';
 import { wholePath } from '../shell/nativePath.ts';
 import { ownEntry } from './keyedRecord.ts';
-import type { RunState, SubagentState, Turn } from './runState.ts';
-import { turnById, workedAfter } from './turns.ts';
+import type { Asked, RunState, SubagentState, Turn } from './runState.ts';
+import { turnById } from './turns.ts';
 
 /*
  * An event stays in the store as it was written. What version 0.9.0 and those before it stored, and
@@ -20,8 +20,27 @@ export function holderOf(state: RunState, e: StoredEventOf<'turn.started'>): Tur
   const id = first.slice(makeEventId(e.sessionId, 'turn', '').length);
   // Any other request names its own turn, which is a new one here.
   const turn = id === e.turnId ? undefined : turnById(state, id);
-  if (!turn || turn.startedAt > e.ts) return undefined;
-  return e.ts < (turn.endedAt ?? '') || workedAfter(state, turn, e.ts) ? turn : undefined;
+  if (!turn) return undefined;
+  const { startedAt, added = [], activityIds, endedAt = '', otherEnds = [] } = turn;
+  // A hook can have told a later request of the same turn, which has the work after that.
+  const next = [startedAt, ...added.map(({ at }) => at)].filter((at) => at > e.ts).sort()[0];
+  const isIts = (at: string) => at > e.ts && (next === undefined || at < next);
+  const hasWorked = activityIds.some((callId) => {
+    const a = ownEntry(state.activities, callId);
+    return a !== undefined && !a.agentId && !a.byPerson && isIts(a.startedAt);
+  });
+  return hasWorked || [endedAt, ...otherEnds].some(isIts) ? turn : undefined;
+}
+
+/**
+ * The same request again, when the rest of its work comes under its own turn: they had stored only
+ * the beginning of it. So it is told once, and with its answer.
+ */
+export function givenBack(state: RunState, turnId: string): Asked | undefined {
+  const turn = state.turns.find(({ added }) => added?.some((one) => one.turnId === turnId));
+  const asked = turn?.added?.find((one) => one.turnId === turnId);
+  if (turn) turn.added = turn.added?.filter((one) => one !== asked);
+  return asked;
 }
 
 /**
