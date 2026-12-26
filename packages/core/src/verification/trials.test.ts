@@ -161,6 +161,18 @@ describe('a file that was copied away and back', () => {
       'mkdir /tmp/a.js; mv src/a.js /tmp/a.js; npm test; mv /tmp/a.js src/a.js',
     ],
     [
+      'was written again by a step that seems to look',
+      `cp src/a.js /tmp/a; ${BREAK}; npm test; sed -n 'w /tmp/a' src/c.js; cp /tmp/a src/a.js`,
+    ],
+    [
+      'was written again by the second name',
+      `cp src/a.js /tmp/a; ${BREAK}; npm test; uniq src/c.js /tmp/a; cp /tmp/a src/a.js`,
+    ],
+    [
+      'was written again by an option',
+      `cp src/a.js /tmp/a; ${BREAK}; npm test; git diff --output=/tmp/a; cp /tmp/a src/a.js`,
+    ],
+    [
       'can be the same file as one in the folder for temporary files',
       `cp src/a.js /tmp/x/a; ${BREAK}; npm test; cp src/b.js $TMPDIR/a; cp /tmp/x/a src/a.js`,
     ],
@@ -317,6 +329,20 @@ describe('a file that was copied away and back', () => {
       'echo 1 > src/build/conf.js',
       'rm -rf node_modules',
       'mv node_modules/x node_modules/y',
+      // Their names say that they only look or check, which is no proof.
+      'sh scripts/dev.sh',
+      './scripts/clean.sh',
+      'make clean',
+      'node scripts/check.js',
+      // An option or a second name makes these write.
+      "sed -n 'w src/b.js' src/c.js",
+      "sed 's/3/4/w src/b.js' src/c.js",
+      'uniq src/c.js src/b.js',
+      'git diff --output=src/b.js',
+      `awk '{ print > "src/b.js" }' src/c.js`,
+      `awk '{ system("echo 1 > src/b.js") }' src/c.js`,
+      '(cd /tmp && sort -o /repo/shop/src/b.js x)',
+      'fd b.js -x rm',
     ].map((step) => [
       'what stays there',
       `cp src/a.js /tmp/a; ${BREAK}; ${step}; npm test; cp /tmp/a src/a.js`,
@@ -530,6 +556,11 @@ describe('several files, runs and trials in one command', () => {
       'a check that is a script of the project behind the trial',
       `cp src/a.js /tmp/a; ${BREAK}; npm test; cp /tmp/a src/a.js; node scripts/check.js`,
       ['npm test: src/a.js', 'node scripts/check.js: no trial'],
+    ],
+    [
+      'a check that is a script of the project and may write',
+      `cp src/a.js /tmp/a; ${BREAK}; node scripts/check.js; npm test; cp /tmp/a src/a.js`,
+      ['node scripts/check.js: src/a.js', 'npm test: no trial'],
     ],
     [
       'a real change to the file before it was copied',

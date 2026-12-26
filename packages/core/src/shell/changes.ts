@@ -124,6 +124,23 @@ const A_COPY = /(?:[._-](?:bak|backup|orig|original|old|off|disabled|hidden|save
 /** What Git keeps of the files stands below this name, which no path has. */
 const KEPT_BY_GIT = 'git:';
 
+/**
+ * Programs that surely change no file, whatever stands in their words. `onlyLooks` is a good guess
+ * about many more. Here it has to be certain, because a real failure would be put aside otherwise.
+ */
+const ONLY_LOOKS = new Set(
+  `ls cat head tail grep egrep fgrep zgrep rg ag ack find fd stat file wc du df sort tree
+  uniq cut tr diff cmp comm paste join column fold nl tac rev od hexdump strings jq yq awk gawk
+  basename dirname realpath readlink md5 md5sum shasum sha1sum sha256sum cksum
+  pwd which whereis type command echo printf print true false : test [ [[ date cal sleep seq expr bc let
+  uname hostname whoami id ps pgrep lsof nproc sw_vers mkdir mktemp
+  cd pushd popd set unset export local declare readonly typeset shift return break continue exit wait`
+    .trim()
+    .split(/\s+/),
+);
+const GIT_ONLY_LOOKS =
+  /^(?:status|log|diff|show|blame|rev-parse|rev-list|ls-files|ls-tree|merge-base|describe|shortlog|reflog|cat-file|check-ignore|grep|clean)$/;
+
 const SHELL = /^(?:ba|z|da|k)?sh$/;
 const PYTHON = /^python[\d.]*$/;
 const ASSIGNMENT = /^([A-Za-z_]\w*)(\+?)=/;
@@ -430,7 +447,7 @@ export class Changes {
     const unread = unreadBy(started);
     // What works on a temporary folder is no change to the project, and can still reach any file.
     if (unread && !this.worksAside(args)) this.note(unread.what, unread.open);
-    else if (unread) this.touches.push({});
+    else if (unread || !(isCheck || ONLY_LOOKS.has(name))) this.touches.push({});
   }
 
   /** Whether it was told to work in a folder that is none of the project, as `tar -C /tmp/a`. */
@@ -469,6 +486,8 @@ export class Changes {
         return true;
       case 'sed':
       case 'gsed': {
+        // `w b.js` and `s/a/b/w b.js` write into a file.
+        if (args.some(({ text }) => /(?:^|[^a-zA-Z])[gpI\d]*w\s/.test(text))) this.touches.push({});
         if (!has(/^-[a-zA-Z]*i|^--in-place/)) return true;
         const own = withEnding(args);
         const files = withoutValues(own, '-e -f -l --expression --file').filter(({ text }) => text);
@@ -495,6 +514,10 @@ export class Changes {
         this.changeInPlace(args, isGiven ? files : files.slice(1), `${name} -i`, how);
         return true;
       }
+      case 'uniq':
+        // The second name is that of the file into which it prints.
+        if (withoutValues(args, '-f -s -w').length > 1) this.touches.push({});
+        return true;
       case 'diff':
       case 'cmp': {
         const [path, from] = names.flatMap((word) => this.pathsOf(word));
@@ -507,6 +530,7 @@ export class Changes {
         return true;
       case 'awk':
       case 'gawk':
+        if (args.some(({ text }) => /\bsystem\s*\(|\|\s*"/.test(text))) this.touches.push({});
         if (!args.some(({ text }) => text === 'inplace')) return false;
         this.change(withoutValues(args, '-i -v -F -f').slice(1), 'update', 'awk -i inplace');
         return true;
@@ -557,8 +581,9 @@ export class Changes {
         const isRead = this.git(args, body);
         const [sub = ''] = gitWords(args.map(({ raw }) => raw));
         this.complains = ['fatal: ', 'error: pathspec ', 'error: unable to '];
+        if (has(/^--output/)) this.touches.push({});
         // It may change what Git keeps, and with that what `git restore` brings back.
-        if (this.touches.length === length && !/^(?:status|log|diff|show)$/.test(sub))
+        else if (this.touches.length === length && !GIT_ONLY_LOOKS.test(sub))
           this.touches.push({ path: KEPT_BY_GIT, below: true });
         return isRead;
       }
@@ -579,10 +604,11 @@ export class Changes {
     return true;
   }
 
-  /** A script in a file of the project. */
+  /** A script in a file of the project. That its name says that it only looks is no proof. */
   private noteOwn(names: readonly Word[]): void {
     const script = scriptName(names.map(({ text }) => plain(text)));
     if (script) this.note(script, true);
+    else this.touches.push({});
   }
 
   private remove(words: readonly Word[], isRecursive: boolean, what: string): void {
@@ -894,7 +920,9 @@ export function givenFiles(name: string, args: readonly Word[]): Word[] {
   if (at < 0) return [];
   const given = args.slice(at + 1);
   const end = given.findIndex(({ text }) => text === ';' || text === '+');
-  return filled(end < 0 ? given : given.slice(0, end));
+  const words = filled(end < 0 ? given : given.slice(0, end));
+  // `fd` puts the file behind the words where none of them has a place for it.
+  return name === 'fd' && !words.includes(file) ? [...words, file] : words;
 }
 
 /** `src/`, `.` and `..` */
