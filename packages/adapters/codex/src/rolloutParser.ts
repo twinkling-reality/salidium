@@ -133,9 +133,15 @@ function requestInEvent(p: Record<string, unknown>): string | undefined {
 function requestInItem({ content }: Record<string, unknown>): string | undefined {
   const message = outputText(content);
   if (message.trim()) return message;
-  const has = (...types: string[]) =>
-    Array.isArray(content) && content.some((part) => types.includes(asString(part?.type) ?? ''));
-  return attachedAlone(has('image', 'local_image'), has('audio', 'local_audio'));
+  const parts: unknown[] = Array.isArray(content) ? content : [];
+  const of = (...types: string[]) =>
+    parts.map(asObject).filter((part) => types.includes(asString(part?.type) ?? ''));
+  // An app or a skill that the person chose from a list, and wrote nothing beside it.
+  const chosen = of('mention', 'skill').flatMap((part) => asString(part?.name) ?? []);
+  return (
+    attachedAlone(of('image', 'local_image').length > 0, of('audio', 'local_audio').length > 0) ??
+    (chosen.length > 0 ? `[${chosen.join(', ')}]` : undefined)
+  );
 }
 
 /**

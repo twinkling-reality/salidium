@@ -156,13 +156,14 @@ describe('a history kept as items', () => {
     expect(requests(rollout, hooks)).toEqual(alone);
   });
 
-  it('keeps a request that is only a picture or a recording, and joins the parts of one', () => {
+  it('keeps a request without words, such as a picture or a file alone, and joins the parts of one', () => {
     const picture = { type: 'local_image', path: '/Users/me/green.png' };
     const file = { type: 'mention', name: 'cart.mjs', path: '/Users/me/shop/src/cart.mjs' };
     const contents = [
       [picture],
       [{ type: 'image', image_url: 'data:image/png;base64,iVBO' }],
       [{ type: 'local_audio', path: '/Users/me/note.m4a' }],
+      [text(''), { type: 'skill', name: 'review', path: '/Users/me/review/SKILL.md' }, file],
       [picture, text('What is its name?'), file, text(' And its size?')],
       [text('  ')],
     ];
@@ -173,6 +174,7 @@ describe('a history kept as items', () => {
       [['t1', 'asked', '[image]']],
       [['t1', 'asked', '[image]']],
       [['t1', 'asked', '[audio]']],
+      [['t1', 'asked', '[review, cart.mjs]']],
       [['t1', 'asked', 'What is its name? And its size?']],
       [],
     ]);
