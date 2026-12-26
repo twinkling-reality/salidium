@@ -201,6 +201,12 @@ jobs:
           packages/core/src/state/changeLog.test.ts
           packages/ui/src/lib/format.test.ts
 
+      # Runs commands for real, with made-up programs, in the shells that agents use on a Mac.
+      # Everywhere else this test is skipped.
+      - name: Hold what is said of a command against how it ended
+        if: runner.os == 'macOS'
+        run: pnpm exec vitest run packages/core/src/testing/shell/shellTruth.test.ts
+
       - run: pnpm build
 
       - name: Check the publishable package shape
