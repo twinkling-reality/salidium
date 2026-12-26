@@ -28,6 +28,10 @@ export function isMachineNotice(text: string, origin: unknown): boolean {
   return /^\s*(?:Read the output file to retrieve [^\n]*\s*)?$/.test(text.slice(end));
 }
 
+/** Whether the program wrote that the person stopped the agent. A person can ask with these words too. */
+export const isStopNotice = (text: string, origin: unknown): boolean =>
+  asObject(origin)?.kind !== 'human' && /^\s*\[Request interrupted by user/.test(text);
+
 /** The program escapes these three signs in what it puts between tags of its own. */
 const unescaped = (text: string) =>
   text.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&');

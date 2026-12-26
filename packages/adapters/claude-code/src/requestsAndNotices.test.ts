@@ -474,6 +474,13 @@ describe('how a turn ended', () => {
     expect(parse([user('go', P1), user(stop)]).at(-1)).toMatchObject({ outcome: 'interrupted' });
   });
 
+  it('is no stop when a person asks with the words of one', () => {
+    const words = '[Request interrupted by user]';
+    const asked = user(words, { ...P1, origin: { kind: 'human' } });
+    const { turns } = reduce(parse([asked, user('Go on', { promptId: 'p2' })]));
+    expect(turns.map(({ prompt }) => prompt)).toEqual([words, 'Go on']);
+  });
+
   it('is told each time the person stops the same turn', () => {
     const stop = () => user('[Request interrupted by user for tool use]');
     const [first, second] = [stop(), stop()];

@@ -15,7 +15,7 @@ import {
   type PlanItem,
   type ToolResult,
 } from '@salidium/protocol';
-import { isMachineNotice, promptIn, readTaskNotice, typedLine } from './prompts.ts';
+import { isMachineNotice, isStopNotice, promptIn, readTaskNotice, typedLine } from './prompts.ts';
 import {
   CUT,
   mapPlanUpdate,
@@ -346,7 +346,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
         ? typedLine(content.trim())
         : undefined;
     if (typed) return this.parseTyped(typed, record, ts, source, lineNo);
-    const isStop = /^\[Request interrupted by user/.test(contentText(content).trim());
+    const isStop = isStopNotice(contentText(content), record.origin);
     // Only an answer can be stopped. Before anything else that a person does there was none.
     const events =
       agentId || record.isMeta === true ? [] : this.typedEvents(this.typedBefore(record), isStop);

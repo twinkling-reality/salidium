@@ -39,6 +39,20 @@ it.each(['2.1.300', '2.1.346'])(
   },
 );
 
+it('keeps a command that the person typed apart, with its answer', () => {
+  // The line behind the command names the turn, and the command itself has the id of the copy.
+  const b = syntheticLines({ version: '2.1.346' });
+  const lines = [b.asked('One'), b.said('First.'), ...b.typed('npm test', 'ok'), b.said('Good.')];
+  lines.push(b.asked('Two'), b.said('Second.'));
+  const { page } = imported([...b.copied(lines), b.asked('Three'), b.said('Third.')]);
+  expect(page.turns.map(({ asked, answer }) => [asked?.text, answer?.text])).toEqual([
+    ['One', 'First.'],
+    ['! npm test', 'Good.'],
+    ['Two', 'Second.'],
+    ['Three', 'Third.'],
+  ]);
+});
+
 it('leaves the requests of a session that is no copy the ids by which the hooks know them', () => {
   const b = syntheticLines({ version: '2.1.300' });
   const lines = [b.asked('One'), b.said('Done.'), b.asked('Two'), b.said('Done.')];
