@@ -1,12 +1,18 @@
-import { createRedactor, type KnownValues, redactEvent } from '@salidium/core';
+import { createRedactor, type KnownValues, type RunState, redactEvent } from '@salidium/core';
 import type { CanonicalEvent, ToolInput } from '@salidium/protocol';
+import { rememberHidden } from './hiddenBefore.ts';
 import { WithheldSteps } from './withheldSteps.ts';
 
 /**
  * Reads entries as they are read before they are stored, only for what is hidden in them. The
  * numbers of the placeholders are given when the entries are stored, in the order in which they are.
+ * After a start a file is read again whose entries the session has stored (`stateOf`), and a value
+ * in the commands and paths of those keeps the number that it has there.
  */
-export function teacherOf(known: KnownValues): (events: readonly CanonicalEvent[]) => void {
+export function teacherOf(
+  known: KnownValues,
+  stateOf: () => RunState | undefined = () => undefined,
+): (events: readonly CanonicalEvent[]) => void {
   const inputs = new Map<string, ToolInput>();
   const withheld = new WithheldSteps();
   const redactor = createRedactor(0, known);
@@ -28,7 +34,10 @@ export function teacherOf(known: KnownValues): (events: readonly CanonicalEvent[
       });
       withheld.read(stored);
     }
+    const isHiding = known.numbers.size > numbers.size;
     known.numbers.clear();
     for (const [secret, number] of numbers) known.numbers.set(secret, number);
+    const state = isHiding ? stateOf() : undefined;
+    if (state) for (const event of events) rememberHidden(state, event, redactor);
   };
 }

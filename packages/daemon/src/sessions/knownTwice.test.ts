@@ -588,6 +588,41 @@ describe('a code cell of an older Codex that puts its command together', () => {
   });
 });
 
+describe('a check that a helper repairs after a start', () => {
+  const check = `npm test -- ${KEY}`;
+  const ends = { ends: 'It passes.' };
+
+  it.each([
+    ['its hooks and its record', check],
+    ['its record alone', check],
+    ['its record alone', `SHOP_PASSWORD=${KEY} npm test`],
+  ])('does not stay failed beside its own pass, told by %s: %s', async (told, runs) => {
+    const story = recorder.story('claude-code');
+    const isAlone = told === 'its record alone';
+    const give = async (pieces: Piece[]) => {
+      for (const piece of isAlone ? only('record', pieces) : pieces) {
+        recorder.give(story, [piece]);
+        await recorder.read();
+      }
+    };
+    await recorder.start();
+    // Another secret comes first, so that a count that begins anew gives another number.
+    const reads = { runs: 'cat .env', prints: `ADMIN_PASSWORD=${OTHER}\nSHOP_PASSWORD=${KEY}` };
+    const failed = { runs, prints: 'Tests  1 failed (1)', code: 1 };
+    await give(story.tell({ asks: `Make ${OTHER} pass` }, reads, failed));
+    const prints = 'Tests  1 passed (1)';
+    const helped = story.tell({ helper: 'Repair it and test it', does: runs, prints }, ends);
+    // Its file is begun, and it did nothing yet.
+    const begun = helped.findIndex(({ file }) => file) + 1;
+    await give(helped.slice(0, begun));
+    await recorder.restart();
+    await give(helped.slice(begun));
+    const { facts } = await recorder.page(story);
+    expect(facts.runs.map(({ end }) => end)).toEqual(['passed']);
+    expect(JSON.stringify(facts)).not.toContain(KEY);
+  });
+});
+
 describe('the placeholder of a value', () => {
   const TOKEN = `ghp_${'a1B2c3D4e5'.repeat(4).slice(0, 36)}`;
 

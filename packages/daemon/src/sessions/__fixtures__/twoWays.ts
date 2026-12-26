@@ -31,6 +31,8 @@ export type Step =
   | { says: string }
   | { ends: string }
   | { runs: string; prints?: string; code?: number }
+  /** A helper of Claude Code that runs one command. */
+  | { helper: string; does: string; prints: string }
   | { edits: string; from: string; to: string };
 
 /** A piece of what one way tells. */
@@ -39,6 +41,8 @@ export interface Piece {
   /** Seconds since the begin of the story. */
   at: number;
   json: Record<string, unknown>;
+  /** Where a record goes that is not of the agent itself. */
+  file?: string;
 }
 
 const START = Date.parse('2026-10-02T12:00:00.000Z');
@@ -68,6 +72,11 @@ export class Story {
           );
   }
 
+  /** Its own record, and those of its helpers. */
+  get files(): string[] {
+    return [...new Set([this.file, ...this.pieces.flatMap(({ file }) => file ?? [])])];
+  }
+
   get name(): string {
     return `${this.program}:${this.id}`;
   }
@@ -79,12 +88,13 @@ export class Story {
     return this.pieces.slice(from);
   }
 
-  #record(json: Record<string, unknown>): void {
+  #record(json: Record<string, unknown>, file?: string): void {
     this.#at += 1;
     this.pieces.push({
       way: 'record',
       at: this.#at,
       json: { timestamp: timeOf(this.#at), ...json },
+      ...(file ? { file } : {}),
     });
   }
 
@@ -108,18 +118,24 @@ export class Story {
   #claude(step: Step): void {
     this.#n += 1;
     const [n, promptId] = [this.#n, `p${this.#turn}`];
+    // Of the helper that works, whose record is a file of its own.
+    let who: { agent_id?: string; agent_type?: string } = {};
     const row = (json: Record<string, unknown>) =>
-      this.#record({
-        cwd: this.repo,
-        sessionId: this.id,
-        version: '2.1.300',
-        gitBranch: 'main',
-        userType: 'external',
-        entrypoint: 'cli',
-        isSidechain: false,
-        uuid: `u${this.pieces.length}`,
-        ...json,
-      });
+      this.#record(
+        {
+          cwd: this.repo,
+          sessionId: this.id,
+          version: '2.1.300',
+          gitBranch: 'main',
+          userType: 'external',
+          entrypoint: 'cli',
+          isSidechain: who.agent_id !== undefined,
+          agentId: who.agent_id,
+          uuid: `u${this.pieces.length}`,
+          ...json,
+        },
+        who.agent_id && this.file.replace(/\.jsonl$/, `/subagents/agent-${who.agent_id}.jsonl`),
+      );
     const agent = (content: object, stop_reason = 'tool_use') =>
       row({
         type: 'assistant',
@@ -130,11 +146,19 @@ export class Story {
           usage: { input_tokens: 2, output_tokens: 10 },
         },
       });
-    const call = (name: string, input: object, shown: string, result: object, code = 0) => {
-      const id = `toolu_${n}`;
-      const called = { tool_name: name, tool_use_id: id, tool_input: input };
+    const call = (
+      name: string,
+      input: object,
+      shown: string,
+      result: object,
+      code = 0,
+      meanwhile?: () => void,
+    ) => {
+      const id = `toolu_${n}${who.agent_id ?? ''}`;
+      const called = { ...who, tool_name: name, tool_use_id: id, tool_input: input };
       agent({ type: 'tool_use', id, name, input });
       this.#hook('PreToolUse', called);
+      meanwhile?.();
       const text = code ? `Exit code ${code}\n${shown}` : shown;
       const content = [{ type: 'tool_result', tool_use_id: id, content: text, is_error: code > 0 }];
       const toolUseResult = code ? `Error: ${text}` : result;
@@ -162,6 +186,20 @@ export class Story {
     } else if ('runs' in step) {
       const { runs: command, prints = '', code } = step;
       call('Bash', { command }, prints, { stdout: prints, stderr: '', interrupted: false }, code);
+    } else if ('helper' in step) {
+      const { helper: prompt, does: command, prints } = step;
+      const report = 'I ran it.';
+      const result = { status: 'completed', prompt, content: [{ type: 'text', text: report }] };
+      const input = { description: 'Help', prompt, subagent_type: 'general-purpose' };
+      call('Agent', input, report, { ...result, agentId: `a${n}` }, 0, () => {
+        who = { agent_id: `a${n}`, agent_type: 'general-purpose' };
+        this.#hook('SubagentStart', who);
+        row({ type: 'user', promptId, message: { role: 'user', content: prompt } });
+        call('Bash', { command }, prints, { stdout: prints, stderr: '', interrupted: false });
+        agent({ type: 'text', text: report }, 'end_turn');
+        this.#hook('SubagentStop', { ...who, last_assistant_message: report });
+        who = {};
+      });
     } else {
       const file_path = join(this.repo, step.edits);
       const lines = [`-${step.from}`, `+${step.to}`];
@@ -208,7 +246,8 @@ export class Story {
         output: `Chunk ID: 0ee593\nWall time: 0.0123 seconds\nProcess exited with code ${code}\nOriginal token count: 13\nOutput:\n${prints}`,
       });
       this.#hook('PostToolUse', { ...called, tool_response: prints });
-    } else {
+    } else if ('helper' in step) throw new Error('only Claude Code has a helper here');
+    else {
       const input = `*** Begin Patch\n*** Update File: ${step.edits}\n@@\n-${step.from}\n+${step.to}\n*** End Patch`;
       const called = {
         tool_name: 'apply_patch',
@@ -293,12 +332,13 @@ export class Recorder {
 
   /** A hook goes to the daemon, or to the spool while there is none. A record goes to its file. */
   give(story: Story, pieces: readonly Piece[]): void {
-    for (const { way, at, json } of pieces) {
+    for (const { way, at, json, file: own } of pieces) {
       this.#runs += 1;
       const run = `100-${this.#runs}`;
       if (way === 'record') {
-        mkdirSync(dirname(story.file), { recursive: true });
-        appendFileSync(story.file, `${JSON.stringify(json)}\n`);
+        const record = own ?? story.file;
+        mkdirSync(dirname(record), { recursive: true });
+        appendFileSync(record, `${JSON.stringify(json)}\n`);
       } else if (this.#daemon) this.#daemon.hooks.handle(story.program, json, timeOf(at), run);
       else {
         const pending = join(this.home, 'spool/pending');
@@ -350,7 +390,7 @@ export class Recorder {
           const pending = join(this.home, 'spool/pending');
           const left = existsSync(pending) ? readdirSync(pending).length : 0;
           if (left > 0) throw new Error(`${left} hooks still wait`);
-          for (const { file } of this.#stories) {
+          for (const file of [...this.#stories].flatMap((story) => story.files)) {
             const { size = 0 } = statSync(file, { throwIfNoEntry: false }) ?? {};
             if ((read.get(file) ?? 0) === size) continue;
             this.daemon.tailer.track(file);

@@ -272,7 +272,7 @@ export class SessionRegistry {
 
   /** Learns from entries what is a secret in a session, and stores nothing. For one file of it. */
   teacher(sessionId: string): (events: readonly CanonicalEvent[]) => void {
-    return teacherOf(this.memoryOf(sessionId));
+    return teacherOf(this.memoryOf(sessionId), () => this.readSession(sessionId)?.state);
   }
 
   private memoryOf(sessionId: string): KnownValues {
