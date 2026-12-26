@@ -57,6 +57,9 @@ interface History {
   /** Each file and folder that was moved, by the name it had. */
   moved: Set<string>;
   git: Step[];
+  /** Those of them that change what is staged or in the last commit, and the last one that rewinds. */
+  index: Step[];
+  rewound?: Step | undefined;
   folders: Step[];
   /** Files whose whole text stood in a command. */
   whole: Set<string>;
@@ -80,7 +83,7 @@ const pathIn = ({ cwd }: RunState, name: string) =>
 function historyOf(state: RunState, a: Activity): History {
   const history = histories.get(state) ?? {
     ...{ read: 0, running: new Set<string>(), order: new Map(), moves: new Map() },
-    ...{ moved: new Set<string>(), git: [], folders: [], whole: new Set<string>() },
+    ...{ moved: new Set<string>(), git: [], index: [], folders: [], whole: new Set<string>() },
     aside: new Map(),
   };
   histories.set(state, history);
@@ -118,8 +121,10 @@ export function comeBackFrom(state: RunState, a: Activity, outOf: string, to: st
 export function readOnceMore(state: RunState, a: Activity): void {
   const history = histories.get(state);
   if (!history) return;
-  history.git = history.git.filter(({ by }) => by !== a);
-  history.folders = history.folders.filter(({ by }) => by !== a);
+  const others = (steps: readonly Step[]) => steps.filter(({ by }) => by !== a);
+  history.git = others(history.git);
+  history.index = others(history.index);
+  history.folders = others(history.folders);
   const at = history.order.get(a.callId);
   for (const { path } of a.writes?.files ?? []) {
     const to = inFull(state, path);
@@ -171,9 +176,11 @@ function takeIn(state: RunState, history: History, call: Activity): void {
   type Left = Omit<Leaves, 'does' | 'needs'> & Pick<Step, 'on'>;
   const leaves = (does: Step['does'], one: Left) => {
     const { place, within, known, to, begins, on } = one;
-    insert(/folder|make/.test(does) ? history.folders : history.git, {
-      ...{ does, within, known, to, begins, on, call: at, place, by: call },
-    });
+    const step = { does, within, known, to, begins, on, call: at, place, by: call };
+    insert(/folder|make/.test(does) ? history.folders : history.git, step);
+    if (/^(?:(?:un)?stages|commits|rewinds)$/.test(does)) insert(history.index, step);
+    const { rewound } = history;
+    if (does === 'rewinds' && !(rewound && isBefore(step, rewound))) history.rewound = step;
     // Git can hold again what it did not hold any more.
     if (/^(?:unstages|rewinds)$/.test(does)) pools.delete(state);
   };
@@ -245,19 +252,31 @@ export function tookAway(
 }
 
 /** Whether a removal that stood at this point is staged, and committed, when a later step begins. */
-function isKept(history: History, path: string, went: Point & { isStaged: boolean }, until: Point) {
-  const { git } = history;
-  let next = git.length;
-  while (next > 0 && isBefore(went, git[next - 1] as Step)) next -= 1;
+function isKept(
+  { index, rewound }: History,
+  path: string,
+  went: Point & { isStaged: boolean },
+  until: Point,
+) {
+  let [next, end] = [0, index.length];
+  while (next < end) {
+    const half = (next + end) >> 1;
+    if (isBefore(went, index[half] as Step)) end = half;
+    else next = half + 1;
+  }
   let isStaged = went.isStaged;
   let isCommitted = false;
-  for (const { does, within, ...step } of git.slice(next)) {
+  for (; next < index.length; next += 1) {
+    const step = index[next] as Step;
+    // What is committed stays so until a step that rewinds.
+    if (isCommitted && !(rewound && isBefore(step, rewound)) && step !== rewound) break;
     if (!isBefore(step, until)) break;
+    const { does, within } = step;
     if (within && !within.some((folder) => isWithinFolder(folder, path))) continue;
     if (does === 'stages') isStaged = true;
     else if (does === 'commits') isCommitted ||= isStaged;
     else if (does === 'unstages') isStaged = false;
-    else if (does === 'rewinds') [isStaged, isCommitted] = [false, false];
+    else [isStaged, isCommitted] = [false, false];
   }
   return { isStaged: isStaged || isCommitted, isCommitted };
 }
@@ -352,14 +371,12 @@ function returnsOf(
 /** Takes back what Git may have brought back between leaving a branch and going back to it. */
 function goneWithBranch(state: RunState, history: History, back: Return): void {
   const { git, order } = history;
-  const before = state.unreadChanges?.length;
-  takeBack(state, ({ callId, place, what }, file) => {
+  let isLess = takeBack(state, ({ callId, place, what }, file) => {
     const by = ownEntry(state.activities, callId);
     if (!file || !by || !isUndone(back, { call: order.get(callId) ?? 0, place })) return false;
     if (!madeBy(state, by).some((one) => one.place === place && IS_GIT.test(one.by))) return false;
     return wentBefore(state, history, file, what === AGAIN, back);
   });
-  let isLess = before !== state.unreadChanges?.length;
   const moves = [...history.moves.values()].flat().filter((move) => isBefore(move, back.since));
   for (const step of git) {
     if (step.does !== 'switches' || !isUndone(back, step)) continue;
@@ -381,7 +398,7 @@ function hasHad(
 ): boolean | 'perhaps' {
   if (!file.made) return true;
   const since = file.firstChangedAt;
-  const its = history.git.filter(
+  const its = history.index.filter(
     (one) =>
       (one.does === 'stages' || one.does === 'commits') &&
       (one.by.endedAt ?? since) >= since &&
@@ -737,18 +754,21 @@ export const goneAgain = (
   state: RunState,
   a: Activity,
   isStill: (file: FileState, what: string) => boolean = () => false,
-): void =>
+): void => {
   takeBack(
     state,
     ({ callId, what }, file) => callId === a.callId && !(file && isStill(file, what)),
   );
+};
 
+/** It says whether a check can count again, because a file that was made here is gone. */
 function takeBack(
   state: RunState,
   isWrong: (note: UnreadChange, file: FileState | undefined) => boolean,
-): void {
+): boolean {
   const all = state.unreadChanges ?? [];
   const wrong = new Set<UnreadChange>();
+  let isLess = false;
   for (const note of all) {
     const { path = '', what, seq } = note;
     if (what !== AGAIN && what !== ELSEWHERE) continue;
@@ -759,12 +779,13 @@ function takeBack(
     if (what === AGAIN) {
       file.gone = true;
       if (!file.kinds.includes('delete')) file.kinds.push('delete');
-      if (file.made) forgetEdits(state);
+      if (file.made) isLess = true;
     }
     noteLeft(state, file);
   }
-  if (wrong.size === 0) return;
-  state.unreadChanges = all.filter((one) => !wrong.has(one));
+  if (isLess) forgetEdits(state);
+  if (wrong.size > 0) state.unreadChanges = all.filter((one) => !wrong.has(one));
+  return isLess;
 }
 
 export const madeBy = (state: RunState, a: Activity): readonly MakesAgain[] =>
@@ -907,7 +928,7 @@ export function whatIsShown(
 }
 
 function isGoneBy(state: RunState, a: Activity, gone: Map<string, Shows[]>): IsShown {
-  const { order, git } = historyOf(state, a);
+  const { order, index } = historyOf(state, a);
   const pointOf = (callId: string, place: number) => ({ call: order.get(callId) ?? 0, place });
   return (name, callId, place) =>
     (gone.get(name) ?? []).some((by) => {
@@ -916,7 +937,7 @@ function isGoneBy(state: RunState, a: Activity, gone: Map<string, Shows[]>): IsS
       // A commit holds what was staged for it, and the file can have come back after that.
       return (
         by.how !== 'kept' ||
-        git.some(
+        index.some(
           ({ does, within, ...step }) =>
             does === 'stages' &&
             isBefore(then, step) &&
@@ -929,13 +950,11 @@ function isGoneBy(state: RunState, a: Activity, gone: Map<string, Shows[]>): IsS
 
 /** Takes back what steps before this one may have brought back, and Git showed as gone. */
 export function settle(state: RunState, isShown: IsShown): void {
-  const before = state.unreadChanges?.length;
-  takeBack(
+  let isLess = takeBack(
     state,
     ({ what, path = '', callId, place }) =>
       what === AGAIN && isShown(inFull(state, path), callId, place),
   );
-  let isLess = before !== state.unreadChanges?.length;
   for (const { path, inferred, lastCallId, lastChangePlace = 0 } of Object.values(state.files)) {
     const by = inferred && ownEntry(state.activities, lastCallId);
     const name = inFull(state, path);
