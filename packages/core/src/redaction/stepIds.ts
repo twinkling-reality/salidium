@@ -17,9 +17,12 @@ function digest(words: string): string {
 /** Where the words of a step without an id stand: in a list, in a plan or in a task. */
 export type StepKind = 'todo' | 'plan' | 'task';
 
+/** The same words, whatever their letters and the space between them. */
+const plain = (words: string): string => words.toLowerCase().replace(/\s+/g, ' ').trim();
+
 /** The id of a step whose text is stored like this. */
 const idOfStored = (kind: StepKind, stored: string): string =>
-  `${kind}:${digest(countedAlone(stored).toLowerCase().replace(/\s+/g, ' ').trim())}`;
+  `${kind}:${digest(plain(countedAlone(stored)))}`;
 
 /**
  * The id of a step that the provider gives none, so that the same words are the same step however
@@ -59,14 +62,23 @@ export function toldApart<Step extends Pick<PlanItem, 'id' | 'status'>>(steps: S
 
 /**
  * The kind of a step whose id was made of its text, or undefined where the provider gave the id.
- * Versions up to 0.9.0 named a task `task-` and the first 40 letters of its text. A provider can
- * give an id such as `task-1` too, which does not begin like the text beside it.
+ * Versions up to 0.9.0 put the words themselves behind `todo:`, and the first 40 letters of them
+ * behind `task-`. A provider can give an id such as `task-1` or `todo:1` too. That one has to stay,
+ * since the end of the step names it without the words.
  */
 function kindOf({ id, text }: PlanItem): StepKind | undefined {
   if (!text) return undefined;
+  const made = /^(todo|plan|task):[0-9a-f]{16}(?:#\d+)?$/.exec(id)?.[1];
+  if (made) return made as StepKind;
+  const [, mark, words = ''] = /^(todo:|task-)(?!\d{1,6}$)(.*)$/s.exec(id) ?? [];
+  if (!mark) return undefined;
   const [shown = ''] = text.split(/\[[A-Z_]+#\d+\]/);
-  if (id.startsWith('task-') && id.startsWith(shown.slice(0, 40), 5)) return 'task';
-  return /^(todo|plan|task):/.exec(id)?.[1] as StepKind | undefined;
+  // A blank or a sign stands in words, not in the id of a program. Beside words with something
+  // hidden in them any id can hold it, and hiding comes first.
+  const isWords =
+    shown !== text || /[^\w.#-]/.test(words) || plain(words).startsWith(plain(shown.slice(0, 40)));
+  if (!isWords) return undefined;
+  return mark === 'todo:' ? 'todo' : 'task';
 }
 
 /**

@@ -84,6 +84,7 @@ describe('the ids of steps, as they are stored', () => {
 
   it.each<[string, (text: string) => string, StepKind]>([
     ['a list of 0.9.0', (text) => `todo:${text.toLowerCase()}`, 'todo'],
+    ['a list, in the letters of the words', (text) => `todo:${text}`, 'todo'],
     ['a task of 0.9.0', (text) => `task-${text.slice(0, 40)}`, 'task'],
     ['a list, before a rule knew the secret', (text) => unaware('todo', text), 'todo'],
     ['a plan, before a rule knew the secret', (text) => unaware('plan', text), 'plan'],
@@ -140,6 +141,22 @@ describe('the ids of steps, as they are stored', () => {
     expect(idsOf(stored(given('otter-41-lagoon'), createRedactor(5)))).toEqual(idsOf(first));
   });
 
+  it.each(['todo:', 'task-'])('say nothing of a secret that alone stands behind %s', (mark) => {
+    const given = (password: string) =>
+      stored([{ id: `${mark}${password}`, text: step(password), status: 'pending' }]);
+    expect(given('otter-41-lagoon')).toEqual(given('heron-77-meadow'));
+  });
+
+  it('say nothing of a secret behind a mark of ours, beside other words', () => {
+    const given = (password: string) =>
+      ['todo:', 'task-'].map((mark) => ({
+        id: `${mark}DB_PASSWORD=${password}`,
+        text: 'Deploy',
+        status: 'pending' as const,
+      }));
+    expect(stored(given('otter-41-lagoon'))).toEqual(stored(given('heron-77-meadow')));
+  });
+
   it('are kept where nothing is hidden in them, also beside the same words', () => {
     const own = textId('task', 'Deploy');
     const steps: Listed[] = [
@@ -152,6 +169,21 @@ describe('the ids of steps, as they are stored', () => {
     ];
     expect(idsOf(stored(steps))).toEqual(idsOf(steps));
   });
+
+  it.each([
+    ['task:1', 'Fix it'],
+    ['todo:1', 'Fix it'],
+    ['plan:x#2', 'Fix it'],
+    ['task-1', '[SECRET#3] must go'],
+  ])(
+    'are kept where the provider gave one like ours, so that the end of the step meets it: %s, %s',
+    (id, text) => {
+      const [made] = stored([{ id, text, status: 'pending' }]);
+      const [ended] = stored([{ id, text: '', status: 'completed' }]);
+      expect(made?.id).toBe(id);
+      expect(ended?.id).toBe(id);
+    },
+  );
 
   it('do not change when what is stored is gone over once more', () => {
     const texts = [...GUESSES.map(step), 'Deploy'];
