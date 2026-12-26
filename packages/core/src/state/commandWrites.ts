@@ -152,6 +152,7 @@ export function applyCommandWrites(
     if (write.did === 'yes' && (isUndone || madeAgain(write).length > 0)) write.did = 'open';
   }
   named = named.flatMap((write) => {
+    // A folder went, or may have. Whether each file that the session knows in it lay there is not known.
     if (write.change === 'delete' && write.named?.endsWith('/')) {
       const isFile = ownEntry(state.files, knownName(state, write.path)) !== undefined;
       const files = isFile ? [] : filesBelow(state, write.path);
