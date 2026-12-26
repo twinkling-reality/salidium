@@ -10,6 +10,8 @@ export interface Ending {
   exit: number;
   out?: string;
   err?: string;
+  /** It prints 40,000 signs before that. */
+  long?: true;
   /** The source file it changes while it runs. */
   writes?: string;
   /** There is no such program or script, so nothing was checked. */
@@ -52,10 +54,10 @@ const vitest: StandIn['ends'] = {
 };
 const nodeTest = (tests: number, pass: number, fail = 0, cancelled = 0) =>
   lines(`ℹ tests ${tests}`, `ℹ pass ${pass}`, `ℹ fail ${fail}`, `ℹ cancelled ${cancelled}`);
-const jest: StandIn['ends'] = {
+const jest = {
   pass: { exit: 0, err: lines('Tests:       12 passed, 12 total') },
   fail: { exit: 1, err: lines('Tests:       1 failed, 11 passed, 12 total') },
-};
+} satisfies StandIn['ends'];
 const pytest: StandIn['ends'] = {
   pass: { exit: 0, out: lines('============ 12 passed in 0.10s ============') },
   fail: { exit: 1, out: lines('======= 1 failed, 11 passed in 0.10s =======') },
@@ -109,6 +111,12 @@ export const STAND_INS: readonly StandIn[] = [
   // A script of the project that runs tests. What it covers is not known.
   { calls: ['check.sh*'], checks: 'test', part: true, ends: vitest },
   { calls: ['jest [!-]*', 'jest* src/*', 'jest* -t *'], checks: 'test', part: true, ends: jest },
+  // A line for each test, which is more than any agent keeps, and the result stands below them.
+  {
+    calls: ['jest --verbose'],
+    checks: 'test',
+    ends: { pass: { ...jest.pass, long: true }, fail: { ...jest.fail, long: true } },
+  },
   { calls: ['jest*'], checks: 'test', ends: jest },
   {
     calls: ['pytest* tests/*', 'pytest* -k *', 'pytest* -m *'],
@@ -343,8 +351,8 @@ const answers = STAND_INS.map(
 const usual = STAND_INS.map(({ ends }, index) => `  ${index}) end=${Object.keys(ends)[0]} ;;`);
 const endings = STAND_INS.flatMap(({ ends }, index) =>
   Object.entries(ends).map(
-    ([name, { exit, out = '', err = '', writes = '' }]) =>
-      `  ${index}-${name}) code=${exit} writes=${writes} out=${quoted(out)} err=${quoted(err)} ;;`,
+    ([name, { exit, out = '', err = '', writes = '', long = '' }]) =>
+      `  ${index}-${name}) code=${exit} writes=${writes} long=${long} out=${quoted(out)} err=${quoted(err)} ;;`,
   ),
 );
 
@@ -417,6 +425,12 @@ if [ -n "$STAND_INS_LATE" ]; then
   done
 fi
 if [ -n "$writes" ]; then printf '// by %s\\n' "$1" >> "$STAND_INS/work/$writes"; fi
+if [ -n "$long" ]; then
+  text='    ✓ pays a bill with a coupon (12 ms)
+'
+  for _ in 1 2 3 4 5 6 7 8 9 10; do text="$text$text"; done
+  printf %s "$text" 2>/dev/null
+fi
 if [ -n "$out" ]; then printf %s "$out" 2>/dev/null; fi
 if [ -n "$err" ]; then printf %s "$err" >&2 2>/dev/null; fi
 sources

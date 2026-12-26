@@ -25,6 +25,8 @@ export interface PrintedCase {
    */
   end?: number;
   early?: Early;
+  /** Only a part of the output is there, and the record says so. What Salidium once kept did not. */
+  cut?: true;
   agent: 'claude code' | 'codex';
   /**
    * How each check went, by words out of its name alone. One word holds for all the command. Two
@@ -747,10 +749,13 @@ export const MADE: Cases = {
     // Claude Code tells the limit beside an end like that of a success.
     { ...none('npm test', npm('test', 'vitest run') + HEAD), early: 'out of time' },
     // What another package printed is not there, and the end is that of `echo`.
-    unknown(
-      'pnpm -r test; echo done',
-      `${IN_API}\n… [41000 chars omitted by Salidium] …\npackages/web test: Done\ndone\n`,
-    ),
+    {
+      ...unknown(
+        'pnpm -r test; echo done',
+        `${IN_API}\n… [41000 chars omitted by Salidium] …\npackages/web test: Done\ndone\n`,
+      ),
+      cut: true,
+    },
     unknown(
       'pnpm -r test; echo done',
       `<persisted-output>\nOutput too large (52.1KB). Full output saved to: /tmp/tool-results/b2.txt\n\nPreview (first 2KB):\n${IN_API}...\n</persisted-output>`,

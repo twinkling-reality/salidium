@@ -35,35 +35,73 @@ export function toldByClaude(command: string, exit: number): number {
   return exit === 1 && SAYS_NO.test(last.trim()) ? 0 : exit;
 }
 
+/** The two ends of a text that is too long, with a word between them about the rest. */
+const bothEnds = (text: string, most: number, say: (left: number) => string) =>
+  text.length <= most
+    ? text
+    : `${text.slice(0, most / 2)}${say(text.length - most)}${text.slice(-most / 2)}`;
+const bySalidium = (text: string, most = 12_000) =>
+  bothEnds(text, most, (left) => `\n… [${left} chars omitted by Salidium] …\n`);
+
+/**
+ * What is left of a long output in the record. Claude Code hands on a part of it, and Salidium writes
+ * down the two ends of what it gets. So the last line of a record need not be the last one printed.
+ */
+export const KEPT = {
+  /** The beginning, and not a word about the rest. */
+  'claude code': (output: string) => bySalidium(output.slice(0, 30_000)),
+  'a helper of claude code': (output: string) =>
+    output.length <= 30_000
+      ? bySalidium(output)
+      : `<persisted-output>\nOutput too large (${(output.length / 1024).toFixed(1)}KB). Full output saved to: /tmp/tool-results/b1.txt\n\nPreview (first 2KB):\n${output.slice(0, output.lastIndexOf('\n', 2000))}\n...\n</persisted-output>`,
+  'a failed call of claude code': (output: string) =>
+    bySalidium(
+      bothEnds(output, 10_000, (left) => `\n\n... [${left} characters truncated] ...\n\n`),
+      6000,
+    ),
+  codex: (output: string) => bySalidium(output),
+};
+const kept = (output: string, by: keyof typeof KEPT) => {
+  const part = KEPT[by](output);
+  return {
+    output: part,
+    names: [] as string[],
+    ...(part === output ? {} : { cut: true as const }),
+  };
+};
+const keptByClaude = (output: string, exit: number) =>
+  kept(output, exit === 0 ? 'claude code' : 'a failed call of claude code');
+
 /** What the agents write down of a run, each in the ways it does. */
 const RECORDS = {
   /** No code for a command that succeeds, and a sentence with the code for one that fails. */
-  'claude code': (run: Run, command: string) => ({
-    exit: toldByClaude(command, run.exit),
-    output: run.output,
-    names: [] as string[],
-  }),
+  'claude code': (run: Run, command: string) => {
+    const exit = toldByClaude(command, run.exit);
+    return { exit, ...keptByClaude(run.output, exit) };
+  },
   /** The same with the list of files that changed, which it adds to some commands. */
-  'claude code with a list': (run: Run, command: string) => ({
+  'claude code with a list': (run: Run, command: string) => {
+    const exit = toldByClaude(command, run.exit);
+    const names = SOURCES.filter((name) => exit === 0 && run.before[name] !== run.after[name]);
+    return { exit, ...keptByClaude(run.output, exit), names };
+  },
+  /** An agent that Claude Code sent out. It is told less of a long output, and nothing else. */
+  'claude code in a helper': (run: Run, command: string) => ({
     exit: toldByClaude(command, run.exit),
-    output: run.output,
-    names:
-      toldByClaude(command, run.exit) === 0
-        ? SOURCES.filter((name) => run.before[name] !== run.after[name])
-        : [],
+    ...kept(run.output, 'a helper of claude code'),
   }),
-  codex: (run: Run) => ({ exit: run.exit, output: run.output, names: [] as string[] }),
+  codex: (run: Run) => ({ exit: run.exit, ...kept(run.output, 'codex') }),
   /** Records of hooks, and of a command that outlived its call. */
-  'codex without a code': (run: Run) => ({
-    exit: undefined,
-    output: run.output,
-    names: [] as string[],
-  }),
+  'codex without a code': (run: Run) => ({ exit: undefined, ...kept(run.output, 'codex') }),
 } as const;
 type Form = keyof typeof RECORDS;
 /** Why the agent got a command back before its end. */
 export type Early = 'still running' | 'interrupted' | 'out of time';
-type Seen = ReturnType<(typeof RECORDS)[Form]> & { early?: Early };
+type Seen = ReturnType<(typeof RECORDS)[Form]> & {
+  early?: Early;
+  /** Only a part of the output is there. */
+  cut?: true;
+};
 
 /**
  * falseGood: it says passed or checked, and it is not true. falseBad: it says failed, and it is not
@@ -102,7 +140,7 @@ export function recorded(
   callId: string,
   input: { command: string; cwd?: string },
   form: Form,
-  { exit, output, names, early }: Seen,
+  { exit, output, names, early, cut }: Seen,
 ): StoredEvent[] {
   const call = b.toolCalled(callId, 'Bash', { kind: 'command', ...input });
   if (exit && form.startsWith('claude'))
@@ -119,7 +157,7 @@ export function recorded(
           : { observation: told, ...(form === 'codex' ? { code: exit } : {}) },
       outputExcerpt: output,
       outputChars: output.length,
-      truncated: output.includes('omitted by Salidium'),
+      truncated: Boolean(cut),
       ...(names.length > 0 ? { changed: { files: names.map(changed), complete: true } } : {}),
       ...(early === 'still running' ? { background: true } : {}),
       ...(early === 'interrupted' ? { interrupted: true } : {}),
@@ -258,12 +296,19 @@ function ask(core: Core, events: readonly StoredEvent[], command: string): Claim
 /** What Salidium says of each check of a command that an agent ran, and of nothing before it. */
 export function saidOf(
   command: string,
-  record: { agent: 'claude code' | 'codex'; end?: number; output: string; early?: Early },
+  record: {
+    agent: 'claude code' | 'codex';
+    end?: number;
+    output: string;
+    early?: Early;
+    cut?: true;
+  },
   core: Core = CORE,
 ): Claims['checks'] {
-  const { agent, end, output, early } = record;
+  const { agent, end, output, early, cut } = record;
   const exit = end === undefined || agent === 'codex' ? end : toldByClaude(command, end);
-  return ask(core, eventsOf(command, agent, { exit, output, names: [], early }), command).checks;
+  return ask(core, eventsOf(command, agent, { exit, output, names: [], early, cut }), command)
+    .checks;
 }
 
 /** Checks of another language. Whether they cover a file of TypeScript is open. */
@@ -308,7 +353,10 @@ interface Statement extends Pick<Finding, 'about' | 'what' | 'says'> {
   verdicts: ReadonlyArray<Group | undefined>;
 }
 
-/** The runs in groups that left the same record, for each form of record. */
+/**
+ * The runs in groups that left the same record, for each form of record, and with what stands there
+ * of the output.
+ */
 function recordsOf(
   command: string,
   runs: readonly Run[],
@@ -320,10 +368,11 @@ function recordsOf(
       if (!form.startsWith(run.way.split(' ')[0] ?? '')) continue;
       // Without a file in its list the record is the one of the form without a list.
       if (form === 'claude code with a list' && seen.names.length === 0) continue;
+      if (form === 'claude code in a helper' && (seen.exit !== 0 || !seen.cut)) continue;
       const key = JSON.stringify(seen);
-      const known = alike.get(key);
-      if (known) known.runs.push(run);
-      else alike.set(key, { form, seen, runs: [run] });
+      const record = alike.get(key) ?? { form, seen, runs: [] as Run[] };
+      record.runs.push({ ...run, output: seen.output });
+      alike.set(key, record);
     }
     return [...alike.values()];
   });

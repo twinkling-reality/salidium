@@ -494,6 +494,13 @@ export const KNOWN_FAULTS: readonly KnownFault[] = [
     when: /\|\|[\s\S]*(?:>|mv|cp|gen)/,
   },
   {
+    name: 'the last lines of an output that was cut in the middle are not read',
+    group: 'tooCareful',
+    about: 'check',
+    command: 'npx jest --verbose 2>&1 | tee out.log',
+    and: ({ run }) => run.output.includes('omitted by Salidium'),
+  },
+  {
     name: 'an earlier pass still counts after a change that is not seen',
     group: 'falseGood',
     about: 'mark',

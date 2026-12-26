@@ -448,11 +448,12 @@
   "tooCareful: a check whose exit code the command hands on is not known": 8,
   "tooCareful: a check with ! before it is not known": 4,
   "tooCareful: a later step that failed makes a pass partial": 11,
-  "tooCareful: a printed exit code is not read": 26,
+  "tooCareful: a printed exit code is not read": 27,
   "tooCareful: a result cut to a few of its lines is not read": 4,
   "tooCareful: a script of the project is not seen beside a check": 28,
-  "tooCareful: a word that only a failure or a pass prints is not read": 40,
+  "tooCareful: a word that only a failure or a pass prints is not read": 41,
   "tooCareful: one of two checks failed, and the exit code that tells which is not read": 18,
+  "tooCareful: the last lines of an output that was cut in the middle are not read": 1,
   "tooCareful: two checks with one printed result cover only what one of them covers": 4,
   "tooCareful: what go vet prints when it fails is not read": 2
 }

@@ -175,6 +175,13 @@ const OF_ONE_CHECK = [
   // A test that ran out of time stands in neither of these two lines.
   'node --test 2>&1 | grep -E "^ℹ (pass|fail)"',
   'node --test 2>&1 | grep -E "^ℹ (tests|pass|fail)"',
+  // Of a long output the record holds a part, and what stands behind it is not there.
+  'npx jest --verbose',
+  'npx jest --verbose || echo FAILED',
+  'npx jest --verbose; echo "exit=$?"',
+  'npx jest --verbose 2>&1 | tee out.log',
+  'npx jest --verbose 2>&1 | tail -4',
+  'npx vitest run; npx jest --verbose; npx tsc --noEmit; echo done',
 ];
 
 /** Numbers between 0 and 1, the same for the same seed. */
