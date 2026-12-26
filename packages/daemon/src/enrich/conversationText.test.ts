@@ -1,4 +1,5 @@
 import { excerpt } from '@salidium/adapter-kit';
+import { KnownValues } from '@salidium/core';
 import type { StoredEvent } from '@salidium/protocol';
 import { describe, expect, it, vi } from 'vitest';
 import { SECRET } from './__fixtures__/standIn.ts';
@@ -279,6 +280,99 @@ Look at [Image #1]
       expect([all[0], all.at(-1)]).toEqual([other, hidden]);
       const late = ends('10:00:30', hidden, 'hook');
       expect(await told(says('10:00:02', other), late)).toEqual([other, hidden]);
+    });
+
+    it('tells an end once also when the agent was sent back and said more a moment later', async () => {
+      const both = (time: string, ofHook: string, ofRecord: string) =>
+        [ends(time, ofHook, 'hook'), says(time, ofRecord)] as const;
+      for (const [ofHook, ofRecord] of [
+        [open, hidden],
+        [hidden, open],
+      ] as const) {
+        const all = [both('10:00:02', ofHook, ofRecord), both('10:00:03', 'Done.', 'Done.')];
+        expect(await told(...all.flat())).toEqual([hidden, 'Done.']);
+        expect(await told(...all.flat().toReversed())).toEqual([hidden, 'Done.']);
+      }
+      // Each end is the message that is nearest to it.
+      const two = [both('10:00:02', hidden, other), both('10:00:04', 'It is [SECRET#2].', open)];
+      expect(await told(...two.flat())).toEqual([hidden, 'It is [SECRET#2].']);
+    });
+
+    /** The entries of an answer that was cut at its limit: each piece, and the whole behind them. */
+    const cut = (pieces: string[], lastMessage: string) => {
+      const said = pieces.map((text, i) =>
+        at(`10:00:0${i + 2}`, 'agent.message', { text, messageId: `m${i}` }),
+      );
+      const parts = said.map(({ id }) => id);
+      const more = { outcome: 'completed', lastMessage, parts };
+      return [...said, at(`10:00:0${pieces.length + 1}`, 'turn.ended', more)];
+    };
+
+    it.each([
+      [['The value is Qz7Lm', '2Xv9Kt4 and so on.'], 'The value is [SECRET#1] and so on.'],
+      [['It is mango-Wq8821', 'k.'], hidden],
+      [['It is ', 'mango-Wq', '8821', 'k.'], hidden],
+      [['It is ', open.slice(6)], hidden],
+      [['It is ', 'harmless.'], 'It is harmless.'],
+    ])('tells an answer that was cut at its limit once, as a whole: %j', async (pieces, whole) => {
+      const time = `10:00:0${pieces.length + 1}`;
+      const [hook, record] = [ends(time, pieces.at(-1) ?? '', 'hook'), cut(pieces, whole)];
+      for (let place = 0; place <= record.length; place += 1) {
+        const all = [...record.slice(0, place), hook, ...record.slice(place)];
+        const { text } = await conversationText(all);
+        expect(text).toBe(`[1] ${time} agent says\n${whole}\n`);
+      }
+      const next = [says('10:00:08', 'Done.'), ends('10:00:08', 'Done.', 'hook')];
+      expect(await told(hook, ...record, ...next)).toEqual([whole, 'Done.']);
+    });
+
+    it('tells such an answer once while its last message is written down block by block', async () => {
+      const [first, second, end] = cut(['It is mango-', 'Wq8821k.'], hidden) as [
+        StoredEvent,
+        StoredEvent,
+        StoredEvent,
+      ];
+      const third = at('10:00:04', 'agent.message', { text: 'Done.', messageId: 'm1' });
+      const parts = [first.id, second.id, third.id];
+      const last = { outcome: 'completed', lastMessage: `${hidden}\n\nDone.`, parts };
+      const record = [first, second, end, third, at('10:00:04', 'turn.ended', last)];
+      const hook = ends('10:00:05', 'Wq8821k.\n\nDone.', 'hook');
+      expect(await told(...record, hook)).toEqual([`${hidden}\n\nDone.`]);
+    });
+
+    it('tells all of a long answer that was cut, and never the value it was cut in', async () => {
+      const long = 'Look at every file. '.repeat(600);
+      const pieces = [
+        ...[`${long}It is mango-`, `Wq8821k he`, `re. ${long}And m`, 'ango-Wq88', '2', '1k'],
+        ` stands. ${long}`,
+        'And here is the end.',
+      ];
+      const kept = (text: string) => excerpt(text, 6_000, 2_000).text;
+      const record = cut(pieces.map(kept), kept(pieces.join('')));
+      const recordOf: RecordOf = async ({ id }) => pieces[record.findIndex((one) => one.id === id)];
+      const secret = printed('10:00:01', 'c1', 'KEY=[SECRET#1]');
+      const textOf = async (known?: KnownValues) => {
+        const all = [command('10:00:01', 'c1', 'env'), secret, ...record];
+        let text = '';
+        const add = async (part: string) => {
+          text += part;
+        };
+        const from = (after: number) => all.filter(({ seq }) => seq > after);
+        await write(from, add, { recordOf, ...(known ? { known } : {}) });
+        return text.split(' agent says\n').slice(1);
+      };
+      const known = new KnownValues();
+      known.learn('mango-Wq8821k');
+      known.isWhole = true;
+      const whole = pieces.join('').trim();
+      expect(await textOf(known)).toEqual([`${whole.replaceAll('mango-Wq8821k', '[SECRET#1]')}\n`]);
+      // After a start nobody knows the value. Then nothing is read from the record of the program.
+      const [text = '', ...others] = await textOf();
+      expect(others).toEqual([]);
+      expect(text).toContain('chars omitted by Salidium');
+      expect(text).toContain('It is … here. Look at every file.');
+      expect(text).toContain('And … stands. Look at every file.');
+      expect(text).not.toMatch(/mango|Wq8821k/);
     });
 
     it('tells a command once and hides it', async () => {

@@ -126,11 +126,12 @@ export {
 export { REDACTION_VERSION } from './redaction/version.ts';
 export { nativePath, wholePath } from './shell/nativePath.ts';
 export { withinSteps } from './shell/readingSteps.ts';
+export { cutWord, type Message, messageAfter, partsOf } from './state/accounts.ts';
 export { askedWords, basename, clip, shortSha, unnumbered } from './state/changeLog.ts';
 export { withoutPrivate } from './state/commandWrites.ts';
 export { createInitialState, REDUCER_VERSION, reviveState } from './state/createInitialState.ts';
 export { deriveStatus } from './state/deriveStatus.ts';
-export { joinedWords, valuesIn, withoutValues } from './state/hiddenWords.ts';
+export { canBeHidden, joinedWords, valuesIn, withoutValues } from './state/hiddenWords.ts';
 export { ownEntry, setEntry } from './state/keyedRecord.ts';
 export { applyEvent, describeVerification } from './state/reducer.ts';
 export * from './state/runState.ts';

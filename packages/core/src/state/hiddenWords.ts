@@ -71,7 +71,8 @@ export function valuesIn(hiding: string, open: string, goesOn = false): Values |
   return goesOn || at === words.length ? values : undefined;
 }
 
-const canBeHidden = (value: string) =>
+/** Whether a placeholder can stand for these words. */
+export const canBeHidden = (value: string) =>
   value.length <= LONGEST &&
   !value.includes('\n') &&
   (saysEnough(value) || (PLACEHOLDER.test(value) && !/\s/.test(value)));

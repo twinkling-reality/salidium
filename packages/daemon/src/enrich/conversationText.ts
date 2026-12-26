@@ -3,11 +3,16 @@ import { contentText, promptIn } from '@salidium/adapter-claude-code';
 import {
   AT_ONCE,
   askedWords,
+  canBeHidden,
   createRedactor,
+  cutWord,
   holdsHidden,
   isOneMoment,
   joinedWords,
   KnownValues,
+  type Message,
+  messageAfter,
+  partsOf,
   unnumbered,
   type Way,
   wayOf,
@@ -61,6 +66,10 @@ interface Item {
   result?: string;
   /** The turn at whose end these words stood, when they do not stand there as a message already. */
   endOf?: string;
+  /** A message that belongs to an answer which was cut at its limit. The whole stands for itself. */
+  isPiece?: true;
+  /** What a hook can know of these words: how they were stored, or only the last piece of them. */
+  known?: string;
   /** What this helper told the agent. */
   reportOf?: string;
 }
@@ -135,6 +144,47 @@ const isBetween = (ts: string, a: string, b: string) => (ts > a && ts < b) || (t
 
 /** The end of a text without its blanks, which differ between a message and its two parts. */
 const endOf = (text: string) => text.slice(-END_CHARS).replace(/\s+/g, '');
+
+/** Stands in a joined answer for a word that can be a secret. */
+const LEFT_OUT = '…';
+
+/** A message of the agent, and the entry that holds it. */
+interface Piece {
+  item: Item;
+  event: StoredEventOf<'agent.message'>;
+}
+
+/**
+ * The words of an answer that went on in the middle of a word. A new block begins a new line.
+ * `isForgotten`: nobody knows any more what was hidden, so a word that can be is left out.
+ */
+function joinedPieces(pieces: readonly Piece[], isForgotten: boolean): string {
+  // An item has no blanks at its ends, and one of them can stand between two words.
+  const words = pieces.map(({ item, event: { text } }) => {
+    const [begin, end] = [text.length - text.trimStart().length, text.trimEnd().length];
+    return text.slice(0, begin) + item.text + text.slice(end);
+  });
+  let [whole, end] = ['', ''];
+  for (const [i, { event }] of pieces.entries()) {
+    const next = words[i] ?? '';
+    const before = pieces[i - 1]?.event.messageId;
+    if (before !== undefined && before === event.messageId) end += `\n\n${next}`;
+    else {
+      const [half, other] = cutWord(end, next);
+      // Where all of a piece was left out, its word goes on in the next one.
+      const isLeftOut = isForgotten && (half === LEFT_OUT || canBeHidden(half + other));
+      end = isLeftOut
+        ? end.slice(0, end.length - half.length) + LEFT_OUT + next.slice(other.length)
+        : end + next;
+    }
+    // Only the end is read again. A long answer is not copied for each of its pieces.
+    whole += end.slice(0, -END_CHARS);
+    end = end.slice(-END_CHARS);
+  }
+  return whole + end;
+}
+
+const knownOf = ({ known, text }: Item): string => known ?? text;
 
 function changeText({ path, change, movedFrom, hunks, applied }: FileChange): string {
   const what = [path, movedFrom && `(moved from ${movedFrom})`, !applied && '(not applied)'];
@@ -260,7 +310,7 @@ export async function conversationText(
   const spoken = new Map<string, Array<{ ends: string; item: Item }>>();
   const speak = (turn: string, item: Item) => {
     const said = spoken.get(turn) ?? [];
-    const ends = ((said.at(-1)?.ends ?? '') + endOf(item.text)).slice(-END_CHARS);
+    const ends = ((said.at(-1)?.ends ?? '') + endOf(knownOf(item))).slice(-END_CHARS);
     said.push({ ends, item });
     spoken.set(turn, said);
   };
@@ -268,21 +318,33 @@ export async function conversationText(
   const isOneOf = (kind: string, a: string, b: string) =>
     isOneMoment(a, b) && !items.some((item) => item.kind !== kind && isBetween(item.ts, a, b));
   /** Whether the end of a turn repeats what was said. What of it stands there hides the same then. */
-  const isSpoken = (turn: string, { ts, text }: Item) => {
+  const isSpoken = (turn: string, end: Item) => {
+    const { ts } = end;
     const all = spoken.get(turn) ?? [];
     const said = all
       .map(({ item }) => item)
       .filter((item) => isOneMoment(item.ts, ts))
       .slice(-AT_ONCE);
-    if (said.at(-1)?.text === text) return true;
-    for (const some of [said.slice(-1), said]) {
-      const words = joinedWords(some.map((item) => item.text).join('\n\n'), text);
+    const away = (item: Item) => Math.abs(Date.parse(item.ts) - Date.parse(ts));
+    const alone = said.toSorted((a, b) => away(a) - away(b));
+    if (alone.some((item) => knownOf(item) === knownOf(end))) return true;
+    // A stop hook can have sent the agent back, so that it said something else a moment later.
+    for (const some of [...alone.map((item) => [item]), said]) {
+      const words = joinedWords(some.map(knownOf).join('\n\n'), knownOf(end));
       if (!words || !some.every((item) => isOneOf(item.kind, item.ts, ts))) continue;
-      for (const item of some) item.text = withoutValues(item.text, words.values);
+      for (const item of some) {
+        item.text = withoutValues(item.text, words.values);
+        if (item.known) item.known = withoutValues(item.known, words.values);
+      }
       return true;
     }
-    return all.some(({ ends }) => ends.endsWith(endOf(text)));
+    return all.some(({ ends }) => ends.endsWith(endOf(knownOf(end))));
   };
+  /** The messages of the agent by their entries, and the last of them with all of its blocks. */
+  const messages = new Map<string, Piece>();
+  let newest: Message | undefined;
+  /** The answers that were cut at their limit, by the entry of their first piece. */
+  const answers = new Map<string, Item>();
   let compacted: Item | undefined;
   let isForgotten: boolean | undefined;
   /** Whether something was hidden of which nobody knows any more what it is. */
@@ -314,9 +376,37 @@ export async function conversationText(
     if (!kept.trim()) return undefined;
     const [turn, text] = [event.turnId ?? '', (await whole(event, kept)).trim()];
     const item: Item = { ts: event.ts, kind, text, endOf: isLast && turn };
+    if (GAP.test(kept)) item.known = kept.trim();
     items.push(item);
-    if (event.kind === 'agent.message') speak(turn, item);
+    if (event.kind === 'agent.message') {
+      speak(turn, item);
+      newest = messageAfter(newest, event);
+      messages.set(event.id, { item, event });
+    }
     return item;
+  };
+  /**
+   * An answer that was cut at its limit, in the place of its pieces. It is cut in the middle of a
+   * word, and its last message is written down block by block, each time with all before it.
+   */
+  const sayWhole = async (event: StoredEventOf<'turn.ended'>, ids: readonly string[]) => {
+    const kept = event.lastMessage ?? '';
+    const pieces = ids.flatMap((id) => messages.get(id) ?? []);
+    let text = kept.trim();
+    if (GAP.test(kept) && pieces.length === ids.length) {
+      isForgotten ??= await hasForgotten();
+      text = joinedPieces(pieces, isForgotten);
+    }
+    for (const { item } of pieces) item.isPiece = true;
+    const { first = event.id, last } = partsOf(ids, newest) ?? {};
+    const item = answers.get(first) ?? { ts: event.ts, kind: 'agent says', text };
+    if (!answers.has(first)) items.push(item);
+    answers.set(first, item);
+    Object.assign(item, { ts: event.ts, text, known: last?.trim() ?? kept.trim() });
+    const turn = event.turnId ?? '';
+    const said = spoken.get(turn) ?? [];
+    while (said.at(-1)?.item.isPiece || said.at(-1)?.item === item) said.pop();
+    speak(turn, item);
   };
   const take = async (event: StoredEvent) => {
     if (event.agentId) {
@@ -363,7 +453,8 @@ export async function conversationText(
         await say(event, 'agent says', event.text);
         break;
       case 'turn.ended':
-        if (event.lastMessage) await say(event, 'agent says', event.lastMessage, true);
+        if (event.parts && event.lastMessage?.trim()) await sayWhole(event, event.parts);
+        else if (event.lastMessage) await say(event, 'agent says', event.lastMessage, true);
         if (event.outcome !== 'completed')
           items.push({ ts: event.ts, kind: `turn ${event.outcome}`, text: event.error ?? '' });
         break;
@@ -482,6 +573,7 @@ export async function conversationText(
   items.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
   const told: Item[] = [];
   for (const item of items) {
+    if (item.isPiece) continue;
     const before = told.at(-1);
     // Both also tell how a turn ended.
     if (before?.kind === item.kind && item.kind.startsWith('turn ')) before.text ||= item.text;
