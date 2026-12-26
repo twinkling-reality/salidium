@@ -1711,10 +1711,11 @@ export const RUN: Cases = {
       'npm test 2>&1 | tail -40',
       `${npm('test', 'vitest run && node scripts/smoke.mjs')}${VITEST_PASS}smoke: the shop does not answer\n`,
     ),
-    ...goesOnBehind(
+    // Nothing above the first names the steps of this script, and one that says nothing may have failed.
+    ...each(
       'sh scripts/check.sh 2>&1 | tail -30',
-      VITEST_PASS + CLEAN,
-      `${VITEST_PASS}${DEBUGGER}${CLEAN}Found 1 error.\n${SOME_ERRORS}`,
+      [VITEST_PASS + CLEAN, 'unknown'],
+      [`${VITEST_PASS}${DEBUGGER}${CLEAN}Found 1 error.\n${SOME_ERRORS}`, 'broke'],
     ),
   ],
 

@@ -133,6 +133,7 @@
   "run, the script goes on behind its tests: wrong pass of npm test 2>&1 | tail -40 (record 6)": 1,
   "run, the script goes on behind its tests: wrong pass of npm test 2>&1 | tail -40 (record 7)": 1,
   "run, the script goes on behind its tests: wrong pass of npm test 2>&1 | tail -6": 1,
+  "run, the script goes on behind its tests: wrong pass of sh scripts/check.sh 2>&1 | tail -30": 1,
   "run, the script goes on behind its tests: wrong pass of sh scripts/check.sh 2>&1 | tail -30 (record 2)": 1,
   "run, the words name a check, and nothing was checked: not known": 2,
   "run, the words name a check, and nothing was checked: wrong pass beside an error of npx biome check src/empty": 1,

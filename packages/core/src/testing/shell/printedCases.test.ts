@@ -251,6 +251,12 @@ describe('what Salidium says about commands whose truth is known', () => {
     ]);
   });
 
+  it('takes no script without a header for passed because of what its first programs print', () => {
+    // Nobody sees whether something without a word of its own stands behind them.
+    const hidden = LIST.filter(({ command }) => /\.sh\b.*\|/.test(command));
+    expect(hidden.map((one) => truthsOf(one))).toEqual([['unknown'], ['broke']]);
+  });
+
   it('holds no folder, address or key of a person, and neither do the records of files', () => {
     const personal = [
       /\/(?:Users|home|root|private|Volumes)\/[^\s"']*/,
