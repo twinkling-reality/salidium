@@ -40,6 +40,7 @@ import type {
 import { inDatabaseUsedSince } from '../storage/unreadWork.ts';
 import { type WriteFailure, writeFailure } from '../storage/writeFailure.ts';
 import type { SearchedStore } from './findSessions.ts';
+import { teacherOf } from './secretTeacher.ts';
 import {
   type CoordinatorListener,
   explanationIsCurrent,
@@ -266,6 +267,11 @@ export class SessionRegistry {
   /** What was hidden in a session. Undefined when it was not loaded since the start. */
   knownValues(sessionId: string): KnownValues | undefined {
     return this.known.get(sessionId);
+  }
+
+  /** Learns from entries what is a secret in a session, and stores nothing. For one file of it. */
+  teacher(sessionId: string): (events: readonly CanonicalEvent[]) => void {
+    return teacherOf(this.memoryOf(sessionId));
   }
 
   private memoryOf(sessionId: string): KnownValues {

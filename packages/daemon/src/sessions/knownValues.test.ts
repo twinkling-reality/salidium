@@ -1,4 +1,12 @@
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -10,6 +18,7 @@ import {
   tools,
   userData,
 } from '@salidium/adapter-opencode/testing';
+import type { RunState } from '@salidium/core';
 import type { CanonicalEvent } from '@salidium/protocol';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { type DaemonHandle, startDaemon } from '../daemon.ts';
@@ -26,6 +35,8 @@ const WRITTEN = 'mango-Wq8821k';
 const PRINTED = 'heron-Zt5530p';
 /** An ordinary word from the same file, which stays wherever it stands. */
 const ORDINARY = 'mango-tango-1';
+/** A helper finds it in an `.env`, and the agent that sent the helper repeats it. */
+const FOUND = 'raven-Kx7741m';
 
 type Step =
   | { says: 'person' | 'agent'; text: string }
@@ -54,6 +65,7 @@ const environment = { XDG_DATA_HOME: xdg, SALIDIUM_EXPLAINER: 'off' };
 const before = Object.keys(environment).map((name) => [name, process.env[name]] as const);
 let openCode: SyntheticOpenCodeStore;
 let openCodeId: string;
+let sentOpenCodeId: string;
 let daemon: DaemonHandle;
 
 const start = () =>
@@ -79,19 +91,21 @@ const rows = (list: object[]) => `${list.map((row) => JSON.stringify(row)).join(
 const timeOf = (n: number) => new Date(T0 + n * 1000).toISOString();
 
 const claudeId = '41111111-2222-4333-8444-666666666666';
-const claudeFile = join(userHome, '.claude', 'projects', '-project', `${claudeId}.jsonl`);
-function claudeRows(steps: Step[], from = 0): object[] {
+const claudeFolder = join(userHome, '.claude', 'projects', '-project');
+const claudeFile = join(claudeFolder, `${claudeId}.jsonl`);
+function claudeRows(steps: Step[], from = 0, sessionId = claudeId, agentId?: string): object[] {
   let n = from;
   const row = (extra: object) => ({
     cwd: repo,
-    sessionId: claudeId,
+    sessionId,
     version: '2.1.300',
     gitBranch: 'main',
     userType: 'external',
     entrypoint: 'cli',
-    isSidechain: false,
-    uuid: `u${++n}`,
-    parentUuid: n > 1 ? `u${n - 1}` : null,
+    isSidechain: agentId !== undefined,
+    agentId,
+    uuid: `${agentId ?? ''}u${++n}`,
+    parentUuid: n > from + 1 ? `${agentId ?? ''}u${n - 1}` : null,
     timestamp: timeOf(n),
     ...extra,
   });
@@ -100,7 +114,7 @@ function claudeRows(steps: Step[], from = 0): object[] {
       type: 'assistant',
       requestId: `r${n}`,
       message: {
-        id: `m${n}`,
+        id: `${agentId ?? ''}m${n}`,
         type: 'message',
         role: 'assistant',
         model: 'claude-opus-5',
@@ -111,7 +125,7 @@ function claudeRows(steps: Step[], from = 0): object[] {
       },
     });
   const call = (name: string, input: object, content: string, toolUseResult: object) => {
-    const id = `toolu_${n}`;
+    const id = `toolu_${agentId ?? ''}${n}`;
     return [
       agent({ type: 'tool_use', id, name, input }),
       row({
@@ -145,6 +159,20 @@ function claudeRows(steps: Step[], from = 0): object[] {
       : [row({ type: 'user', promptId: `p${n}`, message: { role: 'user', content: step.text } })];
   });
 }
+
+const REPEATS: Step[] = [
+  { says: 'person', text: `Read how it is set, and try it with TOKEN=${PRINTED}` },
+  { command: './show-login.sh', output: `logged in with ${FOUND}` },
+  { says: 'agent', text: `It works with ${FOUND}. The agent ends.` },
+];
+const FINDS: Step[] = [
+  { command: 'cat .env', output: `SHOP_ROUTE=${FOUND}` },
+  { says: 'agent', text: `I read ${FOUND}. The helper ends.` },
+];
+/** The record of a helper is a file of its own, last written before that of its agent. */
+const sentId = '61111111-2222-4333-8444-666666666666';
+const sentFile = join(claudeFolder, `${sentId}.jsonl`);
+const helperFile = join(claudeFolder, sentId, 'subagents', 'agent-abc1.jsonl');
 
 const codexId = '51111111-2222-4333-8444-666666666666';
 const codexFile = join(
@@ -213,11 +241,11 @@ function codexRows(steps: Step[], from = 0): object[] {
   return [...opening, ...rest];
 }
 
-function tellOpenCode(steps: Step[]): void {
+function tellOpenCode(id: string, steps: Step[]): void {
   for (const [n, step] of steps.entries()) {
     const at = T0 + n * 2000;
     if ('says' in step && step.says === 'person') {
-      openCode.message(openCodeId, 'user', userData(step.text, at));
+      openCode.message(id, 'user', userData(step.text, at));
       continue;
     }
     const part = () => {
@@ -245,9 +273,9 @@ function tellOpenCode(steps: Step[]): void {
       });
       return edit;
     };
-    openCode.message(openCodeId, 'assistant', stepData(at, [part()], { finish: 'tool-calls' }));
+    openCode.message(id, 'assistant', stepData(at, [part()], { finish: 'tool-calls' }));
   }
-  openCode.message(openCodeId, 'idle', idleData('succeeded', T0 + 60_000));
+  openCode.message(id, 'idle', idleData('succeeded', T0 + 60_000));
 }
 
 /** The daemon reads the file of a session on its own, which a busy machine can make slow. */
@@ -258,13 +286,34 @@ const told = (session: string) => JSON.stringify(events(session));
 
 beforeAll(async () => {
   Object.assign(process.env, environment);
-  for (const folder of [repo, dirname(claudeFile), dirname(codexFile), join(xdg, 'opencode')])
+  for (const folder of [repo, dirname(helperFile), dirname(codexFile), join(xdg, 'opencode')])
     mkdirSync(folder, { recursive: true });
   writeFileSync(claudeFile, rows(claudeRows(STORY)));
   writeFileSync(codexFile, rows(codexRows(STORY)));
+  writeFileSync(helperFile, rows(claudeRows(FINDS, 0, sentId, 'abc1')));
+  writeFileSync(sentFile, rows(claudeRows(REPEATS, 0, sentId)));
+  const { mtimeMs } = statSync(sentFile);
+  utimesSync(helperFile, new Date(mtimeMs - 60_000), new Date(mtimeMs - 60_000));
   openCode = new SyntheticOpenCodeStore(join(xdg, 'opencode', 'opencode.db'));
-  openCodeId = openCode.session({ directory: repo, title: 'Login', timeCreated: T0 });
-  tellOpenCode(STORY);
+  openCodeId = openCode.session({
+    directory: repo,
+    title: `Login with ${PRINTED}`,
+    timeCreated: T0,
+  });
+  tellOpenCode(openCodeId, STORY);
+  sentOpenCodeId = openCode.session({
+    directory: repo,
+    title: `Log in with ${FOUND}`,
+    timeCreated: T0,
+  });
+  const helper = openCode.session({
+    directory: repo,
+    title: 'Read how it is set',
+    parentId: sentOpenCodeId,
+    timeCreated: T0,
+  });
+  tellOpenCode(sentOpenCodeId, REPEATS);
+  tellOpenCode(helper, FINDS);
   daemon = await start();
 }, 30_000);
 
@@ -343,6 +392,23 @@ describe.each(Object.entries(sessions))('a value that was hidden once in %s', (_
   });
 });
 
+describe.each([
+  ['Claude Code', () => `claude-code:${sentId}`],
+  ['OpenCode', () => `salidium/opencode:${sentOpenCodeId}`],
+])('a value that a helper found, in a session of %s that was there before the start', (_, idOf) => {
+  it('is hidden where the agent repeats it, also in the title', async () => {
+    await until(() => {
+      expect(told(idOf())).toContain('The agent ends.');
+      expect(told(idOf())).toContain('The helper ends.');
+    });
+    // Each has a number of its own, whatever was read first.
+    expect(told(idOf())).toMatch(/try it with TOKEN=\[SECRET#1\]/);
+    expect(told(idOf())).toMatch(/It works with \[SECRET#2\]/);
+    expect(told(idOf())).not.toContain(FOUND);
+    expect(JSON.stringify(daemon.registry.snapshot(idOf()))).not.toContain(FOUND);
+  });
+});
+
 /** Entries as an adapter hands them over, each with a number for its id. */
 function entriesOf(session: string, ...entries: object[]): CanonicalEvent[] {
   return entries.map((entry, n) => ({
@@ -392,6 +458,33 @@ describe('what a session knows of its hidden values', () => {
     expect(texts[0]).toContain('then [SECRET#1]');
   });
 
+  it('comes also from entries that are read ahead, as the output of a command in the background', () => {
+    const session = 'claude-code:known-ahead';
+    const called = (callId: string, toolName: string, input: object) => ({
+      kind: 'tool.called',
+      callId,
+      toolName,
+      title: 'Run it',
+      input,
+    });
+    const excerpt = `SHOP_ROUTE=${WRITTEN}`;
+    const ahead = entriesOf(
+      session,
+      called('c1', 'Bash', { kind: 'command', command: 'cat .env', background: true }),
+      called('c2', 'TaskOutput', { kind: 'other', name: 'TaskOutput' }),
+      {
+        kind: 'tool.completed',
+        callId: 'c2',
+        toolName: 'TaskOutput',
+        isError: false,
+        result: { kind: 'generic', excerpt },
+      },
+    );
+    daemon.registry.teacher(session)(ahead);
+    daemon.registry.ingest(session, entriesOf(session, says(`It is ${WRITTEN}.`)));
+    expect(events(session)).toEqual([expect.objectContaining({ text: 'It is [SECRET#1].' })]);
+  });
+
   it('is not left out of the text for another agent, also where it stood before', async () => {
     const session = 'claude-code:known-asked';
     daemon.registry.ingest(session, entriesOf(session, says(`first ${WRITTEN}`), WRITES));
@@ -427,11 +520,33 @@ describe('what a session knows of its hidden values', () => {
     for (let n = 0; n < 510; n++) registry.forget(nth(n));
   });
 
+  /** The files of a session below `out/`. */
+  const outs = (id: string) => {
+    const state = daemon.registry.snapshot(id)?.state as RunState | undefined;
+    return Object.keys(state?.files ?? {}).filter((path) => path.includes('out/'));
+  };
+  const written = (before: string, after: string): Step => ({
+    file: `out/${WRITTEN}.txt`,
+    before,
+    after,
+  });
+
   it('is learned again after a restart, as soon as the file of the session is read', async () => {
     const session = 'claude-code:known-forgotten';
     const cut = (middle: string) => `Begin of it.\n${middle}\nEnd of it.`;
     const gap = cut('… [30 chars omitted by Salidium] …');
     daemon.registry.ingest(session, entriesOf(session, WRITES, says(gap)));
+    const older = 'claude-code:known-older';
+    const [began, one, two, write, name] = entriesOf(
+      older,
+      { kind: 'session.started', cwd: '/Users/anna/dev/Shop2Go4U' },
+      says(`TOKEN=${WRITTEN}`),
+      says(`TOKEN=${PRINTED}`),
+      runs('echo "APP_PASSWORD=Shop2Go4U" >> .env'),
+      says('Go to Shop2Go4U.'),
+    ) as [CanonicalEvent, CanonicalEvent, CanonicalEvent, CanonicalEvent, CanonicalEvent];
+    const ref = { path: '/made-up/a.jsonl', line: 2 };
+    daemon.registry.ingest(older, [began, one, { ...two, source: { ...two.source, ref } }]);
     const recordOf = () => Promise.resolve({ text: cut('a long text about mangos and so on') });
     expect(await textFor(session, recordOf)).toContain('about mangos');
 
@@ -440,8 +555,18 @@ describe('what a session knows of its hidden values', () => {
     expect(daemon.registry.knownValues(session)).toBeUndefined();
     // Nobody can say any more whether the record of the program shows what was hidden.
     expect(await textFor(session, recordOf)).toContain('30 chars omitted');
+    daemon.registry.ingest(session, entriesOf(session, WRITES));
+    expect(await textFor(session, recordOf)).toContain('30 chars omitted');
+
+    // The hash of a record is taken for an entry without one when the record says the same.
+    const source = { ...two.source, ref: { ...ref, recordHash: `sha256:${'a'.repeat(64)}` } };
+    daemon.registry.ingest(older, [{ ...two, source }, write, name]);
+    expect(daemon.registry.rawFingerprint(older, two.id, ref.path, ref.line)).toBeDefined();
+    // The folder of the session is known before its file is read again.
+    expect(told(older)).toContain('Go to Shop2Go4U.');
 
     const later: Step[] = [
+      written('another line', 'a third line'),
       { says: 'agent', text: `Again ${WRITTEN} and ${PRINTED}. All is said.` },
     ];
     appendFileSync(claudeFile, rows(claudeRows(later, 100)));
@@ -450,6 +575,30 @@ describe('what a session knows of its hidden values', () => {
       await until(() => expect(told(id)).toContain('All is said.'));
       expect(told(id)).not.toContain(WRITTEN);
       expect(told(id)).not.toContain(PRINTED);
+      // The number is the one that it had before, so this is still one file.
+      expect(outs(id)).toEqual([expect.stringMatching(/out\/\[SECRET#\d+\]\.txt$/)]);
     }
+  }, 40_000);
+
+  it('is learned again also from the file of a helper, which nothing was added to', async () => {
+    const id = `claude-code:${sentId}`;
+    const later: Step[] = [{ says: 'agent', text: `Again ${FOUND}. All is said.` }];
+    appendFileSync(sentFile, rows(claudeRows(later, 100, sentId)));
+    await until(() => expect(told(id)).toContain('All is said.'));
+    expect(told(id)).toMatch(/Again \[SECRET#\d+\]\. All is said/);
+  }, 40_000);
+
+  it('names one file as before when a session goes on that was unloaded', async () => {
+    const id = `claude-code:${claudeId}`;
+    const before = outs(id);
+    await until(() => expect(daemon.registry.release(id)).toBe(true));
+    const later: Step[] = [
+      written('a third line', 'a fourth line'),
+      { says: 'agent', text: 'It went on.' },
+    ];
+    appendFileSync(claudeFile, rows(claudeRows(later, 200)));
+    await until(() => expect(told(id)).toContain('It went on.'));
+    expect(before).toHaveLength(1);
+    expect(outs(id)).toEqual(before);
   }, 40_000);
 });

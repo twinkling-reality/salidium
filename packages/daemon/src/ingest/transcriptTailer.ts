@@ -12,6 +12,7 @@ import { opendir, stat } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import { setImmediate as yieldToLoop } from 'node:timers/promises';
 import type { ProviderAdapter, RecordParser } from '@salidium/adapter-kit';
+import { holdsHidden } from '@salidium/core';
 import { type CanonicalEvent, makeEventId } from '@salidium/protocol';
 import { explainerFolder } from '../enrich/explainerFolder.ts';
 import type { Logger } from '../logging/logger.ts';
@@ -121,6 +122,8 @@ export class TranscriptTailer {
   private heldSince = 0;
   private startedWith: { userHome: string; historyDays: number } | undefined;
   private isReadingHalfRead = false;
+  /** Sessions that went on since the start, whose other files had their secrets told once more. */
+  private readonly taught = new Set<string>();
 
   constructor(args: {
     adapters: ProviderAdapter[];
@@ -347,10 +350,39 @@ export class TranscriptTailer {
     if (existing && !forceFromStart) return existing;
     if (existing?.reading) return undefined;
     if (existing) this.sources.delete(path);
+    const src = this.sourceAt(path);
+    if (!src) return undefined;
+    const cursor = this.store.getSource(path);
+    src.inode = cursor?.inode;
+    // Parsers are stateful (a result record needs its call record), so a file is always parsed
+    // from byte 0 and event-id dedupe makes re-ingest harmless. Files whose size and inode match
+    // the persisted cursor are already fully ingested and are skipped until they grow; the first
+    // growth triggers one full re-parse so parser state is complete.
+    if (cursor && cursor.byteOffset > 0 && !forceFromStart) {
+      try {
+        const st = statSync(path);
+        if (
+          st.ino === cursor.inode &&
+          st.size === cursor.byteOffset &&
+          !this.passedOverWork(src.sessionId, st.mtimeMs)
+        ) {
+          src.offset = cursor.byteOffset;
+          src.lineNo = cursor.lineNo;
+          src.parserSynced = false;
+        }
+      } catch {
+        /* It is read from its start, which then says why it cannot be. */
+      }
+    }
+    this.sources.set(path, src);
+    return src;
+  }
+
+  /** A session file at its start. */
+  private sourceAt(path: string): TrackedSource | undefined {
     for (const adapter of this.adapters) {
       const m = adapter.matchSessionFile(path);
       if (!m) continue;
-      const cursor = this.store.getSource(path);
       const parser = adapter.createRecordParser({
         sessionId: m.sessionId,
         providerSessionId: m.providerSessionId,
@@ -358,44 +390,64 @@ export class TranscriptTailer {
         path,
         observedAt: new Date().toISOString(),
       });
-      // Parsers are stateful (a result record needs its call record), so a file is always parsed
-      // from byte 0 and event-id dedupe makes re-ingest harmless. Files whose size and inode match
-      // the persisted cursor are already fully ingested and are skipped until they grow; the first
-      // growth triggers one full re-parse so parser state is complete.
-      let alreadyIngested = false;
-      if (cursor && cursor.byteOffset > 0) {
-        try {
-          const st = statSync(path);
-          alreadyIngested =
-            !forceFromStart &&
-            st.ino === cursor.inode &&
-            st.size === cursor.byteOffset &&
-            !this.passedOverWork(m.sessionId, st.mtimeMs);
-        } catch {
-          alreadyIngested = false;
-        }
-      }
-      const src: TrackedSource = {
+      return {
         path,
         adapter,
         sessionId: m.sessionId,
         providerSessionId: m.providerSessionId,
         agentId: m.agentId,
         parser,
-        offset: alreadyIngested ? (cursor?.byteOffset ?? 0) : 0,
-        lineNo: alreadyIngested ? (cursor?.lineNo ?? 0) : 0,
-        inode: cursor?.inode,
+        offset: 0,
+        lineNo: 0,
+        inode: undefined,
         remainder: Buffer.alloc(0),
         discardingOversizedRecord: false,
         reading: false,
         dirty: false,
         lastActivity: Date.now(),
-        parserSynced: !alreadyIngested,
+        parserSynced: true,
       };
-      this.sources.set(path, src);
-      return src;
     }
     return undefined;
+  }
+
+  /**
+   * Lets the session know what this file shows to be a secret, and stores nothing. The files of one
+   * session are read one after another, and what a helper read from an `.env` can stand in the file
+   * of the agent that sent it, which is read before.
+   */
+  private async teachFrom(path: string): Promise<void> {
+    const src = isSalidiumExplainerPath(path) ? undefined : this.sourceAt(path);
+    if (!src) return;
+    try {
+      await this.readOnce(src, 'ingest', this.registry.teacher(src.sessionId));
+    } catch (err) {
+      this.log.warn('a file could not be read ahead', { path, err: String(err) });
+    }
+  }
+
+  /**
+   * After a start nobody knows any more what the other files of a session showed to be a secret.
+   * Those in which something was hidden are read once more before the session goes on.
+   */
+  private async teachFromOthers({ sessionId, path }: TrackedSource): Promise<void> {
+    if (this.taught.has(sessionId)) return;
+    this.taught.add(sessionId);
+    if (this.store.sourcesForSession(sessionId).every((source) => source.path === path)) return;
+    const latest = this.store.latestSeq(sessionId);
+    const hiding = new Set<string>();
+    for (let after = -1; after < latest; ) {
+      const events = this.store.eventsAfter(sessionId, after, latest, 1000);
+      if (events.length === 0) break;
+      for (const event of events) {
+        const file = event.source.ref?.path;
+        if (file && file !== path && !hiding.has(file) && holdsHidden(JSON.stringify(event)))
+          hiding.add(file);
+      }
+      after = events.at(-1)?.seq ?? latest;
+      await this.giveWay();
+    }
+    for (const file of hiding) await this.teachFrom(file);
   }
 
   private async readNow(
@@ -439,6 +491,7 @@ export class TranscriptTailer {
   private async readOnce(
     src: TrackedSource,
     fingerprintOrigin: 'ingest' | 'backfill',
+    teach?: (events: CanonicalEvent[]) => void,
   ): Promise<boolean> {
     let fd: number;
     try {
@@ -480,6 +533,7 @@ export class TranscriptTailer {
         });
         src.parserSynced = true;
       }
+      if (src.offset === 0 && !teach) await this.teachFromOthers(src);
       const buf = Buffer.allocUnsafe(CHUNK);
       let position = src.offset;
       while (position < st.size && !this.stopped && !this.paused) {
@@ -537,10 +591,13 @@ export class TranscriptTailer {
           src.remainder = Buffer.from(tail);
         }
         src.offset = position;
-        if (events.length) this.registry.ingest(src.sessionId, events, { fingerprintOrigin });
+        if (events.length)
+          if (teach) teach(events);
+          else this.registry.ingest(src.sessionId, events, { fingerprintOrigin });
         src.lastActivity = Date.now();
         await this.giveWay();
       }
+      if (teach) return true;
       // The cursor is the recovery boundary. Persist every accepted event before advancing it;
       // otherwise a process exit in the coordinator's write-behind window makes the file look
       // fully ingested even though its newest events never reached SQLite. A failed flush leaves
@@ -682,29 +739,42 @@ export class TranscriptTailer {
     }
     found.sort((a, b) => b.mtime - a.mtime);
     if (initial) this.log.info('backfilling transcripts', { files: found.length, historyDays });
+    const bySession = Map.groupBy(found, ({ path }) => this.sessionOf(path));
+    const known = new Set<string>();
     for (const f of found) {
       if (this.stopped || this.paused) return;
-      if (!initial && this.sources.has(f.path)) continue;
-      // Do not recreate an evicted parser for a file whose durable cursor already covers the exact
-      // inode and byte length. A watch event or a later scan will read it when it changes.
-      const cursor = this.store.getSource(f.path);
-      if (cursor) {
-        try {
-          const current = await stat(f.path);
-          const covered = current.ino === cursor.inode && current.size === cursor.byteOffset;
-          const sessionId = this.adapters
-            .map((adapter) => adapter.matchSessionFile(f.path)?.sessionId)
-            .find((id) => id !== undefined);
-          const passedOver =
-            initial && sessionId !== undefined && this.passedOverWork(sessionId, current.mtimeMs);
-          if (covered && !passedOver) continue;
-        } catch {
-          continue;
-        }
+      if (!(await this.isToRead(f.path, initial))) continue;
+      known.add(f.path);
+      for (const { path } of bySession.get(this.sessionOf(f.path)) ?? []) {
+        if (known.has(path) || !(await this.isToRead(path, initial))) continue;
+        known.add(path);
+        await this.teachFrom(path);
       }
       await this.readNow(f.path);
     }
     if (initial) this.log.info('backfill complete', { files: found.length });
+  }
+
+  private sessionOf(path: string): string | undefined {
+    return this.adapters
+      .map((adapter) => adapter.matchSessionFile(path)?.sessionId)
+      .find((id) => id !== undefined);
+  }
+
+  private async isToRead(path: string, initial: boolean): Promise<boolean> {
+    if (!initial && this.sources.has(path)) return false;
+    // Do not recreate an evicted parser for a file whose durable cursor already covers the exact
+    // inode and byte length. A watch event or a later scan will read it when it changes.
+    const cursor = this.store.getSource(path);
+    if (!cursor) return true;
+    try {
+      const current = await stat(path);
+      if (current.ino !== cursor.inode || current.size !== cursor.byteOffset) return true;
+      const sessionId = this.sessionOf(path);
+      return initial && sessionId !== undefined && this.passedOverWork(sessionId, current.mtimeMs);
+    } catch {
+      return false;
+    }
   }
 
   pause(): void {

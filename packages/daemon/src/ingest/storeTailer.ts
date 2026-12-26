@@ -1,7 +1,7 @@
 import { statSync } from 'node:fs';
 import { setImmediate as yieldToLoop } from 'node:timers/promises';
 import type { StoreCursor, StoreRawRecord, StoreSource } from '@salidium/adapter-kit';
-import type { EventSource, ProviderId } from '@salidium/protocol';
+import type { CanonicalEvent, EventSource, ProviderId } from '@salidium/protocol';
 import type { Logger } from '../logging/logger.ts';
 import type { SessionRegistry } from '../sessions/sessionRegistry.ts';
 import type { ReingestJob, SalidiumStore } from '../storage/salidiumStore.ts';
@@ -294,17 +294,24 @@ export class StoreTailer {
         maxRecordBytes: MAX_INGEST_PAYLOAD_BYTES,
         rowBudget: this.rowBudget,
       });
-      for (const batch of result.batches) {
-        if (batch.events.length)
-          this.registry.ingest(batch.cursor.sessionId, batch.events, { fingerprintOrigin: origin });
-        // The cursor is the recovery boundary: persist the events first. On failure the old cursor
-        // stays, and the next poll reads the same rows again; event ids make that harmless.
-        if (!this.registry.flush(batch.cursor.sessionId)) {
-          complete = false;
-          continue;
+      for (const [sessionId, batches] of Map.groupBy(
+        result.batches,
+        ({ cursor }) => cursor.sessionId,
+      )) {
+        // A helper is read after the agent that sent it, which can repeat what the helper found.
+        for (const { events } of batches.slice(1)) this.registry.teacher(sessionId)(events);
+        for (const { events, cursor } of batches) {
+          if (events.length)
+            this.registry.ingest(sessionId, titleLast(events), { fingerprintOrigin: origin });
+          // The cursor is the recovery boundary: persist the events first. On failure the old cursor
+          // stays, and the next poll reads the same rows again; event ids make that harmless.
+          if (!this.registry.flush(sessionId)) {
+            complete = false;
+            continue;
+          }
+          this.store.upsertSource(storeCursorToSource(cursor, provider.id));
+          tracked.cursors.set(cursor.key, cursor);
         }
-        this.store.upsertSource(storeCursorToSource(batch.cursor, provider.id));
-        tracked.cursors.set(batch.cursor.key, batch.cursor);
       }
       if (!result.more) break;
       // Each round is bounded in rows, bytes and time; yield after every one so requests are served.
@@ -333,6 +340,16 @@ export class StoreTailer {
         tracked.cursors.set(key, { ...cursor, position: -1, count: 0 });
     }
   }
+}
+
+/**
+ * OpenCode makes the title of a session from what was said in it, so it can repeat a secret that
+ * only the entries show to be one.
+ */
+function titleLast(events: readonly CanonicalEvent[]): CanonicalEvent[] {
+  const isTitle = (event: CanonicalEvent) =>
+    event.kind === 'session.updated' && event.title !== undefined;
+  return [...events.filter((event) => !isTitle(event)), ...events.filter(isTitle)];
 }
 
 function trackKey(provider: ProviderId, path: string): string {

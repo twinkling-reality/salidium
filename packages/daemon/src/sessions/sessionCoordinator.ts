@@ -518,19 +518,25 @@ export class SessionCoordinator {
         parsed.success &&
         'toolName' in parsed.data &&
         this.withheld.has(id, parsed.data.toolName, inputForCall(id));
-      const red = parsed.success
-        ? redactEvent(parsed.data, this.redactor, {
-            commandForCall: (id) =>
-              call?.callId === id && call.input.kind === 'command'
-                ? call.input.command
-                : this.commandForCall(id, accepted),
-            inputForCall,
-            originalForCall: (id) => this.originals.get(id),
-            isWithheld,
-          })
-        : undefined;
+      const redacted = () =>
+        parsed.success
+          ? redactEvent(parsed.data, this.redactor, {
+              commandForCall: (id) =>
+                call?.callId === id && call.input.kind === 'command'
+                  ? call.input.command
+                  : this.commandForCall(id, accepted),
+              inputForCall,
+              originalForCall: (id) => this.originals.get(id),
+              isWithheld,
+            })
+          : undefined;
+      let red = redacted();
       if (parsed.success && red) this.rememberOriginal(parsed.data, red.event);
       if (this.seen.has(eventId) || persisted.has(eventId)) {
+        // After a restart a secret has the number that it had before, or the files that it stands in
+        // the name of would be there twice.
+        const stored = () => JSON.stringify(this.store.eventById(this.sessionId, eventId));
+        if (red && this.redactor.numberAs(JSON.stringify(red.event), stored)) red = redacted();
         // Re-ingestion must be able to strengthen old provenance even when the canonical event id
         // dedupes. Compare the same redacted shape that was stored; a changed raw record must never
         // authenticate older immutable event payload under a newly observed hash. A new event
