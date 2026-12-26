@@ -477,7 +477,8 @@ class Walk {
         : next;
       return this.signs.free.has(plan) ? either(from, all(some(behind))) : from;
     }
-    if (plan.tells && this.signs.trust !== 'none') return all(backward(some(behind)));
+    if (plan.tells && this.signs.trust !== 'none')
+      return all(backward(some(behind), this.signs.results));
     if (!asks) return all(some(behind));
     const ways = asks.zero ? { ...behind, code: undefined } : swapped(behind);
     return asks.status === 'last' ? ways : all(some(both(ways, this.statusOf(asks.status))));
@@ -670,15 +671,17 @@ class Walk {
       const ways = asks.status === 'last' ? here : both(all(at), this.statusOf(asks.status));
       return both(behind, asks.zero ? ways : swapped(ways));
     }
+    const { results } = this.signs;
     const prints = this.signs.prints.get(plan);
     let to = at;
     if (prints) {
       const from = this.isLoose ? { ok: onward(here.ok), bad: onward(here.bad) } : here;
       const over = overLine(some(both(from, prints)));
       to = this.signs.free.has(plan) ? union(over, at) : over;
-    } else if (plan.tells && this.signs.trust !== 'none') to = onward(at);
+    } else if (plan.tells && this.signs.trust !== 'none') to = onward(at, results);
     const ends = both(behind, all(to));
-    if (plan.tells) this.noteTeller(plan, common(onward(at), backward(some(ends))));
+    if (plan.tells)
+      this.noteTeller(plan, common(onward(at, results), backward(some(ends), results)));
     if (plan.waits) {
       for (const work of this.running) work.ends = this.tick();
       this.running.clear();

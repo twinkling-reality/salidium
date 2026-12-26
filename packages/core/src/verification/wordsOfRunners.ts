@@ -40,9 +40,12 @@ export const linesLeft = (through: PlannedCheck['through'] = []): number =>
     }),
   );
 
-/** Whether a `tail` of few lines cuts the result of this runner away. */
-export const cutsAway = (runner: string, through: PlannedCheck['through']): boolean =>
-  linesLeft(through) < (LINES_FROM_RESULT[runner] ?? 0);
+/** Whether a `tail` of few lines cuts the result of this runner away. Behind a `grep` nobody knows. */
+export const cutsAway = (runner: string, through: PlannedCheck['through'] = []): boolean => {
+  const filter = through.findIndex(({ program }) => !/^(?:tail|tee|cat)$/.test(program));
+  const last = filter < 0 ? through : through.slice(0, filter);
+  return linesLeft(last) < (LINES_FROM_RESULT[runner] ?? 0);
+};
 
 const either = (...forms: readonly RegExp[]) => forms.map(({ source }) => source).join('|');
 
@@ -112,6 +115,22 @@ const COMPLAINS: Readonly<Record<string, RegExp>> = {
   swift: /^error: /m,
   deno: /^error: (?!No test modules found)/m,
 };
+
+/**
+ * What a run says below its own result when it broke. All else that stands there is of a run behind
+ * it: cargo compiles before it tests, and maven says once how it ended.
+ */
+const OWN_BELOW: Readonly<Record<string, RegExp>> = {
+  cargo: /^error: (?:(?:doc)?test failed|\d+ targets? failed)/m,
+  swift: /^error: (?:Exited with |fatalError)/m,
+  dotnet: /^Test Run (?:Failed|Aborted)\.|^The active test run was aborted\./m,
+  maven: /\bBUILD FAILURE\b|^\[ERROR\] Failed to execute goal /m,
+};
+/** Whether the trouble that stands below a result may be that of another run of the same program. */
+export const mayBeOfNext = (runner: string, below: string): boolean =>
+  OWN_BELOW[runner]?.test(
+    runner === 'maven' ? (below.split('BUILD SUCCESS', 1)[0] ?? '') : below,
+  ) === false;
 
 /**
  * Whether a run failed although its tests passed. `words`: a test may have printed what says so, and

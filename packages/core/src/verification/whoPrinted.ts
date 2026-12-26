@@ -254,6 +254,8 @@ interface LastWords {
   asked?: readonly [words: RegExp, line: string];
   /** So many lines at the end hold the result, whether it passed or failed. */
   last?: number;
+  /** The same of a run that passed. It prints fewer. */
+  passed?: number;
   /** What it prints in a form that tells a failure only above its last lines. */
   toldAbove?: RegExp;
   /** The lines in which a failure would stand. Where all of them are there, none was cut away. */
@@ -275,6 +277,7 @@ const ENDINGS: Readonly<Record<string, LastWords>> = {
       ['     Errors  1 error', 'Vitest caught 1 unhandled error during the test run.'],
     ],
     last: 7,
+    passed: 4,
     decides: [/^\s*Test Files\s/m, /^\s*Tests\s/m],
   },
   jest: {
@@ -285,6 +288,7 @@ const ENDINGS: Readonly<Record<string, LastWords>> = {
       'Jest: "global" coverage threshold for lines (80%) not met: 71.2%',
     ],
     last: 7,
+    passed: 4,
     decides: [/^Test Suites:/m, /^Tests:/m],
   },
   pytest: {
@@ -431,9 +435,14 @@ export const letsNoneThrough = ({ program, words }: Pick<Filter, 'program' | 'wo
 export const holdsItsEnd = (runner: string, text: string): boolean =>
   ENDINGS[runner]?.decides?.every((form) => form.test(text)) !== false;
 
+/** Claude Code takes the empty lines off both ends of an output, and runners print some there. */
+const BLANKS_TAKEN_OFF = 2;
+
+/** What of an end has to be shown: all, only that it passed, or that where it stands last. */
+export type Asked = 'any' | 'pass' | 'last pass';
+
 /**
- * Whether the end of a check can be read for sure although these programs stand behind it: that it
- * passed and that it failed, or for `pass` only the first.
+ * Whether the end of a check can be read for sure although these programs stand behind it.
  * `lines`: what the record holds. `own`: those that this check printed for sure, if it is known.
  */
 export function showsEnd(
@@ -441,14 +450,17 @@ export function showsEnd(
   { check, through = [] }: Pick<PlannedCheck, 'check' | 'through'>,
   lines: readonly string[],
   own: readonly string[] | undefined,
-  of: 'any' | 'pass' = 'any',
+  of: Asked = 'any',
 ): boolean {
   const ends = ENDINGS[runner] ?? { pass: [], fail: [] };
-  const { pass, fail, unread, asked, last = Infinity, decides, toldAbove } = ends;
+  const { pass, fail, unread, asked, last = Infinity, passed = last, decides, toldAbove } = ends;
   const isAsked = asked?.[0].test(check) === true;
   const ways = [...fail, ...(unread ? [unread] : []), ...(isAsked ? [asked[1]] : [])];
   const isDecided = own && decides !== undefined && holdsItsEnd(runner, own.join('\n'));
   const isAbove = of === 'any' && toldAbove?.test(lines.join('\n')) === true;
+  // The table of a coverage stands below its numbers.
+  const enough = of === 'last pass' && !/\bcov(?:erage)?\b/.test(check) ? passed : last;
+  const most = /\S/.test(lines.at(-1) ?? '') ? lines.length + BLANKS_TAKEN_OFF : lines.length;
   return through.every((filter) => {
     if (letsAllThrough(filter)) return true;
     const { program, words, alone } = filter;
@@ -456,11 +468,11 @@ export function showsEnd(
       const kept = linesKept(program, words);
       if (kept === undefined) return false;
       const isEnd = program === 'tail' && alone && !OF_EACH_PACKAGE.test(check);
-      return lines.length < kept || (isEnd && !isAbove && (isDecided || kept >= last));
+      return most < kept || (isEnd && !isAbove && (isDecided || kept >= enough));
     }
     const lets = letsThrough(program, words);
     if (!lets) return false;
-    if (of === 'pass') return pass.some(lets);
+    if (of !== 'any') return pass.some(lets);
     return ways.length > 0 && [...pass, ...ways].every((way) => [way].flat().some(lets));
   });
 }

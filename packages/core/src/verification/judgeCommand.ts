@@ -22,7 +22,7 @@ import {
   stripAnsi,
 } from './parseRunnerOutput.ts';
 import { type CommandPlan, type Plan, planCommand } from './planCommand.ts';
-import { ANYWHERE, type Hider, stepsIn } from './recordedLines.ts';
+import { ANYWHERE, type Hider, type Places, stepsIn } from './recordedLines.ts';
 import { hidesItsEnd, onlySays, scriptTextOf } from './scriptText.ts';
 import { hasFailures, saysItBroke } from './whoPrinted.ts';
 import { type Printed, placeOf, printedBy } from './whoseResult.ts';
@@ -257,6 +257,14 @@ interface Recorded {
   isBlamed: boolean;
 }
 
+/** What did not begin because a script, a program or a project is not there. */
+interface Absent {
+  /** The checks that are not there themselves, with the line that says so. */
+  checks: ReadonlyMap<number, number | undefined>;
+  /** Checks that failed because something else is not there. */
+  others: ReadonlySet<number>;
+}
+
 /** All that is known of a command before its rows are written. */
 interface Known extends Recorded {
   plan: CommandPlan;
@@ -265,9 +273,7 @@ interface Known extends Recorded {
   first: Conclusion;
   conclusion: Conclusion;
   printed: Printed;
-  /** A script or a program is not there. `missing`: the check that it belongs to, or -1. */
-  isAbsent: boolean;
-  missing: number;
+  absent: Absent;
   /** It ended with an error. */
   hasFailed: boolean;
 }
@@ -282,8 +288,8 @@ function holdAgainst(plan: CommandPlan, ending: Ending, output: string, record: 
     isPrintedByNobody(plan, first, output) || (record.isBlamed && hasBegun(plan, first, output));
   return {
     ...(isStrange
-      ? whatFollows(plan, { lines, complete }, nothingFollows(plan), output, record)
-      : whatFollows(plan, ending, first, output, record)),
+      ? whatFollows(plan, { lines, complete }, nothingFollows(plan), record)
+      : whatFollows(plan, ending, first, record)),
     ...record,
     hasFailed: ending.ends === 'bad' && !record.isAnswer,
   };
@@ -294,7 +300,6 @@ function whatFollows(
   plan: CommandPlan,
   ending: Ending,
   first: Conclusion,
-  output: string,
   { command, folder }: Recorded,
 ): Omit<Known, keyof Recorded | 'hasFailed'> {
   const { checks } = plan;
@@ -310,34 +315,16 @@ function whatFollows(
     ...one,
     checks: one.checks.map((open, index) => (hiding[index] ? { ...open, fail: true } : open)),
   });
-  const printed = printedBy(plan, withHidden(first), ending);
+  const absent = whatIsAbsent(plan, first, ending, command);
+  const printed = printedBy(plan, withHidden(withoutAbsent(plan, first, ending, absent)), ending);
   const { said } = printed;
   const killed = killedIn(plan, first, command, ending.lines);
   if (killed !== undefined) printed.killed.add(killed);
   const text = ending.lines.join('\n');
   if (hiding.includes(true) && (hasFailures(text) || saysItBroke(text)))
     for (const [index, isHiding] of hiding.entries()) if (isHiding) printed.broken.add(index);
-  // The script or the program that is not there checked nothing, so it did not fail.
-  const code =
-    ending.ends === 'bad'
-      ? ending.code
-      : first.checks.find((one) => one.fail && NOT_FOUND.has(one.code))?.code;
-  const isBad = ending.ends === 'bad' || code !== undefined;
-  const absent = isBad ? absentProgram(output, code) : undefined;
-  const name = absent ? absent.name : isBad ? notBegun(output) : undefined;
-  const named = checks.flatMap((check, index) =>
-    name !== undefined && namesProgram(check, name, command) ? [index] : [],
-  );
-  // Of two that start it, it is the one that surely ended badly.
-  const hasFailed = named.find((index) => {
-    const { pass, fail, skip } = first.checks[index] ?? UNKNOWN;
-    return fail && !pass && !skip;
-  });
-  const missing = hasFailed ?? named[0] ?? -1;
-  if (missing >= 0) {
-    const line = ending.lines.findLastIndex((text) => text.includes(name ?? ''));
-    said.set(missing, { end: 'bad', ...(first.own.includes(line) ? {} : { line }) });
-  } else if (absent) {
+  for (const [index, line] of absent.checks) said.set(index, { end: 'bad', line });
+  if (absent.checks.size === 0 && absent.others.size > 0) {
     // `sh: esbuild: command not found` is said by the shell of a script. Of one such step it is that.
     const [script, another] = checks.flatMap(({ runner, script: isOwn }, index) =>
       first.checks[index]?.fail && (isOwn || /^(?:npm-script|make)$/.test(runner)) ? [index] : [],
@@ -356,8 +343,75 @@ function whatFollows(
       concludeChecks(plan, ending, without, [first.trust]) ??
       first,
   );
-  const isAbsent = absent !== undefined;
-  return { plan, ending, first, conclusion, printed, isAbsent, missing };
+  return { plan, ending, first, conclusion, printed, absent };
+}
+
+/** The script, the program or the project that is not there checked nothing, so it did not fail. */
+function whatIsAbsent(
+  { checks }: CommandPlan,
+  first: Conclusion,
+  { ends, code, lines }: Ending,
+  command: string,
+): Absent {
+  const missing = new Map<number, number | undefined>();
+  const others = new Set<number>();
+  const own = new Set(first.own);
+  const look = (from: number, to: number, its: readonly number[], ended: number | undefined) => {
+    // What the command prints itself about the end stands below the words of the shell.
+    const text = lines.slice(from, to).filter((_, at) => !own.has(from + at));
+    const output = text.join('\n');
+    const absent = absentProgram(output, ended);
+    const name = absent ? absent.name : notBegun(output);
+    const said = lines.findLastIndex((line, at) => at < to && line.includes(name ?? ''));
+    const below = said < 0 ? '' : lines.slice(said + 1, to).join('\n');
+    const [index] =
+      name === undefined
+        ? []
+        : its.filter((index) => namesProgram(checks[index] as PlannedCheck, name, command));
+    const { runner = '', method = '' } = checks[index ?? its[0] ?? -1] ?? {};
+    // A test printed the words when the result stands below them.
+    if (parseRunnerSummaries(runner, below, method).length > 0) return;
+    if (index !== undefined) missing.set(index, own.has(said) ? undefined : said);
+    else if (absent) for (const one of its) others.add(one);
+  };
+  const failed = [...checks.keys()].filter((index) => first.checks[index]?.fail);
+  // Of two that start it, it is the one that surely ended badly.
+  const sure = failed.filter((index) => {
+    const one = first.checks[index];
+    return one && ((!one.pass && !one.skip) || NOT_FOUND.has(one.code));
+  });
+  for (const index of sure) {
+    const { at = ANYWHERE, code: ended } = first.checks[index] ?? {};
+    const [from, to] = linesAt(first, at, lines.length);
+    look(from, to, [index], ends === 'bad' ? code : ended);
+  }
+  if (ends === 'bad' && missing.size + others.size === 0) look(0, lines.length, failed, code);
+  return { checks: missing, others };
+}
+
+/** Nothing in the output is a result of a check that did not begin, or did not run because of that. */
+function withoutAbsent(
+  plan: CommandPlan,
+  first: Conclusion,
+  ending: Ending,
+  { checks }: Absent,
+): Conclusion {
+  if (checks.size === 0) return first;
+  const said = new Map([...checks].map(([index, line]) => [index, { end: 'bad' as const, line }]));
+  const began = concludeChecks(plan, ending, said, [first.trust]) ?? first;
+  return {
+    ...began,
+    checks: began.checks.map((one, index) =>
+      checks.has(index) ? { ...one, pass: false, fail: false } : one,
+    ),
+  };
+}
+
+/** The lines between which something ran, where the steps show that. */
+function linesAt({ own, trust }: Conclusion, at: Places, end: number): [from: number, to: number] {
+  if (trust !== 'order' || !at) return [0, end];
+  const [first = 0, last = 0] = [Math.clz32(at & -at), Math.clz32(at)].map((bits) => 31 - bits);
+  return [first > 0 ? (own[first - 1] ?? -1) + 1 : 0, own[last] ?? end];
 }
 
 const UNKNOWN = { pass: true, fail: true, skip: true };
@@ -454,9 +508,10 @@ function rowsOf(known: Known): CheckedRun[] {
   // An answer is no failure of anything, and neither is an end from outside.
   const isAsked =
     !known.isAnswer && !conclusion.checks.some((open, index) => cutOff(known, index, open));
+  const isAbsent = known.absent.checks.size + known.absent.others.size > 0;
   const { someFailed, suspects } =
     isAsked && candidates.length > 0 ? conclusion.whoFailed() : NOBODY;
-  const failures = { someFailed: someFailed && !known.isAbsent, suspects };
+  const failures = { someFailed: someFailed && !isAbsent, suspects };
   const { rows, written, oneOf } = rowsOfSeveral(known, candidates, failures);
   /** Checks that may have failed, or another step of the command did. */
   const maybe: number[] = [];
@@ -561,8 +616,11 @@ function rowsOfSeveral(
   };
 
   for (const { checks: indices, summary } of shared) {
-    if (summary.outcome !== 'fail') continue;
     const possible = indices.filter(canFail);
+    // One that found no test ended the command, and one that ran its tests would have said so.
+    if (summary.stopped === 'no-tests-ran' && isError && possible.length > 1)
+      add(possible, { end: 'unknown', caveats: ['no-tests-ran'] });
+    if (summary.outcome !== 'fail') continue;
     const [only, another] = possible;
     if (another !== undefined) oneFailed(possible, summary);
     else if (only !== undefined) results.set(only, summary);
@@ -620,12 +678,11 @@ function byItsResult(
   isFailed: boolean,
   { sum, ...summary }: RunnerSummary & { sum?: number },
 ): Row {
-  const { first, printed, missing } = known;
+  const { first, printed } = known;
   const row = (end: VerificationOutcome, ...caveats: Caveat[]): Row => ({
     ...{ end, caveats, summary },
     ...(sum ? { sum } : {}),
   });
-  if (index === missing) return row('unknown', 'not-started');
   // Some runners end with an error where there is no test, and say so. Another error is a failure.
   if (summary.stopped === 'port-in-use') return row('unknown', 'not-started', 'port-in-use');
   if (summary.stopped === 'interrupted') return row('unknown', 'interrupted');
@@ -688,7 +745,7 @@ function byTheEnd(
       ...(isShown ? { summary: likely } : {}),
     };
   };
-  if (index === known.missing) return row('unknown', 'not-started');
+  if (known.absent.checks.has(index)) return row('unknown', 'not-started');
   if (!pass && !fail) return undefined;
   if (pass && !fail && !skip) {
     // Where a part is missing, a failure that nobody can place is a doubt about a good end.
@@ -698,8 +755,7 @@ function byTheEnd(
     const isDoubted = !ending.complete && (likely ?? group)?.outcome === 'fail';
     return isDoubted ? row('unknown', 'failure-shared') : row('pass');
   }
-  if (known.isAbsent && fail && (hasFailed || NOT_FOUND.has(open.code)))
-    return row('unknown', 'program-absent');
+  if (fail && known.absent.others.has(index)) return row('unknown', 'program-absent');
   const cut = cutOff(known, index, open);
   if (cut) return row('unknown', cut);
   if (fail && ((!pass && !skip) || isFailed))
@@ -772,7 +828,8 @@ const filesIn = (check: string) =>
 function noteBroke(rows: readonly CheckedRun[], { hasFailed }: Known): void {
   if (!hasFailed) return;
   const isExplained = rows.some(
-    ({ end, broke, caveats }) => end === 'fail' || broke || caveats.some((one) => TOLD.has(one)),
+    ({ end, broke, caveats, summary }) =>
+      end === 'fail' || broke || summary?.stopped || caveats.some((one) => TOLD.has(one)),
   );
   const last = isExplained ? undefined : rows.findLast(({ end }) => end === 'pass');
   if (last) last.broke = 'command';

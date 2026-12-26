@@ -144,6 +144,18 @@ const IGNORED = lines(
   '✖ 1 problem (0 errors, 1 warning)',
 );
 
+/** What clippy, or a build, prints below the tests that ran before it. */
+const UNUSED = lines(
+  '    Checking shop v0.1.0 (/repo/shop)',
+  'error: unused variable: `x`',
+  'error: could not compile `shop` (lib) due to 1 previous error',
+);
+const CARGO_BAD = 'test result: FAILED. 10 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out';
+const XCTEST = ' Executed 9 tests, with 0 failures (0 unexpected) in 0.002 (0.003) seconds';
+const DOTNET = 'Passed!  - Failed:     0, Passed:     9, Skipped:     0, Total:     9';
+const NO_SCRIPT = lines('npm error Missing script: "test"', 'npm error', 'npm error   npm run');
+const NO_TESTS = '\n RUN  v3.2.4 /repo/shop\n\nNo test files found, exiting with code 1\n';
+
 type Row = readonly [command: string, end: number | undefined, record: Recorded, ...says: string[]];
 
 /** The rules of the plan, with the letters that they have there. */
@@ -951,7 +963,7 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
           '',
         ),
       },
-      'vitest run: unknown (result-shared) 3/0',
+      'vitest run: unknown (part-hidden) 3/0',
     ],
     [
       'wc -l src/a.ts; npx vitest run | tail -4',
@@ -1153,7 +1165,7 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       'cat src/a.ts; npx vitest run 2> /dev/null | tail -6',
       0,
       { output: `export const a = 1;\n${vitest(8)}` },
-      'vitest run: unknown (result-shared) 8/0',
+      'vitest run: unknown (part-hidden) 8/0',
     ],
     // One that was killed may have printed nothing, and an old run ends like this one.
     [
@@ -3286,7 +3298,7 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       {
         output: "error TS5058: The specified path does not exist: '/repo/shop/tsconfig.gone.json'.",
       },
-      'tsc --noEmit -p tsconfig.gone.json: unknown (not-started) 0/1',
+      'tsc --noEmit -p tsconfig.gone.json: unknown (not-started)',
     ],
     [
       'npx tsc --noEmit',
@@ -3621,6 +3633,244 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       1,
       { output: lines(vitest(3), 'error: the files would be overwritten') },
       'vitest run: unknown (exit-hidden) 3/0',
+    ],
+  ],
+  [
+    'words of a failure below a result are of the next run of that program',
+    [
+      'cargo test && cargo clippy -- -D warnings',
+      101,
+      { output: lines(CARGO, UNUSED) },
+      'cargo test: pass 12/0',
+      'cargo clippy -- -D warnings: fail (failure-printed)',
+    ],
+    [
+      'cargo test 2>&1 | tail -5; cargo build --release 2>&1 | tail -5',
+      0,
+      { output: lines(CARGO, UNUSED) },
+      'cargo test: pass (exit-hidden) 12/0',
+      'cargo build --release: fail (failure-printed)',
+    ],
+    [
+      'swift test && swift build -c release',
+      1,
+      { output: lines(XCTEST, 'Pay.swift:3:7: error: cannot find x', 'error: emit-module failed') },
+      'swift test: pass 9/0',
+      'swift build -c release: fail (failure-printed)',
+    ],
+    [
+      'dotnet test && dotnet build -c Release',
+      1,
+      { output: lines(DOTNET, 'Pay.cs(3,7): error CS0103: no x', '', 'Build FAILED.') },
+      'dotnet test: pass 9/0 broke by command',
+    ],
+    [
+      'mvn test && mvn deploy -DskipTests',
+      1,
+      { output: lines(`${MAVEN}[INFO] BUILD SUCCESS`, '[INFO] BUILD FAILURE') },
+      'mvn test: pass 12/0 broke by command',
+    ],
+    // It says itself that it broke, and nothing ran behind it.
+    [
+      'cargo test 2>&1 | tail -5',
+      0,
+      { output: lines(CARGO, 'error: doctest failed, to rerun pass `--doc`') },
+      'cargo test: fail 12/0',
+    ],
+    [
+      'mvn test && ./deploy.sh',
+      1,
+      { output: `${MAVEN}[INFO] BUILD FAILURE` },
+      'mvn test: fail 12/0',
+    ],
+    // What an earlier step could not compile is no failure of the tests.
+    ['./build.sh; cargo test', 0, { output: lines(UNUSED, CARGO) }, 'cargo test: pass 12/0'],
+  ],
+  [
+    'a check that printed its result ran, so what stands before it with && passed',
+    [
+      'cargo fmt --check && cargo clippy && cargo test',
+      101,
+      { output: lines(FINISHED, CARGO_BAD, 'error: test failed, to rerun pass `--lib`') },
+      'cargo clippy: pass',
+      'cargo test: fail 10/2',
+    ],
+    [
+      './prepare.sh && npx tsc --noEmit && npx vitest run',
+      1,
+      { output: lines('ready', vitest(3, 1)) },
+      'tsc --noEmit: pass',
+      'vitest run: fail 3/1',
+    ],
+  ],
+  [
+    'Claude Code takes the empty lines off, so a few lines less than tail lets by may be all of them',
+    ...['', ' | cat'].map(
+      (more): Row => [
+        `npx vitest run 2>&1 | tail -4${more}`,
+        0,
+        { output: vitest(17).split('\n').slice(1, -1).join('\n') },
+        'vitest run: unknown (part-hidden) 17/0',
+      ],
+    ),
+    [
+      'npx vitest run 2>&1 | tail -5',
+      0,
+      { output: vitest(17).trimEnd() },
+      'vitest run: pass (exit-hidden) 17/0',
+    ],
+    [
+      'pytest -q 2>&1 | tail -4',
+      0,
+      { output: '5 passed in 0.12s' },
+      'pytest -q: pass (exit-hidden) 5/0',
+    ],
+  ],
+  [
+    'tail cuts nothing of a result away that a grep before it has found',
+    [
+      'npm test 2>&1 | grep -E "failed|passed" | tail -2',
+      0,
+      { output: vitest(24, 3).split('\n').slice(0, 2).join('\n') },
+      'npm test: fail 24/3',
+    ],
+    // The same without the tail: an error outside of the tests would not come through.
+    [
+      'npm test 2>&1 | grep -E "failed|passed" | tail -2',
+      0,
+      { output: vitest(24).split('\n').slice(0, 2).join('\n') },
+      'npm test: unknown (part-hidden) 24/0',
+    ],
+  ],
+  [
+    'behind an install the last lines of a run are enough, and before a commit they are not',
+    ...(['npm install && ', 'npm ci; ', 'npx prettier --write src/a.ts && '] as const).flatMap(
+      (before): Row[] => [
+        [
+          `${before}npx vitest run 2>&1 | tail -5`,
+          0,
+          { output: lines('added 214 packages in 3s', vitest(31).trimEnd()) },
+          'vitest run: pass (exit-hidden) 31/0',
+        ],
+        [
+          `${before}npx vitest run 2>&1 | tail -5`,
+          0,
+          { output: lines('added 214 packages in 3s', vitest(24, 3).trimEnd()) },
+          'vitest run: fail 24/3',
+        ],
+      ],
+    ),
+    // The table of the coverage may have pushed its numbers out, and then these are of the install.
+    [
+      'npm install && npx vitest run --coverage 2>&1 | tail -5',
+      0,
+      { output: lines('added 214 packages in 3s', vitest(31).trimEnd()) },
+      'vitest run --coverage: unknown (result-shared) 31/0',
+    ],
+  ],
+  [
+    'a check that is not there did not fail, also where the command prints the end itself',
+    ...(
+      [
+        ['npm test || echo FAILED', `${NO_SCRIPT}\nFAILED`],
+        ['npm test; echo "exit: $?"', `${NO_SCRIPT}\nexit: 1`],
+        ['if npm test; then echo ok; else echo bad; fi', `${NO_SCRIPT}\nbad`],
+        ['npm test > a.log 2>&1; echo "exit $?"; tail -20 a.log', `exit 1\n${NO_SCRIPT}`],
+        ['npm test || echo FAILED', 'zsh:1: command not found: npm\nFAILED'],
+      ] as const
+    ).map(([command, output]): Row => [command, 0, { output }, 'npm test: unknown (not-started)']),
+    [
+      'go test ./...; echo "exit $?"',
+      0,
+      { output: 'go: go.mod file not found in current directory or any parent directory\nexit 1' },
+      'go test ./...: unknown (not-started)',
+    ],
+    [
+      'npx tsc --noEmit || echo bad',
+      0,
+      { output: '    This is not the tsc command you are looking for    \n\nbad' },
+      'tsc --noEmit: unknown (program-absent)',
+    ],
+    // Each by its own lines.
+    [
+      'npm run lint; echo "lint $?"; npm run typecheck; echo "types $?"; npm test; echo "test $?"',
+      0,
+      {
+        output: lines(
+          ...['npm error Missing script: "lint"', 'lint 1', 'src/a.ts is wrong', 'types 1'],
+          ...[NO_SCRIPT, 'test 1'],
+        ),
+      },
+      'npm run lint: unknown (not-started)',
+      'npm run typecheck: fail',
+      'npm test: unknown (not-started)',
+    ],
+    // A test printed the words, and the result stands below them.
+    [
+      'npm test; echo "exit $?"',
+      0,
+      { output: lines(NO_SCRIPT, vitest(3, 1), 'exit 1') },
+      'npm test: fail 3/1',
+    ],
+    // The numbers are of the one that ran.
+    [
+      'npm run test:unit && npm run test:e2e',
+      1,
+      { output: lines(vitest(24), 'npm error Missing script: "test:e2e"') },
+      'npm run test:unit: pass 24/0',
+      'npm run test:e2e: unknown (not-started)',
+    ],
+  ],
+  [
+    'a run that finds no test says so, and did not fail',
+    [
+      'npx vitest run a && npx vitest run b',
+      1,
+      { output: NO_TESTS },
+      'vitest run a or vitest run b: unknown (no-tests-ran)',
+    ],
+    [
+      'npx vitest run a && npx vitest run b',
+      1,
+      { output: lines(vitest(3), NO_TESTS) },
+      'vitest run a: pass 3/0',
+      'vitest run b: unknown (no-tests-ran)',
+    ],
+    [
+      'cat last-run.log; npx vitest run',
+      1,
+      { output: lines(vitest(88), NO_TESTS) },
+      'vitest run: unknown (no-tests-ran)',
+    ],
+    [
+      'node --test test/nowhere.test.mjs',
+      1,
+      { output: "Could not find '/repo/shop/test/nowhere.test.mjs'" },
+      'node --test test/nowhere.test.mjs: unknown (no-tests-ran)',
+    ],
+  ],
+  [
+    'the only result in the output is of the old log that the command shows, unless the check passed',
+    ['cat last-run.log; npx vitest run', 1, { output: vitest(88) }, 'vitest run: fail'],
+    ['cat last-run.log; npx vitest run', 134, { output: vitest(88) }, 'vitest run: fail'],
+    [
+      'cat last-run.log; npx vitest run; echo "exit $?"',
+      0,
+      { output: `${vitest(88)}exit 1` },
+      'vitest run: fail',
+    ],
+    [
+      'cat last-run.log; npx vitest run 2>&1 | tail -20',
+      0,
+      { output: vitest(88) },
+      'vitest run: unknown (result-shared) 88/0',
+    ],
+    ['cat last-run.log; npx vitest run', 0, { output: vitest(88) }, 'vitest run: pass 88/0'],
+    [
+      'cat last-run.log; npx vitest run',
+      1,
+      { output: vitest(88) + vitest(80, 8) },
+      'vitest run: fail 80/8',
     ],
   ],
 ];

@@ -1,5 +1,5 @@
 import type { VerificationCounts, VerificationOutcome } from '../state/runState.ts';
-import { missedCoverage, troubleOf } from './wordsOfRunners.ts';
+import { mayBeOfNext, missedCoverage, troubleOf } from './wordsOfRunners.ts';
 
 export interface RunnerSummary {
   runner: string;
@@ -9,6 +9,8 @@ export interface RunnerSummary {
   byWords?: true;
   /** The words of its failure stand above all of its tests, so an earlier run printed them. */
   isBefore?: true;
+  /** They stand below its result, where a run behind it may have printed them. */
+  isBehind?: true;
   /** Why it ended with an error although nothing failed, as it says itself. */
   stopped?: 'no-tests-ran' | 'port-in-use' | 'interrupted';
   /** Which summary rule matched, for provenance. */
@@ -376,7 +378,8 @@ const parsers: Record<string, Parser> = {
     const tap = sumLabelled(/^# (pass|fail) (\d+)$/gm, t);
     const spec = sumLabelled(/^ℹ (pass|fail) (\d+)$/gm, t);
     const hit = spec ?? tap;
-    if (!hit) return undefined;
+    // It found none of the files that it was given.
+    if (!hit) return /^Could not find '/m.test(t) ? nothing('node-test', true) : undefined;
     // A test that was cancelled did not pass, and node ends with an error for it.
     let failed = hit.fail;
     for (const [, n] of t.matchAll(spec ? /^ℹ cancelled (\d+)$/gm : /^# cancelled (\d+)$/gm))
@@ -721,17 +724,37 @@ function withTrouble(summary: RunnerSummary, text: string): RunnerSummary {
     first > 0 &&
     /^error: could not compile /m.test(text.slice(0, first)) &&
     !troubleOf(runner, text.slice(first));
+  const end = lastMatch(RESULT_LINE[runner] ?? /(?!)/, text);
+  const below = end ? end.index + end[0].length : text.length;
+  const isBehind =
+    !troubleOf(runner, text.slice(0, below)) && mayBeOfNext(runner, text.slice(below));
   return {
     ...summary,
     outcome: 'fail',
     ...(trouble === 'words' ? { byWords: true } : {}),
     ...(isBefore ? { isBefore } : {}),
+    ...(isBehind ? { isBehind } : {}),
   };
 }
 
-/** What its numbers say, when another run failed above it. */
-export const withoutBefore = ({ isBefore, ...summary }: RunnerSummary): RunnerSummary =>
-  isBefore ? { ...summary, outcome: outcomeFromCounts(summary.counts) } : summary;
+/** Where the last line of a result stands, for runners that say below it that they broke. */
+const RESULT_LINE: Readonly<Record<string, RegExp>> = {
+  cargo: /^test result: .*$/m,
+  swift: /^.*(?:Test run with \d+ tests?|\bExecuted \d+ tests?, with ).*$/m,
+  dotnet: /^.*(?:Passed|Failed)!\s+-\s+Failed:.*$/m,
+  maven: /^(?:\[\w+\]\s+)?Tests run: .*$/m,
+};
+
+/** What its numbers say, when another run failed above it, or below it. */
+export const withoutOthers = (
+  { isBefore, isBehind, ...summary }: RunnerSummary,
+  others: { before: boolean; behind: boolean },
+): RunnerSummary => {
+  const isOfOther = (isBefore && others.before) || (isBehind && others.behind);
+  if (!isOfOther) return summary;
+  const { byWords, ...bare } = summary;
+  return { ...bare, outcome: outcomeFromCounts(summary.counts) };
+};
 
 /** What its numbers say, when its good end proves that a test printed the words of its failure. */
 export const withoutWords = ({ byWords, ...summary }: RunnerSummary): RunnerSummary =>
@@ -856,6 +879,9 @@ export function summariesOf(runner: string, text: string, method?: string): Runn
     if (summary) out.push(withTrouble(summary, about));
     start = stop;
   }
+  // A run that found no test prints no numbers, and ends with an error.
+  const none = out.length > 0 ? parser(text.slice(start)) : undefined;
+  if (none?.stopped === 'no-tests-ran') out.push(none);
   return out.length > 0 ? out : [first];
 }
 

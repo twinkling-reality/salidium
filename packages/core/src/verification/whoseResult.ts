@@ -10,7 +10,7 @@ import {
   ranNothing,
   scriptFailed,
   summariesOf,
-  withoutBefore,
+  withoutOthers,
   withoutPackagePrefix,
   withoutWords,
 } from './parseRunnerOutput.ts';
@@ -30,6 +30,7 @@ import { goesOnUnseen, type ScriptText, scriptTextOf } from './scriptText.ts';
 import { saysItFailed } from './signsOfFailure.ts';
 import {
   ALWAYS_SAYS,
+  type Asked,
   breaksBelow,
   closes,
   endsWell,
@@ -246,7 +247,22 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
               not: isOfCompiler,
             }),
         ...(tellers.length === 0 && !isScripts ? { scripts: mayRunTests('') } : {}),
-        isCompiled: (index) => compilers.some(({ alike }) => alike.includes(index)),
+        beside: (own) => {
+          const alike = compilers.flatMap(({ alike }) =>
+            own.some((index) => alike.includes(index)) ? alike.map(orderOf) : [],
+          );
+          const others = [...tellers.map(({ place }) => place), ...alike];
+          const its = own.map(orderOf);
+          // Each round of a loop runs behind the one before, and all of them count.
+          if (isLoop) {
+            const isAny = others.some((at) => !its.includes(at));
+            return { before: isAny, behind: isAny };
+          }
+          return {
+            before: others.some((at) => at < Math.max(...its)),
+            behind: others.some((at) => at > Math.min(...its)),
+          };
+        },
         isLast,
         ...(piece ? { started: piece.runner } : {}),
         follows: beside.follows,
@@ -494,13 +510,16 @@ function sayByCompiler(
     (index) =>
       can[index]?.fail && !isPast(index) && common(can[index]?.at ?? NOWHERE, here) !== NOWHERE,
   );
-  const index = isTold
-    ? alike[past]
-    : tests.length === 1 && lines.some((line) => OF_A_TEST.test(line))
-      ? tests[0]
-      : possible.length === 1 && !hasProgram
-        ? possible[0]
-        : undefined;
+  // Where a line is missing that says that one came through, the number does not tell.
+  const next = isTold ? alike[past] : undefined;
+  const index =
+    next !== undefined && !isPast(next)
+      ? next
+      : tests.length === 1 && lines.some((line) => OF_A_TEST.test(line))
+        ? tests[0]
+        : possible.length === 1 && !hasProgram
+          ? possible[0]
+          : undefined;
   // With the place of the error, because it shows that this check did run.
   const line = placeOf({ checks }, index ?? 0, (before.at(-1) ?? -1) + 1);
   if (index !== undefined && can[index]?.fail) out.said.set(index, { end: 'bad', line });
@@ -633,8 +652,8 @@ interface Around {
   mayRunTests?: (runner: string) => boolean;
   /** Nothing but these scripts, which are checks too, may have printed it instead. */
   scripts?: readonly number[];
-  /** Whether another check of the command runs the same compiler as this one. */
-  isCompiled: (check: number) => boolean;
+  /** Whether a step before these checks, or behind them, may have printed that it broke as they do. */
+  beside: (group: readonly number[]) => { before: boolean; behind: boolean };
   /** Results that other checks of the command may have printed. */
   not?: (one: RunnerSummary) => boolean;
   /** No step stands behind them, so what is printed below their results is their own. */
@@ -696,7 +715,10 @@ function readPiece(
   };
   const byRunner = summariesIn(text);
   let summaries = [...byRunner.values()].flat();
-  if (all.some((index) => around.isCompiled(index))) summaries = summaries.map(withoutBefore);
+  const beside = around.beside(all);
+  // A later part of a script is another run as well.
+  beside.behind ||= !all.every((index) => isDirect(checks[index] as PlannedCheck));
+  summaries = summaries.map((one) => withoutOthers(one, beside));
   /**
    * Whether one of these runners printed a result in a part of it. That of another one below them is a
    * later step of the script. A line that says that no test ran is a word of a run that broke.
@@ -961,6 +983,11 @@ function isOwn(
     const below = behindLast(text, hasResult).split('\n');
     if (below.every((line) => !/\S/.test(line) || closes(line))) return false;
   }
+  // The same above the check, unless it passed for sure. Then it printed a result itself.
+  // The header of a script shows that too, and was asked for above.
+  const mayBeSilent = scripts.length === 0 && group.some((i) => can[i]?.fail || can[i]?.skip);
+  if (others === 'before' && hasRecord && summaries.length === mine.length && mayBeSilent)
+    return false;
   const isShared = mayRunTests?.(runner) === true;
   const shownLines = text.split('\n');
   const first = shownLines.slice(0, endOfFirst(shownLines, hasResult));
@@ -982,11 +1009,12 @@ function isOwn(
     onlyCode &&
     group.length === 1 &&
     isLastSaid(check, runner, text, hasResult);
+  const asked = others === 'before' && group.length === 1 ? 'last pass' : 'pass';
   const isPassShown = group.every((index) => {
     const check = checks[index];
     return (
       check &&
-      (isSureToShow(check, runner, lines, undefined, 'pass') || isTop(check) || isBottom(check))
+      (isSureToShow(check, runner, lines, undefined, asked) || isTop(check) || isBottom(check))
     );
   });
   // Where a pass may have been cut away, the result may be of another step. But a failure seldom
@@ -1005,8 +1033,8 @@ function isOwn(
   if ((hasText || isShared) && group.some(mayBeLeftOut)) return false;
   if (isShared && scripts.length > 0 && !isOnTop(text, others, group, checks, hasResult))
     return false;
-  // The words of a failure are explained by one that failed.
-  if (mine.some(({ outcome }) => outcome === 'fail')) return true;
+  // The words of a failure are explained by one that failed, or that says why it ended so.
+  if (mine.some(({ outcome, stopped }) => outcome === 'fail' || stopped)) return true;
   return !saysItBroke(whereItWouldSay(text, others, hasResult));
 }
 
@@ -1189,13 +1217,13 @@ export function isSureToShow(
   runner: string,
   printed: readonly string[],
   own: readonly string[] | undefined,
-  of: 'any' | 'pass' = 'any',
+  of: Asked = 'any',
 ): boolean {
   const { shown, through = [], muted } = check;
   if (shown === 'all') return true;
   if (shown !== 'cut' || through.length === 0) return false;
   if (!showsEnd(runner, check, printed, own, of)) return false;
-  return of === 'pass' || !(muted || mayHideLimit(runner, check.check, printed));
+  return of !== 'any' || !(muted || mayHideLimit(runner, check.check, printed));
 }
 
 /** Whether the later parts of a script, below its first results, all went well as far as they say. */

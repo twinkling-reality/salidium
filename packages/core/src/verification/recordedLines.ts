@@ -27,17 +27,28 @@ export const overLine = (from: Places) => (from << 1) as Places;
 /** Where a run stood that came here by printing a line. */
 export const beforeLine = (to: Places) => (to >>> 1) as Places;
 
-/** The first place of a set and all behind it: a step printed any number of lines. */
-export function onward(from: Places): Places {
+/**
+ * The first place of a set and all behind it: a step printed any number of lines. `theirs`: the places
+ * before lines that it cannot have printed.
+ */
+export function onward(from: Places, theirs = NOWHERE): Places {
   let out: number = from;
-  for (let by = 1; by < 32; by *= 2) out |= out << by;
+  let open = ~(theirs << 1);
+  for (let by = 1; by < 32; by *= 2) {
+    out |= open & (out << by);
+    open &= open << by;
+  }
   return out as Places;
 }
 
 /** The last place of a set and all before it. */
-export function backward(to: Places): Places {
+export function backward(to: Places, theirs = NOWHERE): Places {
   let out: number = to;
-  for (let by = 1; by < 32; by *= 2) out |= out >>> by;
+  let open = ~theirs;
+  for (let by = 1; by < 32; by *= 2) {
+    out |= open & (out >>> by);
+    open &= open >>> by;
+  }
   return out as Places;
 }
 
@@ -105,6 +116,8 @@ export interface Signs {
   ends: ReadonlyMap<number, 'ok' | 'bad'>;
   /** The numbers of these lines in the output. */
   lines: number[];
+  /** The places before results of checks. No program between them printed one. */
+  results: Places;
   trust: Trust;
 }
 
@@ -115,6 +128,7 @@ export const noSigns = (trust: Trust): Signs => ({
   statuses: new Map(),
   ends: new Map(),
   lines: [],
+  results: NOWHERE,
   trust,
 });
 
@@ -195,6 +209,7 @@ export function readSigns(
     }
 
   // A check that printed a result ran.
+  const results = new Set<number>();
   if (trust === 'order') {
     const byCheck = new Map(steps.map((step) => [step.check, step]));
     for (const [index, { line }] of said) {
@@ -204,6 +219,7 @@ export function readSigns(
       if (signs.prints.has(step)) continue;
       signs.prints.set(step, NONE);
       printed.set(line, [{ steps: [step] }]);
+      results.add(line);
     }
   }
 
@@ -214,9 +230,10 @@ export function readSigns(
     const before = known.get(key);
     known.set(key, before && some(before) ? either(before, fits) : fits);
   };
-  for (const [index, at] of signs.lines.entries())
+  for (const [index, at] of signs.lines.entries()) {
+    const here = behindLines(index);
+    if (results.has(at)) signs.results = union(signs.results, here);
     for (const { steps: group, number } of printed.get(at) ?? []) {
-      const here = behindLines(index);
       for (const step of group) {
         const status = step.says?.status;
         const kept = typeof status === 'object' ? ('of' in status ? status.of : status.kept) : -1;
@@ -227,6 +244,7 @@ export function readSigns(
         if (kept >= 0 && shown) addTo(signs.statuses, kept, shown);
       }
     }
+  }
   return signs;
 }
 
