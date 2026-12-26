@@ -1336,6 +1336,78 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ['npx jest 2>&1 >/dev/null | tail -40', 0, { output: jest(3) }, 'jest: pass (exit-hidden) 3/0'],
   ],
   [
+    'B7: a round that broke may have printed no result, so the rounds are counted',
+    [
+      'for i in 1 2 3; do npx vitest run; done',
+      0,
+      { output: lines(vitest(2), 'Error: the port is taken', vitest(2)) },
+      'vitest run: unknown (part-hidden) 4/0 in 2 runs',
+    ],
+    // The end of a loop is the end of its last round.
+    [
+      'for i in 1 2 3; do npx vitest run; done',
+      1,
+      { output: lines(vitest(2), vitest(2), 'Error: the port is taken') },
+      'vitest run: partial (exit-summary-mismatch) 4/0 in 2 runs broke by check',
+    ],
+    [
+      'for i in 1 2 3; do npx vitest run || exit 1; done',
+      0,
+      { output: vitest(2) + vitest(2) + vitest(2) },
+      'vitest run: pass 6/0 in 3 runs',
+    ],
+    // Nobody knows how many files there are.
+    [
+      'for f in test/*.js; do npx vitest run $f; done',
+      0,
+      { output: vitest(2) + vitest(2) },
+      'vitest run $f: unknown (part-hidden) 4/0 in 2 runs',
+    ],
+    ...['{1..4}', '$(seq 4)', '$(seq 1 4)', 'a b; do for j in c d'].map(
+      (words): Row => [
+        `for i in ${words}; do npx vitest run; done${words.includes('do ') ? '; done' : ''}`,
+        0,
+        { output: vitest(1).repeat(4) },
+        'vitest run: pass 4/0 in 4 runs',
+      ],
+    ),
+    [
+      'for i in 1 2; do npm test; done',
+      0,
+      { output: vitest(2) + vitest(2) },
+      'npm test: pass (exit-hidden) 4/0 in 2 runs',
+    ],
+    [
+      'for i in 1 2; do npm test; done',
+      0,
+      { output: lines(vitest(2), 'Error: the bundle is too big', vitest(2)) },
+      'npm test: unknown (script-goes-on) 4/0 in 2 runs',
+    ],
+  ],
+  [
+    'C4: the words of trouble below a result belong to that run and not to the next one',
+    [
+      'for i in 1 2; do npx vitest run; done',
+      0,
+      { output: `${vitest(3)}      Tests  3 passed (3)\n     Errors  1 error\n` },
+      'vitest run: fail 6/0 in 2 runs',
+    ],
+    [
+      'npx mocha a; npx mocha b',
+      1,
+      { output: '  3 passing (31ms)\n  2 passing (31ms)\n  1 failing\n' },
+      'mocha a: pass 3/0',
+      'mocha b: fail 2/1',
+    ],
+    [
+      'mypy a; mypy b',
+      1,
+      { output: 'Success: no issues found in 3 source files\nFound 2 errors in 1 file' },
+      'mypy a: pass 0/0',
+      'mypy b: fail 0/2',
+    ],
+  ],
+  [
     'no end was seen',
     ['npx vitest run', undefined, { running: true }, 'vitest run: unknown (still-running)'],
     ['npx vitest run', undefined, { background: true }, 'vitest run: unknown (background)'],

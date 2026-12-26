@@ -732,6 +732,8 @@ const SUMMARY_END: Readonly<Record<string, RegExp>> = {
   phpunit: /^(?:OK \(\d+ tests?|Tests: \d+, Assertions:)/gm,
   'node-test':
     /^(?:ℹ|#) fail \d+[ \t]*$(?:\r?\n(?:ℹ|#) (?:cancelled|skipped|todo|duration_ms) .*$)*/gm,
+  mocha: /^\s*\d+ passing(?: \(.*\))?[ \t]*$(?:\n\s*\d+ (?:pending|failing)[ \t]*$)*/gm,
+  mypy: /^(?:Found \d+ errors? in \d+ files?\b|Success: no issues found in \d+ source files?).*$/gm,
   tsc: /Found \d+ errors?/g,
   biome: /Found \d+ errors?/g,
   eslint: /✖ \d+ problems? \(\d+ errors?, \d+ warnings?\)/g,
@@ -782,8 +784,8 @@ export function summariesOf(runner: string, text: string, method?: string): Runn
     const newline = text.indexOf('\n', match.index + match[0].length);
     const stop = newline < 0 ? text.length : newline;
     const summary = parser(text.slice(start, stop));
-    // A line about its end stands below it, before the next one.
-    const about = text.slice(i > 0 ? stop : 0, ends[i + 1]?.index);
+    // A line about its end stands in its last lines or below them, before the next one.
+    const about = text.slice(i > 0 ? match.index : 0, ends[i + 1]?.index);
     if (summary) out.push(withTrouble(summary, about));
     start = stop;
   }

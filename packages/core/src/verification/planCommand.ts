@@ -534,6 +534,8 @@ class Planner {
       asked && this.within({ isWaited: true }, () => this.script(asked)),
       this.script(inner),
     ]);
+    const rounds = asked ? 0 : roundsOf(node.words.slice(2));
+    for (const check of this.checks.slice(from)) check.rounds = rounds * (check.rounds ?? 1);
     // The second round begins where the first one ended.
     if (this.shell.here !== start.here)
       for (const check of this.checks.slice(from)) check.folder = null;
@@ -978,6 +980,21 @@ function noted<T>(names: ReadonlyMap<string, T>, name: string, value: T | undefi
   const [oldest] = out.size < MAX_NAMES ? [] : out.keys();
   if (oldest !== undefined) out.delete(oldest);
   return out.set(name, value);
+}
+
+/** `$(seq 5)` and `{1..5}`. */
+const A_COUNT = /^(?:\$\(seq (?:1 )?(\d{1,4})\)|\{1\.\.(\d{1,4})\})$/;
+/** How many rounds a `for` goes over these words. 0: they do not tell. */
+function roundsOf(words: readonly Word[]): number {
+  let rounds = 0;
+  for (const { text, raw } of words) {
+    const [, seq, last] = A_COUNT.exec(raw) ?? [];
+    // Of `*.js` the folder tells how many there are.
+    const more = isToldWhole(text) && plain(text) === text ? 1 : Number(seq ?? last ?? 0);
+    if (more === 0) return 0;
+    rounds += more;
+  }
+  return rounds;
 }
 
 /** The names that a loop gives another value in each round. */

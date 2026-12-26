@@ -44,6 +44,8 @@ export interface PlannedCheck {
   muted?: true;
   /** It stands in a loop. */
   again?: true;
+  /** So often the words of its loops say that it runs. 0: they do not tell. */
+  rounds?: number;
   /** Programs behind it in a pipe, or that show the file into which it prints. */
   through?: readonly Filter[];
 }

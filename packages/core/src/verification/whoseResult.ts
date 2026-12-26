@@ -537,10 +537,18 @@ function readPiece(
   for (const index of group) {
     const check = checks[index];
     if (!check || isDirect(check) || summaries.length === 0) continue;
-    if (!restEndsWell(behindLast(text, hasResult), !isLast(group))) out.goesOn.add(index);
+    const isGood = restEndsWell(behindLast(text, hasResult), !isLast(group));
+    // Of the rounds before the last one nobody knows where they end.
+    if (!isGood || (check.again && saysItBroke(text))) out.goesOn.add(index);
   }
 
-  if (isAllThere(summaries)) for (const index of group) out.whole.add(index);
+  // A round that broke before it had a result left none, or only words that nobody knows.
+  const hasEachRound = group.every((index) => {
+    const { again, rounds = 0 } = checks[index] ?? {};
+    return !again || can[index]?.untilPassed || (rounds > 0 && summaries.length >= rounds);
+  });
+  const isWhole = hasEachRound && isAllThere(summaries);
+  if (isWhole) for (const index of group) out.whole.add(index);
   const summary = addSummaries(summaries);
   const isEach =
     group.length === 1 ||
@@ -580,8 +588,9 @@ function readPiece(
     const { outcome, byWords, stopped } = out.results.get(index) ?? {};
     const isBad = (outcome === 'fail' && !byWords) || (stopped && can[index]?.fail);
     if (isBad) out.said.set(index, { end: 'bad' });
-    const isWhole = check?.shown === 'all' && below === text && limits.length === 0;
-    if (outcome === 'pass' && isWhole && isDirect(check)) out.said.set(index, { end: 'ok' });
+    const saysAll = check?.shown === 'all' && below === text && limits.length === 0;
+    if (outcome === 'pass' && isWhole && saysAll && isDirect(check))
+      out.said.set(index, { end: 'ok' });
   }
   // A limit for the coverage that was missed belongs to the run printed before it, or after it.
   const isAbove = saysAbove(summaries[0]?.runner);

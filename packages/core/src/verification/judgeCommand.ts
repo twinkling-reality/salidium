@@ -379,7 +379,7 @@ function rowsOf(known: Known): CheckedRun[] {
     if (!open || told.has(index)) continue;
     const summary = printed.results.get(index);
     const row = summary
-      ? byItsResult(known, index, check, open, summary)
+      ? byItsResult(known, index, check, open, isFailed, summary)
       : byTheEnd(known, index, open, isFailed, suspects);
     if (row === 'maybe failed') maybe.push(index);
     else if (row) {
@@ -475,6 +475,7 @@ function byItsResult(
   index: number,
   check: PlannedCheck,
   open: Open,
+  isFailed: boolean,
   { sum, ...summary }: RunnerSummary & { sum?: number },
 ): Row {
   const { first, printed, missing } = known;
@@ -493,7 +494,9 @@ function byItsResult(
     return first.checks[index]?.fail === false ? row('fail', 'exit-masked') : row('fail');
   const cut = cutOff(known, open);
   if (cut) return row('unknown', cut);
-  if (!open.pass || printed.said.get(index)?.end === 'bad')
+  // In a loop the rounds that printed a pass are not the one that failed.
+  const isOtherRound = check.again === true && isFailed;
+  if (!open.pass || isOtherRound || printed.said.get(index)?.end === 'bad')
     return { ...row('partial', 'exit-summary-mismatch'), broke: 'check' };
   if (!open.fail) return row('pass');
   // Only the end tells what the warnings beside its passed tests mean.
