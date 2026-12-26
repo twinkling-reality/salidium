@@ -160,13 +160,26 @@ export function readSigns(
   const whole = new Set(
     printers.flatMap(({ found }) => found.filter(({ isWhole }) => isWhole).map(({ at }) => at)),
   );
-  for (const { group, found } of printers) {
+  const closing = complete ? closingSteps(plan.body, steps) : new Set<Step>();
+  const theirs = new Set(
+    printers.flatMap(({ group, found }) =>
+      group.some((step) => closing.has(step)) ? found.map(({ at }) => at) : [],
+    ),
+  );
+  const lastOfOthers = texts.findLastIndex(
+    (text, at) => /\S/.test(text) && !theirs.has(at) && !BY_CLAUDE_CODE.test(text),
+  );
+  for (const { group, found: all } of printers) {
+    const isClosing = group.every((step) => closing.has(step));
+    const found = isClosing ? all.filter(({ at }) => at > lastOfOthers) : all;
     // Printed behind other words, or by a step behind the shell, a line says nothing.
     const isOpen = found.some(({ at }) => !whole.has(at) && !A_RULE.test(texts[at] ?? ''));
     if (group.some(({ says }) => says?.behind) || isOpen) continue;
     for (const step of group) {
       signs.prints.set(step, NONE);
-      if (!complete || step.says?.shown !== 'all') signs.free.add(step);
+      // Where another program printed the same words, nothing follows from them.
+      if (!complete || step.says?.shown !== 'all' || found.length < all.length)
+        signs.free.add(step);
     }
     for (const { at, isWhole, number } of found)
       if (isWhole) add(at, { steps: group, ...(number ? { number: Number(number) } : {}) });
@@ -213,6 +226,27 @@ export function readSigns(
     }
   return signs;
 }
+
+/** Claude Code adds it below an output. */
+const BY_CLAUDE_CODE = /^Shell cwd was reset to /;
+
+/**
+ * The steps at the end of a command that only print a line. What they print stands below all that
+ * the others printed.
+ */
+function closingSteps(plan: Plan, steps: readonly Step[]): ReadonlySet<Step> {
+  if (hasBeside(plan)) return new Set();
+  const out = new Set(steps.slice(steps.findLastIndex(({ says }) => !says) + 1));
+  for (const loop of loopsIn(plan)) {
+    const inside = [...stepsIn(loop)];
+    if (!inside.every((step) => out.has(step))) for (const step of inside) out.delete(step);
+  }
+  return out;
+}
+
+const hasBeside = (plan: Plan): boolean =>
+  (plan.is === 'list' && plan.items.some(({ joint }) => joint === '&')) ||
+  partsOf(plan).some(hasBeside);
 
 /** A rule under a table, as `-----`. Its end looks like the words of `echo ---`. */
 const A_RULE = /^(.)\1*$/;

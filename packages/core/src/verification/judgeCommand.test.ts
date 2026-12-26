@@ -1734,6 +1734,47 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ],
   ],
   [
+    'B1: a line is that of a step only where it can stand behind all that ran before',
+    [
+      'npm run lint --silent && echo OK; echo end',
+      0,
+      { output: 'src/a.js\nOK\nsrc/b.js\nOK\nend' },
+      'npm run lint --silent: pass',
+    ],
+    [
+      'npm run lint --silent && echo OK; echo end',
+      0,
+      { output: 'src/a.js\nOK\nsrc/b.js\n1 wrong\nend' },
+      'npm run lint --silent: unknown (exit-hidden)',
+    ],
+    [
+      'make lint && echo OK; echo end',
+      0,
+      { output: 'OK\nsrc/b.js\nmake: *** [lint] Error 1\nend' },
+      'make lint: fail (failure-printed)',
+    ],
+    // Behind the shell a check goes on printing.
+    [
+      'npx tsc --noEmit > t.log && echo OK & npm test; wait; echo end',
+      0,
+      { output: 'OK\nx\nend' },
+      'tsc --noEmit: unknown (background)',
+      'npm test: unknown (exit-hidden)',
+    ],
+    [
+      'npx tsc --noEmit > t.log && echo OK',
+      0,
+      { output: 'OK\nShell cwd was reset to /work' },
+      'tsc --noEmit: pass',
+    ],
+    [
+      'npm run lint --silent; echo "exit $?"',
+      0,
+      { output: 'exit 0\n1 wrong\nexit 1' },
+      'npm run lint --silent: fail',
+    ],
+  ],
+  [
     'no end was seen',
     ['npx vitest run', undefined, { running: true }, 'vitest run: unknown (still-running)'],
     ['npx vitest run', undefined, { background: true }, 'vitest run: unknown (background)'],
