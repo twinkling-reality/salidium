@@ -15,7 +15,7 @@ import {
 } from '../verification/classifyCommand.ts';
 import { isWithinFolder, pathBelow, resolveFolder } from '../verification/folders.ts';
 import { basename, ChangeLog } from './changeLog.ts';
-import { type DidWrite, isEarly, judgeCommand } from './didWrite.ts';
+import { type DidWrite, isEarly, judgeCommand, withoutOthersQuestions } from './didWrite.ts';
 import {
   forgetEdits,
   hasRecordedFile,
@@ -93,7 +93,7 @@ export function applyCommandWrites(
   const steps = a.writes?.steps?.map((step) =>
     isBehind ? { ...step, mute: true as const } : step,
   );
-  const judged = steps && judgeCommand(steps, e);
+  const judged = steps && judgeCommand(steps, withoutOthersQuestions(e, steps));
   if (judged && !openWrites) followStrayed(state, a, judged.strayed);
   const writes = openWrites ? { files: openWrites, unread: [] } : a.writes;
   const mayWrite = ({ place }: { place: number }) => judged?.mayWrite(place) !== false;

@@ -1,7 +1,7 @@
 import type { StoredEvent } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
 import { commandWrites } from '../shell/commandWrites.ts';
-import { type DidWrite, judgeCommand } from './didWrite.ts';
+import { type DidWrite, judgeCommand, withoutOthersQuestions } from './didWrite.ts';
 
 /** How the files of a command that ended with this code went, in the order of its words. */
 function judge(command: string, prints: string, code = 1): DidWrite[] {
@@ -98,6 +98,44 @@ describe('several steps', () => {
   });
 });
 
+describe('a question in the output', () => {
+  const read = (command: string, prints: string) => {
+    const { files, steps = [] } = commandWrites(command, '/repo');
+    const exit = { observation: 'inferred-success' };
+    const result = { kind: 'command', exit, outputExcerpt: prints };
+    const said = { kind: 'tool.completed', result } as StoredEvent;
+    return files.map(judgeCommand(steps, withoutOthersQuestions(said, steps)).did);
+  };
+
+  it.each([
+    ['rm src/a.ts; cat TODO.md', 'remove src/a.ts?'],
+    ['rm src/a.ts; cat TODO.md', "rm: remove regular file 'src/a.ts'?"],
+    ['rm "src/a b.ts"; ls', "rm: remove regular file 'src/a b.ts'?"],
+    ['rm src/[ab].ts; ls', 'remove src/b.ts?'],
+    ['rm $OLD src/a.ts; ls', 'remove src/c.ts?'],
+    ['rm -r src/a.ts; ls', 'remove src/a.ts/b.ts?'],
+    ['rm src/a.ts; ls', 'remove [contents suppressed]?'],
+    // What stands behind it can be of the next step.
+    ['rm src/a.ts; ls', 'remove what is not asked for? src'],
+    ['rm src/a.ts; ls', 'remove what is not asked for? '],
+  ])('leaves open what is asked of a step: %s, %s', (command, prints) => {
+    expect(read(command, prints).at(-1)).toBe('open');
+  });
+
+  it.each([
+    ['rm src/a.ts; cat TODO.md', 'remove the old rates?'],
+    ['rm src/a.ts; cat TODO.md', 'Notes\noverwrite lib/b.ts?\nremove it?'],
+    ['rm -f src/a.ts; gh issue view 3', 'title: replace the table?'],
+    ['git rm -q src/a.ts; cat TODO.md', 'remove a.ts?'],
+  ])('is of others when it names no file of a step: %s, %s', (command, prints) => {
+    expect(read(command, prints)).toEqual(['yes']);
+  });
+
+  it('is no complaint that ends like one', () => {
+    expect(read('rm src/a.ts; ls', 'rm: src/a.ts: What is that?')).toEqual(['missing']);
+  });
+});
+
 describe('the time it takes', () => {
   const names = Array.from({ length: 200 }, (_, n) => `${'a/'.repeat(n % 50)}a`);
   const deep = Array.from({ length: 200 }, (_, n) => `${'a/'.repeat(200)}file${n}.ts`);
@@ -118,5 +156,21 @@ describe('the time it takes', () => {
     const { did } = judgeCommand(steps, { ...e, exit } as StoredEvent);
     for (const write of files) did(write);
     expect((process.cpuUsage().user - from) / 1000).toBeLessThan(300);
+  });
+
+  it('does not grow with the names when many questions are asked', () => {
+    const outputExcerpt = 'remove what is not here?\n'.repeat(8000);
+    const said = { kind: 'tool.completed', result: { kind: 'command', outputExcerpt } };
+    const spent = (count: number) => {
+      const removals = deep.slice(0, count).map((name) => `rm ${name}`);
+      const { steps = [] } = commandWrites(removals.join('; '), '/repo');
+      expect(steps).toHaveLength(count);
+      const from = process.cpuUsage().user;
+      for (let n = 0; n < 10; n += 1) withoutOthersQuestions(said as StoredEvent, steps);
+      return process.cpuUsage().user - from;
+    };
+    // The least of some runs, because other programs and the first runs cost time too.
+    const least = (count: number) => Math.min(...[1, 2, 3, 4].map(() => spent(count)));
+    expect(least(200) / least(20)).toBeLessThan(4);
   });
 });
