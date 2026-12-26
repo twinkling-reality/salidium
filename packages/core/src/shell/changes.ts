@@ -54,6 +54,8 @@ export interface Touch {
   below?: true;
   /** It is nobody's work, as a temporary file. */
   aside?: true;
+  /** All that `sed -i` did to it: `s/a/b/`. */
+  by?: string;
 }
 
 export interface CommandWrites {
@@ -312,6 +314,18 @@ export class Changes {
     this.change(files, 'update', what);
   }
 
+  /** The one text that says what `sed` does. Undefined: an option gives its signs another sense. */
+  private textOfSed(args: readonly Word[]): string | undefined {
+    const words = args.flatMap(spelledOut).map(({ text }) => this.textOf(text));
+    if (words.includes(undefined)) return;
+    const options = words.filter((word) => word?.startsWith('-'));
+    if (!options.every((option) => option === '-e' || /^-i[\w.]*$/.test(option ?? ''))) return;
+    const at = words.indexOf('-e');
+    if (at !== words.lastIndexOf('-e')) return;
+    const text = at >= 0 ? words[at + 1] : words.find((word) => word && !options.includes(word));
+    return text === undefined ? undefined : plain(text);
+  }
+
   private put(name: string, change: FileChangeKind, what: string, movedFrom?: string): void {
     if (name === '' || name === '-' || name.startsWith('/dev/')) return;
     // A name that was cut or masked, or that is none at all.
@@ -386,7 +400,11 @@ export class Changes {
           ({ text }) => text,
         );
         const isGiven = has(/^-[a-zA-Z]*[ef]$|^--(?:expression|file)/);
+        const { length } = this.touches;
         this.changeInPlace(args, isGiven ? files : files.slice(1), 'sed -i');
+        const by = this.textOfSed(args);
+        // The copy that `-i.bak` leaves is no work of these words.
+        for (const touch of this.touches.slice(length)) if (by && !touch.from) touch.by = by;
         return true;
       }
       case 'perl':

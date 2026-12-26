@@ -1,4 +1,4 @@
-import type { CommandChanges, ExitStatus } from '@salidium/protocol';
+import type { CommandChanges, ExitStatus, FileChange } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
 import type { Activity } from '../state/runState.ts';
 import { judgeCommand } from './judgeCommand.ts';
@@ -458,5 +458,107 @@ describe('a file that the record shows to be as it was', () => {
     expect(asked(command)).toBe(0);
     expect(asked('npm test', NOTHING)).toBe(0);
     expect(asked(command, NOTHING)).toBe(1);
+  });
+});
+
+describe('a file that sed changed and turned round', () => {
+  const OLD = 'const ROUND = Math.floor;';
+  const NEW = 'const ROUND = Math.round;';
+  const sed = (words: string, how = "-i ''") => `sed ${how} '${words}' src/a.js`;
+  const REAL = sed(`s/^const ROUND = .*/${NEW}/`);
+  const TRIAL = sed('s/Math.round;/Math.floor;/');
+  const BACK = sed('s/Math.floor;/Math.round;/');
+  const steps = ({ real = REAL, between = 'npm test', trial = TRIAL, back = BACK } = {}) =>
+    `${real}\n${between}; ${trial}; npm run lint; ${back}; cat src/a.js`;
+  /** The list of the command, with these lines in the file. */
+  const showing = (...lines: string[]): CommandChanges => {
+    const hunk = { oldStart: 1, oldLines: 3, newStart: 1, newLines: 3, lines };
+    const { files, ...list } = listOf('src/a.js');
+    return { ...list, files: files.map((file) => ({ ...file, hunks: [hunk] })) };
+  };
+  const LIST = showing(' const STEP = 4;', `-${OLD}`, `+${NEW}`, ' ');
+  const but = (other: Partial<FileChange>): CommandChanges => ({
+    ...LIST,
+    files: LIST.files.map((file) => ({ ...file, ...other })),
+  });
+  const marked = (command: string, record: Recorded = { list: LIST }) =>
+    judgeCommand(activityOf(command, record), SHOP, 'claude-code').runs.map(({ trial }) => trial);
+  const MARK = { file: `${SHOP}/src/a.js`, was: 'Math.round;', now: 'Math.floor;' };
+
+  it('is what it was where the list shows the change before it and nothing else', () => {
+    expect(marked(steps())).toEqual([undefined, MARK]);
+    expect(marked(steps(), {})).toEqual([undefined, undefined]);
+  });
+
+  it.each([
+    ['no run between', steps({ between: 'true' })],
+    ['another sign between the parts', steps({ trial: sed('s|Math.round;|Math.floor;|g') })],
+    ['the words behind -e', steps({ real: sed(`s/^const ROUND = .*/${NEW}/`, '-i.bak -e') })],
+    ['a sign that is only a sign', steps({ trial: sed('s/Math\\.round;/Math.floor;/') })],
+    ['the whole line in the words', steps({ real: sed(`s/^${OLD}$/${NEW}/`) })],
+  ])('takes %s: %s', (_, command) => {
+    expect(marked(command).at(-1)).toEqual(MARK);
+  });
+
+  it('reads the signs as sed does without -E', () => {
+    const list = showing('-size(1+1)', '+a/size(2)');
+    const real = sed('s/^size(1+1)$/a\\/size(2)/');
+    const command = steps({ real, trial: sed('s/(2)/(3)/'), back: sed('s/(3)/(2)/') });
+    expect(marked(command, { list }).at(-1)).toEqual({ ...MARK, was: '(2)', now: '(3)' });
+  });
+
+  it.each([
+    // Where only a part of the line is replaced nobody knows what else stands in other lines.
+    ['replaces a word first', steps({ real: BACK })],
+    [
+      'replaces the beginning first',
+      steps({ real: sed('s/^const ROUND = Math.floor/const ROUND = Math.round/') }),
+    ],
+    ['replaces the end first', steps({ real: sed('s/Math.floor;$/Math.round;/') })],
+    ['makes another line first', steps({ real: sed('s/^const ROUND = .*/const ROUND = 1;/') })],
+    ['changes another line first', steps({ real: sed(`s/^const STEP = .*/${NEW}/`) })],
+    ['changes nothing first', steps({ real: 'true' })],
+    ['may not have made the change first', steps({ real: `[ -n "$X" ] && ${REAL}` })],
+    ['does not say whether that went well', steps({ real: `${REAL} 2>/dev/null` })],
+    ['changes a file of another name first', steps({ real: REAL.replace('src', 'SRC') })],
+    ['could take very long', steps({ real: sed(`s/^.*const.*/${NEW}/`) })],
+    ['finds nothing to change', steps({ trial: sed('s/Math.ceil;/Math.floor;/') })],
+    ['puts another word back', steps({ back: sed('s/Math.floor;/Math.ceil;/') })],
+    ['does not find the word again', steps({ back: sed('s/Math.ceil;/Math.round;/') })],
+    ['puts it back in one line only', steps({ back: sed('2s/Math.floor;/Math.round;/') })],
+    ['puts it back with other signs', steps({ back: BACK.replace("''", "'' -E") })],
+    ['puts it back in two ways', steps({ back: sed("s/floor/round/' -e 's/a/b/", "-i '' -e") })],
+    ['has a word that nobody knows', steps({ real: sed(`s/^${OLD}$/${NEW}/`, `-i '' "$HOW"`) })],
+    ['changes it once more', `${steps()}; ${BACK}`],
+    ['changes a file of another name', steps({ between: 'echo 1 > SRC/a.js' })],
+    ['has a step that nobody knows', steps({ between: './fix.sh' })],
+  ])('is no trial where the command %s: %s', (_, command) => {
+    expect(marked(command).at(-1)).toBeUndefined();
+  });
+
+  it('does not take a sign at the end of the words for the end of the line', () => {
+    const list = showing('-a$b', '+cb');
+    const command = (real: string) =>
+      steps({ real: sed(real), trial: sed('s/c/d/'), back: sed('s/d/c/') });
+    expect(marked(command('s/^a\\$/c/'), { list }).at(-1)).toBeUndefined();
+    expect(marked(command('s/^a\\$b$/cb/'), { list }).at(-1)).toMatchObject({ was: 'c', now: 'd' });
+  });
+
+  it.each<[string, CommandChanges]>([
+    ['has no lines', listOf('src/a.js')],
+    ['is of another file', but({ path: `${SHOP}/src/b.js` })],
+    ['may leave something out', { files: LIST.files, more: 1 }],
+    ['holds the changes of others', { ...LIST, shared: true }],
+    ['counts more lines', but({ linesAdded: 2 })],
+    ['counts none', but({ linesUnknown: true })],
+    ['is of a new file', but({ change: 'add' })],
+    ['shows another line', showing(`-const STEP = 4;`, `+${NEW}`)],
+    ['shows another text', showing(`-${OLD}`, `+${OLD}`)],
+    ['shows a new line behind it', showing(`-${OLD}`, ` ${NEW}`, '+const STEP = 4;')],
+    ['shows two lines', showing(`-${OLD}`, `+${NEW}`, '-Math.round;', '+Math.floor;')],
+    ['shows a line that was made unreadable', showing(`-${OLD} // [redacted:key]`, `+${NEW}`)],
+    ['shows a sign that sed may count twice', showing(`-${OLD} // \u00e4`, `+${NEW}`)],
+  ])('is no trial where the list %s', (_, list) => {
+    expect(marked(steps(), { list })).toEqual([undefined, undefined]);
   });
 });

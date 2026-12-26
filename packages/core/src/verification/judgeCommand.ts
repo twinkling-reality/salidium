@@ -911,6 +911,8 @@ interface Wrote {
   sign: string;
   /** As far as anybody can tell the step ran, and did what it says. */
   hasRun: boolean;
+  /** All that `sed` did to it, where that surely ran. */
+  by?: string;
 }
 
 /** What the record lists of the files that a command changed. */
@@ -918,6 +920,8 @@ interface Listed {
   names: (path: string) => boolean;
   /** The list is complete, and would name the file if it were another one than before. */
   isAsBefore: (path: string) => boolean;
+  /** What stood in the only line that is another one than before, and what stands there now. */
+  lineOf: (path: string) => [was: string, is: string] | undefined;
 }
 
 /** How an interpreter says it, and the other programs that write a file and end without a sign. */
@@ -947,6 +951,15 @@ function noteTrials(rows: readonly CheckedRun[], known: Known, listed: Listed): 
     if (one.sign === first(path) && listed.names(path)) return;
     if (listed.isAsBefore(path)) one.sign = first(path);
   }
+  const turned = new Map<string, { was: string; now: string }>();
+  for (const [path, one] of last) {
+    const line = listed.lineOf(path);
+    const steps = line ? phases.flat().filter((other) => other.path === path) : [];
+    const words = line && steps.length === 3 ? turnedRound(steps, line) : undefined;
+    if (!words) continue;
+    one.sign = steps[0]?.sign ?? one.sign;
+    turned.set(path, words);
+  }
   const files = new Map<PlannedCheck | undefined, string>();
   /** The files that a trial put back, with their signs. */
   let back = new Map<string, string>();
@@ -957,8 +970,45 @@ function noteTrials(rows: readonly CheckedRun[], known: Known, listed: Listed): 
   }
   for (const row of rows) {
     const [file = ''] = row.checks.map((check) => files.get(check));
-    if (file && row.checks.every((check) => files.get(check) === file)) row.trial = { file };
+    if (file && row.checks.every((check) => files.get(check) === file))
+      row.trial = { file, ...turned.get(file) };
   }
+}
+
+/**
+ * The words that `sed` took out of a file and put in again: `s/^const A = .*$/const A = 1;/`, then
+ * `s/1/2/`, and `s/2/1/` behind the run. `steps` are these three and all that wrote the file.
+ * `line`: what stood in the only line that is another one than before, and what stands there now.
+ *
+ * That the words are turned round proves nothing: a 2 that stood there before is a 1 behind it. So
+ * the first step has to replace whole lines. Then every line that it changed holds the same text,
+ * and what the two others make of that one is worked out here. Of all other lines the list shows
+ * that they are what they were.
+ */
+function turnedRound(
+  steps: readonly Wrote[],
+  [was, is]: readonly [string, string],
+): { was: string; now: string } | undefined {
+  const [real, trial, back] = steps.map(({ by = '' }) => substitution(by));
+  if (!real?.isWholeLine || real.on(was) !== is || !trial || !back) return undefined;
+  const [word = ''] = trial.of.exec(is) ?? [];
+  const tried = trial.on(is);
+  return tried !== is && back.on(tried) === is ? { was: word, now: trial.to } : undefined;
+}
+
+/** `s/a/b/g` of `sed`, where its signs are few enough that it means the same here. */
+const SUBSTITUTION =
+  /^s([/|#,@:])(\^?(?:\\[.*[\]^$/]|\.\*|(?!\1)[^\\*[\]^$\n])+\$?)\1((?:\\\/|(?!\1)[^\\&\n])*)\1(g?)$/;
+
+function substitution(text: string) {
+  const [, , signs = '', put = '', flags = ''] = SUBSTITUTION.exec(text) ?? [];
+  // More than one `.*` could take very long.
+  if (!signs || signs.split('.*').length > 2) return undefined;
+  // Without `-E` these are only signs.
+  const of = new RegExp(signs.replace(/[+?(){}|]/g, '\\$&'), `s${flags}`);
+  const to = put.replaceAll('\\/', '/');
+  const on = (line: string) => line.replace(of, () => to);
+  return { of, to, on, isWholeLine: /^\^.*(?:\.\*|[^\\]\$)$/.test(signs) };
 }
 
 /**
@@ -1042,7 +1092,7 @@ function phasesOf({ plan, conclusion, ending }: Known): { phases: Wrote[][]; gro
     if (loose) continue;
     const { pass, fail, skip } = conclusion.works[work] ?? UNKNOWN;
     if (works[work]?.git) write(nobodyKnows);
-    for (const { path = ANY_FILE, from, below, aside } of works[work]?.touches ?? []) {
+    for (const { path = ANY_FILE, from, below, aside, by } of works[work]?.touches ?? []) {
       if (path === ANY_FILE || below) {
         renewed.push(path);
         for (const [key, one] of signs) if (isIn(path, one.path)) signs.delete(key);
@@ -1053,8 +1103,9 @@ function phasesOf({ plan, conclusion, ending }: Known): { phases: Wrote[][]; gro
       const isSure = pass && !fail && !skip;
       const sign = from !== undefined && isSure ? signOf(from) : fresh();
       signs.set(path.toLowerCase(), { path, sign });
-      if (!aside)
-        write({ path, before, sign, hasRun: isSure || (pass && !skip && !mute && wentWell()) });
+      if (aside) continue;
+      const hasRun = isSure || (pass && !skip && !mute && wentWell());
+      write({ path, before, sign, hasRun, ...(isSure && by ? { by } : {}) });
     }
   }
   return { phases, groups };
@@ -1082,13 +1133,28 @@ function listOf({ callId, input, result }: Activity, earlier?: () => Iterable<Ac
     );
     return before.has(path);
   };
+  const lineOf = (path: string): [string, string] | undefined => {
+    const file = changed?.files.find((one) => nameOf(one.path) === path);
+    if (!isWhole || file?.change !== 'update' || file.linesUnknown) return undefined;
+    if (file.linesAdded !== 1 || file.linesRemoved !== 1) return undefined;
+    const lines = file.hunks?.flatMap((hunk) => hunk.lines) ?? [];
+    const at = lines.findIndex((line) => line.startsWith('-'));
+    const [was = '', is = ''] = lines.slice(at, at + 2);
+    if (lines.filter((line) => /^[-+]/.test(line)).length !== 2 || !is.startsWith('+')) return;
+    return A_PLAIN_LINE.test(was) && A_PLAIN_LINE.test(is)
+      ? [was.slice(1), is.slice(1)]
+      : undefined;
+  };
   return {
+    lineOf,
     names,
     isAsBefore: (path) => isWhole && folder !== undefined && !names(path) && mayBeNamed(path),
   };
 }
 
+/** What `sed` counts as one sign is one here as well, and nothing in it was made unreadable. */
+const A_PLAIN_LINE = /^(?!.*\[redacted)[\t -~]{1,1000}$/i;
+
+const nameOf = (path: string): string => resolveFolder('/', path) ?? path;
 const namesIn = (changed: CommandChanges | undefined): string[] =>
-  (changed?.files ?? [])
-    .flatMap(({ path, movedFrom = path }) => [path, movedFrom])
-    .map((path) => resolveFolder('/', path) ?? path);
+  (changed?.files ?? []).flatMap(({ path, movedFrom = path }) => [path, movedFrom]).map(nameOf);
