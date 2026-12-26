@@ -196,6 +196,7 @@ describe('open failures, kept from run to run', () => {
       let state = newState();
       let seq = 0;
       const told: Told[] = [];
+      const away: Verification[] = [];
       const read = (run: Verification) => {
         seq += 1;
         record(state, run, seq);
@@ -216,7 +217,13 @@ describe('open failures, kept from run to run', () => {
           const [run, better] = [takeOut(), made(next(4))];
           if (run) read({ ...(next(3) ? run : better), id: run.id, outcome: better.outcome });
         },
-        takeOut,
+        () => away.push(...[takeOut()].filter((run) => run !== undefined)),
+        // One that did not count when it was read takes its place among the others. Nobody records it now.
+        () => {
+          const at = Math.max(0, state.verifications.length - next(4));
+          const run = (next(2) ? away.pop() : undefined) ?? made(next(4));
+          state.verifications = state.verifications.toSpliced(at, 0, run);
+        },
         // The daemon starts again, and the session is read from the store.
         () => {
           state = reviveState(JSON.parse(JSON.stringify(state)));
@@ -383,6 +390,30 @@ describe('the failures in the state', () => {
     const repaired = read(run('part again', 'npx vitest run src/a.test.ts', 0));
     const open = { second: undefined, all: undefined };
     expect(answeredAt()).toEqual({ first: seen, part: repaired, ...open });
+  });
+
+  it('are answered by no other check after a pass of theirs came back to its place', () => {
+    const state = newState();
+    const made = runsOf(numbers(3));
+    const run = (id: string, check: string, outcome: string, second: number) => {
+      const [{ method, runner, scope } = {}] = plannedChecks(check);
+      const at = `2026-08-16T00:00:${second}.000Z`;
+      const words = { method, runner, scope, check, folder: '/repo/app', others: undefined };
+      return { ...made(), ...words, id, outcome, at } as Verification;
+    };
+    record(state, run('tests', 'npx vitest run', 'fail', 10), 1);
+    record(state, run('types', 'npx tsc -b', 'pass', 30), 2);
+    const [tests, types] = state.verifications as [Verification, Verification];
+    state.verifications = [tests, run('passed', 'npx vitest run', 'pass', 20), types];
+    expect(sessionFailures(state)).toEqual([]);
+    // The better record of the failure says that it ended after that pass.
+    state.verifications = state.verifications.filter((one) => one !== tests);
+    record(state, run('tests', 'npx vitest run', 'fail', 40), 3);
+    record(state, run('types again', 'npx tsc -b', 'pass', 50), 4);
+    expect(named(sessionFailures(state))).toBe('tests');
+    expect(answersOf(toldIn(state))).toBe('tests:waits tests:waits');
+    record(state, run('tests again', 'npx vitest run', 'pass', 55), 5);
+    expect(answersOf(toldIn(state))).toBe('tests:5 tests:5');
   });
 
   it('wait for nothing more when a better record of the command no longer names them', () => {

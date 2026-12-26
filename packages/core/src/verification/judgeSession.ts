@@ -49,10 +49,11 @@ interface Kept {
   runs: Verification[];
   /** The issues of failures that no pass has answered yet, by the id of the run. */
   unanswered: Map<string, Issue[]>;
-  /** Those ids whose failure went, with the run that has the id now. */
-  gone: Map<string, Verification | undefined>;
-  /** Failures that a pass answered, until their issues are told. */
-  answered: Verification[];
+  /**
+   * Those ids that the next recorded pass is held against, with the run that has the id now, if any
+   * has. For all others `failures` tells the pass that answers them.
+   */
+  asked: Map<string, Verification | undefined>;
   /** Full passes of code, newest first. */
   passes: Verification[];
   /** The runs that are not about looks, and of them the passes of a part, the oldest first. */
@@ -102,8 +103,7 @@ export function takeInRuns(state: RunState): Kept {
       list: [],
       runs: [],
       unanswered: new Map(),
-      gone: new Map(),
-      answered: [],
+      asked: new Map(),
       passes: [],
       inOrder: [],
       passedParts: [],
@@ -143,7 +143,7 @@ function replaceRuns(known: Kept, now: readonly Verification[]): void {
     known.judgment = undefined;
     known.removed.add(run);
     known.failures.remove(run);
-    if (known.unanswered.has(run.id)) known.gone.set(run.id, undefined);
+    if (known.unanswered.has(run.id)) known.asked.set(run.id, undefined);
     for (const list of [known.passes, known.inOrder, known.passedParts, known.added]) {
       const at = list.lastIndexOf(run);
       if (at >= 0) list.splice(at, 1);
@@ -155,10 +155,12 @@ function replaceRuns(known: Kept, now: readonly Verification[]): void {
 function addRuns(known: Kept, added: readonly Verification[]): void {
   if (added.length === 0) return;
   known.judgment = undefined;
-  known.answered.push(...known.failures.add(added));
+  // A pass can stand in the list without being recorded now, so what it answers is only asked about.
+  for (const run of known.failures.add(added))
+    if (known.unanswered.has(run.id)) known.asked.set(run.id, run);
   for (const run of added) {
     known.runs.push(run);
-    if (known.gone.has(run.id)) known.gone.set(run.id, run);
+    if (known.asked.has(run.id)) askAbout(known, run.id, run);
     if (isFullCodePass(run)) {
       const older = known.passes.findIndex((pass) => compareRuns(pass, run) < 0);
       known.passes.splice(older < 0 ? known.passes.length : older, 0, run);
@@ -180,34 +182,34 @@ function readIssues(known: Kept, issues: readonly Issue[]): void {
   const byId = new Map(known.runs.map((run) => [run.id, run]));
   for (const issue of waiting) {
     const id = issue.id.slice('verification:'.length);
-    const run = byId.get(id);
     awaitAnswer(known, id, issue);
-    if (!run || !isFailure(run) || known.failures.isAnswered(run)) known.gone.set(id, run);
+    askAbout(known, id, byId.get(id));
   }
 }
 
+/** Whether the next pass is held against what waits under an id, now that `run` has it. */
+function askAbout({ asked, failures }: Kept, id: string, run: Verification | undefined): void {
+  if (run && isFailure(run) && !failures.isAnswered(run)) asked.delete(id);
+  else asked.set(id, run);
+}
+
 /** The issue of a failure waits for the pass that answers it. */
-export function awaitAnswer({ gone, unanswered }: Kept, id: string, issue: Issue): void {
-  const issues = unanswered.get(id);
-  if (issues) issues.push(issue);
-  else unanswered.set(id, [issue]);
-  // Under this name a failure stands again, and `failures` tells when it is answered.
-  gone.delete(id);
+export function awaitAnswer({ unanswered }: Kept, id: string, issue: Issue): void {
+  // Made anew, because a list that something is pushed to gets room for many.
+  unanswered.set(id, unanswered.get(id)?.concat(issue) ?? [issue]);
 }
 
 /** The issues that a new pass answers. Each waits no longer. */
-export function takeAnswered(known: Kept, pass: Verification): Issue[] {
-  const { answered, failures, gone, unanswered } = known;
-  const ids = answered.splice(0).flatMap(({ id }) => (gone.has(id) ? [] : [id]));
+export function takeAnswered({ asked, failures, unanswered }: Kept, pass: Verification): Issue[] {
+  const answered: Issue[] = [];
   // Only against the new pass: the ones before it were compared when they came.
-  for (const [id, run] of gone)
-    if (!run || (run.others ? failures.isAnswered(run) : closes(pass, run))) ids.push(id);
-  return ids.flatMap((id) => {
-    const issues = unanswered.get(id) ?? [];
+  for (const [id, run] of asked) {
+    if (run && !(run.others ? failures.isAnswered(run) : closes(pass, run))) continue;
+    answered.push(...(unanswered.get(id) ?? []));
     unanswered.delete(id);
-    gone.delete(id);
-    return issues;
-  });
+    asked.delete(id);
+  }
+  return answered;
 }
 
 /** The checks of a session that still fail, newest first. */
