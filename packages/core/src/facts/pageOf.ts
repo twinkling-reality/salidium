@@ -16,6 +16,7 @@ import type { Activity, FileState, RunState } from '../state/runState.ts';
 import { waitingEpistemic } from '../state/runState.ts';
 import { blocks, cut, inOneLine, opening, plain, replaced, sentences } from './answerText.ts';
 import { brokenOffIn, inBackground, onlyCalled, runningNow } from './background.ts';
+import { leavesBranch } from './branchMoves.ts';
 import { lostSight, pausedAfter } from './pauses.ts';
 import { bytesOf, endsOf, lessOf, most, room } from './size.ts';
 import { theirsOf } from './theirs.ts';
@@ -431,22 +432,17 @@ function factsOf(from: Read, clock: Clock, size: Size, status: State): Facts {
   };
 }
 
-/** A command that goes to another branch itself. Before a file, `.` or `-- <file>` it takes only files. */
-const GOES_TO_BRANCH =
-  /\bgit(?:\s+-\S+(?:\s+[^\s-]\S*)?){0,8}\s+(?:switch|checkout(?!\s+(?:\.|\S+\.[a-z]\w{0,4})(?:\s|$))(?!\s(?:[^;&|\n]{0,200}\s)?--\s+[^\s;&|]))\s|\bgh\s+pr\s+checkout\s/i;
-
 /**
  * When the session went to another branch by itself. Claude Code names the branch with every entry.
  * Other programs name it only when they start, so there nothing tells to which one it went.
  */
-const movesOf = ({ state, around }: Read): string[] =>
+const movesOf = ({ state, around }: Read, branch: string | undefined): string[] =>
   state.provider === 'claude-code'
     ? []
-    : Object.values(state.activities).flatMap((call) =>
-        !isRefused(call) && GOES_TO_BRANCH.test(commandOf(call, around) ?? '')
-          ? [call.startedAt]
-          : [],
-      );
+    : Object.values(state.activities).flatMap((call) => {
+        const command = isRefused(call) ? undefined : commandOf(call, around);
+        return command && leavesBranch(state, call, command, branch) ? [call.startedAt] : [];
+      });
 
 /**
  * The branch at the end. When the session was on several, each run gets the one on which it began.
@@ -455,9 +451,9 @@ const movesOf = ({ state, around }: Read): string[] =>
 function onBranches(from: Read, facts: Facts): Pick<SessionPage, 'branch' | 'switched' | 'facts'> {
   const { state, around } = from;
   const { branches = [] } = around;
-  const moves = movesOf(from);
-  const hasLeft = (named = '', until = '~') => moves.some((at) => at >= named && at < until);
   const named = state.worktree?.branch ?? state.gitBranch ?? state.git.branch;
+  const moves = movesOf(from, named);
+  const hasLeft = (named = '', until = '~') => moves.some((at) => at >= named && at < until);
   // A look with git at the end of a request finds the new one.
   const looks = [state.git.atStart, state.git.atTurnEnd].filter((look) => look?.branch === named);
   const namedAt = [branches.at(-1)?.from, ...looks.map((look) => look?.at)];
@@ -469,7 +465,7 @@ function onBranches(from: Read, facts: Facts): Pick<SessionPage, 'branch' | 'swi
   // One that comes back in the same command leaves no other name in the record.
   const went = facts.runs.filter((run) => {
     const call = callOf(run);
-    return call && GOES_TO_BRANCH.test(commandOf(call, around) ?? '');
+    return call && leavesBranch(state, call, commandOf(call, around) ?? '', named);
   });
   if (!went.length && !moves.length && !others.some((name) => name && name !== last))
     return { ...on(last), facts };

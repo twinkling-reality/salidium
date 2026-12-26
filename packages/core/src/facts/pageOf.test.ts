@@ -2497,6 +2497,17 @@ describe('the branch', () => {
         ]);
     });
 
+    it('is not told of what ran while the agent was on another one', () => {
+      const back = (b: EventBuilder) => [
+        ...[go(b, 'g1', 'git switch later'), test(b, 'c1', first), go(b, 'g2', 'git switch main')],
+        b.raw({
+          ...{ id: 'look', kind: 'git.snapshot', trigger: 'turn.ended', repoRoot: '/repo/app' },
+          branch: 'main',
+        }),
+      ];
+      expect(inCodex(back)).toEqual(['main', true, 'npm test: undefined']);
+    });
+
     it('is the one that a look with git found after that', () => {
       const look = (b: EventBuilder, branch?: string) =>
         b.raw({
