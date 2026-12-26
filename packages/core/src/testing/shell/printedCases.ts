@@ -708,8 +708,11 @@ export const MADE: Cases = {
       'failed at 1\npassed at 2\n',
       'failed at 1\nfailed at 2\nfailed at 3\n',
     ),
-    // A round in the middle is one of them.
-    failed('for i in 1 2 3; do\nnpx vitest run\ndone', VITEST_PASS + VITEST_FAIL + VITEST_PASS),
+    // The ninth of ten rounds.
+    failed(
+      'for i in $(seq 10); do\nnpx vitest run\ndone',
+      VITEST_PASS.repeat(8) + VITEST_FAIL + VITEST_PASS,
+    ),
   ],
 
   'the agent did not wait for the end, or saw a part of the output': [

@@ -9,8 +9,9 @@ import {
 } from './shellTruth.ts';
 
 /**
- * A fault that Salidium has, or had: `ceilings.json` says how many commands of the test show it. One
- * that is repaired stays here, so that its command is asked again and it has a name if it comes back.
+ * A fault that Salidium has, or had. The test names it beside a wrong statement that is new, and
+ * `ceilings.json` holds how often each reason to be too careful shows. One that is repaired stays
+ * here, so that its command is asked again and it has a name if it comes back.
  */
 export interface KnownFault {
   name: string;
