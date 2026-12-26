@@ -923,6 +923,22 @@ class Reading {
     });
   }
 
+  /** Without a name, or when it may not run, nobody knows on which branch Git is then. */
+  #switches(to?: string, begins = false): void {
+    const isKnown = to !== undefined && !this.#maybe && this.#here;
+    // Of so many steps the ones before it are not all known.
+    const isFull = this.leaves.length >= MAX_LEAVES;
+    if (isFull) this.leaves.pop();
+    this.leaves.push({
+      does: 'switches',
+      ...(this.#here ? { within: [this.#here] } : {}),
+      ...(isKnown && !isFull ? { to } : {}),
+      ...(begins ? { begins: true as const } : {}),
+      place: this.#place,
+      ...(this.#needs === undefined ? {} : { needs: this.#needs }),
+    });
+  }
+
   #write(
     value: string,
     change: FileChangeKind,
@@ -1246,8 +1262,10 @@ class Reading {
         }
         return;
       case 'gh':
-        if (/^pr checkout\b/.test(plainArgs.map(({ text }) => text).join(' ')))
+        if (/^pr checkout\b/.test(plainArgs.map(({ text }) => text).join(' '))) {
           this.#makes({ by: 'other' });
+          this.#switches();
+        }
         return;
       case 'find': {
         if (options.includes('-delete')) return void this.#lost('find -delete');
@@ -1590,8 +1608,10 @@ class Reading {
           return void this.#restores(rest.slice(at + 1), what, by);
         }
         // A new branch begins here, or at the commit that is named behind it.
-        if (has(/^-[bB]$|^--orphan$/))
+        if (has(/^-[bB]$|^--orphan$/)) {
+          this.#switches(first, true);
           return void (second !== undefined && !has(/^--orphan$/) && this.#makes({ by: 'other' }));
+        }
         if (first === undefined) {
           if (has(/^(?:-f|--force)$/)) this.#lost(what, false, 'last');
           return;
@@ -1602,6 +1622,7 @@ class Reading {
         else {
           const folder = this.#folder(plain(first));
           this.#makes({ by: 'other', ...(folder ? { folder } : {}) });
+          this.#switches(has(/^(?:-t|--track|--detach)$/) ? undefined : plain(first));
           this.#lost(what, false, 'nothing');
           if (has(/^(?:-f|--force)$/)) this.#makes({ by: 'last' });
         }
@@ -1629,6 +1650,7 @@ class Reading {
       case 'stash': {
         const verb = /^-/.test(rest[0]?.text ?? '-') ? 'push' : (first ?? 'push');
         if (/^(?:drop|clear|pop|branch)$/.test(verb)) this.#leaves('drops the stash');
+        if (verb === 'branch') this.#switches();
         if (/^(?:drop|clear)$/.test(verb)) return;
         if (/^(?:list|show|create|store)$/.test(verb)) return;
         if (/^(?:pop|apply|branch)$/.test(verb)) return void this.#lost(what, false, 'pop');
@@ -1644,9 +1666,22 @@ class Reading {
         if (has(/^--(?:hard|merge|keep)$/)) this.#lost(what, false, outOf(first, 'last'));
         return;
       case 'switch':
-        if (!has(/^(?:-c|-C|--create)$/)) this.#lost(what, false, 'other');
-        else if (second !== undefined) this.#makes({ by: 'other' });
+        if (has(/^(?:-c|-C|--(?:force-)?create|--orphan)$/)) {
+          this.#switches(first, true);
+          if (second !== undefined) this.#makes({ by: 'other' });
+        } else {
+          this.#switches(has(/^(?:-t|--track|-d|--detach)$/) ? undefined : first);
+          this.#lost(what, false, 'other');
+        }
         if (has(/^(?:-f|--force|--discard-changes)$/)) this.#makes({ by: 'last' });
+        return;
+      case 'branch':
+        // Then a branch can be at another commit than when Git left it.
+        if (has(/^(?:-[fmMC]|--force|--move)$/)) this.#switches();
+        return;
+      case 'fetch':
+        if (names.some(({ text }) => text.includes(':') && !/^\w+:\/\/|@/.test(text)))
+          this.#switches();
         return;
       case 'pull':
       case 'merge':
@@ -1654,6 +1689,7 @@ class Reading {
       case 'cherry-pick':
       case 'revert':
       case 'am':
+        if (sub === 'rebase' && second !== undefined) this.#switches();
         // It goes back to where it began.
         if (has(/^--abort$/)) this.#makes({ by: 'other' });
         else if (!has(/^--quit$/)) this.#lost(what, false, sub === 'revert' ? 'other' : 'newer');

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { projectSession } from '../projections/projectSession.ts';
 import { EventBuilder } from '../testing/eventBuilders.ts';
 import { createInitialState } from './createInitialState.ts';
+import { wentWithFolder } from './filesBack.ts';
 import { applyEvent } from './reducer.ts';
 import type { RunState } from './runState.ts';
 
@@ -19,8 +20,8 @@ type Step =
   | { run: string; prints: string; removed: string[] }
   /** Another call goes on while these run. */
   | { run: string; during: Step[] }
-  /** Somebody has committed in the project. */
-  | { head: string };
+  /** Somebody has committed in the project, or it is on this branch when the session begins. */
+  | { head: string; on?: string };
 
 /**
  * `twice`: a hook tells each result before the transcript does. `early`: a hook of Codex tells it
@@ -63,7 +64,8 @@ function eventsOf(steps: readonly Step[], way: (typeof WAYS)[number]): StoredEve
     steps.flatMap((step, nth) => {
       const id = `${outer}${nth}`;
       if (typeof step === 'object' && 'head' in step) {
-        const git = { kind: 'git.snapshot', repoRoot: ROOT, head: step.head } as const;
+        const begins = step.on ? { trigger: 'session.started', branch: step.on } : {};
+        const git = { kind: 'git.snapshot', repoRoot: ROOT, head: step.head, ...begins };
         return [{ ...b.turnStarted(''), id: `git:${id}`, ...git } as StoredEvent];
       }
       if (typeof step === 'object' && 'during' in step) {
@@ -1277,6 +1279,111 @@ describe('a file that a later step shows where it was', () => {
   ])('is not shown by this: %s', (shows) => {
     inEachWay([PAY, FAILED, shows], [`${TOTAL} open`]);
     inEachWay([PAY, REMOVE, shows], [`${TOTAL} gone`]);
+  });
+});
+
+describe('a file that went from a branch, when Git goes there again', () => {
+  const drop = (branch: string): Step => [
+    `${REMOVE} && git commit -am "Drop"`,
+    `[${branch} 1a2b3c4] Drop\n 1 file changed, 4 deletions(-)`,
+  ];
+  const DROPS = [PAY, drop('main'), 'npm test'];
+
+  it('may be on the other branch, and is gone on its own', () => {
+    inEachWay([...DROPS, 'git checkout other'], [`${TOTAL} open`]);
+    for (const back of [
+      ['git checkout other && npm test', 'git checkout main'],
+      ['git switch other', 'npm test', 'git switch main', 'git status'],
+      ['git checkout other', 'git checkout -'],
+      ['git checkout other', 'git switch third', 'git switch main'],
+      ['git switch other', 'git switch main', 'git checkout -b next other', 'git checkout main'],
+      ['git switch other', 'git switch -', 'git switch other', 'git switch -'],
+      ['git checkout HEAD~1', 'npm test', 'git checkout main'],
+      ['git checkout other && npm test; git checkout main'],
+      ['git checkout -q other && npm test && git checkout -q -'],
+      ['git checkout -b next; git checkout other', 'git checkout main'],
+      ['git checkout -b next; git checkout main'],
+    ])
+      inEachWay([...DROPS, ...back], [`${TOTAL} gone`]);
+    const whole = `${REMOVE} && git commit -am "Drop" && git checkout other && npm test && git checkout main`;
+    const printed = `[main 1a2b3c4] Drop\n${PASS}`;
+    inEachWay([PAY, [whole, printed]], [`${TOTAL} gone`]);
+  });
+
+  it('is gone on a branch that began with it', () => {
+    const next = ['git checkout -b next', `${REMOVE} && git commit -qam "Drop"`];
+    inEachWay([PAY, ...next, 'git checkout main'], [`${TOTAL} open`]);
+    inEachWay([PAY, ...next, 'git checkout main', 'git checkout next'], [`${TOTAL} gone`]);
+    const again = ['git checkout main', 'git checkout -B next main'];
+    inEachWay([PAY, ...next, ...again], [`${TOTAL} open`]);
+  });
+
+  it('is gone on the branch on which the session began', () => {
+    const away = [PAY, `${REMOVE} && git commit -qam x`, 'git checkout other'];
+    const [on, back] = ['1a2b3c4', 'git checkout main'];
+    inEachWay([{ head: on, on: 'main' }, ...away, back], [`${TOTAL} gone`]);
+    inEachWay([{ head: on, on: 'next' }, ...away, back], [`${TOTAL} open`]);
+  });
+
+  it('is on the branch before when Git was told to stay', () => {
+    const stays: Step = ['git checkout other', "Already on 'other'"];
+    inEachWay([...DROPS, 'git checkout other', stays, 'git checkout -'], [`${TOTAL} open`]);
+    inEachWay([...DROPS, 'git checkout other', stays, 'git checkout main'], [`${TOTAL} gone`]);
+  });
+
+  it('may be there when nobody knows that it is that branch or that commit', () => {
+    for (const steps of [
+      // The first branch has no name here.
+      [PAY, `${REMOVE} && git commit -qam x`, 'git checkout other', 'git checkout main'],
+      [PAY, drop('next'), 'git checkout other', 'git checkout main'],
+      [PAY, REMOVE, 'git checkout other', 'git checkout -'],
+      [...DROPS, 'git checkout other', ['git checkout main', 'error: no', 1]],
+      [...DROPS, 'git checkout other', '[ -d web ] && git checkout main; ls'],
+      [...DROPS, 'git checkout other', 'cd ../shop-two && git checkout main'],
+      [...DROPS, 'git checkout other', 'git branch -f main other', 'git checkout main'],
+      [...DROPS, 'git checkout other', 'git fetch origin main:main', 'git checkout main'],
+      [...DROPS, 'git checkout other', 'git checkout -b main', 'git checkout main'],
+      [...DROPS, 'gh pr checkout 3', 'git checkout main'],
+      [...DROPS, 'git pull', 'git checkout other', 'git checkout main'],
+      [...DROPS, 'git checkout -b next', 'npm run codegen', 'git checkout main'],
+      [PAY, drop('1.x'), 'git checkout other', 'git checkout 1.x'],
+      // It took a folder of that name, and Git was on the same branch all the time.
+      [
+        ...[...DROPS, ['git checkout docs', 'Updated 2 paths from the index'] satisfies Step],
+        ...['git revert --no-edit HEAD', 'git checkout main'],
+      ],
+    ] satisfies Step[][])
+      expect(said(steps)).toEqual([`${TOTAL} open`]);
+  });
+
+  it('is under its new name alone', () => {
+    const moved: Step[] = [PAY, `git ${MOVE}`, ['git commit -m "Move"', '[main 1a2b3c4] Move']];
+    inEachWay([...moved, 'git checkout other'], [`${TOTAL} perhaps`, 'src/sum.ts open']);
+    inEachWay([...moved, 'git checkout other', 'git checkout main'], ['src/sum.ts there']);
+    inEachWay([...moved, 'git checkout other; git checkout main'], ['src/sum.ts there']);
+  });
+});
+
+it('is still gone behind a step of the same command that is known not to have it', () => {
+  const commit = `${REMOVE} && git commit -qam "Drop"`;
+  for (const run of [`${commit} && git stash`, `${REMOVE} && git checkout -- docs`])
+    inEachWay([PAY, run], [`${TOTAL} gone`]);
+  for (const run of [`${REMOVE} && git stash`, `${commit} && git pull`, `${REMOVE}; ./x.sh`])
+    inEachWay([PAY, run], [`${TOTAL} open`]);
+});
+
+describe('what is noted of a file that went', () => {
+  it('stays however many files went, and however much comes later', () => {
+    const files = Array.from({ length: 1100 }, (_, n) => `src/old/f${n}.ts`);
+    const all = [...files.map((edit) => ({ edit })), 'rm -rf src/old', 'git checkout -- .'];
+    expect(new Set(said(all).map((file) => file.split(' ')[1]))).toEqual(new Set(['open']));
+  });
+
+  it('stays for a file whose folder was moved, whatever may have written since', () => {
+    const later = Array.from({ length: 60 }, () => './scripts/generate.sh');
+    const state = stateOf([PAY, 'mv src/pay/ web/', ...later], 'once');
+    const [file] = Object.values(state.files);
+    expect(file && wentWithFolder(state, file)).toBeDefined();
   });
 });
 
