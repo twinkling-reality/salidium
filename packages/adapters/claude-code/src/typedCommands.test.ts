@@ -108,6 +108,99 @@ describe('a command that the person ran', () => {
     ]);
   });
 
+  /** Lines in the order of the record, each with the number of the one from which it goes on. */
+  const from = (...lines: ReadonlyArray<readonly [line: string | undefined, from: number]>) => {
+    const all = lines.map(([line = '{}']) => JSON.parse(line));
+    return imported(
+      lines.map(([, at], index) =>
+        JSON.stringify({ ...all[index], parentUuid: at ? all[at - 1].uuid : null }),
+      ),
+    );
+  };
+
+  it.each(['2.1.300', '2.1.346'])(
+    'has its own output and answer in two terminals (%s)',
+    (version) => {
+      const { asked, said: says, typed } = syntheticLines({ version });
+      const [one, done] = [asked('Fix it'), says('Fixed.')];
+      const [status, clean] = typed('git status', 'clean');
+      const [test, passed] = typed('npx vitest run', PASSED);
+      const [first, second] = [says('Nothing changed.'), says('Green.')];
+      const session = from(
+        ...([
+          [one, 0],
+          [done, 1],
+          [status, 2],
+          [test, 2],
+        ] as const),
+        ...([
+          [clean, 3],
+          [passed, 4],
+          [first, 5],
+          [second, 6],
+        ] as const),
+      );
+      expect(said(session)).toEqual({
+        requests: [
+          ['Fix it', 'Fixed.', 0],
+          ['! git status', 'Nothing changed.', 1],
+          ['! npx vitest run', 'Green.', 1],
+        ],
+        steps: [
+          ['git status', undefined, 'run by you'],
+          ['npx vitest run', undefined, 'run by you', '3\u00a0passed'],
+        ],
+        runs: [['vitest run', '3\u00a0passed', YOURS]],
+      });
+      expect(session.steps.map(({ printed }) => printed?.text)).toEqual(['clean', PASSED]);
+    },
+  );
+
+  it.each(['2.1.300', '2.1.346'])('waits for its output while other lines come (%s)', (version) => {
+    const { asked, called, result, said: says, typed } = syntheticLines({ version });
+    const lines = [asked('Fix it'), called('c1', 'Bash', { command: 'sleep 9' })];
+    const [test, passed] = typed('npx vitest run', PASSED);
+    const back = result('c1', '', { stdout: '', stderr: '' });
+    const session = from(
+      ...([
+        [lines[0], 0],
+        [lines[1], 1],
+        [test, 2],
+      ] as const),
+      // The step at which the agent still was, and a request of another terminal.
+      ...([
+        [back, 2],
+        [asked('And this'), 2],
+        [says('That too.'), 5],
+      ] as const),
+      ...([
+        [passed, 3],
+        [says('Green.'), 7],
+      ] as const),
+    );
+    expect(said(session).requests).toEqual([
+      ['Fix it', 'silent', 1],
+      ['! npx vitest run', 'Green.', 1],
+      ['And this', 'That too.', 0],
+    ]);
+    expect(said(session).runs).toEqual([['vitest run', '3\u00a0passed', YOURS]]);
+  });
+
+  it('is a step also where the person went back behind it, in a version that does not count', () => {
+    const { asked, said: says, typed } = syntheticLines({ version: '2.1.233' });
+    const lines = [asked('Fix it'), says('Fixed.'), asked('More'), says('Done.')];
+    const back = [...lines, ...typed('npx vitest run', PASSED), asked('Go on'), says('Well.')];
+    const begins = (at: number) =>
+      said(from(...back.map((line, index) => [line, index === 6 ? at : index] as const))).requests;
+    const [first, last] = [
+      ['Fix it', 'Fixed.', 0],
+      ['Go on', 'Well.', 0],
+    ];
+    expect(begins(4)).toEqual([first, ['More', 'Done.', 1], last]);
+    // The request before it is taken back too.
+    expect(begins(2)).toEqual([first, ['More', 'Done.', 1], last]);
+  });
+
   it('is told at once by a version that counts its turns, though nothing comes after it', () => {
     const { asked, said: says, typed } = syntheticLines();
     const lines = [asked('Fix it'), says('Fixed.')];

@@ -27,9 +27,18 @@ import {
   wentOn,
 } from './toolMapping.ts';
 
+/** The request to which a line belongs. `typed`: the command of the person behind which it stands. */
+interface OfRequest {
+  promptId?: string;
+  turnId?: string;
+  typed?: string | number;
+}
+
 /** A command that the person ran with `!`, as its two lines tell it. */
 interface Typed {
   recordId: string | number;
+  /** The turn that it is a step of, when the agent was not asked about it. */
+  stepOf: string | undefined;
   command: string;
   words: string;
   /** The ids that it has as a request, and the line from which it went on. */
@@ -99,8 +108,9 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
   private readonly shortIds = new Set<string>();
   /** The requests before which the files were kept, as far as they have not come yet. */
   private snapshotsOf: string[] = [];
-  /** What the person ran last, as long as nobody knows whether the agent was asked about it. */
-  private typed: Typed | undefined;
+  /** What the person ran, as long as nobody knows whether the agent was asked about it. */
+  private readonly typed = new Map<string | number, Typed>();
+  private lastTyped: string | number = '';
   /** Whether a line of this record that begins a turn counts it. */
   private countsTurns = false;
   /** The requests that were not taken back, each with the line from which it went on. */
@@ -110,7 +120,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
   /** The turns that were taken back, each with the one from which it had gone on. */
   private readonly takenBack = new Map<string, string | undefined>();
   /** The request to which each of the last lines belongs. */
-  private readonly requestOf = new Map<string, { promptId?: string; turnId?: string }>();
+  private readonly requestOf = new Map<string, OfRequest>();
 
   constructor(ctx: RecordParserContext) {
     this.ctx = ctx;
@@ -247,8 +257,11 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     const uuid = asString(record.uuid);
     // A line of the program itself can stand before the one that it belongs to.
     const request = isSpoken
-      ? { promptId: this.currentPromptId, turnId: this.currentTurnId }
-      : this.requestOf.get(asString(record.parentUuid) ?? '');
+      ? {
+          ...{ promptId: this.currentPromptId, turnId: this.currentTurnId },
+          typed: this.typed.has(uuid ?? '') ? uuid : this.typedBefore(record)?.recordId,
+        }
+      : this.requestBefore(record);
     if (isOwn && uuid && request) {
       const [first = ''] = this.requestOf.size < KNOWN_LINES ? [] : this.requestOf.keys();
       this.requestOf.delete(first);
@@ -316,7 +329,8 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     if (typed) return this.parseTyped(typed, record, ts, source, lineNo);
     const isStop = /^\[Request interrupted by user/.test(contentText(content).trim());
     // Only an answer can be stopped. Before anything else that a person does there was none.
-    const events = agentId || record.isMeta === true ? [] : this.typedEvents(isStop);
+    const events =
+      agentId || record.isMeta === true ? [] : this.typedEvents(this.typedBefore(record), isStop);
     const named = this.turnNamedBy(record, promptId);
     if (named) this.currentTurnId = named;
     if (promptId) this.currentPromptId = promptId;
@@ -449,15 +463,35 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     this.currentPromptId = id;
     if (!promptId) this.currentTurnId = id;
     const ex = excerpt(prompt, 4000, 1000);
+    const takesBack = this.takenBackBy(record.parentUuid, this.currentTurnId ?? id);
+    // Where the person went back behind a command that had ended, the agent was not asked about it.
+    for (const one of this.typed.values()) {
+      const isBack = one.from === record.parentUuid || takesBack?.includes(one.stepOf ?? '');
+      if (one.printed && isBack) events.push(...this.typedEvents(one, false));
+    }
     events.push({
       ...this.base(this.ownId(recordId, 'turn', id, 'start'), ts, source),
       turnId: this.currentTurnId,
       kind: 'turn.started',
       prompt: ex.text,
       promptTruncated: ex.truncated || undefined,
-      takesBack: this.takenBackBy(record.parentUuid, this.currentTurnId ?? id),
+      takesBack,
     });
     return events;
+  }
+
+  private requestBefore({ parentUuid }: Record<string, unknown>): OfRequest | undefined {
+    return this.requestOf.get(asString(parentUuid) ?? '');
+  }
+
+  /**
+   * The command of the person behind which a line stands. The lines of another terminal and those of
+   * a step at which the agent still was can stand between. Where no line is known before it, it is
+   * the newest.
+   */
+  private typedBefore(record: Record<string, unknown>): Typed | undefined {
+    const before = this.requestBefore(record);
+    return this.typed.get(before ? (before.typed ?? '') : this.lastTyped);
   }
 
   /**
@@ -470,7 +504,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     ts: string,
     source: EventSource,
   ): CanonicalEvent[] {
-    const request = this.requestOf.get(asString(parentUuid) ?? '');
+    const request = this.requestBefore({ parentUuid });
     if (!request?.turnId) return [];
     if (!promptId || promptId === request.promptId) {
       this.currentPromptId = request.promptId;
@@ -519,35 +553,42 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     source: EventSource,
     lineNo: number,
   ): CanonicalEvent[] {
+    const known = this.typedBefore(record);
+    const request = this.requestBefore(record);
+    if (request) {
+      this.currentPromptId = request.promptId;
+      this.currentTurnId = request.turnId;
+    }
     if ('command' in typed) {
-      const before = this.typedEvents(false);
+      const before = this.typedEvents(known, false);
       const promptId = asString(record.promptId);
       const line = `line${lineNo}`;
-      this.typed = {
+      const recordId = asString(record.uuid) ?? lineNo;
+      this.lastTyped = recordId;
+      this.typed.set(recordId, {
         ...typed,
-        ...{ recordId: asString(record.uuid) ?? lineNo, cwd: this.cwd, ts, source },
+        ...{ recordId, cwd: this.cwd, ts, source, stepOf: this.currentTurnId },
         promptId: promptId ?? line,
         turnId: promptId ? this.turnNamedBy(record, promptId) : line,
         from: record.parentUuid,
-      };
+      });
       return before;
     }
     // Without the line before it nobody knows which command printed this.
-    if (!this.typed) return [];
-    this.typed.printed = { text: typed.printed, ts, source };
-    this.typed.turnId = asString(record.turnPromptId) ?? this.typed.turnId;
-    if (record.turnPosition !== undefined) return this.typedEvents(true);
-    return this.countsTurns ? this.typedEvents(false) : [];
+    if (!known) return [];
+    known.printed = { text: typed.printed, ts, source };
+    known.turnId = asString(record.turnPromptId) ?? known.turnId;
+    if (record.turnPosition !== undefined) return this.typedEvents(known, true);
+    return this.countsTurns ? this.typedEvents(known, false) : [];
   }
 
   /**
-   * What the person ran last. When the agent was asked about it, it is a request of its own. Else it is
-   * a step behind the request before.
+   * What the person ran. When the agent was asked about it, it is a request of its own. Else it is a
+   * step behind the request before.
    */
-  private typedEvents(isRequest: boolean): CanonicalEvent[] {
-    const { typed } = this;
+  private typedEvents(typed: Typed | undefined, isRequest: boolean): CanonicalEvent[] {
     if (!typed) return [];
-    this.typed = undefined;
+    this.typed.delete(typed.recordId);
     if (isRequest) {
       this.currentPromptId = typed.promptId;
       this.currentTurnId = typed.turnId ?? this.currentTurnId;
@@ -555,7 +596,8 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     const { recordId, ts, source, printed = { text: '', ts, source } } = typed;
     const callId = `typed:${recordId}`;
     const sid = this.ctx.sessionId;
-    const call = { turnId: this.currentTurnId, callId, toolName: 'Bash' };
+    const turnId = isRequest ? this.currentTurnId : typed.stepOf;
+    const call = { turnId, callId, toolName: 'Bash' };
     const { input, title } = mapToolInput('Bash', { command: typed.command });
     const words = excerpt(typed.words, 4000, 1000);
     const output = excerpt(printed.text);
@@ -602,7 +644,10 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
   ): CanonicalEvent[] {
     const message = asObject(record.message);
     if (!message) return [];
-    const events = agentId || record.isSidechain === true ? [] : this.typedEvents(true);
+    const events =
+      agentId || record.isSidechain === true
+        ? []
+        : this.typedEvents(this.typedBefore(record), true);
     const uuid = asString(record.uuid) ?? `l${source.ref?.line ?? 0}`;
     const promptId = this.currentPromptId;
     const turnId = this.currentTurnId;
