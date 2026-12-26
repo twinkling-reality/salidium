@@ -181,8 +181,9 @@ export function judgeCommand(activity: Activity, from?: string, provider?: strin
     ...(isKnown && !isHidden ? { ends: fails || code ? ('bad' as const) : ('ok' as const) } : {}),
     ...(isKnown && code ? { code } : {}),
     lines,
-    // What redaction took out may have been any number of lines, and what still runs goes on to print.
-    complete: isKept && !isCut && exit.observation !== 'unknown',
+    // What redaction took out may have been any number of lines, and what still runs goes on to
+    // print. Of what a person ran the end is never told, and then it is over.
+    complete: isKept && !isCut && (exit.observation !== 'unknown' || activity.byPerson === true),
     ...(isKept && isCut ? wholeFrom(lines) : {}),
     strict: provider === 'codex',
   };
@@ -190,6 +191,7 @@ export function judgeCommand(activity: Activity, from?: string, provider?: strin
     ...{ command, folder: cwd },
     isEnded: exit.observation !== 'unknown',
     isAnswer: exit.answer === 1,
+    isBlamed: complaints.length > 0,
   });
   const runs = rowsOf(known).map((row) =>
     open ? leftOpen(row, open) : isTaken ? withoutOutput(row) : row,
@@ -251,6 +253,8 @@ interface Recorded {
   isEnded: boolean;
   /** The command ended with 1, and that was the answer of its last program and no error. */
   isAnswer: boolean;
+  /** A line of the output says of a step that it failed. */
+  isBlamed: boolean;
 }
 
 /** All that is known of a command before its rows are written. */
@@ -271,9 +275,11 @@ interface Known extends Recorded {
 function holdAgainst(plan: CommandPlan, ending: Ending, output: string, record: Recorded): Known {
   const { lines, complete } = ending;
   const first = concludeChecks(plan, ending) ?? nothingFollows(plan);
-  // Then its shell did not do what its words say (`setopt pipefail` in the settings of a person). So
-  // the end is not understood either, and nothing is left but what the checks printed.
-  const isStrange = isPrintedByNobody(plan, first, output);
+  // Then its shell did not do what its words say (`setopt pipefail` in the settings of a person), or
+  // a script complained in words that were taken for those of a step before it. So the end is not
+  // understood either, and nothing is left but what the checks printed.
+  const isStrange =
+    isPrintedByNobody(plan, first, output) || (record.isBlamed && hasBegun(plan, first, output));
   return {
     ...(isStrange
       ? whatFollows(plan, { lines, complete }, nothingFollows(plan), output, record)
@@ -381,6 +387,16 @@ function isPrintedByNobody({ checks }: CommandPlan, { checks: can }: Conclusion,
       ),
   );
 }
+
+/** Whether a script that cannot have run says that it began, or a runner printed a result in it. */
+const hasBegun = ({ checks }: CommandPlan, { checks: can }: Conclusion, output: string): boolean =>
+  checks.some((check, index) => {
+    if (can[index]?.pass || can[index]?.fail || isDirect(check)) return false;
+    return (
+      scriptTextOf(check.check, output.split(/\r?\n/))?.begins.length ||
+      parseRunnerSummaries(check.runner, output, check.method).length > 0
+    );
+  });
 
 /** Whether a check is run by this program, or is this script. The program may only start it. */
 function namesProgram({ check, place }: PlannedCheck, name: string, command: string): boolean {

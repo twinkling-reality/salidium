@@ -21,8 +21,9 @@ interface Recorded {
   interrupted?: true;
   running?: true;
   background?: true;
-  /** The agent got it back while it ran. */
+  /** It came back to the agent while it ran. */
   letGo?: true;
+  byPerson?: true;
 }
 
 function judge(command: string, end: number | undefined, record: Recorded = {}) {
@@ -52,6 +53,7 @@ function judge(command: string, end: number | undefined, record: Recorded = {}) 
     isError: false,
     seqCalled: 1,
     eventIds: [],
+    ...(record.byPerson ? { byPerson: true as const } : {}),
     ...(record.running
       ? {}
       : {
@@ -1267,6 +1269,29 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       'vitest run: unknown (failure-shared) 2/1',
     ],
     ['cat .env; npx vitest run', 0, { output: SUPPRESSED }, 'vitest run: pass'],
+  ],
+  [
+    'a script that began has run, although it complains as a step before it would',
+    [
+      'mkdir dist && npm run build',
+      1,
+      { output: 'mkdir: dist: File exists' },
+      'npm run build: unknown (not-started, not-reached)',
+    ],
+    [
+      'mkdir dist && npm run build',
+      1,
+      {
+        output: lines('> shop@1.0.0 build', '> mkdir dist && tsc', '', 'mkdir: dist: File exists'),
+      },
+      'npm run build: unknown (failure-not-attributed) or a step',
+    ],
+    [
+      'rm a.txt && npm test --silent',
+      1,
+      { output: lines('rm: a.txt: No such file or directory', vitest(2, 1)) },
+      'npm test --silent: fail 2/1',
+    ],
   ],
   [
     'C4: cargo says itself that it could not compile, but any test can print an error',
@@ -3366,7 +3391,23 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ['npx vitest run', undefined, { background: true }, 'vitest run: unknown (background)'],
     ['npx vitest run', undefined, {}, 'vitest run: unknown (not-finished)'],
     ['npx vitest run', undefined, { output: vitest(3) }, 'vitest run: unknown (not-finished) 3/0'],
-    // Claude Code gave it back while it ran. What failed until then stays failed.
+    // Codex gives a command back without saying in the record that it still runs.
+    [
+      'cargo test',
+      undefined,
+      { codex: true, output: 'test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured' },
+      'cargo test: unknown (not-finished) 3/0',
+    ],
+    // No record tells how a command ended that the person ran, and its output is whole.
+    ['npx vitest run', undefined, { byPerson: true, output: vitest(3) }, 'vitest run: pass 3/0'],
+    [
+      'npx vitest run; npx tsc --noEmit',
+      undefined,
+      { byPerson: true, output: vitest(3) },
+      'vitest run: pass 3/0',
+      'tsc --noEmit: unknown (not-finished)',
+    ],
+    // It came back while it ran. What failed until then stays failed.
     [
       'npx vitest run',
       undefined,
