@@ -125,7 +125,7 @@
   "run, the check could not begin: wrong failure of npm test (record 3)": 1,
   "run, the check could not begin: wrong failure of npx tsc --noEmit -p tsconfig.gone.json": 1,
   "run, the check could not begin: wrong failure of source ./env.sh && npm test": 1,
-  "run, the line above a script: not known": 8,
+  "run, the line above a script: not known": 6,
   "run, the line above a script: wrong pass of npm run typecheck --if-present (record 3)": 1,
   "run, the script goes on behind its tests: wrong pass beside an error of npm test": 1,
   "run, the script goes on behind its tests: wrong pass of npm test 2>&1 | tail -40 (record 2)": 1,

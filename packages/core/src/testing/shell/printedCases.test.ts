@@ -233,6 +233,24 @@ describe('what Salidium says about commands whose truth is known', () => {
     expect(believed.filter((one) => truthsOf(one).includes('pass'))).toEqual([]);
   });
 
+  it('takes a script that only prints a word for no check', () => {
+    const above = /^> (?:shop@\S* )?([\w:-]+)(?: \/repo\/shop)?\n> (.*)$/gm;
+    const found = LIST.flatMap(({ name, truth, output }) =>
+      [...output.matchAll(above)].flatMap(([, script = '', runs = '']) => {
+        if (!/^echo [^;&|]*$/.test(runs)) return [];
+        const own = Object.entries(truth).find(([check]) => check.endsWith(script))?.[1];
+        return [[name, typeof truth === 'string' ? truth : own]];
+      }),
+    );
+    const all = 'npm run lint && npm run typecheck && npm test';
+    expect(found).toEqual([
+      [all, 'none'],
+      [`${all} (record 2)`, 'none'],
+      ['npm test', 'none'],
+      ['npm run lint', 'none'],
+    ]);
+  });
+
   it('holds no folder, address or key of a person, and neither do the records of files', () => {
     const personal = [
       /\/(?:Users|home|root|private|Volumes)\/[^\s"']*/,

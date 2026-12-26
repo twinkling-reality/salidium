@@ -1724,7 +1724,7 @@ export const RUN: Cases = {
       of(
         'npm run lint && npm run typecheck && npm test',
         `${above('lint', 'echo linted')}linted\n${above('typecheck', FAILS_QUIETLY)}`,
-        { lint: 'pass', typecheck: 'fail', 'npm test': 'none' },
+        { lint: 'none', typecheck: 'fail', 'npm test': 'none' },
         1,
       ),
       of(
