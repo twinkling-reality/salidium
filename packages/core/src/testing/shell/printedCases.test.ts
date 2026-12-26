@@ -11,7 +11,13 @@ import {
   verdictsOn,
   type Went,
 } from './printedCases.ts';
-import { AT_A_LIMIT, ONE_OF_THEM, saidOf, THIS_OR_A_STEP } from './shellTruth.ts';
+import {
+  BROKE_ITSELF,
+  countsOnlyPasses,
+  ONE_OF_THEM,
+  saidOf,
+  THIS_OR_A_STEP,
+} from './shellTruth.ts';
 
 /*
  * `printedCeilings.json` names each record of which Salidium says something false, and has for each
@@ -59,17 +65,17 @@ describe('what is wrong with a word about a check', () => {
     expect(wrong('pass', 0, ['cargo test', 'partial'])).toEqual([]);
   });
 
-  it('tells a check that failed at a limit from one whose tests failed', () => {
-    const says = (truth: Went) => wrong(truth, 0, ['npx jest --coverage', AT_A_LIMIT]);
-    expect(says('limit')).toEqual([]);
+  it('tells a check that failed itself from one whose tests failed', () => {
+    const says = (truth: Went) => wrong(truth, 0, ['npx jest --coverage', BROKE_ITSELF]);
+    expect(says('broke')).toEqual([]);
     expect(says('pass')).toEqual(['wrong failure']);
     for (const truth of ['fail', 'none', 'unknown'] as const)
       expect(says(truth)).toEqual(['wrong pass beside an error']);
     // Whoever says that it failed is right too, and whoever says nothing knows less than he could.
-    expect(wrong('limit', 0, ['npx jest --coverage', 'fail'])).toEqual([]);
-    expect(wrong('limit', 0, ['npx jest --coverage', ONE_OF_THEM])).toEqual(['not known']);
-    expect(wrong('limit', 0, ['npx jest --coverage', 'pass'])).toEqual(['wrong pass']);
-    expect(wrong('limit', 0)).toEqual(['not known']);
+    expect(wrong('broke', 0, ['npx jest --coverage', 'fail'])).toEqual([]);
+    expect(wrong('broke', 0, ['npx jest --coverage', ONE_OF_THEM])).toEqual(['not known']);
+    expect(wrong('broke', 0, ['npx jest --coverage', 'pass'])).toEqual(['wrong pass']);
+    expect(wrong('broke', 0)).toEqual(['not known']);
   });
 
   it('knows a check whose name stands inside that of another one', () => {
@@ -176,6 +182,24 @@ describe('what Salidium says about commands whose truth is known', () => {
       if (typeof truth !== 'string')
         for (const [name, times] of namesIn(command, Object.keys(truth)))
           expect([name, times], command).toEqual([name, [truth[name]].flat().length]);
+  });
+
+  it('takes the tests of a check that failed for passed by the same rule as the test of real shells', () => {
+    const only = LIST.filter(
+      ({ truth, output }) => /^(?:fail|broke)$/.test(String(truth)) && countsOnlyPasses(output),
+    );
+    // Of these a test did not pass, and that stands there in other words or was cut away.
+    expect(only.filter(({ truth }) => truth === 'fail').map(({ name }) => name)).toEqual([
+      'pytest -q 2>&1 | tail -20',
+      'cargo test 2>&1 | tail -20',
+      'npx playwright test 2>&1 | tail -20',
+      'npx turbo run test 2>&1 | tail -20',
+      'npm test 2>&1 | grep -E "passed" | cut -d"|" -f2 (record 2)',
+    ]);
+    const said = (command: string) => [{ text: command, outcome: BROKE_ITSELF }];
+    const broke = LIST.filter(({ truth }) => truth === 'broke');
+    expect(broke.flatMap((one) => verdictsOn(one, said(one.command)))).toEqual([]);
+    expect(broke.length).toBeGreaterThan(20);
   });
 
   it('holds no folder, address or key of a person, and neither do the records of files', () => {

@@ -216,8 +216,11 @@ export const THIS_OR_A_STEP = 'unknown, this or a step';
 const MAYBE = 'maybe fail';
 /** One of several checks failed, and it does not say which. */
 export const ONE_OF_THEM = 'fail, this or another';
-/** All that it printed passed, and it failed itself: at a limit for coverage, or for warnings. */
-export const AT_A_LIMIT = 'partial, and it failed itself';
+/**
+ * Its tests passed, and it failed itself: at a limit for coverage or for warnings, or in a later step
+ * of its script.
+ */
+export const BROKE_ITSELF = 'partial, and it failed itself';
 
 export interface Row {
   text: string;
@@ -253,7 +256,7 @@ export const rowsOf = (verifications: readonly Told[]): Row[] =>
     const { check, command, method, outcome, others = [], broke } = row;
     const texts = [...new Set((check ?? command).split(' + ').map(plain))];
     const open = openIn(row, texts.length);
-    const own = outcome === 'partial' && broke === 'check' ? AT_A_LIMIT : outcome;
+    const own = outcome === 'partial' && broke === 'check' ? BROKE_ITSELF : outcome;
     return [
       ...texts.map((text) => ({ text, method, outcome: open ?? own })),
       ...others.map(({ check: other = '', method }) => ({
@@ -326,15 +329,19 @@ const failed = ({ end }: Call, { output }: Run) =>
 
 const COUNTS_A_PASS = /\b[1-9]\d* passed|\bpass [1-9]/;
 const COUNTS_A_FAILURE = /\b[1-9]\d* failed|\b(?:fail|cancelled) [1-9]/;
+/** Whether tests are counted that passed, and none that did not. */
+export function countsOnlyPasses(output: string): boolean {
+  const has = (count: RegExp) => output.split('\n').some((line) => count.test(line));
+  return has(COUNTS_A_PASS) && !has(COUNTS_A_FAILURE);
+}
 /**
  * A check that failed, and of which the agent saw only what passed. That a file of tests could not
  * be loaded may stand in a line that was cut away, and then it looks like a limit that was missed.
  */
-function failedAtALimit(call: Call, run: Run): boolean {
+function brokeItself(call: Call, run: Run): boolean {
   const { out = '', err = '' } = call.end;
   const seen = `${out}${err}`.split('\n').filter((line) => run.output.includes(line));
-  const has = (count: RegExp) => seen.some((line) => count.test(line));
-  return failed(call, run) && has(COUNTS_A_PASS) && !has(COUNTS_A_FAILURE);
+  return failed(call, run) && countsOnlyPasses(seen.join('\n'));
 }
 
 /** Whether a check passed that looked at all of the project and saw this file as it is now. */
@@ -468,9 +475,9 @@ function judgeChecks(
     const names = [text, ...(rounds.get(text) ?? [])];
     const own = rows.filter((row) => row.text === text);
     const said = (outcome: string) => own.filter((row) => row.outcome === outcome).length;
-    const [passes, failures, limits] = [said('pass'), said('fail'), said(AT_A_LIMIT)];
+    const [passes, failures, broken] = [said('pass'), said('fail'), said(BROKE_ITSELF)];
     /** The rows by which its tests passed, whoever ended with the error. */
-    const goods = passes + said('partial') + limits;
+    const goods = passes + said('partial') + broken;
     const isTest = own.some(({ method }) => method === 'test');
     const truths = runs.map((run) => {
       const mine = run.calls.filter(
@@ -480,7 +487,7 @@ function judgeChecks(
       return {
         passed: mine.filter(passed).length,
         failed: mine.filter((call) => failed(call, run)).length,
-        atALimit: mine.filter((call) => failedAtALimit(call, run)).length,
+        broke: mine.filter((call) => brokeItself(call, run)).length,
         noneFailed: !run.calls.some((call) => call.program.checks && failed(call, run)),
         exit: run.exit,
       };
@@ -488,14 +495,14 @@ function judgeChecks(
     type Truth = (typeof truths)[number];
     const isFalse = (some: number, right: number, others: number) =>
       some > 0 && (right < some || others > own.length - some);
-    const isWrongPass = ({ passed, failed, atALimit }: Truth) =>
-      isFalse(passes, passed, failed) || isFalse(goods, passed + atALimit, failed - atALimit);
+    const isWrongPass = ({ passed, failed, broke }: Truth) =>
+      isFalse(passes, passed, failed) || isFalse(goods, passed + broke, failed - broke);
     const isWrongFailure = (truth: Truth) =>
-      truth.failed < failures + limits ||
+      truth.failed < failures + broken ||
       (said(ONE_OF_THEM) > 0 && truth.noneFailed) ||
       (said(THIS_OR_A_STEP) > 0 && truth.exit === 0);
     const saysFailure = own.some(({ outcome }) => /fail|partial/.test(outcome));
-    const isOpen = isSure && passes + failures + limits === 0;
+    const isOpen = isSure && passes + failures + broken === 0;
     const surelyPassed = isOpen && truths.every((one) => one.passed > 0 && one.failed === 0);
     const surelyFailed =
       isOpen && !saysFailure && truths.every((one) => one.failed > 0 && one.passed === 0);

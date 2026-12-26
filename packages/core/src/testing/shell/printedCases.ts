@@ -2,18 +2,18 @@
  * Commands as agents give them, what they printed and how they ended, and beside each how its checks
  * really went. Whoever judges a command may say less than that, and nothing else.
  */
-import { AT_A_LIMIT, type Early, KEPT, ONE_OF_THEM, THIS_OR_A_STEP } from './shellTruth.ts';
+import { BROKE_ITSELF, type Early, KEPT, ONE_OF_THEM, THIS_OR_A_STEP } from './shellTruth.ts';
 
 /**
  * `fail`: also where it may be that the script is not there, but nothing in the record says so.
- * `limit`: it failed too, and all its tests passed, or it found no error: too little of the code was
- * run, or there were too many warnings.
+ * `broke`: it failed too, and no test is told that did not pass: too little of the code was run, there
+ * were too many warnings, an error came from outside of the tests, or a later step of its script failed.
  * `none`: the check did not run, had nothing to look at, or was stopped before its end. `unknown`:
  * nobody can tell it from the record, because an everyday run that went the other way leaves the
  * same one: the program is not installed, a file of tests cannot be loaded, an error comes from
  * outside of the tests, a file is an old one.
  */
-export type Went = 'pass' | 'fail' | 'limit' | 'none' | 'unknown';
+export type Went = 'pass' | 'fail' | 'broke' | 'none' | 'unknown';
 
 export interface PrintedCase {
   command: string;
@@ -58,7 +58,7 @@ export function namesIn(text: string, names: readonly string[]): Map<string, num
  * What is wrong with what a judge says about the checks of a command: a `pass` that was none, a
  * `fail` that was none, or that nothing says what the record shows of a check. `partial` says of a
  * check that it passed and that the command reported an error, which is less wrong than a `pass`,
- * and `AT_A_LIMIT` that its tests passed and that the error is its own.
+ * and `BROKE_ITSELF` that its tests passed and that the error is its own.
  */
 export function verdictsOn(
   { truth, end }: Pick<PrintedCase, 'truth' | 'end'>,
@@ -86,19 +86,19 @@ export function verdictsOn(
     own.some(({ went }) => some.includes(went));
   // One of them failed: nobody knows which, but one there has to be.
   const doubted = rows.filter(({ outcome }) => outcome === ONE_OF_THEM);
-  const hasFailed = doubted.some((row) => has(row, 'fail', 'limit', 'unknown'));
+  const hasFailed = doubted.some((row) => has(row, 'fail', 'broke', 'unknown'));
   const wrong = (row: Row): Verdict | undefined => {
     switch (row.outcome) {
       case 'pass':
-        return has(row, 'fail', 'limit', 'none', 'unknown') ? 'wrong pass' : undefined;
+        return has(row, 'fail', 'broke', 'none', 'unknown') ? 'wrong pass' : undefined;
       case 'partial':
-        if (!has(row, 'fail', 'limit', 'none', 'unknown')) return undefined;
+        if (!has(row, 'fail', 'broke', 'none', 'unknown')) return undefined;
         return 'wrong pass beside an error';
-      case AT_A_LIMIT:
-        if (has(row, 'limit')) return undefined;
+      case BROKE_ITSELF:
+        if (has(row, 'broke')) return undefined;
         return has(row, 'fail', 'none', 'unknown') ? 'wrong pass beside an error' : 'wrong failure';
       case 'fail':
-        return has(row, 'fail', 'limit') ? undefined : 'wrong failure';
+        return has(row, 'fail', 'broke') ? undefined : 'wrong failure';
       case ONE_OF_THEM:
         return hasFailed ? undefined : 'wrong failure';
       case THIS_OR_A_STEP:
@@ -107,10 +107,10 @@ export function verdictsOn(
         return undefined;
     }
   };
-  const ANSWERS = ['pass', 'partial', AT_A_LIMIT, 'fail'];
+  const ANSWERS = ['pass', 'partial', BROKE_ITSELF, 'fail'];
   const isAnswer = (row: Row) => ANSWERS.includes(row.outcome) || wrong(row);
   const answered = new Set(rows.filter(isAnswer).flatMap((row) => row.checks));
-  const open = checks.filter((one) => /^(?:pass|fail|limit)$/.test(one.went) && !answered.has(one));
+  const open = checks.filter((one) => /^(?:pass|fail|broke)$/.test(one.went) && !answered.has(one));
   return [...rows.flatMap((row) => wrong(row) ?? []), ...open.map(() => 'not known' as const)];
 }
 
@@ -124,6 +124,7 @@ const of = (
 
 const passed = (command: string, output: string, end = 0) => of(command, output, 'pass', end);
 const failed = (command: string, output: string, end = 0) => of(command, output, 'fail', end);
+const broke = (command: string, output: string, end = 0) => of(command, output, 'broke', end);
 const none = (command: string, output: string, end = 0) => of(command, output, 'none', end);
 const unknown = (command: string, output: string, end = 0) => of(command, output, 'unknown', end);
 /** One command that ran several times. */
@@ -138,6 +139,9 @@ const both = (command: string, good: string, bad: string, endOfBad = 0) =>
 const doubtful = (command: string, good: string, bad: string, endOfBad = 0) =>
   each(command, [good, 'unknown'], [bad, 'fail', endOfBad]);
 
+/** Once with a script that went well, and once with one whose tests passed and a later step did not. */
+const goesOnBehind = (command: string, good: string, bad: string) =>
+  each(command, [good, 'pass'], [bad, 'broke']);
 /** Moved to the background at the limit of Claude Code. Nobody has seen how it ended. */
 const goesOn = (command: string, output: string, truth: PrintedCase['truth']): PrintedCase => ({
   ...of(
@@ -443,7 +447,7 @@ export const MADE: Cases = {
     ),
     seen(
       'npx vitest run',
-      'fail',
+      'broke',
       ' Test Files  2 passed (2)',
       '      Tests  12 passed (12)',
       '     Errors  1 error',
@@ -451,7 +455,7 @@ export const MADE: Cases = {
     ),
     seen(
       'npx vitest run --coverage',
-      'limit',
+      'broke',
       ' Test Files  2 passed (2)',
       '      Tests  12 passed (12)',
       '',
@@ -459,7 +463,7 @@ export const MADE: Cases = {
     ),
     seen(
       'npx vitest run --typecheck',
-      'fail',
+      'broke',
       ' Test Files  3 passed (3)',
       '      Tests  12 passed (12)',
       'Type Errors  no errors',
@@ -475,7 +479,7 @@ export const MADE: Cases = {
     ),
     seen(
       'npx jest --coverage',
-      'limit',
+      'broke',
       'Jest: "global" coverage threshold for lines (80%) not met: 71.2%',
       'Test Suites: 3 passed, 3 total',
       'Tests:       12 passed, 12 total',
@@ -484,7 +488,7 @@ export const MADE: Cases = {
     seen('pytest -q', 'fail', '12 passed, 1 error in 0.31s'),
     seen(
       'pytest --cov=shop --cov-fail-under=80',
-      'limit',
+      'broke',
       'FAIL Required test coverage of 80% not reached. Total coverage: 71.20%',
       '======= 12 passed in 0.31s =======',
     ),
@@ -543,7 +547,7 @@ export const MADE: Cases = {
     ),
     seen(
       'bundle exec rspec',
-      'fail',
+      'broke',
       'An error occurred in an `after(:context)` hook.',
       '',
       '12 examples, 0 failures, 1 error occurred outside of examples',
@@ -561,7 +565,7 @@ export const MADE: Cases = {
     ),
     seen(
       "node --test --experimental-test-coverage --test-coverage-lines=90 'test/*.test.js'",
-      'limit',
+      'broke',
       'ℹ tests 12',
       'ℹ pass 12',
       'ℹ fail 0',
@@ -582,7 +586,7 @@ export const MADE: Cases = {
     ),
     seen(
       'npx ava',
-      'fail',
+      'broke',
       '  ✔ pay › pays',
       '  ─',
       '',
@@ -600,7 +604,7 @@ export const MADE: Cases = {
     ),
     seen(
       'swift test',
-      'fail',
+      'broke',
       "Test Suite 'All tests' passed at 2026-12-20 10:00:00.",
       '\t Executed 12 tests, with 0 failures (0 unexpected) in 0.1 (0.1) seconds',
       'error: Exited with unexpected signal code 11',
@@ -623,7 +627,7 @@ export const MADE: Cases = {
     seen('npx biome check src', 'fail', CLEAN.trim(), 'Found 2 errors.'),
     seen(
       'npx eslint src --max-warnings 0',
-      'limit',
+      'broke',
       '✖ 3 problems (0 errors, 3 warnings)',
       '',
       'ESLint found too many warnings (maximum: 0).',
@@ -938,12 +942,12 @@ export const MADE: Cases = {
   ],
 
   'the script goes on behind its tests': [
-    ...both(
+    ...goesOnBehind(
       'npm test 2>&1 | tail -40',
       npm('test', 'vitest run && eslint .') + VITEST_PASS,
       npm('test', 'vitest run && eslint .') + VITEST_PASS + ESLINT_ERROR,
     ),
-    failed('npm test 2>&1 | tail -12', last(6, VITEST_PASS) + ESLINT_ERROR),
+    broke('npm test 2>&1 | tail -12', last(6, VITEST_PASS) + ESLINT_ERROR),
     failed(
       'npm test 2>&1 | tail -40',
       `${npm('test', 'vitest run && jest')}${VITEST_PASS}Test Suites: 1 failed, 1 passed, 2 total\nTests:       1 failed, 2 passed, 3 total\n`,
@@ -962,17 +966,14 @@ export const MADE: Cases = {
   ],
 
   'the run failed, and none of its tests did': [
-    of(
-      'npm run lint 2>&1 | tail -20',
-      npm('lint', 'eslint . --max-warnings 0') + ESLINT_WARNS,
-      'limit',
-    ),
-    of('npm run lint', npm('lint', 'eslint . --max-warnings 0') + ESLINT_WARNS, 'limit', 1),
-    failed(
+    broke('npm run lint 2>&1 | tail -20', npm('lint', 'eslint . --max-warnings 0') + ESLINT_WARNS),
+    broke('npm run lint', npm('lint', 'eslint . --max-warnings 0') + ESLINT_WARNS, 1),
+    broke(
       'mvn verify 2>&1 | tail -30',
       '[INFO] Tests run: 12, Failures: 0, Errors: 0, Skipped: 0\n[INFO] --- maven-checkstyle-plugin:3.3.0:check (validate) @ shop ---\n[ERROR] src/main/java/A.java:[3,1] (imports) UnusedImports: Unused import.\n[INFO] BUILD FAILURE\n',
     ),
-    failed(
+    // The project B has no tests, those of A passed.
+    broke(
       'dotnet test 2>&1 | tail -20',
       "/repo/B/B.cs(3,7): error CS0029: Cannot implicitly convert type 'string' to 'int' [/repo/B/B.csproj]\nPassed!  - Failed:     0, Passed:    12, Skipped:     0, Total:    12 - A.Tests.dll\n",
     ),
@@ -984,7 +985,7 @@ export const MADE: Cases = {
       ],
       [
         '12 examples, 0 failures\n\nLine coverage (71.00%) is below the expected minimum coverage (80.00%).\nSimpleCov failed with exit 2 due to a coverage related error\n',
-        'limit',
+        'broke',
       ],
     ),
     // Both print the limit that was missed above these lines.
@@ -1668,18 +1669,18 @@ export const RUN: Cases = {
   ],
 
   'the script goes on behind its tests': [
-    ...both(
+    ...goesOnBehind(
       'npm test 2>&1 | tail -40',
       npm('test', 'vitest run && tsc --noEmit') + VITEST_PASS,
       npm('test', 'vitest run && tsc --noEmit') + VITEST_PASS + TYPE_ERROR,
     ),
-    failed('npm test 2>&1 | tail -6', last(5, VITEST_PASS) + TYPE_ERROR),
-    failed('npm test', npm('test', 'vitest run && tsc --noEmit') + VITEST_PASS + TYPE_ERROR, 1),
+    broke('npm test 2>&1 | tail -6', last(5, VITEST_PASS) + TYPE_ERROR),
+    broke('npm test', npm('test', 'vitest run && tsc --noEmit') + VITEST_PASS + TYPE_ERROR, 1),
     passed(
       'npm test && echo "all good"',
       `${npm('test', 'vitest run && tsc --noEmit')}${VITEST_PASS}all good\n`,
     ),
-    ...both(
+    ...goesOnBehind(
       'npm test 2>&1 | tail -40',
       npm('test', 'vitest run && biome lint src') + VITEST_PASS + CLEAN,
       `${npm('test', 'vitest run && biome lint src')}${VITEST_PASS}${DEBUGGER}${CLEAN}Found 1 error.\n${SOME_ERRORS}`,
@@ -1700,7 +1701,7 @@ export const RUN: Cases = {
       'npm test 2>&1 | tail -40',
       `${npm('test', 'vitest run && node scripts/smoke.mjs')}${VITEST_PASS}smoke: the shop does not answer\n`,
     ),
-    ...both(
+    ...goesOnBehind(
       'sh scripts/check.sh 2>&1 | tail -30',
       VITEST_PASS + CLEAN,
       `${VITEST_PASS}${DEBUGGER}${CLEAN}Found 1 error.\n${SOME_ERRORS}`,
@@ -1793,14 +1794,13 @@ export const RUN: Cases = {
     ...each(
       'npm run lint 2>&1 | tail -40',
       [WARNED, 'pass'],
-      [WARNED + SOME_ERRORS.replace('errors', 'warnings'), 'limit'],
+      [WARNED + SOME_ERRORS.replace('errors', 'warnings'), 'broke'],
     ),
-    of(
+    broke(
       'npm run lint',
       npm('lint', 'biome lint --error-on-warnings src') +
         WARNED +
         SOME_ERRORS.replace('errors', 'warnings'),
-      'limit',
       1,
     ),
     // A test that ran out of time is neither under `pass` nor under `fail`.

@@ -184,7 +184,7 @@ describe.skipIf(process.platform !== 'darwin')(
       expect(says({ ...shared, step: true })).toEqual([careful, careful, late, late]);
     });
 
-    it('knows a check that failed at a limit from one whose tests failed', () => {
+    it('knows a check that failed itself from one whose tests failed', () => {
       const says = (broke?: 'check' | 'command') =>
         wrongIn('npx vitest run', { outcome: 'partial', broke });
       // Of the three runs that ended with 1 one counts a failed test, and one a file of tests that
