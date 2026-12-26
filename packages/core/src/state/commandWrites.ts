@@ -43,6 +43,7 @@ import {
   goneAgain,
   inFull,
   isFolder,
+  isMadeBehind,
   isThere,
   namesBefore,
   readAgain,
@@ -232,11 +233,14 @@ export function applyCommandWrites(
   const mayGo = (path: string) => maybe.some((one) => one.goes && one.path === path);
   /** Whether this file may have gone, by this command or since its last change. */
   const isDoubted = (file: FileState) => mayGo(file.path) || mayHaveGone(state, file);
-  /** Whether the record before this one has moved it already, so that its row has the new name. */
-  const hasMoved = (name: string) =>
+  /** Whether a step behind this place has moved it when the record before this one was told. */
+  const movesLater = (name: string, at: number) =>
     openWrites?.some(
-      ({ path, movedFrom }) =>
-        movedFrom && knownName(state, movedFrom) === name && isRecorded(knownName(state, path)),
+      ({ path, movedFrom, place }) =>
+        place > at &&
+        movedFrom &&
+        knownName(state, movedFrom) === name &&
+        isRecorded(knownName(state, path)),
     ) === true;
   /** A step that writes this file for sure, or that may have made it again. */
   const comesBack = (file: FileState, write: Judged) => {
@@ -273,7 +277,9 @@ export function applyCommandWrites(
     if ((isOpen && !write.again) || write.did === 'missing') {
       // A move that may have happened may also have replaced the file that was there.
       const names = [from || path, ...(isOpen ? [path] : [])];
-      const told = names.filter((name) => (isOpen && isEarly(e)) || isRecorded(name));
+      const told = names.filter(
+        (name) => (isOpen && isEarly(e)) || isRecorded(name) || movesLater(name, write.place),
+      );
       for (const name of new Set(told)) {
         const goes = name === (from || path) ? { goes: true as const } : {};
         maybe.push({ what: 'a command', path: name, place: write.place, ...goes });
@@ -286,7 +292,6 @@ export function applyCommandWrites(
       }
       if (write.did === 'missing') return;
       if (!from) maybe.push({ what: 'a command', path, place: write.place, goes: true });
-      if (hasMoved(from || path)) return;
     } else if (isUndecided) a.openWrites?.push(write);
     tellFile(write, path, from);
   };
@@ -535,7 +540,7 @@ function eachFile(
   // Whether each file that the session knows in a folder lay there when it went is not known.
   if (write.change === 'delete' && write.named?.endsWith('/')) {
     const isFile = ownEntry(state.files, knownName(state, write.path)) !== undefined;
-    const there = isFile ? [] : filesIn(state, write.path, before).there;
+    const there = isFile ? [] : filesIn(state, a, write.path, before, write.place).there;
     const files = there.map((path) => inDoubt({ ...write, path }));
     if (files.length > 0 || (write.maybe && !isFile)) return { files, unread: [] };
   }
@@ -574,10 +579,20 @@ const mayBeFolder = ({ path, movedFrom }: CommandWrite) =>
   movedFrom !== undefined &&
   [path, movedFrom].every((name) => NO_ENDING.test(name) && !looksLikeFile(name));
 
-/** The files of the session in this folder, and those that went from it, after these writes. */
-function filesIn(state: RunState, folder: string, before: readonly Judged[]) {
+/**
+ * The files of the session in this folder before a step, and those that went from it. `before`: the
+ * writes of the same command that came first.
+ */
+function filesIn(
+  state: RunState,
+  a: Activity,
+  folder: string,
+  before: readonly Judged[],
+  place: number,
+) {
   const [there, gone] = [new Set<string>(), new Set<string>()];
   for (const file of Object.values(state.files)) {
+    if (isMadeBehind(a, file, place)) continue;
     const name = inFull(state, file.path);
     if (name !== folder && isWithinFolder(folder, name)) (file.gone ? gone : there).add(name);
   }
@@ -611,8 +626,16 @@ function insideOfFolder(
   steps: readonly CommandStep[] | undefined,
 ): Judged[] {
   const { path, place, did, movedFrom: from = '' } = write;
-  const isFile = (name: string) => ownEntry(state.files, knownName(state, name)) !== undefined;
-  if (isFile(from)) return [];
+  // A complaint names what the words do.
+  const wentFrom = (name: string): Judged => ({
+    path: name,
+    change: 'delete',
+    place,
+    did,
+    named: write.named ?? from,
+  });
+  // A file without an ending is no folder, but whether the other name is one is not known.
+  if (ownEntry(state.files, knownName(state, from))) return [inDoubt(wentFrom(from))];
   const added = (folder: string) =>
     (changed?.files ?? []).flatMap((one) =>
       one.change === 'add' && one.path !== folder && isWithinFolder(folder, one.path)
@@ -638,13 +661,13 @@ function insideOfFolder(
     else if (wasThere === 'holds' || wasThere === 'perhaps') isTaken = true;
     else if (wasThere) to = `${path}/${basename(from)}`;
   }
-  if (to !== undefined && filesIn(state, to, before).there.length > 0) isTaken = true;
+  if (to !== undefined && filesIn(state, a, to, before, place).there.length > 0) isTaken = true;
   if (isTaken) to = undefined;
   const places = to === undefined ? [path, named] : [to];
   if (to !== undefined && to !== path && did === 'yes')
     correctWrites(state, a, [[write, { path: to }]]);
   const moved = new Map<string, Judged>();
-  for (const old of filesIn(state, from, before).there) {
+  for (const old of filesIn(state, a, from, before, place).there) {
     const name = pathBelow(from, old);
     const file = ownEntry(state.files, knownName(state, old));
     // The record before this one has told what a later step puts there.
@@ -655,8 +678,7 @@ function insideOfFolder(
       const mayBeOut = before.some((one) => takesFrom(one) === old && one.did === 'open');
       const isOpen =
         did === 'yes' && (isTaken || file?.made || mayBeOut || (file && mayHaveGone(state, file)));
-      // A complaint names the folder.
-      const went: Judged = { path: old, change: 'delete', place, did, named: write.named ?? from };
+      const went = wentFrom(old);
       moved.set(name, isOpen || write.doubtful ? inDoubt(went) : went);
     }
   }
@@ -665,10 +687,10 @@ function insideOfFolder(
       moved.set(name, { ...write, path: `${to}/${name}`, movedFrom: `${from}/${name}` });
   // What an earlier move took from there with its folder comes back with it, unless it went there.
   const lost = new Set([
-    ...filesIn(state, from, before).gone,
+    ...filesIn(state, a, from, before, place).gone,
     ...before.filter((one) => one.did === 'yes').map(takesFrom),
   ]);
-  for (const old of filesIn(state, named, before).gone) {
+  for (const old of filesIn(state, a, named, before, place).gone) {
     const took = before.findLast((one) => takesFrom(one) === old);
     const file = ownEntry(state.files, knownName(state, old));
     const call = took ? a : ownEntry(state.activities, file?.lastCallId ?? '');
@@ -901,9 +923,11 @@ function stepsThatMake(
 }
 
 /** Whether the session knows a file of this name or had one, or knows one in a folder that goes. */
-const isOfSession = (state: RunState, a: Activity, { path, change }: CommandWrite) =>
+const isOfSession = (state: RunState, a: Activity, { path, change, place }: CommandWrite) =>
   ownEntry(state.files, knownName(state, path)) !== undefined ||
-  (change === 'delete' ? filesIn(state, path, []).there.length > 0 : wasMoved(state, a, path));
+  (change === 'delete'
+    ? filesIn(state, a, path, [], place).there.length > 0
+    : wasMoved(state, a, path));
 
 /**
  * Takes a move back that a later one may have undone: the file is told under its old name again. It

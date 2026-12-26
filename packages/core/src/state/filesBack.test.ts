@@ -583,6 +583,10 @@ describe('a folder that another one is moved to', () => {
     inEachWay([PAY, 'rm -rf src/bill/old', FOLDER], ['src/bill/total.ts there']);
     const other = 'mv src/c/a.ts src/b.ts';
     inEachWay([PAY, other, FOLDER], ['src/b.ts perhaps', 'src/bill/total.ts there']);
+    // What a step behind it writes into it was told with the first record.
+    const [write, written] = ['echo x > src/bill/b.ts', 'src/bill/b.ts perhaps'];
+    inEachWay([PAY, `${FOLDER} && ${write}`], [written, 'src/bill/total.ts there']);
+    inEachWay([PAY, `${FOLDER}/ && ${write}`], [written, `${TOTAL} gone`]);
   });
 
   it('may be there when a step may have made it, or a file lay in it', () => {
@@ -599,6 +603,9 @@ describe('a folder that another one is moved to', () => {
       [PAY, `cp ../a.ts src/bill/a.ts && ${FOLDER}`],
       ['src/bill/a.ts perhaps', `${TOTAL} open`],
     );
+    // It lay there before the command that writes it once more.
+    const again = 'echo x > src/bill/b.ts';
+    inEachWay([PAY, again, `${FOLDER} && ${again}`], ['src/bill/b.ts perhaps', `${TOTAL} open`]);
     const missing: Step = [
       `mv x.ts src/bill/a.ts; ${FOLDER}`,
       'mv: x.ts: No such file or directory',
@@ -611,6 +618,14 @@ describe('a folder that another one is moved to', () => {
         `${TOTAL} open`,
       ]);
   });
+});
+
+it('says of a file without an ending that it may have gone with its name', () => {
+  const run = { edit: 'bin/run' };
+  for (const step of ['mv bin/run bin/start', 'mv bin/run bin/old/', 'npx rimraf bin/run'])
+    inEachWay([run, step], ['bin/run open']);
+  inEachWay([run, 'rm bin/run', 'mv bin/run bin/start'], ['bin/run gone']);
+  inEachWay([PAY, 'npx rimraf src/pay'], [`${TOTAL} open`]);
 });
 
 it('says no more than the names when every file of a folder is known', () => {
@@ -713,6 +728,10 @@ describe('a file whose folder moves away and back', () => {
     inEachWay([PAY, AWAY, `rm src/a/pay/total.ts ${quiet}`, BACK], [`${TOTAL} open`]);
     const between = `${OUT} && rm ../bill/total.ts ${quiet}; ${HOME}`;
     inEachWay([PAY, between], ['/work/bill/total.ts open', `${TOTAL} open`]);
+    const itself = `mv ${TOTAL} src/x.ts`;
+    inEachWay([PAY, `${itself} ${quiet}; ${OUT}`], ['/work/bill/total.ts open']);
+    const missing: Step = [`${itself}; ${OUT}`, `mv: ${TOTAL}: No such file or directory`];
+    inEachWay([PAY, missing], ['/work/bill/total.ts open']);
     // Another file says nothing of it.
     const other = `${OUT} && rm src/q.ts ${quiet}; ${HOME}`;
     inEachWay([PAY, other], [`${TOTAL} there`, 'src/q.ts open']);
@@ -739,6 +758,9 @@ describe('a doubt about a file', () => {
     const back = `mv src/sum.ts ${TOTAL} 2>/dev/null; ls`;
     inEachWay([PAY, `${MOVE}; ${back}`], [`${TOTAL} open`]);
     inEachWay([PAY, `${MOVE} 2>/dev/null; ${back}`], [`${TOTAL} open`]);
+    // The first record has given the file its other name by then.
+    const once = `${MOVE} && ${REMOVE} 2>/dev/null; ls`;
+    inEachWay([PAY, once], [`${TOTAL} open`, 'src/sum.ts there']);
     const other = `${MOVE}; mv q.ts src/z.ts 2>/dev/null; ls`;
     inEachWay([PAY, other], ['src/sum.ts there', 'src/z.ts perhaps']);
   });
