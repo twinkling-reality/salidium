@@ -1,10 +1,12 @@
 import {
+  inFolder,
   isSensitivePath,
   literalValue,
   opensNoSensitive,
   SUPPRESSED,
   scriptTexts,
   TEXT_LITERAL,
+  tellsOfFiles,
   touchesSensitiveText,
   withinSteps,
   withoutComments,
@@ -192,8 +194,25 @@ interface Call {
   written?: string;
 }
 
+/** The folder that such an object gives the command, also before it. */
+const WORKDIR = /[{,]\s*(?:workdir|"workdir"|'workdir')\s*:/g;
+
+/**
+ * A command from the folder that its call names, where only that says what it does with a sensitive
+ * file. The step is stored without the folders of its commands, of which each can have its own.
+ */
+function fromItsFolder(command: string, object: string, { names }: Declared): string {
+  const [key] = [...object.matchAll(WORKDIR)].slice(-1);
+  const folder = key && told(object, key.index + key[0].length, names)?.text;
+  if (typeof folder !== 'string' || !tellsOfFiles(folder)) return command;
+  if (!inFolder(folder, () => touchesSensitiveText(command))) return command;
+  const end = TAKES_THE_REST.test(command) ? '\n)' : ')';
+  return `(cd '${folder.replaceAll("'", "'\\''")}' && ${command}${end}`;
+}
+
 /** The command in an object, and where the object ends. The last one counts, and `...` can hold another. */
-function commandIn(object: string, { names, options }: Declared): Omit<Call, 'isPatch' | 'from'> {
+function commandIn(object: string, given: Declared): Omit<Call, 'isPatch' | 'from'> {
+  const { names, options } = given;
   let made: string | undefined;
   let written: string | undefined;
   let depth = 0;
@@ -202,7 +221,11 @@ function commandIn(object: string, { names, options }: Declared): Omit<Call, 'is
     if (whole === '/') break;
     if (whole.startsWith('{')) depth += 1;
     else if (whole === '}') depth -= 1;
-    if (depth === 0) return { made, written, to: index + 1 };
+    if (depth === 0) {
+      const to = index + 1;
+      const whole = made === undefined ? made : fromItsFolder(made, object.slice(0, to), given);
+      return { made: whole, written, to };
+    }
     if (depth > 1) continue;
     if (spread !== undefined) made = options.has(spread) ? made : undefined;
     else if (key) {
@@ -312,9 +335,13 @@ export interface CellCommands {
 /**
  * The commands of a code cell as they are stored: as its script writes them out, and as it makes them
  * where it works on a sensitive file. The mark stands for one that nobody can tell, and for another
- * tool that is given such a file. It says that a file may have changed.
+ * tool that is given such a file. It says that a file may have changed. `folder` is that of the
+ * session, from which the script names its files.
  */
-export function commandsOfCell(script: string): CellCommands {
+export const commandsOfCell = (script: string, folder: string): CellCommands =>
+  inFolder(folder, () => commandsFrom(script));
+
+function commandsFrom(script: string): CellCommands {
   const written = extractCodeCellCommands(script);
   const { text, code, declared } = reading(script);
   const calls = callsIn(text, declared);

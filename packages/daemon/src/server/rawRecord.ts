@@ -5,6 +5,8 @@ import type { StoreRawRecord } from '@salidium/adapter-kit';
 import {
   askedWords,
   createRedactor,
+  inFolder,
+  inFolderOf,
   isCredentialDumpCommand,
   isSensitiveMcpFileRead,
   isSensitivePath,
@@ -25,7 +27,7 @@ export type EventsInRecord = (event: StoredEvent, line: string) => CanonicalEven
 export interface RawRecordDeps {
   registry: Pick<
     SessionRegistry,
-    'eventById' | 'eventsAfter' | 'knownValues' | 'rawFingerprint' | 'sourcePaths'
+    'eventById' | 'eventsAfter' | 'knownValues' | 'rawFingerprint' | 'sourcePaths' | 'summaryOf'
   >;
   /**
    * Raw records of providers whose durable record is a database. `read` answers undefined when the
@@ -80,7 +82,11 @@ export class RawRecords {
     // A hook has no record to show. What it saw first may since have been read from the session file.
     const event = this.recorded(asked) ?? asked;
     const without = (reason: string | undefined): RawRecord => ({ event, raw: null, reason });
-    if (isSuppressedRecord(asked) || isSuppressedRecord(event)) return without(WITHHELD);
+    /** Judges names from the folder of the session. What waits for a file stands outside of it. */
+    const folder = registry.summaryOf(sessionId)?.cwd || undefined;
+    const isTrue = (read: () => boolean): boolean => inFolder(folder, read);
+    if (isTrue(() => isSuppressedRecord(asked) || isSuppressedRecord(event)))
+      return without(WITHHELD);
     const { provider, ref } = event.source;
     if (storeRecords?.isStoreProvider(provider)) {
       if (!ref?.path || !ref.recordId) return without('no provider record (derived event)');
@@ -89,12 +95,12 @@ export class RawRecords {
         return without('this provider is not enabled in Salidium, so its store is not read');
       if (read.raw === undefined) return without(read.reason);
       // The source names the paths and commands in what it returned; suppress as for events.
-      if (
+      const input = event.kind === 'tool.called' ? event.input : undefined;
+      const namesSensitive = () =>
         read.paths.some(isSensitivePath) ||
         read.uris?.some(isSensitiveUri) ||
-        read.commands.some(isCredentialDumpCommand)
-      )
-        return without(WITHHELD);
+        read.commands.some(isCredentialDumpCommand);
+      if (inFolderOf(input, folder, namesSensitive)) return without(WITHHELD);
       return {
         event,
         raw: this.cleaned(sessionId, read.raw),
@@ -109,8 +115,8 @@ export class RawRecords {
         (await findRequest(event, registry.sourcePaths(sessionId), eventsInRecord));
       if (!found) return without('no provider record (hook or derived event)');
       const { record, ...place } = found;
-      if (this.isWithheld({ ...event, source: { ...event.source, ref: place } }, record))
-        return without(WITHHELD);
+      const source = { ...event.source, ref: place };
+      if (isTrue(() => this.isWithheld({ ...event, source }, record))) return without(WITHHELD);
       return { event, raw: this.cleaned(sessionId, record), ...place };
     }
     // An archived Codex session moves with its name. The hash below says whether it is the record.
@@ -145,8 +151,8 @@ export class RawRecords {
       line.includes('<bash-std') && ref.line > 0
         ? await readLine(path, ref.line - 1, MAX_INGEST_PAYLOAD_BYTES)
         : undefined;
-    if (recordsSensitiveCommand(line, before?.line)) return without(WITHHELD);
-    if (this.isWithheld(event, line)) return without(WITHHELD);
+    if (isTrue(() => recordsSensitiveCommand(line, before?.line) || this.isWithheld(event, line)))
+      return without(WITHHELD);
     return {
       event,
       raw: this.cleaned(sessionId, line),
@@ -261,7 +267,8 @@ function isSuppressedRecord(event: CanonicalEvent): boolean {
       isSensitivePath(i.path)
     )
       return true;
-    if (i.kind === 'command' && isCredentialDumpCommand(i.command)) return true;
+    if (i.kind === 'command')
+      return inFolderOf(i, undefined, () => isCredentialDumpCommand(i.command));
     if (i.kind === 'other' && i.sensitive) return true;
     if (i.kind === 'mcp' && isSensitiveMcpFileRead(i)) return true;
     if (i.kind === 'search' && i.path !== undefined && isSensitivePath(i.path)) return true;

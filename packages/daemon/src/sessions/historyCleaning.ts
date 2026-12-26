@@ -1,10 +1,10 @@
 import {
   createRedactor,
+  inFolder,
   OWN_SESSION_TITLE,
   REDACTION_VERSION,
   type Redactor,
   redactEvent,
-  touchesSensitiveText,
   typedCommand,
   withoutOwnText,
   withoutProgramValues,
@@ -18,7 +18,7 @@ import type {
 } from '../storage/salidiumStore.ts';
 import { diskIsFull } from '../storage/writeFailure.ts';
 import { FULL_DISK_POLL_MS, rest } from './rest.ts';
-import { WithheldSteps } from './withheldSteps.ts';
+import { touchesSensitive, WithheldSteps } from './withheldSteps.ts';
 
 export interface HistoryCleaningOptions {
   store: SalidiumStore;
@@ -111,6 +111,8 @@ export class HistoryCleaning {
   > &
     Pick<HistoryCleaningOptions, 'onChanged' | 'onCleaned' | 'yieldToLoop'>;
   private redactor: Redactor = createRedactor();
+  /** That of the session which is cleaned, as far as it has been read. */
+  private folder: string | undefined;
   private stopped = false;
   private running: Promise<void> | undefined;
   private sliceStart = 0;
@@ -338,6 +340,7 @@ export class HistoryCleaning {
     if (!session.own && !(await this.readNumbers(store, record))) return undefined;
     const numbers = record.number ?? 0;
     this.redactor = createRedactor(numbers);
+    this.folder = store.getSession(sessionId)?.cwd;
     // A hook and the record of the program each tell of a call and of its result.
     const results = new Map<string, number>();
     const calls = await this.toolInputs(store, session, results);
@@ -381,6 +384,8 @@ export class HistoryCleaning {
       );
       if (page.length === 0) break;
       for (const event of page) {
+        if (event.kind === 'session.started' || event.kind === 'session.updated')
+          this.folder = event.cwd || this.folder;
         const cleaned = this.cleaned(event, session.own, calls, withheld, typed);
         withheld.read(cleaned ?? event);
         if (cleaned !== undefined) rows.push({ seq: event.seq, event: cleaned });
@@ -474,7 +479,7 @@ export class HistoryCleaning {
         const known = inputs.get(callId);
         if (known?.kind !== 'other' || !known.sensitive) inputs.set(callId, input);
         // The step around a command prints what the command printed.
-        if (parentCallId && input.kind === 'command' && touchesSensitiveText(input.command))
+        if (parentCallId && touchesSensitive(input, this.folder))
           inputs.set(parentCallId, { kind: 'other', sensitive: true });
       }
     }
@@ -487,8 +492,8 @@ export class HistoryCleaning {
     until: number,
     calls: Map<string, ToolInput>,
   ): Promise<WithheldSteps | undefined> {
-    const steps = new WithheldSteps();
-    if (until < 0 || !WithheldSteps.concern(calls)) return steps;
+    const steps = new WithheldSteps(undefined, this.folder);
+    if (until < 0 || !WithheldSteps.concern(calls, this.folder)) return steps;
     for (let after = -1; after < until; ) {
       if (!(await this.breathe())) return undefined;
       const page = store.eventsAfter(session.sessionId, after, until, this.opts.pageEvents);
@@ -511,15 +516,17 @@ export class HistoryCleaning {
     if (!kept) return null;
     const isWithheld = (id: string) =>
       'toolName' in kept && withheld.has(id, kept.toolName, calls.get(id));
-    const { event, findings } = redactEvent(kept as CanonicalEvent, this.redactor, {
-      isWithheld,
-      typedBefore,
-      inputForCall: (id) => calls.get(id),
-      commandForCall: (id) => {
-        const input = calls.get(id);
-        return input?.kind === 'command' ? input.command : undefined;
-      },
-    });
+    const { event, findings } = inFolder(this.folder || undefined, () =>
+      redactEvent(kept as CanonicalEvent, this.redactor, {
+        isWithheld,
+        typedBefore,
+        inputForCall: (id) => calls.get(id),
+        commandForCall: (id) => {
+          const input = calls.get(id);
+          return input?.kind === 'command' ? input.command : undefined;
+        },
+      }),
+    );
     if (JSON.stringify(event) === JSON.stringify(stored)) return undefined;
     const redactions = (stored.redactions ?? 0) + findings;
     return { ...event, ...(redactions > 0 ? { redactions } : {}) } as StoredEvent;

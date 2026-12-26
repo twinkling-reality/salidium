@@ -1,5 +1,6 @@
 import type { ToolInput } from '@salidium/protocol';
 import { maskHeredocs } from '../heredocs.ts';
+import { nativePath } from '../shell/nativePath.ts';
 import { spend, withinSteps } from '../shell/readingSteps.ts';
 import { kindsOfNames } from './kindsOfNames.ts';
 
@@ -271,11 +272,14 @@ function isSensitiveSpelling(
  * percent-encoded, with doubled separators, `.` or `..` segments, trailing dots, an NTFS stream,
  * or in another case. A `file:` value with a malformed escape counts as sensitive; in a native
  * path a `%` that is not a valid escape is literal. The comparison is lexical only; the real
- * filesystem is never consulted.
+ * filesystem is never consulted. Within {@link inFolder} a name means a file of that folder.
  */
 export function isSensitivePath(path: string): boolean {
-  return isSensitiveSpelling(path, 'path');
+  return isSensitiveByItself(path) || isSensitiveByItself(wholeName(path) ?? '');
 }
+
+/** As above, wherever it stands: for a text that need not be the name of a file. */
+export const isSensitiveByItself = (path: string): boolean => isSensitiveSpelling(path, 'path');
 
 /** As above for a text of a script: `rg options.env` ends as a file name does and is a command. */
 export function isSensitivePathInText(text: string): boolean {
@@ -527,11 +531,13 @@ function optionKind(syntax: ReaderSyntax, name: string): 'pattern' | 'file' | 'v
 
 /**
  * The words a reader is given as files: its operands, less a leading pattern or program, plus the
- * values of options that name a file. Pattern and filter values are never read as paths.
+ * values of options that name a file. Pattern and filter values are never read as paths. `flags` are
+ * the options without a value.
  */
-function readerFiles(executable: string, args: string[]): string[] {
+function readerWords(executable: string, args: string[]): { files: string[]; flags: Set<string> } {
   const syntax = READER_SYNTAX[executable] ?? {};
   const files: string[] = [];
+  const flags = new Set<string>();
   const operands: string[] = [];
   let scriptGiven = false;
   for (let i = 0; i < args.length; i++) {
@@ -551,6 +557,7 @@ function readerFiles(executable: string, args: string[]): string[] {
       }
       const kind = optionKind(syntax, name);
       if (kind === 'flag') {
+        flags.add(name);
         // An unknown `--option=value` may name a file; checking it only over-matches.
         if (eq >= 0) files.push(arg.slice(eq + 1));
         continue;
@@ -565,7 +572,10 @@ function readerFiles(executable: string, args: string[]): string[] {
         // A character that is not an option letter starts an attached value (`-d/tmp/x`).
         if (!OPTION_CHAR.test(arg[k] ?? '')) break;
         const kind = optionKind(syntax, arg[k] ?? '');
-        if (kind === 'flag') continue;
+        if (kind === 'flag') {
+          flags.add(arg[k] ?? '');
+          continue;
+        }
         if (kind === 'pattern' || kind === 'file') scriptGiven = true;
         const value = k + 1 < arg.length ? arg.slice(k + 1) : args[++i];
         if (kind === 'file' && value !== undefined) files.push(value);
@@ -577,8 +587,13 @@ function readerFiles(executable: string, args: string[]): string[] {
   }
   if (syntax.verbs?.includes(operands[0] ?? '')) operands.shift();
   if (syntax.scriptFirst && !scriptGiven) operands.shift();
-  return [...files, ...operands];
+  return { files: [...files, ...operands], flags };
 }
+
+/** A search that is given no file reads all of the folder. */
+const readsAllOfFolder = (executable: string, flags: ReadonlySet<string>): boolean =>
+  executable === 'rg' ||
+  (/grep$/.test(executable) && ['r', 'R', '--recursive'].some((one) => flags.has(one)));
 
 /**
  * Commands that run the command after them, with the options that take a value and the number of
@@ -1629,9 +1644,86 @@ export function isSensitiveShellWord(word: string): boolean {
   return false;
 }
 
-/** As above, or a directory a recursive reader would descend into (`grep -r KEY ~/.aws`). */
-function namesSensitiveFileOrTree(word: string): boolean {
-  return isSensitiveShellWord(word) || isSensitiveSpelling(`${word}/_`, 'none');
+/** Folders of a person that are there for one sensitive file, so whoever reads all of one reads it. */
+const HOLDS_ONE =
+  /^(?:~|\$\{?HOME\}?|(?:[a-z]:)?\/(?:Users|home)\/[^/]+|\/root)\/\.(?:kube|docker)\/?$/i;
+
+/** A directory a recursive reader would descend into (`grep -r KEY ~/.aws`). */
+export const namesSensitiveTree = (path: string): boolean =>
+  isSensitiveSpelling(`${path}/_`, 'none') || HOLDS_ONE.test(path);
+
+const namesSensitiveFileOrTree = (word: string): boolean =>
+  isSensitiveShellWord(word) || namesSensitiveTree(word);
+
+/** The names that a family of several parts begins with, as `.aws` in `.aws/*`. */
+const TELLING_FOLDERS = new Set(
+  SENSITIVE_GLOBS.flatMap(({ segments }) => (segments.length > 1 ? segments.slice(0, 1) : [])),
+);
+
+/*
+ * The folder in which the command that is read runs. `.env` says alone what it is, and `config` only
+ * in `~/.aws`. It is held here, like the steps in readingSteps.ts, so that every rule means the same
+ * folder. In nearly every project no name depends on it, and then it is not asked.
+ */
+let here = '';
+let hereTells = false;
+
+/** For what reads a command in turn. Only within {@link inFolder}, which goes back again. */
+export function goInto(folder: string): void {
+  if (folder === here) return;
+  here = folder;
+  hereTells = tellsOfFiles(folder);
+}
+
+/** Whether a file can be a sensitive one because it stands in this folder. */
+export const tellsOfFiles = (folder: string): boolean =>
+  folder.split(/[\\/]/).some((part) => TELLING_FOLDERS.has(part.toLowerCase()));
+
+/**
+ * Reads names from a folder, or from the one that is known already where none is given. `read` must
+ * not wait for anything, or what else is read by then would be read from there.
+ */
+export function inFolder<T>(folder: string | undefined, read: () => T): T {
+  const before = here;
+  if (folder !== undefined) goInto(nativePath(folder).replace(/\\/g, '/'));
+  try {
+    return read();
+  } finally {
+    goInto(before);
+  }
+}
+
+export const folderNow = (): string => here;
+
+/** Where the shell is behind a `cd` of an earlier line, a line that is read alone does not say. */
+export function goAfter(line: string): void {
+  if (/\b(?:cd|pushd|popd)\b/.test(line)) goInto('');
+}
+
+/** What stands at its own place, as `/x`, `~/x` and `$HOME/x`. An option and `-` name no file. */
+const OF_NO_FOLDER =
+  /^(?:$|[/\\~-]|\$\{?(?:HOME|USERPROFILE|TMPDIR|TEMP|TMP)\b|[a-z]:|file:|[a-z][\w+.-]*:\/\/)/i;
+/** What stands behind an option, as in `head -n 20`, `tail -c 5k` and `cut -d : -f 1,3`. */
+const NO_NAME = /^\+?\d[\d.,:-]*[a-z]{0,2}$|^[^\p{L}\p{N}*?.$]+$/iu;
+const WORKING_FOLDER = /\$\{PWD\}|\$PWD\b|\$\(pwd\)|`pwd`/g;
+
+/** The whole path of a file that is named from the folder where the command runs, if that says more. */
+export function wholeName(name: string): string | undefined {
+  if (!hereTells) return undefined;
+  const path = name.replace(WORKING_FOLDER, '.');
+  if (OF_NO_FOLDER.test(path) || NO_NAME.test(path)) return undefined;
+  return withoutReturns(`${here}/${path}`);
+}
+
+/** Whether a word that a program takes for the name of a file names a sensitive one. */
+export function isSensitiveFileWord(word: string, isSensitive = isSensitiveShellWord): boolean {
+  if (isSensitive(word)) return true;
+  if (!hereTells) return false;
+  const eq = word.indexOf('=');
+  return (eq > 0 ? [word, word.slice(eq + 1)] : [word]).some((name) => {
+    const whole = wholeName(name);
+    return whole !== undefined && isSensitive(whole);
+  });
 }
 
 /** Whether any of these words names a sensitive file or tree; too many count as sensitive. */
@@ -1639,7 +1731,7 @@ function anyNamesSensitive(words: Iterable<string>): boolean {
   const unique = new Set(words);
   // More operands than any real invocation names: counted as sensitive rather than scanned.
   if (unique.size > MAX_READER_OPERANDS) return true;
-  for (const word of unique) if (namesSensitiveFileOrTree(word)) return true;
+  for (const word of unique) if (isSensitiveFileWord(word, namesSensitiveFileOrTree)) return true;
   return false;
 }
 
@@ -1685,6 +1777,23 @@ const GIT_SKIPPED_VALUES: Record<string, string[]> = {
   ],
 };
 
+/** An option by which `git diff` and `git show` tell which files changed, and print no line of one. */
+const ONLY_NAMES_FILES =
+  /^(?:-s|--(?:no-patch|quiet|raw|summary|compact-summary|name-only|name-status|(?:short|num|dir)?stat(?:=.*)?))$/;
+/** One that makes none of them print a line. Any other can. */
+const PRINTS_NO_LINE =
+  /^(?:-(?:n?\d*|[abiwzEFM]|[SG].*)|--(?:all|author|branches|cached|color|committer|date|decorate|diff-filter|exit-code|follow|first-parent|format|full-history|graph|grep|max-count|merges|no-color|no-decorate|no-ext-diff|no-merges|no-renames|oneline|pretty|remotes|reverse|since|skip|staged|tags|until|after|before|abbrev|abbrev-commit|topo-order|date-order)(?:=.*)?)$/;
+
+/** Whether git prints lines of the files that it names, and not only that they changed. */
+function gitPrintsLines(subcommand: string, args: string[]): boolean {
+  const end = args.indexOf('--');
+  const options = (end < 0 ? args : args.slice(0, end)).filter((arg) => arg.startsWith('-'));
+  const tells = options.filter((arg) => ONLY_NAMES_FILES.test(arg));
+  if (!options.every((arg) => tells.includes(arg) || PRINTS_NO_LINE.test(arg))) return true;
+  if (subcommand === 'log' || subcommand === 'whatchanged') return false;
+  return tells.length === 0 || (subcommand !== 'diff' && subcommand !== 'show');
+}
+
 /**
  * Whether git prints a sensitive file: `git show HEAD:.env`, `git cat-file -p :.env`, a path
  * after `--`, `git log -L1,9:.env`, or a `git grep -f` pattern file. Pattern and revision options
@@ -1692,15 +1801,36 @@ const GIT_SKIPPED_VALUES: Record<string, string[]> = {
  */
 function gitShowsSensitive(args: string[]): boolean {
   let i = 0;
-  while (i < args.length && (args[i] ?? '').startsWith('-'))
+  let folder = here;
+  while (i < args.length && (args[i] ?? '').startsWith('-')) {
+    if (args[i] === '-C') folder = inFolder(folder, () => folderGiven(args[i + 1]));
     i += GIT_VALUE_OPTIONS.has(args[i] ?? '') ? 2 : 1;
+  }
   const subcommand = args[i] ?? '';
   if (!GIT_CONTENT_COMMANDS.has(subcommand)) return false;
+  const rest = args.slice(i + 1);
+  const words = gitFiles(subcommand, rest);
+  /** A file at a revision, which `git show` prints whole. */
+  const atRevision = words.flatMap((word) => {
+    const colon = word.indexOf(':');
+    return colon < 0 ? [] : [word.slice(colon + 1)];
+  });
+  const isNamed = (name: string) => isSensitiveFileWord(name);
+  return inFolder(folder, () => {
+    if (!gitPrintsLines(subcommand, rest)) return subcommand === 'show' && atRevision.some(isNamed);
+    return (
+      atRevision.some(isNamed) ||
+      words.some(isNamed) ||
+      // It shows all that changed there, and a search looks through all of it.
+      isSensitiveFileWord('.', namesSensitiveTree)
+    );
+  });
+}
+
+/** The words of a git command that can name a file or a revision. */
+function gitFiles(subcommand: string, args: string[]): string[] {
   const skipped = GIT_SKIPPED_VALUES[subcommand] ?? [];
-  const named = (arg: string) => {
-    const colon = arg.indexOf(':');
-    return isSensitiveShellWord(arg) || (colon >= 0 && isSensitiveShellWord(arg.slice(colon + 1)));
-  };
+  const files: string[] = [];
   /** What an option does with its value: a path to check, a pattern, something to skip, none. */
   const kind = (name: string): 'checked' | 'pattern' | 'skipped' | 'flag' => {
     if (name === '-L' || (subcommand === 'grep' && (name === '-f' || name === '--file')))
@@ -1710,9 +1840,9 @@ function gitShowsSensitive(args: string[]): boolean {
   };
   const operands: string[] = [];
   let patternGiven = false;
-  for (let k = i + 1; k < args.length; k++) {
+  for (let k = 0; k < args.length; k++) {
     const arg = args[k] ?? '';
-    if (arg === '--') return args.slice(k + 1).some(named);
+    if (arg === '--') return [...files, ...args.slice(k + 1)];
     if (!arg.startsWith('-') || arg === '-') {
       operands.push(arg);
       continue;
@@ -1747,10 +1877,10 @@ function gitShowsSensitive(args: string[]): boolean {
     if (what === 'flag') continue;
     if (!hasValue) value = args[++k];
     if (what === 'pattern' || (what === 'checked' && name !== '-L')) patternGiven = true;
-    if (what === 'checked' && value !== undefined && named(value)) return true;
+    if (what === 'checked' && value !== undefined) files.push(value);
   }
   if (subcommand === 'grep' && !patternGiven) operands.shift();
-  return operands.some(named);
+  return [...files, ...operands];
 }
 
 /** `set`, `export`, `declare` and `typeset` print variables only when bare (or given `-p`). */
@@ -1768,7 +1898,7 @@ function forwardedNames(segments: ShellSegment[]): string[] {
     const call = invocation(segment.words);
     if (!call) continue;
     if (FILE_OUTPUT_COMMANDS.has(call.executable))
-      names.push(...readerFiles(call.executable, call.args));
+      names.push(...readerWords(call.executable, call.args).files);
     else names.push(...call.args.filter((arg) => !arg.startsWith('-')));
   }
   return names;
@@ -1903,7 +2033,7 @@ function isShown(segments: ShellSegment[], index: number): boolean {
 }
 
 /** Where a shell is, as far as the command says, with where it was before. */
-interface Place {
+export interface Place {
   folder: string;
   /** What `cd -` goes back to. */
   last?: string;
@@ -1916,6 +2046,8 @@ interface Before {
   before: Before | undefined;
 }
 
+export const CHANGES_FOLDER = /^(?:cd|pushd|popd)$/;
+
 /** A shell takes `.aws/..` for the folder it came from. */
 function withoutReturns(path: string): string {
   const out: string[] = [];
@@ -1927,11 +2059,12 @@ function withoutReturns(path: string): string {
   return out.join('/');
 }
 
-function goTo({ folder, last, pushed }: Place, executable: string, args: string[]): Place {
+/** Where a shell is after a `cd`. */
+export function goTo({ folder, last, pushed }: Place, executable: string, args: string[]): Place {
   if (executable === 'popd')
     return { folder: pushed?.folder ?? '', last: folder, pushed: pushed?.before };
-  const to = args.find((arg) => !arg.startsWith('-')) ?? '';
-  const next = withoutReturns(/^[/~$]/.test(to) || !folder ? to : `${folder}/${to}`);
+  const to = (args.find((arg) => !arg.startsWith('-')) ?? '').replace(/\\/g, '/');
+  const next = withoutReturns(/^(?:[/~$]|[a-z]:)/i.test(to) || !folder ? to : `${folder}/${to}`);
   const home = executable === 'cd' && args.length === 0;
   return {
     folder: args.includes('-') ? (last ?? '') : home ? '~' : next.slice(-300),
@@ -1940,27 +2073,17 @@ function goTo({ folder, last, pushed }: Place, executable: string, args: string[
   };
 }
 
-function dumps(command: string, depth: number): boolean {
-  spend(command.length);
-  if (depth > MAX_NESTED_SCRIPTS) return true;
-  const { outer, inner } = substitutions(command);
-  if (inner.some((script) => dumps(script, depth + 1))) return true;
-  // A backquote in quotes begins no script, so what looks like one is read where it stands as well.
-  const segments = shellSegments(outer);
-  const again = segments.length;
-  if (inner.length > 0) for (const one of shellSegments(command)) segments.push(one);
-  // `cd ~/.aws && cat config`: a name is read as it stands and from where the command went.
-  let place: Place = { folder: '' };
+/**
+ * Each part of a command with what it runs. Its names are read from the folder that the shell is in
+ * by then, as in `cd ~/.aws && cat config`. At `again` the same command begins once more.
+ */
+function* inTurn(segments: ShellSegment[], again = segments.length) {
+  const start: Place = { folder: here };
+  let place = start;
   let shells: Before | undefined;
-  const fromFolder = (names: string[]) =>
-    place.folder
-      ? names.flatMap((name) => (/^[/~$]/.test(name) ? [] : `${place.folder}/${name}`))
-      : [];
-  // What an `xargs` reader may be fed, worked out once per command rather than per segment.
-  let xargsFed: boolean | undefined;
   for (const [index, segment] of segments.entries()) {
     if (index === again) {
-      place = { folder: '' };
+      place = start;
       shells = undefined;
     }
     // A shell in brackets goes where it likes, and the one around it stays where it was.
@@ -1969,12 +2092,64 @@ function dumps(command: string, depth: number): boolean {
       shells = shells.before;
     }
     for (let i = 0; i < segment.opened; i++) shells = { place, before: shells };
-    // Whatever reads a sensitive file on standard input can print it: `< .env cat`, `done < .env`.
-    if ([...segment.inputs, ...fromFolder(segment.inputs)].some(isSensitiveShellWord)) return true;
+    goInto(place.folder);
     const call = invocation(segment.words);
+    yield { index, segment, call };
+    if (call && CHANGES_FOLDER.test(call.executable))
+      place = goTo(place, call.executable, call.args);
+  }
+}
+
+/** Where a program works that is given a folder of its own, as in `git -C ~/.aws diff`. */
+export const folderGiven = (name = ''): string =>
+  goTo({ folder: here }, 'cd', [nativePath(name)]).folder;
+
+/**
+ * Reads what a call names, from the folder of its command or else of its session. Without either
+ * it is the one that is known already.
+ */
+export const inFolderOf = <T>(
+  input: ToolInput | undefined,
+  session: string | undefined,
+  read: () => T,
+): T =>
+  inFolder(session || undefined, () =>
+    inFolder(input?.kind === 'command' && input.cwd ? folderGiven(input.cwd) : undefined, read),
+  );
+
+/** Those that run a script on another machine or in a container, where the folder is another one. */
+const RUNS_ELSEWHERE = /ssh$|^(?:tailscale|gcloud|aws|fly|flyctl|vagrant|docker|podman|nerdctl)$/;
+
+const dumps = (command: string, depth: number): boolean =>
+  inFolder(undefined, () => dumpsFromHere(command, depth));
+
+function dumpsFromHere(command: string, depth: number): boolean {
+  spend(command.length);
+  if (depth > MAX_NESTED_SCRIPTS) return true;
+  const { outer, inner } = substitutions(command.replace(WORKING_FOLDER, '.'));
+  const isInner = () => inner.some((script) => dumps(script, depth + 1));
+  if (isInner()) return true;
+  let innerReadFrom = here;
+  // A backquote in quotes begins no script, so what looks like one is read where it stands as well.
+  const segments = shellSegments(outer);
+  const again = segments.length;
+  if (inner.length > 0) for (const one of shellSegments(command)) segments.push(one);
+  // What an `xargs` reader may be fed, worked out once per folder rather than per segment.
+  const fed = new Map<string, boolean>();
+  for (const { index, segment, call } of inTurn(segments, again)) {
+    if (here !== innerReadFrom) {
+      innerReadFrom = here;
+      if (isInner()) return true;
+    }
+    // Whatever reads a sensitive file on standard input can print it: `< .env cat`, `done < .env`.
+    if (segment.inputs.some((name) => isSensitiveFileWord(name))) return true;
     if (!call) continue;
     const { executable, args } = call;
-    if (call.script !== undefined && dumps(call.script, depth + 1)) return true;
+    const { script } = call;
+    if (script !== undefined) {
+      const from = RUNS_ELSEWHERE.test(executable) ? '' : undefined;
+      if (inFolder(from, () => dumps(script, depth + 1))) return true;
+    }
     if (ENV_OUTPUT_COMMANDS.has(executable)) return true;
     if (printsCredential(executable, args) && isShown(segments, index)) return true;
     if (BARE_ENV_OUTPUT_COMMANDS.has(executable) && printsVariables(args)) return true;
@@ -1988,19 +2163,24 @@ function dumps(command: string, depth: number): boolean {
     if (executable === 'find') {
       const exec = args.findIndex((a) => /^-(?:exec|execdir|ok|okdir)$/.test(a));
       const run = exec >= 0 ? invocation(args.slice(exec + 1)) : undefined;
-      if (run && FILE_OUTPUT_COMMANDS.has(run.executable) && anyNamesSensitive(args.slice(0, exec)))
+      const names = args.slice(0, exec);
+      if (
+        run &&
+        FILE_OUTPUT_COMMANDS.has(run.executable) &&
+        inFolder(folderGiven(names[0]), () => anyNamesSensitive(names))
+      )
         return true;
     }
-    if (/^(?:cd|pushd|popd)$/.test(executable)) place = goTo(place, executable, args);
     if (!FILE_OUTPUT_COMMANDS.has(executable)) continue;
-    const files = readerFiles(executable, args);
-    // A search with no file reads all of the folder.
-    const names = place.folder && files.length === 0 && executable === 'rg' ? ['.'] : files;
-    if (anyNamesSensitive(names) || anyNamesSensitive(fromFolder(names))) return true;
+    const { files, flags } = readerWords(executable, args);
+    const isFed = segments[index - 1]?.taken === 'pipe' || segment.inputs.length > 0;
+    const isAll = files.length === 0 && !isFed && readsAllOfFolder(executable, flags);
+    if (anyNamesSensitive(isAll ? ['.'] : files)) return true;
     // `xargs` takes file names from its input, so a name earlier in the pipeline may be one.
     if (call.viaXargs) {
-      xargsFed ??= anyNamesSensitive(forwardedNames(segments));
-      if (xargsFed) return true;
+      const isSensitive = fed.get(here) ?? anyNamesSensitive(['.', ...forwardedNames(segments)]);
+      fed.set(here, isSensitive);
+      if (isSensitive) return true;
     }
   }
   return false;
@@ -2017,19 +2197,19 @@ const HOLDS_SETTINGS = /(?:^|\/)(?:\.env[\w.-]*|[\w.-]+\.env|\.npmrc|credentials
  * Whether a `tee` prints what it writes into a sensitive file: `alone`, or among the output of other
  * commands, as in `npm test; echo KEY=x | tee -a .env`. That output stays, without the values in it.
  */
-function teesSensitive(command: string): 'alone' | 'among others' | undefined {
-  if (!/\btee\b/.test(command)) return undefined;
+const teesSensitive = (command: string): 'alone' | 'among others' | undefined =>
+  /\btee\b/.test(command) ? inFolder(undefined, () => teesInTurn(command)) : undefined;
+
+function teesInTurn(command: string): 'alone' | 'among others' | undefined {
   // The lines of a here-document are no commands.
   const segments = shellSegments(maskHeredocs(command, (text) => text.split('\n')[0] ?? '', true));
   let others = false;
   let into: string[] = [];
-  for (const { words, taken } of segments) {
-    if (taken) continue;
-    const call = invocation(words);
-    if (!call) continue;
+  for (const { segment, call } of inTurn(segments)) {
+    if (segment.taken || !call) continue;
     const files =
       call.executable === 'tee'
-        ? call.args.filter((arg) => !/\.log$/i.test(arg) && isSensitiveShellWord(arg))
+        ? call.args.filter((arg) => !/\.log$/i.test(arg) && isSensitiveFileWord(arg))
         : [];
     if (files.length > 0) into = [...into, ...files];
     else if (!SAYS_NOTHING.test(call.executable)) others = true;
@@ -2088,12 +2268,14 @@ function printsCredentials(command: string): boolean {
   // each line is read alone as well. One that leaves a quote open may end a text that began before
   // it, so what stands behind its first quote is read too; in `rg "env"` that is only a word.
   if (!/['"]/.test(command)) return false;
-  return command
-    .split(/[\n\r]+/)
-    .some(
-      (line) =>
-        dumps(line, 0) || (leavesQuoteOpen(line) && dumps(line.slice(line.search(/['"]/) + 1), 0)),
-    );
+  return inFolder(undefined, () =>
+    command.split(/[\n\r]+/).some((line) => {
+      if (dumps(line, 0)) return true;
+      if (leavesQuoteOpen(line) && dumps(line.slice(line.search(/['"]/) + 1), 0)) return true;
+      goAfter(line);
+      return false;
+    }),
+  );
 }
 
 // What an agent is refused to read, each as a rule of Claude Code's: `Read(**/.ssh/*)`.

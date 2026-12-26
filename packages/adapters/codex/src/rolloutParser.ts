@@ -764,7 +764,7 @@ export class CodexRolloutParser implements RecordParser {
             });
             return [];
           }
-          const { commands: cmds, command, isWithheld } = commandsOfCell(input);
+          const { commands: cmds, command, isWithheld } = commandsOfCell(input, this.folder);
           if (isWithheld) this.withheldCells.set(callId, withoutSensitiveWrites(command ?? ''));
           const first = cmds.find((one) => one !== SUPPRESSED);
           const call: ToolInput = {

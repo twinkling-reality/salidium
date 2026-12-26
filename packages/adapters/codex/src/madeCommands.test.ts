@@ -17,7 +17,7 @@ const FAILED = `
 const RUN_TESTS = 'const r = await tools.exec_command({cmd: "npx vitest run"}); text(r.output);';
 
 /** What is stored of a code cell of a version that records no commands, and what it shows. */
-function stored(script: string, output: string) {
+function stored(script: string, output: string, cwd = '/repo') {
   const providerSessionId = '11111111-1111-4111-8111-111111111111';
   const sessionId = makeSessionId('codex', providerSessionId);
   const at = '2026-12-01T10:00:00.000Z';
@@ -29,7 +29,7 @@ function stored(script: string, output: string) {
     observedAt: at,
   });
   const events = [
-    { type: 'session_meta', payload: { cwd: '/repo', cli_version: '0.140.0' } },
+    { type: 'session_meta', payload: { cwd, cli_version: '0.140.0' } },
     { type: 'event_msg', payload: { type: 'task_started', turn_id: 'turn1' } },
     {
       type: 'response_item',
@@ -164,6 +164,46 @@ describe('a script that puts its commands together, of a version that records on
     const kept = stored(`const r = await tools.exec_command({cmd: ${cmd}});`, 'ROUTE=mango\n');
     expect(kept.command).toBe(command);
     expect(kept.output).toBe(SUPPRESSED);
+  });
+
+  const [aws, line] = ['/Users/ada/.aws', 'route = mango'];
+  it.each([
+    [
+      'read',
+      `text((await tools.exec_command({cmd: "cat config", workdir: "${aws}"})).output);`,
+      `(cd '${aws}' && cat config)`,
+    ],
+    [
+      'named before the command',
+      `const dir = "${aws}"; text((await tools.exec_command({"workdir": dir, "cmd": "cat config"})).output);`,
+      `(cd '${aws}' && cat config)`,
+    ],
+    [
+      'written',
+      `await tools.exec_command({cmd: "echo '${line}' > config", workdir: "${aws}"});`,
+      `(cd '${aws}' && echo ${SUPPRESSED} > config)`,
+    ],
+  ])('says the folder that makes a file sensitive, which is %s', (_, script, command) => {
+    const kept = stored(script, line);
+    expect(kept.text).not.toContain('mango');
+    expect(kept.command).toBe(command);
+  });
+
+  it('reads the names of files from the folder of the session', () => {
+    const patch = `*** Begin Patch\\n*** Update File: config\\n@@\\n-a\\n+${line}\\n*** End Patch`;
+    expect(stored(`await tools.apply_patch("${patch}");`, '', aws).text).not.toContain('mango');
+    expect(stored('await tools.exec_command({cmd: "cat config"});', line, aws).text).not.toContain(
+      'mango',
+    );
+  });
+
+  it.each([
+    ['prints no file of it', 'ls', aws],
+    ['runs in a folder of a project', 'cat config', '/repo/app'],
+  ])('is told as it stands where the command %s', (_, cmd, workdir) => {
+    const kept = stored(`await tools.exec_command({cmd: "${cmd}", workdir: "${workdir}"});`, line);
+    expect(kept.command).toBe(cmd);
+    expect(kept.output).toContain(line);
   });
 
   const read = (cmd: string) =>

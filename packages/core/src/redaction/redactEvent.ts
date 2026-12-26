@@ -4,12 +4,17 @@ import { factsOfCommand, resultReader, sameEnds, sameFacts } from './facts.ts';
 import { runsOnSensitiveFile } from './givenCommands.ts';
 import type { Redactor } from './redactText.ts';
 import {
+  inFolderOf,
   isCredentialDumpCommand,
+  isSensitiveByItself,
+  isSensitiveFileWord,
   isSensitiveMcpFileRead,
   isSensitivePath,
   namesSensitiveMcpFile,
+  namesSensitiveTree,
   SUPPRESSED,
   UNTOLD,
+  wholeName,
   withoutTeedValues,
 } from './sensitivePaths.ts';
 import { commandEnds, withoutSensitiveWrites } from './sensitiveWrites.ts';
@@ -51,6 +56,31 @@ function touchesSensitiveFile(input: ToolInput | undefined): boolean {
     return input.path !== undefined && isSensitivePath(input.path);
   return false;
 }
+
+/**
+ * The path of a file, whole where only that says that it is a sensitive one. Whoever reads the event
+ * later does not have to know from where it was named.
+ */
+function toldWhole(path: string): string {
+  const whole = isSensitiveByItself(path) ? undefined : wholeName(path);
+  return whole !== undefined && isSensitiveByItself(whole) ? whole : path;
+}
+
+/** Tools that find files by their names, and print no line of one. */
+const LISTS_FILES = /^(?:glob|ls|list)$/i;
+/** What a search prints that was only asked which files hold a word. */
+const ONLY_FILES = /^(?:Found \d+ files?\b|No (?:files|matches) found)/;
+
+/** Whether a search printed lines out of a folder where every file is sensitive. */
+const searchesSensitiveTree = (
+  input: ToolInput | undefined,
+  toolName: string,
+  printed: string,
+): boolean =>
+  input?.kind === 'search' &&
+  !LISTS_FILES.test(toolName) &&
+  !ONLY_FILES.test(printed) &&
+  isSensitiveFileWord(input.path || '.', namesSensitiveTree);
 
 const MAX_SPLITS = 20;
 /** A port with its path and quote, also behind the rest of an IPv6 address or a name with a default. */
@@ -212,10 +242,17 @@ export function redactEvent(
     redactor.learnFrom(secret);
   }
   const before = redactor.known?.learned;
-  const redacted = redactParts(event, redactor, context);
-  // One part of an event can show openly what a later one says is a secret, as the title of a
-  // command, or its first lines when a last one writes the file.
-  return redactor.known?.learned === before ? redacted : redactParts(event, redactor, context);
+  return inFolderOf(inputOf(event, context), redactor.known?.folder, () => {
+    const redacted = redactParts(event, redactor, context);
+    // One part of an event can show openly what a later one says is a secret, as the title of a
+    // command, or its first lines when a last one writes the file.
+    return redactor.known?.learned === before ? redacted : redactParts(event, redactor, context);
+  });
+}
+
+function inputOf(event: CanonicalEvent, { inputForCall }: RedactionContext): ToolInput | undefined {
+  if (event.kind === 'tool.called') return event.input;
+  return 'callId' in event && event.callId !== undefined ? inputForCall?.(event.callId) : undefined;
 }
 
 function redactParts(
@@ -243,10 +280,11 @@ function redactParts(
     redactor.learnFrom(text);
     return SUPPRESSED;
   };
+  const nameOf = (path: string): string => redactor.redactName(toldWhole(path));
   const named = (change: FileChange): FileChange => ({
     ...change,
-    path: redactor.redactName(change.path),
-    ...(change.movedFrom === undefined ? {} : { movedFrom: redactor.redactName(change.movedFrom) }),
+    path: nameOf(change.path),
+    ...(change.movedFrom === undefined ? {} : { movedFrom: nameOf(change.movedFrom) }),
   });
   // A file moved out of a sensitive path carries that file's contents in its hunks.
   const changes = (list: FileChange[]): FileChange[] =>
@@ -355,7 +393,9 @@ function redactParts(
               title,
               input: {
                 ...input,
-                ...(input.pathArgs ? { pathArgs: input.pathArgs.map(r) } : {}),
+                ...(input.pathArgs
+                  ? { pathArgs: input.pathArgs.map((path) => r(toldWhole(path))) }
+                  : {}),
                 argsExcerpt:
                   input.argsExcerpt !== undefined && hidesArguments(input)
                     ? withheldText(input.argsExcerpt)
@@ -383,7 +423,7 @@ function redactParts(
               input: {
                 ...input,
                 query: r(input.query),
-                ...(input.path !== undefined ? { path: r(input.path) } : {}),
+                ...(input.path !== undefined ? { path: r(toldWhole(input.path)) } : {}),
               },
             },
             findings,
@@ -396,7 +436,7 @@ function redactParts(
         case 'fileRead':
         case 'fileEdit':
         case 'fileWrite': {
-          const path = redactor.redactName(input.path);
+          const path = nameOf(input.path);
           return { event: { ...event, title, input: { ...input, path } }, findings };
         }
         default:
@@ -450,7 +490,7 @@ function redactParts(
               ...event,
               result: {
                 ...result,
-                path: redactor.redactName(result.path),
+                path: nameOf(result.path),
                 suppressed: result.suppressed || isSensitivePath(result.path),
               },
             },
@@ -463,7 +503,11 @@ function redactParts(
           };
         case 'generic': {
           const input = context.inputForCall?.(event.callId);
-          if (context.isWithheld?.(event.callId) || touchesSensitiveFile(input)) {
+          if (
+            context.isWithheld?.(event.callId) ||
+            touchesSensitiveFile(input) ||
+            searchesSensitiveTree(input, event.toolName, result.excerpt ?? '')
+          ) {
             return {
               event: {
                 ...event,
@@ -492,7 +536,9 @@ function redactParts(
         context.isWithheld?.(event.callId) ||
         refusesSensitiveFile(event.errorExcerpt) ||
         (command === undefined
-          ? touchesSensitiveFile(input) || (!input && event.source.channel === 'hook')
+          ? touchesSensitiveFile(input) ||
+            searchesSensitiveTree(input, event.toolName, event.errorExcerpt) ||
+            (!input && event.source.channel === 'hook')
           : isCredentialDumpCommand(command) || lostItsReader(command));
       const errorExcerpt = printed(command, dump, event.errorExcerpt, (errorExcerpt) => ({
         ...event,

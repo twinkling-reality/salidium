@@ -1,0 +1,318 @@
+import type { CanonicalEvent, ToolInput } from '@salidium/protocol';
+import { describe, expect, it } from 'vitest';
+import { KnownValues } from './knownValues.ts';
+import { redactEvent } from './redactEvent.ts';
+import { createRedactor } from './redactText.ts';
+
+/*
+ * `config` is the name of any file, and in `~/.aws` that of one with keys in it. No value here is
+ * one that a rule knows alone, so it is only hidden where the file is known.
+ */
+const VALUE = 'mango-Wq8821k';
+const HOME = '/Users/ada';
+
+const base = {
+  id: 'claude-code:a#1',
+  sessionId: 'claude-code:a',
+  provider: 'claude-code',
+  ts: '2026-10-02T12:00:00.000Z',
+  source: { provider: 'claude-code', channel: 'transcript' },
+  callId: 'c1',
+};
+
+const event = (extra: object) => ({ ...base, ...extra }) as unknown as CanonicalEvent;
+
+/** What is stored of a call and its result, in a session that began in `folder`. */
+function stored(
+  input: ToolInput,
+  result: object,
+  { folder = `${HOME}/shop`, toolName = 'Bash', kind = 'tool.completed' } = {},
+): string {
+  const redactor = createRedactor(0, new KnownValues());
+  redactEvent(event({ kind: 'session.started', cwd: folder }), redactor);
+  const call = redactEvent(
+    event({ kind: 'tool.called', toolName, title: 'A step', input }),
+    redactor,
+  );
+  const end = redactEvent(event({ kind, toolName, isError: false, ...result }), redactor, {
+    commandForCall: () => (input.kind === 'command' ? input.command : undefined),
+    inputForCall: () => input,
+  });
+  return JSON.stringify([call.event, end.event]);
+}
+
+const printed = (outputExcerpt: string) => ({
+  result: {
+    kind: 'command',
+    exit: { observation: 'explicit', code: 0 },
+    outputExcerpt,
+    outputChars: outputExcerpt.length,
+    truncated: false,
+  },
+});
+
+const ran = (command: string, cwd?: string, output = `route = ${VALUE}`, folder?: string) =>
+  stored({ kind: 'command', command, ...(cwd ? { cwd } : {}) }, printed(output), { folder });
+
+describe('a file that only its folder makes sensitive', () => {
+  describe('is not shown by a command that runs in the folder', () => {
+    it.each([
+      [`${HOME}/.aws`, 'cat config'],
+      ['~/.aws', 'cat config'],
+      ['$HOME/.aws', 'cat config'],
+      ['/home/ada/.aws', 'cat ./config'],
+      ['/root/.aws', 'head -n 20 config'],
+      ['C:\\Users\\ada\\.aws', 'cat config'],
+      [`${HOME}/.aws/sso`, 'cat ../config'],
+      [HOME, 'cat .aws/config'],
+      [HOME, 'cd .aws && cat config'],
+      [`${HOME}/.aws`, 'cat *'],
+      [`${HOME}/.aws`, 'tail -n +1 *'],
+      [`${HOME}/.aws`, 'for f in *; do cat "$f"; done'],
+      [`${HOME}/.aws`, 'cat "$PWD/config"'],
+      [`${HOME}/.aws`, 'cat $(pwd)/config'],
+      [`${HOME}/.aws`, 'grep -r . .'],
+      [`${HOME}/.aws`, 'grep -r route'],
+      [`${HOME}/.aws`, 'rg route'],
+      [`${HOME}/.aws`, 'rg -n route < /dev/null config'],
+      [`${HOME}/.aws`, 'while read l; do echo "$l"; done < config'],
+      [`${HOME}/.aws`, 'ls | xargs cat'],
+      [`${HOME}/.aws`, 'find . -type f -exec cat {} +'],
+      [`${HOME}/.aws`, 'bash -c "cat config"'],
+      [`${HOME}/.aws`, 'x=$(cat config); echo "$x"'],
+      [`${HOME}/.aws`, 'git diff'],
+      [`${HOME}/.aws`, 'git show HEAD:config'],
+      [`${HOME}/.aws`, 'git log -p -3'],
+      [`${HOME}/.aws`, 'npm test; sudo cat config'],
+      [`${HOME}/.aws`, 'echo "it is"\ncat config'],
+      [`${HOME}/.ssh`, 'cat deploy_key_2'],
+      [`${HOME}/.kube`, 'cat config'],
+      [`${HOME}/.kube`, 'cat *'],
+      [`${HOME}/.kube`, 'grep -rn . .'],
+      [HOME, 'cd .kube && grep -r route'],
+      [`${HOME}/.docker`, 'cat config.json'],
+      [`${HOME}/.docker`, 'grep -r . .'],
+      [`${HOME}/.config`, 'cat gcloud/route'],
+      [`${HOME}/.config/gcloud`, 'cat route'],
+      [`${HOME}/shop/.git`, 'cat config'],
+      ['/proc/self', 'cat environ'],
+    ])('in %s: %s', (cwd, command) => {
+      expect(ran(command, cwd)).not.toContain(VALUE);
+    });
+
+    it.each([
+      'cd ~/.aws && bash -c "cat config"',
+      'cd ~/.aws && find . -type f -exec cat {} +',
+      'cd ~/.aws && grep -r route',
+      'cd ~/.kube && grep -r . .',
+      'cd ~/.aws && git diff',
+      'git -C ~/.aws diff',
+      'git -C ~/.aws show HEAD:config',
+      "cd 'C:\\Users\\ada\\.aws' && cat config",
+      'grep -r . ~/.kube',
+    ])('and by one that goes there itself: %s', (command) => {
+      expect(ran(command)).not.toContain(VALUE);
+    });
+
+    it('where only the session says which folder it is', () => {
+      expect(ran('cat config', undefined, `route = ${VALUE}`, `${HOME}/.aws`)).not.toContain(VALUE);
+    });
+
+    it('where the command names its folder from that of the session', () => {
+      expect(ran('cat config', '.aws', `route = ${VALUE}`, HOME)).not.toContain(VALUE);
+    });
+  });
+
+  describe('is not shown by a command that writes it there', () => {
+    const line = `route = ${VALUE}`;
+    it.each([
+      `echo "${line}" > config`,
+      `echo "${line}" >> "$PWD/config"`,
+      `printf '%s\\n' "${line}" | tee -a config`,
+      `cat > config <<'E'\n${line}\nE`,
+      `cat > draft <<'E'\n${line}\nE\nmv draft config`,
+      `sed -i '' 's/route = .*/${line}/' config`,
+      `V=${VALUE}; echo "route = $V" > config`,
+      `bash -c 'echo "${line}" > config'`,
+      `python3 - <<'E'\nopen("config", "w").write("${line}")\nE`,
+      `node -e 'fs.writeFileSync("config", "${line}")'`,
+      `cat <<'E' > config\n${line}\nE\nls -la`,
+      `apply_patch <<'E'\n*** Begin Patch\n*** Update File: config\n@@\n-route = none\n+${line}\n*** End Patch\nE`,
+    ])('%s', (command) => {
+      expect(ran(command, `${HOME}/.aws`, `it is ${VALUE}`)).not.toContain(VALUE);
+      expect(ran(`cd ~/.aws && ${command}`, undefined, `it is ${VALUE}`)).not.toContain(VALUE);
+    });
+
+    it('and what a shell in brackets writes elsewhere stays', () => {
+      const command = `(cd ~/.aws && ls); echo "${line}" > config`;
+      expect(ran(command, undefined, 'done')).toContain(line);
+    });
+  });
+
+  describe('is not shown by a tool of the agent that names it from there', () => {
+    const folder = `${HOME}/.aws`;
+    const changes = (path: string) => ({
+      result: {
+        kind: 'fileChanges',
+        changes: [
+          {
+            path,
+            changeType: 'modified',
+            hunks: [
+              {
+                oldStart: 1,
+                oldLines: 1,
+                newStart: 1,
+                newLines: 1,
+                lines: ['-route = none', `+route = ${VALUE}`],
+              },
+            ],
+          },
+        ],
+      },
+    });
+    const generic = (excerpt: string) => ({ result: { kind: 'generic', excerpt } });
+
+    it('in the lines that it changed, and the change says which file it is', () => {
+      const text = stored({ kind: 'fileEdit', path: 'config' }, changes('config'), { folder });
+      expect(text).not.toContain(VALUE);
+      expect(text).toContain(`"path":"${folder}/config"`);
+    });
+
+    it('in a read', () => {
+      const text = stored(
+        { kind: 'fileRead', path: 'config' },
+        { result: { kind: 'fileRead', path: 'config', suppressed: false } },
+        { folder },
+      );
+      expect(text).toContain('"suppressed":true');
+    });
+
+    it('in the message of a failed edit', () => {
+      const text = stored(
+        { kind: 'fileEdit', path: 'config' },
+        { errorExcerpt: `String not found: route = ${VALUE}` },
+        { folder, toolName: 'Edit', kind: 'tool.failed' },
+      );
+      expect(text).not.toContain(VALUE);
+    });
+
+    it.each([
+      [folder, undefined],
+      [folder, '.'],
+      [folder, 'config'],
+      [HOME, '.aws'],
+      [`${HOME}/shop`, folder],
+    ])('in the lines of a search in %s, given %s', (folder, path) => {
+      const input = { kind: 'search', query: 'route', ...(path ? { path } : {}) } as ToolInput;
+      const found = generic(`config:3:route = ${VALUE}`);
+      expect(stored(input, found, { folder, toolName: 'Grep' })).not.toContain(VALUE);
+    });
+
+    it('in what a tool of another server read or ran', () => {
+      const read = {
+        kind: 'mcp',
+        server: 'files',
+        tool: 'read_text_file',
+        pathArgs: ['config'],
+        argsExcerpt: '{"path":"config"}',
+      } as ToolInput;
+      const run = {
+        kind: 'mcp',
+        server: 'shell',
+        tool: 'run',
+        argsExcerpt: '{"command":"cat config"}',
+      } as ToolInput;
+      const elsewhere = {
+        kind: 'mcp',
+        server: 'shell',
+        tool: 'run',
+        argsExcerpt: `{"command":"cat config","cwd":"${folder}"}`,
+      } as ToolInput;
+      const found = generic(`route = ${VALUE}`);
+      expect(stored(read, found, { folder, toolName: 'mcp__files__read' })).not.toContain(VALUE);
+      expect(stored(run, found, { folder, toolName: 'mcp__shell__run' })).not.toContain(VALUE);
+      expect(stored(elsewhere, found, { toolName: 'mcp__shell__run' })).not.toContain(VALUE);
+    });
+  });
+});
+
+describe('a folder alone withholds nothing', () => {
+  const said = `ready, ${VALUE}`;
+  it.each([
+    'ls',
+    'ls -la',
+    'pwd && ls',
+    'git status',
+    'git log --oneline -5',
+    'git diff --stat',
+    'git show --stat HEAD',
+    'aws s3 ls',
+    'aws s3 ls | head -n 20',
+    'aws s3 ls | grep mango',
+    'aws s3 ls | sort -k 2 | cut -d : -f 1',
+    'npm test',
+    'npm test 2>&1 | tail -n 20',
+    'find . -name "*.bak"',
+    'wc -l config',
+    'cat ~/notes.txt',
+    'cat ../notes.txt',
+    'cat /tmp/x',
+    'cd ~/shop && cat config',
+    'cd ../shop && cat config',
+    'cd ~/shop\necho "it is"\ncat config',
+    "ssh web 'cat config'",
+    'which aws; echo done',
+  ])('of %s in ~/.aws', (command) => {
+    expect(ran(command, `${HOME}/.aws`, said)).toContain(said);
+  });
+
+  it.each([
+    [`${HOME}/shop/config`, 'cat config'],
+    [`${HOME}/shop/config`, 'grep -r . .'],
+    [`${HOME}/shop/secrets`, 'cat routes.ts'],
+    [`${HOME}/shop/secrets`, 'cat *'],
+    [`${HOME}/shop/aws`, 'cat config'],
+    [`${HOME}/shop/aws`, 'rg route'],
+    [`${HOME}/shop/docker`, 'cat config.json'],
+    [`${HOME}/shop/.docker`, 'cat Dockerfile'],
+    [`${HOME}/shop/.docker`, 'grep -r . .'],
+    [`${HOME}/shop/.claude`, 'cat CLAUDE.md'],
+    [`${HOME}/shop/.claude`, 'grep -rn route .'],
+    [`${HOME}/shop/.github`, 'cat config'],
+    [`${HOME}/.config/nvim`, 'cat init.lua'],
+    [`${HOME}/.kube`, 'cat notes.md'],
+    [`${HOME}/shop`, 'git diff'],
+    [`${HOME}/shop`, 'grep -rn route .'],
+  ])('of a folder of a project: in %s, %s', (cwd, command) => {
+    expect(ran(command, cwd, said)).toContain(said);
+  });
+
+  it('of a command whose folder nobody recorded', () => {
+    expect(ran('cat config', undefined, said, '')).toContain(said);
+  });
+
+  it.each([
+    ['Glob', `config\ncredentials\n${VALUE}.bak`],
+    ['Grep', `Found 2 files\nconfig\n${VALUE}.bak`],
+  ])('of %s, which only says which files there are', (toolName, excerpt) => {
+    const input = { kind: 'search', query: '*' } as ToolInput;
+    const result = { result: { kind: 'generic', excerpt } };
+    expect(stored(input, result, { folder: `${HOME}/.aws`, toolName })).toContain(VALUE);
+  });
+
+  it('and a change of an ordinary file keeps its name as it was given', () => {
+    const input = { kind: 'fileEdit', path: 'src/config.ts' } as ToolInput;
+    const text = stored(
+      input,
+      {
+        result: {
+          kind: 'fileChanges',
+          changes: [{ path: 'src/config.ts', changeType: 'modified' }],
+        },
+      },
+      { folder: `${HOME}/.claude/worktrees/shop` },
+    );
+    expect(text).toContain('"path":"src/config.ts"');
+  });
+});

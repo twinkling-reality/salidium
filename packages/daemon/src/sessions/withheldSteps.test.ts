@@ -17,8 +17,8 @@ type Step =
 const run = (
   id: string,
   command: string,
-  more: { background?: true; tool?: string } = {},
-): Call => [id, more.tool ?? 'Bash', { kind: 'command', command, background: more.background }];
+  { tool = 'Bash', ...more }: { background?: true; tool?: string; cwd?: string } = {},
+): Call => [id, tool, { kind: 'command', command, ...more }];
 const other = (id: string, tool: string): Call => [id, tool, { kind: 'other', summary: tool }];
 const whole = (call: Call): Step[] => [{ call }, { ends: call }];
 const started = (call: Call): Step[] => [{ call }, { ends: call, unknown: true }];
@@ -36,7 +36,8 @@ const FETCHES = [
 const FETCHED = ['bash-output', 'task-output', 'tail', 'grep', 'failed-output'];
 
 const cell = (id: string) => other(id, 'exec');
-const item = (id: string, command: string) => run(`exec-${id}`, command, { tool: 'exec_command' });
+const item = (id: string, command: string, more = {}) =>
+  run(`exec-${id}`, command, { tool: 'exec_command', ...more });
 const asked = (id: string, ...pathArgs: string[]): Call => [
   `exec-${id}`,
   'mcp__files__read_file',
@@ -187,6 +188,33 @@ SESSIONS.push(
       ...FETCHES,
     ],
     [],
+  ],
+);
+
+/** Each says `config`, which holds a secret in one folder and none in the other. */
+const [AWS, SHOP] = [{ cwd: '/Users/ada/.aws' }, { cwd: '/Users/ada/shop' }];
+SESSIONS.push(
+  [
+    'a command in the background whose folder makes its file sensitive',
+    [...started(run('secret', 'tail -f config', { background: true, ...AWS })), ...FETCHES],
+    ['secret', ...FETCHED],
+  ],
+  [
+    'one of the same words in a folder of a project',
+    [...started(run('open', 'tail -f config', { background: true, ...SHOP })), ...FETCHES],
+    [],
+  ],
+  [
+    'a command in a code cell whose folder makes its file sensitive',
+    [
+      { call: cell('before') },
+      ...whole(item('open', 'cat config', SHOP)),
+      { ends: cell('before') },
+      { call: cell('around') },
+      ...whole(item('secret', 'cat config', AWS)),
+      { ends: cell('around') },
+    ],
+    ['exec-secret', 'around'],
   ],
 );
 

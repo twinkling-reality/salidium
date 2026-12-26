@@ -10,11 +10,20 @@ import { factsOfCommand, isInAName, mostThatKeeps, sameFacts } from './facts.ts'
 import { kindsOfNames } from './kindsOfNames.ts';
 import { namesCredential } from './redactText.ts';
 import {
+  CHANGES_FOLDER,
+  folderNow,
+  goAfter,
+  goInto,
+  goTo,
+  inFolder,
   invocation,
   isCredentialDumpCommand,
+  isSensitiveByItself,
+  isSensitiveFileWord,
   isSensitivePath,
   isSensitivePathInText,
   isSensitiveShellWord,
+  type Place,
   SHELL_KEYWORDS,
   SUPPRESSED,
   WORDS_OF_RULES,
@@ -104,6 +113,8 @@ interface Stage {
   line: number;
   /** The pipelines that a loop, a group or a condition around it is a part of. */
   within: readonly number[];
+  /** The shells in brackets around it, each by a number of its own. A `cd` in one ends with it. */
+  shells: readonly number[];
 }
 
 /** Nothing is written into a file without one of these. */
@@ -312,8 +323,9 @@ function read(command: string): Reading {
 
   let lines = 0;
   /** The loops, groups and conditions that are open here, with the pipeline each is a part of. */
-  const open: Array<{ line: number; bracket: boolean }> = [];
+  const open: Array<{ line: number; shell?: number }> = [];
   let within: readonly number[] = [];
+  let shells: readonly number[] = [];
   const newStage = (line: number): Stage => ({
     words: [],
     given: [],
@@ -322,6 +334,7 @@ function read(command: string): Reading {
     reads: [],
     line,
     within,
+    shells,
   });
   let stage = newStage(0);
   /** Whether the next word is the name of a command. */
@@ -347,17 +360,21 @@ function read(command: string): Reading {
     lines += 1;
     endStage(lines);
   };
+  const isIn = () => {
+    within = open.map(({ line }) => line);
+    shells = open.flatMap(({ shell }) => shell ?? []);
+  };
   const enter = (bracket: boolean) => {
     if (defines !== undefined) functions.set(defines, stage.line);
     defines = undefined;
-    open.push({ line: stage.line, bracket });
-    if (open.length <= MAX_GROUPS) within = open.map(({ line }) => line);
     lines += 1;
+    open.push({ line: stage.line, ...(bracket ? { shell: lines } : {}) });
+    if (open.length <= MAX_GROUPS) isIn();
   };
   /** Goes on in the pipeline that the last loop, group or condition is a part of. */
   const leave = (): number => {
     const { line } = open.pop() ?? stage;
-    if (open.length < MAX_GROUPS) within = open.map((one) => one.line);
+    if (open.length < MAX_GROUPS) isIn();
     return line;
   };
 
@@ -414,7 +431,7 @@ function read(command: string): Reading {
       i++;
     } else if (char === ')') {
       // In a `case` it ends a pattern, and nothing that was opened.
-      if (open.at(-1)?.bracket) endStage(leave());
+      if (open.at(-1)?.shell !== undefined) endStage(leave());
       else endLine();
       i++;
     } else if ((char === '>' || char === '<') && next !== '(') {
@@ -1410,8 +1427,8 @@ const commandNamesTarget = ({ text, call }: ScriptText): boolean =>
 
 /** As in `open F, ">>.env"`. */
 const PERL_MODE = /^\+?>{1,2} ?/;
-const isSensitiveInScript = (name: string): boolean =>
-  isSensitivePath(name.replaceAll(ESCAPED, '').replace(PERL_MODE, ''));
+const fileInScript = (name: string): string => name.replaceAll(ESCAPED, '').replace(PERL_MODE, '');
+const isSensitiveInScript = (name: string): boolean => isSensitiveByItself(fileInScript(name));
 
 const ENCODING = /^(?:utf-?(?:8|16)|ascii|latin-?1|ignore|strict)$/i;
 
@@ -1473,6 +1490,19 @@ function given(
     isSensitive,
     prints: into.prints || PRINTS_INTO_FILE.test(script),
   });
+  // `open("config", "w")` names a file of the folder that the script runs in. Only what is given as
+  // one is asked, since any other text can be the value that goes there.
+  const ofFolder = new Set(
+    texts.flatMap((one) =>
+      isGivenAsFile(one) && !isSensitive(one.text) && isSensitivePath(fileInScript(one.text))
+        ? one.text
+        : [],
+    ),
+  );
+  if (ofFolder.size > 0) {
+    const isDraft = (name: string) => ofFolder.has(name) || !!into.isDraft?.(name);
+    return given(script, from, executable, depth, { ...into, isDraft });
+  }
   const whole = texts.map((one) =>
     one.text.endsWith(ESCAPED) ? { ...one, text: one.text.slice(0, -1), to: one.to - 1 } : one,
   );
@@ -1512,6 +1542,8 @@ interface Found {
   writes: boolean;
   /** The here-documents that are the text of another file. */
   texts: Array<{ from: number; to: number }>;
+  /** Where its commands run. */
+  folders?: string[];
 }
 
 const NOTHING: Readonly<Found> = { edits: [], uses: [], writes: false, texts: [] };
@@ -1589,9 +1621,11 @@ function edits(command: string, depth = 0, quotes = `'"`, prints = false): Found
   const reading = read(command);
   // What was written by which call, and when, matters only where one gets to a sensitive file. So
   // first one call is read for all of its kind, and many calls of a function take no longer.
-  return (
-    editsOf(command, reading, true, depth, quotes, prints) ??
-    (editsOf(command, reading, false, depth, quotes, prints) as Found)
+  return inFolder(
+    undefined,
+    () =>
+      editsOf(command, reading, true, depth, quotes, prints) ??
+      (editsOf(command, reading, false, depth, quotes, prints) as Found),
   );
 }
 
@@ -1627,11 +1661,27 @@ function editsOf(
     } else for (const word of words) names.learn(word, around);
   };
   const namesAt = (k: number, word: string): string[] => names.ofEach(textAt(k, word), callsAt(k));
+  /** Where the shell is at each stage, and by now in each shell in brackets. */
+  const folders: string[] = [];
+  const places = new Map<number, Place>();
+  const start = folderNow();
+  const follow = ({ shells }: Stage, k: number) => {
+    const own = shells.findLast((shell) => places.has(shell)) ?? 0;
+    const place = places.get(own) ?? { folder: start };
+    folders[k] = place.folder;
+    const { executable = '', args = [] } = calls[k] ?? {};
+    if (!CHANGES_FOLDER.test(executable)) return;
+    const to = args.map(({ text }) => namesAt(k, text)[0] ?? text);
+    places.set(shells.at(-1) ?? 0, goTo(place, executable, to));
+  };
   const known = new Map<string, boolean>();
-  const isSensitiveName = (name: string): boolean => {
+  const isSensitiveName = (k: number, name: string): boolean => {
+    const folder = folders[k] ?? start;
+    const key = folder ? `${folder}\n${name}` : name;
     const sensitive =
-      known.get(name) ?? (isSensitiveShellWord(name) || isSensitiveShellWord(withUnknown(name)));
-    known.set(name, sensitive);
+      known.get(key) ??
+      inFolder(folder, () => isSensitiveFileWord(name) || isSensitiveFileWord(withUnknown(name)));
+    known.set(key, sensitive);
     return sensitive;
   };
   const moves = new Map<string, Move[]>();
@@ -1688,7 +1738,7 @@ function editsOf(
     for (const call of callsAt(k)) {
       const namesOf = (word: string) => names.of(textAt(k, word), call);
       const into = to.flatMap(namesOf);
-      const sensitive = into.some(isSensitiveName);
+      const sensitive = into.some((name) => isSensitiveName(k, name));
       const { leftOut } = names;
       const sources = given.flatMap(namesOf);
       isAnyDraft ||= sensitive && names.leftOut > leftOut;
@@ -1707,6 +1757,7 @@ function editsOf(
   };
   for (const [k, stage] of stages.entries()) {
     learn(stage, k);
+    follow(stage, k);
     const { executable = '', args = [] } = calls[k] ?? {};
     const isInBox = /^(?:docker|podman|kubectl)$/.test(executable) && args[0]?.text === 'cp';
     const files = args.slice(isInBox ? 1 : 0).filter((arg) => !isOption(arg));
@@ -1730,7 +1781,7 @@ function editsOf(
       .of(text, call)
       .some(
         (name) =>
-          (isOpen && /[$`*?]/.test(name)) || isSensitiveName(name) || isDraft(k, name, call),
+          (isOpen && /[$`*?]/.test(name)) || isSensitiveName(k, name) || isDraft(k, name, call),
       );
   const targetAt = (k: number) => (word: string) => {
     const text = textAt(k, word);
@@ -1806,6 +1857,8 @@ function editsOf(
   for (const [k, stage] of stages.entries()) {
     const call = calls[k];
     learn(stage, k);
+    // What a text in it does, it does from here as well.
+    goInto(folders[k] ?? start);
     const isTarget = targetAt(k);
     const handsOn = (one: Stage, n: number) =>
       n < k && one.line === stage.line && !/^-\w*v/.test(calls[n]?.args[0]?.text ?? '');
@@ -1869,10 +1922,13 @@ function editsOf(
       writes ||= inner.writes;
     }
   }
+  goInto(start);
   const isWriting = direct.size + scripts.length > 0;
   if (leavesOut() && (isWriting || writes || isAnyMoved || out.length > 0)) return undefined;
   if (isWriting) {
-    const partsOf = (k: number, one: Word | Given): Edit[] | undefined => {
+    const partsOf = (k: number, one: Word | Given): Edit[] | undefined =>
+      inFolder(folders[k], () => partsFrom(k, one));
+    const partsFrom = (k: number, one: Word | Given): Edit[] | undefined => {
       const word = 'inner' in one ? one : one.word;
       const who = 'inner' in one ? readerOfWord(k, one) : readerOf(k, word?.text ?? '');
       if (word && who.reader === 'nothing' && word.runs.length === 0) return undefined;
@@ -1905,8 +1961,9 @@ function editsOf(
       spend(texts.length);
       if (texts.some(({ from, to }) => from <= index && index < to)) continue;
       out.push(...moved(surely(edits(line, depth + 1, quotes).edits, 'commands'), index));
+      goAfter(line);
     }
-  return { edits: out, uses, writes: writes || isWriting, texts };
+  return { edits: out, uses, writes: writes || isWriting, texts, folders };
 }
 
 function apply(command: string, list: Edit[]): string {
@@ -1939,10 +1996,16 @@ export function patchesSensitiveFile(text: string): boolean {
 
 /**
  * The lines that a patch sets in a sensitive file. A patch in one of `texts` is only the text of
- * another file.
+ * another file. It names its files from one of `folders`, and it does not say from which.
  */
-function patchedLines(command: string, texts: Array<{ from: number; to: number }>): Edit[] {
+function patchedLines(
+  command: string,
+  texts: Array<{ from: number; to: number }>,
+  folders: ReadonlySet<string>,
+): Edit[] {
   if (!/\*\*\* |^\+\+\+ /m.test(command)) return [];
+  const isSensitive = (name: string): boolean =>
+    isSensitivePath(name) || [...folders].some((one) => inFolder(one, () => isSensitivePath(name)));
   const out: Edit[] = [];
   let kind: 'patch' | 'diff' | undefined;
   let sensitive = false;
@@ -1969,12 +2032,12 @@ function patchedLines(command: string, texts: Array<{ from: number; to: number }
     const patched = patchedFiles(line);
     const diff = DIFF_FILE.exec(line);
     if (patched.length > 0) {
-      sensitive = patched.some(isSensitivePath) || (sensitive && line.includes('Move to: '));
+      sensitive = patched.some(isSensitive) || (sensitive && line.includes('Move to: '));
       kind = 'patch';
       endScript();
       if (!sensitive) script.name = patched.at(-1) ?? '';
     } else if (diff && kind !== 'patch') {
-      sensitive = isSensitivePath(diff[1] ?? '') || (sensitive && line.startsWith('+'));
+      sensitive = isSensitive(diff[1] ?? '') || (sensitive && line.startsWith('+'));
       kind = 'diff';
       endScript();
       if (!sensitive) script.name = diff[1] ?? '';
@@ -2022,7 +2085,8 @@ export function sensitiveEdits(command: string): Edit[] {
   const isPatch = command.trimStart().startsWith('*** Begin Patch');
   const found = isPatch ? NOTHING : edits(command);
   const texts = [...found.texts].sort((a, b) => a.from - b.from);
-  const all = [...found.edits, ...patchedLines(command, texts)];
+  const folders = new Set(found.folders);
+  const all = [...found.edits, ...patchedLines(command, texts, folders)];
   if (all.length === 0) return [];
   const facts = factsOfCommand(command);
   const isHidden = ({ from, to, fixed }: Edit) =>

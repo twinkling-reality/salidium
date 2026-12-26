@@ -1,7 +1,7 @@
 import type { ToolInput } from '@salidium/protocol';
 import { spend, withinSteps } from '../shell/readingSteps.ts';
 import { scriptTexts } from './scriptTexts.ts';
-import { isCredentialDumpCommand } from './sensitivePaths.ts';
+import { folderGiven, inFolder, isCredentialDumpCommand } from './sensitivePaths.ts';
 import { touchesSensitiveText } from './sensitiveWrites.ts';
 
 /** The arguments under which the tools of other servers are given a command or a script. */
@@ -12,6 +12,8 @@ const GIVES_ITS_WORDS = /^(?:args|argv)$/i;
 /** The same in arguments that were cut, as far as the text of the last one goes. */
 const COMMAND_IN_CUT =
   /"(cmd|commands?|command_?line|args|argv|input|scripts?|code)"\s*:\s*(?:\[\s*)?((?:"(?:[^"\\]|\\.)*"\s*,\s*)*"(?:[^"\\]|\\.)*)/gi;
+/** The argument that says where the command runs. */
+const GIVES_A_FOLDER = /^(?:cwd|work(?:ing)?_?dir(?:ectory)?|directory|folder)$/i;
 /** What starts a program from a script, in any language. */
 const STARTS_A_PROGRAM =
   /exec|spawn|popen|subprocess|child_process|shell|system|terminal|passthru|getoutput|%x|process\.start|invoke-expression|start-process|send_?(?:keys|line|text)|\b(?:sh|bash|zsh|zx|qx|iex|run|run_?(?:cmd|command|process)\w*|call|check_\w+|commands?|cmd|processbuilder|fork)\b|\$\s*`/i;
@@ -74,6 +76,11 @@ function commandsIn(args: unknown, key = '', found: string[] = []): string[] {
   return found;
 }
 
+function folderIn(args: unknown): string | undefined {
+  const [, folder] = Object.entries(Object(args)).find(([key]) => GIVES_A_FOLDER.test(key)) ?? [];
+  return typeof folder === 'string' ? folderGiven(folder) : undefined;
+}
+
 /**
  * Whether a tool of another server is given a command or a script that prints or writes a sensitive
  * file. What it answers does not say which part of it comes from there.
@@ -81,7 +88,9 @@ function commandsIn(args: unknown, key = '', found: string[] = []): string[] {
 export function givesSensitiveCommand(args: unknown): boolean {
   try {
     const length = JSON.stringify(args)?.length ?? 0;
-    return touchesSensitiveText(withinSteps(length, () => commandsIn(args)));
+    return inFolder(folderIn(args), () =>
+      touchesSensitiveText(withinSteps(length, () => commandsIn(args))),
+    );
   } catch {
     // Too long or nested too deep to be read.
     return true;

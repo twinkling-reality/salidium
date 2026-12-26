@@ -99,6 +99,8 @@ export {
   withoutComments,
 } from './redaction/scriptTexts.ts';
 export {
+  inFolder,
+  inFolderOf,
   isCredentialDumpCommand,
   isRefusedRead,
   isSensitiveMcpFileRead,
@@ -106,6 +108,7 @@ export {
   isSensitiveUri,
   refusedReads,
   SUPPRESSED,
+  tellsOfFiles,
   UNTOLD,
 } from './redaction/sensitivePaths.ts';
 export {
