@@ -143,7 +143,7 @@ export const FileChangeSchema = z.object({
   linesUnknown: z.literal(true).optional(),
   /** False when the provider reports the patch was not applied (declined/failed). */
   applied: z.boolean(),
-  /** The user edited the file between the agent's read and its write (Claude Code `userModified`). */
+  /** The user changed this edit in the dialog before allowing it (Claude Code `userModified`). */
   userModifiedBefore: z.boolean().optional(),
 });
 export type FileChange = z.infer<typeof FileChangeSchema>;

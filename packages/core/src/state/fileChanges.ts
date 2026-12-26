@@ -300,7 +300,7 @@ export function applyFileChange(
   if (change.userModifiedBefore)
     log.add(
       'review',
-      `You had edited ${basename(change.path)} before the agent changed it`,
+      `You changed this edit before you allowed it: ${basename(change.path)}`,
       'observed',
       { path: change.path, rule: 'user-modified' },
     );
