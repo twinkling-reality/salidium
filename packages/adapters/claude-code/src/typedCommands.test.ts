@@ -271,7 +271,8 @@ describe('a command that the person ran', () => {
         redactEvent(event, redactor, { commandForCall: () => command }),
       ),
     );
-    expect(stored).toContain('! echo [contents suppressed');
+    // The name of the setting stays, only its value goes.
+    expect(stored).toContain('ROUTE=[contents suppressed');
     expect(stored).not.toContain('mango');
   });
 });
