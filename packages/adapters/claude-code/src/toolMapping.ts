@@ -342,7 +342,8 @@ function answersIn(input: Record<string, unknown>, s: Record<string, unknown> | 
     // What the agent offered is no secret. Typed words can be the very password that it asked for.
     const isSecret =
       ASKS_FOR_SECRET.test(question) && !offered.some((option) => option?.label === answer);
-    const said = isSecret ? '[not kept: the question asks for a secret]' : answer;
+    // By the begin of this mark the daemon knows that the original line may not be shown either.
+    const said = isSecret ? '[contents suppressed: the question asks for a secret]' : answer;
     return [asked && asked === questions[0] ? said : `${question} ${said}`];
   });
   return answers.length ? `Your answer: ${answers.join('; ')}` : undefined;
