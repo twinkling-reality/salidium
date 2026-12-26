@@ -9,6 +9,8 @@ export interface RunnerSummary {
   addsUp?: true;
   /** It failed by words that a test may have printed, while its tests passed. */
   byWords?: true;
+  /** The words of its failure stand above all of its tests, so an earlier run printed them. */
+  isBefore?: true;
   /** Why it ended with an error before its first test, as it says itself. */
   stopped?: 'no-tests-ran' | 'port-in-use';
   /** Which summary rule matched, for provenance. */
@@ -676,10 +678,26 @@ export const RUNNER_METHOD: Record<string, string> = {
 
 /** A run whose numbers are good, and which says in another line that it failed. */
 function withTrouble(summary: RunnerSummary, text: string): RunnerSummary {
-  const trouble = summary.outcome === 'fail' ? undefined : troubleOf(summary.runner, text);
+  const { runner, outcome } = summary;
+  const trouble = outcome === 'fail' ? undefined : troubleOf(runner, text);
   if (!trouble) return summary;
-  return { ...summary, outcome: 'fail', ...(trouble === 'words' ? { byWords: true } : {}) };
+  // Cargo runs no test before it has compiled all of them.
+  const first = runner === 'cargo' ? text.search(/^test result: /m) : -1;
+  const isBefore =
+    first > 0 &&
+    /^error: could not compile /m.test(text.slice(0, first)) &&
+    !troubleOf(runner, text.slice(first));
+  return {
+    ...summary,
+    outcome: 'fail',
+    ...(trouble === 'words' ? { byWords: true } : {}),
+    ...(isBefore ? { isBefore } : {}),
+  };
 }
+
+/** What its numbers say, when another run failed above it. */
+export const withoutBefore = ({ isBefore, ...summary }: RunnerSummary): RunnerSummary =>
+  isBefore ? { ...summary, outcome: outcomeFromCounts(summary.counts) } : summary;
 
 /** What its numbers say, when its good end proves that a test printed the words of its failure. */
 export const withoutWords = ({ byWords, ...summary }: RunnerSummary): RunnerSummary =>

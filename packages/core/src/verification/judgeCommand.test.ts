@@ -2696,6 +2696,80 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ],
   ],
   [
+    'pytest says above its numbers that it did not come to its end',
+    ...[
+      '!!!!!!!!!!!!!!!!!! _pytest.outcomes.Exit: the database is gone !!!!!!!!!!!!!!!!!!',
+      '!!!!!!!!!!!!!!!!!!!!!!!!!!!!!! KeyboardInterrupt !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!',
+      'INTERNALERROR> KeyError: 1',
+    ].map(
+      (line): Row => [
+        'pytest -q 2>&1 | tail -3; git status --short',
+        0,
+        { output: lines('', line, '2 passed in 0.01s') },
+        'pytest -q: unknown (exit-hidden) 2/0',
+      ],
+    ),
+    // Of two runs it is the one below.
+    [
+      'pytest a 2>&1 | tail -3; pytest b 2>&1 | tail -3',
+      0,
+      { output: lines('2 passed in 0.01s', 'INTERNALERROR> KeyError: 1', '', '3 passed in 0.01s') },
+      'pytest a: pass (exit-hidden) 2/0',
+      'pytest b: unknown (exit-hidden) 3/0',
+    ],
+  ],
+  [
+    'cargo compiles all tests before it runs one, so an error above its result is of another run',
+    [
+      'cargo clippy -- -D warnings 2>&1 | tail -3; cargo test 2>&1 | tail -4',
+      0,
+      {
+        output: lines(
+          'error: could not compile `shop` (lib) due to 1 previous error',
+          'running 0 tests',
+          '',
+          'test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s',
+        ),
+      },
+      'cargo clippy -- -D warnings: fail (failure-printed)',
+      'cargo test: unknown (no-tests-ran) 0/0',
+    ],
+    // A program that crashed left no result, and the next one still ran.
+    [
+      'cargo test --no-fail-fast 2>&1 | tail -20',
+      0,
+      { output: lines('error: test failed, to rerun pass `--lib`', CARGO) },
+      'cargo test --no-fail-fast: fail 12/0',
+    ],
+    [
+      'cargo clippy; cargo test --no-fail-fast 2>&1 | tail -20',
+      0,
+      { output: lines('error: test failed, to rerun pass `--lib`', CARGO) },
+      'cargo clippy: unknown (exit-hidden)',
+      'cargo test --no-fail-fast: fail 12/0',
+    ],
+    [
+      'cargo clippy 2>&1 | tail -1; cargo test 2>&1 | tail -20',
+      0,
+      {
+        output: lines(
+          'error: could not compile `shop` (lib) due to 1 previous error',
+          CARGO,
+          'error: test failed, to rerun pass `--lib`',
+        ),
+      },
+      'cargo clippy: fail (failure-printed)',
+      'cargo test: fail 12/0',
+    ],
+    // Here it is an earlier round of the same check.
+    [
+      'for i in 1 2; do cargo test; done',
+      0,
+      { output: lines('error: could not compile `shop` (lib) due to 1 previous error', CARGO) },
+      'cargo test: fail 12/0',
+    ],
+  ],
+  [
     'no end was seen',
     ['npx vitest run', undefined, { running: true }, 'vitest run: unknown (still-running)'],
     ['npx vitest run', undefined, { background: true }, 'vitest run: unknown (background)'],

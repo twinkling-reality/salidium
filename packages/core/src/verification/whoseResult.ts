@@ -10,6 +10,7 @@ import {
   ranNothing,
   scriptFailed,
   summariesOf,
+  withoutBefore,
   withoutPackagePrefix,
   withoutWords,
 } from './parseRunnerOutput.ts';
@@ -42,8 +43,8 @@ import {
   showsEnd,
 } from './whoPrinted.ts';
 import {
-  cutsAway,
   brokeAbove,
+  cutsAway,
   linesLeft,
   mayHideLimit,
   missedCoverage,
@@ -243,6 +244,7 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
               not: isOfCompiler,
             }),
         ...(tellers.length === 0 && !isScripts ? { scripts: mayRunTests('') } : {}),
+        isCompiled: (index) => compilers.some(({ alike }) => alike.includes(index)),
         isLast,
         ...(piece ? { started: piece.runner } : {}),
         follows: beside.follows,
@@ -258,10 +260,8 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
         // Numbers that add up leave no test that failed unseen.
         const isProven = result.addsUp && !mayFailBeside(result.runner, check.check);
         if (isProven || isSureToShow(check, result.runner, part, others)) out.sure.add(index);
-        // In the order of the command, between the lines around it.
-        const line = from - 1 + (index + 1) / (checks.length + 1);
         if (first === last && trust === 'order')
-          out.said.set(index, { ...out.said.get(index), line });
+          out.said.set(index, { ...out.said.get(index), line: placeOf(plan, index, from) });
       }
     }
   }
@@ -278,6 +278,10 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
         for (const index of alike) out.worded.add(index);
   return out;
 }
+
+/** Where a check ran in a piece of the output that begins here: in the order of the command. */
+const placeOf = ({ checks }: Pick<CommandPlan, 'checks'>, index: number, from: number): number =>
+  from - 1 + (index + 1) / (checks.length + 1);
 
 /** The lines in which a check printed the result of this runner. */
 interface Piece {
@@ -456,7 +460,7 @@ function sayByCompiler(
   { body, checks }: CommandPlan,
   { checks: can, own, trust }: Conclusion,
   alike: readonly number[],
-  { error, done }: Compiler,
+  { rule, error, done }: Compiler,
   { lines, complete }: Ending,
 ): void {
   const at = lines.findIndex((line) => error.test(line));
@@ -472,10 +476,14 @@ function sayByCompiler(
     });
   const tests = alike.filter((index) => /^test$/.test(checks[index]?.method ?? ''));
   const past = lines.slice(0, at).filter((line) => done?.test(line)).length;
+  /** One that printed a result came past the compiler. */
+  const isPast = (index: number) => (out.results.get(index)?.rule ?? rule) !== rule;
   /** Those that may have run between the lines around it, and failed. */
-  const here = trust === 'order' ? behindLines(own.filter((line) => line < at).length) : ANYWHERE;
+  const before = own.filter((line) => line < at);
+  const here = trust === 'order' ? behindLines(before.length) : ANYWHERE;
   const possible = alike.filter(
-    (index) => can[index]?.fail && common(can[index]?.at ?? NOWHERE, here) !== NOWHERE,
+    (index) =>
+      can[index]?.fail && !isPast(index) && common(can[index]?.at ?? NOWHERE, here) !== NOWHERE,
   );
   const index = isTold
     ? alike[past]
@@ -484,8 +492,9 @@ function sayByCompiler(
       : possible.length === 1 && !hasProgram
         ? possible[0]
         : undefined;
-  // With the line of the error, because it shows that this check did run.
-  if (index !== undefined && can[index]?.fail) out.said.set(index, { end: 'bad', line: at });
+  // With the place of the error, because it shows that this check did run.
+  const line = placeOf({ checks }, index ?? 0, (before.at(-1) ?? -1) + 1);
+  if (index !== undefined && can[index]?.fail) out.said.set(index, { end: 'bad', line });
   else if (index === undefined)
     out.unowned.push({ checks: [...alike], ...(hasProgram ? {} : { scripts: [] }) });
 }
@@ -615,6 +624,8 @@ interface Around {
   mayRunTests?: (runner: string) => boolean;
   /** Nothing but these scripts, which are checks too, may have printed it instead. */
   scripts?: readonly number[];
+  /** Whether another check of the command runs the same compiler as this one. */
+  isCompiled: (check: number) => boolean;
   /** Results that other checks of the command may have printed. */
   not?: (one: RunnerSummary) => boolean;
   /** No step stands behind them, so what is printed below their results is their own. */
@@ -658,6 +669,7 @@ function readPiece(
   };
   const byRunner = summariesIn(text);
   let summaries = [...byRunner.values()].flat();
+  if (all.some((index) => around.isCompiled(index))) summaries = summaries.map(withoutBefore);
   /**
    * Whether one of these runners printed a result in a part of it. That of another one below them is a
    * later step of the script. A line that says that no test ran is a word of a run that broke.
