@@ -2119,6 +2119,33 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ],
   ],
   [
+    'B3: a printed failure beside a file of code is that of the check, also where a pass may be cut',
+    [
+      'python3 -m unittest 2>&1 | head -5; cat a.py',
+      0,
+      { output: '.F.\nRan 3 tests in 0.1s\n\nFAILED (failures=1)\nimport json' },
+      'unittest: fail 2/1',
+    ],
+    [
+      'npx vitest run 2>&1 | grep -A9 FAIL; git diff',
+      0,
+      { output: lines(' FAIL  a > b', 'AssertionError: no', vitest(2, 1), 'diff --git a/a.ts') },
+      'vitest run: fail 2/1',
+    ],
+    [
+      'python3 -m unittest 2>&1 | head -5; cat last-run.log',
+      0,
+      { output: '...\nRan 3 tests in 0.1s\n\nFAILED (failures=1)\nserved' },
+      'unittest: unknown (result-shared) 2/1',
+    ],
+    [
+      'python3 -m unittest 2>&1 | head -5; cat a.py',
+      0,
+      { output: '...\nRan 3 tests in 0.1s\n\nOK\nimport json' },
+      'unittest: unknown (result-shared) 3/0',
+    ],
+  ],
+  [
     'no end was seen',
     ['npx vitest run', undefined, { running: true }, 'vitest run: unknown (still-running)'],
     ['npx vitest run', undefined, { background: true }, 'vitest run: unknown (background)'],

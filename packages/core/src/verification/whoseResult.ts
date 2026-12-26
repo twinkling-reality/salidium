@@ -218,6 +218,7 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
           ),
         hasText: tellers.some(isText),
         hasRecord: tellers.some(({ tells }) => tells === 'record'),
+        onlyCode: tellers.every(({ tells }) => tells === 'text'),
         ...(isScripts
           ? { not: (one) => known.some((index) => mayPrint(checks[index], one)) }
           : {
@@ -578,6 +579,8 @@ interface Around {
   hasText: boolean;
   /** One of them may show what a run printed. */
   hasRecord: boolean;
+  /** Each of them shows a file of the project, or what Git knows of one. */
+  onlyCode: boolean;
   /** Whether a script beside them may run the same tests and print a result of this runner. */
   mayRunTests?: (runner: string) => boolean;
   /** Nothing but these scripts, which are checks too, may have printed it instead. */
@@ -820,7 +823,7 @@ function isOwn(
     summaries: readonly RunnerSummary[];
   },
   { lines }: Ending,
-  { hasText, hasRecord, mayRunTests }: Around,
+  { hasText, hasRecord, onlyCode, mayRunTests }: Around,
 ): boolean {
   const [{ runner } = { runner: '' }] = mine;
   const scripts = group.filter((index) => !isDirect(checks[index] as PlannedCheck));
@@ -841,12 +844,16 @@ function isOwn(
     const below = behindLast(text, hasResult).split('\n');
     if (below.every((line) => !/\S/.test(line) || closes(line))) return false;
   }
+  const isShared = mayRunTests?.(runner) === true;
   const isPassShown = group.every((index) => {
     const check = checks[index];
     return check && isSureToShow(check, runner, lines, true, 'pass');
   });
-  if (!isPassShown) return false;
-  const isShared = mayRunTests?.(runner) === true;
+  // Where a pass may have been cut away, the result may be of another step. But a failure does not
+  // stand in a file of code or in what Git shows.
+  const isFailedBesideCode =
+    onlyCode && !isShared && mine.every(({ outcome }) => outcome === 'fail');
+  if (!isPassShown && !isFailedBesideCode) return false;
   // The line with which npm begins a script shows that it ran. `headersOf` in recordedLines.ts cannot
   // take it as a proof for the walk, because a step before it may have printed the same line. But one
   // that did so and then failed is not to be expected.
