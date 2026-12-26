@@ -470,15 +470,16 @@ function onTurnStarted(state: RunState, e: StoredEventOf<'turn.started'>, log: C
 /**
  * The turn that has the work of this request already. All that a forked session copied has one prompt
  * id, and version 0.9.0 took that for one turn and lost all but its first request. When its store gets
- * them back, their work stays where it is.
+ * them back, their work stays where it is. The event of each but the first has that id in its own.
  */
-const holderOf = (state: RunState, e: StoredEventOf<'turn.started'>) =>
-  state.turns.find(
-    (t) =>
-      t.startedAt <= e.ts &&
-      e.id.startsWith(makeEventId(e.sessionId, 'turn', t.id, 'start', '')) &&
-      (e.ts < (t.endedAt ?? '') || workedAfter(state, t, e.ts)),
-  );
+function holderOf(state: RunState, e: StoredEventOf<'turn.started'>): Turn | undefined {
+  const [first = '', record] = e.id.split(':start:');
+  if (!record) return undefined;
+  const id = first.slice(makeEventId(e.sessionId, 'turn', '').length);
+  const turn = state.turns.find((t) => t.id === id);
+  if (!turn || turn.startedAt > e.ts) return undefined;
+  return e.ts < (turn.endedAt ?? '') || workedAfter(state, turn, e.ts) ? turn : undefined;
+}
 
 /** A new prompt answers whatever the main agent asked before it. */
 function personAnswered(state: RunState, ts: string): void {
