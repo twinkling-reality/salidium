@@ -15,7 +15,7 @@ import { claudeCodeConfigDir, extraClaudeDirs } from '@salidium/adapter-claude-c
 import { codexHomes } from '@salidium/adapter-codex';
 import { resolveTrustedExecutable } from '@salidium/adapter-kit';
 import { openCodeStorePaths } from '@salidium/adapter-opencode';
-import { createRedactor, isRefusedRead, refusedReads } from '@salidium/core';
+import { createRedactor, isRefusedRead, type KnownValues, refusedReads } from '@salidium/core';
 import { inOneLine, visible, wordsIn } from '@salidium/core/facts';
 import type { Ask, Heard, SessionPage, StoredEvent } from '@salidium/protocol';
 import type { AnotherAgent } from '../sessions/sessionPage.ts';
@@ -43,8 +43,6 @@ export const MAX_ANSWER_BYTES = 16 * 1024;
 const MAX_REPORT_BYTES = 512 * 1024;
 const MAX_UNSEEN_NAMES = 40;
 const MAX_NAME_CHARS = 200;
-
-const redactor = createRedactor();
 
 export function askArguments(helperId: string, conversationFolder: string): string[] {
   return [
@@ -386,7 +384,7 @@ function answeringModel(usage: unknown): string {
  * the service its report still says "success". What it prints otherwise can hold paths and words of
  * the project, so only which of the fixed failures it was goes on from here.
  */
-export function readAnswer(end: HelperEnd): Reading {
+export function readAnswer(end: HelperEnd, known?: KnownValues): Reading {
   if (end.how === 'time') return { failed: 'time' };
   if (end.how === 'canceled') return { failed: 'stopped' };
   if (end.how === 'too much') return { failed: 'too-long' };
@@ -407,7 +405,7 @@ export function readAnswer(end: HelperEnd): Reading {
     return { failed: signedOut ? 'login' : 'ended' };
   }
   if (Buffer.byteLength(report.result) > MAX_ANSWER_BYTES) return { failed: 'too-long' };
-  const text = visible(redactor.redact(report.result).text).trim();
+  const text = visible(createRedactor(0, known?.copy()).redact(report.result).text).trim();
   // Each hidden sign that is shown makes it longer.
   if (Buffer.byteLength(text) > MAX_ANSWER_BYTES) return { failed: 'too-long' };
   return text ? { text, model: answeringModel(report.modelUsage) } : { failed: 'ended' };
@@ -449,6 +447,8 @@ export interface AskHands {
     limit: number,
   ): readonly StoredEvent[];
   recordOf?: RecordOf;
+  /** What was hidden in the session, as far as it is known. */
+  knownValues?(sessionId: string): KnownValues | undefined;
   /**
    * Writes down that this session id belongs to a helper, so that its session is refused at intake.
    * It must be on disk when this returns: the program starts right after it.
@@ -511,7 +511,7 @@ export function createAnotherAgent(hands: AskHands): AnotherAgent {
         seq = await conversationText(
           (...which) => hands.eventsAfter(sessionId, ...which),
           (part) => out.appendFile(part),
-          { recordOf: hands.recordOf, signal, untilSeq },
+          { recordOf: hands.recordOf, signal, untilSeq, known: hands.knownValues?.(sessionId) },
         );
       } finally {
         await out.close();
@@ -538,7 +538,7 @@ export function createAnotherAgent(hands: AskHands): AnotherAgent {
         maxOutputBytes: MAX_REPORT_BYTES,
         signal,
       });
-      const reading = readAnswer(await helper.end);
+      const reading = readAnswer(await helper.end, hands.knownValues?.(sessionId));
       await helper.gone;
       if ('failed' in reading) {
         if (reading.noLock) withoutLock.add(mark);

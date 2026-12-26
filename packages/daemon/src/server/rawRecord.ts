@@ -9,6 +9,7 @@ import {
   isSensitiveMcpFileRead,
   isSensitivePath,
   isSensitiveUri,
+  KnownValues,
   patchesSensitiveFile,
   recordsSensitiveCommand,
   redactEvent,
@@ -22,7 +23,8 @@ import type { SessionRegistry } from '../sessions/sessionRegistry.ts';
 export type EventsInRecord = (event: StoredEvent, line: string) => CanonicalEvent[];
 
 export interface RawRecordDeps {
-  registry: Pick<SessionRegistry, 'eventById' | 'eventsAfter' | 'rawFingerprint' | 'sourcePaths'>;
+  registry: Pick<SessionRegistry, 'eventById' | 'eventsAfter' | 'rawFingerprint' | 'sourcePaths'> &
+    Partial<Pick<SessionRegistry, 'knownValues'>>;
   /**
    * Raw records of providers whose durable record is a database. `read` answers undefined when the
    * provider is not enabled, and then nothing is read, even for events already stored.
@@ -58,7 +60,6 @@ const NEAR = 1_000;
 /** The records of the programs behind the stored events, read from their files when asked for. */
 export class RawRecords {
   private readonly deps: RawRecordDeps;
-  private readonly redactor = createRedactor();
 
   constructor(deps: RawRecordDeps) {
     this.deps = deps;
@@ -92,7 +93,12 @@ export class RawRecords {
         read.commands.some(isCredentialDumpCommand)
       )
         return without(WITHHELD);
-      return { event, raw: this.cleaned(read.raw), path: ref.path, recordId: ref.recordId };
+      return {
+        event,
+        raw: this.cleaned(sessionId, read.raw),
+        path: ref.path,
+        recordId: ref.recordId,
+      };
     }
     if (!ref?.path || ref.line === undefined) {
       const { eventsInRecord } = this.deps;
@@ -103,7 +109,7 @@ export class RawRecords {
       const { record, ...place } = found;
       if (this.isWithheld({ ...event, source: { ...event.source, ref: place } }, record))
         return without(WITHHELD);
-      return { event, raw: this.cleaned(record), ...place };
+      return { event, raw: this.cleaned(sessionId, record), ...place };
     }
     // An archived Codex session moves with its name. The hash below says whether it is the record.
     const { path: readFrom } = ref;
@@ -141,7 +147,7 @@ export class RawRecords {
     if (this.isWithheld(event, line)) return without(WITHHELD);
     return {
       event,
-      raw: this.cleaned(line),
+      raw: this.cleaned(sessionId, line),
       path: ref.path,
       line: ref.line,
       ...(sidecar
@@ -173,8 +179,10 @@ export class RawRecords {
       );
   }
 
-  private cleaned(record: string): unknown {
-    const { text } = this.redactor.redact(record);
+  /** Without its secrets, also those that the session hid elsewhere. A look teaches it none. */
+  private cleaned(sessionId: string, record: string): unknown {
+    const known = this.deps.registry.knownValues?.(sessionId)?.copy() ?? new KnownValues();
+    const { text } = createRedactor(0, known).redact(record);
     try {
       return JSON.parse(text);
     } catch {

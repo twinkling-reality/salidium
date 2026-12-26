@@ -1,3 +1,4 @@
+import type { KnownValues } from './knownValues.ts';
 import { OWN_KEY, ownKeys, qrCodes } from './ownKeys.ts';
 import { PEM_MARK, privateKeys } from './privateKeys.ts';
 
@@ -236,7 +237,7 @@ const PATH_NAME =
 const NO_WORD = /[b-df-hj-np-tv-xz]{5}/i;
 
 /** Whether the value of a setting is of a form that holds no secret. */
-function isPlainSetting(value: string): boolean {
+export function isPlainSetting(value: string): boolean {
   if (NO_WORD.test(value.replace(/^https?:/, ''))) return false;
   if (PLAIN_SETTING.test(value) || BARE_HOST.test(value)) return true;
   const [, scheme, host = '', path = ''] =
@@ -576,7 +577,7 @@ const UUID = /^[0-9a-f-]{36}$/i;
 const EXAMPLE_WORD =
   /^(?:(?:your|my|some|the|change|replace|insert|enter|put|set|add|example|sample|dummy|fake|todo)(?:[_.-]|me|this|it|$).*|.*(?:password|passwd|secret|token|key|value|here)|user(?:name)?|pass|pwd|postgres|root|admin|test(?:ing)?|guest|local(?:host)?|default|(?:development|production|staging))$/i;
 /** Nothing but such words. One of them beside another word may be a password: `my-dog`, `monkey`. */
-const EXAMPLE_WORDS =
+export const EXAMPLE_WORDS =
   /^(?:(?:your|my|some|the|change|me|replace|insert|enter|put|set|add|example|sample|dummy|fake|todo|this|it|with|real|api|auth|password|passwd|secret|token|key|value|here|user|name|pass|pwd|postgres|root|admin|test|testing|guest|local|localhost|default|development|production|staging)[_.-]?){1,8}$/i;
 const ALLOW_VALUE = [
   /^(true|false|null|none|undefined|changeme|example|placeholder|your[_-]?(api[_-]?)?key|xxx+|<[^>]+>|\$\{?[A-Z_]+\}?|%[A-Z_]+%)$/i,
@@ -840,6 +841,8 @@ function isEnvLine(text: string, from: number, end: number): boolean {
 }
 
 export interface Redactor {
+  /** What was hidden in this session, which is hidden wherever it stands. */
+  known?: KnownValues | undefined;
   redact(text: string): RedactionResult;
   /**
    * Redacts lines as the one text they are, so a secret that spans several is seen whole, and each
@@ -847,6 +850,8 @@ export interface Redactor {
    * placeholder.
    */
   redactLines(lines: readonly string[]): { lines: string[]; findings: number };
+  /** The name of a file without the values that are known. No rule reads one. */
+  redactName(name: string): string;
   /**
    * Takes every placeholder number already in `text`, so this redactor never hands one of them out
    * for a different secret, and returns the highest, or 0. `redact` does this for its own text; a
@@ -912,6 +917,9 @@ function withoutColors(text: string): PlainText | undefined {
   };
 }
 
+/** The rule of a finding that no rule made: the value was hidden before in the same session. */
+const KNOWN_VALUE = 'known-value';
+
 /** Values this process knows to be secret, whatever stands around them. */
 const KNOWN_SECRETS = new Map<string, { label: string; pattern: RegExp }>();
 /** Where a terminal broke a line, as it is or as a raw record writes it, with the next indent. */
@@ -931,9 +939,10 @@ export function redactAlways(value: string, label: string): () => void {
 /**
  * Creates a redactor whose placeholder numbering is stable per session: the same secret text
  * always maps to the same label number, without storing the plaintext. `used` is how many numbers a
- * session that is loaded again has already, so that a new secret does not get one of them.
+ * session that is loaded again has already, so that a new secret does not get one of them. What it
+ * finds it adds to the `known` values, if it is given them.
  */
-export function createRedactor(used = 0): Redactor {
+export function createRedactor(used = 0, known?: KnownValues): Redactor {
   const labels = new Map<string, number>();
   let counter = used;
   let findingsCount = 0;
@@ -956,6 +965,8 @@ export function createRedactor(used = 0): Redactor {
     counter = Math.max(counter, highest);
     return highest;
   };
+  const knownIn = (text: string): Span[] =>
+    (known?.placesIn(text) ?? []).map((place) => ({ ...place, ruleId: KNOWN_VALUE }));
   /**
    * The secrets in a text, whatever colors a terminal gave it. It is searched without them, since a
    * color can stand inside a secret, with a space for each, since a color can be all that parts a
@@ -1106,6 +1117,8 @@ export function createRedactor(used = 0): Redactor {
         if (!rule.keyed) rule.pattern.lastIndex = after;
       }
     }
+    // Behind the rules, whose label tells more where both find the same.
+    spans.push(...knownIn(text));
     return spans;
   };
   /** The secrets found in a text, in order and without overlap. */
@@ -1133,24 +1146,58 @@ export function createRedactor(used = 0): Redactor {
     }
     return merged;
   };
+  const replaced = (text: string, spans: Span[]): RedactionResult => {
+    if (spans.length === 0) return { text, findings: [] };
+    let out = '';
+    let cursor = 0;
+    const findings: RedactionFinding[] = [];
+    for (const s of spans) {
+      out += text.slice(cursor, s.start);
+      const n = numberFor(s.label, s.secret);
+      const placeholder = placeholderFor(s.secret, s.label, n, s.ruleId);
+      findings.push({
+        ruleId: s.ruleId,
+        start: out.length,
+        end: out.length + placeholder.length,
+        from: s.start,
+        to: s.end,
+      });
+      out += placeholder;
+      cursor = s.end;
+    }
+    out += text.slice(cursor);
+    findingsCount += findings.length;
+    return { text: out, findings };
+  };
+  /** What `find` finds, also where a value that it finds stands alone in the same text. */
+  const learning = (find: () => Span[]): Span[] => {
+    const spans = find();
+    const added = spans.filter(
+      ({ ruleId, secret, label }) => ruleId !== KNOWN_VALUE && known?.learn(secret, label),
+    );
+    return added.length > 0 ? find() : spans;
+  };
   return {
+    known,
     get findingsCount() {
       return findingsCount;
     },
     reserve,
     redactLines(lines) {
       const whole = lines.join('\n');
-      const found = search(whole);
-      let lineStart = 0;
-      // Each line is searched alone too: what the next one holds must not change what it hides.
-      for (const line of lines) {
-        for (const span of search(line))
-          found.push({ ...span, start: lineStart + span.start, end: lineStart + span.end });
-        lineStart += line.length + 1;
-      }
-      const spans = merge(whole, found);
+      const spans = learning(() => {
+        const found = search(whole);
+        let from = 0;
+        // Each line is searched alone too: what the next one holds must not change what it hides.
+        for (const line of lines) {
+          for (const span of search(line))
+            found.push({ ...span, start: from + span.start, end: from + span.end });
+          from += line.length + 1;
+        }
+        return merge(whole, found);
+      });
       const out: string[] = [];
-      lineStart = 0;
+      let lineStart = 0;
       let next = 0;
       for (const line of lines) {
         const lineEnd = lineStart + line.length;
@@ -1171,30 +1218,12 @@ export function createRedactor(used = 0): Redactor {
       findingsCount += spans.length;
       return { lines: out, findings: spans.length };
     },
-    redact(text: string): RedactionResult {
-      const merged = merge(text, search(text));
-      if (merged.length === 0) return { text, findings: [] };
-      let out = '';
-      let cursor = 0;
-      const findings: RedactionFinding[] = [];
-      for (const s of merged) {
-        out += text.slice(cursor, s.start);
-        const n = numberFor(s.label, s.secret);
-        const placeholder = placeholderFor(s.secret, s.label, n, s.ruleId);
-        findings.push({
-          ruleId: s.ruleId,
-          start: out.length,
-          end: out.length + placeholder.length,
-          from: s.start,
-          to: s.end,
-        });
-        out += placeholder;
-        cursor = s.end;
-      }
-      out += text.slice(cursor);
-      findingsCount += findings.length;
-      return { text: out, findings };
-    },
+    redactName: (name) => replaced(name, merge(name, knownIn(name))).text,
+    redact: (text) =>
+      replaced(
+        text,
+        learning(() => merge(text, search(text))),
+      ),
   };
 }
 

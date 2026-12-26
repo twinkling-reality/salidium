@@ -12,7 +12,7 @@ const PARTS = /[^:/@?&#]+/g;
  * line break that is written as two signs.
  */
 const NAME = String.raw`(?:(?<![\w.\\-])\.?|(?<=\\[nrt]))([A-Za-z_][\w.-]*)["']?[ \t]*[=:][ \t]*`;
-const NAMED = new RegExp(NAME, 'g');
+export const NAMED = new RegExp(NAME, 'g');
 const NAMED_WORD = new RegExp(`${NAME}["']?(${IN_WORD})`, 'g');
 /** The same at the end of what stands before a text that is written, also as `[NAME]=`. */
 const NAME_BEFORE = /(?:^|[^\w.-])([A-Za-z_][\w.-]*)["']?\]?[ \t]*[=:][ \t]*["'`]?$/;
@@ -27,13 +27,13 @@ const HELD = new RegExp(
  * An address with the user, the password up to the last `@`, and the database behind the host.
  * `http://localhost:3000/@vite/client` has none.
  */
-const ADDRESS =
+export const ADDRESS =
   /:\/\/([^\s/:@]{0,300}):(?!\d{1,5}(?:[/\s]|$))([^@]{1,2000}(?:@[^\s/@"'`\\,;?&]+)*)@(?:[^\s/@"'`]*\/([\w-]+))?/g;
 const IS_SETTING = /^[A-Z][A-Z0-9_]*$/;
 /** The parts of a path and of an address are names of folders and hosts. */
-const PLACE = /^(?:(?:\.{0,2}|~)\/|[a-z][\w+.-]*:\/\/)/i;
+export const PLACE = /^(?:(?:\.{0,2}|~)\/|[a-z][\w+.-]*:\/\/)/i;
 /** What no word holds, though a password can. */
-const BETWEEN_WORDS = /[\s"'`\\;,(){}<>=[\]|$]/;
+export const BETWEEN_WORDS = /[\s"'`\\;,(){}<>=[\]|$]/;
 const VARIABLE = /\$(?:\w+|\{[^}]*\})/;
 /** Values that say nothing, also where the name of the setting is that of a credential. */
 const SAYS_NOTHING =
@@ -43,20 +43,20 @@ const ORDINARY =
   /^(?:[A-Za-z]?[a-z]{0,20}|[A-Z]{1,20}|\d{1,11}|[a-z]{1,4}\d{1,4}|\d{1,4}[a-z]{1,2}|[a-z]+(?:[A-Z][a-z]+){1,6})$/;
 
 /** What stands in a command that was stored before. */
-const MARKS = /\[contents suppressed(?:: [^\]]*)?\]|\[[A-Z_]+#\d+\]/g;
+export const MARKS = /\[contents suppressed(?:: [^\]]*)?\]|\[[A-Z_]+#\d+\]/g;
 
 /** `shop-local1`, of which other names are made: `shop-local1-db-1`. */
-const MAKES_NAMES = /^[a-z]+\d{0,3}(?:[-_.][a-z]+\d{0,3})*$/;
+export const MAKES_NAMES = /^[a-z]+\d{0,3}(?:[-_.][a-z]+\d{0,3})*$/;
 
-const LEAST = 8;
+export const LEAST = 8;
 const LEAST_OF_CREDENTIAL = 6;
 /** Whether a value says enough to be known again where it stands alone: `production` does not. */
-function isDistinctive(word: string): boolean {
+export function isDistinctive(word: string): boolean {
   if (word.length < LEAST || word.includes('$')) return false;
   return !word.split(/[-_./:@?&#+~%]+/).every((part) => ORDINARY.test(part));
 }
 /** Whether a part of a value is no ordinary word or number, whatever signs stand between them. */
-const isUnusual = (value: string): boolean =>
+export const isUnusual = (value: string): boolean =>
   value.split(/[^\p{L}\p{N}]+/u).some((part) => !ORDINARY.test(part));
 
 /**
@@ -64,7 +64,7 @@ const isUnusual = (value: string): boolean =>
  * `DB_PASS_MAIN`, unless a part behind it says that the setting is only about one, as in
  * `TOKEN_LIMIT_MAX`. So the name is asked anew with each part from the last such word on.
  */
-function namesSecret(name: string, value: string): boolean {
+export function namesSecret(name: string, value: string): boolean {
   const parts = name.replace(/([a-z\d])(?=[A-Z])/g, '$1_').split(/[_.-]+/);
   const word = parts.findLastIndex((part) => namesCredential(part, value));
   if (word < 0) return false;
@@ -95,7 +95,7 @@ const unescaped = (text: string): string =>
 const MAX_NESTED = 3;
 
 /** The lines of a text as they stand, and as the programs mean them that read it: without quotes. */
-function linesOf(written: string): Set<string> {
+export function linesOf(written: string): Set<string> {
   const lines = new Set<string>();
   const add = (text: string, depth: number) => {
     for (const line of text.split('\n')) {
@@ -121,13 +121,19 @@ function linesOf(written: string): Set<string> {
 }
 
 /** Signs of the text around a value, which end it. */
-const CLOSES = /[\s"'`)\]},;|/]+$/;
+export const CLOSES = /[\s"'`)\]},;|/]+$/;
+
+/** The text in quotes that begins at a place of a line, as it stands and as it is meant. */
+export function textInQuotes(line: string, at: number): string[] | undefined {
+  QUOTED_HERE.lastIndex = at;
+  const match = QUOTED_HERE.exec(line);
+  return match ? [textIn(match), unescaped(textIn(match))] : undefined;
+}
 
 /** What the value can be that begins at a place of a line: up to its quote, or to the end. */
 function valuesAt(line: string, at: number): string[] {
-  QUOTED_HERE.lastIndex = at;
-  const match = QUOTED_HERE.exec(line);
-  if (match) return [textIn(match), unescaped(textIn(match))];
+  const quoted = textInQuotes(line, at);
+  if (quoted) return quoted;
   const value = line.slice(at, at + 300).trim();
   return [
     value,
@@ -138,7 +144,7 @@ function valuesAt(line: string, at: number): string[] {
   ];
 }
 
-const decoded = (text: string): string => {
+export const decoded = (text: string): string => {
   try {
     return decodeURIComponent(text);
   } catch {
@@ -146,7 +152,7 @@ const decoded = (text: string): string => {
   }
 };
 /** A value as it stands, and as it stands in JSON and in an address. */
-const formsOf = (value: string): string[] => [
+export const formsOf = (value: string): string[] => [
   value,
   JSON.stringify(value).slice(1, -1),
   encodeURIComponent(value.toWellFormed()),
@@ -177,9 +183,25 @@ interface Written {
   phrases: Set<string>;
 }
 
+/** A command without the marks of what was taken out before. */
+const toldBy = (command: string) => command.replace(MARKS, (mark) => ' '.repeat(mark.length));
+
+/** The lines of each text that a command writes into a sensitive file. */
+export function writtenTexts(command: string): Set<string>[] {
+  const told = toldBy(command);
+  return sensitiveEdits(command).map(({ from, to }) => {
+    const written = told.slice(from, to);
+    // The name can stand before what is hidden, as in `BANNER="..."`.
+    const before = told.slice(Math.max(0, from - 80), from);
+    const [, given = ''] = NAME_GIVEN.exec(before) ?? [];
+    const name = NAME_BEFORE.exec(before)?.[1] ?? (namesSecret(given, written) ? given : undefined);
+    return linesOf(name === undefined ? written : `${name}=${written}`);
+  });
+}
+
 function writtenBy(command: string): Written | undefined {
-  const edits = sensitiveEdits(command);
-  if (edits.length === 0) return undefined;
+  const texts = writtenTexts(command);
+  if (texts.length === 0) return undefined;
   const names = new Map<string, Set<string>>();
   const words = new Set<string>();
   const known = new Set<string>();
@@ -206,18 +228,9 @@ function writtenBy(command: string): Written | undefined {
         }
   };
   const isTelling = (value: string) => value.length >= LEAST && isUnusual(value);
-  const told = command.replace(MARKS, (mark) => ' '.repeat(mark.length));
-  const texts = edits.map(({ from, to }) => {
-    const written = told.slice(from, to);
-    // The name can stand before what is hidden, as in `BANNER="..."`.
-    const before = told.slice(Math.max(0, from - 80), from);
-    const [, given = ''] = NAME_GIVEN.exec(before) ?? [];
-    const name = NAME_BEFORE.exec(before)?.[1] ?? (namesSecret(given, written) ? given : undefined);
-    return linesOf(name === undefined ? written : `${name}=${written}`);
-  });
   /** Variables whose value is that of a secret, whatever they are called. */
   const held = new Set<string>();
-  for (const text of [told, ...texts.flatMap((lines) => [...lines])])
+  for (const text of [toldBy(command), ...texts.flatMap((lines) => [...lines])])
     for (const [, name = '', variable = ''] of text.matchAll(HELD))
       if (namesSecret(name, variable)) held.add(variable);
   for (const lines of texts) {

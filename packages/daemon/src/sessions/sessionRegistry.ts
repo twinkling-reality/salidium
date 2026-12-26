@@ -4,6 +4,7 @@ import {
   createInitialState,
   effectiveStatus,
   isOwnSummary,
+  KnownValues,
   REDUCER_VERSION,
   type RunState,
   replayEvents,
@@ -102,6 +103,8 @@ function goesOn(event: StoredEvent): boolean {
 
 const DAY_MS = 24 * 60 * 60_000;
 const MAX_HELD_RESULTS = 200;
+/** Of so many sessions the hidden values are known, those that were loaded last. */
+const MAX_KNOWN_SESSIONS = 500;
 
 /** The call that an event belongs to. The id of a plan says which call set it. */
 function callOf(event: CanonicalEvent): string | undefined {
@@ -162,6 +165,8 @@ export class SessionRegistry {
   private readonly callsInPause = new Set<string>();
   /** Results that came before their calls, which may be of a pause, until the calls say when they began. */
   private readonly heldResults = new Map<string, CanonicalEvent[]>();
+  /** What was hidden in each session since the start. It is never stored, so a restart forgets it. */
+  private readonly known = new Map<string, KnownValues>();
   private readonly readCache = new Map<string, RunState>();
   /**
    * The stop every coordinator is loaded with. Held here rather than read from the store on each
@@ -244,6 +249,7 @@ export class SessionRegistry {
         options: {
           cadence: this.explainerCadence,
           explainSince: this.explainSince,
+          known: this.memoryOf(sessionId),
           ...(this.explainSession ? { explainSession: this.explainSession } : {}),
           ...(this.explainerChoice ? { explainerChoice: this.explainerChoice } : {}),
           ...(this.now ? { now: this.now } : {}),
@@ -255,6 +261,24 @@ export class SessionRegistry {
     }
     this.lastTouched.set(sessionId, Date.now());
     return c;
+  }
+
+  /** What was hidden in a session. Undefined when it was not loaded since the start. */
+  knownValues(sessionId: string): KnownValues | undefined {
+    return this.known.get(sessionId);
+  }
+
+  private memoryOf(sessionId: string): KnownValues {
+    const known = this.known.get(sessionId) ?? new KnownValues();
+    // Of one that is stored already, nobody knows what was hidden before.
+    if (!this.known.has(sessionId)) known.isWhole = this.store.latestSeq(sessionId) < 0;
+    this.known.delete(sessionId);
+    this.known.set(sessionId, known);
+    for (const oldest of this.known.keys()) {
+      if (this.known.size <= MAX_KNOWN_SESSIONS) break;
+      if (!this.live.has(oldest)) this.known.delete(oldest);
+    }
+    return known;
   }
 
   /** Why the store takes no writes, read from what sessions are waiting to store. */
@@ -842,6 +866,7 @@ export class SessionRegistry {
 
   private notifyRemoved(sessionId: string): void {
     this.readCache.delete(sessionId);
+    this.known.delete(sessionId);
     this.unreadable.delete(sessionId);
     this.givenUp.delete(sessionId);
     this.askedFor.delete(sessionId);
@@ -872,6 +897,7 @@ export class SessionRegistry {
     }
     this.lastTouched.delete(sessionId);
     this.readCache.delete(sessionId);
+    this.known.delete(sessionId);
     if (!wasStored) return [];
     if (userSession) this.notifyRemoved(sessionId);
     return this.onRemoved?.([sessionId]) ?? [];
@@ -934,6 +960,7 @@ export class SessionRegistry {
         }
         this.lastTouched.delete(id);
         this.readCache.delete(id);
+        this.known.delete(id);
         if (userIds.has(id)) this.notifyRemoved(id);
       }
       const left = this.onRemoved?.(scope.kind === 'all' ? 'all' : applied.removedSessionIds) ?? [];

@@ -6,6 +6,7 @@ import {
   createInitialState,
   createRedactor,
   isOwnText,
+  KnownValues,
   ownEntry,
   REDUCER_VERSION,
   type Redactor,
@@ -128,6 +129,8 @@ export interface CoordinatorOptions {
   explainerChoice?: () => StoredExplainerChoice;
   /** Injected only by tests; the default uses `explainerChoice`. */
   explainSession?: (state: RunState, signal?: AbortSignal) => Promise<ExplanationAttempt>;
+  /** What was hidden in the session, which goes on when the session is unloaded. */
+  known?: KnownValues;
   /**
    * What time it is, for how long ago a turn ended and for `effectiveStatus`, which calls a session
    * that has been silent for fifteen minutes idle however open its last turn is. `summarizeSession`
@@ -297,7 +300,8 @@ export class SessionCoordinator {
     this.opts = opts;
     this.explainerChoice = explainerChoice;
     this.withheld = new WithheldSteps(state);
-    this.redactor = createRedactor(state.counters.redactions);
+    opts.known.folder = state.cwd;
+    this.redactor = createRedactor(state.counters.redactions, opts.known);
     this.nextSeq = state.latestSeq + 1;
     this.lastCheckpointSeq = state.latestSeq;
     this.eventsSinceCheckpoint = 0;
@@ -334,6 +338,7 @@ export class SessionCoordinator {
       explainSince: '',
       explainSession: explainWithStoredChoice(args.options?.explainerChoice),
       now: Date.now,
+      known: new KnownValues(),
       ...withoutChoice(args.options),
     };
     const cp = store.latestCheckpoint(sessionId, REDUCER_VERSION);

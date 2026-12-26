@@ -75,6 +75,7 @@ export {
   WORKING_STALE_MS,
 } from './projections/summarizeSession.ts';
 export { givesSensitiveCommand } from './redaction/givenCommands.ts';
+export { KnownValues } from './redaction/knownValues.ts';
 export {
   isOwnSummary,
   isOwnText,

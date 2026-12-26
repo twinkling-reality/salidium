@@ -1,6 +1,6 @@
 import { setImmediate as othersFirst } from 'node:timers/promises';
 import { contentText, promptIn } from '@salidium/adapter-claude-code';
-import { askedWords, createRedactor, unnumbered } from '@salidium/core';
+import { askedWords, createRedactor, KnownValues, unnumbered } from '@salidium/core';
 import type {
   FileChange,
   StoredEvent,
@@ -66,6 +66,8 @@ export async function orGivenUp<T>(work: T | Promise<T>, signal?: AbortSignal): 
   }
 }
 
+/** What stands in a stored text in the place of a secret. */
+const HIDDEN = /\[contents suppressed|\[[A-Z_]+#\d+\]/;
 /** What stands in a cut text where its middle was, see `excerpt` of the adapters. */
 const GAP = /\n… \[(\d+) chars omitted by Salidium\] …\n/;
 /** So much of the last words of a turn tells whether they stand there already. No cut leaves less. */
@@ -207,11 +209,14 @@ export async function conversationText(
     recordOf,
     signal,
     untilSeq,
+    known,
   }: {
     recordOf?: RecordOf | undefined;
     signal?: AbortSignal | undefined;
     /** The last entry that belongs to it. The session can go on while it is read. */
     untilSeq?: number | undefined;
+    /** The values that were hidden in the session. */
+    known?: KnownValues | undefined;
   } = {},
 ): Promise<number> {
   const pause = inPieces(signal);
@@ -239,14 +244,32 @@ export async function conversationText(
     spoken.set(turn, ends);
   };
   let compacted: Item | undefined;
-  const whole = async (event: StoredEvent, kept: string) =>
-    (GAP.test(kept) && recordOf
-      ? wholeText(
-          await orGivenUp(recordOf(event), signal),
-          kept,
-          event.kind === 'turn.started' ? promptIn : undefined,
-        )
-      : undefined) ?? kept;
+  let isForgotten: boolean | undefined;
+  /** Whether something was hidden of which nobody knows any more what it is. */
+  const hasForgotten = async () => {
+    for (let after = -1; !known?.isWhole; ) {
+      const events = eventsAfter(after, untilSeq, EVENTS_AT_ONCE);
+      if (events.some((event) => HIDDEN.test(JSON.stringify(event)))) return true;
+      if (events.length < EVENTS_AT_ONCE) break;
+      after = events.at(-1)?.seq ?? after;
+      await othersFirst();
+      signal?.throwIfAborted();
+    }
+    return false;
+  };
+  const whole = async (event: StoredEvent, kept: string) => {
+    if (!recordOf || !GAP.test(kept)) return kept;
+    // The record can show what was hidden elsewhere.
+    isForgotten ??= await hasForgotten();
+    if (isForgotten) return kept;
+    return (
+      wholeText(
+        await orGivenUp(recordOf(event), signal),
+        kept,
+        event.kind === 'turn.started' ? promptIn : undefined,
+      ) ?? kept
+    );
+  };
   const say = async (event: StoredEvent, kind: string, kept: string, isLast?: true) => {
     if (!kept.trim()) return;
     const [turn, text] = [event.turnId ?? '', (await whole(event, kept)).trim()];
@@ -394,8 +417,9 @@ export async function conversationText(
     else if (isNew(item)) told.push(item);
     await pause();
   }
-  // It was cleaned when it was recorded, which can have been with older rules for secrets.
-  const redactor = createRedactor();
+  // It was cleaned when it was recorded, which can have been with older rules for secrets, and before
+  // a later entry said that a value in it is one.
+  const redactor = createRedactor(0, known?.copy() ?? new KnownValues());
   let part = '';
   for (const [index, { ts, kind, text, result }] of told.entries()) {
     const clean: string[] = [];

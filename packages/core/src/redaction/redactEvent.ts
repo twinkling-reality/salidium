@@ -93,21 +93,40 @@ const MAY_BE_TOO_MUCH = 1000;
  * A command as it is stored. What it did and what it printed is judged by this text, also later, so
  * a secret in it must not take the next command with it.
  */
-function storedCommand(whole: string, redactor: Redactor): { text: string; findings: number } {
+function storedCommand(whole: string, redactor: Redactor): StoredCommand {
+  const stored = readCommand(whole, redactor);
+  // What goes into the file can stand a second time in the same command.
+  const isNew = stored.writes && redactor.known?.learnWritten(whole);
+  return isNew ? readCommand(whole, redactor) : stored;
+}
+
+interface StoredCommand {
+  text: string;
+  findings: number;
+  /** Whether it writes into a sensitive file. */
+  writes: boolean;
+}
+
+function readCommand(whole: string, redactor: Redactor): StoredCommand {
   try {
     return withinSteps(whole.length, () => {
       // What is stored is read again for each view of the session, so it has to be readable.
       if (whole.length > MAY_BE_TOO_MUCH) factsOfCommand(whole);
-      return withoutSecrets(whole, redactor);
+      const command = withoutSensitiveWrites(whole);
+      return { ...withoutSecrets(whole, command, redactor), writes: command !== whole };
     });
   } catch {
     // It may hold a secret. The event stays, or the ones beside it would be lost with it.
-    return { text: SUPPRESSED, findings: 0 };
+    return { text: SUPPRESSED, findings: 0, writes: false };
   }
 }
 
-function withoutSecrets(whole: string, redactor: Redactor): { text: string; findings: number } {
-  const command = withoutSensitiveWrites(whole);
+/** `command` is the whole one without what it writes into a sensitive file. */
+function withoutSecrets(
+  whole: string,
+  command: string,
+  redactor: Redactor,
+): { text: string; findings: number } {
   const stored = redactor.redact(command);
   const { text } = stored;
   const findings = stored.findings.length;
@@ -184,6 +203,7 @@ export function redactEvent(
   context: RedactionContext = {},
 ): { event: CanonicalEvent; findings: number } {
   let findings = 0;
+  const { known } = redactor;
   const redact: Redactor['redact'] = (s) => {
     const out = redactor.redact(s);
     findings += out.findings.length;
@@ -198,15 +218,27 @@ export function redactEvent(
     return out.lines.map((line, i) => `${marks[i]}${line}`);
   };
   const withoutHunks = (list: FileChange[]) => list.map((c) => ({ ...c, hunks: undefined }));
+  /** The mark for a text that is not stored. What it holds of values is known from here on. */
+  const withheldText = (text: string): string => {
+    known?.learnFrom(text);
+    return SUPPRESSED;
+  };
+  const named = (change: FileChange): FileChange => ({
+    ...change,
+    path: redactor.redactName(change.path),
+    ...(change.movedFrom === undefined ? {} : { movedFrom: redactor.redactName(change.movedFrom) }),
+  });
   // A file moved out of a sensitive path carries that file's contents in its hunks.
   const changes = (list: FileChange[]): FileChange[] =>
-    list.map((c) =>
-      isSensitivePath(c.path) || (c.movedFrom !== undefined && isSensitivePath(c.movedFrom))
-        ? { ...c, hunks: undefined }
-        : c.hunks
-          ? { ...c, hunks: c.hunks.map((h) => ({ ...h, lines: hunk(h.lines) })) }
-          : c,
-    );
+    list.map((c) => {
+      if (isSensitivePath(c.path) || (c.movedFrom !== undefined && isSensitivePath(c.movedFrom))) {
+        for (const { lines } of c.hunks ?? [])
+          withheldText(lines.map((line) => line.slice(1)).join('\n'));
+        return named({ ...c, hunks: undefined });
+      }
+      const hunks = c.hunks?.map((h) => ({ ...h, lines: hunk(h.lines) }));
+      return named(hunks ? { ...c, hunks } : c);
+    });
   const opt = (s: string | undefined): string | undefined => (s === undefined ? undefined : r(s));
   /** The exit code, where it would tell something wrong beside what is left of the output. */
   let ownExit: { exit?: ExitStatus } = {};
@@ -217,8 +249,10 @@ export function redactEvent(
   };
   /** What a command printed. `ended` is this event with another output. */
   const printed = (...given: Parameters<typeof readPrinted>): string => {
+    const [command = '', dump, output] = given;
+    // Of a command that nobody knows, the output is only withheld to be sure.
+    if (dump && command) known?.learnFrom(output);
     try {
-      const [command = '', , output] = given;
       return withinSteps(command.length + output.length, () => readPrinted(...given));
     } catch {
       const { observation, code = 0 } = exitOf(event);
@@ -253,7 +287,10 @@ export function redactEvent(
 
   switch (event.kind) {
     case 'turn.started': {
-      const prompt = r(withoutProgramValues(event.prompt, context.typedBefore, redact));
+      const kept = withoutProgramValues(event.prompt, context.typedBefore, redact);
+      // The tags stand around a command that a person typed, and around what it printed.
+      if (kept !== event.prompt) known?.learnFrom(event.prompt.replace(/<\/?bash-[a-z]+>/g, '\n'));
+      const prompt = r(kept);
       return { event: { ...event, prompt }, findings };
     }
     case 'turn.ended':
@@ -298,7 +335,7 @@ export function redactEvent(
                 ...(input.pathArgs ? { pathArgs: input.pathArgs.map(r) } : {}),
                 argsExcerpt:
                   input.argsExcerpt !== undefined && hidesArguments(input)
-                    ? SUPPRESSED
+                    ? withheldText(input.argsExcerpt)
                     : opt(input.argsExcerpt),
               },
             },
@@ -333,6 +370,12 @@ export function redactEvent(
             event: { ...event, title, input: { ...input, description: opt(input.description) } },
             findings,
           };
+        case 'fileRead':
+        case 'fileEdit':
+        case 'fileWrite': {
+          const path = redactor.redactName(input.path);
+          return { event: { ...event, title, input: { ...input, path } }, findings };
+        }
         default:
           return { event: { ...event, title }, findings };
       }
@@ -382,7 +425,11 @@ export function redactEvent(
           return {
             event: {
               ...event,
-              result: { ...result, suppressed: result.suppressed || isSensitivePath(result.path) },
+              result: {
+                ...result,
+                path: redactor.redactName(result.path),
+                suppressed: result.suppressed || isSensitivePath(result.path),
+              },
             },
             findings,
           };
@@ -395,7 +442,10 @@ export function redactEvent(
           const input = context.inputForCall?.(event.callId);
           if (context.isWithheld?.(event.callId) || touchesSensitiveFile(input)) {
             return {
-              event: { ...event, result: { ...result, excerpt: SUPPRESSED } },
+              event: {
+                ...event,
+                result: { ...result, excerpt: withheldText(result.excerpt ?? '') },
+              },
               findings,
             };
           }
@@ -444,8 +494,8 @@ export function redactEvent(
         findings,
       };
     case 'session.started':
-      return { event: { ...event, title: opt(event.title) }, findings };
     case 'session.updated':
+      if (known && event.cwd) known.folder = event.cwd;
       return { event: { ...event, title: opt(event.title) }, findings };
     case 'compaction':
       return { event: { ...event, summaryExcerpt: opt(event.summaryExcerpt) }, findings };

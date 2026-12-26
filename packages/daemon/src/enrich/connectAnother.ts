@@ -72,6 +72,7 @@ export function connectAnotherAgent({
       };
     },
     eventsAfter: (...which) => registry.eventsAfter(...which),
+    knownValues: (id) => registry.knownValues(id),
     markHelper: (helperId) => store.refuseHelper(makeSessionId('claude-code', helperId)),
     writeAnswer(id, answer) {
       registry.flush(id);
