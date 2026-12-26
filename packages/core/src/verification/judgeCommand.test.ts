@@ -1775,6 +1775,56 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ],
   ],
   [
+    'E: the last lines of a run in several packages are those of the last one',
+    [
+      'npm test --workspaces 2>&1 | tail -9',
+      0,
+      { output: lines('✔ b (0.5ms)', node(2)) },
+      'npm -r test: unknown (part-hidden) 2/0',
+    ],
+    [
+      'npm run test -w a -w b | tail -9',
+      0,
+      { output: lines('✔ b (0.5ms)', node(2)) },
+      'npm -w a -w b run test: unknown (part-hidden) 2/0',
+    ],
+    ['npm test -w a | tail -8', 0, { output: node(2) }, 'npm -w a test: pass (exit-hidden) 2/0'],
+    [
+      'npm test --workspaces 2>&1 | tail -90',
+      0,
+      { output: lines(script('node --test'), node(2), script('node --test'), node(3)) },
+      'npm -r test: pass (exit-hidden) 5/0 in 2 runs',
+    ],
+    // It stops at the first package that failed, and says so at the end.
+    [
+      'pnpm -r test 2>&1 | tail -8',
+      0,
+      { output: node(2).replaceAll(/^/gm, 'packages/b test: ') },
+      'pnpm -r test: pass (exit-hidden) 2/0',
+    ],
+    [
+      'npm test 2>&1 | tail -12',
+      0,
+      { output: lines('npm error command failed', 'npm error command sh -c x', '', node(2)) },
+      'npm test: partial (exit-summary-mismatch) 2/0 broke by check',
+    ],
+  ],
+  [
+    'C1: numbers that add up tell nothing of a limit that the command asks for',
+    [
+      'node --test --test-coverage-lines=95 | grep -E "^ℹ (tests|pass|fail)"',
+      0,
+      { output: 'ℹ tests 2\nℹ pass 2\nℹ fail 0' },
+      'node --test --test-coverage-lines=95: unknown (part-hidden) 2/0',
+    ],
+    [
+      'node --test --test-coverage-lines=95 | grep -E "^ℹ (tests|pass|fail|cancelled|Error)"',
+      0,
+      { output: 'ℹ tests 2\nℹ pass 2\nℹ fail 0\nℹ cancelled 0' },
+      'node --test --test-coverage-lines=95: pass (exit-hidden) 2/0',
+    ],
+  ],
+  [
     'no end was seen',
     ['npx vitest run', undefined, { running: true }, 'vitest run: unknown (still-running)'],
     ['npx vitest run', undefined, { background: true }, 'vitest run: unknown (background)'],

@@ -402,7 +402,8 @@ export function showsEnd(
     if (/^(?:tail|head)$/.test(program)) {
       const kept = linesKept(program, words);
       if (kept === undefined) return false;
-      return lines.length < kept || (program === 'tail' && alone && (isDecided || kept >= last));
+      const isEnd = program === 'tail' && alone && !OF_EACH_PACKAGE.test(check);
+      return lines.length < kept || (isEnd && (isDecided || kept >= last));
     }
     const lets = letsThrough(program, words);
     if (!lets) return false;
@@ -410,6 +411,13 @@ export function showsEnd(
     return ways.length > 0 && [...pass, ...ways].every((way) => [way].flat().some(lets));
   });
 }
+
+/** npm runs a script in each package whatever became of the one before. pnpm and yarn stop there. */
+const OF_EACH_PACKAGE = /^npm (?:-r|(?:-w \S+ ){2,})/;
+
+/** Whether this check can fail in a way that the numbers of its last run do not tell. */
+export const mayFailBeside = (runner: string, check: string): boolean =>
+  OF_EACH_PACKAGE.test(check) || ENDINGS[runner]?.asked?.[0].test(check) === true;
 
 /** How many lines `tail` or `head` lets through. Undefined: it counts letters, or from the other end. */
 function linesKept(program: string, words: readonly string[]): number | undefined {

@@ -32,6 +32,7 @@ import {
   endsWell,
   hasFailures,
   holdsItsEnd,
+  mayFailBeside,
   saysItBroke,
   showsEnd,
 } from './whoPrinted.ts';
@@ -210,7 +211,9 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
         if (!result || !check) continue;
         const others =
           tellers.length > 0 || near.some((i) => i !== index && mayPrint(checks[i], result));
-        if (isSureToShow(check, result.runner, part, others)) out.sure.add(index);
+        // Numbers that add up leave no test that failed unseen.
+        const isProven = result.addsUp && !mayFailBeside(result.runner, check.check);
+        if (isProven || isSureToShow(check, result.runner, part, others)) out.sure.add(index);
         // In the order of the command, between the lines around it.
         const line = from - 1 + (index + 1) / (checks.length + 1);
         if (first === last && trust === 'order')
@@ -397,13 +400,18 @@ function sayByManager(
   lines: readonly string[],
 ): void {
   // It may have been one that is no check.
-  if (scripts > 0 || !scriptFailed(lines.join('\n'))) return;
+  const hasFailed =
+    scriptFailed(lines.join('\n')) || lines.some((line) => COMMAND_FAILED.test(line));
+  if (scripts > 0 || !hasFailed) return;
   const possible = ran.filter(
     (index) => checks[index]?.runner === 'npm-script' && can[index]?.fail,
   );
   if (possible.length > 1) out.managed = possible;
   else for (const index of possible) sayBad(out, index);
 }
+
+/** It stands below the name of the script, which a `tail` takes away. */
+const COMMAND_FAILED = /^npm (?:ERR!|error) command failed$/;
 
 const sayBad = (out: Printed, index: number) =>
   out.said.set(index, { ...out.said.get(index), end: 'bad' });
