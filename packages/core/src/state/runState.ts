@@ -186,6 +186,11 @@ export interface Activity {
   durationMs?: number;
   /** Set for a command too long to keep whole. Nothing may be read from what is left of its text. */
   reading?: CommandReading;
+  /**
+   * All of its text, from which its checks are judged. A live session has two records of a command,
+   * one of a hook and one of the program, in either order. The better one takes it away.
+   */
+  whole?: string;
   /** The files a command changes, read before it was cut. Absent: none that its words tell. */
   writes?: CommandWrites;
   /** Set once these were taken over: the moves and removals that its record leaves open. */

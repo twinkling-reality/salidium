@@ -2,6 +2,7 @@ import type { ExitStatus } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
 import { SUPPRESSED } from '../redaction/sensitivePaths.ts';
 import type { Activity } from '../state/runState.ts';
+import { mayCheck } from './checkTable.ts';
 import { type CheckedRun, judgeCommand, REASONS } from './judgeCommand.ts';
 
 /*
@@ -20,6 +21,8 @@ interface Recorded {
   interrupted?: true;
   running?: true;
   background?: true;
+  /** The agent got it back while it ran. */
+  letGo?: true;
 }
 
 function judge(command: string, end: number | undefined, record: Recorded = {}) {
@@ -60,6 +63,7 @@ function judge(command: string, end: number | undefined, record: Recorded = {}) 
             outputChars: output.length,
             truncated: record.cut ?? false,
             ...(record.interrupted ? { interrupted: true } : {}),
+            ...(record.letGo ? { background: true } : {}),
           },
         }),
   };
@@ -1213,6 +1217,27 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       'cd nowhere && npx vitest run',
       1,
       { output: '(eval):cd:1: no such file or directory: nowhere' },
+      'vitest run: unknown (not-started, not-reached)',
+    ],
+    [
+      'npx tsc --noEmit && ls dist && npx vitest run; echo "exit $?"',
+      0,
+      { output: lines('ls: dist: No such file or directory', 'exit 1') },
+      'tsc --noEmit: pass',
+      'vitest run: unknown (not-started, not-reached)',
+    ],
+    // What stands behind `||`, in `if` or in a loop is not always meant to run.
+    ['ls dist || npx vitest run', 0, { output: 'a.js' }],
+    ['ls dist || npx vitest run; exit 1', 1, { output: 'a.js' }],
+    ['if [ -f a ]; then npx vitest run; fi', 0, {}, 'vitest run: unknown (maybe-skipped)'],
+    [
+      'npm test',
+      254,
+      {
+        output:
+          'npm error code ENOENT\nnpm error enoent Could not read package.json: Error: ENOENT',
+      },
+      'npm test: unknown (not-started)',
     ],
     [
       'npm run typecheck',
@@ -2408,6 +2433,7 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       'cd web && npx vitest run > a.log 2>&1; cat a.log',
       0,
       { output: `(eval):cd:1: no such file or directory: web\n${vitest(2)}` },
+      'vitest run: unknown (not-started, not-reached)',
     ],
     [
       'cd web && npx vitest run > a.log 2>&1; cat a.log',
@@ -3339,6 +3365,22 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ['npx vitest run', undefined, { running: true }, 'vitest run: unknown (still-running)'],
     ['npx vitest run', undefined, { background: true }, 'vitest run: unknown (background)'],
     ['npx vitest run', undefined, {}, 'vitest run: unknown (not-finished)'],
+    ['npx vitest run', undefined, { output: vitest(3) }, 'vitest run: unknown (not-finished) 3/0'],
+    // Claude Code gave it back while it ran. What failed until then stays failed.
+    [
+      'npx vitest run',
+      undefined,
+      { letGo: true, output: vitest(3) },
+      'vitest run: unknown (background) 3/0',
+    ],
+    ['npx vitest run', undefined, { letGo: true, output: vitest(2, 1) }, 'vitest run: fail 2/1'],
+    // It waits for a pass, and nobody saw that it came.
+    [
+      'until npx vitest run; do sleep 1; done',
+      undefined,
+      { output: vitest(2, 1) },
+      'vitest run: unknown (not-finished)',
+    ],
   ],
 ];
 
@@ -3361,6 +3403,10 @@ describe('each row', () => {
     const reasons: ReadonlySet<string> = new Set([...REASONS, 'failure-not-attributed']);
     for (const { command, run } of all.filter(({ run: { end } }) => end === 'unknown'))
       expect([command, run.caveats.filter((one) => reasons.has(one)).length]).toEqual([command, 1]);
+  });
+
+  it('is of a command that the quick look finds', () => {
+    for (const { command } of all) expect(mayCheck(command), command).toBe(true);
   });
 
   it('says that the command failed only when it did', () => {

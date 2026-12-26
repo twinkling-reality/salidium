@@ -1,5 +1,6 @@
 import type { ExitStatus } from '@salidium/protocol';
 import { SUPPRESSED } from '../redaction/sensitivePaths.ts';
+import type { Joint } from '../shell/readShell.ts';
 import type { Activity, VerificationOutcome } from '../state/runState.ts';
 import { isDirect, type PlannedCheck } from './checkTable.ts';
 import { complaintsIn } from './complaints.ts';
@@ -20,7 +21,7 @@ import {
   ranNothing,
   stripAnsi,
 } from './parseRunnerOutput.ts';
-import { type CommandPlan, planCommand } from './planCommand.ts';
+import { type CommandPlan, type Plan, planCommand } from './planCommand.ts';
 import { ANYWHERE, type Hider, stepsIn } from './recordedLines.ts';
 import { hidesItsEnd, onlySays, scriptTextOf } from './scriptText.ts';
 import { hasFailures, saysItBroke } from './whoPrinted.ts';
@@ -43,8 +44,8 @@ export const REASONS = [
   /** It ran and had nothing to check. */
   'no-tests-ran',
   /**
-   * There is no such script, program or project, or, with `port-in-use` beside it, its address was
-   * taken.
+   * There is no such script, program or project. With `port-in-use` beside it, its address was
+   * taken, and with `not-reached` the command did not come to it.
    */
   'not-started',
   /** A program that it needs is not there. */
@@ -90,6 +91,8 @@ export type Caveat =
   | 'failure-printed'
   /** Beside `not-started`: another program had the address of the server that it wanted to test. */
   | 'port-in-use'
+  /** Beside `not-started`: a step before it failed, which is no check. */
+  | 'not-reached'
   | `hidden-by-${Hider}`;
 
 /** How a check went, or several of which one failed and nobody knows which. */
@@ -145,31 +148,24 @@ const OUT_OF_TIME = 124;
 const NOT_FOUND: ReadonlySet<number | undefined> = new Set([126, 127]);
 
 /** Holds a command against its record. `from` is the session's folder. */
-export function judgeCommand(
-  activity: Activity & { plan?: CommandPlan },
-  from?: string,
-  provider?: string,
-): JudgedCommand {
+export function judgeCommand(activity: Activity, from?: string, provider?: string): JudgedCommand {
   const input = activity.input.kind === 'command' ? activity.input : undefined;
-  const { command = '', cwd = from } = input ?? {};
+  const { cwd = from } = input ?? {};
+  const command = activity.whole ?? input?.command ?? '';
   const result = activity.result?.kind === 'command' ? activity.result : undefined;
   const exit: Exit = activity.exit ?? result?.exit ?? { observation: 'unknown' };
   const output = stripAnsi(result?.outputExcerpt ?? activity.errorExcerpt ?? '');
   const open = whyOpen(activity, exit, output);
-  const before = activity.plan ?? planCommand(command, cwd, []);
+  const before = planCommand(command, cwd);
   const judged = { exit, output, ...(open ? { open } : {}) };
-  // Most commands check nothing, and their outputs are the long ones.
-  if (before.checks.length + before.works.length === 0)
+  // Most commands check nothing, and their outputs are the long ones. What became of a file says
+  // state/didWrite.ts, so without a check only what Git did is asked for.
+  if (before.checks.length === 0 && !before.works.some(({ git }) => git))
     return { runs: [], works: [], plan: before, ...judged };
   // A line that redaction took out is of nobody.
   const lines = output.split(/\r?\n/).filter((line) => !line.includes(SUPPRESSED));
   const complaints = complaintsIn(lines);
-  const plan =
-    complaints.length === 0
-      ? before
-      : activity.plan
-        ? { ...before, lost: true as const }
-        : planCommand(command, cwd, complaints);
+  const plan = complaints.length === 0 ? before : planCommand(command, cwd, complaints);
   const isTaken = output.includes(SUPPRESSED);
   const isKnown = open === undefined && exit.observation !== 'unknown';
   const fails =
@@ -185,8 +181,8 @@ export function judgeCommand(
     ...(isKnown && !isHidden ? { ends: fails || code ? ('bad' as const) : ('ok' as const) } : {}),
     ...(isKnown && code ? { code } : {}),
     lines,
-    // What redaction took out may have been any number of lines.
-    complete: isKept && !isCut,
+    // What redaction took out may have been any number of lines, and what still runs goes on to print.
+    complete: isKept && !isCut && exit.observation !== 'unknown',
     ...(isKept && isCut ? wholeFrom(lines) : {}),
     strict: provider === 'codex',
   };
@@ -217,6 +213,7 @@ function whyOpen(
   // An exit code of its own means the command came to its end, wherever it ran.
   const inBackground =
     (input.kind === 'command' && input.background === true) ||
+    (result?.kind === 'command' && result.background === true) ||
     /^Command running in background/i.test(output);
   if (inBackground && exit.observation !== 'explicit') return 'background';
   if (result?.kind === 'command' && result.interrupted) return 'interrupted';
@@ -224,7 +221,10 @@ function whyOpen(
 }
 
 /** A row of a command that nobody saw end. What its checks printed may not be all. */
-function leftOpen({ checks, place, summary, sum, behind }: CheckedRun, reason: Reason): CheckedRun {
+function leftOpen(row: CheckedRun, reason: Reason): CheckedRun {
+  const { checks, place, summary, sum, behind } = row;
+  // What still runs takes no failure back that the check printed.
+  if (reason === 'background' && row.end === 'fail' && summary?.outcome === 'fail') return row;
   return {
     ...{ checks, place, end: 'unknown', caveats: [reason] },
     ...(summary ? { summary } : {}),
@@ -471,10 +471,37 @@ function rowsOf(known: Known): CheckedRun[] {
       ...(summary ? { summary } : {}),
     });
   }
+  if (rows.every(({ end }) => end === 'pass')) rows.push(...neverReached(known));
   rows.sort((a, b) => a.place - b.place);
   noteBroke(rows, known);
   noteBehind(rows, plan);
   return rows;
+}
+
+/** The checks that did not run because a step before them failed. */
+function neverReached({ plan, conclusion, hasFailed }: Known): CheckedRun[] {
+  return [...checksInTurn(plan.body)].flatMap(({ index, isLed }) => {
+    const { pass, fail } = conclusion.checks[index] ?? UNKNOWN;
+    const check = plan.checks[index];
+    // Without `&&` only the end says whether the shell left with an error.
+    if (!check || pass || fail || !(isLed || hasFailed)) return [];
+    const caveats: Caveat[] = ['not-started', 'not-reached'];
+    return [{ checks: [check], place: index, end: 'unknown' as const, caveats }];
+  });
+}
+
+/** The checks that run when no step before them fails. `isLed`: one of them stands before it with `&&`. */
+function* checksInTurn(plan: Plan, isLed = false): Generator<{ index: number; isLed: boolean }> {
+  if (plan.is === 'step' && plan.check !== undefined) yield { index: plan.check, isLed };
+  else if (plan.is === 'shell') yield* checksInTurn(plan.body, isLed);
+  else if (plan.is === 'pipe') for (const part of plan.parts) yield* checksInTurn(part, isLed);
+  else if (plan.is === 'list') {
+    let before: Joint = '';
+    for (const { plan: item, joint } of plan.items) {
+      if (before !== '||') yield* checksInTurn(item, isLed || before === '&&');
+      before = joint;
+    }
+  }
 }
 
 type Row = Omit<CheckedRun, 'checks' | 'place'>;
@@ -582,7 +609,7 @@ function byItsResult(
     !printed.whole.has(index) ||
     (check.again === true && check.shown !== 'all') ||
     !printed.sure.has(index);
-  if (isPart) return row('unknown', 'part-hidden');
+  if (isPart) return row('unknown', known.isEnded ? 'part-hidden' : 'not-finished');
   if (printed.goesOn.has(index)) return row('unknown', 'script-goes-on');
   if (printed.broken.has(index)) return row('unknown', 'exit-hidden', ...hiddenBy(open.why));
   return row('pass', 'exit-hidden', ...hiddenBy(open.why));
@@ -618,6 +645,8 @@ function byTheEnd(
   if (pass && !fail && !skip) {
     // Where a part is missing, a failure that nobody can place is a doubt about a good end.
     if (likely && ranNothing(likely)) return row('unknown', 'no-tests-ran');
+    // A loop that waits for a pass may still wait.
+    if (open.untilPassed && !known.isEnded) return row('unknown', 'not-finished');
     const isDoubted = !ending.complete && (likely ?? group)?.outcome === 'fail';
     return isDoubted ? row('unknown', 'failure-shared') : row('pass');
   }
