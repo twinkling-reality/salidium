@@ -2291,7 +2291,11 @@ export function isCredentialDumpCommand(command: string): boolean {
   }
 }
 
-function printsCredentials(command: string): boolean {
+/** `set(name, n) {` in a script is a call. A shell takes it for a mistake, and prints nothing for it. */
+const IS_CALLED = /\b(?:set|export|declare|typeset)(?=\()/g;
+
+function printsCredentials(given: string): boolean {
+  const command = given.replace(IS_CALLED, 'called');
   if (dumps(command, 0) || teesSensitive(command) === 'alone') return true;
   // A quote in a text that is only written, or in a comment, would hide all that comes after it. So
   // each line is read alone as well. One that leaves a quote open may end a text that began before

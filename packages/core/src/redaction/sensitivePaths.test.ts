@@ -1230,6 +1230,8 @@ describe('a command that reads a sensitive file and prints nothing of it', () =>
     'git diff --name-only -- .env',
     'git diff --stat HEAD~1 .env',
     'git show --name-status HEAD -- .env',
+    "cat > a.js <<'E'\nclass A {\n  set(name, n) {\n    this.n = n;\n  }\n}\nE\nnpm test",
+    'python3 -c "\nseen = 1\nset(seen)\n"',
   ])('is no reason to withhold the output: %s', (command) => {
     expect(isCredentialDumpCommand(command)).toBe(false);
   });
@@ -1251,6 +1253,8 @@ describe('a command that reads a sensitive file and prints nothing of it', () =>
     'git show --stat HEAD:.env',
     'git show --oneline HEAD -- .env',
     'git log --cc -- .env',
+    "cat > a.js <<'E'\nset(name, n) {\nE\nset",
+    "echo 'a' && (set)",
   ])('and one that prints a line of it is: %s', (command) => {
     expect(isCredentialDumpCommand(command)).toBe(true);
   });
