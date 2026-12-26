@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { asObject, asString, excerpt, safeJson } from '@salidium/adapter-kit';
-import { createRedactor, SUPPRESSED, unnumbered, withoutSensitiveWrites } from '@salidium/core';
+import { createRedactor, SUPPRESSED, withoutSensitiveWrites } from '@salidium/core';
 import {
   type CanonicalEvent,
   CanonicalTimestampSchema,
@@ -203,7 +203,7 @@ export function parseRowData(row: MessageRow): Record<string, unknown> | undefin
 
 /** Of the title as it is stored. One of the whole title would let a guess of what was cut out be tried. */
 const titleDigest = (title: string): string =>
-  recordHash(unnumbered(createRedactor().redact(title).text)).slice(7, 23);
+  recordHash(createRedactor().redact(title).text).slice(7, 23);
 
 /** Session-level events for one OpenCode session: the root starts the Salidium session, a child opens a lane. */
 export function mapSession(ctx: SessionContext): CanonicalEvent[] {

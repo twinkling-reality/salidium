@@ -833,6 +833,15 @@ describe('the title of an OpenCode session', () => {
     // The three are the same text when they are stored.
     expect(told(h.events)).toHaveLength(1);
   });
+
+  it('is told where only a number changes that looks like the one of a hidden value', () => {
+    const id = store.session({ directory: PROJECT, title: 'Repair [BUG#12]', timeCreated: T0 });
+    const h = harness();
+    h.poll();
+    rename(id, 'Repair [BUG#13]', 1);
+    h.poll();
+    expect(told(h.events).map((e) => e.title)).toEqual(['Repair [BUG#12]', 'Repair [BUG#13]']);
+  });
 });
 
 describe('OpenCode raw records', () => {
