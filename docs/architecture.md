@@ -449,7 +449,8 @@ the line that it could not run. So the written values are taken out of it too
 (`packages/core/src/redaction/writtenValues.ts`): a value that could be nothing else, wherever it stands,
 also within a longer word, and the value of a setting whose name has a word such as `PASSWORD`, `TOKEN`
 or `KEY` in it (`DB_PASS_MAIN`), unless a word behind that says that the setting is only about one
-(`TOKEN_LIMIT`, `PASSWORD_FILE`). The words are those of the general redactor. A variable that stands
+(`TOKEN_LIMIT`, `PASSWORD_FILE`). The words are those of the general redactor. A setting such as
+`AUTH_ROLE` or `KEY_COLUMN` holds a secret only when its value is no ordinary word. A variable that stands
 behind such a name holds one too (`P=heron; echo "DB_PASSWORD=$P"`), and so does what a function or
 `printf` puts behind the name. Such a value is found as it was written and as JSON, an address, a
 shell, SQL or HTML spells it, also up to a quote in it, because a program that takes that for the end

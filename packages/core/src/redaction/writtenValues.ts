@@ -59,6 +59,12 @@ export function isDistinctive(word: string): boolean {
 export const isUnusual = (value: string): boolean =>
   value.split(/[^\p{L}\p{N}]+/u).some((part) => !ORDINARY.test(part));
 
+/** What a setting says of a secret, a login or a code, as in `AUTH_ROLE` and `KEY_COLUMN`. */
+const ABOUT_ONE =
+  /^(?:backend|callback|channel|client|colou?r|column|domain|kind|locale|owner|realm|redirect|roles?|service|strategy|symbol|through)$/i;
+/** Other words that begin like one for a secret, and codes that are given to everybody. */
+const IS_NONE = /(?:^|_)(?:passages?|passports?|secretar(?:y|ies|iat)|(?:coupon|promo)_codes?)$/i;
+
 /**
  * Whether a setting holds a secret, by its name. A word for one counts wherever it stands, as in
  * `DB_PASS_MAIN`, unless a part behind it says that the setting is only about one, as in
@@ -68,6 +74,10 @@ export function namesSecret(name: string, value: string): boolean {
   const parts = name.replace(/([a-z\d])(?=[A-Z])/g, '$1_').split(/[_.-]+/);
   const word = parts.findLastIndex((part) => namesCredential(part, value));
   if (word < 0) return false;
+  const isNone =
+    parts.slice(word + 1).some((part) => ABOUT_ONE.test(part)) ||
+    IS_NONE.test(parts.slice(0, word + 1).join('_'));
+  if (isNone && !isUnusual(value)) return false;
   for (let end = word + 1; end <= parts.length; end++) {
     spend(name.length);
     if (!namesCredential(parts.slice(0, end).join('_'), value)) return false;

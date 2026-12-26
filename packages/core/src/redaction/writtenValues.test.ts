@@ -293,6 +293,29 @@ describe('what a command wrote into a sensitive file goes from its own output', 
       expect([isHidden(name), namesCredential(name, 'quietheron')]).toEqual([isSecret, !isSecret]);
     });
 
+    it.each(
+      both(`
+        AUTH_DOMAIN AUTH_ROLE AUTH_REALM AUTH_STRATEGY OAUTH_CLIENT TOKEN_KIND KEY_COLUMN
+        PASS_THROUGH PIN_COLOR CODE_OWNER SEED_LOCALE PROMO_CODE PASSAGE SECRETARY`),
+    )('%s holds an ordinary word, and a password all the same', (name) => {
+      expect([isHidden(name), isHidden(name, 'xK9mQ2')]).toEqual([false, true]);
+    });
+
+    it.each([
+      ['AUTH_DOMAIN', 'accounts.example.com'],
+      ['AUTH_CALLBACK', '/signed/in'],
+      ['AUTH_ROLES', 'editor,viewer'],
+    ])('%s=%s, whose value is made of ordinary words', (name, value) => {
+      expect(isHidden(name, value)).toBe(false);
+    });
+
+    it.each(both('OWNER_PASSWORD CLIENT_SECRET ROLE_TOKEN PASSAGE_KEY PROMO_CODE_SECRET'))(
+      '%s holds a secret, whatever stands before the word for it',
+      (name) => {
+        expect(isHidden(name)).toBe(true);
+      },
+    );
+
     it.each([
       ['MAX_TOKENS', '200000'],
       ['MAX_TOKENS_PER_REQUEST', '200000'],
