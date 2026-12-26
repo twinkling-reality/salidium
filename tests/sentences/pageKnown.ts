@@ -253,11 +253,18 @@ export const KNOWN = {
     'does not say that a file changed after the commit': session(
       ...[edit('pay'), commit(), sed('pay')],
     ),
+    // The push that ended the first command badly hides that its commit was made.
+    'counts more files as created and deleted': {
+      ...session(
+        make('fresh'),
+        together(commit('all'), push()),
+        together(remove('fresh'), stash()),
+      ),
+      ahead: true,
+    },
     // It stands on the page as started, and neither in the row of the list nor at its step.
     'says nothing of a check that has no end': session(run('test'), run('types', 'open')),
     'shows a step as done that did not simply end': inCodex(run('test', 'open')),
-    // The steps show both changes, and so many lines as the file had then.
-    'says that no change is recorded, and one is': session(make('fresh'), remove('fresh')),
     // Its first printed line says that the time was over. The new judge looks only for `timeout`.
     'says failed of a run that was cut off': inCodex(run('test', 'timeout')),
     'calls a check failed that was cut off': inCodex(run('test', 'timeout')),

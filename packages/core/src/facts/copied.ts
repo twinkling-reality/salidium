@@ -195,6 +195,7 @@ export function recordedLines(say: Say, page: SessionPage): string[] {
         [say.files(files.sum), say.lines(files.sum, true)].filter(Boolean).join(', ') || undefined,
       ) ?? say.noFiles(page),
       say.folder(files),
+      say.passed(files),
       ended(say.outside(files)),
       say.maybe(files),
     ),

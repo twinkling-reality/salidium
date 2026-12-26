@@ -126,6 +126,7 @@ const places = {
   files: page((x) => say.files(x.files.sum)),
   noFiles: page(say.noFiles),
   lines: page((x) => say.lines(x.files.sum, true)),
+  passed: page((x) => say.passed(x.files)),
   maybe: page((x) => say.maybe(x.files)),
   branch: page(say.branch),
   commits: page(say.commits),
@@ -549,6 +550,8 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
       numbers: 'at least +22 −18 lines in 8 changes',
     },
   },
+  // Nothing is created and deleted again in the examples.
+  passed: {},
   maybe: {
     changedAfter: '1 command may have modified more files.',
     whichFailed: '1 command may have modified more files.',

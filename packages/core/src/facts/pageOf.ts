@@ -608,6 +608,7 @@ function filesOf(from: Read, size: Size): Files {
     ...(both.list.length ? { shared: both.list } : {}),
     wrote: wrote.list,
     ...lessOf({ perhaps: named.left, shared: both.left, wrote: wrote.left }),
+    ...(work.passing.length ? { passed: work.passing.length } : {}),
     ...(isMore ? { wroteMore: true as const } : {}),
     ...(work.folder && sure.length ? { folder: { name: nameOf(work.folder), inside: false } } : {}),
     ...(beyond.paths.length

@@ -82,8 +82,9 @@ export function Facts({ page }: { page: SessionPage }) {
     say.maybe(files),
     say.plan(facts),
   ];
-  const [claim, outside, uncompared, background, folder] = [
+  const [claim, passed, outside, uncompared, background, folder] = [
     say.claim(facts),
+    say.passed(files),
     say.outside(files),
     say.uncompared(facts),
     say.background(facts),
@@ -146,6 +147,7 @@ export function Facts({ page }: { page: SessionPage }) {
               say.noFiles(page)
             )}
             {folder && <p className="sp-note">{folder}</p>}
+            {passed && <p className="sp-note">{passed}</p>}
             {maybe && <p className="sp-note">{maybe}</p>}
             {outside && <p className="sp-note">{outside}</p>}
           </Row>

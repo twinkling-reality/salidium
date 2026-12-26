@@ -49,6 +49,14 @@ describe('a command that waits for the permission', () => {
   });
 });
 
+describe('files of which nothing is left', () => {
+  it('are no reason to say that nothing changed', () => {
+    const one = '1 file was created and later deleted.';
+    expect(said(session(make('fresh'), remove('fresh')), 'passed', 'noFiles')).toEqual([one]);
+    expect(said(session(make('fresh')), 'passed', 'noFiles')).toEqual([]);
+  });
+});
+
 describe('a file that another session may have changed while a command ran', () => {
   const during = run('test', 'pass', { during: 'pay', whose: 'theirs' });
   const doubt =
@@ -130,10 +138,12 @@ describe('the number of changed files and lines', () => {
     ]);
   });
 
-  it('has a file that a later request deletes at both, and the session has nothing of it', () => {
-    expect(counted(session(make('fresh'), edit('pay'), turn, remove('fresh')))).toEqual([
+  it('has a file that a later request deletes at both, and the session says why it has none', () => {
+    const of = session(make('fresh'), edit('pay'), turn, remove('fresh'));
+    expect(counted(of)).toEqual([
       ...['1 file +1 −1 lines', '2 files, 1 new +3 −1 lines', '1 file, deleted'],
     ]);
+    expect(said(of, 'passed', 'noFiles')).toEqual(['1 file was created and later deleted.']);
     // Within one request nothing of it is left either.
     expect(counted(session(make('fresh'), remove('fresh'), edit('pay')))).toEqual([
       ...['1 file +1 −1 lines', '1 file +1 −1 lines'],

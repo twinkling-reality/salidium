@@ -1325,6 +1325,20 @@ export const ROWS: Rows = {
   ],
   folder: NOT_LOCATED,
   movedFrom: 'names the old path out of the record, and no step here moves a file',
+  passed: [
+    [
+      '@N file[s] {was|were} created and later deleted.',
+      ({ truth }, [n]) => {
+        const { written, begin, end } = truth;
+        const passed = [...written].filter(
+          ([path, by]) =>
+            ![begin, end].some(({ files }) => files.has(path)) &&
+            by.some(({ after }) => after.files.has(path)),
+        );
+        return wrongUnless(number(n) <= passed.length, 'counts more files as created and deleted');
+      },
+    ],
+  ],
   noFiles: [
     [
       'No file changes [<in >{the project|this folder} ]are recorded.',

@@ -1083,8 +1083,11 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
         ? s(`Possibly ${mayGo ? 'moved or deleted' : undone(lost && 'all')} by a later command.`)
         : undefined,
     movedFrom: ({ from }: ChangedFile) => (from ? s(`Moved from ${from}`) : undefined),
-    noFiles: ({ files: { sum, outside }, way }: SessionPage) =>
-      way.steps && !sum.files && !sum.perhaps
+    /** Why a request can count a file that the session does not count. */
+    passed: ({ passed: n = 0 }: Files) =>
+      n ? s(`${many(n, 'file')} ${n > 1 ? 'were' : 'was'} created and later deleted.`) : undefined,
+    noFiles: ({ files: { sum, outside, passed }, way }: SessionPage) =>
+      way.steps && !sum.files && !sum.perhaps && !passed
         ? s(
             `No file changes ${outside ? `in ${outside.trees ? 'this folder' : 'the project'} ` : ''}are recorded.`,
           )

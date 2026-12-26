@@ -265,7 +265,7 @@ function rowsOf({ page, say, groups }: Seen): Pieces[] {
     under(
       LABELS.changed,
       ...[say.files(files.sum), say.lines(files.sum, true) ?? say.noFiles(page)],
-      ...[say.folder(files), say.outside(files), say.maybe(files)],
+      ...[say.folder(files), say.passed(files), say.outside(files), say.maybe(files)],
     ),
     under(
       ...[LABELS.git, say.branch(page), say.commits(page), say.behind(facts), say.pushed(page)],

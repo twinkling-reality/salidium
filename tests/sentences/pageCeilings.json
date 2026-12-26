@@ -76,7 +76,6 @@
   "says that a run of all tests may have left some out | fact": 1,
   "says that a run of all tests may have left some out | notes": 1,
   "says that a run of all tests may have left some out | part": 1,
-  "says that no change is recorded, and one is | noFiles": 4,
   "says that the command reported an error, and a time limit ended it | brief": 2,
   "says that the command reported an error, and a time limit ended it | broke": 1,
   "says that the command reported an error, and a time limit ended it | fact": 1,

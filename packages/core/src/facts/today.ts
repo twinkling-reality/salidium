@@ -1018,13 +1018,13 @@ export function workOf(state: RunState, told: Told & Paused): Work {
     return { ...one, what, at: lastChangedAt, seq: lastChangeSeq };
   };
   const history = historyOf(state);
-  const fates = fatesOf(state, sure, (files) =>
+  const byGit = (files: readonly FileState[]) =>
     putBack(state, files, unread, (callId) => {
       const call = state.activities[callId];
       const command = call && commandOf(call, told);
       return command === undefined ? undefined : { command, output: printedText(call) };
-    }),
-  );
+    });
+  const fates = fatesOf(state, sure, byGit);
   const counted = (file: FileState) => {
     const list = history.changes.get(pathIn(state, file.path)) ?? [];
     const recorded = asRecorded(state, file, list, fates.takers(file));
@@ -1032,10 +1032,12 @@ export function workOf(state: RunState, told: Told & Paused): Work {
     const isMore = naming.has(pathIn(state, file.path)) && !fates.back.has(file.path);
     return isMore ? { ...recorded, linesUnknown: true as const } : recorded;
   };
-  const isPassing = (file: FileState) => {
+  const passing = all.filter((file) => {
     const { gone, ...before } = file;
-    return file.made && gone && !file.inferred && groupOf(state, before) !== 'scratch';
-  };
+    const isGone = file.made && gone && !file.inferred && isInside(file);
+    return isGone && groupOf(state, before) !== 'scratch';
+  });
+  const isBack = byGit(passing);
   const naming = new Map<string, string[]>();
   const names = (callId: string, path: string) => {
     const by = naming.get(pathIn(state, path)) ?? [];
@@ -1059,7 +1061,7 @@ export function workOf(state: RunState, told: Told & Paused): Work {
     if (path !== undefined && isNamed(callId, path)) names(callId, path);
   return {
     sure: sure.map(counted),
-    passing: all.filter((file) => isInside(file) && isPassing(file)).map(counted),
+    passing: passing.filter(({ path }) => !isBack.has(path)).map(counted),
     own: new Set(kept.map((file) => pathIn(state, file.path))),
     perhaps,
     named: state.listsChanges ? [] : perhaps,
