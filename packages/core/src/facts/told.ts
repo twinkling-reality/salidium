@@ -361,9 +361,12 @@ export function toldIn(events: Iterable<StoredEvent>, told: Told = { ends: undef
         if (one) Object.assign(one, hiding(one, values));
     };
     const near = nearTo(words, ends, told.called);
-    if (!ends.some((one) => isSameText(one, words)))
+    // Two of one way that hide a value under other numbers are two, unless they are one entry.
+    const isOne = (one: End) =>
+      isSameAccount(one, words, one.at !== words.at && !near.includes(one));
+    if (!ends.some((one) => isSameText(one, words) && isOne(one)))
       hide(near.map((one) => hiddenInOne(one, words)).find((values) => values));
-    const [before, ...others] = ends.filter((one) => isSameAccount(one, words));
+    const [before, ...others] = ends.filter(isOne);
     if (!before) ends.push(words);
     else {
       const ways = [...(before.by ?? []), ...by];
@@ -391,12 +394,11 @@ export function toldIn(events: Iterable<StoredEvent>, told: Told = { ends: undef
       if (!words.gap && told.opens.get(turn)?.id === id) told.opens.delete(turn);
     }
     const { provider, channel } = event.source;
-    if (provider === 'codex' && channel !== 'hook') told.over.set(turn, words);
+    if (provider === 'codex' && channel !== 'hook') told.over.set(turn, before ?? words);
     // What a hook tells before the end that Codex writes was sent back by a hook of the person. The
     // agent went on, so that was no answer.
     const over = told.over.get(turn);
-    const isEnd = (one: Said) =>
-      !parted.has(one) && (!over || one.at >= over.at || isSameAccount(one, over));
+    const isEnd = (one: Said) => !parted.has(one) && (!over || one === over || one.at >= over.at);
     told.ends.set(
       turn,
       ends.filter(isEnd).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)),

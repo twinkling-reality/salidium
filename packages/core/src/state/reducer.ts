@@ -608,7 +608,7 @@ function onTurnEnded(state: RunState, e: StoredEventOf<'turn.ended'>, log: Chang
   if (!turn && e.turnId) turn = openForWork(state, e.turnId, e);
   if (!turn) return;
   const { id } = turn;
-  const { before, now, hidden } = accountsAt(state, turn, e);
+  const { before, now, isNear, hidden } = accountsAt(state, turn, e);
   if (hidden) hideInTurn(state, turn, hidden);
   if (now.text && now.parts) sayWhole(state, turn, e, now, log);
   if (turn.endedAt && turn.endedAt !== e.ts) turn.otherEnds = [...(turn.otherEnds ?? []), e.ts];
@@ -629,7 +629,9 @@ function onTurnEnded(state: RunState, e: StoredEventOf<'turn.ended'>, log: Chang
       (!staysSo && (e.ts > turn.endedAt || (e.ts === turn.endedAt && e.outcome === 'completed'))));
   if (wentOn) state.issues = state.issues.filter((issue) => issue.id !== `turn-failed:${id}`);
   if (turn.endedAt && !turn.endInferred && !wentOn) {
-    const same = hidden || !now.text || !before.text || isSameAccount(now, before);
+    // Two of one way that hide a value under other numbers are two, unless they are one entry.
+    const isNumbered = !isNear && e.ts !== turn.endedAt;
+    const same = hidden || !now.text || !before.text || isSameAccount(now, before, isNumbered);
     // A stop hook can send the agent back to work: the last account counts, not the first.
     if (same || staysSo || (!isLast && e.ts <= turn.endedAt)) {
       const isMore = same && now.text !== '' && tellsMore(now, before);
@@ -737,8 +739,8 @@ function accountsAt(state: RunState, turn: Turn, e: StoredEventOf<'turn.ended'>)
     !endedBy?.includes(wayOf(e)) &&
     isOneMomentOf(state, turn, endedAt, e.ts);
   const hidden = isNear ? hiddenInOne(before, now) : undefined;
-  if (!hidden) return { before, now, hidden };
-  return { before: hidingIn(before, hidden), now: hidingIn(now, hidden), hidden };
+  if (!hidden) return { before, now, isNear, hidden };
+  return { before: hidingIn(before, hidden), now: hidingIn(now, hidden), isNear, hidden };
 }
 
 /**

@@ -275,6 +275,27 @@ describe('an answer of which one account hides a value', () => {
       ]);
   });
 
+  it('is another one than the next when both hide a value, under two numbers', () => {
+    const [first, second] = [`It is ${HIDDEN}.`, 'It is [SECRET#2].'];
+    const [hooks, records] = (['hook', 'record'] as const).map((way) => [
+      ends(way, 5, first),
+      ends(way, 7, second),
+    ]) as [StoredEvent[], StoredEvent[]];
+    const inTurn = [0, 1].flatMap((i) => [records[i], hooks[i]] as StoredEvent[]);
+    for (const all of [hooks, records, inTurn, [...hooks, ...records], [...records, ...hooks]]) {
+      expect(answersOf(...all)).toEqual([first, second]);
+      expect(sessionOf(...begin, ...all).state.turns[0]?.lastMessage).toBe(second);
+    }
+    // One of the two ways shows the values. Each belongs to the answer that is nearest to it.
+    const open = [ends('hook', 5, `It is ${KEY}.`), ends('hook', 7, `It is ${OTHER}.`)];
+    for (const all of [
+      [...open, ...records],
+      [...records, ...open],
+      [...open, records[1] as StoredEvent, records[0] as StoredEvent],
+    ])
+      expect(answersOf(...all)).toEqual([first, second]);
+  });
+
   it('has the numbers of the record, which are the same after each start', () => {
     const [hook, record] = [
       ends('hook', 5, 'It is [SECRET#7].'),
@@ -451,6 +472,7 @@ describe('an answer that was cut at its limit and went on, with a value in it', 
     const whole = `The word is ${HIDDEN} and it ends.`;
     const both = [cut(5, pieces, whole), ends('hook', 5.1, 'Wq8821k and it ends.')] as const;
     for (const [ofRecord, ofHook] of [
+      ['[SECRET#2] and it ends.', `${OTHER} and it ends.`],
       ['Done.', 'Done.'],
       ['And k.', 'And k.'],
     ] as const) {

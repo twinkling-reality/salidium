@@ -70,18 +70,19 @@ const knownWith = ({ text, parts }: Account, other: Account): string =>
 /**
  * Whether one account came in twice. The program and its record both tell the end, and a long
  * message is written down in pieces, each with all that was said so far. Of an answer that was cut
- * at its limit and went on, a hook knows the last part alone.
+ * at its limit and went on, a hook knows the last part alone. `isNumbered`: placeholders with other
+ * numbers stand for other values.
  */
-export function isSameAccount(a: Account, b: Account): boolean {
+export function isSameAccount(a: Account, b: Account, isNumbered = false): boolean {
   if (a.parts?.first !== undefined && a.parts.first === b.parts?.first) return true;
+  const oneLine = (text: string) =>
+    (isNumbered ? text : unnumbered(text)).replace(/\s+/g, ' ').trim();
   const [x, y] = [oneLine(knownWith(a, b)), oneLine(knownWith(b, a))];
   const [p, q] = [x.slice(0, ENOUGH), y.slice(0, ENOUGH)];
   if (p.startsWith(q) || q.startsWith(p)) return true;
   const [whole, part] = a.parts ? [oneLine(a.text), y] : [oneLine(b.text), x];
   return Boolean(a.parts || b.parts) && whole.endsWith(part.slice(-ENOUGH));
 }
-
-const oneLine = (text: string) => unnumbered(text).replace(/\s+/g, ' ').trim();
 
 /** What only one of two accounts of the same words hides. Undefined when the words are others. */
 export const hiddenInOne = (a: Account, b: Account): Values | undefined =>
