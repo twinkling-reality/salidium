@@ -72,11 +72,14 @@ export interface Run {
 }
 
 const inside = (folder: string, path: string) => path.startsWith(`${folder}/`);
-/** Whether one run looks at everything that the other looks at. */
+/**
+ * Whether one run looks at everything that the other looks at. Rule: tests that failed in a script are
+ * answered by all tests of their runner, and an error behind tests that passed is not.
+ */
 const holds = (all: Run, part: Run) =>
   all.check.kind === part.check.kind &&
   all.check.scope === 'full' &&
-  !part.check.special &&
+  (!part.check.special || (all.name === 'test' && part.name === 'script' && part.end === 'fail')) &&
   (all.check.folder === part.check.folder || inside(all.check.folder, part.check.folder));
 const DOCUMENTS = new Set<string>(['readme', 'guide']);
 

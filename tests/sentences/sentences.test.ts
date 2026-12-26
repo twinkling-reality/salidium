@@ -132,6 +132,14 @@ describe('the truth of a session', () => {
     ['a document', session(edit('readme')), ['readme'], [], []],
     ['a failure that a part repeats', session(run('test', 'fail'), run('part')), [], [], ['test']],
     ['a failure that is gone', session(run('testA', 'fail'), run('test')), [], [], []],
+    ['tests that failed in a script', session(run('script', 'fail'), run('test')), [], [], []],
+    [
+      'an error behind the tests of a script',
+      session(run('script', 'odd'), run('test')),
+      [],
+      [],
+      ['script'],
+    ],
     [
       'a failure after the pass',
       session(edit('pay'), run('test'), run('test', 'fail'), run('types')),
