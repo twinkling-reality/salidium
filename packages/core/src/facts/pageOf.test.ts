@@ -1252,6 +1252,19 @@ describe('the state of a session', () => {
       expect(tells('npx vitest run', letGo, again)).toEqual(inList(OPEN));
     });
 
+    it('says that a command runs when the hook of its own program came after its record', () => {
+      const saysAfter = (reason: string, ...rest: Tell[]) =>
+        says((b) => [
+          began(b, 'c1', 'npm run bench'),
+          // Between the two accounts of the call, which are of 10:30:07 and 10:30:09.
+          { ...b.sessionStarted(), id: reason, reason, ts: '2026-08-16T10:30:08.000Z' },
+          ...rest.flatMap((one) => one(b)),
+        ]);
+      expect(saysAfter('startup')).toBe(CALLED);
+      expect(saysAfter('resume', (b) => [begins(b, 'c1', 'npm run bench')])).toBe(BENCH);
+      expect(saysAfter('resume')).toBe(LAST);
+    });
+
     it('does not name a check a second time', () => {
       const tell: Tell = (b) => [b.turnStarted('Test it'), begins(b, 'c1', 'npx vitest run')];
       const { page } = sessionFrom(tell, {}, JUST_NOW);

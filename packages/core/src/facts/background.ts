@@ -53,20 +53,29 @@ export function stoppedIn({ activities, subagents }: RunState): Set<string> {
   return out;
 }
 
+/**
+ * Whether something is older than the last start of its program. The record can have a call from
+ * before the hook of that start was heard, so where a hook tells the call too, its time counts.
+ */
+const isBefore = (
+  { beganAt, startedAt }: Pick<Activity, 'beganAt' | 'startedAt'>,
+  { begunAt = '' }: Told,
+) => (beganAt ?? startedAt) < begunAt;
+
 /** Helpers and commands that went on beside the agent. Neither their end is recorded nor that of the session. */
 export function inBackground(
   state: RunState,
-  { begunAt = '' }: Told,
+  told: Told,
 ): { helpers: SubagentState[]; commands: Activity[] } {
   if (state.endedAt) return { helpers: [], commands: [] };
   const stopped = stoppedIn(state);
-  const isOf = ({ startedAt }: { startedAt: string }) => startedAt >= begunAt;
   return {
     helpers: Object.values(state.subagents).filter(
-      (one) => isOf(one) && one.background === true && !one.endedAt && !stopped.has(one.id),
+      (one) =>
+        !isBefore(one, told) && one.background === true && !one.endedAt && !stopped.has(one.id),
     ),
     commands: Object.values(state.activities).filter(
-      (call) => isOf(call) && !call.agentId && isOpen(call) && !stopped.has(call.callId),
+      (call) => !isBefore(call, told) && !call.agentId && isOpen(call) && !stopped.has(call.callId),
     ),
   };
 }
@@ -98,10 +107,10 @@ export const onlyCalled = (call: Activity, told: Told): { called?: true } =>
  * Of something without an end in the record: whether it was left behind, because the agent went on to
  * a later request without it, or the program of the agent began again since. It runs no more then.
  */
-export function wasLeft(state: RunState, callId: string, { begunAt = '' }: Told): { left?: true } {
+export function wasLeft(state: RunState, callId: string, told: Told): { left?: true } {
   const call = state.activities[callId];
-  const isIn = call?.result !== undefined || state.running.includes(callId);
-  return isIn && (call?.startedAt ?? '') >= begunAt ? {} : { left: true };
+  if (!call || isBefore(call, told)) return { left: true };
+  return call.result || state.running.includes(callId) ? {} : { left: true };
 }
 
 /**

@@ -263,8 +263,9 @@ export function toldIn(events: Iterable<StoredEvent>, told: Told = { ends: undef
     // At its start a session names the model that is set, and that one may never answer. A program
     // that names only a change has answered with it when there are words before the first change.
     if (event.kind === 'session.started') told.modelSet ??= event.model;
-    // The same program goes on after these two, and a record that is read without hooks has no reason.
-    if (event.kind === 'session.started' && /^(?!compact|clear)./.test(event.reason ?? ''))
+    // The same program goes on after the first two, and nothing ran before the last. A record that is
+    // read without hooks has no reason.
+    if (event.kind === 'session.started' && /^(?!compact|clear|startup)./.test(event.reason ?? ''))
       told.begunAt = maxTs(told.begunAt, event.ts);
     if (event.kind === 'session.ended' && event.source.provider === 'claude-code')
       if (CLOSED.has(event.reason ?? '')) told.closedAt = event.ts;
