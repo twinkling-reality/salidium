@@ -1,5 +1,7 @@
+import { isDirect } from './checkTable.ts';
 import { concludeChecks } from './concludeChecks.ts';
 import { planCommand } from './planCommand.ts';
+import { stepsIn } from './recordedLines.ts';
 
 /*
  * What npm and pnpm print before a script: its name, and below it its text.
@@ -46,6 +48,45 @@ export function scriptTextOf(words: string, lines: readonly string[]): ScriptTex
     return text === undefined ? [] : { at, text };
   });
   return { isSilent, texts: found.map(({ text }) => text), begins: found.map(({ at }) => at) };
+}
+
+/** What a script does in one step. `isLoud`: when it fails, that is seen in what it prints. */
+interface ScriptStep {
+  runner: string | undefined;
+  isLoud: boolean;
+}
+
+/** With more scripts in one another nobody looks. */
+const MAX_DEPTH = 4;
+
+function stepsOfText(text: string, lines: readonly string[], depth = 0): ScriptStep[] {
+  const { body, checks } = planCommand(text);
+  return [...stepsIn(body)].flatMap(({ check: index, begins, ends, loud }) => {
+    const header = begins && new RegExp(`^${begins.line}\\s*$`);
+    const at = header ? lines.findIndex((line) => header.test(line)) : -1;
+    const inside = at < 0 ? undefined : /^> (.+)$/.exec(lines[at + 1] ?? '')?.[1];
+    if (inside && depth < MAX_DEPTH) return stepsOfText(inside, lines, depth + 1);
+    const check = index === undefined ? undefined : checks[index];
+    const isShown = check !== undefined && isDirect(check) && check.shown === 'all' && !check.muted;
+    return {
+      runner: check && isDirect(check) ? check.runner : undefined,
+      isLoud: ends === 'ok' || loud !== undefined || isShown,
+    };
+  });
+}
+
+/**
+ * Whether a script goes on behind the result of this runner with a step that can fail unseen, as in
+ * `vitest run && node check.js`. What the tests printed looks the same then.
+ */
+export function goesOnUnseen(words: string, runner: string, lines: readonly string[]): boolean {
+  const { name } = scriptIn(words) ?? {};
+  const [its, after] = [words, `npm run post${name}`].map((one) =>
+    (scriptTextOf(one, lines)?.texts ?? []).flatMap((text) => stepsOfText(text, lines)),
+  );
+  const at = its?.findLastIndex((step) => step.runner === runner) ?? -1;
+  const behind = [...(at < 0 ? [] : (its?.slice(at + 1) ?? [])), ...(after ?? [])];
+  return behind.some(({ isLoud }) => !isLoud);
 }
 
 const SAYS = /(?:echo|printf|exit|true|:)(?:\s+(?:"[^"]*"|'[^']*'|[^\s"'&|;<>()`$]+))*/.source;

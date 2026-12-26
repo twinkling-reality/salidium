@@ -1602,6 +1602,74 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ],
   ],
   [
+    'E: the text of a script shows whether something runs behind its tests that can fail unseen',
+    [
+      'npm test; git status --short',
+      0,
+      { output: lines(script('vitest run'), '', vitest(3)) },
+      'npm test: pass (exit-hidden) 3/0',
+    ],
+    [
+      'npm test; git status --short',
+      0,
+      { output: lines(script('vitest run && node check.js'), '', vitest(3)) },
+      'npm test: unknown (script-goes-on) 3/0',
+    ],
+    [
+      'npm test 2>&1 | tail -20',
+      0,
+      { output: lines(script('vitest run && node check.js'), '', vitest(3), 'Not sorted') },
+      'npm test: unknown (script-goes-on) 3/0',
+    ],
+    // These say so when they fail.
+    [
+      'npm test; git status --short',
+      0,
+      { output: lines(script('vitest run && tsc -p . && rm -r tmp'), '', vitest(3)) },
+      'npm test: pass (exit-hidden) 3/0',
+    ],
+    [
+      'npm test; git status --short',
+      0,
+      { output: lines(script('vitest run && tsc -p . > types.log'), '', vitest(3)) },
+      'npm test: unknown (script-goes-on) 3/0',
+    ],
+    // What stands in front of the tests ended well, or they had not run.
+    [
+      'npm test; git status --short',
+      0,
+      { output: lines(script('node build.js && vitest run'), '', vitest(3)) },
+      'npm test: pass (exit-hidden) 3/0',
+    ],
+    [
+      'npm test; git status --short',
+      0,
+      {
+        output: lines(
+          script('npm run unit && npm run types'),
+          script('vitest run', 'unit'),
+          vitest(3),
+          script('tsc -p . > types.log', 'types'),
+        ),
+      },
+      'npm test: unknown (script-goes-on) 3/0',
+    ],
+    [
+      'npm test; git status --short',
+      0,
+      {
+        output: lines(script('vitest run'), vitest(3), script('test -f dist/index.js', 'posttest')),
+      },
+      'npm test: unknown (script-goes-on) 3/0',
+    ],
+    [
+      'npm test',
+      0,
+      { output: lines(script('vitest run && node check.js'), '', vitest(3)) },
+      'npm test: pass 3/0',
+    ],
+  ],
+  [
     'no end was seen',
     ['npx vitest run', undefined, { running: true }, 'vitest run: unknown (still-running)'],
     ['npx vitest run', undefined, { background: true }, 'vitest run: unknown (background)'],

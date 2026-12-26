@@ -24,7 +24,7 @@ import {
   type Said,
   stepsIn,
 } from './recordedLines.ts';
-import { type ScriptText, scriptTextOf } from './scriptText.ts';
+import { goesOnUnseen, type ScriptText, scriptTextOf } from './scriptText.ts';
 import { saysItFailed } from './signsOfFailure.ts';
 import {
   ALWAYS_SAYS,
@@ -583,7 +583,9 @@ function readPiece(
   for (const index of group) {
     const check = checks[index];
     if (!check || isDirect(check) || summaries.length === 0) continue;
-    const isGood = restEndsWell(behindLast(text, hasResult), !isLast(group));
+    const isGood =
+      restEndsWell(behindLast(text, hasResult), !isLast(group)) &&
+      !goesOnUnseen(check.check, summaries.at(-1)?.runner ?? '', ending.lines);
     // Of the rounds before the last one nobody knows where they end.
     if (!isGood || (check.again && saysItBroke(text))) out.goesOn.add(index);
   }
