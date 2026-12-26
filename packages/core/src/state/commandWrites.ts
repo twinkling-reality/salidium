@@ -152,6 +152,12 @@ export function applyCommandWrites(
     if (write.did === 'yes' && (isUndone || madeAgain(write).length > 0)) write.did = 'open';
   }
   named = named.flatMap((write) => {
+    if (write.change === 'delete' && write.named?.endsWith('/')) {
+      const isFile = ownEntry(state.files, knownName(state, write.path)) !== undefined;
+      const files = isFile ? [] : filesBelow(state, write.path);
+      if (files.length > 0 || (write.maybe && !isFile))
+        return files.map((name) => ({ ...write, path: `${write.path}/${name}`, did: 'open' }));
+    }
     const inside = write.movedFrom ? insideOfFolder(state, write, changed, steps) : [];
     if (inside.some(({ movedFrom }) => movedFrom)) return inside;
     const goes = write.movedFrom ?? write.path;
@@ -422,6 +428,14 @@ const mayBeFolder = ({ path, movedFrom }: CommandWrite) =>
   movedFrom !== undefined &&
   [path, movedFrom].every((name) => NO_ENDING.test(name) && !looksLikeFile(name));
 
+/** The names, seen from this folder, of the files of the session that lie in it. */
+function filesBelow(state: RunState, folder: string): string[] {
+  return Object.keys(state.files)
+    .map((name) => (state.cwd && !name.startsWith('/') ? `${state.cwd}/${name}` : name))
+    .filter((name) => name !== folder && isWithinFolder(folder, name))
+    .map((name) => pathBelow(folder, name));
+}
+
 /**
  * The moves of single files that the move of a folder stands for, as far as the files are known. When
  * nobody knows where they are now, the files that went.
@@ -434,15 +448,8 @@ function insideOfFolder(
 ): Judged[] {
   const from = write.movedFrom ?? '';
   if (ownEntry(state.files, knownName(state, from))) return [];
-  const names = Object.keys(state.files).map((name) =>
-    state.cwd && !name.startsWith('/') ? `${state.cwd}/${name}` : name,
-  );
-  const below = (folder: string) =>
-    names
-      .filter((name) => name !== folder && isWithinFolder(folder, name))
-      .map((name) => pathBelow(folder, name));
   // A folder of the new name takes it in, when it is still there.
-  if (below(write.path).length > 0) return [];
+  if (filesBelow(state, write.path).length > 0) return [];
   const added = (folder: string) =>
     (changed?.files ?? [])
       .filter(({ path, change }) => change === 'add' && isWithinFolder(folder, path))
@@ -459,8 +466,8 @@ function insideOfFolder(
       place < write.place &&
       words.some((word) => isSameFolder(word, target));
     if (added(outer).length > 0) to = outer;
-    else if (below(outer).length === 0 && !steps?.some(isNew))
-      return below(from).map((name) => {
+    else if (filesBelow(state, outer).length === 0 && !steps?.some(isNew))
+      return filesBelow(state, from).map((name) => {
         const path = `${from}/${name}`;
         const isOwn = ownEntry(state.files, knownName(state, path))?.made;
         // What was made here and went is not told, and this may lie in the other folder.
@@ -468,7 +475,7 @@ function insideOfFolder(
         return { path, change: 'delete', place: write.place, did };
       });
   }
-  return [...new Set([...below(from), ...added(to)])].map((name) => ({
+  return [...new Set([...filesBelow(state, from), ...added(to)])].map((name) => ({
     ...write,
     path: `${to}/${name}`,
     movedFrom: `${from}/${name}`,
@@ -608,7 +615,8 @@ function asLateAs(
 }
 
 /** It changes or removes what is there, as a formatter does. */
-const MAKES_NOTHING = /\b(?:clean|delete|rm|sed|fix|format|fmt|lint)\b|--write\b|^a command /;
+const MAKES_NOTHING =
+  /\b(?:clean|delete|rm|rimraf|sed|fix|format|fmt|lint)\b|--write\b|^a command /;
 const A_TEST_RUN = 'a test run';
 
 /** Whether a step can make a file again that is gone. Tests write the snapshots that are missing. */

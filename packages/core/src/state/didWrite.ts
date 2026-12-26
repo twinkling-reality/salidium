@@ -394,7 +394,7 @@ function didStep(step: Judged, isGood: boolean, name: string, write: CommandWrit
   const isClear = all.length > 0 && all.every(({ isNamed }) => isNamed);
   // Git did not begin, because of another name.
   if (isGit && !step.inBlock) return isClear && step.denied.length > 0 ? 'no' : 'missing';
-  return isClear && step.isSeen ? 'yes' : 'open';
+  return isClear && step.isSeen && !write.maybe ? 'yes' : 'open';
 }
 
 /*

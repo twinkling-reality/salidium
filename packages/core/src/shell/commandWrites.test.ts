@@ -239,6 +239,8 @@ it('takes no longer for a command that is made to be hard to read', () => {
     "cat <<'A'\n".repeat(15_000),
     'echo a > b.js; '.repeat(20_000),
     '\n'.repeat(120_000),
+    `python3 - <<'E'\nos.remove("${'\\"'.repeat(80_000)}\nE`,
+    `node - <<'E'\nfs.unlinkSync(\`${'\\`'.repeat(80_000)}\nE`,
   ];
   // Time on the processor, because the clock also counts what other programs do.
   const started = process.cpuUsage().user;
@@ -254,4 +256,60 @@ it('keeps little of a command that names the same files again and again', () => 
     `for f in ${names}; do ${'rm $f; echo x > $f; '.repeat(100)}done`,
   ])
     expect(JSON.stringify(commandWrites(command, HOME)).length).toBeLessThan(100_000);
+});
+
+describe('files that a program may have taken away', () => {
+  const gone = (command: string) =>
+    commandWrites(command, HOME).files.flatMap(({ path, change, maybe }) =>
+      change === 'delete' ? [`${path.replace(`${HOME}/`, '')} ${maybe ? 'perhaps' : 'sure'}`] : [],
+    );
+  it.each<[string, string[]]>([
+    [`python3 -c "import os; os.remove('a.py')"`, ['a.py perhaps']],
+    [`python3 - <<'E'\nimport os\nold = 'a.py'\nos.unlink(old)\nE`, ['a.py perhaps']],
+    [
+      `python3 - <<'E'\nimport os\nold = ['a.py', "b.py"]\nfor f in old:\n  os.remove(f)\nE`,
+      ['a.py perhaps', 'b.py perhaps'],
+    ],
+    [`python3 -c "from pathlib import Path; Path('a.py').unlink()"`, ['a.py perhaps']],
+    [`python3 -c "import shutil; shutil.move('a.py', 'b.py')"`, ['a.py perhaps']],
+    [`python3 -c "import shutil; shutil.rmtree('old')"`, ['old perhaps']],
+    [`node -e "require('fs').unlinkSync('a.js')"`, ['a.js perhaps']],
+    [`node -e "const fs = require('fs'); fs.renameSync('a.js', 'b.js')"`, ['a.js perhaps']],
+    [
+      `node -e "for (const f of ['a.js', 'b.js']) fs.rmSync(f, { force: true })"`,
+      ['a.js perhaps', 'b.js perhaps'],
+    ],
+    [`perl -e 'unlink "a.pl", "b.pl"'`, ['a.pl perhaps', 'b.pl perhaps']],
+    ['npx rimraf old a.js', ['old perhaps', 'a.js perhaps']],
+    ['mv a.js /tmp/', ['a.js perhaps']],
+    ['mv a.js b.js /tmp/kept/ && ls', ['a.js perhaps', 'b.js perhaps']],
+    // It writes, and takes nothing away.
+    [`python3 -c "open('a.py', 'w').write('os.remove(x)')"`, []],
+    [`python3 -c "import os; print(os.path.exists('a.py'))"`, []],
+    ['npx rimraf dist node_modules /tmp/x', []],
+    ['mv /tmp/a.js /tmp/b.js; cp a.js /tmp/', []],
+    ['rm a.js', ['a.js sure']],
+  ])('%s', (command, expected) => {
+    expect(gone(command)).toEqual(expected);
+  });
+
+  it('may have been written again by the same script, and is the file that a name is given to', () => {
+    const python = (body: string) =>
+      commandWrites(`python3 - <<'E'\nimport os\n${body}\nE`, HOME).files.map(
+        ({ path, change }) => `${change} ${path.replace(`${HOME}/`, '')}`,
+      );
+    expect(python("os.remove('a.py')\nopen('a.py', 'w').write('x')")).toContain('update a.py');
+    expect(python("os.remove('a.py')\nopen('b.py', 'w').write('x')")).toEqual([
+      'delete a.py',
+      'update b.py',
+    ]);
+    expect(python("t = 'a.tmp'\nopen(t, 'w').write('x')\nos.replace(t, 'a.py')")).toContain(
+      'update a.py',
+    );
+  });
+
+  it('is not known by name when nobody can read the name', () => {
+    expect(unread('npx rimraf "$OLD"')).toEqual(['rimraf']);
+    expect(unread('npx rimraf old')).toEqual(['rimraf']);
+  });
 });
