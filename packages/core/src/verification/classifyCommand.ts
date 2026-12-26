@@ -555,8 +555,12 @@ export function unnamedWriters(
   from?: string,
   writes: CommandWrites = { files: [], unread: [] },
 ): string[] {
+  return writersAmong(writingSteps(command, plannedChecks(command, from), writes), writes);
+}
+
+function writersAmong(steps: readonly WritingStep[], writes: CommandWrites): string[] {
   const names = writes.unread.map(({ what }) => what);
-  for (const step of writingSteps(command, plannedChecks(command, from), writes)) {
+  for (const step of steps) {
     if (step.whole === undefined || step.isOpen) continue;
     if (!scriptOnlyReads(step.whole.replace(OPENS_BLOCK, '')))
       names.push(programOf(step.text, step.whole));
@@ -627,12 +631,13 @@ export function readCommand(
   from: string | undefined,
   writes: CommandWrites,
 ): CommandReading {
-  const checks = plannedChecks(command, from);
   const all = plannedChecks(command, from, true);
-  const lastStep = lastWorkingStep(command, checks, writes);
-  const writers = unnamedWriters(command, from, writes);
+  const checks = all.some((check) => check.script) ? plannedChecks(command, from) : all;
+  const steps = writingSteps(command, checks, writes);
+  const lastStep = steps.at(-1)?.place;
+  const writers = writersAmong(steps, writes);
   return {
-    checks: all.some((check) => check.script) ? all : checks,
+    checks: all,
     outputs: checkOutputs(command, checks),
     git: detectGitWork(command, from),
     worksBesideGit: worksBesideGit(command, checks),
