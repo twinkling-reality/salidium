@@ -118,7 +118,10 @@ export interface CheckedRun {
   broke?: 'check' | 'command';
   /** Programs behind it in its command that may have written files, and that no table knows. */
   behind?: string[];
-  /** The file that was changed for this run only and put back after it, with the line. */
+  /**
+   * The file that was changed for this run only and put back after it. `was` and `now` are the words
+   * of that change, where the record shows that it was made.
+   */
   trial?: { file: string; was?: string; now?: string };
 }
 
