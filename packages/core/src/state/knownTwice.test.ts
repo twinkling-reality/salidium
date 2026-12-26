@@ -284,6 +284,19 @@ describe('an answer of which one account hides a value', () => {
     expect(answersOf(record, hook)).toEqual([`It is ${HIDDEN}.`]);
   });
 
+  it('has the time of the record, whatever number the hook gave the value', () => {
+    const hook = ends('hook', 6, 'It is [SECRET#21].');
+    const record = ends('record', 5, `It is ${HIDDEN}.`);
+    for (const both of [
+      [hook, record],
+      [record, hook],
+    ]) {
+      const { state, page } = sessionOf(...begin, ...both);
+      expect(page.turns[0]?.answer).toEqual({ at: record.ts, text: `It is ${HIDDEN}.` });
+      expect(state.turns[0]?.lastMessage).toBe(`It is ${HIDDEN}.`);
+    }
+  });
+
   it('is what the agent said last, and nothing that it said on the way', () => {
     const { state, events } = sessionOf(
       ...begin,

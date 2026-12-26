@@ -43,7 +43,9 @@ export function joinedWords(
     const values = valuesIn(hiding, open, goesOn);
     if (!values) continue;
     const hidden = goesOn ? withoutValues(open, values) : '';
-    return { text: inLines(hidden).length > inLines(hiding).length ? hidden : hiding, values };
+    // Without the placeholders, or a longer number would be more words.
+    const [other, own] = [hidden, hiding].map((text) => inLines(withoutPlaceholders(text)).length);
+    return { text: (other ?? 0) > (own ?? 0) ? hidden : hiding, values };
   }
   return undefined;
 }

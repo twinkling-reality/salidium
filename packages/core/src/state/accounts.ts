@@ -24,6 +24,6 @@ export function isSameAccount(a: Account, b: Account): boolean {
 
 const oneLine = (text: string) => unnumbered(text).replace(/\s+/g, ' ').trim();
 
-/** Whether the first of two such accounts tells more than the other. */
+/** Whether the first of two such accounts tells more than the other. A longer number is not more. */
 export const tellsMore = (a: Account, b: Account): boolean =>
-  ((a.parts ?? 1) - (b.parts ?? 1) || a.text.length - b.text.length) > 0;
+  ((a.parts ?? 1) - (b.parts ?? 1) || unnumbered(a.text).length - unnumbered(b.text).length) > 0;

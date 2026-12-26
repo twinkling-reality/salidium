@@ -698,7 +698,10 @@ function hiddenAccount(state: RunState, turn: Turn, e: StoredEventOf<'turn.ended
   const { endedAt = '', endedBy = [], lastMessage = '' } = turn;
   if (lastMessage === e.lastMessage || endedBy.includes(wayOf(e))) return undefined;
   if (!isOneMomentOf(state, turn, endedAt, e.ts)) return undefined;
-  return joinedWords(lastMessage, e.lastMessage ?? '', true);
+  // The numbers of the record are the same after each start.
+  const both = [lastMessage, e.lastMessage ?? ''] as const;
+  const [first, second] = wayOf(e) === 'record' ? [both[1], both[0]] : both;
+  return joinedWords(first, second, true);
 }
 
 /** What the end of a turn hides now stands open in what was read of that turn before. */
