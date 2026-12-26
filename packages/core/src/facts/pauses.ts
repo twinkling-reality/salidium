@@ -4,6 +4,8 @@ import type { Facts } from '@salidium/protocol';
 export interface Paused {
   /** Times in which the person had paused Salidium, the first one first. */
   pauses?: Facts['pauses'];
+  /** Times in which they may have. Nobody is told of them, but then nothing is certain to be here. */
+  perhapsPaused?: Facts['pauses'];
   /** Since when they pause it now. */
   pausedSince?: string;
 }

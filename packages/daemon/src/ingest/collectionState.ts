@@ -15,8 +15,10 @@ import { storeFileSizes } from '../operations/files.ts';
 import type { RetentionDays } from '../storage/salidiumStore.ts';
 import {
   COLLECTION_GAP_LEDGER_FILE,
+  OLDER_STOP,
   REQUESTED_PAUSE,
   readCollectionGapLedger,
+  readWholeLedger,
   recordCollectionGap,
 } from './collectionGaps.ts';
 import {
@@ -46,12 +48,19 @@ export interface CollectionPause {
    * what happens after it is recorded.
    */
   manualUntil: string | null;
+  /** Set for a stop of version 0.9.0 that may have come during a pause. */
+  perhaps?: true;
 }
 
 /** A span a person paused, both ends included. Work in it is never recorded, however late it is read. */
 export interface PausedInterval {
   from: string;
   to: string;
+  /**
+   * Version 0.9.0 wrote the same down for a pause, a stop and maintenance. What a person may have
+   * kept out stays out, and nobody is told that they paused then.
+   */
+  perhaps?: true;
 }
 
 export const PAUSED_INTERVALS_FILE = 'paused-intervals.json';
@@ -64,6 +73,8 @@ export function pauseCollection(
   now = new Date(),
 ): CollectionPause {
   const previous = readCollectionPause(home);
+  // Before anything is written to the gaps, since that drops the stops of version 0.9.0.
+  savePausedIntervals(home);
   if (!previous && existsSync(join(home, HOOK_PAUSE_FILE)))
     recordCollectionGap(
       join(home, COLLECTION_GAP_LEDGER_FILE),
@@ -92,6 +103,7 @@ export function pauseCollection(
     reason: stopped || reason === 'stop' ? 'stop' : 'manual',
     manualFrom: goesOn?.manualFrom ?? (reason === 'manual' ? at : null),
     manualUntil: reason === 'manual' ? expiresAt : (goesOn?.manualUntil ?? null),
+    ...(previous?.perhaps ? { perhaps: true } : {}),
   };
   writePrivateJson(join(home, HOOK_PAUSE_FILE), pause);
   return pause;
@@ -124,7 +136,14 @@ export function readCollectionPause(home: string): CollectionPause | undefined {
         : typeof value.manualUntil === 'string' && Number.isFinite(Date.parse(value.manualUntil))
           ? value.manualUntil
           : value.expiresAt;
-    return { ...(value as CollectionPause), manualFrom, manualUntil };
+    // Version 0.9.0 kept the time of what came first, and counted the lease from what came last.
+    const isLonger = Date.parse(value.expiresAt) - Date.parse(value.pausedAt) > HOOK_PAUSE_LEASE_MS;
+    const perhaps = value.manualFrom === undefined && value.reason === 'stop' && isLonger;
+    return {
+      ...(value as CollectionPause),
+      ...{ manualFrom, manualUntil },
+      ...(perhaps ? { perhaps } : {}),
+    };
   } catch {
     return undefined;
   }
@@ -156,6 +175,7 @@ export function resumeCollection(home: string, now = new Date()): boolean {
     });
     recordPauseGap(home, 'collection-pause-marker-invalid', null, now);
   }
+  if (pause) keepOlderPause(home, pause, now);
   if (pause) oweSince(home, pause);
   unlinkSync(path);
   return true;
@@ -167,7 +187,7 @@ export function resumeCollection(home: string, now = new Date()): boolean {
  * and that is no person who came back.
  */
 export function endStop(home: string, now = new Date()): void {
-  repairPausedIntervals(home);
+  savePausedIntervals(home);
   const pause = readCollectionPause(home);
   if (pause?.manualUntil == null || Date.parse(pause.manualUntil) <= now.getTime()) {
     resumeCollection(home, now);
@@ -175,13 +195,21 @@ export function endStop(home: string, now = new Date()): void {
   }
   // Maintenance holds collection for as long as it takes, also past that time.
   if (pause.reason === 'manual' && pause.expiresAt === pause.manualUntil) return;
+  keepOlderPause(home, pause, now);
   oweSince(home, pause);
   writePrivateJson(join(home, HOOK_PAUSE_FILE), {
-    ...pause,
+    ...{ ...pause, perhaps: undefined },
     pausedAt: pause.manualFrom ?? pause.pausedAt,
     expiresAt: pause.manualUntil,
     reason: 'manual',
   } satisfies CollectionPause);
+}
+
+/** Writes down that version 0.9.0 may have been paused before it stopped, up to the end of its lease. */
+function keepOlderPause(home: string, pause: CollectionPause, now: Date): void {
+  if (!pause.perhaps) return;
+  const to = new Date(Math.min(now.getTime(), Date.parse(pause.expiresAt))).toISOString();
+  addPausedInterval(home, { from: new Date(pause.pausedAt).toISOString(), to, perhaps: true });
 }
 
 /** Writes down the span a person paused, up to the end they were told, and that it is a gap. */
@@ -250,33 +278,46 @@ export function checkImportReach(home: string, historyDays: number, now = new Da
   noteReadUntil(home, new Date(Math.min(now.getTime(), reach + day)));
 }
 
-/** Every span a person paused, oldest first, from both files: one of them may be damaged. */
+/** Every span a person paused, the first to end first, from both files: one may be damaged. */
 export function readPausedIntervals(home: string): PausedInterval[] {
-  const known = PAUSED_INTERVALS.flatMap((name) => pausedIntervalsIn(join(home, name)) ?? []);
-  return joined([...known, ...pausedByOlder(home, known)]);
+  const files = PAUSED_INTERVALS.map((name) => pausedIntervalsIn(join(home, name)));
+  const known = files.flatMap((spans) => spans ?? []);
+  return joined([...known, ...pausedByOlder(home, known, !files.some(Boolean))]);
 }
 
 /**
- * The pauses of version 0.9.0, which it wrote down only as gaps. An update reads some files once
- * more, and that must not bring what a person kept out. This version writes a span beside each gap.
+ * When version 0.9.0 may have been paused, which it wrote down only as gaps. An update reads some
+ * files once more, and that must not bring what a person kept out. This version writes a span beside
+ * each gap of its own.
  */
-function pausedByOlder(home: string, known: PausedInterval[]): PausedInterval[] {
-  const { episodes } = readCollectionGapLedger(join(home, COLLECTION_GAP_LEDGER_FILE));
-  return episodes.flatMap(({ reason, firstDroppedAt: from, recoveredAt: to }) => {
-    if (reason !== REQUESTED_PAUSE || from === null || to < from) return [];
-    return known.some((span) => span.from <= to && from <= span.to) ? [] : [{ from, to }];
+function pausedByOlder(
+  home: string,
+  known: PausedInterval[],
+  isFirstLook: boolean,
+): PausedInterval[] {
+  const ledger = readWholeLedger(join(home, COLLECTION_GAP_LEDGER_FILE));
+  const spans = ledger.episodes.flatMap(({ reason, firstDroppedAt: from, recoveredAt: to }) => {
+    if ((reason !== REQUESTED_PAUSE && reason !== OLDER_STOP) || from === null || to < from)
+      return [];
+    const isKnown = known.some((span) => span.from <= to && from <= span.to);
+    return isKnown ? [] : [{ from, to, perhaps: true as const }];
   });
+  const [oldest] = ledger.episodes;
+  // It kept the last gaps only. Nobody knows which of the earlier ones was a pause.
+  if (isFirstLook && ledger.omittedEpisodes > 0 && oldest)
+    spans.push({ from: new Date(0).toISOString(), to: oldest.recoveredAt, perhaps: true });
+  return spans;
 }
 
-/** The same spans, oldest first, with those that touch as one. */
+/** The same spans, the first to end first, with those that touch as one. */
 function joined(spans: PausedInterval[]): PausedInterval[] {
   const merged: PausedInterval[] = [];
   for (const next of spans.sort((a, b) => (a.from < b.from ? -1 : 1))) {
-    const last = merged.at(-1);
+    const last = merged.findLast(({ perhaps }) => perhaps === next.perhaps);
     if (last && next.from <= last.to) last.to = next.to > last.to ? next.to : last.to;
     else merged.push({ ...next });
   }
-  return merged;
+  return merged.sort((a, b) => (a.to < b.to ? -1 : 1));
 }
 
 /** Undefined when the file is missing or cannot be read. */
@@ -296,25 +337,30 @@ function pausedIntervalsIn(path: string): PausedInterval[] | undefined {
   }
 }
 
-function addPausedInterval(home: string, { from, to }: PausedInterval): void {
+function addPausedInterval(home: string, span: PausedInterval): void {
   // A clock that was set back in the pause ends it before its start. What lies between is still to
   // come, and it is not paused.
-  if (to < from) return;
-  const intervals = joined([...readPausedIntervals(home), { from, to }]);
+  if (span.to < span.from) return;
+  const intervals = joined([...readPausedIntervals(home), span]);
   for (const name of PAUSED_INTERVALS) writePausedIntervals(home, name, intervals);
 }
 
 const writePausedIntervals = (home: string, name: string, intervals: PausedInterval[]) =>
   writePrivateJson(join(home, name), { version: 1, intervals });
 
-/** Writes a file of the spans again that is damaged, or that an older version did not have. */
-function repairPausedIntervals(home: string): void {
-  const damaged = PAUSED_INTERVALS.filter((name) => !pausedIntervalsIn(join(home, name)));
-  if (damaged.length === 0 || damaged.length === PAUSED_INTERVALS.length) return;
+/**
+ * Writes the spans again where a file is damaged or missing, or when version 0.9.0 has left new ones.
+ * An empty file counts too: it says that nothing older is to be looked for.
+ */
+function savePausedIntervals(home: string): void {
+  const intervals = readPausedIntervals(home);
+  const old = PAUSED_INTERVALS.filter(
+    (name) => JSON.stringify(pausedIntervalsIn(join(home, name))) !== JSON.stringify(intervals),
+  );
   try {
-    for (const name of damaged) writePausedIntervals(home, name, readPausedIntervals(home));
+    for (const name of old) writePausedIntervals(home, name, intervals);
   } catch {
-    // The other file still has them, and the next start tries again.
+    // What they are made of is still there, and the next start tries again.
   }
 }
 

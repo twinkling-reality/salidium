@@ -439,17 +439,21 @@ export class SessionPages {
     );
   }
 
-  private pausedOf(state: RunState): Pick<Around, 'pauses' | 'pausedSince'> {
+  private pausedOf(state: RunState): Pick<Around, 'pauses' | 'perhapsPaused' | 'pausedSince'> {
     const { pausedIntervals, pausedSince } = this.registry;
     const { startedAt = '', lastEventAt, status } = state;
     if (!lastEventAt) return { pauses: [] };
     // It counts when it began while the agent could still be at work or wait, as for its state.
     const open = status === 'waiting' ? WAITS_AT_MOST_MS : WORKING_STALE_MS;
     const silent = new Date(Date.parse(lastEventAt) + open).toISOString();
-    const pauses = pausedIntervals
-      .filter(({ from, to }) => to > startedAt && from < silent)
-      .map(({ from, to }) => ({ from, to }));
-    return { pauses, ...(pausedSince && pausedSince < silent ? { pausedSince } : {}) };
+    const meant = pausedIntervals.filter(({ from, to }) => to > startedAt && from < silent);
+    const pausesOf = (perhaps?: true) =>
+      meant.filter((one) => one.perhaps === perhaps).map(({ from, to }) => ({ from, to }));
+    return {
+      pauses: pausesOf(),
+      perhapsPaused: pausesOf(true),
+      ...(pausedSince && pausedSince < silent ? { pausedSince } : {}),
+    };
   }
 
   private toldOf(state: RunState): Told {

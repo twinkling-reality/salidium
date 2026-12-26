@@ -7,6 +7,7 @@ import type { ProviderAdapter } from '@salidium/adapter-kit';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildSyntheticRollout } from '../../../adapters/codex/src/testing/syntheticRollout.ts';
 import { createLogger } from '../logging/logger.ts';
+import { SessionPages } from '../sessions/sessionPage.ts';
 import { SessionRegistry } from '../sessions/sessionRegistry.ts';
 import { SqliteStore } from '../storage/sqliteStore.ts';
 import { COLLECTION_GAP_LEDGER_FILE } from './collectionGaps.ts';
@@ -259,25 +260,34 @@ describe('a session of the newest Codex that version 0.9.0 read without its word
     expect(new Set(turns).size).toBe(3);
   });
 
-  it('gets no words from a time in which the person had paused version 0.9.0', async () => {
-    write('paginated');
-    await start();
-    const [first, second, third] = events().flatMap((e) => (e.kind === 'turn.started' ? e.ts : []));
-    close();
-    rmSync(join(home, 'db.sqlite'));
-    await readByOlder();
-    const paused = {
-      ...{ reason: 'collection-paused', firstDroppedAt: second, recoveredAt: second },
-      ...{ provider: null, event: null, pressure: null, exactCount: null },
-    };
-    const ledger = { version: 1, omittedEpisodes: 0, episodes: [paused] };
-    writeFileSync(join(home, COLLECTION_GAP_LEDGER_FILE), JSON.stringify(ledger));
-    open();
-    registry.setPauses(readPausedIntervals(home), undefined);
-    await tailer.start(home, 30);
-    expect([first, third].every(Boolean)).toBe(true);
-    expect(asked()).toEqual([ASKED[0], ASKED[2]]);
-  });
+  it.each(['collection-paused', 'collection-stopped'])(
+    'gets no words from a time that version 0.9.0 wrote down as %s, when it may have been paused',
+    async (reason) => {
+      write('paginated');
+      await start();
+      const [first, second, third] = events().flatMap((e) => (e.kind === 'turn.started' ? e : []));
+      close();
+      rmSync(join(home, 'db.sqlite'));
+      await readByOlder();
+      const paused = {
+        ...{ reason, firstDroppedAt: second?.ts, recoveredAt: second?.ts },
+        ...{ provider: null, event: null, pressure: null, exactCount: null },
+      };
+      const ledger = { version: 1, omittedEpisodes: 0, episodes: [paused] };
+      writeFileSync(join(home, COLLECTION_GAP_LEDGER_FILE), JSON.stringify(ledger));
+      open();
+      registry.setPauses(readPausedIntervals(home), undefined);
+      await tailer.start(home, 30);
+      expect([first, third].every(Boolean)).toBe(true);
+      expect(asked()).toEqual([ASKED[0], ASKED[2]]);
+      expect(JSON.stringify(events())).not.toContain(ASKED[1]);
+
+      // Nobody knows whether it was a pause, so the page tells of none.
+      const pages = new SessionPages(registry);
+      expect(pages.page(`codex:${THREAD}`)?.facts.pauses).toEqual([]);
+      pages.close();
+    },
+  );
 
   it('is read at the next start, when Salidium ends in the middle of it', async () => {
     write('paginated');

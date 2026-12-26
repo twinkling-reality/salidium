@@ -285,9 +285,14 @@ function isUnseen({ input, result, errorExcerpt = '' }: Activity): boolean {
 }
 
 /** Whether something of the session is not in the record: a pause, or an agent without its steps. */
-function hasGap({ activities, subagents }: RunState, { pauses = [] }: Around): boolean {
+function hasGap(
+  { activities, subagents }: RunState,
+  { pauses = [], perhapsPaused = [] }: Around,
+): boolean {
   const known = new Set(Object.values(activities).map(({ agentId }) => agentId));
-  return pauses.length > 0 || Object.keys(subagents).some((id) => !known.has(id));
+  return (
+    pauses.length + perhapsPaused.length > 0 || Object.keys(subagents).some((id) => !known.has(id))
+  );
 }
 
 /** The sentence with which the agent reports passing tests, when no run in the record may have. */

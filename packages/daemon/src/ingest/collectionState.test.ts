@@ -3,7 +3,11 @@ import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { COLLECTION_GAP_LEDGER_FILE, readCollectionGapLedger } from './collectionGaps.ts';
+import {
+  COLLECTION_GAP_LEDGER_FILE,
+  readCollectionGapLedger,
+  recordCollectionGap,
+} from './collectionGaps.ts';
 import {
   checkImportReach,
   endStop,
@@ -209,13 +213,14 @@ describe('collection state', () => {
     ]);
   });
 
-  it('knows the pauses of version 0.9.0, which stand only among the gaps', () => {
+  const at = (hour: number) => `2026-09-04T${String(hour).padStart(2, '0')}:00:00.000Z`;
+  const gap = (reason: string, from: number | null, to: number) => ({
+    ...{ reason, provider: null, event: null, pressure: null, exactCount: null },
+    ...{ firstDroppedAt: from === null ? null : at(from), recoveredAt: at(to) },
+  });
+
+  it('knows when version 0.9.0 may have been paused, which stands only among the gaps', () => {
     const dir = home();
-    const at = (hour: number) => `2026-09-04T${String(hour).padStart(2, '0')}:00:00.000Z`;
-    const gap = (reason: string, from: number | null, to: number) => ({
-      ...{ reason, provider: null, event: null, pressure: null, exactCount: null },
-      ...{ firstDroppedAt: from === null ? null : at(from), recoveredAt: at(to) },
-    });
     const ledger = join(dir, COLLECTION_GAP_LEDGER_FILE);
     const write = (...more: object[]) => {
       const older = [gap('collection-paused', 2, 4), gap('collection-paused', null, 5)];
@@ -224,20 +229,88 @@ describe('collection state', () => {
       writeFileSync(ledger, JSON.stringify({ version: 1, omittedEpisodes: 0, episodes }));
     };
     write();
-    expect(readPausedIntervals(dir)).toEqual([{ from: at(2), to: at(4) }]);
+    expect(readPausedIntervals(dir)).toEqual([{ from: at(2), to: at(4), perhaps: true }]);
 
     // A pause of this version ends when the person was told, though nobody noticed it until later.
     pauseCollection(dir, 'manual', new Date(at(10)));
     resumeCollection(dir, new Date('2026-09-06T10:00:00.000Z'));
     const spans = [
-      { from: at(2), to: at(4) },
+      { from: at(2), to: at(4), perhaps: true },
       { from: at(10), to: '2026-09-05T10:00:00.000Z' },
     ];
     expect(readPausedIntervals(dir)).toEqual(spans);
 
     // The person went back to 0.9.0 for a while and paused that one too.
     write(gap('collection-paused', 6, 8));
-    expect(readPausedIntervals(dir)).toEqual([spans[0], { from: at(6), to: at(8) }, spans[1]]);
+    const third = { from: at(6), to: at(8), perhaps: true };
+    expect(readPausedIntervals(dir)).toEqual([spans[0], third, spans[1]]);
+  });
+
+  it('keeps those when the gaps of version 0.9.0 leave the list', () => {
+    const dir = home();
+    const ledger = join(dir, COLLECTION_GAP_LEDGER_FILE);
+    const older = [gap('collection-stopped', 2, 4), gap('collection-paused', 5, 6)];
+    writeFileSync(ledger, JSON.stringify({ version: 1, omittedEpisodes: 0, episodes: older }));
+    const spans = readPausedIntervals(dir);
+    expect(spans.map(({ from, to }) => [from, to])).toEqual([
+      [at(2), at(4)],
+      [at(5), at(6)],
+    ]);
+    endStop(dir);
+    for (let n = 0; n < 100; n += 1) recordCollectionGap(ledger, gap('queue-full', 7, 8), at(8));
+    expect(readFileSync(ledger, 'utf8')).not.toContain('collection-');
+    expect(readPausedIntervals(dir)).toEqual(spans);
+  });
+
+  it('leaves out what lies before the gaps that version 0.9.0 still had, and that only once', () => {
+    const dir = home();
+    const ledger = join(dir, COLLECTION_GAP_LEDGER_FILE);
+    const omits = (hour: number) => {
+      const episodes = [gap('queue-full', null, hour)];
+      writeFileSync(ledger, JSON.stringify({ version: 1, omittedEpisodes: 3, episodes }));
+    };
+    omits(5);
+    const spans = [{ from: new Date(0).toISOString(), to: at(5), perhaps: true }];
+    expect(readPausedIntervals(dir)).toEqual(spans);
+    endStop(dir);
+    omits(9);
+    expect(readPausedIntervals(dir)).toEqual(spans);
+    // One that began with this version wrote each of its pauses down.
+    const own = home();
+    endStop(own);
+    writeFileSync(join(own, COLLECTION_GAP_LEDGER_FILE), readFileSync(ledger));
+    expect(readPausedIntervals(own)).toEqual([]);
+  });
+
+  it('takes a stop of version 0.9.0 that outlasts its lease for one that came in a pause', () => {
+    const marker = { version: 1, pausedAt: at(10), reason: 'stop' };
+    const stopped = (dir: string, hour: number) => {
+      const lease = Date.parse(at(hour)) + 24 * 60 * 60_000;
+      const expiresAt = new Date(lease).toISOString();
+      writeFileSync(join(dir, HOOK_PAUSE_FILE), JSON.stringify({ ...marker, expiresAt }));
+    };
+    const plain = home();
+    stopped(plain, 10);
+    endStop(plain, new Date(at(14)));
+    expect(readPausedIntervals(plain)).toEqual([]);
+
+    const span = { from: at(10), to: at(14), perhaps: true };
+    const paused = home();
+    stopped(paused, 13);
+    endStop(paused, new Date(at(14)));
+    expect(readCollectionPause(paused)).toBeUndefined();
+    expect(readPausedIntervals(paused)).toEqual([span]);
+
+    // This version was asked for a stop and a pause before it ever started.
+    const again = home();
+    stopped(again, 13);
+    pauseCollection(again, 'stop', new Date(at(12)));
+    pauseCollection(again, 'manual', new Date(at(13)));
+    endStop(again, new Date(at(14)));
+    expect(pausedSince(again, Date.parse(at(14)))).toBe(at(13));
+    expect(readPausedIntervals(again)).toEqual([span]);
+    endStop(again, new Date(at(15)));
+    expect(readPausedIntervals(again)).toEqual([span]);
   });
 
   it('treats an unreadable marker as paused instead of silently collecting', () => {

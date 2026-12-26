@@ -15,12 +15,14 @@ const MAX_RETAINED_EPISODES = 100;
 /** The reason of an interval a person asked for. It is kept on the list and is never a warning. */
 export const REQUESTED_PAUSE = 'collection-paused';
 export const FORGOTTEN_SESSION = 'session-forgotten';
+/** The reason that version 0.9.0 wrote for a stop, also for one during a pause. */
+export const OLDER_STOP = 'collection-stopped';
 /**
  * Version 0.9.0 wrote every ordinary stop down as a gap, although the next start read the work. Only
  * one longer than the history it read back was a gap.
  */
 const isOrdinaryStop = ({ reason, firstDroppedAt, recoveredAt }: CollectionGapEpisode): boolean =>
-  reason === 'collection-stopped' &&
+  reason === OLDER_STOP &&
   firstDroppedAt !== null &&
   Date.parse(recoveredAt) - Date.parse(firstDroppedAt) <=
     DEFAULT_OPERATIONAL_CONFIG.history.days * 24 * 60 * 60_000;
@@ -45,14 +47,18 @@ export interface CollectionGapLedger {
 const EMPTY_LEDGER: CollectionGapLedger = { version: 1, omittedEpisodes: 0, episodes: [] };
 
 export function readCollectionGapLedger(path: string): CollectionGapLedger {
+  const ledger = readWholeLedger(path);
+  return { ...ledger, episodes: ledger.episodes.filter((episode) => !isOrdinaryStop(episode)) };
+}
+
+/** With the ordinary stops that version 0.9.0 wrote down as gaps. */
+export function readWholeLedger(path: string): CollectionGapLedger {
   if (!existsSync(path)) return { ...EMPTY_LEDGER, episodes: [] };
   try {
     const value = JSON.parse(readFileSync(path, 'utf8')) as Partial<CollectionGapLedger>;
     if (value.version !== 1 || !Array.isArray(value.episodes))
       return { ...EMPTY_LEDGER, episodes: [] };
-    const normalized = value.episodes
-      .flatMap((episode) => normalizeEpisode(episode) ?? [])
-      .filter((episode) => !isOrdinaryStop(episode));
+    const normalized = value.episodes.flatMap((episode) => normalizeEpisode(episode) ?? []);
     const episodes = normalized.slice(-MAX_RETAINED_EPISODES);
     const omitted =
       Number.isInteger(value.omittedEpisodes) && Number(value.omittedEpisodes) >= 0

@@ -792,6 +792,20 @@ describe('after the last run', () => {
     expect(says(over, [inside])).toBe('Recorded by Salidium, 10:30 to 11:00');
   });
 
+  it('says nothing of a time in which it may have been paused, and does not count on it', () => {
+    const ran = doing((b) => [b.command('c1', 'npx vitest run', PASSED, { exitCode: 0 })]);
+    const of = (around: Partial<Around>) => {
+      const page = pageFrom(ran, around);
+      const after = page.facts.after.map((one) => say.held({ ...one, held: 'record' }));
+      return [say.recorded(page), page.facts.pauses, after];
+    };
+    const held = 'No later changes are recorded in this session.';
+    const around = { from: '2026-08-16T10:00:00.000Z', to: '2026-08-16T10:50:00.000Z' };
+    const [recorded] = of({});
+    expect(of({})).toEqual([recorded, [], [held]]);
+    expect(of({ perhapsPaused: [around] })).toEqual([recorded, [], [undefined]]);
+  });
+
   it('takes in what the daemon knows of other sessions, of pauses and of what it left out', () => {
     const others = [
       { path: 'src/tax.ts', at: LATER, session: 'x', tree: 'same' as const },
@@ -2707,6 +2721,7 @@ describe('what the agent reports', () => {
       b.command('c1', 'ls', 'a.ts', { exitCode: 0 }).map((one) => ({ ...one, agentId: 'h1' }));
     expect(says(() => [])).toBe('All tests pass.');
     expect(says(() => [], { pauses })).toBeUndefined();
+    expect(says(() => [], { perhapsPaused: pauses })).toBeUndefined();
     expect(says((b) => [helper(b)])).toBeUndefined();
     expect(says((b) => [helper(b), its(b)])).toBe('All tests pass.');
   });

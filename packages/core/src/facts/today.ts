@@ -1160,7 +1160,7 @@ function cameAfter(
   size: Size,
 ): After {
   const { is } = run;
-  const { pauses = [] } = around;
+  const { pauses = [], perhapsPaused = [] } = around;
   // Where nobody knows which step failed, the run is all of the command, and none came later.
   const ends = run.among ? Number.POSITIVE_INFINITY : (is.place ?? 0);
   const later = work.sure.filter((file) => !beganAfter(is, file));
@@ -1216,7 +1216,7 @@ function cameAfter(
       wrote: wrote.left,
       others: theirs.left,
     }),
-    pauses: pauses.filter((one) => one.to > is.at).length,
+    pauses: [...pauses, ...perhapsPaused].filter((one) => one.to > is.at).length,
   };
 }
 
