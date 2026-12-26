@@ -14,14 +14,20 @@ export interface UnseenChange {
 /** Per input, which is a new object when a better record of the call comes. */
 const writersIn = new WeakMap<Activity['input'], readonly string[]>();
 
+/** How the program of Codex names, in what a script printed, a process that the script left running. */
+const GOES_ON = /\bsession(?:_id\\*["']?\s*:\s*\\*["']?| ID )\d/;
+
 /** What in a call may have changed files that its words do not name. */
 export function writersOf(state: RunState, a: Activity): readonly string[] {
   if (a.input.kind === 'mcp') return changesFiles(a.input.tool) ? [a.input.tool] : [];
   if (a.input.kind === 'other') {
     // A script of Codex changes no file itself. Each command, patch and tool that it starts is
-    // recorded on its own, also when the script ends first. So only one that never came back counts.
+    // recorded on its own, but only at its end. So one counts that never came back, or that left a
+    // process running.
     const cameBack = a.input.summary === 'code cell' && a.seqCompleted !== undefined;
-    return changesFiles(a.toolName) && !cameBack ? [a.toolName] : [];
+    const isOver =
+      cameBack && !(a.result?.kind === 'generic' && GOES_ON.test(a.result.excerpt ?? ''));
+    return changesFiles(a.toolName) && !isOver ? [a.toolName] : [];
   }
   if (a.input.kind !== 'command') return [];
   let writers = writersIn.get(a.input);

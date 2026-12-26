@@ -97,18 +97,23 @@ describe('the steps of a request', () => {
     expect([page.way.steps, page.turns[0]?.did.steps]).toEqual([2, 2]);
     expect(page.facts.after).toMatchObject([{ changed: [{ path: 'src/a.ts' }], wrote: [] }]);
 
-    // One without a step started nothing, because all that it starts is recorded on its own. Only
-    // of one that never came back is it not known.
-    const alone = (cameBack: boolean) =>
-      sessionFrom((b) => [
+    // One without a step started nothing, because all that it starts is recorded on its own when it
+    // ends. Of one that never came back, or left a process running, it is not known.
+    const alone = (excerpt?: string) => {
+      const { way, facts } = sessionFrom((b) => [
         b.turnStarted('Run the tests'),
         run(b),
-        script(b, 'call-3').slice(0, cameBack ? 2 : 1),
+        b.toolCalled('call-3', 'exec', { kind: 'other', summary: 'code cell' }),
+        excerpt ? b.toolCompleted('call-3', 'exec', { kind: 'generic', excerpt }) : [],
         b.turnEnded('Two fail.'),
       ]).page;
-    expect([alone(true).way.steps, alone(false).way.steps]).toEqual([2, 2]);
-    expect(alone(true).facts.after).toMatchObject([{ wrote: [] }]);
-    expect(alone(false).facts.after).toMatchObject([{ wrote: [{ what: 'exec', tool: true }] }]);
+      return [way.steps, facts.after[0]?.wrote];
+    };
+    const unknown = [expect.objectContaining({ what: 'exec', tool: true })];
+    expect(alone('{"exit_code":0,"output":""}')).toEqual([2, []]);
+    expect(alone()).toEqual([2, unknown]);
+    expect(alone('{"wall_time_seconds":1,"session_id":3,"output":""}')).toEqual([2, unknown]);
+    expect(alone('Process running with session ID 3')).toEqual([2, unknown]);
   });
 
   it('have a script in which nothing ran while another agent was at work beside it', () => {
