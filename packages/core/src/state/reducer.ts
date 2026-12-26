@@ -289,6 +289,9 @@ function turnFor(state: RunState, event: StoredEvent): Turn | undefined {
   const byTime = state.turns.find(
     (t) => t.startedAt <= event.ts && (!t.endedAt || event.ts <= t.endedAt),
   );
+  // What came before the first request belongs to none, whichever of the two is read first.
+  const [first] = state.turns;
+  if (!byTime && first && event.ts < first.startedAt) return undefined;
   return byTime ?? currentTurn(state) ?? state.turns[state.turns.length - 1];
 }
 
@@ -488,7 +491,7 @@ function sameAccount(a: string, b: string): boolean {
 const workedAfter = (state: RunState, turn: Turn, ts: string) =>
   turn.activityIds.some((callId) => {
     const a = ownEntry(state.activities, callId);
-    return a !== undefined && !a.agentId && a.startedAt > ts;
+    return a !== undefined && !a.agentId && !a.byPerson && a.startedAt > ts;
   });
 
 function onTurnEnded(state: RunState, e: StoredEventOf<'turn.ended'>, log: ChangeLog) {
@@ -769,6 +772,7 @@ function onToolCalled(state: RunState, e: StoredEventOf<'tool.called'>, log: Cha
     inputMark: e.inputMark,
     startedAt: e.ts,
     ...(e.source.channel === 'hook' ? { beganAt: e.ts } : {}),
+    ...(e.byPerson ? { byPerson: true } : {}),
     status: 'running',
     isError: false,
     seqCalled: e.seq,
@@ -782,14 +786,16 @@ function onToolCalled(state: RunState, e: StoredEventOf<'tool.called'>, log: Cha
   if (e.input.kind === 'command') state.counters.commands += 1;
   turn?.activityIds.push(e.callId);
   const lane = e.agentId ? ownEntry(state.subagents, e.agentId) : undefined;
+  // What the person ran says nothing about the work of the agent, which may be over or go on.
+  const isAgents = !e.agentId && !e.byPerson;
   if (lane) {
     lane.toolCalls += 1;
     onSubagentCalled(state, lane, activity);
-  } else if (!e.agentId && turn?.isOver && turn.endedAt) {
+  } else if (isAgents && turn?.isOver && turn.endedAt) {
     // Its hook was late. The call began before that end, and nobody has to tell its result any more.
     if (e.ts > turn.endedAt) activity.startedAt = turn.endedAt;
     endRunningCalls(state, turn.endedAt, (a) => a === activity);
-  } else if (turn && !e.agentId) goOn(state, turn, e.ts);
+  } else if (isAgents && turn) goOn(state, turn, e.ts);
   agentMovedOn(state, e.agentId, e.callId, e.ts);
 
   if (e.input.kind === 'question') {

@@ -310,6 +310,28 @@ describe('reducer: waiting, interruption, failures', () => {
     expect(state.running).toEqual(['h1-1']);
   });
 
+  it('leaves a request ended when the person runs a command after it', () => {
+    const after = (byPerson: true | undefined, outcome: 'interrupted' | 'completed') => {
+      const b = new EventBuilder();
+      return run([
+        b.sessionStarted(),
+        b.turnStarted('Fix it'),
+        b.turnEnded(undefined, outcome),
+        ...b
+          .command('c1', 'rm data.json', '', { observation: 'unknown' })
+          .map((event) => ({ ...event, byPerson }) as StoredEvent),
+      ]).state;
+    };
+    for (const outcome of ['interrupted', 'completed'] as const) {
+      const { turns, activities, status } = after(true, outcome);
+      expect(activities.c1).toMatchObject({ byPerson: true, turnId: turns[0]?.id });
+      expect(turns).toMatchObject([{ outcome, activityIds: ['c1'] }]);
+      expect(status).toBe('idle');
+    }
+    // With one of its own the agent went on.
+    expect(after(undefined, 'completed').status).toBe('working');
+  });
+
   it('derives verification from a failed tool with explicit exit code', () => {
     const b = new EventBuilder();
     const { state } = run([

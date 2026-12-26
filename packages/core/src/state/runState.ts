@@ -182,6 +182,8 @@ export interface Activity {
   errorExcerpt?: string;
   /** Preserved so a failure that arrived before its call can be interpreted once input arrives. */
   failureCause?: ToolFailureCause;
+  /** As on its event: the person ran it, and not the agent. */
+  byPerson?: true;
   exit?: ExitStatus;
   seqCalled: number;
   seqCompleted?: number;

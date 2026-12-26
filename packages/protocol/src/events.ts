@@ -358,6 +358,8 @@ export const ToolCalledEventSchema = Base.extend({
    * folds the child into it rather than showing the work twice.
    */
   parentCallId: z.string().optional(),
+  /** The person ran it in the program of the agent, and not the agent. */
+  byPerson: z.literal(true).optional(),
 });
 
 export const ToolCompletedEventSchema = Base.extend({

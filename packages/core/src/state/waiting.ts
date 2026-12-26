@@ -42,6 +42,7 @@ export function agentMovedOn(
   ts: string,
 ): void {
   const call = ownEntry(state.activities, callId);
+  if (call?.byPerson) return;
   stopWaiting(state, (wait) => {
     if (wait.agentId !== agentId) return false;
     if (wait.callId !== undefined) return wait.callId === callId;

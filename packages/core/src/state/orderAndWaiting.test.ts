@@ -95,6 +95,21 @@ describe('rule 20: order is the order of the times', () => {
     ]);
   });
 
+  it('gives no turn to what came before the first of them, whichever is read first', () => {
+    const b = new EventBuilder(ID);
+    const start = b.sessionStarted(ROOT);
+    const early = b.command('t', 'npm test', PASS).map((e) => ({ ...e, turnId: undefined }));
+    const turns = [b.turnStarted('One'), b.turnEnded('One.'), b.turnStarted('Two')];
+    for (const events of [
+      [start, ...early, ...turns],
+      [start, ...turns, ...early],
+    ]) {
+      const { state } = read(events);
+      expect(state.activities.t?.turnId).toBeUndefined();
+      expect(state.turns.map((turn) => turn.activityIds)).toEqual([[], []]);
+    }
+  });
+
   it('counts a compaction once that two channels report in either order', () => {
     const { b, start } = begin();
     const one = b.raw({ id: 'compact:a', kind: 'compaction', trigger: 'auto' });
@@ -655,6 +670,17 @@ describe('rule 22: waiting for you', () => {
     expect(finished.view.verdict.tone).toBe('pass');
     // Without an end it is the only sign that the agent stopped.
     expect(read([...start, idle('j')]).summary.status).toBe('waiting');
+  });
+
+  it('goes on while the person runs a command of their own', () => {
+    const { b, start } = begin();
+    const asks = b.permission('Bash', 'Run: git push');
+    const typed = b
+      .command('mine', 'npm test', PASS)
+      .map((event) => ({ ...event, byPerson: true }) as StoredEvent);
+    const { state } = read([...start, asks, ...typed]);
+    expect(state.waiting).toMatchObject({ summary: 'Run: git push' });
+    expect(state.status).toBe('waiting');
   });
 
   it('is over once the person writes again or the turn ends', () => {
