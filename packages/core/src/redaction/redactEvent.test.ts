@@ -634,8 +634,37 @@ describe('calls that touch a sensitive file', () => {
     'curl -s http://[::1]:3000;MAIL=me@example.invalid npm test',
     'curl -s http://localhost:$PORT||MAIL=me@example.invalid npm test',
     'open http://localhost:${PORT:-3000}&&MAIL=me@example.invalid npm test',
+    'curl -s "http://localhost:3000";MAIL=me@example.invalid npm test',
+    "curl -s 'http://localhost:3000'&&MAIL='me@example.invalid' npm test",
+    'curl -s http://${HOST:-localhost}:3000&&MAIL=me@example.invalid npm test',
+    'curl -s http://${HOST:-localhost}/health|MAIL=me@example.invalid npm test',
+    'curl -s http://localhost:$((PORT+1))/health&&MAIL=me@example.invalid npm test',
+    '(curl -s http://localhost:3000||REPO=git@git.example.invalid:shop/app.git npm test)',
   ])('keeps the command behind an address without a password: %s', (command) => {
     expect(JSON.parse(called({ kind: 'command', command })).input.command).toBe(command);
+  });
+
+  it('and hides only the password of the next one, where that is given an address too', () => {
+    const command = (password: string) =>
+      `curl -s http://localhost:3000&&DB=postgres://app:${password}@db:5432/app npm test`;
+    const stored = JSON.parse(called({ kind: 'command', command: command('Hq8Lm2Rt5x') }));
+    expect(stored.input.command.replace(/#\d/, '')).toBe(command('[URL_PASSWORD]'));
+  });
+
+  it.each([
+    ['postgres://app:', '4102;Hq8Lm2', '@db:5432/app'],
+    ['postgres://app:', '4102|Hq8Lm2', '@db:5432/app'],
+    ['http://app:', '7&Hq8Lm2', '@localhost:3000/health'],
+    ['https://bot:', '77&&Hq8Lm2', '@git.example.invalid/a.git'],
+    ['https://bot:', '77;hq8=Lm2', '@git.example.invalid'],
+    ['https://bot:', '77;HQ8=Lm2', '@git.example.invalid/a.git'],
+    ['postgres://app:', '77;HQ8=Lm2', '@localhost:5432'],
+    ['redis://:', '$6379;Hq8Lm2', '@cache'],
+  ])('but takes a password that begins like a port whole: %s%s%s', (before, password, after) => {
+    const command = `npm test; open ${before}${password}${after} --quiet`;
+    const { input, title } = JSON.parse(called({ kind: 'command', command }));
+    expect(input.command).toBe(command.replace(password, () => '[URL_PASSWORD#1]'));
+    expect(title).not.toMatch(/q8|Q8|Lm2/);
   });
 
   it('redacts the paths of an MCP call and of a search', () => {

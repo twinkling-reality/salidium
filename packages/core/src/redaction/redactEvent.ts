@@ -53,8 +53,11 @@ function touchesSensitiveFile(input: ToolInput | undefined): boolean {
 }
 
 const MAX_SPLITS = 20;
-/** A port, also behind the rest of an IPv6 address. */
-const PORT = /^(?:[\da-f:.]*\]:?)?(?:\d{1,5}|\$\w+|\$\{[^}]*\})?$/i;
+/** A port with its path and quote, also behind the rest of an IPv6 address or a name with a default. */
+const PORT =
+  /^(?:(?:[\da-f:.]*\]|[-+=?][^\s}@]*\}):?)?(?:\d{1,5}|\$\w+|\$\{[^}]*\}|\$\(\([^)]*\)\))?(?:\/[^\s@"']*)?["']?$/i;
+/** A setting for the next command that holds an `@`, and no more of the address before it. */
+const SETS_ONE = /^[;&|(]+[A-Z_][A-Z\d_]+=(?:[^@\s]*:\/\/|[^@\s]*@(?![\w.-]+(?::\d|\/)))/;
 
 const UNKNOWN: ExitStatus = { observation: 'unknown' };
 
@@ -66,7 +69,8 @@ const exitOf = (event: CanonicalEvent): ExitStatus =>
 /**
  * Redacts each command of a text alone where a secret would take the start of the next one with it,
  * as in `TOKEN=abc&&npm test`. A key has lines, so nothing else is read apart. The password of an
- * address goes to its `@`, whatever sign it holds. Only a port ends before one, as in
+ * address goes to its `@`, whatever sign it holds. Only a port ends before one, and since a password
+ * can begin like a port, only where the next command is given a setting with an `@` in it, as in
  * `curl http://localhost:3000;MAIL=a@b npm test`.
  */
 function redactApart(text: string, ends: number[], redactor: Redactor, depth = 0): string {
@@ -74,7 +78,8 @@ function redactApart(text: string, ends: number[], redactor: Redactor, depth = 0
   const cuts = findings.flatMap(({ ruleId, from, to }) => {
     const end = ends.find((at) => from < at && at < to);
     if (end === undefined) return [];
-    return ruleId !== 'url-credentials' || PORT.test(text.slice(from, end)) ? [end] : [];
+    const isPort = PORT.test(text.slice(from, end)) && SETS_ONE.test(text.slice(end));
+    return ruleId !== 'url-credentials' || isPort ? [end] : [];
   });
   if (cuts.length === 0 || depth > MAX_SPLITS) return hidden;
   return [0, ...cuts]
