@@ -35,8 +35,9 @@ const canBeValue = (word: string) =>
 /** What stands between the parts of a path, an address, a setting or a list. */
 const BETWEEN = /[\s"'`\\/:=@,;&?#|<>()[\]{}]+/;
 /** `v2.4.1`, `node20-alpine3`, `myAppName`, `2026-12-26T09`: words, short numbers and years. */
-const ORDINARY =
-  /^(?:(?:(?:[a-z]*(?:[A-Z][a-z]+)*|[A-Z]+)\d{0,3}|(?:19|20)\d\d|\d\dT\d\d)(?:[-_.+~*%]|$))+$|^[\w.-]+\.[a-z]{1,5}\d?$/;
+const WORDS =
+  /^(?:(?:(?:[a-z]*(?:[A-Z][a-z]+)*|[A-Z]+)\d{0,3}|(?:19|20)\d\d|\d\dT\d\d)(?:[-_.+~*%]|$))+$/;
+const ORDINARY = new RegExp(String.raw`${WORDS.source}|^[\w.-]+\.[a-z]{1,5}\d?$`);
 /** A longer word is a text of another kind, and none that a person types. */
 const LONGEST = 1000;
 
@@ -53,17 +54,73 @@ const isKey = (word: string) =>
 
 /**
  * The words of a text that look like a password or a key, whatever stands beside them. A password
- * that is made of words alone looks like any other text.
+ * that is made of words alone looks like any other text. `isKnownName` lets a word stay.
  */
-export function likelySecrets(text: string): string[] {
-  const words = text.split(/\s+/).filter((word) => word.length <= LONGEST);
-  return [
-    ...new Set([
-      ...words.flatMap((word) => word.split(/[^\w+/-]+/)).filter(isKey),
-      ...words.flatMap((word) => word.split(BETWEEN)).filter(isValue),
-    ]),
+export function likelySecrets(text: string, isKnownName = (_: string) => false): string[] {
+  const words = text
+    .split(/\s+/)
+    .filter((word) => word.length <= LONGEST && !isKnownName(bare(word)));
+  const parts = [
+    ...words.flatMap((word) => word.split(/[^\w+/-]+/)).filter(isKey),
+    ...words.flatMap((word) => word.split(BETWEEN)).filter(isValue),
   ];
+  return [...new Set(parts)].filter((part) => !isKnownName(part));
 }
+
+/*
+ * Many names look like a value because of their digits. Where nothing speaks of a secret they are what
+ * somebody works on, and stay.
+ */
+
+/** A word without the quotes, the brackets and the signs of a sentence around it. */
+const bare = (word: string) => word.replace(/^["'`([<]+/, '').replace(/[\])>"'`.,;:!?]{1,9}$/, '');
+
+/** A ticket, a size in pixels and a short commit id: `JIRA-4821`, `1920x1080`, `e8ac0e56`. */
+const NAMES_THING =
+  /^(?:(?:[A-Z]{2,10}|[a-z]{2,10})-\d{1,6}|\d{1,5}x\d{1,5}|(?=\d*[a-f])[\da-f]{7,12})$/;
+/** How a version, a model and a branch begin: `v1.2.3-4-g9fceb02`, `Qwen2.5-Coder-7B`, `fix/4821-cart`. */
+const BEGINS_NAME = [
+  /^v?\d{1,4}\.\d/,
+  /^(?:[\w-]+\/)?(?:claude|(?:chat)?gpt|gem(?:ini|ma)|qw(?:en|q)|(?:code-?)?llama|mi(?:s|x|nis)tral|codestral|devstral|deepseek|phi|grok|kimi|glm|o\d)(?=[-_.:\d])/i,
+  /^(?:origin\/)?(?:feat(?:ure)?|(?:bug|hot)?fix|bug|release|chore|docs|refactor|perf|test|task|issue|dependabot|renovate|claude|codex|copilot|cursor)\//,
+];
+/** What stands in such a name: `login`, `Coder`, `4821`, `7B`, `8x7b`, `a22b`, `0rc1`, `20250929`, a commit. */
+const PART =
+  /^(?:[a-z]*(?:[A-Z][a-z]+)*\d{0,3}|[A-Z]+\d{0,3}|\d{1,6}|20\d{6}|[a-z]?\d{1,3}(?:x\d{1,3})?[a-zA-Z]|\d{1,3}(?:a|b|rc)\d{1,3}|g?[\da-f]{6,12})$/;
+/** A branch without such a begin, as `cart-4821-login`, behind a question that asks for one. */
+const ASKS_BRANCH = /\b(?:branch(?:es)?|tickets?|issues?)\b/i;
+const BRANCH = /^(?=.*[a-z]{3})(?:(?:[a-z]+\d{0,3}|\d{1,6}|[A-Z]{2,10}-\d{1,6})(?:[-_./]|$))+$/;
+/** A whole commit id looks like a key, so somebody has to ask for one. */
+const ASKS_COMMIT = /\b(?:commits?|revisions?|hash(?:es)?|sha)\b/i;
+const COMMIT = /^[\da-f]{40}$/;
+
+/** What tells whether a word is the name of something, behind a question and the choices of it. */
+function namesBehind(about: string): (word: string) => boolean {
+  const asksBranch = ASKS_BRANCH.test(about);
+  const asksCommit = ASKS_COMMIT.test(about);
+  return (word) =>
+    NAMES_THING.test(word) ||
+    (BEGINS_NAME.some((one) => one.test(word)) &&
+      word.split(/[-_.+:/]/).every((part) => PART.test(part))) ||
+    (asksBranch && BRANCH.test(word)) ||
+    (asksCommit && COMMIT.test(word));
+}
+
+/** `src/auth/session.ts`: a file, where every part of its path is an ordinary word. */
+function isFile(words: string): boolean {
+  const [, path] = /^([\w~@./-]*\/[\w.-]+)\.[a-z]{1,5}\d?$/.exec(words.trim()) ?? [];
+  return !!path && path.length <= LONGEST && path.split('/').every((part) => WORDS.test(part));
+}
+
+/** `TokenPanel58`, `qaUser01`: of a component or a user that is called so, the session goes on to speak. */
+const NUMBERED = /^(?:[a-z]*(?:[A-Z][a-z]+)*|[A-Z]+)\d{1,2}$/;
+/** `the password is mango58`, `token: mango58`: the word that somebody called a secret. */
+const CALLED_ONE = new RegExp(
+  String.raw`(?:${SECRET.source})(?: (?:is|are|was))?[\s:=]{1,3}["'(]?([A-Za-z]+\d{1,2})\b`,
+  'gi',
+);
+/** A question for the place or the name of something, which can speak of a secret and asks for none. */
+const ASKS_ABOUT = /\bwhere\b|\b(?:called|named)\b|\bname (?:of|for|the|it|this)\b/i;
 
 /** What the agent offered to choose from. */
 export const labelsOf = (asked: Record<string, unknown> | undefined) =>
@@ -96,13 +153,21 @@ export function withoutSecrets(
     .map((one) => asString(one) ?? '')
     .join(' ')
     .normalize();
-  const likely = likelySecrets(words);
-  const isSaid = PERHAPS.test(question) || SECRET.test([words, ...labelsOf(asked)].join('\n'));
-  if (
-    [SECRET, SECRET_ELSEWHERE, CODE].some((one) => one.test(question)) ||
-    (isSaid && (likely.length || words.split(/\s+/).some(canBeValue)))
-  )
-    return { text: NOT_KEPT, secrets: [...new Set([words, ...words.split(/\s+/), ...likely])] };
+  const labels = labelsOf(asked).join('\n');
+  const isAsked = [SECRET, SECRET_ELSEWHERE, CODE].some((one) => one.test(question));
+  const isOffered = SECRET.test(labels);
+  const isSaid = SECRET.test(words);
+  if (isFile(words)) return undefined;
+
+  const isFree = !(isAsked || isOffered || isSaid || PERHAPS.test(question));
+  const likely = likelySecrets(words, isFree ? namesBehind(`${question}\n${labels}`) : undefined);
+  const all = words.split(/\s+/);
+  if (isAsked || (!isFree && (likely.length > 0 || all.some(canBeValue)))) {
+    const isSure = isOffered || (isAsked && !ASKS_ABOUT.test(question));
+    const called = [...words.matchAll(CALLED_ONE)].map(([, word = '']) => word);
+    const isKnown = (word: string) => isSure || called.includes(word) || !NUMBERED.test(word);
+    return { text: NOT_KEPT, secrets: [...new Set([words, ...all, ...likely])].filter(isKnown) };
+  }
   if (!likely.length) return undefined;
   // The longest first: a shorter one can be a part of it.
   const text = [...likely]

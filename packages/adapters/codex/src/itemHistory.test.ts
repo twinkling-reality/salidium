@@ -760,6 +760,16 @@ describe('a question to the person', () => {
       expect(answered([euro], given({ of_another: [typed] }))).toBe('');
     });
 
+    it('with the name of what somebody works on, which stays', () => {
+      const which = { ...euro, question: 'Which ticket is this for?' };
+      const file = { ...euro, question: 'Where should the token file live?' };
+      const said = (question: object, typed: string) =>
+        answered([question], given({ a: ['None of the above', `user_note: ${typed}`] }));
+      for (const typed of ['JIRA-4821', 'feature/ABC-1234-login', '1920x1080', 'Qwen2.5-Coder-7B'])
+        expect(said(which, typed)).toBe(`Your answer: ${typed}`);
+      expect(said(file, 'src/auth/session.ts')).toBe('Your answer: src/auth/session.ts');
+    });
+
     it.each(['Tr0ub4dor3xQz', 'DB_PASSWORD=Tr0ub4dor3xQz'])(
       'with a secret, and that is hidden in all that comes later: %s',
       (typed) => {

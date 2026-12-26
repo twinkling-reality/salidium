@@ -61,6 +61,23 @@ it.each(Object.entries(TYPED))('a secret that was typed %s is hidden later too',
   expect(seen).not.toContain('Marmot');
 });
 
+it('an answer that names what somebody works on stays, and so do its words later', () => {
+  const which = 'Which ticket is this for?';
+  const where = 'Where should the token live?';
+  const { called, result, asked, said } = syntheticLines();
+  const { events, page, steps } = imported([
+    asked('Build the panel'),
+    called('c1', 'AskUserQuestion', { questions: [{ question: which }, { question: where }] }),
+    result('c1', 'x', {
+      questions: [{ question: which }, { question: where }],
+      answers: { [which]: 'feature/ABC-1234-login', [where]: 'TokenPanel58' },
+    }),
+    said('It is in TokenPanel58, on feature/ABC-1234-login.'),
+  ]);
+  expect(JSON.stringify(steps)).toContain('Your answer: feature/ABC-1234-login');
+  expect(JSON.stringify([events, page])).toContain('TokenPanel58, on feature/ABC-1234-login.');
+});
+
 it('an answer that a hook tells is hidden in the hooks behind it', () => {
   const redactor = createRedactor(0, new KnownValues());
   const command = `./seed.sh admin ${PASSWORD}`;
