@@ -165,7 +165,7 @@ describe('a patch', () => {
     expect(state.activities.p1?.status).toBe('completed');
   });
 
-  const hook = (path: string, tool_response: string, cwd?: string) =>
+  const hooked = (command: string, tool_response: string, cwd?: string, tool_use_id = 'p1') =>
     parseCodexHookPayload(
       {
         cwd,
@@ -173,12 +173,14 @@ describe('a patch', () => {
         hook_event_name: 'PostToolUse',
         turn_id: 'turn1',
         tool_name: 'apply_patch',
-        tool_use_id: 'p1',
-        tool_input: { command: `*** Begin Patch\n*** Update File: ${path}\n*** End Patch` },
+        tool_use_id,
+        tool_input: { command },
         tool_response,
       },
       { receivedAt: '2026-08-19T15:00:01.000Z' },
     );
+  const hook = (path: string, response: string, cwd?: string) =>
+    hooked(`*** Begin Patch\n*** Update File: ${path}\n*** End Patch`, response, cwd);
 
   it('to a file named after an error is a change like any other', () => {
     for (const path of ['src/errors.ts', 'src/failedJobs.ts']) {
@@ -208,6 +210,58 @@ describe('a patch', () => {
     expect(Object.keys(state.files)).toEqual(['/repo/src/a.ts']);
     const whole = reduce(hook('/other/b.ts', text, '/repo'));
     expect(Object.keys(whole.files)).toEqual(['/other/b.ts']);
+  });
+
+  it('is told by its hook as by its record: made, moved, changed and deleted', () => {
+    const [a, c] = ['/repo/a.ts', '/repo/c.ts'];
+    const steps = [
+      {
+        patch: '*** Add File: a.ts\n+one\n+two',
+        changes: { [a]: { type: 'add', content: 'one\ntwo\n' } },
+      },
+      {
+        patch: '*** Update File: a.ts\n*** Move to: c.ts\n@@\n-one\n+uno\n two',
+        changes: {
+          [a]: {
+            type: 'update',
+            unified_diff: '@@ -1,2 +1,2 @@\n-one\n+uno\n two\n',
+            move_path: c,
+          },
+        },
+      },
+      {
+        patch: '*** Add File: a.ts\n+new',
+        changes: { [a]: { type: 'add', content: 'new\n' } },
+      },
+      {
+        patch: '*** Delete File: c.ts',
+        changes: { [c]: { type: 'delete', content: 'uno\ntwo\n' } },
+      },
+    ];
+    const success = 'Exit code: 0\nWall time: 0 seconds\nOutput:\nSuccess. Updated the files:\n';
+    const hooks = steps.flatMap(({ patch }, i) =>
+      hooked(`*** Begin Patch\n${patch}\n*** End Patch`, success, '/repo', `p${i}`),
+    );
+    const record = parse(
+      steps.map(({ changes }, i) => [
+        'event_msg',
+        { type: 'patch_apply_end', call_id: `p${i}`, success: true, changes },
+      ]),
+    );
+    const files = (events: CanonicalEvent[]) => {
+      const state = reduce(events);
+      return Object.values(state.files).map((file) => [
+        ...[file.path, file.made === true, file.gone === true, file.kinds, file.changeCount],
+        ...[file.linesAdded, file.linesRemoved],
+      ]);
+    };
+    const made = [a, true, false, ['add'], 1, 1, 0];
+    const moved = [c, true, true, ['add', 'move', 'delete'], 3, 3];
+    const whole = expect.arrayContaining([made, [...moved, 3]]);
+    expect(files(record)).toEqual(whole);
+    expect(files([...hooks, ...record])).toEqual(whole);
+    // Only the lines of a deleted file are not in its patch.
+    expect(files(hooks)).toEqual(expect.arrayContaining([made, [...moved, 1]]));
   });
 
   it('that a hook saw fail and the rollout saw go in is a change', () => {

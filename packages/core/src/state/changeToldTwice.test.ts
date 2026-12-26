@@ -6,8 +6,9 @@ import { createInitialState } from './createInitialState.ts';
 import { applyEvent } from './reducer.ts';
 
 /*
- * The hook of Codex names the files of a patch, and nothing of what was done with them. The record
- * of the same patch tells it, and is read later. It was finished before the hook ran.
+ * Version 0.9.0 stored of a patch that a hook of Codex told only the names of its files, and nothing
+ * of what was done with them. The record of the same patch tells it, and is read later. It was
+ * finished before the hook ran.
  */
 
 const ROOT = '/repo/app';
@@ -63,7 +64,12 @@ const run = (callId: string, second: number) => {
   return [called, completed].map((e, i) => at(e as StoredEvent, second + i / 10));
 };
 
-function read(events: StoredEvent[]) {
+const read = (events: StoredEvent[]) => {
+  const { state, ...told } = readWhole(events);
+  return told;
+};
+
+function readWhole(events: StoredEvent[]) {
   const state = createInitialState({
     sessionId: b.sessionId,
     provider: 'codex',
@@ -75,8 +81,9 @@ function read(events: StoredEvent[]) {
   });
   const { filesChanged, linesAdded, linesRemoved } = state.counters;
   return {
+    state,
     files: Object.fromEntries(
-      Object.values(state.files).map(({ path, turnIds, ...file }) => {
+      Object.values(state.files).map(({ path, ...file }) => {
         const { firstChangedAt, lastChangedAt, lastChangeSeq, ...rest } = file;
         return [path.slice(ROOT.length + 1), { ...rest, kinds: file.kinds.toSorted() }];
       }),
@@ -163,13 +170,14 @@ describe('a patch that the hook names before the record tells it', () => {
     const before = recordOf('a', 2, add('old.ts', 6));
     const first = [move('old.ts', 'new.ts', 1, 0)];
     const second = [edit('new.ts', 2, 3)];
+    const next = at(b.turnStarted('And the price'), 3.5);
     const late = [
       ...hookOf('p', 3, ...first),
-      ...hookOf('q', 4, ...second),
+      ...[next, ...hookOf('q', 4, ...second)],
       ...recordOf('p', 3, ...first),
       ...recordOf('q', 4, ...second),
     ];
-    const alone = [...recordOf('p', 3, ...first), ...recordOf('q', 4, ...second)];
+    const alone = [...recordOf('p', 3, ...first), next, ...recordOf('q', 4, ...second)];
     const expected = read([...begin, ...before, ...alone]);
     expect(expected.files).toMatchObject({
       'new.ts': { made: true, changeCount: 3, linesAdded: 9, linesRemoved: 3 },
@@ -190,6 +198,44 @@ describe('a patch that the hook names before the record tells it', () => {
     expect(files['a.ts']).toMatchObject({ changeCount: 2, linesAdded: 2, linesRemoved: 3 });
     expect(files['a.ts']?.gone).toBeUndefined();
     expect(files['a.ts']?.made).toBeUndefined();
+
+    // The record of the second one has not come yet, and the last change is that one all the same.
+    const { state } = readWhole([...begin, ...late.slice(0, 3)]);
+    const file = state.files[`${ROOT}/a.ts`];
+    expect(file).toMatchObject({ lastCallId: 'q', lastChangedAt: late[1]?.ts });
+    expect(file?.gone).toBeUndefined();
+  });
+
+  it('is sure of a file that only the words of a command named, when a patch moves one there', () => {
+    const guess = b
+      .command('g', 'node write.mjs > moved.ts', '', { exitCode: 0 })
+      .map((e, i) => at(e, 2 + i / 10));
+    const first = [move('old.ts', 'moved.ts', 1, 1)];
+    expect(read([...begin, ...guess]).files['moved.ts']?.inferred).toBe(true);
+    const { files } = read([
+      ...[...begin, ...guess],
+      ...[...hookOf('p', 4, ...first), ...recordOf('p', 4, ...first)],
+    ]);
+    expect(files['moved.ts']).toMatchObject({ lastCallId: 'p', linesAdded: 1 });
+    expect(files['moved.ts']?.inferred).toBeUndefined();
+  });
+
+  it('goes on with a file that a command moved, when the next patch is told before that', () => {
+    const [called, moved] = b.command('m', 'git mv a.ts b.ts', '', { exitCode: 0 });
+    const early = b.toolCompleted('m', 'exec_command', {
+      ...{ kind: 'command', outputExcerpt: '', outputChars: 0, truncated: false },
+      exit: { observation: 'unknown' },
+    });
+    const hook = { provider: 'codex' as const, channel: 'hook' as const };
+    const told = [at(called as StoredEvent, 3), { ...at(early, 3.1), id: 'm:hook', source: hook }];
+    const [first, second] = [[add('a.ts', 2)], [edit('b.ts', 2, 1)]];
+    const late = [
+      ...[...recordOf('p', 2, ...first), ...told, ...recordOf('q', 4, ...second)],
+      at(moved as StoredEvent, 3.2),
+    ];
+    const { files } = read([...begin, ...late]);
+    expect(Object.keys(files)).toEqual(['b.ts']);
+    expect(files['b.ts']).toMatchObject({ made: true, linesAdded: 4, linesRemoved: 1 });
   });
 
   it('does not outdate a run that began after the patch and before its record was read', () => {

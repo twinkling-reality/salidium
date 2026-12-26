@@ -7,7 +7,7 @@ import {
   TEXT_LITERAL,
   touchesSensitiveText,
 } from '@salidium/core';
-import type { ExitStatus, PlanItem, ToolInput } from '@salidium/protocol';
+import type { ExitStatus, FileChange, PlanItem, ToolInput } from '@salidium/protocol';
 
 /** How a call is told. */
 export interface ToolCall {
@@ -399,6 +399,35 @@ export function patchPaths(patch: string): string[] {
     if (p && !out.includes(p)) out.push(p);
   }
   return out;
+}
+
+/**
+ * What a patch does with each file, as its record says it later. Only the lines of a deleted file
+ * are not in it. A path that a patch names twice is one change.
+ */
+export function patchChanges(patch: string): Array<Omit<FileChange, 'applied'>> {
+  const changes = new Map<string, Omit<FileChange, 'applied'>>();
+  let now: Omit<FileChange, 'applied'> | undefined;
+  for (const line of patch.split('\n')) {
+    const [, verb, name] = /^\*\*\* (Update|Add|Delete) File: (.*\S)/.exec(line) ?? [];
+    if (verb && name) {
+      const path = name.trim();
+      const change = verb === 'Add' ? 'add' : verb === 'Delete' ? 'delete' : 'update';
+      const before = changes.get(path);
+      now =
+        before && before.change === change
+          ? before
+          : { path, change, linesAdded: 0, linesRemoved: 0 };
+      changes.set(path, now);
+      continue;
+    }
+    if (!now) continue;
+    const to = /^\*\*\* Move to: (.*\S)/.exec(line)?.[1]?.trim();
+    if (to) Object.assign(now, { path: to, change: 'move', movedFrom: now.path });
+    else if (line.startsWith('+')) now.linesAdded += 1;
+    else if (line.startsWith('-')) now.linesRemoved += 1;
+  }
+  return [...changes.values()];
 }
 
 const MAX_CODE_CELL_SCAN_CHARS = 65_536;

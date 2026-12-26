@@ -13,6 +13,7 @@ import {
 import {
   codexPlanItemsFromRaw,
   imageView,
+  patchChanges,
   patchPaths,
   questionToPerson,
   serverTool,
@@ -175,9 +176,9 @@ export function parseCodexHookPayload(payload: unknown, ctx: HookParseContext): 
       }
       if (mapped.input.kind === 'fileEdit') {
         // The rollout names the same files by their whole paths.
-        const paths = patchPaths(asString(asObject(p.tool_input)?.command) ?? '').map((path) =>
-          isAbsolute(path) ? path : join(asString(p.cwd) ?? '', path),
-        );
+        const whole = (path: string) =>
+          isAbsolute(path) ? path : join(asString(p.cwd) ?? '', path);
+        const patch = patchChanges(asString(asObject(p.tool_input)?.command) ?? '');
         const text = typeof response === 'string' ? response : '';
         // The first line says how it went. The names of the changed files follow it.
         const said = text.trimStart().split('\n')[0] ?? '';
@@ -192,11 +193,10 @@ export function parseCodexHookPayload(payload: unknown, ctx: HookParseContext): 
             toolName,
             result: {
               kind: 'fileChanges',
-              changes: paths.map((path) => ({
-                path,
-                change: 'update' as const,
-                linesAdded: 0,
-                linesRemoved: 0,
+              changes: patch.map(({ path, movedFrom, ...change }) => ({
+                ...change,
+                path: whole(path),
+                ...(movedFrom ? { movedFrom: whole(movedFrom) } : {}),
                 applied,
               })),
             },

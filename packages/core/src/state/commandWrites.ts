@@ -214,7 +214,7 @@ export function applyCommandWrites(
     const moved = write.did === 'yes';
     const recorded = moved && from && from !== path && isRecorded(from);
     if (from && from !== path) {
-      if (moved) renameFile(state, from, path);
+      if (moved) renameFile(state, from, path, e.ts);
       else if (ownEntry(state.files, from))
         maybe.push({ what: 'a command', path: from, place: write.place });
     }

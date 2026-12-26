@@ -76,13 +76,15 @@ export function inferKindFromResult(e: StoredEventOf<'tool.completed'>): Activit
 }
 
 /**
- * The same file under a new name: its history goes along, and the old name is gone. A file that was
- * there under the new name keeps its own history, and what it holds now is as new as the file that
- * took its place.
+ * The same file under a new name since `at`: its history goes along, and the old name is gone. A file
+ * that was there under the new name keeps its own history, and what it holds now is as new as the
+ * file that took its place.
  */
-export function renameFile(state: RunState, old: string, path: string): void {
+export function renameFile(state: RunState, old: string, path: string, at: string): void {
   const from = ownEntry(state.files, old);
   if (!from) return;
+  const later = ownEntry(state.files, path);
+  if (later && later.firstChangedAt > at) goOnAs(state, from, later);
   judgeTurnsAgain(state);
   delete state.files[old];
   for (const t of state.turns)
@@ -145,14 +147,13 @@ export function tellChange(
   if (named.path !== path) {
     const from = ownEntry(state.files, named.path);
     const there = ownEntry(state.files, path);
-    if (from && there && there.firstChangedAt > toldAt) goOnAs(state, from, there);
-    else if (there) {
+    if (there && (!from || there.firstChangedAt <= toldAt)) {
       // The file whose place it took has a count of its own.
       countChange(there, turn);
       there.meant = true;
       delete there.inferred;
     }
-    renameFile(state, named.path, path);
+    renameFile(state, named.path, path, toldAt);
   }
   const file = ownEntry(state.files, path);
   if (!file) return;
@@ -236,7 +237,7 @@ export function applyFileChange(
   }
   judgeTurnsAgain(state);
   if (change.movedFrom && change.movedFrom !== change.path)
-    renameFile(state, change.movedFrom, change.path);
+    renameFile(state, change.movedFrom, change.path, e.ts);
   const existing = ownEntry(state.files, change.path);
   const file: FileState = existing ?? {
     path: change.path,
