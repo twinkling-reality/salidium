@@ -487,8 +487,8 @@ Not every secret can be recognized. These stay readable in your history:
 - a password that a command creates and prints itself
 - what came before the step in which Salidium first recognized a password: the password stays readable
   there
-- a value of a file that the agent opened with its own tool for reading, and not with a command, when it
-  stands alone later
+- a value of a file that the agent read or made with its own tool for files, and not with a command, when
+  it stands alone later
 
 If a secret got in, change the secret first, then delete the session. The agent's own file of the
 session still holds it.

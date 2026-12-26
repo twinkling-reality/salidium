@@ -465,8 +465,8 @@ daemon holds the values of each session in memory: those that a rule finds in an
 command writes into a sensitive file, and those that are read in a text before it is withheld, such as
 the output of `cat .env`. In every later text, and in the name of a file, they are hidden wherever they
 stand as a whole, also in the forms that JSON and an address give them. Letters and digits right beside
-one, or behind a `-` or `_`, make another word of it. Nothing about these values is stored or logged. Where
-one is found the usual placeholder stands.
+one, or behind a `-` or `_`, make another word of it. Nothing about these values is stored or logged:
+where one is found, the usual placeholder stands.
 
 Only a value that says enough is taken: at least eight characters, and by the measure above no ordinary
 word, name, place or address. A setting whose name says nothing of a secret has to pass more: its value
@@ -550,11 +550,12 @@ word that a command wrote stays in its output when its setting is not named besi
 value when the daemon restarts, or the history of the session is cleaned, between a command and its
 result and no hook repeats the command; a value that a command makes itself (`openssl rand`) stays, and
 so does one that a later command prints, or one in the background, when it is no value that is known for
-the session: an ordinary word, one that is shorter than eight characters, one that was only read by the
-tool of an agent for reading files, one of another session such as that of a helper of Codex, or one
-from before a restart; the original record of a long output can show such a value that the stored excerpt
-leaves out; and in history of version 0.9.0, which could hide a value in a command and
-not in its output, the value stays in the output where it stands without the name of its setting.
+the session: an ordinary word, one that is shorter than eight characters, one that stood only in a
+sensitive file that the agent read or made with its own tool for files, of which nothing but the name
+comes to the redaction, one of another session such as that of a helper of Codex, or one from before a
+restart; the original record of a long output can show such a value that the stored excerpt leaves out;
+and in history of version 0.9.0, which could hide a value in a command and not in its output, the value
+stays in the output where it stands without the name of its setting.
 Recognizing printing commands from a
 list of readers is the weaker design; an allowlist of commands known not to print files would be
 stronger.
