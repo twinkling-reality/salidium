@@ -101,6 +101,13 @@ const each = (name: string, start: string, count: number, body: string) =>
   `for ${name} in ${many(count, (i) => `${start}${i}`).join(' ')}; do ${body}; done`;
 const three = many(20, (i) => `r a${i} b${i} c${i}`).join('\n');
 
+/** Functions of which each calls the next one so many times, the last with these lines. */
+const layers = (counts: number[], lines: string) =>
+  [
+    ...counts.map((count, i) => `f${i}() { ${`f${i + 1}; `.repeat(count)}}`),
+    `f${counts.length}() {\n${lines}\n}\nf0`,
+  ].join('\n');
+
 describe('a command that writes many files stays as it is', () => {
   it.each([
     ['a function with three arguments', `r() { ./x > "out/$1-$2-$3.log"; }\n${three}`],
@@ -174,6 +181,11 @@ describe('a command that writes many files stays as it is', () => {
       ),
     ],
     [
+      'a helper of a helper that is called for each of many packages',
+      `log() { echo "$1" >> build.log; }\nstep() {\nlog "start $1"\n${many(120, (i) => `cp "in/$1/$2" "out/$1/$2-${i}"`).join('\n')}\n}\npkg() { step "$1" lint; step "$1" build; step "$1" test; }\n${many(400, (i) => `pkg package-${i}`).join('\n')}`,
+    ],
+    ['functions that call one another very often', layers([58, 58, 58], 'cp x y')],
+    [
       'options that are put into one name, one by one',
       `${many(25, (i) => `[ -n "$V${i}" ] && ARGS="$ARGS --o${i} $V${i}"`).join('\n')}\n./x $ARGS > out.log`,
     ],
@@ -205,6 +217,12 @@ describe('a command that writes many files stays as it is', () => {
 });
 
 describe('a function is read once for each of its calls', () => {
+  it('and each file that it moves counts, so that memory for them all is never asked for', () => {
+    const moves = (line: string) => layers([1, 1, 1, 80, 80], `${line}\n`.repeat(200));
+    expect(withoutSensitiveWrites(moves('mv "x" .env'))).toBe(SUPPRESSED);
+    expect(withoutSensitiveWrites(moves('mv "x" y'))).toBe(moves('mv "x" y'));
+  });
+
   const VALUE = 'quiet-heron-7f3k';
   const PUT = `echo "ROUTE=${VALUE}"`;
   it.each([
@@ -246,6 +264,14 @@ describe('a function is read once for each of its calls', () => {
     [
       'an argument that is missing, in a name of its own',
       `w() { local f="$1"; ${PUT} > "\${f:-.env}"; }\nw`,
+    ],
+    [
+      'the one of many calls that differs',
+      `w() { ${PUT} > "$1/$2"; }\n${three.replaceAll('r a', 'w a')}\nw app .env`,
+    ],
+    [
+      'a draft that one of many calls writes',
+      `w() { ${PUT} > "$1-$2"; }\n${three.replaceAll('r a', 'w a')}\ncat a7-b7 > .env`,
     ],
     ['seven names in one word', `a=1 b=2 c=3 d=4 e=5 f=6 g=.env\n${PUT} > "$a/$b/$c/$d/$e/$f/$g"`],
     ['a list that grows', `A=(.env); A+=(a.txt)\nfor f in "\${A[@]}"; do ${PUT} > "$f"; done`],

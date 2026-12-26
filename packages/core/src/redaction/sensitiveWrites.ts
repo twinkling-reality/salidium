@@ -521,16 +521,32 @@ function callOf(stage: Stage): Call | undefined {
   return inner && { ...inner, files: args.slice(0, runs).filter((_, i) => !isOut(i)) };
 }
 
+/** Of the calls from one place, one for all whose arguments no rule can tell apart in any word. */
+function oneOfEachCall(calls: readonly FunctionCall[]): FunctionCall[] {
+  return [...Map.groupBy(calls, ({ from }) => from).values()].flatMap((some) => {
+    // A function can put other texts before and behind each of them.
+    const given = new Map(
+      some.map((call) => [call.args.map(({ text }) => `}${text}$`).join(' '), call]),
+    );
+    return oneOfEachKind([...given.keys()]).flatMap((one) => given.get(one) ?? []);
+  });
+}
+
 /**
  * For each command the calls of the function around it, one for each time that it is called, also
- * from another function, and its texts with the arguments as `shift` left them there.
+ * from another function, and its texts with the arguments as `shift` left them there. `isShort`: one
+ * call stands for all of its kind.
  */
 function callsAround(
-  stages: readonly Stage[],
+  { stages, functions, loops }: Reading,
   calls: ReadonlyArray<Call | undefined>,
-  functions: ReadonlyMap<string, number>,
-  loops: ReadonlySet<number>,
-): { callsAt: (k: number) => Calls; textAt: (k: number, text: string) => string } {
+  isShort: boolean,
+): {
+  callsAt: (k: number) => Calls;
+  textAt: (k: number, text: string) => string;
+  /** Whether a call was left out. */
+  leavesOut: () => boolean;
+} {
   const bodies = new Set(functions.values());
   const bodyAt = (k: number) => stages[k]?.within.findLast((line) => bodies.has(line)) ?? -1;
   const calledFrom = new Map<number, number[]>();
@@ -567,6 +583,7 @@ function callsAround(
     });
   };
 
+  let isLeftOut = false;
   const found = new Map<number, Calls>([[-1, NO_CALL]]);
   const callsOf = (body: number, depth = 0): Calls => {
     const known = found.get(body);
@@ -582,10 +599,12 @@ function callsAround(
         return { at: k, args, from };
       }),
     );
-    if (list.length > 0) found.set(body, list);
+    const kept = isShort ? oneOfEachCall(list) : list;
+    isLeftOut ||= kept.length < list.length;
+    if (kept.length > 0) found.set(body, kept);
     return found.get(body) ?? NO_CALL;
   };
-  return { callsAt: (k) => callsOf(bodyAt(k)), textAt };
+  return { callsAt: (k) => callsOf(bodyAt(k)), textAt, leavesOut: () => isLeftOut };
 }
 
 /** When a command is run: the places of the calls around it, the outermost first, and its own. */
@@ -1473,12 +1492,30 @@ function ofWord(
  */
 function edits(command: string, depth = 0, quotes = `'"`, prints = false): Found {
   if (!prints && !MAY_WRITE.test(command)) return NOTHING;
-  const { stages, functions, loops, leftOpen } = read(command);
+  const reading = read(command);
+  // What was written by which call, and when, matters only where one gets to a sensitive file. So
+  // first one call is read for all of its kind, and many calls of a function take no longer.
+  return (
+    editsOf(command, reading, true, depth, quotes, prints) ??
+    (editsOf(command, reading, false, depth, quotes, prints) as Found)
+  );
+}
+
+/** As above. Nothing where some calls were left out (`isShort`) and one gets to a sensitive file. */
+function editsOf(
+  command: string,
+  reading: Reading,
+  isShort: boolean,
+  depth: number,
+  quotes: string,
+  prints: boolean,
+): Found | undefined {
+  const { stages, functions, loops, leftOpen } = reading;
   const out: Edit[] = [];
   const mark = `${quotes.slice(0, 1)}${SUPPRESSED}${quotes.slice(0, 1)}`;
   const calls = stages.map((stage) => (stage.list ? undefined : callOf(stage)));
 
-  const { callsAt, textAt } = callsAround(stages, calls, functions, loops);
+  const { callsAt, textAt, leavesOut } = callsAround(reading, calls, isShort);
   const names = new ShellNames(oneOfEachKind);
   const learn = (stage: Stage, k: number) => {
     const words = stage.words.map(({ text }) => textAt(k, text));
@@ -1506,6 +1543,7 @@ function edits(command: string, depth = 0, quotes = `'"`, prints = false): Found
   const moves = new Map<string, Move[]>();
   /** One of so many files goes into a sensitive one that nobody can say which. */
   let isAnyDraft = false;
+  let isAnyMoved = false;
   const pipelines = new Map<number, number[]>();
   for (const [k, { line }] of stages.entries()) addTo(pipelines, line, k);
   for (const [k, stage] of stages.entries()) {
@@ -1526,7 +1564,10 @@ function edits(command: string, depth = 0, quotes = `'"`, prints = false): Found
       const { leftOut } = names;
       const sources = given.flatMap(({ text }) => namesOf(text));
       isAnyDraft ||= sensitive && names.leftOut > leftOut;
+      isAnyMoved ||= sensitive;
       const move = { turn: turnOf(k, call), sensitive, isLast: executable === 'mv' };
+      // Each of them is kept, so what they take in memory counts, too.
+      spend(20 * sources.length + 4 * move.turn.length);
       for (const name of sources) {
         if (name === '/dev/stdin') continue;
         if (sensitive) names.tellApart(name);
@@ -1547,7 +1588,9 @@ function edits(command: string, depth = 0, quotes = `'"`, prints = false): Found
       );
   const targetAt = (k: number) => (word: string) => {
     const text = textAt(k, word);
-    return callsAt(k).some((call) => isTargetIn(k, text, call));
+    const around = callsAt(k);
+    spend(around.length);
+    return around.some((call) => isTargetIn(k, text, call));
   };
 
   /** Who reads what a pipeline is given at one of its places. */
@@ -1681,6 +1724,7 @@ function edits(command: string, depth = 0, quotes = `'"`, prints = false): Found
     }
   }
   const isWriting = direct.size + scripts.length > 0;
+  if (leavesOut() && (isWriting || writes || isAnyMoved || out.length > 0)) return undefined;
   if (isWriting) {
     const partsOf = (k: number, one: Word | Given): Edit[] | undefined => {
       const word = 'inner' in one ? one : one.word;
