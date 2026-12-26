@@ -32,7 +32,7 @@ const without = (...names: Array<keyof Say>): Change => ({
   say: () => Object.fromEntries(names.map((name) => [name, () => undefined])),
 });
 /** The same words without some of them. */
-const shorter = (name: 'after' | 'fact' | 'newOrGone', words: string): Change => ({
+const shorter = (name: 'after' | 'fact' | 'lines' | 'newOrGone', words: string): Change => ({
   say: (say) => ({
     [name]: (...from: unknown[]) =>
       (say[name] as (...from: unknown[]) => string | undefined)(...from)?.replace(words, ''),
@@ -189,6 +189,12 @@ describe('it is noticed when a page leaves out', () => {
       otherwise(({ facts }) => delete facts.git.last?.sha),
       'does not name the commit, and the record does | commits',
     ],
+    [
+      'that lines of a change are missing in the number',
+      session(sed('pay'), edit('pay')),
+      shorter('lines', 'at least '),
+      'does not say that the lines of a change are missing in the number | lines',
+    ],
   ])('%s', (_, of, change, kind) => {
     expect(judged(of).faults.map((one) => one.kind)).not.toContain(kind);
     expect(judged(of, change).faults.map((one) => one.kind)).toContain(kind);
@@ -224,6 +230,15 @@ describe('it is noticed that a page today', () => {
 
 describe('it is noticed when a page shows', () => {
   it.each<[about: string, of: Session, change: Change, kind: string]>([
+    [
+      'the command of a check without its folder',
+      session(run('testA'), edit('rate')),
+      otherwise(({ facts: { runs } }) => {
+        for (const { rerun } of runs)
+          if (rerun) rerun.command = rerun.command.replace('cd packages/a && ', '');
+      }),
+      'copies the command of another check | repeat',
+    ],
     [
       'the first push as the last one',
       session(edit('pay'), commit(), push(), edit('cart'), commit(), push()),

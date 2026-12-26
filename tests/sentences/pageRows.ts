@@ -1089,6 +1089,18 @@ export const ROWS: Rows = {
             'counts other checks than it copies',
           ),
           wrongUnless(named.every(isCopied), 'calls other checks the oldest'),
+          // In its own folder: the same words elsewhere are another check.
+          wrongUnless(
+            its.every(
+              ({ run: { rerun }, ran }) =>
+                !rerun ||
+                !ran ||
+                [ran.check.command, ran.in ? `cd ${PLACES[ran.in]} ` : ''].every((part) =>
+                  rerun.command.includes(part),
+                ),
+            ),
+            'copies the command of another check',
+          ),
           wrongUnless(!others || !!entire, 'copies something beside the checks of this session'),
           // What this session changed after a run that is not among them.
           ...runs
