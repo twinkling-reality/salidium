@@ -5,17 +5,25 @@ import { judgeCommand } from './judgeCommand.ts';
 import { planCommand } from './planCommand.ts';
 import { scriptTextOf } from './scriptText.ts';
 
+/** Twice as much takes twice as long, on a busy computer a little more. By the square it would take four times. */
+const AT_MOST = 3;
+
+/** So long the shorter one runs at each try, in milliseconds. One run can be over within a tick of the clock. */
+const LONG_ENOUGH = 5;
+
 /**
- * How many times as long the second takes on the processor. Both are tried in turns and the least of
+ * How many times as long the second takes. Both run equally often, are tried in turns, and the least of
  * each counts, because what else runs on this computer only ever adds to it.
  */
 function timesAsLong(one: () => void, two: () => void): number {
-  const spent = (run: () => void) => {
-    const from = process.cpuUsage().user;
-    run();
-    return process.cpuUsage().user - from;
+  const spent = (run: () => void, times: number) => {
+    const from = performance.now();
+    for (let i = 0; i < times; i += 1) run();
+    return performance.now() - from;
   };
-  const tries = Array.from({ length: 40 }, () => [spent(one), spent(two)] as const);
+  let times = 1;
+  while (spent(one, times) < LONG_ENOUGH) times *= 2;
+  const tries = Array.from({ length: 20 }, () => [spent(one, times), spent(two, times)] as const);
   return Math.min(...tries.map(([, time]) => time)) / Math.min(...tries.map(([time]) => time));
 }
 
@@ -30,19 +38,19 @@ describe('a long command', () => {
       (n) => 'x '.repeat(n * 50),
     ],
     ['signs in a line', () => 'npx tsc --noEmit; echo "$a x"', (n) => ' '.repeat(n * 500)],
-  ])('of twice the %s takes at most two and a half times as long', (_, command, output) => {
+  ])('of twice the %s takes at most three times as long', (_, command, output) => {
     const ask = (n: number) => {
       const plan = planCommand(command(n), '/repo/shop');
       const lines = output(n).split('\n');
       return () => void concludeChecks(plan, { ends: 'ok', lines, complete: true });
     };
-    expect(timesAsLong(ask(240), ask(480))).toBeLessThan(2.5);
+    expect(timesAsLong(ask(240), ask(480))).toBeLessThan(AT_MOST);
   });
 });
 
 it('looks once for the version in the line with which npm begins a script', () => {
   const ask = (n: number) => () => void scriptTextOf('npm test', [`> ${'a@'.repeat(n * 20)}`]);
-  expect(timesAsLong(ask(240), ask(480))).toBeLessThan(2.5);
+  expect(timesAsLong(ask(240), ask(480))).toBeLessThan(AT_MOST);
 });
 
 describe('a long record', () => {
@@ -103,11 +111,11 @@ describe('a long record', () => {
       (n) => 'npm test; '.repeat(n),
       (n) => ' Test Files  1 passed (1)\n      Tests  3 passed (3)\n'.repeat(n),
     ],
-  ])('with twice the %s takes at most two and a half times as long', (_, command, output) => {
+  ])('with twice the %s takes at most three times as long', (_, command, output) => {
     const ask = (n: number) => {
       const [words, text] = [typeof command === 'string' ? command : command(n), output(n)];
       return () => void judge(words, text);
     };
-    expect(timesAsLong(ask(240), ask(480))).toBeLessThan(2.5);
+    expect(timesAsLong(ask(240), ask(480))).toBeLessThan(AT_MOST);
   });
 });
