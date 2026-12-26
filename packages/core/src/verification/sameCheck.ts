@@ -4,7 +4,13 @@
  * where its command is known to run what the other one ran.
  */
 
-import { choosesPart, scriptOfRun, staysInFolder, takesValue } from './runArguments.ts';
+import {
+  checkingScript,
+  choosesPart,
+  scriptOfRun,
+  staysInFolder,
+  takesValue,
+} from './runArguments.ts';
 
 export interface NamedCheck {
   method: string;
@@ -48,7 +54,7 @@ const GOALS: Readonly<Record<string, RegExp>> = {
   mvn: /^(?:test|package|verify|install)$/,
   gradle: /(?:^|:)(?:test\w*|check|build)$/,
 };
-const NAMELESS = /^(?:npm-script|make)$/;
+const NAMELESS = /^(?:npm-script|make|script)$/;
 /** A command that does all of what the other one does, and more. */
 const DOES_ALL_OF: Readonly<Record<string, readonly string[]>> = {
   'cargo build': ['cargo check'],
@@ -114,6 +120,10 @@ function asMuch(pass: Target, failure: Target): boolean {
 }
 
 function readEssence(check: string): string {
+  // What an option of a script of the project means is written in the script. The shell before it
+  // changes nothing.
+  const script = checkingScript(check);
+  if (script) return `${/^(?:\w+=\S*\s+)*/.exec(check)?.[0]}${check.slice(check.indexOf(script))}`;
   const words = check.split(/\s+/).filter(Boolean);
   const out: string[] = [];
   for (let i = 0; i < words.length; i += 1) {
@@ -189,8 +199,7 @@ export const essenceOf = (run: NamedCheck): string => targetOf(run).essence;
 /** Whether two commands run the same part, one of them with other options for its output or speed. */
 export function isSamePart(a: NamedCheck, b: NamedCheck): boolean {
   const essence = essenceOf(a);
-  // What an option of a script of the project means is written in the script.
-  return essence !== '' && essence === essenceOf(b) && scriptOfRun(essence) === undefined;
+  return essence !== '' && essence === essenceOf(b);
 }
 
 /**
@@ -203,6 +212,16 @@ export function familyOf(run: NamedCheck): string | null {
   return kind === 'script' && !GENERAL.test(name) ? name : '';
 }
 
+/** `scripts/test.sh` runs everything of its kind, by the same custom as a script `test`. */
+const isGeneral = (file: string) => GENERAL.test(file.replace(/^.*\/|\.\w+$/g, ''));
+/** Whether no option leaves something out or points at settings of its own. */
+const runsAll = ({ kind, name, options, settings }: Target) =>
+  (kind === 'runner' || GENERAL.test(name)) &&
+  options === '' &&
+  settings.every((one) => CHECKS_MORE.test(one));
+const isSameRunner = (a: NamedCheck, b: NamedCheck) =>
+  a.runner !== undefined && a.runner === b.runner && !NAMELESS.test(a.runner);
+
 /** Whether a full run of `whole` runs what `part` ran, a check of the same kind in its folder. */
 export function runsAllOf(whole: NamedCheck, part: NamedCheck): boolean {
   // A run put together from several is answered when each of them is.
@@ -211,6 +230,8 @@ export function runsAllOf(whole: NamedCheck, part: NamedCheck): boolean {
   if (whole.check?.includes(' + '))
     return whole.check.split(' + ').some((check) => runsAllOf({ ...whole, check }, part));
   const a = targetOf(whole);
+  const file = scriptOfRun(part.check ?? '');
+  if (file) return isGeneral(file) && runsAll(a) && isSameRunner(whole, part);
   const b = targetOf(part);
   if (b.wide && !a.wide) return false;
   if (!asMuch(a, b)) return false;
@@ -232,7 +253,7 @@ export function runsAllOf(whole: NamedCheck, part: NamedCheck): boolean {
   const [script, direct] = a.kind === 'script' ? [a, b] : [b, a];
   if (!GENERAL.test(script.name) || !whole.runner || !part.runner) return false;
   if (direct.options && whole.method === 'test') return false;
-  if (whole.runner === part.runner) return !NAMELESS.test(whole.runner);
+  if (whole.runner === part.runner) return isSameRunner(whole, part);
   return (
     a === script &&
     whole.runner === 'npm-script' &&

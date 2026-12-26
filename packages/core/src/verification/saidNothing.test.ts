@@ -231,6 +231,34 @@ describe('a script of the project that prints results of tests', () => {
     expect(session(PAY, { run, prints: FAIL }, quick).trust).toBe('failed');
   });
 
+  it.each<[string, string, string, 'verified' | 'failed']>([
+    [
+      'a whole run of the program that failed in it',
+      'scripts/test.sh',
+      'npx vitest run',
+      'verified',
+    ],
+    ['the script of the package that runs it', 'sh scripts/check.sh', 'npm test', 'verified'],
+    ['a part of it', 'scripts/test.sh', 'npx vitest run src/a.test.ts', 'failed'],
+    ['itself with other words', 'scripts/test.sh', 'scripts/test.sh --unit', 'failed'],
+    ['itself with another setting', 'scripts/test.sh', 'LEVEL=2 scripts/test.sh', 'failed'],
+    ['a run with settings of its own', 'scripts/test.sh', 'npx vitest run -c e2e.ts', 'failed'],
+    ['another program', 'scripts/test.sh', 'npx jest', 'failed'],
+    ['another script', 'scripts/test.sh', 'scripts/check.sh', 'failed'],
+    ['what may leave its own tests out', 'scripts/e2e-tests.sh', 'npx vitest run', 'failed'],
+  ])('is answered or not by %s', (_, script, run, trust) => {
+    const passed = { run, prints: PASS };
+    expect(session(PAY, { run: script, prints: FAIL, exit: 1 }, passed).trust).toBe(trust);
+  });
+
+  it.each(['./scripts/check.sh', 'bash scripts/check.sh', 'zsh -e "./scripts/check.sh"'])(
+    'is the same however it is started: %s',
+    (run) => {
+      const failed = { run: 'sh scripts/check.sh', prints: FAIL, exit: 1 };
+      expect(session(PAY, failed, { run, prints: PASS }).trust).toBe('unchecked');
+    },
+  );
+
   it('takes nothing from a run of all tests beside it', () => {
     const { trust, view } = session(PAY, { run: 'npm test && sh scripts/check.sh', prints: PASS });
     expect(trust).toBe('verified');
