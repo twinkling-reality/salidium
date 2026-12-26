@@ -284,6 +284,7 @@ const COMMITTED = '[main 1a2b3c4] Fix rounding\n 1 file changed, 1 insertion(+)\
 const TOOL_ERROR = TYPE_ERROR.replace('src/a.ts(2,14)', 'tools/t.ts(1,14)');
 const UNITTEST_LINE = `${'-'.repeat(70)}\n`;
 const WARNED = `src/c.ts:1:7 lint/correctness/noUnusedVariables  FIXABLE  ━━━━━━━━━━━━\n\n  ! This variable left is unused.\n\n${CLEAN.replace('4', '5')}Found 1 warning.\n`;
+const WARNING_FAILS = `${npm('lint', 'biome lint --error-on-warnings src')}${WARNED}${SOME_ERRORS.replace('errors', 'warnings')}`;
 
 const withoutVersion = (name: string, runs: string) => lines('', `> ${name}`, `> ${runs}`, '');
 const pnpm = (name: string, runs: string) =>
@@ -649,12 +650,9 @@ export const MADE: Cases = {
       '',
       'ESLint found too many warnings (maximum: 0).',
     ),
-    seen(
-      'npm run build',
-      'fail',
-      '✓ 42 modules transformed.',
-      'error during build:',
-      'RollupError: "x" is not exported by "src/a.ts"',
+    failed(
+      'npm run build 2>&1 | tail -20',
+      `${npm('build', 'vite build')}✓ 42 modules transformed.\nerror during build:\nRollupError: "x" is not exported by "src/a.ts"\n`,
     ),
   ],
 
@@ -746,13 +744,9 @@ export const MADE: Cases = {
       '✖ 1 problem (0 errors, 1 warning)',
     ),
     seen('npx biome check src', 'pass', CLEAN.trim(), 'Found 2 warnings.'),
-    seen(
-      'npm run build',
-      'pass',
-      '✓ 42 modules transformed.',
-      'dist/assets/index.js  620.1 kB',
-      '(!) Some chunks are larger than 500 kB after minification.',
-      '✓ built in 1.2s',
+    passed(
+      'npm run build 2>&1 | tail -20',
+      `${npm('build', 'vite build')}✓ 42 modules transformed.\ndist/assets/index.js  620.1 kB\n(!) Some chunks are larger than 500 kB after minification.\n✓ built in 1.2s\n`,
     ),
   ],
 
@@ -956,7 +950,7 @@ export const MADE: Cases = {
       npm('test', 'vitest run && eslint .') + VITEST_PASS,
       npm('test', 'vitest run && eslint .') + VITEST_PASS + ESLINT_ERROR,
     ),
-    broke('npm test 2>&1 | tail -12', last(6, VITEST_PASS) + ESLINT_ERROR),
+    broke('npm test 2>&1 | tail -12', last(7, VITEST_PASS) + ESLINT_ERROR),
     failed(
       'npm test 2>&1 | tail -40',
       `${npm('test', 'vitest run && jest')}${VITEST_PASS}Test Suites: 1 failed, 1 passed, 2 total\nTests:       1 failed, 2 passed, 3 total\n`,
@@ -1802,18 +1796,9 @@ export const RUN: Cases = {
       `${NODE_TEST}\n${nodeCounts({ pass: 1, fail: 1 })}${ONE_NODE_FAILS}make: [test] Error 1 (ignored)\n`,
     ),
     // Whether a warning is one more line or the end of the run is for the script to say.
-    ...each(
-      'npm run lint 2>&1 | tail -40',
-      [WARNED, 'pass'],
-      [WARNED + SOME_ERRORS.replace('errors', 'warnings'), 'broke'],
-    ),
-    broke(
-      'npm run lint',
-      npm('lint', 'biome lint --error-on-warnings src') +
-        WARNED +
-        SOME_ERRORS.replace('errors', 'warnings'),
-      1,
-    ),
+    passed('npm run lint 2>&1 | tail -40', LINT + WARNED),
+    broke('npm run lint 2>&1 | tail -40', WARNING_FAILS),
+    broke('npm run lint', WARNING_FAILS, 1),
     // A test that ran out of time is neither under `pass` nor under `fail`.
     failed(
       NODE_TEST,

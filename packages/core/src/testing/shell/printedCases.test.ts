@@ -257,6 +257,15 @@ describe('what Salidium says about commands whose truth is known', () => {
     expect(hidden.map((one) => truthsOf(one))).toEqual([['unknown'], ['broke']]);
   });
 
+  it('holds the line above a script where tail would have left it there', () => {
+    const whole = LIST.filter(({ command, output }) => {
+      const count = /^p?npm (?:test|run) [^;|]*\| tail -(\d+)$/.exec(command)?.[1];
+      return output.split('\n').length - 1 < Number(count);
+    });
+    expect(whole.length).toBeGreaterThan(10);
+    expect(whole.filter(({ output }) => !/^\n> /.test(output)).map(({ name }) => name)).toEqual([]);
+  });
+
   it('holds no folder, address or key of a person, and neither do the records of files', () => {
     const personal = [
       /\/(?:Users|home|root|private|Volumes)\/[^\s"']*/,
