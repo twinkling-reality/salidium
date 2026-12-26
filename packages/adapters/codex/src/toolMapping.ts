@@ -5,6 +5,7 @@ import {
   SUPPRESSED,
   scriptTexts,
   TEXT_LITERAL,
+  touchesSensitiveText,
 } from '@salidium/core';
 import type { ExitStatus, PlanItem, ToolInput } from '@salidium/protocol';
 
@@ -32,6 +33,16 @@ export function serverTool(server: string, tool: string, args: unknown): ToolCal
         : excerpt(JSON.stringify(args), 300, 0).text,
     },
     title: `${server}: ${tool}`,
+  };
+}
+
+/** A tool that is not known here is told by its name, and by whether it names a sensitive file. */
+export function unknownTool(name: string, args: unknown): ToolCall {
+  const sensitive = touchesSensitiveText(codeCellTexts(JSON.stringify(args ?? {})));
+  return {
+    toolName: name,
+    input: { kind: 'other', summary: name, ...(sensitive ? { sensitive } : {}) },
+    title: name,
   };
 }
 

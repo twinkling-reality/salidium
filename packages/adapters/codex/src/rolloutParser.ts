@@ -48,6 +48,7 @@ import {
   runningHandleKey,
   serverTool,
   type ToolCall,
+  unknownTool,
   webSearch,
 } from './toolMapping.ts';
 
@@ -63,11 +64,18 @@ interface RememberedCall {
   codeCell?: boolean;
   /** The script of such a cell only asks for output or sets the plan, so the cell is no step. */
   asks?: boolean;
-  /** How many commands such a cell starts, by the calls that its script writes out. */
+  /** How many commands a cell starts, by the calls that its script writes out. */
   starts?: number;
+  /** The script of a cell works on a sensitive file, or prints what one on such a file printed. */
+  sensitive?: boolean;
+  /** It fetches that from an earlier step, so that its own commands say nothing of the file. */
+  fetches?: boolean;
   /** What its script sets the plan to. It counts once the script has run to its end. */
   plans?: CellPlans;
 }
+
+/** What is known of a script from its text. */
+type Judged = Pick<RememberedCall, 'starts' | 'sensitive' | 'fetches' | 'plans'>;
 
 type CellPlans = { callId: string; updates: ReturnType<typeof extractCodeCellPlanUpdates> };
 
@@ -81,6 +89,8 @@ interface PendingCommand {
    * only the last would lose earlier chunks.
    */
   chunks: string[];
+  /** See `RememberedCall`. */
+  fetches?: boolean;
 }
 
 /** Envelope builder for one record: id in, everything but `kind` out. */
@@ -201,6 +211,8 @@ export class CodexRolloutParser implements RecordParser {
   private readonly harmless = new Set<string>();
   /** Code cells that may have left one of the first kind running without naming it. */
   private readonly unnamed = new Set<string>();
+  /** Processes into which a command on a sensitive file was typed. What they are does not tell it. */
+  private readonly typedInto = new Set<string>();
   /** Whether a script that may read such a file has kept something for later ones with `store`. */
   private stored = false;
   /** Plans of code cells that still run, by handle key. */
@@ -449,7 +461,9 @@ export class CodexRolloutParser implements RecordParser {
         const out = `${asString(p.stdout) ?? asString(p.aggregated_output) ?? ''}${asString(p.stderr) ? `\n${asString(p.stderr)}` : ''}`;
         const ex = excerpt(out);
         // It may name a command that no record before it did, and that says what was printed.
-        const command = this.calls.has(callId) ? '' : parseShellFunctionArgs(p);
+        const command = this.calls.has(callId)
+          ? ''
+          : (shellCommand(p.command) ?? parseShellFunctionArgs(p));
         const called: CanonicalEvent[] = command
           ? [
               {
@@ -663,6 +677,7 @@ export class CodexRolloutParser implements RecordParser {
           const plans = updates.length > 0 ? { plans: { callId, updates } } : {};
           if (updates.length > 0) this.lastProposedPlanSignature = undefined;
 
+          const judged = { ...this.judge(callId, input), ...plans };
           const polls = codeCellPoll(input);
           // Only when the command it polls is one we saw yield. A handle we never saw start
           // cannot be attributed to anything, and silently filing the cell under it would drop
@@ -674,12 +689,12 @@ export class CodexRolloutParser implements RecordParser {
               input: { kind: 'other', summary: 'poll' },
               turnId: this.currentTurnId,
               polls,
-              ...plans,
+              ...judged,
             });
             return [];
           }
           const written = extractCodeCellCommands(input);
-          if (this.itemBased) return this.codeCellCalled(callId, input, written, plans, base);
+          if (this.itemBased) return this.codeCellCalled(callId, input, written, judged, base);
           if (
             written.length === 0 &&
             updates.length > 0 &&
@@ -709,7 +724,7 @@ export class CodexRolloutParser implements RecordParser {
             toolName: 'exec',
             input: call,
             turnId: this.currentTurnId,
-            ...plans,
+            ...judged,
           });
           if (cmds.length) this.openCells.set(callId, { commands: cmds, exits: new Map() });
           const title =
@@ -748,12 +763,15 @@ export class CodexRolloutParser implements RecordParser {
         if (!call) return [];
         const plans = this.plansOf(call.plans, output, base);
         if (call.polls) return [...plans, ...this.pollResult(call, output, base)];
-        if (call.codeCell) return [...this.codeCellReturned(callId, call, output, base), ...plans];
+        if (call.toolName === 'exec') this.noteProcesses(callId, call, output);
+        if (call.codeCell)
+          return call.asks ? plans : [...this.scriptPrinted(callId, output, base), ...plans];
         if (call.input.kind === 'plan') return plans;
         if (call.toolName === 'exec') {
           const parsed = parseExecOutput(output);
-          this.trackRunning(callId, 'exec', parsed);
-          return [this.commandCompleted(callId, 'exec', parsed, base), ...plans];
+          this.trackRunning(callId, 'exec', parsed, call.fetches);
+          const told = call.fetches ? withheld(parsed) : parsed;
+          return [this.commandCompleted(callId, 'exec', told, base), ...plans];
         }
         if (call.toolName === 'apply_patch') {
           // patch_apply_end carries the structured changes; this output is just the text summary.
@@ -967,7 +985,7 @@ export class CodexRolloutParser implements RecordParser {
       default:
         // Nothing else tells a call in a cell, so one of a tool that is not known here has its name.
         if (!callId.startsWith('exec-')) return [];
-        return tell({ toolName: tool, input: { kind: 'other', summary: tool }, title: tool });
+        return tell(unknownTool(tool, item.arguments));
     }
   }
 
@@ -1070,19 +1088,13 @@ export class CodexRolloutParser implements RecordParser {
     callId: string,
     script: string,
     commands: string[],
-    plans: Pick<RememberedCall, 'plans'>,
+    judged: Judged,
     base: BaseFn,
   ): CanonicalEvent[] {
-    // What a cell fetches was printed by the command of an earlier one.
-    const sensitive = touchesSensitiveText(codeCellTexts(script)) || this.fetchesSensitive(script);
-    const starts = script.match(/\bexec_command\b/g)?.length ?? 0;
-    // Its commands may go on, until the record tells that they ended or which processes they are.
-    if (sensitive && starts > 0) this.unnamed.add(callId);
-    if (sensitive && /\bstore\s*\(/.test(script)) this.stored = true;
     const input: ToolInput = {
       kind: 'other',
       summary: 'code cell',
-      ...(sensitive ? { sensitive } : {}),
+      ...(judged.sensitive ? { sensitive: true } : {}),
     };
     const asks = onlyAsks(script);
     this.calls.set(callId, {
@@ -1091,8 +1103,7 @@ export class CodexRolloutParser implements RecordParser {
       turnId: this.currentTurnId,
       codeCell: true,
       asks,
-      starts,
-      ...plans,
+      ...judged,
     });
     if (commands.length) this.openCells.set(callId, { commands, exits: new Map() });
     if (asks) return [];
@@ -1108,19 +1119,27 @@ export class CodexRolloutParser implements RecordParser {
     ];
   }
 
-  /** The first output of a cell. Its commands' results are their items'. */
-  private codeCellReturned(
-    callId: string,
-    { input, asks, starts = 0 }: RememberedCall,
-    output: string,
-    base: BaseFn,
-  ): CanonicalEvent[] {
+  /** Judges what a script may print of a sensitive file, and remembers what a later one can fetch. */
+  private judge(callId: string, script: string): Judged {
+    const touches = touchesSensitiveText(codeCellTexts(script));
+    // What a cell fetches was printed by the command of an earlier one.
+    const fetches = this.fetchesSensitive(script);
+    const sensitive = touches || fetches;
+    const starts = script.match(/\bexec_command\b/g)?.length ?? 0;
+    // Its commands may go on, until the record tells that they ended or which processes they are.
+    if (sensitive && starts > 0) this.unnamed.add(callId);
+    if (sensitive && /\bstore\s*\(/.test(script)) this.stored = true;
+    if (touches) for (const handle of polledHandles(script) ?? []) this.typeInto(handle);
+    return { starts, sensitive, fetches };
+  }
+
+  /** Remembers which processes the first output of a cell names, and whether any is left unnamed. */
+  private noteProcesses(callId: string, call: RememberedCall, output: string): void {
     const left = leftRunning(output);
-    this.leave(left, input.kind === 'other' && input.sensitive === true);
+    this.leave(left, call.sensitive === true);
     const ended = [...(this.openCells.get(callId)?.exits.values() ?? [])].flat().length;
     const named = new Set(left.filter(({ kind }) => kind === 'session').map(({ id }) => id)).size;
-    if (starts <= ended + named) this.unnamed.delete(callId);
-    return asks ? [] : this.scriptPrinted(callId, output, base);
+    if ((call.starts ?? 0) <= ended + named) this.unnamed.delete(callId);
   }
 
   /**
@@ -1182,7 +1201,7 @@ export class CodexRolloutParser implements RecordParser {
       code === undefined
         ? { observation: 'unknown' as const }
         : { code, observation: 'explicit' as const };
-    const output = outputOf(item);
+    const output = this.typedInto.has(`session:${item.process_id}`) ? SUPPRESSED : outputOf(item);
     const ex = excerpt(output);
     return [
       {
@@ -1506,16 +1525,19 @@ export class CodexRolloutParser implements RecordParser {
         return this.called(callId, { toolName: name, input, title }, base);
       }
       case 'wait':
-      case 'write_stdin':
+      case 'write_stdin': {
         // Polls of a still-running command; not activities of their own. The output is the
         // original command's late result (see pollResult).
+        const polls = runningHandleFromArgs(name, args);
+        if (touchesSensitiveText(asString(args.chars) ?? '')) this.typeInto(polls);
         this.calls.set(callId, {
           toolName: name,
           input: { kind: 'other', summary: name },
           turnId: this.currentTurnId,
-          polls: runningHandleFromArgs(name, args),
+          polls,
         });
         return [];
+      }
       case 'update_plan': {
         const explanation = asString(args.explanation);
         const items = codexPlanItemsFromRaw(args.plan);
@@ -1551,9 +1573,7 @@ export class CodexRolloutParser implements RecordParser {
         return this.called(callId, questionToPerson(args), base);
       default: {
         const mcp = /^mcp__(.+?)__(.+)$/.exec(name);
-        const call = mcp
-          ? serverTool(mcp[1] ?? '', mcp[2] ?? '', args)
-          : { toolName: name, input: { kind: 'other' as const, summary: name }, title: name };
+        const call = mcp ? serverTool(mcp[1] ?? '', mcp[2] ?? '', args) : unknownTool(name, args);
         return this.called(callId, call, base);
       }
     }
@@ -1613,8 +1633,17 @@ export class CodexRolloutParser implements RecordParser {
     );
   }
 
+  private typeInto(handle: RunningHandle | undefined): void {
+    if (handle?.kind === 'session') this.typedInto.add(runningHandleKey(handle));
+  }
+
   /** Remembers a command whose call yielded while still running, keyed by its poll handle. */
-  private trackRunning(callId: string, toolName: string, parsed: ParsedExecOutput): void {
+  private trackRunning(
+    callId: string,
+    toolName: string,
+    parsed: ParsedExecOutput,
+    fetches = false,
+  ): void {
     if (!parsed.running) return;
     const existing =
       this.lastRunning?.callId === callId
@@ -1624,6 +1653,7 @@ export class CodexRolloutParser implements RecordParser {
       callId,
       toolName,
       chunks: parsed.body ? [parsed.body] : [],
+      fetches,
     };
     this.pending.set(runningHandleKey(parsed.running), cmd);
     this.lastRunning = cmd;
@@ -1666,8 +1696,22 @@ export class CodexRolloutParser implements RecordParser {
     if (this.lastRunning?.callId === target.callId) this.lastRunning = undefined;
     // The whole log the command produced, not just the chunk that happened to close it.
     const whole: ParsedExecOutput = { ...parsed, body: target.chunks.join('') };
-    return [this.commandCompleted(target.callId, target.toolName, whole, base, true), ...plans];
+    const isHidden = target.fetches || (key !== undefined && this.typedInto.has(key));
+    const told = isHidden ? withheld(whole) : whole;
+    return [this.commandCompleted(target.callId, target.toolName, told, base, true), ...plans];
   }
+}
+
+/** The result of a command whose output is not shown. How it ended is told. */
+const withheld = (parsed: ParsedExecOutput): ParsedExecOutput => ({ ...parsed, body: SUPPRESSED });
+
+/**
+ * The path of a changed file, by which its lines are withheld. An address says more of a sensitive
+ * file than the path that it is read as (`.env%`, `.env#L3`), and then it stays the address.
+ */
+function changedPath(name: string): string {
+  const path = nativePath(name);
+  return isSensitivePath(name) && !isSensitivePath(path) ? name : path;
 }
 
 /**
@@ -1680,7 +1724,7 @@ function fileChangesFrom(raw: unknown, applied: boolean): FileChange[] {
   for (const [name, value] of Object.entries(asObject(raw) ?? {})) {
     const c = asObject(value);
     if (!c) continue;
-    const path = nativePath(name);
+    const path = changedPath(name);
     const kind = asString(c.type);
     if (kind === 'add' || kind === 'delete') {
       const content = asString(c.content) ?? '';
@@ -1701,7 +1745,8 @@ function fileChangesFrom(raw: unknown, applied: boolean): FileChange[] {
       for (const l of h.lines)
         if (l.startsWith('+')) added++;
         else if (l.startsWith('-')) removed++;
-    const movedTo = asPath(c.move_path);
+    const moved = asString(c.move_path);
+    const movedTo = moved && changedPath(moved);
     changes.push({
       path: movedTo ?? path,
       change: movedTo ? 'move' : 'update',

@@ -37,6 +37,13 @@ const FETCHED = ['bash-output', 'task-output', 'tail', 'grep', 'failed-output'];
 
 const cell = (id: string) => other(id, 'exec');
 const item = (id: string, command: string) => run(`exec-${id}`, command, { tool: 'exec_command' });
+const asked = (id: string, ...pathArgs: string[]): Call => [
+  `exec-${id}`,
+  'mcp__files__read_file',
+  { kind: 'mcp', server: 'files', tool: 'read_file', pathArgs },
+];
+/** One of an older version, which is stored as the command that its script names. */
+const olderCell = (id: string) => run(id, 'text(await run(pick()))', { tool: 'exec' });
 
 /** `more` is what only the cleaning withholds, which has read the whole session before it begins. */
 const SESSIONS: [string, Step[], withheld: string[], more?: string[]][] = [
@@ -98,6 +105,39 @@ const SESSIONS: [string, Step[], withheld: string[], more?: string[]][] = [
     ],
     ['exec-secret', 'polls'],
     ['before'],
+  ],
+  [
+    'a tool of another server in a code cell that reads a sensitive file',
+    [
+      ...whole(cell('before')),
+      { call: cell('around') },
+      ...whole(asked('page', '/repo/index.html')),
+      ...whole(asked('secret', '/repo/.env')),
+      { ends: cell('around') },
+      ...whole(cell('after')),
+    ],
+    ['exec-secret', 'around'],
+  ],
+  [
+    'one that failed, and quotes the file',
+    [
+      { call: cell('around') },
+      { call: asked('secret', '/repo/.env') },
+      { ends: asked('secret', '/repo/.env'), failed: true },
+      { ends: cell('around') },
+      ...whole(cell('after')),
+    ],
+    ['exec-secret', 'around'],
+  ],
+  [
+    'a command in a code cell of an older version, whose script does not tell it',
+    [
+      { call: olderCell('around') },
+      ...whole(item('secret', 'cat .env')),
+      { ends: olderCell('around') },
+      ...whole(olderCell('after')),
+    ],
+    ['exec-secret', 'around'],
   ],
   [
     'a command that ended, though nothing is left that tells how',

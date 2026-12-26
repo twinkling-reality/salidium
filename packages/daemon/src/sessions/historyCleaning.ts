@@ -488,7 +488,7 @@ export class HistoryCleaning {
     calls: Map<string, ToolInput>,
   ): Promise<WithheldSteps | undefined> {
     const steps = new WithheldSteps();
-    if (until < 0 || !WithheldSteps.concern([...calls.values()])) return steps;
+    if (until < 0 || !WithheldSteps.concern(calls)) return steps;
     for (let after = -1; after < until; ) {
       if (!(await this.breathe())) return undefined;
       const page = store.eventsAfter(session.sessionId, after, until, this.opts.pageEvents);
