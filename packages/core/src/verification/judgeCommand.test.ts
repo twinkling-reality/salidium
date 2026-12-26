@@ -3105,6 +3105,20 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       { output: 'error: could not find `Cargo.toml` in `/repo/shop` or any parent directory' },
       'cargo test: unknown (not-started)',
     ],
+    // One of the two says so, and it is the one that ended the command.
+    [
+      '(cd api && cargo build); cargo test',
+      101,
+      { output: 'error: could not find `Cargo.toml` in `/repo/shop` or any parent directory' },
+      'cargo build: unknown (exit-hidden)',
+      'cargo test: unknown (not-started)',
+    ],
+    [
+      'cargo build && cargo test',
+      101,
+      { output: 'error: could not find `Cargo.toml` in `/repo/shop` or any parent directory' },
+      'cargo build: unknown (not-started)',
+    ],
     [
       'go test ./...',
       1,

@@ -319,8 +319,15 @@ function whatFollows(
   const isBad = ending.ends === 'bad' || code !== undefined;
   const absent = isBad ? absentProgram(output, code) : undefined;
   const name = absent ? absent.name : isBad ? notBegun(output) : undefined;
-  const missing =
-    name === undefined ? -1 : checks.findIndex((check) => namesProgram(check, name, command));
+  const named = checks.flatMap((check, index) =>
+    name !== undefined && namesProgram(check, name, command) ? [index] : [],
+  );
+  // Of two that start it, it is the one that surely ended badly.
+  const hasFailed = named.find((index) => {
+    const { pass, fail, skip } = first.checks[index] ?? UNKNOWN;
+    return fail && !pass && !skip;
+  });
+  const missing = hasFailed ?? named[0] ?? -1;
   if (missing >= 0) {
     const line = ending.lines.findLastIndex((text) => text.includes(name ?? ''));
     said.set(missing, { end: 'bad', ...(first.own.includes(line) ? {} : { line }) });
