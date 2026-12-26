@@ -85,6 +85,7 @@ import {
 } from './subagentRounds.ts';
 import { orderTurns, turnById, workedAfter } from './turns.ts';
 import {
+  forgetTrials,
   markSourceConflict,
   onCommandCompleted,
   recordToolFailure,
@@ -1434,12 +1435,9 @@ function upgradeCompletedActivity(
           (id) => !previous.some((v) => v.id === id),
         );
     }
-    for (const verification of deriveVerifications(
-      full,
-      e.seq,
-      state.cwd || undefined,
-      state.provider,
-    )) {
+    const verifications = deriveVerifications(full, e.seq, state.cwd || undefined, state.provider);
+    forgetTrials(state, a, verifications);
+    for (const verification of verifications) {
       const before = previous.find((v) => v.id === verification.id);
       const changed = before === undefined || before.outcome !== verification.outcome;
       recordVerification(state, a, verification, e, log, turn, changed);

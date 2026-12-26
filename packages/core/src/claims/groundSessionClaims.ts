@@ -13,7 +13,13 @@ import { groupOf } from '../state/fileGroups.ts';
 import { ownEntry } from '../state/keyedRecord.ts';
 import type { Claim, RunState, Verification } from '../state/runState.ts';
 import { explainRun } from '../state/verificationReducer.ts';
-import { compareRuns, isFullCodePass, newestRun, openFailures } from '../verification/judgeRuns.ts';
+import {
+  compareRuns,
+  isFullCodePass,
+  newestRun,
+  ofTheFiles,
+  openFailures,
+} from '../verification/judgeRuns.ts';
 import { bearsOut, readCheckClaim } from './checkClaims.ts';
 
 const FILE_EXT_PATTERN =
@@ -198,7 +204,7 @@ function matchReferentToFileRows(
 function namedInPassingTestCommand(referent: string, state: RunState): Verification | undefined {
   const ref = normalizeRefPath(referent);
   const base = basename(ref);
-  return [...state.verifications]
+  return ofTheFiles(state.verifications)
     .reverse()
     .find(
       (v) =>
@@ -374,7 +380,9 @@ function groundVerificationClaim(
       reason: NAMES_NO_CHECK,
       refs: [],
     };
-  const matching = state.verifications.filter((v) => bearsOut(said, v.method)).sort(compareRuns);
+  // That the tests fail can be said of a trial, that they pass only of the files as they are.
+  const runs = said.fails ? state.verifications : ofTheFiles(state.verifications);
+  const matching = runs.filter((v) => bearsOut(said, v.method)).sort(compareRuns);
 
   // A run that began after the claim overtook it. One that only ended after it is the run it means.
   const beganAfter = (v: Verification) =>
@@ -414,7 +422,7 @@ function groundVerificationClaim(
   }
 
   if (!newest) {
-    const other = newestRun(state.verifications.filter((v) => !isAfterClaim(v, c)));
+    const other = newestRun(runs.filter((v) => !isAfterClaim(v, c)));
     const otherPass = other?.outcome === 'pass' ? other : undefined;
     return inferred(
       'unverifiable',
@@ -699,7 +707,8 @@ export function groundSessionClaimsAndPlan(
             `file:${edit.path}`,
           ]);
         const overtaken = isEarlierTurn
-          ? (state.verifications.find((v) => isAfterClaim(v, c) && isFullCodePass(v))?.seq ??
+          ? (ofTheFiles(state.verifications).find((v) => isAfterClaim(v, c) && isFullCodePass(v))
+              ?.seq ??
             laterClaim((o) => o.kind === 'remaining')?.seq ??
             state.turns.find((t) => t.startedAt > c.ts && t.outcome === 'completed')?.endSeq)
           : undefined;

@@ -1,7 +1,7 @@
 import type { ExitStatus, StoredEvent } from '@salidium/protocol';
 import { bearsOut, readCheckClaim } from '../claims/checkClaims.ts';
 import { detectDestructiveCommand, detectGitWork } from '../verification/classifyCommand.ts';
-import { beganAfter, compareRuns } from '../verification/judgeRuns.ts';
+import { beganAfter, compareRuns, ofTheFiles } from '../verification/judgeRuns.ts';
 import {
   judgeSession,
   type SessionJudgment,
@@ -314,7 +314,7 @@ function unprovenClaim(state: RunState, turn: Turn, text: string): string | unde
   const says = `Agent reports ${what} passing, but`;
   // A turn can be judged again when later ones have run more.
   const wasThere = (v: Verification) => !v.stale && v.seq <= (turn.endSeq ?? v.seq);
-  const runs = state.verifications
+  const runs = ofTheFiles(state.verifications)
     .filter((v) => bearsOut(claim, v.method) && (v.turnId === turn.id || wasThere(v)))
     .sort(compareRuns);
   const passes = runs.filter((v) => v.outcome === 'pass');

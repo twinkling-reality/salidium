@@ -6,7 +6,7 @@ import { applyEvent } from '../state/reducer.ts';
 import type { Verification } from '../state/runState.ts';
 import { EventBuilder } from '../testing/eventBuilders.ts';
 
-/** What the judge knows of a run and no published form names. */
+/** What the judge knows of a run and no published form names. A trial stands in none of them. */
 const OWN = {
   sum: 2,
   step: true,
@@ -14,7 +14,6 @@ const OWN = {
   piece: { from: 3, to: 17, alone: true },
   printed: { text: 'words that only the page of the session shows', mixed: true, cut: true },
   behind: ['jscodeshift'],
-  trial: { file: 'src/pay.ts', was: 'a', now: 'b' },
 } as const satisfies Partial<Verification>;
 
 /** A session with a run that passed and one of which nobody knows, each with all of these. */

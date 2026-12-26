@@ -1,4 +1,5 @@
 import {
+  type Apart,
   type ChangedFile,
   type Facts,
   type Files,
@@ -39,6 +40,7 @@ import {
   nameOf,
   runFacts,
   type Size as SizeOfRuns,
+  shortRun,
   sumOf,
   tellsOf,
   type Work,
@@ -503,10 +505,17 @@ function factsOf(from: Read, clock: Clock, size: Size, status: State): Facts {
   );
   const open = [...facts.started, ...brokenOff(from, facts.started, status)];
   const [started, pauses] = [most(open, n), most(around.pauses ?? [], n)];
+  const trials = runs.toReversed().flatMap((run): Apart[] => {
+    const { trial } = run.is;
+    if (!trial) return [];
+    const file = pathIn(state, trial.file);
+    return [{ kind: 'trial', run: shortRun(state, run, around), ...trial, file }];
+  });
+  const apart = most(trials, n);
   const { background, left } = backgroundOf(from, facts.started, clock);
   return {
     known:
-      hasRun || facts.started.length
+      hasRun || facts.started.length || trials.length
         ? 'runs'
         : calls.some((call) => call.callId === waiting && checkIn(state, call))
           ? status === 'waits'
@@ -524,8 +533,8 @@ function factsOf(from: Read, clock: Clock, size: Size, status: State): Facts {
     ...facts,
     started: started.list,
     ...(background ? { background } : {}),
-    // Trials and runs beside `git stash` wait for the new judges.
-    apart: [],
+    // Runs beside `git stash` are not told apart yet.
+    apart: apart.list,
     others: taken.list,
     ...(taken.sum ? { otherSum: taken.sum } : {}),
     ...(around.uncompared ? { uncompared: around.uncompared } : {}),
@@ -538,6 +547,7 @@ function factsOf(from: Read, clock: Clock, size: Size, status: State): Facts {
     ...lessOf({
       started: started.left,
       background: left,
+      apart: apart.left,
       others: taken.left,
       numbers: all.length - numbers.list.length,
       pauses: pauses.left,

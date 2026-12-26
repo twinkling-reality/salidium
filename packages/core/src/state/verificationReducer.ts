@@ -1,8 +1,12 @@
 import type { ExitStatus, StoredEvent, StoredEventOf } from '@salidium/protocol';
+import type { CommandWrite } from '../shell/commandWrites.ts';
 import { deriveMcpVerification, deriveVerifications } from '../verification/deriveVerification.ts';
+import { isFailure } from '../verification/judgeRuns.ts';
 import { awaitAnswer, takeAnswered, takeInRuns } from '../verification/judgeSession.ts';
+import { planCommand } from '../verification/planCommand.ts';
+import { stepsIn } from '../verification/recordedLines.ts';
 import { type ChangeLog, clip } from './changeLog.ts';
-import { applyCommandWrites } from './commandWrites.ts';
+import { applyCommandWrites, knownName } from './commandWrites.ts';
 import { missedAnEdit } from './editOrder.ts';
 import { commandVerdict, endedWell, failedEventVerdict, msBetween } from './fidelity.ts';
 import { recordGitWork } from './gitWork.ts';
@@ -30,6 +34,7 @@ export function onCommandCompleted(
   const verifications = deriveVerifications(a, e.seq, state.cwd || undefined, state.provider);
   for (const verification of verifications)
     recordVerification(state, a, verification, e, log, turn);
+  forgetTrials(state, a, verifications);
   applyCommandWrites(state, a, e, log, turn);
   if (verifications.length > 0) return;
 
@@ -51,6 +56,47 @@ export function onCommandCompleted(
       `Ran ${clip(command, 110)} (${Math.round((a.durationMs ?? 0) / 1000)}s)`,
       'observed',
     );
+  }
+}
+
+/**
+ * Takes the changes of a trial out of what its command wrote. The write behind the run put the file
+ * back, and the one before it was made for the run alone. What the command wrote before those stands.
+ */
+export function forgetTrials(state: RunState, a: Activity, runs: readonly Verification[]): void {
+  const trials = runs.flatMap(({ trial, place }) => (trial ? [{ file: trial.file, place }] : []));
+  if (trials.length === 0 || a.input.kind !== 'command' || !a.writes) return;
+  const { command, cwd = state.cwd || undefined } = a.input;
+  const { body, checks, works } = planCommand(a.whole ?? command, cwd);
+  for (const path of new Set(trials.map(({ file }) => file))) {
+    const isOf = (one: { path: string; movedFrom?: string }) =>
+      one.path === path || one.movedFrom === path;
+    // The writes of the file, and the places of the checks between them.
+    let order = [...stepsIn(body)].flatMap(({ check, work }): Array<'write' | number> => {
+      if (check !== undefined) return [checks[check]?.place ?? 0];
+      return works[work ?? -1]?.files.some(isOf) ? ['write'] : [];
+    });
+    for (const { file, place } of trials) {
+      const at = file === path && place !== undefined ? order.indexOf(place) : -1;
+      if (at < 0) continue;
+      const around = [order.lastIndexOf('write', at), order.indexOf('write', at)];
+      order = order.filter((_, index) => !around.includes(index));
+    }
+    const last = order.lastIndexOf('write');
+    const next = order[last + 1];
+    const written: CommandWrite | undefined = a.writes.files.findLast(isOf);
+    // Only the last write of a file has a place, and any before the next check says the same.
+    const left: CommandWrite[] =
+      last >= 0 && written
+        ? [{ path, change: 'update', place: Number(next ?? written.place + 1) - 1 }]
+        : [];
+    a.writes = { ...a.writes, files: [...a.writes.files.filter((one) => !isOf(one)), ...left] };
+    // An earlier record of the command may not have shown that it was one.
+    const name = knownName(state, path);
+    if (last < 0)
+      state.unreadChanges = state.unreadChanges?.filter(
+        (one) => one.callId !== a.callId || one.path !== name,
+      );
   }
 }
 
@@ -78,7 +124,7 @@ export function recordVerification(
     });
   }
   const known = takeInRuns(state);
-  if (verification.outcome === 'fail' || verification.outcome === 'partial') {
+  if (isFailure(verification) && !verification.trial) {
     // Its pass can have been read before it.
     const answered = known.failures.isAnswered(verification);
     const issue: Issue = {
@@ -92,7 +138,8 @@ export function recordVerification(
     };
     state.issues.push(issue);
     if (!answered) awaitAnswer(known, verification.id, issue);
-  } else if (verification.outcome === 'pass')
+  } else if (verification.outcome === 'pass' || verification.trial)
+    // A trial answers what an earlier record of itself had left open, and nothing else.
     for (const issue of takeAnswered(known, verification)) issue.resolvedSeq = e.seq;
 }
 
@@ -368,6 +415,7 @@ export function recordToolFailure(
     const verifications = deriveVerifications(a, e.seq, state.cwd || undefined, state.provider);
     for (const verification of verifications)
       recordVerification(state, a, verification, e, log, turn);
+    forgetTrials(state, a, verifications);
     applyCommandWrites(state, a, e, log, turn);
     if (verifications.length > 0) return;
     if (e.interrupted) {

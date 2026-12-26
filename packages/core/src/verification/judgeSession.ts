@@ -11,6 +11,7 @@ import {
   isFailure,
   isFullCodePass,
   mayHaveFailed,
+  ofTheFiles,
   suspects,
 } from './judgeRuns.ts';
 
@@ -170,8 +171,8 @@ function addRuns(known: Kept, added: readonly Verification[]): void {
   // A pass can stand in the list without being recorded now, so what it answers is only asked about.
   for (const run of known.failures.add(added))
     if (known.unanswered.has(run.id)) known.asked.set(run.id, run);
-  for (const run of added) {
-    known.runs.push(run);
+  for (const run of added) known.runs.push(run);
+  for (const run of ofTheFiles(added)) {
     if (known.asked.has(run.id)) askAbout(known, run.id, run);
     if (isFullCodePass(run)) {
       const older = known.passes.findIndex((pass) => compareRuns(pass, run) < 0);

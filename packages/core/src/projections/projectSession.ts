@@ -34,6 +34,7 @@ import {
   compareRuns,
   coversFile,
   newestRun,
+  ofTheFiles,
   openFailures,
 } from '../verification/judgeRuns.ts';
 import { judgeSession, type SessionJudgment } from '../verification/judgeSession.ts';
@@ -397,9 +398,8 @@ export interface SessionView {
 export function projectSession(state: RunState, now: number = Date.now()): SessionView {
   const status = effectiveStatus(state, now);
   const known = lookUp(state);
-  const verificationRows = [...state.verifications]
-    .sort(compareRuns)
-    .map((v) => toVerificationRow(state, known, v));
+  const checks = ofTheFiles(state.verifications);
+  const verificationRows = checks.sort(compareRuns).map((v) => toVerificationRow(state, known, v));
   const latestVerification = verificationRows[verificationRows.length - 1];
   const judged = judgeSession(state);
   const files = Object.values(state.files)
@@ -603,8 +603,7 @@ export function projectSession(state: RunState, now: number = Date.now()): Sessi
       glance: verifiedGlance(state, latestVerification),
       runs: verificationRows.slice().reverse(),
       summary: summarizeByMethod(verificationRows),
-      byMethod: projectVerification({ history: state.verifications }, lastEditSeq, files.length > 0)
-        .byMethod,
+      byMethod: projectVerification({ history: checks }, lastEditSeq, files.length > 0).byMethod,
       unverifiedFiles: files.filter((f) => uncovered.has(f)).map((f) => f.path),
       ...(judged.uncovered.length > 0 ? { uncoveredBecause: whyUncovered(judged) } : {}),
       ...(mayHaveChanged ? { mayHaveChanged } : {}),
@@ -1348,6 +1347,7 @@ function changesGlance(state: RunState): string {
 }
 
 function verifiedGlance(state: RunState, latest: VerificationRow | undefined): string {
+  if (!latest && state.verifications.length > 0) return 'Checks ran only on a temporary change';
   if (!latest) return countChanges(state).files > 0 ? 'No checks observed' : 'No checks yet';
   return `${latest.label}${latest.stale ? ' (before latest changes)' : ''}`;
 }

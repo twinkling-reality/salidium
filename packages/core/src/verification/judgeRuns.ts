@@ -29,7 +29,16 @@ export interface JudgedRun {
   place?: number;
   /** Checks of the same command that may have failed instead of this one. */
   others?: ReadonlyArray<Pick<JudgedRun, 'method' | 'runner' | 'scope' | 'check' | 'folder'>>;
+  /** A file was changed for this run alone and put back. */
+  trial?: object;
 }
+
+/**
+ * The runs that say something about the files as they are. A run for which one was changed and put
+ * back is none: it is not the last one, its failure is not open, and its pass answers nothing.
+ */
+export const ofTheFiles = <T extends Pick<JudgedRun, 'trial'>>(runs: readonly T[]): T[] =>
+  runs.filter(({ trial }) => trial === undefined);
 
 export interface JudgedFile {
   path: string;
@@ -177,7 +186,12 @@ function repeats(later: JudgedRun, earlier: JudgedRun): boolean {
 
 /** Whether a pass answers a failure that came before it. */
 export function closes(pass: JudgedRun, failure: JudgedRun): boolean {
-  return pass.outcome === 'pass' && compareRuns(pass, failure) > 0 && repeats(pass, failure);
+  return (
+    pass.outcome === 'pass' &&
+    !pass.trial &&
+    compareRuns(pass, failure) > 0 &&
+    repeats(pass, failure)
+  );
 }
 
 /** Every check that may be the one that failed, each as a run of its own. */
@@ -412,10 +426,11 @@ export class Failures<T extends JudgedRun> {
   }
 
   /** Takes runs in. Gives the failures from before that the passes among them answer. */
-  add(runs: readonly T[]): T[] {
+  add(added: readonly T[]): T[] {
+    const runs = ofTheFiles(added);
     for (const run of runs) this.#runs.push(run);
     // Of many at once only the newest of a check has to be looked at, and after all passes.
-    const newestFirst = [...runs].sort((a, b) => compareRuns(b, a));
+    const newestFirst = runs.sort((a, b) => compareRuns(b, a));
     const passes = newestFirst.filter(({ outcome }) => outcome === 'pass');
     const answered = passes.flatMap((pass) => this.#addPass(pass));
     for (const run of newestFirst) {

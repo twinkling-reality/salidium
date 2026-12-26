@@ -644,7 +644,7 @@ export interface LastRun {
  * themselves only when no run of their check has a result. One that is still open is no run yet.
  */
 export function lastRuns(runs: readonly Checked[]): LastRun[] {
-  const newest = runs.toSorted(newestFirst);
+  const newest = runs.filter(({ is }) => !is.trial).sort(newestFirst);
   const known = lastOfEach(newest.filter(hasResult));
   // Runs without a result, those of one check together under the newest of them.
   const alike = new Map<Checked, Checked[]>();

@@ -1,7 +1,7 @@
 import type { SessionSummary, SessionTrustState, SessionTrustSummary } from '@salidium/protocol';
 import type { ReviewSeverity, RunState } from '../state/runState.ts';
 import { COVERS_CODE_METHODS } from '../verification/deriveVerification.ts';
-import { newestRun } from '../verification/judgeRuns.ts';
+import { newestRun, ofTheFiles } from '../verification/judgeRuns.ts';
 import { judgeSession } from '../verification/judgeSession.ts';
 import { countChanges, filesAreAFloor } from './countChanges.ts';
 
@@ -92,7 +92,7 @@ function deriveTrustSummary(state: RunState): SessionTrustSummary {
 
 /** Compact list-row summary derived from state. `now` only affects the staleness rule above. */
 export function summarizeSession(state: RunState, now: number = Date.now()): SessionSummary {
-  const lastVerification = newestRun(state.verifications);
+  const lastVerification = newestRun(ofTheFiles(state.verifications));
   const promptTitle = state.title ? undefined : firstPromptTitle(state);
   const trust = deriveTrustSummary(state);
   const changes = countChanges(state);
