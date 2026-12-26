@@ -53,6 +53,15 @@ describe('a command that a tool of another server runs', () => {
     { script: "open('.env', 'a').write('ROUTE=mango')" },
     { code: 'const fs = require("fs"); console.log(fs.readFileSync(".env", "utf8"))' },
     { input: "cat > .env <<'END'\nROUTE=mango\nEND" },
+    { command: 'cat config', cwd: '/Users/ada/.aws' },
+    { command: 'cat config', dir: '~/.aws' },
+    { command: 'cat config', options: { working_directory: '/Users/ada/.aws', shell: 'zsh' } },
+    {
+      commands: [
+        { command: 'ls', cwd: '/repo' },
+        { command: 'cat config', cwd: '/Users/ada/.aws' },
+      ],
+    },
   ])('%j leaves neither its text nor its answer', (args) => {
     expect(givesSensitiveCommand(args)).toBe(true);
     expect(stored(JSON.stringify(args))).not.toContain('mango');
@@ -67,6 +76,8 @@ describe('a command that a tool of another server runs', () => {
     { query: 'what does .env do' },
     { text: 'cat .env' },
     { path: 'src/a.ts', content: 'cat .env' },
+    { command: 'cat config', options: { cwd: '/repo' } },
+    { command: 'ls', options: { cwd: '/Users/ada/.aws' } },
   ])('%j keeps both', (args) => {
     expect(givesSensitiveCommand(args)).toBe(false);
     const kept = stored(JSON.stringify(args));

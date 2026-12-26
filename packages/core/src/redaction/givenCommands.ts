@@ -13,7 +13,7 @@ const GIVES_ITS_WORDS = /^(?:args|argv)$/i;
 const COMMAND_IN_CUT =
   /"(cmd|commands?|command_?line|args|argv|input|scripts?|code)"\s*:\s*(?:\[\s*)?((?:"(?:[^"\\]|\\.)*"\s*,\s*)*"(?:[^"\\]|\\.)*)/gi;
 /** The argument that says where the command runs. */
-const GIVES_A_FOLDER = /^(?:cwd|work(?:ing)?_?dir(?:ectory)?|directory|folder)$/i;
+const GIVES_A_FOLDER = /^(?:cwd|(?:work(?:ing)?_?)?dir(?:ectory)?|folder)$/i;
 /** What starts a program from a script, in any language. */
 const STARTS_A_PROGRAM =
   /exec|spawn|popen|subprocess|child_process|shell|system|terminal|passthru|getoutput|%x|process\.start|invoke-expression|start-process|send_?(?:keys|line|text)|\b(?:sh|bash|zsh|zx|qx|iex|run|run_?(?:cmd|command|process)\w*|call|check_\w+|commands?|cmd|processbuilder|fork)\b|\$\s*`/i;
@@ -76,10 +76,12 @@ function commandsIn(args: unknown, key = '', found: string[] = []): string[] {
   return found;
 }
 
-function folderIn(args: unknown): string | undefined {
-  const [, folder] = Object.entries(Object(args)).find(([key]) => GIVES_A_FOLDER.test(key)) ?? [];
-  return typeof folder === 'string' ? folderGiven(folder) : undefined;
-}
+/** The folders that arguments name, also in the options of a command or in one of several. */
+const foldersIn = (args: unknown): string[] =>
+  Object.entries(Object(args)).flatMap(([key, value]) => {
+    if (typeof value !== 'string') return foldersIn(value);
+    return GIVES_A_FOLDER.test(key) ? folderGiven(value) : [];
+  });
 
 /**
  * Whether a tool of another server is given a command or a script that prints or writes a sensitive
@@ -88,9 +90,14 @@ function folderIn(args: unknown): string | undefined {
 export function givesSensitiveCommand(args: unknown): boolean {
   try {
     const length = JSON.stringify(args)?.length ?? 0;
-    return inFolder(folderIn(args), () =>
-      touchesSensitiveText(withinSteps(length, () => commandsIn(args))),
-    );
+    return withinSteps(length, () => {
+      const commands = commandsIn(args);
+      if (commands.length === 0) return false;
+      const [first, ...others] = new Set(foldersIn(args));
+      return [first, ...others].some((folder) =>
+        inFolder(folder, () => touchesSensitiveText(commands)),
+      );
+    });
   } catch {
     // Too long or nested too deep to be read.
     return true;
