@@ -2066,6 +2066,27 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ],
   ],
   [
+    'B3: the line with which npm begins a script shows that the step before it ended well',
+    [
+      'docker compose up -d && npm test',
+      1,
+      { output: script('node --test') + node(23, 1) },
+      'npm test: fail 23/1',
+    ],
+    [
+      'docker compose up -d && npm test --silent',
+      1,
+      { output: node(23, 1) },
+      'npm test --silent: unknown (failure-not-attributed) 23/1 or a step',
+    ],
+    [
+      'node edit.mjs && npm test 2>&1 | tail -60; git diff src/a.js',
+      0,
+      { output: `${script('node --test')}${node(1)}\ndiff --git a/src/a.js b/src/a.js\n+a` },
+      'npm test: pass (exit-hidden) 1/0',
+    ],
+  ],
+  [
     'no end was seen',
     ['npx vitest run', undefined, { running: true }, 'vitest run: unknown (still-running)'],
     ['npx vitest run', undefined, { background: true }, 'vitest run: unknown (background)'],

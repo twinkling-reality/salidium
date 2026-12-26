@@ -842,7 +842,12 @@ function isOwn(
   });
   if (!isPassShown) return false;
   const isShared = mayRunTests?.(runner) === true;
-  if ((hasText || isShared) && group.some((index) => can[index]?.skip)) return false;
+  // The line with which npm begins a script shows that it ran. `headersOf` in recordedLines.ts cannot
+  // take it as a proof for the walk, because a step before it may have printed the same line. But one
+  // that did so and then failed is not to be expected.
+  const mayBeLeftOut = (index: number) =>
+    can[index]?.skip && !scriptTextOf(checks[index]?.check ?? '', lines)?.begins.length;
+  if ((hasText || isShared) && group.some(mayBeLeftOut)) return false;
   if (isShared && scripts.length > 0 && !isOnTop(text, others, group, checks, hasResult))
     return false;
   // The words of a failure are explained by one that failed.

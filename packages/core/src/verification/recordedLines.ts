@@ -292,7 +292,8 @@ function withoutComplaint(
 
 /**
  * Steps that run a script under a header of their package manager, with the line where it stands. One
- * whose header is not there never began, unless none has one or the script was not found.
+ * whose header is not there never began, unless none has one or the script was not found. Where it is
+ * not sure whose line it is, `isOwn` in whoseResult.ts still takes it for a sign.
  */
 function headersOf(
   steps: readonly Step[],
