@@ -495,12 +495,68 @@ describe('a line of Git that another program printed', () => {
     expect(told(gitAfter(['npm test && git push', SENT + OWN_SENT]))).toEqual(['main']);
   });
 
+  it.each([
+    ['git commit -am "Raise it"; npm test', `${OWN.replace(' it\n', ' it #12\n')}${TESTS}`],
+    ['npm test; git commit -am "Raise $it"; ls', `${TESTS}${OWN}`],
+    ['git cherry-pick other && npm test', `${OWN.replace('\n', '\n Date: Fri Dec 25\n')}${TESTS}`],
+    ['git revert --no-edit HEAD && npm test', OWN.replace(/Raise it/, 'Revert "$&"') + TESTS],
+  ])('is no second commit beside the one known by what Git prints of %s', (command, printed) => {
+    expect(told(gitAfter([command, printed]))).toEqual(['9f8e7d6']);
+  });
+
+  it('is none of the commits of a loop, beside those of which the message begins like that', () => {
+    const loop = 'for one in a b; do git commit -m "Change $one" $one; done; npm test';
+    const both = [1, 2].map((n) => `[main ${n}f8e7d6] Change ${n}\n 1 file changed\n`).join('');
+    expect(told(gitAfter([loop, both + TESTS]))).toEqual(['1f8e7d6', '2f8e7d6']);
+    // Without a message nobody can tell them apart.
+    const unknown = loop.replace('Change $one', '$one');
+    expect(told(gitAfter([unknown, both + TESTS]))).toEqual(['commit?']);
+    expect(told(gitAfter([`npm test; ${unknown.replace('; npm test', '')}`, TESTS]))).toEqual([
+      'commit?',
+    ]);
+    expect(told(gitAfter([unknown.replace('; npm test', ''), both]))).toEqual([
+      '1f8e7d6',
+      '2f8e7d6',
+    ]);
+  });
+
+  it.each([
+    'git commit -qF notes.txt; npm test',
+    'git commit -qa --amend --no-edit; npm test',
+    'git commit -qam "Raise it" || exit 1; npm test',
+    'X=$(git commit -am "$MSG"); npm test',
+    'git commit -am "Raise it"; npm test',
+  ])('does not show that %s made its commit', (command) => {
+    expect(told(gitAfter([command, TESTS]))).toEqual(['commit?']);
+  });
+
+  it('gives no id to a commit that is known by the end of its command', () => {
+    for (const command of ['git commit -qF notes.txt', 'X=$(git commit -am "$MSG")'])
+      expect(told(gitAfter([`${command} && npm test`, TESTS]))).toEqual(['']);
+    expect(told(failed('git commit -qF notes.txt && npm test', TESTS))).toEqual(['commit?']);
+    // Two lines, and nothing tells which one is its own.
+    expect(told(gitAfter(['git commit -F notes.txt && npm test', OWN + TESTS]))).toEqual(['']);
+    // Its own line is not in what was kept of the output.
+    expect(told(gitAfter(['git cherry-pick other && npm test', TESTS]))).toEqual(['']);
+  });
+
+  it('is no commit where it names a patch, and the command applies none', () => {
+    const command = 'git commit -aF notes.txt; ls';
+    expect(told(gitAfter([command, 'Applying: Raise it']))).toEqual([]);
+  });
+
   it('leaves in doubt what the end of the command does not tell', () => {
+    // With no letter in its id it can be the line of any program.
+    const hook = '[lint 20261225] 3 errors';
+    expect(told(gitAfter(['git commit -a | tail -1; true', hook]))).toEqual(['commit?']);
     const command = 'git commit -am "Raise it"; git status --short';
     const lint = '[lint 20261225] 3 errors\n M src/label.mjs';
     const named = { commit: { sha: '20261225', kind: 'committed', branch: 'lint' } };
     expect(told(gitAfter([command, lint, named]))).toEqual(['commit?']);
     expect(told(gitAfter(['npm test; git push; ls', SENT]))).toEqual(['push?']);
+    // The tests push into a folder, and nothing but the push goes to another machine.
+    const far = SENT.replace('../made-up.git', 'github.com:me/shop.git');
+    expect(told(gitAfter(['npm test; git push; ls', far]))).toEqual(['trial']);
   });
 });
 
@@ -531,6 +587,12 @@ describe('a commit whose words went through a pipe', () => {
   });
 });
 
+it('knows an id without a letter by the branch beside it', () => {
+  const loop = 'for one in a b; do git commit -m "$one" $one | head -1; done; git push';
+  const { commits } = gitAfter([loop, '[main 3051ae3] a\n[main 5559657] b\n']);
+  expect(commits.map(({ sha }) => sha)).toEqual(['3051ae3', '5559657']);
+});
+
 describe('what goes without `git commit`', () => {
   const PRINTED = '[main 9f8e7d6] Revert "Raise it"\n 1 file changed, 1 deletion(-)\n';
 
@@ -542,6 +604,11 @@ describe('what goes without `git commit`', () => {
       ['9f8e7d6', 'cherry-pick'],
       ['a1b2c3d', 'cherry-pick'],
     ]);
+    const other = '[main a1b2c3d] Revert "Round it"\n 1 file changed, 1 deletion(-)\n';
+    expect(kinds('git revert --no-edit HEAD HEAD~1', PRINTED + other)).toEqual([
+      ['9f8e7d6', 'revert'],
+      ['a1b2c3d', 'revert'],
+    ]);
     const merged = "Merge made by the 'ort' strategy.\n a.txt | 1 +\n";
     expect(kinds('git merge --no-ff fix', merged)).toEqual([['', 'merge']]);
     expect(kinds('git pull', 'Updating c4f3c93..1049825\nFast-forward\n')).toEqual([]);
@@ -550,6 +617,26 @@ describe('what goes without `git commit`', () => {
   it('is none when it failed', () => {
     const { commits, unsure } = failed('git revert --no-edit HEAD', 'CONFLICT (content): a.txt');
     expect([commits, unsure]).toEqual([[], undefined]);
+  });
+
+  it('is one at the end of a merge with a conflict', () => {
+    const command = 'git add -A && git merge --continue';
+    const { commits } = gitAfter([command, "[main abc1234] Merge branch 'other'"]);
+    expect(commits.map(({ sha }) => sha)).toEqual(['abc1234']);
+  });
+
+  it('is one for each patch, and in doubt where only the first ones can have gone in', () => {
+    const [one, both] = ['Applying: Raise\n', 'Applying: Raise\nApplying: Round\n'];
+    const known = ({ commits, unsure = [] }: ReturnType<typeof gitOf>) => [
+      commits.length,
+      unsure.length,
+    ];
+    expect(known(gitAfter(['git am < fix.patch', one]))).toEqual([1, 0]);
+    expect(known(gitAfter(['git am ../p/*.patch && npm test', both]))).toEqual([2, 0]);
+    expect(known(gitAfter(['git am ../p/*.patch; git status', both]))).toEqual([0, 1]);
+    const REFUSED = 'error: patch does not apply\n';
+    expect(known(failed('git am ../p/*.patch', REFUSED + both))).toEqual([0, 1]);
+    expect(known(failed('git am < fix.patch', REFUSED + one))).toEqual([0, 0]);
   });
 });
 

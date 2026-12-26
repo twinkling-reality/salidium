@@ -40,9 +40,15 @@ type End = { verdict: TerminalVerdict; isAnswer: boolean; isCut: boolean };
 type Judged = { step: GitStep; made: boolean | undefined; lines: GitLine[] };
 
 /** Whether Git printed this line of that commit. A hook can put the mark of a task beside its words. */
-function isOf({ sha, subject: said, isMerge }: GitLine, { subject, takes }: GitStep): boolean {
-  if (takes === 'merge') return isMerge === true;
-  if (!sha || !said || !subject) return false;
+function isOf(line: GitLine, { subject, begin, takes }: GitStep): boolean {
+  const { sha, subject: said } = line;
+  if (takes === 'merge') return line.isMerge === true;
+  if (takes === 'patch') return line.isPatch === true;
+  if (takes === 'cherry-pick') return line.isTaken === true;
+  if (!sha || !said) return false;
+  if (takes === 'revert') return /^(?:Revert|Reapply) "/.test(said);
+  if (begin) return said.startsWith(begin);
+  if (!subject) return false;
   return said === subject || said.endsWith(` ${subject}`) || said.startsWith(`${subject} `);
 }
 
@@ -63,7 +69,7 @@ function share(
     of.set(step, { lines: own, isNamed: own.length > 0 });
   }
   const isSure = rest.some((line) => line && !line.isGuess);
-  rest = rest.filter((line) => !line?.isMerge && !(isSure && line?.isGuess));
+  rest = rest.filter((line) => !(line?.isMerge || line?.isPatch || (isSure && line?.isGuess)));
   const open = steps.filter((step) => step.takes !== 'merge' && !of.get(step)?.isNamed);
   const loud = open.filter(({ quiet }) => !quiet);
   const from = loud.length ? loud : open;
@@ -98,19 +104,26 @@ function judge(
     const isBad = verdict === 'fail' && !step.end;
     // What the last step prints stands behind all other lines. Of several nobody knows it before that.
     const own = all.length < 2 || step.many ? all : step.end ? [] : all.slice(-1);
+    const isPatch = step.takes === 'patch';
     const lines = own.filter((line): line is GitLine => {
-      if (!line || line.isIdle) return false;
+      // Git names each patch before it applies it, so only a good end tells that it went in.
+      if (!line || line.isIdle || (isPatch && !isGood)) return false;
       if (isNamed || line.isKnown) return true;
-      if (isGood) return !step.quiet && !step.unseen;
+      // Nothing but a push goes to another machine.
+      const isElse = (step.after || step.before) && !line.isFar;
+      // Git prints nothing of a quiet one, and of several nobody knows where its lines end.
+      if (step.quiet || (step.many && isElse)) return false;
+      if (isGood) return !step.unseen;
       const isOther = step.subject !== undefined && line.subject !== undefined;
-      return !line.isGuess && !isOther && (!step.after || line.isFar === true);
+      return !line.isGuess && !isOther && !isElse;
     });
     if (own.some((line) => line?.isIdle)) return { step, made: false, lines: [] };
     // A step that ended badly itself made nothing, but for the first ones of several.
     const isMade = isBad && !step.many ? lines.some(({ isPart }) => isPart) : lines.length > 0;
     if (isGood || isMade) return { step, made: true, lines };
     const isNone =
-      isBad ||
+      // It stopped at the last one that it names.
+      (isBad && !(isPatch && all.length > 1)) ||
       step.takes === 'merge' ||
       all.includes(null) ||
       denials-- > 0 ||

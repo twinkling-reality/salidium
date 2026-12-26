@@ -120,6 +120,16 @@ it.each<[command: string, more: GitStep]>([
   });
 });
 
+it.each<[command: string, begin: string | undefined]>([
+  ['git commit -m "Change $f"', 'Change '],
+  ['git commit -am "Round `date` it"', 'Round '],
+  ['git commit -m "$f"', undefined],
+  ['git commit -m "a $f"', undefined],
+  ['git commit -m "Change it"', undefined],
+])('knows how the message in %s begins', (command, begin) => {
+  expect(detectGitWork(command).commit?.map((step) => step.begin)).toEqual([begin]);
+});
+
 it('takes the removal of a branch on the other side for no push', () => {
   for (const command of ['push origin --delete fix', 'push -d origin fix', 'push origin :fix'])
     expect(detectGitWork(`git ${command}`)).toEqual({});
@@ -174,7 +184,13 @@ it('knows what takes over a commit, and what only tries', () => {
   expect(taken('git revert --no-edit HEAD')).toEqual(['revert']);
   expect(taken('git fetch && git cherry-pick 1a2b3c4 5d6e7f8')).toEqual(['cherry-pick']);
   expect(taken('git switch main && git merge --no-ff fix')).toEqual(['merge']);
-  for (const command of ['revert -n HEAD', 'cherry-pick --abort', 'cherry-pick --no-commit x'])
+  expect(taken('git am < fix.patch')).toEqual(['patch']);
+  // It ends in the same way as `git commit`.
+  expect(taken('git merge --continue')).toEqual([undefined]);
+  for (const command of [
+    ...['revert -n HEAD', 'cherry-pick --abort', 'cherry-pick --no-commit x'],
+    ...['merge --abort', 'am --skip', 'am --show-current-patch=diff'],
+  ])
     expect(detectGitWork(`git ${command}`)).toEqual({});
   for (const command of ['push --dry-run', 'push -n', 'commit --dry-run -m x'])
     expect(detectGitWork(`git ${command}`)).toEqual({ tried: true });

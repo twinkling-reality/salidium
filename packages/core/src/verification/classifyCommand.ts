@@ -4,7 +4,7 @@ import { looksByName, runsUnread } from '../shell/programsOfTheProject.ts';
 import { onlyLooks, scriptOnlyReads } from '../shell/programsThatLook.ts';
 import { spend } from '../shell/readingSteps.ts';
 import type { VerificationMethod } from '../state/runState.ts';
-import { subjectOf } from './commitMessage.ts';
+import { beginOf, subjectOf } from './commitMessage.ts';
 import { resolveFolder } from './folders.ts';
 import { checkingScript, isNarrowed, MAY_NAME_A_SCRIPT, reportsNothing } from './runArguments.ts';
 
@@ -1158,9 +1158,11 @@ export interface GitWork {
 export interface GitStep {
   amend?: true;
   /** It takes over what is committed already, and nothing that only the files have. */
-  takes?: 'revert' | 'cherry-pick' | 'merge';
+  takes?: 'revert' | 'cherry-pick' | 'merge' | 'patch';
   /** What Git prints behind the id of the commit, where the command tells it. */
   subject?: string;
+  /** The first words of it, where only the shell knows the rest. */
+  begin?: string;
   /** Git prints nothing of it when it goes well. */
   quiet?: true;
   /** What it prints goes through a pipe, into a file or into a variable. */
@@ -1169,6 +1171,8 @@ export interface GitStep {
   many?: true;
   /** Another program ran before it, which can have printed anything. */
   after?: true;
+  /** Another program ran behind it. Told of a step that is `many` or `unseen`. */
+  before?: true;
   /**
    * What the end of the whole command says of it, where it is not its own. `shared`: steps behind
    * waited for its success, so a good end is also its own. `hidden`: nothing.
@@ -1190,6 +1194,7 @@ const GIT_WORK: Readonly<Record<string, Pick<GitStep, 'takes' | 'many'> & { is: 
   'cherry-pick': { is: 'commit', takes: 'cherry-pick', many: true },
   merge: { is: 'commit', takes: 'merge' },
   pull: { is: 'commit', takes: 'merge' },
+  am: { is: 'commit', takes: 'patch', many: true },
 };
 type Done = 'commit' | 'push';
 /**
@@ -1201,8 +1206,9 @@ const QUOTED = /"(?:[^"\\]|\\.)*(?:"|\\?$)|'[^']*(?:'|$)|\\./g;
 const QUIETLY = /\s(?:-[a-ln-z]*q\S*|--quiet)(?=\s|$)/;
 /** With one of these `git status` answers in a list and not in words. */
 const AS_LIST = /\s(?:-[a-z]*s|--short|--porcelain)/;
-/** The revert and the cherry-pick that make no commit, or give up the one that was begun. */
-const TAKES_NONE = /\s(?:-n|--no-commit|--abort|--quit|--skip)(?=\s|$)/;
+/** What makes no commit, or gives up the one that was begun. */
+const TAKES_NONE =
+  /\s(?:-n|--no-commit|--abort|--quit|--skip|--show-current-patch(?:=\w+)?)(?=\s|$)/;
 /** `out=$(git commit -m x)` */
 const INTO_VARIABLE = /^\s*\w+="?\$\(/;
 
@@ -1217,19 +1223,22 @@ export function detectGitWork(command: string, from?: string): GitWork {
   const found: Array<{ what: string; n: number; after: boolean }> = [];
   /** The steps that ask for the status in words. */
   const asks = new Set<number>();
-  let after = false;
+  /** The last step in which another program ran. */
+  let other = -1;
   let tried = false;
   for (const [n, { real, masked }] of segments.entries()) {
     const step = stepOf(real.replace(INTO_VARIABLE, '').replace(QUOTED, 'x'));
     const words = step.split(' ');
     if (words[0] !== 'git') {
-      after ||=
-        !SHELL_WORD.test(step) && !(SETUP.test(step) ? !PRINTS.test(step) : onlyLooks(step));
+      if (!SHELL_WORD.test(step) && !(SETUP.test(step) ? !PRINTS.test(step) : onlyLooks(step)))
+        other = n;
       continue;
     }
     let at = 1;
     while (words[at]?.startsWith('-')) at += GIT_VALUED.has(words[at] ?? '') ? 2 : 1;
-    const what = words[at] ?? '';
+    // It ends a merge with a conflict as `git commit` does.
+    const isEnd = words[at] === 'merge' && /\s--continue(?=\s|$)/.test(masked);
+    const what = isEnd ? 'commit' : (words[at] ?? '');
     if (what === 'status' && !AS_LIST.test(masked)) asks.add(n);
     const work = Object.hasOwn(GIT_WORK, what) ? GIT_WORK[what] : undefined;
     if (!work || /\s(?:--help|-h)(?=\s|$)/.test(masked)) continue;
@@ -1240,7 +1249,7 @@ export function detectGitWork(command: string, from?: string): GitWork {
     }
     if (what === 'push' && /\s(?:-d|--delete|:\S+)(?=\s|$)/.test(masked)) continue;
     if (work.takes && TAKES_NONE.test(masked)) continue;
-    found.push({ what, n, after });
+    found.push({ what, n, after: other >= 0 });
   }
   if (!found.length) return tried ? { tried } : {};
   const work: GitWork = {};
@@ -1253,15 +1262,19 @@ export function detectGitWork(command: string, from?: string): GitWork {
     const folder = named === undefined ? folders[n] : goneTo(folders[n], unquoted(named));
     const end = endOf(n);
     const subject = what === 'commit' ? subjectOf(whole, masked) : undefined;
+    const begin = what === 'commit' && !subject ? beginOf(whole, masked) : undefined;
+    const isMany = many || inLoop.has(n);
     work[is] ??= [];
     work[is].push({
       ...(what === 'commit' && /\s--amend(?=\s|$)/.test(masked) ? { amend: true } : {}),
       ...(takes ? { takes } : {}),
       ...(subject ? { subject } : {}),
+      ...(begin ? { begin } : {}),
       ...(QUIETLY.test(masked) ? { quiet: true } : {}),
       ...(unseen.has(n) ? { unseen: true } : {}),
-      ...(many || inLoop.has(n) ? { many: true } : {}),
+      ...(isMany ? { many: true } : {}),
       ...(after ? { after } : {}),
+      ...((isMany || unseen.has(n)) && other > n ? { before: true } : {}),
       ...(end ? { end } : {}),
       ...(folder !== undefined ? { folder } : {}),
     });
