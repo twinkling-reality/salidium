@@ -1,4 +1,5 @@
 import {
+  apply,
   bring,
   commit,
   copy,
@@ -83,6 +84,18 @@ export const KNOWN = {
       edit('cart'),
       run('testA', 'hiddenFail', { and: [{ run: 'testB', end: 'hiddenFail' }] }),
       edit('pay'),
+    ),
+    // One run stands for the three of the first command. It has no folder of its own, so the list
+    // calls it one in the folder of the session, and there ran another one later.
+    'says that a file changed after a run, and it changed before': session(
+      run('testB', 'hiddenPass', {
+        and: [
+          { run: 'build', end: 'hiddenPass' },
+          { run: 'testA', end: 'hiddenFail' },
+        ],
+      }),
+      edit('test'),
+      run('test', 'fail'),
     ),
     'counts other runs than the command had': session(
       run('test', 'fail', { and: [{ run: 'testA', end: 'pass' }] }),
@@ -275,6 +288,18 @@ export const KNOWN = {
       remove('pay'),
       pop,
     ),
+    // What was put aside is that the file was deleted.
+    'calls a file changed that is gone: its change was put aside and came back': session(
+      remove('pay'),
+      run('types'),
+      stash(),
+      edit('pay'),
+      undo('pay'),
+      pop,
+    ),
+    // The row names two files as "changed or deleted", and one of them is as before.
+    'calls a file changed that is as the run saw it: its change was put aside and came back':
+      session(edit('test'), run('lint', 'fail'), edit('pay'), stash(), remove('test'), apply),
     // At the first step stands that the list has the lines of the last change.
     'sends to the list of files for lines that are not recorded': session(
       edit('pay'),
@@ -416,6 +441,12 @@ export const KNOWN = {
       edit('pay'),
       commit(),
       goTo('next'),
+    ),
+    'calls a file changed that is gone: another commit was checked out': session(
+      run('test'),
+      make('fresh'),
+      commit('all'),
+      goTo('before'),
     ),
     'calls a file deleted that is there: another commit was checked out': listed(
       run('test'),

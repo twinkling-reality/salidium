@@ -23,12 +23,14 @@ import {
   isLike,
   isPutBack,
   isSaidIn,
+  knowsFolder,
   LAST_RUN,
   LOOKED,
   lastCommit,
   lateInRow,
   linesOf,
   missingIn,
+  NO_FOLDER,
   NOT_LAST,
   namesFile,
   namesRuns,
@@ -240,7 +242,6 @@ const CONFLICT: readonly Note[] = [
     () => needlessUnless(false, 'says that two records differ, and there is one'),
   ],
 ];
-const NO_FOLDER = 'says that no folder is recorded, and the command names it';
 const PLACE: readonly Note[] = [
   [
     'Run in the folder “@X”.',
@@ -960,9 +961,10 @@ export const ROWS: Rows = {
 
   numbers: [
     [
-      '{A number in a test file was|Numbers in test files were} changed',
-      ({ truth }, _, { numbers }) =>
-        numbers.flatMap(({ path: below, before, now }) => {
+      '<A number in a test file was|Numbers in test files were> changed',
+      ({ truth }, [which = ''], { numbers }) => [
+        wrongUnless(which.startsWith('A') === (numbers.length === 1), 'counts other numbers'),
+        ...numbers.flatMap(({ path: below, before, now }) => {
           const path = wholePath(below);
           const [own] = truth.written.get(path) ?? [];
           const begin = own ? truth.before(truth.line.indexOf(own)) : truth.begin;
@@ -984,6 +986,7 @@ export const ROWS: Rows = {
             ),
           ];
         }),
+      ],
     ],
   ],
   line: 'is the word before a quoted line, and the row `numbers` compares the lines',
@@ -1208,14 +1211,16 @@ export const ROWS: Rows = {
   late: [
     [
       `Changed after ${LAST_RUN}`,
-      (seen, said, { late, lateWhere }) =>
-        cameAfterLast(
+      (seen, said, { late, lateWhere }) => [
+        ...cameAfterLast(
           seen,
           said,
           seen.page.files.list.filter(
             (one) => one.late === late && isLike(one.lateWhere, lateWhere),
           ),
         ),
+        knowsFolder(said),
+      ],
     ],
   ],
   earlier: [
@@ -1415,7 +1420,8 @@ export const ROWS: Rows = {
       'Files changed after a check',
       (seen) => {
         const behind = patternOf(IN_ROW).exec(seen.say.changedAfter(seen.row) ?? '');
-        const [first, ...others] = filesInRow(seen, behind?.slice(1) ?? []);
+        if (!behind) return UNREAD;
+        const [first, ...others] = filesInRow(seen, behind.slice(1));
         // It names no file and no check, so it holds as soon as one file changed.
         const isAsSeen = (one: Verdict) => one?.group === 'falseBad';
         return isAsSeen(first) && others.every(isAsSeen) ? first : undefined;

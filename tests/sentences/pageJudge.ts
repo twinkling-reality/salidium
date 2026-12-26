@@ -379,7 +379,8 @@ export function cameAfterAll(seen: Seen, said: Said, later: Later, files: readon
 export const NOT_LAST = 'calls a run the last one, and a later one has no result';
 /** How a line names the last run of a check, with its folder where the check alone is not enough. */
 export const LAST_RUN =
-  'the last [<completed> ]{{run|@N runs} of @X|[@N ]@X run[s]}[ <in the folder of the session|in the folder “@X”|in another folder, “@X”|in several folders>]';
+  'the last [<completed> ]{{run|@N runs} of @X|[@N ]@X run[s]}[ <in the folder of the session|in the folder “@X”|in another folder, “@X”|in several folders|in a folder that is not recorded>]';
+export const NO_FOLDER = 'says that no folder is recorded, and the command names it';
 /**
  * The runs that these words may mean: `all` of that check, the `runs` up to the last one, and those
  * that a page may take for this `last` one.
@@ -390,7 +391,7 @@ function runsMeant(
 ): { all: Ran[]; runs: Ran[]; last: Ran[] } {
   const place = Object.values(PLACES).find((one) => basename(one) === outside) ?? outside;
   const folder = place ?? (inside ? `${CWD}/${inside}` : CWD);
-  const isAny = !where || where === 'in several folders';
+  const isAny = !where || /^in (?:several folders|a folder that is not recorded)$/.test(where);
   // Several test runs of one command stand there as one.
   const names = (check ?? `${begin} run`).split(/, | and /);
   const all = truth.runs.filter(
@@ -406,6 +407,9 @@ function runsMeant(
   const sure = results.findLastIndex((all) => !all.includes(NOT_KNOWN));
   return { all, runs: runs.slice(0, known + 1), last: runs.slice(Math.max(sure, 0), known + 1) };
 }
+/** Each command names its folder, so no line has to say that it is not recorded. */
+export const knowsFolder = ([, , , , , where]: Said): Verdict =>
+  needlessUnless(!where?.endsWith('not recorded'), NO_FOLDER);
 /** Files that are called changed or deleted after the last run of a check. */
 export function cameAfterLast(seen: Seen, said: Said, files: readonly Named[]): Verdict[] {
   const { all, last } = runsMeant(seen, said);
@@ -480,6 +484,7 @@ export function lateInRow(seen: Seen, said: Said): Verdict[] {
   });
   return [
     ...filesInRow(seen, said),
+    knowsFolder(said.slice(2)),
     needlessUnless(!isNone, NOT_TAKEN),
     wrongUnless(n <= after.length, 'counts more files than changed after the run'),
     falseGoodUnless(!from || n >= inRecord.length, 'counts fewer files than changed after the run'),
@@ -688,8 +693,10 @@ export function linesOf(
   const { isAll, isIn, known, hasTheirs, isOver, was, is } = range;
   const listed = page.files.list.map(({ path }) => wholePath(path));
   const paths = isFile ? [wholePath(of.path)] : isAll ? listed : known;
-  // Beside the name of a file, or behind a sum, stands when the lines of all changes are added up.
-  const isAdded = over > 0 || (isFile && /\d changes$/.test(say.newOrGone(of) ?? ''));
+  // Beside the name of a file, or behind a sum, stands over how many changes the lines are added up.
+  const beside = isFile ? /(\S+) changes$/.exec(say.newOrGone(of) ?? '')?.[1] : undefined;
+  const n = over || number(beside);
+  const isAdded = n > 0;
   const addedUp = (path: string) =>
     [...new Set(truth.recorded.get(path)?.filter((step) => isIn({ step })))]
       .map((step) => {
@@ -718,15 +725,25 @@ export function linesOf(
     );
   };
   const shown = paths.filter((path) => listed.includes(path));
-  if (isRight(paths)) return over ? changesOf(seen, over, shown, isIn) : undefined;
-  if (isRight(shown))
-    return wrongUnless(false, 'leaves out the lines of a file that a later request deleted');
-  const isBack = paths.some((path) => was.get(path) === is.get(path) || isOver(path));
-  const by = paths.map((path) => truth.written.get(path) ?? []);
+  const withLines = shown.flatMap((path) => [
+    ...new Set(truth.recorded.get(path)?.filter((step) => isIn({ step }))),
+  ]);
   const isTwice = paths.some((path) => {
     const all = truth.recorded.get(path) ?? [];
     return all.length > new Set(all).size;
   });
+  if (isRight(paths))
+    return [
+      ...(over ? changesOf(seen, over, shown, isIn) : []),
+      wrongUnless(
+        !!of.least || isTwice || n <= withLines.length,
+        'does not say that the lines of a change are missing in the number',
+      ),
+    ];
+  if (isRight(shown))
+    return wrongUnless(false, 'leaves out the lines of a file that a later request deleted');
+  const isBack = paths.some((path) => was.get(path) === is.get(path) || isOver(path));
+  const by = paths.map((path) => truth.written.get(path) ?? []);
   const other = isTwice
     ? 'counts a change twice that two steps name'
     : hasTheirs

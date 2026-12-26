@@ -316,6 +316,21 @@ const EXAMPLES: ReadonlyArray<
   [session(edit('pay')), 'newOrGone', 'new', firstFile, 'calls a file new that was there'],
   [session(edit('pay')), 'noLines', 'New file', firstFile, 'calls a file new that was there'],
   [
+    session(edit('test')),
+    'numbers',
+    'Numbers in test files were changed',
+    ({ facts }) => [facts],
+    'counts other numbers',
+  ],
+  // As many as differ at the end, and yet not those of three changes.
+  [
+    session(sed('pay'), edit('rate'), edit('pay')),
+    'lines',
+    '+2 −2 lines in 3 changes',
+    ({ files }) => [{ ...files.sum, least: undefined }],
+    'does not say that the lines of a change are missing in the number',
+  ],
+  [
     session(edit('pay'), commit(), edit('pay')),
     'behind',
     '2 files changed after this commit.',
