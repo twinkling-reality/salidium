@@ -480,6 +480,8 @@ export interface GitState {
     branch?: string;
     folder?: string | null;
   }>;
+  /** All as they were made, in the order of their times. `commits` has none that was amended since. */
+  made?: GitState['commits'];
   /** HEAD changes observed without a corresponding commit (checkout, reset, pull). */
   headMoves: Array<{ from?: string; to: string; at: string }>;
   pushes: Array<{ branch?: string; at: string; callId?: string; folder?: string | null }>;

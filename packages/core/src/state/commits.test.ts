@@ -81,6 +81,19 @@ it('stands at its time when the record of a helper is read after that of the ses
   expect(git.head).toBe('333333a');
 });
 
+it('stands in the place of one that a helper made, also when that is read after it', () => {
+  const b = new EventBuilder();
+  const made = (sha: string, words: string) => [
+    b.toolCalled(sha, 'Bash', { kind: 'command', command: `git commit ${words}` }),
+    b.toolCompleted(sha, 'Bash', ran(`[main ${sha}] x\n 1 file changed`)),
+  ];
+  const [helper, own] = [made('1a11111', '-m x'), made('2b22222', '--amend -m y')];
+  const read = (events: StoredEvent[]) =>
+    gitOf(events.map((event, index) => ({ ...event, seq: index + 1 })));
+  for (const { commits, head } of [read([...helper, ...own]), read([...own, ...helper])])
+    expect([commits.map(({ sha }) => sha), head]).toEqual([['2b22222'], '2b22222']);
+});
+
 const toldOf = (...commands: Command[]) => {
   const { commits, pushes, unsure = [] } = gitAfter(...commands);
   return {
