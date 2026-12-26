@@ -126,8 +126,7 @@ export function applyEvent(state: RunState, event: StoredEvent): SemanticChange[
         state.gitBranch = event.gitBranch;
         if (state.worktree) state.worktree.branch = event.gitBranch;
       }
-      // A hook tells where the shell of the agent went. The session stays in its folder.
-      if (event.cwd && event.source.channel !== 'hook') state.cwd = event.cwd;
+      if (event.cwd && isMoved(event.source, state.cwd)) state.cwd = event.cwd;
       for (const id of event.takesBack ?? []) {
         const back = turnById(state, id);
         if (back) back.takenBack = true;
@@ -270,6 +269,15 @@ function noteNumber({ counters }: RunState, event: StoredEvent): void {
         : '';
   const highest = highestNumber(event.redactions ? JSON.stringify(event) : (names ?? ''));
   if (highest > (counters.lastHidden ?? 0)) counters.lastHidden = highest;
+}
+
+/**
+ * Whether a session goes along to the folder that an update of it names. A hook tells where the shell of
+ * the agent went, and a record of Codex where one turn stands, which can be a command that the person
+ * typed. The session stays in its own, unless nothing named one yet.
+ */
+function isMoved({ channel }: StoredEvent['source'], from: string): boolean {
+  return channel === 'rollout' ? !from : channel !== 'hook';
 }
 
 function onSessionStarted(state: RunState, e: StoredEventOf<'session.started'>, log: ChangeLog) {

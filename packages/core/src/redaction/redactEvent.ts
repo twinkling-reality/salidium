@@ -594,9 +594,13 @@ function redactParts(
         findings,
       };
     case 'session.started':
-    case 'session.updated':
-      if (redactor.known && event.cwd) redactor.known.folder = event.cwd;
+    case 'session.updated': {
+      const { known } = redactor;
+      // An update of Codex names the folder of one turn. The session stays in its own.
+      const isOfTurn = event.kind === 'session.updated' && event.source.channel === 'rollout';
+      if (known && event.cwd && !(isOfTurn && known.folder)) known.folder = event.cwd;
       return { event: { ...event, title: opt(event.title) }, findings };
+    }
     case 'compaction':
       return { event: { ...event, summaryExcerpt: opt(event.summaryExcerpt) }, findings };
     case 'permission.requested': {

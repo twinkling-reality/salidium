@@ -11,7 +11,7 @@ import {
   tools,
   userData,
 } from '@salidium/adapter-opencode/testing';
-import type { StoredEvent } from '@salidium/protocol';
+import type { SessionPage, StoredEvent } from '@salidium/protocol';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { type DaemonHandle, startDaemon } from '../daemon.ts';
 import { createLogger } from '../logging/logger.ts';
@@ -28,6 +28,7 @@ const userHome = join(tmp, 'home');
 const home = join(tmp, 'salidium');
 const aws = join(userHome, '.aws');
 const shop = join(userHome, 'shop');
+const other = join(userHome, 'other');
 const xdg = join(tmp, 'xdg');
 const environment = { XDG_DATA_HOME: xdg, SALIDIUM_EXPLAINER: 'off' };
 const before = Object.keys(environment).map((name) => [name, process.env[name]] as const);
@@ -41,8 +42,8 @@ type Step =
   | { typed: string; output: string }
   /** A tool of another server is given a command, behind a text for which the adapter cuts it off. */
   | { asked: string; output: string }
-  /** From there on the session is in this folder. */
-  | { goes: string };
+  /** From there on the session is in this folder, and perhaps goes on with another model. */
+  | { goes: string; model?: string };
 
 /** What an agent does that was started in the folder. */
 const THERE: Step[] = [
@@ -89,6 +90,18 @@ const MOVING: Step[] = [
   { goes: shop },
   { typed: 'cat config', output: 'route = listed-Al4818k' },
   { command: 'cat config', output: 'route = listed-Am4919k' },
+  { says: 'The story ends.' },
+];
+/** What a person looks up elsewhere, while the work goes on in the project. */
+const VISITING: Step[] = [
+  { goes: other },
+  { typed: 'ls', output: 'b.txt' },
+  { goes: aws },
+  { typed: 'cat config', output: 'by the mango-lane' },
+  { goes: other, model: 'gpt-5.7' },
+  { typed: 'cat config', output: 'route = listed-Ap5222k' },
+  { goes: shop },
+  { file: join(shop, 'src/a.ts'), before: 'a', after: 'b' },
   { says: 'The story ends.' },
 ];
 const givenTo = (command: string) => ({ note: 'x'.repeat(400), command });
@@ -191,9 +204,12 @@ function claudeRows(sessionId: string, began: string, steps: Step[], from = 0): 
   ];
 }
 
-function codexRows(id: string, cwd: string, steps: Step[]): object[] {
+/** From 0.151 on a typed command has a record of its own before the message about it. */
+function codexRows(id: string, cwd: string, steps: Step[], version = '0.150.0'): object[] {
   let n = 0;
   let turn = 1;
+  let folder = cwd;
+  let model = 'gpt-5.6';
   const row = (type: string, payload: object) => ({ timestamp: timeOf(++n), type, payload });
   const ran = (cmd: string, output: string, workdir?: string) =>
     called('exec_command', { cmd, ...(workdir ? { workdir } : {}) }, output);
@@ -214,16 +230,19 @@ function codexRows(id: string, cwd: string, steps: Step[]): object[] {
     ];
   };
   return [
-    row('session_meta', { id, cwd, cli_version: '0.150.0' }),
+    row('session_meta', { id, cwd, cli_version: version }),
     row('event_msg', { type: 'task_started', turn_id: 'turn1' }),
     row('turn_context', { cwd, turn_id: 'turn1', model: 'gpt-5.6' }),
     row('event_msg', { type: 'user_message', message: 'Look at it' }),
     ...steps.flatMap((step) => {
-      if ('goes' in step)
+      if ('goes' in step) {
+        folder = step.goes;
+        model = step.model ?? model;
         return [
           row('event_msg', { type: 'task_started', turn_id: `turn${++turn}` }),
-          row('turn_context', { cwd: step.goes, turn_id: `turn${turn}`, model: 'gpt-5.6' }),
+          row('turn_context', { cwd: folder, turn_id: `turn${turn}`, model }),
         ];
+      }
       if ('says' in step) return [row('event_msg', { type: 'agent_message', message: step.says })];
       if ('command' in step) return ran(step.command, step.output, step.folder);
       if ('search' in step) return ran(`rg -n ${step.search}`, step.found);
@@ -231,7 +250,17 @@ function codexRows(id: string, cwd: string, steps: Step[]): object[] {
         const { typed, output } = step;
         const text = `<user_shell_command>\n<command>\n${typed}\n</command>\n<result>\nExit code: 0\nOutput:\n${output}\n</result>\n</user_shell_command>`;
         const content = [{ type: 'input_text', text }];
-        return [row('response_item', { type: 'message', role: 'user', content })];
+        const item = {
+          ...{ type: 'CommandExecution', id: `typed_${n}`, source: 'user_shell' },
+          ...{ command: ['/bin/zsh', '-lc', typed], cwd: `file://${folder}` },
+          ...{ status: 'completed', exit_code: 0, aggregated_output: output },
+        };
+        return [
+          ...(version === '0.150.0'
+            ? []
+            : [row('event_msg', { type: 'item_completed', turn_id: `turn${turn}`, item })]),
+          row('response_item', { type: 'message', role: 'user', content }),
+        ];
       }
       if ('asked' in step) return called('mcp__shell__run', givenTo(step.asked), step.output);
       const call_id = `call_${n}`;
@@ -328,9 +357,13 @@ const ids = {
   codexElsewhere: '52111111-2222-4333-8444-777777777777',
   codexMoving: '53111111-2222-4333-8444-777777777777',
   codexLive: '54111111-2222-4333-8444-777777777777',
+  claudeVisiting: '45111111-2222-4333-8444-777777777777',
+  codexVisiting: '55111111-2222-4333-8444-777777777777',
+  codexVisitingItems: '56111111-2222-4333-8444-777777777777',
   openCodeThere: '',
   openCodeElsewhere: '',
   openCodeMoving: '',
+  openCodeVisiting: '',
 };
 const claude = (id: string) => join(userHome, '.claude', 'projects', '-made-up', `${id}.jsonl`);
 const codex = (id: string) =>
@@ -358,11 +391,17 @@ beforeAll(async () => {
   write(codex(ids.codexMoving), codexRows(ids.codexMoving, shop, MOVING));
   write(codex(ids.codexThere), codexRows(ids.codexThere, aws, THERE));
   write(codex(ids.codexElsewhere), codexRows(ids.codexElsewhere, shop, FROM_ELSEWHERE));
-  for (const folder of [aws, shop, join(xdg, 'opencode')]) mkdirSync(folder, { recursive: true });
+  write(claude(ids.claudeVisiting), claudeRows(ids.claudeVisiting, shop, VISITING));
+  write(codex(ids.codexVisiting), codexRows(ids.codexVisiting, shop, VISITING));
+  const { codexVisitingItems } = ids;
+  write(codex(codexVisitingItems), codexRows(codexVisitingItems, shop, VISITING, '0.151.0'));
+  for (const folder of [aws, shop, other, join(xdg, 'opencode')])
+    mkdirSync(folder, { recursive: true });
   openCode = new SyntheticOpenCodeStore(join(xdg, 'opencode', 'opencode.db'));
   ids.openCodeThere = openCodeSession(aws, THERE);
   ids.openCodeElsewhere = openCodeSession(shop, FROM_ELSEWHERE);
   ids.openCodeMoving = openCodeSession(shop, MOVING);
+  ids.openCodeVisiting = openCodeSession(shop, VISITING);
   daemon = await start();
 }, 30_000);
 
@@ -380,18 +419,34 @@ afterAll(async () => {
 const until = (check: () => void) => vi.waitFor(check, { timeout: 20_000, interval: 50 });
 const events = (session: string) => daemon.registry.eventsAfter(session, -1, undefined, 1000);
 const told = (session: string) => JSON.stringify(events(session));
+const fetched = async (path: string): Promise<unknown> => {
+  const response = await fetch(`http://127.0.0.1:${daemon.port}/api/sessions/${path}`, {
+    headers: { Authorization: `Bearer ${daemon.token}` },
+  });
+  return response.json();
+};
 /** The original record of each entry, as the page asks for it. */
 async function originals(session: string): Promise<string[]> {
   const shown: string[] = [];
-  for (const { id } of events(session)) {
-    const response = await fetch(
-      `http://127.0.0.1:${daemon.port}/api/sessions/${encodeURIComponent(session)}/raw/${encodeURIComponent(id)}`,
-      { headers: { Authorization: `Bearer ${daemon.token}` } },
+  for (const { id } of events(session))
+    shown.push(
+      JSON.stringify(await fetched(`${encodeURIComponent(session)}/raw/${encodeURIComponent(id)}`)),
     );
-    shown.push(await response.text());
-  }
   return shown;
 }
+
+it.each([
+  ['Claude Code', () => `claude-code:${ids.claudeVisiting}`],
+  ['Codex', () => `codex:${ids.codexVisiting}`],
+  ['Codex with items', () => `codex:${ids.codexVisitingItems}`],
+  ['OpenCode', () => `salidium/opencode:${ids.openCodeVisiting}`],
+])('a command that a person types elsewhere moves no session of %s', async (_, idOf) => {
+  await until(() => expect(told(idOf())).toContain('The story ends.'));
+  const { cwd, project, files } = (await fetched(
+    `${encodeURIComponent(idOf())}/page`,
+  )) as SessionPage;
+  expect([cwd, project, files.list.map(({ path }) => path)]).toEqual([shop, 'shop', ['src/a.ts']]);
+});
 
 describe.each([
   ['Claude Code, started there', () => `claude-code:${ids.claudeThere}`, KEPT_THERE],
@@ -403,6 +458,10 @@ describe.each([
   ['Claude Code, going there', () => `claude-code:${ids.claudeMoving}`, KEPT_MOVING],
   ['Codex, going there', () => `codex:${ids.codexMoving}`, KEPT_MOVING],
   ['OpenCode, going there', () => `salidium/opencode:${ids.openCodeMoving}`, KEPT_MOVING],
+  ['Claude Code, visiting it', () => `claude-code:${ids.claudeVisiting}`, []],
+  ['Codex, visiting it', () => `codex:${ids.codexVisiting}`, []],
+  ['Codex with items, visiting it', () => `codex:${ids.codexVisitingItems}`, []],
+  ['OpenCode, visiting it', () => `salidium/opencode:${ids.openCodeVisiting}`, []],
 ])('a file that only its folder makes sensitive, in %s', (_, idOf, kept) => {
   beforeAll(async () => {
     await until(() => expect(told(idOf())).toContain('The story ends.'));

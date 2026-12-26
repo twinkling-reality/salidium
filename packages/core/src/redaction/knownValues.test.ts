@@ -529,6 +529,16 @@ describe('a known value', () => {
     );
   });
 
+  it('is no name of the folder of the session, also after a command that the person typed elsewhere', () => {
+    const named = (kind: string, cwd: string) =>
+      ({ kind, cwd, source: { provider: 'codex', channel: 'rollout' } }) as object;
+    const begun = named('session.started', '/dev/Shop2Go4U');
+    const typed = named('session.updated', '/dev/depot');
+    const set = runs('export TOKEN=Shop2Go4U');
+    expect(thenSaid('In Shop2Go4U.', begun, typed, set)).toBe('In Shop2Go4U.');
+    expect(thenSaid('In Shop2Go4U.', set)).toBe('In [SECRET#1].');
+  });
+
   it('does not keep the text in memory that it was found in', () => {
     setFlagsFromString('--expose-gc');
     const collect = runInNewContext('gc') as () => void;

@@ -758,6 +758,22 @@ describe('reducer: the folder of a session', () => {
     // Where Salidium was started later than the session, it knows no other folder.
     expect(run([compacted], { ...fresh(), cwd: '' }).state.cwd).toBe(elsewhere);
   });
+
+  it('stays in every update of a record of Codex, and goes along where OpenCode says that it moved', () => {
+    const b = new EventBuilder();
+    const elsewhere = '/repo/other';
+    const begun = b.sessionStarted('/repo/app');
+    const after = (channel: 'rollout' | 'transcript', more: object, from = [begun]) => {
+      const update = b.raw({ id: 'u', kind: 'session.updated', cwd: elsewhere, ...more });
+      const source = { provider: 'any', channel };
+      return run([...from, { ...update, source }], { ...fresh(), cwd: '' }).state.cwd;
+    };
+    for (const more of [{}, { model: 'gpt-5.7' }, { title: 'Look' }, { gitBranch: 'next' }])
+      expect(after('rollout', more)).toBe('/repo/app');
+    expect(after('transcript', {})).toBe(elsewhere);
+    // The first line of the record could not be read, and nothing else names the folder.
+    expect(after('rollout', { model: 'gpt-5.7' }, [])).toBe(elsewhere);
+  });
 });
 
 describe('reducer: a better record of a command that already finished', () => {
