@@ -325,14 +325,6 @@ describe('the closing lines of node:test', () => {
     });
   });
 
-  it('tell whether they add up to all tests, so that none can have been cut away', () => {
-    const [tests, pass, fail] = ['ℹ tests 3', 'ℹ pass 2', 'ℹ fail 0'];
-    const sum = (...lines: string[]) => parseRunnerOutput('node-test', lines.join('\n'))?.addsUp;
-    expect(sum(tests, pass, fail)).toBeUndefined();
-    expect(sum(tests, pass, fail, 'ℹ skipped 1')).toBe(true);
-    expect(sum(pass, fail)).toBeUndefined();
-  });
-
   it('give no number when the one of the tests that passed was cut away', () => {
     expect(parseRunnerOutput('node-test', 'ℹ fail 0\nℹ cancelled 0\n')).toEqual({
       runner: 'node-test',

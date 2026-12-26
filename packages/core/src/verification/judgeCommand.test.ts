@@ -951,7 +951,7 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       'npx vitest run a | tail -5; npx vitest run b | tail -4',
       0,
       { output: vitest(3) + vitest(4).split('\n').slice(1).join('\n') },
-      'vitest run a: unknown (part-hidden) 3/0',
+      'vitest run a: pass (exit-hidden) 3/0',
       'vitest run b: unknown (part-hidden) 4/0',
     ],
   ],
@@ -1072,7 +1072,7 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       'npm test 2>&1 | grep -E "^ℹ (tests|pass|fail)"; npm run check 2>&1 | tail -2',
       0,
       { output: lines('ℹ tests 31', 'ℹ pass 31', 'ℹ fail 0', '', 'all in step') },
-      'npm test: pass (exit-hidden) 31/0',
+      'npm test: unknown (part-hidden) 31/0',
       'npm run check: unknown (exit-hidden)',
     ],
     [
@@ -1194,7 +1194,7 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       'node --test | grep -E "^ℹ (tests|pass|fail)"',
       0,
       { output: lines('ℹ tests 2', 'ℹ pass 2', 'ℹ fail 0') },
-      'node --test: pass (exit-hidden) 2/0',
+      'node --test: unknown (part-hidden) 2/0',
     ],
   ],
   [
@@ -1816,15 +1816,15 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ],
   ],
   [
-    'C1: numbers that add up tell nothing of a limit that the command asks for',
+    'C1: a limit that the command asks for stands in a line of its own',
     [
-      'node --test --test-coverage-lines=95 | grep -E "^ℹ (tests|pass|fail)"',
+      'node --test --test-coverage-lines=95 | grep -E "^✖|^ℹ (tests|pass|fail|cancelled)"',
       0,
-      { output: 'ℹ tests 2\nℹ pass 2\nℹ fail 0' },
+      { output: 'ℹ tests 2\nℹ pass 2\nℹ fail 0\nℹ cancelled 0' },
       'node --test --test-coverage-lines=95: unknown (part-hidden) 2/0',
     ],
     [
-      'node --test --test-coverage-lines=95 | grep -E "^ℹ (tests|pass|fail|cancelled|Error)"',
+      'node --test --test-coverage-lines=95 | grep -E "^✖|^ℹ (tests|pass|fail|cancelled|Error)"',
       0,
       { output: 'ℹ tests 2\nℹ pass 2\nℹ fail 0\nℹ cancelled 0' },
       'node --test --test-coverage-lines=95: pass (exit-hidden) 2/0',
@@ -2127,7 +2127,7 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       0,
       { output: '✖ a day (1ms)\nℹ tests 36\nℹ pass 36\nℹ fail 0' },
       'npm run test:tz: unknown (exit-hidden)',
-      'npm test: pass (exit-hidden) 36/0',
+      'npm test: unknown (part-hidden) 36/0',
     ],
     // The lines around those that fit may be the result, and so may a line with this number.
     [
@@ -2767,6 +2767,141 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       0,
       { output: lines('error: could not compile `shop` (lib) due to 1 previous error', CARGO) },
       'cargo test: fail 12/0',
+    ],
+  ],
+  [
+    'a hook that failed is in none of the numbers of node:test, which names it below them',
+    [
+      "node --test 'test/*.test.js' 2>&1 | tail -40",
+      0,
+      {
+        output: lines(
+          '✖ shop (0.7ms)',
+          node(2),
+          '✖ failing tests:',
+          '',
+          'test at test/a.test.js:2:1',
+          '✖ shop (0.7ms)',
+        ),
+      },
+      "node --test 'test/*.test.js': fail 2/0",
+    ],
+    // One that is still to do is listed there too, and the run ends well.
+    [
+      'node --test',
+      0,
+      {
+        output: lines(
+          node(1),
+          '✖ failing tests:',
+          '',
+          'test at a.test.js:2:1',
+          '⚠ adds (0.5ms) # TODO',
+        ),
+      },
+      'node --test: pass 1/0',
+    ],
+    [
+      'node --test --test-reporter=tap 2>&1 | tail -60',
+      0,
+      {
+        output: lines(
+          'not ok 1 - shop',
+          "  failureType: 'hookFailed'",
+          '# tests 1',
+          '# pass 1',
+          '# fail 0',
+          '# cancelled 0',
+        ),
+      },
+      'node --test --test-reporter=tap: fail 1/0',
+    ],
+    [
+      'node --test 2>/dev/null; git status --short',
+      0,
+      { output: node(2) },
+      'node --test: pass 2/0',
+    ],
+    [
+      'node --test 2>/dev/null | tail -8',
+      0,
+      { output: node(2) },
+      'node --test: pass (exit-hidden) 2/0',
+    ],
+  ],
+  [
+    'the lines of one run tell its result also where others ran behind it',
+    [
+      'npx vitest run 2>&1 | tail -5 && git add -A && git commit -m "Change the price"',
+      0,
+      { output: lines(vitest(2), '[main 1ccc95b] Change the price') },
+      'vitest run: pass (exit-hidden) 2/0',
+    ],
+    [
+      'npx vitest run 2>&1 | tail -5 && git add -A && git commit -m "Change the price"',
+      0,
+      { output: lines(vitest(1, 1), '[main 1ccc95b] Change the price') },
+      'vitest run: fail 1/1',
+    ],
+    [
+      'npm test 2>&1 | tail -5; git push',
+      0,
+      { output: lines(vitest(2), 'To github.com:shop/shop.git') },
+      'npm test: pass (exit-hidden) 2/0',
+    ],
+    // A run that broke has other lines on top, and what stands below is that of a hook.
+    [
+      'npx vitest run 2>&1 | tail -5 && git commit -m "Change the price"',
+      0,
+      { output: lines('  at async file:///shop/cli.js:7:1', vitest(2)) },
+      'vitest run: unknown (result-shared) 2/0',
+    ],
+    [
+      'npm test 2>&1 | tail -5; git push',
+      0,
+      { output: lines(...['the', 'work', 'of', 'another', 'script'], vitest(2)) },
+      'npm test: unknown (result-shared) 2/0',
+    ],
+    [
+      'npx vitest run 2>/dev/null | tail -5 && git commit -m "Change the price"',
+      0,
+      { output: vitest(2) },
+      'vitest run: unknown (result-shared) 2/0',
+    ],
+    [
+      'npx jest a 2>&1 | tail -6; npx jest b 2>&1 | tail -6',
+      0,
+      { output: jest(2) + jest(3) },
+      'jest a: pass (exit-hidden) 2/0',
+      'jest b: pass (exit-hidden) 3/0',
+    ],
+    // The line about the files of the first one was cut away.
+    [
+      'npx vitest run a 2>&1 | tail -4; npx vitest run b 2>&1 | tail -5',
+      0,
+      { output: vitest(2).split('\n').slice(1).join('\n') + vitest(3) },
+      'vitest run a: unknown (part-hidden) 2/0',
+      'vitest run b: pass (exit-hidden) 3/0',
+    ],
+    [
+      'cargo test 2>&1 | tail -3 && git commit -m "Change the price"',
+      0,
+      { output: lines('running 12 tests', '', CARGO) },
+      'cargo test: unknown (result-shared) 12/0',
+    ],
+    [
+      'npx eslint src 2>&1 | tail -5',
+      0,
+      {
+        output: lines(
+          '/repo/shop/src/a.ts',
+          "  3:7  warning  'x' is never used",
+          '',
+          '✖ 1 problem (0 errors, 1 warning)',
+          '',
+        ),
+      },
+      'eslint src: pass (exit-hidden) 0/0',
     ],
   ],
   [

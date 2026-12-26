@@ -37,7 +37,6 @@ import {
   hidesResult,
   holdsItsEnd,
   mayComeThrough,
-  mayFailBeside,
   SAYS_ONCE,
   saysItBroke,
   showsEnd,
@@ -222,7 +221,7 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
       const places = group.map(orderOf);
       const isLoop = group.some((index) => checks[index]?.again);
       const before = out.results.size;
-      readPiece(out, plan, can, group, part.join('\n'), ending, {
+      const ownLines = readPiece(out, plan, can, group, part.join('\n'), ending, {
         isAlone: isScripts || group.length === ran.length,
         others: (runner = '') =>
           whereOthersStand(
@@ -257,9 +256,8 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
         if (!result || !check) continue;
         const others =
           tellers.length > 0 || near.some((i) => i !== index && mayPrint(checks[i], result));
-        // Numbers that add up leave no test that failed unseen.
-        const isProven = result.addsUp && !mayFailBeside(result.runner, check.check);
-        if (isProven || isSureToShow(check, result.runner, part, others)) out.sure.add(index);
+        const own = others ? ownLines.get(index) : part;
+        if (isSureToShow(check, result.runner, part, own)) out.sure.add(index);
         if (first === last && trust === 'order')
           out.said.set(index, { ...out.said.get(index), line: placeOf(plan, index, from) });
       }
@@ -584,7 +582,7 @@ function sayByMake(
       isRestWell &&
       result?.outcome !== 'fail' &&
       !words.includes('-q') &&
-      isSureToShow(check, 'make', lines, true)
+      isSureToShow(check, 'make', lines, undefined)
     )
       out.said.set(index, { ...out.said.get(index), end: 'ok' });
   }
@@ -642,7 +640,10 @@ type ByRunner = ReadonlyMap<string, RunnerSummary[]>;
 /** Whether a result stands in a part of the output. */
 type Reads = (part: string) => boolean;
 
-/** Gives the results in a piece of the output to the checks that ran there. */
+/**
+ * Gives the results in a piece of the output to the checks that ran there. It returns the lines that
+ * each of them printed itself up to its result, where that is known.
+ */
 function readPiece(
   out: Printed,
   { checks }: CommandPlan,
@@ -651,7 +652,7 @@ function readPiece(
   text: string,
   ending: Ending,
   around: Around,
-): void {
+): ReadonlyMap<number, readonly string[]> {
   const { isAlone, not, isLast, follows, started, below } = around;
   const isBeside = around.others() !== undefined;
   const mayBeIts = (one: RunnerSummary) => (!isBeside || isClosing(one)) && !not?.(one);
@@ -726,7 +727,7 @@ function readPiece(
       mine && !mayBeOld && isAllThere(mine) && isOwn(mine, others, hasResult, read, ending, around);
     if (!isTheirs) {
       leaveOpen(out, checks, group, summaries, mine, text, others, around);
-      return;
+      return new Map();
     }
     above = summaries.indexOf(mine[0] as RunnerSummary);
     summaries = [...mine];
@@ -810,7 +811,7 @@ function readPiece(
   };
   if (limits.length > 0 && !(isEach && isInOrder)) {
     out.shared.push({ checks: [...group], summary: { ...plain, outcome: 'fail' } });
-    return;
+    return new Map();
   }
   if (summary && group.length === 1)
     out.results.set(only, {
@@ -850,6 +851,24 @@ function readPiece(
     // When the exit code shows that it passed, a test printed these words.
     if (index !== undefined && can[index]?.fail) out.said.set(index, { end: 'bad' });
   }
+  const isKnown = isEach && summaries.length === group.length;
+  return isKnown ? linesOfEach(group, runner, text) : new Map();
+}
+
+/** From below the result of the check before down to its own. */
+function linesOfEach(
+  group: readonly number[],
+  runner: string,
+  text: string,
+): ReadonlyMap<number, readonly string[]> {
+  const lines = text.split('\n');
+  const ends = endsOfResults([runner], lines, RUNNER_METHOD[runner] ?? '');
+  return new Map(
+    group.flatMap((index, i) => {
+      const [end, last = { line: -1 }] = [ends[i], ends[i - 1]];
+      return end ? [[index, lines.slice(last.line + 1, end.line + 1)] as const] : [];
+    }),
+  );
 }
 
 /** A result with numbers whose run ended well for sure. A line of trouble alone is none then. */
@@ -916,14 +935,25 @@ function isOwn(
     if (below.every((line) => !/\S/.test(line) || closes(line))) return false;
   }
   const isShared = mayRunTests?.(runner) === true;
+  const shownLines = text.split('\n');
+  const first = shownLines.slice(0, endOfFirst(shownLines, hasResult));
+  // Of the first step the last lines stand on top. So a result in them is its own, and one below
+  // would have those above it.
+  const [end] = endsOfResults([runner], shownLines, RUNNER_METHOD[runner] ?? '');
+  const top = shownLines.slice(0, end ? end.line + 1 : 0);
+  const isTop = (check: PlannedCheck) =>
+    others === 'after' &&
+    group.length === 1 &&
+    (isDirect(check)
+      ? !check.muted && top.length > 0 && top.every(closes)
+      : whatItSays(check, runner, lines, others) === 'cut away' &&
+        isWithin(check, runner, text, others));
   const isPassShown = group.every((index) => {
     const check = checks[index];
-    return check && isSureToShow(check, runner, lines, true, 'pass');
+    return check && (isSureToShow(check, runner, lines, undefined, 'pass') || isTop(check));
   });
   // Where a pass may have been cut away, the result may be of another step. But a failure seldom
   // stands in a file of code or in what Git shows, and never where the filter of the check ends.
-  const shownLines = text.split('\n');
-  const first = shownLines.slice(0, endOfFirst(shownLines, hasResult));
   const isFailedBesideCode =
     onlyCode &&
     !isShared &&
@@ -1098,18 +1128,21 @@ function leaveOpen(
   if (hasFailed) out.unowned.push({ checks: [...group], ...(scripts ? { scripts } : {}) });
 }
 
-/** Whether the record would show it for sure when this check had failed, or only when it had passed. */
+/**
+ * Whether the record would show it for sure when this check had failed, or only when it had passed.
+ * `own`: the lines that it printed itself for sure.
+ */
 export function isSureToShow(
   check: PlannedCheck,
   runner: string,
   printed: readonly string[],
-  others: boolean,
+  own: readonly string[] | undefined,
   of: 'any' | 'pass' = 'any',
 ): boolean {
   const { shown, through = [], muted } = check;
   if (shown === 'all') return true;
   if (shown !== 'cut' || through.length === 0) return false;
-  if (!showsEnd(runner, check, printed, others, of)) return false;
+  if (!showsEnd(runner, check, printed, own, of)) return false;
   return of === 'pass' || !(muted || mayHideLimit(runner, check.check, printed));
 }
 

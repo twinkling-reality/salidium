@@ -90,6 +90,9 @@ const FAILED_ANYWAY: Readonly<Record<string, RegExp>> = {
   cargo: /^error: (?:(?:doc)?test failed|\d+ targets? failed|could not compile |aborting due to )/m,
   vitest:
     /^\s*(?:Errors\s+[1-9]\d* errors?|Type Errors\s+[1-9]\d* (?:failed|errors?))\s*$|^⎯+ (?:Unhandled|Startup) (?:Error|Rejection) ⎯+\s*$/m,
+  // A hook that failed is in none of its numbers. It names it below them, and TAP above. A test that
+  // is still to do stands in that list as well, with another sign.
+  'node-test': /^test at .*:\d+:\d+\r?\n✖ |^ *failureType: 'hookFailed'/m,
   jest: /\bJest: Got error running global(?:Setup|Teardown)\b/,
   playwright: /^\s+[1-9]\d* errors? (?:was|were) not a part of any test/m,
   dotnet:

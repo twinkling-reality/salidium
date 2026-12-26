@@ -16,7 +16,13 @@ import {
   type Started,
   startedBy,
 } from './checkTable.ts';
-import { letsNoneThrough, nameOfReport, SAYS_BESIDE, showsLines } from './whoPrinted.ts';
+import {
+  letsNoneThrough,
+  nameOfReport,
+  SAYS_BESIDE,
+  SAYS_NOTHING_BESIDE,
+  showsLines,
+} from './whoPrinted.ts';
 
 /*
  * Where that goes which the steps of a command print. Of `npm test | tail -5` a part comes into the
@@ -292,6 +298,7 @@ function filterOf({ kind, words }: Node): Omit<Filter, 'alone'> {
 /** Where the result of a check goes, which is only a part of what it prints. */
 function streamOf(check: PlannedCheck, { words, errors }: Streams): Stream {
   if (SAYS_BESIDE.test(check.runner)) return errors;
+  if (SAYS_NOTHING_BESIDE.test(check.runner)) return words;
   if (words.shown !== 'none')
     // Without its complaints an output is only a part.
     return { ...words, shown: least(words.shown, errors.shown === 'all' ? 'all' : 'cut') };
@@ -303,6 +310,7 @@ function streamOf(check: PlannedCheck, { words, errors }: Streams): Stream {
 /** Whether the words of a check are shown, and what it complains of went somewhere else. */
 const isMuted = ({ runner }: PlannedCheck, { words, errors }: Streams) =>
   !SAYS_BESIDE.test(runner) &&
+  !SAYS_NOTHING_BESIDE.test(runner) &&
   words.shown !== 'none' &&
   /^(?:none|later)$/.test(errors.shown) &&
   !errors.into.some(({ name }) => words.into.some((one) => one.name === name));

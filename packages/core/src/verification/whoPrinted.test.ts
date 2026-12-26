@@ -241,7 +241,7 @@ function isShown(
     const [program = '', ...words] = items[0]?.node.words.map(({ text }) => plain(text)) ?? [];
     return { program, words, alone };
   });
-  return showsEnd(runner, { check, through }, lines, others, of);
+  return showsEnd(runner, { check, through }, lines, others ? undefined : lines, of);
 }
 
 describe('whether a failure would have come through', () => {
@@ -263,8 +263,7 @@ describe('whether a failure would have come through', () => {
     ['vitest', 'rg "Test|Err|Coverage"'],
     ['unittest', 'grep -E "^(FAIL|ERROR|Ran|OK|FAILED)"'],
     ['unittest', 'grep -E "\\<(Ran|OK|FAILED)\\>"'],
-    ['node-test', 'grep -E "^[[:alpha:]ℹ]"'],
-    ['node-test', 'grep "^ℹ"'],
+    ['node-test', 'grep -E "^[[:alpha:]✖ℹ]"'],
     // It prints this sign for a test that was cancelled too.
     ['node-test', 'grep -E "✖|^ℹ (pass|fail)"'],
     ['tsc', 'grep error'],
@@ -304,8 +303,11 @@ describe('whether a failure would have come through', () => {
     ['vitest', 'grep "$WORDS"', VITEST],
     ['vitest', 'grep -E "("', VITEST],
     ['vitest', 'grep "[[:graph:]]"', VITEST],
-    // A test that ran out of time counts as cancelled.
+    // A test that ran out of time counts as cancelled, and a hook that failed is in no number.
     ['node-test', 'grep -E "^ℹ (pass|fail)"', []],
+    ['node-test', 'grep "^ℹ"', []],
+    // TAP names it only above them.
+    ['node-test', 'tail -8', Array.from({ length: 8 }, () => '# fail 0')],
     ['make', 'grep -E "FAIL|passed"', []],
     ['cut-off', 'grep .', []],
     ...['cut -c1-200', "sed 's/a/b/'", "awk '{print}'", 'wc -l', 'python3 a.py', 'jq .'].map(
@@ -318,7 +320,7 @@ describe('whether a failure would have come through', () => {
   it.each([
     [
       'node-test',
-      'grep -E "^ℹ (tests|pass|fail|cancelled)"',
+      'grep -E "^✖|^ℹ (tests|pass|fail|cancelled)"',
       'node --test --test-coverage-lines=90',
     ],
     ['playwright', 'grep -vE "✘|flaky"', 'playwright test --fail-on-flaky-tests'],

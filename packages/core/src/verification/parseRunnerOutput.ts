@@ -5,8 +5,6 @@ export interface RunnerSummary {
   runner: string;
   outcome: VerificationOutcome;
   counts?: VerificationCounts;
-  /** The number of all tests is that of the others together, so none of another kind is hidden. */
-  addsUp?: true;
   /** It failed by words that a test may have printed, while its tests passed. */
   byWords?: true;
   /** The words of its failure stand above all of its tests, so an earlier run printed them. */
@@ -382,12 +380,9 @@ const parsers: Record<string, Parser> = {
       ...(skipped > 0 ? { skipped } : {}),
     };
     counts.total = hit.pass + failed + skipped;
-    let all = 0;
-    for (const [, n] of t.matchAll(new RegExp(`^${sign} tests (\\d+)$`, 'gm'))) all += Number(n);
     return {
       runner: 'node-test',
       outcome: outcomeFromCounts(counts),
-      ...(all > 0 && all === counts.total ? { addsUp: true as const } : {}),
       counts,
       rule: spec ? 'node-test.spec' : 'node-test.tap',
     };

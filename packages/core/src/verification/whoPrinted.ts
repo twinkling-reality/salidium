@@ -241,10 +241,14 @@ interface LastWords {
   pass: readonly string[];
   /** When something failed, one line for each way. Of a way with several lines one is enough. */
   fail: ReadonlyArray<string | readonly string[]>;
+  /** One more way, that of a hook that failed: it is in none of the numbers. One line is enough. */
+  unread?: readonly string[];
   /** One more way, which these words of a command ask for. A script may hold them too. */
   asked?: readonly [words: RegExp, line: string];
   /** So many lines at the end hold the result, whether it passed or failed. */
   last?: number;
+  /** What it prints in a form that tells a failure only above its last lines. */
+  toldAbove?: RegExp;
   /** The lines in which a failure would stand. Where all of them are there, none was cut away. */
   decides?: readonly RegExp[];
 }
@@ -293,9 +297,11 @@ const ENDINGS: Readonly<Record<string, LastWords>> = {
       ['ℹ fail 2', '✖ a name (3ms)'],
       ['ℹ cancelled 1', '✖ a name (3ms)'],
     ],
+    unread: ['✖ failing tests:', '✖ a name (3ms)'],
     asked: [/ --test-coverage-/, 'ℹ Error: 71.20% line coverage does not meet threshold of 80%.'],
     last: 5,
-    decides: [/^(?:ℹ|#) fail \d/m, /^(?:ℹ|#) cancelled \d/m],
+    toldAbove: /^# fail \d/m,
+    decides: [/^ℹ fail \d/m, /^ℹ cancelled \d/m],
   },
   playwright: {
     pass: ['  12 passed (3.1s)'],
@@ -338,6 +344,7 @@ const ENDINGS: Readonly<Record<string, LastWords>> = {
     pass: [],
     fail: ['✖ 3 problems (1 error, 2 warnings)'],
     asked: [/^(?!eslint\b)| --max-warnings\b/, 'ESLint found too many warnings (maximum: 0).'],
+    decides: [/^✖ \d+ problems? \(/m],
   },
   biome: {
     pass: ['Checked 12 files in 5ms. No fixes applied.'],
@@ -373,6 +380,8 @@ export const SAYS_ONCE =
   /^(?:vitest|jest|pytest|unittest|playwright|node-test|mocha|rspec|phpunit)$/;
 /** They say it on the stream for complaints, so `> /dev/null` does not hide it. */
 export const SAYS_BESIDE = /^(?:jest|unittest)$/;
+/** Nothing of how a run ended comes on that stream, so `2> /dev/null` hides nothing. */
+export const SAYS_NOTHING_BESIDE = /^node-test$/;
 
 /** `sed -E 's/\x1b\[[0-9;]*m//g'`: it takes the colours out of each line and leaves the words. */
 const TAKES_COLOURS = /^(?:-[Erul]+|s([/|,#])(?:\\x1[bB]|\\033|\\o33|\\e)\\?\[[^/|,#]*\1\1g)$/;
@@ -397,18 +406,21 @@ export const holdsItsEnd = (runner: string, text: string): boolean =>
 /**
  * Whether the end of a check can be read for sure although these programs stand behind it: that it
  * passed and that it failed, or for `pass` only the first.
- * `lines`: what the record holds. `others`: another step may have printed some of them.
+ * `lines`: what the record holds. `own`: those that this check printed for sure, if it is known.
  */
 export function showsEnd(
   runner: string,
   { check, through = [] }: Pick<PlannedCheck, 'check' | 'through'>,
   lines: readonly string[],
-  others: boolean,
+  own: readonly string[] | undefined,
   of: 'any' | 'pass' = 'any',
 ): boolean {
-  const { pass = [], fail = [], asked, last = Infinity, decides } = ENDINGS[runner] ?? {};
-  const ways = asked?.[0].test(check) ? [...fail, asked[1]] : fail;
-  const isDecided = !others && decides !== undefined && holdsItsEnd(runner, lines.join('\n'));
+  const ends = ENDINGS[runner] ?? { pass: [], fail: [] };
+  const { pass, fail, unread, asked, last = Infinity, decides, toldAbove } = ends;
+  const isAsked = asked?.[0].test(check) === true;
+  const ways = [...fail, ...(unread ? [unread] : []), ...(isAsked ? [asked[1]] : [])];
+  const isDecided = own && decides !== undefined && holdsItsEnd(runner, own.join('\n'));
+  const isAbove = of === 'any' && toldAbove?.test(lines.join('\n')) === true;
   return through.every((filter) => {
     if (letsAllThrough(filter)) return true;
     const { program, words, alone } = filter;
@@ -416,7 +428,7 @@ export function showsEnd(
       const kept = linesKept(program, words);
       if (kept === undefined) return false;
       const isEnd = program === 'tail' && alone && !OF_EACH_PACKAGE.test(check);
-      return lines.length < kept || (isEnd && (isDecided || kept >= last));
+      return lines.length < kept || (isEnd && !isAbove && (isDecided || kept >= last));
     }
     const lets = letsThrough(program, words);
     if (!lets) return false;
@@ -453,10 +465,6 @@ export const mayComeThrough = (
     const lets = letsThrough(program, words);
     return lets === undefined || lines.some(lets);
   });
-
-/** Whether this check can fail in a way that the numbers of its last run do not tell. */
-export const mayFailBeside = (runner: string, check: string): boolean =>
-  OF_EACH_PACKAGE.test(check) || ENDINGS[runner]?.asked?.[0].test(check) === true;
 
 /** How many lines `tail` or `head` lets through. Undefined: it counts letters, or from the other end. */
 function linesKept(program: string, words: readonly string[]): number | undefined {
