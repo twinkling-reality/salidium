@@ -292,8 +292,10 @@ says why none is known.
 - **At least +12 lines**: more lines may have changed, because the record of some changes has none.
 - **Possibly 2 more**, and **Whether it was changed is not recorded**: a command names these files, and
   no record shows whether it changed them.
-- **Possibly put back**, or **possibly removed** for a new file: a later Git command may have undone the
-  change, and no record shows whether it did.
+- **Possibly put back**: a later step, such as a Git command, a script, a generator or a copy, may have
+  undone the change or made a deleted file again, and no record shows whether it did.
+- **Possibly deleted**, or **possibly removed** for a new file: a later command may have moved or removed
+  the file, and no record shows whether it did.
 - **Still running in the background**, or **Started in the background, no completion recorded**: subagents
   and commands that went on beside the agent.
 - **Changed while another command or session was also at work**: the change is recorded, and who made
