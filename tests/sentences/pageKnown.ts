@@ -126,6 +126,11 @@ export const KNOWN = {
     'says pushed, and the server has no such commit': refused(push('piped')),
     'names another branch': inCodex(goTo('later')),
     'names a branch, and none is checked out': inCodex(goTo('before')),
+    'names one branch as if all was done on it': inCodex(goTo('next'), run('types'), goTo('main')),
+    // Each commit keeps its branch then, and the page can say that it is another one.
+    'names a commit beside a branch that does not have it': session(
+      ...[edit('pay'), commit(), goTo('next')],
+    ),
   },
   /**
    * What Git changed for a while stands apart: a whole stash that came back, and another commit when
@@ -231,6 +236,21 @@ export const KNOWN = {
   },
   /** No unit of that plan has it, and the record shows what is true. */
   open: {
+    'says pushed beside a later commit that the server does not have': session(
+      ...[push(), edit('pay'), commit()],
+    ),
+    'does not say that the commit leaves out a change': session(
+      ...[edit('pay'), edit('cart'), commit('pay')],
+    ),
+    // It stands on the page as started, and neither in the row of the list nor at its step.
+    'says nothing of a check that has no end': session(run('test'), run('types', 'open')),
+    'shows a step as done that did not simply end': inCodex(run('test', 'open')),
+    // The steps show both changes, and so many lines as the file had then.
+    'says that no change is recorded, and one is': session(make('fresh'), remove('fresh')),
+    // The command holds a `git stash` too, and nobody looks for the files that it deleted.
+    'calls a file changed that is gone: its change was taken back': session(
+      ...[run('test'), make('fresh'), together(remove('fresh'), stash())],
+    ),
     // Its first printed line says that the time was over. The new judge looks only for `timeout`.
     'says failed of a run that was cut off': inCodex(run('test', 'timeout')),
     'calls a check failed that was cut off': inCodex(run('test', 'timeout')),
@@ -372,16 +392,17 @@ export const KNOWN = {
   },
   /** The record does not prove it, or the plan leaves it as it is, so that a mistake hides nothing. */
   nobody: {
-    // A trial over several commands, and one without a proof: the run stays the last one.
+    // A trial over several commands, and one without a proof: the run stays the last one. Of a file
+    // that a tool changed the page says at least that it changed after the run.
     'takes a run on a change that was taken back for the last one': session(
-      edit('pay'),
+      sed('pay'),
       run('test'),
-      undo('pay'),
+      restore('pay'),
     ),
     'calls a check failed that ran on a change that was taken back': session(
-      edit('pay'),
+      sed('pay'),
       run('test', 'fail'),
-      undo('pay'),
+      restore('pay'),
     ),
     'leaves out a failure of the files as they are, for a run on a change that was taken back':
       session(run('test', 'fail'), edit('pay'), run('test'), undo('pay')),

@@ -4,7 +4,7 @@ import { holdToCeilings, readCeilings } from '../../packages/core/src/testing/ce
 import type { SessionPage } from '../../packages/protocol/src/index.ts';
 import { describe as inWords } from './folderModel.ts';
 import { madeUp, smallest } from './madeUp.ts';
-import { isSame, number, standing } from './pageJudge.ts';
+import { isSame, number, standing, withOtherWords } from './pageJudge.ts';
 import { KNOWN } from './pageKnown.ts';
 import {
   DOUBTED,
@@ -128,6 +128,8 @@ const RARE: readonly Session[] = [
   { ...session(script('fresh')), lists: true },
   session(copy('copy'), run('test', 'pass', { in: 'copy' }), run('types', 'pass', { in: 'copy' })),
   session(run('part'), run('script')),
+  session(run('test'), edit('pay'), remove('cart')),
+  session(run('test'), edit('pay'), make('fresh'), stash('new'), edit('cart')),
   session(together(run('test', 'fail'), print)),
   session(together(print, run('test', 'fail'))),
   ...ANSWERS.filter(({ asks, ends }) => asks || ends).map(({ text }) => session(say(text))),
@@ -267,7 +269,7 @@ const EXAMPLES: ReadonlyArray<
   [
     { ...session(run('test', 'open')), program: 'codex', end: 'paused' },
     'notes',
-    'Started at 08:03. Its result is not known: recording was paused at 08:06.',
+    'Called at 08:03. Its result is not known: recording was paused at 08:06.',
     (page) => [page, page.facts.started[0]],
     PAUSED,
   ],
@@ -338,9 +340,23 @@ const EXAMPLES: ReadonlyArray<
     'counts more files than were changed',
   ],
   [
+    session(edit('pay'), script('pay')),
+    'noFiles',
+    'No file changes are recorded.',
+    (page) => [page],
+    'says that no change is recorded, and one is',
+  ],
+  [
+    session(edit('pay')),
+    'none',
+    'No commands and no changes are recorded.',
+    ({ facts }) => [facts],
+    'something is recorded',
+  ],
+  [
     session(edit('pay')),
     'open',
-    'Another agent: “I found nothing missing.” It also lists 2 points.',
+    'Another agent: “I found nothing missing.” But it lists 2 points.',
     () => [],
     'the other agent said something else',
   ],
@@ -366,16 +382,18 @@ describe('what the page of a session says is true', () => {
   const groups = new Map<string, number>();
   const unread = new Set<string>();
   const strange = new Set<string>();
+  const lost = new Set<string>();
   const parts = new Set<string>();
   const shapes = new Set<string>();
-  /** Each number, time and name of a form, and whether its row compares it. */
+  /** Each number, time, name and choice of words in a form, and whether its row compares it. */
   const compared = new Map<string, boolean>();
   const rare: string[] = [];
   let said: ReadonlySet<string> = new Set();
   let answers: string[][] = [];
 
-  const count = (of: Session, { seen, faults, strangers }: Judged) => {
+  const count = (of: Session, { seen, faults, strangers, misplaced }: Judged) => {
     for (const words of strangers) strange.add(words);
+    for (const row of misplaced) lost.add(`${row}\n  ${inWords(of)}`);
     for (const { group, sentence } of faults)
       if (group === 'unread') unread.add(`${sentence.name}: ${sentence.text}`);
     for (const group of new Set(faults.map((one) => one.group)))
@@ -404,10 +422,14 @@ describe('what the page of a session says is true', () => {
       if (!form || faults.some((one) => one.sentence === sentence)) continue;
       // Where the form has no words of its own, those of the sentence say which one it is.
       const words = form === '@X' ? text.replace(/\d\d:\d\d|\d[\d,]*|“[^”]+”/g, '@') : form;
-      for (const [i, other] of exchanged(text).entries()) {
-        const place = `${name}: ${words} (${i + 1})`;
-        if (!compared.get(place))
-          compared.set(place, faultsIn(seen, { ...sentence, text: other }).length > 0);
+      const others = [
+        ...exchanged(text).map((other, i) => [`${words} (${i + 1})`, other] as const),
+        ...withOtherWords(form, text),
+      ];
+      for (const [place, other] of others) {
+        const key = `${name}: ${place}`;
+        if (!compared.get(key))
+          compared.set(key, faultsIn(seen, { ...sentence, text: other }).length > 0);
       }
     }
   };
@@ -427,6 +449,7 @@ describe('what the page of a session says is true', () => {
       for (const one of RARE) {
         const found = judged(one);
         rare.push(...found.faults.map(({ why }) => why));
+        compare(found);
         mistake(found, truth);
       }
       said = new Set(REACHED);
@@ -479,12 +502,13 @@ describe('what the page of a session says is true', () => {
     expect(tells.map(([name]) => name).sort()).toEqual(Object.keys(LABELS_THAT_TELL).sort());
   });
 
-  it('and its row compares each number, time and quoted name of it', () => {
+  it('and its row compares each number, time, quoted name and choice of words in it', () => {
     expect([...compared].filter(([, isIt]) => !isIt).map(([place]) => place)).toEqual([]);
   });
 
   it('and nothing else stands in the terminal, in the answer for agents and in the copies', () => {
     expect([...strange]).toEqual([]);
+    expect([...lost]).toEqual([]);
   });
 
   it('and the sessions here have every sentence, program and step', () => {
@@ -531,10 +555,19 @@ describe('what a page may say of a run', () => {
     // The page without its last run, so that the one before stands in its place.
     const before = { ...shown, step: `c${first.step}`, at: first.to };
     const facts = { ...page.facts, runs: [before] };
-    const found = standing({ ...seen, page: { ...page, facts } }, before);
+    const isNamed = () => false;
+    const at = { ...seen, page: { ...page, facts } };
+    const found = standing(at, before, { saysLater: false, isNamed });
     expect(found.some((one) => one?.why === 'leaves out a later run of the same check')).toBe(
       isMissing,
     );
+  });
+
+  it('it may show one on a change that is gone, when it says that this file changed since', () => {
+    const whys = judged(session(edit('pay'), run('test'), undo('pay'))).faults.map(
+      ({ why }) => why,
+    );
+    expect(whys).toEqual(['counts a file that is as before']);
   });
 
   const names = new Map<string, string>(Object.entries(FILES).map(([name, path]) => [path, name]));

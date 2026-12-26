@@ -274,6 +274,11 @@ export function madeUp(seed: number): Session {
   }
   // Drawn last, so that every other choice of a seed stays as it was.
   if (made.end === 'working' && chance(0.4)) made.end = 'paused';
+  // One command deletes a file and lets Git take a change back.
+  if (chance(0.05)) {
+    if (chance(0.6)) grow(make('fresh'));
+    grow(together(remove(chance(0.6) ? 'fresh' : code()), chance(0.6) ? stash() : restore(code())));
+  }
   return made;
 }
 

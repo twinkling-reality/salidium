@@ -7,8 +7,8 @@ import {
   copiedForAgent,
   copiedRecord,
   LABELS,
+  near,
   pageOf,
-  type RunGroup,
   readOutputs,
   recordedLines,
   requestsOf,
@@ -21,7 +21,8 @@ import {
   wordsIn,
 } from '../../packages/core/src/facts/index.ts';
 import { applyEvent, createInitialState } from '../../packages/core/src/index.ts';
-import { changedAgain, type Fault, type Seen, stepsOn } from './pageJudge.ts';
+import type { SessionPage } from '../../packages/protocol/src/index.ts';
+import { changedAgain, type Fault, linesBelow, type Seen, stepsOn } from './pageJudge.ts';
 import { faultsIn } from './pageRows.ts';
 import { PageTruth } from './pageTruth.ts';
 import { ASKED, ASKED_AGAIN, FAILED, record, SAID } from './record.ts';
@@ -84,17 +85,6 @@ function noting(say: Say, sentences: Sentence[]): Say {
 
 const NOTES = ['among', 'sum', 'partly', 'part', 'broke', 'conflict', 'place'] as const;
 
-/** What came after some runs, as the page of the interface has it below them. */
-function later(say: Say, { page }: Seen, { after, since }: Pick<RunGroup, 'after' | 'since'>) {
-  say.after(after, since);
-  say.gone(after, since);
-  say.shared(after.shared, true, since);
-  say.perhaps(after.perhaps, true, since);
-  say.wrote(after.wrote, true, since);
-  say.other(after.others, say.shown(page), after.otherSum, since);
-  say.held(after);
-}
-
 /** What the page of the interface shows besides the lines that every reader has. */
 function onPage(say: Say, seen: Seen): void {
   const { page } = seen;
@@ -102,6 +92,7 @@ function onPage(say: Say, seen: Seen): void {
   const shown = say.shown(page);
   const isWorking = page.state === 'works';
   const last = turns.at(-1);
+  for (const turn of turns) say.asked(page, turn);
   if (last?.at) say.day(last.at);
   if (last) say.nth(page, last);
   if (last?.heard) {
@@ -130,7 +121,11 @@ function onPage(say: Say, seen: Seen): void {
     say.whyShort(run, isWorking);
     if (run.end === 'failed') copiedFailure(say, page, run);
   }
-  for (const one of [...groups.shown, ...groups.rest, groups.all]) if (one) later(say, seen, one);
+  for (const one of [...groups.shown, ...groups.rest, groups.all]) {
+    if (!one) continue;
+    linesBelow(say, page, one);
+    say.held(one.after);
+  }
   copiedCommands(say, facts);
   for (const file of files.list) {
     if (!say.late(file)) say.earlier(files.list);
@@ -154,6 +149,7 @@ function onPage(say: Say, seen: Seen): void {
   }
   for (const step of stepsOn(seen)) {
     const { runs, exit, ...others } = step;
+    say.clock(step.at);
     if (changedAgain(page, step)) say.earlierLines();
     say.how(step, isWorking);
     for (const run of runs) say.brief(run, isWorking, say.shownAt(step));
@@ -166,6 +162,7 @@ function inList(say: Say, { page, row }: Seen, now: number): void {
   const group = rowGroup(row, page.last, now);
   // Over the others stands their day.
   if (group !== 'day' && group !== 'blank') say.group(group);
+  if (page.last) say.listed(page.last, now);
   say.needs(row);
   say.rowEnded(row, last);
   say.fact(row, last);
@@ -186,22 +183,34 @@ const NOTHING_FOUND = {
 
 const inOneLine = (text: string) => text.replace(/[\s\u00a0]+/g, ' ').trim();
 
+const optionsAt = (now: number) => ({
+  now,
+  zone: 'UTC',
+  outcome: { drift: 'Exit code 2', none: 'Exit code 0' },
+});
+/** What the terminal, the tool for agents and the copies print of a session. */
+const textsFor = ({ page, say }: Seen, now: number) => [
+  pageText(page, optionsAt(now)),
+  checkText(page, NOTHING_FOUND, optionsAt(now)),
+  copiedRecord(say, page),
+  copiedForAgent(say, page),
+];
+
 /**
- * What the terminal, the tool for agents and the copies print beside the sentences that were judged,
- * the lines of the page and the words of the person and of the agent. It should be nothing.
+ * What these texts have beside the sentences that were judged, the lines of the page and the words of
+ * the person and of the agent. It should be nothing.
  */
 function strangers(
-  { page, say, truth }: Seen,
-  now: number,
+  { page, truth }: Seen,
+  texts: readonly string[],
   sentences: readonly Sentence[],
   lines: readonly string[],
 ): string[] {
-  const options = { now, zone: 'UTC', outcome: { drift: 'Exit code 2', none: 'Exit code 0' } };
   const known = [
     ...lines,
     ...sentences.map(({ text }) => text),
     ...page.files.list.map(({ path }) => path),
-    ...checkText(undefined, NOTHING_FOUND, options).split('\n'),
+    ...checkText(undefined, NOTHING_FOUND, optionsAt(0)).split('\n'),
     ...truth.session.steps.flatMap((step) => (step.do === 'say' ? step.text : [])),
     ...[ASKED, ASKED_AGAIN, SAID, FAILED, HEARD, LABELS.files, `${page.project}: `],
     page.waits?.command ?? '',
@@ -211,16 +220,67 @@ function strangers(
     .map((text) => inOneLine(text).replace(/\.$/, ''))
     .filter(Boolean)
     .sort((a, b) => b.length - a.length);
-  return [
-    pageText(page, options),
-    checkText(page, NOTHING_FOUND, options),
-    copiedRecord(say, page),
-    copiedForAgent(say, page),
-  ].flatMap((text) => {
+  return texts.flatMap((text) => {
     const rest = known.reduce((rest, one) => rest.replaceAll(one, '\n'), inOneLine(text));
     return rest.split('\n').filter((words) => /\w/.test(words));
   });
 }
+
+type Pieces = ReadonlyArray<string | undefined>;
+/**
+ * What has to stand in these texts right behind one another: a result behind its own command and its
+ * own time, the files behind the line that is about them, and each fact under its own name.
+ */
+function rowsOf({ page, say, groups }: Seen): Pieces[] {
+  const { facts, files, way } = page;
+  const shown = say.shown(page);
+  const below = (group: Parameters<typeof linesBelow>[2]) =>
+    linesBelow(say, page, group).map(({ text, files, commands }): Pieces => {
+      const names = files?.filter((path) => !path.startsWith('/')) ?? commands;
+      return text ? [text, ...(names?.map((name) => near(name, page)) ?? [])] : [];
+    });
+  // Of the readers of a page the last one gets every run.
+  const { shown: all = [], all: common } = groups.at(-1) ?? {};
+  const under = (label: string, ...pieces: Pieces) =>
+    pieces.some(Boolean) ? [label, ...pieces] : [];
+  return [
+    ...all.flatMap((group) => [
+      ...group.sets.map(({ runs, notes, quiet }) => [
+        ...runs.flatMap((run) => [
+          ...[run.command, say.moment(run.at, shown), say.result(run)],
+          ...(quiet ? [] : say.notes(page, run)),
+          ...(run.failed?.map((test) => say.copyTest(test)) ?? []),
+          say.again(run, shown),
+        ]),
+        ...notes,
+      ]),
+      ...below(group),
+    ]),
+    ...(common ? [common.notes, ...below(common)] : []),
+    ...facts.numbers.map(({ path, before, now }) => [
+      ...[path, say.line('before'), before, say.line('now'), now],
+    ]),
+    ...facts.started.map((one) => [one.label, say.started(page, one)]),
+    under(
+      LABELS.changed,
+      ...[say.files(files.sum), say.lines(files.sum, true) ?? say.noFiles(page)],
+      ...[say.folder(files), say.outside(files), say.maybe(files)],
+    ),
+    under(
+      ...[LABELS.git, say.branch(page), say.commits(page), say.behind(facts), say.pushed(page)],
+    ),
+    under(LABELS.steps, way.steps ? String(way.steps) : undefined),
+  ];
+}
+/** Without what stands between two pieces, and between their words. */
+const bare = (text: string) => text.replace(/[\s\u00a0:,.]+/g, '');
+/** The rows that one of these texts does not have as they are. */
+export const misplacedIn = (texts: readonly string[], rows: readonly Pieces[]): string[] => {
+  const all = texts.map(bare);
+  return rows
+    .map((pieces) => pieces.filter(Boolean).join(' '))
+    .filter((row) => all.some((text) => !text.includes(bare(row))));
+};
 
 export interface Judged {
   seen: Seen;
@@ -228,9 +288,16 @@ export interface Judged {
   faults: readonly PageFault[];
   /** Words of the terminal, the tool for agents and the copies that no sentence of the page has. */
   strangers: readonly string[];
+  /** What these leave out of a page, or show beside something else. */
+  misplaced: readonly string[];
+}
+/** A page that says or knows something else, to try whether its readers are seen to miss it. */
+export interface Change {
+  say?: (say: Say) => Partial<Say>;
+  page?: (page: SessionPage) => SessionPage;
 }
 
-export function judged(session: Session): Judged {
+export function judged(session: Session, change: Change = {}): Judged {
   const recorded = record(session);
   const { events, others, paused, now } = recorded;
   const state = createInitialState({
@@ -247,9 +314,11 @@ export function judged(session: Session): Judged {
   const ask = { can: isAsked ? 'start' : 'copy' } as const;
   const requests = requestsOf(state, told).map(({ id }) => id);
   const heard = new Map(requests.slice(-1).map((id) => [id, heardAt(now)]));
-  const page = pageOf(state, now, { ask, others, ...(isAsked ? { heard } : {}), ...told });
+  const made = pageOf(state, now, { ask, others, ...(isAsked ? { heard } : {}), ...told });
+  const page = change.page?.(made) ?? made;
   const ways = requests.flatMap((id) => wayOf(state, events, told, id) ?? []);
-  const plain = wordsIn('UTC', now);
+  const words = wordsIn('UTC', now);
+  const plain = { ...words, ...change.say?.(words) };
   const truth = new PageTruth(session, recorded);
   const groups = [runGroups(plain, page), runGroups(plain, page, Number.POSITIVE_INFINITY)];
   const seen: Seen = { truth, page, row: rowOf(page), ways, groups, say: plain };
@@ -269,5 +338,21 @@ export function judged(session: Session): Judged {
     }
     return [...found.values()];
   });
-  return { seen, sentences, faults, strangers: strangers(seen, now, sentences, lines) };
+  // The terminal makes its own sentences, so a changed one is judged without these texts.
+  if (change.say) return { seen, sentences, faults, strangers: [], misplaced: [] };
+  const texts = textsFor(seen, now);
+  const failures = page.facts.runs.filter((run) => run.end === 'failed');
+  return {
+    ...{ seen, sentences, faults },
+    strangers: strangers(seen, texts, sentences, lines),
+    misplaced: [
+      ...misplacedIn(texts, rowsOf(seen)),
+      ...failures.flatMap((run) =>
+        misplacedIn(
+          [copiedFailure(plain, page, run)],
+          [[plain.copyFailed(page, run), run.command, plain.result(run)]],
+        ),
+      ),
+    ],
+  };
 }

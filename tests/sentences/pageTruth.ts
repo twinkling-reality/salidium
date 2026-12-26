@@ -128,6 +128,10 @@ export class PageTruth {
   readonly paused?: string;
   /** When the first step began, and when the last one was over. */
   readonly work: { from?: string; to?: string };
+  /** When the person asked, once for each request. */
+  readonly asked: readonly string[];
+  /** The calls of which the record has more than that, so that they surely began. */
+  readonly #begun = new Set<string>();
   readonly begin: Moment;
   readonly end: Moment;
   readonly line: readonly Moved[];
@@ -154,6 +158,7 @@ export class PageTruth {
       return (own?.kind === 'tool.called' ? over?.ts : own?.ts) ?? ts;
     });
     this.work = { from: calls[0]?.ts, to: ends.sort().at(-1) };
+    this.asked = events.flatMap((one) => (one.kind === 'turn.started' ? one.ts : []));
     this.steps = played(session);
     this.begin = this.steps[0]?.before ?? new Folder(session.ahead).now;
     this.end = this.steps.at(-1)?.after ?? this.begin;
@@ -177,6 +182,8 @@ export class PageTruth {
         if (isInProject(path)) this.written.set(path, [...(this.written.get(path) ?? []), one]);
     });
     for (const event of events) {
+      if (event.kind === 'tool.completed' || event.kind === 'tool.failed')
+        this.#begun.add(event.callId);
       if (event.kind !== 'tool.completed') continue;
       const { result, callId } = event;
       const list = result.kind === 'command' ? result.changed?.files : undefined;
@@ -199,6 +206,11 @@ export class PageTruth {
       from: this.times[step]?.from ?? '',
       to: this.times[step]?.to ?? '',
     }));
+  }
+
+  /** Whether a record shows that a step began. A program can ask the person before it does. */
+  hasBegun(step: number): boolean {
+    return this.#begun.has(`c${step}`);
   }
 
   /** How everything stood before a single step. */
@@ -344,9 +356,13 @@ export class PageTruth {
     return WAYS[[own, put, last].find(isIt)?.part.do ?? 'edit'];
   }
 
-  /** How it came that a run says nothing about any moment that the session left behind. */
-  asideOf(ran: Ran): Way | undefined {
-    return [...this.others(ran).values()].find((way) => !FOR_GOOD.includes(way));
+  /**
+   * How it came that a run says nothing about any moment that the session left behind. `isNamed`: the
+   * files of which a reader knows that they changed since.
+   */
+  asideOf(ran: Ran, isNamed: (path: string) => boolean = () => false): Way | undefined {
+    const isAside = ([path, way]: [string, Way]) => !FOR_GOOD.includes(way) && !isNamed(path);
+    return [...this.others(ran)].find(isAside)?.[1];
   }
 
   /** Whether a run saw the files without changes that lay in `git stash` then. */
