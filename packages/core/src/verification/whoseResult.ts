@@ -723,6 +723,7 @@ function readPiece(
   const summary = addSummaries(summaries);
   /** By their number each of these checks can have printed one of the results. */
   const isOneEach =
+    group.length > 1 &&
     summaries.length === group.length &&
     byRunner.size === 1 &&
     group.every((index) => !checks[index]?.again && can[index]?.why !== 'background') &&
