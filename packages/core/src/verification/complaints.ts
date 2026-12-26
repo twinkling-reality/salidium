@@ -44,7 +44,7 @@ const MAX_LINE = 2000;
  * with `sh: ` is of a script behind a package manager or make.
  */
 const BY_SHELL =
-  /^(?:\(eval\)|(?:\S*\/)?(?:zsh|bash)): ?(?:-c: )?(?:line )?(?:([a-z.[]\w*):(?=\d))?(?:\d+: ?)?(?:(cd|pushd|return): )?(.*)$/;
+  /^(?:\(eval\)|(?:\S*\/)?(?:zsh|bash)): ?(?:-c: )?(?:line )?(?:([a-z.[]\w*):(?=\d))?(?:\d+: ?)?(?:(cd|pushd|return|export|local|declare|readonly|typeset): )?(.*)$/;
 const REASON =
   '(?:no such file or directory|not a directory|is a directory|permission denied|file exists|cannot overwrite existing file|directory not empty|operation not permitted)';
 /** Zsh names the file or the program behind the reason, bash before it. */
@@ -282,7 +282,7 @@ const mayName = (words: readonly Word[], name: string): boolean =>
 
 /** They nearly always say so when they fail. */
 const LOUD =
-  /^(?:cd|pushd|popd|pwd|cp|mv|rm|rmdir|mkdir|touch|ln|ls|cat|chmod|head|tail|wc|sort|uniq|cut|tee|sed|date|sleep|g?make)$/;
+  /^(?:cd|pushd|popd|pwd|export|local|declare|readonly|typeset|cp|mv|rm|rmdir|mkdir|touch|ln|ls|cat|chmod|head|tail|wc|sort|uniq|cut|tee|sed|date|sleep|g?make)$/;
 /** With such a word they may end badly and say nothing: `cp -n` when the file is there. */
 const SILENT_WITH: Readonly<Record<string, RegExp>> = {
   cp: /^-[a-zA-Z]*[in]|^--(?:no-clobber|interactive)/,

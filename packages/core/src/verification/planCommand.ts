@@ -885,9 +885,11 @@ class Planner {
     const { program, args } = started;
     const name = nameIn(program);
     if (RUNS_SCRIPTS.test(name)) this.scripts += 1;
-    const step: Step = { is: 'step', ends: ENDS_WELL.test(name) ? 'ok' : 'any' };
-    if (errors.shown === 'all' && !mayBeStopped && complains(name, args.map(textOf)))
-      step.loud = name;
+    // `export $(cat .env)` fails where the file holds a word that is no name.
+    const isGiven = SETS_NAMES.test(name) && args.some(({ text }) => text.startsWith(LOST));
+    const step: Step = { is: 'step', ends: ENDS_WELL.test(name) && !isGiven ? 'ok' : 'any' };
+    const isHeard = errors.shown === 'all' && !mayBeStopped;
+    if (step.ends === 'any' && isHeard && complains(name, args.map(textOf))) step.loud = name;
     let mayStart = false;
     if (words.shown !== 'none') {
       const says = this.says(node, texts);

@@ -1278,6 +1278,29 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
         'vitest run: fail 2/1',
       ],
     ),
+    // What the shell said of the words of that file was taken out as well.
+    [
+      'export $(cat .env | xargs) && npm test',
+      1,
+      { output: SUPPRESSED },
+      'npm test: unknown (failure-not-attributed) or a step',
+    ],
+  ],
+  [
+    'a shell cannot export a word that is no name, and says so',
+    ...[
+      '(eval):export:1: not valid in this context: a.b',
+      "bash: line 1: export: `a.b': not a valid identifier",
+    ].map(
+      (output): Row => [
+        'export $(cat .env | xargs) && npm test',
+        1,
+        { output },
+        'npm test: unknown (not-started, not-reached)',
+      ],
+    ),
+    ['export $(cat .env | xargs) && npm test', 1, {}, 'npm test: fail'],
+    ['export A=$(cat a.txt) && npm test', 1, { output: SUPPRESSED }, 'npm test: fail'],
   ],
   [
     'a script that began has run, although it complains as a step before it would',
