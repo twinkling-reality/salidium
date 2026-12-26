@@ -398,30 +398,42 @@ valid escape is literal. A name that ends in `.env` (`prod.env`) counts like `.e
 do not. `.git/config` counts because the address of a remote can hold a token; what `git remote -v`
 and `git config --list` print goes through the text redaction only.
 
-Shell arguments are not percent-decoded, since a shell passes them through as written. A command
-counts as printing a sensitive file when a reader is given it as a file: directly, through a prefix
-such as `sudo`, `env`, `xargs` or `bash -c`, from the folder an earlier `cd` of the command went to
-(`cd ~/.aws && cat credentials`), behind a program that runs it elsewhere or with other variables
-(`ssh host`, `docker exec`, `docker compose run`, `kubectl exec --`, `op run --`), by input
-redirection, by a glob that can match a sensitive name and carries enough of it (its stem, a
-leading dot for a dotfile, or the first three or more characters of the name: `.env*`, `.e*`,
-`*.pem`, `cred*`, `~/.kube/*`, but not `*.json`), or as `git show <rev>:<path>`. A pattern or
-program operand (`grep 'process\.env'`, `awk '/\.env/'`, `git log -S .env`) and a filter
-(`--exclude=.env`, `rg -g '!.env'`) are never read as paths, and `set` and `export` count as dumps
-only when bare. A command of a cloud or secret tool that prints a bare credential counts as well (`gh
-auth token`, `gcloud auth print-access-token`, `op read`, `echo $API_TOKEN`), unless its output goes
-to a file, or through a pipe to a command that does more than pass it on: `gh auth token | docker
-login --password-stdin` keeps its output, `kubectl get secret db -o yaml | cat` does not. A quote or
-an apostrophe in a text that is only written, such as a here-document, a commit message or a comment,
-would hide the rest of the command, so each line is also read alone.
+A name counts as the whole path that it means. It is read from the folder of the command, or of the
+last `cd` before it, else from that of the session, so `cat config` in `~/.aws` counts like `cat
+~/.aws/config`; and so do `cat *`, `grep -r . .` and `git diff` there, a patch, a write, and a tool for
+files that is given a relative name. The folder alone withholds nothing: `ls`, `git status` and `aws s3
+ls` in it keep what they print. The folders that matter are those of the list of sensitive files
+(`TELLING_FOLDERS` in `packages/core/src/redaction/sensitivePaths.ts`); a project folder called
+`config`, `secrets` or `aws` is none.
 
-What is written to a sensitive file is withheld as well: the arguments of an MCP write, the error of
-a failed edit, which quotes the lines it looked for, and the text a command sends into the file. That
-is the text of an `echo`, a `printf`, a here-document or a here-string, also through `tee`, a group or
-a loop, an edit by `sed -i` or `perl -pi`, a patch, and a script of Python or Node that names the
-file. It is read inside `bash -c` and `ssh` too. The name of the file is found in a variable, a list,
-a `for` loop, a default such as `${ENV_FILE:-.env}`, the argument of a function and behind `find
--exec` and `xargs`; `.env.$STAGE` counts as sensitive whatever the stage is.
+Shell arguments are not percent-decoded, since a shell passes them through as written. A command counts
+as printing a sensitive file when a reader is given it as a file: directly, through a prefix such as
+`sudo`, `env`, `xargs` or `bash -c`, behind a program that runs it elsewhere or with other variables
+(`ssh host`, `docker exec`, `docker compose run`, `kubectl exec --`, `op run --`), by input redirection,
+by a glob that can match a sensitive name and carries enough of it (its stem, a leading dot for a
+dotfile, or the first three or more characters of the name: `.env*`, `.e*`, `*.pem`, `cred*`,
+`~/.kube/*`, but not `*.json`), or as `git show <rev>:<path>`. A pattern or program operand (`grep
+'process\.env'`, `awk '/\.env/'`, `git log -S .env`) and a filter (`--exclude=.env`, `rg -g '!.env'`) are
+never read as paths, and `set` and `export` count as dumps only when bare. A command of a cloud or secret
+tool that prints a bare credential counts as well (`gh auth token`, `gcloud auth print-access-token`, `op
+read`, `echo $API_TOKEN`), unless its output goes to a file, or through a pipe to a command that does
+more than pass it on: `gh auth token | docker login --password-stdin` keeps its output, `kubectl get
+secret db -o yaml | cat` does not. A command that prints no line of the file keeps its output too: `grep
+-q`, `grep -c`, `grep -l`, `rg --files`, `sed -i`, `git log --oneline -- .env`, `git diff --stat`. The
+changed lines of `.env.example`, `.env.sample` and `.env.template` in `git diff`, `git show` and `git log
+-p` stay whether these are given the name or not, and the text redaction looks for secrets in them. A
+quote or an apostrophe in a text that is only written, such as a here-document, a commit message or a
+comment, would hide the rest of the command, so each line is also read alone.
+
+What is written to a sensitive file is withheld as well: the arguments of an MCP write, the error of a
+failed edit, which quotes the lines it looked for, and the text a command sends into the file. That is
+the text of an `echo`, a `printf`, a here-document or a here-string, also through `tee`, a group or a
+loop, an edit by `sed -i` or `perl -pi`, a patch, and a script of Python or Node that names the file. It
+is read inside `bash -c` and `ssh` too. The name of the file is found in a variable, a list, a `for`
+loop, a default such as `${ENV_FILE:-.env}`, the argument of a function and behind `find -exec` and
+`xargs`; `.env.$STAGE` counts as sensitive whatever the stage is. The name of a setting in capitals stays
+beside the mark, at the beginning of a line and in `sed -i 's/^PORT=.*/PORT=4100/'`: `echo
+"API_KEY=[contents suppressed: ...]" >> .env`.
 
 What is written into a file that gets into a sensitive one later goes too: by `cp`, `mv` or `ln`, over
 other files, as one of a pattern (`cat out/*.part > .env`), through a program that prints it (`sort`,
@@ -569,7 +581,9 @@ followed: an output changed for all later commands (`exec > .env`), a script sav
 afterwards, a file name put together from pieces, a library or a tool that opens the file itself
 (`dotenvx set`, `sd`, `patch .env`), and files with names that are not known, such as `keys.csv`;
 Windows 8.3 short names are not recognized; a recursive read of a directory that
-merely contains a sensitive file (`grep -r KEY .`) is not caught; output is suppressed per command,
+merely contains a sensitive file (`grep -r KEY .`) is not caught, except of `~/.kube` and `~/.docker`;
+the folder of a command is not known behind a variable (`D=~/.aws; cat $D/config`), and a Windows path
+in double quotes loses its backslashes; output is suppressed per command,
 not filtered line by line where a prefix such as `path:` names a sensitive file; a name reached by
 indirection (`f=.env; cat "$f"`, `cat $(echo .env)`, a `for` list, a here-string) is not followed
 when a command reads it; PowerShell, `cmd` and interpreter readers (`python -c`, `node -e`) are not

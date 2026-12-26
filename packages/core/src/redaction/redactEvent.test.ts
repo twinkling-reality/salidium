@@ -418,6 +418,35 @@ describe('calls that touch a sensitive file', () => {
     expect(failed({ kind: 'fileEdit', path: '/repo/src/a.ts' })).toContain(WORDS);
   });
 
+  it.each(['git diff', 'git diff .env.example', 'git diff -- app/.env.sample'])(
+    'shows the example of a .env that %s prints, without a real secret in it',
+    (command) => {
+      const token = `ghp_${'Zk3Qp9Lm2Xv7Rt5Wc8Yb'.repeat(2).slice(0, 36)}`;
+      const input = { kind: 'command' as const, command };
+      const { event } = redactEvent(
+        {
+          ...base,
+          kind: 'tool.completed',
+          toolName: 'Bash',
+          isError: false,
+          result: {
+            kind: 'command',
+            exit: { observation: 'explicit', code: 0 },
+            outputExcerpt: `-PORT=3000\n+PORT=4100\n+GITHUB_TOKEN=${token}`,
+            outputChars: 80,
+            truncated: false,
+          },
+        } as CanonicalEvent,
+        createRedactor(),
+        { inputForCall: () => input, commandForCall: () => command },
+      );
+      const text = JSON.stringify(event);
+      expect(text).toContain('+PORT=4100');
+      expect(text).toContain('GITHUB_TOKEN=');
+      expect(text).not.toContain(token);
+    },
+  );
+
   it('withholds the lines that Codex did not find in it, whatever file its patch names first', () => {
     const missing = (path: string) =>
       `apply_patch verification failed: Failed to find expected lines in ${path}:\n${WORDS}`;
