@@ -3261,6 +3261,15 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       { output: 'error: could not find `Cargo.toml` in `/repo/shop` or any parent directory' },
       'cargo test: unknown (not-started)',
     ],
+    [
+      'cargo test --offline',
+      101,
+      {
+        output:
+          'error: no matching package named `serde` found\nlocation searched: crates.io index',
+      },
+      'cargo test --offline: unknown (not-started)',
+    ],
     // One of the two says so, and it is the one that ended the command.
     [
       '(cd api && cargo build); cargo test',

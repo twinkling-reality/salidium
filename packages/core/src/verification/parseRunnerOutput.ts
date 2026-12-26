@@ -955,11 +955,12 @@ const NO_PACKAGE = /^npm (?:ERR!|error) (?:enoent |Error: )?Could not read packa
 const BY_NPM = /^(?:npm (?:ERR!|error)|$)/i;
 const SCRIPT_BEGAN = /^> \S/m;
 /**
- * How others say that they did not begin: there is no project, no configuration of the name that they
- * were given, or TypeScript was given files beside its configuration.
+ * How others say that they did not begin: there is no project, a package that it needs is not there,
+ * there is no configuration of the name that they were given, or TypeScript was given files beside its
+ * configuration.
  */
 const NOT_BEGUN: Readonly<Record<string, RegExp>> = {
-  cargo: /^error: could not find `Cargo\.toml` in /m,
+  cargo: /^error: (?:could not find `Cargo\.toml` in |no matching package (?:named|found))/m,
   go: /^go: (?:go\.mod file not found|cannot find main module)|^pattern \S+: directory prefix \S+ does not contain main module/m,
   tsc: /^error TS(?:5057|5058|5112):/m,
 };
