@@ -3264,6 +3264,62 @@ describe('a number that was changed in a test', () => {
     expect(numbers([before, '+  expect(sum).toBe(13);'])).toEqual([]);
   });
 
+  it('is told also when a later command touched the file, unless that can have the old one', () => {
+    const TEST = '/repo/app/test/price.test.ts';
+    const edit = (b: EventBuilder) => b.edit('e1', TEST, 1, 1, [before, now]);
+    const ran = (b: EventBuilder, id: string, command: string, output = '') =>
+      b.command(id, command, output, { exitCode: 0 });
+    const said = (tell: Tell) => pageFrom(doing(tell)).facts.numbers.length;
+    for (const later of [
+      ...["sed -i '' s/adds/sums/ test/price.test.ts", "echo '// end' >> test/price.test.ts"],
+      'cp test/price.test.ts /tmp/x.ts && cp /tmp/x.ts test/price.test.ts',
+    ])
+      expect(
+        said((b) => [edit(b), ran(b, 'c1', later)]),
+        later,
+      ).toBe(1);
+    for (const back of [
+      "sed -i '' 's/toBe(13)/toBe(12)/' test/price.test.ts",
+      'git checkout -- test/price.test.ts',
+    ])
+      expect(
+        said((b) => [edit(b), ran(b, 'c1', back)]),
+        back,
+      ).toBe(0);
+    // After a commit the file comes back with the new number.
+    const made = '[main 4f1c2aa] x\n 1 file changed, 1 insertion(+), 1 deletion(-)\n';
+    expect(
+      said((b) => [
+        ...[edit(b), ran(b, 'c1', 'git commit -am x', made)],
+        ran(b, 'c2', 'git checkout -- test/price.test.ts'),
+      ]),
+    ).toBe(1);
+    // Another number of that line is not the one that was changed.
+    const [four, five] = ['-  expect(sum(4, 8)).toBe(12);', '+  expect(sum(4, 8)).toBe(13);'];
+    expect(
+      said((b) => [
+        b.edit('e1', TEST, 1, 1, [four, five]),
+        ran(b, 'c1', "sed -i '' 4d test/price.test.ts"),
+      ]),
+    ).toBe(1);
+    // After a second edit nobody can tell which number stood there first.
+    expect(
+      said((b) => [
+        edit(b),
+        b.edit('e2', TEST, 1, 1, [`-${now.slice(1)}`, '+  expect(total).toBe(14);']),
+      ]),
+    ).toBe(0);
+    // A command before the edit can have written the number that the edit replaced.
+    for (const first of [
+      'git checkout -- test/price.test.ts',
+      'mv -n /tmp/price.ts test/price.test.ts',
+    ])
+      expect(
+        said((b) => [ran(b, 'c1', first), edit(b)]),
+        first,
+      ).toBe(0);
+  });
+
   it('is counted and not cut when its line is very long, because the number may stand in the rest', () => {
     const rest = ` // ${'x'.repeat(300)}`;
     const { facts } = pageFrom(

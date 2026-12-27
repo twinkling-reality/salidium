@@ -287,9 +287,14 @@ describe('a number in a test file', () => {
     ]);
   });
 
-  it('is left out when a command names that file too, or when it was taken back', () => {
+  it('stands there also when a later command changed something else in that file', () => {
+    expect(said(session(edit('test'), sed('test')), 'numbers')).toEqual([
+      'A number in a test file was changed',
+    ]);
+  });
+
+  it('is left out when a command names that file before, or when it was taken back', () => {
     for (const steps of [
-      [edit('test'), sed('test')],
       [sed('test'), edit('test')],
       [edit('test'), undo('test')],
     ])

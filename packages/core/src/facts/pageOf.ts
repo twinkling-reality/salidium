@@ -225,33 +225,41 @@ const OF_TESTS =
 const TITLE =
   /\b(?:test|it|specify)(?:\.\w+)*\(\s*(['"`])(.+?)\1|\bdef (test_\w+)|\bfunc (Test\w+)|\bfn (\w+)\(/;
 
+const numbersIn = (line: string) => line.match(/\d+(?:\.\d+)*/g) ?? [];
+
 /**
  * Lines in test files in which only a number changed. Not a version, and not the title of a test. A
- * file that a command or another session changed as well had another number before, or has one now.
+ * file that was changed before had another number before, and one that was taken back has the old one.
  */
 function changedNumbers({ state, work, around }: Read): Facts['numbers'] {
-  const { sure, unread, fates } = work;
   const shape = (line: string) => line.replace(/[\d.]+/g, '#');
   const deep = (line: string) => line.slice(1).search(/\S|$/);
   // The name of the project and of the folders over it says nothing about a file.
   const { root } = treesOf(state);
   const isTest = (path: string) => SOURCE.test(path) && OF_TESTS.test(pathIn({ cwd: root }, path));
-  const isByOthers = (file: FileState) =>
-    !!around.others?.some(
-      ({ path, at, tree }) =>
-        tree === 'same' && at > file.lastChangedAt && path === pathIn(state, file.path),
+  const tells = tellsOf(state, around);
+  const seqOf = (step: string) => state.activities[step]?.seqCompleted ?? 0;
+  /** The other calls that wrote the file or may have. */
+  const others = (file: FileState) =>
+    work.fates.writers(file).filter((step) => step !== file.lastCallId);
+  const isFirst = (file: FileState) =>
+    !work.fates.back.has(file.path) &&
+    others(file).every((step) => seqOf(step) > file.lastChangeSeq);
+  /** With the old number in its words a later command can have brought it back. */
+  const mayBeOld = (file: FileState, old: string, now: string) => {
+    const left = numbersIn(old).filter((one, n) => one !== numbersIn(now)[n]);
+    return others(file).some((step) =>
+      numbersIn(tells(step)?.command ?? '').some((one) => left.includes(one)),
     );
-  const isOnce = (file: FileState) =>
-    !(file.made || file.linesUnknown || file.changeCount > 1 || fates.back.has(file.path)) &&
-    !unread.some(({ path }) => path === file.path) &&
-    !isByOthers(file);
-  return sure
-    .filter((file) => isTest(file.path) && isOnce(file))
+  };
+  return work.sure
+    .filter((file) => isTest(file.path) && isFirst(file))
     .flatMap((file) =>
       (file.lastHunks ?? []).flatMap(({ lines }) =>
         replaced(lines).flatMap(({ old, now, to }) => {
           if (!/\d/.test(old) || shape(old) !== shape(now) || /\d\.\d+\.\d/.test(old)) return [];
           if (old.replace(TITLE, '') === now.replace(TITLE, '')) return [];
+          if (mayBeOld(file, old, now)) return [];
           const own = lines[to] ?? '';
           const above = lines.slice(0, to).toReversed();
           const line = [own, ...above.filter((one) => one[0] !== '-')].find((one) =>
