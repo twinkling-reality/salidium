@@ -1,4 +1,4 @@
-import type { CanonicalEvent, StoredEvent, ToolResult } from '@salidium/protocol';
+import type { CanonicalEvent, ProviderId, StoredEvent, ToolResult } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
 import { projectSession } from '../projections/projectSession.ts';
 import { createInitialState } from './createInitialState.ts';
@@ -59,10 +59,10 @@ const works = (seconds: number, callId: string, tell = hook) =>
     title: `Run: rm ${callId}`,
   });
 
-function read(events: readonly StoredEvent[], now = 1) {
+function read(events: readonly StoredEvent[], now = 1, provider: ProviderId = 'claude-code') {
   const state = createInitialState({
     sessionId: ID,
-    provider: 'claude-code',
+    provider,
     providerSessionId: 'ends',
   });
   const log = [...events.entries()].flatMap(([seq, event]) =>
@@ -804,26 +804,76 @@ describe('an end that the record tells without the report, which it tells later'
   ];
 
   it('leaves the next report to the next end, also when that has the same words', () => {
-    const { lane } = read([...begin(), ...first, ends(hook, 30, 'Done.')]);
+    const { lane } = read([...begin(), ...first, ends(hook, 30, 'Done.')], 1, 'codex');
     expect(lane?.rounds.at(-1)?.end?.at).toEqual({ hook: at(30) });
     expect(lane?.endedAt).toBe(at(30));
   });
 
   it('is one with the end that a late hook tells', () => {
-    const { lane } = read([...begin(), ...first, ends(record, 30.01), ends(hook, 30, 'Built.')]);
+    const { lane } = read(
+      [...begin(), ...first, ends(record, 30.01), ends(hook, 30, 'Built.')],
+      1,
+      'codex',
+    );
     const both = { at: { hook: at(30), record: at(30.01) }, words: 'Built.' };
     expect(lane?.rounds.at(-1)?.end).toEqual(both);
     expect(lane).toMatchObject({ endedAt: at(30), lastMessage: 'Built.' });
   });
 
   it('is not one with the end that a hook told without a report long before', () => {
-    const { lane } = read([
-      ...[...begin(), hook(1, 'subagent.started', a)],
-      ...[ends(record, 10.01), ends(record, 10.3, 'Built.'), hook(20, 'subagent.started', a)],
-      ends(hook, 30),
-    ]);
+    const { lane } = read(
+      [
+        ...[...begin(), hook(1, 'subagent.started', a)],
+        ...[ends(record, 10.01), ends(record, 10.3, 'Built.'), hook(12, 'subagent.started', a)],
+        ends(hook, 30),
+      ],
+      1,
+      'codex',
+    );
     expect(lane?.rounds.map(({ end }) => end?.at.hook)).toEqual([undefined, undefined, at(30)]);
   });
+
+  it.each([
+    ['identical short reports', 'Done.', 'Done.', false],
+    [
+      'reports sharing the first 600 chars without a second final answer',
+      `${'The way there was long and had many stones. '.repeat(16)}One.`,
+      `${'The way there was long and had many stones. '.repeat(16)}Two.`,
+      false,
+    ],
+    [
+      'reports sharing the first 600 chars with a second final answer',
+      `${'The way there was long and had many stones. '.repeat(16)}One.`,
+      `${'The way there was long and had many stones. '.repeat(16)}Two.`,
+      true,
+    ],
+  ])(
+    'keeps a silent round final answer from splitting a later task with %s',
+    (_, r1, r2, secondFinal) => {
+      const { lane } = read(
+        [
+          ...begin(),
+          hook(1.05, 'subagent.started', a),
+          ends(hook, 3, r1),
+          hook(21.05, 'subagent.started', a),
+          works(22, 's2'),
+          ends(hook, 24, r2),
+          record(1, 'subagent.started', a),
+          ends(record, 3.01),
+          ends(record, 4, r1.slice(0, 600)),
+          record(21, 'subagent.started', a),
+          ends(record, 24.01),
+          ...(secondFinal ? [ends(record, 25, r2.slice(0, 600))] : []),
+        ],
+        1,
+        'codex',
+      );
+      expect(lane?.rounds).toHaveLength(2);
+      expect(lane?.rounds[0]?.report).toBe(3);
+      expect(lane?.rounds[1]?.report).toBe(6);
+      expect(lane?.endedAt).toBe(at(24));
+    },
+  );
 });
 
 describe('round boundary and moved ends', () => {

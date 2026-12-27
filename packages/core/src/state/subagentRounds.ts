@@ -216,9 +216,21 @@ function roundOfEnd(lane: SubagentState, way: Way, words: string, ts: string): R
   const isUntold = (one: Round) =>
     one.end && !one.end.at[way] && !completedBy(lane, one)?.end?.at[way];
   const isHidden = (one: Round) => isNear(one) && oneReport(one.end?.words ?? '', words);
+  const isSameOrHidden = (one: Round) => isSame(one.end?.words ?? '', words) || isHidden(one);
+  // Codex sends a final answer after its silent record end; attach it there when the hook report matches.
+  if (
+    way === 'record' &&
+    words &&
+    round?.silent &&
+    round.end?.at.hook &&
+    isNear(round) &&
+    isSameOrHidden(round)
+  )
+    return round;
   const untold = lane.rounds.slice(-KEPT).filter(isUntold);
-  // Without words only the time can tell.
-  const comparable = untold.filter((one) => words || isNear(one));
+  // Without words only the time can tell, and matching words cannot reach forward to a future end.
+  const canMatchTime = (one: Round) => isNear(one) || (earliest(one.end?.at ?? {}) ?? '') <= ts;
+  const comparable = untold.filter((one) => canMatchTime(one) && (words || isNear(one)));
   const same =
     comparable.find(({ end }) => isSame(end?.words ?? '', words)) ?? untold.find(isHidden);
   if (same) return same;
