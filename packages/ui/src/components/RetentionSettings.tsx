@@ -8,7 +8,7 @@ import { useReturnFocus } from '../lib/useReturnFocus.ts';
 import { useAppStore } from '../store/appStore.ts';
 import { between, Pick, Press, Presses, Switch } from './panelParts.tsx';
 import { RECORDS_STAY } from './StorageComposition.tsx';
-import { say } from './session/parts.tsx';
+import { say, useEscape } from './session/parts.tsx';
 
 type Values = EffectiveOperationalConfig['values'];
 type Kept = Values['retention']['days']['value'];
@@ -136,6 +136,9 @@ function Retention({
   const question = useRef<HTMLDivElement>(null);
   const isAsked = typeof wanted === 'number';
   useReturnFocus(isAsked, question);
+  useEscape(isAsked, () => {
+    if (!isBusy) setWanted(undefined);
+  });
   // It holds by now, as after a deletion whose answer was lost. There is nothing to ask any more.
   useEffect(() => {
     if (wanted === days.value) setWanted(undefined);

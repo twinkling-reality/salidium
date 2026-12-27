@@ -16,7 +16,7 @@ import { Loading } from './Loading.tsx';
 import { asSentence, Command, Pair, Pairs, Press, Presses, Section } from './panelParts.tsx';
 import { RetentionSettings } from './RetentionSettings.tsx';
 import { StorageCompositionView } from './StorageComposition.tsx';
-import { CopyPress, Fold, keyed, Soft, say, Unseen } from './session/parts.tsx';
+import { CopyPress, Fold, keyed, Soft, say, Unseen, useEscape } from './session/parts.tsx';
 
 type Health = OperationsHealthSnapshot;
 type Estimate = Health['estimates']['storageGrowth'];
@@ -277,6 +277,7 @@ export function AgentRow({ agent }: { agent: Agent }) {
   const disconnect = useAppStore((state) => state.disconnectHooks);
   const isBusy = useAppStore((state) => state.operationsPending !== undefined);
   const [isAsked, setIsAsked] = useState(false);
+  useEscape(isAsked, () => setIsAsked(false));
   const status = agent.hookStatus ?? 'not-configured';
   const name = agent.displayName ?? agent.id;
   const isKnown = agent.id === 'claude-code' || agent.id === 'codex';

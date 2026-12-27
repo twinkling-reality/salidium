@@ -13,6 +13,7 @@ import {
   ToolsSection,
 } from './IngestStorage.tsx';
 import { DeletionWords, writeLogNote } from './StorageComposition.tsx';
+import { closeLast, useEscape } from './session/parts.tsx';
 
 const untouched = useAppStore.getState();
 
@@ -172,6 +173,23 @@ describe('an agent in Settings', () => {
     expect(disconnectHooks).not.toHaveBeenCalled();
     await click('Confirm disconnect?', 1);
     expect(disconnectHooks).toHaveBeenCalledExactlyOnceWith('claude-code');
+    await page.unmount();
+  });
+
+  it('cancels Confirm disconnect on Escape before closing Settings', async () => {
+    const closePanel = vi.fn();
+    const agent = { id: 'claude-code', displayName: 'Claude Code', hookStatus: 'configured' };
+    function WithPanel() {
+      useEscape(true, closePanel);
+      return <AgentRow agent={agent as never} />;
+    }
+    const page = await mountWithMiniDom(<WithPanel />);
+    await act(async () => page.findButtonByText('Disconnect Claude Code')?.dispatchClick(1));
+    expect(page.findButtonByText('Confirm disconnect? Claude Code') !== undefined).toBe(true);
+    await act(async () => closeLast());
+    expect(page.findButtonByText('Confirm disconnect? Claude Code') === undefined).toBe(true);
+    expect(page.findButtonByText('Disconnect Claude Code') !== undefined).toBe(true);
+    expect(closePanel).not.toHaveBeenCalled();
     await page.unmount();
   });
 });

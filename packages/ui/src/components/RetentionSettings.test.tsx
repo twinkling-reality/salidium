@@ -5,6 +5,7 @@ import { type ApiClient, ApiError, SILENT } from '../api/client.ts';
 import { useAppStore } from '../store/appStore.ts';
 import { mountWithMiniDom } from '../testing/miniDom.ts';
 import { RetentionSettings } from './RetentionSettings.tsx';
+import { closeLast, useEscape } from './session/parts.tsx';
 
 const untouched = useAppStore.getState();
 
@@ -119,6 +120,26 @@ describe('a shorter time for the history', () => {
     const config = settings([], false, 1, 30);
     await act(async () => useAppStore.setState({ operations: { config } as never }));
     expect(page.findButtonByText('Cancel') === undefined).toBe(true);
+    await page.unmount();
+  });
+
+  it('cancels the confirmation on Escape before closing Settings', async () => {
+    const closePanel = vi.fn();
+    function WithPanel() {
+      useEscape(true, closePanel);
+      return <Shown />;
+    }
+    const api = {
+      previewStorageDeletion: async () => counted(3),
+      deleteStorage: () => new Promise(() => {}),
+    } as unknown as ApiClient;
+    useAppStore.setState({ api, operations: { config: settings([], false, 0) } as never });
+    const page = await mountWithMiniDom(<WithPanel />);
+    await act(async () => page.findList()?.dispatchChoice(1));
+    expect(page.findButtonByText('Cancel') !== undefined).toBe(true);
+    await act(async () => closeLast());
+    expect(page.findButtonByText('Cancel') === undefined).toBe(true);
+    expect(closePanel).not.toHaveBeenCalled();
     await page.unmount();
   });
 });
