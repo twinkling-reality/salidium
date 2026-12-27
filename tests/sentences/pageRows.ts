@@ -1491,15 +1491,25 @@ export const ROWS: Rows = {
   ],
   leftOut: [
     [
-      'Changes to [<at least >]@N[ <other>] file[s] are in no recorded commit.',
-      (seen, [least, n, other]) => [
-        wrongUnless(
-          number(n) <= leftOutOf(seen).length,
+      '<Changes|Possibly changes> to [<at least >]@N[ <other>] file[s] are in no recorded commit of this session: @X.',
+      (seen, [how, least, n, other, names]) => [
+        ...countAndNames(
+          [n, names],
+          leftOutOf(seen, how !== 'Changes'),
           'counts a file as left out of the commits that is in one',
+          'names another file than one that no commit has',
         ),
         falseGoodUnless(
-          !!least || number(n) >= leftOutOf(seen).length,
+          !!least || how !== 'Changes' || number(n) >= leftOutOf(seen).length,
           'does not say that the commit leaves out a change',
+        ),
+        needlessUnless(
+          how === 'Changes' ||
+            leftOutOf(seen, true).some((path) => {
+              const [first] = seen.truth.written.get(path) ?? [];
+              return first && writersIn(seen).some(({ step }) => step >= first.step);
+            }),
+          'says possibly, and no command came after the change that can write any file',
         ),
         // One that a command only names after the commit can be one of these.
         wrongUnless(

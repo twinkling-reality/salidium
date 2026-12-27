@@ -215,11 +215,14 @@ describe('the number of changed files and lines', () => {
 });
 
 describe('files of which no commit has the last change', () => {
-  const LEFT = 'Changes to 1 file are in no recorded commit.';
+  const left = (name: string, files = '1 file') =>
+    `Changes to ${files} are in no recorded commit of this session: src/${name}.ts.`;
 
   it('stand below the commit', () => {
-    expect(said(session(edit('pay'), edit('cart'), commit('pay')), 'leftOut')).toEqual([LEFT]);
-    expect(said(session(edit('pay'), make('fresh'), commit()), 'leftOut')).toEqual([LEFT]);
+    expect(said(session(edit('pay'), edit('cart'), commit('pay')), 'leftOut')).toEqual([
+      left('cart'),
+    ]);
+    expect(said(session(edit('pay'), make('fresh'), commit()), 'leftOut')).toEqual([left('fresh')]);
     expect(said(session(edit('pay'), make('fresh'), commit('all')), 'leftOut')).toEqual([]);
   });
 
@@ -227,7 +230,7 @@ describe('files of which no commit has the last change', () => {
     const of = session(edit('pay'), edit('cart'), commit('pay'), edit('pay'));
     expect(said(of, 'behind', 'leftOut')).toEqual([
       '1 file changed after this commit.',
-      'Changes to 1 other file are in no recorded commit.',
+      left('cart', '1 other file'),
     ]);
   });
 
@@ -238,6 +241,15 @@ describe('files of which no commit has the last change', () => {
     }
     const before = session(edit('pay'), edit('cart'), undo('cart'), commit('pay'));
     expect(said(before, 'leftOut')).toEqual([]);
+  });
+
+  it('are only possible when a script came after the change, whatever that did', () => {
+    const possibly = left('cart').replace('Changes', 'Possibly changes');
+    for (const hit of ['cart', undefined] as const) {
+      const after = session(edit('pay'), edit('cart'), commit('pay'), script(hit));
+      const before = session(edit('pay'), edit('cart'), script(hit), commit('pay'));
+      for (const of of [after, before]) expect(said(of, 'leftOut')).toEqual([possibly]);
+    }
   });
 });
 

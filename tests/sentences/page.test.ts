@@ -430,14 +430,14 @@ const EXAMPLES: ReadonlyArray<
   [
     session(edit('pay'), edit('cart'), commit('pay')),
     'leftOut',
-    'Changes to 2 files are in no recorded commit.',
+    'Changes to 2 files are in no recorded commit of this session: src/pay.ts and src/cart.ts.',
     ({ facts }) => [facts],
     'counts a file as left out of the commits that is in one',
   ],
   [
     session(edit('pay'), edit('cart'), edit('rate'), commit('pay')),
     'leftOut',
-    'Changes to 1 file are in no recorded commit.',
+    'Changes to 1 file are in no recorded commit of this session: src/cart.ts.',
     ({ facts }) => [facts],
     'does not say that the commit leaves out a change',
   ],

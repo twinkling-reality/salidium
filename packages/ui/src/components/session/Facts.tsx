@@ -93,7 +93,7 @@ export function Facts({ page }: { page: SessionPage }) {
   const git = [
     ...[say.branch(page), say.commits(page), say.behind(facts), say.leftOut(facts)],
     say.pushed(page),
-  ].filter(Boolean);
+  ].filter((one) => one !== undefined);
   return (
     <Recorded as="aside" className="sp-facts" by={placeOf.facts}>
       <h2 id={placeOf.facts}>{say.recorded(page)}</h2>
@@ -162,7 +162,7 @@ export function Facts({ page }: { page: SessionPage }) {
             {git.map((one, at) => (
               <Fragment key={one}>
                 {at > 0 && ' '}
-                {one}
+                <Soft text={one} />
               </Fragment>
             ))}
           </Row>

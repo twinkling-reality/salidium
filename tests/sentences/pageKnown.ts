@@ -236,6 +236,9 @@ export const KNOWN = {
     'calls a file changed that is gone: its change was put aside for good': session(
       ...[run('test'), make('fresh'), stash('new'), edit('cart'), stash(), pop],
     ),
+    'counts a file as left out of the commits that is in one': session(
+      ...[edit('rate'), ...stuck(), commit('cart')],
+    ),
   },
   /** No unit of that plan has it, and the record shows what is true. */
   open: {

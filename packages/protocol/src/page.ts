@@ -275,12 +275,12 @@ export interface Facts {
     commits: number;
     /**
      * `perhapsAfter`: so many more files are named by a command after it that may have changed them.
-     * `leftOut`: so many files changed before it, and no commit has their last change.
+     * `leftOut`: these changed before it, and no recorded commit has their last change.
      */
     last?: PageCommit & {
       changedAfter: number;
       perhapsAfter?: number;
-      leftOut?: { files: number; least?: true };
+      leftOut?: LeftOut;
     };
     pushed?: string;
     /** What was pushed then, when it was only another branch than that of the page. */
@@ -368,6 +368,15 @@ export interface ChangedFile {
 export interface NamedFiles {
   files: number;
   paths: string[];
+}
+
+/**
+ * `least`: others may be left out too. `perhaps`: a command came after the change of each of these, and
+ * nothing tells what it did.
+ */
+export interface LeftOut extends NamedFiles {
+  least?: true;
+  perhaps?: true;
 }
 
 export interface Files {

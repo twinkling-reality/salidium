@@ -1157,10 +1157,11 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     /** Beside `behind`, which counts what came after it. */
     leftOut({ git: { last } }: Facts) {
       if (!last?.leftOut) return undefined;
-      const { files, least } = last.leftOut;
+      const { files, least, perhaps } = last.leftOut;
       const which = `${last.changedAfter ? 'other ' : ''}${files > 1 ? 'files' : 'file'}`;
+      const changes = `${perhaps ? 'Possibly changes' : 'Changes'} to ${least ? 'at least ' : ''}`;
       return s(
-        `Changes to ${least ? 'at least ' : ''}${num(files)} ${which} are in no recorded commit.`,
+        `${changes}${num(files)} ${which} are in no recorded commit of this session: ${byName(last.leftOut)}.`,
       );
     },
     pushed(page: SessionPage) {

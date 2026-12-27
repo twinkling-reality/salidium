@@ -1102,17 +1102,20 @@ export function changedSince({ truth, page, say }: Seen, n: number, perhaps = 0)
     ),
   ];
 }
-/** The files of the list whose changes are not in the last commit, though they came before it. */
-export function leftOutOf({ truth, page }: Seen): string[] {
+/**
+ * The files of the list whose changes are not in the last commit, though they came before it.
+ * `isDoubted`: also one that a later step may have changed or put back.
+ */
+export function leftOutOf({ truth, page }: Seen, isDoubted = false): string[] {
   const last = truth.commits.at(-1);
   if (!last || last.at !== page.facts.git.last?.at) return [];
   const then = truth.line[last.place]?.after.files;
   return page.files.list.flatMap(({ path: below }) => {
     const path = wholePath(below);
     const saved = last.commit.files.get(path);
+    if (!truth.written.has(path) || then?.get(path) === saved) return [];
     const isLater = truth.wroteAfter(path, last.place + 1);
-    const isOwn = truth.written.has(path) && !isLater;
-    return isOwn && [then, truth.end.files].every((all) => all?.get(path) !== saved) ? [path] : [];
+    return isDoubted || (!isLater && truth.end.files.get(path) !== saved) ? [path] : [];
   });
 }
 

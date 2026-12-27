@@ -1,6 +1,7 @@
 import type {
   After,
   ChangedFile,
+  LeftOut,
   OtherChange,
   PageTurn,
   Run,
@@ -1370,6 +1371,36 @@ describe('what was done', () => {
     );
     expect(say.files({ ...one, ...more })).toBe('1 file, possibly more');
     expect(say.files({ ...none, perhaps: 1, ...more })).toBe('possibly 1 file or more');
+  });
+
+  it('names the files that no commit has, and those that came and went', () => {
+    const paths = ['src/a.ts', 'src/b.ts', 'src/c.ts'];
+    const { facts, files } = passed;
+    if (!facts.git.last) throw new Error('no commit was made');
+    const last = facts.git.last;
+    const leftOut = (left: LeftOut, after?: number) =>
+      say.leftOut({
+        ...facts,
+        git: {
+          ...facts.git,
+          last: { ...last, ...(after ? { changedAfter: after } : {}), leftOut: left },
+        },
+      });
+    const rest = 'in no recorded commit of this session: src/a.ts';
+    expect([
+      leftOut({ files: 1, paths: paths.slice(0, 1) }),
+      leftOut({ files: 1, paths: paths.slice(0, 1), perhaps: true }),
+      leftOut({ files: 2, paths: paths.slice(0, 2), least: true }, 1),
+      leftOut({ files: 12, paths }),
+    ]).toEqual([
+      `Changes to 1 file are ${rest}.`,
+      `Possibly changes to 1 file are ${rest}.`,
+      `Changes to at least 2 other files are ${rest} and src/b.ts.`,
+      `Changes to 12 files are ${rest}, src/b.ts, src/c.ts and 9 more.`,
+    ]);
+    expect(say.passed({ ...files, passed: { files: 4, paths } })).toBe(
+      '4 files were created and later deleted: src/a.ts, src/b.ts, src/c.ts and 1 more.',
+    );
   });
 
   it('knows a commit without its number', () => {
