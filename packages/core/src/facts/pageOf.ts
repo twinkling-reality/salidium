@@ -503,8 +503,9 @@ function factsOf(from: Read, clock: Clock, size: Size, status: State): Facts {
   const trials = runs.toReversed().flatMap((run): Apart[] => {
     const { trial } = run.is;
     if (!trial) return [];
+    const { alone, ...words } = trial;
     const file = pathIn(state, trial.file);
-    return [{ kind: 'trial', run: shortRun(state, run, around), ...trial, file }];
+    return [{ kind: 'trial', run: shortRun(state, run, around), ...words, file }];
   });
   const apart = most(trials, n);
   const { background, left } = backgroundOf(from, facts.started, clock);

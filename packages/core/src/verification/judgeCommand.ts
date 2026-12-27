@@ -122,9 +122,15 @@ export interface CheckedRun {
   /**
    * The file that was changed for this run only and put back after it. `was` and `now` are the words
    * of that change, where the record shows that it was made. `unsure`: the change looked for what it
-   * replaces, and nothing shows that it found it. Then the run saw the file as it is.
+   * replaces, and nothing shows that it found it. Then the run saw the file as it is. `alone`: its
+   * command left every file as it was before.
    */
-  trial?: { file: string; was?: string; now?: string; unsure?: true };
+  trial?: { file: string; was?: string; now?: string; unsure?: true; alone?: true };
+  /**
+   * Told only where a trial of the command is unsure: until then the command had made no file
+   * another one, but for what it changed for this run and put back.
+   */
+  still?: true;
 }
 
 export interface JudgedCommand {
@@ -1034,6 +1040,26 @@ function noteTrials(rows: readonly CheckedRun[], known: Known, listed: Listed): 
     const isUnsure = [one, ...others].some((other) => other?.unsure);
     const words = turned.get(one.file);
     row.trial = { file: one.file, ...(words ?? (isUnsure ? { unsure: true } : {})) };
+  }
+  if (!rows.some(({ trial }) => trial)) return;
+  const { checks } = known.plan;
+  /** Whether each file held after so many steps what it held before the command. */
+  const isAsFirst = (at: number, who: PlannedCheck | undefined, own?: string) => {
+    const held = new Map<string, string>();
+    for (const { path, sign, aside, of = -1 } of wrote.slice(0, at)) {
+      if (aside) continue;
+      // What the same check wrote when it ran before says nothing against it.
+      if (path === undefined && (!who || checks[of]?.check !== who.check)) return false;
+      if (path !== undefined) held.set(path, path === own ? (last.get(path)?.sign ?? '') : sign);
+    }
+    return [...held].every(([path, sign]) => signs.isSame(sign, first(path)));
+  };
+  const isUnsure = rows.some(({ trial }) => trial?.unsure);
+  for (const row of rows) {
+    const [who] = row.checks;
+    if (row.trial && isAsFirst(wrote.length, who)) row.trial.alone = true;
+    const run = checked.find(({ check }) => checks[check] === who);
+    if (isUnsure && run && !run.beside && isAsFirst(run.at, who, row.trial?.file)) row.still = true;
   }
 }
 

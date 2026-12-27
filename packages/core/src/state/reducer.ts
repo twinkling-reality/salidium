@@ -11,11 +11,7 @@ import { highestNumber, holdsHidden } from '../redaction/redactText.ts';
 import { commandWrites } from '../shell/commandWrites.ts';
 import { wholePath } from '../shell/nativePath.ts';
 import { readCommand } from '../verification/classifyCommand.ts';
-import {
-  deriveMcpVerification,
-  deriveVerifications,
-  lostText,
-} from '../verification/deriveVerification.ts';
+import { deriveMcpVerification, lostText } from '../verification/deriveVerification.ts';
 import {
   type Account,
   type Answer,
@@ -94,6 +90,7 @@ import {
   onCommandCompleted,
   recordToolFailure,
   recordVerification,
+  runsOf,
 } from './verificationReducer.ts';
 import {
   agentMovedOn,
@@ -1441,9 +1438,7 @@ function upgradeCompletedActivity(
           (id) => !previous.some((v) => v.id === id),
         );
     }
-    const verifications = isJudged
-      ? []
-      : deriveVerifications(full, e.seq, state.cwd || undefined, state.provider);
+    const verifications = isJudged ? [] : runsOf(state, full, e.seq);
     forgetTrials(state, a, verifications);
     for (const verification of verifications) {
       const before = previous.find((v) => v.id === verification.id);

@@ -124,7 +124,7 @@ const TEMPORARY_FOLDER = /^\/(?:tmp|var\/folders|var\/tmp)(?:\/|$)/;
 /** `a.js.bak`, `.env.off`, `a.js~`: whoever writes it keeps what stood there. */
 const A_COPY = /(?:[._-](?:bak|backup|orig|original|old|off|disabled|hidden|saved?|te?mp)\d*|~)$/i;
 /** What Git keeps of the files stands below this name, which no path has. */
-const KEPT_BY_GIT = 'git:';
+export const KEPT_BY_GIT = 'git:';
 
 /**
  * Programs that surely change no file, whatever stands in their words. `onlyLooks` is a good guess

@@ -1,6 +1,6 @@
 import type { Activity, Verification, VerificationOutcome } from '../state/runState.ts';
 import { isDirect, mayCheck, type PlannedCheck } from './checkTable.ts';
-import { type Caveat, judgeCommand } from './judgeCommand.ts';
+import { type Caveat, type CheckedRun, judgeCommand } from './judgeCommand.ts';
 import { RUNNER_METHOD } from './parseRunnerOutput.ts';
 import type { CommandPlan, Step } from './planCommand.ts';
 import { stepsIn } from './recordedLines.ts';
@@ -31,6 +31,9 @@ const MAX_CHECKS = 50;
 /** So much is kept of what a run printed that did not pass. */
 const PRINTED = 800;
 
+/** A run as the judge of its command tells it. What stood before the command says state/unsureTrials.ts. */
+export type DerivedRun = Verification & Pick<CheckedRun, 'trial' | 'still'>;
+
 /** Whether only the first words of a long command are left, as in a state of an older version. */
 export const lostText = ({ reading, whole }: Activity): boolean =>
   reading !== undefined && whole === undefined;
@@ -38,19 +41,21 @@ export const lostText = ({ reading, whole }: Activity): boolean =>
 /**
  * Turns a finished command into one Verification for each check it ran (tests, typecheck, lint,
  * build). How each of them went says judgeCommand.ts. `from` is the folder of the session, and
- * `provider` the program of the agent, because Claude Code tells some ends like others.
+ * `provider` the program of the agent, because Claude Code tells some ends like others. `earlier`:
+ * what the session did before it.
  */
 export function deriveVerifications(
   activity: Activity,
   seq: number,
   from: string | undefined,
   provider: string,
-): Verification[] {
+  earlier?: () => Iterable<Activity>,
+): DerivedRun[] {
   if (activity.kind !== 'command' || activity.input.kind !== 'command') return [];
   const { input, whole = input.command } = activity;
   const isLost = lostText(activity);
   if (!isLost && !mayCheck(whole)) return [];
-  const judged = judgeCommand(activity, from, provider);
+  const judged = judgeCommand(activity, from, provider, earlier);
   const { runs, exit, plan } = judged;
   const result = activity.result?.kind === 'command' ? activity.result : undefined;
   const output = result?.outputExcerpt ?? activity.errorExcerpt ?? '';
@@ -77,8 +82,8 @@ export function deriveVerifications(
     return [{ ...row(0, first), ...open, caveats: ['too-many-checks'] }];
   const isRead = exit.observation === 'explicit';
   const steps = runs.length > 0 ? [...stepsIn(plan.body)] : [];
-  return runs.flatMap((run, index): Verification[] => {
-    const { end, sum, step, broke, behind, trial } = run;
+  return runs.flatMap((run, index): DerivedRun[] => {
+    const { end, sum, step, broke, behind, trial, still } = run;
     const [check, ...others] = run.checks;
     if (!check) return [];
     const names = namesOf(check);
@@ -129,6 +134,7 @@ export function deriveVerifications(
         ...(end === 'pass' ? {} : printedIn(judged.output, isCut, hasOthers(check, plan, steps))),
         ...(behind ? { behind } : {}),
         ...(trial ? { trial } : {}),
+        ...(still ? { still } : {}),
       },
     ];
   });

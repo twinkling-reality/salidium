@@ -17,6 +17,7 @@ import { recordGitWork } from './gitWork.ts';
 import type { Activity, Issue, RunState, Turn, Verification } from './runState.ts';
 import { judgeTurnsAgain } from './settledTurns.ts';
 import { turnById } from './turns.ts';
+import { settleTrials } from './unsureTrials.ts';
 
 const READ_ONLY_COMMAND =
   /^\s*(ls|cat|head|tail|grep|rg|find|fd|pwd|which|echo|wc|tree|stat|file|du|df|env|printenv|git\s+(status|log|diff|show|blame|branch|remote|rev-parse|ls-files)|sed\s+-n|awk|jq|less|more|type|node\s+-e|python3?\s+-c|open|curl\s+-s)\b/;
@@ -35,7 +36,7 @@ export function onCommandCompleted(
   const verdict = commandVerdict(result.exit, e.isError);
   recordGitWork(state, a, e, log, result.outputExcerpt, verdict, result.gitOperation);
 
-  const verifications = deriveVerifications(a, e.seq, state.cwd || undefined, state.provider);
+  const verifications = runsOf(state, a, e.seq);
   for (const verification of verifications)
     recordVerification(state, a, verification, e, log, turn);
   forgetTrials(state, a, verifications);
@@ -61,6 +62,13 @@ export function onCommandCompleted(
       'observed',
     );
   }
+}
+
+/** The runs of a finished command, held against what the session did before it. */
+export function runsOf(state: RunState, a: Activity, seq: number): Verification[] {
+  const { activities, cwd, provider } = state;
+  const earlier = () => Object.values(activities).filter((one) => one.seqCalled < a.seqCalled);
+  return settleTrials(state, a, deriveVerifications(a, seq, cwd || undefined, provider, earlier));
 }
 
 /**
@@ -419,7 +427,7 @@ export function recordToolFailure(
     const refused = e.cause === 'rejected' || e.cause === 'denied';
     recordGitWork(state, a, e, log, e.errorExcerpt, refused ? 'refused' : failedEventVerdict(e));
     const turn = turnById(state, a.turnId);
-    const verifications = deriveVerifications(a, e.seq, state.cwd || undefined, state.provider);
+    const verifications = runsOf(state, a, e.seq);
     for (const verification of verifications)
       recordVerification(state, a, verification, e, log, turn);
     forgetTrials(state, a, verifications);

@@ -367,8 +367,11 @@ export interface Verification {
   printed?: { text: string; mixed?: true; cut?: true };
   /** Programs behind it in its command that may have written files, and that no table knows. */
   behind?: string[];
-  /** The file that was changed for this run only and put back after it, with the line. */
-  trial?: { file: string; was?: string; now?: string };
+  /**
+   * The file that was changed for this run only and put back after it, with the line. `alone`: its
+   * command left every file as it was before.
+   */
+  trial?: { file: string; was?: string; now?: string; alone?: true };
   /** Files changed after this verification ran (so it no longer covers current state). */
   stale: boolean;
 }

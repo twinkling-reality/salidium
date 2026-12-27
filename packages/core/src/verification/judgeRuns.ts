@@ -172,7 +172,7 @@ function sameFolder(a: string | null | undefined, b: string | null | undefined):
 }
 
 /** Whether `later` looked at everything `earlier` did: the same check, or a full one that holds it. */
-function repeats(later: JudgedRun, earlier: JudgedRun): boolean {
+export function repeats(later: JudgedRun, earlier: JudgedRun): boolean {
   const check = earlier.check ?? earlier.command;
   const samePlace = sameFolder(later.folder, earlier.folder);
   if (check !== undefined && check === (later.check ?? later.command) && samePlace) return true;
