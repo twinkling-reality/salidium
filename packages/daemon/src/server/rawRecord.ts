@@ -4,6 +4,7 @@ import { basename } from 'node:path';
 import type { StoreRawRecord } from '@salidium/adapter-kit';
 import {
   askedWords,
+  commandsNamedIn,
   createRedactor,
   inFolder,
   inFolderOf,
@@ -16,6 +17,7 @@ import {
   patchesSensitiveFile,
   recordsSensitiveCommand,
   redactEvent,
+  SUPPRESSED,
   searchesSensitiveTree,
   unnumbered,
   valuesIn,
@@ -105,7 +107,7 @@ export class RawRecords {
       if (inFolderOf(input, cwd, namesSensitive)) return without(WITHHELD);
       return {
         event,
-        raw: this.cleaned(asked, read.raw),
+        raw: this.cleaned(asked, read.raw, read.commands),
         path: ref.path,
         recordId: ref.recordId,
       };
@@ -119,7 +121,8 @@ export class RawRecords {
       const { record, words, ...place } = found;
       const source = { ...event.source, ref: place };
       if (this.isWithheld({ ...event, source }, record)) return without(WITHHELD);
-      return { event, raw: this.cleaned(asked, record, words), ...place };
+      const raw = this.cleaned(asked, record, this.commandsIn(event, record), words);
+      return { event, raw, ...place };
     }
     // An archived Codex session moves with its name. The hash below says whether it is the record.
     const { path: readFrom } = ref;
@@ -156,7 +159,7 @@ export class RawRecords {
     if (this.isWithheld(event, line, before?.line)) return without(WITHHELD);
     return {
       event,
-      raw: this.cleaned(asked, line, textOf(told)),
+      raw: this.cleaned(asked, line, this.commandsIn(event, line), textOf(told)),
       path: ref.path,
       line: ref.line,
       ...(sidecar
@@ -193,15 +196,40 @@ export class RawRecords {
    * Without its secrets, also those that the session hid elsewhere. A look teaches it none. After a
    * start nobody remembers them, but where the entry has a placeholder, `words` show the value.
    */
-  private cleaned(asked: StoredEvent, record: string, words = ''): unknown {
+  private cleaned(
+    asked: StoredEvent,
+    record: string,
+    commands: readonly string[],
+    words = '',
+  ): unknown {
     const known = this.deps.registry.knownValues(asked.sessionId)?.copy() ?? new KnownValues();
     for (const [value] of hiddenIn(asked, words)) known.learn(value);
-    const { text } = createRedactor(0, known).redact(record);
+    const redactor = createRedactor(0, known);
+    // Only a command itself tells which of its words is a password.
+    let left = record;
+    for (const command of commands) {
+      const { text: kept } = redactor.redactCommand(command);
+      if (kept === command) continue;
+      // Codex writes its arguments as a text in the record, so there it is quoted twice.
+      const quoted = [inText, (text: string) => inText(inText(text))];
+      // Written in another way, so nobody can say where it stands.
+      if (!quoted.some((quote) => record.includes(quote(command)))) return SUPPRESSED;
+      for (const quote of quoted) left = left.replaceAll(quote(command), () => quote(kept));
+    }
+    const { text } = redactor.redact(left);
     try {
       return JSON.parse(text);
     } catch {
       return text;
     }
+  }
+
+  private commandsIn(event: StoredEvent, line: string): string[] {
+    const events = this.deps.eventsInRecord?.(event, line) ?? [];
+    const run = events.flatMap((read) =>
+      read.kind === 'tool.called' && read.input.kind === 'command' ? [read.input.command] : [],
+    );
+    return [...run, ...commandsNamedIn(line)];
   }
 
   /**
@@ -246,6 +274,9 @@ export class RawRecords {
     });
   }
 }
+
+/** A text as it stands in a record. */
+const inText = (text: string) => JSON.stringify(text).slice(1, -1);
 
 /** No path is longer, and what is counts as a sensitive one. */
 const isSensitiveName = (text: string) => text.length <= 4096 && isSensitivePath(text);

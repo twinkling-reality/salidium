@@ -374,6 +374,83 @@ it.each([
   },
 );
 
+const GIVES = 'docker login -u me -p "lamp7" && npm test';
+const inClaude = (more: object) =>
+  JSON.stringify({ uuid: 'a1', sessionId: 's', timestamp: AT, cwd: '/made-up', ...more });
+const inCodex = (payload: object) =>
+  JSON.stringify({ type: 'response_item', timestamp: AT, payload: { call_id: 't1', ...payload } });
+const byCodex = (args: string) =>
+  inCodex({ type: 'function_call', name: 'exec_command', arguments: args });
+it.each([
+  [
+    'claude-code',
+    'a command',
+    inClaude({
+      type: 'assistant',
+      message: {
+        content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: GIVES } }],
+      },
+    }),
+  ],
+  [
+    'claude-code',
+    'the notice that it ended',
+    inClaude({
+      type: 'user',
+      message: {
+        role: 'user',
+        content: `<task-notification>\n<task-id>b1</task-id>\n<summary>Background command "${GIVES.replaceAll('&', '&amp;')}" completed (exit code 0)</summary>\n</task-notification>`,
+      },
+    }),
+  ],
+  [
+    'claude-code',
+    'a typed one',
+    inClaude({
+      type: 'user',
+      message: {
+        role: 'user',
+        content: `<bash-input>${GIVES.replaceAll('&', '&amp;')}</bash-input>`,
+      },
+    }),
+  ],
+  ['codex', 'a command', byCodex(JSON.stringify({ cmd: GIVES }))],
+  // Its signs are written in another way than Codex itself does.
+  ['codex', 'no command', byCodex(JSON.stringify({ cmd: GIVES }).replaceAll('&', '\\u0026'))],
+] as const)(
+  'shows the record of a command without the password that it gives, also a short one: %s, %s',
+  async (provider, what, line) => {
+    const store = new SqliteStore(join(dir, 'salidium.db'));
+    const registry = new SessionRegistry(store);
+    const records = new RawRecords({ registry, eventsInRecord: eventsIn });
+    const sessionId = `${provider}:s`;
+    const first = provider === 'codex' ? codex('Log in') : claude('Log in', 'p1');
+    const path = file('s.jsonl', [first, line]);
+    const parser = adapters[provider].createRecordParser({
+      sessionId,
+      providerSessionId: 's',
+      path,
+      observedAt: AT,
+    });
+    registry.ingest(sessionId, [...parser.parseRecord(first, 0), ...parser.parseRecord(line, 1)]);
+    registry.flush(sessionId);
+    const told = registry.eventsAfter(sessionId, -1).filter(({ source }) => source.ref?.line === 1);
+    expect(told).not.toEqual([]);
+    expect(JSON.stringify(told)).not.toContain('lamp7');
+    for (const { id } of told) {
+      const raw = JSON.stringify((await records.read(sessionId, id))?.raw);
+      expect(raw).not.toContain('lamp7');
+      expect(raw).toMatch(
+        what === 'no command'
+          ? /^"\[contents suppressed/
+          : /docker login -u me -p .{1,6}\[SECRET#1\].{1,6} (?:&amp;&amp;|&&) npm test/,
+      );
+    }
+    registry.close();
+    store.close();
+  },
+);
+
 it('hides in a record what its session hid, and teaches the session nothing', async () => {
   const store = new SqliteStore(join(dir, 'salidium.db'));
   const registry = new SessionRegistry(store);

@@ -120,6 +120,7 @@ export {
 } from './redaction/sensitiveWrites.ts';
 export { type StepKind, textId, toldApart } from './redaction/stepIds.ts';
 export {
+  commandsNamedIn,
   recordsSensitiveCommand,
   typedCommand,
   withoutProgramValues,

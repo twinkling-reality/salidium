@@ -138,6 +138,16 @@ const promptOf = ({ message, attachment, content }: Line): string =>
 const typedInCodex = ({ payload }: Line): string | undefined =>
   /^\s*<user_shell_command>\s*<command>([\s\S]*?)<\/command>/.exec(textOf(payload?.content))?.[1];
 
+/** The commands that the text of an original line names, each as it is written there. */
+export function commandsNamedIn(line: string): string[] {
+  const record = lineOf(line);
+  const text = promptOf(record);
+  const named = [TYPED, IN_BACKGROUND].flatMap((form) =>
+    [...text.matchAll(form)].map(([, , command = '']) => command),
+  );
+  return [...named, typedInCodex(record) ?? ''].filter(Boolean);
+}
+
 /** The files that a command changed, as Claude Code notes them with their lines. */
 function changedBy({ toolUseResult }: Line): string[] {
   const { bashEditDiff } = Object(toolUseResult) as { bashEditDiff?: unknown };

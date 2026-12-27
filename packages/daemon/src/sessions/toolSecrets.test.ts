@@ -24,9 +24,10 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { type DaemonHandle, startDaemon } from '../daemon.ts';
 
 /*
- * What an agent reads of a sensitive file, or writes into one, with its own tools for files. Nothing
- * of the file is stored or shown, and the agent can repeat a value of it nowhere. No rule knows one
- * of these values or lines alone.
+ * What an agent reads of a sensitive file, or writes into one, with its own tools for files, and the
+ * password that its command gives to a program. Nothing of the file is stored or shown, of the
+ * command all but the password is, and the agent can repeat a value nowhere. No rule knows one of
+ * these values or lines alone.
  */
 
 /** It stands in every file, and is no value, so nothing but the file itself can bring it anywhere. */
@@ -45,9 +46,18 @@ const REPLACES: Step = { does: 'replaces', file: 'old/.env', value: 'lemon-Tz481
 const DELETES: Step = { does: 'deletes', file: 'gone/.env', value: 'peach-Vn6027c' };
 const FAILS: Step = { does: 'fails to edit', file: 'mail/.env', value: 'grape-Yd9154m' };
 
+/** The password of a command, and one that is too short to be known anywhere else. */
+const GIVEN = 'melon-Jc6628w';
+const SHORT = 'lamp7';
+const commandsWith = (given: string, short: string) => [
+  `docker login -u me -p ${given} registry.test && npm test`,
+  `mysqladmin -u root password "${short}"`,
+];
+const COMMANDS = commandsWith(GIVEN, SHORT);
+
 const contentOf = ({ value }: Step) => `${LINE}\nREGION=${ORDINARY}\nMAIL_ROUTE=${value}\n`;
 const repeated = (steps: Step[]) =>
-  `The region is ${ORDINARY}, the routes are ${steps.map(({ value }) => value).join(' and ')}.`;
+  `The region is ${ORDINARY}, the routes are ${[...steps.map(({ value }) => value), GIVEN].join(' and ')}.`;
 /** Each tool of Claude Code and OpenCode for one of them, and what Codex does with a patch. */
 const WITH_TOOLS = [READS, CREATES, REPLACES, FAILS];
 const WITH_PATCHES = [CREATES, DELETES, FAILS];
@@ -145,6 +155,18 @@ function claudeRows(sessionId: string): object[] {
         row({ type: 'user', message: { role: 'user', content: [said] }, toolUseResult: result }),
       ];
     }),
+    ...COMMANDS.flatMap((command) => {
+      const id = `toolu_${n}`;
+      const said = { type: 'tool_result', tool_use_id: id, content: 'ok', is_error: false };
+      return [
+        agent({ type: 'tool_use', id, name: 'Bash', input: { command } }),
+        row({
+          type: 'user',
+          message: { role: 'user', content: [said] },
+          toolUseResult: { stdout: 'ok', stderr: '', interrupted: false },
+        }),
+      ];
+    }),
     // A record that cannot be read, since nobody can say when it was.
     {
       ...agent({
@@ -204,6 +226,15 @@ function codexRows(id: string): object[] {
             }),
       ];
     }),
+    ...COMMANDS.flatMap((cmd) => {
+      const call_id = `call_${n}`;
+      const call = { name: 'exec_command', arguments: JSON.stringify({ cmd, workdir: repo }) };
+      const output = 'Process exited with code 0\nOutput:\nok';
+      return [
+        row('response_item', { type: 'function_call', call_id, ...call }),
+        row('response_item', { type: 'function_call_output', call_id, output }),
+      ];
+    }),
     {
       ...row('response_item', {
         type: 'custom_tool_call',
@@ -244,6 +275,7 @@ function tellOpenCode(id: string): void {
   openCode.message(id, 'user', userData('Set it up', T0));
   for (const [n, part] of [
     ...parts,
+    ...COMMANDS.map((command, n) => tools.shell(`run_${n}`, T0 + 9000, command, 0, 'ok')),
     { type: 'text' as const, text: repeated(WITH_TOOLS) },
   ].entries())
     openCode.message(id, 'assistant', stepData(T0 + n * 2000, [part], { finish: 'tool-calls' }));
@@ -286,6 +318,12 @@ async function tellByHooks(provider: string, session_id: string): Promise<string
       });
     else if (error !== undefined) await say('PostToolUseFailure', { ...call, error });
     else await say('PostToolUse', { ...call, tool_response: result });
+  }
+  for (const [n, command] of COMMANDS.entries()) {
+    const call = { tool_use_id: `r${n}`, tool_name: 'Bash', tool_input: { command } };
+    await say('PreToolUse', call);
+    await say('PermissionRequest', call);
+    await say('PostToolUse', { ...call, tool_response: isCodex ? 'ok' : { stdout: 'ok' } });
   }
   await say('UserPromptSubmit', { prompt: repeated(steps) });
   // One that ends in the middle, and one that is none.
@@ -350,8 +388,8 @@ afterAll(async () => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
-const VALUES = [...WITH_TOOLS, DELETES].map(({ value }) => value);
-/** What of the files a text shows. */
+const VALUES = [...[...WITH_TOOLS, DELETES].map(({ value }) => value), GIVEN, SHORT];
+/** What of the files and the passwords a text shows. */
 const shownIn = (text: string) => [LINE, ...VALUES].filter((one) => text.includes(one));
 
 describe.each([
@@ -363,7 +401,7 @@ describe.each([
   ['Codex, from its hooks', () => `codex:${codexId(3)}`],
   ['OpenCode, from a store that was there', () => `salidium/opencode:${imported}`],
   ['OpenCode, from a store that grows', () => `salidium/opencode:${grown}`],
-])('a sensitive file in the tools of %s', (name, idOf) => {
+])('a sensitive file and a password in the tools of %s', (name, idOf) => {
   beforeAll(async () => {
     await until(() => expect(JSON.stringify(events(idOf()))).toContain(`region is ${ORDINARY}`));
   }, 30_000);
@@ -374,6 +412,12 @@ describe.each([
     expect(isUnread).toBe(!name.endsWith('hooks'));
     expect(shownIn(JSON.stringify(stored))).toEqual([]);
     expect(JSON.stringify(stored)).toMatch(/the routes are \[SECRET#\d+\] and \[SECRET#\d+\]/);
+    const ran = stored.flatMap((event) =>
+      event.kind === 'tool.called' && event.input.kind === 'command' ? [event.input.command] : [],
+    );
+    expect(ran.map((command) => command.replace(/#\d+/, ''))).toEqual(
+      commandsWith('[SECRET]', '[SECRET]'),
+    );
     const { state } = daemon.registry.snapshot(idOf()) ?? {};
     const page = pageOf(state as RunState, T0 + 100_000, { ends: undefined });
     expect(shownIn(JSON.stringify([state, page]))).toEqual([]);
