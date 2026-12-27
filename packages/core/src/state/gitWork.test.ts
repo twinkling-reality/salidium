@@ -124,7 +124,37 @@ describe('a push', () => {
     [
       'of another branch, without a word of Git',
       [commit('aaaaaa1'), run('git push -q origin docs')],
-      'Commit aaaaaa1. Pushed branch docs.',
+      'Commit aaaaaa1. Pushed.',
+    ],
+    [
+      'of a branch starting with v and a digit, without a word of Git (S4)',
+      [commit('aaaaaa1'), run('git push -q origin v2-branch')],
+      'Commit aaaaaa1. Pushed.',
+    ],
+    [
+      'of a branch starting with digits, without a word of Git (S4)',
+      [commit('aaaaaa1'), run('git push -q origin 2026-release')],
+      'Commit aaaaaa1. Pushed.',
+    ],
+    [
+      'of a ref named like a branch, without a word of Git (S4)',
+      [commit('aaaaaa1'), run('git push -q origin release-foo')],
+      'Commit aaaaaa1. Pushed.',
+    ],
+    [
+      'of a commit pushed before another commit at the same timestamp (H19)',
+      [
+        (b) => {
+          const ts = '2026-08-16T09:01:00.000Z';
+          const stamp = (events: readonly StoredEvent[]) => events.map((e) => ({ ...e, ts }));
+          return [
+            ...stamp(b.command('t1', 'git commit -m c1', made('aaaaaa1', 'c1'), { exitCode: 0 })),
+            ...stamp(b.command('t2', 'git push origin main', sent(), { exitCode: 0 })),
+            ...stamp(b.command('t3', 'git commit -m c2', made('aaaaaa2', 'c2'), { exitCode: 0 })),
+          ];
+        },
+      ],
+      '2 commits, the last aaaaaa2. Pushed, before the last commit.',
     ],
     [
       'to another name',
@@ -152,7 +182,6 @@ describe('a push', () => {
     ['tags', 'git push --tags', `${TO} * [new tag]         v1 -> v1\n`],
     ['tags without a word', 'git push -q --tags', ''],
     ['a tag', 'git push origin v1.0', `${TO} * [new tag]         v1.0 -> v1.0\n`],
-    ['a tag without a word', 'git push -q origin v1.0', ''],
     ['a tag by its whole name', 'git push -q origin refs/tags/spring', ''],
     ['a tag behind the word', 'git push -q origin tag spring', ''],
     ['tags that were left', 'git push --follow-tags', `${TO} * [new tag]         v1 -> v1\n`],
@@ -172,17 +201,33 @@ describe('a quiet commit before a push that was refused', () => {
     'commit 09cb65f86c862f94d804cf7ceb38b2eaf13cf893 (HEAD -> main)\n' +
     'Author: A <a@example.invalid>\nDate:   Sat Dec 26 22:31:52 2026 -0500\n\n    Say more\n';
   const CLEAN = 'On branch main\nYour branch is ahead\n\nnothing to commit, working tree clean\n';
+  const look =
+    (head: string, dirty: string[] = []): Step =>
+    (b) => {
+      calls += 1;
+      return [
+        b.raw({
+          ...{ id: `look${calls}`, kind: 'git.snapshot', repoRoot: ROOT, branch: 'main', head },
+          ...{ trigger: 'turn.ended', dirtyTruncated: false },
+          dirty: dirty.map((path) => ({ path, status: 'M' })),
+        } as unknown as Parameters<EventBuilder['raw']>[0]),
+      ];
+    };
+  const [was, is] = ['b', 'a'].map((sign) => sign.repeat(40)) as [string, string];
 
   it.each<[string, Step[], string]>([
     [
       'the log',
-      [run('git log --oneline -2', 'aaaaaa1 Say more\nbbbbbb2 Begin\n')],
+      [look(was), edit(), quiet, run('git log --oneline -2', 'aaaaaa1 Say more\nbbbbbb2 Begin\n')],
       'Commit aaaaaa1.',
     ],
-    ['the long log', [run('git log -1', LONG)], 'Commit 09cb65f.'],
+    ['the long log', [look(was), edit(), quiet, run('git log -1', LONG)], 'Commit 09cb65f.'],
     [
       'the log behind other steps',
       [
+        look(was),
+        edit(),
+        quiet,
         run(
           'cd /work/rota && npm ls; git log --oneline -1',
           'rota@1.0.0\naaaaaa1 (HEAD -> main) Say more\n',
@@ -190,22 +235,97 @@ describe('a quiet commit before a push that was refused', () => {
       ],
       'Commit aaaaaa1.',
     ],
-    ['a clean status', [run('git status', CLEAN)], 'A commit.'],
-    ['a clean list', [run('git status -sb', '## main...origin/main [ahead 1]\n')], 'A commit.'],
+    ['a clean status', [edit(), quiet, run('git status', CLEAN)], 'A commit.'],
+    [
+      'a clean list',
+      [edit(), quiet, run('git status -sb', '## main...origin/main [ahead 1]\n')],
+      'A commit.',
+    ],
   ])('is known by %s', (_, steps, line) => {
-    const one = session(edit(), quiet, ...steps);
+    const one = session(...steps);
     expect(lineOf(one)).toBe(line);
     expect(one.state.git.unsure).toEqual([]);
   });
 
-  it('is known by the log of its own command', () => {
+  it('is known by the log of its own command when HEAD before it is known', () => {
     const own = run('git commit -qam "Say more"; git log --oneline -1', 'aaaaaa1 Say more\n');
-    expect(lineOf(session(edit(), own))).toBe('Commit aaaaaa1.');
+    expect(lineOf(session(look(was), edit(), own))).toBe('Commit aaaaaa1.');
     const before = run(
       'git log --oneline -1; git commit -qam "Say more"; ls',
       'aaaaaa1 Say more\n',
     );
-    expect(lineOf(session(edit(), before))).toBe(OPEN);
+    expect(lineOf(session(look(was), edit(), before))).toBe(OPEN);
+  });
+
+  it('stays open when git log matches a pre-existing HEAD with no prior known HEAD (H8/S3)', () => {
+    const log = run('git log --oneline -2', 'aaaaaa1 Say more\nbbbbbb2 Begin\n');
+    expect(lineOf(session(edit(), quiet, log))).toBe(OPEN);
+  });
+
+  it('stays open when git log matches the exact prior snapshot HEAD (M09b)', () => {
+    const sha = 'b'.repeat(40);
+    const log = run('git log --oneline -1', `${sha.slice(0, 7)} Say more\n`);
+    expect(lineOf(session(look(sha), edit(), quiet, log))).toBe(OPEN);
+  });
+
+  it('stays open when clean status follows only ignored or deleted files (H9/S2)', () => {
+    const sb = run('git status -sb', '## main...origin/main\n');
+    expect(lineOf(session(edit('dist/out.js'), quiet, sb))).toBe(OPEN);
+    expect(lineOf(session(edit('build/out.js'), quiet, sb))).toBe(OPEN);
+    expect(lineOf(session(edit('ignored.log'), quiet, sb))).toBe(OPEN);
+    expect(lineOf(session(edit('src/local.config'), quiet, sb))).toBe(OPEN);
+    expect(lineOf(session(edit('new.txt'), quiet, run('rm new.txt && git status', CLEAN)))).toBe(
+      OPEN,
+    );
+  });
+
+  it('stays open when two unsure commits precede a clean status (M11)', () => {
+    const two = session(edit(), quiet, edit(), quiet, run('git status', CLEAN));
+    expect(two.state.git.commits).toHaveLength(0);
+    expect(two.state.git.unsure).toHaveLength(2);
+  });
+
+  it('proves a quiet commit chained before a rejected push (M14b)', () => {
+    const chained = run('git commit -qam "Say more" && git push', REJECTED, 1);
+    expect(lineOf(session(edit(), chained))).toBe('A commit.');
+  });
+
+  it('proves a quiet commit when a better transcript record upgrades git status or git log (H16/S9)', () => {
+    const runUpgrade = (cmd: string, hookOut: string, trOut: string) => {
+      const state = createInitialState({
+        sessionId: 'claude-code:u',
+        provider: 'claude-code',
+        providerSessionId: 'u',
+        cwd: ROOT,
+      });
+      const b = new EventBuilder('claude-code:u', '2026-08-16T09:00:00.000Z');
+      const startEvents = [
+        { ...b.sessionStarted(ROOT), gitBranch: 'main' } as StoredEvent,
+        b.turnStarted('Round up'),
+        ...look(was)(b),
+        ...edit()(b),
+        ...quiet(b),
+      ];
+      const [lkCall, lkHook] = b.command('lk', cmd, hookOut, { exitCode: 0 });
+      const [, lkTr] = b.command('lk', cmd, trOut, { exitCode: 0 });
+      if (!lkCall || !lkHook || !lkTr) throw new Error('Expected look events');
+      for (const event of [
+        ...startEvents,
+        { ...lkCall, source: { ...lkCall.source, channel: 'hook' as const } },
+        { ...lkHook, source: { ...lkHook.source, channel: 'hook' as const } },
+      ])
+        applyEvent(state, event);
+      expect(state.git.commits).toHaveLength(0);
+      applyEvent(state, {
+        ...lkTr,
+        id: 'claude-code:u#tr',
+        seq: 999,
+        source: { ...lkTr.source, channel: 'transcript' },
+      });
+      return state.git.commits.length;
+    };
+    expect(runUpgrade('git status -sb', '', '## main...origin/main\n')).toBe(1);
+    expect(runUpgrade('git log --oneline -2', '', 'aaaaaa1 Say more\nbbbbbb2 Begin\n')).toBe(1);
   });
 
   it.each<[string, Step[]]>([
@@ -243,20 +363,6 @@ describe('a quiet commit before a push that was refused', () => {
     const state = session(quiet, run('git status', CLEAN));
     expect(lineOf(state)).toBe(OPEN);
   });
-
-  const look =
-    (head: string, dirty: string[] = []): Step =>
-    (b) => {
-      calls += 1;
-      return [
-        b.raw({
-          ...{ id: `look${calls}`, kind: 'git.snapshot', repoRoot: ROOT, branch: 'main', head },
-          ...{ trigger: 'turn.ended', dirtyTruncated: false },
-          dirty: dirty.map((path) => ({ path, status: 'M' })),
-        } as unknown as Parameters<EventBuilder['raw']>[0]),
-      ];
-    };
-  const [was, is] = ['b', 'a'].map((sign) => sign.repeat(40)) as [string, string];
 
   it('is known when HEAD went on and none of its files is left', () => {
     expect(lineOf(session(look(was), edit(), quiet, look(is)))).toBe('Commit aaaaaaa.');

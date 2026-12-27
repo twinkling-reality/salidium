@@ -39,10 +39,18 @@ it('tells of each commit and each push of a command', () => {
       { ...shared, ...quiet, subject: 'y', folder: '/me/depot' },
     ],
     push: [
-      { ...shared, folder: '/me/shop', behind: 1 },
+      { ...shared, folder: '/me/shop' },
       { ...quiet, folder: '/me/depot' },
     ],
   });
+  const withAmend = 'git commit -m c1 && git push && git commit -m c2 && git commit --amend -m c2a';
+  expect(detectGitWork(withAmend, '/me/shop').push).toEqual([
+    { end: 'shared', folder: '/me/shop', behind: 1 },
+  ]);
+  const pushThenAmend = 'git commit -m c1 && git push && git commit --amend -m c1a';
+  expect(detectGitWork(pushThenAmend, '/me/shop').push).toEqual([
+    { end: 'shared', folder: '/me/shop', behind: 1 },
+  ]);
   expect(detectGitWork('git commit -m x; git commit --amend --quiet --no-edit').commit).toEqual([
     { subject: 'x', end: 'hidden' },
     { amend: true, quiet: true },

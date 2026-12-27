@@ -198,7 +198,9 @@ export function recordGitWork(
   /** The branch that a push names in its words, where Git printed none. */
   const branchOf = ({ to = [] }: GitStep) => {
     const own = state.worktree?.branch ?? state.gitBranch;
-    return own && to.includes(own) ? own : to.find((name) => !isTag(name));
+    if (own && to.some((name) => name === own || name === `refs/heads/${own}`)) return own;
+    const head = to.find((name) => name.startsWith('refs/heads/'));
+    return head?.slice('refs/heads/'.length);
   };
   /** Keeps those of which nobody knows whether they were made, in the place of what stood there. */
   const keepUnsure = (what: 'commit' | 'push', all: readonly Judged[]) => {
@@ -280,8 +282,8 @@ export function recordGitWork(
   }
 }
 
-/** So a tag looks in the words of a push. What Git prints of it says so. */
-const isTag = (name: string) => /^refs\/tags\/|^v?\d[\w.-]*$/.test(name);
+/** Only an explicit `refs/tags/` prefix proves a ref is a tag without push output. */
+const isTag = (name: string) => /^refs\/tags\//.test(name);
 
 const sum = (all: readonly number[]) => all.reduce((one, other) => one + other, 0);
 

@@ -1,4 +1,5 @@
 import type { StoredEventOf } from '@salidium/protocol';
+import { stepsOf } from '../shell/commandWrites.ts';
 import { type GitLook, looksAtGit } from '../verification/classifyCommand.ts';
 import { resolveFolder } from '../verification/folders.ts';
 import { treeOf } from './aside.ts';
@@ -30,8 +31,16 @@ export function findQuiet(state: RunState, a: Activity, output: string, log: Cha
   if (a.input.kind !== 'command') return;
   const { git } = state;
   const command = a.whole ?? a.input.command;
-  if (!command.includes('git')) return;
   const at = a.endedAt ?? a.startedAt;
+  // A standalone `rm` or `unlink` can clear created/edited files before a clean `git status`.
+  if (
+    ((git.unsure?.length ?? 0) > 0 || !command.includes('git')) &&
+    /\b(?:rm|unlink)\b/.test(command) &&
+    stepsOf(command, a.input.cwd)?.steps?.some(({ program }) => /^(?:rm|unlink)$/.test(program)) &&
+    at > (git.movedAt ?? '')
+  )
+    git.movedAt = at;
+  if (!command.includes('git')) return;
   if (MOVES.test(command) && at > (git.movedAt ?? '')) git.movedAt = at;
 
   const from = a.input.cwd ? resolveFolder(state.cwd, a.input.cwd) : state.cwd;
@@ -130,11 +139,13 @@ function shaInLog(
   const n = subject === undefined ? -1 : listed.findIndex(isIt);
   const sha = listed[n]?.sha;
   if (!sha || listed.findLastIndex(isIt) !== n || open.filter(isIt).length > 1) return undefined;
+  const made = git.made ?? git.commits;
+  // Without a prior known HEAD, a subject match in git log can be the pre-existing commit.
+  if (!was && made.length === 0) return undefined;
   // One that was amended often keeps its words.
   if ((kind && !was) || (was && isSameId(was.head, sha))) return undefined;
   const began = beganAt(state, commit);
   if ((git.movedAt ?? '') >= began) return undefined;
-  const made = git.made ?? git.commits;
   if (made.some((one) => one.sha && isSameId(one.sha, sha))) return undefined;
   const above = [...made, ...open].filter((one) => one !== commit && one.at >= began);
   return n <= above.length ? sha : undefined;
@@ -162,7 +173,8 @@ const isClean = ({ what, isList, isAlone, isBefore }: GitLook, output: string): 
   (isList ? isAlone && /^## .+\s*$/.test(output) && !/\n./.test(output) : CLEAN.test(output));
 
 /** What Git is often told to leave out, so that it never calls it changed. */
-const LEFT_OUT = /(?:^|\/)\.env|\.local\b/;
+const LEFT_OUT =
+  /(?:^|\/)(?:\.env|dist\/|build\/|out\/|target\/|coverage\/|node_modules\/|tmp\/|logs?\/)|\.(?:local|log|tmp|cache|tsbuildinfo|pyc|swp|bak)$|\.local\b|local\.config$/;
 
 /** Files that Git would still call changed without that commit. */
 function heldFiles(state: RunState, commit: Unsure): FileState[] {
@@ -171,12 +183,13 @@ function heldFiles(state: RunState, commit: Unsure): FileState[] {
   return Object.values(state.files).filter(
     (file) =>
       !file.made &&
+      !file.gone &&
       !file.inferred &&
       file.lastChangedAt < began &&
       file.lastChangedAt > moved &&
       file.lastChangedAt > last &&
       !LEFT_OUT.test(file.path) &&
-      groupOf(state, file) !== 'scratch' &&
+      groupOf(state, file) === 'judged' &&
       isInTree(state, resolveFolder(state.cwd, file.path)),
   );
 }

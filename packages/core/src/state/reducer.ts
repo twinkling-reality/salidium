@@ -55,7 +55,7 @@ import { hideInChecks } from './hiddenCommands.ts';
 import { hideNames } from './hiddenNames.ts';
 import { joinedWords, type Values, withoutPlaceholders, withoutValues } from './hiddenWords.ts';
 import { ownEntry, setEntry } from './keyedRecord.ts';
-import { findQuietSnapshot } from './quietCommits.ts';
+import { findQuiet, findQuietSnapshot } from './quietCommits.ts';
 import { applyReviewRulesAfterEvent } from './reviewRules.ts';
 import type {
   Activity,
@@ -1429,6 +1429,7 @@ function upgradeCompletedActivity(
       // Whether it made its commit decides what Git can bring back.
       readOnceMore(state, a);
     }
+    findQuiet(state, a, e.result.outputExcerpt, log);
     const full: Activity = { ...a, result: e.result, exit: e.result.exit };
     const previous = state.verifications.filter((v) => v.callId === a.callId);
     // They were judged when its text was whole.

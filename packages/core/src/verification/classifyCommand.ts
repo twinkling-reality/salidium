@@ -1279,17 +1279,31 @@ export function detectGitWork(command: string, from?: string): GitWork {
   const work: GitWork = {};
   const [endOf, folders] = [endsOf(segments, asks), foldersOf(segments, from)];
   const { inLoop, unseen } = groupsOf(segments);
-  for (const { what, n, after } of found) {
+  const entries = found.map((one) => {
+    const real = segments[one.n]?.real ?? '';
+    const named = IN_FOLDER.exec(stepOf(real.replace(INTO_VARIABLE, '')))?.[1];
+    const folder = named === undefined ? folders[one.n] : goneTo(folders[one.n], unquoted(named));
+    return { ...one, folder };
+  });
+  for (const { what, n, after, folder } of entries) {
     const { real = '', whole = '', masked = '' } = segments[n] ?? {};
     const { is, takes, many } = GIT_WORK[what] as (typeof GIT_WORK)[string];
-    const named = IN_FOLDER.exec(stepOf(real.replace(INTO_VARIABLE, '')))?.[1];
-    const folder = named === undefined ? folders[n] : goneTo(folders[n], unquoted(named));
     const end = endOf(n);
     const subject = what === 'commit' ? subjectOf(whole, masked) : undefined;
     const begin = what === 'commit' && !subject ? beginOf(whole, masked) : undefined;
     const isMany = many || inLoop.has(n);
     const to = what === 'push' ? sentTo(real) : undefined;
-    const behind = found.filter((one) => one.n > n && GIT_WORK[one.what]?.is === 'commit').length;
+    let behind = 0;
+    if (what === 'push' && folder !== null) {
+      let seenCommitInFolder = false;
+      for (const one of entries) {
+        if (one.n <= n || GIT_WORK[one.what]?.is !== 'commit' || one.folder !== folder) continue;
+        const isAmend = /\s--amend(?=\s|$)/.test(segments[one.n]?.masked ?? '');
+        if (isAmend && seenCommitInFolder) continue;
+        seenCommitInFolder = true;
+        behind += 1;
+      }
+    }
     const next = found.find((one) => one.n > n && one.what === 'push');
     const sends =
       next &&
@@ -1382,12 +1396,7 @@ function sentTo(real: string): string[] | undefined {
     // `tag v1` is short for `refs/tags/v1`.
     if (word === 'tag') return [];
     if (all[at - 1] === 'tag') return [`refs/tags/${word}`];
-    const to =
-      word
-        .replace(/^\+/, '')
-        .split(':')
-        .at(-1)
-        ?.replace(/^refs\/heads\//, '') ?? '';
+    const to = word.replace(/^\+/, '').split(':').at(-1) ?? '';
     return /^(?:HEAD|@)?$|[$`*)]/.test(to) ? [] : [to];
   });
 }
