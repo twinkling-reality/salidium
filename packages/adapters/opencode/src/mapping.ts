@@ -327,7 +327,13 @@ export function mapMessage(
   turn: TurnState,
   parsed: Record<string, unknown> | undefined = parseRowData(row),
 ): CanonicalEvent[] {
-  if (row.data === undefined)
+  const resetSkippedUser = () => {
+    if (row.type !== 'user') return;
+    if (!ctx.agentId) turn.turnId = undefined;
+    turn.lastAssistantText = undefined;
+  };
+  if (row.data === undefined) {
+    resetSkippedUser();
     return [
       warning(
         ctx,
@@ -336,12 +342,17 @@ export function mapMessage(
         'OpenCode message exceeded the size limit and was skipped',
       ),
     ];
+  }
   const data = parsed;
-  if (!data)
+  if (!data) {
+    resetSkippedUser();
     return [warning(ctx, row, 'malformed-record', 'OpenCode message is not a JSON object')];
+  }
   const created = canonicalTime(num(asObject(data.time)?.created) ?? row.timeCreated);
-  if (!created)
+  if (!created) {
+    resetSkippedUser();
     return [warning(ctx, row, 'malformed-record', 'OpenCode message has no valid creation time')];
+  }
   const source = messageSource(ctx, row);
   const base = {
     sessionId: ctx.sessionId,
@@ -354,9 +365,9 @@ export function mapMessage(
 
   switch (row.type) {
     case 'user': {
+      turn.lastAssistantText = undefined;
       if (ctx.agentId) return []; // a lane's prompt is the delegating agent's, shown on its call
       turn.turnId = row.id;
-      turn.lastAssistantText = undefined;
       const ex = excerpt(asString(data.text) ?? '', 4000, 1000);
       return [
         {
@@ -377,6 +388,7 @@ export function mapMessage(
       const last = turn.lastAssistantText
         ? excerpt(turn.lastAssistantText, 6000, 2000).text
         : undefined;
+      turn.lastAssistantText = undefined;
       if (ctx.agentId) {
         return [
           {

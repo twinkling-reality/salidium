@@ -1289,6 +1289,46 @@ describe('OpenCode raw records', () => {
     );
   });
 
+  it('clears stale turn state after malformed user rows and helper task boundaries', () => {
+    const root = store.session({ directory: PROJECT });
+    store.message(root, 'user', userData('Q1', T0 + 1));
+    store.message(root, 'assistant', stepData(T0 + 2, [{ type: 'text', text: 'Answer to Q1' }]));
+    // Insert a malformed user row directly with invalid JSON.
+    store.exec(
+      'INSERT INTO session_message (id, session_id, type, seq, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      'msg_bad_user',
+      root,
+      'user',
+      3,
+      T0 + 3,
+      T0 + 3,
+      '{not json',
+    );
+    store.message(root, 'idle', idleData('succeeded', T0 + 4), { seq: 4 });
+
+    const child = store.session({ directory: PROJECT, parentId: root });
+    store.message(child, 'user', userData('task 1', T0 + 10));
+    store.message(child, 'assistant', stepData(T0 + 11, [{ type: 'text', text: 'One.' }]));
+    store.message(child, 'idle', idleData('succeeded', T0 + 12));
+    store.message(child, 'user', userData('task 2', T0 + 20));
+    store.message(child, 'idle', idleData('interrupted', T0 + 21));
+
+    const events = harness().poll();
+    const rootEnded = events.find(
+      (e) => e.kind === 'turn.ended' && e.sessionId.endsWith(`:${root}`),
+    );
+    expect(rootEnded?.kind).toBe('turn.ended');
+    if (rootEnded?.kind === 'turn.ended') {
+      expect(rootEnded.turnId).toBeUndefined();
+      expect(rootEnded.lastMessage).toBeUndefined();
+    }
+
+    const helperEnds = events.filter((e) => e.kind === 'subagent.ended' && e.subagentId === child);
+    expect(helperEnds).toHaveLength(2);
+    expect(helperEnds[0]?.kind === 'subagent.ended' && helperEnds[0].lastMessage).toBe('One.');
+    expect(helperEnds[1]?.kind === 'subagent.ended' && helperEnds[1].lastMessage).toBeUndefined();
+  });
+
   it('splits an MCP name at its first underscore when nothing sensitive is read', () => {
     expect(
       mapToolInput('file_system_read_file', { path: `${PROJECT}/a.ts` }, '').input,
