@@ -37,7 +37,12 @@ describe.skipIf(process.platform === 'win32')('extra source settings', () => {
   });
 
   it('keeps absolute paths in order, each once, without a trailing slash', () => {
-    expect(parseSourceList('/a/b:/c/:/a/b').entries).toEqual([{ path: '/a/b' }, { path: '/c' }]);
+    expect(parseSourceList('/a/b:/c/:/a/b:/d///').entries).toEqual([
+      { path: '/a/b' },
+      { path: '/c' },
+      { path: '/d' },
+    ]);
+    expect(parseSourceList('///').entries).toEqual([{ path: '/' }]);
   });
 
   it('refuses relative paths, dot components, and more than one *', () => {

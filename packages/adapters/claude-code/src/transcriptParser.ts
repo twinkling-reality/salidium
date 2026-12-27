@@ -382,10 +382,11 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
           isError ||
           (typeof structured === 'string' && /^(Error:|<tool_use_error>)/.test(structured))
         ) {
-          const said = withoutTypedSecret(
-            typeof structured === 'string' ? structured : text,
-            asObject(call?.input)?.questions,
-          );
+          const rawError =
+            typeof structured === 'string'
+              ? structured
+              : text || asString(asObject(structured)?.stderr) || '';
+          const said = withoutTypedSecret(rawError, asObject(call?.input)?.questions);
           const callInput = asObject(call?.input);
           const targetPath = asString(callInput?.file_path) ?? asString(callInput?.notebook_path);
           const withheld =

@@ -49,10 +49,13 @@ export function parseSourceList(raw: string | undefined): ParsedSourceList {
   for (const part of raw.split(LIST_SEPARATOR)) {
     const written = part.trim();
     if (!written) continue;
+    const stripped = written.replace(/[/\\]+$/, '');
     const path =
-      written.length > 1 && (written.endsWith('/') || written.endsWith(sep))
-        ? written.slice(0, -1)
-        : written;
+      stripped === ''
+        ? (written[0] ?? written)
+        : /^[a-zA-Z]:$/.test(stripped) && written.length > 2
+          ? `${stripped}${written[2]}`
+          : stripped;
     if (!isAbsolute(path)) {
       refused.push({ entry: written, reason: 'not an absolute path' });
       continue;

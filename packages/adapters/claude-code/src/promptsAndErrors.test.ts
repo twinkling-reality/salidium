@@ -239,3 +239,26 @@ it('keeps prose and pasted content that quote <command-name> instead of replacin
   expect(prompts(pasted)).toEqual(['<command-name>/deploy</command-name>']);
   expect(prompts(slash)).toEqual(['/commit -m hi']);
 });
+
+it('falls back to toolUseResult.stderr when an errored tool_result has empty content', () => {
+  const events = read([
+    user('run it'),
+    {
+      type: 'assistant',
+      message: {
+        id: 'm1',
+        content: [{ type: 'tool_use', id: 'tu1', name: 'Bash', input: { command: 'false' } }],
+      },
+    },
+    {
+      type: 'user',
+      promptId: 'p1',
+      toolUseResult: { stderr: 'permission denied' },
+      message: {
+        content: [{ type: 'tool_result', tool_use_id: 'tu1', is_error: true, content: '' }],
+      },
+    },
+  ]);
+  const failed = events.find((e) => e.kind === 'tool.failed');
+  expect(failed?.kind === 'tool.failed' && failed.errorExcerpt).toContain('permission denied');
+});

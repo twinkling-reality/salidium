@@ -2028,4 +2028,34 @@ describe('apply_patch refusal and parseExecOutput', () => {
       body: 'Process exited with code 0\n',
     });
   });
+
+  it('does not prepend a newline when exec_command_end has empty stdout', () => {
+    const line = (payload: Record<string, unknown>, type: string, i: number) =>
+      JSON.stringify({ timestamp: `2026-12-27T00:02:0${i}.000Z`, type, payload });
+    const events = parseAll(
+      [
+        line({ id: 'ec1', cwd: '/repo' }, 'session_meta', 0),
+        line(
+          {
+            type: 'exec_command_end',
+            call_id: 'call_ec',
+            command: ['ls', 'missing'],
+            exit_code: 2,
+            stdout: '',
+            stderr: 'no such file',
+          },
+          'event_msg',
+          1,
+        ),
+      ],
+      'codex:ec1',
+      'ec1',
+    );
+    const done = events.find((e) => e.kind === 'tool.completed');
+    expect(
+      done?.kind === 'tool.completed' &&
+        done.result.kind === 'command' &&
+        done.result.outputExcerpt,
+    ).toBe('no such file');
+  });
 });

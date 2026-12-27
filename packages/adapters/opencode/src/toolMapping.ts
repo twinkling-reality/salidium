@@ -278,8 +278,13 @@ function changesFromMetadata(metadata: Record<string, unknown>, directory: strin
  * file's lines are all added. A replaced file's earlier content is not recorded, so its removed
  * lines are unknown: `linesRemovedUnknown`, never a guess.
  */
-function writeChange(input: Record<string, unknown>, resultText: string): FileChange {
-  const path = pathOf(input);
+function writeChange(
+  input: Record<string, unknown>,
+  resultText: string,
+  directory: string,
+): FileChange {
+  const raw = pathOf(input);
+  const path = raw && !isAbsolute(raw) ? resolve(directory, raw) : raw;
   const content = asString(input.content) ?? '';
   const created = resultText.startsWith('Created file successfully');
   return {
@@ -362,7 +367,7 @@ export function mapToolResult(
     }
     case 'write':
       return {
-        result: { kind: 'fileChanges', changes: [writeChange(input, text)] },
+        result: { kind: 'fileChanges', changes: [writeChange(input, text, directory)] },
         isError: false,
       };
     case 'read':

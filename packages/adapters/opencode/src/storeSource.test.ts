@@ -29,7 +29,7 @@ import {
   tools,
   userData,
 } from './testing/syntheticStore.ts';
-import { mapToolInput, patchPaths } from './toolMapping.ts';
+import { mapToolInput, mapToolResult, patchPaths } from './toolMapping.ts';
 
 let dir: string;
 let path: string;
@@ -1327,6 +1327,29 @@ describe('OpenCode raw records', () => {
     expect(helperEnds).toHaveLength(2);
     expect(helperEnds[0]?.kind === 'subagent.ended' && helperEnds[0].lastMessage).toBe('One.');
     expect(helperEnds[1]?.kind === 'subagent.ended' && helperEnds[1].lastMessage).toBeUndefined();
+  });
+
+  it('rejects an empty part fragment in readRawRecord and resolves relative write paths', () => {
+    const id = store.session({ directory: PROJECT });
+    const msg = store.message(id, 'assistant', stepData(T0 + 1, [{ type: 'text', text: 'hello' }]));
+    const events = harness().poll();
+    const ref = events.find((e) => e.source.ref?.recordId === `${id}/${msg.id}#0`)?.source.ref;
+    const emptyFrag = createOpenCodeStoreSource().readRawRecord(path, {
+      ...ref,
+      recordId: `${id}/${msg.id}#`,
+    });
+    expect(emptyFrag.raw).toBeUndefined();
+
+    const written = mapToolResult(
+      'write',
+      { filePath: 'src/new.ts', content: 'export const x = 1;\n' },
+      {},
+      'Created file successfully',
+      PROJECT,
+    );
+    expect(written.result.kind === 'fileChanges' && written.result.changes[0]?.path).toBe(
+      `${PROJECT}/src/new.ts`,
+    );
   });
 
   it('splits an MCP name at its first underscore when nothing sensitive is read', () => {

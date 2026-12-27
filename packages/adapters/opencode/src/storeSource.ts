@@ -311,6 +311,7 @@ function rawView(
         commands: subjects.flatMap((s) => s.commands),
       };
     }
+    if (!/^\d+$/.test(part)) return undefined;
     const index = Number(part);
     if (!Number.isInteger(index) || index < 0 || index >= content.length) return undefined;
     const subjects = partSubjects(content[index]);

@@ -548,7 +548,9 @@ export class CodexRolloutParser implements RecordParser {
       case 'exec_command_end': {
         const callId = asString(p.call_id) ?? `exec-${lineNo}`;
         const code = typeof p.exit_code === 'number' ? p.exit_code : undefined;
-        const all = `${asString(p.stdout) ?? asString(p.aggregated_output) ?? ''}${asString(p.stderr) ? `\n${asString(p.stderr)}` : ''}`;
+        const stdout = asString(p.stdout) ?? asString(p.aggregated_output) ?? '';
+        const stderr = asString(p.stderr) ?? '';
+        const all = stdout && stderr ? `${stdout}\n${stderr}` : `${stdout}${stderr}`;
         const out = this.withoutTyped(shellCommand(p.command) ?? '', all, p.process_id);
         const ex = excerpt(out);
         // It may name a command that no record before it did, and that says what was printed.
