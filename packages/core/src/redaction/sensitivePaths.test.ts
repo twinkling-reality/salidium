@@ -5,6 +5,7 @@ import {
   isSensitiveMcpFileRead,
   isSensitivePath,
   isSensitiveUri,
+  namesSensitiveMcpFile,
   refusedReads,
   SUPPRESSED,
 } from './sensitivePaths.ts';
@@ -318,6 +319,28 @@ describe('MCP read arguments', () => {
       false,
     );
     expect(read('{"curl":"file:///repo/.env","padding":"xx')).toBe(false);
+  });
+
+  it('treats truncated or undecodable path metadata as sensitive on any MCP tool', () => {
+    expect(
+      namesSensitiveMcpFile({
+        kind: 'mcp',
+        server: 'fs',
+        tool: 'custom_read',
+        pathArgs: Array.from({ length: 32 }, (_, i) => `/repo/src/f${i}.ts`),
+        pathArgsTruncated: true,
+        argsExcerpt: '{"relative_path":"/repo/src/f0.ts"',
+      }),
+    ).toBe(true);
+    expect(
+      namesSensitiveMcpFile({
+        kind: 'mcp',
+        server: 'fs',
+        tool: 'custom_read',
+        pathArgs: ['/repo/%ZZ'],
+        pathArgsUndecodable: true,
+      }),
+    ).toBe(true);
   });
 
   it('recovers an encoded path from a clipped excerpt, alone or in a list', () => {

@@ -1170,21 +1170,24 @@ describe('OpenCode raw records', () => {
       const { input } = mapToolInput('fs_read_file', { [key]: uri }, '');
       expect(input.kind === 'mcp' && isSensitiveMcpFileRead(input)).toBe(true);
       const id = store.session({ directory: PROJECT });
-      const msg = store.message(id, 'assistant', {
-        time: { created: T0 + 1 },
-        content: [
+      const msg = store.message(
+        id,
+        'assistant',
+        stepData(T0 + 1, [
           {
             type: 'tool',
             id: 'call-uri-1',
-            tool: 'fs_read_file',
+            name: 'fs_read_file',
+            executed: true,
             state: {
               status: 'completed',
               input: { [key]: uri },
               output: 'MY_PRIVATE_BODY=1',
             },
+            time: { created: T0 + 1, ran: T0 + 2, completed: T0 + 3 },
           },
-        ],
-      });
+        ]),
+      );
       const ref = harness()
         .poll()
         .find((e) => e.source.ref?.recordId === `${id}/${msg.id}#0`)?.source.ref;
@@ -1236,6 +1239,54 @@ describe('OpenCode raw records', () => {
     const read = createOpenCodeStoreSource().readRawRecord(path, ref ?? {});
     expect(read).toMatchObject({ paths: [name], uris: [uri] });
     expect('uris' in read && read.uris?.some(isSensitiveUri)).toBe(true);
+  });
+
+  it('includes relative_path, file_name, metadata.files[].from, and user.files[].source.path in raw record subjects', () => {
+    const id = store.session({ directory: PROJECT });
+    const withTool = store.message(
+      id,
+      'assistant',
+      stepData(T0 + 1, [
+        {
+          type: 'tool',
+          id: 'call-custom-1',
+          name: 'fs_custom_read',
+          executed: true,
+          state: {
+            status: 'completed',
+            input: { relative_path: '.env', file_name: 'id_rsa' },
+            metadata: { files: [{ file: 'safe.ts', from: '.env.local' }] },
+            output: 'SYNTHETIC_DIFF_SECRET=1',
+          },
+          time: { created: T0 + 1, ran: T0 + 2, completed: T0 + 3 },
+        },
+      ]),
+    );
+    const withUser = store.message(id, 'user', {
+      time: { created: T0 + 2 },
+      text: 'check file',
+      files: [
+        {
+          data: Buffer.from('SYNTHETIC_SECRET=not-real').toString('base64'),
+          mime: 'text/plain',
+          source: { type: 'file', path: `${PROJECT}/.env` },
+          name: 'notes.txt',
+        },
+      ],
+    });
+    const events = harness().poll();
+    const toolRef = events.find((e) => e.source.ref?.recordId === `${id}/${withTool.id}#0`)?.source
+      .ref;
+    const userRef = events.find((e) => e.source.ref?.recordId === `${id}/${withUser.id}`)?.source
+      .ref;
+    const toolRead = createOpenCodeStoreSource().readRawRecord(path, toolRef ?? {});
+    const userRead = createOpenCodeStoreSource().readRawRecord(path, userRef ?? {});
+    expect('paths' in toolRead && toolRead.paths).toEqual(
+      expect.arrayContaining(['.env', 'id_rsa', 'safe.ts', '.env.local']),
+    );
+    expect('paths' in userRead && userRead.paths).toEqual(
+      expect.arrayContaining(['notes.txt', `${PROJECT}/.env`]),
+    );
   });
 
   it('splits an MCP name at its first underscore when nothing sensitive is read', () => {

@@ -217,7 +217,8 @@ const SHOWN_TYPES = new Set([
   'location-switched',
 ]);
 
-const PATH_KEY = /^(?:path|paths|file|files|file_?path|file_?paths)$/i;
+const PATH_KEY =
+  /(?:^|[_-])(?:path|file|file_?path|file_?name)s?$|[a-z0-9](?:Path|File|File[Nn]ame)s?$/;
 /** Keys whose values are URIs, which whatever opens them percent-decodes. */
 const URI_KEY =
   /(?:^|[_-])(?:[Uu][Rr][Ii]|[Uu][Rr][Ll]|[Hh][Rr][Ee][Ff])[Ss]?$|[a-z0-9](?:Uri|Url|Href|URI|URL|HREF)s?$/;
@@ -255,7 +256,7 @@ function pathArguments(input: unknown): { paths: string[]; uris: string[] } {
         ? 'uri'
         : context !== 'none'
           ? context
-          : PATH_KEY.test(key)
+          : PATH_KEY.test(key) || PATH_KEY.test(key.toLowerCase())
             ? 'path'
             : 'none';
       visit(child, next, depth + 1);
@@ -278,8 +279,11 @@ function partSubjects(part: unknown): Subjects {
   const files = asObject(state?.metadata)?.files;
   if (Array.isArray(files))
     for (const f of files) {
-      const file = asString(asObject(f)?.file);
+      const o = asObject(f);
+      const file = asString(o?.file);
+      const from = asString(o?.from);
       if (file) paths.push(file);
+      if (from) paths.push(from);
     }
   const command = asString(input.command);
   return { paths, uris, commands: command ? [command] : [] };
@@ -333,12 +337,14 @@ function rawView(
       const { data: content, ...rest } = f;
       const source = asObject(f.source);
       const uri = asString(source?.uri);
+      const sourcePath = asString(source?.path);
       const name = asString(f.name);
       // A `data:` URL is the file's content again; it is neither shown nor treated as a path.
       const inline = uri?.startsWith('data:') === true;
       // Given as written: the sensitive-path check decodes the URI itself, and treats one it
       // cannot decode as sensitive rather than falling back to the undecoded text.
       if (uri && !inline) uris.push(uri);
+      if (sourcePath) paths.push(sourcePath);
       if (name) paths.push(name);
       return {
         ...rest,

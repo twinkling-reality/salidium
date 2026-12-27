@@ -367,9 +367,6 @@ function unquote(quoted: string): string {
  */
 export function isSensitiveMcpFileRead(input: McpInput): boolean {
   if (!MCP_FILE_READ_TOOLS.has(normalizeToolName(input.tool))) return false;
-  // A filesystem read with path metadata beyond the bound is suppressed conservatively: the
-  // omitted entry may be the sensitive one, and selecting the first N must not become a bypass.
-  if (input.pathArgsTruncated || input.pathArgsUndecodable) return true;
   return namesSensitiveMcpFile(input);
 }
 
@@ -378,6 +375,9 @@ export function isSensitiveMcpFileRead(input: McpInput): boolean {
  * hold the new contents, and the error of a failed edit quotes the old ones.
  */
 export function namesSensitiveMcpFile(input: McpInput): boolean {
+  // A call with path metadata beyond the bound or an undecodable URI is suppressed conservatively:
+  // the omitted entry may be the sensitive one, and selecting the first N must not become a bypass.
+  if (input.pathArgsTruncated || input.pathArgsUndecodable) return true;
   if (input.pathArgs?.some(isSensitivePath)) return true;
   const args = input.argsExcerpt;
   if (!args) return false;
