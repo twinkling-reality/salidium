@@ -72,18 +72,6 @@ export const KNOWN = {
     // It stands on the page as started, and neither in the row of the list nor at its step.
     'says nothing of a check that has no end': session(run('test'), run('types', 'open')),
     'shows a step as done that did not simply end': inCodex(run('test', 'open')),
-    // Its first printed line says that the time was over. The new judge looks only for `timeout`.
-    'says failed of a run that was cut off': inCodex(run('test', 'timeout')),
-    'calls a check failed that was cut off': inCodex(run('test', 'timeout')),
-    'calls a run completed that has no result': inCodex(
-      run('test', 'timeout'),
-      run('test', 'hiddenPass'),
-      edit('pay'),
-    ),
-    'says that the command reported an error, and a time limit ended it': inCodex(
-      run('test', 'hung'),
-    ),
-    'does not say that the numbers may not be the last ones': inCodex(run('test', 'hung')),
     // The commit has it as deleted, so for Git it was a new one.
     'says that a file may have been put back, and it is gone': session(
       remove('pay'),
@@ -137,12 +125,6 @@ export const KNOWN = {
       run('part', 'hiddenPass', { and: [{ run: 'lint', end: 'hiddenFail' }] }),
       run('part', 'timeout'),
       run('test', 'fail'),
-    ),
-    // The one that was cut off counts as failed, so it is the last completed one.
-    'names another folder': inCodex(
-      run('test', 'timeout'),
-      run('test', 'absent'),
-      run('testA', 'pass', { during: 'test' }),
     ),
   },
   /** The record does not prove it, or the plan leaves it as it is, so that a mistake hides nothing. */

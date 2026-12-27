@@ -166,6 +166,8 @@ const PYTEST_BAD = lines('FAILED tests/test_pay.py::test_a', '2 failed, 17 passe
 const RUFF = lines('src/pay.py:3:8: F401 [*] `os` imported but unused', 'Found 1 error.');
 const [LINT_BROKE, TEST_BROKE] = ['make: *** [lint] Error 1', 'make: *** [test] Error 1'];
 
+const OVER = 'command timed out after 120000 milliseconds\n';
+
 const NO_COPY = 'cp: dist/app.js: No such file or directory';
 
 type Row = readonly [command: string, end: number | undefined, record: Recorded, ...says: string[]];
@@ -238,6 +240,32 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       'npm run lint: unknown (interrupted)',
     ],
     ['npx vitest run', 137, { output: vitest(3, 1) }, 'vitest run: fail 3/1'],
+  ],
+  [
+    'A2: Codex ends a command at its time limit with the number of `timeout`, and its first line says so',
+    ['npx vitest run', 124, { codex: true, output: OVER }, 'vitest run: unknown (timed-out)'],
+    [
+      'npx vitest run',
+      124,
+      { codex: true, output: `${OVER}${vitest(3)}` },
+      'vitest run: unknown (timed-out) 3/0',
+    ],
+    [
+      'npx vitest run',
+      124,
+      { codex: true, output: `${OVER}${vitest(3, 1)}` },
+      'vitest run: unknown (timed-out) 3/1',
+    ],
+    // Without that line another program ended so, and nobody knows of a limit.
+    [
+      'npx vitest run',
+      124,
+      { codex: true, output: vitest(3) },
+      'vitest run: partial (exit-summary-mismatch) 3/0 broke by check',
+    ],
+    // A test can print the words, or a server that it calls.
+    ['npx vitest run', 1, { codex: true, output: OVER }, 'vitest run: fail'],
+    ['npx vitest run', 124, { codex: true, output: `> shop\n${OVER}` }, 'vitest run: fail'],
   ],
   [
     'A2: the same holds for a number that the command prints itself',

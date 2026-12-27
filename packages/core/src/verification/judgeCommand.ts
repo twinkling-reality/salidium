@@ -156,6 +156,8 @@ type Exit = ExitStatus & { answer?: 0 | 1 };
 const STOPPED: ReadonlySet<number | undefined> = new Set([130, 137, 143]);
 /** `timeout` ends so when the time was over. */
 const OUT_OF_TIME = 124;
+/** Codex gives the same number to a command that it ended itself, and says so above its output. */
+const OVER_TIME = /^command timed out after \d+ milliseconds(?:\n|$)/;
 /** A shell ends so when it did not find a program, or could not start it. */
 const NOT_FOUND: ReadonlySet<number | undefined> = new Set([126, 127]);
 
@@ -239,7 +241,10 @@ function whyOpen(
     /^Command running in background/i.test(output);
   if (inBackground && exit.observation !== 'explicit') return 'background';
   if (result?.kind === 'command' && result.interrupted) return 'interrupted';
-  return result?.kind === 'command' && result.timedOut ? 'timed-out' : undefined;
+  const isOverTime =
+    (result?.kind === 'command' && result.timedOut) ||
+    (exit.code === OUT_OF_TIME && OVER_TIME.test(output));
+  return isOverTime ? 'timed-out' : undefined;
 }
 
 /** A row of a command that nobody saw end. What its checks printed may not be all. */
