@@ -148,6 +148,15 @@ describe('deleting a session', () => {
           byteOffset: 10,
           lineNo: 1,
         });
+        const jobId = seeded.enqueueReingest({
+          path: `/provider/${canary}.jsonl`,
+          sessionId: id,
+          provider: 'claude-code',
+          byteOffset: 10,
+          lineNo: 1,
+        });
+        seeded.startReingestJob(jobId);
+        seeded.finishReingestJob(jobId, 'failed', `failed reading ${canary}`);
         const state = recording.readSession(id)?.state;
         if (!state) throw new Error(`${id} was not recorded`);
         const { pages } = recording;
@@ -176,10 +185,18 @@ describe('deleting a session', () => {
           'session_rows',
           'session_answers',
           'session_put_away',
+          'reingest_jobs',
         ]),
       );
       expect(before.text).toEqual(
-        expect.arrayContaining(['sessions', 'events', 'changes', 'checkpoints', 'session_words']),
+        expect.arrayContaining([
+          'sessions',
+          'events',
+          'changes',
+          'checkpoints',
+          'session_words',
+          'reingest_jobs',
+        ]),
       );
       const neighbour = traces(path, NEIGHBOUR, 'canaryneighbour');
 

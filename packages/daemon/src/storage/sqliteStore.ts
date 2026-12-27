@@ -162,6 +162,7 @@ const ERASED_BY_ROWS = [
   { table: 'raw_record_fingerprints', key: 'event_id', rows: 200 },
   { table: 'usage_messages', key: 'lane, message_id', rows: 200 },
   { table: 'session_words', key: 'session_id', rows: 1 },
+  { table: 'reingest_jobs', key: 'id', rows: 200 },
 ] as const;
 
 export class SqliteStore implements SalidiumStore {
@@ -708,6 +709,7 @@ export class SqliteStore implements SalidiumStore {
         'DELETE FROM raw_fingerprint_conflicts WHERE session_id IN (SELECT value FROM json_each(?))',
       ),
       deleteSessionUsage: this.db.prepare('DELETE FROM session_usage WHERE session_id = ?'),
+      deleteReingestJobs: this.db.prepare('DELETE FROM reingest_jobs WHERE session_id = ?'),
       deleteSessionRetained: this.db.prepare('DELETE FROM sessions WHERE id = ?'),
       deletionCandidatesById: this.db.prepare(
         `SELECT s.id, s.title, s.internal, s.last_event_at, s.started_at,
@@ -1715,6 +1717,7 @@ export class SqliteStore implements SalidiumStore {
     for (const id of ids) {
       this.stmts.insertTombstone.run(id, ownTime(deletedAt), cutoff, reason);
       this.stmts.deleteSessionUsage.run(id);
+      this.stmts.deleteReingestJobs.run(id);
       this.stmts.deleteSessionRetained.run(id);
       this.stmts.unpinSession.run(id);
     }
