@@ -417,6 +417,16 @@ it.each([
   ['codex', 'a command', byCodex(JSON.stringify({ cmd: GIVES }))],
   // Its signs are written in another way than Codex itself does.
   ['codex', 'no command', byCodex(JSON.stringify({ cmd: GIVES }).replaceAll('&', '\\u0026'))],
+  ['codex', 'no command', byCodex(JSON.stringify({ cmd: GIVES }).replace('7', '\\u0037'))],
+  [
+    'codex',
+    'no command',
+    inCodex({
+      type: 'custom_tool_call',
+      name: 'exec',
+      input: `await tools.exec_command({ cmd: 'ls' }); await tools.exec_command({ cmd: '${GIVES}' });`,
+    }),
+  ],
 ] as const)(
   'shows the record of a command without the password that it gives, also a short one: %s, %s',
   async (provider, what, line) => {
@@ -446,6 +456,79 @@ it.each([
           : /docker login -u me -p .{1,6}\[SECRET#1\].{1,6} (?:&amp;&amp;|&&) npm test/,
       );
     }
+    registry.close();
+    store.close();
+  },
+);
+
+it('shows the record of a command whose password is a word that stands elsewhere too', async () => {
+  const store = new SqliteStore(join(dir, 'salidium.db'));
+  const registry = new SessionRegistry(store);
+  const records = new RawRecords({ registry, eventsInRecord: eventsIn });
+  const cmd = 'docker run -e POSTGRES_PASSWORD=lamp lamp:16';
+  const line = byCodex(JSON.stringify({ cmd }));
+  const context = { sessionId: 'codex:s', providerSessionId: 's', observedAt: AT };
+  const parser = codexAdapter.createRecordParser({ ...context, path: file('s.jsonl', [line]) });
+  registry.ingest('codex:s', parser.parseRecord(line, 0));
+  registry.flush('codex:s');
+  const [asked] = registry.eventsAfter('codex:s', -1).filter(({ kind }) => kind === 'tool.called');
+  const { raw } = (await records.read('codex:s', asked?.id ?? '')) ?? {};
+  expect(raw).toMatchObject({
+    payload: { arguments: JSON.stringify({ cmd: cmd.replace('=lamp', '=[SECRET#1]') }) },
+  });
+  registry.close();
+  store.close();
+});
+
+it.each([
+  [
+    'codex',
+    'signs in a script',
+    (n: number) =>
+      inCodex({
+        type: 'custom_tool_call',
+        name: 'exec',
+        input: `tools.exec_command({ cmd: 'ls' }); tools.exec_command({ cmd: '${GIVES}' }); // ${'\\'.repeat(n)}`,
+      }),
+  ],
+  [
+    'claude-code',
+    'notices of commands',
+    (n: number) => {
+      const content = `<summary>Background command "${GIVES}" completed</summary>`.repeat(n / 80);
+      return inClaude({ type: 'user', message: { role: 'user', content } });
+    },
+  ],
+] as const)(
+  'reads a record of %s in a time that grows with its length: %s',
+  async (provider, _name, make) => {
+    const store = new SqliteStore(join(dir, 'salidium.db'));
+    const registry = new SessionRegistry(store);
+    const records = new RawRecords({ registry, eventsInRecord: eventsIn });
+    const best = async (n: number) => {
+      const sessionId = `${provider}:s${n}`;
+      const first = provider === 'codex' ? codex('Log in') : claude('Log in', 'p1');
+      const path = file(`${n}.jsonl`, [first, make(n)]);
+      const context = { sessionId, providerSessionId: `s${n}`, path, observedAt: AT };
+      const parser = adapters[provider].createRecordParser(context);
+      registry.ingest(sessionId, [
+        ...parser.parseRecord(first, 0),
+        ...parser.parseRecord(make(n), 1),
+      ]);
+      registry.flush(sessionId);
+      const told = registry.eventsAfter(sessionId, -1).find(({ source }) => source.ref?.line === 1);
+      let least = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < 3; i++) {
+        const from = process.threadCpuUsage();
+        const { raw } = (await records.read(sessionId, told?.id ?? '')) ?? {};
+        const { user, system } = process.threadCpuUsage(from);
+        least = Math.min(least, (user + system) / 1000);
+        expect(raw).toMatch(/^\[contents suppressed/);
+      }
+      return least;
+    };
+    const short = await best(20_000);
+    expect((await best(160_000)) / Math.max(short, 5)).toBeLessThan(18);
     registry.close();
     store.close();
   },

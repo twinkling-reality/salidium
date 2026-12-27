@@ -206,17 +206,22 @@ export class RawRecords {
     for (const [value] of hiddenIn(asked, words)) known.learn(value);
     const redactor = createRedactor(0, known);
     // Only a command itself tells which of its words is a password.
+    if (commands.length > MOST_COMMANDS) return SUPPRESSED;
+    const lost: string[] = [];
     let left = record;
     for (const command of commands) {
-      const { text: kept } = redactor.redactCommand(command);
+      const { text: kept, findings } = redactor.redactCommand(command);
       if (kept === command) continue;
       // Codex writes its arguments as a text in the record, so there it is quoted twice.
       const quoted = [inText, (text: string) => inText(inText(text))];
-      // Written in another way, so nobody can say where it stands.
-      if (!quoted.some((quote) => record.includes(quote(command)))) return SUPPRESSED;
       for (const quote of quoted) left = left.replaceAll(quote(command), () => quote(kept));
+      if (!quoted.some((quote) => record.includes(quote(command))))
+        lost.push(...findings.map(({ from, to }) => command.slice(from, to)));
     }
     const { text } = redactor.redact(left);
+    // A script writes its commands in its own way, so nobody can say where the password stands.
+    const plain = lost.length > 0 ? withoutEscapes(text) : '';
+    if (lost.some((value) => plain.includes(withoutEscapes(value)))) return SUPPRESSED;
     try {
       return JSON.parse(text);
     } catch {
@@ -275,8 +280,17 @@ export class RawRecords {
   }
 }
 
+/** No record of a program names more, and the whole record is searched for each. */
+const MOST_COMMANDS = 100;
 /** A text as it stands in a record. */
 const inText = (text: string) => JSON.stringify(text).slice(1, -1);
+/** The same letters for a text that is quoted, however often and by whom. */
+const withoutEscapes = (text: string) =>
+  text
+    .replace(/(?<!\\)\\+u([\da-f]{4})/gi, (_, code: string) =>
+      String.fromCharCode(Number.parseInt(code, 16)),
+    )
+    .replaceAll('\\', '');
 
 /** No path is longer, and what is counts as a sensitive one. */
 const isSensitiveName = (text: string) => text.length <= 4096 && isSensitivePath(text);
