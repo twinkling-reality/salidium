@@ -1032,7 +1032,11 @@ const DESTRUCTIVE: Array<{ id: string; pattern: Pick<RegExp, 'test'>; summary: s
 function maskLiterals(command: string, unread?: Array<[from: number, to: number]>): string {
   // Every character becomes a space and every newline a mark, so that offsets are preserved and a
   // line break inside a text is told from one between two commands.
-  const blank = (m: string) => m.replace(/[^\n]/g, ' ').replaceAll('\n', IN_TEXT);
+  const blank = (m: string) =>
+    m
+      .split('\n')
+      .map((line) => ' '.repeat(line.length))
+      .join(IN_TEXT);
   return maskHeredocs(command, blank).replace(LITERAL, (text, at: number) => {
     // A line that ends in a backslash goes on in the next one, but not inside a comment.
     const isJoint = /^\\\r?\n/.test(text);
