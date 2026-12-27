@@ -195,7 +195,8 @@ describe('what the events tell beyond the state', () => {
         ...{ lastMessage, parts: text ? [...parts, 'm2'] : parts },
       });
     });
-    const hook = b.turnEnded('dle.\n\nDone.');
+    const source = { provider: 'claude-code', channel: 'hook' } as const;
+    const hook = { ...b.turnEnded('dle.\n\nDone.'), id: 'by-hook', source };
     if (!thinking || !first || !last) throw new Error('missing');
     for (const ends of [
       [hook, thinking, first, last],

@@ -1,6 +1,6 @@
 import type { StoredEvent } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
-import { toldIn } from '../facts/told.ts';
+import { type Told, toldIn } from '../facts/told.ts';
 import { wayOf } from '../facts/wayOf.ts';
 import { cloneState, replayEvents } from '../history/replay.ts';
 import { sessionFrom, stateOf } from '../testing/examplePagesBuilder.ts';
@@ -176,11 +176,73 @@ describe('a request of which one account hides a value', () => {
   });
 });
 
+const begin = [asks('hook', 1, 'Which one?'), asks('record', 1, 'Which one?')];
+const ends = (way: 'hook' | 'record', at: number, lastMessage: string, parts?: string[]) =>
+  told(way, at, { kind: 'turn.ended', outcome: 'completed', lastMessage, ...{ parts } });
+const says = (at: number, text: string, messageId = `m${at}`) =>
+  told('record', at, { kind: 'agent.message', text, messageId });
+/**
+ * The entries of the record: each piece, and the whole behind the last one. When the agent `thinks`
+ * before the last one, the record ends the turn also there, with what was said so far.
+ */
+const cut = (at: number, pieces: string[], whole: string, thinks = false) => {
+  const said = pieces.map((text, i) => says(at + i / 10, text));
+  const last = said.length - 1;
+  const parts = said.map(({ id }) => id);
+  const soFar = pieces.slice(0, last).join('').replace(KEY, HIDDEN);
+  return [
+    ...said.slice(0, last),
+    ...(thinks ? [ends('record', at + last / 10 - 0.05, soFar, parts.slice(0, last))] : []),
+    ...said.slice(last),
+    ends('record', at + last / 10, whole, parts),
+  ];
+};
+/** An answer to which nobody knew a value yet, or every value: cut at these letters, with its hook. */
+const answered = (at: number, text: string, cuts: number[] = []) => {
+  const hiding = (words: string) => words.replaceAll(KEY, HIDDEN);
+  const pieces = [0, ...cuts].map((from, i) => hiding(text.slice(from, cuts[i])));
+  const [last = '', only] = [pieces.at(-1), pieces.length === 1];
+  const record = only ? [says(at, last), ends('record', at, last)] : cut(at, pieces, hiding(text));
+  return { record, hook: ends('hook', at + cuts.length / 10, last), text: hiding(text) };
+};
+/** As they can arrive: a hook at once or late, before the record of all or behind it. */
+const ordersOf = (...all: Array<{ record: StoredEvent[]; hook: StoredEvent }>) => {
+  const [hooks, records] = [all.map(({ hook }) => hook), all.map(({ record }) => record)];
+  return [
+    all.flatMap(({ record, hook }) => [...record, hook]),
+    all.flatMap(({ record, hook }) => [hook, ...record]),
+    [...hooks, ...records.flat()],
+    [...records.flat(), ...hooks],
+    records.flat(),
+  ];
+};
+/** As the record of Codex has it, which ends a turn once. */
+const byCodex = (event: StoredEvent): StoredEvent => {
+  const channel = event.source.channel === 'hook' ? 'hook' : 'rollout';
+  return { ...event, source: { provider: 'codex', channel } };
+};
+/** The words of the page, those among the steps, and all that the state keeps of what was said. */
+const shown = (...events: StoredEvent[]) => {
+  const { page, state, events: all } = sessionOf(...begin, ...events);
+  const { entries = [] } = wayOf(state, all, toldIn(all), 'p1') ?? {};
+  // The daemon reads them as they come in.
+  const byOne = all.reduce((told: Told, event) => toldIn([event], told), { ends: undefined });
+  expect(byOne.ends).toEqual(toldIn(all).ends);
+  const { answer, later = [] } = page.turns[0] ?? {};
+  const { lastMessage, headline, latest } = state.turns[0] ?? {};
+  return {
+    answers: [answer, ...later].map((said) => said?.text),
+    left: [page.turns[0]?.end, page.turns[0]?.spoke],
+    steps: entries.flatMap((one) => (one.is === 'said' ? [one.text] : [])),
+    hasSaid: page.way.said === true,
+    state: { lastMessage, headline, latest },
+    waits: (state.waits ?? []).map(({ summary }) => summary),
+    claims: state.claims.map(({ text }) => text),
+  };
+};
+
 describe('an answer of which one account hides a value', () => {
-  const ends = (way: 'hook' | 'record', at: number, lastMessage: string) =>
-    told(way, at, { kind: 'turn.ended', outcome: 'completed', lastMessage });
   const says = (at: number, text: string) => told('record', at, { kind: 'agent.message', text });
-  const begin = [asks('hook', 1, 'Which one?'), asks('record', 1, 'Which one?')];
   const answersOf = (...events: StoredEvent[]) =>
     pageOf(...begin, ...events).turns.flatMap(({ answer, later }) =>
       [answer, ...later].map((said) => said?.text),
@@ -447,34 +509,6 @@ describe('an answer of which one account hides a value', () => {
 });
 
 describe('an answer that was cut at its limit and went on, with a value in it', () => {
-  const begin = [asks('hook', 1, 'Which one?'), asks('record', 1, 'Which one?')];
-  const ends = (way: 'hook' | 'record', at: number, lastMessage: string, parts?: string[]) =>
-    told(way, at, { kind: 'turn.ended', outcome: 'completed', lastMessage, ...{ parts } });
-  const says = (at: number, text: string, messageId = `m${at}`) =>
-    told('record', at, { kind: 'agent.message', text, messageId });
-  /** The entries of the record: each piece, and the whole behind the last one. */
-  const cut = (at: number, pieces: string[], whole: string) => {
-    const said = pieces.map((text, i) => says(at + i / 10, text));
-    const { length } = said;
-    const parts = said.map(({ id }) => id);
-    return [...said, ends('record', at + (length - 1) / 10, whole, parts)];
-  };
-  /** The words of the page, those among the steps, and all that the state keeps of what was said. */
-  const shown = (...events: StoredEvent[]) => {
-    const { page, state, events: all } = sessionOf(...begin, ...events);
-    const { entries = [] } = wayOf(state, all, toldIn(all), 'p1') ?? {};
-    const { answer, later = [] } = page.turns[0] ?? {};
-    const { lastMessage, headline, latest } = state.turns[0] ?? {};
-    return {
-      answers: [answer, ...later].map((said) => said?.text),
-      steps: entries.flatMap((one) => (one.is === 'said' ? [one.text] : [])),
-      hasSaid: page.way.said === true,
-      state: { lastMessage, headline, latest },
-      waits: (state.waits ?? []).map(({ summary }) => summary),
-      claims: state.claims.map(({ text }) => text),
-    };
-  };
-
   it.each([
     ['in a value', ['The word is mango-', 'Wq8821k and it ends.']],
     ['before the last letter of one', ['The word is mango-Wq8821', 'k and it ends.']],
@@ -484,11 +518,14 @@ describe('an answer that was cut at its limit and went on, with a value in it', 
     ['behind one of five', ['One, tw', 'o, thr', `ee ${KEY}, fo`, 'ur, fi', 've.']],
     ['before one in the last', ['It begins he', `re and ends with ${KEY}.`]],
     ['in a question', ['Is mango-', 'Wq8821k the right one?']],
+    ['where a question seemed to end', ['Should I use mango-', 'Wq8821k or not?']],
+    ['behind the value', [`Should I use ${KEY}`, ' or n', 'ot?']],
   ])('stands once, and its pieces nowhere, when it was cut %s', (_, pieces) => {
     const whole = pieces.join('').replace(KEY, HIDDEN);
     const last = pieces.at(-1) ?? '';
     const expected = {
       answers: [whole],
+      left: [undefined, undefined],
       steps: [],
       hasSaid: false,
       state: { lastMessage: whole, headline: whole, latest: whole },
@@ -496,16 +533,73 @@ describe('an answer that was cut at its limit and went on, with a value in it', 
       claims: [whole],
     };
     const hook = ends('hook', 6, last);
-    const record = cut(5.5, pieces, whole);
-    for (let place = 0; place <= record.length; place += 1)
-      expect(shown(...record.slice(0, place), hook, ...record.slice(place))).toEqual(expected);
-    expect(shown(...record)).toEqual(expected);
+    for (const thinks of [false, true]) {
+      const record = cut(5.5, pieces, whole, thinks);
+      for (let place = 0; place <= record.length; place += 1)
+        expect(shown(...record.slice(0, place), hook, ...record.slice(place))).toEqual(expected);
+      expect(shown(...record)).toEqual(expected);
+    }
+  });
+
+  it('is no reason to leave out its words when the agent says a piece of it once more', () => {
+    const pieces = ['I look at the shop', ' and the bakery.'];
+    const [all, again] = [cut(5, pieces, pieces.join('')), says(9, pieces[0] ?? '')];
+    expect(shown(...all, again).claims).toEqual([pieces.join(''), pieces[0]]);
+    // Also when a value was hidden in between.
+    const hidden = [says(7, `It is ${HIDDEN}.`), ends('record', 7, `It is ${HIDDEN}.`)];
+    const { claims } = shown(...all, ...hidden, ends('hook', 7, `It is ${KEY}.`), again);
+    expect(claims).toEqual([pieces.join(''), `It is ${HIDDEN}.`, pieces[0]]);
+  });
+
+  describe('and how long it takes', () => {
+    const cpuOf = (work: () => unknown) => {
+      const from = process.cpuUsage();
+      work();
+      const { user, system } = process.cpuUsage(from);
+      return user + system;
+    };
+    /** How much longer it takes with more. The best of three, because the machine is busy as well. */
+    const timesMore = (timeOf: (n: number) => number, few: number, many: number) => {
+      const best = (n: number) => Math.min(...[1, 2, 3].map(() => timeOf(n)));
+      return best(many) / best(few);
+    };
+    const numbered = (events: StoredEvent[]) =>
+      events.map((event, i) => ({ ...event, seq: i + 1 }));
+    const answer = (i: number, at: number) => {
+      const pieces = [`Number ${i} is man`, 'go-Wq88', `21k ${i}.`];
+      const record = cut(at, pieces, `Number ${i} is ${HIDDEN} ${i}.`, true);
+      return [ends('hook', at, pieces[2] ?? ''), ...record];
+    };
+
+    it('is no more in a session that is long', () => {
+      const timeOf = (n: number) => {
+        const before = Array.from({ length: n }, (_, i) => says(i / 1000, `Number ${i} is ready.`));
+        const answers = Array.from({ length: 200 }, (_, i) =>
+          answer(i, 60 + i).map((event) => ({ ...event, turnId: `t${i}` })),
+        ).flat();
+        const all = numbered([...before, ...answers]);
+        const state = stateFrom(all.slice(0, n));
+        return cpuOf(() => replayEvents(state, all));
+      };
+      expect(timesMore(timeOf, 500, 16_000)).toBeLessThan(5);
+    });
+
+    it('is no more for each of them when there are many at one moment', () => {
+      const many = Array.from({ length: 40 }, (_, i) => answer(i, i / 1000)).flat();
+      expect(sessionOf(...many).state.turns[0]?.accounts?.length).toBeLessThan(20);
+      const timeOf = (n: number) => {
+        const all = numbered(Array.from({ length: n }, (_, i) => answer(i, i / 1000)).flat());
+        return cpuOf(() => toldIn(all));
+      };
+      expect(timesMore(timeOf, 1_000, 16_000)).toBeLessThan(100);
+    });
   });
 
   it.each([
     [['It begins he', `re and ends with ${KEY}.`], `re and ends with ${HIDDEN}.`],
     // Where the value begins is known only from the pieces.
     [['SHOP_PASSWORD=', `${KEY} and start it.`], `${HIDDEN} and start it.`],
+    [['Use postgres://s', `hop:${KEY}@db now.`], `hop:${HIDDEN}@db now.`],
   ])('hides what only the hook of its last piece hides: %j', (pieces, last) => {
     const whole = pieces.join('');
     const record = cut(5, pieces, whole);
@@ -518,7 +612,7 @@ describe('an answer that was cut at its limit and went on, with a value in it', 
         [whole.replace(KEY, HIDDEN)],
         [],
       ]);
-      expect(JSON.stringify(state)).not.toContain(KEY);
+      expect(JSON.stringify([state, sessionOf(...begin, ...all).state])).not.toContain(KEY);
     }
   });
 
@@ -633,6 +727,17 @@ describe('an answer that was cut at its limit and went on, with a value in it', 
     const { claims } = shown(...cut(5, pieces, whole), ends('hook', 5.1, pieces[1] ?? ''));
     expect(claims).toEqual(expect.arrayContaining(['All 12 tests pass.', 'All 7 checks pass.']));
     expect(claims.join()).not.toMatch(/mango|Wq8821k/);
+    // The number is another one when the daemon began again between a piece and the whole.
+    const [line, again] = [1, 7].map((number) => `All 12 tests pass with [SECRET#${number}].`);
+    const all = cut(5, [`${line}\n\nAll 7 checks`, ' pass.'], `${again}\n\nAll 7 checks pass.`);
+    expect(shown(...all).claims).toEqual([line, 'All 7 checks pass.']);
+  });
+
+  it('takes no words away that an earlier answer said', () => {
+    const [first, whole] = ['It is ready.', `The word is ${HIDDEN} and it ends.`];
+    const next = cut(7, ['The word is mango-', 'Wq8821k and it ends.'], whole);
+    const before = [ends('hook', 5, first), says(5, first), ends('record', 5, first)];
+    expect(shown(...before, ...next).claims).toEqual([first, whole]);
   });
 
   it('gives a harmless word the same page', () => {
@@ -648,6 +753,346 @@ describe('an answer that was cut at its limit and went on, with a value in it', 
       return JSON.parse(JSON.stringify(all).replaceAll(stands, 'VALUE'));
     };
     expect(page(KEY, HIDDEN)).toEqual(page('mango-tango'));
+  });
+});
+
+describe('the answers of an agent that a stop hook sent back', () => {
+  /** As long as the value, so that it is cut at the same place, and no secret. */
+  const HARMLESS = 'mango-tango-1';
+
+  it.each<[string, [string, number[]?], [string, number[]?]]>([
+    [
+      'the last piece begins with the next one',
+      ['I ran the checks. Done. Nothing is left.', [18]],
+      ['Done.'],
+    ],
+    [
+      'the next one begins with the last piece',
+      ['I ran the checks.', [10]],
+      ['checks. is a typo of mine.'],
+    ],
+    ['the last piece is the next one', ['I ran the checks. Done.', [12]], ['Done.']],
+    ['the last piece is the one before', ['Done.'], ['I ran the checks. Done.', [18]]],
+    ['the next one goes on with a value', [KEY], [`The word is ${KEY} and it ends.`, [12]]],
+    ['the next one tells more', [`It is ${KEY}.`], [`It is ${KEY}. More.`]],
+    [
+      'the next one tells more in fewer pieces',
+      [`It is ${KEY}.`, [3, 14]],
+      [`It is ${KEY}. More.`, [13]],
+    ],
+    [
+      'the next one repeats the end of it',
+      [`One goes here and two is ${KEY}. It ends.`, [9]],
+      [`${KEY}. It ends.`, [8]],
+    ],
+  ])('are two when %s', (_, first, second) => {
+    const seen = [KEY, HARMLESS].map((value) => {
+      const all = [first, second].map(([text, cuts], i) =>
+        answered(5 + 2 * i, text.replace(KEY, value), cuts),
+      ) as [ReturnType<typeof answered>, ReturnType<typeof answered>];
+      const [one, two] = all.map(({ text }) => text);
+      return ordersOf(...all).map((order) => {
+        const { answers, left, steps, state, claims } = shown(...order);
+        expect([answers, left, steps]).toEqual([[one, two], [undefined, undefined], []]);
+        expect(state.lastMessage).toBe(two);
+        const stands = value === KEY ? HIDDEN : value;
+        return JSON.parse(JSON.stringify([state, claims]).replaceAll(stands, 'VALUE'));
+      });
+    });
+    expect(seen[0]).toEqual(seen[1]);
+    expect(JSON.stringify(seen)).not.toMatch(/mango|Wq8821k/);
+  });
+
+  it.each<[string, number[], number[]]>([
+    ['whole', [], []],
+    ['cut at the same letter', [18], [18]],
+    ['cut at another letter', [18], [24]],
+    ['cut only the second time', [], [18]],
+  ])('stand once when it says the same again, %s', (_, first, second) => {
+    const text = `The word is ${KEY} and it ends.`;
+    for (const order of ordersOf(answered(5, text, first), answered(7, text, second))) {
+      const { answers, left, steps, state, claims } = shown(...order);
+      const whole = `The word is ${HIDDEN} and it ends.`;
+      expect([answers, left, steps]).toEqual([[whole], [undefined, undefined], []]);
+      expect([claims, state.lastMessage]).toEqual([[whole], whole]);
+      // Nor is a piece of it the last word when the agent goes on.
+      const work = runs('record', 9, 'c1', 'ls').slice(0, 1);
+      expect(shown(...order, ...work).left[1]).toBeUndefined();
+    }
+  });
+
+  it('are over with the whole of the last one, also when a piece of it was hidden as well', () => {
+    const [first, half, rest] = [answered(5, KEY), says(7, 'mango-Wq88'), says(7.2, '21k')];
+    const again = [
+      ...[half, ends('record', 7.1, '[SECRET#2]', [half.id])],
+      ...[rest, ends('record', 7.2, HIDDEN, [half.id, rest.id])],
+    ];
+    for (const order of ordersOf(first, { record: again, hook: ends('hook', 7.2, '21k') })) {
+      const { answers, left } = shown(...order);
+      expect([answers, left]).toEqual([[HIDDEN], [undefined, undefined]]);
+    }
+  });
+
+  it('are one of the time of its last block, also when it is longer than what is kept of it', () => {
+    const blocks = Array.from({ length: 40 }, (_, i) => `Part ${i} of it. ${LONG.slice(0, 300)}`);
+    const record = blocks.flatMap((block, i) => {
+      const text = blocks.slice(0, i + 1).join('\n\n');
+      const hole = `\n… [${text.length - 8_000} chars omitted by Salidium] …\n`;
+      const kept = text.length > 8_000 ? text.slice(0, 6_000) + hole + text.slice(-2_000) : text;
+      return [says(5 + i / 10, block, 'one'), ends('record', 5 + i / 10, kept)];
+    });
+    const { page, state } = sessionOf(...begin, ...record);
+    const { answer, later } = page.turns[0] ?? {};
+    expect([answer?.at, later]).toEqual([record.at(-1)?.ts, []]);
+    expect(answer?.text).toContain('Part 39 of it.');
+    expect(state.turns[0]?.lastMessage).toContain('Part 39 of it.');
+  });
+
+  describe('when the daemon began again between two of the entries', () => {
+    const [one, two] = ['[SECRET#1]', '[SECRET#7]'];
+
+    it.each([
+      [one, two, two],
+      [one, one, two],
+      [two, two, one],
+      [two, one, one],
+    ])('are one in two blocks, whatever number the value has: %s, %s, %s', (a, b, c) => {
+      const blocks = (value: string) => `The word is ${value}.\n\nAll is done.`;
+      const record = [
+        ...[says(5, `The word is ${a}.`, 'm'), ends('record', 5, `The word is ${a}.`)],
+        ...[says(5.1, 'All is done.', 'm'), ends('record', 5.1, blocks(b))],
+      ];
+      const hook = ends('hook', 5.1, blocks(c));
+      for (let place = 0; place <= record.length; place += 1) {
+        const all = shown(...record.slice(0, place), hook, ...record.slice(place));
+        expect([all.answers, all.steps, all.left]).toEqual([
+          [blocks(b)],
+          [],
+          [undefined, undefined],
+        ]);
+        expect(all.claims).toHaveLength(2);
+      }
+    });
+
+    it('are the two of the record, whatever number the hooks give the value', () => {
+      const texts = [`It is ${one}.`, `It is ${one}. More.`] as const;
+      const [first, second] = texts.map((text, i) => ({
+        record: [says(5 + 2 * i, text), ends('record', 5 + 2 * i, text)],
+        hook: ends('hook', 5 + 2 * i, text.replace(one, two)),
+      })) as [
+        { record: StoredEvent[]; hook: StoredEvent },
+        { record: StoredEvent[]; hook: StoredEvent },
+      ];
+      for (const order of ordersOf(first, second)) expect(shown(...order).answers).toEqual(texts);
+      // The record of Codex ends the turn once, behind the second one.
+      const codex = { ...first, record: first.record.slice(0, 1) };
+      for (const order of ordersOf(codex, second)) {
+        const { answers, steps, state } = shown(...order.map(byCodex));
+        expect([answers, steps]).toEqual([[texts[1]], [texts[0]]]);
+        // The state keeps the number with which it was told first.
+        expect(state.lastMessage?.replace(two, one)).toBe(texts[1]);
+      }
+    });
+
+    it('hide a value that only the last hook tells openly', () => {
+      const open = (text: string) => ends('hook', 7, text);
+      const says = answered(5, `It is ${KEY}.`);
+      for (const [text, cuts] of [
+        [`It is ${KEY}.`, []],
+        [`It is ${KEY}. More.`, []],
+        [`It is ${KEY}. More.`, [12]],
+      ] as const) {
+        const next = answered(7, text, [...cuts]);
+        const hook = open(text.slice(cuts[0]));
+        for (const order of [
+          [...says.record, says.hook, ...next.record, hook],
+          [...says.record, says.hook, hook, ...next.record],
+          [...says.record, ...next.record, says.hook, hook],
+          [says.hook, ...says.record, ...next.record, hook],
+        ]) {
+          const { answers, claims, state, steps } = shown(...order);
+          expect(answers).toEqual([...new Set([says.text, next.text])]);
+          expect(JSON.stringify([claims, state, steps])).not.toMatch(/mango|Wq8821k/);
+        }
+      }
+    });
+  });
+
+  it('are told by the hook that comes late as well, and none takes the end of another', () => {
+    const [one, more, again] = ['It is KEY.', 'It is KEY. More.', 'It is KEY. More. Again.'];
+    const record = (at: number, text: string, value = HIDDEN) => {
+      const words = text.replace('KEY', value);
+      return [says(at, words), ends('record', at, words)];
+    };
+    const hook = (at: number, text: string, value = KEY) =>
+      ends('hook', at, text.replace('KEY', value));
+    const close = [...record(5, one), ...record(7, more)];
+    const far = [...record(60, more), ...record(75, again)];
+    const [first, second, third] = [one, more, again].map((text) => text.replace('KEY', HIDDEN));
+    for (const [all, expected] of [
+      [
+        [...close, hook(7, one), hook(7.1, more)],
+        [first, second],
+      ],
+      [
+        [hook(7, one), hook(7.1, more), ...close],
+        [first, second],
+      ],
+      [
+        [...close, hook(7, one, '[SECRET#7]'), hook(7.1, more, '[SECRET#7]')],
+        [first, second],
+      ],
+      [
+        [...record(5, one), hook(5, one), ...far, hook(75, more), hook(75.1, again)],
+        [first, second, third],
+      ],
+      // What the hook of the first one shows is no value of the second one.
+      [
+        [...record(5, one, KEY), ...record(7, one), hook(7, one), hook(7.1, one, HIDDEN)],
+        [`It is ${KEY}.`, first],
+      ],
+    ] as const)
+      expect(shown(...all).answers).toEqual(expected);
+  });
+
+  it('are hidden by their hooks when the record read both before the value was known', () => {
+    const [one, two] = [5, 7].map((at) => ({
+      record: [says(at, `It is ${KEY}.`), ends('record', at, `It is ${KEY}.`)],
+      hook: ends('hook', at, `It is ${HIDDEN}.`),
+    })) as [ReturnType<typeof answered>, ReturnType<typeof answered>];
+    const codex = { ...one, record: one.record.slice(0, 1) };
+    // Without the hooks nobody knows it.
+    for (const [index, order] of [ordersOf(one, two), ordersOf(codex, two)].entries())
+      for (const all of order.slice(0, -1)) {
+        const { answers, state } = shown(...(index ? all.map(byCodex) : all));
+        expect([answers, state.lastMessage]).toEqual([[`It is ${HIDDEN}.`], `It is ${HIDDEN}.`]);
+      }
+  });
+
+  it('hide what an earlier one hid, also when the record of the next one is not read yet', () => {
+    const before = [says(5, `It is ${HIDDEN}.`), ends('record', 5, `It is ${HIDDEN}.`)];
+    const hooks = [ends('hook', 5, `It is ${KEY}.`), ends('hook', 60, `It is ${KEY}. More.`)];
+    expect(shown(...before, ...hooks).answers).toEqual([
+      `It is ${HIDDEN}.`,
+      `It is ${HIDDEN}. More.`,
+    ]);
+  });
+
+  it('give a value the number that it has in the nearest one', () => {
+    const { steps } = shown(
+      says(3, `I look at ${OTHER}.`),
+      ...[says(5, `It is ${HIDDEN}.`), ends('record', 5, `It is ${HIDDEN}.`)],
+      ...[says(7, 'It is [SECRET#2].'), ends('record', 7, 'It is [SECRET#2].')],
+      ends('hook', 7, `It is ${OTHER}.`),
+    );
+    expect(steps).toEqual(['I look at [SECRET#2].']);
+  });
+
+  it('are two also when only the end in the record hides what its message shows', () => {
+    const { answers } = shown(
+      ...[says(5, `It is ${KEY}.`), ends('record', 5, `It is ${HIDDEN}.`)],
+      says(7, `It is ${KEY}. It is not ${OTHER}.`),
+      ends('record', 7, `It is ${HIDDEN}. It is not [SECRET#2].`),
+    );
+    expect(answers).toEqual([`It is ${HIDDEN}.`, `It is ${HIDDEN}. It is not [SECRET#2].`]);
+  });
+
+  it('are the last one in Codex, and the one before is a word on the way', () => {
+    const [first, second] = [`It is ${HIDDEN}.`, 'It is [SECRET#2].'];
+    const entry = (at: number, text: string) => ({
+      record: [says(at, text)],
+      hook: ends('hook', at, text),
+    });
+    const [before, last] = [entry(5, first), entry(7, second)];
+    last.record.push(ends('record', 7, second));
+    for (const order of ordersOf(before, last).map((events) => events.map(byCodex))) {
+      const { answers, steps, state } = shown(...order);
+      expect([answers, steps, state.lastMessage]).toEqual([[second], [first], second]);
+      expect(pageOf(...begin, ...order).turns[0]?.answer?.at).toBe(last.record[0]?.ts);
+    }
+    // It can say the same both times.
+    const same = [says(5, second), ends('hook', 5, second), ...last.record, last.hook].map(byCodex);
+    expect(pageOf(...begin, ...same).turns[0]?.answer?.at).toBe(last.record[0]?.ts);
+  });
+
+  it('are in Codex not taken for a message that is not their own', () => {
+    const [message, hook] = [says(5, `It is ${HIDDEN}.`), ends('hook', 5, `It is ${KEY}.`)];
+    const [far, next] = [60, 6].map((at) => ends('hook', at, `It is ${OTHER}.`));
+    if (!far || !next) throw new Error('missing');
+    // The message of the later one was not read yet.
+    for (const all of [
+      [message, far],
+      [far, message],
+    ]) {
+      const { answers, state } = shown(...all.map(byCodex));
+      expect([answers, state.lastMessage]).toEqual([[`It is ${OTHER}.`], `It is ${OTHER}.`]);
+    }
+    for (const all of [
+      [message, hook, next],
+      [hook, next, message],
+    ]) {
+      const { answers, state } = shown(...all.map(byCodex));
+      expect([answers, state.lastMessage]).toEqual([
+        [`It is ${HIDDEN}.`, `It is ${OTHER}.`],
+        `It is ${OTHER}.`,
+      ]);
+      expect(JSON.stringify(sessionOf(...begin, ...all.map(byCodex)).state)).not.toContain(KEY);
+    }
+  });
+});
+
+describe('an answer and its hooks', () => {
+  const [open, hidden] = [`It is ${KEY}.`, `It is ${HIDDEN}.`];
+  const record = [says(5, hidden), ends('record', 5, hidden)];
+  const stateAfter = (...events: StoredEvent[]) => sessionOf(...begin, ...events).state;
+
+  it('ask one question where two hooks are installed, and keep the words when the agent goes on', () => {
+    const [first, second] = [5, 5.3].map((at) => ends('hook', at, 'Shall I go on?'));
+    if (!first || !second) throw new Error('missing');
+    const asked = [says(5, 'Shall I go on?'), ends('record', 5, 'Shall I go on?')];
+    for (const all of [
+      [first, second],
+      [...asked, first, second],
+      [first, second, ...asked],
+    ])
+      expect(shown(...all).waits).toEqual(['Shall I go on?']);
+    const work = runs('record', 5.4, 'c1', 'ls').slice(0, 1);
+    const { turns } = stateAfter(...asked, first, ...work, second);
+    expect(turns[0]?.lastMessage).toBe('Shall I go on?');
+  });
+
+  it('need no second copy of the words', () => {
+    const { turns } = stateAfter(...record, ends('hook', 5, hidden));
+    expect(turns[0]?.accounts).toBeUndefined();
+  });
+
+  it('have the words of the hook until the record has all, and the earlier time', () => {
+    const all = `${hidden}\n\nDone.`;
+    const { answers, state } = shown(...record, ends('hook', 5, all));
+    expect([answers, state.lastMessage]).toEqual([[all], all]);
+    const [early, late] = [ends('hook', 5, hidden), [says(5, hidden), ends('record', 5.5, hidden)]];
+    expect(pageOf(...begin, ...late, early).turns[0]?.answer?.at).toBe(early.ts);
+  });
+
+  it('hide the value also when the agent is at work again, and in what it said last', () => {
+    const work = runs('record', 6, 'c1', 'ls').slice(0, 1);
+    const read = [says(5, open), ends('record', 5, open)];
+    for (const all of [
+      [...record, ...work, ends('hook', 5, open)],
+      [...work, ends('hook', 5, hidden), ...read],
+    ])
+      expect(JSON.stringify(stateAfter(...all))).not.toContain(KEY);
+    const broken = told('record', 8, { kind: 'turn.ended', outcome: 'interrupted' });
+    const all = [...record, says(6, `I look at ${KEY}.`), ends('hook', 5, open), broken];
+    expect(shown(...all).left[1]).toMatchObject({ text: `I look at ${HIDDEN}.` });
+  });
+
+  it('are no words behind the answer when the message has another number', () => {
+    const message = says(5.3, hidden);
+    expect(shown(ends('hook', 5, 'It is [SECRET#7].'), message).left).toEqual([
+      undefined,
+      undefined,
+    ]);
   });
 });
 

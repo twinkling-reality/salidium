@@ -1,6 +1,7 @@
 import type {
   Hunk,
   PageWay,
+  Said,
   StoredEvent,
   WayEntry,
   WayHelper,
@@ -8,6 +9,7 @@ import type {
   WayStep,
   Words,
 } from '@salidium/protocol';
+import { holdsHidden } from '../redaction/redactText.ts';
 import { isSensitivePath } from '../redaction/sensitivePaths.ts';
 import { cutWord } from '../state/accounts.ts';
 import { unnumbered } from '../state/changeLog.ts';
@@ -205,6 +207,10 @@ function stepOf(call: Activity, seen: Seen, longest?: number): WayStep {
   };
 }
 
+/** The numbers differ where the daemon began again between a message and the end that repeats it. */
+const holds = ({ text }: Words, part: string): boolean =>
+  unnumbered(text).includes(unnumbered(part));
+
 /** What the agent said on the way. The account at the end stands on the page already. */
 function saidIn(
   events: readonly StoredEvent[],
@@ -224,6 +230,14 @@ function saidIn(
     const isCut = !isOne && a && b && [a, b].every(({ id }) => told.pieces?.has(id));
     return isCut ? cutWord(a.text, b.text) : (['', ''] as const);
   };
+  /** Under another number it can be another value. Only the message at an end has the words of it. */
+  const isAnswer = (words: Said, turn: string) => (one: Words) =>
+    isSameText(one, words) &&
+    (one.text === words.text ||
+      !holdsHidden(words.text) ||
+      (told.ends?.get(turn) ?? []).some(
+        ({ text, at, begun = at }) => text === one.text && begun <= words.at && words.at <= at,
+      ));
   return said.flatMap((event, i) => {
     const { id, ts: at, turnId: turn = NO_TURN, seq } = event;
     if (told.pieces?.get(id)) return [];
@@ -233,11 +247,11 @@ function saidIn(
     // A long account is written down in pieces, each at the moment at which the request ends.
     const isEnd =
       !text ||
+      ends.some(isAnswer({ at, ...words }, turn)) ||
       ends.some(
         (one) =>
-          isSameText(one, words) ||
-          (told.pieces?.has(id) && one.text.includes(words.text)) ||
-          (over.has(at) && one.text.includes(words.text.slice(0, OPENS))),
+          (told.pieces?.has(id) && holds(one, words.text)) ||
+          (over.has(at) && holds(one, words.text.slice(0, OPENS))),
       ) ||
       isHiddenEnd({ at, ...words }, turn, told);
     return isEnd ? [] : [{ is: 'said', id, at, ...words, seq }];

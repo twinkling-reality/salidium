@@ -1,8 +1,9 @@
 import type { FileSum, Heard, PageCommit, PageTurn, Said } from '@salidium/protocol';
-import { isSameAccount } from '../state/accounts.ts';
+import { likeness } from '../state/accounts.ts';
 import { unnumbered } from '../state/changeLog.ts';
 import { ownEntry } from '../state/keyedRecord.ts';
 import type { Activity, FileState, RunState, Turn } from '../state/runState.ts';
+import { isOneMoment } from '../state/ways.ts';
 import { isElsewhere } from '../verification/folders.ts';
 import { type Paused, pausedAfter } from './pauses.ts';
 import { lessOf, most, type room } from './size.ts';
@@ -148,7 +149,7 @@ export const saidAtEnd = ({ turns }: Request, { ends }: Told): Said[] =>
     ? turns
         .flatMap(({ id, lastMessage, endedAt, outcome }) => {
           const told = ends?.get(id);
-          if (told) return told.map(({ by, parts, ...said }) => said);
+          if (told) return told.map(({ by, begun, ...said }) => said);
           const text = lastMessage?.trim();
           const isOver = endedAt && (outcome ?? 'completed') === 'completed';
           return text && isOver ? [{ at: endedAt, ...wordsOf(text) }] : [];
@@ -231,8 +232,9 @@ function brokenOff(
   account: Said,
   spoke: PageTurn['spoke'],
 ): Pick<PageTurn, 'end' | 'spoke'> {
-  const words =
-    spoke && spoke.at > account.at && !isSameAccount(spoke, account) ? spoke : undefined;
+  const isAnswer = ({ at, ...said }: Said) =>
+    likeness(said, account, isOneMoment(at, account.at)).like;
+  const words = spoke && spoke.at > account.at && !isAnswer(spoke) ? spoke : undefined;
   const steps = turns.flatMap(({ activityIds }) =>
     activityIds.flatMap((id) => {
       const call = activities[id];
@@ -344,6 +346,10 @@ export function turnOf(
     .flatMap((turn) => around.spoke?.get(turn) ?? [])
     .sort((a, b) => byTime(a.at, b.at))
     .at(-1);
+  // It can have ended with an answer that stands further up already.
+  const over = [answer, ...said, ...[...own].map((turn) => ({ at: around.endedAt?.get(turn) }))]
+    .map((one) => one?.at ?? '')
+    .reduce((a, b) => (a > b ? a : b));
   const heard = around.heard?.get(id);
   const added = most(first?.added ?? [], MOST);
   const later = most(said, MOST);
@@ -354,7 +360,7 @@ export function turnOf(
   );
   const [at, asked] = [first?.startedAt ?? state.startedAt, first?.prompt.trim()];
   const ends: Pick<PageTurn, 'answer' | 'end' | 'spoke'> = answer
-    ? { answer, ...brokenOff(state, turns, last, said.at(-1) ?? answer, spoke) }
+    ? { answer, ...brokenOff(state, turns, last, { ...(said.at(-1) ?? answer), at: over }, spoke) }
     : { end: endOf(last), ...(spoke ? { spoke } : {}) };
   // An end without a time is only a record that goes no further.
   const isOpen = ends.end?.how === 'silent' && !ends.end.at;

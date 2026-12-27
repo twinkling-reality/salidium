@@ -15,7 +15,7 @@ import type {
 } from '@salidium/protocol';
 import type { CommandWrite, CommandWrites } from '../shell/commandWrites.ts';
 import type { CommandReading } from '../verification/classifyCommand.ts';
-import type { Message } from './accounts.ts';
+import type { Account, Message } from './accounts.ts';
 import type { Told, Way } from './ways.ts';
 
 /**
@@ -136,10 +136,11 @@ export interface Turn {
   endedAt?: string;
   outcome?: 'completed' | 'interrupted' | 'failed';
   lastMessage?: string;
-  /** So many messages make up the last one, because it was cut at its limit and went on. */
-  parts?: number;
-  /** The entry of the first of these messages and the words of the last one, see `Parts`. */
-  cut?: { first?: string | undefined; last?: string | undefined };
+  /**
+   * What was told at its ends, see `answersIn`. Absent where the last message says it all: nobody
+   * told other words, and they were not cut at their limit.
+   */
+  accounts?: Account[];
   /** Which ways told that this is the last message. */
   endedBy?: Way[];
   /** Which ways told what the person asked. */

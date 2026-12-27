@@ -126,7 +126,7 @@ export {
 export { REDACTION_VERSION } from './redaction/version.ts';
 export { nativePath, wholePath } from './shell/nativePath.ts';
 export { withinSteps } from './shell/readingSteps.ts';
-export { cutWord, type Message, messageAfter, partsOf } from './state/accounts.ts';
+export { accountOf, cutWord, type Message, messageAfter } from './state/accounts.ts';
 export { askedWords, basename, clip, shortSha, unnumbered } from './state/changeLog.ts';
 export { withoutPrivate } from './state/commandWrites.ts';
 export { createInitialState, REDUCER_VERSION, reviveState } from './state/createInitialState.ts';

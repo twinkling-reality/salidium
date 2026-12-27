@@ -2,6 +2,7 @@ import { setImmediate as othersFirst } from 'node:timers/promises';
 import { contentText, promptIn } from '@salidium/adapter-claude-code';
 import {
   AT_ONCE,
+  accountOf,
   askedWords,
   canBeHidden,
   createRedactor,
@@ -12,7 +13,6 @@ import {
   KnownValues,
   type Message,
   messageAfter,
-  partsOf,
   unnumbered,
   type Way,
   wayOf,
@@ -398,11 +398,12 @@ export async function conversationText(
       text = joinedPieces(pieces, isForgotten);
     }
     for (const { item } of pieces) item.isPiece = true;
-    const { first = event.id, last } = partsOf(ids, newest) ?? {};
+    const [first = event.id] = ids;
+    const { parts } = accountOf(event, newest);
     const item = answers.get(first) ?? { ts: event.ts, kind: 'agent says', text };
     if (!answers.has(first)) items.push(item);
     answers.set(first, item);
-    Object.assign(item, { ts: event.ts, text, known: last?.trim() ?? kept.trim() });
+    Object.assign(item, { ts: event.ts, text, known: parts?.last?.trim() ?? kept.trim() });
     const turn = event.turnId ?? '';
     const said = spoken.get(turn) ?? [];
     while (said.at(-1)?.item.isPiece || said.at(-1)?.item === item) said.pop();
