@@ -222,16 +222,17 @@ Sessions that need your attention come first, in this order:
 
 | Title in the list | Why a session is there |
 | --- | --- |
-| **Waiting for you** | The agent waits for your permission, your answer or other input. After three days without activity, or once the computer was started again, it no longer counts as waiting. |
+| **Waiting for you** | The agent waits for your permission, your answer or other input. After three days without activity (`WAITS_AT_MOST_MS`), or once the computer was started again, it no longer counts as waiting. |
+| **Working** | The agent is at work. Its last activity is less than 15 minutes old. This comes after **Waiting for you** (and blank sessions with no recorded answer yet), and ahead of **A check failed** and **Files changed after a check**. |
 | **The answer contains a question** | The agent has finished, and its last answer asks you something. |
 | **No final answer recorded** | The agent was stopped, ended with an error, or broke off, or a request to you has no recorded answer. |
 | **A check failed** | The last result of a test, a build or another check is a failure. |
 | **Files changed after a check** | Code changed after the last run of a check. |
-| **Working** | The agent is at work. Its last activity is less than 15 minutes old. |
 
 The other sessions follow by day, and so does every session after seven days without activity.
 **By project** groups the list by project instead, and the browser remembers that choice. The list
-holds the 500 most recent sessions, and more when there are more from the last 14 days.
+holds the 500 most recent sessions, and more when there are more from the last 14 days, up to 2,000
+sessions.
 
 **Search all sessions** covers every stored session. It looks in names, projects, requests, answers,
 steps, commands, their results, file names and changed lines. For this, Salidium keeps up to 60 KB of text
@@ -332,11 +333,15 @@ The button is there for sessions of Claude Code on a Mac. It also depends on **S
 
 It is missing too when:
 
-- the session worked in your home folder or above it, or its folder is gone,
+- the page is opened on a paired companion device,
+- the conversation is not stored in a file that another agent could read,
+- the session worked in a wide folder (such as your home folder or above it, a Codex/Claude/OpenCode
+  store, `SALIDIUM_HOME`, or Claude Code's temporary folder), or its folder is gone,
 - Claude Code is not found, cannot be restricted to reading in the installed version, or is set up for
-  another service, such as Bedrock or a gateway,
-- a folder on the way to the project has `~` and a digit in its name, or a name that ends with a dot or
-  a space. Claude Code opens no files there.
+  another service (such as Bedrock or a gateway), or the session lives under `SALIDIUM_EXTRA_CLAUDE_DIRS`,
+- a folder on the way to the project (or `SALIDIUM_HOME`) has `~` and a digit in its name, ends with
+  a dot or a space, or has a segment ending in a Windows reserved name (`.con`, `.prn`, `.aux`,
+  `.nul`, `.com0`-`.com9`, `.lpt0`-`.lpt9`). Claude Code opens no files there.
 
 Where the button is missing, the page says why and offers **Copy the question**. Paste the text into a
 new chat in the folder of the project. Use a large model: in our trials, a small one reported problems
@@ -346,8 +351,9 @@ that did not exist.
 
 **More** holds what you need less often. On the page of a session:
 
-- **Project map** shows where the changed files sit in the repository and which files use them. It needs
-  your consent for that repository. See [Map a repository](#map-a-repository-experimental).
+- **Project map** shows where the changed files sit in the repository and which files use them. It is
+  hidden when a session changed no files, and it needs your consent for that repository. See
+  [Map a repository](#map-a-repository-experimental).
 - **Copy for an agent** copies the last request, its answer and the recorded facts, so that another
   agent can go on. **Copy the recorded facts** copies only those.
 - **Raw record** opens the newest entry as Salidium stored it, beside the line in the agent's own file.
@@ -484,8 +490,10 @@ that it erased the rest.
 
 After an upgrade from version 0.9.0 or earlier, fragments of old text can stay inside the store file,
 as SQLite moves rows between pages. So once nothing was recorded for 30 seconds, Salidium writes the
-file anew. That needs free disk for two more copies of it, and for some seconds the page does not
-answer; what the agents do in that time is read afterwards. A store larger than 2 GB, or one on a disk
+file anew in a worker thread. That needs free disk for the live store plus headroom (and another copy
+when temporary storage shares the same filesystem). Read routes and the page shell keep answering
+during the rebuild; routes that write to the store return 503 until it finishes, and what the agents
+do in that time waits to be written afterwards. A store larger than 2 GiB (2.15 GB), or one on a disk
 without that room, is left as it is: `salidium storage compact` writes it anew when you choose, and is
 then the step that leaves none.
 
@@ -727,7 +735,7 @@ and Salidium reads them too, beside your own:
 | `SALIDIUM_EXTRA_CODEX_HOMES` | Codex homes, each read like `CODEX_HOME`: its `sessions` and `archived_sessions` folders |
 | `SALIDIUM_EXTRA_OPENCODE_STORES` | OpenCode `opencode.db` files, each opened read only through the same restricted connection as the default store |
 
-Each is a list of absolute paths separated by `:`. One part of a path may be a pattern with a single
+Each is a list of absolute paths separated by `:` (`;` on Windows). One part of a path may be a pattern with a single
 `*`, which stands for any name not starting with a dot, so a tool that makes one folder per task
 needs a single entry for all of them:
 
@@ -833,9 +841,10 @@ characters), or by words of its name, repository or path, in quotes when there i
 differ: `salidium show` takes the newest session that fits the words, and `salidium forget` deletes
 only by the whole id, because that cannot be undone.
 
-`salidium pin`, `unpin` and `forget` also work while Salidium runs. `salidium reingest` and a change
-with `salidium retention` need it stopped; `salidium config set retention.days 90` changes the limit
-while it runs.
+`salidium pin`, `unpin`, `forget`, and setting a retention limit with `salidium retention <limit>`
+also work while Salidium runs. `salidium reingest`, `salidium retention apply`, and
+`salidium retention compact` need it stopped; `salidium config set retention.days 90` also changes
+the limit while it runs.
 
 | Command | Purpose |
 | --- | --- |
@@ -944,8 +953,10 @@ registration and Claude Code / Codex `PreToolUse` and `PostToolUse` guardrail ho
 CI scanning.
 
 The answers of `salidium_check_session`, `salidium_file_impact` and `salidium_repo_coordination` have the
-field `unreadSessions` when the record of another session is damaged and could not be read. The first two
-name the sessions that were at work in the last 15 minutes, the third names all of the project.
+field `unreadSessions` when the record of another session is damaged and could not be read. All three
+scan within the 1,000 most recent sessions across all projects and stop once their limit is reached:
+the first two check sessions that were at work in the last 15 minutes (up to 30), and the third uses
+`limit` (default 20, max 100).
 
 The server speaks MCP 2024-11-05, 2025-06-18 and 2025-11-25, which begin with `initialize`, and
 2026-07-28, which has no handshake.

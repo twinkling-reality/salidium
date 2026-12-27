@@ -55,8 +55,8 @@ or changes OpenCode's configuration.
   Ring 1 / Ring 2 blast-radius link extraction (`ExecutionLinks`).
 - `packages/adapter-kit` defines adapter-facing contracts.
 - `packages/adapters/*` translate provider hooks and session records into canonical events.
-- `packages/daemon` owns discovery, ingestion (`ingest/relayScript.ts`, `ingest/spool.ts`,
-  `ingest/tailer.ts`, `ingest/storeTailer.ts`), SQLite persistence (`storage/sqliteStore.ts`,
+- `packages/daemon` owns discovery, ingestion (`ingest/relayScript.ts`, `ingest/transcriptTailer.ts`,
+  `ingest/storeTailer.ts`, `ingest/hookIngress.ts`), SQLite persistence (`storage/sqliteStore.ts`,
   `storage/sqliteSchema.ts`, `storage/sqliteEncoding.ts`), paced repository mapping
   (`projectMap/build.ts`), explanation scheduling, and the authenticated loopback server.
 - `packages/ui` renders the list of sessions (`components/sessions/`), the page of one session
@@ -679,9 +679,9 @@ where it stopped after a restart. Only the text of an event is replaced. The che
 and title derived from a changed session are dropped or redacted with it. Then free pages are
 overwritten, the write-ahead log is emptied, and a store that was written before deleted bytes were
 overwritten (`secure_delete`) is written anew once, when nothing has been recorded for 30 seconds
-and the store is not larger than 2 GB. Another thread does that, so the daemon goes on answering.
-Until it is done the store takes no writes: what is read from transcripts waits in memory, a hook is
-kept in the spool, and a deletion waits.
+and the store is not larger than 2 GiB (2.15 GB). Another thread does that, so read routes and the
+page shell keep answering. Until it is done the store takes no writes: HTTP routes that write return
+503, what is read from transcripts waits in memory, a hook is kept in the spool, and a deletion waits.
 
 General redaction then replaces recognized secrets with stable placeholders so a
 repeated secret remains recognizable without revealing it. Provider records are not copied into a
@@ -802,13 +802,14 @@ and nothing else, and the owner token does not open those routes. The consumer r
 dispatched before the owner check with their own authentication, so the default for a consumer
 credential anywhere else is deny. See [Consumer contract](#consumer-contract).
 
-Requests a browser marks `Sec-Fetch-Site: cross-site` are refused before routing, with one
-exception: a top-level navigation to the interface shell, `GET /` with no query, marked
+Requests a browser marks `Sec-Fetch-Site: cross-site` are refused before routing, with two
+exceptions. First, a top-level navigation to the interface shell, `GET /` with no query, marked
 `Sec-Fetch-Mode: navigate` and `Sec-Fetch-Dest: document`. It lets a link on another site open
 Salidium's own interface. The shell document holds no session data, cannot be framed
 (`frame-ancestors 'none'`), and severs the page that opened it (`Cross-Origin-Opener-Policy:
-same-origin`); what it then shows still needs the owner token. Every API, hook, consumer, and
-project-map route, every asset, and every other cross-site request is still refused, and the Host
+same-origin`); what it then shows still needs the owner token. Second, when companion mode is
+enabled, any authenticated request (`owner` or `companion-readonly`) with an allowed `Origin` header
+bypasses the `cross-site` refusal. Every other cross-site request is still refused, and the Host
 and Origin rules run first as before.
 
 The interface keeps the owner token in the browser's `localStorage` for its own origin, port

@@ -85,8 +85,13 @@ selection, and coding-agent guardrails:
 - `packages/ui`: React interface with the list of sessions, the page of a session, and the `#/explore` comprehension workspace.
 - `packages/cli` (`salidium`): self-contained bundled CLI with zero runtime dependencies.
 
-All persistent caches and SQLite stores are written with `0600` permissions inside `0700` private
-directories using `O_NOFOLLOW` and cryptographic integrity checks (fail-closed rebuild on tampering).
+Engine binary caches (`SLIX`, `SLLK`) and the `.zst` checkpoint container use `O_NOFOLLOW`, SHA-256
+verification, and fail-closed rebuild on tampering. SQLite stores (`salidium.db`, `drift.db`,
+`catalog.db`, and `.idx.sqlite`) use `0700` when creating missing private directories and `0600` on
+writable opens (skipped for `salidium.db` in `readOnly` and `concurrentWriter` modes); engine SQLite
+stores check for symlinks with `lstatSync` before open, and `.idx.sqlite` verifies metadata SHA-256
+fields matching its `.zst` container. `salidium.db` does not use `O_NOFOLLOW` or a cryptographic
+integrity check on open (`PRAGMA integrity_check` runs during `compact()` and optimization).
 Sensitive files (`.env`, private keys, credentials) are excluded before indexing, raw host filesystem
 paths are scrubbed from HTTP, MCP, and SARIF outputs, and portfolio comparisons enforce fail-closed
 `TrustZone` and `ndaLock` isolation.
@@ -129,4 +134,5 @@ pnpm build
 ```
 
 Run from source with `pnpm salidium`. The public CLI is bundled as one self-contained script, and
-the separately releasable `@salidium/sync-contract` contains only strict interoperability schemas.
+the separately releasable `@salidium/sync-contract` and `@salidium/consumer-contract` packages
+contain only strict interoperability schemas.

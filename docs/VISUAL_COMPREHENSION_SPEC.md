@@ -1,6 +1,10 @@
 # Track 2: Visual, Cognitive & Interaction Architecture Specification
 
-Status: Canonical Track 2 Specification (Wave 4 implementation reference for `@salidium/ui`, `@salidium/daemon`, CLI, and `salidium-live`)
+Status: Superseded historical design specification (Wave 4). For the shipped Explorer implementation, note these current names and bindings:
+- **Diagnostic families (7):** `extension-point`, `unmatched-contract`, `soundness-hotspot`, `complexity-churn-hub`, `boundary-test-gap`, `unreferenced-export`, `boundary-dataflow` (replacing the earlier 6-family names below).
+- **Drawer tabs (4):** `Local edits`, `Repo health`, `History`, and `Compare` (there is no `Tour` tab; the guided tour lives as a dock in `UnderstandPanel`).
+- **Keyboard shortcuts:** `1` closes the drawer, `2` toggles the `changes` map lens, and `3` toggles the `health` map lens. There is no `0` handler, and `ArrowLeft`/`ArrowRight` move node focus across columns in the canvas rather than switching tabs.
+
 Applies to: `salidium` interactive web explorer (`#/explore`), structural `ChangeReview`, `RepoDiagnostics`, `ComparisonView`, `GuidedTourView`, and future desktop/IDE surfaces.
 
 ---
