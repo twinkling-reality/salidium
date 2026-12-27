@@ -1190,6 +1190,24 @@
       max(16px, env(safe-area-inset-left, 0px));
   }
 
+  /* That a paired device only reads stands in a line below, so the title and presses keep their room. */
+  .sp-bar > div:first-child:has(.companion-realm-badge) {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 44px;
+    padding-block: 4px;
+    row-gap: 2px;
+  }
+
+  .sp-bar > div:first-child .companion-realm-badge {
+    order: 1;
+    flex-basis: 100%;
+    height: auto;
+    padding: 0 0 4px;
+    border: 0;
+    background: none;
+  }
+
   .sp-bar nav {
     gap: 16px;
   }

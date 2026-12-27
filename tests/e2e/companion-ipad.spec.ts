@@ -41,6 +41,7 @@ test('a paired tablet reads the list and a session at every size, and changes no
       [834, 1194],
       [1194, 834],
       [390, 844],
+      [320, 568],
     ] as const) {
       await page.setViewportSize({ width, height });
       await expect(badge).toBeVisible();
@@ -50,6 +51,23 @@ test('a paired tablet reads the list and a session at every size, and changes no
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
       ).toBeLessThanOrEqual(0);
+      const bar = await page
+        .locator('.sp-bar > div')
+        .first()
+        .evaluate((el) => ({
+          scrollWidth: el.scrollWidth,
+          clientWidth: el.clientWidth,
+          titleWidth: el.querySelector('p')?.getBoundingClientRect().width ?? 0,
+        }));
+      expect(bar.scrollWidth, `bar overflow at ${width}px`).toBeLessThanOrEqual(bar.clientWidth);
+      expect(bar.titleWidth, `title width at ${width}px`).toBeGreaterThanOrEqual(80);
+      const next = page.locator('.sp-next');
+      if ((await next.count()) > 0) {
+        const box = await next.boundingBox();
+        expect(box && box.x + box.width, `Next right edge at ${width}px`).toBeLessThanOrEqual(
+          width,
+        );
+      }
     }
 
     // The Explorer reads the folders of this computer. No way leads there, also not its address.
