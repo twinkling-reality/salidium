@@ -168,7 +168,7 @@ export const START_PAGES: RawPage[] = [
           ["Warnings about risky commands", "Gone. Every command stands under Activity, without a judgment."],
           ["Overview, a drawing of the changed files and what they connect to", "Changed files lists the files. Project map under More shows the connections."],
           ["Steps", "Activity."],
-          ["Why & How as a drawing", "Explanation, as text with numbered steps."],
+          ["Why & How as a drawing", "Explanation, as text with timeline dots and joining lanes."],
           ["Evidence, with the table of all checks", "Recorded by Salidium, beside the answer. It shows the last run of each check. Earlier runs stand under Activity."],
           ["History, with its filter and the count of new entries", "Activity. It has no filter. Search all sessions finds words inside a session."],
           ["Rewind", "Gone. The page always shows the present state. Earlier requests holds each request with the answer it got."],

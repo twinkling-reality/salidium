@@ -171,12 +171,31 @@ export function Blocks({ blocks }: { blocks: Block[] }) {
             key={i}
           >
             <div className="doc-media-stage">
-              <img
-                src={block.src}
-                alt={block.alt}
-                width={block.width}
-                height={block.height}
-              />
+              {block.darkSrc ? (
+                <>
+                  <img
+                    className="shot-light"
+                    src={block.src}
+                    alt={block.alt}
+                    width={block.width}
+                    height={block.height}
+                  />
+                  <img
+                    className="shot-dark"
+                    src={block.darkSrc}
+                    alt={block.alt}
+                    width={block.width}
+                    height={block.height}
+                  />
+                </>
+              ) : (
+                <img
+                  src={block.src}
+                  alt={block.alt}
+                  width={block.width}
+                  height={block.height}
+                />
+              )}
             </div>
             {block.caption && <figcaption className="doc-media-caption">{block.caption}</figcaption>}
           </figure>

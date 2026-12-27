@@ -15,12 +15,12 @@ export const CORE_PAGES: RawPage[] = [
       table(
         ["Group", "Why a session is there"],
         [
-          ["Waiting for you", "The agent waits for your permission, your answer or other input. After three days without activity, or once the computer was started again, it no longer counts as waiting."],
+          ["Waiting for you", "The agent waits for your permission, your answer or other input. After three days without activity (`WAITS_AT_MOST_MS`), or once the computer was started again, it no longer counts as waiting."],
+          ["Working", "The agent is at work. Its last activity is less than 15 minutes old. This comes after Waiting for you (and blank sessions with no recorded answer yet), and ahead of A check failed and Files changed after a check."],
           ["The answer contains a question", "The agent has finished, and its last answer asks you something."],
           ["No final answer recorded", "The agent was stopped, ended with an error, or broke off, or a request to you has no recorded answer."],
           ["A check failed", "The last result of a test, a build or another check is a failure."],
           ["Files changed after a check", "Code changed after the last run of a check, so the result does not cover it."],
-          ["Working", "The agent is at work. Its last activity is less than 15 minutes old."],
         ],
       ),
       shot(
@@ -39,7 +39,7 @@ export const CORE_PAGES: RawPage[] = [
       ),
       h("Search"),
       p(
-        "Search all sessions looks in every stored session: in names, projects, requests, answers, steps, commands, their results, file names and changed lines. The list itself holds the 500 most recent sessions, and more when there are more from the last 14 days.",
+        "Search all sessions looks in every stored session: in names, projects, requests, answers, steps, commands, their results, file names and changed lines. The list itself holds the 500 most recent sessions, and more when there are more from the last 14 days, up to 2,000 sessions.",
       ),
       p(
         "In the list, results appear while you type, and Enter opens the first one. On the page of a session, press Enter to see the results in the list.",
@@ -81,7 +81,7 @@ export const CORE_PAGES: RawPage[] = [
         "Another agent can compare. Ask another agent starts one in your own Claude Code. It reads the conversation and the files of the project, changes nothing, and writes on the page what is missing or still open. It starts only when you press the button and counts toward your own usage.",
       ),
       p(
-        "The button is there for sessions of Claude Code on a Mac, unless Salidium is set to Local only, which is the default, or to a local model. [Explanations](/docs/explanations) says how to change that. Where the button is missing, the page says why and offers Copy the question. Paste the text into a new chat in the folder of the project.",
+        "The button is there for sessions of Claude Code on a Mac, unless Salidium is set to Local only (the default) or to a local model, or the page is open on a paired device. It is also hidden when the conversation is not stored in a file, when the session folder is gone or is a wide folder (such as your home folder, an agent store, `SALIDIUM_HOME`, or Claude Code's temp folder), when the session folder or `SALIDIUM_HOME` has a path segment with `~` and a digit, ending in a dot or space, or ending in a Windows reserved name (`.con`, `.prn`, `.aux`, `.nul`, `.com0`-`.com9`, `.lpt0`-`.lpt9`), when Claude Code is missing or cannot be restricted to reading, or when the session lives under `SALIDIUM_EXTRA_CLAUDE_DIRS` or Claude Code is configured for another service. [Explanations](/docs/explanations) says how to change the mode. Where the button is missing, the page says why and offers Copy the question. Paste the text into a new chat in the folder of the project.",
       ),
       note(
         "Its answer can be wrong. When you paste the question yourself, use a large model, such as Opus or Sonnet in Claude Code. In our trials the smaller model Haiku reported problems that did not exist.",
@@ -133,7 +133,7 @@ export const CORE_PAGES: RawPage[] = [
       ),
       h("Behind More"),
       terms([
-        ["Project map", "Shows where the changed files sit in the repository and which files use them. It is experimental and stays empty until you allow that repository. Sessions from before you installed Salidium have no map."],
+        ["Project map", "Shows where the changed files sit in the repository and which files use them. It is hidden when a session changed no files, is experimental, and stays empty until you allow that repository. Sessions from before you installed Salidium have no map."],
         ["Copy for an agent", "The last request, its answer and the recorded facts, so that another agent can go on."],
         ["Copy the recorded facts", "Only what Salidium recorded."],
         ["Raw record", "The newest entry of the session as it was stored. See [How we know](/docs/provenance)."],
@@ -163,8 +163,8 @@ export const CORE_PAGES: RawPage[] = [
         ["Setting", "What happens"],
         [
           ["Local only", "No model calls. This is the default. The button Ask another agent is not there."],
-          ["When done", "A call after the session ends, or after 30 quiet minutes. The button is there."],
-          ["Each reply", "A call after each reply of the agent. The button is there."],
+          ["When done", "A call after the session ends, or after 30 quiet minutes. The button is there when eligible."],
+          ["Each reply", "A call after each reply of the agent. The button is there when eligible."],
         ],
       ),
       p(

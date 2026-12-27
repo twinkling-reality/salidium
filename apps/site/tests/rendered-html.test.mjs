@@ -121,6 +121,8 @@ test("server-renders the documentation index", async () => {
   assert.match(html, /<title>Salidium Docs<\/title>/i);
   assert.match(html, /<h1>Documentation<\/h1>/);
   assert.match(html, /Copy page/);
+  assert.doesNotMatch(html, /class="skel skel--doc-h1"/, "docs index stuck behind loading skeleton");
+  assert.equal(html.match(/id="main"/g)?.length, 1, "docs index expected exactly one id=\"main\"");
 
   for (const group of ["Get started", "Sessions", "Reference", "A whole repository", "Coming"]) {
     assert.match(html, new RegExp(group), `docs index missing group ${group}`);
@@ -167,6 +169,14 @@ test("server-renders every documentation page, and none of them is a stub", asyn
 
     // No eyebrow/kicker above the page title.
     assert.doesNotMatch(html, /doc-kicker/, `/docs/${slug}: eyebrow above the title`);
+
+    // Every docs route renders its real content without streaming behind a loading skeleton.
+    assert.doesNotMatch(html, /class="skel skel--doc-h1"/, `/docs/${slug}: stuck behind loading skeleton`);
+    assert.equal(
+      html.match(/id="main"/g)?.length,
+      1,
+      `/docs/${slug}: expected exactly one id="main"`,
+    );
 
     assertHouseRules(html, `docs/${slug}`);
   }

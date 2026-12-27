@@ -176,7 +176,7 @@ function DocsSearch() {
                     navigate(results[safeIdx].href);
                   }
                 }}
-                placeholder="Search pages, CLI commands, MCP tools, or TrustZones..."
+                placeholder="Search pages, CLI commands, MCP tools, settings, or privacy..."
                 aria-label="Search the documentation"
               />
               <button type="button" className="doc-search-esc" onClick={close}>
@@ -261,7 +261,7 @@ function AgentMenu({ markdown, mdPath }: { markdown: string; mdPath: string }) {
         <span className="doc-swap">
           <span className="doc-swap-said">Copy page</span>
           <span className="doc-swap-ack" aria-hidden="true">
-            {answered === "copied" ? "Copied" : "Press ⌘C"}
+            {answered === "copied" ? "Copied" : "Copy failed"}
           </span>
         </span>
         <Mark done={state === "copied"} />
@@ -337,7 +337,7 @@ export function CopyCommand({ command }: { command: string }) {
         {state === "copied"
           ? "Copied"
           : state === "failed"
-            ? "Copy failed. Select the command and press Command C."
+            ? "Copy failed. Select the command and press Command+C or Ctrl+C."
             : ""}
       </span>
     </>

@@ -80,7 +80,7 @@ export const EARLY_PAGES: RawPage[] = [
         "Get an overview of the repository, or only the pieces of code that match a question.",
       ),
       p(
-        "If the record of another session is damaged, Salidium cannot tell which files that session changed. The field `unreadSessions` in the answer then holds the ids of these sessions and a note. `salidium_check_session` and `salidium_file_impact` name only sessions that were at work in the last 15 minutes, and `salidium_repo_coordination` names all of the project.",
+        "If the record of another session is damaged, Salidium cannot tell which files that session changed. The field `unreadSessions` in the answer then holds the ids of these sessions and a note. All three tools scan within the 1,000 most recent sessions across all projects and stop once their limit is reached (`salidium_check_session` and `salidium_file_impact` check sessions at work in the last 15 minutes up to 30; `salidium_repo_coordination` uses `limit`, default 20 and max 100).",
       ),
       p("The tools only read. They do not change your code or your sessions. To take them out again:"),
       command("npx salidium mcp uninstall all"),

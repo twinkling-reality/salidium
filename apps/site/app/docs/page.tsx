@@ -4,7 +4,7 @@ import { CopyCommand } from "./DocsChrome";
 import { GROUPS, OVERVIEW, pagesByGroup } from "./content";
 
 const description =
-  "Understand any codebase and verify coding-agent changes locally with Salidium Core and Salidium Live.";
+  "Read each session of Claude Code or Codex on one page: what you asked, what the agent answered, and what Salidium recorded locally.";
 
 export const metadata: Metadata = {
   title: "Salidium Docs",

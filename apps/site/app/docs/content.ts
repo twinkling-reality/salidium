@@ -125,8 +125,9 @@ function blockText(block: Block): string {
     case "keys":
       return block.items.map(([ks, m]) => `${ks.join(" ")} ${m}`).join(" ");
     case "shot":
-    case "media":
       return block.alt;
+    case "media":
+      return [block.alt, block.caption].filter(Boolean).join(" ");
   }
 }
 
@@ -254,7 +255,10 @@ export function llmsTxt(origin = "https://salidium.com"): string {
 }
 
 function links(text: string, origin: string): string {
-  return text.replace(/\]\(\/docs\/([a-z0-9-]+)\)/g, `](${origin}/docs/$1.md)`);
+  return text.replace(
+    /\]\(\/docs\/([a-z0-9-]+)(#[a-z0-9-]+)?\)/g,
+    (_, slug: string, hash = "") => `](${origin}/docs/${slug}.md${hash})`,
+  );
 }
 
 function escapeCell(cell: string): string {

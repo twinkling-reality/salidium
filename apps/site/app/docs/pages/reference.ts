@@ -193,7 +193,7 @@ export const REFERENCE_PAGES: RawPage[] = [
       table(
         ["Command", "What it does"],
         [
-          ["`npx salidium install-hooks [AGENT]`", "Connects your agents, or only `claude-code` or `codex`."],
+          ["`npx salidium install-hooks [AGENT]`", "Connects your agents (`all`), or only `claude-code` or `codex`."],
           ["`npx salidium uninstall-hooks [AGENT]`", "Removes the hooks again."],
           ["`npx salidium mcp install [AGENT]`", "Lets an agent ask Salidium about sessions and code. See [Tools for your agent](/docs/mcp)."],
           ["`npx salidium explanations [MODE]`", "Shows or sets when a model writes explanations: `off`, `when-done` or `each-reply`."],
@@ -313,9 +313,9 @@ export const REFERENCE_PAGES: RawPage[] = [
           ["`SALIDIUM_LOG_FILE`", "The log file for `npx salidium daemon`. In the background the log is always `daemon.log` in the data folder."],
           ["`CLAUDE_CONFIG_DIR`", "Where Claude Code keeps its files. Default: `~/.claude`."],
           ["`CODEX_HOME`", "Where Codex keeps its files. Default: `~/.codex`."],
-          ["`SALIDIUM_EXTRA_CLAUDE_DIRS`", "More Claude Code folders to read. Full paths separated by `:`."],
-          ["`SALIDIUM_EXTRA_CODEX_HOMES`", "More Codex folders to read. Full paths separated by `:`."],
-          ["`SALIDIUM_EXTRA_OPENCODE_STORES`", "More OpenCode databases to read. Full paths separated by `:`. Used only while OpenCode is turned on."],
+          ["`SALIDIUM_EXTRA_CLAUDE_DIRS`", "More Claude Code folders to read. Full paths separated by `:` (`;` on Windows)."],
+          ["`SALIDIUM_EXTRA_CODEX_HOMES`", "More Codex folders to read. Full paths separated by `:` (`;` on Windows)."],
+          ["`SALIDIUM_EXTRA_OPENCODE_STORES`", "More OpenCode databases to read. Full paths separated by `:` (`;` on Windows). Used only while OpenCode is turned on."],
           ["`OLLAMA_HOST`", "Where Ollama listens. Only an address on the same computer is accepted. Default: `127.0.0.1:11434`."],
         ],
       ),
