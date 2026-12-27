@@ -813,4 +813,59 @@ describe('the rows of the session list and the words for the search', () => {
     registry.close();
     store.close();
   });
+
+  it('retries transient SQLITE_BUSY and SQLITE_FULL read errors during warm() without marking unreadable', async () => {
+    const store = createSqliteStore(storePath());
+    seedOldSession(store, 'busy', 2);
+    const latestSeq = store.latestSeq.bind(store);
+    const eventsAfter = store.eventsAfter.bind(store);
+    let busyOnce = true;
+    let fullOnce = true;
+    vi.spyOn(store, 'latestSeq').mockImplementation((id) => {
+      if (fullOnce && id === 'claude-code:busy') {
+        fullOnce = false;
+        throw Object.assign(new Error('database or disk is full'), { errcode: 13 });
+      }
+      return latestSeq(id);
+    });
+    vi.spyOn(store, 'eventsAfter').mockImplementation((...args) => {
+      if (busyOnce && args[0] === 'claude-code:busy') {
+        busyOnce = false;
+        throw Object.assign(new Error('database is locked'), { errcode: 5 });
+      }
+      return eventsAfter(...args);
+    });
+    const unreadable = vi.fn();
+    const w = warmup(store, { onUnreadable: unreadable, fullPollMs: 5 });
+    w.start();
+    await w.settled();
+    expect(unreadable).not.toHaveBeenCalled();
+    expect(store.latestCheckpoint('claude-code:busy', REDUCER_VERSION)).toBeDefined();
+    store.close();
+  });
+
+  it('marks a session unreadable when words generation throws a non-transient error', async () => {
+    const { store, registry, make } = seeded();
+    const first = make();
+    first.start();
+    await first.settled();
+    const [target = ''] = ALL;
+    store.pages.dropDerived(target);
+    const w = make({
+      onUnreadable: (id) => registry.setUnreadable(id),
+      words: {
+        make: (state) => {
+          if (state.sessionId === target) throw new Error('corrupt event payload');
+        },
+      },
+    });
+    w.start();
+    await w.settled();
+    expect(registry.isUnreadable(target)).toBe(true);
+    expect(await findSessions(registry.toSearch(), 'nonexistent-term')).toMatchObject({
+      waiting: 0,
+    });
+    registry.close();
+    store.close();
+  });
 });

@@ -306,6 +306,7 @@ export class HistoryWarmup {
         done.delete(sessionId);
         return wait;
       }
+      this.cannotRead(sessionId);
       log.warn('the row or the words of a session were not made', {
         sessionId,
         kind,
@@ -383,14 +384,29 @@ export class HistoryWarmup {
       let inSlice = 0;
       const sliceStart = now();
       let reachedEnd = false;
+      let waited = false;
       while (inSlice < sliceEvents && now() - sliceStart < sliceMs) {
-        const latest = store.latestSeq(session.sessionId);
-        const page = store.eventsAfter(
-          session.sessionId,
-          cursor,
-          latest,
-          Math.min(PAGE, sliceEvents - inSlice),
-        );
+        let latest: number;
+        let page: ReturnType<typeof store.eventsAfter>;
+        try {
+          latest = store.latestSeq(session.sessionId);
+          page = store.eventsAfter(
+            session.sessionId,
+            cursor,
+            latest,
+            Math.min(PAGE, sliceEvents - inSlice),
+          );
+        } catch (error) {
+          const wait = this.waitAfter(error);
+          if (!wait) throw error;
+          this.isWaiting = true;
+          await this.rest(wait);
+          this.isWaiting = false;
+          if (this.stopped || this.opts.isPaused() || this.opts.isLive(session.sessionId))
+            return undefined;
+          waited = true;
+          break;
+        }
         if (page.length === 0) {
           reachedEnd = true;
           break;
@@ -403,6 +419,7 @@ export class HistoryWarmup {
         inSlice += page.length;
       }
       if (reachedEnd) break;
+      if (waited) continue;
       await this.yieldToLoop();
       // Checked after every slice: a session someone opened, or work told to stop, is not ours.
       if (this.stopped || this.opts.isPaused() || this.opts.isLive(session.sessionId))
@@ -429,19 +446,19 @@ export class HistoryWarmup {
   ): 'saved' | 'left' | number {
     const { store, reducerVersion, now } = this.opts;
     if (this.opts.isLive(session.sessionId)) return 'left';
-    // Grew; the next pass redoes it.
-    if (store.latestSeq(session.sessionId) !== state.latestSeq) return 'left';
-    if (state.latestSeq < 0) {
-      // A row without its events, from a damaged store. Nothing can be written that ends its turn here.
-      this.cannotRead(session.sessionId);
-      return 'left';
-    }
-    // The list reads this row, so it has to say what the page of the session says.
-    const summary = summarizeSession(state, now());
-    summary.explanationStatus = explanationIsCurrent(state.latestSeq, state.explained?.basedOnSeq)
-      ? 'generated'
-      : store.getSession(session.sessionId)?.explanationStatus;
     try {
+      // Grew; the next pass redoes it.
+      if (store.latestSeq(session.sessionId) !== state.latestSeq) return 'left';
+      if (state.latestSeq < 0) {
+        // A row without its events, from a damaged store. Nothing can be written that ends its turn here.
+        this.cannotRead(session.sessionId);
+        return 'left';
+      }
+      // The list reads this row, so it has to say what the page of the session says.
+      const summary = summarizeSession(state, now());
+      summary.explanationStatus = explanationIsCurrent(state.latestSeq, state.explained?.basedOnSeq)
+        ? 'generated'
+        : store.getSession(session.sessionId)?.explanationStatus;
       store.saveReplayedSession?.(summary, reducerVersion, state, changes);
       return 'saved';
     } catch (error) {
