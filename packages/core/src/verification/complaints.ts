@@ -7,7 +7,9 @@ import {
   STAR,
   type Word,
 } from '../shell/readShell.ts';
-import { gitWords } from './checkTable.ts';
+import { gitWords, ruleFor, startedBy, textOf } from './checkTable.ts';
+import { scriptFailed } from './parseRunnerOutput.ts';
+import { mayTell } from './whoPrinted.ts';
 
 /*
  * What stands in an output when a step went wrong: the lines by which a shell or a package manager
@@ -24,8 +26,9 @@ export interface Complaint {
    * variable: zsh keeps this name for itself, as `status`, and gives up where a step sets it.
    * into: the shell could not open a file. The step that prints into it, reads or runs it never started.
    * program: a step ran and failed, or there is no such program or script.
+   * script: a script of a package manager failed, and may have printed the others itself.
    */
-  about: 'syntax' | 'pattern' | 'variable' | 'into' | 'program';
+  about: 'syntax' | 'pattern' | 'variable' | 'into' | 'program' | 'script';
   /** Who says it, or which program is not there. */
   program: string;
   /** What it could not find, read or change, as far as it says so. */
@@ -51,9 +54,12 @@ const REASON =
 const NOT_OPENED = new RegExp(`^${REASON}: (.+)$|^(.+): ${REASON}$`, 'i');
 const NOT_FOUND = /^command not found: (\S+)$|^(\S+): command not found$/;
 
+const OF_THE_SYSTEM =
+  'rm|mv|unlink|cp|ln|mkdir|rmdir|touch|chmod|ls|cat|head|tail|sed|sort|uniq|cut|wc|tee';
 /** These begin a line with their name only when they fail. */
-const BY_PROGRAM =
-  /^(?:\S*\/)?(rm|mv|unlink|cp|ln|mkdir|rmdir|touch|chmod|ls|cat|head|tail|sed|sort|uniq|cut|wc|tee): (.+)$/;
+const BY_PROGRAM = new RegExp(`^(?:\\S*/)?(${OF_THE_SYSTEM}): (.+)$`);
+/** What they say a script may say as well. The shell of the command names itself. */
+const MAY_BE_QUOTED = new RegExp(`^(?:${OF_THE_SYSTEM}|git)$`);
 /** `x: No such file or directory`, `rename x to y: Permission denied`, `cannot remove 'x': ...` */
 const NAMED: readonly RegExp[] = [
   /^rename (.+?) to /,
@@ -82,6 +88,8 @@ export function complaintsIn(lines: readonly string[]): Complaint[] {
     if (known) known.times += 1;
     else out.set(key, { ...found, times: 1 });
   }
+  if (out.size > 0 && lines.some(scriptFailed))
+    out.set('script', { about: 'script', program: '', names: [], times: 1 });
   return [...out.values()];
 }
 
@@ -163,7 +171,7 @@ export type Fate = 'failed' | 'perhaps' | 'never' | 'ends';
 
 export interface Blame {
   fates: ReadonlyMap<Node, Fate>;
-  /** Steps to which the shell came for sure, because the complaint names what only they name. */
+  /** Steps to which the shell came for sure, because only they can have said the complaint. */
   reached: ReadonlySet<Node>;
   /** The shell complains of something, and nothing tells of which step. */
   lost: boolean;
@@ -187,7 +195,7 @@ export function blame(tree: Script, complaints: readonly Complaint[]): Blame {
   if (all.length === 0 || all.length > MAX_NODES || complaints.length > MAX_COMPLAINTS)
     return {
       ...{ fates, reached: new Set(), explained: [] },
-      lost: complaints.some(({ about }) => about !== 'program'),
+      lost: complaints.some(({ about }) => about !== 'program' && about !== 'script'),
     };
   const reached = new Set<Node>();
   const explained = new Set(complaints.map(({ program }) => program));
@@ -211,7 +219,14 @@ export function blame(tree: Script, complaints: readonly Complaint[]): Blame {
       !mayEnd && /^[;&]?$/.test(tree.items[i - 1]?.joint ?? '') ? node : [],
     ),
   );
+  const isSaid = (by: 'script' | 'make') =>
+    complaints.some(({ about, program }) => about === by || program === by);
+  const strangers = nodes.flatMap((one, at) => {
+    const from = mayQuote(one.node, isSaid);
+    return from ? [{ one, at, from }] : [];
+  });
   for (const { about, program, names, times } of complaints) {
+    if (about === 'script') continue;
     const [name = ''] = names;
     const endsZsh = ({ program: own }: (typeof nodes)[number]) =>
       name.startsWith('=') || own === '' || RUN_BY_ZSH.test(own) || functions.has(own);
@@ -240,7 +255,15 @@ export function blame(tree: Script, complaints: readonly Complaint[]): Blame {
           own === name ||
           (/^(?:source|\.|bash|zsh)$/.test(own) && words.has(name)),
       );
-    if (found.length === 0 || found.length > times || others.length > 0) {
+    // A script says the same of a step of its own.
+    const first = nodes.indexOf(found[0] as (typeof nodes)[number]);
+    const isQuoted =
+      MAY_BE_QUOTED.test(program) &&
+      strangers.some(
+        ({ one, at, from }) =>
+          !found.includes(one) && (from === 'anywhere' || (at > first && always.has(one.node))),
+      );
+    if (found.length === 0 || found.length > times || others.length > 0 || isQuoted) {
       explained.delete(program);
       if (about !== 'program') lost = true;
       else
@@ -257,6 +280,27 @@ export function blame(tree: Script, complaints: readonly Complaint[]): Blame {
     }
   }
   return { fates, reached, lost, explained: [...explained] };
+}
+
+/**
+ * Whether a step may print the complaint of another program: a program that nobody knows, or a log. A
+ * package manager and make say when a script of theirs failed. Where they do not, one that stands
+ * before the step went well, and one that hangs on the step did not run.
+ */
+function mayQuote(
+  node: Node,
+  isSaid: (by: 'script' | 'make') => boolean,
+): 'anywhere' | 'behind it' | undefined {
+  if (node.kind !== 'step' || (node.noWords && node.noErrors)) return undefined;
+  const started = startedBy(node.words);
+  if (!started) return undefined;
+  const by = /^(?:npm|pnpm|yarn|bun)$/.test(started.program)
+    ? 'script'
+    : /^g?make$/.test(started.program) && 'make';
+  if (by) return isSaid(by) ? 'anywhere' : 'behind it';
+  if (ruleFor(textOf(started))) return undefined;
+  const tells = mayTell(started, node, { reports: new Set(), telling: new Map() });
+  return tells === 'program' || tells === 'record' ? 'anywhere' : undefined;
 }
 
 /** Whether a step gives a value to this variable. */

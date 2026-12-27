@@ -113,15 +113,6 @@ describe('a step that shows a text which was written before', () => {
   );
 });
 
-describe('a tool whose words are never those of a runner', () => {
-  it.each(['npx prettier --check .', 'npx prisma generate', 'npx stylelint src'])(
-    '%s',
-    (command) => {
-      expect(tellerIn(command)).toBeUndefined();
-    },
-  );
-});
-
 describe('a step that runs a program which nobody knows', () => {
   it.each([
     './gen',
@@ -137,7 +128,7 @@ describe('a step that runs a program which nobody knows', () => {
     'npm start',
     'npm run gen',
     'npx jscodeshift src',
-    'npx some-tool --check .',
+    'npx prettier --check .',
     'npm ci',
     'git commit -m x',
     'git push',

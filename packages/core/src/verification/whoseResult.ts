@@ -410,7 +410,7 @@ function besideOf(
   { tellers: places }: Conclusion,
   { lines, complete }: Ending,
 ): Beside {
-  const isInstallSilent = complete && !ranItsScripts(lines);
+  const isWithoutScripts = complete && !ranItsScripts(lines);
   const order = new Map<number, number>();
   const tellers: Teller[] = [];
   /** Checks and programs that may print words of their own, in the order in which they stand. */
@@ -424,9 +424,11 @@ function besideOf(
     if (step.check !== undefined) {
       order.set(step.check, place);
       prints[place] = checks[step.check]?.check ?? '';
-    } else if (at && !(step.installs && isInstallSilent)) {
-      tellers.push({ place, at, tells: step.tells });
-      prints[place] = `${step.by} `;
+    } else if (at) {
+      const { hasOwnWords, tells, by } = step;
+      if (!hasOwnWords || (hasOwnWords === 'without scripts' && !isWithoutScripts))
+        tellers.push({ place, at, tells });
+      prints[place] = `${by} `;
     }
   }
   const isFailureOf = (index: number, text: string) => {

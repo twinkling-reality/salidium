@@ -704,7 +704,9 @@ describe('what the record says did not happen', () => {
 
   it.each([
     ['cd api && npm test', '(eval):cd:1: no such file or directory: api', 'bad && #0'],
-    ['rm a.ts; npm test', 'rm: a.ts: No such file or directory', 'bad ; #0'],
+    ['rm a.ts && npm test', 'rm: a.ts: No such file or directory', 'bad && #0'],
+    // The script runs in any case and may do the same.
+    ['rm a.ts; npm test', 'rm: a.ts: No such file or directory', '? ; #0'],
     [
       'npm test > a/b.log; npx eslint .',
       '(eval):1: no such file or directory: a/b.log',

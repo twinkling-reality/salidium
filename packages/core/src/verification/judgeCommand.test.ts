@@ -166,6 +166,8 @@ const PYTEST_BAD = lines('FAILED tests/test_pay.py::test_a', '2 failed, 17 passe
 const RUFF = lines('src/pay.py:3:8: F401 [*] `os` imported but unused', 'Found 1 error.');
 const [LINT_BROKE, TEST_BROKE] = ['make: *** [lint] Error 1', 'make: *** [test] Error 1'];
 
+const NO_COPY = 'cp: dist/app.js: No such file or directory';
+
 type Row = readonly [command: string, end: number | undefined, record: Recorded, ...says: string[]];
 
 /** The rules of the plan, with the letters that they have there. */
@@ -4146,6 +4148,45 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       { output: TSC },
       'tsc -p a or tsc -p b: unknown (failure-not-attributed) or a step',
     ],
+  ],
+  [
+    'a script may complain of the same file as the step behind it, and then that one never ran',
+    ...(
+      [
+        [
+          'npm run build',
+          'npm error Lifecycle script `build` failed with error:\nnpm error code 1',
+        ],
+        ['pnpm run build', ' ELIFECYCLE  Command failed with exit code 1.'],
+        ['yarn build', 'error Command failed with exit code 1.'],
+        ['bun run build', 'error: script "build" exited with code 1'],
+        ['make', 'make: *** [all] Error 1'],
+      ] as const
+    ).map(
+      ([check, says]): Row => [
+        `${check} && cp dist/app.js public/`,
+        1,
+        { output: lines(NO_COPY, says) },
+        `${check}: fail (failure-printed)`,
+      ],
+    ),
+    ...['sh deploy.sh', 'npm run deploy', 'make deploy', 'node deploy.mjs', 'cat last.log'].map(
+      (next): Row => [
+        `npm run build > build.log 2>&1 && cp dist/app.js public/; ${next}`,
+        0,
+        { output: NO_COPY },
+        'npm run build: unknown (exit-hidden)',
+      ],
+    ),
+    // Npm would say so if the script had failed, and a compiler copies nothing.
+    ...['npm run build', 'npx tsc --noEmit'].map(
+      (check): Row => [
+        `${check} && cp dist/app.js public/`,
+        1,
+        { output: NO_COPY },
+        `${check.replace('npx ', '')}: pass broke by command`,
+      ],
+    ),
   ],
 ];
 

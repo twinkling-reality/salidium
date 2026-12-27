@@ -55,7 +55,7 @@ const SILENT = new Set(
   ls wc date basename dirname realpath readlink stat file du df ps lsof uname whoami id seq cmp
   uptime shasum sha1sum sha256sum md5 md5sum cksum xxd od hexdump`.split(/\s+/),
 );
-/** Tools whose words are never those of a runner or of a compiler. */
+/** Tools whose words may name a failure, and are never the result of a runner or of a compiler. */
 const HAS_OWN_WORDS =
   /^(?:prettier|prisma|stylelint|markdownlint(?:-cli2)?|cspell|knip|depcheck|rimraf|esbuild|tailwindcss|graphql-codegen|openapi-typescript|drizzle-kit|patch-package)$/;
 const ONLY_ABOUT_ITSELF = /^(?:-v|-V|--version|version|--help|help)$/;
@@ -121,7 +121,7 @@ export function mayTell(
     .slice(program.lastIndexOf('/') + 1)
     .replace(/^(?:g(?=(?:sed|awk)$)|[efz](?=grep$))/, '');
   const words = args.map(({ text }) => plain(text));
-  if (SILENT.has(name) || HAS_OWN_WORDS.test(name) || name === TAKEN_OUT) return undefined;
+  if (SILENT.has(name) || name === TAKEN_OUT) return undefined;
   if (words.length === 1 && has(words, ONLY_ABOUT_ITSELF)) return undefined;
   // `docker build` and `docker compose up -d` show what happens now.
   if (/^(?:docker|podman)$/.test(name) && !has(words, /^(?:logs|run|exec|attach|start|up)$/))
@@ -173,6 +173,9 @@ export function mayTell(
   return has(words.slice(0, 2), /^logs?$/) ? 'record' : 'program';
 }
 
+/** Whether a program that nobody else knows is one of these tools. */
+export const hasOwnWords = ({ program }: Started): boolean =>
+  HAS_OWN_WORDS.test(program.slice(program.lastIndexOf('/') + 1));
 /** `npm ci`: it prints a result only when a script of the project hangs on it. */
 export const installs = ({ program, args }: Started): boolean =>
   /^(?:npm|pnpm|yarn|bun)$/.test(program) &&

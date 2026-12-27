@@ -225,12 +225,13 @@ describe('a command that failed, with another step behind its check', () => {
 
   it('is not blamed on a linter that said that all is well', () => {
     const output = `All checks passed!\n${PRETTIER}`;
-    // A hook of Git runs checks of its own.
-    for (const next of ['npx prettier --check .', 'git commit -am "Fix"']) {
-      const { group, line } = ran(`ruff check . && ${next}`, output);
-      expect(group).toBe('day');
-      expect(line).toMatch(NOBODY_KNOWS);
-    }
+    // A hook of Git runs checks of its own, and Prettier never prints the first line.
+    const { group, line } = ran('ruff check . && git commit -am "Fix"', output);
+    expect(group).toBe('day');
+    expect(line).toMatch(NOBODY_KNOWS);
+    expect(ran('ruff check . && npx prettier --check .', output).line).toBe(
+      'passed, but the command reported an error',
+    );
     // Alone it is the one that ended with an error.
     expect(ran('ruff check .', output).line).toBe('failed');
   });

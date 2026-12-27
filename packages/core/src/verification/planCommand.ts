@@ -33,7 +33,7 @@ import {
 import { blame, type Complaint, complains, type Fate } from './complaints.ts';
 import { resolveFolder } from './folders.ts';
 import { least, RECORD, type Stream, type Streams, WhereShown } from './whereShown.ts';
-import { installs, mayTell, type Tells } from './whoPrinted.ts';
+import { hasOwnWords, installs, mayTell, type Tells } from './whoPrinted.ts';
 
 /*
  * What a command does, as far as the results of its checks go: its steps, how each of them can end,
@@ -118,8 +118,8 @@ export interface Step {
   keeps?: Status;
   /** It may print a result that is none of a check of this command. */
   tells?: Tells;
-  /** It installs packages, and only the scripts that hang on that may print one. */
-  installs?: true;
+  /** No result is among its words, or only one of a script that hangs on the packages it installs. */
+  hasOwnWords?: 'always' | 'without scripts';
   /** The program of such a step, and those behind it in a pipe. */
   by?: string;
   through?: readonly Filter[];
@@ -903,7 +903,8 @@ class Planner {
       const { reports } = this.where;
       const tells = mayTell(started, node, { reports, telling: this.shell.telling, script });
       if (tells) this.tellers.push({ step, tells, by: name.slice(0, MAX_NAME), words });
-      if (tells && installs(started)) step.installs = true;
+      if (hasOwnWords(started)) step.hasOwnWords = 'always';
+      else if (installs(started)) step.hasOwnWords = 'without scripts';
       this.innerTells = both(this.innerTells, tells);
       mayStart = tells === 'program' || (tells !== undefined && script !== undefined);
     }
