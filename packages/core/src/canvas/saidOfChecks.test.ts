@@ -84,24 +84,25 @@ describe('what the page says of the checks of a session', () => {
   const PART = 'This run may have covered only a part of the tests.';
   const LATER = 'Executed later and may have modified files: ';
   const NAMED = 'Referenced by a later command. Whether it was changed is not recorded: ';
+  const HELD = 'No later changes are recorded in this session.';
 
   it.each<[string, Work[], string[]]>([
-    ['tests, and no other kind', [A, TESTS], [TESTED]],
-    ['two kinds', [A, LINT, TESTS], [TESTED, LINTED]],
+    ['tests, and no other kind', [A, TESTS], [TESTED, HELD]],
+    ['two kinds', [A, LINT, TESTS], [TESTED, LINTED, HELD]],
     [
       'two kinds, one failed',
       [A, run('npx eslint .', '', 1), TESTS],
-      ['npx eslint .: failed', TESTED],
+      ['npx eslint .: failed', TESTED, HELD],
     ],
-    ['one kind that is not the tests', [A, LINT], [LINTED]],
-    ['tests that fail beside another kind', [A, FAILED, LINT], [BROKEN, LINTED]],
-    ['tests that fail', [A, FAILED], [BROKEN]],
+    ['one kind that is not the tests', [A, LINT], [LINTED, HELD]],
+    ['tests that fail beside another kind', [A, FAILED, LINT], [BROKEN, LINTED, HELD]],
+    ['tests that fail', [A, FAILED], [BROKEN, HELD]],
     ['a change after the tests', [A, TESTS, A], [TESTED, 'Changed after this run: src/pay.ts']],
     ['a first change after the tests', [TESTS, A], [TESTED, 'Changed after this run: src/pay.ts']],
     [
       'a part',
       [A, run('npx vitest run src/pay.test.ts', PASS)],
-      ['npx vitest run src/pay.test.ts: 12 passed', PART],
+      ['npx vitest run src/pay.test.ts: 12 passed', PART, HELD],
     ],
     [
       'a hidden result',
@@ -109,38 +110,45 @@ describe('what the page says of the checks of a session', () => {
       [
         'npx vitest run: no result recorded',
         'The exit code of this check is not recorded, and its output does not show whether it passed.',
+        HELD,
       ],
     ],
     ['no command', [A], ['No commands are recorded.']],
     ['nothing at all', [], ['No commands and no changes are recorded.']],
-    ['two files that are checked', [A, B, TESTS], [TESTED]],
+    ['two files that are checked', [A, B, TESTS], [TESTED, HELD]],
     [
       'a failing test of a file that was not edited',
       [A, run(ITS_TEST, FAIL, 1)],
-      [`${ITS_TEST}: 10 passed, 2 failed`, PART],
+      [`${ITS_TEST}: 10 passed, 2 failed`, PART, HELD],
     ],
-    ['a passing one', [A, run(ITS_TEST, PASS)], [`${ITS_TEST}: 12 passed`, PART]],
+    ['a passing one', [A, run(ITS_TEST, PASS)], [`${ITS_TEST}: 12 passed`, PART, HELD]],
     [
       'a passing one beside another that fails',
       [A, run(ITS_TEST, PASS), run('npx vitest run src/tax.test.ts', FAIL, 1)],
-      ['npx vitest run src/tax.test.ts: 10 passed, 2 failed', PART, `${ITS_TEST}: 12 passed`, PART],
+      [
+        'npx vitest run src/tax.test.ts: 10 passed, 2 failed',
+        PART,
+        `${ITS_TEST}: 12 passed`,
+        PART,
+        HELD,
+      ],
     ],
-    ['a failed part, and then all tests', [A, run(ITS_TEST, FAIL, 1), TESTS], [TESTED]],
+    ['a failed part, and then all tests', [A, run(ITS_TEST, FAIL, 1), TESTS], [TESTED, HELD]],
     [
       'tests behind another command',
       [A, run('git add src/cart.test.ts && npx vitest run src/api/index.test.ts', PASS)],
-      ['npx vitest run src/api/index.test.ts: 12 passed', PART],
+      ['npx vitest run src/api/index.test.ts: 12 passed', PART, HELD],
     ],
     [
       'types with an error',
       [A, run('npx tsc', 'src/cart.ts(3,1): error TS2322: Type "x" is not assignable.\n', 2)],
-      ['npx tsc: 1 failed'],
+      ['npx tsc: 1 failed', HELD],
     ],
-    ['a build that failed', [A, run('npm run build', '', 1)], ['npm run build: failed']],
+    ['a build that failed', [A, run('npm run build', '', 1)], ['npm run build: failed', HELD]],
     [
       'lint that failed after the tests',
       [A, TESTS, run('npx eslint .', 'src/x.ts\n  1:1  error  no-undef\n', 1)],
-      ['npx eslint .: failed', TESTED],
+      ['npx eslint .: failed', TESTED, HELD],
     ],
     [
       'a check that did not start',
@@ -148,6 +156,7 @@ describe('what the page says of the checks of a session', () => {
       [
         'mypy src: no result recorded',
         'The check did not start. Its script or program was not found.',
+        HELD,
       ],
     ],
     [
@@ -161,16 +170,16 @@ describe('what the page says of the checks of a session', () => {
       [TESTS, CODEGEN],
       [TESTED, `${LATER}npm run codegen`],
     ],
-    ['a script before the tests', [A, CODEGEN, TESTS], [TESTED]],
+    ['a script before the tests', [A, CODEGEN, TESTS], [TESTED, HELD]],
     [
       'a script between two kinds',
       [A, TESTS, CODEGEN, run('npx tsc --noEmit')],
-      [TESTED, `${LATER}npm run codegen`, 'npx tsc --noEmit: passed'],
+      [TESTED, `${LATER}npm run codegen`, 'npx tsc --noEmit: passed', HELD],
     ],
     [
       'a build after the tests',
       [A, TESTS, run('npm run build')],
-      [TESTED, `${LATER}npm run build`, 'npm run build: passed'],
+      [TESTED, `${LATER}npm run build`, 'npm run build: passed', HELD],
     ],
     [
       'a document and a command on a checked file',
@@ -183,36 +192,36 @@ describe('what the page says of the checks of a session', () => {
       [A, B, TESTS, run('echo > a.ts')],
       [TESTED, `${NAMED}a.ts`],
     ],
-    ['static checks alone', [A, run('npx tsc --noEmit')], ['npx tsc --noEmit: passed']],
+    ['static checks alone', [A, run('npx tsc --noEmit')], ['npx tsc --noEmit: passed', HELD]],
     [
       'types that are right while the tests fail',
       [A, FAILED, run('npx tsc --noEmit')],
-      [BROKEN, 'npx tsc --noEmit: passed'],
+      [BROKEN, 'npx tsc --noEmit: passed', HELD],
     ],
     [
       'a part that fails after all passed',
       [A, TESTS, run('npx vitest run src/tax.test.ts', FAIL, 1)],
-      ['npx vitest run src/tax.test.ts: 10 passed, 2 failed', PART, TESTED],
+      ['npx vitest run src/tax.test.ts: 10 passed, 2 failed', PART, TESTED, HELD],
     ],
     [
       'a run without tests',
       [A, run('npx jest --passWithNoTests', 'No tests found, exiting with code 0\n')],
-      ['npx jest --passWithNoTests: no result recorded', 'No tests ran.'],
+      ['npx jest --passWithNoTests: no result recorded', 'No tests ran.', HELD],
     ],
     [
       'many failures before the pass',
       [...Array.from({ length: 8 }, () => [A, FAILED]).flat(), A, TESTS],
-      [TESTED],
+      [TESTED, HELD],
     ],
     [
       'two kinds that failed before they passed',
       [A, run('npm run build', '', 1), run('npm run build', 'built'), FAILED, TESTS],
-      [TESTED, 'npm run build: passed'],
+      [TESTED, 'npm run build: passed', HELD],
     ],
     [
       'a command that failed and was no check',
       [A, FAILED, TESTS, run('ls none', 'ls: none: No such file or directory', 1)],
-      [TESTED],
+      [TESTED, HELD],
     ],
   ])('%s', (_, work, lines) => expect(said(work)).toEqual(lines));
 });

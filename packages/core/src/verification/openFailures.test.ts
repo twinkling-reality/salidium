@@ -268,7 +268,7 @@ describe('open failures, kept from run to run', () => {
         const run = some(back);
         const isUnclear = run.outcome === 'fail' && next(3) > 0;
         const caveats = isUnclear ? ['failure-not-attributed'] : [];
-        return { ...run, seq: 10 + run.seq, caveats, ...(isUnclear ? { outcome: 'unknown' } : {}) };
+        return { ...run, caveats, ...(isUnclear ? { outcome: 'unknown' } : {}) };
       };
       const steps = [
         () => state.verifications.push(made()),

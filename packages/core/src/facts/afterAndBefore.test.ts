@@ -154,31 +154,7 @@ describe('a command that is not over when a check ran', () => {
   });
 });
 
-describe('when the clock is set back between a run and a later edit', () => {
-  it('orders the edit after the passing run by sequence number', () => {
-    const { page, row, state } = sessionFrom((b) => {
-      const start = b.turnStarted('Fix it');
-      const ran = b
-        .command('c1', 'npm test', PASSED, ends)
-        .map((event) => ({ ...event, ts: '2026-08-16T10:30:10.000Z' }));
-      const edited = b
-        .edit('e1', '/repo/app/src/a.ts', 2, 1)
-        .map((event) => ({ ...event, ts: '2026-08-16T10:30:02.000Z' }));
-      return [
-        start,
-        ...ran,
-        ...edited,
-        { ...b.turnEnded('Done.'), ts: '2026-08-16T10:30:03.000Z' },
-      ];
-    });
-    expect(state.verifications[0]?.stale).toBe(true);
-    expect(page.facts.after[0]?.changed.map(({ path }) => path)).toEqual(['src/a.ts']);
-    expect(page.files.list.map(({ path, late }) => [path, late])).toEqual([
-      ['src/a.ts', 'npm test'],
-    ]);
-    expect(row.late?.check).toBe('npm test');
-  });
-
+describe('transcript upgrades and partial runs', () => {
   it('keeps the earlier edit sequence number when a transcript upgrade arrives later with a different timestamp', () => {
     const { page, state } = sessionFrom((b) => {
       const start = b.turnStarted('Fix it');
@@ -237,24 +213,62 @@ describe('when the clock is set back between a run and a later edit', () => {
     expect(page.facts.after[0]?.held).toBe('record');
   });
 
-  it('orders a later unread writer after the passing run by sequence number on clock rollback', () => {
-    const { page } = sessionFrom((b) => {
+  it('keeps the earlier edit sequence number when a transcript upgrade shares the same timestamp as the run', () => {
+    const { page, state } = sessionFrom((b) => {
       const start = b.turnStarted('Fix it');
+      const [editCall, editEnd] = b.edit('e1', '/repo/app/src/a.ts', 2, 1);
+      if (!editCall || !editEnd) throw new Error('missing edit events');
+      const hookCall = {
+        ...editCall,
+        ts: '2026-08-16T10:30:04.000Z',
+        source: { provider: 'claude-code' as const, channel: 'hook' as const },
+      };
+      const hookEnd = {
+        ...editEnd,
+        ts: '2026-08-16T10:30:05.000Z',
+        source: { provider: 'claude-code' as const, channel: 'hook' as const },
+      };
       const ran = b
         .command('c1', 'npm test', PASSED, ends)
-        .map((event) => ({ ...event, ts: '2026-08-16T10:30:10.000Z' }));
-      const writer = b
-        .command('c2', 'python3 fix.py', '', ends)
-        .map((event) => ({ ...event, ts: '2026-08-16T10:30:02.000Z' }));
+        .map((event) => ({ ...event, ts: '2026-08-16T10:30:05.000Z' }));
+      const upgrade = {
+        ...editEnd,
+        id: `${editEnd.id}:transcript`,
+        ts: '2026-08-16T10:30:05.000Z',
+        source: { provider: 'claude-code' as const, channel: 'transcript' as const },
+        result: {
+          kind: 'fileChanges' as const,
+          changes: [
+            {
+              path: '/repo/app/src/a.ts',
+              change: 'update' as const,
+              applied: true,
+              linesAdded: 2,
+              linesRemoved: 1,
+              hunks: [
+                { oldStart: 1, oldLines: 1, newStart: 1, newLines: 2, lines: ['-a', '+b', '+c'] },
+              ],
+            },
+          ],
+        },
+      };
       return [
         start,
+        hookCall,
+        hookEnd,
         ...ran,
-        ...writer,
-        { ...b.turnEnded('Done.'), ts: '2026-08-16T10:30:03.000Z' },
+        upgrade,
+        { ...b.turnEnded('Done.'), ts: '2026-08-16T10:30:12.000Z' },
       ];
     });
-    expect(page.facts.after[0]?.held).toBeUndefined();
-    expect(page.facts.after[0]?.wrote.map(({ what }) => what)).toEqual(['fix.py']);
+    const fileSeq = state.files['/repo/app/src/a.ts']?.lastChangeSeq;
+    const runStartSeq = state.verifications[0]?.startSeq;
+    expect(fileSeq).toBeDefined();
+    expect(runStartSeq).toBeDefined();
+    expect(fileSeq).toBeLessThan(runStartSeq ?? 0);
+    expect(state.verifications[0]?.stale).toBe(false);
+    expect(page.facts.after[0]?.changed).toEqual([]);
+    expect(page.facts.after[0]?.held).toBe('record');
   });
 
   it('keeps printed output on a partial run when the command broke after tests passed', () => {

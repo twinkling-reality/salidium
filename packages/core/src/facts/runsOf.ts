@@ -763,14 +763,10 @@ function cameAfter(
   // Where nobody knows which step failed, the run is all of the command, and none came later.
   const ends = run.among || isCutShort ? Number.POSITIVE_INFINITY : (is.place ?? 0);
   const later = work.sure.filter((file) => !beganAfter(is, file));
-  const isLater = (one: Work['unread'][number]) => {
-    if (one.callId === is.callId) return one.place > ends;
-    const runSeq = is.startSeq ?? is.seq;
-    if (runSeq !== undefined && one.seq !== undefined) {
-      return one.seq !== runSeq ? one.seq > runSeq : one.at > is.at;
-    }
-    return one.at > is.at || (one.at === is.at && one.seq > is.seq);
-  };
+  const isLater = (one: Work['unread'][number]) =>
+    one.callId === is.callId
+      ? one.place > ends
+      : one.at > is.at || (one.at === is.at && one.seq > is.seq);
   const unread = work.unread.filter(isLater);
   const quiet = new Set(work.silent.map(({ callId, path }) => `${callId} ${path}`));
   const isQuiet = (callId: string, path: string) => quiet.has(`${callId} ${path}`);
@@ -786,7 +782,7 @@ function cameAfter(
   );
   // Include programs from `is.behind` that ran after a non-failing check and are not already in `unread`.
   const behindPrograms =
-    run.end !== 'failed' && !run.among
+    run.end !== 'failed' && !run.among && !isCutShort
       ? (is.behind ?? []).filter(() => !writing.has(is.callId))
       : [];
   const behindWriters: Work['unread'] = behindPrograms.map((what, idx) => ({

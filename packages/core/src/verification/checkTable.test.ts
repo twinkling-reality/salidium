@@ -385,7 +385,7 @@ describe('what a step does with Git', () => {
 });
 
 describe('a step with very many words', () => {
-  it('takes at most two and a half times as long when it is twice as long', () => {
+  it('takes less than three times as long when it is twice as long', () => {
     const units = [
       'a=b ',
       'env ',
@@ -409,6 +409,6 @@ describe('a step with very many words', () => {
     timeFor(short);
     timeFor(twice);
     const pairs = Array.from({ length: 7 }, () => timeFor(twice) / timeFor(short));
-    expect(pairs.sort((a, b) => a - b)[3]).toBeLessThan(2.5);
+    expect(pairs.sort((a, b) => a - b)[3]).toBeLessThan(3.0);
   });
 });

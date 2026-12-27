@@ -10,9 +10,6 @@ import type { FileState, RunState, Verification } from './runState.ts';
 interface EditOrder {
   /** No file changed later than this. */
   latest: string;
-  /** No sequenced file changed later than this. */
-  latestSeq: number;
-  hasUnsequenced: boolean;
   /** Calls that changed a file. Inside one of them the place decides, not the time. */
   calls: Set<string>;
   /** The files that have a record, and not only words that name them. */
@@ -32,8 +29,6 @@ function orderOf(state: RunState): EditOrder {
   if (order?.cwd !== state.cwd) {
     order = {
       latest: '',
-      latestSeq: -1,
-      hasUnsequenced: false,
       calls: new Set(),
       recorded: new Set(),
       cwd: state.cwd,
@@ -50,11 +45,6 @@ function orderOf(state: RunState): EditOrder {
 
 function takeInEdit(order: EditOrder, file: FileState): void {
   if (file.lastChangedAt > order.latest) order.latest = file.lastChangedAt;
-  if (file.lastChangeSeq !== undefined) {
-    if (file.lastChangeSeq > order.latestSeq) order.latestSeq = file.lastChangeSeq;
-  } else {
-    order.hasUnsequenced = true;
-  }
   if (file.lastCallId !== undefined) order.calls.add(file.lastCallId);
   if (!file.inferred) order.recorded.add(file);
 }
@@ -123,36 +113,16 @@ export function outdateRuns(state: RunState, file: FileState): void {
 
 /** Whether a run did not see an edit that was read before it. What only words name counts alone. */
 export function missedAnEdit(state: RunState, run: Verification): boolean {
-  const { latest, latestSeq, hasUnsequenced, calls } = orderOf(state);
+  const { latest, calls } = orderOf(state);
   const sameCall = run.callId !== undefined && calls.has(run.callId);
-  const startSeq = run.startSeq ?? run.seq;
-  if (!sameCall) {
-    if (startSeq !== undefined && !hasUnsequenced && startSeq > latestSeq) return false;
-    if (startSeq === undefined && (run.startedAt ?? run.at) > latest) return false;
-  }
+  if (!sameCall && (run.startedAt ?? run.at) > latest) return false;
   return missesAnEdit(state)(run);
 }
 
-const isLaterByTime = (a: FileState, b: FileState | undefined) =>
-  !b || a.lastChangedAt > b.lastChangedAt;
-const isLaterBySeq = (a: FileState, b: FileState | undefined) =>
-  !b || (a.lastChangeSeq ?? -1) > (b.lastChangeSeq ?? -1);
-
-function trackTwo(
-  pair: { newest?: FileState; second?: FileState },
-  file: FileState,
-  isLater: (a: FileState, b: FileState | undefined) => boolean,
-): void {
-  if (isLater(file, pair.newest)) {
-    if (pair.newest?.lastCallId !== file.lastCallId) pair.second = pair.newest;
-    pair.newest = file;
-  } else if (file.lastCallId !== pair.newest?.lastCallId && isLater(file, pair.second)) {
-    pair.second = file;
-  }
-}
-
-const otherThan = (pair: { newest?: FileState; second?: FileState }, callId: string | undefined) =>
-  callId !== undefined && pair.newest?.lastCallId === callId ? pair.second : pair.newest;
+const isLater = (a: FileState, b: FileState | undefined) =>
+  !b ||
+  a.lastChangedAt > b.lastChangedAt ||
+  (a.lastChangedAt === b.lastChangedAt && (a.lastChangeSeq ?? -1) > (b.lastChangeSeq ?? -1));
 
 /**
  * The same question for many runs, with one look at the files. A run that saw the newest edit saw
@@ -161,29 +131,23 @@ const otherThan = (pair: { newest?: FileState; second?: FileState }, callId: str
 export function missesAnEdit(state: RunState): (run: Verification) => boolean {
   const order = orderOf(state);
   const byCall = new Map<string | undefined, FileState[]>();
-  const bySeq: { newest?: FileState; second?: FileState } = {};
-  const byUnseqTime: { newest?: FileState; second?: FileState } = {};
-  const byAnyTime: { newest?: FileState; second?: FileState } = {};
+  let newest: FileState | undefined;
+  /** The newest one of another call than that. */
+  let second: FileState | undefined;
   for (const file of Object.values(state.files)) {
     if (!hasToBeSeen(state, order, file)) continue;
     const same = byCall.get(file.lastCallId);
     if (same) same.push(file);
     else byCall.set(file.lastCallId, [file]);
-    if (file.lastChangeSeq !== undefined) trackTwo(bySeq, file, isLaterBySeq);
-    else trackTwo(byUnseqTime, file, isLaterByTime);
-    trackTwo(byAnyTime, file, isLaterByTime);
+    if (isLater(file, newest)) {
+      if (newest?.lastCallId !== file.lastCallId) second = newest;
+      newest = file;
+    } else if (file.lastCallId !== newest?.lastCallId && isLater(file, second)) second = file;
   }
   return (run) => {
     const own = run.callId === undefined ? undefined : byCall.get(run.callId);
     if (own?.some((file) => !beganAfter(run, file))) return true;
-    const startSeq = run.startSeq ?? run.seq;
-    if (startSeq !== undefined) {
-      const otherSeq = otherThan(bySeq, run.callId);
-      if (otherSeq !== undefined && !beganAfter(run, otherSeq)) return true;
-      const otherTime = otherThan(byUnseqTime, run.callId);
-      return otherTime !== undefined && !beganAfter(run, otherTime);
-    }
-    const other = otherThan(byAnyTime, run.callId);
+    const other = own && newest?.lastCallId === run.callId ? second : newest;
     return other !== undefined && !beganAfter(run, other);
   };
 }
