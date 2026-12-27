@@ -455,8 +455,12 @@ export function CopyPress({
           copy().catch((error) => tell({ text: notDone('part', error) }));
         }}
       >
-        <span aria-live="polite">{copied ? LABELS.copied : children}</span>
+        <span className={copied ? 'sr-only' : undefined}>{children}</span>
+        {copied && <span aria-hidden="true">{LABELS.copied}</span>}
       </button>
+      <span className="sr-only" aria-live="polite">
+        {copied ? LABELS.copied : ''}
+      </span>
       {byHand !== undefined && (
         <ByHand
           text={byHand}

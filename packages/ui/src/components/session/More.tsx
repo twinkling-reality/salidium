@@ -91,6 +91,7 @@ export function More({
     const seq = entries ?? (await api.snapshot(session)).seq;
     const [newest] = await api.events(session, seq - 1, seq, 1);
     if (newest) openRaw(session, newest.id);
+    else tell({ text: 'No raw record is available for this session.' });
   };
   const item = (
     label: ReactNode,
@@ -128,8 +129,12 @@ export function More({
           setOpen((was) => !was);
         }}
       >
-        <span aria-live="polite">{copied ? LABELS.copied : LABELS.more}</span>
+        <span className={copied ? 'sr-only' : undefined}>{LABELS.more}</span>
+        {copied && <span aria-hidden="true">{LABELS.copied}</span>}
       </button>
+      <span className="sr-only" aria-live="polite">
+        {copied ? LABELS.copied : ''}
+      </span>
       {open && (
         <div className="sp-menu pop-panel" role="menu" aria-label={LABELS.more}>
           {page && (

@@ -23,7 +23,7 @@ import { Aloud, eventBetween } from './Aloud.tsx';
 import { Parts, read, startOf } from './Answer.tsx';
 import { FileLines } from './FileLines.tsx';
 import { Noticed, NoticeLine } from './NoticeLine.tsx';
-import { AroundPages, placeOf, Soft, say, useSought } from './parts.tsx';
+import { AroundPages, CopyPress, placeOf, Soft, say, useSought } from './parts.tsx';
 import { Quoting, quotesOf } from './Quoted.tsx';
 import { atNow, pace, useSessionPage } from './useSessionPage.ts';
 
@@ -1616,5 +1616,80 @@ describe('the notice toast', () => {
     expect(close).toHaveBeenCalledTimes(1);
     expect(run).not.toHaveBeenCalled();
     await shown.unmount();
+  });
+});
+
+describe('More raw record when events are empty', () => {
+  it('shows a notice instead of silently doing nothing', async () => {
+    const { page } = examplePages.passed;
+    const answers: Record<string, unknown> = {
+      [`/api/sessions/${encodeURIComponent(page.id)}/snapshot`]: { seq: 0, state: {} },
+      [`/api/sessions/${encodeURIComponent(page.id)}/events`]: [],
+    };
+    const shown = await openPages(address(page), [examplePages.passed], {
+      other: (path) => (answers[path] ? Response.json(answers[path]) : undefined),
+    });
+    const openRaw = vi.fn();
+    const before = useAppStore.getState().openRaw;
+    await act(async () => useAppStore.setState({ openRaw, sessions: {}, sessionOrder: [] }));
+    try {
+      await act(async () => shown.findButtonByText(LABELS.more)?.dispatchClick());
+      await act(async () => shown.findButtonByText(LABELS.raw)?.dispatchClick());
+      await vi.waitFor(() =>
+        expect(shown.html()).toContain('No raw record is available for this session.'),
+      );
+      expect(openRaw).not.toHaveBeenCalled();
+    } finally {
+      useAppStore.setState({ openRaw: before });
+      await shown.unmount();
+    }
+  });
+});
+
+describe('copy button accessible names and live announcements', () => {
+  it('announces Copied in a separate aria-live region without renaming CopyPress', async () => {
+    const writeText = vi.fn(async () => {});
+    const shown = await mountWithMiniDom(
+      <AroundPages value={{ client: {}, to: () => '', at: () => '', tell: () => {} } as never}>
+        <CopyPress text="hello">{LABELS.copyAnswer}</CopyPress>
+      </AroundPages>,
+    );
+    Object.assign(navigator, { clipboard: { writeText } });
+    try {
+      const btn = shown.findButtonByText(LABELS.copyAnswer);
+      expect(btn?.findAll((n) => n.getAttribute('aria-live') === 'polite')).toHaveLength(0);
+      await act(async () => btn?.dispatchClick());
+      expect(writeText).toHaveBeenCalledWith('hello');
+      const live = shown.findByAttr('aria-live', 'polite');
+      expect(live?.textContent).toBe(LABELS.copied);
+      expect(btn?.textContent).toContain(LABELS.copyAnswer);
+      expect(
+        btn?.findAll((n) => n.getAttribute('aria-hidden') === 'true').map((n) => n.textContent),
+      ).toContain(LABELS.copied);
+    } finally {
+      await shown.unmount();
+    }
+  });
+
+  it('announces Copied in a separate aria-live region without renaming More', async () => {
+    const { page } = examplePages.passed;
+    const shown = await openPages(address(page), [examplePages.passed]);
+    const writeText = vi.fn(async () => {});
+    Object.assign(navigator, { clipboard: { writeText } });
+    try {
+      const more = shown.findButtonByText(LABELS.more);
+      expect(more?.findAll((n) => n.getAttribute('aria-live') === 'polite')).toHaveLength(0);
+      await act(async () => more?.dispatchClick());
+      await act(async () => shown.findButtonByText(LABELS.copyRecord)?.dispatchClick());
+      await vi.waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+      const live = shown.findByAttr('aria-live', 'polite');
+      expect(live?.textContent).toBe(LABELS.copied);
+      expect(more?.textContent).toContain(LABELS.more);
+      expect(
+        more?.findAll((n) => n.getAttribute('aria-hidden') === 'true').map((n) => n.textContent),
+      ).toContain(LABELS.copied);
+    } finally {
+      await shown.unmount();
+    }
   });
 });
