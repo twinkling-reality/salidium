@@ -212,3 +212,64 @@ describe('what a hook tells of a program into which something can be typed', () 
     expect(toldBy(command, printed)).toContain('3 passed');
   });
 });
+
+describe('MCP file_uri and apply_patch PostToolUse hook', () => {
+  it('captures file_uri in mapCodexToolInput pathArgs', () => {
+    const mapped = mapCodexToolInput('mcp__fs__read_file', {
+      file_uri: 'file:///repo/%2Eenv',
+    });
+    expect(mapped.input).toMatchObject({
+      kind: 'mcp',
+      pathArgs: ['file:///repo/%2Eenv'],
+    });
+  });
+
+  it('reads tool_input.patch and object tool_response.output, and ignores failed inside filenames', () => {
+    const failed = parseCodexHookPayload(
+      {
+        session_id: '11111111-1111-4111-8111-111111111111',
+        cwd: '/repo',
+        hook_event_name: 'PostToolUse',
+        turn_id: 't1',
+        tool_name: 'apply_patch',
+        tool_use_id: 'ap-1',
+        tool_input: {
+          patch: '*** Begin Patch\n*** Update File: src/app.ts\n@@\n-a\n+b\n*** End Patch',
+        },
+        tool_response: { output: 'apply_patch verification failed: nope' },
+      },
+      { receivedAt: '2026-12-27T00:00:00.000Z' },
+    );
+    expect(failed[0]?.kind === 'tool.completed' && failed[0].isError).toBe(true);
+    expect(
+      failed[0]?.kind === 'tool.completed' &&
+        failed[0].result.kind === 'fileChanges' &&
+        failed[0].result.changes,
+    ).toEqual([
+      {
+        path: '/repo/src/app.ts',
+        change: 'update',
+        applied: false,
+        linesAdded: 1,
+        linesRemoved: 1,
+      },
+    ]);
+
+    const updated = parseCodexHookPayload(
+      {
+        session_id: '11111111-1111-4111-8111-111111111111',
+        cwd: '/repo',
+        hook_event_name: 'PostToolUse',
+        turn_id: 't1',
+        tool_name: 'apply_patch',
+        tool_use_id: 'ap-2',
+        tool_input: {
+          patch: '*** Begin Patch\n*** Update File: src/failed_login.ts\n@@\n-a\n+b\n*** End Patch',
+        },
+        tool_response: 'Updated src/failed_login.ts',
+      },
+      { receivedAt: '2026-12-27T00:00:01.000Z' },
+    );
+    expect(updated[0]?.kind === 'tool.completed' && updated[0].isError).toBe(false);
+  });
+});

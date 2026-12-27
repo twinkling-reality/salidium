@@ -425,8 +425,12 @@ export function parseShellFunctionArgs(args: Record<string, unknown>): string {
   const cmd = args.cmd ?? args.command;
   if (Array.isArray(cmd)) {
     const parts = cmd.map(String);
-    // ["bash","-lc","actual command"] → actual command
-    if (parts.length >= 3 && /^(bash|sh|zsh)$/.test(parts[0] ?? '') && parts[1] === '-lc')
+    // ["bash","-lc","actual command"] or ["/bin/bash","-c","actual command"] -> actual command
+    if (
+      parts.length >= 3 &&
+      /^(?:(?:\/(?:usr\/)?bin\/)?(?:bash|sh|zsh))$/.test(parts[0] ?? '') &&
+      (parts[1] === '-lc' || parts[1] === '-c')
+    )
       return parts.slice(2).join(' ');
     return parts.join(' ');
   }

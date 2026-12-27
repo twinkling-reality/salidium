@@ -16,7 +16,7 @@ const IN_A_CELL = /^exec-/;
 export function folderOfHook(payload: unknown, lastLines?: () => string[]): string | undefined {
   const p = asObject(payload);
   const session = asString(p?.cwd);
-  const command = asString(asObject(p?.tool_input)?.command);
+  const command = parseShellFunctionArgs(asObject(p?.tool_input) ?? {});
   if (!command || !lastLines) return session;
   const id = asString(p?.tool_use_id);
   const isInCell = id === undefined || IN_A_CELL.test(id);

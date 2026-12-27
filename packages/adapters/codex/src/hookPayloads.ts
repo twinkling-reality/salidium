@@ -16,6 +16,7 @@ import {
   codexPlanItemsFromRaw,
   imageView,
   mayPrintOfTyped,
+  parseShellFunctionArgs,
   patchChanges,
   patchPaths,
   questionToPerson,
@@ -190,13 +191,21 @@ export function parseCodexHookPayload(payload: unknown, ctx: HookParseContext): 
         // The rollout names the same files by their whole paths.
         const whole = (path: string) =>
           isAbsolute(path) ? path : join(asString(p.cwd) ?? '', path);
-        const patch = patchChanges(asString(asObject(p.tool_input)?.command) ?? '');
-        const text = typeof response === 'string' ? response : '';
+        const toolInput = asObject(p.tool_input);
+        const patch = patchChanges(
+          asString(toolInput?.command) ?? asString(toolInput?.patch) ?? '',
+        );
+        const text =
+          typeof response === 'string' ? response : (asString(asObject(response)?.output) ?? '');
         // The first line says how it went. The names of the changed files follow it.
         const said = text.trimStart().split('\n')[0] ?? '';
         const applied =
-          /^(?:Success\b|Exit code: 0\b)/.test(said) ||
-          !/failed|error|rejected|^Exit code:/i.test(said);
+          asObject(response)?.isError === true
+            ? false
+            : /^(?:Success\b|Exit code: 0\b)/.test(said) ||
+              !/^(?:(?:apply_patch|patch)\s+)?(?:verification\s+)?(?:failed|error|rejected)\b|^Exit code:/i.test(
+                said,
+              );
         const errorWithheld =
           !applied && (mapped.withheld !== undefined || refusesSensitiveFile(text))
             ? text
@@ -326,9 +335,9 @@ export function mapCodexToolInput(
     toolName === 'exec_command' ||
     toolName === 'shell_command'
   ) {
-    const command = asString(input.command) ?? asString(input.cmd) ?? '';
+    const command = parseShellFunctionArgs(input);
     return {
-      input: { kind: 'command', command, cwd: asString(input.workdir) },
+      input: { kind: 'command', command, cwd: asString(input.workdir) ?? asString(input.cwd) },
       title: `Run: ${excerpt(command.split('\n')[0] ?? '', 120, 0).text}`,
     };
   }

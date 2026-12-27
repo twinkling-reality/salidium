@@ -90,4 +90,32 @@ describe('the folder of a command that a hook of Codex tells of', () => {
     expect(folderOf([], 'cat config', 'call_1')).toBe('/Users/ada/shop');
     expect(folderOf([], 'cat config')).toBe('/Users/ada/shop');
   });
+
+  it('recognizes /bin/bash -lc, bash -c, and tool_input.cmd', () => {
+    const lines = [
+      call(
+        'call_1',
+        { command: ['/bin/bash', '-lc', 'npm test'], workdir: '/Users/ada/shop/sub' },
+        'shell',
+      ),
+      call(
+        'call_2',
+        { command: ['bash', '-c', 'npm lint'], workdir: '/Users/ada/shop/sub' },
+        'shell',
+      ),
+      call('call_3', { cmd: 'npm build', workdir: '/Users/ada/shop/sub' }, 'exec_command'),
+    ];
+    expect(folderOf(lines, 'npm test')).toBe('/Users/ada/shop/sub');
+    expect(folderOf(lines, 'npm lint')).toBe('/Users/ada/shop/sub');
+    const cmdPayload = {
+      session_id: '11111111-1111-4111-8111-111111111111',
+      cwd: '/Users/ada/shop',
+      hook_event_name: 'PermissionRequest',
+      tool_name: 'Bash',
+      tool_input: { cmd: 'npm build' },
+    };
+    const context = { receivedAt: '2026-12-01T10:00:00.000Z', lastLines: () => lines };
+    const [event] = codexAdapter.parseHookPayload(cmdPayload, context as never) as [CanonicalEvent];
+    expect(event.folder).toBe('/Users/ada/shop/sub');
+  });
 });
