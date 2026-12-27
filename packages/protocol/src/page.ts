@@ -364,6 +364,12 @@ export interface ChangedFile {
   left?: number;
 }
 
+/** So many files, and the paths of the first of them. */
+export interface NamedFiles {
+  files: number;
+  paths: string[];
+}
+
 export interface Files {
   sum: FileSum;
   list: ChangedFile[];
@@ -377,8 +383,8 @@ export interface Files {
   shared?: string[];
   wrote: Wrote[];
   less?: Less<'perhaps' | 'shared' | 'wrote'>;
-  /** So many were created here and are deleted again. Only the requests that did it count them. */
-  passed?: number;
+  /** Created here and deleted again. Only the requests that did it count them. */
+  passed?: NamedFiles;
   /** More commands may have written than Salidium keeps. */
   wroteMore?: true;
   /** All of these files lie in another folder of the project. */

@@ -18,6 +18,7 @@ import {
   changedSince,
   changesOf,
   commitAt,
+  countAndNames,
   countOf,
   doneIn,
   type Fault,
@@ -1337,18 +1338,24 @@ export const ROWS: Rows = {
   movedFrom: 'names the old path out of the record, and no step here moves a file',
   passed: [
     [
-      '@N file[s] {was|were} created and later deleted.',
-      ({ truth }, [n]) => {
+      '@N file[s] {was|were} created and later deleted: @X.',
+      ({ truth }, [n, names]) => {
         const { written, begin, end } = truth;
-        const passed = [...written].filter(([path, by]) => {
+        const passed = [...written].flatMap(([path, by]) => {
           const isThere = by.map(({ after }) => after.files.has(path));
           const [made, gone] = [isThere.indexOf(true), isThere.lastIndexOf(false)];
           // A script can have made it again since, and no record shows that.
           const isUnseen =
             gone > made && by.slice(gone + 1).every(({ part }) => part.do === 'script');
-          return !begin.files.has(path) && made >= 0 && (!end.files.has(path) || isUnseen);
+          const isIt = !begin.files.has(path) && made >= 0 && (!end.files.has(path) || isUnseen);
+          return isIt ? [path] : [];
         });
-        return wrongUnless(number(n) <= passed.length, 'counts more files as created and deleted');
+        return countAndNames(
+          [n, names],
+          passed,
+          'counts more files as created and deleted',
+          'names another file than one that came and went',
+        );
       },
     ],
   ],

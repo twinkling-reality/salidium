@@ -1116,6 +1116,24 @@ export function leftOutOf({ truth, page }: Seen): string[] {
   });
 }
 
+/** A sentence about `n` of these files that names three of them at most. */
+export function countAndNames(
+  [n, names = '']: Said,
+  files: readonly string[],
+  isMore: string,
+  isOther: string,
+): Verdict[] {
+  const said = names.split(/, | and /);
+  const more = /^(\d+) more$/.exec(said.at(-1) ?? '')?.[1];
+  const paths = more ? said.slice(0, -1) : said;
+  const areThese =
+    paths.length + number(more) === number(n) &&
+    paths.length <= 3 &&
+    paths.every((path) => files.includes(wholePath(path)));
+  const isRight = number(n) <= files.length;
+  return [wrongUnless(isRight, isMore), wrongUnless(!isRight || areThese, isOther)];
+}
+
 /** What a reader takes for saved, because a commit stands there beside a branch and the files. */
 export function savedIn(seen: Seen): Verdict[] {
   const { truth, page, say } = seen;

@@ -1,5 +1,6 @@
+import type { NamedFiles } from '@salidium/protocol';
 import { ownEntry } from '../state/keyedRecord.ts';
-import type { RunState } from '../state/runState.ts';
+import type { FileState, RunState } from '../state/runState.ts';
 import { isElsewhere, isWithinFolder, pathBelow } from '../verification/folders.ts';
 import { isAbsolute } from './answerText.ts';
 
@@ -9,6 +10,14 @@ import { isAbsolute } from './answerText.ts';
 /** The name of a file as the page has it: from the folder of the session on. */
 export const pathIn = ({ cwd }: Pick<RunState, 'cwd'>, path: string): string =>
   cwd && isWithinFolder(cwd, path) ? pathBelow(cwd, path) : path;
+
+/** So many paths stand in a sentence about files. */
+const PATHS = 3;
+
+export function namedOf(state: RunState, files: readonly FileState[]): NamedFiles | undefined {
+  const paths = files.slice(0, PATHS).map(({ path }) => pathIn(state, path));
+  return files.length ? { files: files.length, paths } : undefined;
+}
 
 /** A working tree and the first one of the same project. */
 interface Tree {

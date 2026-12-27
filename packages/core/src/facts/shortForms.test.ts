@@ -150,7 +150,7 @@ describe.each(sessions)('the session %s', (_name, { page, row, ways, now }) => {
     expect(sum(({ did }) => did.files.gone)).toBeGreaterThanOrEqual(all.gone);
     expect(sum(({ did }) => did.files.files)).toBeGreaterThanOrEqual(all.files);
     // One that a later request deleted again stands at both requests, and in no list.
-    const most = all.files + (files.passed ?? 0);
+    const most = all.files + (files.passed?.files ?? 0);
     for (const { did } of turns) expect(did.files.files).toBeLessThanOrEqual(most);
     // Of a new file each request and the list count the lines as they stand then.
     if (!all.least && !sum(({ did }) => did.files.made)) {

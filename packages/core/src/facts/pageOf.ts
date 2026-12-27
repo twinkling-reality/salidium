@@ -46,7 +46,7 @@ import {
   writers,
 } from './today.ts';
 import { isCut, isWithheld, NO_MODEL, outputOf, readable, wentOn, wordsOf } from './told.ts';
-import { isApart, pathIn, treesOf } from './trees.ts';
+import { isApart, namedOf, pathIn, treesOf } from './trees.ts';
 import {
   type Around as AroundTurns,
   awaitsProgram,
@@ -626,6 +626,7 @@ function filesOf(from: Read, size: Size): Files {
     );
   const [named, both] = [namesOf(perhaps), namesOf(shared)];
   const wrote = most(writers(work.unread), size.list);
+  const passed = namedOf(state, work.passing);
   const isMore = (state.counters.unreadChanges ?? 0) > (state.unreadChanges?.length ?? 0);
   return {
     sum: sumOf(
@@ -642,7 +643,7 @@ function filesOf(from: Read, size: Size): Files {
     ...(both.list.length ? { shared: both.list } : {}),
     wrote: wrote.list,
     ...lessOf({ perhaps: named.left, shared: both.left, wrote: wrote.left }),
-    ...(work.passing.length ? { passed: work.passing.length } : {}),
+    ...(passed ? { passed } : {}),
     ...(isMore ? { wroteMore: true as const } : {}),
     ...(work.folder && sure.length ? { folder: { name: nameOf(work.folder), inside: false } } : {}),
     ...(beyond.paths.length

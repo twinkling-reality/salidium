@@ -148,7 +148,11 @@ export function Facts({ page }: { page: SessionPage }) {
               say.noFiles(page)
             )}
             {folder && <p className="sp-note">{folder}</p>}
-            {passed && <p className="sp-note">{passed}</p>}
+            {passed && (
+              <p className="sp-note">
+                <Soft text={passed} />
+              </p>
+            )}
             {maybe && <p className="sp-note">{maybe}</p>}
             {outside && <p className="sp-note">{outside}</p>}
           </Row>

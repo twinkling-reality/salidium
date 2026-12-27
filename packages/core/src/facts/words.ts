@@ -8,6 +8,7 @@ import type {
   Files,
   Found,
   Hunk,
+  NamedFiles,
   OtherChange,
   PageCommit,
   PageTurn,
@@ -96,6 +97,12 @@ const undone = (lost?: 'all' | 'some') =>
   lost === 'all' ? 'removed' : lost ? 'put back or removed' : 'put back';
 const both = (list: readonly string[]) =>
   list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list.join('');
+/** The files of a sentence, by their paths. */
+const byName = ({ files, paths }: NamedFiles) =>
+  both([
+    ...paths.map(inOneLine),
+    ...(files > paths.length ? [`${num(files - paths.length)} more`] : []),
+  ]);
 /** Where a command may have changed more, only what is recorded is counted. */
 const changesOf = (n: number, isLeast = false) => many(n, isLeast ? 'recorded change' : 'change');
 /** The numbers of a run, without a part that is zero. The space in them never breaks. */
@@ -1090,8 +1097,11 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
         : undefined,
     movedFrom: ({ from }: ChangedFile) => (from ? s(`Moved from ${from}`) : undefined),
     /** Why a request can count a file that the session does not count. */
-    passed: ({ passed: n = 0 }: Files) =>
-      n ? s(`${many(n, 'file')} ${n > 1 ? 'were' : 'was'} created and later deleted.`) : undefined,
+    passed({ passed }: Files) {
+      if (!passed) return undefined;
+      const were = `${many(passed.files, 'file')} ${passed.files > 1 ? 'were' : 'was'}`;
+      return s(`${were} created and later deleted: ${byName(passed)}.`);
+    },
     noFiles: ({ files: { sum, outside, passed }, way }: SessionPage) =>
       way.steps && !sum.files && !sum.perhaps && !passed
         ? s(

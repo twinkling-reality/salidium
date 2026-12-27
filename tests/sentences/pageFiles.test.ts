@@ -58,7 +58,7 @@ describe('a command that waits for the permission', () => {
 
 describe('files of which nothing is left', () => {
   it('are no reason to say that nothing changed', () => {
-    const one = '1 file was created and later deleted.';
+    const one = '1 file was created and later deleted: src/fresh.ts.';
     expect(said(session(make('fresh'), remove('fresh')), 'passed', 'noFiles')).toEqual([one]);
     expect(said(session(make('fresh')), 'passed', 'noFiles')).toEqual([]);
     // A script can make it again, and no record shows that.
@@ -175,7 +175,9 @@ describe('the number of changed files and lines', () => {
     expect(counted(of)).toEqual([
       ...['1 file +1 −1 lines', '2 files, 1 new +3 −1 lines', '1 file, deleted'],
     ]);
-    expect(said(of, 'passed', 'noFiles')).toEqual(['1 file was created and later deleted.']);
+    expect(said(of, 'passed', 'noFiles')).toEqual([
+      '1 file was created and later deleted: src/fresh.ts.',
+    ]);
     // Within one request nothing of it is left either.
     expect(counted(session(make('fresh'), remove('fresh'), edit('pay')))).toEqual([
       ...['1 file +1 −1 lines', '1 file +1 −1 lines'],
@@ -255,7 +257,7 @@ describe('files that a command names after the last commit', () => {
     // The commit has it, and it is gone.
     const gone = session(make('fresh'), commit('all'), remove('fresh'));
     expect(said(gone, 'files', 'passed', 'behind')).toEqual([
-      ...['1 file was created and later deleted.', `1 file ${own}`],
+      ...['1 file was created and later deleted: src/fresh.ts.', `1 file ${own}`],
     ]);
   });
 
