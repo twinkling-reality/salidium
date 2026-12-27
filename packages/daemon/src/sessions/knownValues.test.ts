@@ -33,6 +33,10 @@ import { conversationText } from '../enrich/conversationText.ts';
 const WRITTEN = 'mango-Wq8821k';
 /** It stands in an `.env` that a command prints. */
 const PRINTED = 'heron-Zt5530p';
+/** The tool of an agent for files writes it into a new `.env`. */
+const CREATED = 'kiwi-Rf3391d';
+/** The same tool reads it. */
+const READ = 'plum-Hx7702s';
 /** An ordinary word from the same file, which stays wherever it stands. */
 const ORDINARY = 'mango-tango-1';
 /** A helper finds it in an `.env`, and the agent that sent the helper repeats it. */
@@ -41,7 +45,9 @@ const FOUND = 'raven-Kx7741m';
 type Step =
   | { says: 'person' | 'agent'; text: string }
   | { command: string; output: string }
-  | { file: string; before: string; after: string };
+  | { file: string; before: string; after: string }
+  | { creates: string; content: string }
+  | { reads: string; content: string };
 
 const STORY: Step[] = [
   { says: 'person', text: 'Set the login up' },
@@ -53,6 +59,9 @@ const STORY: Step[] = [
   { says: 'person', text: `Why does ${WRITTEN} work and not "${PRINTED}"?` },
   { file: 'notes.txt', before: 'route: none', after: `route: ${PRINTED}` },
   { file: `out/${WRITTEN}.txt`, before: 'a line', after: 'another line' },
+  { creates: 'web/.env', content: `A=1\nMAIL_ROUTE=${CREATED}\n` },
+  { reads: 'api/.env', content: `B=2\nCHAT_ROUTE=${READ}\n` },
+  { says: 'agent', text: `Then ${CREATED} for mail and ${READ} for chat.` },
   { says: 'agent', text: `Both are set: ${WRITTEN} and \`${PRINTED}\`. The story ends.` },
 ];
 
@@ -154,6 +163,23 @@ function claudeRows(steps: Step[], from = 0, sessionId = claudeId, agentId?: str
         { filePath: file_path, structuredPatch: [hunkOf(step)], originalFile: step.before },
       );
     }
+    if ('creates' in step) {
+      const file_path = join(repo, step.creates);
+      return call('Write', { file_path, content: step.content }, 'File created successfully', {
+        type: 'create',
+        filePath: file_path,
+        content: step.content,
+        structuredPatch: [],
+        originalFile: null,
+      });
+    }
+    if ('reads' in step) {
+      const file_path = join(repo, step.reads);
+      return call('Read', { file_path }, `     1\t${step.content}`, {
+        type: 'text',
+        file: { filePath: file_path, content: step.content, numLines: 3, startLine: 1 },
+      });
+    }
     return step.says === 'agent'
       ? [agent({ type: 'text', text: step.text })]
       : [row({ type: 'user', promptId: `p${n}`, message: { role: 'user', content: step.text } })];
@@ -231,6 +257,20 @@ function codexRows(steps: Step[], from = 0): object[] {
           },
         }),
       ];
+    if ('creates' in step)
+      return [
+        row('event_msg', {
+          type: 'patch_apply_end',
+          call_id,
+          turn_id: 'turn1',
+          success: true,
+          status: 'completed',
+          changes: { [join(repo, step.creates)]: { type: 'add', content: step.content } },
+        }),
+      ];
+    // Codex has no tool that reads a file.
+    if ('reads' in step)
+      return codexRows([{ command: `cat ${step.reads}`, output: step.content }], n);
     return [
       row('event_msg', {
         type: step.says === 'agent' ? 'agent_message' : 'user_message',
@@ -251,6 +291,16 @@ function tellOpenCode(id: string, steps: Step[]): void {
     const part = () => {
       if ('command' in step) return tools.shell(`call_${n}`, at, step.command, 0, step.output);
       if ('says' in step) return { type: 'text' as const, text: step.text };
+      if ('creates' in step)
+        return tools.write(
+          `call_${n}`,
+          at,
+          join(repo, step.creates),
+          step.creates,
+          step.content,
+          true,
+        );
+      if ('reads' in step) return tools.read(`call_${n}`, at, join(repo, step.reads), step.content);
       const edit = tools.edit(`call_${n}`, at, join(repo, step.file), step.file);
       Object.assign(edit.state, {
         input: {
@@ -346,6 +396,8 @@ describe.each(Object.entries(sessions))('a value that was hidden once in %s', (_
   it('is hidden in every entry behind it, and an ordinary word is not', () => {
     expect(eventsWith(WRITTEN)).toEqual([]);
     expect(eventsWith(PRINTED)).toEqual([]);
+    expect(eventsWith(CREATED)).toEqual([]);
+    expect(eventsWith(READ)).toEqual([]);
     const text = told(idOf());
     expect(text).toContain(`, route ${ORDINARY}`);
     for (const kept of [
@@ -367,7 +419,7 @@ describe.each(Object.entries(sessions))('a value that was hidden once in %s', (_
     const words = () =>
       JSON.stringify(store.prepare('SELECT * FROM session_words WHERE session_id = ?').all(idOf()));
     await until(() => expect(words()).toContain('Set the login up'));
-    for (const value of [WRITTEN, PRINTED]) {
+    for (const value of [WRITTEN, PRINTED, CREATED, READ]) {
       expect(shown).not.toContain(value);
       expect(words()).not.toContain(value);
     }
@@ -389,6 +441,8 @@ describe.each(Object.entries(sessions))('a value that was hidden once in %s', (_
     expect(shown).toContain('logged in with [SECRET#');
     expect(shown).not.toContain(WRITTEN);
     expect(shown).not.toContain(PRINTED);
+    expect(shown).not.toContain(CREATED);
+    expect(shown).not.toContain(READ);
   });
 });
 

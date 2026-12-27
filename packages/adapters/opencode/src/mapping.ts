@@ -637,7 +637,7 @@ function mapToolPart(
       ? Math.round(endMs - startMs)
       : undefined;
   const text = contentText(state?.content);
-  const { input, title } = inFolder(base.folder, () =>
+  const { input, title, withheld } = inFolder(base.folder, () =>
     mapToolInput(rawName, state?.input, text, migrated),
   );
   const events: CanonicalEvent[] = [
@@ -651,6 +651,7 @@ function mapToolPart(
       toolName,
       input,
       title,
+      withheld,
     },
   ];
   if (toolName === 'todowrite' && migrated) {
@@ -667,13 +668,8 @@ function mapToolPart(
       });
   }
   if (status === 'completed') {
-    const { result, isError } = mapToolResult(
-      rawName,
-      state?.input,
-      state?.metadata,
-      text,
-      base.folder,
-      migrated,
+    const { result, isError, withheld } = inFolder(base.folder, () =>
+      mapToolResult(rawName, state?.input, state?.metadata, text, base.folder, migrated),
     );
     events.push({
       ...base,
@@ -686,6 +682,7 @@ function mapToolPart(
       result,
       isError,
       durationMs,
+      withheld,
     });
   } else if (status === 'error') {
     const error = asObject(state?.error);

@@ -5,7 +5,10 @@ import {
   countHunkLines,
   excerpt,
   hunksFromUnifiedDiff,
+  ofSensitiveFile,
+  ofSensitivePatch,
   pathArgumentMetadata,
+  shownOfSensitiveFile,
 } from '@salidium/adapter-kit';
 import { givesSensitiveCommand, isSensitiveMcpFileRead, SUPPRESSED } from '@salidium/core';
 import type {
@@ -122,7 +125,7 @@ export function mapToolInput(
   rawInput: unknown,
   resultText: string,
   migrated = false,
-): { input: ToolInput; title: string } {
+): { input: ToolInput; title: string; withheld?: string | undefined } {
   const name = canonicalToolName(rawName, migrated);
   const input = asObject(rawInput) ?? {};
   // 2.x has no to-do tool; only a migrated 1.x part named `todowrite` is one.
@@ -140,19 +143,23 @@ export function mapToolInput(
     }
     case 'edit': {
       const path = pathOf(input);
-      return { input: { kind: 'fileEdit', path }, title: `Edit ${tidyPath(path)}` };
+      const withheld = ofSensitiveFile(path, input.oldString, input.newString);
+      return { input: { kind: 'fileEdit', path }, title: `Edit ${tidyPath(path)}`, withheld };
     }
     case 'write': {
       const path = pathOf(input);
-      return { input: { kind: 'fileWrite', path }, title: `Write ${tidyPath(path)}` };
+      const withheld = ofSensitiveFile(path, input.content);
+      return { input: { kind: 'fileWrite', path }, title: `Write ${tidyPath(path)}`, withheld };
     }
     case 'patch': {
-      const paths = patchPaths(asString(input.patchText) ?? asString(input.patch) ?? '');
+      const patch = asString(input.patchText) ?? asString(input.patch) ?? '';
+      const paths = patchPaths(patch);
       const first = paths[0] ?? '';
       const more = paths.length > 1 ? ` and ${paths.length - 1} more` : '';
       return {
         input: { kind: 'fileEdit', path: first },
         title: first ? `Patch ${tidyPath(first)}${more}` : 'Apply patch',
+        withheld: ofSensitivePatch(patch),
       };
     }
     case 'read': {
@@ -340,7 +347,7 @@ export function mapToolResult(
   text: string,
   directory: string,
   migrated = false,
-): { result: ToolResult; isError: boolean } {
+): { result: ToolResult; isError: boolean; withheld?: string | undefined } {
   const name = canonicalToolName(rawName, migrated);
   const input = asObject(rawInput) ?? {};
   const metadata = asObject(rawMetadata) ?? {};
@@ -359,8 +366,11 @@ export function mapToolResult(
         isError: false,
       };
     case 'read':
-      if (!text.startsWith('Read directory '))
-        return { result: { kind: 'fileRead', path: pathOf(input) }, isError: false };
+      if (!text.startsWith('Read directory ')) {
+        const path = pathOf(input);
+        const withheld = shownOfSensitiveFile(path, text);
+        return { result: { kind: 'fileRead', path }, isError: false, withheld };
+      }
       break;
     case 'subagent':
       return { result: subagentResult(metadata, text), isError: false };

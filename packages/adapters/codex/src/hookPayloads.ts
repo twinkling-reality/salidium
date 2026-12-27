@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
 import type { HookedCall, HookParseContext } from '@salidium/adapter-kit';
-import { asObject, asString, excerpt, inputMark } from '@salidium/adapter-kit';
+import { asObject, asString, excerpt, inputMark, ofSensitivePatch } from '@salidium/adapter-kit';
 import { SUPPRESSED } from '@salidium/core';
 import {
   type CanonicalEvent,
@@ -132,6 +132,7 @@ export function parseCodexHookPayload(payload: unknown, ctx: HookParseContext): 
           toolName,
           input: mapped.input,
           title: mapped.title,
+          withheld: mapped.withheld,
           inputMark: markOf(p.tool_input),
         },
       ];
@@ -212,6 +213,7 @@ export function parseCodexHookPayload(payload: unknown, ctx: HookParseContext): 
               })),
             },
             isError: !applied,
+            withheld: mapped.withheld,
           },
         ];
       }
@@ -311,7 +313,7 @@ export function parseCodexHookPayload(payload: unknown, ctx: HookParseContext): 
 export function mapCodexToolInput(
   toolName: string,
   rawInput: unknown,
-): { input: ToolInput; title: string } {
+): { input: ToolInput; title: string; withheld?: string | undefined } {
   const input = asObject(rawInput) ?? {};
   if (
     toolName === 'Bash' ||
@@ -326,11 +328,13 @@ export function mapCodexToolInput(
     };
   }
   if (toolName === 'apply_patch' || toolName === 'Edit' || toolName === 'Write') {
-    const paths = patchPaths(asString(input.command) ?? asString(input.patch) ?? '');
+    const patch = asString(input.command) ?? asString(input.patch) ?? '';
+    const paths = patchPaths(patch);
     const first = paths[0] ?? asString(input.file_path) ?? 'files';
     return {
       input: { kind: 'fileEdit', path: first },
       title: `Edit ${paths.length <= 1 ? first : `${paths.length} files`}`,
+      withheld: ofSensitivePatch(patch),
     };
   }
   if (toolName === 'update_plan') return { input: { kind: 'plan' }, title: 'Update plan' };

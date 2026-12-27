@@ -7,6 +7,8 @@ import {
   excerpt,
   hunksFromUnifiedDiff,
   normalizeProviderTimestamp,
+  ofSensitiveFile,
+  ofSensitivePatch,
   parseMarkdownPlan,
   safeJson,
 } from '@salidium/adapter-kit';
@@ -525,8 +527,8 @@ export class CodexRolloutParser implements RecordParser {
       }
       case 'patch_apply_end': {
         const callId = asString(p.call_id) ?? `patch-${lineNo}`;
-        const changes = fileChangesFrom(p.changes, p.success !== false);
-        return this.patchApplied(callId, changes, p.success === false, base);
+        const told = fileChangesFrom(p.changes, p.success !== false);
+        return this.patchApplied(callId, told, p.success === false, base);
       }
       case 'item_completed':
         return this.itemCompleted(p, base, lineNo);
@@ -770,6 +772,7 @@ export class CodexRolloutParser implements RecordParser {
               toolName: 'apply_patch',
               input: call,
               title: `Edit ${paths.length <= 1 ? first : `${paths.length} files`}`,
+              withheld: ofSensitivePatch(input),
             },
           ];
         }
@@ -1235,9 +1238,9 @@ export class CodexRolloutParser implements RecordParser {
     if (!callId) return [];
     const status = asString(item.status);
     const applied = status === undefined || status === 'completed';
-    const changes = fileChangesFrom(item.changes, applied);
-    if (changes.length === 0) return [];
-    return this.patchApplied(callId, changes, !applied, base, timesOf(item, p, base));
+    const told = fileChangesFrom(item.changes, applied);
+    if (told.changes.length === 0) return [];
+    return this.patchApplied(callId, told, !applied, base, timesOf(item, p, base));
   }
 
   /**
@@ -1583,7 +1586,7 @@ export class CodexRolloutParser implements RecordParser {
   /** The call (unless the rollout already announced it) and result for one applied patch. */
   private patchApplied(
     callId: string,
-    changes: FileChange[],
+    { changes, withheld }: PatchTold,
     failed: boolean,
     base: BaseFn,
     { started }: Times = {},
@@ -1609,6 +1612,7 @@ export class CodexRolloutParser implements RecordParser {
       toolName: 'apply_patch',
       result: { kind: 'fileChanges', changes },
       isError: failed,
+      withheld,
     });
     this.calls.delete(callId);
     return events;
@@ -2087,13 +2091,20 @@ function changedPath(name: string): string {
   return isSensitivePath(name) && !isSensitivePath(path) ? name : path;
 }
 
+interface PatchTold {
+  changes: FileChange[];
+  /** Whole files that it made or removed, where they are sensitive ones. */
+  withheld: string | undefined;
+}
+
 /**
  * Codex's `changes` map, shared by `patch_apply_end` and `FileChange` items: path to
  * `{type: 'add' | 'delete', content}` or `{type: 'update', unified_diff, move_path}`, where a move
  * is keyed by its source path.
  */
-function fileChangesFrom(raw: unknown, applied: boolean): FileChange[] {
+function fileChangesFrom(raw: unknown, applied: boolean): PatchTold {
   const changes: FileChange[] = [];
+  const withheld: string[] = [];
   for (const [name, value] of Object.entries(asObject(raw) ?? {})) {
     const c = asObject(value);
     if (!c) continue;
@@ -2102,6 +2113,7 @@ function fileChangesFrom(raw: unknown, applied: boolean): FileChange[] {
     if (kind === 'add' || kind === 'delete') {
       const content = asString(c.content) ?? '';
       const lines = countLines(content);
+      withheld.push(ofSensitiveFile(path, content) ?? '');
       changes.push({
         path,
         change: kind,
@@ -2130,7 +2142,7 @@ function fileChangesFrom(raw: unknown, applied: boolean): FileChange[] {
       applied,
     });
   }
-  return changes;
+  return { changes, withheld: withheld.join('\n').trim() || undefined };
 }
 
 /**

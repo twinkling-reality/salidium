@@ -234,23 +234,18 @@ function refusesSensitiveFile(output: string): boolean {
  * Never modifies the caller's object.
  */
 export function redactEvent(
-  { secrets, folder, ...given }: CanonicalEvent,
+  { secrets, withheld, folder, ...event }: CanonicalEvent,
   redactor: Redactor,
   context: RedactionContext = {},
 ): { event: CanonicalEvent; findings: number } {
   const { known } = redactor;
-  if (known) known.at = given.ts;
+  if (known) known.at = event.ts;
   for (const secret of secrets ?? []) {
     known?.learn(secret);
     // It can also be a text or an address with a secret in it.
     redactor.learnFrom(secret);
   }
-  let event: CanonicalEvent = given;
-  if ('withheld' in given) {
-    const { withheld = '', ...others } = given;
-    redactor.learnFrom(withheld);
-    event = others;
-  }
+  if (withheld) redactor.learnFrom(withheld);
   const before = known?.learned;
   const redacted = () => {
     const whole = withItsFolder(event, folder);

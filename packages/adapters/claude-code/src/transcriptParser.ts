@@ -396,7 +396,9 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
             secrets: said.secrets,
           });
         } else {
-          const mapped = mapToolResult(toolName, call?.input, structured, text);
+          const mapped = inFolder(this.cwd, () =>
+            mapToolResult(toolName, call?.input, structured, text),
+          );
           const sentOn = toolName === 'SendMessage' ? resumedBy(structured) : undefined;
           const helper = mapped.result.kind === 'subagent' ? mapped.result.agentId : sentOn;
           if (helper) this.helpers.set(helper, call?.turnId ?? turnId);
@@ -430,6 +432,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
             isError: false,
             durationMs,
             secrets: mapped.secrets,
+            withheld: mapped.withheld,
           });
           const plan = mapPlanUpdate(toolName, call?.input, structured, (id) =>
             this.taskStatuses.get(id),
@@ -845,6 +848,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
             toolName,
             input: ranIn(mapped.input, this.cwd),
             title: mapped.title,
+            withheld: mapped.withheld,
           });
           return;
         }

@@ -268,6 +268,12 @@ const Base = z.object({
    */
   secrets: z.array(z.string()).optional(),
   /**
+   * A text that must not be shown, where only the adapter still has it: what the agent read of a
+   * sensitive file or wrote into it, or what a command printed. The redaction learns from it which
+   * values are to be hidden later, and takes it out. It is never stored.
+   */
+  withheld: z.string().optional(),
+  /**
    * Where the program stood when it wrote this record. Only from there a name such as `config` can
    * say that it is one of a sensitive file. It is not stored.
    */
@@ -399,11 +405,6 @@ export const ToolCompletedEventSchema = Base.extend({
   result: ToolResultSchema,
   isError: z.boolean(),
   durationMs: z.number().int().nonnegative().optional(),
-  /**
-   * What it printed where only the adapter knows that this must not be shown. The redaction learns
-   * from it which values are to be hidden later, and takes it out. It is never stored.
-   */
-  withheld: z.string().optional(),
 });
 
 export const ToolFailureCauseSchema = z.enum([

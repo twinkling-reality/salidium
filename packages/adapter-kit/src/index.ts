@@ -33,6 +33,7 @@ export {
   pathArgumentMetadata,
   safeJson,
 } from './recordHelpers.ts';
+export { ofSensitiveFile, ofSensitivePatch, shownOfSensitiveFile } from './sensitiveFiles.ts';
 export {
   expandSourceEntry,
   expandSourceList,

@@ -4,8 +4,10 @@ import {
   countHunkLines,
   countLines,
   excerpt,
+  ofSensitiveFile,
   parseMarkdownPlan,
   pathArgumentMetadata,
+  shownOfSensitiveFile,
   textId,
   toldApart,
 } from '@salidium/adapter-kit';
@@ -35,10 +37,16 @@ function tidyPath(p: string): string {
   return HOME && p.startsWith(`${HOME}/`) ? `~/${p.slice(HOME.length + 1)}` : p;
 }
 
+/** The texts that a call gives to a file or looks for in it. */
+function textsGiven(input: Record<string, unknown>): unknown[] {
+  const edits = Array.isArray(input.edits) ? input.edits.map((edit) => asObject(edit) ?? {}) : [];
+  return [input, ...edits].flatMap((edit) => [edit.content, edit.old_string, edit.new_string]);
+}
+
 export function mapToolInput(
   toolName: string,
   rawInput: unknown,
-): { input: ToolInput; title: string } {
+): { input: ToolInput; title: string; withheld?: string | undefined } {
   const input = asObject(rawInput) ?? {};
   switch (toolName) {
     case 'Bash':
@@ -55,11 +63,13 @@ export function mapToolInput(
     case 'MultiEdit':
     case 'NotebookEdit': {
       const path = asString(input.file_path) ?? asString(input.notebook_path) ?? '';
-      return { input: { kind: 'fileEdit', path }, title: `Edit ${tidyPath(path)}` };
+      const withheld = ofSensitiveFile(path, ...textsGiven(input));
+      return { input: { kind: 'fileEdit', path }, title: `Edit ${tidyPath(path)}`, withheld };
     }
     case 'Write': {
       const path = asString(input.file_path) ?? '';
-      return { input: { kind: 'fileWrite', path }, title: `Write ${tidyPath(path)}` };
+      const withheld = ofSensitiveFile(path, ...textsGiven(input));
+      return { input: { kind: 'fileWrite', path }, title: `Write ${tidyPath(path)}`, withheld };
     }
     case 'Read': {
       const path = asString(input.file_path) ?? '';
@@ -162,6 +172,8 @@ export interface MappedResult {
   isError: boolean;
   /** What was left out of the result because it can be a secret. */
   secrets?: string[] | undefined;
+  /** What it read of a sensitive file, or what stands and stood in one. */
+  withheld?: string | undefined;
 }
 
 /** What Claude Code says itself, after the output so far, when a command goes on in the background. */
@@ -278,11 +290,21 @@ export function mapToolResult(
         applied: true,
         userModifiedBefore: s?.userModified === true ? true : undefined,
       };
-      return { result: { kind: 'fileChanges', changes: [change] }, isError: false };
+      return {
+        result: { kind: 'fileChanges', changes: [change] },
+        isError: false,
+        // The person can have changed what the call gave, and its hook can have been left out.
+        withheld: ofSensitiveFile(path, s?.originalFile, s?.content, ...textsGiven(input)),
+      };
     }
     case 'Read': {
       const path = asString(input.file_path) ?? asString(asObject(s?.file)?.filePath) ?? '';
-      return { result: { kind: 'fileRead', path }, isError: false };
+      const content = asString(asObject(s?.file)?.content);
+      return {
+        result: { kind: 'fileRead', path },
+        isError: false,
+        withheld: ofSensitiveFile(path, content) ?? shownOfSensitiveFile(path, contentText),
+      };
     }
     case 'Agent':
     case 'Task': {
