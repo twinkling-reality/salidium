@@ -100,8 +100,7 @@ export function App() {
       if (key !== ',' || !(metaKey || ctrlKey) || altKey || shiftKey) return;
       event.preventDefault();
       // In a narrow window Settings are modal themselves, and these keys close them again.
-      if (!modalIsOpen('[data-testid^="settings-"]'))
-        useAppStore.getState().toggleSettings('appearance');
+      if (!modalIsOpen('[data-testid^="settings-"]')) useAppStore.getState().toggleSettings();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);

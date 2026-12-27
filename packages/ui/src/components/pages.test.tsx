@@ -4,6 +4,7 @@ import { LABELS } from '@salidium/core/facts';
 import { EXAMPLE_NOW, examplePages, exampleSummary } from '@salidium/core/testing/examplePages';
 import { act, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { App } from '../App.tsx';
 import { ApiClient } from '../api/client.ts';
 import { useAppStore } from '../store/appStore.ts';
 import { sortIds } from '../store/sessionStoreHelpers.ts';
@@ -63,6 +64,100 @@ describe('the address', () => {
       expect(page.html()).toContain(passed.page.first);
       expect(replace.mock.calls).toEqual([['#/']]);
       await page.unmount();
+      useAppStore.getState().closeSettings();
+    }
+  });
+
+  it('ignores storage and operations hashes for a paired device', async () => {
+    const kept = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => kept.get(key) ?? null,
+      setItem: (key: string, value: string) => kept.set(key, value),
+    });
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const { ApiClient } = await import('../api/client.ts');
+    for (const ingestFocus of ['storage', 'operations'] as const) {
+      kept.clear();
+      const replace = vi.fn();
+      useAppStore.setState({
+        api: new ApiClient('salv_0123456789ab'),
+        authRealm: 'companion-readonly',
+        settingsOpen: false,
+        settingsTab: 'appearance',
+        ingestFocus: undefined,
+      });
+      const shown = await mountWithMiniDom(
+        <Pages
+          hash={`#/${ingestFocus}?token=1f`}
+          now={Date.parse(EXAMPLE_NOW)}
+          replace={replace}
+        />,
+      );
+      try {
+        expect(useAppStore.getState()).toMatchObject({
+          settingsOpen: false,
+          ingestFocus: undefined,
+        });
+        expect(kept.get('salidium.ingest')).toBeUndefined();
+        expect(replace.mock.calls).toEqual([['#/']]);
+      } finally {
+        await shown.unmount();
+        useAppStore.getState().closeSettings();
+      }
+    }
+  });
+
+  it('closes Settings on Cmd/Ctrl+, from any active tab', async () => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    vi.stubGlobal('history', { replaceState() {} });
+    const { ApiClient } = await import('../api/client.ts');
+    useAppStore.setState({
+      api: new ApiClient('key'),
+      authRealm: 'owner',
+      authRejected: false,
+      loadExplainer: () => {},
+      loadCollection: () => {},
+      settingsOpen: false,
+      settingsTab: 'storage',
+    });
+    const shown = await mountWithMiniDom(<App />);
+    Object.assign(document, { querySelectorAll: () => [] });
+    const dispatchComma = () => {
+      for (const listener of (window as unknown as { keys: Set<(event: unknown) => void> }).keys) {
+        listener({
+          key: ',',
+          metaKey: false,
+          ctrlKey: true,
+          altKey: false,
+          shiftKey: false,
+          preventDefault() {},
+        });
+      }
+    };
+    try {
+      await act(async () => useAppStore.getState().openSettings('storage'));
+      expect(useAppStore.getState()).toMatchObject({ settingsOpen: true, settingsTab: 'storage' });
+      await act(async () => dispatchComma());
+      expect(useAppStore.getState().settingsOpen).toBe(false);
+
+      await act(async () => useAppStore.getState().openSettings('models'));
+      expect(useAppStore.getState()).toMatchObject({ settingsOpen: true, settingsTab: 'models' });
+      await act(async () => dispatchComma());
+      expect(useAppStore.getState().settingsOpen).toBe(false);
+    } finally {
+      await shown.unmount();
       useAppStore.getState().closeSettings();
     }
   });

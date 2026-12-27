@@ -635,6 +635,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
   openIngest: (focus) => {
+    if (get().authRealm === 'companion-readonly') return;
     storageSet(INGEST_KEY, '1');
     storageSet(STATS_KEY, '0');
     set({

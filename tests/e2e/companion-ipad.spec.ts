@@ -85,6 +85,15 @@ test('a paired tablet reads the list and a session at every size, and changes no
     });
     await expect(row).toBeVisible();
     expect(new URL(page.url()).hash).toBe('#/');
+    for (const restricted of ['#/storage', '#/operations']) {
+      await page.evaluate((hash) => {
+        window.location.hash = hash;
+      }, restricted);
+      await expect(row).toBeVisible();
+      expect(new URL(page.url()).hash).toBe('#/');
+      await expect(page.locator('.sp-panel')).toHaveCount(0);
+      expect(await page.evaluate(() => localStorage.getItem('salidium.ingest'))).toBeNull();
+    }
     expect(refused).toEqual([]);
 
     const status = await page.evaluate(

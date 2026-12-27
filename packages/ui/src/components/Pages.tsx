@@ -41,13 +41,14 @@ interface Address {
 /** The list, or the page of the session that the address names. What else stands in it goes. */
 function Sessions({ hash, now, replace }: Address & { now: number }) {
   const openIngest = useAppStore((s) => s.openIngest);
+  const paired = useAppStore((s) => s.authRealm === 'companion-readonly');
   const session = sessionIn(hash);
   const address = to(session);
   useEffect(() => {
     const part = STORAGE.exec(hash)?.[1];
-    if (part) openIngest(part === 'storage' ? 'storage' : 'operations');
+    if (part && !paired) openIngest(part === 'storage' ? 'storage' : 'operations');
     if (hash !== address) replace(address);
-  }, [hash, address, replace, openIngest]);
+  }, [hash, address, replace, openIngest, paired]);
   return session ? (
     <SessionPage key={session} id={session} now={now} />
   ) : (
