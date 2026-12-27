@@ -493,8 +493,18 @@ export function taskAt(tasks: ReadonlyArray<readonly Round[]>, ts: string): numb
     const began = first && earliest(first.start);
     const last = tasks[i - 1]?.at(-1);
     const over = last && overAt(last);
-    // The start can be told late, and so can the end before it.
-    return (began && began <= ts) || (over && over < ts);
+    // An explicit future start bounds the previous task unless a hook start arrived slightly late.
+    if (began) {
+      return (
+        began <= ts ||
+        (!!over &&
+          over < ts &&
+          !isOneMoment(over, ts) &&
+          !first.start.record &&
+          isOneMoment(began, ts))
+      );
+    }
+    return !!over && over < ts;
   });
   return Math.max(0, at);
 }

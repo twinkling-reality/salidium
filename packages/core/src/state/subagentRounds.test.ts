@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { projectSession } from '../projections/projectSession.ts';
 import { createInitialState } from './createInitialState.ts';
 import { applyEvent } from './reducer.ts';
-import { tasksOf } from './subagentRounds.ts';
+import { taskAt, tasksOf } from './subagentRounds.ts';
 
 const ID = 'claude-code:ends';
 const at = (seconds: number) =>
@@ -983,5 +983,25 @@ describe('round boundary and moved ends', () => {
       ['First.', 'Earlier.'],
       [undefined],
     ]);
+  });
+
+  it('bounds a late step by an explicit future task start in taskAt', () => {
+    const tasks = [
+      [{ start: { hook: at(6.459) }, end: { at: { hook: at(12.227) }, words: 'Task 2.' } }],
+      [{ start: { hook: at(80.392) }, end: { at: { record: at(90.764) } } }],
+    ];
+    expect(taskAt(tasks, at(12.635))).toBe(0);
+    expect(taskAt(tasks, at(80.392))).toBe(1);
+    const noStart = [
+      [{ start: { hook: at(1) }, end: { at: { record: at(4) }, words: 'Task 1.' } }],
+      [{ start: {}, end: { at: { record: at(10) }, words: 'Task 2.' } }],
+    ];
+    expect(taskAt(noStart, at(4.5))).toBe(1);
+    const lateStart = [
+      [{ start: { hook: at(1) }, end: { at: { hook: at(10) }, words: 'Task 1.' } }],
+      [{ start: { hook: at(20.5) }, end: { at: { hook: at(24) }, words: 'Task 2.' } }],
+    ];
+    expect(taskAt(lateStart, at(20))).toBe(1);
+    expect(taskAt(lateStart, at(10.5))).toBe(0);
   });
 });
