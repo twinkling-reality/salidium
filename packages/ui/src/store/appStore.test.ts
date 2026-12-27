@@ -343,6 +343,37 @@ describe('operations store lifecycle', () => {
   });
 });
 
+describe('explainer settings updates', () => {
+  it('reverts and records an error when saving fails', async () => {
+    const previous = {
+      cadence: 'off' as const,
+      backend: 'auto' as const,
+      model: null,
+      envOff: false,
+      backendLocked: false,
+      modelLocked: false,
+      activeBackend: 'claude' as const,
+      activeModel: null,
+      availableBackends: ['claude' as const],
+      routes: {
+        claudeCode: { backend: 'claude' as const, model: 'claude-sonnet-4-6' },
+        codex: { backend: null, model: null },
+      },
+    };
+    const api = {
+      setExplainerSettings: async () => {
+        throw new Error('request failed: 500');
+      },
+    } as unknown as ApiClient;
+    useAppStore.setState({ api, explainer: previous });
+
+    useAppStore.getState().setExplainerSettings({ cadence: 'session' });
+    expect(useAppStore.getState().explainer?.cadence).toBe('session');
+    await vi.waitFor(() => expect(useAppStore.getState().explainer?.cadence).toBe('off'));
+    expect(useAppStore.getState().explainerError).toBe('request failed: 500');
+  });
+});
+
 describe('the panels at the right edge', () => {
   it('are never open two at a time', () => {
     useAppStore.getState().openSettings('storage');

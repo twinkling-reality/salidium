@@ -86,6 +86,7 @@ interface AppState {
   listConnection: ConnectionStatus;
   rawOpen: { sessionId: string; eventId: string } | undefined;
   explainer: ExplainerSettings | undefined;
+  explainerError: string | undefined;
   operations: OperationsOverview | undefined;
   collectionInfo: DaemonInfo | undefined;
   collectionLoading: boolean;
@@ -142,6 +143,8 @@ interface AppState {
 let personalizationLoadGeneration = 0;
 /** Invalidates older operations reads when a mutation, reconnect, or newer read overtakes them. */
 let operationsLoadGeneration = 0;
+/** Invalidates older explainer writes when a newer write or reconnect overtakes them. */
+let explainerSaveGeneration = 0;
 
 export const useAppStore = create<AppState>((set, get) => ({
   api: undefined,
@@ -164,6 +167,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   listConnection: 'connecting',
   rawOpen: undefined,
   explainer: undefined,
+  explainerError: undefined,
   operations: undefined,
   collectionInfo: undefined,
   collectionLoading: false,
@@ -185,6 +189,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   setToken: (token, realm) => {
     personalizationLoadGeneration++;
     operationsLoadGeneration++;
+    explainerSaveGeneration++;
     const resolvedRealm: AuthRealm =
       realm ?? (token.startsWith('salv_') ? 'companion-readonly' : getAuthRealm());
     persistAuthRealm(resolvedRealm);
@@ -199,6 +204,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       authRealm: resolvedRealm,
       authRejected: false,
       daemonError: undefined,
+      explainerError: undefined,
       personalization: undefined,
       operations: undefined,
       collectionInfo: undefined,
@@ -225,12 +231,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     personalizationLoadGeneration++;
     operationsLoadGeneration++;
+    explainerSaveGeneration++;
     set({
       // The owner finds what was open again once there is a new key. A device without access keeps nothing.
       ...(rejectedRealm === 'owner' ? {} : { api: undefined, rawOpen: undefined }),
       authRealm: 'owner',
       authRejected: rejectedRealm,
       explainer: undefined,
+      explainerError: undefined,
       operations: undefined,
       collectionInfo: undefined,
       collectionLoading: false,
@@ -518,10 +526,20 @@ export const useAppStore = create<AppState>((set, get) => ({
     const api = get().api;
     if (!api) return;
     const previous = get().explainer;
-    if (previous) set({ explainer: { ...previous, ...change } });
+    const request = ++explainerSaveGeneration;
+    set({
+      explainerError: undefined,
+      ...(previous ? { explainer: { ...previous, ...change } } : {}),
+    });
     void api.setExplainerSettings(change).then(
-      (explainer) => set({ explainer }),
-      () => set({ explainer: previous }),
+      (explainer) => {
+        if (request === explainerSaveGeneration && api === get().api)
+          set({ explainer, explainerError: undefined });
+      },
+      (error) => {
+        if (request === explainerSaveGeneration && api === get().api)
+          set({ explainer: previous, explainerError: errorMessage(error) });
+      },
     );
   },
   deletePersonalization: async () => {

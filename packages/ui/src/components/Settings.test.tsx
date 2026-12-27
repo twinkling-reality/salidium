@@ -3,7 +3,7 @@ import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useAppStore } from '../store/appStore.ts';
 import { mountWithMiniDom } from '../testing/miniDom.ts';
-import { SavedTerms } from './Settings.tsx';
+import { ExplanationSettings, SavedTerms } from './Settings.tsx';
 import { SettingsPanel } from './SettingsPanel.tsx';
 
 const untouched = useAppStore.getState();
@@ -102,6 +102,19 @@ describe('an arrow key in Settings', () => {
     }
     expect(store).not.toHaveBeenCalled();
     expect(show).not.toHaveBeenCalled();
+    await page.unmount();
+  });
+
+  it('shows an alert when saving model settings fails', async () => {
+    useAppStore.setState({
+      api: undefined,
+      explainer,
+      explainerError: 'request failed: 500',
+    });
+    const page = await mountWithMiniDom(<ExplanationSettings />);
+    expect(page.html()).toContain('role="alert"');
+    expect(page.html()).toContain('Could not save model settings.');
+    expect(page.html()).toContain('request failed: 500.');
     await page.unmount();
   });
 });

@@ -12,7 +12,7 @@ import { isAutomaticModel, modelName } from '../lib/modelName.ts';
 import { cleanModelLabel } from '../lib/sessionHygiene.ts';
 import { useAppStore } from '../store/appStore.ts';
 import { Loading } from './Loading.tsx';
-import { Choice, Pair, Pairs, SET_BY_ENVIRONMENT, Section } from './panelParts.tsx';
+import { asSentence, Choice, Pair, Pairs, SET_BY_ENVIRONMENT, Section } from './panelParts.tsx';
 import { Fold } from './session/parts.tsx';
 
 const CADENCES = (['off', 'session', 'turn'] as const).map((value) => ({
@@ -343,6 +343,7 @@ export function SavedTerms() {
 export function ExplanationSettings(session: OpenSession) {
   const api = useAppStore((state) => state.api);
   const explainer = useAppStore((state) => state.explainer);
+  const explainerError = useAppStore((state) => state.explainerError);
   const load = useAppStore((state) => state.loadExplainer);
   const set = useAppStore((state) => state.setExplainerSettings);
   const isLocal = explainer?.activeBackend === 'ollama';
@@ -372,6 +373,9 @@ export function ExplanationSettings(session: OpenSession) {
         </Pairs>
       </Section>
       <Section title="Explanation">
+        {explainerError && (
+          <p role="alert">Could not save model settings. {asSentence(explainerError)}</p>
+        )}
         <p role="status">{problemOf(explainer, ollama)}</p>
         <h4>Session summaries</h4>
         <Choice
