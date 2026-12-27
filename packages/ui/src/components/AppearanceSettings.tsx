@@ -47,11 +47,10 @@ export function AppearanceSettings() {
         <Switch
           label="Higher contrast"
           note={
-            systemAsks && !isHigh
-              ? 'On, because your system asks for it.'
-              : 'Text and edges stand out more.'
+            systemAsks ? 'On, because your system asks for it.' : 'Text and edges stand out more.'
           }
           on={isHigh || systemAsks}
+          off={systemAsks}
           testId="appearance-contrast-toggle"
           set={() => setAppearance({ contrast: isHigh ? 'auto' : 'high' })}
         />

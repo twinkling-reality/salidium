@@ -104,4 +104,34 @@ describe('AppearanceSettings', () => {
     expect(useAppStore.getState().theme).toBe('system');
     expect(useAppStore.getState().appearance).toEqual(DEFAULT_APPEARANCE);
   });
+
+  it('disables the Higher contrast switch while the system enforces prefers-contrast: more', async () => {
+    let listener: (() => void) | undefined;
+    const matchMedia = (query: string) => ({
+      matches: query === '(prefers-contrast: more)',
+      media: query,
+      addEventListener: (_type: string, fn: () => void) => {
+        if (query === '(prefers-contrast: more)') listener = fn;
+      },
+      removeEventListener() {},
+    });
+    const forced = await mountWithMiniDom(<AppearanceSettings />);
+    Object.assign(document.documentElement, { dataset: {} });
+    Object.assign(window, { matchMedia });
+    await act(async () => {
+      useAppStore.getState().setAppearance({ contrast: 'high' });
+      listener?.();
+    });
+    await act(async () => {
+      useAppStore.getState().setAppearance({ contrast: 'auto' });
+    });
+    const toggle = forced.findByAttr('data-testid', 'appearance-contrast-toggle');
+    expect(toggle?.getAttribute('aria-checked')).toBe('true');
+    expect(toggle?.getAttribute('aria-disabled')).toBe('true');
+    expect(forced.html()).toContain('On, because your system asks for it.');
+    await act(async () => toggle?.dispatchClick());
+    expect(useAppStore.getState().appearance.contrast).toBe('auto');
+    expect(forced.html()).toContain('On, because your system asks for it.');
+    await forced.unmount();
+  });
 });
