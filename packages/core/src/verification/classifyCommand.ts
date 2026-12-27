@@ -1207,6 +1207,8 @@ const GIT_WORK: Readonly<Record<string, Pick<GitStep, 'takes' | 'many'> & { is: 
   am: { is: 'commit', takes: 'patch', many: true },
 };
 type Done = 'commit' | 'push';
+/** Without one of these words a command does no work of Git, and none of its steps has to be read. */
+const NAMES_GIT_WORK = new RegExp(`\\b(?:${Object.keys(GIT_WORK).join('|')})\\b`);
 /**
  * What stands in quotes, or behind a backslash. Of a text with several lines the first is known, which
  * has no end.
@@ -1228,7 +1230,7 @@ const INTO_VARIABLE = /^\s*\w+="?\$\(/;
  * folder the shell starts in.
  */
 export function detectGitWork(command: string, from?: string): GitWork {
-  if (!command.includes('git')) return {};
+  if (!command.includes('git') || !NAMES_GIT_WORK.test(command)) return {};
   const segments = splitSegments(command);
   const found: Array<{ what: string; n: number; after: boolean }> = [];
   /** The steps that ask for the status in words. */
