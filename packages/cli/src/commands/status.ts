@@ -618,6 +618,10 @@ export async function maintenanceCommand(
         );
       return preview.canRun ? 0 : 3;
     }
+    if (daemon && presence === 'unresponsive') {
+      process.stderr.write(`${silentDaemon(daemon)}Nothing was changed.\n`);
+      return 2;
+    }
     if (existsSync(daemonPaths(salidiumHome).db)) {
       const preflight = storageOptimizationPreflight(salidiumHome);
       if (preflight.layout.optimized) {
@@ -635,10 +639,6 @@ export async function maintenanceCommand(
           );
         return 0;
       }
-    }
-    if (daemon && presence === 'unresponsive') {
-      process.stderr.write(`${silentDaemon(daemon)}Nothing was changed.\n`);
-      return 2;
     }
     return whileStopped('optimize', daemon, presence, options, () => {
       const result = runStorageOptimizationMaintenance(salidiumHome, {
