@@ -2121,10 +2121,21 @@ const CREDENTIAL_PRINTERS: Record<string, RegExp> = {
     /^(?:beta |alpha )?auth (?:application-default )?print-(?:access|identity)-token|^secrets versions access/,
   az: /^account get-access-token|^keyvault secret show|^storage account keys list/,
   aws: /^secretsmanager get-secret-value|^sts (?:get-session-token|assume-role)|^ecr get-login-password|^ssm get-parameters?\b|^configure (?:get .*(?:secret|token|key)|export-credentials)/,
-  gh: /^auth token/,
+  gh: /^auth (?:token|status)\b/,
+  git: /^credential fill\b/,
   op: /^(?:read|item get)\b/,
   vault: /^(?:kv get|read|token (?:create|lookup))\b/,
   pass: /^(?:show |(?!ls|find|insert|edit|generate|rm|mv|cp|git|init|help|version)\S)/,
+  gopass: /^show\b/,
+  bw: /^(?:get (?:password|totp|item|notes)|list items)\b/,
+  rbw: /^get\b/,
+  lpass: /^show\b/,
+  chamber: /^read\b/,
+  keyring: /^get\b/,
+  'secret-tool': /^lookup\b/,
+  rails: /^credentials:show\b/,
+  'ansible-vault': /^view\b/,
+  sops: /^/,
   security: /^find-(?:generic|internet)-password/,
   heroku: /^config\b/,
   doppler: /^secrets\b/,
@@ -2198,6 +2209,13 @@ function printsCredential(executable: string, args: string[]): boolean {
   // Some print where a value is, unless the option that prints the value is there too, and some
   // print less than all when told so.
   if (executable === 'security') return args.some((arg) => /^-[a-z]*[wg]/.test(arg));
+  if (executable === 'sops')
+    return (
+      args.some((arg) => /^(?:-d|--decrypt|decrypt)$/.test(arg)) &&
+      !args.some((arg) => /^(?:-i|--in-place|--output)\b/.test(arg))
+    );
+  if (executable === 'gh' && args.includes('status'))
+    return args.some((arg) => /^(?:-t|--show-token)$/.test(arg));
   if (printer === KUBERNETES_SECRET)
     return args.includes('config')
       ? args.includes('--raw')
