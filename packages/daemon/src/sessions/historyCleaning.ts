@@ -532,14 +532,23 @@ export class HistoryCleaning {
 
   private cleanedSummary(stored: SessionSummary, own: boolean): SessionSummary {
     const summary = own ? { ...stored, title: OWN_SESSION_TITLE } : stored;
-    const clean = (value: unknown): unknown => {
-      if (typeof value === 'string') return this.redactor.redact(withoutProgramValues(value)).text;
-      if (Array.isArray(value)) return value.map(clean);
+    const hiding = {
+      redact: (text: string) => this.redactor.redact(text),
+      stored: (command: string) => this.redactor.redactCommand(command).text,
+    };
+    const clean = (value: unknown, key?: string): unknown => {
+      if (typeof value === 'string') {
+        const without = withoutProgramValues(value, undefined, hiding);
+        if (key === 'title' && without.startsWith('Run: '))
+          return `Run: ${this.redactor.redactCommand(without.slice(5)).text}`;
+        return this.redactor.redact(without).text;
+      }
+      if (Array.isArray(value)) return value.map((item) => clean(item));
       if (value === null || typeof value !== 'object') return value;
       return Object.fromEntries(
-        Object.entries(value).map(([key, inner]) => [
-          key,
-          SUMMARY_LINKS.has(key) ? inner : clean(inner),
+        Object.entries(value).map(([innerKey, inner]) => [
+          innerKey,
+          SUMMARY_LINKS.has(innerKey) ? inner : clean(inner, innerKey),
         ]),
       );
     };

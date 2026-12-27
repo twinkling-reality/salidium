@@ -1331,4 +1331,22 @@ describe('cleaning stored history with the current redaction rules', () => {
     expect(bytes(home).includes(PLAIN)).toBe(false);
     store.close();
   });
+
+  it.each([
+    ['<bash-input>docker login -u me -p melon-Jc6628w</bash-input>', 'melon-Jc6628w'],
+    ['<bash-input>docker login -u me -p lamp7</bash-input>', 'lamp7'],
+    ['Run: docker login -u me -p lamp7 registry.test', 'lamp7'],
+  ])('cleans passwords given in stored session titles: %s', async (title, secret) => {
+    const id = 'claude-code:title-pw';
+    const [first, prompt] = sessionEvents(id, 0);
+    const store = new SqliteStore(join(newHome(), 'salidium.db'));
+    store.insertEvents([first, prompt].map((event, seq) => ({ ...event, seq }) as StoredEvent));
+    store.upsertSession({ ...(blank(id) as object), title } as never);
+    const cleaning = clean(store);
+    cleaning.start();
+    await cleaning.settled();
+    expect(store.getSession(id)?.title).not.toContain(secret);
+    expect(store.getSession(id)?.title).toMatch(/\[SECRET#\d+\]/);
+    store.close();
+  });
 });
