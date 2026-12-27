@@ -183,3 +183,56 @@ it('an answer that a hook tells is hidden in the hooks behind it', () => {
   expect(told.join('\n')).toContain('./seed.sh admin [SECRET#');
   expect(told.join('\n')).not.toContain('Marmot');
 });
+
+it('a secret refused in PostToolUseFailure is suppressed and redacted in later messages', () => {
+  const secret = 'Xk9#mP2$vL7qR4';
+  const redactor = createRedactor(0, new KnownValues());
+  const askInput = { questions: [{ question: 'What is your API password?' }] };
+  const preEvents = claudeCodeAdapter.parseHookPayload(
+    {
+      session_id: 's1',
+      cwd: '/repo',
+      hook_event_name: 'PreToolUse',
+      tool_name: 'AskUserQuestion',
+      tool_use_id: 'c1',
+      tool_input: askInput,
+    },
+    { receivedAt: '2026-12-27T10:00:00.000Z', run: '1-0-aa' },
+  );
+  const preCall = preEvents.find((e) => e.kind === 'tool.called');
+  const failEvents = claudeCodeAdapter.parseHookPayload(
+    {
+      session_id: 's1',
+      cwd: '/repo',
+      hook_event_name: 'PostToolUseFailure',
+      tool_name: 'AskUserQuestion',
+      tool_use_id: 'c1',
+      tool_input: askInput,
+      error: `Error: The user wants to clarify these questions.\n\nQuestions asked:\n- "What is your API password?"\n  Answer: ${secret}`,
+    },
+    { receivedAt: '2026-12-27T10:00:01.000Z', run: '1-1-aa' },
+  );
+  const redactedPre = preEvents.map((e) => redactEvent(e, redactor).event);
+  const redactedFail = failEvents.map(
+    (e) =>
+      redactEvent(e, redactor, {
+        inputForCall: () => (preCall?.kind === 'tool.called' ? preCall.input : undefined),
+      }).event,
+  );
+  const laterMessage = redactEvent(
+    {
+      id: 'claude-code:s1#msg:1',
+      sessionId: 'claude-code:s1',
+      ts: '2026-12-27T10:00:02.000Z',
+      tsSource: 'provider',
+      source: { provider: 'claude-code', channel: 'transcript' },
+      kind: 'agent.message',
+      text: `Using ${secret} now.`,
+      phase: 'final',
+    },
+    redactor,
+  ).event;
+  const serialized = JSON.stringify([redactedPre, redactedFail, laterMessage]);
+  expect(serialized).not.toContain(secret);
+  expect(laterMessage.kind === 'agent.message' ? laterMessage.text : '').toContain('[SECRET#');
+});

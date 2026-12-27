@@ -10,6 +10,7 @@ import {
 } from '@salidium/protocol';
 import { isMachineNotice, promptIn } from './prompts.ts';
 import { mapPlanUpdate, mapToolInput, mapToolResult, parseFailure, ranIn } from './toolMapping.ts';
+import { withoutTypedSecret } from './typedWords.ts';
 
 /** Hook events Salidium subscribes to (see hookConfig.ts). */
 export const CLAUDE_CODE_HOOK_EVENTS = [
@@ -174,12 +175,13 @@ export function parseClaudeCodeHookPayload(
       const toolName = asString(p.tool_name) ?? 'unknown';
       if (!callId) return [];
       const error = asString(p.error) ?? 'error';
-      const f = parseFailure(error, toolName);
+      const said = withoutTypedSecret(error, asObject(p.tool_input)?.questions);
+      const f = parseFailure(said.text, toolName);
       const mapped = mapToolInput(toolName, p.tool_input);
       const path = 'path' in mapped.input ? mapped.input.path : undefined;
       const errorWithheld =
         path !== undefined
-          ? inFolder(asString(p.cwd), () => ofSensitiveFile(path, error))
+          ? inFolder(asString(p.cwd), () => ofSensitiveFile(path, said.text))
           : undefined;
       const withheld = [mapped.withheld, errorWithheld].filter(Boolean).join('\n') || undefined;
       const durationMs = typeof p.duration_ms === 'number' ? Math.round(p.duration_ms) : undefined;
@@ -192,6 +194,7 @@ export function parseClaudeCodeHookPayload(
           ...f,
           ...(p.is_interrupt === true ? { cause: 'interrupted', interrupted: true } : {}),
           durationMs,
+          secrets: said.secrets,
           withheld,
         },
       ];
