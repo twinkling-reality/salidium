@@ -71,6 +71,22 @@ export function valuesIn(hiding: string, open: string, goesOn = false): Values |
   return goesOn || at === words.length ? values : undefined;
 }
 
+/** Whether a text says all that this one does around its placeholders, whatever they stand for. */
+export function fits(hiding: string, open: string): boolean {
+  const parts = hiding.split(PLACEHOLDERS);
+  let at = 0;
+  return (
+    parts.length > 1 &&
+    open.startsWith(parts[0] ?? '') &&
+    open.endsWith(parts.at(-1) ?? '') &&
+    parts.every((part) => {
+      const from = open.indexOf(part, at);
+      at = from + part.length;
+      return from >= 0;
+    })
+  );
+}
+
 /** Whether a placeholder can stand for these words. */
 export const canBeHidden = (value: string) =>
   value.length <= LONGEST &&

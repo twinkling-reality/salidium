@@ -1460,7 +1460,10 @@ function upgradeCompletedActivity(
       if (change.linesRemovedUnknown) markRemovedUnknown(state, file);
       // Another call can have changed it since. Then the last change is that one.
       if (file.lastCallId === a.callId) {
-        if (change.hunks) file.lastHunks = change.hunks.slice(0, 20);
+        if (change.hunks) {
+          file.lastHunks = change.hunks.slice(0, 20);
+          delete file.linesOf;
+        }
         file.lastChangedAt = e.ts;
         file.lastChangeSeq = e.seq;
         file.lastAgentId = e.agentId;

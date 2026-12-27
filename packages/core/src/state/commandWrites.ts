@@ -30,6 +30,7 @@ import {
   changeVerb,
   dropKind,
   filesThatLeft,
+  keepLinesOf,
   knownName,
   markRemovedUnknown,
   noteFate,
@@ -258,14 +259,16 @@ export function applyCommandWrites(
     const file = ownEntry(state.files, name);
     return file !== undefined && !file.inferred;
   };
-  const changedNow = (file: FileState, place: number) =>
-    Object.assign(file, {
+  const changedNow = (file: FileState, place: number) => {
+    keepLinesOf(file, a.callId);
+    return Object.assign(file, {
       lastChangedAt: e.ts,
       lastChangeSeq: e.seq,
       lastCallId: a.callId,
       lastChangePlace: place,
       lastAgentId: e.agentId,
     });
+  };
   const mayGo = (path: string) => maybe.some((one) => one.goes && one.path === path);
   /** Whether this file may have gone, by this command or since its last change. */
   const isDoubted = (file: FileState) => mayGo(file.path) || fateOf(state, file) !== undefined;
@@ -427,6 +430,7 @@ export function applyCommandWrites(
       file.lastAgentId = e.agentId;
       noteFate(file, removed ? 'delete' : 'update', isOutput(write.path));
       file.lastHunks = undefined;
+      delete file.linesOf;
     } else if (e.ts < file.firstChangedAt) file.firstChangedAt = e.ts;
     if (turn && !file.turnIds.includes(turn.id)) file.turnIds.push(turn.id);
     if (turn && !turn.filesTouched.includes(path)) turn.filesTouched.push(path);

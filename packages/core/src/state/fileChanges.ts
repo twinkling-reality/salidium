@@ -105,6 +105,7 @@ export function renameFile(state: RunState, old: string, path: string, at: strin
     forgetEdits(state);
     if (isEarlier(there, from)) {
       const { lastChangedAt, lastChangeSeq, lastCallId, lastChangePlace, lastAgentId } = from;
+      keepLinesOf(there, lastCallId);
       Object.assign(there, { lastChangedAt, lastChangeSeq, lastCallId, lastAgentId });
       noteFate(there, 'update');
       if (lastChangePlace === undefined) delete there.lastChangePlace;
@@ -121,6 +122,11 @@ export function renameFile(state: RunState, old: string, path: string, at: strin
       outdateRuns(state, from);
     }
   }
+}
+
+/** Notes whose lines a file keeps, before a call that may tell none becomes its last one. */
+export function keepLinesOf(file: FileState, callId: string): void {
+  if (file.lastHunks && file.lastCallId !== callId) file.linesOf ??= file.lastCallId;
 }
 
 export function dropKind(file: FileState, dropped: FileChangeKind): void {
@@ -314,6 +320,7 @@ export function applyFileChange(
   // only words said of the file gives way to the record, but for its end: no record tells that.
   const isGone = file.inferred && file.gone && e.ts < file.lastChangedAt;
   if (!isGone && (e.ts >= file.lastChangedAt || file.inferred)) {
+    keepLinesOf(file, a.callId);
     file.lastChangedAt = e.ts;
     file.lastChangeSeq = e.seq;
     file.lastCallId = a.callId;
@@ -321,7 +328,10 @@ export function applyFileChange(
     if (place === undefined) delete file.lastChangePlace;
     else file.lastChangePlace = place;
     noteFate(file, change.change, printed);
-    if (change.hunks) file.lastHunks = change.hunks.slice(0, 20);
+    if (change.hunks) {
+      file.lastHunks = change.hunks.slice(0, 20);
+      delete file.linesOf;
+    }
   }
   delete file.inferred;
   if (byTool) file.meant = true;

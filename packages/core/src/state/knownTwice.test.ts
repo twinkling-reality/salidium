@@ -1511,6 +1511,39 @@ describe('a file whose name one account of an edit hides', () => {
     expect(bare.files[hidden]).toMatchObject({ lastCallId: 'c1', before: { lastCallId: 'e2' } });
     expect(JSON.stringify(bare.files[hidden]?.lastHunks)).toContain('[SECRET#2]');
     expect(JSON.stringify(bare.files[hidden]?.before?.lastHunks)).toContain('[SECRET#2]');
+    // One patch changed two files, and one of them was moved since.
+    const patches = (way: 'hook' | 'record', values: [string, string]) => {
+      const changes = values.map((value, i) => ({
+        ...{ path: `/repo/app/src/part-${i}.ts`, change: 'update', linesAdded: 1, linesRemoved: 1 },
+        ...{ applied: true, hunks: oneHunk(`export const part${i} = '${value}';`) },
+      }));
+      return [
+        called(way, 2, 'p1', '/repo/app/src/part-0.ts'),
+        told(way, 3, {
+          ...{ kind: 'tool.completed', callId: 'p1', toolName: 'Edit', isError: false },
+          result: { kind: 'fileChanges', changes },
+        }),
+      ];
+    };
+    const { state: both } = sessionOf(
+      asks('record', 1, 'Change it'),
+      ...patches('hook', [KEY, OTHER]),
+      ...runs('record', 6, 'c1', 'mv src/part-0.ts src/first.ts && mv src/part-1.ts src/next.ts'),
+      ...patches('record', [HIDDEN, '[SECRET#2]']),
+    );
+    expect(
+      Object.values(both.files).map(({ path, lastHunks }) => [path, lastHunks?.[0]?.lines[1]]),
+    ).toEqual([
+      ['/repo/app/src/first.ts', `+export const part0 = '${HIDDEN}';`],
+      ['/repo/app/src/next.ts', "+export const part1 = '[SECRET#2]';"],
+    ]);
+    // The list can name the file with the hidden name before the edit has it.
+    const { state: late } = sessionOf(
+      asks('record', 1, 'Change it'),
+      ...([firstOpen, list, first].flat() as StoredEvent[]),
+    );
+    expect(JSON.stringify(late.files)).not.toContain(KEY);
+    expect(JSON.stringify(late.files[hidden]?.lastHunks)).toContain(HIDDEN);
     // A command that lists its own lines keeps them.
     const own = lists('hook', open, { hunks: oneHunk('export const tax = 2;') });
     const { state } = sessionOf(
@@ -1520,4 +1553,62 @@ describe('a file whose name one account of an edit hides', () => {
     expect(JSON.stringify(state.files)).not.toContain(OTHER);
     expect(JSON.stringify(state.files)).toContain('tax = 2');
   });
+
+  it.each([
+    ['moved', ['mv src/pay.ts src/paid.ts']],
+    ['moved onto a file that is there', ['mv src/pay.ts src/tax.ts']],
+    ['moved twice', ['mv src/pay.ts src/paid.ts', 'mv src/paid.ts src/last.ts']],
+    ['written by a command that lists it', ['sed -i s/1/2/ src/pay.ts'], '/repo/app/src/pay.ts'],
+    ['removed', ['rm src/pay.ts']],
+    ['copied over and written again', ['cp src/pay.ts src/paid.ts', 'sed -i s/1/2/ src/pay.ts']],
+  ])(
+    'hides a value in the lines of a file that was %s before the better record came',
+    (_, then, listed = '') => {
+      const edit = (way: 'hook' | 'record', at: number, id: string, name: string, line: string) => {
+        const path = `/repo/app/src/${name}.ts`;
+        const hunk = { oldStart: 1, oldLines: 1, newStart: 1, newLines: 1 };
+        const hunks = [{ ...hunk, lines: ['-export const key = 1;', `+${line}`] }];
+        const change = { path, change: 'update', linesAdded: 1, linesRemoved: 1, applied: true };
+        return [
+          called(way, at, id, path),
+          told(way, at + 1, {
+            ...{ kind: 'tool.completed', callId: id, toolName: 'Edit', isError: false },
+            result: { kind: 'fileChanges', changes: [{ ...change, hunks }] },
+          }),
+        ];
+      };
+      const tax = (way: 'hook' | 'record', value: string) =>
+        edit(way, 2, 'e0', 'tax', `export const tax = '${value}';`);
+      const pay = (way: 'hook' | 'record', value: string) =>
+        edit(way, 4, 'e1', 'pay', `export const key = '${value}';`);
+      const steps = (way: 'hook' | 'record') =>
+        then.map((command, i) => {
+          const [called, ended] = runs(way, 6 + 2 * i, `c${i}`, command);
+          const { result, ...rest } = ended as StoredEvent & { result: object };
+          const change = { change: 'update', linesAdded: 1, linesRemoved: 1, applied: true };
+          const changed = { files: listed ? [{ ...change, path: listed }] : [] };
+          return [
+            called,
+            listed ? { ...rest, result: { ...result, changed } } : ended,
+          ] as StoredEvent[];
+        });
+      const open = [tax('hook', OTHER), pay('hook', KEY)];
+      const hidden = [tax('record', '[SECRET#2]'), pay('record', HIDDEN)];
+      const from = (...events: StoredEvent[][]) =>
+        sessionOf(asks('record', 1, 'Change it'), ...(events.flat() as StoredEvent[]));
+      const linesIn = ({ page }: ReturnType<typeof from>) =>
+        page.files.list.map(({ path, hunks }) => [path, hunks]);
+      const inOrder = linesIn(from(...hidden, ...steps('record')));
+      for (const session of [
+        from(...open, ...steps('hook'), ...hidden, ...steps('record')),
+        from(...open, ...steps('record'), ...hidden),
+        from(...open, ...steps('hook'), ...steps('record'), ...hidden),
+      ]) {
+        const text = JSON.stringify([session.state, session.page]);
+        expect(text).not.toContain(KEY);
+        expect(text).not.toContain(OTHER);
+        expect(linesIn(session)).toEqual(inOrder);
+      }
+    },
+  );
 });

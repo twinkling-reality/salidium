@@ -1,7 +1,7 @@
-import type { FileChange } from '@salidium/protocol';
+import type { FileChange, Hunk } from '@salidium/protocol';
 import type { CommandWrite } from '../shell/commandWrites.ts';
 import { renameFile } from './fileChanges.ts';
-import { valuesIn } from './hiddenWords.ts';
+import { fits, valuesIn, withoutPlaceholders } from './hiddenWords.ts';
 import { ownEntry, setEntry } from './keyedRecord.ts';
 import type { Activity, FileState, RunState } from './runState.ts';
 
@@ -10,6 +10,18 @@ type Shown = Named & Pick<FileChange, 'hunks'>;
 
 /** So many pieces of a change the state keeps. */
 const PIECES = 20;
+
+/** A file with what is kept of it from before. */
+function statesOf(file: FileState | undefined): FileState[] {
+  const all: FileState[] = [];
+  for (let one = file; one; one = one.before) all.push(one);
+  return all;
+}
+
+const textOf = (hunks: readonly Hunk[]) => hunks.flatMap(({ lines }) => lines).join('\n');
+/** Whether the first lines are the second, with something hidden in them. */
+const isHidden = (hunks: readonly Hunk[], open: readonly Hunk[] = []) =>
+  fits(textOf(hunks.slice(0, PIECES)), textOf(open));
 
 const namesOf = (all: readonly Named[]) =>
   new Set(all.flatMap(({ path, movedFrom = path }) => [path, movedFrom]));
@@ -28,10 +40,19 @@ export function hideNames(
   // The better account can hide words in the lines as well. A command that lists a file without its
   // lines leaves those of the change before it, so they can stand there more than once.
   for (const { path, hunks } of now) {
-    const all: FileState[] = [];
-    for (let one = ownEntry(state.files, path); one; one = one.before) all.push(one);
-    const its = all.find((one) => one.lastCallId === a.callId);
-    if (!hunks || !its) continue;
+    if (!hunks) continue;
+    const isIts = (one: FileState) => (one.linesOf ?? one.lastCallId) === a.callId;
+    let all = statesOf(ownEntry(state.files, path));
+    // A command can have moved the file since. Then its lines stand under the new name, and the call
+    // can have changed other files too.
+    if (!all.some(isIts) && withoutPlaceholders(textOf(hunks)) !== textOf(hunks))
+      all =
+        Object.values(state.files)
+          .map(statesOf)
+          .find((states) => states.some((one) => isIts(one) && isHidden(hunks, one.lastHunks))) ??
+        [];
+    const its = all.find(isIts);
+    if (!its) continue;
     const old = JSON.stringify(its.lastHunks);
     for (const one of all)
       if (JSON.stringify(one.lastHunks) === old) one.lastHunks = hunks.slice(0, PIECES);
@@ -101,8 +122,9 @@ function asOne(a: FileState, b: FileState): FileState {
   const [first, last] = a.firstChangedAt <= b.firstChangedAt ? [a, b] : [b, a];
   const newest = last.lastChangedAt >= first.lastChangedAt ? last : first;
   const other = newest === last ? first : last;
-  const { made, wasThere, inferred, before, ...file } = newest;
-  const lastHunks = newest.lastHunks ?? other.lastHunks;
+  const { made, wasThere, inferred, before, linesOf: _, ...file } = newest;
+  const lines = newest.lastHunks ? newest : other;
+  const { lastHunks, linesOf = lines.lastCallId } = lines;
   for (const flag of [
     'linesUnknown',
     'linesRemovedUnknown',
@@ -118,7 +140,7 @@ function asOne(a: FileState, b: FileState): FileState {
     linesRemoved: a.linesRemoved + b.linesRemoved,
     kinds: [...new Set([...first.kinds, ...last.kinds])],
     turnIds: [...new Set([...first.turnIds, ...last.turnIds])],
-    ...(lastHunks ? { lastHunks } : {}),
+    ...(lastHunks ? { lastHunks, ...(linesOf === newest.lastCallId ? {} : { linesOf }) } : {}),
     ...(first.made ? { made: true } : {}),
     ...(first.wasThere ? { wasThere: true } : {}),
     // What a record says of it counts more than the words of a command.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { joinedWords, valuesIn, withoutValues } from './hiddenWords.ts';
+import { fits, joinedWords, valuesIn, withoutValues } from './hiddenWords.ts';
 
 const KEY = 'mango-Wq8821k';
 
@@ -108,5 +108,24 @@ describe('the time that it takes to compare two long texts', () => {
   ])('grows with their length for %s', (_, texts) => {
     spent(100, texts);
     expect(spent(800, texts)).toBeLessThan(spent(100, texts) * 8 * 4);
+  });
+});
+
+describe('the lines of a change of which only one account hides a value', () => {
+  it.each([
+    ["key = '[SECRET#1]'", `key = '${KEY}'`],
+    ['a [SECRET#1] b [SECRET#2]', 'a one b two words'],
+    ['[PRIVATE_KEY#1]\nend', 'a key\nof some lines\nend'],
+  ])('fit where the rest is the same: %s', (hiding, open) => {
+    expect(fits(hiding, open)).toBe(true);
+  });
+
+  it.each([
+    ['nothing is hidden', 'nothing is hidden'],
+    ["key = '[SECRET#1]'", `name = '${KEY}'`],
+    ["key = '[SECRET#1]'", `key = '${KEY}';`],
+    ['a [SECRET#1] b [SECRET#2] c', 'a one c'],
+  ])('do not fit in another change, or where nothing is hidden: %s', (hiding, open) => {
+    expect(fits(hiding, open)).toBe(false);
   });
 });

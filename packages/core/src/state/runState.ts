@@ -239,6 +239,8 @@ export interface FileState {
   turnIds: string[];
   /** Latest hunks (bounded) for the raw drill-through; older hunks live in the event log. */
   lastHunks?: Hunk[];
+  /** The call that wrote `lastHunks`, when a later one changed the file without telling its lines. */
+  linesOf?: string;
   userModifiedBefore?: boolean;
   /** Some change replaced the file without its prior content, so `linesRemoved` is a floor. */
   linesRemovedUnknown?: true;
