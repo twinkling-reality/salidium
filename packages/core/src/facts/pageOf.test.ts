@@ -3070,6 +3070,11 @@ describe('the branch', () => {
           test(b, 'c2', second),
         ]),
       ).toEqual([undefined, true, 'npm run lint: undefined', 'npm test: main']);
+      expect(inCodex((b) => [go(b, 'g', 'git checkout HEAD~1'), failed(b, 'c1', first)])).toEqual([
+        undefined,
+        true,
+        'npm test: undefined',
+      ]);
       // It came back, or another agent went there in the same folder.
       const away = (b: EventBuilder) =>
         go(b, 'g1', 'git switch later').map((one) => ({ ...one, agentId: 'h1' }) as StoredEvent);

@@ -563,6 +563,10 @@ function factsOf(from: Read, clock: Clock, size: Size, status: State): Facts {
 
 type Branch = { name: string; from: string; left?: true; bySwitch?: true; afterSeq?: number };
 
+/** Whether a target of `git switch`/`git checkout` names a branch rather than a commit or `-`. */
+const isBranchName = (name: string) =>
+  name !== '-' && name !== 'HEAD' && !/^(?:[0-9a-f]{7,40}|refs\/(?!heads\/))|[~^@:]/i.test(name);
+
 /**
  * Branch switches proven by `git switch` or `git checkout` when the agent does not report the
  * branch with each entry.
@@ -587,18 +591,20 @@ function knownBranches(
     const call = state.activities[callId];
     const last = steps.at(-1);
     if (!call || call.agentId || !last || !steps.every((one) => one.isSure && one.to)) continue;
+    const to = last.to as string;
+    const name = isBranchName(to) ? to : 'HEAD';
     const from = call.endedAt ?? call.startedAt;
     const afterSeq = call.seqCompleted ?? call.seqCalled;
     const at = merged.findLastIndex(
       (one) => one.from < from || (one.from === from && (one.afterSeq ?? -1) <= afterSeq),
     );
     const before = merged[at];
-    knownCalls.add(callId);
-    if (before?.name === last.to) continue;
+    if (name !== 'HEAD') knownCalls.add(callId);
+    if (before?.name === name) continue;
     if (before) before.left = true;
     const next = merged[at + 1];
     merged.splice(at + 1, 0, {
-      name: last.to as string,
+      name,
       from,
       bySwitch: true,
       afterSeq,
