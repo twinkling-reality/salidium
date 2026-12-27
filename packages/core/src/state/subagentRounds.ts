@@ -32,7 +32,7 @@ import {
  * round that an account belongs to.
  */
 
-/** The rounds that are kept, because the other way can still tell of them. */
+/** So many of the last rounds keep the words of their report, because the other way can still tell of them. */
 const KEPT = 8;
 
 /** Hooks that began together are read in any order. */
@@ -60,8 +60,15 @@ export function subagentFor(state: RunState, id: string, e: StoredEvent): Subage
   return lane;
 }
 
-function nextRound(lane: SubagentState, round: Round = { start: {} }): Round {
-  lane.rounds = [...lane.rounds, round].slice(-KEPT);
+function nextRound(
+  { rounds }: SubagentState,
+  round: Round = { start: {} },
+  at = rounds.length,
+): Round {
+  rounds.splice(at, 0, round);
+  // Of the one that is an older one now stay the times, and the entry that holds the report.
+  const old = rounds.at(-KEPT - 1);
+  if (old?.end) delete old.end.words;
   return round;
 }
 
@@ -107,6 +114,9 @@ function closeSubagent(state: RunState, lane: SubagentState, ts: string): void {
   round.closedAt = ts;
   judge(state, lane);
 }
+
+/** A state of an older Salidium has only the words. */
+const hasReport = ({ report, end }: Round) => report !== undefined || !!end?.words;
 
 /** Each way tells the starts in their order: this is the one after the last that it told. */
 function roundOfStart(lane: SubagentState, way: Way, ts: string, byMessage: boolean): Round {
@@ -180,12 +190,6 @@ const oneReport = (a: string, b: string) => joinedWords(a, b, true)?.text;
 
 /** The round whose end this is: by its words, else by its time. Undefined when it says nothing. */
 function roundOfEnd(lane: SubagentState, way: Way, words: string, ts: string): Round | undefined {
-  const isUntold = ({ end }: Round) => end !== undefined && !end.at[way];
-  const isHidden = ({ end }: Round) =>
-    isOneMoment(earliest(end?.at ?? {}) ?? '', ts) && oneReport(end?.words ?? '', words);
-  const untold = lane.rounds.filter(isUntold);
-  const same = untold.find(({ end }) => isSame(end?.words ?? '', words)) ?? untold.find(isHidden);
-  if (same) return same;
   const began = ({ start, end }: Round) =>
     start[way] ?? earliest(start) ?? earliest(end?.at ?? {}) ?? '';
   const at = Math.max(
@@ -193,18 +197,27 @@ function roundOfEnd(lane: SubagentState, way: Way, words: string, ts: string): R
     lane.rounds.findLastIndex((round) => began(round) <= ts),
   );
   const round = lane.rounds[at];
+  // Its words are gone, so nobody can say whether this is its other account or the end before it.
+  if (at < lane.rounds.length - KEPT) return round?.report === undefined ? round : undefined;
+  const isUntold = ({ end }: Round) => end !== undefined && !end.at[way];
+  const isHidden = ({ end }: Round) =>
+    isOneMoment(earliest(end?.at ?? {}) ?? '', ts) && oneReport(end?.words ?? '', words);
+  const untold = lane.rounds.slice(-KEPT).filter(isUntold);
+  const same = untold.find(({ end }) => isSame(end?.words ?? '', words)) ?? untold.find(isHidden);
+  if (same) return same;
   // Of a stopped subagent only one of the two may have the words.
   if (!round?.end || (isUntold(round) && !(words && round.end.words))) return round;
   if (!words && lane.endedAt) return undefined;
   // The record can tell an end after the whole next round.
-  const earlier = isUntold(round) && lane.rounds.slice(0, at).find(({ end }) => !end);
+  const earlier = isUntold(round) && lane.rounds.slice(-KEPT, at).find(({ end }) => !end);
   if (earlier) return earlier;
-  const next: Round = { start: {} };
-  lane.rounds = lane.rounds.toSpliced(at + 1, 0, next).slice(-KEPT);
-  if ((overAt(round) ?? '') <= ts) return next;
+  const added = nextRound(lane, { start: {} }, at + 1);
+  if ((overAt(round) ?? '') <= ts) return added;
   // The end that is known is later, so it is the one of the round after this.
-  next.end = round.end;
+  added.end = round.end;
+  added.report = round.report;
   round.end = undefined;
+  round.report = undefined;
   return round;
 }
 
@@ -216,19 +229,21 @@ function endRound(
   lane: SubagentState,
   round: Round,
   told: Told,
-  { id }: StoredEvent,
+  { id, seq }: StoredEvent,
   report = '',
 ): void {
   const { at = {}, words: before = '' } = round.end ?? {};
   // The words that hide a value stay, whichever account they are of.
   const words = (oneReport(before, wordsOf(report)) ?? before) === before ? before : '';
   round.end = { at: { ...told, ...at }, words: words || wordsOf(report) };
-  if (!words && report) {
-    if (lane.rounds.findLast((one) => one.end?.words) === round) {
+  if (!words && round.end.words) {
+    round.report = seq;
+    if (lane.rounds.findLast(hasReport) === round) {
       lane.lastMessage = keptReport(report);
       lane.eventId = id;
     }
   }
+  if (!lane.rounds.slice(-KEPT).includes(round)) delete round.end.words;
   judge(state, lane);
 }
 

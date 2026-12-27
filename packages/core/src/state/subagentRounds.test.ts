@@ -702,3 +702,34 @@ describe('a report of which one account hides a value', () => {
     expect(lane?.rounds.map((round) => round.end?.words)).toEqual([other, hiding]);
   });
 });
+
+describe('a subagent that got many tasks', () => {
+  const tasks = Array.from({ length: 12 }, (_, n) => n);
+  const toldBy = (tell: typeof hook, late: number, idOf: (n: number) => string) =>
+    tasks.flatMap((n) => [
+      tell(n * 60 + 1 + late, 'subagent.started', a, idOf(n)),
+      tell(n * 60 + 30 + late, 'subagent.ended', { ...a, lastMessage: `Report ${n}.` }),
+    ]);
+  const hooks = toldBy(hook, 0, (n) => `subagent:a:start:hook:${n}`);
+  // The messages that sent it on.
+  const records = toldBy(record, 1, (n) => `subagent:a:start${n ? `:c${n}` : ''}`);
+
+  it.each([
+    ['its hooks', hooks],
+    ['its hooks, and then the record', [...hooks, ...records]],
+  ])('keeps by %s when each began and ended, and which entry holds its report', (_, events) => {
+    const { lane } = read([...begin(), ...events]);
+    expect(lane?.rounds.map(({ start, end }) => [start.hook, end?.at.hook])).toEqual(
+      tasks.map((n) => [at(n * 60 + 1), at(n * 60 + 30)]),
+    );
+    // Two entries stand before them, and each report is behind its start.
+    expect(lane?.rounds.map(({ report }) => report)).toEqual(tasks.map((n) => 2 * n + 3));
+    expect(lane).toMatchObject({ endedAt: at(11 * 60 + 30), lastMessage: 'Report 11.' });
+  });
+
+  it('keeps words of the last reports alone', () => {
+    const { lane } = read([...begin(), ...hooks]);
+    const words = lane?.rounds.map(({ end }) => end?.words);
+    expect(words).toEqual(tasks.map((n) => (n < 4 ? undefined : `Report ${n}.`)));
+  });
+});

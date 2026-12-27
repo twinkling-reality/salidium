@@ -462,7 +462,10 @@ export interface Round {
   start: Told;
   /** What began it came back, with the report or only with the news that it began. */
   returned?: true;
-  end?: { at: Told; words: string };
+  /** `words`: how its report begins, as long as the other way can still tell of the same end. */
+  end?: { at: Told; words?: string };
+  /** The number of the entry that holds its report. */
+  report?: number;
   /** What waited for it was over by then, and nobody told an end of its own. */
   closedAt?: string;
 }
@@ -477,7 +480,7 @@ export interface SubagentState {
   toolCalls: number;
   /** Whether it runs beside the main agent. Absent: not known. */
   background?: boolean;
-  /** Its last rounds, in their order. */
+  /** Its rounds, in their order. */
   rounds: Round[];
   /** The newest of its calls. */
   newestCall?: string;
