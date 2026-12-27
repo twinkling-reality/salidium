@@ -666,8 +666,8 @@ function lastOfEach(runs: readonly Checked[]): Checked[] {
 
 /** Failed ones first. Where another step of the command may have failed instead, that says less. */
 const rank = (run: Checked) => {
-  const { end, among, broke, is } = run;
-  const isOther = among?.step || broke === 'command';
+  const { end, among, broke, is, why } = run;
+  const isOther = among?.step || broke === 'command' || why === 'failure-shared';
   const hasFailed = end === 'failed' || broke || (hasFailures(run) && !isContrary(is));
   return (isOther ? 2 : hasFailed ? 0 : 4) + (is.method === 'test' ? 0 : 1);
 };
@@ -684,13 +684,13 @@ const hasResult = (run: Checked) => !run.why || hasFailures(run);
 /** All of its tests passed, and an error outside of them would not have come through. */
 const isTestsOnly = ({ why }: Checked) => why === 'tests-only';
 /** What failed in it were tests, as far as its numbers show, and nothing outside of them. */
-const failedInTests = ({ counts, among, broke }: Checked) =>
-  Boolean(counts?.failed) && !among && !broke;
+const failedInTests = ({ counts, among, broke, is }: Checked) =>
+  Boolean(counts?.failed) && !among && !broke && !is.caveats.includes('failure-outside-tests');
 const failedOutside = (run: Checked) =>
   Boolean(run.end === 'failed' || run.among || run.broke) && !failedInTests(run);
 /** Whether so many tests passed in a run that all which ran in the other one can be among them. */
 const holdsAllOf = (run: Checked, { counts = {} }: Checked) =>
-  (run.counts?.passed ?? 0) >= (counts.passed ?? 0) + (counts.failed ?? 0);
+  (run.counts?.passed ?? 0) >= (counts.passed ?? 0) + (counts.failed ?? 0) + (counts.skipped ?? 0);
 
 /**
  * The last run of a check, and its later tries without a result, the newest first. `apart`: a later
@@ -766,22 +766,23 @@ export function lastRuns(runs: readonly Checked[]): LastRun[] {
   const goesOn = new Known(newest.filter(({ why }) => why === 'open'));
   const openAfter = (run: Checked) =>
     [...goesOn.triesOf(run)].find((one) => compareRuns(one.is, run.is) > 0);
-  return [...known.sort(inOrder), ...lastOfEach(alone.sort(newestFirst)).sort(inOrder)].map(
-    (run) => {
-      // One in another folder is told apart by its folder.
-      const isAlike = ({ is }: Checked) =>
-        compareRuns(is, run.is) > 0 && folderKey(is.folder) === folderKey(run.is.folder);
-      const isApart = [...apart.triesOf(run)].some(isAlike);
-      const later = (tries.get(run) ?? []).sort(newestFirst);
-      return {
-        run,
-        tries: later,
-        open: openAfter(run),
-        before: before(run),
-        ...(isApart ? { apart: true } : {}),
-      };
-    },
-  );
+  const rest = lastOfEach(alone.sort(newestFirst));
+  const shared = rest.filter((run) => run.why === 'failure-shared');
+  const other = rest.filter((run) => run.why !== 'failure-shared');
+  return [...[...known, ...shared].sort(inOrder), ...other.sort(inOrder)].map((run) => {
+    // One in another folder is told apart by its folder.
+    const isAlike = ({ is }: Checked) =>
+      compareRuns(is, run.is) > 0 && folderKey(is.folder) === folderKey(run.is.folder);
+    const isApart = [...apart.triesOf(run)].some(isAlike);
+    const later = (tries.get(run) ?? []).sort(newestFirst);
+    return {
+      run,
+      tries: later,
+      open: openAfter(run),
+      before: before(run),
+      ...(isApart ? { apart: true } : {}),
+    };
+  });
 }
 
 /** The checks in a command, whether they ran or not. */
@@ -829,6 +830,7 @@ function startedChecks(
       const since = startedAt ?? at;
       return {
         ...{ label: nameOfRun(run), at: since, step: callId },
+        ...whereOf(state, run.is),
         ...(call ? onlyCalled(call, told) : {}),
         ...wasLeft(state, callId, told),
         ...lostSight(since, told),
@@ -1390,13 +1392,15 @@ export function lateFiles(
     const elsewhere = apart.filter(({ where }) => where?.name !== one.where?.name);
     const lateWhere = folderAmong([...runs, ...elsewhere], one);
     for (const file of sure)
-      if (!late.has(file.path) && !beganAfter(one.run.is, file))
+      if (!late.has(file.path) && !beganAfter(one.run.is, file)) {
+        const hadResult = hasResult(one.run) || isTestsOnly(one.run);
         late.set(file.path, {
           late: one.check,
-          ...(one.tries.length || one.open ? { lateAgain: true } : {}),
+          ...(hadResult && (one.tries.length || one.open) ? { lateAgain: true } : {}),
           ...(one.apart ? { lateApart: true } : {}),
           ...(lateWhere ? { lateWhere } : {}),
         });
+      }
   }
   return late;
 }

@@ -96,6 +96,8 @@ export type Caveat =
   | 'exit-masked'
   /** Words in the output say that it failed, and no numbers. */
   | 'failure-printed'
+  /** A failure occurred outside the test counts (such as a suite hook beside a failed test). */
+  | 'failure-outside-tests'
   /**
    * Beside `exit-hidden`: nothing that it printed came through, because it was counted, asked about
    * or thrown away. So it shows no failure either.
@@ -225,7 +227,13 @@ export function judgeCommand(
     isBlamed: complaints.length > 0,
   });
   const runs = rowsOf(known).map((row) =>
-    open ? leftOpen(row, open) : isTaken ? withoutOutput(row) : row,
+    open
+      ? leftOpen(row, open)
+      : isTaken
+        ? withoutOutput(row)
+        : row.summary?.outsideHook && !row.caveats.includes('failure-outside-tests')
+          ? { ...row, caveats: [...row.caveats, 'failure-outside-tests' as const] }
+          : row,
   );
   if (isKnown) noteTrials(runs, known, listOf(activity, earlier));
   return { runs, works: known.conclusion.works, plan, ...judged };

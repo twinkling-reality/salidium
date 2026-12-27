@@ -123,6 +123,7 @@ const places = {
   uncompared: page((x) => say.uncompared(x.facts)),
   repeat: page((x) => copiedCommands(say, x.facts)?.label),
   held: later(say.held),
+  lostTests: page((x) => say.lostTests(x.facts.lostTests)),
   numbers: page((x) => say.numbers(x.facts)),
   files: page((x) => say.files(x.files.sum)),
   noFiles: page(say.noFiles),
@@ -501,6 +502,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
       'paired',
     ].map((name) => [name, 'No later changes are recorded in this session.']),
   ),
+  lostTests: {},
   numbers: { numbers: 'A number in a test file was changed' },
   files: {
     not: [

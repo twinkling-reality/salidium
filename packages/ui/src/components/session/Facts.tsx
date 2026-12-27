@@ -82,13 +82,14 @@ export function Facts({ page }: { page: SessionPage }) {
     say.maybe(files),
     say.plan(facts),
   ];
-  const [claim, passed, outside, uncompared, background, folder] = [
+  const [claim, passed, outside, uncompared, background, folder, lostTests] = [
     say.claim(facts),
     say.passed(files),
     say.outside(files),
     say.uncompared(facts),
     say.background(facts),
     say.folder(files),
+    say.lostTests(facts.lostTests),
   ];
   const git = [
     ...[say.branch(page), say.commits(page), say.behind(facts), say.leftOut(facts)],
@@ -106,6 +107,7 @@ export function Facts({ page }: { page: SessionPage }) {
       {none && <p>{none}</p>}
       {claim && <p className="sp-note">{claim}</p>}
       <Runs page={page} />
+      {lostTests && <p className="sp-note">{lostTests}</p>}
       <Numbers facts={facts} />
       {keyed(facts.started, (one) => one.label).map(([key, one]) => (
         <div className="sp-run" key={key}>

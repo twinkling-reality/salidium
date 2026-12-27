@@ -3,6 +3,7 @@ import {
   type ChangedFile,
   type Facts,
   type Files,
+  type LostTest,
   PAGE_FORMAT,
   type PageMore,
   type PageTurn,
@@ -14,10 +15,13 @@ import {
 import { readCheckClaim } from '../claims/checkClaims.ts';
 import { WORKING_STALE_MS } from '../projections/summarizeSession.ts';
 import { treeOf } from '../state/aside.ts';
+import { basename } from '../state/changeLog.ts';
 import { isTestFile } from '../state/fileGroups.ts';
 import type { Activity, FileState, RunState } from '../state/runState.ts';
 import { waitingEpistemic } from '../state/runState.ts';
 import { detectGitWork } from '../verification/classifyCommand.ts';
+import { beganAfter } from '../verification/judgeRuns.ts';
+import { judgeSession } from '../verification/judgeSession.ts';
 import { blocks, cut, inOneLine, opening, plain, replaced, sentences } from './answerText.ts';
 import { brokenOffIn, inBackground, onlyCalled, runningNow, wasLeft } from './background.ts';
 import { leavesBranch } from './branchMoves.ts';
@@ -530,6 +534,14 @@ function factsOf(from: Read, clock: Clock, size: Size, status: State): Facts {
   });
   const apart = most(trials, n);
   const { background, left } = backgroundOf(from, facts.started, clock);
+  const judged = judgeSession(state);
+  const lostTests: LostTest[] = judged.lostTests
+    .filter((file) => judged.lastPass && beganAfter(judged.lastPass, file))
+    .map((file) => ({
+      kind: file.gone === true ? 'deleted' : (file.testLost?.kind ?? 'deleted'),
+      name: file.testLost?.name ?? basename(file.path),
+      ...(file.testLost?.folder ? { folder: true as const } : {}),
+    }));
   return {
     known:
       hasRun || facts.started.length || trials.length
@@ -549,6 +561,7 @@ function factsOf(from: Read, clock: Clock, size: Size, status: State): Facts {
                 : 'nothing',
     ...facts,
     started: started.list,
+    ...(lostTests.length > 0 ? { lostTests } : {}),
     ...(background ? { background } : {}),
     apart: apart.list,
     others: taken.list,

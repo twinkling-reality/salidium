@@ -8,6 +8,7 @@ import type {
   Files,
   Found,
   Hunk,
+  LostTest,
   NamedFiles,
   OtherChange,
   PageCommit,
@@ -768,24 +769,59 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
   };
   const goesOn = (one: NonNullable<SessionRow['started']>, working: boolean, shown: Shown) =>
     `${cut(one.label, 40)}: ${started(one, working, shown)}`;
+  const lostTestsSentence = (list: readonly LostTest[] | undefined): Sentence | undefined => {
+    if (!list?.length) return undefined;
+    const byKind = new Map<LostTest['kind'], LostTest[]>();
+    for (const one of list) byKind.set(one.kind, [...(byKind.get(one.kind) ?? []), one]);
+    const parts: string[] = [];
+    for (const kind of ['deleted', 'moved', 'renamed', 'skipped'] as const) {
+      const group = byKind.get(kind);
+      if (!group) continue;
+      const [one] = group;
+      if (kind === 'skipped') {
+        parts.push(
+          group.length === 1
+            ? `A test in ${one?.name ?? ''} was skipped, and no check shows what it tested.`
+            : `Tests in ${group.length} test files were skipped, and no check shows what they tested.`,
+        );
+      } else {
+        const noun = one?.folder ? 'folder' : 'file';
+        const plural = group.every((item) => item.folder) ? 'folders' : 'files';
+        parts.push(
+          group.length === 1
+            ? `The test ${noun} ${one?.name ?? ''} was ${kind}, and no check shows what it tested.`
+            : `${group.length} test ${plural} were ${kind}, and no check shows what they tested.`,
+        );
+      }
+    }
+    return parts.length ? s(parts.join(' ')) : undefined;
+  };
   const marks = (row: SessionRow, last: string): Mark[] => {
-    const { run, started: begun, apart, known, state, outside, own } = row;
+    const { run, started: begun, apart, known, state, outside, own, lostTests } = row;
     const [working, shown] = [state === 'works', last as Shown];
+    const lost = lostTestsSentence(lostTests);
+    const withLost = (list: Mark[]): Mark[] => {
+      if (!lost) return list;
+      if (!list.length) return [{ text: lost }];
+      const ends = /[.]$/.test(list.at(-1)?.text ?? '');
+      return [...list, { text: s(`${ends ? '' : '.'} ${lost}`) }];
+    };
     if (run) {
       const line = brief(run, working, shown, row.perhaps);
       // A reason alone does not say which check it is about.
       const named = why(run, working) ? [{ text: s(`${cut(run.command, 40)}: `) }, ...line] : line;
       const ends = /[.]$/.test(line.at(-1)?.text ?? '');
-      return begun
+      const base = begun
         ? [...named, { text: s(`${ends ? '' : '.'} ${goesOn(begun, working, shown)}`) }]
         : named;
+      return withLost(base);
     }
-    if (begun) return [{ text: s(goesOn(begun, working, shown)) }];
+    if (begun) return withLost([{ text: s(goesOn(begun, working, shown)) }]);
     const text = apart ? tried(apart, shown) : none(known);
     const other = outside
       ? `${many(outside, 'file')} changed outside the project.`
       : own && `${both(ofPrograms(own))} changed.`;
-    return text ? [{ text: s([text, other].filter(Boolean).join(' ')) }] : [];
+    return withLost(text ? [{ text: s([text, other].filter(Boolean).join(' ')) }] : []);
   };
   /** Why this run has no result: which one it is, and that the others are known. */
   const whyHere = (page: SessionPage, run: Run) => {
@@ -1131,6 +1167,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
         : undefined,
 
     // What was done
+    lostTests: lostTestsSentence,
     numbers: ({ numbers: { length } }: Facts) =>
       length
         ? s(

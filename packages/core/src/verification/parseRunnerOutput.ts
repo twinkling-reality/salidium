@@ -17,6 +17,11 @@ export interface RunnerSummary {
   allTold?: true;
   /** Why it ended with an error although nothing failed, as it says itself. */
   stopped?: 'no-tests-ran' | 'port-in-use' | 'interrupted';
+  /**
+   * With `node-test`: `✖ failing tests:` lists more entries than `counts.failed` (e.g. a suite hook
+   * failed beside a failing test).
+   */
+  outsideHook?: true;
   /** Which summary rule matched, for provenance. */
   rule: string;
 }
@@ -731,6 +736,18 @@ export const RUNNER_METHOD: Record<string, string> = {
 /** A run whose numbers are good, and which says in another line that it failed. */
 function withTrouble(summary: RunnerSummary, text: string): RunnerSummary {
   const { runner, outcome } = summary;
+  if (
+    runner === 'node-test' &&
+    summary.rule === 'node-test.spec' &&
+    (summary.counts?.failed ?? 0) > 0
+  ) {
+    const failingSection = text.split(/^✖ failing tests:$/m)[1];
+    if (
+      failingSection !== undefined &&
+      (failingSection.match(/^✖ /gm)?.length ?? 0) > (summary.counts?.failed ?? 0)
+    )
+      return { ...summary, outsideHook: true };
+  }
   const trouble = outcome === 'fail' ? undefined : troubleOf(runner, text);
   if (!trouble) return summary;
   // Cargo runs no test before it has compiled all of them.
@@ -986,6 +1003,7 @@ export function addSummaries(summaries: readonly RunnerSummary[]): RunnerSummary
     outcome,
     ...(Object.keys(counts).length > 0 ? { counts } : {}),
     ...(summaries.every(({ allTold }) => allTold) ? { allTold: true } : {}),
+    ...(summaries.some(({ outsideHook }) => outsideHook) ? { outsideHook: true } : {}),
   };
 }
 

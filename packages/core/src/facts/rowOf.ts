@@ -1,7 +1,9 @@
 import {
+  type Facts,
   type PageTurn,
   ROW_VERSION,
   type Run,
+  type RunFolder,
   type SessionPage,
   type SessionRow,
   type ShortRun,
@@ -180,8 +182,11 @@ function rowWith(page: SessionPage, cutOff: Cut): SessionRow {
     !page.turns.some((turn) => turn.asked || turn.answer || turn.spoke || turn.added.length);
   const [run] = facts.runs;
   // The run itself tells of a later one of its check, and after an earlier one it ended.
-  const isTold = ({ label, at }: Started) =>
-    label === run?.check && (run.later !== undefined || (!run.where && at < run.at));
+  const sameWhere = (a: RunFolder | undefined, b: RunFolder | undefined) =>
+    a?.name === b?.name && a?.inside === b?.inside && a?.several === b?.several;
+  const isTold = ({ label, at, where }: Facts['started'][number]) =>
+    label === run?.check &&
+    (run.later !== undefined || (sameWhere(where, run.where) && at < run.at));
   // A failure is no good news that something could limit, and at work nothing is at its end.
   const started = facts.started.find(
     (one) => !run || (state !== 'works' && !hasFailed(run) && !isTold(one)),
@@ -218,6 +223,7 @@ function rowWith(page: SessionPage, cutOff: Cut): SessionRow {
     ...(run ? { run: short(run, cutOff) } : {}),
     more: Math.max(0, facts.runs.length - 1) + facts.more,
     ...(started ? { started: startedIn(started) } : {}),
+    ...(facts.lostTests?.length ? { lostTests: facts.lostTests } : {}),
     ...(!run && !started && apart ? { apart } : {}),
     ...lateIn(page),
     ...mayBeLate(page),

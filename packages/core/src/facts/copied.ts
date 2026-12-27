@@ -178,6 +178,7 @@ export function recordedLines(say: Say, page: SessionPage): string[] {
     ...groups.flatMap(group),
     ...(all ? [...all.notes, ...later(all)] : []),
     ...andMore(facts.more, 'check'),
+    ...[say.lostTests(facts.lostTests)].flatMap((text) => text ?? []),
     ...facts.numbers.flatMap((one, index) => [
       ...(index ? [] : [say.numbers(facts) ?? '']),
       inOneLine(`${one.path}${one.test ? `, ${one.test}` : ''}`),

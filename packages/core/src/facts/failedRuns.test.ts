@@ -2,6 +2,7 @@ import type { ToolResult } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
 import type { EventBuilder } from '../testing/eventBuilders.ts';
 import { LOOKED_AT, sessionFrom, type Tell } from '../testing/examplePagesBuilder.ts';
+import { copiedForAgent } from './copied.ts';
 import { rowGroup } from './rowOf.ts';
 import { wordsIn } from './words.ts';
 
@@ -41,6 +42,7 @@ function told(tell: Tell) {
     line: plain(say.fact(row, page.last ?? '')),
     runs: page.facts.runs.map((run) => [run.step, plain(say.result(run))]),
     page,
+    row,
   };
 }
 /** One command with its output and an exit code. */
@@ -189,9 +191,111 @@ describe('a run whose tests all passed, behind a filter that would hide any othe
       ]);
       expect(group).toBe('red');
       expect(runs[0]).toEqual(['c1', '28 passed']);
+      if (command === 'npm test') expect(runs).toHaveLength(1);
     }
     // Nobody knows what failed there.
     expect(told((b) => [...failed(b, ''), last(b)]).runs[0]).toEqual(['c1', 'failed']);
+    // A suite hook failing beside a failing test stays ahead of tests-only (read-wrong #14).
+    const mix =
+      '▶ s\n  ✔ ok (0.8ms)\n  ✖ bad (0.2ms)\n✖ s (1.9ms)\nℹ tests 2\nℹ suites 1\nℹ pass 1\nℹ fail 1\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 114.5\n\n✖ failing tests:\n\ntest at mix.test.js:4:3\n✖ bad (0.2ms)\n  Error: test boom\n\ntest at mix.test.js:2:1\n✖ s (1.9ms)\n  Error: suite after boom\n';
+    const nt2 = told((b) => [
+      b.command('c1', 'npm test', mix, { exitCode: 1 }),
+      edit(b, 'e1'),
+      last(b, 2),
+    ]);
+    expect(nt2.group).toBe('red');
+    expect(nt2.runs).toEqual([['c1', '1 passed, 1 failed']]);
+    // Skipped tests in the earlier failing run count toward its total (read-wrong #14).
+    const withSkipped = 'ℹ tests 30\nℹ pass 27\nℹ fail 1\nℹ skipped 2\n';
+    const nt6 = told((b) => [...failed(b, withSkipped), last(b, 28)]);
+    expect(nt6.line).toContain(
+      'An earlier run had 27 passed, 1 failed, 2 skipped. It ran more tests than this one, so a failed test may be missing here.',
+    );
+  });
+
+  it('ranks printed failures in exit-0 commands ahead of passes', () => {
+    const lp4 = told((b) => [
+      b.command('c1', 'pnpm typecheck', '', { exitCode: 0 }),
+      b.command('c2', 'pnpm test', PASSED, { exitCode: 0 }),
+      b.command(
+        'c3',
+        'for t in typecheck lint test; do pnpm $t 2>&1 | tail -4; done',
+        `ELIFECYCLE  Command failed with exit code 2.\n${PASSED}`,
+        { exitCode: 0 },
+      ),
+    ]);
+    expect(lp4.page.facts.runs[0]?.check).toBe('pnpm lint');
+    expect(lp4.page.facts.runs[0]?.why).toBe('failure-shared');
+    const un37 = told((b) => [
+      b.command('c1', 'npx vitest run', PASSED, { exitCode: 0 }),
+      b.command('c2', 'npx tsc --noEmit; cat err.log', 'src/pay.ts(1,1): error TS2322: bad\n', {
+        exitCode: 0,
+      }),
+    ]);
+    expect(un37.page.facts.runs[0]?.check).toBe('tsc --noEmit');
+    expect(un37.page.facts.runs[0]?.why).toBe('failure-shared');
+  });
+
+  it('surfaces lost tests on the page, list row, and forAgent text', () => {
+    const moved = told((b) => [
+      edit(b, 'e0'),
+      b.command('c0', 'mv src/pay.test.ts /tmp/x.ts', '', { exitCode: 0 }),
+      b.command('c1', RUN, PASSED, { exitCode: 0 }),
+    ]);
+    const movedSentence = 'The test file pay.test.ts was moved, and no check shows what it tested.';
+    expect(say.lostTests(moved.page.facts.lostTests)).toBe(movedSentence);
+    expect(moved.row.lostTests).toEqual([{ kind: 'moved', name: 'pay.test.ts' }]);
+    expect(
+      say
+        .marks(moved.row, moved.page.last ?? '')
+        .map((m) => m.text)
+        .join(''),
+    ).toContain(movedSentence);
+    expect(copiedForAgent(say, moved.page)).toContain(movedSentence);
+
+    const skipped = told((b) => [
+      edit(b, 'e0'),
+      b.edit('e1', '/repo/app/src/pay.test.ts', 1, 1, [
+        "-it('p', () => {})",
+        "+it.skip('p', () => {})",
+      ]),
+      b.command('c1', RUN, PASSED, { exitCode: 0 }),
+    ]);
+    const skipSentence = 'A test in pay.test.ts was skipped, and no check shows what it tested.';
+    expect(say.lostTests(skipped.page.facts.lostTests)).toBe(skipSentence);
+    expect(
+      say
+        .marks(skipped.row, skipped.page.last ?? '')
+        .map((m) => m.text)
+        .join(''),
+    ).toContain(skipSentence);
+    expect(copiedForAgent(say, skipped.page)).toContain(skipSentence);
+  });
+
+  it('suppresses an open subfolder check when the same folder completed later, and does not call absent completed', () => {
+    const sameFolder = told((b) => [
+      b.toolCalled('c1', 'Bash', { kind: 'command', command: 'cd web && npx vitest run' }),
+      b.command('c2', 'cd web && npx vitest run', PASSED, { exitCode: 0 }),
+    ]);
+    expect(sameFolder.line).toBe('11 passed in the folder “web”');
+
+    const otherFolder = told((b) => [
+      b.toolCalled('c1', 'Bash', { kind: 'command', command: 'cd api && npx vitest run' }),
+      b.command('c2', 'cd web && npx vitest run', PASSED, { exitCode: 0 }),
+    ]);
+    expect(otherFolder.line).toContain('No completion is recorded.');
+
+    const absentOpen = told((b) => [
+      b.command('c1', 'npx tsc --noEmit', 'sh: tsc: command not found\n', { exitCode: 127 }),
+      b.toolCalled('c2', 'Bash', { kind: 'command', command: 'npx tsc --noEmit' }),
+      b.edit('e1', '/repo/app/src/rate.ts', 1, 1),
+    ]);
+    const rateFile = absentOpen.page.files.list.find((file) => file.path.endsWith('rate.ts'));
+    expect(rateFile?.late).toBe('tsc --noEmit');
+    expect(rateFile?.lateAgain).toBeUndefined();
+    expect(say.late(rateFile ?? { late: 'tsc --noEmit' })).toBe(
+      'Changed after the last run of tsc --noEmit',
+    );
   });
 
   it('is the last run behind one that passed, and before one without a result', () => {

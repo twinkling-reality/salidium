@@ -258,6 +258,12 @@ export interface Apart {
   now?: string;
 }
 
+export interface LostTest {
+  kind: 'deleted' | 'moved' | 'renamed' | 'skipped';
+  name: string;
+  folder?: true;
+}
+
 export interface Facts {
   /**
    * 'waits': no check ran, and one waits for a permission. 'unanswered': one did, and no answer is
@@ -284,10 +290,13 @@ export interface Facts {
     label: string;
     at: string;
     step?: string;
+    where?: RunFolder;
     called?: true;
     left?: true;
     paused?: string;
   }>;
+  /** Test files or folders deleted, moved, renamed, or with skipped tests before a passing check. */
+  lostTests?: LostTest[];
   /**
    * What else went on beside the agent and has no end in the record. `lately`: the last entry is so
    * new that it can still run.
@@ -737,6 +746,7 @@ export interface SessionRow {
   run?: ShortRun;
   more: number;
   started?: { label: string; at: string; called?: true; left?: true; paused?: string };
+  lostTests?: LostTest[];
   apart?: Apart;
   /**
    * Files that changed after the last run of `check` with a result, two of them by name. `again`: a

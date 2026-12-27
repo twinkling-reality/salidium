@@ -1371,6 +1371,8 @@ export const ROWS: Rows = {
     ],
   ],
 
+  lostTests: [],
+
   numbers: [
     [
       '<A number in a test file was|Numbers in test files were> changed',
