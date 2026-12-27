@@ -461,12 +461,16 @@ function textsOf(
     if (!text) return '';
     return clean.canPrint(step) ? cleanCut(text, (whole) => clean.output(step, whole)) : '';
   };
-  /** The end of what a failed check printed. The end of a long output begins inside of a word too. */
-  const lastPrinted = ({ callId, failureExcerpt = '' }: Verification): string => {
+  /**
+   * The end of what a check printed that did not pass. The end of a long output begins inside of a
+   * word too.
+   */
+  const lastPrinted = ({ callId, failureExcerpt, printed }: Verification): string => {
     const step = stepOf(callId);
     const { result } = step ?? {};
-    const isWhole = result?.kind === 'command' && result.outputChars <= failureExcerpt.length;
-    return printedBy(step, isWhole ? failureExcerpt : failureExcerpt.replace(FIRST_WORD, ''));
+    const text = failureExcerpt ?? printed?.text ?? '';
+    const isWhole = result?.kind === 'command' && result.outputChars <= text.length;
+    return printedBy(step, isWhole ? text : text.replace(FIRST_WORD, ''));
   };
 
   const accounts = new Map<string, string>();

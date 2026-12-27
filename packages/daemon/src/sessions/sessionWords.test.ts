@@ -414,6 +414,14 @@ describe('the words of a session', () => {
     ]);
   });
 
+  it('hold the end of what a failed command printed, also when nobody knows which step failed', () => {
+    const output = `${'waiting for it\n'.repeat(2_000)}The mango was not peeled`;
+    for (const command of ['pnpm test', 'pnpm test && node deploy.mjs', 'pnpm test | tail -99']) {
+      const words = wordsOf((b) => [b.command('c', command, output, { exitCode: 1 })]);
+      expect(words, command).toContain('The mango was not peeled');
+    }
+  });
+
   it('hold the last word of a text that is too short to be shortened', () => {
     const words = wordsOf((b) => [b.command('c', 'ls', 'Installing…')]);
     expect(listed(words)).toEqual(['command: ls', 'printed: Installing…']);
