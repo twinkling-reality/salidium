@@ -991,6 +991,12 @@ describe('the answers of an agent that a stop hook sent back', () => {
       ],
     ] as const)
       expect(shown(...all).answers).toEqual(expected);
+    // It tells when it came. The next answer was given before that.
+    const { answers, state } = shown(hook(8, one), ...record(5, one), ...record(7, 'Done.'));
+    expect([answers, state.lastMessage]).toEqual([[first, 'Done.'], 'Done.']);
+    const other = record(7, one, '[SECRET#2]');
+    const both = shown(hook(8, one, HIDDEN), ...record(5, one), ...other);
+    expect(both.state.lastMessage).toBe('It is [SECRET#2].');
   });
 
   it('are hidden by their hooks when the record read both before the value was known', () => {
@@ -1123,6 +1129,15 @@ describe('an answer and its hooks', () => {
     const broken = told('record', 8, { kind: 'turn.ended', outcome: 'interrupted' });
     const all = [...record, says(6, `I look at ${KEY}.`), ends('hook', 5, open), broken];
     expect(shown(...all).left[1]).toMatchObject({ text: `I look at ${HIDDEN}.` });
+    // It does not change that the person stopped the agent, or that it failed, much later.
+    for (const outcome of ['interrupted', 'failed']) {
+      const over = told('record', 60, { kind: 'turn.ended', outcome });
+      const state = stateAfter(...record, ...work, over, ends('hook', 5, open));
+      expect(state.turns[0]).toMatchObject({ endedAt: over.ts, outcome });
+      expect(JSON.stringify(state)).not.toContain(KEY);
+      const late = stateAfter(over, ends('hook', 5, hidden)).turns[0];
+      expect(late).toMatchObject({ endedAt: over.ts, outcome });
+    }
   });
 
   it('are no words behind the answer when the message has another number', () => {

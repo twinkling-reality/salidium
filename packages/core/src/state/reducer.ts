@@ -645,6 +645,11 @@ function onTurnEnded(state: RunState, e: StoredEventOf<'turn.ended'>, log: Chang
     if (same || staysSo || (!isLast && e.ts <= turn.endedAt)) {
       if (same) {
         if (last) turn.endedBy = last.by;
+        // A hook tells when it came, which can be behind the next answer.
+        if (last?.of.some(({ at }) => at === turn.endedAt) && last.at !== turn.endedAt) {
+          turn.otherEnds = [...(turn.otherEnds ?? []), turn.endedAt];
+          turn.endedAt = last.at;
+        }
         // The same answer keeps the number that a hidden value has in it.
         const isOther = unnumbered(last?.text ?? '') !== unnumbered(turn.lastMessage ?? '');
         if (last && (hidden || isOther)) {
@@ -735,7 +740,7 @@ const timesOf = (accounts: readonly Account[]) => accounts.map(({ at }) => at);
 
 function keepAccounts(turn: Turn, accounts: readonly Account[]): void {
   const [one, ...others] = accounts;
-  const isLast = turn.endedAt && one?.text === turn.lastMessage;
+  const isLast = one?.text === turn.lastMessage && one?.at === turn.endedAt;
   if (!one || (isLast && !one.parts && others.length === 0)) delete turn.accounts;
   else turn.accounts = accounts.slice(-2 * AT_ONCE);
 }
