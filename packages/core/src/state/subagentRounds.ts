@@ -450,7 +450,7 @@ function isNextTask(lane: SubagentState, before: Round, round: Round): boolean {
   if (!over?.record) return false;
   // A Codex record end without words can still receive its report shortly after.
   if (before.silent && !(over.hook || hasReport(before))) return !!end && !completedBy(lane, round);
-  if (end && !end.at.record) return !isOneMoment(over.record, end.at.hook ?? '');
+  if (end && !end.at.record) return !!over.hook || !isOneMoment(over.record, end.at.hook ?? '');
   return !completedBy(lane, round);
 }
 

@@ -927,6 +927,37 @@ describe('an end that the record tells without the report, which it tells later'
     expect(lane?.endedAt).toBeUndefined();
     expect(lane ? tasksOf(lane) : []).toHaveLength(1);
   });
+
+  it('starts a new task on a second hook end within 5s when the first task already had a hook end', () => {
+    const { lane } = read(
+      [
+        ...begin(),
+        record(1, 'subagent.started', a),
+        hook(1.05, 'subagent.started', a),
+        ends(hook, 4, 'First.'),
+        ends(record, 4.01),
+        ends(hook, 7, 'Second.'),
+      ],
+      1,
+      'codex',
+    );
+    const tasks = lane ? tasksOf(lane) : [];
+    expect(tasks).toHaveLength(2);
+    expect(tasks[0]?.map((r) => r.end?.words)).toEqual(['First.']);
+    expect(tasks[1]?.map((r) => r.end?.words)).toEqual(['Second.']);
+  });
+
+  it('keeps a near hook end in the same task when the first task has only a record end', () => {
+    const { lane } = read([
+      ...begin(),
+      record(1, 'subagent.started', a),
+      ends(record, 4.01, 'First.'),
+    ]);
+    expect(lane).toBeDefined();
+    if (!lane) return;
+    lane.rounds.push({ start: {}, end: { at: { hook: at(6) }, words: 'First.' } });
+    expect(tasksOf(lane)).toHaveLength(1);
+  });
 });
 
 describe('round boundary and moved ends', () => {
