@@ -152,9 +152,9 @@ export function WhereItSits({
         {mapped.length > 0 && (
           <p className="sp-note">
             Salidium reads the committed files, and of those not committed yet only the ones that
-            this session changed. It follows imports in JavaScript, TypeScript, Python, Go, Rust and
-            Swift, and places C# files by their assembly. That a file is a test is taken from its
-            name or its folder.
+            this session changed. It follows imports in JavaScript, TypeScript, Python and Go, lists
+            Rust and Swift files without following their imports, and places C# files by their
+            assembly. That a file is a test is taken from its name or its folder.
           </p>
         )}
       </section>

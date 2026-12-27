@@ -316,6 +316,14 @@ describe('WhereItSits', () => {
     expect(out).not.toContain('It follows imports in');
   });
 
+  it('says Rust and Swift files are listed without following their imports', () => {
+    const out = text(render(sample()));
+    expect(out).toContain(
+      'It follows imports in JavaScript, TypeScript, Python and Go, lists Rust and Swift files without following their imports, and places C# files by their assembly.',
+    );
+    expect(out).not.toContain('Python, Go, Rust and Swift');
+  });
+
   it('has a clear empty state for a session that changed nothing', () => {
     const out = text(render({ ...sample(), files: [], filesTotal: 0, modules: [] }));
     expect(out).toContain('This session changed no files, so there is nothing to map.');
