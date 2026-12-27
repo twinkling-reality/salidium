@@ -219,7 +219,12 @@ export class RawRecords {
       (event.kind === 'session.updated' ? event.cwd : undefined) ??
       registry.summaryOf(event.sessionId)?.cwd;
     // A patch is one step with the name of its first file; the record holds them all.
-    const isSensitive = () => patchesSensitiveFile(line) || recordsSensitiveCommand(line, before);
+    // Nobody can say what one that could not be read did with the files that it names.
+    const isUnread = event.kind === 'ingest.warning';
+    const isSensitive = () =>
+      patchesSensitiveFile(line) ||
+      recordsSensitiveCommand(line, before) ||
+      (isUnread && line.split('"').some(isSensitiveName));
     if (inFolder(folder || undefined, isSensitive)) return true;
     const { ref } = event.source;
     const beside = registry
@@ -241,6 +246,9 @@ export class RawRecords {
     });
   }
 }
+
+/** No path is longer, and what is counts as a sensitive one. */
+const isSensitiveName = (text: string) => text.length <= 4096 && isSensitivePath(text);
 
 /** What was asked or reported. */
 const textOf = (event: StoredEvent) =>

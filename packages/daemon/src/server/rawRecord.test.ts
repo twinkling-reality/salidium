@@ -347,6 +347,33 @@ it('judges the call of a command by the folder that was stored with it', async (
   store.close();
 });
 
+it.each([
+  ['has no time', '/repo/.env', (line: string) => line, true],
+  ['ends in the middle', '/repo/.env', (line: string) => line.slice(0, -9), true],
+  ['names another file', '/repo/a.ts', (line: string) => line, false],
+])(
+  'judges a record that cannot be read by the files in it: %s',
+  async (_, path, cut, isWithheld) => {
+    const store = new SqliteStore(join(dir, 'salidium.db'));
+    const registry = new SessionRegistry(store);
+    const records = new RawRecords({ registry, eventsInRecord: eventsIn });
+    const input = { file_path: path, content: `ROUTE=mango-tango-1${' '.repeat(5000)}` };
+    const content = [{ type: 'tool_use', id: 't1', name: 'Write', input }];
+    const line = cut(JSON.stringify({ type: 'assistant', uuid: 'a1', message: { content } }));
+    const context = { sessionId: 'claude-code:s', providerSessionId: 's', observedAt: AT };
+    const events = claudeCodeAdapter
+      .createRecordParser({ ...context, path: file('s.jsonl', [line]) })
+      .parseRecord(line, 0);
+    expect(events).toMatchObject([{ kind: 'ingest.warning' }]);
+    registry.ingest('claude-code:s', events);
+    registry.flush('claude-code:s');
+    const found = await records.read('claude-code:s', events[0]?.id ?? '');
+    expect(JSON.stringify(found).includes('mango-tango')).toBe(!isWithheld);
+    registry.close();
+    store.close();
+  },
+);
+
 it('hides in a record what its session hid, and teaches the session nothing', async () => {
   const store = new SqliteStore(join(dir, 'salidium.db'));
   const registry = new SessionRegistry(store);
