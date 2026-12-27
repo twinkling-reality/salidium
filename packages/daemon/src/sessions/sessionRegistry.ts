@@ -957,6 +957,7 @@ export class SessionRegistry {
     scope: StorageDeletionScope,
     expectedSessions?: number,
     now = new Date(),
+    onCommitted?: () => void,
   ): AppliedStorageDeletion {
     this.flushAll();
     if (!this.store.applyStorageDeletion) {
@@ -965,6 +966,7 @@ export class SessionRegistry {
     const exclude = scope.kind === 'retention' ? this.keptFromLimit(scope.days, now) : [];
     const applied = this.store.applyStorageDeletion(scope, now, exclude, expectedSessions);
     if (applied.status === 'deleted') {
+      onCommitted?.();
       const userIds = new Set(applied.removedUserSessionIds ?? applied.removedSessionIds);
       for (const id of applied.removedSessionIds) {
         const c = this.live.get(id);

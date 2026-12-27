@@ -28,7 +28,11 @@ import {
 } from '@salidium/protocol';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { type DaemonHandle, startDaemon } from './daemon.ts';
-import { updateOperationalConfig } from './operations/configuration.ts';
+import {
+  configurationStamp,
+  readOperationalConfig,
+  updateOperationalConfig,
+} from './operations/configuration.ts';
 import { SqliteStore } from './storage/sqliteStore.ts';
 
 const tmp = mkdtempSync(join(tmpdir(), 'salidium-test-'));
@@ -859,6 +863,253 @@ describe('daemon storage and hook guards', () => {
       expect(res.status).toBe(400);
       expect(existsSync(relayPath)).toBe(false);
     } finally {
+      await d.stop();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('rolls back SQLite retention even when rolling back operations-config.json throws', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'salidium-ret-cfg-throw-'));
+    const home = join(root, 'salidium');
+    const provHome = join(root, 'home');
+    mkdirSync(home, { recursive: true });
+    mkdirSync(provHome, { recursive: true });
+    const d = await startDaemon({
+      home,
+      userHome: provHome,
+      port: 0,
+      providers: [],
+      historyDays: 0,
+      gitEnrichment: false,
+      logLevel: 'silent',
+    });
+    const configPath = join(home, 'operations-config.json');
+    const spy = vi
+      .spyOn(SqliteStore.prototype, 'applyStorageDeletion')
+      .mockImplementationOnce(() => {
+        rmSync(configPath, { force: true });
+        mkdirSync(configPath, { recursive: true });
+        throw new Error('simulated deleteSessions failure');
+      });
+    try {
+      const res = await fetch(`http://127.0.0.1:${d.port}/api/operations/storage/delete`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${d.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ scope: { kind: 'retention', days: 30 } }),
+      });
+      expect(res.status).toBe(400);
+      const db = new SqliteStore(join(home, 'salidium.db'), { readOnly: true });
+      try {
+        expect(db.retentionPolicy()).toBe('forever');
+        expect(db.retentionAgreement()).toBe('agreed');
+        expect(db.retentionStamp()).toBe('0');
+      } finally {
+        db.close();
+      }
+    } finally {
+      spy.mockRestore();
+      await d.stop();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('does not roll back retention when onRemoved throws after commit', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'salidium-ret-post-commit-'));
+    const home = join(root, 'salidium');
+    const provHome = join(root, 'home');
+    mkdirSync(home, { recursive: true });
+    mkdirSync(provHome, { recursive: true });
+    let d = await startDaemon({
+      home,
+      userHome: provHome,
+      port: 0,
+      providers: [],
+      historyDays: 0,
+      gitEnrichment: false,
+      logLevel: 'silent',
+    });
+    const oldTs = '2020-01-01T00:00:00.000Z';
+    d.registry.ingest('claude-code:old-committed', [
+      {
+        id: 'claude-code:old-committed#0',
+        sessionId: 'claude-code:old-committed',
+        ts: oldTs,
+        tsSource: 'provider',
+        source: { provider: 'claude-code', channel: 'transcript' },
+        kind: 'session.started',
+        cwd: '/repo',
+      },
+      {
+        id: 'claude-code:old-committed#1',
+        sessionId: 'claude-code:old-committed',
+        ts: oldTs,
+        tsSource: 'provider',
+        source: { provider: 'claude-code', channel: 'transcript' },
+        kind: 'turn.started',
+        turnId: 't1',
+        prompt: 'old session',
+      },
+    ]);
+    d.registry.flushAll();
+    await d.stop();
+
+    d = await startDaemon({
+      home,
+      userHome: provHome,
+      port: 0,
+      providers: [],
+      historyDays: 0,
+      gitEnrichment: false,
+      logLevel: 'silent',
+    });
+    const origOnRemoved = d.registry.onRemoved;
+    d.registry.onRemoved = () => {
+      throw new Error('simulated onRemoved failure');
+    };
+    try {
+      const res = await fetch(`http://127.0.0.1:${d.port}/api/operations/storage/delete`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${d.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ scope: { kind: 'retention', days: 30 } }),
+      });
+      expect(res.status).toBe(400);
+      const file = readOperationalConfig(home).stored;
+      expect(file.settings.retention?.days).toBe(30);
+      const db = new SqliteStore(join(home, 'salidium.db'), { readOnly: true });
+      try {
+        expect(db.getSession('claude-code:old-committed')).toBeUndefined();
+        expect(db.retentionPolicy()).toBe(30);
+        expect(db.retentionAgreement()).toBe('agreed');
+        expect(db.retentionStamp()).toBe(configurationStamp(file));
+      } finally {
+        db.close();
+      }
+    } finally {
+      d.registry.onRemoved = origOnRemoved;
+      await d.stop();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps retention_stamp aligned with restored config revision on rollback', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'salidium-ret-stamp-'));
+    const home = join(root, 'salidium');
+    const provHome = join(root, 'home');
+    mkdirSync(home, { recursive: true });
+    mkdirSync(provHome, { recursive: true });
+    updateOperationalConfig(
+      home,
+      { retention: { days: 30 } },
+      { now: new Date('2026-12-01T00:00:00.000Z') },
+    );
+    const d = await startDaemon({
+      home,
+      userHome: provHome,
+      port: 0,
+      providers: [],
+      historyDays: 0,
+      gitEnrichment: false,
+      logLevel: 'silent',
+    });
+    const spy = vi
+      .spyOn(SqliteStore.prototype, 'applyStorageDeletion')
+      .mockImplementationOnce(() => ({
+        status: 'conflict',
+        current: {
+          contractVersion: 1,
+          scope: { kind: 'retention', days: 90 },
+          sessions: 0,
+          eventCount: 0,
+          bytes: 0,
+          oldestAt: null,
+          newestAt: null,
+        },
+      }));
+    try {
+      const res = await fetch(`http://127.0.0.1:${d.port}/api/operations/storage/delete`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${d.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ scope: { kind: 'retention', days: 90 } }),
+      });
+      expect(res.status).toBe(409);
+      const file = readOperationalConfig(home).stored;
+      expect(file.revision).toBe(3);
+      expect(file.settings.retention?.days).toBe(30);
+      const db = new SqliteStore(join(home, 'salidium.db'), { readOnly: true });
+      try {
+        expect(db.retentionPolicy()).toBe(30);
+        expect(db.retentionAgreement()).toBe('agreed');
+        expect(db.retentionStamp()).toBe(configurationStamp(file));
+      } finally {
+        db.close();
+      }
+    } finally {
+      spy.mockRestore();
+      await d.stop();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('does not leave a new operations-config.json behind on rollback when retention was unset', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'salidium-ret-unset-'));
+    const home = join(root, 'salidium');
+    const provHome = join(root, 'home');
+    mkdirSync(home, { recursive: true });
+    mkdirSync(provHome, { recursive: true });
+    const d = await startDaemon({
+      home,
+      userHome: provHome,
+      port: 0,
+      providers: [],
+      historyDays: 0,
+      gitEnrichment: false,
+      logLevel: 'silent',
+    });
+    const spy = vi
+      .spyOn(SqliteStore.prototype, 'applyStorageDeletion')
+      .mockImplementationOnce(() => ({
+        status: 'conflict',
+        current: {
+          contractVersion: 1,
+          scope: { kind: 'retention', days: 30 },
+          sessions: 0,
+          eventCount: 0,
+          bytes: 0,
+          oldestAt: null,
+          newestAt: null,
+        },
+      }));
+    try {
+      expect(existsSync(join(home, 'operations-config.json'))).toBe(false);
+      const res = await fetch(`http://127.0.0.1:${d.port}/api/operations/storage/delete`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${d.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ scope: { kind: 'retention', days: 30 } }),
+      });
+      expect(res.status).toBe(409);
+      expect(existsSync(join(home, 'operations-config.json'))).toBe(false);
+      const db = new SqliteStore(join(home, 'salidium.db'), { readOnly: true });
+      try {
+        expect(db.retentionPolicy()).toBe('forever');
+        expect(db.retentionAgreement()).toBe('agreed');
+        expect(db.retentionStamp()).toBe('0');
+      } finally {
+        db.close();
+      }
+    } finally {
+      spy.mockRestore();
       await d.stop();
       rmSync(root, { recursive: true, force: true });
     }

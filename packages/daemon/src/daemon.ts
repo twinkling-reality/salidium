@@ -28,6 +28,7 @@ import {
   PROTOCOL_VERSION,
   parseSessionId,
   type StorageComposition,
+  type StoredOperationalConfig,
 } from '@salidium/protocol';
 import { companionConfigReader } from './companion/config.ts';
 import { CompanionCredentialVerifier } from './companion/credentials.ts';
@@ -102,6 +103,7 @@ import {
   createFileOperationalConfigBackend,
   DEFAULT_OPERATIONAL_CONFIG,
   isOperationalConfigKey,
+  operationalConfigPaths,
   readOperationalConfig,
   reconcileRetention,
   resetRetentionCopy,
@@ -1136,23 +1138,54 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
         let updatedRetention:
           | {
               priorFileWarning: boolean;
+              priorFileExisted: boolean;
+              priorRevision: number;
+              priorRecoveredFromPrevious: boolean;
               priorRetention: RetentionDays | undefined;
               priorStorePolicy: RetentionDays;
               priorStoreStamp: string | undefined;
               priorAgreement: 'agreed' | 'changed' | 'unset';
+              writtenStamp: string;
             }
           | undefined;
         const rollbackRetention = (prior: NonNullable<typeof updatedRetention>) => {
+          let restored: StoredOperationalConfig | undefined;
           try {
             if (!prior.priorFileWarning) {
-              if (prior.priorRetention === undefined) configBackend.reset('retention.days');
-              else configBackend.update({ retention: { days: prior.priorRetention } });
+              if (prior.priorRetention === undefined) {
+                if (
+                  !prior.priorFileExisted &&
+                  prior.priorRevision === 0 &&
+                  !prior.priorRecoveredFromPrevious
+                ) {
+                  const configPath = operationalConfigPaths(config.home).current;
+                  if (
+                    existsSync(configPath) &&
+                    configurationStamp(configBackend.read().stored) === prior.writtenStamp
+                  ) {
+                    unlinkSync(configPath);
+                  }
+                } else {
+                  restored = configBackend.reset('retention.days');
+                }
+              } else {
+                restored = configBackend.update({ retention: { days: prior.priorRetention } });
+              }
             }
-            if (prior.priorAgreement === 'agreed')
-              store.agreeRetentionPolicy(prior.priorStorePolicy, prior.priorStoreStamp);
-            else store.setRetentionPolicy(prior.priorStorePolicy);
           } catch (err) {
-            log.warn('retention policy rollback failed after aborted deletion', {
+            log.warn('retention config rollback failed after aborted deletion', {
+              err: String(err),
+            });
+          }
+          try {
+            if (prior.priorAgreement === 'agreed') {
+              const stamp = restored ? configurationStamp(restored) : prior.priorStoreStamp;
+              store.agreeRetentionPolicy(prior.priorStorePolicy, stamp);
+            } else {
+              store.setRetentionPolicy(prior.priorStorePolicy);
+            }
+          } catch (err) {
+            log.warn('retention store rollback failed after aborted deletion', {
               err: String(err),
             });
           }
@@ -1172,26 +1205,35 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
           const priorStorePolicy = store.retentionPolicy();
           const priorStoreStamp = store.retentionStamp();
           const priorAgreement = store.retentionAgreement();
+          const priorFileExisted = existsSync(operationalConfigPaths(config.home).current);
           const written = configBackend.update({ retention: { days: scope.days } });
+          const writtenStamp = configurationStamp(written);
           updatedRetention = {
             priorFileWarning: Boolean(priorFile.warning),
+            priorFileExisted,
+            priorRevision: priorFile.stored.revision,
+            priorRecoveredFromPrevious: priorFile.recoveredFromPrevious,
             priorRetention,
             priorStorePolicy,
             priorStoreStamp,
             priorAgreement,
+            writtenStamp,
           };
           try {
-            store.agreeRetentionPolicy(scope.days, configurationStamp(written));
+            store.agreeRetentionPolicy(scope.days, writtenStamp);
           } catch (error) {
             rollbackRetention(updatedRetention);
             throw error;
           }
         }
+        let committed = false;
         let outcome: AppliedStorageDeletion;
         try {
-          outcome = registry.deleteSessions(scope, expectedSessions);
+          outcome = registry.deleteSessions(scope, expectedSessions, new Date(), () => {
+            committed = true;
+          });
         } catch (error) {
-          if (updatedRetention) rollbackRetention(updatedRetention);
+          if (updatedRetention && !committed) rollbackRetention(updatedRetention);
           throw error;
         }
         if (outcome.status !== 'deleted') {
