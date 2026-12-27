@@ -224,3 +224,18 @@ it("quotes a hook and the person, and not the program's own words for a stopped 
   );
   expect(quoted('Error: PreToolUse:Bash hook error: [a]: not here')).toContain('not here');
 });
+
+it('keeps prose and pasted content that quote <command-name> instead of replacing the prompt', () => {
+  const quoted = 'Why did <command-name>/test</command-name> fail?';
+  const pasted =
+    '<pasted_content id="p1">\n<command-name>/deploy</command-name>\n</pasted_content id="p1">';
+  const slash =
+    '<command-message>commit</command-message>\n<command-name>/commit</command-name>\n<command-args>-m hi</command-args>';
+  const prompts = (content: string) =>
+    read([user(content)])
+      .filter((e) => e.kind === 'turn.started')
+      .map((e) => e.prompt);
+  expect(prompts(quoted)).toEqual([quoted]);
+  expect(prompts(pasted)).toEqual(['<command-name>/deploy</command-name>']);
+  expect(prompts(slash)).toEqual(['/commit -m hi']);
+});

@@ -26,6 +26,8 @@ export interface RecordParserContext {
  */
 export interface RecordParser {
   parseRecord(line: string, lineNo: number): CanonicalEvent[];
+  /** Flushes any buffered trailing events once the caller reaches the end of a file. */
+  flush?(): CanonicalEvent[];
 }
 
 export interface HookParseContext {

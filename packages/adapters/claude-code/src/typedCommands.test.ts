@@ -275,4 +275,11 @@ describe('a command that the person ran', () => {
     expect(stored).toContain('ROUTE=[contents suppressed');
     expect(stored).not.toContain('mango');
   });
+
+  it('flushes a trailing typed command at EOF in a legacy transcript', () => {
+    const { asked, said: says, typed } = syntheticLines({ version: '2.1.233' });
+    const session = imported([asked('Fix it'), says('Fixed.'), ...typed('ls', 'a.ts', false)]);
+    expect(said(session).steps).toEqual([['ls', undefined, 'run by you']]);
+    expect(session.steps[0]?.printed?.text).toBe('a.ts');
+  });
 });

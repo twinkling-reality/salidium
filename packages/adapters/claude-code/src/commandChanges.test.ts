@@ -42,6 +42,14 @@ describe('the files Claude Code found changed after a command', () => {
     });
   });
 
+  it('reports remaining files when changedFiles exceeds 200', () => {
+    const changedFiles = Array.from({ length: 250 }, (_, i) => `/r/file-${i}.ts`);
+    const result = changed({ files: [{ filePath: '/r/file-0.ts', hunks }], changedFiles });
+    expect(result?.files).toHaveLength(200);
+    expect(result?.more).toBe(50);
+    expect(result?.complete).toBeUndefined();
+  });
+
   it.each<[string, unknown, unknown]>([
     ['no record', undefined, undefined],
     ['a checkout', { skipped: 'git checkout', files: [], moreFiles: 0 }, undefined],

@@ -1,4 +1,5 @@
-import { join } from 'node:path';
+import { realpathSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import {
   asObject,
   asString,
@@ -52,6 +53,16 @@ export function claudeCodeConfigDir(home: string, env: NodeJS.ProcessEnv = proce
 /** Where the shell is, as a hook says. */
 const folderIn = (payload: unknown) => asString(asObject(payload)?.cwd);
 
+function canonicalPath(path: string): string {
+  try {
+    return realpathSync(path).replaceAll('\\', '/');
+  } catch {
+    const parent = dirname(path);
+    if (parent === path) return path.replaceAll('\\', '/');
+    return `${canonicalPath(parent).replace(/\/+$/, '')}/${basename(path)}`;
+  }
+}
+
 export const claudeCodeAdapter: ProviderAdapter = {
   id: 'claude-code',
   sessionRoots(home: string): string[] {
@@ -79,10 +90,19 @@ export const claudeCodeAdapter: ProviderAdapter = {
         agentId: sub[2],
       };
     if (!SESSION_FILE_NAME.test(normalizedPath)) return undefined;
-    for (const extraDir of extraClaudeDirs()) {
+    const extras = extraClaudeDirs();
+    if (extras.length === 0) return undefined;
+    const canonicalFile = canonicalPath(path).replace(/\/+$/, '');
+    for (const extraDir of extras) {
       const prefix = extraDir.replaceAll('\\', '/').replace(/\/+$/, '');
-      if (!prefix || !normalizedPath.startsWith(`${prefix}/`)) continue;
-      const rel = normalizedPath.slice(prefix.length + 1);
+      const canonicalPrefix = canonicalPath(extraDir).replace(/\/+$/, '');
+      const rel =
+        prefix && normalizedPath.startsWith(`${prefix}/`)
+          ? normalizedPath.slice(prefix.length + 1)
+          : canonicalPrefix && canonicalFile.startsWith(`${canonicalPrefix}/`)
+            ? canonicalFile.slice(canonicalPrefix.length + 1)
+            : undefined;
+      if (rel === undefined) continue;
       const extraMain = EXTRA_MAIN_REL.exec(rel);
       if (extraMain?.[1]) {
         return {

@@ -78,10 +78,8 @@ function parserOf(id: string, path: string, agentId?: string) {
 export function imported(lines: readonly string[]) {
   const id = sessionOf(lines[0]);
   const parser = parserOf(id, '/made-up');
-  return shownOf(
-    id,
-    lines.flatMap((line, index) => parser.parseRecord(line, index + 1)),
-  );
+  const events = lines.flatMap((line, index) => parser.parseRecord(line, index + 1));
+  return shownOf(id, [...events, ...(parser.flush?.() ?? [])]);
 }
 
 /** The same of one of these recordings. */

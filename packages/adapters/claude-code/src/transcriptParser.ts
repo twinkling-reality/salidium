@@ -670,6 +670,11 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
     return this.countsTurns ? this.typedEvents(known, false) : [];
   }
 
+  /** Flushes any buffered typed `!` command when the end of a legacy transcript is reached. */
+  flush(): CanonicalEvent[] {
+    return [...this.typed.values()].flatMap((typed) => this.typedEvents(typed, false));
+  }
+
   /**
    * What the person ran. When the agent was asked about it, it is a request of its own. Else it is a
    * step behind the request before.

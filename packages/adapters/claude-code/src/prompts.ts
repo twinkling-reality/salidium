@@ -116,10 +116,10 @@ function withoutPasteMarks(text: string): string {
 
 /** The person's words in a prompt record. For a slash command, its name and what follows it. */
 export function promptIn(prompt: string): string {
-  const text = withoutPasteMarks(prompt);
-  const name = /<command-name>([^<]+)<\/command-name>/.exec(text)?.[1];
-  if (!name) return stripPromptWrappers(text);
-  const args = /<command-args>([\s\S]*?)<\/command-args>/.exec(text)?.[1]?.trim();
+  const stripped = stripPromptWrappers(prompt);
+  const name = /^\s*<command-name>([^<]+)<\/command-name>\s*$/.exec(stripped)?.[1];
+  if (!name) return stripPromptWrappers(withoutPasteMarks(prompt));
+  const args = /<command-args>([\s\S]*?)<\/command-args>/.exec(prompt)?.[1]?.trim();
   return `/${name.trim().replace(/^\//, '')}${args ? ` ${args}` : ''}`;
 }
 

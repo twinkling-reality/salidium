@@ -439,7 +439,9 @@ function mapCommandChanges(v: unknown): CommandChanges | undefined {
       applied: true,
     };
   });
-  const more = Math.max(0, withDiff.size + (count(o.moreFiles) ?? 0) - files.length);
+  const more = Array.isArray(o.changedFiles)
+    ? Math.max(0, listed.length - files.length)
+    : Math.max(0, withDiff.size + (count(o.moreFiles) ?? 0) - files.length);
   const incomplete = o.unavailable !== undefined && o.unavailable !== false;
   if (incomplete && files.length === 0) return undefined;
   return {

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -88,5 +88,32 @@ describe('claudeCodeAdapter sessionRoots and SALIDIUM_EXTRA_CLAUDE_DIRS', () => 
     expect(
       claudeCodeAdapter.matchSessionFile(`/tmp/unconfigured-dir/${sid}.jsonl`),
     ).toBeUndefined();
+  });
+
+  it('matches extra Claude dirs across symlinked paths such as /tmp and /private/tmp', () => {
+    const sid = '11111111-2222-4333-8444-555555555555';
+    const root = mkdtempSync(join(tmpdir(), 'salidium-claude-sym-'));
+    try {
+      const target = join(root, 'real');
+      const link = join(root, 'link');
+      mkdirSync(target, { recursive: true });
+      symlinkSync(target, link);
+      process.env.SALIDIUM_EXTRA_CLAUDE_DIRS = link;
+      expect(claudeCodeAdapter.matchSessionFile(`${realpathSync(target)}/${sid}.jsonl`)).toEqual({
+        sessionId: `claude-code:${sid}`,
+        providerSessionId: sid,
+      });
+      if (process.platform === 'darwin') {
+        process.env.SALIDIUM_EXTRA_CLAUDE_DIRS = '/tmp/claude-agent-sym';
+        expect(
+          claudeCodeAdapter.matchSessionFile(`/private/tmp/claude-agent-sym/${sid}.jsonl`),
+        ).toEqual({
+          sessionId: `claude-code:${sid}`,
+          providerSessionId: sid,
+        });
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
