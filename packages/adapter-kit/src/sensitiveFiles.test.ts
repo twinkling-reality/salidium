@@ -5,6 +5,7 @@ import { ofSensitiveFile, ofSensitivePatch, shownOfSensitiveFile } from './sensi
 describe('what a call has of a sensitive file', () => {
   it('is all of its texts, and nothing of another file', () => {
     expect(ofSensitiveFile('/shop/.env', 'A=1', undefined, '', 4, 'B=2')).toBe('A=1\nB=2');
+    expect(ofSensitiveFile('/shop/.env', 'A=1', 'A=1', 'B=2', 'B=2')).toBe('A=1\nB=2');
     expect(ofSensitiveFile('/shop/.env', undefined, '')).toBeUndefined();
     expect(ofSensitiveFile('/shop/src/env.ts', 'A=1')).toBeUndefined();
     expect(ofSensitiveFile('config', 'route = a')).toBeUndefined();

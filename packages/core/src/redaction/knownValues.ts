@@ -31,6 +31,11 @@ const MOST_VALUES = 300;
 const DROPPED = 75;
 /** A longer one, as a private key, has a form that the rules know again. */
 const LONGEST = 1000;
+/** Above this size, skip full shell/quote expansion and scan bounded head/tail lines instead. */
+const SMALL_LEARN_CHARS = 256 * 1024;
+const TAIL_SCAN_CHARS = 256 * 1024;
+const HEAD_SCAN_CHARS = 64 * 1024;
+const MAX_LINE_SCAN_CHARS = 4096;
 
 /** A finding of the general redactor. */
 interface KnownPlace {
@@ -243,6 +248,10 @@ export class KnownValues {
    */
   learnFrom(text: string, command = ''): void {
     this.read(text, () => {
+      if (text.length > SMALL_LEARN_CHARS) {
+        this.learnFromLarge(text);
+        return;
+      }
       const one = text.trim();
       const isAsked =
         !/\s/.test(one) &&
@@ -252,6 +261,55 @@ export class KnownValues {
       if (isAsked || isKey) this.learn(withoutQuotes(one));
       this.learnLines(linesOf(text), namesIn(text));
     });
+  }
+
+  /**
+   * Scans a large withheld buffer without shell-word expansion or repeated index rebuilds once the
+   * 300-value cap is reached, checking the newest tail lines first and the head if room remains.
+   */
+  private learnFromLarge(text: string): void {
+    const tail = new KnownValues();
+    tail.folder = this.folder;
+    const tailLines: string[] = [];
+    let end = text.length;
+    let scanned = 0;
+    while (end > 0 && scanned < TAIL_SCAN_CHARS && tail.size < MOST_VALUES) {
+      const nl = text.lastIndexOf('\n', end - 1);
+      const lineStart = nl >= 0 ? nl + 1 : 0;
+      const lineEnd = end;
+      end = nl >= 0 ? nl : 0;
+      const rawLen = lineEnd - lineStart;
+      scanned += rawLen + 1;
+      const line =
+        rawLen <= MAX_LINE_SCAN_CHARS
+          ? text.slice(lineStart, lineEnd)
+          : text.slice(lineEnd - MAX_LINE_SCAN_CHARS, lineEnd);
+      if (!line) continue;
+      const before = tail.size;
+      tail.learnLines([line], new Set());
+      if (tail.size > before) tailLines.push(line);
+    }
+    const headLines: string[] = [];
+    if (end > 0 && tail.size < MOST_VALUES) {
+      let pos = 0;
+      const limit = Math.min(end, HEAD_SCAN_CHARS);
+      while (pos < limit && tail.size < MOST_VALUES) {
+        const nl = text.indexOf('\n', pos);
+        const lineEnd = nl >= 0 && nl < end ? nl : end;
+        const rawLen = lineEnd - pos;
+        const line =
+          rawLen <= MAX_LINE_SCAN_CHARS
+            ? text.slice(pos, lineEnd)
+            : text.slice(pos, pos + MAX_LINE_SCAN_CHARS);
+        pos = lineEnd + 1;
+        if (!line) continue;
+        const before = tail.size;
+        tail.learnLines([line], new Set());
+        if (tail.size > before) headLines.push(line);
+      }
+    }
+    const ordered = [...headLines, ...tailLines.reverse()];
+    if (ordered.length > 0) this.learnLines(ordered, namesIn(ordered.join('\n')));
   }
 
   /** For somebody who looks at one record or one conversation and teaches the session nothing. */

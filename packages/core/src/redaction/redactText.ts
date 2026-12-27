@@ -1436,8 +1436,21 @@ export function createRedactor(used = 0, known?: KnownValues): Redactor {
     },
     learnFrom(text, command) {
       if (!known) return;
-      learning(text, () => merge(text, search(text)));
-      known.learnFrom(text, command);
+      if (text.length <= 262_144) {
+        learning(text, () => merge(text, search(text)));
+        known.learnFrom(text, command);
+        return;
+      }
+      const before = known.learned;
+      const rawTail = text.slice(-16_384);
+      const nl = rawTail.indexOf('\n');
+      const tail = nl >= 0 && nl < rawTail.length / 2 ? rawTail.slice(nl + 1) : rawTail;
+      learning(tail, () => merge(tail, search(tail)));
+      if (known.learned - before < 300) {
+        const head = text.slice(0, 65_536);
+        learning(head, () => merge(head, search(head)));
+      }
+      if (known.learned - before < 300) known.learnFrom(text, command);
     },
     numberAs(event, stored) {
       const isNew = ({ n }: { n: number }) => n > used;

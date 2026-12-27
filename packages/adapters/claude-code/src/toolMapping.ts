@@ -290,11 +290,13 @@ export function mapToolResult(
         applied: true,
         userModifiedBefore: s?.userModified === true ? true : undefined,
       };
+      const written =
+        typeof s?.content === 'string' && s.content !== '' ? [s.content] : textsGiven(input);
       return {
         result: { kind: 'fileChanges', changes: [change] },
         isError: false,
         // The person can have changed what the call gave, and its hook can have been left out.
-        withheld: ofSensitiveFile(path, s?.originalFile, s?.content, ...textsGiven(input)),
+        withheld: ofSensitiveFile(path, s?.originalFile, ...written),
       };
     }
     case 'Read': {

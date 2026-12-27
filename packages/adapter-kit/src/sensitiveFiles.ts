@@ -11,8 +11,9 @@ const NUMBER = /^ *\d+(?:\t|→|: ?)/gm;
 
 export function ofSensitiveFile(path: string, ...texts: unknown[]): string | undefined {
   if (!isSensitivePath(path)) return undefined;
-  const said = texts.filter((text) => typeof text === 'string' && text !== '');
-  return said.length > 0 ? said.join('\n') : undefined;
+  const said = new Set<string>();
+  for (const text of texts) if (typeof text === 'string' && text !== '') said.add(text);
+  return said.size > 0 ? [...said].join('\n') : undefined;
 }
 
 /** The same for the text in which a tool shows a file to the agent. */

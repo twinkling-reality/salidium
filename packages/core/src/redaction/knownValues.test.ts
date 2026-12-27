@@ -703,6 +703,15 @@ describe('the time that known values take', () => {
     expect(known.placesIn('heron-Zt5530p')).toEqual([]);
   });
 
+  it('stops learning once a large withheld file reaches the session cap', () => {
+    const lines = Array.from({ length: 10_000 }, (_, i) => `ROUTE_${i}=k9W2xM${i}pQ4zR`);
+    const known = new KnownValues();
+    known.learnFrom(lines.join('\n'));
+    expect(known.learned).toBe(300);
+    expect(known.placesIn('k9W2xM9999pQ4zR')).toHaveLength(1);
+    expect(known.placesIn('k9W2xM0pQ4zR')).toEqual([]);
+  });
+
   it.each(['A=', '"', "'", '\\n', ')', '\\"A=\\"', '://a:', 'a9W:', 'A:-', 'A1=mango-Wq8821k\n'])(
     'is held for a file that was made to take long: %j',
     (part) => {
