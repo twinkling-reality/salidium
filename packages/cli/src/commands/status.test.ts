@@ -1,3 +1,4 @@
+import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -108,7 +109,6 @@ describe('maintenance queue flags and error messages', () => {
     optimizeStoreLayout(dbPath);
 
     const { createServer } = await import('node:http');
-    const { once } = await import('node:events');
     let drained = false;
     const server = createServer((req, res) => {
       if (req.url === '/api/info') res.end(JSON.stringify({ pid: process.pid }));
