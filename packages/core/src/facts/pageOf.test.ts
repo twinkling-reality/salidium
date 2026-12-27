@@ -2967,6 +2967,30 @@ describe('the branch', () => {
     expect(found.facts.runs.map(({ branch }) => branch)).toEqual([undefined]);
   });
 
+  it('follows a git switch that worked for Codex and keeps the earlier branch on its run', () => {
+    const b = new EventBuilder('codex:switch');
+    const source = { provider: 'codex' as const, channel: 'rollout' as const };
+    const events: StoredEvent[] = [
+      { ...b.sessionStarted('/repo/app'), source, gitBranch: 'main' } as StoredEvent,
+      { ...b.turnStarted('Switch'), source } as StoredEvent,
+      ...b
+        .command('c1', 'npm test', '      Tests  1 failed (1)\n', { exitCode: 1 })
+        .map((e) => ({ ...e, source }) as StoredEvent),
+      ...b
+        .command(
+          'c2',
+          'git commit -qam "Leave free items out" && git switch -c later',
+          "[main 44cc39f] Leave free items out\nSwitched to a new branch 'later'\n",
+          { exitCode: 0 },
+        )
+        .map((e) => ({ ...e, source }) as StoredEvent),
+    ];
+    const state = stateOf(events, { id: b.sessionId, program: 'codex', cwd: '/repo/app' });
+    const page = pageOf(state, Date.parse('2026-08-16T12:00:00.000Z'), toldIn(events));
+    expect(page).toMatchObject({ branch: 'later', switched: true });
+    expect(page.facts.runs.map(({ branch }) => branch)).toEqual(['main']);
+  });
+
   it('is not told of a run whose command went to another one', () => {
     // The record names the new one with what came back of the command.
     const started = (b: EventBuilder, id: string, command: string) =>
@@ -3034,11 +3058,18 @@ describe('the branch', () => {
       return [branch, switched, ...facts.runs.map((run) => `${run.check}: ${run.branch}`).sort()];
     };
 
-    it('is told of what ran before the agent went to another one, and of nothing after that', () => {
+    it('is told of what ran before and after a switch that worked, and not behind an unsure one', () => {
       for (const command of ['git switch -c later', 'cd web && git checkout -b later main'])
         expect(
           inCodex((b) => [test(b, 'c1', first), go(b, 'g', command), test(b, 'c2', second)]),
-        ).toEqual([undefined, true, 'npm run lint: undefined', 'npm test: main']);
+        ).toEqual(['later', true, 'npm run lint: later', 'npm test: main']);
+      expect(
+        inCodex((b) => [
+          test(b, 'c1', first),
+          go(b, 'g', 'git switch -c later 2>/dev/null; true'),
+          test(b, 'c2', second),
+        ]),
+      ).toEqual([undefined, true, 'npm run lint: undefined', 'npm test: main']);
       // It came back, or another agent went there in the same folder.
       const away = (b: EventBuilder) =>
         go(b, 'g1', 'git switch later').map((one) => ({ ...one, agentId: 'h1' }) as StoredEvent);
@@ -3063,7 +3094,7 @@ describe('the branch', () => {
         ]);
     });
 
-    it('is not told of what ran while the agent was on another one', () => {
+    it('is told of what ran while the agent was on another one', () => {
       const back = (b: EventBuilder) => [
         ...[go(b, 'g1', 'git switch later'), failed(b, 'c1', first)],
         ...go(b, 'g2', 'git switch main'),
@@ -3072,7 +3103,7 @@ describe('the branch', () => {
           branch: 'main',
         }),
       ];
-      expect(inCodex(back)).toEqual(['main', true, 'npm test: undefined']);
+      expect(inCodex(back)).toEqual(['main', true, 'npm test: later']);
     });
 
     it('is the one that a look with git found after that', () => {
@@ -3083,7 +3114,7 @@ describe('the branch', () => {
         });
       const told = (branch?: string) =>
         inCodex((b) => [go(b, 'g', 'git switch later'), test(b, 'c1', first), look(b, branch)]);
-      expect(told('later')).toEqual(['later', true, 'npm test: undefined']);
+      expect(told('later')).toEqual(['later', true, 'npm test: later']);
       // On no branch at all.
       expect(told()).toEqual([undefined, true, 'npm test: undefined']);
     });
