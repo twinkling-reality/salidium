@@ -68,7 +68,7 @@ interface Item {
   endOf?: string;
   /** A message that belongs to an answer which was cut at its limit. The whole stands for itself. */
   isPiece?: true;
-  /** What a hook can know of these words: how they were stored, or only the last piece of them. */
+  /** What a hook knows of an answer that was cut at its limit: the last piece, or how it was stored. */
   known?: string;
   /** What this helper told the agent. */
   reportOf?: string;
@@ -334,7 +334,6 @@ export async function conversationText(
       if (!words || !some.every((item) => isOneOf(item.kind, item.ts, ts))) continue;
       for (const item of some) {
         item.text = withoutValues(item.text, words.values);
-        if (item.known) item.known = withoutValues(item.known, words.values);
       }
       return true;
     }
@@ -376,7 +375,6 @@ export async function conversationText(
     if (!kept.trim()) return undefined;
     const [turn, text] = [event.turnId ?? '', (await whole(event, kept)).trim()];
     const item: Item = { ts: event.ts, kind, text, endOf: isLast && turn };
-    if (GAP.test(kept)) item.known = kept.trim();
     items.push(item);
     if (event.kind === 'agent.message') {
       speak(turn, item);

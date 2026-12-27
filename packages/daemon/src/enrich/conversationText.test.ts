@@ -340,6 +340,26 @@ Look at [Image #1]
       expect(await told(...record, hook)).toEqual([`${hidden}\n\nDone.`]);
     });
 
+    it('hides in the whole of it what only the hook of its last piece hides', async () => {
+      const [pieces, last] = [['It begins he', `re. ${open}`], `re. ${hidden}`];
+      const [hook, record] = [ends('10:00:03', last, 'hook'), cut(pieces, pieces.join(''))];
+      for (let place = 0; place <= record.length; place += 1) {
+        const all = [...record.slice(0, place), hook, ...record.slice(place)];
+        expect(await told(...all)).toEqual([`It begins here. ${hidden}`]);
+      }
+    });
+
+    it('begins a new line with each block of the last message of a long one', async () => {
+      const long = 'Look at every file. '.repeat(600);
+      const [half, rest] = cut([`${long}It is har`, 'mless.'], '') as [StoredEvent, StoredEvent];
+      const done = at('10:00:04', 'agent.message', { text: 'Done.', messageId: 'm1' });
+      const whole = `${long}It is harmless.\n\nDone.`;
+      const { text: lastMessage } = excerpt(whole, 6_000, 2_000);
+      const parts = [half.id, rest.id, done.id];
+      const end = at('10:00:04', 'turn.ended', { outcome: 'completed', lastMessage, parts });
+      expect(await told(half, rest, done, end)).toEqual([whole]);
+    });
+
     it('tells all of a long answer that was cut, and never the value it was cut in', async () => {
       const long = 'Look at every file. '.repeat(600);
       const pieces = [
