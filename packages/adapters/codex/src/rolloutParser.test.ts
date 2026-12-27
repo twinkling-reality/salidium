@@ -342,6 +342,35 @@ describe('CodexRolloutParser: multi-agent traffic', () => {
     expect(orphan.find((e) => e.kind === 'agent.message')?.agentId).toBe('/root/invoice_rounding');
   });
 
+  it('drops a token crossing character 600 instead of slicing it mid-token in lastMessage', () => {
+    const secret = `ghp_${'1234567890abcdef'.repeat(2)}1234`;
+    const body = `${'word '.repeat(118)}${secret}`;
+    const longFinal = rec({
+      timestamp: '2026-01-05T10:02:00.000Z',
+      type: 'response_item',
+      payload: {
+        type: 'agent_message',
+        id: 'amsg_long',
+        author: '/root/invoice_rounding',
+        recipient: '/root',
+        content: [
+          {
+            type: 'input_text',
+            text: `Message Type: FINAL_ANSWER\nTask name: /root\nSender: /root/invoice_rounding\nPayload:\n${body}`,
+          },
+        ],
+      },
+    });
+    const ended = parseAll([STARTED, longFinal], sessionId, 'thread-1').find(
+      (e) => e.kind === 'subagent.ended',
+    );
+    expect(ended?.kind).toBe('subagent.ended');
+    if (ended?.kind === 'subagent.ended') {
+      expect(ended.lastMessage).toContain('word');
+      expect(ended.lastMessage).not.toContain('ghp_123456');
+    }
+  });
+
   it('does not turn every interaction into a lifecycle event', () => {
     // `interacted` fires far more often than `started`; it means traffic, not
     // a state change, and emitting it would make a working lane look like it restarted constantly.

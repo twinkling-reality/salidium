@@ -1773,7 +1773,7 @@ export class CodexRolloutParser implements RecordParser {
         ...base(this.ownId(lineNo, 'subagent', lane, 'end')),
         kind: 'subagent.ended',
         subagentId: lane,
-        lastMessage: ex.text.slice(0, 600),
+        lastMessage: excerpt(body, 600, 0).text,
       },
     ];
   }
