@@ -3123,6 +3123,18 @@ describe('the branch', () => {
       // On no branch at all.
       expect(told()).toEqual([undefined, true, 'npm test: undefined']);
     });
+
+    it('marks a switch as switched even when the session started without a branch', () => {
+      const { events } = sessionFrom((b) => [
+        b.raw({ id: 'start', kind: 'session.started', cwd: '/repo/app' }),
+        failed(b, 'c1', first),
+        go(b, 'g', 'git switch -c later'),
+      ]);
+      const state = stateOf(events, { id: 'opencode:x', program: 'opencode', cwd: '/repo/app' });
+      const page = pageOf(state, LOOKED_AT, toldOf(state, events));
+      expect(page).toMatchObject({ branch: 'later', switched: true });
+      expect(page.facts.runs.map(({ branch }) => branch)).toEqual([undefined]);
+    });
   });
 
   it('is not told of a run by another agent, which may have gone to one of its own', () => {

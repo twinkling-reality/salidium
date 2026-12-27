@@ -670,9 +670,11 @@ function onBranches(from: Read, facts: Facts): Pick<SessionPage, 'branch' | 'swi
     return call && leavesBranch(state, call, commandOf(call, around) ?? '', named);
   });
   const isElsewhere = facts.apart.some(({ kind }) => kind === 'other');
+  const hasSwitched = branches.some(({ bySwitch }) => bySwitch);
   if (
     !went.length &&
     !isElsewhere &&
+    !hasSwitched &&
     !moves.length &&
     !others.some((name) => name && name !== last)
   )

@@ -932,16 +932,22 @@ export const ROWS: Rows = {
         const last = later.find(isThen) ?? truth.checks.find(isThen);
         if (!its.length || !last) return wrongUnless(false, 'names a run that nobody made');
         const listed = listedIn(truth, page.facts.runs);
+        const apart = listedIn(
+          truth,
+          page.facts.apart.map((one) => one.run),
+        );
         // One with a result is listed itself, and one without an end has a line of its own. Of some
         // the result can be read or not, and a line for several checks can stand for one without it.
         // One that did not get its turn was not called, and can stand there as a call without a run.
+        // One that stands apart is listed under its own heading.
         const least = later.filter(
           (one) =>
             one === last ||
             (truth.resultsOf(one)[0] === NOT_KNOWN &&
               !isOpen(one) &&
               one.end !== 'unrun' &&
-              !listed.includes(one)),
+              !listed.includes(one) &&
+              !apart.includes(one)),
         ).length;
         const most = later.filter(
           (one) => one === last || truth.resultsOf(one).includes(NOT_KNOWN),
