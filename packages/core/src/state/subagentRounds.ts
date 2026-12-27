@@ -207,11 +207,14 @@ function roundOfEnd(lane: SubagentState, way: Way, words: string, ts: string): R
     lane.rounds.findLastIndex((round) => began(round) <= ts),
   );
   const round = lane.rounds[at];
-  // Its words are gone, so nobody can say whether this is its other account or the end before it.
-  if (at < lane.rounds.length - KEPT) return round?.report === undefined ? round : undefined;
+  const isNear = ({ end }: Round) => isOneMoment(earliest(end?.at ?? {}) ?? '', ts);
+  // Its words are gone, so record only a missing end or a near end from the other way.
+  if (at < lane.rounds.length - KEPT)
+    return !round?.end || round.report === undefined || (!round.end.at[way] && isNear(round))
+      ? round
+      : undefined;
   const isUntold = (one: Round) =>
     one.end && !one.end.at[way] && !completedBy(lane, one)?.end?.at[way];
-  const isNear = ({ end }: Round) => isOneMoment(earliest(end?.at ?? {}) ?? '', ts);
   const isHidden = (one: Round) => isNear(one) && oneReport(one.end?.words ?? '', words);
   const untold = lane.rounds.slice(-KEPT).filter(isUntold);
   // Without words only the time can tell.

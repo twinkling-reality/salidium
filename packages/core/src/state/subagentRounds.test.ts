@@ -759,6 +759,38 @@ describe('a subagent that got many tasks', () => {
     const words = lane?.rounds.map(({ end }) => end?.words);
     expect(words).toEqual(tasks.map((n) => (n < 4 ? undefined : `Report ${n}.`)));
   });
+
+  it('records a near hook end on an older round without replacing its report entry', () => {
+    const nine = Array.from({ length: 9 }, (_, n) => [
+      record(n * 60 + 1, 'subagent.started', a, `start:r:${n}`),
+      record(n * 60 + 30, 'subagent.ended', { ...a, lastMessage: `Report ${n}.` }),
+    ]).flat();
+    const lateHook = hook(29.999, 'subagent.ended', { ...a, lastMessage: 'Report 0.' });
+    const farHook = hook(40, 'subagent.ended', { ...a, lastMessage: 'Other.' });
+    const { lane: farOnly } = read([...begin(), ...nine, farHook]);
+    expect(farOnly?.rounds[0]?.end?.at.hook).toBeUndefined();
+    const { lane } = read([...begin(), ...nine, lateHook, farHook]);
+    expect(lane?.rounds[0]).toMatchObject({
+      end: { at: { record: at(30), hook: at(29.999) } },
+      report: 3,
+    });
+    expect(lane?.rounds[0]?.end?.words).toBeUndefined();
+    expect(lane?.rounds[0]?.end?.at.hook).toBe(at(29.999));
+  });
+
+  it('drops words when an old round without an end receives its end later', () => {
+    const nine = Array.from({ length: 9 }, (_, n) => [
+      hook(n * 60 + 1, 'subagent.started', a, `start:h:${n}`),
+      ...(n === 0
+        ? []
+        : [hook(n * 60 + 30, 'subagent.ended', { ...a, lastMessage: `Report ${n}.` })]),
+    ]).flat();
+    const lateEnd = hook(30, 'subagent.ended', { ...a, lastMessage: 'Report 0.' });
+    const { lane } = read([...begin(), ...nine, lateEnd]);
+    expect(lane?.rounds[0]?.end?.at.hook).toBe(at(30));
+    expect(lane?.rounds[0]?.end?.words).toBeUndefined();
+    expect(lane?.rounds[0]?.report).toBeDefined();
+  });
 });
 
 describe('an end that the record tells without the report, which it tells later', () => {
