@@ -5,10 +5,11 @@ import {
   deriveVerifications,
   lostText,
 } from '../verification/deriveVerification.ts';
-import { isFailure } from '../verification/judgeRuns.ts';
+import { isFailure, standsApart } from '../verification/judgeRuns.ts';
 import { awaitAnswer, takeAnswered, takeInRuns } from '../verification/judgeSession.ts';
 import { planCommand } from '../verification/planCommand.ts';
 import { stepsIn } from '../verification/recordedLines.ts';
+import { followGit } from './aside.ts';
 import { type ChangeLog, clip } from './changeLog.ts';
 import { applyCommandWrites, knownName } from './commandWrites.ts';
 import { missedAnEdit } from './editOrder.ts';
@@ -41,6 +42,7 @@ export function onCommandCompleted(
     recordVerification(state, a, verification, e, log, turn);
   forgetTrials(state, a, verifications);
   applyCommandWrites(state, a, e, log, turn);
+  followGit(state, a, e, result.outputExcerpt, log);
   if (verifications.length > 0) return;
 
   if (e.isError) {
@@ -136,7 +138,7 @@ export function recordVerification(
     });
   }
   const known = takeInRuns(state);
-  if (isFailure(verification) && !verification.trial) {
+  if (isFailure(verification) && !standsApart(verification)) {
     // Its pass can have been read before it.
     const answered = known.failures.isAnswered(verification);
     const issue: Issue = {
@@ -150,7 +152,7 @@ export function recordVerification(
     };
     state.issues.push(issue);
     if (!answered) awaitAnswer(known, verification.id, issue);
-  } else if (verification.outcome === 'pass' || verification.trial)
+  } else if (verification.outcome === 'pass' || standsApart(verification))
     // A trial answers what an earlier record of itself had left open, and nothing else.
     for (const issue of takeAnswered(known, verification)) issue.resolvedSeq = e.seq;
 }
@@ -432,6 +434,7 @@ export function recordToolFailure(
       recordVerification(state, a, verification, e, log, turn);
     forgetTrials(state, a, verifications);
     applyCommandWrites(state, a, e, log, turn);
+    followGit(state, a, e, e.errorExcerpt, log);
     if (verifications.length > 0) return;
     if (e.interrupted) {
       log.add('what', `Interrupted: ${clip(a.input.command, 100)}`, 'observed');

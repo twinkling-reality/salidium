@@ -13,6 +13,7 @@ import type {
   ToolKind,
   ToolResult,
 } from '@salidium/protocol';
+import type { GitMove } from '../shell/changes.ts';
 import type { CommandWrite, CommandWrites } from '../shell/commandWrites.ts';
 import type { CommandReading } from '../verification/classifyCommand.ts';
 import type { Account, Message } from './accounts.ts';
@@ -88,6 +89,11 @@ export interface RunState {
   unreadChanges?: UnreadChange[];
   /** The agent's tool has listed the files of a command here, so one without a list changed none. */
   listsChanges?: true;
+  /**
+   * The steps of Git that put changes aside, brought them back or took other files, in their order,
+   * from the first `git stash` on. `state/aside.ts` reads them.
+   */
+  gitSteps?: GitStepSeen[];
   files: Record<string, FileState>;
   /**
    * The repository Salidium found holding each changed path, by absolute path, from `file.located`.
@@ -372,6 +378,11 @@ export interface Verification {
    * command left every file as it was before.
    */
   trial?: { file: string; was?: string; now?: string; alone?: true };
+  /**
+   * While it ran the files were others, and they came back: without the changes that `git stash` had
+   * put aside, or those of another branch or commit, which is `on`.
+   */
+  aside?: { kind: 'stash' | 'other'; on?: string };
   /** Files changed after this verification ran (so it no longer covers current state). */
   stale: boolean;
 }
@@ -512,6 +523,19 @@ export interface RevisionAnchor {
   head?: string;
   branch?: string;
   at: string;
+}
+
+/** A step of Git that did what it says, or may have. */
+export interface GitStepSeen extends GitMove {
+  callId: string;
+  /** The record shows that it did. */
+  isSure: boolean;
+  /** Files of the session that went or came back with it, as far as the record names them. */
+  names?: string[];
+  /** The branch before it, where the state knew it. */
+  was?: string;
+  /** Its command did something else as well. */
+  isElse?: boolean;
 }
 
 export interface GitState {

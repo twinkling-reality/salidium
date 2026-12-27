@@ -524,16 +524,20 @@ export function cameAfterAll(seen: Seen, said: Said, later: Later, files: readon
 export const NOT_LAST = 'calls a run the last one, and a later one has no result';
 /** How a line names the last run of a check, with its folder where the check alone is not enough. */
 export const LAST_RUN =
-  'the last [<completed> ]{{run|@N runs} of @X|[@N ]@X run[s]}[ <in the folder of the session|in the folder “@X”|in another folder, “@X”|in several folders|in a folder that is not recorded>]';
+  'the last [<completed> ][<regular> ]{{run|@N runs} of @X|[@N ]@X run[s]}[ <in the folder of the session|in the folder “@X”|in another folder, “@X”|in several folders|in a folder that is not recorded>]';
+/** One that looked at other files is no regular one. The page says of each what those were. */
+const isToldApart = ({ page, truth }: Seen, ran: Ran) =>
+  page.facts.apart.some(({ run }) => truth.ran(run) === ran);
 export const NO_FOLDER = 'says that no folder is recorded, and the command names it';
 /**
  * The runs that these words may mean: `all` of that check, the `runs` up to the last one, and those
  * that a page may take for this `last` one.
  */
 function runsMeant(
-  { truth }: Seen,
-  [completed, , check, , begin, where, inside, outside]: Said,
+  seen: Seen,
+  [completed, regular, , check, , begin, where, inside, outside]: Said,
 ): { all: Ran[]; runs: Ran[]; last: Ran[] } {
+  const { truth } = seen;
   const place = Object.values(PLACES).find((one) => basename(one) === outside) ?? outside;
   const folder = place ?? (inside ? `${CWD}/${inside}` : CWD);
   const isAny = !where || /^in (?:several folders|a folder that is not recorded)$/.test(where);
@@ -544,7 +548,8 @@ function runsMeant(
   );
   // One that did not start is no run, as long as there is another.
   const begun = all.filter(({ end }) => end !== 'absent');
-  const runs = begun.length ? begun : all;
+  const ran = begun.length ? begun : all;
+  const runs = regular ? ran.filter((one) => !isToldApart(seen, one)) : ran;
   if (!completed) return { all, runs, last: runs.slice(-1) };
   const results = runs.map((ran) => truth.resultsOf(ran));
   const known = results.findLastIndex((all) => all.some((one) => one !== NOT_KNOWN));
@@ -553,14 +558,14 @@ function runsMeant(
   return { all, runs: runs.slice(0, known + 1), last: runs.slice(Math.max(sure, 0), known + 1) };
 }
 /** Each command names its folder, so no line has to say that it is not recorded. */
-export const knowsFolder = ([, , , , , where]: Said): Verdict =>
+export const knowsFolder = ([, , , , , , where]: Said): Verdict =>
   needlessUnless(!where?.endsWith('not recorded'), NO_FOLDER);
 /** Files that are called changed or deleted after the last run of a check. */
 export function cameAfterLast(seen: Seen, said: Said, files: readonly Named[]): Verdict[] {
   const { all, last } = runsMeant(seen, said);
   const newest = last.at(-1);
   if (!newest) {
-    const [isDone, isThere] = [0, 5].map(
+    const [isDone, isThere] = [0, 6].map(
       (at) => runsMeant(seen, said.with(at, undefined)).runs.length > 0,
     );
     const why = isDone
@@ -569,13 +574,16 @@ export function cameAfterLast(seen: Seen, said: Said, files: readonly Named[]): 
     return [wrongUnless(false, isThere ? 'names another folder' : why)];
   }
   const isUnknown = seen.truth.resultsOf(newest)[0] === NOT_KNOWN;
-  return files.map((one) => {
+  const isNeeded = !said[1] || all.some((one) => isToldApart(seen, one));
+  const regular = wrongUnless(isNeeded, 'says regular, and no run looked at other files');
+  const came = files.map((one) => {
     const isWritten = ({ place }: Ran) => seen.truth.wroteAfter(wholePath(one.path), place);
     const meant = last.findLast(isWritten);
     return !meant && all.some(isWritten)
       ? wrongUnless(false, isUnknown ? NOT_LAST : 'does not say which of several runs it means')
       : cameAfter(seen, meant ?? newest, one);
   });
+  return regular ? [...came, regular] : came;
 }
 
 const PATHS: readonly string[] = [...Object.values(FILES), UNSEEN];

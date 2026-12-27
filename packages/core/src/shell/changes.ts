@@ -66,6 +66,36 @@ export interface Touch {
   aside?: true;
   /** All that `sed -i` did to it: `s/a/b/`. */
   by?: string;
+  /** Of a step of Git: what it does to the files as a whole. */
+  move?: GitMove;
+}
+
+/**
+ * What a step of Git does to the files of a working tree, so that they are not what they were, or are
+ * again what they were. state/aside.ts follows it from step to step.
+ */
+export interface GitMove {
+  /**
+   * `puts`: aside with `git stash`. `brings`: back from there. `drops`: something of what lies there.
+   * `goes`: to another branch or commit. `takes`: files as Git has them, or as it makes them.
+   */
+  does: 'puts' | 'brings' | 'drops' | 'goes' | 'takes';
+  place: number;
+  /** Where it ran. Null: nobody knows. Absent: where the command began, which is not known. */
+  folder?: string | null;
+  /** Of `puts`: not all that was changed, or nobody knows what. */
+  part?: true;
+  /** Of `brings` and `drops`: the number of the entry, 0 for the newest. Absent: nobody knows. */
+  entry?: number;
+  /** Of `brings`: the entry stays there as well. Of `drops`: all of them go. */
+  keeps?: true;
+  all?: true;
+  /** Of `takes`: the files and folders that it names. Absent: it can be any. */
+  files?: string[];
+  /** Of `goes`: the name of the branch or commit, or `-`. Absent: nobody knows. */
+  to?: string;
+  /** Of `goes`: that branch begins here. */
+  begins?: true;
 }
 
 export interface CommandWrites {
@@ -151,6 +181,12 @@ const BRACES = new RegExp(`${OPEN}([^${OPEN}${CLOSE}]*${COMMA}[^${OPEN}${CLOSE}]
 const RANGE = new RegExp(`${OPEN}[^${CLOSE}]*\\.\\.`);
 const A_VARIABLE = new RegExp(`(${VAR}[^${END}]*${END})`);
 
+/** Behind them the files can be those of another commit. */
+const TAKES_OTHERS =
+  /^(?:pull|merge|rebase|cherry-pick|revert|am|bisect|read-tree|checkout-index|update-ref|filter-branch)$/;
+/** Behind `git checkout`: a file or a folder, and no branch. */
+const IS_FILE = (word: string) => looksLikeFile(word) || /^\.{1,2}(?:\/|$)|\/$/.test(word);
+
 const isOption = ({ text }: Word) => /^-./.test(text);
 const nameIn = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 
@@ -161,6 +197,8 @@ export class Changes {
   private touches: Touch[] = [];
   private complains: string[] | undefined;
   private here: string | null | undefined;
+  /** Where the step stands in the command. */
+  private place = 0;
   private readonly from: string | undefined;
   /** Folders that the command made. */
   private readonly folders = new Set<string>();
@@ -187,6 +225,7 @@ export class Changes {
     this.touches = [];
     this.complains = undefined;
     this.here = here;
+    this.place = node.place;
     this.set(node.words);
     const body = node.documents.map(({ text }) => text).join('\n');
     const started = node.kind === 'step' ? startedBy(node.words) : undefined;
@@ -583,12 +622,15 @@ export class Changes {
       case 'git': {
         const { length } = this.touches;
         const isRead = this.git(args, body);
-        const [sub = ''] = gitWords(args.map(({ raw }) => raw));
+        const [sub = '', ...rest] = gitWords(args.map(({ raw }) => raw));
+        const move = this.moveOf(sub, args.slice(args.length - rest.length));
         this.complains = ['fatal: ', 'error: pathspec ', 'error: unable to '];
         if (has(/^--output/)) this.touches.push({});
         // It may change what Git keeps, and with that what `git restore` brings back.
         else if (this.touches.length === length && !GIT_ONLY_LOOKS.test(sub))
           this.touches.push({ path: KEPT_BY_GIT, below: true });
+        const last = this.touches.at(-1);
+        if (move && last && this.touches.length > length) last.move = move;
         return isRead;
       }
       case 'node':
@@ -746,6 +788,49 @@ export class Changes {
       (sub === 'switch' && has(/^(?:-c|-C|--create)$/));
     if (!movesNothing) this.note(what);
     return true;
+  }
+
+  /** What a command of Git does to the files as a whole. `rest`: the words behind it. */
+  private moveOf(sub: string, rest: readonly Word[]): GitMove | undefined {
+    const { here: folder, place } = this;
+    const words = rest.map(({ text }) => plain(text));
+    const has = (form: RegExp) => words.some((word) => form.test(word));
+    const at = { place, ...(folder === undefined ? {} : { folder }) };
+    const takes = (named: readonly Word[]): GitMove => {
+      const files = named.flatMap((word) => this.pathsOf(word));
+      return { does: 'takes', ...at, ...(files.length === named.length ? { files } : {}) };
+    };
+    const names = rest.filter((word) => !isOption(word));
+    const [first] = names.map(({ text }) => plain(text));
+    switch (sub) {
+      case 'stash': {
+        const move = stashOf(words);
+        return move && { ...at, ...move };
+      }
+      case 'restore':
+        if (has(/^(?:--staged|-S)$/) && !has(/^(?:--worktree|-W)$/)) return undefined;
+        return takes(withoutValues(rest, '-s --source'));
+      case 'checkout': {
+        const end = words.indexOf('--');
+        if (end >= 0) return takes(rest.slice(end + 1));
+        if (names.some(({ text }) => IS_FILE(plain(text))))
+          return takes(names.filter(({ text }) => IS_FILE(plain(text))));
+        if (has(/^-[bB]$|^--orphan$/)) return { does: 'goes', ...at, ...whereTo(names) };
+        if (names.length === 1) return { does: 'goes', ...at, ...(first ? { to: first } : {}) };
+        return names.length > 0 || has(/^(?:-f|--force)$/) ? { does: 'takes', ...at } : undefined;
+      }
+      case 'switch':
+        if (has(/^(?:-c|-C|--(?:force-)?create|--orphan)$/))
+          return { does: 'goes', ...at, ...whereTo(names) };
+        return { does: 'goes', ...at, ...(first ? { to: first } : {}) };
+      case 'reset':
+        return has(/^--(?:hard|merge|keep)$/) ? { does: 'takes', ...at } : undefined;
+      case 'apply':
+        return has(/^(?:-R|--reverse)$/) ? { does: 'takes', ...at } : undefined;
+      case 'clean':
+        return has(/^-[a-zA-Z]*f/) && !has(/^-[a-zA-Z]*n/) ? { does: 'takes', ...at } : undefined;
+    }
+    return TAKES_OTHERS.test(sub) ? { does: 'takes', ...at } : undefined;
   }
 
   /** `args`: all words behind `restore`. Those that name no file say from where Git takes it. */
@@ -936,6 +1021,54 @@ export function givenFiles(name: string, args: readonly Word[]): Word[] {
 
 /** `src/`, `.` and `..` */
 const IS_FOLDER = /(?:^|\/)\.{0,2}$/;
+
+/** A new branch begins here, or at the commit that is named behind it. */
+function whereTo(names: readonly Word[]): Pick<GitMove, 'to' | 'begins'> {
+  const [to, from] = names.map(({ text }) => plain(text));
+  return { ...(to ? { to } : {}), ...(from === undefined ? { begins: true as const } : {}) };
+}
+
+/** What the words behind `git stash` do. Undefined: they only look. */
+function stashOf(words: readonly string[]): Omit<GitMove, 'place'> | undefined {
+  const [first = '-'] = words;
+  const verb = first.startsWith('-') ? 'push' : first;
+  const rest = verb === first ? words.slice(1) : words;
+  // `-m` and the message behind it, also in `-um`.
+  const own = rest.filter(
+    (word, n) =>
+      !/^(?:-[a-z]*m|--message)$/.test(rest[n - 1] ?? '') && !/^(?:-m|--message)./.test(word),
+  );
+  const names = own.filter((word) => !word.startsWith('-'));
+  /** The number of an entry: `stash@{1}`, or `1` alone. */
+  const entryOf = (name?: string): Pick<GitMove, 'entry'> => {
+    const number = name === undefined ? '0' : /^(?:stash@\{)?(\d+)\}?$/.exec(name)?.[1];
+    return number === undefined ? {} : { entry: Number(number) };
+  };
+  switch (verb) {
+    case 'push':
+    case 'save': {
+      const isPart = own.some((word) =>
+        /^(?:-[a-z]*[kpS][a-z]*|--(?:keep-index|patch|staged|pathspec-from-file.*)?)$/.test(word),
+      );
+      // The words behind `save` are its message.
+      return { does: 'puts', ...(isPart || (verb === 'push' && names.length > 0) ? PART : {}) };
+    }
+    case 'store':
+      return { does: 'puts', ...PART };
+    case 'pop':
+      return { does: 'brings', ...entryOf(names[0]) };
+    case 'apply':
+      return { does: 'brings', keeps: true, ...entryOf(names[0]) };
+    case 'branch':
+      return { does: 'brings', ...entryOf(names[1]) };
+    case 'drop':
+      return { does: 'drops', ...entryOf(names[0]) };
+    case 'clear':
+      return { does: 'drops', all: true };
+  }
+  return undefined;
+}
+const PART = { part: true } as const;
 
 /** `pay.log` and `pay.ts.bak` are files, `conf.d` and `Shop.app` folders. */
 const HAS_ENDING = /[^/.]\.(?!(?:d|app|bundle|framework|xcodeproj)$)[a-z]\w{0,7}$/i;

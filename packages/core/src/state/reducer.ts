@@ -22,6 +22,7 @@ import {
   isEndOf,
   messageAfter,
 } from './accounts.ts';
+import { followGit } from './aside.ts';
 import { askedWords, basename, ChangeLog, clip, shortSha, unnumbered } from './changeLog.ts';
 import { applyCommandWrites, markShared, ranInOtherFolder } from './commandWrites.ts';
 import { deriveStatus } from './deriveStatus.ts';
@@ -1452,6 +1453,7 @@ function upgradeCompletedActivity(
       const result = changed ? { ...e.result, changed: undefined } : e.result;
       applyCommandWrites(state, a, { ...e, result }, log, turn);
     }
+    followGit(state, a, e, e.result.outputExcerpt, log);
     a.result = trimResultForState(e.result);
     return;
   }

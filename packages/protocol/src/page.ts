@@ -237,8 +237,10 @@ export interface After {
 
 /** A run that says nothing about the files as the agent left them. */
 export interface Apart {
-  kind: 'trial' | 'stash';
+  /** 'other': another branch or commit was checked out, and it is `on`. */
+  kind: 'trial' | 'stash' | 'other';
   run: ShortRun;
+  on?: string;
   file?: string;
   was?: string;
   now?: string;
@@ -362,11 +364,13 @@ export interface ChangedFile {
   changes: number;
   /**
    * The check after whose last run with a result it changed. `lateAgain`: a later run of it has none.
+   * `lateApart`: a later run of it stands in `Facts.apart`.
    * `lateWhere`: where that run took place, when another run on the page has the same name.
    * `lateRuns`: as `ShortRun.runs`.
    */
   late?: string;
   lateAgain?: true;
+  lateApart?: true;
   lateWhere?: RunFolder;
   lateRuns?: number;
   /** The person changed an edit of the agent before allowing it. */
@@ -722,7 +726,7 @@ export interface SessionRow {
   apart?: Apart;
   /**
    * Files that changed after the last run of `check` with a result, two of them by name. `again`: a
-   * later run of it has none. `where`, `runs`: as in `ChangedFile`. `gone`: whether all of these files
+   * later run of it has none. `where`, `runs`, `apart`: as in `ChangedFile`. `gone`: whether all of these files
    * or some of them were deleted.
    */
   late?: {
@@ -732,6 +736,7 @@ export interface SessionRow {
     where?: RunFolder;
     runs?: number;
     again?: true;
+    apart?: true;
     /** As `ChangedFile.back`, of all of these files or some of them. `lost`: of all of those or some. */
     back?: 'all' | 'some';
     lost?: 'all' | 'some';

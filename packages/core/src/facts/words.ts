@@ -413,10 +413,13 @@ const inFolder = ({ name, inside, several }: RunFolder) => {
 const runIn = (check: string, where?: RunFolder, runs?: number) =>
   `${runOf(check, runs)}${where ? ` ${inFolder(where)}` : ''}`;
 
-type Late = Pick<ChangedFile, 'late' | 'lateAgain' | 'lateWhere' | 'lateRuns'>;
+type Late = Pick<ChangedFile, 'late' | 'lateAgain' | 'lateApart' | 'lateWhere' | 'lateRuns'>;
+/** Which of the runs of a check is meant when a later one has no result, or looked at other files. */
+const whichLast = (again?: true, apart?: true) =>
+  `last ${again ? 'completed ' : ''}${apart ? 'regular ' : ''}`;
 /** The run with a result after which a file changed, or those that nobody can tell apart. */
-const lastRun = ({ late = '', lateAgain, lateWhere, lateRuns }: Late) =>
-  `last ${lateAgain ? 'completed ' : ''}${runIn(late, lateWhere, lateRuns)}`;
+const lastRun = ({ late = '', lateAgain, lateApart, lateWhere, lateRuns }: Late) =>
+  `${whichLast(lateAgain, lateApart)}${runIn(late, lateWhere, lateRuns)}`;
 
 /** Of a run without a result for one of these reasons nobody can say that it ran. */
 const mayNotHaveRun = (why: Why | undefined): boolean =>
@@ -663,10 +666,15 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
         return 'Salidium could not determine the result.';
     }
   };
-  const tried = ({ kind, run, file, was, now }: Apart, shown?: Shown) =>
-    kind === 'trial'
-      ? `Temporary change ${at(run.at, shown)} in ${file}, reverted afterwards${was ? `. With “${now}” instead of “${was}”` : ''}: ${result(run)}.`
-      : `${run.check} ran ${at(run.at, shown)} while the changes were stashed (git stash): ${result(run)}.`;
+  const tried = ({ kind, run, file, was, now, on }: Apart, shown?: Shown) => {
+    if (kind === 'trial')
+      return `Temporary change ${at(run.at, shown)} in ${file}, reverted afterwards${was ? `. With “${now}” instead of “${was}”` : ''}: ${result(run)}.`;
+    const away =
+      kind === 'stash'
+        ? 'the changes were stashed (git stash)'
+        : `another branch or commit was checked out${on ? ` (${on})` : ''}`;
+    return `${run.check} ran ${at(run.at, shown)} while ${away}: ${result(run)}.`;
+  };
   const none = (known: Facts['known']) =>
     ({
       runs: undefined,
@@ -1572,7 +1580,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
         late.back ?? 'none'
       ];
       return s(
-        `${both([...names, ...(late.more ? [`${late.more} more`] : [])])} ${done} after the last ${late.again ? 'completed ' : ''}${runIn(late.check, late.where, late.runs)}${back && `${back} have been ${undone(late.lost)}`}`,
+        `${both([...names, ...(late.more ? [`${late.more} more`] : [])])} ${done} after the ${whichLast(late.again, late.apart)}${runIn(late.check, late.where, late.runs)}${back && `${back} have been ${undone(late.lost)}`}`,
       );
     },
     latest: ({ requests, latest }: SessionRow) =>

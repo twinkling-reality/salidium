@@ -13,6 +13,7 @@ import {
   isFullCodePass,
   mayHaveFailed,
   ofTheFiles,
+  standsApart,
   suspects,
 } from './judgeRuns.ts';
 
@@ -256,6 +257,28 @@ export function takeAnswered({ asked, failures, unanswered }: Kept, pass: Verifi
     asked.delete(id);
   }
   return answered;
+}
+
+/** Which failures wait for an answer, after runs turned out to stand apart, or not to. */
+export function judgeIssuesAgain(state: RunState, seq: number): void {
+  const known = takeInRuns(state);
+  const failed = new Map(
+    known.runs.filter(isFailure).map((run) => [`verification:${run.id}`, run]),
+  );
+  for (const issue of state.issues) {
+    const run = failed.get(issue.id);
+    if (!run) continue;
+    const isOpen = !standsApart(run) && !known.failures.isAnswered(run);
+    if (isOpen === (issue.resolvedSeq === undefined)) continue;
+    if (isOpen) {
+      delete issue.resolvedSeq;
+      awaitAnswer(known, run.id, issue);
+      continue;
+    }
+    issue.resolvedSeq = seq;
+    known.unanswered.delete(run.id);
+    known.asked.delete(run.id);
+  }
 }
 
 /** The checks of a session that still fail, newest first. */

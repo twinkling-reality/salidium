@@ -1015,6 +1015,25 @@ export const ROWS: Rows = {
         ];
       },
     ],
+    [
+      '@X ran @T while another branch or commit was checked out (@X): @X.',
+      (seen, [check, time, on, result = ''], { run }) => {
+        const { truth } = seen;
+        const ran = truth.ran(run);
+        const then = ran && truth.before(ran.place);
+        const isOther =
+          then && (then.branch !== truth.end.branch || then.head.sha !== truth.end.head.sha);
+        return [
+          wrongUnless(!!isOther, 'it ran on the one that is checked out at the end'),
+          wrongUnless(
+            on === (then?.branch ?? 'HEAD~1'),
+            'names another branch or commit than the one on which it ran',
+          ),
+          wrongUnless(!!ran && isAt(time, ran.to) && check === shortName(ran), 'names another run'),
+          resultOf(seen, run, result),
+        ];
+      },
+    ],
   ],
   none: [
     [
@@ -2203,8 +2222,6 @@ export const UNSAID: Readonly<Record<string, string>> = {
   'notes: Combined numbers of {@N|several} runs.': 'the same',
   'reason: from the output @T': 'no failed test has a name before T2d',
   'copyTest: Failed: @X': 'the same',
-  'tried: @X ran @T while the changes were stashed (git stash): @X.':
-    'no run stands apart before T3b',
   'held: No later changes are recorded in this session.': 'nobody fills it before T4',
   'conflict: @X': 'each run here has one record',
   'notes: The records of this run contradict each other.': 'the same',

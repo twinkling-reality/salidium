@@ -30,7 +30,7 @@ import {
   unnamedWriters,
 } from '../verification/classifyCommand.ts';
 import { isWithinFolder, pathBelow, resolveFolder } from '../verification/folders.ts';
-import { beganAfter, closes, compareRuns } from '../verification/judgeRuns.ts';
+import { beganAfter, closes, compareRuns, standsApart } from '../verification/judgeRuns.ts';
 import { essenceOf, familyOf } from '../verification/sameCheck.ts';
 import { isAddedUp } from './addedUp.ts';
 import { cut, type Here, isAbsolute, near, visible } from './answerText.ts';
@@ -536,8 +536,8 @@ const checksOf = ({ is }: Checked): Verification[] => [
   ...(is.others ?? []).map((other) => ({ ...is, ...other })),
 ];
 
-/** Whether a later run looked at all of an earlier check, whatever came out of it. */
-const covers = ({ is: later }: Checked, earlier: Verification) =>
+/** Whether a later run looked at all of an earlier check, whatever came out of it, on any files. */
+const covers = ({ is: { trial: _, aside: __, ...later } }: Checked, earlier: Verification) =>
   closes({ ...later, outcome: 'pass' }, earlier);
 /** Whether it is the same check, and not a larger one that holds it. */
 const isSameCheck = ({ is }: Checked, earlier: Verification) =>
@@ -641,10 +641,14 @@ const newestFirst = (a: Checked, b: Checked) => compareRuns(b.is, a.is);
 const hasFailures = ({ counts, why }: Checked) => Boolean(counts?.failed) && !mayBeOfAnother(why);
 const hasResult = (run: Checked) => !run.why || hasFailures(run);
 
-/** The last run of a check, and its later tries without a result, the newest first. */
+/**
+ * The last run of a check, and its later tries without a result, the newest first. `apart`: a later
+ * run of it looked at other files.
+ */
 export interface LastRun {
   run: Checked;
   tries: Checked[];
+  apart?: true;
 }
 
 /**
@@ -652,7 +656,7 @@ export interface LastRun {
  * themselves only when no run of their check has a result. One that is still open is no run yet.
  */
 export function lastRuns(runs: readonly Checked[]): LastRun[] {
-  const newest = runs.filter(({ is }) => !is.trial).sort(newestFirst);
+  const newest = runs.filter(({ is }) => !standsApart(is)).sort(newestFirst);
   const known = lastOfEach(newest.filter(hasResult));
   // Runs without a result, those of one check together under the newest of them.
   const alike = new Map<Checked, Checked[]>();
@@ -678,9 +682,15 @@ export function lastRuns(runs: readonly Checked[]): LastRun[] {
     if (later.length) tries.set(run, later);
   }
   const all = new Known(known);
+  const apart = new Known(runs.filter(({ is }) => standsApart(is)));
   const alone = [...alike.keys()].filter((last) => !told.has(last) && !all.repeat(last));
   return [...known.sort(inOrder), ...lastOfEach(alone.sort(newestFirst)).sort(inOrder)].map(
-    (run) => ({ run, tries: (tries.get(run) ?? []).sort(newestFirst) }),
+    (run) => {
+      const isLater = (one: Checked) => compareRuns(one.is, run.is) > 0;
+      const isApart = [...apart.triesOf(run)].some(isLater);
+      const later = (tries.get(run) ?? []).sort(newestFirst);
+      return { run, tries: later, ...(isApart ? { apart: true } : {}) };
+    },
   );
 }
 
@@ -1105,7 +1115,7 @@ function lastLines(
 }
 
 /** What a file says of the run after which it changed. */
-type Late = Pick<ChangedFile, 'late' | 'lateAgain' | 'lateWhere' | 'lateRuns'>;
+type Late = Pick<ChangedFile, 'late' | 'lateAgain' | 'lateApart' | 'lateWhere' | 'lateRuns'>;
 
 export function changedFile(
   state: RunState,
@@ -1283,8 +1293,12 @@ export function lateFiles(
   state: RunState,
   list: readonly LastRun[],
   { sure }: Work,
+  all: readonly Checked[],
 ): Map<string, Late> {
   const late = new Map<string, Late>();
+  const apart = all
+    .filter(({ is }) => standsApart(is))
+    .map((run) => ({ check: nameOfRun(run), ...whereOf(state, run.is) }));
   const runs = list.map((one) => ({
     ...one,
     check: nameOfRun(one.run),
@@ -1292,12 +1306,14 @@ export function lateFiles(
   }));
   for (const one of runs) {
     if (gotNoTurn(one.run)) continue;
-    const lateWhere = folderAmong(runs, one);
+    const elsewhere = apart.filter(({ where }) => where?.name !== one.where?.name);
+    const lateWhere = folderAmong([...runs, ...elsewhere], one);
     for (const file of sure)
       if (!late.has(file.path) && !beganAfter(one.run.is, file))
         late.set(file.path, {
           late: one.check,
           ...(one.tries.length ? { lateAgain: true } : {}),
+          ...(one.apart ? { lateApart: true } : {}),
           ...(lateWhere ? { lateWhere } : {}),
         });
   }

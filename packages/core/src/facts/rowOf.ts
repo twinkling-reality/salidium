@@ -149,6 +149,7 @@ function lateIn({ facts, files }: SessionPage): Pick<SessionRow, 'late'> {
       ...(where ? { where: { ...where, name: cut(where.name, 40) } } : {}),
       ...(run.runs ? { runs: run.runs } : {}),
       ...(run.again ? { again: true } : {}),
+      ...(own?.lateApart ? { apart: true } : {}),
       ...(back ? { back: !more && back === changed.length ? 'all' : 'some' } : {}),
       ...(lost ? { lost: lost === back ? 'all' : 'some' } : {}),
       ...(gone ? { gone: !more && gone === changed.length ? 'all' : 'some' } : {}),

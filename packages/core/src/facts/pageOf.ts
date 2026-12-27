@@ -117,7 +117,7 @@ function read(state: RunState, around: Around): Read {
   const runs = allRuns(state, around);
   const last = lastRuns(runs);
   const work = workOf(state, around);
-  const late = lateFiles(state, last.slice(0, SIZES[0]?.runs), work);
+  const late = lateFiles(state, last.slice(0, SIZES[0]?.runs), work, runs);
   const ranked = work.sure.toSorted((a, b) => b.lastChangeSeq - a.lastChangeSeq);
   const moves = movesOf(state, around);
   const branch = branchAtEnd(state, around, moves);
@@ -501,7 +501,8 @@ function factsOf(from: Read, clock: Clock, size: Size, status: State): Facts {
   const open = [...facts.started, ...brokenOff(from, facts.started, status)];
   const [started, pauses] = [most(open, n), most(around.pauses ?? [], n)];
   const trials = runs.toReversed().flatMap((run): Apart[] => {
-    const { trial } = run.is;
+    const { trial, aside } = run.is;
+    if (aside) return [{ ...aside, run: shortRun(state, run, around) }];
     if (!trial) return [];
     const { alone, ...words } = trial;
     const file = pathIn(state, trial.file);
@@ -529,7 +530,6 @@ function factsOf(from: Read, clock: Clock, size: Size, status: State): Facts {
     ...facts,
     started: started.list,
     ...(background ? { background } : {}),
-    // Runs beside `git stash` are not told apart yet.
     apart: apart.list,
     others: taken.list,
     ...(taken.sum ? { otherSum: taken.sum } : {}),
@@ -592,7 +592,13 @@ function onBranches(from: Read, facts: Facts): Pick<SessionPage, 'branch' | 'swi
     const call = callOf(run);
     return call && leavesBranch(state, call, commandOf(call, around) ?? '', named);
   });
-  if (!went.length && !moves.length && !others.some((name) => name && name !== last))
+  const isElsewhere = facts.apart.some(({ kind }) => kind === 'other');
+  if (
+    !went.length &&
+    !isElsewhere &&
+    !moves.length &&
+    !others.some((name) => name && name !== last)
+  )
     return { ...on(last), facts };
   const runs = facts.runs.map((run) => {
     const call = callOf(run);

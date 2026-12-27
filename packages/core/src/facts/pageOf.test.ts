@@ -2922,6 +2922,8 @@ describe('the branch', () => {
     b.raw({ id, kind: 'session.updated', gitBranch });
   const test = (b: EventBuilder, id: string, check: string) =>
     b.command(id, check, PASSED, { exitCode: 0 });
+  const failed = (b: EventBuilder, id: string, check: string) =>
+    b.command(id, check, '      Tests  1 failed (1)\n', { exitCode: 0 });
   const branches = (tell: Tell) => {
     const { branch, switched, facts } = pageFrom(doing(tell));
     const runs = facts.runs.map((run) => [run.check, run.branch]);
@@ -2992,8 +2994,12 @@ describe('the branch', () => {
     const there = `git checkout main && ${first}; git checkout fix`;
     const long = `cat > notes.txt <<'END'\n${'a line\n'.repeat(250)}END\n`;
     for (const command of [there, `${long}${there}`]) {
-      const found = branches((b) => [now(b, '1', 'fix'), test(b, 'c1', command)]);
+      const found = branches((b) => [now(b, '1', 'fix'), failed(b, 'c1', command)]);
       expect(found).toEqual({ branch: 'fix', switched: true, runs: { [first]: undefined } });
+      // A pass there says nothing about the files on this one.
+      const passed = pageFrom(doing((b) => [now(b, '1', 'fix'), test(b, 'c1', command)]));
+      expect(passed).toMatchObject({ branch: 'fix', switched: true });
+      expect(passed.facts).toMatchObject({ runs: [], apart: [{ kind: 'other', on: 'main' }] });
     }
   });
 
@@ -3037,7 +3043,7 @@ describe('the branch', () => {
       const away = (b: EventBuilder) =>
         go(b, 'g1', 'git switch later').map((one) => ({ ...one, agentId: 'h1' }) as StoredEvent);
       expect(
-        inCodex((b) => [away(b), test(b, 'c1', first), go(b, 'g2', 'git switch main')]),
+        inCodex((b) => [away(b), failed(b, 'c1', first), go(b, 'g2', 'git switch main')]),
       ).toEqual([undefined, true, 'npm test: undefined']);
     });
 
@@ -3059,7 +3065,8 @@ describe('the branch', () => {
 
     it('is not told of what ran while the agent was on another one', () => {
       const back = (b: EventBuilder) => [
-        ...[go(b, 'g1', 'git switch later'), test(b, 'c1', first), go(b, 'g2', 'git switch main')],
+        ...[go(b, 'g1', 'git switch later'), failed(b, 'c1', first)],
+        ...go(b, 'g2', 'git switch main'),
         b.raw({
           ...{ id: 'look', kind: 'git.snapshot', trigger: 'turn.ended', repoRoot: '/repo/app' },
           branch: 'main',

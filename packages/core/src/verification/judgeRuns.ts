@@ -31,14 +31,20 @@ export interface JudgedRun {
   others?: ReadonlyArray<Pick<JudgedRun, 'method' | 'runner' | 'scope' | 'check' | 'folder'>>;
   /** A file was changed for this run alone and put back. */
   trial?: object;
+  /** Changes were put aside for a while, and it ran without them. */
+  aside?: object;
 }
 
 /**
- * The runs that say something about the files as they are. A run for which one was changed and put
- * back is none: it is not the last one, its failure is not open, and its pass answers nothing.
+ * Whether a run says nothing about the files as they are: one of them was changed for it and put
+ * back, or changes were away while it ran and came back. It is not the last one, its failure is not
+ * open, and its pass answers nothing.
  */
-export const ofTheFiles = <T extends Pick<JudgedRun, 'trial'>>(runs: readonly T[]): T[] =>
-  runs.filter(({ trial }) => trial === undefined);
+export const standsApart = ({ trial, aside }: Pick<JudgedRun, 'trial' | 'aside'>): boolean =>
+  trial !== undefined || aside !== undefined;
+
+export const ofTheFiles = <T extends Pick<JudgedRun, 'trial' | 'aside'>>(runs: readonly T[]): T[] =>
+  runs.filter((run) => !standsApart(run));
 
 export interface JudgedFile {
   path: string;
@@ -188,7 +194,7 @@ export function repeats(later: JudgedRun, earlier: JudgedRun): boolean {
 export function closes(pass: JudgedRun, failure: JudgedRun): boolean {
   return (
     pass.outcome === 'pass' &&
-    !pass.trial &&
+    !standsApart(pass) &&
     compareRuns(pass, failure) > 0 &&
     repeats(pass, failure)
   );

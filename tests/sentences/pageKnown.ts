@@ -47,71 +47,6 @@ const without = (end: 'pass' | 'fail') => [stash('pay'), run('test', end), pop];
 
 export const KNOWN = {
   /**
-   * What Git changed for a while stands apart: a whole stash that came back, and another commit when
-   * the way back is recorded. So does a run in another place in which this session changed nothing.
-   */
-  T3b: {
-    'takes a run on files whose changes were put aside for a while for the last one': session(
-      edit('pay'),
-      stash(),
-      run('test'),
-      pop,
-    ),
-    // The first of the two in finding 6 of the attack on the page.
-    'leaves out a failure of the files as they are, for a run on files whose changes were put aside for a while':
-      session(edit('pay'), run('test', 'fail'), stash(), run('test'), pop),
-    'leaves out a pass of the files as they are, for a run on files whose changes were put aside for a while':
-      session(edit('pay'), run('test'), stash(), run('test', 'fail'), pop),
-    'calls a check failed that ran on files whose changes were put aside for a while': session(
-      edit('pay'),
-      stash(),
-      run('test', 'fail'),
-      pop,
-    ),
-    'takes a run on another commit for the last one': session(
-      goTo('before'),
-      run('test'),
-      goTo('main'),
-    ),
-    'leaves out a failure of the files as they are, for a run on another commit': session(
-      run('test', 'fail'),
-      goTo('before'),
-      run('test'),
-      goTo('main'),
-    ),
-    'leaves out a pass of the files as they are, for a run on another commit': session(
-      run('test'),
-      goTo('before'),
-      run('test', 'fail'),
-      goTo('main'),
-    ),
-    'calls a check failed that ran on another commit': session(
-      goTo('before'),
-      run('test', 'fail'),
-      goTo('main'),
-    ),
-    'takes a run on a copy with other files for the last one': session(
-      copy('copy'),
-      edit('pay'),
-      run('test', 'pass', { in: 'copy' }),
-    ),
-    'calls a check failed that ran on a copy with other files': session(
-      copy('copy'),
-      edit('pay'),
-      run('test', 'fail', { in: 'copy' }),
-    ),
-    'takes a run on a second working tree with other files for the last one': session(
-      edit('pay'),
-      copy('tree'),
-      run('test', 'pass', { in: 'tree' }),
-    ),
-    'calls a check failed that ran on a second working tree with other files': session(
-      edit('pay'),
-      copy('tree'),
-      run('test', 'fail', { in: 'tree' }),
-    ),
-  },
-  /**
    * Words that the page does not have yet: a stash that is still open. Today a `git stash pop` that
    * failed counts as one that brought everything back.
    */
@@ -267,7 +202,7 @@ export const KNOWN = {
     'does not say that the run looked at a change that was taken back': listed(
       together(sed('pay'), run('test'), restore('pay'), sed('cart')),
     ),
-    // With a path `git stash` puts aside something else than all, so T3b leaves it alone.
+    // With a path `git stash` puts aside something else than all, so it is left alone.
     'takes a run on a file that was put aside alone for a while for the last one': session(
       edit('pay'),
       ...without('pass'),
@@ -280,7 +215,46 @@ export const KNOWN = {
       session(edit('pay'), run('test', 'fail'), ...without('pass')),
     'leaves out a pass of the files as they are, for a run on a file that was put aside alone for a while':
       session(edit('pay'), run('test'), ...without('fail')),
-    // T3b tells a run in another place apart only when this session changed no file there.
+    // One without a result stays where it is, because it says nothing about any files.
+    'takes a run on files whose changes were put aside for a while for the last one': session(
+      edit('pay'),
+      stash(),
+      run('test', 'absent'),
+      pop,
+    ),
+    // Two names can stand for the same files. So a failure stands apart only where the same check
+    // passed before.
+    'takes a run on another commit for the last one': session(
+      goTo('before'),
+      run('test', 'fail'),
+      goTo('main'),
+    ),
+    'calls a check failed that ran on another commit': session(
+      goTo('before'),
+      run('test', 'fail'),
+      goTo('main'),
+    ),
+    // The folder of such a run stands beside it.
+    'takes a run on a copy with other files for the last one': session(
+      copy('copy'),
+      edit('pay'),
+      run('test', 'pass', { in: 'copy' }),
+    ),
+    'calls a check failed that ran on a copy with other files': session(
+      copy('copy'),
+      edit('pay'),
+      run('test', 'fail', { in: 'copy' }),
+    ),
+    'takes a run on a second working tree with other files for the last one': session(
+      edit('pay'),
+      copy('tree'),
+      run('test', 'pass', { in: 'tree' }),
+    ),
+    'calls a check failed that ran on a second working tree with other files': session(
+      edit('pay'),
+      copy('tree'),
+      run('test', 'fail', { in: 'tree' }),
+    ),
     'takes a run on a copy in which a file was changed for the last one': session(
       copy('copy', 'pay'),
       run('test', 'pass', { in: 'copy' }),

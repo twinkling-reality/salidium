@@ -79,7 +79,7 @@ function resolve(
  */
 function applyVerificationReview(state: RunState, event: StoredEvent, log: ChangeLog): void {
   // What an event brings stands last.
-  if (state.verifications.at(-1)?.seq !== event.seq) return;
+  if (!log.hasNewMarks && state.verifications.at(-1)?.seq !== event.seq) return;
   const stillFailing = new Set<string>();
   for (const v of sessionFailures(state)) {
     const id = `verification-failed:${v.method}`;

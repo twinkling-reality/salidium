@@ -4,6 +4,8 @@ import type { Epistemic, Facet, SemanticChange, StoredEvent } from '@salidium/pr
 export class ChangeLog {
   private ordinal = 0;
   readonly changes: SemanticChange[] = [];
+  /** Older runs turned out to stand apart, or not to, so what is said of the checks changes. */
+  hasNewMarks = false;
   private readonly sessionId: string;
   private readonly event: StoredEvent;
 

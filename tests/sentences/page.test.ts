@@ -173,16 +173,20 @@ const tried = (time: string, passed: number, lines = '') =>
   `Temporary change at ${time} in src/pay.ts, reverted afterwards${lines}: ${failedWith(passed)}.`;
 const aside = (time: string, passed: number) =>
   `vitest run ran at ${time} while the changes were stashed (git stash): ${failedWith(passed)}.`;
+const onOther = (time: string, passed: number, on: string) =>
+  `vitest run ran at ${time} while another branch or commit was checked out (${on}): ${failedWith(passed)}.`;
 const [OLD, NEW] = ['“export const amount = 1;”', '“export const amount = 101;”'];
 const CUT = 'says that a run was cut off, and it was not';
 const PAUSED = 'says that recording was paused then, and it was not';
 const firstRun = ({ facts }: SessionPage) => [facts.runs[0]];
 const itsNotes = (page: SessionPage) => [page, page.facts.runs[0]];
 const itsAfter = ({ facts }: SessionPage) => [facts.after[0]];
-const asApart = ({ facts }: SessionPage) => [{ run: facts.runs[0] }];
+/** The run of the examples below, also where the page tells it apart by itself. */
+const theRun = ({ facts }: SessionPage) => facts.runs[0] ?? facts.apart[0]?.run;
+const asApart = (page: SessionPage) => [{ run: theRun(page) }];
 /** The row of the list when no other run of the session is left. */
 const rowApart = (page: SessionPage) => [
-  { ...rowOf(page), run: undefined, apart: { run: page.facts.runs[0] } },
+  { ...rowOf(page), run: undefined, apart: { run: theRun(page) } },
 ];
 const firstFile = ({ files }: SessionPage) => [files.list[0]];
 const failed = run('test', 'fail');
@@ -265,6 +269,22 @@ const EXAMPLES: ReadonlyArray<
   ],
   [session(edit('pay'), stash(), failed, pop), 'tried', aside('08:08', 12), asApart],
   [session(edit('pay'), stash(), failed), 'tried', aside('08:08', 12), asApart],
+  [session(goTo('next'), failed, goTo('main')), 'tried', onOther('08:07', 11, 'next'), asApart],
+  [session(goTo('before'), failed, goTo('main')), 'tried', onOther('08:07', 11, 'HEAD~1'), asApart],
+  [
+    session(goTo('next'), failed, goTo('main')),
+    'tried',
+    onOther('08:07', 11, 'main'),
+    asApart,
+    'names another branch or commit than the one on which it ran',
+  ],
+  [
+    session(goTo('next'), goTo('main'), failed),
+    'tried',
+    onOther('08:10', 12, 'main'),
+    asApart,
+    'it ran on the one that is checked out at the end',
+  ],
   [session(edit('pay'), stash(), failed, pop, edit('pay')), 'fact', aside('08:08', 12), rowApart],
   [
     session(edit('pay'), stash(), failed, pop),

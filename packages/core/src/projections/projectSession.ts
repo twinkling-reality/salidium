@@ -1352,8 +1352,15 @@ function changesGlance(state: RunState): string {
   return parts.join(' · ');
 }
 
+/** On what all checks ran where none of them looked at the files as they are. */
+function whereApart({ verifications }: RunState): string {
+  const isAll = (kind: string) => verifications.every(({ aside }) => aside?.kind === kind);
+  if (isAll('stash')) return 'while the changes were stashed';
+  return isAll('other') ? 'on another branch or commit' : 'on a temporary change';
+}
+
 function verifiedGlance(state: RunState, latest: VerificationRow | undefined): string {
-  if (!latest && state.verifications.length > 0) return 'Checks ran only on a temporary change';
+  if (!latest && state.verifications.length > 0) return `Checks ran only ${whereApart(state)}`;
   if (!latest) return countChanges(state).files > 0 ? 'No checks observed' : 'No checks yet';
   return `${latest.label}${latest.stale ? ' (before latest changes)' : ''}`;
 }

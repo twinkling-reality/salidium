@@ -1,6 +1,13 @@
 import { KEPT_BY_GIT } from '../shell/changes.ts';
 import { type DerivedRun, lostText } from '../verification/deriveVerification.ts';
-import { compareRuns, isFailure, newestRun, repeats, suspects } from '../verification/judgeRuns.ts';
+import {
+  compareRuns,
+  isFailure,
+  newestRun,
+  repeats,
+  standsApart,
+  suspects,
+} from '../verification/judgeRuns.ts';
 import { type CommandPlan, planCommand } from '../verification/planCommand.ts';
 import type { Activity, RunState, Verification } from './runState.ts';
 
@@ -34,18 +41,52 @@ function passedOnTheSame(
   runs: readonly DerivedRun[],
 ): boolean {
   const isBefore = (one: Verification) =>
-    !one.trial && compareRuns(one, run) < 0 && suspects(run).every((each) => repeats(one, each));
+    !standsApart(one) &&
+    compareRuns(one, run) < 0 &&
+    suspects(run).every((each) => repeats(one, each));
   const own = runs.findLast(isBefore);
   if (own) return own.outcome === 'pass' && own.still === true;
   const last = newestRun(
     state.verifications.filter((one) => one.callId !== a.callId && isBefore(one)),
   );
+  return !last?.stale && hasStayed(state, last, run, a, (one) => one === a);
+}
+
+/**
+ * Whether the same check passed last before a call that went to another commit, and until the run
+ * only `goes`, the calls that went there, changed a file.
+ */
+export function passedBefore(
+  state: RunState,
+  run: Verification,
+  callId: string,
+  goes: ReadonlySet<string> = new Set(),
+): boolean {
+  const [from, a] = [state.activities[callId], state.activities[run.callId]];
+  if (!from || !a) return false;
+  const isBefore = (one: Verification) =>
+    !standsApart(one) &&
+    one.callId !== callId &&
+    one.at <= from.startedAt &&
+    suspects(run).every((each) => repeats(one, each));
+  const last = newestRun(state.verifications.filter(isBefore));
+  return hasStayed(state, last, run, a, (one) => goes.has(one.callId));
+}
+
+/** Whether a run passed, and no call from then until `a`, which held `run`, changed a file. */
+function hasStayed(
+  state: RunState,
+  last: Verification | undefined,
+  run: Verification,
+  a: Activity,
+  isKnown: (one: Activity) => boolean,
+): boolean {
   // Between two requests a person can have changed a file, and no record tells it.
-  if (last?.outcome !== 'pass' || last.stale || last.turnId !== run.turnId) return false;
+  if (last?.outcome !== 'pass' || last.turnId !== run.turnId) return false;
   const from = last.startedAt ?? last.at;
   return Object.values(state.activities).every(
     (one) =>
-      one.callId === a.callId ||
+      isKnown(one) ||
       one.startedAt > a.startedAt ||
       (one.endedAt !== undefined && one.endedAt < from) ||
       leavesFiles(state, one, last),
