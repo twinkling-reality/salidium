@@ -228,15 +228,13 @@ function roundOfEnd(lane: SubagentState, way: Way, words: string, ts: string): R
   // The record can tell an end after the whole next round.
   const earlier = isUntold(round) && lane.rounds.slice(-KEPT, at).find(({ end }) => !end);
   if (earlier) return earlier;
-  const added = nextRound(lane, { start: {} }, at + 1);
-  if ((overAt(round) ?? '') <= ts) return added;
-  // The end that is known is later, so it is the one of the round after this.
-  added.end = round.end;
-  added.report = round.report;
-  added.silent = round.silent;
+  if ((overAt(round) ?? '') <= ts) return nextRound(lane, { start: {} }, at + 1);
+  // Move the known end before splicing so pruning at the kept boundary cannot drop its words.
+  const added: Round = { start: {}, end: round.end, report: round.report, silent: round.silent };
   round.silent = undefined;
   round.end = undefined;
   round.report = undefined;
+  nextRound(lane, added, at + 1);
   return round;
 }
 

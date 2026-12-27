@@ -766,3 +766,24 @@ describe('an end that the record tells without the report, which it tells later'
     expect(lane?.rounds.map(({ end }) => end?.at.hook)).toEqual([undefined, undefined, at(30)]);
   });
 });
+
+describe('round boundary and moved ends', () => {
+  it('keeps words on the moved end when a round is inserted at the kept boundary', () => {
+    const rounds = Array.from({ length: 9 }, (_, n) => [
+      hook(n * 100 + 1, 'subagent.started', a, `start:${n}`),
+      hook(n * 100 + (n === 1 ? 25 : 10), 'subagent.ended', {
+        ...a,
+        lastMessage: `Report ${n}.`,
+      }),
+    ]).flat();
+    const earlier = record(120, 'subagent.ended', { ...a, lastMessage: 'Earlier 1.' });
+    const { lane } = read([...begin(), ...rounds, earlier]);
+    expect(lane?.rounds).toHaveLength(10);
+    expect(lane?.rounds[2]?.end).toEqual({
+      at: { hook: at(125) },
+      words: 'Report 1.',
+    });
+    expect(lane?.rounds[1]?.end?.words).toBeUndefined();
+    expect(lane?.rounds.filter((r) => r.end?.words !== undefined)).toHaveLength(8);
+  });
+});
