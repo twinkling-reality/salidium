@@ -253,6 +253,50 @@ describe('open failures, kept from run to run', () => {
     expect(answered).toBeGreaterThan(2_000);
   }, 120_000);
 
+  it('and the runs that may have failed are as a judgment made afresh says, after every step of 500 sessions', () => {
+    const different: string[] = [];
+    let doubted = 0;
+    for (let seed = 1; seed <= 500; seed += 1) {
+      const next = numbers(seed);
+      const some = runsOf(next);
+      const b = new EventBuilder('claude-code:t', '2026-08-15T00:00:00.000Z');
+      const state = newState();
+      for (const file of ['a.ts', 'packages/a/src/b.ts'])
+        for (const event of b.edit(file, `/repo/app/${file}`, 2, 1)) applyEvent(state, event);
+      /** Of many failures nobody knows which step of the command it was. */
+      const made = (back?: number): Verification => {
+        const run = some(back);
+        const isUnclear = run.outcome === 'fail' && next(3) > 0;
+        const caveats = isUnclear ? ['failure-not-attributed'] : [];
+        return { ...run, caveats, ...(isUnclear ? { outcome: 'unknown' } : {}) };
+      };
+      const steps = [
+        () => state.verifications.push(made()),
+        () => state.verifications.push(made(), made(next(9))),
+        // A better record of the last run, or one that says that there was none.
+        () => {
+          const run = state.verifications.at(-1 - next(3));
+          const better = next(3) ? [made(next(4))] : [];
+          state.verifications = state.verifications.filter((one) => one !== run).concat(better);
+        },
+      ];
+      for (let step = 5 + next(15); step > 0; step -= 1) {
+        steps[next(steps.length)]?.();
+        if (next(4) === 0) continue;
+        const [kept, right] = [state, structuredClone(state)].map((one) => {
+          const { doubted: unclear, covered } = judgeSession(one);
+          return [unclear, covered].map((of) => [...of].map(([path, { id }]) => `${path} ${id}`));
+        });
+        doubted += right?.[0]?.length ?? 0;
+        if (JSON.stringify(kept) === JSON.stringify(right)) continue;
+        different.push(`session ${seed}: ${JSON.stringify(right)} | kept ${JSON.stringify(kept)}`);
+        break;
+      }
+    }
+    expect(different).toEqual([]);
+    expect(doubted).toBeGreaterThan(500);
+  });
+
   it('are the same list until one of them changes, because files are held against that list', () => {
     const state = newState();
     const made = runsOf(numbers(3));
@@ -666,4 +710,31 @@ describe('four times the runs take about four times as long', () => {
     },
     120_000,
   );
+
+  it('and a run that may have failed is not asked again for each run after it', () => {
+    /** Every second run is a check of its own, which no pass answers. */
+    const runs = (caveats: string[], outcome: Verification['outcome']) =>
+      runsBy(
+        (n) => (n % 2 ? [`npx vitest run src/f${n}.test.ts`, true] : ['npx tsc', false]),
+        2_000,
+      ).map((run) => (run.outcome === 'fail' ? { ...run, outcome, caveats } : run));
+    const [failed, unclear] = [runs([], 'fail'), runs(['failure-not-attributed'], 'unknown')];
+    const cost = (list: readonly Verification[]) => {
+      const state = newState();
+      const from = process.cpuUsage();
+      for (const run of list) {
+        state.verifications.push(run);
+        judgeSession(state);
+      }
+      const { user, system } = process.cpuUsage(from);
+      return user + system;
+    };
+    const rounds = Array.from({ length: 9 }, () => [cost(failed), cost(unclear)] as const);
+    const [least, leastUnclear] = [0, 1].map((at) =>
+      Math.min(...rounds.map((one) => one[at] ?? 0)),
+    );
+    // Each pass is held against them, and that takes about eleven times as long. Asking for each run
+    // which of them are answered took about fifty times as long.
+    expect((leastUnclear ?? 0) / (least ?? 1)).toBeLessThan(25);
+  }, 60_000);
 });

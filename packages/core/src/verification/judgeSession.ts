@@ -71,8 +71,11 @@ interface Kept {
   inOrder: Verification[];
   passedParts: Verification[];
   failures: Failures<Verification>;
+  /** The oldest first. */
   mayHaveFailed: Verification[];
-  /** Those of them that no pass has answered, the newest first. */
+  /** Those of them that no pass has answered. */
+  unclear: Verification[];
+  /** Every check that one of these may be about, the newest first, until one comes or goes. */
   doubts: readonly Verification[] | undefined;
   /** What the files were not held against yet. */
   added: Verification[];
@@ -124,6 +127,7 @@ export function takeInRuns(state: RunState): Kept {
       passedParts: [],
       failures: new Failures(),
       mayHaveFailed: [],
+      unclear: [],
       doubts: [],
       added: [],
       removed: new Set(),
@@ -158,15 +162,17 @@ function replaceRuns(known: Kept, now: readonly Verification[]): void {
       continue;
     }
     known.judgment = undefined;
-    if (known.mayHaveFailed.length > 0) known.doubts = undefined;
     known.removed.add(run);
     known.failures.remove(run);
     if (known.unanswered.has(run.id)) known.asked.set(run.id, undefined);
-    const { passes, inOrder, passedParts, added } = known;
-    for (const list of [passes, inOrder, passedParts, known.mayHaveFailed, added]) {
+    const { passes, inOrder, passedParts, added, unclear } = known;
+    for (const list of [passes, inOrder, passedParts, known.mayHaveFailed, unclear, added]) {
       const at = list.lastIndexOf(run);
-      if (at >= 0) list.splice(at, 1);
+      if (at < 0) continue;
+      list.splice(at, 1);
+      if (list === unclear) known.doubts = undefined;
     }
+    askDoubts(known, run);
   }
   addRuns(known, now.slice(runs.length));
 }
@@ -178,6 +184,7 @@ function addRuns(known: Kept, added: readonly Verification[]): void {
   for (const run of known.failures.add(added))
     if (known.unanswered.has(run.id)) known.asked.set(run.id, run);
   for (const run of added) known.runs.push(run);
+  for (const run of added) askDoubts(known, run);
   for (const run of ofTheFiles(added)) {
     if (known.asked.has(run.id)) askAbout(known, run.id, run);
     if (isFullCodePass(run)) {
@@ -189,10 +196,27 @@ function addRuns(known: Kept, added: readonly Verification[]): void {
     insert(known.inOrder, run, compareRuns);
     if (run.outcome === 'pass' && run.scope === 'partial')
       insert(known.passedParts, run, compareRuns);
-    if (mayHaveFailed(run)) insert(known.mayHaveFailed, run, compareRuns);
+    if (!mayHaveFailed(run)) continue;
+    insert(known.mayHaveFailed, run, compareRuns);
+    if (known.failures.isAnswered(run)) continue;
+    insert(known.unclear, run, compareRuns);
+    known.doubts = undefined;
   }
-  // Without them nothing is open, and the files need not be held against the same list again.
-  if (known.mayHaveFailed.length > 0) known.doubts = undefined;
+}
+
+/** A pass came or went: whether that answers one of the runs that may have failed. */
+function askDoubts(known: Kept, pass: Verification): void {
+  if (pass.outcome !== 'pass') return;
+  const { mayHaveFailed: runs, unclear, failures } = known;
+  for (const run of runs) {
+    if (!suspects(run).some((one) => closes(pass, one))) continue;
+    const isOpen = !failures.isAnswered(run);
+    const at = unclear.indexOf(run);
+    if (isOpen === at >= 0) continue;
+    if (isOpen) insert(unclear, run, (a, b) => runs.indexOf(a) - runs.indexOf(b));
+    else unclear.splice(at, 1);
+    known.doubts = undefined;
+  }
 }
 
 /** What waits for an answer in a session that is read from the store. */
@@ -258,10 +282,7 @@ export function judgeSession(state: RunState): SessionJudgment {
   const uncovered: FileState[] = [];
   const refuted = new Map<string, Verification>();
   const doubted = new Map<string, Verification>();
-  known.doubts ??= known.mayHaveFailed
-    .filter((run) => !known.failures.isAnswered(run))
-    .reverse()
-    .flatMap(suspects);
+  known.doubts ??= known.unclear.toReversed().flatMap((run) => (run.others ? suspects(run) : run));
   const against = [failures, known.doubts];
   const sameFailures = against.every((list, index) => list === known.against[index]);
   const aside = new Set<string>();
