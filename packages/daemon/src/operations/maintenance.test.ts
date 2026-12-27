@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { MaintenanceState } from '@salidium/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
+import { pauseCollection, readCollectionPause } from '../ingest/collectionState.ts';
 import { HOOK_PAUSE_FILE } from '../ingest/limits.ts';
 import { claimHistory, historyIsClaimed } from '../storage/historyClaim.ts';
 import { SqliteStore } from '../storage/sqliteStore.ts';
@@ -295,5 +296,40 @@ describe('maintenance state and coordination', () => {
       progress: 1,
     });
     expect(existsSync(join(dir, HOOK_PAUSE_FILE))).toBe(false);
+  });
+
+  it('does not clear a manual pause set while storage optimization is running', () => {
+    const dir = home();
+    new SqliteStore(join(dir, 'salidium.db'), { pageSize: 4096 }).close();
+    let paused = false;
+    const result = runStorageOptimizationMaintenance(dir, {
+      onProgress: () => {
+        if (paused) return;
+        paused = true;
+        pauseCollection(dir, 'manual');
+      },
+    });
+    expect(result.alreadyOptimized).toBe(false);
+    expect(readCollectionPause(dir)).toMatchObject({
+      reason: 'manual',
+      manualFrom: expect.any(String),
+    });
+  });
+
+  it('does not clear a manual pause when optimization fails after the pause was set', () => {
+    const dir = home();
+    new SqliteStore(join(dir, 'salidium.db'), { pageSize: 4096 }).close();
+    expect(() =>
+      runStorageOptimizationMaintenance(dir, {
+        onProgress: () => {
+          pauseCollection(dir, 'manual');
+          throw new Error('stopped during optimize');
+        },
+      }),
+    ).toThrow('stopped during optimize');
+    expect(readCollectionPause(dir)).toMatchObject({
+      reason: 'manual',
+      manualFrom: expect.any(String),
+    });
   });
 });

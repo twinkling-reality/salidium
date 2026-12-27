@@ -11,6 +11,7 @@ import {
   readCollectionPause,
   resumeCollection,
 } from '../ingest/collectionState.ts';
+import { HOOK_PAUSE_FILE } from '../ingest/limits.ts';
 import { claimHistory, HistoryInUseError, holdFile } from '../storage/historyClaim.ts';
 import {
   inspectStoreLayout,
@@ -523,7 +524,7 @@ function optimizeClaimedHistory(
       lock.release();
     }
   }
-  const wasPaused = Boolean(readCollectionPause(home));
+  const wasPaused = existsSync(join(home, HOOK_PAUSE_FILE));
   let state = beginState(
     'storage-optimize',
     lock.owner.operationId,
@@ -578,15 +579,18 @@ function optimizeClaimedHistory(
       message: 'Row counts, logical digests, layout, and SQLite integrity matched.',
     });
     publish();
+    const keepPaused = shouldKeepPaused(home, wasPaused);
     state = transitionMaintenance(state, 'resume', {
       now: clock(),
       progress: 0.95,
-      message: wasPaused
-        ? 'Leaving collection paused because it was paused before maintenance.'
+      message: keepPaused
+        ? wasPaused
+          ? 'Leaving collection paused because it was paused before maintenance.'
+          : 'Leaving collection paused because a pause was set during maintenance.'
         : 'Resuming collection after verified replacement.',
     });
     publish();
-    if (!wasPaused) resumeCollection(home, clock());
+    if (!keepPaused) resumeCollection(home, clock());
     state = transitionMaintenance(state, 'completed', {
       now: clock(),
       progress: 1,
@@ -597,7 +601,7 @@ function optimizeClaimedHistory(
     publish();
     return result;
   } catch (error) {
-    if (!wasPaused) resumeCollection(home, clock());
+    if (!shouldKeepPaused(home, wasPaused)) resumeCollection(home, clock());
     if (state.phase !== 'failure' && state.phase !== 'completed') {
       state = transitionMaintenance(state, 'failure', {
         now: clock(),
@@ -614,4 +618,11 @@ function optimizeClaimedHistory(
   } finally {
     lock.release();
   }
+}
+
+function shouldKeepPaused(home: string, wasPaused: boolean): boolean {
+  if (wasPaused) return true;
+  if (!existsSync(join(home, HOOK_PAUSE_FILE))) return false;
+  const current = readCollectionPause(home);
+  return !current || current.manualFrom !== null || current.reason === 'stop';
 }
