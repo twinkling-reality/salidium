@@ -356,4 +356,11 @@ describe('the styles of the pages', () => {
       .filter((selector) => classes(selector).every((name) => ofPages.has(name)));
     expect(reaching).toEqual([]);
   });
+
+  it('gives the copy fallback textarea a 3:1 boundary token', () => {
+    const ui = new URL('../', import.meta.url).pathname;
+    const css = readFileSync(join(ui, 'styles/page.css'), 'utf8');
+    const rule = /\.sp-byhand textarea\s*\{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(rule).toContain('var(--sp-stop)');
+  });
 });
