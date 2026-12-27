@@ -96,6 +96,29 @@ const VALID_DIAG_CATEGORIES = new Set<DiagnosticCategory>([
   'boundary-dataflow',
 ]);
 
+function parseRequiredValueFlag(
+  argv: readonly string[],
+  name: string,
+): { present: false } | { present: true; value: string } | { present: true; error: string } {
+  const prefix = `${name}=`;
+  let found: string | undefined;
+  for (let i = 0; i < argv.length; i++) {
+    const token = argv[i] ?? '';
+    if (token.startsWith(prefix)) {
+      const value = token.slice(prefix.length);
+      if (!value) return { present: true, error: `Missing value for ${name}.` };
+      found = value;
+    } else if (token === name) {
+      const next = argv[i + 1];
+      if (next === undefined || next.startsWith('--')) {
+        return { present: true, error: `Missing value for ${name}.` };
+      }
+      found = next;
+    }
+  }
+  return found === undefined ? { present: false } : { present: true, value: found };
+}
+
 function getFlagValue(argv: readonly string[], name: string): string | undefined {
   const prefix = `${name}=`;
   for (let i = 0; i < argv.length; i++) {
@@ -266,9 +289,18 @@ export async function runReviewCommand(
   }
 
   const failOnInvariant = argv.includes('--fail-on-invariant');
-  const failOnRiskRaw = getFlagValue(argv, '--fail-on-risk')?.toLowerCase();
+  const riskFlag = parseRequiredValueFlag(argv, '--fail-on-risk');
+  if (riskFlag.present && 'error' in riskFlag) {
+    if (format === 'json') writeJson(io, { ok: false, error: riskFlag.error });
+    else io.err(`${riskFlag.error}\n`);
+    return 2;
+  }
+  const failOnRiskRaw = riskFlag.present ? riskFlag.value.toLowerCase() : undefined;
   if (failOnRiskRaw !== undefined && failOnRiskRaw !== 'medium' && failOnRiskRaw !== 'high') {
-    throw new Error('Flag --fail-on-risk must be medium or high.');
+    const msg = 'Flag --fail-on-risk must be medium or high.';
+    if (format === 'json') writeJson(io, { ok: false, error: msg });
+    else io.err(`${msg}\n`);
+    return 2;
   }
   const precise = argv.includes('--precise');
   const baseRef = getFlagValue(argv, '--base');

@@ -550,4 +550,64 @@ describe('Wave 7 CLI, SCIP Build, Verify & Guardrail Security', () => {
     expect(updated.entries[0]?.status).toBe('updated');
     expect(readFileSync(`${settingsPath}.salidium-backup`, 'utf8')).toBe(original);
   });
+
+  it('refuses verify --base/--head with --run-tests, prints invariant violations in text, and rejects missing flag values', async () => {
+    const { root, repoDir, homeDir } = initGitRepo({
+      'src/ui/a.ts': 'export const a = 1;\n',
+      'src/core/b.ts': "import { a } from '../ui/a.ts';\nexport const b = a;\n",
+    });
+    writeFileSync(
+      join(repoDir, 'src/core/b.ts'),
+      "import { a } from '../ui/a.ts';\nexport const b = a + 1;\n",
+    );
+    execFileSync('git', ['-C', repoDir, 'add', '.'], { stdio: 'ignore' });
+    execFileSync('git', ['-C', repoDir, 'commit', '-m', 'second'], { stdio: 'ignore' });
+
+    const rangeIo = makeIo();
+    expect(
+      await runVerifyCommand([repoDir, '--base=HEAD~1', '--head=HEAD', '--run-tests', '--json'], {
+        cwd: repoDir,
+        home: homeDir,
+        io: rangeIo.io,
+      }),
+    ).toBe(2);
+    expect(rangeIo.stdout).toContain('cannot be combined');
+
+    const invPath = join(root, 'inv.json');
+    writeFileSync(
+      invPath,
+      JSON.stringify([
+        {
+          id: 'no-core-to-ui',
+          kind: 'layer-boundary',
+          severity: 'must',
+          fromPrefix: 'src/core',
+          forbiddenTargetPrefixes: ['src/ui'],
+          description: 'Core must not import UI',
+        },
+      ]),
+    );
+    const invIo = makeIo();
+    expect(
+      await runVerifyCommand([repoDir, `--invariants=${invPath}`, '--fail-on-invariant'], {
+        cwd: repoDir,
+        home: homeDir,
+        io: invIo.io,
+      }),
+    ).toBe(1);
+    expect(invIo.stdout).toContain('no-core-to-ui');
+    expect(invIo.stdout).toContain('src/core/b.ts');
+
+    for (const flag of ['--fail-on-risk', '--patch']) {
+      const io = makeIo();
+      expect(
+        await runVerifyCommand([repoDir, flag], {
+          cwd: repoDir,
+          home: homeDir,
+          io: io.io,
+        }),
+        flag,
+      ).toBe(2);
+    }
+  });
 });

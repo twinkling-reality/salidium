@@ -162,6 +162,29 @@ export interface VerifyReport {
   readonly elapsedMs: number;
 }
 
+function parseRequiredValueFlag(
+  argv: readonly string[],
+  name: string,
+): { present: false } | { present: true; value: string } | { present: true; error: string } {
+  const prefix = `${name}=`;
+  let found: string | undefined;
+  for (let i = 0; i < argv.length; i++) {
+    const token = argv[i] ?? '';
+    if (token.startsWith(prefix)) {
+      const value = token.slice(prefix.length);
+      if (!value) return { present: true, error: `Missing value for ${name}.` };
+      found = value;
+    } else if (token === name) {
+      const next = argv[i + 1];
+      if (next === undefined || next.startsWith('--')) {
+        return { present: true, error: `Missing value for ${name}.` };
+      }
+      found = next;
+    }
+  }
+  return found === undefined ? { present: false } : { present: true, value: found };
+}
+
 function getFlagValue(argv: readonly string[], name: string): string | undefined {
   const prefix = `${name}=`;
   for (let i = 0; i < argv.length; i++) {
@@ -736,11 +759,23 @@ export async function runVerifyCommand(
 
   const baseRef = getFlagValue(argv, '--base');
   const headRef = getFlagValue(argv, '--head');
-  const patchArg = getFlagValue(argv, '--patch');
+  const patchFlag = parseRequiredValueFlag(argv, '--patch');
+  if (patchFlag.present && 'error' in patchFlag) {
+    if (json) io.out(`${JSON.stringify({ ok: false, error: patchFlag.error }, null, 2)}\n`);
+    else io.err(`${patchFlag.error}\n`);
+    return 2;
+  }
+  const patchArg = patchFlag.present ? patchFlag.value : undefined;
   const runTests = argv.includes('--run-tests');
   const failOnInvariant = argv.includes('--fail-on-invariant');
   const failOnDataflow = argv.includes('--fail-on-dataflow');
-  const rawFailOnRisk = getFlagValue(argv, '--fail-on-risk')?.toLowerCase();
+  const riskFlag = parseRequiredValueFlag(argv, '--fail-on-risk');
+  if (riskFlag.present && 'error' in riskFlag) {
+    if (json) io.out(`${JSON.stringify({ ok: false, error: riskFlag.error }, null, 2)}\n`);
+    else io.err(`${riskFlag.error}\n`);
+    return 2;
+  }
+  const rawFailOnRisk = riskFlag.present ? riskFlag.value.toLowerCase() : undefined;
   const precise = argv.includes('--precise');
   const customInvariantsPath = getFlagValue(argv, '--invariants');
   const envSession =
@@ -770,6 +805,14 @@ export async function runVerifyCommand(
   if (patchArg && runTests) {
     const msg =
       '--run-tests cannot be combined with --patch (patch evaluation is strictly read-only in memory).';
+    if (json) io.out(`${JSON.stringify({ ok: false, error: msg }, null, 2)}\n`);
+    else io.err(`${msg}\n`);
+    return 2;
+  }
+
+  if ((baseRef !== undefined || headRef !== undefined) && runTests) {
+    const msg =
+      '--run-tests cannot be combined with --base or --head (commit-range verification inspects committed snapshots, not the working tree).';
     if (json) io.out(`${JSON.stringify({ ok: false, error: msg }, null, 2)}\n`);
     else io.err(`${msg}\n`);
     return 2;
@@ -1088,6 +1131,18 @@ export async function runVerifyCommand(
     io.out(
       `  Changed files: ${changedFilesCount} | Invariant violations: ${invariantViolations} | Dataflow findings: ${dataflowFindings.length} | Proved tests: ${affectedTests.provedTests.length} | Heuristic tests: ${affectedTests.heuristicTests.length} | Uncovered entrypoints: ${affectedTests.uncoveredEntrypoints.length}\n`,
     );
+    const violations =
+      review?.invariantReport?.violations ?? patchCheck?.review?.invariantReport?.violations ?? [];
+    if (violations.length > 0) {
+      io.out('  Invariant violations:\n');
+      for (const v of violations.slice(0, 12)) {
+        const loc = v.evidence[0];
+        const locStr = loc
+          ? ` (${loc.startLine === loc.endLine ? `${loc.path}:${loc.startLine}` : `${loc.path}:${loc.startLine}-${loc.endLine}`})`
+          : '';
+        io.out(`    [${v.severity.toUpperCase()}] ${v.ruleId}: ${v.message}${locStr}\n`);
+      }
+    }
     if (testExecution) {
       io.out(
         `  Executed proved tests: ${testExecution.passed} passed, ${testExecution.failed} failed, ${testExecution.skipped} skipped (${testExecution.elapsedMs} ms)\n`,
