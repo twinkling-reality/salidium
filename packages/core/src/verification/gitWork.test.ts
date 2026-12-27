@@ -39,7 +39,7 @@ it('tells of each commit and each push of a command', () => {
       { ...shared, ...quiet, subject: 'y', folder: '/me/depot' },
     ],
     push: [
-      { ...shared, folder: '/me/shop' },
+      { ...shared, folder: '/me/shop', behind: 1 },
       { ...quiet, folder: '/me/depot' },
     ],
   });
@@ -133,14 +133,14 @@ it.each<[command: string, begin: string | undefined]>([
 it('takes the removal of a branch on the other side for no push', () => {
   for (const command of ['push origin --delete fix', 'push -d origin fix', 'push origin :fix'])
     expect(detectGitWork(`git ${command}`)).toEqual({});
-  expect(detectGitWork('git push origin fix:main')).toEqual({ push: [{}] });
+  expect(detectGitWork('git push origin fix:main')).toEqual({ push: [{ to: ['main'] }] });
 });
 
 it('tells of a push apart from the commit before it', () => {
   const both = 'git commit -m "x" && git push';
   expect(detectGitWork(`${both} 2>&1 | tail -3`).push).toEqual([{ unseen: true, end: 'hidden' }]);
   expect(detectGitWork(both)).toEqual({
-    commit: [{ subject: 'x', end: 'shared' }],
+    commit: [{ subject: 'x', end: 'shared', sends: true }],
     push: [{}],
   });
 });

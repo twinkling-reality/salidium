@@ -563,9 +563,11 @@ function factsOf(from: Read, clock: Clock, size: Size, status: State): Facts {
 
 type Branch = { name: string; from: string; left?: true; bySwitch?: true; afterSeq?: number };
 
-/** Whether a target of `git switch`/`git checkout` names a branch rather than a commit or `-`. */
+/** Whether a target of `git switch`/`git checkout` names a branch rather than a commit, variable or `-`. */
 const isBranchName = (name: string) =>
-  name !== '-' && name !== 'HEAD' && !/^(?:[0-9a-f]{7,40}|refs\/(?!heads\/))|[~^@:]/i.test(name);
+  name !== 'HEAD' &&
+  !/^(?:[0-9a-f]{7,40}|refs\/(?!heads\/))/i.test(name) &&
+  /^[A-Za-z0-9_][A-Za-z0-9._/-]*$/.test(name);
 
 /**
  * Branch switches proven by `git switch` or `git checkout` when the agent does not report the

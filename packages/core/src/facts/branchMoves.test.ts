@@ -50,30 +50,41 @@ function branchAfter(command: string, run: Run = {}) {
 
 type Case = [command: string, run?: Run];
 
+describe('the page names the new branch after a switch that worked', () => {
+  it.each<[string, string, Run?]>([
+    ['git switch later', 'later'],
+    ['git switch later', 'later', { printed: GONE }],
+    ['git checkout release/2.x', 'release/2.x', { printed: "Switched to branch 'release/2.x'\n" }],
+    ['git checkout -q later > log.txt', 'later'],
+    [
+      'git checkout src/a.ts && git checkout -q later',
+      'later',
+      { printed: 'Updated 1 path from the index' },
+    ],
+    [
+      'git checkout -q later && git checkout src/a.ts',
+      'later',
+      { printed: 'Updated 1 path from the index' },
+    ],
+    ['cd ../notes && git log; cd ../app && git switch later', 'later'],
+    ['git switch later && cd ../notes && ls', 'later'],
+  ])('that went to %s -> %s', (command, branch, run) => {
+    expect(branchAfter(command, run)).toBe(branch);
+  });
+});
+
 describe('the page names no branch after a command', () => {
   it.each<Case>([
-    ['git switch later'],
-    ['git switch later', { printed: GONE }],
     ['git switch -'],
-    ['git checkout release/2.x', { printed: "Switched to branch 'release/2.x'\n" }],
     ['git checkout -qb fix/login.ts'],
     ['git checkout later --'],
     ['git checkout --detach HEAD src'],
     ['git checkout "$BRANCH"'],
-    ['git checkout -q later > log.txt'],
     ['git branch -m fix'],
     ['git branch -M main fix'],
     ['git stash branch later'],
     ['gh pr checkout 12'],
     ['git switch later 2>/dev/null; npm test', { code: 1 }],
-    [
-      'git checkout src/a.ts && git checkout -q later',
-      { printed: 'Updated 1 path from the index' },
-    ],
-    [
-      'git checkout -q later && git checkout src/a.ts',
-      { printed: 'Updated 1 path from the index' },
-    ],
     ['git checkout src/a.ts && git branch -m fix', { printed: 'Updated 1 path from the index' }],
     ['git checkout src/shop && git branch -m fix', { printed: 'Updated 2 paths from the index' }],
     ['bash -c "git switch -q later"'],
@@ -84,9 +95,7 @@ describe('the page names no branch after a command', () => {
     ['./release.sh', { printed: `Release 2\n${NEW}` }],
     // Here Git fails with what a hook of the project said.
     ['git switch later', { printed: `${GONE}No node_modules\n`, code: 1 }],
-    // It came back to this repository, or nobody knows that the other folder is not part of it.
-    ['cd ../notes && git log; cd ../app && git switch later'],
-    ['git switch later && cd ../notes && ls'],
+    // Nobody knows that the other folder is not part of this repository.
     ['git -C ../notes switch later', { noRoot: true }],
     ['git -C "$THERE" switch later'],
     ['cd "$THERE" && git switch later; cd /repo/app && npm test'],
@@ -172,13 +181,13 @@ describe('commits and pushes of a session that left its branch', () => {
       [undefined],
     ]);
     expect(told(...before, leave)).toEqual([
-      'Commit 1a2b3c4 on branch main, 11:00. Pushed branch main at 11:01.',
+      'Most recently on branch later. Commit 1a2b3c4 on branch main, 11:00. Pushed branch main at 11:01.',
       ['main'],
     ]);
     // The last push is told, whichever branch it sent.
     expect(told(...before, leave, commit('later', '4f1c2aa'), push('later'))).toEqual([
-      '2 commits, the last 4f1c2aa on branch later, 11:03. Pushed branch later at 11:04.',
-      ['main', 'later'],
+      'Most recently on branch later. 2 commits, the last 4f1c2aa, 11:03. Pushed at 11:04.',
+      ['main', undefined],
     ]);
   });
 });

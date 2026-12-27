@@ -176,7 +176,9 @@ function stepsIn(state: RunState, a: Activity, e: StoredEvent, output: string): 
     // That it passed does not say that there was something to put aside.
     if (move.does === 'puts') return put.length === puts.length ? put[at] : undefined;
     if (areDropped && taken.some((one) => one.move === move)) return true;
-    if (move.does === 'goes' && went.length === goes.length && !STAYED.test(output)) return true;
+    const isError = e.kind === 'tool.failed' || (e.kind === 'tool.completed' && e.isError);
+    if (move.does === 'goes' && went.length === goes.length && !STAYED.test(output))
+      return isAlone && isError ? undefined : true;
     const isRefused = move.does === 'brings' ? NOT_BACK.test(output) : STAYED.test(output);
     if (isAlone && (isRefused || (e.kind === 'tool.failed' && REFUSED.test(output)))) return false;
     return judged.hasPassed(move.place) || undefined;
