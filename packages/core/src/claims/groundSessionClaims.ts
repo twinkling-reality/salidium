@@ -380,8 +380,8 @@ function groundVerificationClaim(
       reason: NAMES_NO_CHECK,
       refs: [],
     };
-  // That the tests fail can be said of a trial, that they pass only of the files as they are.
-  const runs = said.fails ? state.verifications : ofTheFiles(state.verifications);
+  // Set-aside runs do not reflect the files as they are, so they cannot supersede a failure claim.
+  const runs = ofTheFiles(state.verifications);
   const matching = runs.filter((v) => bearsOut(said, v.method)).sort(compareRuns);
 
   // A run that began after the claim overtook it. One that only ended after it is the run it means.

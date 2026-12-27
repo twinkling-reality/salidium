@@ -166,6 +166,7 @@ export {
   compareRuns,
   coversFile,
   newestRun,
+  ofTheFiles,
   openFailures,
 } from './verification/judgeRuns.ts';
 export { judgeSession, type SessionJudgment } from './verification/judgeSession.ts';

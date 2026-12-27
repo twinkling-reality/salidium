@@ -1,5 +1,6 @@
 import type { FileChange, StoredEvent } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
+import { readOutputs } from '../facts/outputs.ts';
 import { pageOf } from '../facts/pageOf.ts';
 import { projectSession } from '../projections/projectSession.ts';
 import { summarizeSession } from '../projections/summarizeSession.ts';
@@ -629,6 +630,70 @@ describe('a run on another branch or commit', () => {
       run(`git switch HEAD~1 && ${TEST}`, HEAD + FAIL, 1),
     );
     expect(s11.verifications[0]?.aside).toBeUndefined();
+  });
+
+  it('keeps downstream readers honest with set-aside runs (H11, H13, H14, S8)', () => {
+    // H11: stashed pass cannot supersede "The tests fail."
+    const h11 = createInitialState({
+      sessionId: 'claude-code:h11',
+      provider: 'claude-code',
+      providerSessionId: 'h11',
+      cwd: ROOT,
+    });
+    const b11 = new EventBuilder('claude-code:h11', '2026-08-16T09:00:00.000Z');
+    for (const event of [
+      b11.turnStarted('Check tests'),
+      ...edit()(b11),
+      ...fails(b11),
+      b11.turnEnded('The tests fail.'),
+      b11.turnStarted('Verify stash'),
+      ...stash(b11),
+      ...passes(b11),
+      ...pop(b11),
+    ])
+      applyEvent(h11, event);
+    const claim = projectSession(h11, NOW).grounding.claims.find((c) =>
+      c.text.includes('The tests fail'),
+    );
+    expect(claim?.grounding).not.toBe('superseded');
+
+    // H13: newer stashed failure cannot shadow an open failure's cut output
+    const longOut = (tag: string) =>
+      `${FAIL}${Array.from({ length: 130 }, (_, i) => `${tag} line ${i}`).join('\n')}\n`;
+    const h13State = createInitialState({
+      sessionId: 'claude-code:h13',
+      provider: 'claude-code',
+      providerSessionId: 'h13',
+      cwd: ROOT,
+    });
+    const b13 = new EventBuilder('claude-code:h13', '2026-08-16T09:00:00.000Z');
+    const events13 = [
+      b13.turnStarted('Round up'),
+      ...edit()(b13),
+      ...run(TEST, longOut('open'), 1)(b13),
+      ...stash(b13),
+      ...run(TEST, longOut('stashed'), 1)(b13),
+      ...pop(b13),
+    ];
+    for (const event of events13) applyEvent(h13State, event);
+    const openRun = h13State.verifications[0];
+    expect(openRun?.aside).toBeUndefined();
+    expect(h13State.verifications[1]?.aside?.kind).toBe('stash');
+    const told13: { ends: undefined; outputs?: Map<string, { text: string }> } = {
+      ends: undefined,
+    };
+    readOutputs(h13State, told13, (seq) => events13.filter((e) => e.seq === seq));
+    expect(openRun && told13.outputs?.has(openRun.id)).toBe(true);
+
+    // H14 + S8: mixed stash + other does not claim "on a temporary change", and stashed test + tsc says "no test run was seen"
+    const mixed = session(onMain, edit(), stash, fails, pop, goTo('old'), passes, goTo('main'));
+    expect(projectSession(mixed, NOW).verified.glance).toBe(
+      'Checks ran only while the changes were stashed or on another branch or commit',
+    );
+    const stashedTestThenTsc = session(edit(), stash, passes, pop, run('npx tsc --noEmit', '', 0));
+    expect(projectSession(stashedTestThenTsc, NOW).verdict.because).toBe(
+      'Types checked after the last edit, no test run was seen.',
+    );
   });
 
   it('handles Codex detach, tag checkout, remote checkout, switch && fail, stash branch, valid branch chars, and subagent switch', () => {

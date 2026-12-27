@@ -304,4 +304,44 @@ describe('the evidence handed to the model', () => {
       }),
     ).resolves.toEqual({ status: 'unavailable' });
   });
+
+  it('excludes set-aside verification runs from buildEvidence (H15)', () => {
+    const state = stateWithWork();
+    state.verifications.push(
+      {
+        id: 'v1',
+        callId: 'c1',
+        turnId: 't1',
+        at: '2026-01-01T00:00:12.000Z',
+        seq: 2,
+        method: 'test',
+        runner: 'vitest',
+        command: 'npx vitest run',
+        outcome: 'fail',
+        outcomeEpistemic: 'observed',
+        scope: 'full',
+        exit: { code: 1, observation: 'explicit' },
+        stale: false,
+        caveats: [],
+      },
+      {
+        id: 'v2',
+        callId: 'c2',
+        turnId: 't1',
+        at: '2026-01-01T00:00:14.000Z',
+        seq: 3,
+        method: 'test',
+        runner: 'vitest',
+        command: 'npx vitest run',
+        outcome: 'pass',
+        outcomeEpistemic: 'observed',
+        scope: 'full',
+        exit: { code: 0, observation: 'explicit' },
+        stale: false,
+        caveats: [],
+        aside: { kind: 'stash' },
+      },
+    );
+    expect(JSON.parse(buildEvidence(state)).checks).toEqual(['test fail']);
+  });
 });

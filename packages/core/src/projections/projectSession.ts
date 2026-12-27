@@ -945,7 +945,7 @@ function verdict(
           ? later
           : changed > 0 && pass.method !== 'test'
             ? `${pass.method === 'typecheck' ? 'Types checked' : 'Built'} after the last edit, ${
-                state.verifications.some((run) => run.method === 'test')
+                ofTheFiles(state.verifications).some((run) => run.method === 'test')
                   ? 'no full test run covers it'
                   : 'no test run was seen'
               }.`
@@ -1354,9 +1354,16 @@ function changesGlance(state: RunState): string {
 
 /** On what all checks ran where none of them looked at the files as they are. */
 function whereApart({ verifications }: RunState): string {
+  const has = (kind: string) => verifications.some(({ aside }) => aside?.kind === kind);
   const isAll = (kind: string) => verifications.every(({ aside }) => aside?.kind === kind);
   if (isAll('stash')) return 'while the changes were stashed';
-  return isAll('other') ? 'on another branch or commit' : 'on a temporary change';
+  if (isAll('other')) return 'on another branch or commit';
+  if (verifications.every(({ trial }) => trial !== undefined)) return 'on a temporary change';
+  const kinds: string[] = [];
+  if (has('stash')) kinds.push('while the changes were stashed');
+  if (has('other')) kinds.push('on another branch or commit');
+  if (verifications.some(({ trial }) => trial !== undefined)) kinds.push('on a temporary change');
+  return kinds.length > 0 ? kinds.join(' or ') : 'on a temporary change';
 }
 
 function verifiedGlance(state: RunState, latest: VerificationRow | undefined): string {

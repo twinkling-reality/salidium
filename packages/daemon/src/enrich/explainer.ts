@@ -1,4 +1,4 @@
-import { ownEntry, type RunState, type Turn } from '@salidium/core';
+import { ofTheFiles, ownEntry, type RunState, type Turn } from '@salidium/core';
 import { type CanonicalEvent, ExplanationEventSchema } from '@salidium/protocol';
 import {
   configuredExplainerMode,
@@ -228,7 +228,9 @@ export function buildEvidence(state: RunState): string {
   // By turn and not by the time of the last change, which the next request can move.
   const paths = new Set(turns.toReversed().flatMap((t) => t.filesTouched.toReversed()));
   const files = [...paths].slice(0, 15).flatMap((path) => ownEntry(state.files, path) ?? []);
-  const checks = state.verifications.filter((v) => counts(v.turnId)).slice(-6);
+  const checks = ofTheFiles(state.verifications)
+    .filter((v) => counts(v.turnId))
+    .slice(-6);
   return JSON.stringify({
     ask: turns.at(-1)?.prompt?.slice(0, 600) ?? '',
     /*

@@ -1,5 +1,6 @@
 import type { Run, StoredEvent } from '@salidium/protocol';
 import type { RunState, Verification } from '../state/runState.ts';
+import { standsApart } from '../verification/judgeRuns.ts';
 import {
   addSummaries,
   parseRunnerSummaries,
@@ -121,6 +122,7 @@ export function readOutputs(
   const outputs = new Map<string, Printed>();
   const newer = new Set<string>();
   for (const is of state.verifications.toReversed()) {
+    if (standsApart(is)) continue;
     const check = `${is.check ?? is.command}\n${is.folder}`;
     const hasFailed = is.outcome === 'fail' || is.caveats.includes('failure-not-attributed');
     if ((is.outcome === 'unknown' && !hasFailed) || newer.has(check)) continue;
