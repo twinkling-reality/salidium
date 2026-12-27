@@ -335,4 +335,27 @@ describe('a run on another branch or commit', () => {
     expect(state.verifications.some(({ aside }) => aside)).toBe(false);
     expect(openIn(state)).toBe(1);
   });
+
+  it('keeps stash steps intact across git commit -am while still recognizing git am', () => {
+    const state = createInitialState({
+      sessionId: 'claude-code:s',
+      provider: 'claude-code',
+      providerSessionId: 's',
+      cwd: ROOT,
+    });
+    const b = new EventBuilder('claude-code:s');
+    const feed = (...steps: Step[]) => {
+      for (const event of steps.flatMap((step) => step(b))) applyEvent(state, event);
+    };
+    applyEvent(state, b.turnStarted('Round up'));
+    feed(edit(), stash, fails, pop);
+    const kept = state.gitSteps;
+    expect(runsIn(state)).toBe('(fail)');
+    feed(run('git commit -am "Say"'), run('git push'));
+    expect(state.gitSteps).toBe(kept);
+    expect(runsIn(state)).toBe('(fail)');
+    feed(run('git am patch.mbox'));
+    expect(state.verifications.some(({ aside }) => aside)).toBe(false);
+    expect(openIn(state)).toBe(1);
+  });
 });

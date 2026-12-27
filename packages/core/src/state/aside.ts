@@ -69,7 +69,7 @@ interface Stop {
 }
 
 const MOVES =
-  /\bgit\b[^\n]*\b(?:stash|checkout|switch|restore|reset|clean|apply|pull|merge|rebase|cherry-pick|revert|am|bisect|read-tree|checkout-index|update-ref|filter-branch)\b/;
+  /\bgit\b[^\n]*\s(?:stash|checkout|switch|restore|reset|clean|apply|pull|merge|rebase|cherry-pick|revert|am|bisect|read-tree|checkout-index|update-ref|filter-branch)\b/;
 /** Without one of these nothing went away that could come back. */
 const BEGINS = /\b(?:stash|checkout|switch)\b/;
 const STASHES = /\bgit\b[^\n;|&]*\bstash\b(?!\s+(?:list|show|create)\b)/g;
@@ -98,20 +98,28 @@ export function followGit(
   e: StoredEvent,
   output: string,
   log: ChangeLog,
+  hasRun?: boolean,
 ): void {
   if (a.input.kind !== 'command') return;
   const known = state.gitSteps ?? [];
+  const prevLen = known.length;
   const command = a.whole ?? a.input.command;
   // Of a long command only its first record holds all the words.
   const isRead = !lostText(a) && MOVES.test(command) && (known.length > 0 || BEGINS.test(command));
   let steps = known;
   if (isRead) {
-    const told = known.filter(({ callId }) => callId === a.callId);
+    let calls = seenCalls.get(state);
+    if (!calls) {
+      calls = new Set(known.map(({ callId }) => callId));
+      seenCalls.set(state, calls);
+    }
+    const told = calls.has(a.callId) ? known.filter(({ callId }) => callId === a.callId) : [];
     const own = stepsIn(state, a, e, output).map((step) => {
       // The state can know only the new branch when the better record comes.
       const was = told.find(({ place }) => place === step.place)?.was;
       return was ? { ...step, was } : step;
     });
+    if (own.length > 0) calls.add(a.callId);
     if (told.length === 0) steps = inOrder(state, known, own);
     else if (JSON.stringify(told) !== JSON.stringify(own))
       steps = inOrder(
@@ -121,6 +129,8 @@ export function followGit(
       );
   }
   if (steps.length === 0) return;
+  const isSame = steps === known && steps.length === prevLen;
+  if (isSame && !(hasRun ?? state.verifications.some(({ callId }) => callId === a.callId))) return;
   state.gitSteps = steps;
   if (markRuns(state, a, e.seq)) log.hasNewMarks = true;
 }
@@ -238,6 +248,7 @@ const beganAt = (call: Activity) => call.beganAt ?? call.startedAt;
 
 /** A list of its own each time that a step from before the last one comes or goes. */
 function inOrder(state: RunState, known: GitStepSeen[], own: GitStepSeen[]): GitStepSeen[] {
+  if (own.length === 0) return known;
   const callOf = ({ callId }: GitStepSeen) => ownEntry(state.activities, callId);
   const isLater = (one: GitStepSeen, other: GitStepSeen) => {
     const [a, b] = [callOf(one), callOf(other)];
@@ -272,6 +283,7 @@ interface Followed {
   watched: Span[];
 }
 const followed = new WeakMap<RunState, Followed>();
+const seenCalls = new WeakMap<RunState, Set<string>>();
 
 /** The working tree in which a folder lies, and the first one of its project. */
 export function treeOf(state: RunState, folder: string | null | undefined) {
@@ -287,7 +299,7 @@ export function treeOf(state: RunState, folder: string | null | undefined) {
 const MADE = /^(.*)\/(?:\.claude\/worktrees|\.worktrees)\/[^/]+(?=\/|$)/;
 
 /** Follows the steps that are new, and gives the spans that are new or not what they were. */
-function follow(state: RunState): { now: Followed; changed: Span[] } {
+function follow(state: RunState): { now: Followed; changed: Span[]; stashFlips: Set<Span> } {
   const { gitSteps: steps = [] } = state;
   const before = followed.get(state);
   const isOn = before?.steps === steps;
@@ -299,6 +311,7 @@ function follow(state: RunState): { now: Followed; changed: Span[] } {
       };
   followed.set(state, now);
   const changed: Span[] = [];
+  const stashFlips = new Set<Span>();
   const undo = (tree?: string) => {
     for (let at = now.undone.get(tree ?? '') ?? 0; at < now.spans.length; at += 1) {
       const span = now.spans[at] as Span;
@@ -319,18 +332,23 @@ function follow(state: RunState): { now: Followed; changed: Span[] } {
     // Many of them would be looked at each time. So the failures of the old ones just stay open.
     if (at < old && isAway(span, now)) span.isUndone = true;
     const seen = `${isAway(span, now)} ${isThere(span, now)}`;
-    if (seen !== span.seen) changed.push(span);
+    if (seen !== span.seen) {
+      changed.push(span);
+      // Only a failing run depends on whether a stash span is away right now.
+      if (isOn && span.kind === 'stash' && !span.isUndone && span.seen !== undefined)
+        stashFlips.add(span);
+    }
     span.seen = seen;
     return !span.isUndone || (at >= old && span.kind === 'other');
   });
-  if (isOn || !before) return { now, changed };
+  if (isOn || !before) return { now, changed, stashFlips };
   // Most of them are what they were before a late record came.
   const names = (one: Followed) => new Map(one.spans.map((span) => [nameOf(span, one), span]));
   const [then, there] = [names(before), names(now)];
   for (const [name, span] of there) if (then.get(name)?.hasFailed) watch(now, span);
   const only = (some: Map<string, Span>, others: Map<string, Span>) =>
     [...some].flatMap(([name, span]) => (others.has(name) ? [] : [span]));
-  return { now, changed: [...only(then, there), ...only(there, then)] };
+  return { now, changed: [...only(then, there), ...only(there, then)], stashFlips };
 }
 
 /** Whether files of its tree are away now that were not when it ended. */
@@ -348,6 +366,7 @@ const nameOf = (span: Span, now: Followed) => {
 function watch(now: Followed, span: Span): void {
   if (span.hasFailed) return;
   span.hasFailed = true;
+  span.seen = `${isAway(span, now)} ${isThere(span, now)}`;
   if (span.kind === 'stash') now.watched.push(span);
 }
 
@@ -493,29 +512,63 @@ function isProven(state: RunState, run: Verification, span: Span, now: Followed)
  * whether there was one.
  */
 function markRuns(state: RunState, a: Activity, seq: number): boolean {
-  const { now, changed } = follow(state);
+  const { now, changed, stashFlips } = follow(state);
   const { spans } = now;
   const marks = new Map<Verification, Verification>();
-  const timeOf = ({ from, to }: Span) =>
-    [from, to].map((step) => ownEntry(state.activities, step.callId));
-  const times = changed.map(timeOf);
-  const since = times.reduce(
-    (min, [from]) => ((from?.endedAt ?? '') < min ? (from?.endedAt ?? '') : min),
-    '~',
-  );
-  const until = times.reduce((max, [, to]) => (to && beganAt(to) > max ? beganAt(to) : max), '');
+  const spanBounds = (list: Span[]) =>
+    list.map((span) => ({
+      span,
+      from: ownEntry(state.activities, span.from.callId),
+      to: ownEntry(state.activities, span.to.callId),
+    }));
+  const bounds = spanBounds(changed);
+  const passBounds =
+    stashFlips.size > 0 ? bounds.filter(({ span }) => !stashFlips.has(span)) : bounds;
+  const rangeOf = (list: typeof bounds) => {
+    let since = '~';
+    let until = '';
+    for (const { from, to } of list) {
+      const fromAt = from?.endedAt ?? '';
+      if (fromAt < since) since = fromAt;
+      if (to && beganAt(to) > until) until = beganAt(to);
+    }
+    return { since, until };
+  };
+  const failRange = rangeOf(bounds);
+  const passRange = stashFlips.size > 0 ? rangeOf(passBounds) : failRange;
+  const after = (first: Activity | undefined, firstPlace: number, b: Activity, bPlace: number) => {
+    if (!first) return false;
+    if (first === b) return firstPlace < bPlace;
+    if (!first.endedAt) return false;
+    const at = beganAt(b);
+    return first.endedAt === at ? first.seqCalled < b.seqCalled : first.endedAt < at;
+  };
   for (const run of state.verifications) {
-    // Most runs are far from what is new.
-    const isNear = run.at >= since && (run.startedAt ?? run.at) <= until;
-    const isChanged = isNear && changed.some((span) => isIn(state, run, span));
-    if (run.callId !== a.callId && !isChanged) continue;
+    const isPass = run.outcome === 'pass';
+    // One without a result says nothing about any files.
+    if (!isPass && !isFailure(run)) continue;
+    if (run.callId !== a.callId) {
+      const list = isPass ? passBounds : bounds;
+      const { since, until } = isPass ? passRange : failRange;
+      // Most runs are far from what is new.
+      if (list.length === 0 || run.at < since || (run.startedAt ?? run.at) > until) continue;
+      const runCall = ownEntry(state.activities, run.callId);
+      const runRoot = run.folder === null ? undefined : treeOf(state, run.folder)?.root;
+      if (!runCall || !runRoot) continue;
+      const runPlace = run.place ?? 0;
+      const isHit = list.some(
+        ({ span, from, to }) =>
+          (runRoot === span.tree || isWithinFolder(span.tree, runRoot)) &&
+          after(from, span.from.place ?? 0, runCall, runPlace) &&
+          to !== undefined &&
+          after(runCall, runPlace, to, span.to.place ?? 0),
+      );
+      if (!isHit) continue;
+    }
     // Behind its last span a run is behind all of them.
     let at = spans.length - 1;
     while (at >= 0 && isBehind(state, run, (spans[at] as Span).by)) at -= 1;
     const around = spans.slice(at + 1).filter((one) => isIn(state, run, one));
-    const isPass = run.outcome === 'pass';
-    // One without a result says nothing about any files.
-    if (!isPass && !isFailure(run)) continue;
     if (!isPass) for (const one of around) watch(now, one);
     const span = around.find((one) =>
       isPass ? !isThere(one, now) : isProven(state, run, one, now),

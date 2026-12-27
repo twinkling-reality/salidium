@@ -44,7 +44,7 @@ export function onCommandCompleted(
     recordVerification(state, a, verification, e, log, turn);
   forgetTrials(state, a, verifications);
   applyCommandWrites(state, a, e, log, turn);
-  followGit(state, a, e, result.outputExcerpt, log);
+  followGit(state, a, e, result.outputExcerpt, log, verifications.length > 0);
   if (verifications.length > 0) return;
 
   if (e.isError) {
@@ -438,7 +438,7 @@ export function recordToolFailure(
       recordVerification(state, a, verification, e, log, turn);
     forgetTrials(state, a, verifications);
     applyCommandWrites(state, a, e, log, turn);
-    followGit(state, a, e, e.errorExcerpt, log);
+    followGit(state, a, e, e.errorExcerpt, log, verifications.length > 0);
     if (verifications.length > 0) return;
     if (e.interrupted) {
       log.add('what', `Interrupted: ${clip(a.input.command, 100)}`, 'observed');

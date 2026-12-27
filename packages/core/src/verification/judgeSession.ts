@@ -262,10 +262,10 @@ export function takeAnswered({ asked, failures, unanswered }: Kept, pass: Verifi
 /** Which failures wait for an answer, after runs turned out to stand apart, or not to. */
 export function judgeIssuesAgain(state: RunState, seq: number): void {
   const known = takeInRuns(state);
-  const failed = new Map(
-    known.runs.filter(isFailure).map((run) => [`verification:${run.id}`, run]),
-  );
+  const failed = new Map<string, Verification>();
+  for (const run of known.runs) if (isFailure(run)) failed.set(`verification:${run.id}`, run);
   for (const issue of state.issues) {
+    if (!issue.id.startsWith('verification:')) continue;
     const run = failed.get(issue.id);
     if (!run) continue;
     const isOpen = !standsApart(run) && !known.failures.isAnswered(run);
