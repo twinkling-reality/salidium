@@ -255,7 +255,11 @@ export function resolveOperationalConfig(
     git.source = 'environment';
     git.environment = 'SALIDIUM_NO_GIT';
   }
-  if (env.SALIDIUM_EXPLAINER !== undefined) {
+  if (env.SALIDIUM_EXPLAIN === '0') {
+    cadence.value = 'off';
+    cadence.source = 'environment';
+    cadence.environment = 'SALIDIUM_EXPLAIN';
+  } else if (env.SALIDIUM_EXPLAINER !== undefined) {
     const mode = env.SALIDIUM_EXPLAINER.trim().toLowerCase();
     if (!['auto', 'claude', 'codex', 'ollama', 'off'].includes(mode))
       throw new Error('SALIDIUM_EXPLAINER must be auto, claude, codex, ollama, or off');

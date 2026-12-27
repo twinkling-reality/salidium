@@ -9,6 +9,8 @@ import { SETUP_HELP } from './commands/setup.ts';
 
 const OWN_HELP: Record<string, string> = {
   'check-session': CHECK_SESSION_HELP,
+  check: CHECK_SESSION_HELP,
+  'verify-turn': CHECK_SESSION_HELP,
   companion: COMPANION_HELP,
   setup: SETUP_HELP,
 };

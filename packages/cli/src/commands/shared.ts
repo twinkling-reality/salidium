@@ -1124,14 +1124,15 @@ export function essentialValidations(): IntegrationValidation[] {
   if (explainer.mode === 'invalid') {
     validations.push({
       level: 'attention',
-      message: 'SALIDIUM_EXPLAINER must be auto, claude, codex, or off',
+      message: 'SALIDIUM_EXPLAINER must be auto, claude, codex, ollama, or off',
     });
   } else if (explainer.mode === 'off') {
     validations.push({ level: 'info', message: 'Visual explanations are off' });
   } else if (explainer.available.length === 0) {
     validations.push({
       level: 'info',
-      message: 'Visual explanations are unavailable until a claude or codex command is on PATH',
+      message:
+        'Visual explanations are unavailable until a claude, codex, or ollama command is on PATH',
     });
   } else {
     validations.push({ level: 'ok', message: `Visual explainer is available` });

@@ -81,3 +81,60 @@ it('asks again when nobody listens yet, and not when the process is gone', async
   expect(await presenceSoon({ ...daemon, port: 1, pid: 2 ** 30 })).toBe('absent');
   expect(fetched).toHaveBeenCalledTimes(1);
 }, 30_000);
+
+it('mentions ollama in SALIDIUM_EXPLAINER validation and queries daemon explainer state in doctor', async () => {
+  vi.stubEnv('SALIDIUM_EXPLAINER', 'bogus');
+  vi.resetModules();
+  const { essentialValidations } = await import('./shared.ts');
+  const invalid = essentialValidations().find((v) => v.message.includes('SALIDIUM_EXPLAINER'));
+  expect(invalid?.message).toContain('ollama');
+
+  vi.stubEnv('SALIDIUM_EXPLAINER', 'auto');
+  const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const home = mkdtempSync(join(tmpdir(), 'salidium-doctor-exp-'));
+  onTestFinished(() => rmSync(home, { recursive: true, force: true }));
+  vi.stubEnv('SALIDIUM_HOME', home);
+  writeFileSync(join(home, 'settings.json'), JSON.stringify({ explainerCadence: 'off' }));
+  const server = createServer((req, res) => {
+    if (req.url === '/api/info') res.end(JSON.stringify({ pid: process.pid }));
+    else if (req.url === '/api/settings/explainer') {
+      res.end(
+        JSON.stringify({
+          cadence: 'turn',
+          backend: 'auto',
+          model: null,
+          envOff: false,
+          backendLocked: false,
+          modelLocked: false,
+          activeBackend: null,
+          activeModel: null,
+          availableBackends: [],
+          routes: {
+            claudeCode: { backend: null, model: null },
+            codex: { backend: null, model: null },
+          },
+        }),
+      );
+    } else res.writeHead(404).end('{}');
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  onTestFinished(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const { port } = server.address() as AddressInfo;
+  writeFileSync(
+    join(home, 'daemon.json'),
+    JSON.stringify({ port, pid: process.pid, token: 't', version: '0.9.0', startedAt: '' }),
+  );
+  vi.resetModules();
+  const { doctorCommand } = await import('./doctor.ts');
+  let out = '';
+  vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+    out += String(chunk);
+    return true;
+  });
+  await doctorCommand({ json: false, quiet: false, bundle: false, dryRun: false });
+  expect(out).toContain('explanations Each reply');
+}, 30_000);

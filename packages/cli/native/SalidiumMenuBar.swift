@@ -1031,7 +1031,9 @@ private final class AppDelegate: NSObject,
                 self.rebuildMenu()
                 self.showError(attempt, detail: reason)
             }
-            self.refresh()
+            if refreshAfter {
+                self.refresh()
+            }
         }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: configuration.node)
@@ -1043,21 +1045,31 @@ private final class AppDelegate: NSObject,
         process.standardOutput = FileHandle.nullDevice
         let errorPipe = Pipe()
         process.standardError = errorPipe
-        if refreshAfter {
-            process.terminationHandler = { finished in
-                let data = errorPipe.fileHandleForReading.readDataToEndOfFile()
-                let detail = String(data: data, encoding: .utf8)?
-                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                let status = finished.terminationStatus
-                let reason = detail.isEmpty
-                    ? "The command exited with status \(status). \(byHand)"
-                    : detail
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                    end(status == 0 ? nil : reason)
-                }
+        let errorLock = NSLock()
+        var errorData = Data()
+        errorPipe.fileHandleForReading.readabilityHandler = { handle in
+            let chunk = handle.availableData
+            guard !chunk.isEmpty else { return }
+            errorLock.lock()
+            errorData.append(chunk)
+            errorLock.unlock()
+        }
+        process.terminationHandler = { finished in
+            errorPipe.fileHandleForReading.readabilityHandler = nil
+            let tail = errorPipe.fileHandleForReading.readDataToEndOfFile()
+            errorLock.lock()
+            if !tail.isEmpty { errorData.append(tail) }
+            let collected = errorData
+            errorLock.unlock()
+            let detail = String(data: collected, encoding: .utf8)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let status = finished.terminationStatus
+            let reason = detail.isEmpty
+                ? "The command exited with status \(status). \(byHand)"
+                : detail
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                end(status == 0 ? nil : reason)
             }
-        } else {
-            process.standardError = FileHandle.nullDevice
         }
         do {
             try process.run()
@@ -1376,24 +1388,79 @@ private final class AppDelegate: NSObject,
     }
 
     /// The command's JSON, also when it refused: a refusal says why in its `message`.
-    private func runCliCaptureJson(_ arguments: [String]) -> [String: Any]? {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: configuration.node)
-        process.arguments = [configuration.cli] + arguments
-        var environment = ProcessInfo.processInfo.environment
-        environment["HOME"] = FileManager.default.homeDirectoryForCurrentUser.path
-        environment["SALIDIUM_HOME"] = configuration.home
-        process.environment = environment
-        let outPipe = Pipe()
-        process.standardOutput = outPipe
-        process.standardError = FileHandle.nullDevice
-        do {
-            try process.run()
-            let data = outPipe.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-        } catch {
-            return nil
+    private func runCliCaptureJson(
+        _ arguments: [String],
+        timeout: TimeInterval = 30,
+        completion: @escaping ([String: Any]?) -> Void
+    ) {
+        let nodePath = configuration.node
+        let cliPath = configuration.cli
+        let homePath = configuration.home
+        DispatchQueue.global(qos: .userInitiated).async {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: nodePath)
+            process.arguments = [cliPath] + arguments
+            var environment = ProcessInfo.processInfo.environment
+            environment["HOME"] = FileManager.default.homeDirectoryForCurrentUser.path
+            environment["SALIDIUM_HOME"] = homePath
+            process.environment = environment
+            let outPipe = Pipe()
+            let errPipe = Pipe()
+            process.standardOutput = outPipe
+            process.standardError = errPipe
+            let dataLock = NSLock()
+            var outData = Data()
+            var finishedOnce = false
+            let finish: ([String: Any]?) -> Void = { result in
+                dataLock.lock()
+                if finishedOnce {
+                    dataLock.unlock()
+                    return
+                }
+                finishedOnce = true
+                dataLock.unlock()
+                outPipe.fileHandleForReading.readabilityHandler = nil
+                errPipe.fileHandleForReading.readabilityHandler = nil
+                DispatchQueue.main.async {
+                    completion(result)
+                }
+            }
+            outPipe.fileHandleForReading.readabilityHandler = { handle in
+                let chunk = handle.availableData
+                guard !chunk.isEmpty else { return }
+                dataLock.lock()
+                outData.append(chunk)
+                dataLock.unlock()
+            }
+            errPipe.fileHandleForReading.readabilityHandler = { handle in
+                _ = handle.availableData
+            }
+            let workItem = DispatchWorkItem {
+                if process.isRunning { process.terminate() }
+                finish(nil)
+            }
+            process.terminationHandler = { _ in
+                workItem.cancel()
+                outPipe.fileHandleForReading.readabilityHandler = nil
+                errPipe.fileHandleForReading.readabilityHandler = nil
+                let tail = outPipe.fileHandleForReading.readDataToEndOfFile()
+                dataLock.lock()
+                if !tail.isEmpty { outData.append(tail) }
+                let collected = outData
+                dataLock.unlock()
+                let parsed = (try? JSONSerialization.jsonObject(with: collected)) as? [String: Any]
+                finish(parsed)
+            }
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(
+                deadline: .now() + timeout,
+                execute: workItem
+            )
+            do {
+                try process.run()
+            } catch {
+                workItem.cancel()
+                finish(nil)
+            }
         }
     }
 
@@ -1439,14 +1506,28 @@ private final class AppDelegate: NSObject,
     }
 
     @objc func pairCompanionDisplay() {
-        var payload = runCliCaptureJson(["companion", "pair", "--json"])
-        if let refusal = payload, refusal["error"] as? String == "confirmation-required" {
-            guard confirmOpeningToNetwork(refusal) else { return }
-            payload = runCliCaptureJson(["companion", "pair", "--yes", "--json"])
-        } else if payload?["error"] as? String == "key-confirmation-required" {
-            // It opens nothing more, and the person asked for the key by choosing this item.
-            payload = runCliCaptureJson(["companion", "pair", "--yes", "--json"])
+        runCliCaptureJson(["companion", "pair", "--json"]) { [weak self] payload in
+            guard let self = self else { return }
+            let confirmOpeningToNetwork = self.confirmOpeningToNetwork
+            if let refusal = payload, refusal["error"] as? String == "confirmation-required" {
+                guard confirmOpeningToNetwork(refusal) else { return }
+                self.runCliCaptureJson(["companion", "pair", "--yes", "--json"]) { [weak self] confirmed in
+                    self?.presentPairedCompanion(confirmed)
+                }
+                return
+            }
+            if payload?["error"] as? String == "key-confirmation-required" {
+                // It opens nothing more, and the person asked for the key by choosing this item.
+                self.runCliCaptureJson(["companion", "pair", "--yes", "--json"]) { [weak self] confirmed in
+                    self?.presentPairedCompanion(confirmed)
+                }
+                return
+            }
+            self.presentPairedCompanion(payload)
         }
+    }
+
+    private func presentPairedCompanion(_ payload: [String: Any]?) {
         guard let resolvedUrl = payload?["url"] as? String, !resolvedUrl.isEmpty else {
             showError("Salidium could not pair a device",
                       detail: payload?["message"] as? String
@@ -1500,7 +1581,13 @@ private final class AppDelegate: NSObject,
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         releaseWindow()
-        runCLI(["service", "disable"], failed: "turn off always-on mode", refreshAfter: false)
+        runCLI(
+            ["service", "disable"],
+            label: "Turning off always-on mode",
+            failed: "turn off always-on mode",
+            limit: 30,
+            refreshAfter: false
+        )
     }
 }
 

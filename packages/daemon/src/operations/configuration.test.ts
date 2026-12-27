@@ -269,4 +269,17 @@ describe('operational configuration', () => {
       source: 'stored',
     });
   });
+
+  it('reflects SALIDIUM_EXPLAIN=0 as an environment override in resolveOperationalConfig', () => {
+    const dir = home();
+    setOperationalConfigValue(dir, 'explainer.cadence', 'session');
+    const resolved = resolveOperationalConfig(dir, {
+      environment: { SALIDIUM_EXPLAIN: '0' },
+    });
+    expect(resolved.values.explainer.cadence).toEqual({
+      value: 'off',
+      source: 'environment',
+      environment: 'SALIDIUM_EXPLAIN',
+    });
+  });
 });

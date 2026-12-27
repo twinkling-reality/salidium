@@ -18,11 +18,11 @@ import {
   collectionStatus,
   collectionStatusLabel,
   configuredHookPresent,
+  currentExplanationState,
   essentialValidations,
   explanationStateLabel,
   gapLines,
   HOOK_TRUST_NOT_ASKED,
-  localExplanationState,
   observeProviders,
   presenceSoon,
   queueLabel,
@@ -80,7 +80,7 @@ export async function doctorCommand(options: {
     );
     problems++;
   }
-  lines.push(`explanations ${explanationStateLabel(localExplanationState())}`);
+  lines.push(`explanations ${explanationStateLabel(await currentExplanationState(d, presence))}`);
   const context: IntegrationContext = { userHome, salidiumHome };
   const providerResults: Array<{
     id: string;

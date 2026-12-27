@@ -719,4 +719,18 @@ describe('menu bar byte rendering', () => {
     expect(corrupt.manifestInvalid).toBe(true);
     expect(describeMacOSService(corrupt).join('\n')).toContain('invalid');
   });
+
+  it('drains CLI stderr asynchronously, reports turnOffAlwaysOn errors, and runs capture off main thread with timeout', () => {
+    const swift = readFileSync(
+      join(import.meta.dirname, '..', 'native', 'SalidiumMenuBar.swift'),
+      'utf8',
+    );
+    expect(swift).toContain('readabilityHandler');
+    expect(swift).toContain('DispatchQueue.global');
+    expect(swift).toContain('turnOffAlwaysOn');
+    const turnOff = /@objc private func turnOffAlwaysOn\(\)[\s\S]*?\n {4}}/.exec(swift)?.[0] ?? '';
+    expect(turnOff).toContain('label:');
+    expect(turnOff).toContain('limit:');
+    expect(swift).not.toContain('process.standardError = FileHandle.nullDevice');
+  });
 });

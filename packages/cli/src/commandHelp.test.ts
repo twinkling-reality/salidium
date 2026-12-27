@@ -188,9 +188,16 @@ describe('a misspelled option of an installer', () => {
       ['explanations', '--json'],
       ['retention', '--json'],
       ['uninstall', '--json'],
+      ['status', '--interval', '0.1'],
+      ['doctor', '--bundle', '--output='],
     ]) {
       const result = salidium(args);
       expect(result.status, args.join(' ')).toBe(2);
+    }
+    for (const cmd of ['check', 'verify-turn']) {
+      const help = requestedHelp([cmd, '--help'], everything) ?? '';
+      expect(help).toContain('check-session');
+      expect(help).not.toContain('salidium pause');
     }
   });
 });
