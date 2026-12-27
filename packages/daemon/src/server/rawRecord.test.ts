@@ -765,3 +765,235 @@ it('gives the whole record of such a request, cleaned, and none that is not of t
   registry.close();
   store.close();
 });
+
+it('cleans short passwords in Codex exec_command_end parsed_cmd[].cmd', async () => {
+  const store = new SqliteStore(join(dir, 'salidium.db'));
+  const registry = new SessionRegistry(store);
+  const records = new RawRecords({ registry, eventsInRecord: eventsIn });
+  const first = codex('Log in');
+  const line = JSON.stringify({
+    type: 'event_msg',
+    timestamp: AT,
+    payload: {
+      type: 'exec_command_end',
+      call_id: 't1',
+      command: ['/bin/bash', '-lc', 'echo ok; docker login -u me -p lamp7 registry.test'],
+      parsed_cmd: [{ type: 'unknown', cmd: 'docker login -u me -p lamp7 registry.test' }],
+      exit_code: 0,
+      aggregated_output: 'ok',
+    },
+  });
+  const path = file('s.jsonl', [first, line]);
+  const parser = codexAdapter.createRecordParser({
+    sessionId: 'codex:s',
+    providerSessionId: 's',
+    path,
+    observedAt: AT,
+  });
+  registry.ingest('codex:s', [...parser.parseRecord(first, 0), ...parser.parseRecord(line, 1)]);
+  registry.flush('codex:s');
+  const told = registry.eventsAfter('codex:s', -1).filter(({ source }) => source.ref?.line === 1);
+  expect(told.length).toBeGreaterThan(0);
+  for (const { id } of told) {
+    const found = await records.read('codex:s', id);
+    expect(JSON.stringify(found?.raw)).not.toContain('lamp7');
+  }
+  registry.close();
+  store.close();
+});
+
+it.each([
+  [
+    'template variable',
+    'const p = "lamp7"; const r = await tools.exec_command({ cmd: `docker login -u me -p ${p} registry.test` });',
+    true,
+  ],
+  [
+    'concatenation',
+    'await tools.exec_command({ cmd: "docker login -u me -p " + "lamp7" + " registry.test" });',
+    true,
+  ],
+  [
+    'harmless template',
+    'const name = "token_expires"; const r = await tools.exec_command({ cmd: `cargo test --test login ${name}` });',
+    false,
+  ],
+  [
+    'env variable template',
+    'await tools.exec_command({ cmd: `docker login -u me -p ${process.env.DOCKER_PASSWORD} registry.test` });',
+    false,
+  ],
+])(
+  'judges Codex custom_tool_call scripts with dynamic command arguments: %s',
+  async (_, script, shouldWithhold) => {
+    const store = new SqliteStore(join(dir, 'salidium.db'));
+    const registry = new SessionRegistry(store);
+    const records = new RawRecords({ registry, eventsInRecord: eventsIn });
+    const first = codex('Run script');
+    const line = inCodex({ type: 'custom_tool_call', name: 'exec', input: script });
+    const path = file('s.jsonl', [first, line]);
+    const parser = codexAdapter.createRecordParser({
+      sessionId: 'codex:s',
+      providerSessionId: 's',
+      path,
+      observedAt: AT,
+    });
+    registry.ingest('codex:s', [...parser.parseRecord(first, 0), ...parser.parseRecord(line, 1)]);
+    registry.flush('codex:s');
+    const told = registry.eventsAfter('codex:s', -1).filter(({ source }) => source.ref?.line === 1);
+    expect(told.length).toBeGreaterThan(0);
+    for (const { id } of told) {
+      const found = await records.read('codex:s', id);
+      if (shouldWithhold) {
+        expect(found?.raw).toBeNull();
+        expect(found?.reason).toContain('suppressed');
+      } else {
+        expect(found?.raw).not.toBeNull();
+      }
+    }
+    registry.close();
+    store.close();
+  },
+);
+
+it('cleans a short password repeated in command description or OpenCode title', async () => {
+  const store = new SqliteStore(join(dir, 'salidium.db'));
+  const registry = new SessionRegistry(store);
+  const records = new RawRecords({ registry, eventsInRecord: eventsIn });
+  const first = claude('Log in', 'p1');
+  const line = inClaude({
+    type: 'assistant',
+    message: {
+      content: [
+        {
+          type: 'tool_use',
+          id: 't1',
+          name: 'Bash',
+          input: {
+            command: 'docker login -u me -p lamp7 registry.test',
+            description: 'Login using lamp7',
+          },
+        },
+      ],
+    },
+  });
+  const path = file('s.jsonl', [first, line]);
+  const parser = claudeCodeAdapter.createRecordParser({
+    sessionId: 'claude-code:s',
+    providerSessionId: 's',
+    path,
+    observedAt: AT,
+  });
+  registry.ingest('claude-code:s', [
+    ...parser.parseRecord(first, 0),
+    ...parser.parseRecord(line, 1),
+  ]);
+  registry.flush('claude-code:s');
+  const told = registry
+    .eventsAfter('claude-code:s', -1)
+    .filter(({ source }) => source.ref?.line === 1);
+  expect(JSON.stringify(told)).not.toContain('lamp7');
+  for (const { id } of told) {
+    const found = await records.read('claude-code:s', id);
+    expect(JSON.stringify(found?.raw)).not.toContain('lamp7');
+  }
+  registry.close();
+  store.close();
+
+  // OpenCode store record with state.title repeating the short password.
+  const ocStore = new SqliteStore(join(dir, 'oc.db'));
+  const ocRegistry = new SessionRegistry(ocStore);
+  const ocRecords = new RawRecords({
+    registry: ocRegistry,
+    storeRecords: {
+      isStoreProvider: (p) => p === 'salidium/opencode',
+      read: () => ({
+        raw: JSON.stringify({
+          type: 'tool',
+          state: {
+            input: { command: 'docker login -u me -p lamp7 registry.test' },
+            title: 'Run login with lamp7',
+          },
+        }),
+        paths: [],
+        commands: ['docker login -u me -p lamp7 registry.test'],
+      }),
+    },
+  });
+  ocRegistry.ingest('salidium/opencode:s', [
+    {
+      id: 'salidium/opencode:s:1',
+      sessionId: 'salidium/opencode:s',
+      ts: AT,
+      tsSource: 'provider',
+      source: {
+        provider: 'salidium/opencode',
+        channel: 'transcript',
+        ref: { path: '/made-up/oc.db', recordId: 'm1' },
+      },
+      kind: 'tool.called',
+      callId: 'c1',
+      toolName: 'shell',
+      title: 'Run login with lamp7',
+      input: { kind: 'command', command: 'docker login -u me -p lamp7 registry.test' },
+    },
+  ]);
+  ocRegistry.flush('salidium/opencode:s');
+  const ocEvent = ocRegistry.eventById('salidium/opencode:s', 'salidium/opencode:s:1');
+  expect(JSON.stringify(ocEvent)).not.toContain('lamp7');
+  const ocFound = await ocRecords.read('salidium/opencode:s', 'salidium/opencode:s:1');
+  expect(JSON.stringify(ocFound?.raw)).not.toContain('lamp7');
+  ocRegistry.close();
+  ocStore.close();
+});
+
+it('withholds an unreadable record that names a sensitive file without quotes', async () => {
+  const store = new SqliteStore(join(dir, 'salidium.db'));
+  const registry = new SessionRegistry(store);
+  const records = new RawRecords({ registry, eventsInRecord: eventsIn });
+  const line = '{broken json /work/.env MAIL_ROUTE=Q8wE2rT5yU9iO3pA';
+  const context = { sessionId: 'claude-code:s', providerSessionId: 's', observedAt: AT };
+  const events = claudeCodeAdapter
+    .createRecordParser({ ...context, path: file('s.jsonl', [line]) })
+    .parseRecord(line, 0);
+  registry.ingest('claude-code:s', events);
+  registry.flush('claude-code:s');
+  const found = await records.read('claude-code:s', events[0]?.id ?? '');
+  expect(found?.raw).toBeNull();
+  expect(JSON.stringify(found)).not.toContain('Q8wE2rT5yU9iO3pA');
+  registry.close();
+  store.close();
+});
+
+it('keeps literal $& intact when replacing a redacted command in a raw record', async () => {
+  const store = new SqliteStore(join(dir, 'salidium.db'));
+  const registry = new SessionRegistry(store);
+  const records = new RawRecords({ registry, eventsInRecord: eventsIn });
+  const command = "echo '$&' && docker login -u me -p lamp7 registry.test";
+  const first = claude('Log in', 'p1');
+  const line = inClaude({
+    type: 'assistant',
+    message: {
+      content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command } }],
+    },
+  });
+  const path = file('s.jsonl', [first, line]);
+  const parser = claudeCodeAdapter.createRecordParser({
+    sessionId: 'claude-code:s',
+    providerSessionId: 's',
+    path,
+    observedAt: AT,
+  });
+  registry.ingest('claude-code:s', [
+    ...parser.parseRecord(first, 0),
+    ...parser.parseRecord(line, 1),
+  ]);
+  registry.flush('claude-code:s');
+  const told = registry
+    .eventsAfter('claude-code:s', -1)
+    .filter(({ kind }) => kind === 'tool.called');
+  const found = await records.read('claude-code:s', told[0]?.id ?? '');
+  expect(JSON.stringify(found?.raw)).toContain("echo '$&' && docker login -u me -p [SECRET#1]");
+  registry.close();
+  store.close();
+});

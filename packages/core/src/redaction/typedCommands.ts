@@ -114,7 +114,7 @@ const textOf = (content: unknown): string =>
       : '';
 
 type Line = {
-  payload?: { content?: unknown };
+  payload?: { content?: unknown; parsed_cmd?: unknown };
   message?: { content?: unknown };
   attachment?: { prompt?: unknown };
   content?: unknown;
@@ -122,7 +122,8 @@ type Line = {
 };
 
 function lineOf(line: string | undefined): Line {
-  if (!line || !/<bash-|<summary>|"bashEditDiff"|<user_shell_command>/.test(line)) return {};
+  if (!line || !/<bash-|<summary>|"bashEditDiff"|<user_shell_command>|"parsed_cmd"/.test(line))
+    return {};
   try {
     return (JSON.parse(line) as Line | null) ?? {};
   } catch {
@@ -145,7 +146,13 @@ export function commandsNamedIn(line: string): string[] {
   const named = [TYPED, IN_BACKGROUND].flatMap((form) =>
     [...text.matchAll(form)].map(([, , command = '']) => command),
   );
-  return [...named, typedInCodex(record) ?? ''].filter(Boolean);
+  const parsed = Array.isArray(record.payload?.parsed_cmd)
+    ? record.payload.parsed_cmd.flatMap((entry) => {
+        const cmd = (entry as { cmd?: unknown } | null)?.cmd;
+        return typeof cmd === 'string' && cmd ? [cmd] : [];
+      })
+    : [];
+  return [...named, typedInCodex(record) ?? '', ...parsed].filter(Boolean);
 }
 
 /** The files that a command changed, as Claude Code notes them with their lines. */

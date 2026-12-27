@@ -208,10 +208,17 @@ export class RawRecords {
     // Only a command itself tells which of its words is a password.
     if (commands.length > MOST_COMMANDS) return SUPPRESSED;
     const lost: string[] = [];
+    const callSecrets: CallSecret[] = [];
     let left = record;
     for (const command of commands) {
       const { text: kept, findings } = redactor.redactCommand(command);
       if (kept === command) continue;
+      for (const { ruleId, start, end, from, to } of findings)
+        if (ruleId === 'given-secret')
+          callSecrets.push({
+            secret: command.slice(from, to),
+            placeholder: kept.slice(start, end),
+          });
       // Codex writes its arguments as a text in the record, so there it is quoted twice.
       const quoted = [inText, (text: string) => inText(inText(text))];
       for (const quote of quoted) left = left.replaceAll(quote(command), () => quote(kept));
@@ -223,9 +230,10 @@ export class RawRecords {
     const plain = lost.length > 0 ? withoutEscapes(text) : '';
     if (lost.some((value) => plain.includes(withoutEscapes(value)))) return SUPPRESSED;
     try {
-      return JSON.parse(text);
+      const parsed = JSON.parse(text);
+      return callSecrets.length > 0 ? withoutCallSecretsInMeta(parsed, callSecrets) : parsed;
     } catch {
-      return text;
+      return callSecrets.length > 0 ? withoutCallSecrets(text, callSecrets) : text;
     }
   }
 
@@ -257,7 +265,8 @@ export class RawRecords {
     const isSensitive = () =>
       patchesSensitiveFile(line) ||
       recordsSensitiveCommand(line, before) ||
-      (isUnread && line.split('"').some(isSensitiveName));
+      hasDynamicPasswordCommand(line) ||
+      (isUnread && isSensitiveUnread(line));
     if (inFolder(folder || undefined, isSensitive)) return true;
     const { ref } = event.source;
     const beside = registry
@@ -294,6 +303,171 @@ const withoutEscapes = (text: string) =>
 
 /** No path is longer, and what is counts as a sensitive one. */
 const isSensitiveName = (text: string) => text.length <= 4096 && isSensitivePath(text);
+const isSensitiveUnread = (line: string) =>
+  line.split('"').some(isSensitiveName) ||
+  line
+    .replaceAll('\\"', '"')
+    .replaceAll('\\/', '/')
+    .split(/["'\s,:{}[\]()<>|;&=]+/)
+    .some(isSensitiveName);
+
+interface CallSecret {
+  secret: string;
+  placeholder: string;
+}
+
+const CALL_WORD_CHAR = /[\p{L}\p{N}_-]/u;
+
+function withoutCallSecrets(text: string, secrets: readonly CallSecret[]): string {
+  let out = text;
+  for (const { secret, placeholder } of secrets) {
+    if (!secret) continue;
+    let next = '';
+    let from = 0;
+    for (let at = out.indexOf(secret, from); at >= 0; at = out.indexOf(secret, from)) {
+      const before = at > 0 ? (out[at - 1] ?? '') : '';
+      const after = out[at + secret.length] ?? '';
+      if (!CALL_WORD_CHAR.test(before) && !CALL_WORD_CHAR.test(after)) {
+        next += out.slice(from, at) + placeholder;
+      } else {
+        next += out.slice(from, at + secret.length);
+      }
+      from = at + secret.length;
+    }
+    if (from > 0) out = next + out.slice(from);
+  }
+  return out;
+}
+
+function withoutCallSecretsInMeta(value: unknown, secrets: readonly CallSecret[]): unknown {
+  if (Array.isArray(value)) return value.map((item) => withoutCallSecretsInMeta(item, secrets));
+  if (value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, inner]) => [
+      key,
+      typeof inner === 'string' && (key === 'description' || key === 'title')
+        ? withoutCallSecrets(inner, secrets)
+        : withoutCallSecretsInMeta(inner, secrets),
+    ]),
+  );
+}
+
+const ENV_REF = /^process\.env(?:\.[A-Za-z_]\w*|\[["'][A-Za-z_]\w*["']\])$/;
+
+/**
+ * Whether a Codex `custom_tool_call` JS script builds a password-giving command using a JS
+ * variable, template interpolation, or string concatenation (without trying to execute the script).
+ */
+function hasDynamicPasswordCommand(line: string): boolean {
+  if (!line.includes('"custom_tool_call"')) return false;
+  let script = '';
+  try {
+    const parsed = JSON.parse(line) as {
+      payload?: { type?: unknown; name?: unknown; input?: unknown };
+    } | null;
+    if (parsed?.payload?.type !== 'custom_tool_call') return false;
+    if (parsed.payload.name === 'apply_patch' || typeof parsed.payload.input !== 'string')
+      return false;
+    script = parsed.payload.input;
+  } catch {
+    return false;
+  }
+  let argIndex = 0;
+  let i = 0;
+  const readLiteral = (): { text: string; dynamic: Array<[number, number]> } => {
+    const quote = script[i++] ?? '';
+    let out = '';
+    const dynamic: Array<[number, number]> = [];
+    while (i < script.length) {
+      const ch = script[i++] ?? '';
+      if (ch === '\\' && i < script.length) {
+        const next = script[i++] ?? '';
+        out += next === 'n' ? '\n' : next === 'r' ? '\r' : next === 't' ? '\t' : next;
+        continue;
+      }
+      if (ch === quote) break;
+      if (quote === '`' && ch === '$' && script[i] === '{') {
+        i++;
+        const startExpr = i;
+        let depth = 1;
+        while (i < script.length && depth > 0) {
+          const inner = script[i++] ?? '';
+          if (inner === '{') depth++;
+          else if (inner === '}') depth--;
+        }
+        const expr = script.slice(startExpr, Math.max(startExpr, i - 1)).trim();
+        if (ENV_REF.test(expr)) {
+          out += '$ENV';
+        } else {
+          const token = `SalidiumJsArg${argIndex++}`;
+          dynamic.push([out.length, out.length + token.length]);
+          out += token;
+        }
+        continue;
+      }
+      out += ch;
+    }
+    return { text: out, dynamic };
+  };
+  while (i < script.length) {
+    const ch = script[i] ?? '';
+    if (ch === '/' && script[i + 1] === '/') {
+      const nl = script.indexOf('\n', i + 2);
+      i = nl < 0 ? script.length : nl + 1;
+      continue;
+    }
+    if (ch === '/' && script[i + 1] === '*') {
+      const end = script.indexOf('*/', i + 2);
+      i = end < 0 ? script.length : end + 2;
+      continue;
+    }
+    if (ch !== "'" && ch !== '"' && ch !== '`') {
+      i++;
+      continue;
+    }
+    const first = readLiteral();
+    let combined = first.text;
+    const dynamic = [...first.dynamic];
+    for (;;) {
+      let j = i;
+      while (j < script.length && /\s/.test(script[j] ?? '')) j++;
+      if (script[j] !== '+') break;
+      j++;
+      while (j < script.length && /\s/.test(script[j] ?? '')) j++;
+      i = j;
+      const next = script[i] ?? '';
+      if (next === "'" || next === '"' || next === '`') {
+        const part = readLiteral();
+        const start = combined.length;
+        combined += part.text;
+        dynamic.push([start, start + part.text.length]);
+        for (const [a, b] of part.dynamic) dynamic.push([start + a, start + b]);
+      } else if (/[A-Za-z_$]/.test(next)) {
+        const idStart = i;
+        while (i < script.length && /[A-Za-z0-9_$.]/.test(script[i] ?? '')) i++;
+        const expr = script.slice(idStart, i);
+        if (ENV_REF.test(expr)) {
+          combined += '$ENV';
+        } else {
+          const token = `SalidiumJsArg${argIndex++}`;
+          dynamic.push([combined.length, combined.length + token.length]);
+          combined += token;
+        }
+      } else break;
+    }
+    if (dynamic.length === 0) continue;
+    const { findings } = createRedactor(0, new KnownValues()).redactCommand(combined);
+    if (
+      findings.some(
+        ({ ruleId, from, to }) =>
+          (ruleId === 'given-secret' || ruleId === 'known-value') &&
+          dynamic.some(([a, b]) => from < b && a < to),
+      )
+    )
+      return true;
+  }
+  return false;
+}
 
 /** What was asked or reported. */
 const textOf = (event: StoredEvent) =>

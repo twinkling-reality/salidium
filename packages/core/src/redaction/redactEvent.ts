@@ -136,11 +136,44 @@ function storedCommand(whole: string, redactor: Redactor): Omit<StoredCommand, '
   return stored;
 }
 
+interface CallSecret {
+  secret: string;
+  placeholder: string;
+}
+
+const CALL_WORD_CHAR = /[\p{L}\p{N}_-]/u;
+
+/** Replaces standalone repeats of a short secret given by this same command call. */
+function withoutCallSecrets(text: string, secrets: readonly CallSecret[]): string {
+  if (secrets.length === 0 || !text) return text;
+  let out = text;
+  for (const { secret, placeholder } of secrets) {
+    if (!secret) continue;
+    let next = '';
+    let from = 0;
+    for (let at = out.indexOf(secret, from); at >= 0; at = out.indexOf(secret, from)) {
+      const before = at > 0 ? (out[at - 1] ?? '') : '';
+      const after = out[at + secret.length] ?? '';
+      if (!CALL_WORD_CHAR.test(before) && !CALL_WORD_CHAR.test(after)) {
+        next += out.slice(from, at) + placeholder;
+        from = at + secret.length;
+      } else {
+        next += out.slice(from, at + secret.length);
+        from = at + secret.length;
+      }
+    }
+    if (from > 0) out = next + out.slice(from);
+  }
+  return out;
+}
+
 interface StoredCommand {
   text: string;
   findings: number;
   /** Whether it writes into a sensitive file. */
   writes: boolean;
+  /** Passwords that `given-secret` found in this command, including ones under eight characters. */
+  given: CallSecret[];
 }
 
 function readCommand(whole: string, redactor: Redactor): StoredCommand {
@@ -153,7 +186,7 @@ function readCommand(whole: string, redactor: Redactor): StoredCommand {
     });
   } catch {
     // It may hold a secret. The event stays, or the ones beside it would be lost with it.
-    return { text: SUPPRESSED, findings: 0, writes: false };
+    return { text: SUPPRESSED, findings: 0, writes: false, given: [] };
   }
 }
 
@@ -162,11 +195,17 @@ function withoutSecrets(
   whole: string,
   command: string,
   redactor: Redactor,
-): { text: string; findings: number } {
+): { text: string; findings: number; given: CallSecret[] } {
   const stored = redactor.redactCommand(command);
   const { text } = stored;
   const findings = stored.findings.length;
-  if (text === command) return { text, findings };
+  const given = stored.findings
+    .filter(({ ruleId }) => ruleId === 'given-secret')
+    .map(({ start, end, from, to }) => ({
+      secret: command.slice(from, to),
+      placeholder: text.slice(start, end),
+    }));
+  if (text === command) return { text, findings, given };
   const prints = isCredentialDumpCommand(command);
   const original = factsOfCommand(whole);
   const written = command === whole ? original : factsOfCommand(command);
@@ -174,12 +213,13 @@ function withoutSecrets(
   const facts = sameFacts(original, written) ? original : written;
   const isTrue = (one: string) =>
     (!prints || isCredentialDumpCommand(one)) && sameFacts(facts, factsOfCommand(one));
-  if (isTrue(text)) return { text, findings };
+  if (isTrue(text)) return { text, findings, given };
   const apart = redactApart(command, commandEnds(command), redactor);
-  if (isTrue(apart)) return { text: apart, findings };
+  if (isTrue(apart)) return { text: apart, findings, given };
   return {
     text: prints && !isCredentialDumpCommand(apart) ? `cat '${SUPPRESSED}/.env'; ${apart}` : apart,
     findings,
+    given,
   };
 }
 
@@ -402,12 +442,16 @@ function redactParts(
       findings += stored?.findings ?? 0;
       const title = r(
         stored && input.kind === 'command'
-          ? commandTitle(event.title, input.command, stored.text)
+          ? withoutCallSecrets(commandTitle(event.title, input.command, stored.text), stored.given)
           : event.title,
       );
       switch (input.kind) {
         case 'command': {
-          const description = opt(input.description);
+          const description = opt(
+            input.description === undefined || !stored
+              ? input.description
+              : withoutCallSecrets(input.description, stored.given),
+          );
           return {
             event: {
               ...event,
