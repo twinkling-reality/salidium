@@ -113,7 +113,7 @@ export function renameFile(state: RunState, old: string, path: string, at: strin
     }
   } else {
     const group = groupOf(state, from);
-    from.path = path;
+    for (let one: FileState | undefined = from; one; one = one.before) one.path = path;
     setEntry(state.files, path, from);
     // A document that becomes code has to be checked, and the runs before did not.
     if (groupOf(state, from) !== group) {

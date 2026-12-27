@@ -1,3 +1,4 @@
+import type { FileChange } from '@salidium/protocol';
 import type { CommandWrite } from '../shell/commandWrites.ts';
 import { renameFile } from './fileChanges.ts';
 import { valuesIn } from './hiddenWords.ts';
@@ -5,6 +6,10 @@ import { ownEntry, setEntry } from './keyedRecord.ts';
 import type { Activity, FileState, RunState } from './runState.ts';
 
 type Named = Pick<CommandWrite, 'path' | 'movedFrom'>;
+type Shown = Named & Pick<FileChange, 'hunks'>;
+
+/** So many pieces of a change the state keeps. */
+const PIECES = 20;
 
 const namesOf = (all: readonly Named[]) =>
   new Set(all.flatMap(({ path, movedFrom = path }) => [path, movedFrom]));
@@ -14,6 +19,26 @@ const namesOf = (all: readonly Named[]) =>
  * only the better one hides belongs to the same file, which has the hidden name from now on.
  */
 export function hideNames(
+  state: RunState,
+  a: Activity,
+  before: readonly Named[],
+  now: readonly Shown[],
+): void {
+  hideNamesOf(state, a, before, now);
+  // The better account can hide words in the lines as well. A command that lists a file without its
+  // lines leaves those of the change before it, so they can stand there more than once.
+  for (const { path, hunks } of now) {
+    const all: FileState[] = [];
+    for (let one = ownEntry(state.files, path); one; one = one.before) all.push(one);
+    const its = all.find((one) => one.lastCallId === a.callId);
+    if (!hunks || !its) continue;
+    const old = JSON.stringify(its.lastHunks);
+    for (const one of all)
+      if (JSON.stringify(one.lastHunks) === old) one.lastHunks = hunks.slice(0, PIECES);
+  }
+}
+
+function hideNamesOf(
   state: RunState,
   a: Activity,
   before: readonly Named[],
@@ -38,6 +63,9 @@ export function hideNames(
 }
 
 function hideName(state: RunState, a: Activity, shown: string, hidden: string): void {
+  for (const call of Object.values(state.activities))
+    if (call.besides?.includes(shown))
+      call.besides = [...new Set(call.besides.map((name) => (name === shown ? hidden : name)))];
   const [open, there] = [ownEntry(state.files, shown), ownEntry(state.files, hidden)];
   if (!open || !there) {
     if (open) renameFile(state, shown, hidden, '');
@@ -63,15 +91,18 @@ function hideName(state: RunState, a: Activity, shown: string, hidden: string): 
   for (const turn of state.turns)
     turn.filesTouched = [...new Set(turn.filesTouched.map((it) => (it === shown ? hidden : it)))];
   for (const one of state.unreadChanges ?? []) if (one.path === shown) one.path = hidden;
-  setEntry(state.files, hidden, { ...asOne(open, there), path: hidden });
+  const file = asOne(open, there);
+  for (let one: FileState | undefined = file; one; one = one.before) one.path = hidden;
+  setEntry(state.files, hidden, file);
 }
 
 /** The histories of two names of one file, as if all of it had been told with one. */
 function asOne(a: FileState, b: FileState): FileState {
   const [first, last] = a.firstChangedAt <= b.firstChangedAt ? [a, b] : [b, a];
   const newest = last.lastChangedAt >= first.lastChangedAt ? last : first;
-  const { made, wasThere, inferred, ...file } = newest;
-  const lastHunks = newest.lastHunks ?? (newest === last ? first : last).lastHunks;
+  const other = newest === last ? first : last;
+  const { made, wasThere, inferred, before, ...file } = newest;
+  const lastHunks = newest.lastHunks ?? other.lastHunks;
   for (const flag of [
     'linesUnknown',
     'linesRemovedUnknown',
@@ -92,5 +123,6 @@ function asOne(a: FileState, b: FileState): FileState {
     ...(first.wasThere ? { wasThere: true } : {}),
     // What a record says of it counts more than the words of a command.
     ...(a.inferred && b.inferred ? { inferred: true } : {}),
+    ...(before ? { before: asOne(before, other) } : {}),
   };
 }

@@ -1446,4 +1446,78 @@ describe('a file whose name one account of an edit hides', () => {
       [`src/${HIDDEN}.ts`, 2],
     ]);
   });
+
+  it('has the hidden name also in what is kept of it from before a command', () => {
+    const oneHunk = (line: string) => [
+      {
+        ...{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1 },
+        lines: ['-export const key = 1;', `+${line}`],
+      },
+    ];
+    const lists = (way: 'hook' | 'record', path: string, more = {}) => {
+      const [called, ended] = runs(way, 6, 'c1', 'npm test');
+      const change = { path, change: 'update', linesAdded: 1, linesRemoved: 1, applied: true };
+      const { result, ...rest } = ended as StoredEvent & { result: object };
+      const files = [{ ...change, ...more }];
+      return [called, { ...rest, result: { ...result, changed: { files } } }];
+    };
+    const marks = (path: string) =>
+      told('record', 8, {
+        ...{ kind: 'file.located', files: [] },
+        shared: { callId: 'c1', paths: [path] },
+      });
+    /** An edit that writes this value into the file. */
+    const writes = (way: 'hook' | 'record', at: number, id: string, value: string) => {
+      const path = way === 'hook' ? open : hidden;
+      const hunks = oneHunk(`export const key = '${value}';`);
+      const change = { path, change: 'update', linesAdded: 1, linesRemoved: 1, applied: true };
+      return [
+        called(way, at, id, path),
+        told(way, at + 1, {
+          ...{ kind: 'tool.completed', callId: id, toolName: 'Edit', isError: false },
+          result: { kind: 'fileChanges', changes: [{ ...change, hunks }] },
+        }),
+      ];
+    };
+    const [firstOpen, secondOpen] = [writes('hook', 2, 'e1', KEY), writes('hook', 4, 'e2', OTHER)];
+    const [first, second] = [
+      writes('record', 2, 'e1', HIDDEN),
+      writes('record', 4, 'e2', '[SECRET#2]'),
+    ];
+    const [listOpen, list] = [lists('hook', open), lists('record', hidden)];
+    const all = [
+      [firstOpen, secondOpen, listOpen, first, second, list, marks(hidden)],
+      [firstOpen, secondOpen, listOpen, marks(open), first, second, list],
+      [first, secondOpen, listOpen, second, list, marks(hidden)],
+      [first, second, list, marks(hidden)],
+    ].map((events) =>
+      sessionOf(asks('record', 1, 'Change it'), ...(events.flat() as StoredEvent[])),
+    );
+    for (const { state, page } of all) {
+      const text = JSON.stringify([state.files, state.activities, page]);
+      expect(text).not.toContain(KEY);
+      expect(text).not.toContain(OTHER);
+      // Beside the other session the file is as the second edit of this one left it.
+      expect(page.files.list.map(({ path, step, changes }) => [path, step, changes])).toEqual([
+        [`src/${HIDDEN}.ts`, 'e2', 2],
+      ]);
+      expect(JSON.stringify(page.files.list)).toContain('[SECRET#2]');
+    }
+    // An edit that was told without its lines gets them too, and so does the list after it.
+    const { state: bare } = sessionOf(
+      ...[asks('record', 1, 'Change it'), called('hook', 4, 'e2', open)],
+      ...([edits('hook', 5, 'e2', open), listOpen, second].flat() as StoredEvent[]),
+    );
+    expect(bare.files[hidden]).toMatchObject({ lastCallId: 'c1', before: { lastCallId: 'e2' } });
+    expect(JSON.stringify(bare.files[hidden]?.lastHunks)).toContain('[SECRET#2]');
+    expect(JSON.stringify(bare.files[hidden]?.before?.lastHunks)).toContain('[SECRET#2]');
+    // A command that lists its own lines keeps them.
+    const own = lists('hook', open, { hunks: oneHunk('export const tax = 2;') });
+    const { state } = sessionOf(
+      asks('record', 1, 'Change it'),
+      ...([firstOpen, secondOpen, own, first, second].flat() as StoredEvent[]),
+    );
+    expect(JSON.stringify(state.files)).not.toContain(OTHER);
+    expect(JSON.stringify(state.files)).toContain('tax = 2');
+  });
 });
