@@ -67,6 +67,8 @@ export class HookIngress {
   private quarantineFullRecorded = false;
   /** The reaping-guard problem already logged, so a guard the drain cannot clear warns once. */
   private reapingWarning: string | undefined;
+  /** Per-file backoff for pending envelopes whose stat or read failed, pruned to the live listing. */
+  private readonly unreadablePending = new Map<string, UnreadablePendingEntry>();
   private readonly collectionEnabled: () => boolean;
   private spoolTimer: NodeJS.Timeout | undefined;
   /** Set only while a capped drain pass has more of the same backlog still to read. */
@@ -369,23 +371,26 @@ export class HookIngress {
    */
   private drainOrphanedPending(): boolean {
     const pending = join(this.spoolDir, 'pending');
-    if (!existsSync(pending)) return false;
+    if (!existsSync(pending)) {
+      this.unreadablePending.clear();
+      return false;
+    }
     this.recoverStaleQuotaReaping(pending);
-    const cutoff = Date.now() - 10_000;
+    const now = Date.now();
+    const cutoff = now - 10_000;
     const listing = readdirSync(pending);
-    const all = listing
-      .filter(
-        (f) =>
-          f.endsWith('.ready.json') ||
-          f.endsWith('.ready.json.processing') ||
-          (f.endsWith('.json') && !f.endsWith('.oversized')) ||
-          f.endsWith('.json.processing'),
-      )
-      .sort((a, b) => {
-        const ap = a.endsWith('.processing');
-        const bp = b.endsWith('.processing');
-        return ap === bp ? a.localeCompare(b) : ap ? -1 : 1;
-      });
+    const present = new Set(listing);
+    for (const key of this.unreadablePending.keys()) {
+      if (!present.has(key)) this.unreadablePending.delete(key);
+    }
+    const all = listing.filter(
+      (f) =>
+        f.endsWith('.ready.json') ||
+        f.endsWith('.ready.json.processing') ||
+        (f.endsWith('.json') && !f.endsWith('.oversized')) ||
+        f.endsWith('.json.processing'),
+    );
+    const active = all.filter((f) => !this.isUnreadableBackedOff(f, join(pending, f), now));
     // Envelopes for a provider that is not enabled are retained on purpose: they were collected
     // while it was, and a reversible config change must not destroy them. But retaining them is
     // not the same as offering them to the drain. Every pass would claim the same ones, fail on
@@ -404,17 +409,26 @@ export class HookIngress {
       this.maxQuarantinedFiles - listing.filter((f) => quarantinedName(f)).length,
     );
     let unattributedLeft = 0;
-    const drainable = all.filter((f) => {
-      const provider = this.providerFromPendingName(f);
-      if (attributable(provider)) return this.adapters.has(provider as ProviderId);
-      if (quarantineRoom > 0) {
-        quarantineRoom -= 1;
-        return true;
-      }
-      unattributedLeft += 1;
-      return false;
-    });
-    const retained = all.length - drainable.length - unattributedLeft;
+    const drainable = active
+      .filter((f) => {
+        const provider = this.providerFromPendingName(f);
+        if (attributable(provider)) return this.adapters.has(provider as ProviderId);
+        if (quarantineRoom > 0) {
+          quarantineRoom -= 1;
+          return true;
+        }
+        unattributedLeft += 1;
+        return false;
+      })
+      .sort((a, b) => {
+        const tier = (f: string) => {
+          if (!f.endsWith('.processing')) return 1;
+          return this.unreadablePending.has(f) ? 2 : 0;
+        };
+        const diff = tier(a) - tier(b);
+        return diff !== 0 ? diff : a.localeCompare(b);
+      });
+    const retained = active.length - drainable.length - unattributedLeft;
     if (retained > 0)
       this.log.debug('retaining envelopes for providers that are not enabled', { files: retained });
     const files = drainable.slice(0, MAX_SPOOL_DRAIN_BATCH);
@@ -429,6 +443,9 @@ export class HookIngress {
       const path = join(pending, f);
       const alreadyProcessing = f.endsWith('.processing');
       const processing = alreadyProcessing ? path : `${path}.processing`;
+      let processingKey = f;
+      let claimedSig: string | undefined;
+      let phase: 'stat' | 'read' | 'ingest' = 'stat';
       try {
         const st = statSync(path);
         const ready = f.endsWith('.ready.json') || f.endsWith('.ready.json.processing');
@@ -445,12 +462,15 @@ export class HookIngress {
         if (!alreadyProcessing) {
           try {
             renameSync(path, processing);
+            processingKey = basename(processing);
           } catch {
             continue;
           }
         }
         const claimed = statSync(processing);
+        claimedSig = fileSig(claimed);
         if (claimed.size > this.maxPayloadBytes) {
+          this.unreadablePending.delete(processingKey);
           this.recordObservedGap(
             'hook-payload-oversized',
             this.providerFromPendingName(f),
@@ -466,7 +486,10 @@ export class HookIngress {
           continue;
         }
         const provider = this.providerFromPendingName(f);
+        phase = 'read';
         const raw = readFileSync(processing, 'utf8');
+        this.unreadablePending.delete(processingKey);
+        phase = 'ingest';
         let payload: unknown;
         try {
           payload = JSON.parse(raw) as unknown;
@@ -481,8 +504,14 @@ export class HookIngress {
         if (sessionId) touched.add(sessionId);
         claimedBatch.push({ file: f, processing, sessionId });
       } catch (err) {
-        // Persistence/processing failures can recover, so retain the relay's only remaining copy.
-        this.log.warn('orphaned hook recovery deferred', { file: f, err: String(err) });
+        if (phase === 'read') {
+          this.deferUnreadable(processingKey, claimedSig, err, now);
+        } else if (phase === 'stat' && (err as NodeJS.ErrnoException).code !== 'ENOENT') {
+          this.deferUnreadable(processingKey, claimedSig, err, now);
+        } else {
+          // Persistence/processing failures can recover, so retain the relay's only remaining copy.
+          this.log.warn('orphaned hook recovery deferred', { file: f, err: String(err) });
+        }
       }
     }
 
@@ -579,6 +608,51 @@ export class HookIngress {
     if (this.reapingWarning === kind) return;
     this.reapingWarning = kind;
     this.log.warn(message, fields);
+  }
+
+  private isUnreadableBackedOff(file: string, path: string, now: number): boolean {
+    const entry = this.unreadablePending.get(file);
+    if (!entry) return false;
+    if (entry.sig !== undefined) {
+      try {
+        if (fileSig(statSync(path)) !== entry.sig) {
+          this.unreadablePending.delete(file);
+          return false;
+        }
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+          this.unreadablePending.delete(file);
+          return false;
+        }
+      }
+    }
+    return now < entry.retryAt;
+  }
+
+  private deferUnreadable(key: string, sig: string | undefined, err: unknown, now: number): void {
+    const errText = String(err);
+    const prev = this.unreadablePending.get(key);
+    const failures = (prev?.failures ?? 0) + 1;
+    const delay = Math.min(
+      UNREADABLE_BACKOFF_MAX_MS,
+      UNREADABLE_BACKOFF_INITIAL_MS * 2 ** Math.min(failures - 1, 10),
+    );
+    this.unreadablePending.set(key, {
+      failures,
+      retryAt: now + delay,
+      sig,
+      err: errText,
+    });
+    if (!prev || prev.err !== errText) {
+      this.log.warn('orphaned hook recovery deferred', { file: key, err: errText });
+    } else {
+      this.log.debug('orphaned hook recovery still deferred', {
+        file: key,
+        err: errText,
+        failures,
+        retryInMs: delay,
+      });
+    }
   }
 
   /**
@@ -684,6 +758,26 @@ export class HookIngress {
     if (this.catchUp) clearTimeout(this.catchUp);
     this.catchUp = undefined;
   }
+}
+
+const UNREADABLE_BACKOFF_INITIAL_MS = 10_000;
+const UNREADABLE_BACKOFF_MAX_MS = 5 * 60_000;
+
+interface UnreadablePendingEntry {
+  failures: number;
+  retryAt: number;
+  sig: string | undefined;
+  err: string;
+}
+
+function fileSig(st: {
+  ino: number;
+  mode: number;
+  size: number;
+  mtimeMs: number;
+  ctimeMs: number;
+}): string {
+  return `${st.ino}:${st.mode}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
 }
 
 /** What the relay calls a run of a hook: the name of its file without the provider and the endings. */

@@ -602,4 +602,96 @@ describe('HookIngress durability and recovery', () => {
       { reason: 'hook-payload-malformed', provider: 'claude-code', exactCount: null },
     ]);
   });
+
+  it('backs off unreadable processing files so valid hooks drain without warning spam', async () => {
+    if (process.getuid?.() === 0) return;
+    const warnings: string[] = [];
+    const log: Logger = {
+      debug: () => {},
+      info: () => {},
+      warn: (msg) => warnings.push(msg),
+    };
+    const { dir, hooks, seenPayloads } = fixture(() => true, { log });
+    const pendingDir = join(dir, 'pending');
+    mkdirSync(pendingDir);
+    const unreadable: string[] = [];
+    for (let i = 0; i < MAX_SPOOL_DRAIN_BATCH; i++) {
+      const name = `claude-code_0-${String(i).padStart(3, '0')}.ready.json.processing`;
+      const path = join(pendingDir, name);
+      writeFileSync(path, JSON.stringify({ stuck: i }));
+      chmodSync(path, 0o000);
+      unreadable.push(path);
+    }
+    const valid = join(pendingDir, 'claude-code_z-valid.ready.json');
+    writeFileSync(valid, JSON.stringify({ good: true }));
+
+    try {
+      hooks.startSpoolWatcher(60_000);
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      hooks.stop();
+      expect(warnings).toHaveLength(MAX_SPOOL_DRAIN_BATCH);
+      expect(seenPayloads).toEqual([{ good: true }]);
+      expect(existsSync(valid)).toBe(false);
+      for (const path of unreadable) expect(existsSync(path)).toBe(true);
+
+      // A further drain while backed off produces no extra warnings.
+      hooks.drainSpool();
+      expect(warnings).toHaveLength(MAX_SPOOL_DRAIN_BATCH);
+    } finally {
+      hooks.stop();
+      for (const path of unreadable) {
+        if (existsSync(path)) chmodSync(path, 0o600);
+      }
+    }
+  });
+
+  it('sorts due unreadable processing files behind fresh ready envelopes and stops repeat warns', () => {
+    if (process.getuid?.() === 0) return;
+    const warnings: string[] = [];
+    const log: Logger = {
+      debug: () => {},
+      info: () => {},
+      warn: (msg) => warnings.push(msg),
+    };
+    const { dir, hooks, seenPayloads } = fixture(() => true, { log });
+    const pendingDir = join(dir, 'pending');
+    mkdirSync(pendingDir);
+    const unreadable: string[] = [];
+    for (let i = 0; i < MAX_SPOOL_DRAIN_BATCH; i++) {
+      const path = join(
+        pendingDir,
+        `claude-code_0-${String(i).padStart(3, '0')}-unreadable.ready.json.processing`,
+      );
+      writeFileSync(path, JSON.stringify({ stuck: i }));
+      chmodSync(path, 0o000);
+      unreadable.push(path);
+    }
+    const valid = join(pendingDir, 'claude-code_z-valid.ready.json');
+    const origNow = Date.now;
+    let fakeNow = origNow();
+    Date.now = () => fakeNow;
+    try {
+      hooks.drainSpool();
+      expect(warnings).toHaveLength(MAX_SPOOL_DRAIN_BATCH);
+      for (const path of unreadable) expect(existsSync(path)).toBe(true);
+
+      // Second immediate pass skips all backed-off files without warning.
+      hooks.drainSpool();
+      expect(warnings).toHaveLength(MAX_SPOOL_DRAIN_BATCH);
+
+      // After backoff expires, a fresh ready file still drains in the single capped batch and repeat warns are suppressed.
+      fakeNow += 60_000;
+      writeFileSync(valid, JSON.stringify({ fresh: true }));
+      hooks.drainSpool();
+      expect(seenPayloads).toEqual([{ fresh: true }]);
+      expect(existsSync(valid)).toBe(false);
+      for (const path of unreadable) expect(existsSync(path)).toBe(true);
+      expect(warnings).toHaveLength(MAX_SPOOL_DRAIN_BATCH);
+    } finally {
+      Date.now = origNow;
+      for (const path of unreadable) {
+        if (existsSync(path)) chmodSync(path, 0o600);
+      }
+    }
+  });
 });
