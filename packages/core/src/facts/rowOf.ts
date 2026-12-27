@@ -148,7 +148,7 @@ function lateIn({ facts, files }: SessionPage): Pick<SessionRow, 'late'> {
       check: cut(run.check, 60),
       ...(where ? { where: { ...where, name: cut(where.name, 40) } } : {}),
       ...(run.runs ? { runs: run.runs } : {}),
-      ...(run.again ? { again: true } : {}),
+      ...(run.again || run.later ? { again: true } : {}),
       ...(own?.lateApart ? { apart: true } : {}),
       ...(back ? { back: !more && back === changed.length ? 'all' : 'some' } : {}),
       ...(lost ? { lost: lost === back ? 'all' : 'some' } : {}),
@@ -179,7 +179,13 @@ function rowWith(page: SessionPage, cutOff: Cut): SessionRow {
     !files.sum.files &&
     !page.turns.some((turn) => turn.asked || turn.answer || turn.spoke || turn.added.length);
   const [run] = facts.runs;
-  const [started] = facts.started;
+  // The run itself tells of a later one of its check, and after an earlier one it ended.
+  const isTold = ({ label, at }: Started) =>
+    label === run?.check && (run.later !== undefined || (!run.where && at < run.at));
+  // A failure is no good news that something could limit, and at work nothing is at its end.
+  const started = facts.started.find(
+    (one) => !run || (state !== 'works' && !hasFailed(run) && !isTold(one)),
+  );
   const [apart] = facts.apart;
   const { files: beyond = 0, own = [], trees } = files.outside ?? {};
   const others = beyond - own.reduce((sum, one) => sum + one.files, 0) - (trees?.perhaps ?? 0);
@@ -211,7 +217,7 @@ function rowWith(page: SessionPage, cutOff: Cut): SessionRow {
     known: facts.known,
     ...(run ? { run: short(run, cutOff) } : {}),
     more: Math.max(0, facts.runs.length - 1) + facts.more,
-    ...(!run && started ? { started: startedIn(started) } : {}),
+    ...(started ? { started: startedIn(started) } : {}),
     ...(!run && !started && apart ? { apart } : {}),
     ...lateIn(page),
     ...mayBeLate(page),

@@ -253,7 +253,7 @@ export const listedIn = (truth: PageTruth, runs: readonly ShortRun[]): Ran[] =>
     return ran && ran.end !== 'unrun' ? (ran.of ?? [ran]) : [];
   });
 /** Whether nobody misses the first one where the second stands. */
-const standsFor = (last: Ran, one: Ran) =>
+export const standsFor = (last: Ran, one: Ran) =>
   last.place >= one.place &&
   (isSame(last, one) ||
     isAnswer(last, one) ||
@@ -296,11 +296,18 @@ export function allStand(
 
 /** No end of it is recorded. */
 export const isOpen = ({ end }: Ran) => end === 'open';
-/** Every check without an end is named in one of these lines, by the time at which it began. */
-export const areOpenTold = (seen: Seen, lines: ReadonlyArray<string | undefined>): Verdict =>
+/**
+ * Every check without an end is named in one of these lines, by the time at which it began. `isTold`:
+ * another word tells of it.
+ */
+export const areOpenTold = (
+  seen: Seen,
+  lines: ReadonlyArray<string | undefined>,
+  isTold: (ran: Ran) => boolean = () => false,
+): Verdict =>
   falseGoodUnless(
     seen.truth.runs
-      .filter((ran) => isOpen(ran))
+      .filter((ran) => isOpen(ran) && !isTold(ran))
       .every(({ from }) => lines.some((line) => line?.includes(clockOf(from)))),
     'says nothing of a check that has no end',
   );

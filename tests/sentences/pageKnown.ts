@@ -32,7 +32,6 @@ import {
 const but =
   (part: Partial<Session>) =>
   (...steps: Step[]): Session => ({ ...session(...steps), ...part });
-const inCodex = but({ program: 'codex' });
 /** A newer Claude Code writes down which files a command changed. */
 const listed = but({ lists: true });
 
@@ -69,9 +68,6 @@ export const KNOWN = {
     'names a commit beside a branch that does not have it': session(
       ...[goTo('before'), edit('pay'), commit(), goTo('main')],
     ),
-    // It stands on the page as started, and neither in the row of the list nor at its step.
-    'says nothing of a check that has no end': session(run('test'), run('types', 'open')),
-    'shows a step as done that did not simply end': inCodex(run('test', 'open')),
     // The commit has it as deleted, so for Git it was a new one.
     'says that a file may have been put back, and it is gone': session(
       remove('pay'),
@@ -93,11 +89,6 @@ export const KNOWN = {
       edit('pay'),
       undo('pay'),
       pop,
-    ),
-    // The later one stands below as started.
-    'calls a run the last one, and a later one has no result': session(
-      run('build'),
-      run('build', 'open'),
     ),
     'does not say which of several runs it means': session(
       run('test', 'hiddenPass', { and: [{ run: 'lint', end: 'hiddenFail' }] }),

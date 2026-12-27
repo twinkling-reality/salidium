@@ -92,7 +92,7 @@ describe.each(sessions)('the session %s', (_name, { page, row, ways, now }) => {
     );
     const { changed = [], more = 0 } = facts.after[late?.after ?? -1] ?? {};
     expect(row.late && row.late.names.length + row.late.more).toBe(late && changed.length + more);
-    expect(row.late?.again).toBe(late?.again && true);
+    expect(row.late?.again).toBe((late?.again || late?.later) && true);
     // The list of the files names the same ones as the boxes of the runs.
     const known = new Set(
       facts.runs.flatMap((run) => facts.after[run.after]?.changed.map(({ path }) => path) ?? []),
@@ -136,7 +136,7 @@ describe.each(sessions)('the session %s', (_name, { page, row, ways, now }) => {
           at === run.at && check === run.check && where?.name === run.where?.name,
       );
       // Whether a later run has a result is told where that later run is known.
-      const known = ({ again: _, ...facts }: ReturnType<typeof factsOf>) => facts;
+      const known = ({ again: _, later: __, ...facts }: ReturnType<typeof factsOf>) => facts;
       if (same) expect(known(factsOf(run))).toEqual(known(factsOf(shortOf(same))));
     }
   });

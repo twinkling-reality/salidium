@@ -178,6 +178,8 @@ export interface Checked {
   among?: { checks: string[]; step: boolean };
   /** It printed only passes, and the command ended with an error all the same: whose error it is. */
   broke?: ShortRun['broke'];
+  /** With 'open': another check of its command stands before it, so nobody knows whether it began. */
+  behind?: true;
 }
 
 /** Whether the person, or a rule of theirs, did not let a call begin. */
@@ -220,6 +222,31 @@ export function allRuns(state: RunState, told: Told): Checked[] {
         ...errorOf(is),
       },
     ];
+  });
+}
+
+/**
+ * The checks of commands that have no result in the record. The judge sees a command at its end, so
+ * he has not seen these. Without one that waits for a yes or was refused.
+ */
+export function openRuns(state: RunState): Checked[] {
+  const judged = new Set(state.verifications.map(({ callId }) => callId));
+  return Object.values(state.activities).flatMap((call): Checked[] => {
+    const { callId, turnId, input, endedAt, status, result, beganAt, startedAt } = call;
+    if (input.kind !== 'command' || judged.has(callId) || callId === state.waiting?.callId)
+      return [];
+    if (isRefused(call) || (endedAt && !(status === 'unknown' && !result))) return [];
+    return checksIn(state, call).map(({ method, runner, scope, check, folder, place }, n) => ({
+      is: {
+        ...{ id: `${callId}:${place}`, callId, turnId, at: beganAt ?? startedAt },
+        ...{ seq: call.seqCalled, command: input.command, method, runner, scope, check },
+        ...(folder === undefined ? {} : { folder }),
+        ...{ place, outcome: 'unknown', exit: { observation: 'unknown' } },
+        ...{ outcomeEpistemic: 'observed', caveats: ['still-running'], stale: false },
+      },
+      ...{ end: 'unknown', why: 'open' },
+      ...(n ? { behind: true } : {}),
+    }));
   });
 }
 
@@ -370,12 +397,17 @@ const laterTry = ({ is, counts }: Checked, why: Why, times: number): Run['again'
   ...(counts && why !== 'empty' ? { counts } : {}),
 });
 
-/** `tries`: later runs of the same check without a result, the newest first. */
+const mayNotHaveBegun = (state: RunState, { is, behind }: Checked, told: Told): boolean => {
+  const call = state.activities[is.callId];
+  return behind === true || (call !== undefined && onlyCalled(call, told).called === true);
+};
+
+/** `tries`, `open`: as in `LastRun`. */
 export function shortRun(
   state: RunState,
   one: Checked,
   told: Told & Paused,
-  { tries = [], longest = SHORT }: { tries?: readonly Checked[]; longest?: number } = {},
+  { tries = [], open, longest = SHORT }: Partial<LastRun> & { longest?: number } = {},
 ): ShortRun {
   const { is, end, counts, why, among, broke } = one;
   const call = state.activities[is.callId];
@@ -399,6 +431,7 @@ export function shortRun(
     ...(is.scope === 'partial' && is.method === 'test' && (counts || !why) ? { part: true } : {}),
     ...(isApart ? {} : whereOf(state, is)),
     ...(again?.why ? { again: laterTry(again, again.why, tries.length) } : {}),
+    ...(open ? { later: mayNotHaveBegun(state, open, told) ? 'call' : 'run' } : {}),
     ...(why ? { why } : {}),
     ...(why === 'open' ? { since: is.startedAt ?? is.at } : {}),
     ...(why === 'open' ? lostSight(is.startedAt ?? is.at, told) : {}),
@@ -514,7 +547,7 @@ function printedBy(state: RunState, { is, end }: Checked, told: Told): Pick<Run,
 
 function wholeRun(
   state: RunState,
-  { run, tries }: LastRun,
+  { run, tries, open }: LastRun,
   told: Told & Paused,
   longest: number,
 ): Omit<Run, 'after'> {
@@ -522,7 +555,7 @@ function wholeRun(
   const raw = state.activities[is.callId]?.eventIds.at(-1);
   const places = placesOf(state, is, told);
   return {
-    ...shortRun(state, run, told, { tries, longest }),
+    ...shortRun(state, run, told, { tries, open, longest }),
     ...(isShared(run) ? beganIn(state, places) : {}),
     step: is.callId,
     ...(raw ? { raw } : {}),
@@ -644,17 +677,19 @@ const hasResult = (run: Checked) => !run.why || hasFailures(run);
 
 /**
  * The last run of a check, and its later tries without a result, the newest first. `apart`: a later
- * run of it looked at other files.
+ * run of it looked at other files. `open`: a later one that has no end in the record.
  */
 export interface LastRun {
   run: Checked;
   tries: Checked[];
   apart?: true;
+  open?: Checked | undefined;
 }
 
 /**
  * The last run of each check. Later tries without a result stand at the run that they repeat, and for
- * themselves only when no run of their check has a result. One that is still open is no run yet.
+ * themselves only when no run of their check has a result. One that is still open is no run yet, and
+ * the run before it says that it came.
  */
 export function lastRuns(runs: readonly Checked[]): LastRun[] {
   const newest = runs.filter(({ is }) => !standsApart(is)).sort(newestFirst);
@@ -685,6 +720,9 @@ export function lastRuns(runs: readonly Checked[]): LastRun[] {
   const all = new Known(known);
   const apart = new Known(runs.filter(({ is }) => standsApart(is)));
   const alone = [...alike.keys()].filter((last) => !told.has(last) && !all.repeat(last));
+  const goesOn = new Known(newest.filter(({ why }) => why === 'open'));
+  const openAfter = (run: Checked) =>
+    [...goesOn.triesOf(run)].find((one) => compareRuns(one.is, run.is) > 0);
   return [...known.sort(inOrder), ...lastOfEach(alone.sort(newestFirst)).sort(inOrder)].map(
     (run) => {
       // One in another folder is told apart by its folder.
@@ -692,17 +730,20 @@ export function lastRuns(runs: readonly Checked[]): LastRun[] {
         compareRuns(is, run.is) > 0 && folderKey(is.folder) === folderKey(run.is.folder);
       const isApart = [...apart.triesOf(run)].some(isAlike);
       const later = (tries.get(run) ?? []).sort(newestFirst);
-      return { run, tries: later, ...(isApart ? { apart: true } : {}) };
+      return { run, tries: later, open: openAfter(run), ...(isApart ? { apart: true } : {}) };
     },
   );
 }
 
-/** The first check in a command, whether it ran or not. */
-export function checkIn({ cwd }: RunState, { input, reading }: Activity): string | undefined {
-  if (input.kind !== 'command') return undefined;
+/** The checks in a command, whether they ran or not. */
+function checksIn({ cwd }: RunState, { input, reading }: Activity): PlannedCheck[] {
+  if (input.kind !== 'command') return [];
   const checks = reading?.checks ?? plannedChecks(input.command, input.cwd ?? cwd);
-  return checks.find((check) => !check.script)?.check;
+  return checks.filter(({ script }) => !script);
 }
+/** The first of them. */
+export const checkIn = (state: RunState, call: Activity): string | undefined =>
+  checksIn(state, call)[0]?.check;
 
 /**
  * Whether a step of a command did not run, because it stands behind `||` and what is before that is
@@ -731,29 +772,20 @@ function startedChecks(
   runs: readonly Checked[],
   told: Told & Paused,
 ): Facts['started'] {
-  const known = new Set(runs.map(({ is }) => is.callId));
-  const open = runs.flatMap((run) => {
-    const at = run.is.startedAt ?? run.is.at;
-    if (run.why !== 'open') return [];
-    const marks = { ...wasLeft(state, run.is.callId, told), ...lostSight(at, told) };
-    return [{ label: nameOfRun(run), at, step: run.is.callId, ...marks }];
-  });
-  const calls = Object.values(state.activities).flatMap((call) => {
-    const { callId, input, endedAt, status, result, beganAt, startedAt } = call;
-    if (input.kind !== 'command' || known.has(callId) || callId === state.waiting?.callId)
-      return [];
-    if (isRefused(call) || (endedAt && !(status === 'unknown' && !result))) return [];
-    const label = checkIn(state, call);
-    const at = beganAt ?? startedAt;
-    if (!label) return [];
-    const marks = {
-      ...onlyCalled(call, told),
-      ...wasLeft(state, callId, told),
-      ...lostSight(at, told),
-    };
-    return [{ label: named(label), at, step: callId, ...marks }];
-  });
-  return [...open, ...calls].sort((a, b) => byTime(b.at, a.at));
+  return runs
+    .filter(({ why, behind }) => why === 'open' && !behind)
+    .map((run) => {
+      const { callId, at, startedAt } = run.is;
+      const call = state.activities[callId];
+      const since = startedAt ?? at;
+      return {
+        ...{ label: nameOfRun(run), at: since, step: callId },
+        ...(call ? onlyCalled(call, told) : {}),
+        ...wasLeft(state, callId, told),
+        ...lostSight(since, told),
+      };
+    })
+    .sort((a, b) => byTime(b.at, a.at));
 }
 
 // ---- Files
@@ -1312,7 +1344,7 @@ export function lateFiles(
       if (!late.has(file.path) && !beganAfter(one.run.is, file))
         late.set(file.path, {
           late: one.check,
-          ...(one.tries.length ? { lateAgain: true } : {}),
+          ...(one.tries.length || one.open ? { lateAgain: true } : {}),
           ...(one.apart ? { lateApart: true } : {}),
           ...(lateWhere ? { lateWhere } : {}),
         });

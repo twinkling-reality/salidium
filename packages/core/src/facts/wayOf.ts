@@ -118,6 +118,8 @@ function howOf(call: Activity, { told, refused }: Seen): WayStep['how'] {
     return mayBeRefused(call, told) ? 'maybe-refused' : 'interrupted';
   if (call.byPerson && exit?.observation === 'unknown') return 'unknown';
   const isEdit = input.kind === 'fileEdit' || input.kind === 'fileWrite';
+  // Its request ended without it.
+  if (status === 'unknown' && !call.result) return 'open';
   return status === 'failed' && isEdit ? 'not-applied' : HOW[status];
 }
 
@@ -179,6 +181,7 @@ function stepOf(call: Activity, seen: Seen, longest?: number): WayStep {
   const { title, name } = isCommand
     ? { title: input.description, name: undefined }
     : { title: undefined, name: `${call.title}${answerTo(call)}` };
+  const how = howOf(call, seen);
   return {
     is: 'step',
     id: callId,
@@ -189,8 +192,8 @@ function stepOf(call: Activity, seen: Seen, longest?: number): WayStep {
     ...(name ? { name } : {}),
     ...(command ? { command: isLong ? `${command.slice(0, LISTED.command)}…` : command } : {}),
     ...('path' in input && input.path ? { path: pathIn(state, input.path) } : {}),
-    how: howOf(call, seen),
-    ...(call.status === 'running'
+    how,
+    ...(how === 'open'
       ? {
           ...onlyCalled(call, told),
           ...wasLeft(state, callId, told),

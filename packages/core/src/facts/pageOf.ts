@@ -40,6 +40,7 @@ import {
   lateFiles,
   linesOf,
   nameOf,
+  openRuns,
   runFacts,
   type Size as SizeOfRuns,
   shortRun,
@@ -117,7 +118,7 @@ interface Read {
 }
 
 function read(state: RunState, around: Around): Read {
-  const runs = allRuns(state, around);
+  const runs = [...allRuns(state, around), ...openRuns(state)];
   const last = lastRuns(runs);
   const work = workOf(state, around);
   const late = lateFiles(state, last.slice(0, SIZES[0]?.runs), work, runs);

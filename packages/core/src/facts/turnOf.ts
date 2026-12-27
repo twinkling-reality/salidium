@@ -388,7 +388,7 @@ export function turnOf(
     ...(heard ? { heard } : {}),
     did: {
       steps: callsOf(state, request).length,
-      runs: checks.slice(0, 3).map(({ run, tries }) => shortRun(state, run, around, { tries })),
+      runs: checks.slice(0, 3).map(({ run, ...later }) => shortRun(state, run, around, later)),
       more: Math.max(0, checks.length - 3),
       files: changedIn(state, request, work),
       commits: commits.list.map((one) => commitOf(state, one, work, branch)),

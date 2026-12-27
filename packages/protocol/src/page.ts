@@ -10,7 +10,7 @@ import type { CanonicalEvent, Hunk } from './events.ts';
  */
 export const PAGE_FORMAT = 1;
 /** Rows that were made by another version count as missing and are made again. */
-export const ROW_VERSION = 7;
+export const ROW_VERSION = 8;
 
 type ExplanationEvent = Extract<CanonicalEvent, { kind: 'salidium.explanation' }>;
 
@@ -126,6 +126,11 @@ export interface ShortRun {
    * printed then, which may not be its result.
    */
   again?: { times: number; at: string; why: Why; counts?: Counts };
+  /**
+   * A later run of the same check has no end in the record. It stands in `Facts.started`. 'call':
+   * nobody knows whether it began.
+   */
+  later?: 'run' | 'call';
   /** Why no result is known. The numbers in `counts` were printed then and may not be the result. */
   why?: Why;
   /** With 'open': when it began. */

@@ -386,7 +386,8 @@ type Plain =
   | 'amongMore'
   | 'amongStep'
   | 'half'
-  | 'tool';
+  | 'tool'
+  | 'later';
 /**
  * What limits the result of a run: its sentence on the page, and its words in one line with the
  * result, which stand in brackets behind it, right behind it, or as a sentence after it.
@@ -454,19 +455,20 @@ const ofNumbers = (why: Why | undefined): string => {
 };
 
 /** A later run may have printed numbers, and then it is not without a result. */
-const laterRun = (again: NonNullable<Run['again']>) => {
-  const later = `later ${mayNotHaveRun(again.why) ? 'call of it' : 'run'}`;
-  return numbers(again).length > 0
-    ? `The result of a ${later} is uncertain.`
-    : `A ${later} has no result.`;
+const laterRun = ({ again, later }: ShortRun): string | undefined => {
+  const isCall = later ? later === 'call' : mayNotHaveRun(again?.why);
+  const which = `later ${isCall ? 'call of it' : 'run'}`;
+  if (!later && again && numbers(again).length > 0) return `The result of a ${which} is uncertain.`;
+  return later || again ? `A ${which} has no result.` : undefined;
 };
 
 /** What limits a result, in the order in which it is read. */
 const limitsOf = (run: ShortRun): Limits => {
-  const { broke, part, conflict, sum, where, again, end, counts, why, byPerson } = run;
+  const { broke, part, conflict, sum, where, end, counts, why, byPerson } = run;
   const summed = `${sum && sum > 1 ? sum : 'several'} runs`;
   const partly = ofNumbers(why);
   const contrary = 'The records of this run contradict each other.';
+  const after = laterRun(run);
   return {
     // Which tests there are is not recorded: a pattern or a script may well take all of them.
     part: part && {
@@ -515,10 +517,7 @@ const limitsOf = (run: ShortRun): Limits => {
         : undefined,
     conflict: conflict && { page: contrary, line: contrary, as: 'after' },
     // The page says when, and why that run has none.
-    again: again && {
-      line: laterRun(again),
-      as: 'after',
-    },
+    again: after ? { line: after, as: 'after' } : undefined,
   };
 };
 
@@ -760,18 +759,21 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       ...(rest ? [{ text: s(rest) }] : []),
     ];
   };
+  const goesOn = (one: NonNullable<SessionRow['started']>, working: boolean, shown: Shown) =>
+    `${cut(one.label, 40)}: ${started(one, working, shown)}`;
   const marks = (row: SessionRow, last: string): Mark[] => {
     const { run, started: begun, apart, known, state, outside, own } = row;
     const [working, shown] = [state === 'works', last as Shown];
     if (run) {
       const line = brief(run, working, shown, row.perhaps);
       // A reason alone does not say which check it is about.
-      return why(run, working) ? [{ text: s(`${cut(run.command, 40)}: `) }, ...line] : line;
+      const named = why(run, working) ? [{ text: s(`${cut(run.command, 40)}: `) }, ...line] : line;
+      const ends = /[.]$/.test(line.at(-1)?.text ?? '');
+      return begun
+        ? [...named, { text: s(`${ends ? '' : '.'} ${goesOn(begun, working, shown)}`) }]
+        : named;
     }
-    if (begun) {
-      const says = started(begun, working, shown);
-      return [{ text: s(`${cut(begun.label, 40)}: ${says}`) }];
-    }
+    if (begun) return [{ text: s(goesOn(begun, working, shown)) }];
     const text = apart ? tried(apart, shown) : none(known);
     const other = outside
       ? `${many(outside, 'file')} changed outside the project.`
@@ -919,8 +921,11 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       const n = runs.length + more;
       if (!n) return undefined;
       // A later one without a result stands below, so what is here is not the last.
-      const isLast = !runs.some((run) => run.again);
-      if (n === 1) return s(isLast ? 'Last run' : 'Last run with a result');
+      const isLast = !runs.some((run) => run.again || run.later);
+      if (n === 1) {
+        if (isLast) return s('Last run');
+        return s(runs[0]?.why ? 'Earlier run' : 'Last run with a result');
+      }
       return s(`Last ${isLast ? 'run' : 'result'} of each of these ${num(n)} commands`);
     },
     /** The numbers of a run, or how it ended, or that no result is recorded. */

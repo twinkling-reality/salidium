@@ -62,6 +62,7 @@ import {
   savedIn,
   silentOn,
   standing,
+  standsFor,
   stepsOn,
   thereAgain,
   UNREAD,
@@ -166,11 +167,12 @@ const mayBeRefused = ({ truth }: Seen, { step, end }: Pick<Ran, 'step' | 'end'>)
 const hasOwnCode = ({ isLast, isChained, end }: Ran) =>
   isLast && (isChained || !end.startsWith('hidden'));
 /**
- * Whether a call was perhaps never a run: nobody permitted it, its program was not there, or it did
- * not get its turn. A script whose program is not there did begin.
+ * Whether a call was perhaps never a run: nobody permitted it, its program was not there, it did not
+ * get its turn, or nothing tells that it began. A script whose program is not there did begin.
  */
 const wasOnlyCalled = (seen: Seen, ran: Ran) =>
   ran.end === 'unrun' ||
+  (isOpen(ran) && !seen.truth.hasBegun(ran.step)) ||
   (ran.end === 'absent' && hasOwnCode(ran) && !/^(?:npm run|sh) /.test(ran.check.command)) ||
   mayBeRefused(seen, ran);
 const wasStopped = (seen: Seen, ran: Pick<Ran, 'step' | 'end'>, isSure: boolean) =>
@@ -192,19 +194,27 @@ const unknown = ({ truth }: Seen, ran: Ran) =>
  * Whether a later run of the same check came to no result: surely, or as far as one can see. One
  * that did not get its turn has none either, and nobody has to say so.
  */
-const hasLater = ({ truth }: Seen, runs: readonly Ran[], isSure: boolean) =>
+const hasLater = (
+  { truth }: Seen,
+  runs: readonly Ran[],
+  isSure: boolean,
+  listed: readonly Ran[] = [],
+) =>
   (isSure ? truth.runs : truth.checks).some((one) => {
     const results = truth.resultsOf(one);
     const isIt = isSure ? results[0] === NOT_KNOWN : results.includes(NOT_KNOWN);
-    return isIt && runs.some((ran) => isAnswer(one, ran));
+    const isListed = listed.some((last) => last === one || standsFor(last, one));
+    return isIt && !isListed && runs.some((ran) => isAnswer(one, ran));
   });
 /** The title over the runs of a page. */
 function areLast(seen: Seen, what: string | undefined, n: number, facts: Facts) {
   const { truth, page, say } = seen;
   const { runs, more, started } = facts;
   const shown = say.shown(page);
+  // One that stands in the same list, or before one that does, takes the last word from no other.
+  const listed = listedIn(truth, runs);
   const some = (isSure: boolean) =>
-    runs.some((run) => hasLater(seen, listedIn(truth, [run]), isSure));
+    runs.some((run) => hasLater(seen, listedIn(truth, [run]), isSure, isSure ? listed : []));
   const isNamed = (run: Run) => (path: string) =>
     saidOf(seen, run).every((reader) => reader.isNamed(path));
   return [
@@ -887,6 +897,13 @@ export const ROWS: Rows = {
 
   lastRun: [
     ['Last <run|run with a result>', (seen, [what], facts) => areLast(seen, what, 1, facts)],
+    [
+      'Earlier run',
+      (seen, _, facts) => [
+        ...areLast(seen, 'earlier', 1, facts),
+        falseGoodUnless(!!facts.runs[0]?.why, 'does not say that it is the last one with a result'),
+      ],
+    ],
     [
       'Last <run|result> of each of these @N commands',
       (seen, [what, n], facts) => areLast(seen, what, number(n), facts),
@@ -2071,9 +2088,14 @@ export const ROWS: Rows = {
   fact: [
     [
       '@X',
-      (seen, [text = ''], row) => {
+      (seen, [whole = ''], row) => {
         const { truth, page, say } = seen;
         const { run, started, apart } = row;
+        // Behind the last run stands a check that has no end.
+        const [, own = whole, label, begun = ''] =
+          (run && started && /^(.*\.) ([^:]+): ((?:Started|Called) .*)$/.exec(whole)) || [];
+        // A result alone has no full stop, and it gets one there.
+        const text = label && RESULT.test(own) && !own.includes('. ') ? own.slice(0, -1) : own;
         // A reason alone does not say which check it is about, so its command stands before it.
         const [command = '', reason] = text.split(/: (.*)/);
         const isNamed = (whole: string) => whole.startsWith(command.replace(/…$/, ''));
@@ -2082,12 +2104,21 @@ export const ROWS: Rows = {
           const { runs, more } = page.facts;
           const isTold = !!say.changedAfter(row) || text.includes('Files may have changed since.');
           const why = reason && isNamed(run.command) ? reason : undefined;
+          const saysLater = /\ba later (?:run|call of it) (?:has no result|is uncertain)\./i.test(
+            text,
+          );
+          // The line tells of a later one, and what came out of the check after an earlier one.
+          const isAgain = (one: Ran) =>
+            ran !== undefined && ((saysLater && isAnswer(one, ran)) || isAnswer(ran, one));
           return [
             ...lineOf(seen, why ?? text, run),
+            ...(label && started ? notesIn(seen, begun, started, WHY) : []),
+            wrongUnless(
+              !label || started?.label.startsWith(label.replace(/…$/, '')) === true,
+              'names another check than the one that has no end',
+            ),
             ...standing(seen, run, {
-              saysLater: /\ba later (?:run|call of it) (?:has no result|is uncertain)\./i.test(
-                text,
-              ),
+              saysLater,
               isNamed: ran ? namedInRow(seen, ran) : () => false,
             }),
             // Without a result nobody takes the files for checked.
@@ -2097,7 +2128,9 @@ export const ROWS: Rows = {
               'counts other checks than its page has',
             ),
             // A failure is no good news, and an agent that works is not at the end.
-            run.end === 'failed' || page.state === 'works' ? undefined : areOpenTold(seen, [text]),
+            run.end === 'failed' || page.state === 'works'
+              ? undefined
+              : areOpenTold(seen, [whole], isAgain),
             falseGoodUnless(
               run.end === 'failed' ||
                 !!run.broke ||
