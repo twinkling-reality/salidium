@@ -545,7 +545,11 @@ describe('a press on "Ask another agent"', () => {
       logLevel: 'silent',
     });
     const { ask } = await until(ONE, isAnswered(1));
-    expect(ask).toEqual({ can: 'start', file: fileOf(ONE) });
+    const isMac = process.platform === 'darwin';
+    expect(ask).toEqual({
+      ...(isMac ? { can: 'start' } : { can: 'copy', because: 'not-here' }),
+      file: fileOf(ONE),
+    });
     expect(await press(ONE, 'DELETE')).toEqual([204]);
     expect(calls()).toEqual([]);
   });
