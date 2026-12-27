@@ -619,7 +619,7 @@ function onTurnEnded(state: RunState, e: StoredEventOf<'turn.ended'>, log: Chang
   if (!turn && e.turnId) turn = openForWork(state, e.turnId, e);
   if (!turn) return;
   const { id } = turn;
-  const { accounts, answer, last, isNew, hidden, before } = answerAt(state, turn, e);
+  const { accounts, answer, last, isNew, hidden, before, movedTo } = answerAt(state, turn, e);
   if (answer && e.parts) sayWhole(state, turn, e, answer, before, log);
   if (turn.endedAt && turn.endedAt !== e.ts) turn.otherEnds = [...(turn.otherEnds ?? []), e.ts];
   // Codex writes one end of a turn, after all of its work. Each hook tells when it arrived, which can
@@ -645,10 +645,9 @@ function onTurnEnded(state: RunState, e: StoredEventOf<'turn.ended'>, log: Chang
     // A stop hook can send the agent back to work: the last answer counts, not the first.
     if (same || staysSo || (!isLast && e.ts <= turn.endedAt)) {
       if (last) turn.endedBy = last.by;
-      // A hook tells when it came, which can be behind the next answer.
-      if (last?.of.some(({ at }) => at === turn.endedAt) && last.at !== turn.endedAt) {
+      if (movedTo) {
         turn.otherEnds = [...(turn.otherEnds ?? []), turn.endedAt];
-        turn.endedAt = last.at;
+        turn.endedAt = movedTo;
       }
       // The same answer keeps the number that a hidden value has in it.
       const isOther = unnumbered(last?.text ?? '') !== unnumbered(turn.lastMessage ?? '');
@@ -752,7 +751,8 @@ function setLast(state: RunState, turn: Turn, text: string): void {
 /**
  * Lays what an end tells over all that was told of the answers of its turn. `answer`: the one that it
  * is an account of, and `last` the last one of the turn. `isNew`: that is this one, and nobody told
- * it before. `before`: the entries that told of this answer before, by their numbers.
+ * it before. `before`: the entries that told of this answer before, by their numbers. `movedTo`: when
+ * the turn ended after all. A hook can tell it late, and the record before the last block is written.
  */
 function answerAt(
   state: RunState,
@@ -764,12 +764,14 @@ function answerAt(
   last?: Answer | undefined;
   isNew: boolean;
   before: Set<number>;
+  movedTo?: string | undefined;
   hidden: boolean;
 } {
   const inMessage = hiddenInMessage(state, turn, e);
   hideInTurn(state, turn, inMessage);
   const accounts: Account[] = [...accountsOf(turn)];
   const [count, before] = [accounts.length, new Set(accounts.map(({ seq }) => seq))];
+  const ended = accounts.find(({ at }) => at === turn.endedAt);
   if (!e.lastMessage) return { accounts, before, isNew: false, hidden: false };
   const lastMessage = withoutValues(e.lastMessage, inMessage);
   const newest = state.newest?.turn === turn.id ? state.newest : undefined;
@@ -792,6 +794,7 @@ function answerAt(
     ...{ answer, last, before },
     isNew: isNew && accounts.length > count,
     hidden: hidden.length > 0,
+    movedTo: ended && last?.of.includes(ended) && last.at !== turn.endedAt ? last.at : undefined,
   };
 }
 

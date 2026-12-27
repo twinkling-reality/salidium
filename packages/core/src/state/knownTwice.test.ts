@@ -1067,13 +1067,20 @@ describe('the answers of an agent that a stop hook sent back', () => {
     }
   });
 
-  it('are over with the last one, and with the record of Codex', () => {
+  it('are over with their last piece, and with the record of Codex', () => {
     const [one, two, three] = ['Done.', 'More.', 'Done.'].map((text, i) =>
       answered(5 + 2 * i, text),
     ) as [ReturnType<typeof answered>, ReturnType<typeof answered>, ReturnType<typeof answered>];
     const hooks = [one.hook, two.hook, three.hook];
     // Before the record tells of the last one, its hook is no second one of the first.
     expect(shown(...hooks, ...one.record).state.lastMessage).toBe('Done.');
+    // One in blocks or in pieces is over with the last of them.
+    const pieces = ['It begins he', 're. It goes on', ' and ends.'];
+    const long = cut(5, pieces, pieces.join(''), true);
+    const { endedAt, otherEnds = [] } = sessionOf(...begin, ...long).state.turns[0] ?? {};
+    const times = long.filter(({ kind }) => kind === 'turn.ended').map(({ ts }) => ts);
+    expect(endedAt).toBe(times.at(-1));
+    expect(new Set([endedAt, ...otherEnds])).toEqual(new Set(times));
     // Codex ends a turn once in its record, and a hook that comes later does not end it earlier.
     const inOne = [...one.record.slice(0, 1), ...two.record.slice(0, 1), ...three.record];
     const late = ends('hook', 9.5, 'More.');
