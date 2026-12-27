@@ -18,7 +18,7 @@ function told(edits: readonly string[], ...commands: string[]) {
     b.turnStarted('Clean up'),
     ...edits.flatMap((path, i) => b.edit(`e${i}`, `${ROOT}/${path}`, 1, 1)),
     ...commands.flatMap((command, i) =>
-      b.command(`c${i}`, command, command.startsWith('rm') ? '' : PASS, { exitCode: 0 }),
+      b.command(`c${i}`, command, command.includes('vitest') ? PASS : '', { exitCode: 0 }),
     ),
     b.turnEnded('Done.'),
   ];
@@ -40,6 +40,17 @@ describe('a test file that was removed', () => {
       because: '2 test files were deleted, and no check shows what they tested.',
       open: [`${ROOT}/a.test.ts`, `${ROOT}/b.test.ts`],
     });
+  });
+
+  it('is told also when only the command names it that removed it', () => {
+    const open = [`${ROOT}/src/pay.test.ts`];
+    for (const remove of ['rm src/pay.test.ts', 'git rm src/pay.test.ts']) {
+      expect(told(['src/pay.ts'], remove, TESTS), remove).toMatchObject({ open });
+      expect(told(['src/pay.ts'], `${remove} && ${TESTS}`), remove).toMatchObject({
+        because: 'The test file pay.test.ts was deleted, and no check shows what it tested.',
+        open,
+      });
+    }
   });
 
   it('is told by what is open first: a change behind the check, or no check at all', () => {

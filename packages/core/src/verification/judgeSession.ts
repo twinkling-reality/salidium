@@ -33,8 +33,8 @@ export interface SessionJudgment {
    */
   lostTests: readonly FileState[];
   /**
-   * Shown, and no check has to cover them: files that only words name beside recorded ones, and
-   * documents that changed after the checks.
+   * Shown, and no check has to cover them: files that only words name beside recorded ones, but for
+   * a test that went, and documents that changed after the checks.
    */
   aside: ReadonlySet<string>;
   /** Those of them that are documents, the newest change first. */
@@ -319,7 +319,9 @@ export function judgeSession(state: RunState): SessionJudgment {
       );
     now.set(file.path, entry);
     if (scratch.has(file.path)) continue;
-    if (recorded && file.inferred) aside.add(file.path);
+    // A test that stood there before the session may be the one that failed, so it is told when it went.
+    const isOldTest = isLost && file.changeCount === 1;
+    if (recorded && file.inferred && !isOldTest) aside.add(file.path);
     const { run } = entry;
     const isCovered = run !== undefined && !entry.refuted && !entry.doubted;
     if (!isCovered && isDocument(file)) {
