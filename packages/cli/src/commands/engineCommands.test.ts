@@ -665,14 +665,21 @@ describe('Salidium local stdio MCP engine tools + adversarial security', () => {
     const home = join(root, 'home');
     mkdirSync(home, { recursive: true });
     initRepo(repo, { 'src/index.ts': 'export const ok = true;\n' });
-    const io = captureIo();
-    const code = await runTourCommand(['tour', repo, '--trust-zone=client_typo', '--json'], {
-      cwd: repo,
-      home,
-      io: io.io,
-    });
-    expect(code).toBe(2);
-    expect(`${io.stdout}${io.stderr}`).toContain('Invalid --trust-zone');
+    for (const args of [
+      ['tour', repo, '--trust-zone=client_typo', '--json'],
+      ['tour', repo, '--json', '--trust-zone'],
+      ['tour', repo, '--trust-zone', '--json'],
+      ['tour', repo, '--trust-zone=', '--json'],
+    ]) {
+      const io = captureIo();
+      const code = await runTourCommand(args, {
+        cwd: repo,
+        home,
+        io: io.io,
+      });
+      expect(code, args.join(' ')).toBe(2);
+      expect(`${io.stdout}${io.stderr}`, args.join(' ')).toContain('--trust-zone');
+    }
   });
 
   it('rejects missing value for --fail-on-risk in review', async () => {

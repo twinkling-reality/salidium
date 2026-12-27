@@ -1390,10 +1390,15 @@ export async function runTourCommand(
   }
 
   // Local repository commit-pinned tour
-  const tzRaw = getFlagValue(argv, '--trust-zone');
+  const tzFlag = parseRequiredValueFlag(argv, '--trust-zone');
+  if (tzFlag.present && 'error' in tzFlag) {
+    if (json) writeJson(io, { ok: false, error: tzFlag.error });
+    else io.err(`${tzFlag.error}\n`);
+    return 2;
+  }
   let trustZone: TrustZone = 'personal';
-  if (tzRaw !== undefined) {
-    const parsed = parseTrustZone(tzRaw);
+  if (tzFlag.present) {
+    const parsed = parseTrustZone(tzFlag.value);
     if (!parsed) {
       const msg = 'Invalid --trust-zone: expected "personal", "oss-reference", or "client:<slug>".';
       if (json) writeJson(io, { ok: false, error: msg });

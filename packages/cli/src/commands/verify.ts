@@ -788,7 +788,13 @@ export async function runVerifyCommand(
     (typeof envSession === 'string' && SAFE_SESSION_ID_RE.test(envSession.trim())
       ? envSession.trim()
       : undefined);
-  const trustZoneRaw = getFlagValue(argv, '--trust-zone');
+  const tzFlag = parseRequiredValueFlag(argv, '--trust-zone');
+  if (tzFlag.present && 'error' in tzFlag) {
+    if (json) io.out(`${JSON.stringify({ ok: false, error: tzFlag.error }, null, 2)}\n`);
+    else io.err(`${tzFlag.error}\n`);
+    return 2;
+  }
+  const trustZoneRaw = tzFlag.present ? tzFlag.value : undefined;
   const workspaceIdRaw = getFlagValue(argv, '--workspace-id') ?? 'default';
 
   let failOnRisk: 'medium' | 'high' | null = null;

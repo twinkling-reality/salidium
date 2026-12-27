@@ -506,14 +506,21 @@ describe('Wave 7 CLI, SCIP Build, Verify & Guardrail Security', () => {
     const { repoDir, homeDir } = initGitRepo({
       'src/index.ts': 'export const ok = true;\n',
     });
-    const io = makeIo();
-    const code = await runVerifyCommand([repoDir, '--trust-zone=client_typo', '--json'], {
-      cwd: repoDir,
-      home: homeDir,
-      io: io.io,
-    });
-    expect(code).toBe(2);
-    expect(`${io.stdout}${io.stderr}`).toContain('Invalid --trust-zone');
+    for (const args of [
+      [repoDir, '--trust-zone=client_typo', '--json'],
+      [repoDir, '--json', '--trust-zone'],
+      [repoDir, '--trust-zone', '--json'],
+      [repoDir, '--trust-zone=', '--json'],
+    ]) {
+      const io = makeIo();
+      const code = await runVerifyCommand(args, {
+        cwd: repoDir,
+        home: homeDir,
+        io: io.io,
+      });
+      expect(code, args.join(' ')).toBe(2);
+      expect(`${io.stdout}${io.stderr}`, args.join(' ')).toContain('--trust-zone');
+    }
   });
 
   it('refuses read-only and non-UTF-8 guardrail settings files and creates backups', () => {
