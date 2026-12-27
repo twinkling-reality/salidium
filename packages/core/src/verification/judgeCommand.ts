@@ -830,7 +830,7 @@ const filesIn = (check: string) =>
 
 /**
  * When the command ended with an error and no check is shown to have failed, the last one that
- * passed says so.
+ * printed a pass says so. Whether that was its own error nobody knows where its end is hidden.
  */
 function noteBroke(rows: readonly CheckedRun[], { hasFailed }: Known): void {
   if (!hasFailed) return;
@@ -838,9 +838,26 @@ function noteBroke(rows: readonly CheckedRun[], { hasFailed }: Known): void {
     ({ end, broke, caveats, summary }) =>
       end === 'fail' || broke || summary?.stopped || caveats.some((one) => TOLD.has(one)),
   );
-  const last = isExplained ? undefined : rows.findLast(({ end }) => end === 'pass');
-  if (last) last.broke = 'command';
+  if (isExplained) return;
+  const hasPassed = ({ end, summary, caveats }: CheckedRun) =>
+    end === 'pass' ||
+    (end === 'unknown' &&
+      summary?.outcome === 'pass' &&
+      caveats.some((one) => END_UNSEEN.has(one)));
+  const last = rows.findLast(hasPassed);
+  if (!last) return;
+  if (last.end === 'pass' || last.summary?.counts?.passed) last.broke = 'command';
+  // Without a number nothing is left to tell but that the command failed.
+  else Object.assign(last, { caveats: ['failure-not-attributed'], step: true });
 }
+
+/** A pass was printed, and nobody saw whether it was the end of the check. */
+const END_UNSEEN: ReadonlySet<Caveat> = new Set([
+  'exit-hidden',
+  'part-hidden',
+  'script-goes-on',
+  'result-shared',
+]);
 
 const TOLD: ReadonlySet<Caveat> = new Set([
   'failure-not-attributed',

@@ -429,7 +429,7 @@ const WHY: readonly Note[] = [
   ],
   ['Salidium could not determine the result.', (seen, _, ran) => unknown(seen, ran)],
   [
-    'The exit code of this check is not recorded, and Salidium found no result in its output.',
+    'The exit code of this check is not recorded, and its output does not show whether it passed.',
     (seen, said, ran) => unknown(seen, ran) ?? isCodeHidden(seen, said, ran),
   ],
   [

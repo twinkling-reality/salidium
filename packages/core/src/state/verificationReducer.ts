@@ -149,9 +149,10 @@ type RunWords = Pick<Partial<Verification>, 'runner' | 'broke' | 'exit'> & {
 };
 
 /** Why the result of a run is not known. */
-function whyUnknown({ runner, caveats = [] }: RunWords): string {
+function whyUnknown({ runner, broke, caveats = [] }: RunWords): string {
   const has = (caveat: string) => caveats.includes(caveat);
   const who = runner && runner !== 'npm-script' ? runner : 'The check';
+  const its = who.replace(/^The/, 'the');
   if (has('no-tests-ran')) return `${who} found no tests to run.`;
   if (has('not-reached'))
     return `${who} did not run, because an earlier step of the command failed.`;
@@ -166,8 +167,7 @@ function whyUnknown({ runner, caveats = [] }: RunWords): string {
   if (has('interrupted') || has('not-finished'))
     return `${who} was refused, cancelled or cut off before it finished.`;
   if (has('timed-out')) return `${who} ran out of time.`;
-  if (has('maybe-skipped'))
-    return `${who} runs only when the step before it fails, and the records do not show whether it ran.`;
+  if (has('maybe-skipped')) return `The records do not show whether ${its} ran.`;
   if (has('hidden-by-negation'))
     return `${who} stands behind a "!", so the exit code says the opposite of its result.`;
   if (has('withheld')) return 'The output was not kept, because the command read a sensitive file.';
@@ -178,6 +178,8 @@ function whyUnknown({ runner, caveats = [] }: RunWords): string {
     return 'The command printed a result, and the records do not show whether it belongs to this check.';
   if (has('failure-shared'))
     return 'The command printed a failure, and the records do not show whether it belongs to this check.';
+  if (broke === 'command')
+    return 'The printed results passed, the command ended with an error, and the records do not show which step failed.';
   if (has('script-goes-on')) return 'The records do not show how the script ended after its tests.';
   if (has('script'))
     return 'The script ended without an error, and the records do not show what it checked.';
@@ -187,7 +189,9 @@ function whyUnknown({ runner, caveats = [] }: RunWords): string {
     const hid = has('hidden-by-pipe') ? 'the pipe' : 'a later step of the command';
     if (has('output-truncated'))
       return `Only a part of the output was recorded, and ${hid} hid the exit code.`;
-    return `The output shows no result of ${who.replace(/^The/, 'the')} that can be read, and ${hid} hid its exit code.`;
+    return has('no-summary-parsed')
+      ? `The output shows no result of ${its} that can be read, and ${hid} hid its exit code.`
+      : `The printed result may not be the last word of ${its}, and ${hid} hid its exit code.`;
   }
   return 'The records do not show how it ended.';
 }
@@ -214,8 +218,9 @@ export function explainRun(run: RunWords): string | undefined {
       has('hidden-by-pipe') ? 'the pipe' : 'another step of the command'
     } hid the exit code.`;
   if (has('exit-inferred')) return 'Read from the output; the command reported no exit code.';
+  // Of `npm test > /dev/null && echo OK || echo FAILED` its last word tells it, and no exit code.
   if (has('no-summary-parsed'))
-    return 'Read from the exit code; the output showed no result that Salidium can read.';
+    return 'Read from how the command ended; the output showed no result that Salidium can read.';
   if (has('scope-unknown'))
     return 'A script of the project ran it, and what it covers is not known.';
   if (has('scope-partial')) return 'It ran a part only.';

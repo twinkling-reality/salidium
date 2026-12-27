@@ -3638,13 +3638,13 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       'npx vitest run; git stash pop',
       1,
       { output: lines(vitest(3), 'Error: Unhandled rejection', ...NOT_BACK) },
-      'vitest run: unknown (exit-hidden) 3/0',
+      'vitest run: unknown (exit-hidden) 3/0 broke by command',
     ],
     [
       'npx vitest run; git stash pop',
       1,
       { output: lines(vitest(3), 'error: the files would be overwritten') },
-      'vitest run: unknown (exit-hidden) 3/0',
+      'vitest run: unknown (exit-hidden) 3/0 broke by command',
     ],
   ],
   [
@@ -4187,6 +4187,40 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
         `${check.replace('npx ', '')}: pass broke by command`,
       ],
     ),
+  ],
+  [
+    'a command that failed says so beside the passes that were printed',
+    ...(
+      [
+        ['npm test && git push', "error: failed to push some refs to 'origin'", 'script-goes-on'],
+        ['npm test && npm publish', 'npm error code E403', 'script-goes-on'],
+        ['npx vitest run; node sync.mjs', 'Error: no database', 'exit-hidden'],
+      ] as const
+    ).map(
+      ([command, error, why]): Row => [
+        command,
+        1,
+        { output: lines(vitest(9), error) },
+        `${command.startsWith('npm test') ? 'npm test' : 'vitest run'}: unknown (${why}) 9/0 broke by command`,
+      ],
+    ),
+    [
+      'go test ./... && docker build .',
+      1,
+      { output: 'ok  \tshop/pay\t0.31s\nERROR: failed to solve: node:99: not found' },
+      'go test ./...: unknown (failure-not-attributed) or a step',
+    ],
+    // It says itself why there is no result.
+    [
+      'npx vitest run; node sync.mjs',
+      124,
+      { output: vitest(9), interrupted: true },
+      'vitest run: unknown (interrupted) 9/0',
+    ],
+  ],
+  [
+    'a check behind the place where the shell left without an error is no check that did not run',
+    ['npx vitest run; exit 0; npx tsc --noEmit', 0, { output: vitest(9) }, 'vitest run: pass 9/0'],
   ],
 ];
 

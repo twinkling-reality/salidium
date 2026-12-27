@@ -728,6 +728,42 @@ describe('what limits the result of a run', () => {
       'partial',
       'The printed results passed, but the command ended with an error.',
     ],
+    [
+      'printed results that passed and another step that failed',
+      { run: 'npx vitest run && git push', prints: `${PASS}! [rejected] main -> main`, exit: 1 },
+      'pass',
+      'Its results passed, and the command ended with an error.',
+    ],
+    [
+      'a script that may go on, in a command that failed',
+      { run: 'npm test && git push', prints: `${PASS}error: failed to push some refs`, exit: 1 },
+      'unknown',
+      'The printed results passed, the command ended with an error, and the records do not show which step failed.',
+    ],
+    [
+      'a pipe behind printed results',
+      { run: 'npx vitest run 2>&1 | tail -5', prints: PASS },
+      'pass',
+      'Read from the printed results; the pipe hid the exit code.',
+    ],
+    [
+      'printed results with an error of anybody below them',
+      { run: 'npx vitest run; ./sync.sh; echo done', prints: `${PASS}Error: no database\ndone\n` },
+      'unknown',
+      'The printed result may not be the last word of vitest, and a later step of the command hid its exit code.',
+    ],
+    [
+      'a check that an earlier step may have kept from running',
+      { run: 'if ./gen.sh; then npm test; fi', prints: 'ready\n' },
+      'unknown',
+      'The records do not show whether the check ran.',
+    ],
+    [
+      'a word that the command prints when the check failed',
+      { run: 'npm test > /dev/null 2>&1 && echo OK || echo FAILED', prints: 'FAILED\n' },
+      'fail',
+      'Read from how the command ended; the output showed no result that Salidium can read.',
+    ],
   ])('says so for %s', (_, step, outcome, note) => {
     const { view } = session([step]);
     const [run] = view.verified.runs;

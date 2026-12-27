@@ -1023,6 +1023,36 @@ describe('the last run of each check', () => {
     if (broke === 'command') expect(run?.command).toBe(command);
   });
 
+  it.each([
+    ['npm test && git push', "error: failed to push some refs to 'origin'"],
+    ['pytest -q && python3 manage.py migrate', 'django.db.utils.OperationalError: refused'],
+    ['npx vitest run; node scripts/sync.mjs', 'Error: no database'],
+  ])('tells of the error of a command whose tests passed: %s', (command, error) => {
+    const printed = command.startsWith('pytest') ? '11 passed in 0.12s\n' : PASSED;
+    const session = checks([command, printed + error, 1]);
+    expect(session.page.facts.runs).toMatchObject([
+      { end: 'unknown', counts: { passed: 11 }, broke: 'command', command },
+    ]);
+    expect(groupOf(session)).toBe('day');
+    expect(say.fact(session.row, LATER)).toMatch(
+      /^11\u00a0passed, but the command reported an error\. The /,
+    );
+    // Go prints no number, and then nobody can tell more than that the command failed.
+    const go = checks(['go test ./... && docker build .', `ok  \tshop/pay\t0.31s\n${error}`, 1]);
+    expect(say.fact(go.row, LATER)).toBe(
+      'The command failed. The record does not show whether go test ./... or another step of it failed.',
+    );
+  });
+
+  it('does not call a session failed for numbers that another step may have printed', () => {
+    const failed = '      Tests  1 failed | 10 passed (11)\n';
+    const session = checks(['npm test; cat last.log', failed]);
+    expect(session.page.facts.runs).toMatchObject([
+      { end: 'unknown', counts: { failed: 1 }, why: 'result-shared' },
+    ]);
+    expect(groupOf(session)).toBe('day');
+  });
+
   it('puts a check that ended with an error before others that passed later', () => {
     const later = '  5 passed (3.2s)\n';
     const { runs } = checks(['npx vitest run', PASSED, 1], ['npx playwright test', later]).page
