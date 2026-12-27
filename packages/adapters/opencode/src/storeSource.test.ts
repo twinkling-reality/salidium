@@ -1163,6 +1163,36 @@ describe('OpenCode raw records', () => {
     expect(input.kind === 'mcp' && isSensitiveMcpFileRead(input)).toBe(true);
   });
 
+  it.each(['file_uri', 'resource_uri', 'file_url', 'documentUri'])(
+    'recognizes %s on OpenCode MCP read and raw record',
+    (key) => {
+      const uri = `file://${PROJECT}/%2Eenv`;
+      const { input } = mapToolInput('fs_read_file', { [key]: uri }, '');
+      expect(input.kind === 'mcp' && isSensitiveMcpFileRead(input)).toBe(true);
+      const id = store.session({ directory: PROJECT });
+      const msg = store.message(id, 'assistant', {
+        time: { created: T0 + 1 },
+        content: [
+          {
+            type: 'tool',
+            id: 'call-uri-1',
+            tool: 'fs_read_file',
+            state: {
+              status: 'completed',
+              input: { [key]: uri },
+              output: 'MY_PRIVATE_BODY=1',
+            },
+          },
+        ],
+      });
+      const ref = harness()
+        .poll()
+        .find((e) => e.source.ref?.recordId === `${id}/${msg.id}#0`)?.source.ref;
+      const read = createOpenCodeStoreSource().readRawRecord(path, ref ?? {});
+      expect('uris' in read && read.uris).toEqual([uri]);
+    },
+  );
+
   it.each([
     `file://${PROJECT}/%2Eenv`,
     `file://localhost${PROJECT}/.%65nv`,

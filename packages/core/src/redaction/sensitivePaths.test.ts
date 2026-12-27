@@ -302,6 +302,24 @@ describe('MCP read arguments', () => {
     ).toBe(true);
   });
 
+  it.each(['file_uri', 'resource_uri', 'file_url', 'documentUri', 'FILE_URI'])(
+    'treats %s as a URI argument, including when clipped',
+    (key) => {
+      expect(read(JSON.stringify({ [key]: 'file:///repo/%2Eenv' }))).toBe(true);
+      expect(read(JSON.stringify({ [key]: 'file:///repo/%ZZ' }))).toBe(true);
+      expect(read(`{"${key}":"file:///repo/%2Eenv","padding":"xx`)).toBe(true);
+      expect(read(`{"${key}":"file:///repo/%ZZ","padding":"xx`)).toBe(true);
+      expect(read(JSON.stringify({ [key]: 'file:///repo/notes.md' }))).toBe(false);
+    },
+  );
+
+  it('does not treat unrelated words ending in url/uri as URI arguments', () => {
+    expect(read(JSON.stringify({ curl: 'file:///repo/.env', furl: 'file:///repo/.env' }))).toBe(
+      false,
+    );
+    expect(read('{"curl":"file:///repo/.env","padding":"xx')).toBe(false);
+  });
+
   it('recovers an encoded path from a clipped excerpt, alone or in a list', () => {
     expect(read('{"uri":"file:///repo/%2Eenv","padding":"xx')).toBe(true);
     expect(read('{"paths":["/repo/a.ts","file:///repo/.%65nv"],"padding":"xx')).toBe(true);

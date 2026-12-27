@@ -172,6 +172,25 @@ describe('pathArgumentMetadata', () => {
     expect(pathArgumentMetadata({ uri: 'file:///repo/100%25.md' }).undecodable).toBe(false);
     expect(pathArgumentMetadata({ url: 'https://x/?q=100%' }).undecodable).toBe(false);
     expect(pathArgumentMetadata({ url: 'file:///repo/100%' }).undecodable).toBe(true);
+    expect(pathArgumentMetadata({ file_uri: 'file:///repo/%ZZ' })).toEqual({
+      paths: ['file:///repo/%ZZ'],
+      truncated: false,
+      undecodable: true,
+    });
+    expect(
+      pathArgumentMetadata({
+        resource_uri: 'file:///repo/.env',
+        file_url: 'file:///repo/.npmrc',
+        documentUri: 'file:///repo/id_rsa',
+        duration: '500ms',
+        curvature: '0.5',
+        curl: 'https://example.com',
+      }),
+    ).toEqual({
+      paths: ['file:///repo/.env', 'file:///repo/.npmrc', 'file:///repo/id_rsa'],
+      truncated: false,
+      undecodable: false,
+    });
   });
 });
 

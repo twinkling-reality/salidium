@@ -299,7 +299,8 @@ export function isSensitiveUri(value: string): boolean {
 }
 
 /** Keys whose values are URIs, decoded by whatever opens them. */
-const URI_KEY = /^(?:uri|uris|url|urls|href|hrefs)$/i;
+const URI_KEY =
+  /(?:^|[_-])(?:[Uu][Rr][Ii]|[Uu][Rr][Ll]|[Hh][Rr][Ee][Ff])[Ss]?$|[a-z0-9](?:Uri|Url|Href|URI|URL|HREF)s?$/;
 
 type McpInput = Extract<ToolInput, { kind: 'mcp' }>;
 
@@ -390,9 +391,15 @@ export function namesSensitiveMcpFile(input: McpInput): boolean {
     // fields only, alone or in a list; scanning all strings would suppress unrelated
     // database/browser MCP evidence. A quote or a backslash may be escaped inside the value.
     const fields =
-      /["']([\w-]{0,40}(?:path|file|file_?name)s?|uris?|urls?|hrefs?)["']\s*:\s*(\[\s*)?((?:"(?:[^"\\]|\\.)*"\s*,\s*)*"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')/gi;
+      /["']([\w-]{0,40}(?:path|file|file_?name|uri|url|href)s?)["']\s*:\s*(\[\s*)?((?:"(?:[^"\\]|\\.)*"\s*,\s*)*"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')/gi;
     for (const match of args.matchAll(fields)) {
-      const check = URI_KEY.test(match[1] ?? '') ? isSensitiveUri : isSensitivePath;
+      const key = match[1] ?? '';
+      const check = URI_KEY.test(key)
+        ? isSensitiveUri
+        : isPathArgument(key)
+          ? isSensitivePath
+          : undefined;
+      if (!check) continue;
       for (const quoted of (match[3] ?? '').matchAll(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g))
         if (check(unquote(quoted[0]))) return true;
     }

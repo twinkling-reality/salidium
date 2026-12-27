@@ -154,7 +154,8 @@ const PATH_ARGUMENT =
 /** What a file holds, beside its path: `files: [{ path, content }]`. */
 const CONTENT_ARGUMENT = /^(?:.*[_-])?(?:contents?|text|data|body|blob|diff|patch|message)$/i;
 /** Keys whose values are URIs, which whatever opens them percent-decodes. */
-const URI_ARGUMENT = /^(?:uri|uris|url|urls|href|hrefs)$/i;
+const URI_ARGUMENT =
+  /(?:^|[_-])(?:[Uu][Rr][Ii]|[Uu][Rr][Ll]|[Hh][Rr][Ee][Ff])[Ss]?$|[a-z0-9](?:Uri|Url|Href|URI|URL|HREF)s?$/;
 const MAX_PATH_ARGUMENTS = 32;
 const MAX_PATH_ARGUMENT_CHARS = 1000;
 

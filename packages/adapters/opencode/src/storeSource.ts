@@ -219,7 +219,8 @@ const SHOWN_TYPES = new Set([
 
 const PATH_KEY = /^(?:path|paths|file|files|file_?path|file_?paths)$/i;
 /** Keys whose values are URIs, which whatever opens them percent-decodes. */
-const URI_KEY = /^(?:uri|uris|url|urls|href|hrefs)$/i;
+const URI_KEY =
+  /(?:^|[_-])(?:[Uu][Rr][Ii]|[Uu][Rr][Ll]|[Hh][Rr][Ee][Ff])[Ss]?$|[a-z0-9](?:Uri|Url|Href|URI|URL|HREF)s?$/;
 
 interface Subjects {
   paths: string[];
