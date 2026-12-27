@@ -381,13 +381,16 @@ function groundVerificationClaim(
       refs: [],
     };
   // Set-aside runs do not reflect the files as they are, so they cannot supersede a failure claim.
-  const runs = ofTheFiles(state.verifications);
+  // Trial failures can still corroborate a failure claim, though trial runs never supersede one.
+  const runs = said.fails
+    ? state.verifications.filter((v) => !v.aside)
+    : ofTheFiles(state.verifications);
   const matching = runs.filter((v) => bearsOut(said, v.method)).sort(compareRuns);
 
   // A run that began after the claim overtook it. One that only ended after it is the run it means.
   const beganAfter = (v: Verification) =>
     isAfterClaim(v, c) && isAfterClaim({ at: v.startedAt ?? v.at, seq: v.startSeq ?? v.seq }, c);
-  const later = matching.find(beganAfter);
+  const later = matching.find((v) => !v.trial && beganAfter(v));
   if (later) {
     // Said on its own, a later failure would read as if the sentence had been wrong when it was said.
     const verifications = state.verifications.filter((v) => !beganAfter(v));
