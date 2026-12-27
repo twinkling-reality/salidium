@@ -205,20 +205,28 @@ export function namesCredential(name: string, value: string): boolean {
 }
 /** A password, or a key with what it opens. Behind such a name ordinary words are one too. */
 const NAMES_SURELY =
-  /(?:^|[^a-z])(?:pass(?:w(?:or)?d|phrase|code)|(?:store|key)pass|(?:api|app|access|auth|client|refresh)[-_]?(?:key|secret)|token|bearer|jwt|psk|secret[-_](?:access[-_])?key)$/;
+  /(?:^|[^a-z])(?:pass(?:w(?:or)?d|phrase|code)|(?:src|dest|trust|new|old)?(?:store|key)pass|(?:api|app|access|auth|client|refresh)[-_]?(?:key|secret)|token|bearer|jwt|psk|secret[-_](?:access[-_])?key)$|[a-z0-9][-_]pass$/;
 /** What has other values than a secret: `--secret my-app`, `--pwd /app`, `user.signingkey`. */
-const NAMES_PERHAPS = /(?:^|[^a-z])(?:secret|credentials?|pwd|pin|signing[-_]?key)$/;
+const NAMES_PERHAPS = /(?:^|[^a-z])(?:secret|credentials?|pwd|pin|signing[-_]?key)$|^-+pass$/;
 /** An option with such a name that says what to do, or that means another kind of token. */
 const NAMES_OTHER =
-  /^-*(?:ask|no|prompt|show|with|use|generate|reset|verify|skip|print|max|min|num|pad|eos|bos|unk|sep|cls|mask|stop|special|next|page|start|starting|continue|continuation|csrf|allow|require|list|get|create|revoke)[-_]/;
+  /(?:^|[-_./])(?:ask|no|prompt|show|with|use|enable|disable|allow|random|forgot|hash|low|high|first|generate|reset|verify|skip|print|max|min|num|pad|eos|bos|unk|sep|cls|mask|stop|special|next|page|start|starting|continue|continuation|csrf|require|list|get|create|revoke)[-_]|^scripts\./;
+const TOGGLE_VALUE = /^(?:yes|no|on|off|true|false|[01])$/i;
 /**
  * Whether the word behind a name in a command is a secret: `--password X`, `--api-key=X`. Any program
  * can have an option of such a name, so what stands there mostly for something else stays.
  */
 function isBehindName(name: string, value: string): boolean {
-  const key = inParts(name);
+  const key = inParts(name.replace(/^-D(?=[A-Z])/, ''));
   if (!isSecretName(name) || NAMES_OTHER.test(key)) return false;
-  if (EXAMPLE_WORDS.test(value) || NAMES_PLACE.test(value) || value.startsWith('@')) return false;
+  if (/(?:^|[-_./])change[-_]/.test(key) && TOGGLE_VALUE.test(value)) return false;
+  const isFileRef = value.startsWith('@')
+    ? !isRandom(value.slice(1)) || /[./]/.test(value)
+    : NAMES_PLACE.test(value) &&
+      (!isRandom(value) ||
+        /\.[a-z]{2,8}$/i.test(value) ||
+        /^(?:\.{0,2}|~)\/|^[a-z][\w+.-]*:\/\//i.test(value));
+  if (EXAMPLE_WORDS.test(value) || isFileRef) return false;
   if (/pass(?:w(?:or)?d|phrase|code)$/.test(key)) return true;
   if (/[\s\\]/.test(value) || isPlainSetting(value)) return false;
   if (NAMES_SURELY.test(key)) return true;
