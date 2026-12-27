@@ -872,6 +872,111 @@ describe('another agent', () => {
       expect(helperIn(found)?.report).toEqual({ text: `${report} 0.` });
       expect(read).toHaveLength(1);
     });
+
+    const atIso = (s: number) =>
+      new Date(Date.parse('2026-08-16T10:31:00.000Z') + s * 1000).toISOString();
+    const hookAt = (one: StoredEvent, s: number): StoredEvent => ({
+      ...one,
+      id: `${one.id}:h:${s}`,
+      ts: atIso(s),
+      tsSource: 'ingest',
+      source: { ...one.source, channel: 'hook' },
+    });
+    const recAt = (one: StoredEvent, s: number): StoredEvent => ({
+      ...one,
+      id: `${one.id}:r:${s}`,
+      ts: atIso(s),
+    });
+
+    it('keeps the report of a single-task helper when a hook step arrives just after its end', () => {
+      // Claude Code shape: record end at 4.02s right after hook end at 4.0s, late PreToolUse at 4.1s.
+      expect(
+        reports((b) => [
+          hookAt(begins(b), 0.6),
+          hookAt(over(b, 'One.'), 4),
+          recAt(over(b, 'One.'), 4.02),
+          hookAt(
+            { ...b.toolCalled('s1', 'Read', { kind: 'fileRead', path: '/a' }), agentId: 'h1' },
+            4.1,
+          ),
+          hookAt(
+            {
+              ...b.toolCompleted('s1', 'Read', { kind: 'generic', excerpt: 'ok' }),
+              agentId: 'h1',
+            },
+            4.2,
+          ),
+        ]),
+      ).toEqual(['One.']);
+      // Codex older-helper shape: wait record end at 5.0s after late PreToolUse at 4.1s.
+      expect(
+        reports((b) => [
+          recAt(begins(b), 1),
+          hookAt(begins(b), 1.05),
+          hookAt(over(b, 'One.'), 4),
+          hookAt(
+            { ...b.toolCalled('s1', 'Read', { kind: 'fileRead', path: '/a' }), agentId: 'h1' },
+            4.1,
+          ),
+          recAt(over(b, 'One.'), 5),
+        ]),
+      ).toEqual(['One.']);
+    });
+
+    it('keeps the report of the second task when a hook step arrives just after its end', () => {
+      expect(
+        reports((b) => [
+          hookAt(begins(b), 1),
+          hookAt(over(b, 'First.'), 4),
+          recAt(over(b, 'First.'), 4.02),
+          recAt(b.turnEnded('Done 1.'), 5),
+          recAt(b.turnStarted('Next'), 20),
+          hookAt(begins(b, 1), 21),
+          hookAt(over(b, 'Second.'), 24),
+          recAt(over(b, 'Second.'), 24.02),
+          hookAt(
+            { ...b.toolCalled('s2', 'Read', { kind: 'fileRead', path: '/b' }), agentId: 'h1' },
+            24.1,
+          ),
+        ]),
+      ).toEqual(['First.', 'Second.']);
+    });
+
+    it('shows no report for an active hooks-only step in a later request after a missing start', () => {
+      expect(
+        reports((b) => [
+          hookAt(begins(b), 1),
+          hookAt(
+            { ...b.toolCalled('s1', 'Read', { kind: 'fileRead', path: '/a' }), agentId: 'h1' },
+            2,
+          ),
+          hookAt(over(b, 'First.'), 4),
+          hookAt(b.turnEnded('Done 1.'), 6),
+          hookAt(b.turnStarted('Next'), 20),
+          hookAt(
+            { ...b.toolCalled('s2', 'Read', { kind: 'fileRead', path: '/b' }), agentId: 'h1' },
+            22,
+          ),
+        ]),
+      ).toEqual(['First.', 'no report']);
+    });
+
+    it('shows no report when the final task stays open after a hook end in the same request', () => {
+      expect(
+        reports((b) => [
+          hookAt(begins(b), 1),
+          hookAt(over(b, 'First.'), 4),
+          hookAt(b.turnEnded('Done 1.'), 6),
+          hookAt(b.turnStarted('Next'), 20),
+          hookAt(begins(b, 1), 21),
+          hookAt(over(b, 'Not yet.'), 24),
+          hookAt(
+            { ...b.toolCalled('s2', 'Read', { kind: 'fileRead', path: '/b' }), agentId: 'h1' },
+            35,
+          ),
+        ]),
+      ).toEqual(['First.', 'no report']);
+    });
   });
 
   it('has the hole of its report as a number', () => {

@@ -19,6 +19,7 @@ import type { Activity, Round, RunState, SubagentState } from '../state/runState
 import {
   beganAt,
   hasReport,
+  isLateCall,
   isStartTold,
   keptReport,
   taskAt,
@@ -332,15 +333,18 @@ function taskHere(tasks: readonly Round[][], { steps, signs }: HelperToBe): numb
  * long as it is not there nothing is said, because the report before it answers another task.
  */
 function reportHere(
+  state: RunState,
   helper: HelperToBe,
   events: readonly StoredEvent[],
   read: Read,
 ): { report?: Words } {
   const { lane } = helper;
-  const tasks = tasksOf(lane);
+  const tasks = tasksOf(lane, state);
   if (tasks.length < 2) return reportOf(lane, events);
   const here = taskHere(tasks, helper);
-  if (here === tasks.length - 1 && !lane.endedAt) return {};
+  const last = lane.rounds.at(-1);
+  if (here === tasks.length - 1 && !lane.endedAt && !(last && isLateCall(state, lane, last)))
+    return {};
   const { report: seq, end } = tasks[here]?.findLast(hasReport) ?? {};
   const isIt = (event: StoredEvent) => event.seq === seq;
   const entry = seq === undefined ? undefined : (events.find(isIt) ?? read(seq)[0]);
@@ -441,7 +445,7 @@ export function wayOf(
       at: lane.startedAt,
       ...(what ? { what } : {}),
       ...(kind ? { kind: cut(inOneLine(kind), 60) } : {}),
-      ...reportHere(one, events, read),
+      ...reportHere(state, one, events, read),
       steps: steps.list.map(listed),
       ...(steps.left ? { more: steps.left } : {}),
     };

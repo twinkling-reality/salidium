@@ -473,8 +473,31 @@ function apart(round: Round, i: number): Round[] {
     : [round];
 }
 
+/** Whether the newest call is a late hook from before the end of `before`. */
+export function isLateCall(state: RunState, lane: SubagentState, before: Round): boolean {
+  if (!before.end) return false;
+  const latest = ownEntry(state.activities, lane.newestCall ?? '');
+  if (!latest?.beganAt || latest.beganAt !== latest.startedAt) return false;
+  const over = earliest(before.end.at) ?? '';
+  const began = beganAt(latest);
+  return isOneMoment(over, began) || (!!before.end.at.record && began <= before.end.at.record);
+}
+
+/** Whether the subagent began working again after `before` without a reported next start. */
+function wentOn(state: RunState | undefined, lane: SubagentState, before: Round): boolean {
+  if (!before.end || lane.endedAt) return false;
+  if (!state) return isNextTask(lane, before, { start: {} });
+  if (isLateCall(state, lane, before)) return false;
+  if (before.end.at.record) return isNextTask(lane, before, { start: {} });
+  // Without a record end, a step in a later request well after the hook end begins a new task.
+  const latest = ownEntry(state.activities, lane.newestCall ?? '');
+  const over = earliest(before.end.at) ?? '';
+  const turn = latest && state.turns.find((t) => t.id === latest.turnId);
+  return !!turn && turn.startedAt > over;
+}
+
 /** The rounds of each task that a subagent was given. One that nobody told yet has none. */
-export function tasksOf(lane: SubagentState): Round[][] {
+export function tasksOf(lane: SubagentState, state?: RunState): Round[][] {
   const tasks: Round[][] = [];
   let before: Round | undefined;
   for (const round of lane.rounds.flatMap(apart)) {
@@ -483,7 +506,7 @@ export function tasksOf(lane: SubagentState): Round[][] {
     before = round;
   }
   // It went on after its report.
-  if (before?.end && !lane.endedAt && isNextTask(lane, before, { start: {} })) tasks.push([]);
+  if (before && wentOn(state, lane, before)) tasks.push([]);
   return tasks;
 }
 
