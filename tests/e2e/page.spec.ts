@@ -225,7 +225,7 @@ test('a new request waits while the keyboard stands on something, and not after 
 
   daemonAnswers.show(copied);
   await copy.click();
-  await expect(press(page, LABELS.copied)).toBeVisible();
+  await expect(copy).toContainText(LABELS.copied);
   daemonAnswers.show(newRequest);
   await expect(main(page)).toContainText(asked?.asked?.text ?? '');
   await expect(line).toHaveCount(0);
@@ -406,7 +406,7 @@ test('More opens, moves with the arrows, copies, and gives the keyboard back', a
   await expect(more).toBeFocused();
   await more.press('Enter');
   await menu.getByRole('menuitem', { name: LABELS.copyForAgent }).click();
-  await expect(press(page, LABELS.copied)).toBeVisible();
+  await expect(more).toContainText(LABELS.copied);
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(request(passed));
 });
 
@@ -424,7 +424,7 @@ test('what goes to another agent holds the whole answer, also when the page hold
   await openAddress(page, pageAddress(daemon, passed.page.id));
   await press(page, LABELS.more).click();
   await page.getByRole('menuitem', { name: LABELS.copyForAgent }).click();
-  await expect(press(page, LABELS.copied)).toBeVisible();
+  await expect(press(page, LABELS.more)).toContainText(LABELS.copied);
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(PARAGRAPHS[39] ?? '');
 });
 
@@ -924,7 +924,7 @@ test('a text that the browser does not copy stands there to be copied by hand', 
   await expect(main(page).locator('textarea')).toHaveValue(
     heard.page.turns.at(-1)?.heard?.text ?? '',
   );
-  await expect(press(page, LABELS.copied)).toHaveCount(0);
+  await expect(press(page, LABELS.copyAnswer)).not.toContainText(LABELS.copied);
   await page.keyboard.press('Escape');
   await expect(main(page).locator('textarea')).toHaveCount(0);
   await expect(press(page, LABELS.copyAnswer)).toBeFocused();

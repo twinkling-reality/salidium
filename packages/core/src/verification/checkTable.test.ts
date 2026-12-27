@@ -405,7 +405,9 @@ describe('a step with very many words', () => {
       const { user, system } = process.cpuUsage(from);
       return user + system;
     };
-    // The middle of several pairs, because whatever else the computer does slows both of a pair.
+    // Warm up before timing, and take the middle of several pairs to ignore runner noise.
+    timeFor(short);
+    timeFor(twice);
     const pairs = Array.from({ length: 7 }, () => timeFor(twice) / timeFor(short));
     expect(pairs.sort((a, b) => a - b)[3]).toBeLessThan(2.5);
   });
