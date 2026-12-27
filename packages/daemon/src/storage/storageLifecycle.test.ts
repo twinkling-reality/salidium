@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -819,6 +819,36 @@ describe('store reliability and upgrade invariants', () => {
       ]);
       expect(store.countSessionsNeedingReplay('9.9.9')).toBe(1);
     } finally {
+      store.close();
+    }
+  });
+
+  it('excludes internal sessions under the realpath of explainerFolder from replay', () => {
+    const { dir, store } = temporaryStore();
+    const realHome = join(dir, 'real-home');
+    const linkHome = join(dir, 'link-home');
+    mkdirSync(join(realHome, 'explainer'), { recursive: true });
+    symlinkSync(realHome, linkHome);
+    const prevHome = process.env.SALIDIUM_HOME;
+    process.env.SALIDIUM_HOME = linkHome;
+    try {
+      store.upsertSession({
+        ...summary('codex:real-explainer'),
+        cwd: join(realpathSync(realHome), 'explainer'),
+        internal: true,
+      });
+      store.upsertSession({
+        ...summary('codex:user-explainer'),
+        cwd: '/Users/alice/projects/explainer',
+        internal: true,
+      });
+      expect(store.sessionsNeedingReplay('9.9.9', 10).map((row) => row.sessionId)).toEqual([
+        'codex:user-explainer',
+      ]);
+      expect(store.countSessionsNeedingReplay('9.9.9')).toBe(1);
+    } finally {
+      if (prevHome === undefined) delete process.env.SALIDIUM_HOME;
+      else process.env.SALIDIUM_HOME = prevHome;
       store.close();
     }
   });

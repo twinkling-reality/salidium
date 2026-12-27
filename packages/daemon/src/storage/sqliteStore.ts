@@ -1,5 +1,5 @@
-import { chmodSync, existsSync, mkdirSync, statSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { chmodSync, existsSync, mkdirSync, realpathSync, statSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
 import { isOwnSummary, isOwnText, type RunState } from '@salidium/core';
@@ -121,7 +121,22 @@ const WORTH_JUDGING_AGAIN = `s.latest_seq >= 0
             AND rtrim(s.cwd, '/') NOT LIKE '%/.salidium/explainer'
             AND rtrim(s.cwd, '\\') NOT LIKE '%\\.salidium\\explainer'
             AND rtrim(s.cwd, '/') <> ?
+            AND rtrim(s.cwd, '\\') <> ?
+            AND rtrim(s.cwd, '/') <> ?
             AND rtrim(s.cwd, '\\') <> ?))`;
+
+function explainerFolders(): [string, string] {
+  const own = explainerFolder();
+  try {
+    return [own, realpathSync(own)];
+  } catch {
+    try {
+      return [own, join(realpathSync(dirname(own)), basename(own))];
+    } catch {
+      return [own, own];
+    }
+  }
+}
 
 /*
  * Every typed word has to appear somewhere in the row's name, repo, path or provider session id —
@@ -972,8 +987,15 @@ export class SqliteStore implements SalidiumStore {
   }
 
   sessionsNeedingReplay(reducerVersion: string, limit: number): SessionNeedingReplay[] {
-    const own = explainerFolder();
-    const rows = this.stmts.sessionsNeedingReplay.all(own, own, reducerVersion, limit) as Array<{
+    const [own, realOwn] = explainerFolders();
+    const rows = this.stmts.sessionsNeedingReplay.all(
+      own,
+      own,
+      realOwn,
+      realOwn,
+      reducerVersion,
+      limit,
+    ) as Array<{
       id: string;
       provider: string;
       provider_session_id: string;
@@ -990,10 +1012,12 @@ export class SqliteStore implements SalidiumStore {
   }
 
   countSessionsNeedingReplay(reducerVersion: string, besides: readonly string[] = []): number {
-    const own = explainerFolder();
+    const [own, realOwn] = explainerFolders();
     const row = this.stmts.countSessionsNeedingReplay.get(
       own,
       own,
+      realOwn,
+      realOwn,
       JSON.stringify(besides),
       reducerVersion,
     );
