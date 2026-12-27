@@ -2212,10 +2212,10 @@ function printsCredential(executable: string, args: string[]): boolean {
   if (executable === 'sops')
     return (
       args.some((arg) => /^(?:-d|--decrypt|decrypt)$/.test(arg)) &&
-      !args.some((arg) => /^(?:-i|--in-place|--output)\b/.test(arg))
+      !args.some((arg) => /^(?:-i|--in-place|--output)(?:=|$)/.test(arg))
     );
   if (executable === 'gh' && args.includes('status'))
-    return args.some((arg) => /^(?:-t|--show-token)$/.test(arg));
+    return args.some((arg) => /^(?:-[ah]*t[ah]*|--show-token(?:=true)?)$/.test(arg));
   if (printer === KUBERNETES_SECRET)
     return args.includes('config')
       ? args.includes('--raw')
