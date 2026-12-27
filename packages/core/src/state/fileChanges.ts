@@ -1,5 +1,6 @@
 import type { FileChange, FileChangeKind, StoredEvent, StoredEventOf } from '@salidium/protocol';
 import { isWithinFolder, pathBelow } from '../verification/folders.ts';
+import { recheckOtherSpans } from './aside.ts';
 import { basename, type ChangeLog, clip } from './changeLog.ts';
 import { forgetEdits, judgeRunsAgain, noteEdit, outdateRuns } from './editOrder.ts';
 import { groupOf } from './fileGroups.ts';
@@ -347,6 +348,7 @@ export function applyFileChange(
   noteLeft(state, file);
   noteEdit(state, file);
   outdateRuns(state, file);
+  recheckOtherSpans(state, e.seq, log, e.ts);
 
   if (!isNameOnly(change)) logChange(log, change, e.agentId);
   if (change.userModifiedBefore)

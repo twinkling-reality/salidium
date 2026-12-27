@@ -96,6 +96,8 @@ export interface GitMove {
   to?: string;
   /** Of `goes`: that branch begins here. */
   begins?: true;
+  /** Of `goes`: HEAD is detached rather than on a branch. */
+  detached?: true;
 }
 
 export interface CommandWrites {
@@ -199,6 +201,10 @@ export class Changes {
   private touches: Touch[] = [];
   private complains: string[] | undefined;
   private here: string | null | undefined;
+  /** Settings (such as `GIT_WORK_TREE=...` or `GIT_DIR=...`) for the current step. */
+  private settings: readonly string[] = [];
+  /** Repository folder override from `--work-tree`/`--git-dir`/`GIT_WORK_TREE`/`GIT_DIR`. */
+  private gitFolder: string | null | undefined;
   /** Where the step stands in the command. */
   private place = 0;
   private readonly from: string | undefined;
@@ -228,6 +234,8 @@ export class Changes {
     this.touches = [];
     this.complains = undefined;
     this.here = here;
+    this.settings = [];
+    this.gitFolder = undefined;
     this.place = node.place;
     this.set(node.words);
     const body = node.documents.map(({ text }) => text).join('\n');
@@ -483,7 +491,9 @@ export class Changes {
   }
 
   private run(started: Started, body: string): void {
-    const { program, args, folders } = started;
+    const { program, args, folders, settings } = started;
+    this.settings = settings;
+    this.gitFolder = undefined;
     for (const folder of folders) this.here = resolveFolder(this.here, folder);
     const isCheck = ruleFor(textOf(started)) !== undefined;
     // `\cp` is `cp`, whatever else that name stands for in this shell.
@@ -638,7 +648,25 @@ export class Changes {
         else if (this.touches.length === length && !GIT_ONLY_LOOKS.test(sub))
           this.touches.push({ path: KEPT_BY_GIT, below: true });
         const last = this.touches.at(-1);
-        if (move && last && this.touches.length > length) last.move = move;
+        if (move && last && this.touches.length > length) {
+          last.move = move;
+          if (sub === 'stash') {
+            const branch = stashBranchOf(
+              args.slice(args.length - rest.length).map(({ text }) => plain(text)),
+            );
+            if (branch)
+              this.touches.push({
+                path: KEPT_BY_GIT,
+                below: true,
+                move: {
+                  does: 'goes',
+                  place: this.place,
+                  ...(move.folder !== undefined ? { folder: move.folder } : {}),
+                  to: branch,
+                },
+              });
+          }
+        }
         return isRead;
       }
       case 'node':
@@ -747,12 +775,47 @@ export class Changes {
   /** Whether the command of Git is one of those that change files, or that surely change none. */
   private git(args: readonly Word[], body: string): boolean {
     let at = 0;
+    let workTree: string | null | undefined;
+    let gitDir: string | null | undefined;
+    const resolveSetting = (value: string) =>
+      this.resolve(plain(value.replace(/^(['"])(.*)\1$/, '$2'))) ?? null;
+    for (const setting of this.settings) {
+      if (setting.startsWith('GIT_WORK_TREE='))
+        workTree = resolveSetting(setting.slice('GIT_WORK_TREE='.length));
+      else if (setting.startsWith('GIT_DIR='))
+        gitDir = resolveSetting(setting.slice('GIT_DIR='.length));
+    }
+    if (workTree === undefined && this.variables.has('GIT_WORK_TREE')) {
+      const value = this.variables.get('GIT_WORK_TREE')?.[0];
+      workTree = value ? (this.resolve(plain(value)) ?? null) : null;
+    }
+    if (gitDir === undefined && this.variables.has('GIT_DIR')) {
+      const value = this.variables.get('GIT_DIR')?.[0];
+      gitDir = value ? (this.resolve(plain(value)) ?? null) : null;
+    }
     for (; args[at]?.raw.startsWith('-'); at += 1) {
       const option = args[at]?.raw ?? '';
+      if (option.startsWith('--work-tree=')) {
+        workTree =
+          this.resolve(plain((args[at] as Word).text.slice('--work-tree='.length))) ?? null;
+        continue;
+      }
+      if (option.startsWith('--git-dir=')) {
+        gitDir = this.resolve(plain((args[at] as Word).text.slice('--git-dir='.length))) ?? null;
+        continue;
+      }
       if (!/^(?:-C|-c|--git-dir|--work-tree)$/.test(option)) continue;
       at += 1;
       const folder = args[at];
       if (option === '-C') this.here = (folder && this.pathsOf(folder)[0]) ?? null;
+      else if (option === '--work-tree') workTree = (folder && this.pathsOf(folder)[0]) ?? null;
+      else if (option === '--git-dir') gitDir = (folder && this.pathsOf(folder)[0]) ?? null;
+    }
+    if (workTree !== undefined || gitDir !== undefined) {
+      if (workTree === null || gitDir === null) this.gitFolder = null;
+      else if (gitDir !== undefined)
+        this.gitFolder = workTree !== undefined && gitDir === `${workTree}/.git` ? workTree : null;
+      else this.gitFolder = workTree;
     }
     const sub = args[at]?.raw ?? '';
     const rest = args.slice(at + 1);
@@ -800,7 +863,8 @@ export class Changes {
 
   /** What a command of Git does to the files as a whole. `rest`: the words behind it. */
   private moveOf(sub: string, rest: readonly Word[]): GitMove | undefined {
-    const { here: folder, place } = this;
+    const { place } = this;
+    const folder = this.gitFolder === undefined ? this.here : this.gitFolder;
     const words = rest.map(({ text }) => plain(text));
     const has = (form: RegExp) => words.some((word) => form.test(word));
     const at = { place, ...(folder === undefined ? {} : { folder }) };
@@ -824,12 +888,16 @@ export class Changes {
         if (names.some(({ text }) => IS_FILE(plain(text))))
           return takes(names.filter(({ text }) => IS_FILE(plain(text))));
         if (has(/^-[bB]$|^--orphan$/)) return { does: 'goes', ...at, ...whereTo(names) };
+        if (has(/^(?:-d|--detach)$/))
+          return { does: 'goes', ...at, ...(first ? { to: first, detached: true } : {}) };
         if (names.length === 1) return { does: 'goes', ...at, ...(first ? { to: first } : {}) };
         return names.length > 0 || has(/^(?:-f|--force)$/) ? { does: 'takes', ...at } : undefined;
       }
       case 'switch':
         if (has(/^(?:-c|-C|--(?:force-)?create|--orphan)$/))
           return { does: 'goes', ...at, ...whereTo(names) };
+        if (has(/^(?:-d|--detach)$/))
+          return { does: 'goes', ...at, ...(first ? { to: first, detached: true } : {}) };
         return { does: 'goes', ...at, ...(first ? { to: first } : {}) };
       case 'reset':
         return has(/^--(?:hard|merge|keep)$/) ? { does: 'takes', ...at } : undefined;
@@ -1056,7 +1124,7 @@ function stashOf(words: readonly string[]): Omit<GitMove, 'place'> | undefined {
     case 'push':
     case 'save': {
       const isPart = own.some((word) =>
-        /^(?:-[a-z]*[kpS][a-z]*|--(?:keep-index|patch|staged|pathspec-from-file.*)?)$/.test(word),
+        /^(?:-[a-z]*[kpS][a-z]*|--(?:keep-index|patch|staged|pathspec-from-file.*))$/.test(word),
       );
       // The words behind `save` are its message.
       return { does: 'puts', ...(isPart || (verb === 'push' && names.length > 0) ? PART : {}) };
@@ -1077,6 +1145,12 @@ function stashOf(words: readonly string[]): Omit<GitMove, 'place'> | undefined {
   return undefined;
 }
 const PART = { part: true } as const;
+
+/** The branch name created by `git stash branch <name>`, if present. */
+function stashBranchOf(words: readonly string[]): string | undefined {
+  if (words[0] !== 'branch') return undefined;
+  return words.slice(1).find((word) => !word.startsWith('-'));
+}
 
 /** `pay.log` and `pay.ts.bak` are files, `conf.d` and `Shop.app` folders. */
 const HAS_ENDING = /[^/.]\.(?!(?:d|app|bundle|framework|xcodeproj)$)[a-z]\w{0,7}$/i;

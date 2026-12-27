@@ -68,11 +68,11 @@ interface Stop {
   after?: number;
 }
 
+const HAS_GIT = /\bgit\b/;
 const MOVES =
-  /\bgit\b[^\n]*\s(?:stash|checkout|switch|restore|reset|clean|apply|pull|merge|rebase|cherry-pick|revert|am|bisect|read-tree|checkout-index|update-ref|filter-branch)\b/;
+  /\b(?:stash|checkout|switch|restore|reset|clean|apply|pull|merge|rebase|cherry-pick|revert|am|bisect|read-tree|checkout-index|update-ref|filter-branch)\b/;
 /** Without one of these nothing went away that could come back. */
 const BEGINS = /\b(?:stash|checkout|switch)\b/;
-const STASHES = /\bgit\b[^\n;|&]*\bstash\b(?!\s+(?:list|show|create)\b)/g;
 
 /** What Git prints of `git stash`, in the order of the steps. */
 const PUT_ASIDE = /^(?:Saved working directory and index state |(No local changes to save))/gm;
@@ -81,8 +81,10 @@ const NOT_BACK =
   /^(?:The stash entry is kept in case you need it again|CONFLICT |No stash entries found)/m;
 /** The files that a status names, as Git prints it behind what came back. */
 const NAMED = /^\t(?:modified|deleted|new file|renamed|typechange): +(.+)$/gm;
-/** What it prints of a way to another branch or commit. */
-const WENT = /^(?:Switched to (?:a new )?branch '(.+)'|HEAD is now at |Note: switching to )/gm;
+/** What Git prints for each branch/commit switch or stay, in order (excluding Note: which precedes HEAD is now at). */
+const GO_RESULT =
+  /^(?:Switched to (?:a new )?branch '([^']+)'|HEAD is now at |Already on '([^']+)')/gm;
+const ALREADY_ON = /^Already on '/m;
 const STAYED = /^(?:Already on '|Updated \d+ paths? from )/m;
 const REFUSED = /^(?:error|fatal): /m;
 const IS_RELATIVE = /[~^@]|^HEAD\b/;
@@ -99,13 +101,18 @@ export function followGit(
   output: string,
   log: ChangeLog,
   hasRun?: boolean,
+  recheck = false,
 ): void {
   if (a.input.kind !== 'command') return;
   const known = state.gitSteps ?? [];
   const prevLen = known.length;
   const command = a.whole ?? a.input.command;
   // Of a long command only its first record holds all the words.
-  const isRead = !lostText(a) && MOVES.test(command) && (known.length > 0 || BEGINS.test(command));
+  const isRead =
+    !lostText(a) &&
+    HAS_GIT.test(command) &&
+    MOVES.test(command) &&
+    (known.length > 0 || BEGINS.test(command));
   let steps = known;
   if (isRead) {
     let calls = seenCalls.get(state);
@@ -130,9 +137,28 @@ export function followGit(
   }
   if (steps.length === 0) return;
   const isSame = steps === known && steps.length === prevLen;
-  if (isSame && !(hasRun ?? state.verifications.some(({ callId }) => callId === a.callId))) return;
+  if (
+    !recheck &&
+    isSame &&
+    !(hasRun ?? state.verifications.some(({ callId }) => callId === a.callId))
+  )
+    return;
   state.gitSteps = steps;
-  if (markRuns(state, a, e.seq)) log.hasNewMarks = true;
+  if (markRuns(state, a, e.seq, recheck)) log.hasNewMarks = true;
+}
+
+/** Re-evaluates `other` failure spans whose proof depends on `passedBefore`. */
+export function recheckOtherSpans(state: RunState, seq: number, log: ChangeLog, at?: string): void {
+  if (!state.gitSteps?.length) return;
+  let hasOther = false;
+  for (const run of state.verifications) {
+    if (run.aside?.kind === 'other' && isFailure(run) && (at === undefined || at <= run.at)) {
+      hasOther = true;
+      break;
+    }
+  }
+  if (!hasOther) return;
+  if (markRuns(state, undefined, seq, true)) log.hasNewMarks = true;
 }
 
 /** Two records of the call say different things, so nobody knows any more what its steps did. */
@@ -157,11 +183,20 @@ function stepsIn(state: RunState, a: Activity, e: StoredEvent, output: string): 
   );
   const is = (does: GitMove['does']) => all.filter(({ move }) => move.does === does);
   const [puts, brings, drops, goes] = [is('puts'), is('brings'), is('drops'), is('goes')];
+  const parts = stepsOf(command, cwd)?.steps ?? [];
+  // Count only parsed `git stash` commands so quoted text in echo/grep/commit -m does not clear tracking.
+  const stashSteps = parts.filter(({ program, words }) => {
+    if (program !== 'git stash') return false;
+    const rest = words.slice(words.indexOf('stash') + 1);
+    const verb = rest.find(
+      (w, n) => !w.startsWith('-') && !/^(?:-[a-z]*m|--message)$/.test(rest[n - 1] ?? ''),
+    );
+    return !/^(?:list|show|create)$/.test(verb ?? '');
+  }).length;
   // Where not each of them was found, nobody knows what lies there any more.
   const found = puts.length + brings.length + drops.length;
-  if (damaged || lost || found < (command.match(STASHES) ?? []).length)
+  if (damaged || lost || found < stashSteps)
     return [{ callId, does: 'drops', place: 0, folder: null, isSure: false }];
-  const parts = stepsOf(command, cwd)?.steps ?? [];
   const judged = judgeCommand(parts, e);
   const failed = state.verifications.filter(
     (run) => run.callId === callId && run.outcome === 'fail' && !run.others,
@@ -175,7 +210,11 @@ function stepsIn(state: RunState, a: Activity, e: StoredEvent, output: string): 
       return from >= 0 && from < to && parts.slice(from + 1, to + 1).every(isNextOnly);
     });
   const put = [...output.matchAll(PUT_ASIDE)].map(([, none]) => none === undefined);
-  const went = [...output.matchAll(WENT)];
+  const goLines = [...output.matchAll(GO_RESULT)].map(([, branch, stayed]) => ({
+    branch,
+    stayed,
+  }));
+  const isError = e.kind === 'tool.failed' || (e.kind === 'tool.completed' && e.isError);
   const taken = [...brings, ...drops].filter(({ move }) => !move.keeps && !move.all);
   const areDropped = taken.length === (output.match(DROPPED) ?? []).length;
   const isAlone = all.length === 1;
@@ -185,12 +224,26 @@ function stepsIn(state: RunState, a: Activity, e: StoredEvent, output: string): 
     if (!judged.mayWrite(move.place) || isKeptOut(move)) return false;
     // That it passed does not say that there was something to put aside.
     if (move.does === 'puts') return put.length === puts.length ? put[at] : undefined;
-    if (areDropped && taken.some((one) => one.move === move)) return true;
-    const isError = e.kind === 'tool.failed' || (e.kind === 'tool.completed' && e.isError);
-    if (move.does === 'goes' && went.length === goes.length && !STAYED.test(output))
-      return isAlone && isError ? undefined : true;
+    if (move.does === 'brings' && NOT_BACK.test(output)) return false;
+    if (move.does === 'goes') {
+      if (goLines.length === goes.length) {
+        const line = goLines[at];
+        if (line?.stayed !== undefined) return false;
+        // A standalone failing switch may have hit a hook; a later step proves HEAD moved.
+        const hasLaterStep = parts.some((p) => p.place > move.place);
+        return isError && !hasLaterStep ? undefined : true;
+      }
+      if (ALREADY_ON.test(output)) return undefined;
+      if (isAlone && STAYED.test(output)) return false;
+      // `git stash branch <name>` proves its branch switch only from Git's output.
+      if (brings.some((one) => one.move.place === move.place)) return undefined;
+    }
+    if (areDropped && taken.some((one) => one.move === move))
+      return !(parts.length === 1 && isError);
     const isRefused = move.does === 'brings' ? NOT_BACK.test(output) : STAYED.test(output);
-    if (isAlone && (isRefused || (e.kind === 'tool.failed' && REFUSED.test(output)))) return false;
+    const samePlace = all.every((one) => one.move.place === move.place);
+    if ((isAlone || samePlace) && (isRefused || (e.kind === 'tool.failed' && REFUSED.test(output))))
+      return false;
     return judged.hasPassed(move.place) || undefined;
   };
   const changed =
@@ -201,7 +254,7 @@ function stepsIn(state: RunState, a: Activity, e: StoredEvent, output: string): 
     ),
   );
   return all.flatMap(({ move, beside }): GitStepSeen[] => {
-    const { does, files, ...rest } = move;
+    const { does, files, detached, ...rest } = move;
     const list = does === 'puts' ? puts : goes;
     const at = list.findIndex((one) => one.move === move);
     const isDone = beside ? undefined : wentWell(move, at);
@@ -219,13 +272,18 @@ function stepsIn(state: RunState, a: Activity, e: StoredEvent, output: string): 
           : [];
     const own = names.length > 0 ? ownOf(state, names) : [];
     const branch = state.worktree?.branch ?? state.gitBranch;
-    const to = isDone && does === 'goes' && went.length === goes.length ? went[at]?.[1] : undefined;
+    const line =
+      isDone && does === 'goes' && goLines.length === goes.length ? goLines[at] : undefined;
+    const isHead = line !== undefined && line.branch === undefined && line.stayed === undefined;
+    const to = line?.branch ?? rest.to;
+    const isDetached = detached || isHead;
     return [
       {
         ...rest,
         ...{ callId, does, folder: folder ?? null, isSure: isDone === true },
         ...(own.length > 0 ? { names: own.slice(0, NAMES) } : {}),
         ...(to ? { to } : {}),
+        ...(isDetached ? { detached: true as const } : {}),
         // The record can name the new one already.
         ...(does === 'goes' && branch && branch !== to && at === 0 ? { was: branch } : {}),
         ...(isElse ? { isElse } : {}),
@@ -299,7 +357,12 @@ export function treeOf(state: RunState, folder: string | null | undefined) {
 const MADE = /^(.*)\/(?:\.claude\/worktrees|\.worktrees)\/[^/]+(?=\/|$)/;
 
 /** Follows the steps that are new, and gives the spans that are new or not what they were. */
-function follow(state: RunState): { now: Followed; changed: Span[]; stashFlips: Set<Span> } {
+function follow(state: RunState): {
+  now: Followed;
+  changed: Span[];
+  stashFlips: Set<Span>;
+  isRecheck: boolean;
+} {
   const { gitSteps: steps = [] } = state;
   const before = followed.get(state);
   const isOn = before?.steps === steps;
@@ -341,14 +404,19 @@ function follow(state: RunState): { now: Followed; changed: Span[]; stashFlips: 
     span.seen = seen;
     return !span.isUndone || (at >= old && span.kind === 'other');
   });
-  if (isOn || !before) return { now, changed, stashFlips };
+  if (isOn || !before) return { now, changed, stashFlips, isRecheck: false };
   // Most of them are what they were before a late record came.
   const names = (one: Followed) => new Map(one.spans.map((span) => [nameOf(span, one), span]));
   const [then, there] = [names(before), names(now)];
   for (const [name, span] of there) if (then.get(name)?.hasFailed) watch(now, span);
   const only = (some: Map<string, Span>, others: Map<string, Span>) =>
     [...some].flatMap(([name, span]) => (others.has(name) ? [] : [span]));
-  return { now, changed: [...only(then, there), ...only(there, then)], stashFlips };
+  return {
+    now,
+    changed: [...only(then, there), ...only(there, then)],
+    stashFlips,
+    isRecheck: true,
+  };
 }
 
 /** Whether files of its tree are away now that were not when it ended. */
@@ -371,10 +439,11 @@ function watch(now: Followed, span: Span): void {
 }
 
 /** The trees whose files are away now: in a stash that did not come back, or on another branch. */
-function awayIn({ entries, stops }: Followed): Map<string, number> {
+function awayIn({ entries, stops, spans }: Followed): Map<string, number> {
   const away = new Map<string, number>();
+  // Any unpopped stash entry on a tree keeps every span on that tree away, including nested pops.
   for (const all of entries.values())
-    for (const { tree, after } of all) if (tree) away.set(tree, after);
+    for (const { tree } of all) if (tree) away.set(tree, spans.length);
   for (const [tree, way] of stops) {
     const { after } = way.findLast(({ by }) => by && !by.begins) ?? {};
     if (after !== undefined) away.set(tree, Math.max(after, away.get(tree) ?? 0));
@@ -443,7 +512,7 @@ function take(state: RunState, now: Followed, step: GitStepSeen, undo: (tree?: s
   const isCounted = at === 0 || entries.every(({ by }) => by.isSure);
   const entry = at === undefined ? undefined : entries.at(-1 - at);
   if (does === 'brings' && isCounted && entry?.tree === root) {
-    const isProven = entry.by.isSure || hadChanged(state, entry.by, step);
+    const isProven = entry.by.isSure;
     const span = { kind: 'stash' as const, tree: root, from: entry.by, to: step, by: step };
     spans.push({ ...span, before: spans.length, isSure: isSure && isProven });
     delete entry.tree;
@@ -458,15 +527,6 @@ function take(state: RunState, now: Followed, step: GitStepSeen, undo: (tree?: s
     entries.length = 0;
   }
   return undefined;
-}
-
-/** Whether a file of the session, which it had changed before the first step, went or came back. */
-function hadChanged(state: RunState, from: GitStepSeen, to: GitStepSeen): boolean {
-  const until = ownEntry(state.activities, from.callId)?.endedAt ?? '';
-  return [...(from.names ?? []), ...(to.names ?? [])].some((path) => {
-    const file = ownEntry(state.files, path);
-    return file !== undefined && file.firstChangedAt <= until;
-  });
 }
 
 /** Whether a commit was made there between two steps, so that the branch that began has other files. */
@@ -511,8 +571,9 @@ function isProven(state: RunState, run: Verification, span: Span, now: Followed)
  * Marks the runs in such a time, and takes the mark from those that turn out to be in none. Gives
  * whether there was one.
  */
-function markRuns(state: RunState, a: Activity, seq: number): boolean {
-  const { now, changed, stashFlips } = follow(state);
+function markRuns(state: RunState, a: Activity | undefined, seq: number, recheck = false): boolean {
+  const { now, changed, stashFlips, isRecheck } = follow(state);
+  const fullRecheck = recheck || isRecheck;
   const { spans } = now;
   const marks = new Map<Verification, Verification>();
   const spanBounds = (list: Span[]) =>
@@ -547,7 +608,7 @@ function markRuns(state: RunState, a: Activity, seq: number): boolean {
     const isPass = run.outcome === 'pass';
     // One without a result says nothing about any files.
     if (!isPass && !isFailure(run)) continue;
-    if (run.callId !== a.callId) {
+    if (!fullRecheck && run.callId !== a?.callId) {
       const list = isPass ? passBounds : bounds;
       const { since, until } = isPass ? passRange : failRange;
       // Most runs are far from what is new.

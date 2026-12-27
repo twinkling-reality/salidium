@@ -22,7 +22,7 @@ import {
   isEndOf,
   messageAfter,
 } from './accounts.ts';
-import { followGit } from './aside.ts';
+import { followGit, recheckOtherSpans } from './aside.ts';
 import { askedWords, basename, ChangeLog, clip, shortSha, unnumbered } from './changeLog.ts';
 import { applyCommandWrites, markShared, ranInOtherFolder } from './commandWrites.ts';
 import { deriveStatus } from './deriveStatus.ts';
@@ -1416,6 +1416,7 @@ function upgradeCompletedActivity(
     a.status = e.isError ? 'failed' : 'completed';
     a.failureCause = undefined;
     a.maybeRefused = undefined;
+    const prevEndedAt = a.endedAt;
     a.endedAt = e.ts;
     a.seqCompleted = e.seq;
     a.durationMs = e.durationMs ?? msBetween(a.startedAt, e.ts);
@@ -1447,6 +1448,11 @@ function upgradeCompletedActivity(
       const changed = before === undefined || before.outcome !== verification.outcome;
       recordVerification(state, a, verification, e, log, turn, changed);
     }
+    if (
+      previous.some((v) => v.outcome === 'pass') &&
+      !verifications.some((v) => v.outcome === 'pass')
+    )
+      recheckOtherSpans(state, e.seq, log);
     // The better record can be the first with a list of the changed files, or with an exit code.
     // A list that an earlier record brought is not taken over a second time.
     const { changed } = a.result;
@@ -1454,7 +1460,9 @@ function upgradeCompletedActivity(
       const result = changed ? { ...e.result, changed: undefined } : e.result;
       applyCommandWrites(state, a, { ...e, result }, log, turn);
     }
-    followGit(state, a, e, e.result.outputExcerpt, log);
+    const endedMoved =
+      prevEndedAt !== e.ts && Boolean(state.gitSteps?.some(({ callId }) => callId === a.callId));
+    followGit(state, a, e, e.result.outputExcerpt, log, undefined, endedMoved);
     a.result = trimResultForState(e.result);
     return;
   }

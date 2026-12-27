@@ -114,11 +114,6 @@ describe('a run while the changes were stashed', () => {
 
   it.each<[string, Step[], string]>([
     ['in one command', [run(`git stash; ${TEST}; git stash pop`, SAVED + FAIL + BACK)], '(fail)'],
-    [
-      'in one command that stashes without a word',
-      [run(`git stash -q && ${TEST}; git stash pop`, FAIL + BACK)],
-      '(fail)',
-    ],
     ['with new files', [run('git stash -u', SAVED), fails, pop], '(fail)'],
     ['with a message', [run('git stash push -m "without it"', SAVED), fails, pop], '(fail)'],
     ['as it was called before', [run('git stash save without it', SAVED), fails, pop], '(fail)'],
@@ -138,6 +133,28 @@ describe('a run while the changes were stashed', () => {
       'and took them back in another order',
       [stash, edit(), stash, fails, run('git stash pop stash@{1}', BACK), passes, pop, fails],
       '(fail) (pass) fail',
+    ],
+    [
+      'with bare double-dash (H12)',
+      [fails, run('git stash --', SAVED), passes, pop],
+      'fail (pass)',
+    ],
+    [
+      'across quoted "git stash" in echo, grep, and commit message (H20/S7)',
+      [
+        stash,
+        fails,
+        run('echo "git stash"'),
+        run('grep "git stash" README.md'),
+        run('git commit -m "fix git stash handling"'),
+        pop,
+      ],
+      '(fail)',
+    ],
+    [
+      'across a line continuation after git (H21)',
+      [run('git \\\nstash', SAVED), fails, run('git -C . \\\nstash pop', BACK)],
+      '(fail)',
     ],
     [
       'while another entry was there',
@@ -182,8 +199,48 @@ describe('a run while the changes were stashed', () => {
       [stash, fails, pop, run('git switch old', "Switched to branch 'old'")],
     ],
     [
-      'the entry before it came back',
-      [stash, stash, fails, run('git stash drop', DROPPED), fails, pop, run('git restore .')],
+      'it was stashed without a word in one command',
+      [run(`git stash -q && ${TEST}; git stash pop`, FAIL + BACK)],
+    ],
+    [
+      'it was stashed without a word, and pop named a session file (05b)',
+      [run('git stash -q'), fails, pop],
+    ],
+    [
+      'the stash output holds both no local changes and a fake Saved line (D57)',
+      [run('git stash && echo "Saved working directory"', NOTHING + SAVED), fails, pop],
+    ],
+    [
+      'the pop printed CONFLICT alongside a Dropped line with exit 0 (D58/M03)',
+      [stash, fails, run('git stash pop', CONFLICT + DROPPED, 0)],
+    ],
+    [
+      'nested stashes had only the inner entry popped (S1)',
+      [stash, edit(`${ROOT}/src/tax.ts`), stash, fails, pop],
+    ],
+    [
+      'nested stashes had only the inner entry popped after a prior span (105412)',
+      [stash, fails, pop, stash, edit(`${ROOT}/src/tax.ts`), stash, fails, pop],
+    ],
+    [
+      'the command stashed another repo via --work-tree and --git-dir (D32)',
+      [
+        run('git --work-tree=/work/other --git-dir=/work/other/.git stash', SAVED),
+        fails,
+        run('git --work-tree=/work/other --git-dir=/work/other/.git stash pop', BACK),
+      ],
+    ],
+    [
+      'the command stashed another repo via GIT_WORK_TREE and GIT_DIR (D33)',
+      [
+        run('GIT_WORK_TREE=/work/other GIT_DIR=/work/other/.git git stash', SAVED),
+        fails,
+        run('GIT_WORK_TREE=/work/other GIT_DIR=/work/other/.git git stash pop', BACK),
+      ],
+    ],
+    [
+      'an unsure stash precedes stash@{1} pop, keeping earlier spans open',
+      [stash, fails, pop, stash, run('git stash -q'), fails, run('git stash pop stash@{1}', BACK)],
     ],
   ])('stays an open failure where %s', (_, steps) => {
     const state = session(edit(), ...steps);
@@ -334,6 +391,275 @@ describe('a run on another branch or commit', () => {
     const state = session(onMain, edit(), ...steps);
     expect(state.verifications.some(({ aside }) => aside)).toBe(false);
     expect(openIn(state)).toBe(1);
+  });
+
+  it('keeps failure open when sourceConflict doubts git stash (C12) or stash ran in background (D35)', () => {
+    const state = createInitialState({
+      sessionId: 'claude-code:s',
+      provider: 'claude-code',
+      providerSessionId: 's',
+      cwd: ROOT,
+    });
+    const b = new EventBuilder('claude-code:s', '2026-08-16T09:00:00.000Z');
+    const turn = b.turnStarted('Round up');
+    const edits = edit()(b);
+    const [stCall, stOk] = b.command('st', 'git stash', SAVED, { exitCode: 0 });
+    const [, stFail] = b.command('st', 'git stash', '', { exitCode: 1 });
+    if (!stCall || !stOk || !stFail) throw new Error('Expected command events');
+    for (const event of [turn, ...edits, stCall, stOk, ...fails(b), ...pop(b)])
+      applyEvent(state, event);
+    expect([runsIn(state), openIn(state)]).toEqual(['(fail)', 0]);
+    applyEvent(state, { ...stFail, id: 'claude-code:s#st-conflict', seq: 999 });
+    expect([runsIn(state), openIn(state)]).toEqual(['fail', 1]);
+
+    const bgState = createInitialState({
+      sessionId: 'claude-code:bg',
+      provider: 'claude-code',
+      providerSessionId: 'bg',
+      cwd: ROOT,
+    });
+    const bb = new EventBuilder('claude-code:bg', '2026-08-16T09:00:00.000Z');
+    const bgTurn = bb.turnStarted('Round up');
+    const bgEdits = edit()(bb);
+    const [bgCall, bgEnd] = bb.command('bg', 'git stash', SAVED, { exitCode: 0 });
+    if (!bgCall || !bgEnd || bgCall.kind !== 'tool.called' || bgCall.input.kind !== 'command')
+      throw new Error('Expected background command events');
+    for (const event of [
+      bgTurn,
+      ...bgEdits,
+      { ...bgCall, input: { ...bgCall.input, background: true } },
+      bgEnd,
+      ...fails(bb),
+      ...pop(bb),
+    ])
+      applyEvent(bgState, event);
+    expect([runsIn(bgState), openIn(bgState)]).toEqual(['fail', 1]);
+  });
+
+  it('clears stranded aside mark when late-timestamp upgrade removes git stash (H2)', () => {
+    const state = createInitialState({
+      sessionId: 'claude-code:s',
+      provider: 'claude-code',
+      providerSessionId: 's',
+      cwd: ROOT,
+    });
+    const b = new EventBuilder('claude-code:s', '2026-08-16T09:00:00.000Z');
+    const at = (ts: string, event: StoredEvent, channel: 'hook' | 'transcript'): StoredEvent => ({
+      ...event,
+      ts,
+      source: { ...event.source, channel },
+    });
+    const turn = b.turnStarted('Round up');
+    const edits = edit()(b);
+    const [stCall, stOk] = b.command('st', 'git stash', SAVED, { exitCode: 0 });
+    const [t1Call, t1End] = b.command('t1', TEST, FAIL, { exitCode: 1 });
+    const [ppCall, ppEnd] = b.command('pp', 'git stash pop', BACK, { exitCode: 0 });
+    const [, stNothing] = b.command('st', 'git stash', NOTHING, { exitCode: 0 });
+    if (!stCall || !stOk || !t1Call || !t1End || !ppCall || !ppEnd || !stNothing)
+      throw new Error('Expected H2 events');
+    for (const event of [
+      turn,
+      ...edits,
+      at('2026-08-16T09:00:10.000Z', stCall, 'hook'),
+      at('2026-08-16T09:00:12.000Z', stOk, 'hook'),
+      at('2026-08-16T09:00:14.000Z', t1Call, 'transcript'),
+      at('2026-08-16T09:00:16.000Z', t1End, 'transcript'),
+      at('2026-08-16T09:00:18.000Z', ppCall, 'hook'),
+      at('2026-08-16T09:00:20.000Z', ppEnd, 'hook'),
+    ])
+      applyEvent(state, event);
+    expect([runsIn(state), openIn(state)]).toEqual(['(fail)', 0]);
+    applyEvent(state, {
+      ...at('2026-08-16T09:00:22.000Z', stNothing, 'transcript'),
+      id: 'claude-code:s#st-tr',
+      seq: 999,
+    });
+    expect([runsIn(state), openIn(state)]).toEqual(['fail', 1]);
+  });
+
+  it('keeps failure open when earlier pass is downgraded (C03) or late edit lands before switch (C04)', () => {
+    const c03 = createInitialState({
+      sessionId: 'claude-code:c03',
+      provider: 'claude-code',
+      providerSessionId: 'c03',
+      cwd: ROOT,
+    });
+    const b3 = new EventBuilder('claude-code:c03', '2026-08-16T09:00:00.000Z');
+    const c3Start = [b3.turnStarted('Round up'), ...onMain(b3), ...edit()(b3)];
+    const [t1Call, t1Pass] = b3.command('t1', TEST, PASS, { exitCode: 0 });
+    const [, t1Fail] = b3.command('t1', TEST, FAIL, { exitCode: 1 });
+    if (!t1Call || !t1Pass || !t1Fail) throw new Error('Expected t1 events');
+    for (const event of [
+      ...c3Start,
+      t1Call,
+      t1Pass,
+      ...run('git switch old', "Switched to branch 'old'\n")(b3),
+      ...fails(b3),
+      ...run('git switch main', "Switched to branch 'main'\n")(b3),
+    ])
+      applyEvent(c03, event);
+    expect([runsIn(c03), openIn(c03)]).toEqual(['pass (fail)', 0]);
+    applyEvent(c03, { ...t1Fail, id: 'claude-code:c03#t1-conflict', seq: 999 });
+    expect(c03.verifications.find(({ callId }) => callId === 't1')?.outcome).toBe('unknown');
+    expect(c03.verifications.find(({ callId }) => callId !== 't1')?.aside).toBeUndefined();
+    expect(openIn(c03)).toBe(1);
+
+    const c04 = createInitialState({
+      sessionId: 'claude-code:c04',
+      provider: 'claude-code',
+      providerSessionId: 'c04',
+      cwd: ROOT,
+    });
+    const b4 = new EventBuilder('claude-code:c04', '2026-08-16T09:00:00.000Z');
+    const ev = (seq: number, ts: string, event: StoredEvent): StoredEvent => ({
+      ...event,
+      seq,
+      ts,
+    });
+    const c4Turn = b4.turnStarted('Round up');
+    const c4Main = onMain(b4);
+    const [c4EditCall, c4EditEnd] = b4.edit('e1', PAY, 1, 1);
+    const [c4PassCall, c4PassEnd] = b4.command('t1', TEST, PASS, { exitCode: 0 });
+    const [c4Sw1Call, c4Sw1End] = b4.command(
+      'sw1',
+      'git switch old',
+      "Switched to branch 'old'\n",
+      {
+        exitCode: 0,
+      },
+    );
+    const [c4FailCall, c4FailEnd] = b4.command('t2', TEST, FAIL, { exitCode: 1 });
+    const [c4Sw2Call, c4Sw2End] = b4.command(
+      'sw2',
+      'git switch main',
+      "Switched to branch 'main'\n",
+      { exitCode: 0 },
+    );
+    const [c4LateCall, c4LateEnd] = b4.edit('e2', PAY, 2, 1);
+    if (
+      !c4EditCall ||
+      !c4EditEnd ||
+      !c4PassCall ||
+      !c4PassEnd ||
+      !c4Sw1Call ||
+      !c4Sw1End ||
+      !c4FailCall ||
+      !c4FailEnd ||
+      !c4Sw2Call ||
+      !c4Sw2End ||
+      !c4LateCall ||
+      !c4LateEnd
+    )
+      throw new Error('Expected c04 events');
+    for (const event of [
+      c4Turn,
+      ...c4Main,
+      ev(2, '2026-08-16T09:00:30.000Z', c4EditCall),
+      ev(3, '2026-08-16T09:00:32.000Z', c4EditEnd),
+      ev(4, '2026-08-16T09:01:00.000Z', c4PassCall),
+      ev(5, '2026-08-16T09:01:02.000Z', c4PassEnd),
+      ev(6, '2026-08-16T09:02:00.000Z', c4Sw1Call),
+      ev(7, '2026-08-16T09:02:02.000Z', c4Sw1End),
+      ev(8, '2026-08-16T09:03:00.000Z', c4FailCall),
+      ev(9, '2026-08-16T09:03:02.000Z', c4FailEnd),
+      ev(10, '2026-08-16T09:04:00.000Z', c4Sw2Call),
+      ev(11, '2026-08-16T09:04:02.000Z', c4Sw2End),
+    ])
+      applyEvent(c04, event);
+    expect([runsIn(c04), openIn(c04)]).toEqual(['pass (fail)', 0]);
+    applyEvent(c04, ev(12, '2026-08-16T09:01:30.000Z', c4LateCall));
+    applyEvent(c04, ev(13, '2026-08-16T09:01:32.000Z', c4LateEnd));
+    expect(c04.verifications[1]?.aside).toBeUndefined();
+    expect(openIn(c04)).toBe(1);
+  });
+
+  it('drops multi-switch aside mark when better record says Already on (H4)', () => {
+    const state = createInitialState({
+      sessionId: 'claude-code:h4',
+      provider: 'claude-code',
+      providerSessionId: 'h4',
+      cwd: ROOT,
+    });
+    const b = new EventBuilder('claude-code:h4', '2026-08-16T09:00:00.000Z');
+    const h4Start = [b.turnStarted('Round up'), ...onMain(b), ...edit()(b), ...passes(b)];
+    const [call, hook] = b.command(
+      'c1',
+      'git switch old; npx vitest run; git switch main',
+      `Switched to branch 'old'\n${FAIL}\nSwitched to branch 'main'\n`,
+      { exitCode: 0 },
+    );
+    const [, transcript] = b.command(
+      'c1',
+      'git switch old; npx vitest run; git switch main',
+      `Already on 'main'\n${FAIL}\nAlready on 'main'\n`,
+      { exitCode: 0 },
+    );
+    if (!call || !hook || !transcript) throw new Error('Expected h4 events');
+    for (const event of [
+      ...h4Start,
+      { ...call, source: { ...call.source, channel: 'hook' as const } },
+      { ...hook, source: { ...hook.source, channel: 'hook' as const } },
+    ])
+      applyEvent(state, event);
+    expect([runsIn(state), openIn(state)]).toEqual(['pass (fail)', 0]);
+    applyEvent(state, {
+      ...transcript,
+      id: 'claude-code:h4#tr',
+      seq: 999,
+      source: { ...transcript.source, channel: 'transcript' },
+    });
+    expect([runsIn(state), openIn(state)]).toEqual(['pass fail', 1]);
+  });
+
+  it('keeps earlier pass aside on checkout same-branch followed by switch (S10) and clears on HEAD~1 && fail (S11)', () => {
+    const s10 = session(
+      onMain,
+      goTo('feat'),
+      passes,
+      run('git checkout feat; git switch main', "Already on 'feat'\nSwitched to branch 'main'\n"),
+    );
+    expect(runsIn(s10)).toBe('(pass)');
+
+    const s11 = session(
+      onMain,
+      run('git switch HEAD~1', HEAD),
+      passes,
+      goTo('main'),
+      passes,
+      run(`git switch HEAD~1 && ${TEST}`, HEAD + FAIL, 1),
+    );
+    expect(s11.verifications[0]?.aside).toBeUndefined();
+  });
+
+  it('handles Codex detach, tag checkout, remote checkout, switch && fail, stash branch, valid branch chars, and subagent switch', () => {
+    const codex = (...steps: Step[]) => {
+      const state = createInitialState({
+        sessionId: 'codex:s',
+        provider: 'codex',
+        providerSessionId: 's',
+        cwd: ROOT,
+      });
+      const b = new EventBuilder('codex:s', '2026-08-16T09:00:00.000Z');
+      for (const event of [b.turnStarted('Round up'), ...onMain(b), ...steps.flatMap((s) => s(b))])
+        applyEvent(state, event);
+      return pageOf(state, NOW, { ends: undefined }).branch;
+    };
+    expect(codex(run('git switch --detach feature', HEAD))).toBeUndefined();
+    expect(codex(run('git switch -d feature', HEAD))).toBeUndefined();
+    expect(codex(run('git checkout --detach feature', HEAD))).toBeUndefined();
+    expect(codex(run('git checkout v1.0', `Note: switching to 'v1.0'.\n${HEAD}`))).toBeUndefined();
+    expect(codex(run('git checkout -q origin/main'))).toBeUndefined();
+    expect(
+      codex(run(`git switch feature && ${TEST}`, `Switched to branch 'feature'\n${FAIL}`, 1)),
+    ).toBe('feature');
+    expect(
+      codex(stash, run('git stash branch fix-pay', `Switched to a new branch 'fix-pay'\n${BACK}`)),
+    ).toBe('fix-pay');
+    expect(codex(run('git switch feat/a+b', "Switched to branch 'feat/a+b'\n"))).toBe('feat/a+b');
+    expect(codex(run('git switch release/@v2', "Switched to branch 'release/@v2'\n"))).toBe(
+      'release/@v2',
+    );
+    expect(codex(run('git switch main@{1}', HEAD))).toBeUndefined();
   });
 
   it('keeps stash steps intact across git commit -am while still recognizing git am', () => {
