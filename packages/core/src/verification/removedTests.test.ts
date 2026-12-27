@@ -251,6 +251,8 @@ describe('a test file that was removed', () => {
         cwd: ROOT,
       });
       const b = new EventBuilder('claude-code:s');
+      const turn = b.turnStarted('Check');
+      const e0 = b.edit('e0', `${ROOT}/src/pay.ts`, 1, 1);
       const [started, hookDone] = b.edit('e1', `${ROOT}/src/pay.test.ts`, 0, 0);
       if (
         !started ||
@@ -266,8 +268,8 @@ describe('a test file that was removed', () => {
         hookDone.result.changes = [{ ...change, linesAdded: 1, linesRemoved: 1, hunks: hookHunks }];
       }
       for (const event of [
-        b.turnStarted('Check'),
-        ...b.edit('e0', `${ROOT}/src/pay.ts`, 1, 1),
+        turn,
+        ...e0,
         started,
         hookDone,
         ...b.command('c0', TESTS, PASS, { exitCode: 0 }),

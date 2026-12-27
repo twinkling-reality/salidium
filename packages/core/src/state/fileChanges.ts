@@ -542,8 +542,12 @@ export function applyFileChange(
   const isGone = file.inferred && file.gone && e.ts < file.lastChangedAt;
   if (!isGone && (e.ts >= file.lastChangedAt || file.inferred)) {
     keepLinesOf(file, a.callId);
-    file.lastChangedAt = e.ts;
-    file.lastChangeSeq = e.seq;
+    if (file.lastCallId === a.callId && file.lastChangedAt === e.ts && !file.inferred) {
+      file.lastChangeSeq = Math.min(file.lastChangeSeq, e.seq);
+    } else {
+      file.lastChangedAt = e.ts;
+      file.lastChangeSeq = e.seq;
+    }
     file.lastCallId = a.callId;
     file.lastAgentId = e.agentId;
     if (place === undefined) delete file.lastChangePlace;

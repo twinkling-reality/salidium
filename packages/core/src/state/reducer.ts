@@ -1494,7 +1494,9 @@ function upgradeCompletedActivity(
           state.issues = state.issues.filter(
             (issue) => issue.callId !== a.callId || issue.kind !== 'patchFailed',
           );
-        applyFileChange(state, a, change, e, log, turn, { byTool: true });
+        const at =
+          a.seqCompleted !== undefined && a.endedAt === e.ts ? { ...e, seq: a.seqCompleted } : e;
+        applyFileChange(state, a, change, at, log, turn, { byTool: true });
         continue;
       }
       if (isNameOnly(old)) tellChange(state, a, old, change, turn);
@@ -1519,8 +1521,12 @@ function upgradeCompletedActivity(
           file.lastHunks = change.hunks.slice(0, 20);
           delete file.linesOf;
         }
-        file.lastChangedAt = e.ts;
-        file.lastChangeSeq = e.seq;
+        if (file.lastCallId === a.callId && file.lastChangedAt === e.ts) {
+          file.lastChangeSeq = Math.min(file.lastChangeSeq, e.seq);
+        } else {
+          file.lastChangedAt = e.ts;
+          file.lastChangeSeq = e.seq;
+        }
         file.lastAgentId = e.agentId;
       }
       noteEdit(state, file);

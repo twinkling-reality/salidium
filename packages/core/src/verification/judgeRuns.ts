@@ -80,12 +80,11 @@ export function beganAfter(run: JudgedRun, file: Omit<JudgedFile, 'path'>): bool
   if (run.callId !== undefined && run.callId === file.lastCallId)
     if (run.place !== undefined && file.lastChangePlace !== undefined)
       return run.place > file.lastChangePlace;
-  const start = run.startedAt ?? run.at;
-  if (start !== file.lastChangedAt) return start > file.lastChangedAt;
   const startSeq = run.startSeq ?? run.seq;
-  return (
-    startSeq === undefined || file.lastChangeSeq === undefined || startSeq > file.lastChangeSeq
-  );
+  if (startSeq !== undefined && file.lastChangeSeq !== undefined)
+    return startSeq > file.lastChangeSeq;
+  const start = run.startedAt ?? run.at;
+  return start > file.lastChangedAt;
 }
 
 /** `base` is the folder a relative path is meant from: the session's own. */

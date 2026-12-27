@@ -153,3 +153,29 @@ describe('a command that is not over when a check ran', () => {
     expect(left(edits, check, last, isOver)).toEqual([[false], []]);
   });
 });
+
+describe('when the clock is set back between a run and a later edit', () => {
+  it('orders the edit after the passing run by sequence number', () => {
+    const { page, row, state } = sessionFrom((b) => {
+      const start = b.turnStarted('Fix it');
+      const ran = b
+        .command('c1', 'npm test', PASSED, ends)
+        .map((event) => ({ ...event, ts: '2026-08-16T10:30:10.000Z' }));
+      const edited = b
+        .edit('e1', '/repo/app/src/a.ts', 2, 1)
+        .map((event) => ({ ...event, ts: '2026-08-16T10:30:02.000Z' }));
+      return [
+        start,
+        ...ran,
+        ...edited,
+        { ...b.turnEnded('Done.'), ts: '2026-08-16T10:30:03.000Z' },
+      ];
+    });
+    expect(state.verifications[0]?.stale).toBe(true);
+    expect(page.facts.after[0]?.changed.map(({ path }) => path)).toEqual(['src/a.ts']);
+    expect(page.files.list.map(({ path, late }) => [path, late])).toEqual([
+      ['src/a.ts', 'npm test'],
+    ]);
+    expect(row.late?.check).toBe('npm test');
+  });
+});
