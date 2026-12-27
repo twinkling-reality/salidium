@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { parseSessionId } from '@salidium/protocol';
@@ -137,8 +137,8 @@ function eraseSetAside(
         const content = readFileSync(path);
         if (!names.some((name) => content.includes(name))) continue;
       } else if (!quarantined) {
-        const st = statSync(path);
-        if (!st.isFile() || Math.floor(st.mtimeMs) > cutoffMs) continue;
+        const st = lstatSync(path);
+        if (!st.isFile() || st.mtimeMs > cutoffMs) continue;
       }
       rmSync(path, { force: true });
       erased.payloads += 1;
@@ -165,8 +165,8 @@ function eraseLegacySpools(spoolDir: string, erased: ErasedOutside, cutoffMs: nu
     if (!/\.jsonl(?:\.|$)/.test(file)) continue;
     const path = join(spoolDir, file);
     try {
-      const st = statSync(path);
-      if (!st.isFile() || Math.floor(st.mtimeMs) > cutoffMs) continue;
+      const st = lstatSync(path);
+      if (!st.isFile() || st.mtimeMs > cutoffMs) continue;
       rmSync(path, { force: true });
       erased.payloads += 1;
     } catch (error) {

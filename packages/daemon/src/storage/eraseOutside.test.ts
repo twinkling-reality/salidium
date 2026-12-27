@@ -6,6 +6,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -257,6 +258,47 @@ describe('forgetting', () => {
     expect(afterAll.prepare('SELECT session_id FROM drift_snapshots').all()).toEqual([]);
     expect(afterAll.prepare('SELECT session_id FROM session_attributions').all()).toEqual([]);
     afterAll.close();
+  });
+
+  it('compares sub-millisecond mtimeMs and skips symlinks in eraseOutsideStore', () => {
+    const home = newHome();
+    const spool = join(home, 'spool');
+    const pending = join(spool, 'pending');
+    const targetDir = join(home, 'outside');
+    mkdirSync(pending, { recursive: true });
+    mkdirSync(targetDir, { recursive: true });
+
+    const subMsPending = join(pending, 'claude-code_subms.ready.json');
+    const subMsLegacy = join(spool, 'claude-code.subms.jsonl');
+    writeFileSync(subMsPending, PLAIN);
+    writeFileSync(subMsLegacy, PLAIN);
+    utimesSync(subMsPending, 1700000000.5008, 1700000000.5008);
+    utimesSync(subMsLegacy, 1700000000.5008, 1700000000.5008);
+    const actualPendingMs = statSync(subMsPending).mtimeMs;
+    const actualLegacyMs = statSync(subMsLegacy).mtimeMs;
+    const cutoffMs = 1700000000500.1;
+
+    const oldTarget = join(targetDir, 'target.txt');
+    writeFileSync(oldTarget, PLAIN);
+    utimesSync(oldTarget, new Date(1700000000000), new Date(1700000000000));
+    const pendingLink = join(pending, 'claude-code_link.ready.json');
+    const legacyLink = join(spool, 'claude-code.link.jsonl');
+    symlinkSync(oldTarget, pendingLink);
+    symlinkSync(oldTarget, legacyLink);
+
+    expect(actualPendingMs).toBeGreaterThan(cutoffMs);
+    expect(Math.floor(actualPendingMs)).toBeLessThan(cutoffMs);
+    expect(actualLegacyMs).toBeGreaterThan(cutoffMs);
+    expect(Math.floor(actualLegacyMs)).toBeLessThan(cutoffMs);
+
+    const erased = eraseOutsideStore(home, 'all', { beforeMs: cutoffMs });
+    expect(erased.problems).toEqual([]);
+    expect(erased.payloads).toBe(0);
+    expect(existsSync(subMsPending)).toBe(true);
+    expect(existsSync(subMsLegacy)).toBe(true);
+    expect(existsSync(pendingLink)).toBe(true);
+    expect(existsSync(legacyLink)).toBe(true);
+    expect(existsSync(oldTarget)).toBe(true);
   });
 
   it('empties the log as soon as a reader lets go of it', async () => {
