@@ -124,6 +124,7 @@ export function clearsPauseOnRun(
     (argument === 'optimize' || argument === 'compact')
   )
     return false;
+  if (command === 'setup' && (argument === 'help' || argv.includes('--no-daemon'))) return false;
   if (!pause) return true;
   if (policy === 'starts-daemon' && (pause.reason === 'stop' || pause.manualFrom === null))
     return true;

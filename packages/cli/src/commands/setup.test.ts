@@ -197,4 +197,27 @@ describe('salidium setup --companion', () => {
     expect(out).toContain('https://mac.example.com/#companion=');
     expect(companionBindHost(loadCompanionConfig(join(home, '.salidium')))).toBe('127.0.0.1');
   });
+
+  it('prints Codex /hooks approval guidance in setup --yes and skips invalid settings before prompting', async () => {
+    const codexHome = makeHome({ '.codex/config.toml': '' });
+    const codexRes = await setup(codexHome, { yes: true }, undefined, ['--no-daemon']);
+    expect(codexRes.code).toBe(0);
+    expect(codexRes.out).toContain('/hooks');
+
+    const badHome = makeHome({ '.claude/settings.json': '{broken' });
+    const badRes = await setup(badHome, {}, true, ['--no-daemon']);
+    expect(badRes.code).toBe(1);
+    expect(badRes.asked).toEqual([]);
+    expect(badRes.out).not.toContain('Other settings stay as they are.');
+    expect(badRes.out).toContain('claude-code was not connected');
+
+    const namedHome = makeHome();
+    const namedRes = await setup(namedHome, { yes: true }, undefined, [
+      '--name',
+      'help',
+      '--no-daemon',
+    ]);
+    expect(namedRes.code).toBe(0);
+    expect(namedRes.out).not.toContain('Usage:');
+  });
 });

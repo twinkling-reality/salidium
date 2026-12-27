@@ -105,6 +105,12 @@ describe('which commands clear a pause', () => {
     expect(clearsPauseOnRun('open', undefined, ['open'], stop)).toBe(true);
   });
 
+  it('does not clear a stop pause on setup help or setup --no-daemon', () => {
+    expect(clearsPauseOnRun('setup', 'help', ['setup', 'help'], stop)).toBe(false);
+    expect(clearsPauseOnRun('setup', undefined, ['setup', '--no-daemon'], stop)).toBe(false);
+    expect(clearsPauseOnRun('setup', undefined, ['setup'], stop)).toBe(true);
+  });
+
   /*
    * Read from the source rather than imported, because importing `main.ts` runs the CLI. A command
    * added to the switch without an entry would clear nothing, which is the safe direction, but the

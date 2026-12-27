@@ -56,6 +56,7 @@ export type SetupCommandIo = CompanionCliIo;
 
 interface HookSetup {
   configured: string[];
+  notes: string[];
   refused: { provider: string; reason: string }[];
   /** Found, but nobody said yes. */
   skipped: { providers: string[]; reason: 'declined' | 'not-asked' } | null;
@@ -71,11 +72,17 @@ async function connectAgents(
   { yes, json }: { yes: boolean; json: boolean },
   io: SetupCommandIo,
 ): Promise<HookSetup> {
-  const result: HookSetup = { configured: [], refused: [], skipped: null };
+  const result: HookSetup = { configured: [], notes: [], refused: [], skipped: null };
   const pending: ProviderIntegration[] = [];
   for (const agent of providerIntegrations) {
     if (!agent.detect(context).detected || !agent.liveHooksSupported(context)) continue;
-    if (agent.inspect(context).status === 'configured') result.configured.push(agent.id);
+    const inspection = agent.inspect(context);
+    if (inspection.status === 'configured') result.configured.push(agent.id);
+    else if (inspection.status === 'invalid')
+      result.refused.push({
+        provider: agent.id,
+        reason: inspection.issue ?? `${inspection.settingsPath} is invalid`,
+      });
     else pending.push(agent);
   }
   if (pending.length === 0) return result;
@@ -95,8 +102,14 @@ async function connectAgents(
   }
   for (const agent of pending) {
     try {
-      agent.install(context);
+      const installed = agent.install(context);
       result.configured.push(agent.id);
+      if (installed.note) result.notes.push(installed.note);
+      else {
+        for (const validation of agent.validate(context)) {
+          if (validation.level === 'info') result.notes.push(validation.message);
+        }
+      }
     } catch (error) {
       result.refused.push({ provider: agent.id, reason: message(error) });
     }
@@ -137,7 +150,7 @@ export async function runSetupCommand(
     err: (t) => process.stderr.write(t),
   },
 ): Promise<number> {
-  if (argv.includes('help') || argv.includes('--help') || argv.includes('-h')) {
+  if (argv.includes('--help') || argv.includes('-h')) {
     io.out(SETUP_HELP);
     return 0;
   }
@@ -148,6 +161,10 @@ export async function runSetupCommand(
   const given = readOptions(argv, ['--name', '--url'], SWITCHES);
   if (!given.ok) return report(given.refusal, jsonOutput, io);
   const stray = given.value.words[1];
+  if (stray === 'help') {
+    io.out(SETUP_HELP);
+    return 0;
+  }
   if (stray !== undefined)
     return report({ error: 'invalid', message: `Unknown word: ${stray}` }, jsonOutput, io);
   const label = given.value.last('--name');
@@ -245,6 +262,7 @@ export async function runSetupCommand(
       : 'Salidium setup did not finish.',
     ...(daemonError ? [`Salidium is not running: ${daemonError}`] : []),
     `Connected agents: ${hooks.configured.length > 0 ? hooks.configured.join(', ') : 'none'}`,
+    ...hooks.notes.map((note) => `  note: ${note}`),
     ...hooks.refused.map(({ provider, reason }) => `  ${provider} was not connected: ${reason}`),
     ...(hooks.skipped
       ? [
