@@ -160,6 +160,15 @@ const GIVES = [
   "curl -s -u me:'X' https://api.test/data",
   'curl -U me:X -x http://p.test https://api.test',
   'printf "anna:%s\\n" "X" | chpasswd',
+  'bash -o pipefail -c "docker login -u me -p X reg.test"',
+  'bash +e -c "docker login -u me -p X reg.test"',
+  'bash --rcfile /tmp/rc -c "docker login -u me -p X reg.test"',
+  'bash --init-file /tmp/rc -c "docker login -u me -p X reg.test"',
+  'docker --context prod --config /tmp/dc -H tcp://h.test login -u me -p X reg.test',
+  'docker -l debug --tlscacert /ca --tlscert /c --tlskey /k login -u me -p X',
+  'mariadbdump -uroot -pX shop',
+  'cargo -Z unstable-options login X',
+  'echo X | sudo -n -S',
 ];
 
 describe('a command of the agent that gives a program a password', () => {
@@ -335,6 +344,8 @@ describe('a command of the agent that gives a program a password', () => {
     'opt --pass=inline2 a.ll',
     'node a.mjs --no-auth src:a2',
     'mysqladmin -u root -p shutdown',
+    `psql -c "select * from user where password = 'x'"`,
+    `psql -c "select * from login where password = 'x'"`,
   ])('stays as it is where it gives none: %s', (command) => {
     expect(stored(command)).toBe(command);
   });

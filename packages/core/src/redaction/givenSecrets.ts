@@ -29,7 +29,7 @@ export type Forms = ReadonlyArray<readonly [program: RegExp, option: RegExp]>;
  */
 const GIVEN: ReadonlyArray<readonly [program: RegExp, option: RegExp, surely?: RegExp | false]> = [
   [
-    /^(?:\S+ ){1,5}(?:login|upload|create) /,
+    /^(?:\S+ )+(?:login|upload|create) /,
     / -p[ =]?[^ $[-]/,
     /^(?:docker|podman|nerdctl|buildah|skopeo|helm|oras|crane|az|oc|cf|ibmcloud) (?:(?:registry|auth|acr) |(?:--(?:context|config|host|tlscacert|tlscert|tlskey|log-level)|-[HcLl]) \S+ |-(?!(?:-(?:context|config|host|tlscacert|tlscert|tlskey|log-level)|[HcLl]) )\S+ )*login |^(?:python\S* -m )?twine upload |^az sql (?:server|vm|mi) create /,
   ],
@@ -38,7 +38,7 @@ const GIVEN: ReadonlyArray<readonly [program: RegExp, option: RegExp, surely?: R
   [
     /\bcargo /,
     / login (?:--registry \S+ |(?!--registry )-\S+ )*[^ $[-]/,
-    /^cargo (?:[+-]\S+ )*login /,
+    /^cargo (?:[+-](?!Z )\S+ |-Z \S+ )*login /,
   ],
   [
     /\bwandb /,
@@ -58,7 +58,7 @@ const GIVEN: ReadonlyArray<readonly [program: RegExp, option: RegExp, surely?: R
   [/\b(?:redis|valkey|keydb)-cli /, / --pass[ =][^ $[]/],
   [/\b(?:mysqladmin|mariadb-admin|nmcli) /, / password [^ $[-]/],
   [
-    /\b(?:mysql(?:dump|import|admin|show|check)?|mariadb(?:-(?:dump|import|admin|show|check))?) /,
+    /\b(?:mysql(?:dump|import|admin|show|check)?|mariadb(?:-?(?:dump|import|admin|show|check))?) /,
     / -p[^ $[-]/,
   ],
   [/\bssh-keygen /, / -[NP] [^ $[-]/],
@@ -123,7 +123,7 @@ const READS =
 /** The same, where nothing else can be meant, and which part of what they read is the password. */
 const READ_SURELY: ReadonlyArray<readonly [program: RegExp, value: RegExp]> = [
   [
-    /^(?:[^\s=]+=\S* )*sudo (?:-[ugCDRTUhprt] \S+ |--(?:user|group|prompt|host|chdir|chroot|role|type|other-user|close-from|command-timeout)(?:=\S+| \S+) |-[AbEeHikKlnPvVB]+ |--(?!stdin\b)[a-z-]+(?:=\S+)? )*(?:-[A-Za-z]*S[A-Za-z]*|--stdin) /,
+    /^(?:[^\s=]+=\S* )*sudo (?:-[ugCDRTUhprt] \S+ |--(?:user|group|prompt|host|chdir|chroot|role|type|other-user|close-from|command-timeout)(?:=\S+| \S+) |-[AbEeHikKlnPvVB]+ |--(?!stdin\b)[a-z-]+(?:=\S+)? )*(?:-[A-Za-z]*S[A-Za-z]*|--stdin)(?: |$)/,
     /^[^\n]+/g,
   ],
   [/^(?:passwd|kinit) /, /[^\n]+/g],
@@ -138,7 +138,7 @@ const READ_SURELY: ReadonlyArray<readonly [program: RegExp, value: RegExp]> = [
 const PRINTS = /^(?:echo|print|printf) (?:-\S+ )*(?:%\S* )?[^ $[%]/;
 
 const IN_SQL =
-  /\b(?:identified(?:\s+with\s+\w+)?\s+by\s|(?:user|role|login)\s[^;]{1,200}?\spassword\s|(?:set\s+password|authentication_string)\b[^;=]{0,200}=)\s*(?:=\s*)?(?:password\()?\s*N?(?:\\?['"]|\$\$)([^'"$\\]+)/i;
+  /\b(?:identified(?:\s+with\s+\w+)?\s+by\s|(?:create|alter)\s+(?:user|role|login)\s[^;]{1,200}?\spassword\s*(?:=\s*)?|(?:user|role)\s[^;]{1,200}?\spassword\s|(?:set\s+password|authentication_string)\b[^;=]{0,200}=)\s*(?:password\()?\s*N?(?:\\?['"]|\$\$)([^'"$\\]+)/i;
 const ALL_IN_SQL = new RegExp(IN_SQL, 'gi');
 const READS_SQL =
   /^(?:psql|pgcli|mysql|mycli|mariadb|sqlcmd|sqlplus|cockroach|clickhouse\S*|snowsql|cqlsh|duckdb|sqlite3?)$/;
@@ -484,11 +484,13 @@ function scriptTargets(executable: string, args: Told[]): { scripts: Told[]; rea
     for (let i = 0; i < args.length; i++) {
       const flag = args[i]?.text ?? '';
       if (flag === '--') return { scripts: [], readsInput: i + 1 >= args.length };
-      if (!flag.startsWith('-') || flag === '-') return { scripts: [], readsInput: flag === '-' };
+      if (flag === '-' || (!flag.startsWith('-') && !/^\+[a-zA-Z]+$/.test(flag)))
+        return { scripts: [], readsInput: flag === '-' };
       if (/^-[a-zA-Z]*c[a-zA-Z]*$/.test(flag)) {
         const next = args[i + 1];
         return { scripts: next && /\s/.test(next.text) ? [next] : [], readsInput: false };
       }
+      if (/^[-+][a-zA-Z]*[oO]$/.test(flag) || flag === '--rcfile' || flag === '--init-file') i++;
     }
     return { scripts: [], readsInput: true };
   }
