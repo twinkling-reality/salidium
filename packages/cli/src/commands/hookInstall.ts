@@ -16,6 +16,7 @@
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import {
+  accessSync,
   chmodSync,
   closeSync,
   existsSync,
@@ -180,6 +181,27 @@ function isManagedGuardrailEntry(entry: unknown): boolean {
     );
   }
   return false;
+}
+
+function checkGuardrailWritable(configPath: string, existed: boolean): string | null {
+  const check = (path: string): string | null => {
+    try {
+      accessSync(path, fsConstants.W_OK);
+      return null;
+    } catch {
+      return `${path} is read-only, so it was not changed`;
+    }
+  };
+  if (existed) {
+    return check(configPath) ?? check(dirname(configPath));
+  }
+  let cur = dirname(configPath);
+  while (!existsSync(cur)) {
+    const parent = dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return existsSync(cur) ? check(cur) : `${cur} is read-only, so it was not changed`;
 }
 
 function guardrailConfigPath(
@@ -365,6 +387,18 @@ export function installAgentGuardrailHooks(
       if (Object.keys(hooksObj).length === 0) delete nextObj.hooks;
       else nextObj.hooks = hooksObj;
       if (dryRun) {
+        const writeErr = checkGuardrailWritable(configPath, existed);
+        if (writeErr) {
+          allOk = false;
+          entries.push({
+            target,
+            configPath,
+            status: 'refused',
+            reason: writeErr,
+            hooksInstalled: [],
+          });
+          continue;
+        }
         entries.push({
           target,
           configPath,
@@ -432,6 +466,18 @@ export function installAgentGuardrailHooks(
       continue;
     }
     if (dryRun) {
+      const writeErr = checkGuardrailWritable(configPath, existed);
+      if (writeErr) {
+        allOk = false;
+        entries.push({
+          target,
+          configPath,
+          status: 'refused',
+          reason: writeErr,
+          hooksInstalled: [],
+        });
+        continue;
+      }
       entries.push({
         target,
         configPath,
@@ -535,13 +581,26 @@ function buildGateBlock(hook: GitHookKind, failOnRisk: 'medium' | 'high' | null)
   ].join('\n');
 }
 
+function countOccurrences(text: string, needle: string): number {
+  let count = 0;
+  let offset = 0;
+  while (true) {
+    const idx = text.indexOf(needle, offset);
+    if (idx < 0) return count;
+    count++;
+    offset = idx + needle.length;
+  }
+}
+
 function hasUnmatchedMarker(existing: string): boolean {
   const norm = existing.replace(/\r\n/g, '\n');
+  const startCount = countOccurrences(norm, MARKER_START);
+  const endCount = countOccurrences(norm, MARKER_END);
+  if (startCount !== endCount || startCount > 1) return true;
+  if (startCount === 0) return false;
   const startIdx = norm.indexOf(MARKER_START);
   const endIdx = norm.indexOf(MARKER_END);
-  if (startIdx >= 0 && (endIdx < 0 || endIdx <= startIdx)) return true;
-  if (startIdx < 0 && endIdx >= 0) return true;
-  return false;
+  return endIdx <= startIdx;
 }
 
 function upsertManagedBlock(existing: string, block: string): { next: string; changed: boolean } {

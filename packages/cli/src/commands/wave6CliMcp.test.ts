@@ -9,6 +9,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -447,6 +448,54 @@ describe('Wave 6 CLI: mcp install, hook install, adversarial config hardening & 
     expect(uninst.ok).toBe(false);
     expect(uninst.entries[0]?.status).toBe('refused');
     expect(readFileSync(preCommitPath, 'utf8')).toBe(broken);
+
+    // Valid block followed by an extra unclosed start marker must refuse.
+    const trailingOpen = [
+      '#!/bin/sh',
+      '# >>> salidium-gate >>>',
+      'echo "old"',
+      '# <<< salidium-gate <<<',
+      'echo "user line"',
+      '# >>> salidium-gate >>>',
+      '',
+    ].join('\n');
+    writeFileSync(preCommitPath, trailingOpen, { mode: 0o755 });
+    const trailRes = installGitHooks({ repoRoot: repoDir, hooks: ['pre-commit'] });
+    expect(trailRes.ok).toBe(false);
+    expect(trailRes.entries[0]?.reason).toBe('unmatched-salidium-marker');
+    expect(readFileSync(preCommitPath, 'utf8')).toBe(trailingOpen);
+
+    // Duplicate complete marker blocks must also refuse.
+    const dupBlocks = [
+      '#!/bin/sh',
+      '# >>> salidium-gate >>>',
+      'echo "first"',
+      '# <<< salidium-gate <<<',
+      '# >>> salidium-gate >>>',
+      'echo "second"',
+      '# <<< salidium-gate <<<',
+      '',
+    ].join('\n');
+    writeFileSync(preCommitPath, dupBlocks, { mode: 0o755 });
+    const dupRes = installGitHooks({ repoRoot: repoDir, hooks: ['pre-commit'] });
+    expect(dupRes.ok).toBe(false);
+    expect(dupRes.entries[0]?.reason).toBe('unmatched-salidium-marker');
+    expect(readFileSync(preCommitPath, 'utf8')).toBe(dupBlocks);
+
+    // Extra closing marker must also refuse.
+    const extraEnd = [
+      '#!/bin/sh',
+      '# >>> salidium-gate >>>',
+      'echo "only"',
+      '# <<< salidium-gate <<<',
+      '# <<< salidium-gate <<<',
+      '',
+    ].join('\n');
+    writeFileSync(preCommitPath, extraEnd, { mode: 0o755 });
+    const endRes = installGitHooks({ repoRoot: repoDir, hooks: ['pre-commit'] });
+    expect(endRes.ok).toBe(false);
+    expect(endRes.entries[0]?.reason).toBe('unmatched-salidium-marker');
+    expect(readFileSync(preCommitPath, 'utf8')).toBe(extraEnd);
   });
 
   it('validates hook flags before writing git hooks, prints config paths, and aligns bare hook uninstall', () => {
@@ -505,6 +554,85 @@ describe('Wave 6 CLI: mcp install, hook install, adversarial config hardening & 
     ).toBe(1);
     expect(existsSync(preCommitPath)).toBe(false);
     expect(corruptIo.stdout).toContain(`[${claudeSettings}]`);
+
+    // Read-only guardrail config or parent dir must refuse during preflight before writing git hooks (non-root only).
+    if (process.getuid?.() !== 0) {
+      writeFileSync(claudeSettings, '{}\n', 'utf8');
+      chmodSync(claudeSettings, 0o444);
+      const roIo = makeIo();
+      try {
+        expect(
+          runHookCommand(
+            [
+              'hook',
+              'install',
+              'pre-commit',
+              repoDir,
+              '--agent-hooks=claude-code',
+              `--config-dir=${cfgDir}`,
+            ],
+            { home: homeDir, cwd: repoDir, io: roIo.io },
+          ),
+        ).toBe(1);
+        expect(existsSync(preCommitPath)).toBe(false);
+        expect(roIo.stdout).toContain('read-only');
+      } finally {
+        chmodSync(claudeSettings, 0o644);
+      }
+
+      // Read-only file on dry-run uninstall (would-remove) must also refuse.
+      writeFileSync(
+        claudeSettings,
+        JSON.stringify({ hooks: { PreToolUse: [{ salidiumManaged: true }] } }, null, 2),
+        'utf8',
+      );
+      chmodSync(claudeSettings, 0o444);
+      const roDryUninstallIo = makeIo();
+      try {
+        expect(
+          runHookCommand(
+            [
+              'hook',
+              'install',
+              'pre-commit',
+              repoDir,
+              '--agent-hooks=claude-code',
+              `--config-dir=${cfgDir}`,
+              '--dry-run',
+              '--uninstall',
+            ],
+            { home: homeDir, cwd: repoDir, io: roDryUninstallIo.io },
+          ),
+        ).toBe(1);
+        expect(roDryUninstallIo.stdout).toContain('read-only');
+      } finally {
+        chmodSync(claudeSettings, 0o644);
+      }
+
+      // Read-only parent directory (missing .claude dir) must refuse before writing git hooks.
+      const roCfgDir = makeTempDir('salidium-hook-ro-dir-');
+      chmodSync(roCfgDir, 0o555);
+      const roDirIo = makeIo();
+      try {
+        expect(
+          runHookCommand(
+            [
+              'hook',
+              'install',
+              'pre-commit',
+              repoDir,
+              '--agent-hooks=claude-code',
+              `--config-dir=${roCfgDir}`,
+            ],
+            { home: homeDir, cwd: repoDir, io: roDirIo.io },
+          ),
+        ).toBe(1);
+        expect(existsSync(preCommitPath)).toBe(false);
+        expect(roDirIo.stdout).toContain('read-only');
+      } finally {
+        chmodSync(roCfgDir, 0o755);
+      }
+    }
 
     // Valid install of both git hooks + claude guardrail, then bare `hook uninstall` removes all of them.
     writeFileSync(claudeSettings, '{}\n', 'utf8');
