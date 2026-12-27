@@ -8,7 +8,6 @@ import {
   make,
   pop,
   print,
-  push,
   remove,
   restore,
   run,
@@ -66,9 +65,6 @@ export const KNOWN = {
   },
   /** No unit of that plan has it, and the record shows what is true. */
   open: {
-    'says pushed beside a later commit that the server does not have': session(
-      ...[edit('pay'), commit(), push(), edit('pay'), commit()],
-    ),
     // The record of a commit on no branch names none, and the page has no words for that.
     'names a commit beside a branch that does not have it': session(
       ...[goTo('before'), edit('pay'), commit(), goTo('main')],

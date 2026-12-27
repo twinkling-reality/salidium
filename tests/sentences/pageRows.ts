@@ -1644,8 +1644,8 @@ export const ROWS: Rows = {
       () => needlessUnless(false, 'says that a push is not known, and every one here is recorded'),
     ],
     [
-      'Pushed[ branch @X] @T.',
-      ({ truth, page, say }, [branch, time]) => {
+      'Pushed[ branch @X] @T[, before <this|the last|these>[ @N] commit[s]].',
+      ({ truth, page, say }, [branch, time, which, n]) => {
         const isPush = ({ done: { command = '' } }: Played) =>
           /git push(?! --dry-run)/.test(command);
         // One that found nothing to send changed nothing, and the one before it counts.
@@ -1655,7 +1655,12 @@ export const ROWS: Rows = {
         if (!hasSent(step))
           return falseGoodUnless(false, 'says pushed, and the server has no such commit');
         const last = truth.commits.at(-1);
-        const { branch: own } = step.after;
+        const { branch: own, server } = step.after;
+        const later = truth.commits.filter(
+          (one) => one.step >= truth.stepAt(time) && !history(server).includes(one.commit),
+        );
+        const said = which ? (n ? number(n) : 1) : 0;
+        const isEach = later.length === truth.commits.length;
         return [
           wrongUnless(
             step === truth.steps.findLast(hasSent),
@@ -1667,8 +1672,22 @@ export const ROWS: Rows = {
             'does not say that another branch was pushed',
           ),
           falseGoodUnless(
-            !page.facts.git.last || !last || history(truth.end.server).includes(last.commit),
+            said > 0 ||
+              !page.facts.git.last ||
+              !last ||
+              history(truth.end.server).includes(last.commit),
             'says pushed beside a later commit that the server does not have',
+          ),
+          wrongUnless(
+            said <= later.length && said >= later.filter((one) => one.branch === own).length,
+            'counts other commits behind a push than there are',
+          ),
+          wrongUnless(
+            !which ||
+              !said ||
+              said > later.length ||
+              (which === 'this' || which === 'these' ? isEach : !isEach),
+            'says that a push took a commit with it, or that it took none, and that is not so',
           ),
         ];
       },

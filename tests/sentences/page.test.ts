@@ -443,6 +443,20 @@ const EXAMPLES: ReadonlyArray<
   [
     session(edit('pay'), commit(), push()),
     'pushed',
+    'Pushed at 08:08, before this commit.',
+    (page) => [page],
+    'counts other commits behind a push than there are',
+  ],
+  [
+    session(edit('pay'), commit(), push(), edit('pay'), commit()),
+    'pushed',
+    'Pushed at 08:08, before this commit.',
+    (page) => [page],
+    'says that a push took a commit with it, or that it took none, and that is not so',
+  ],
+  [
+    session(edit('pay'), commit(), push()),
+    'pushed',
     'The record does not show whether the push at 08:08 went through.',
     (page) => [page],
     'says that a push is not known, and every one here is recorded',

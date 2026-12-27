@@ -244,11 +244,6 @@ describe('it is noticed that a page today', () => {
       'names a commit beside a branch that does not have it | commits',
     ],
     [
-      'has a push from before the last commit',
-      session(edit('pay'), commit(), push(), edit('cart'), commit()),
-      'says pushed beside a later commit that the server does not have | pushed',
-    ],
-    [
       'does not say that a new file is in no commit',
       session(edit('pay'), make('fresh'), theirs('cart'), commit()),
       'does not say that the commit leaves out a change | commits',
