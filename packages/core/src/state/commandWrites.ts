@@ -560,6 +560,7 @@ export function applyCommandWrites(
           withoutOthersQuestions(e, steps),
         )
       : undefined;
+    const movedAtPlace = new Map<string, number>();
     for (const { write, from, into, aside } of asideTests) {
       const did = !ran(write) ? 'no' : (moveJudged?.did(write) ?? 'open');
       if (did !== 'yes') continue;
@@ -624,6 +625,7 @@ export function applyCommandWrites(
           : {}),
       };
       noteTestLost(state, file);
+      movedAtPlace.set(path, Math.max(movedAtPlace.get(path) ?? -1, write.place));
       if (turn && !file.turnIds.includes(turn.id)) file.turnIds.push(turn.id);
       if (turn && !turn.filesTouched.includes(path)) turn.filesTouched.push(path);
       noteLeft(state, file);
@@ -633,9 +635,20 @@ export function applyCommandWrites(
     }
     for (const write of returningFolders) {
       if ((moveJudged?.did(write) ?? judged?.did(write) ?? 'open') !== 'yes') continue;
+      if (write.movedFrom === undefined) continue;
       const path = knownName(state, write.path);
+      const movedAt = movedAtPlace.get(path);
+      if (movedAt !== undefined && write.place < movedAt) continue;
       const existing = ownEntry(state.files, path);
-      if (!existing?.testLost) continue;
+      const lost = existing?.testLost;
+      if (
+        !existing ||
+        !lost?.folder ||
+        lost.kind === 'skipped' ||
+        lost.into === undefined ||
+        !sameResolved(write.movedFrom, lost.into)
+      )
+        continue;
       existing.wasThere = true;
       restoreMovedTest(existing, path);
       noteTestLost(state, existing);

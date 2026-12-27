@@ -298,7 +298,8 @@ export function noteMovedTest(
     ((!file.testLost.folder && isTestInside(state.cwd, to)) ||
       (file.testLost.folder &&
         isTestDir(state.cwd, to) &&
-        (file.testLost.into === undefined || samePath(state.cwd, from, file.testLost.into))))
+        file.testLost.into !== undefined &&
+        samePath(state.cwd, from, file.testLost.into)))
   ) {
     if (file.testLost.folder) file.wasThere = true;
     restoreMovedTest(file, to);
