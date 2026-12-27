@@ -97,9 +97,15 @@ cpSync(join(repoRoot, 'THIRD_PARTY_NOTICES'), join(here, 'THIRD_PARTY_NOTICES'))
  * so the same paths there point at a directory that does not exist and every image is broken.
  */
 const RAW = 'https://raw.githubusercontent.com/twinkling-reality/salidium/main/';
+const BLOB = 'https://github.com/twinkling-reality/salidium/blob/main/';
 const readme = readFileSync(join(repoRoot, 'README.md'), 'utf8');
-const absolute = readme.replaceAll(/(src|srcset)="(apps\/site\/public\/)/g, `$1="${RAW}$2`);
-if (absolute === readme) throw new Error('README.md has no relative image paths left to rewrite');
+const withImages = readme.replaceAll(/(src|srcset)="(apps\/site\/public\/)/g, `$1="${RAW}$2`);
+if (withImages === readme) throw new Error('README.md has no relative image paths left to rewrite');
+const absolute = withImages.replaceAll(
+  /\]\(((?:docs\/[A-Za-z0-9._/-]+\.md)|CONTRIBUTING\.md|SECURITY\.md)\)/g,
+  `](${BLOB}$1)`,
+);
+if (absolute === withImages) throw new Error('README.md has no relative doc links left to rewrite');
 writeFileSync(join(here, 'README.md'), absolute);
 
 const bytes = Object.values(result.metafile.outputs).reduce((n, o) => n + o.bytes, 0);

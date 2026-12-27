@@ -49,6 +49,7 @@ jobs:
         with:
           ref: ${{ inputs.release_tag }}
           fetch-depth: 0
+          persist-credentials: false
 
       - uses: pnpm/action-setup@d15e628ca66d93ee5f352c71671a7bc6a97af5c9 # v6.0.8
 
@@ -123,7 +124,10 @@ jobs:
           tar -xzf "$package" -C "$RUNNER_TEMP/unpacked" --strip-components=1
           npm install --prefix "$RUNNER_TEMP/install" "$package" --ignore-scripts --no-audit --no-fund
           node "$GITHUB_WORKSPACE/scripts/verify-cli-package.mjs" "$RUNNER_TEMP/unpacked"
-          "$RUNNER_TEMP/install/node_modules/.bin/salidium" --version
+          expected_version=$(node -p "require('./packages/cli/package.json').version")
+          actual_version=$("$RUNNER_TEMP/install/node_modules/.bin/salidium" --version)
+          echo "expected_version=$expected_version actual_version=$actual_version"
+          test "$actual_version" = "$expected_version"
           "$RUNNER_TEMP/install/node_modules/.bin/salidium" help > /dev/null
           # One real call per command group; see the same line in ci.yml.
           node "$GITHUB_WORKSPACE/scripts/smoke-cli-commands.mjs" "$RUNNER_TEMP/install/node_modules/.bin/salidium"
@@ -149,6 +153,20 @@ jobs:
           test "$ui" = 200
           test "$open" = 401
           test "$auth" = 200
+
+          # The consumer contract ships in the bundle: discovery without a credential, reads with a
+          # consumer credential made by the installed CLI, and that credential refused everywhere else.
+          consumer=$("$RUNNER_TEMP/install/node_modules/.bin/salidium" consumer create "release smoke" --json \
+            | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.parse(s).token))")
+          discovery=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/consumer/v1/discovery")
+          sessions=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $consumer" "http://127.0.0.1:$port/consumer/v1/sessions")
+          escalation=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $consumer" "http://127.0.0.1:$port/api/info")
+          echo "consumer discovery=$discovery sessions=$sessions owner-route=$escalation"
+          test -f "$SALIDIUM_HOME/consumer.json"
+          test "$discovery" = 200
+          test "$sessions" = 200
+          test "$escalation" = 401
+
           # Doctor intentionally exits 1 when it finds a provider that is present but not connected;
           # a clean release runner may or may not have such a CLI. Exercise its runtime checks and
           # assert the facts this smoke owns without treating an expected setup warning as a crash.
@@ -200,6 +218,52 @@ jobs:
           wait "$upgraded_pid"
           trap - EXIT
 
+          # Exercise upgrading from the last released version (v0.9.0) and reopening the upgraded
+          # home with v0.9.0 again so rollback stays verified per docs/releasing.md.
+          mkdir -p "$RUNNER_TEMP/v090"
+          git archive v0.9.0 | tar -x -C "$RUNNER_TEMP/v090"
+          pnpm --dir "$RUNNER_TEMP/v090" install --frozen-lockfile
+          pnpm --dir "$RUNNER_TEMP/v090" package
+          export SALIDIUM_HOME="$RUNNER_TEMP/upgrade-v090-home"
+          export SALIDIUM_PORT=0
+          export SALIDIUM_HISTORY_DAYS=0
+          node "$RUNNER_TEMP/v090/packages/cli/bundle/salidium.mjs" daemon &
+          v090_pid=$!
+          trap 'kill "$v090_pid" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 40); do [ -f "$SALIDIUM_HOME/daemon.json" ] && break; sleep 0.5; done
+          test -f "$SALIDIUM_HOME/daemon.json" || { echo "0.9.0 daemon never wrote daemon.json"; exit 1; }
+          node "$RUNNER_TEMP/v090/packages/cli/bundle/salidium.mjs" stop
+          wait "$v090_pid"
+          trap - EXIT
+
+          "$RUNNER_TEMP/install/node_modules/.bin/salidium" daemon &
+          upgraded_v090_pid=$!
+          trap 'kill "$upgraded_v090_pid" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 40); do
+            schema_v090=$(node -e "try { console.log(require(process.env.SALIDIUM_HOME + '/daemon.json').storeSchemaVersion ?? '') } catch {}")
+            [ "$schema_v090" = 8 ] && break
+            sleep 0.5
+          done
+          [ "$schema_v090" = 8 ] || { echo "0.9.0 store did not keep schema 8 after upgrade"; exit 1; }
+          upgraded_v090_status=$("$RUNNER_TEMP/install/node_modules/.bin/salidium" status --json)
+          STATUS_JSON="$upgraded_v090_status" node <<'NODE'
+          const status = JSON.parse(process.env.STATUS_JSON);
+          if (status.operations?.health?.store?.schemaVersion !== 8) throw new Error('upgraded v0.9.0 health is not schema 8');
+          if (status.operations?.health?.collection?.state !== 'active') throw new Error('collection is not active after v0.9.0 upgrade');
+          NODE
+          "$RUNNER_TEMP/install/node_modules/.bin/salidium" stop
+          wait "$upgraded_v090_pid"
+          trap - EXIT
+
+          node "$RUNNER_TEMP/v090/packages/cli/bundle/salidium.mjs" daemon &
+          reopen_v090_pid=$!
+          trap 'kill "$reopen_v090_pid" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 40); do [ -f "$SALIDIUM_HOME/daemon.json" ] && break; sleep 0.5; done
+          test -f "$SALIDIUM_HOME/daemon.json" || { echo "0.9.0 could not reopen upgraded home"; exit 1; }
+          node "$RUNNER_TEMP/v090/packages/cli/bundle/salidium.mjs" stop
+          wait "$reopen_v090_pid"
+          trap - EXIT
+
       - name: Preserve the verified package for the isolated publisher
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -214,8 +278,6 @@ jobs:
     timeout-minutes: 10
     environment: npm-release
     permissions:
-      actions: read
-      contents: read
       id-token: write
     steps:
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
