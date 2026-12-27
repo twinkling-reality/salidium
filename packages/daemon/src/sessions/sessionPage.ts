@@ -677,7 +677,9 @@ export class SessionPages {
     if (!request) return undefined;
     const next = requests.find(({ n }) => n === request.n + 1);
     const events = this.eventsOf(state, request, next);
-    return wayOf(state, events, told, request.id, 'step' in of ? { step: of.step } : of) ?? GONE;
+    const upTo = 'step' in of ? { step: of.step } : of;
+    const read = (seq: number) => this.registry.eventsAfter(sessionId, seq - 1, seq);
+    return wayOf(state, events, told, request.id, upTo, read) ?? GONE;
   }
 
   /**

@@ -81,7 +81,7 @@ export const atWorkSince = ({ rounds, startedAt }: SubagentState): string =>
 
 const overAt = ({ end, closedAt }: Round) => (end ? earliest(end.at) : closedAt);
 
-const beganAt = (call: Activity) =>
+export const beganAt = (call: Activity): string =>
   call.beganAt && call.beganAt < call.startedAt ? call.beganAt : call.startedAt;
 
 /** It is over with its last round, unless a call shows that it went on, which nobody told. */
@@ -116,7 +116,7 @@ function closeSubagent(state: RunState, lane: SubagentState, ts: string): void {
 }
 
 /** A state of an older Salidium has only the words. */
-const hasReport = ({ report, end }: Round) => report !== undefined || !!end?.words;
+export const hasReport = ({ report, end }: Round) => report !== undefined || !!end?.words;
 
 /** The round before, when this one is only the report that the record had left out of its end. */
 function completedBy({ rounds }: SubagentState, round: Round): Round | undefined {
@@ -410,4 +410,65 @@ export function onSubagentResult(
   lane.background = result.status === 'launched';
   if (result.status === 'launched') judge(state, lane);
   else endRound(state, lane, round, { record: e.ts }, e, result.summaryExcerpt);
+}
+
+const isBefore = (a: Told, b: Told) => (earliest(a) ?? '') < (earliest(b) ?? '');
+
+/** Whether a hook, the record or a call that came back tells what began it. */
+export const isStartTold = ({ start, returned }: Round) => !!returned || !!earliest(start);
+
+/**
+ * Whether a round is another task than the one before it. Nobody tells when a subagent of Codex is
+ * sent on, but the record tells the end of each task. A hook also tells the end of one that was sent
+ * back to its work, and the record can tell one end twice: without the report, and with it.
+ */
+function isNextTask(lane: SubagentState, before: Round, round: Round): boolean {
+  const { end } = round;
+  if (isStartTold(round)) return true;
+  const over = before.end?.at;
+  // Its report can still come, unless a hook told that there is none.
+  if (!over?.record || !(over.hook || hasReport(before))) return false;
+  if (end && !end.at.record) return !isOneMoment(over.record, end.at.hook ?? '');
+  return !completedBy(lane, round);
+}
+
+/**
+ * A start that a hook told soon after an end can stand in one round with it. That end is one of the
+ * task before.
+ */
+function apart(round: Round, i: number): Round[] {
+  const { start, returned, ...rest } = round;
+  const isOfTwo = i > 0 && rest.end && isBefore(rest.end.at, start);
+  return isOfTwo
+    ? [
+        { ...rest, start: {} },
+        { start, returned },
+      ]
+    : [round];
+}
+
+/** The rounds of each task that a subagent was given. One that nobody told yet has none. */
+export function tasksOf(lane: SubagentState): Round[][] {
+  const tasks: Round[][] = [];
+  let before: Round | undefined;
+  for (const round of lane.rounds.flatMap(apart)) {
+    if (!before || isNextTask(lane, before, round)) tasks.push([]);
+    tasks.at(-1)?.push(round);
+    before = round;
+  }
+  // It went on after its report.
+  if (before?.end && !lane.endedAt && isNextTask(lane, before, { start: {} })) tasks.push([]);
+  return tasks;
+}
+
+/** The number of the task at which a subagent was at this moment. */
+export function taskAt(tasks: ReadonlyArray<readonly Round[]>, ts: string): number {
+  const at = tasks.findLastIndex(([first], i) => {
+    const began = first && earliest(first.start);
+    const last = tasks[i - 1]?.at(-1);
+    const over = last && overAt(last);
+    // The start can be told late, and so can the end before it.
+    return (began && began <= ts) || (over && over < ts);
+  });
+  return Math.max(0, at);
 }

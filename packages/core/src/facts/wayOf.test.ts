@@ -754,6 +754,126 @@ describe('another agent', () => {
     expect(helperIn(way(again))?.report).toEqual({ text: second });
   });
 
+  describe('that got more than one task', () => {
+    const begins = (b: EventBuilder, n = 0) =>
+      b.raw({
+        id: `subagent:h1:start${n ? `:c${n}` : ''}`,
+        kind: 'subagent.started',
+        subagentId: 'h1',
+      });
+    const over = (b: EventBuilder, lastMessage?: string) => {
+      const end = b.subagentEnded('h1', lastMessage);
+      return { ...end, id: `${end.id}:${end.seq}` };
+    };
+    const byHook = (one: StoredEvent): StoredEvent => ({
+      ...one,
+      id: `${one.id}:hook`,
+      source: { ...one.source, channel: 'hook' },
+    });
+    const next = (b: EventBuilder) => [b.turnEnded('It goes on.'), b.turnStarted('Go on')];
+    /** Its report in each request, or whether it has none there or is not there at all. */
+    const reports = (tell: Tell) => {
+      const { state, events } = sessionFrom((b) => [b.turnStarted('Look'), ...tell(b)]);
+      return state.turns.map(({ id }) => {
+        const helper = helperIn(wayOf(state, events, id));
+        return helper ? (helper.report?.text ?? 'no report') : 'not there';
+      });
+    };
+
+    const headingsAndNumber =
+      (...last: Array<(b: EventBuilder) => StoredEvent>): Tell =>
+      (b) => [
+        ...[begins(b), ...inside(b, 's0'), ...next(b)],
+        ...[over(b, 'Three headings.'), begins(b, 1), ...inside(b, 's1'), ...next(b)],
+        ...next(b),
+        ...[...inside(b, 's2'), ...last.map((tell) => tell(b))],
+      ];
+
+    it('has in each request the report of the task that its steps there belong to', () => {
+      const all = headingsAndNumber((b) => over(b, 'Four plants.'));
+      const [headings, number] = ['Three headings.', 'Four plants.'];
+      expect(reports(all)).toEqual([headings, number, 'not there', number]);
+    });
+
+    it('has no report of a task that is not over, or that ended without words', () => {
+      const none = ['Three headings.', 'no report', 'not there', 'no report'];
+      expect(reports(headingsAndNumber())).toEqual(none);
+      expect(reports(headingsAndNumber((b) => over(b)))).toEqual(none);
+    });
+
+    it('has the report of its last step when it got both tasks in one request', () => {
+      const one =
+        (...second: string[]): Tell =>
+        (b) => [
+          ...[begins(b), ...inside(b, 's0'), over(b, 'First.'), begins(b, 1)],
+          ...[...second.flatMap((id) => inside(b, id)), over(b, 'Second.')],
+        ];
+      expect(reports(one('s1'))).toEqual(['Second.']);
+      expect(reports(one())).toEqual(['First.']);
+    });
+
+    it('has the report of the task that began last in a request without a step', () => {
+      expect(
+        reports((b) => [
+          ...[begins(b), over(b, 'First.'), begins(b, 1), ...next(b)],
+          ...[over(b, 'Second.'), ...next(b)],
+        ]),
+      ).toEqual(['Second.', 'Second.', 'not there']);
+    });
+
+    it.each([
+      ['are the same', 'Done.', 'Done.'],
+      ['begin alike', `${report} One.`, `${report} Two.`],
+      ['are one inside the other', report, `## Ports\n\n${report}`],
+    ])('has each of two reports that %s', (_, first, second) => {
+      const told = reports((b) => [
+        ...[begins(b), ...inside(b, 's0'), { ...b.message(first), agentId: 'h1' }, over(b, first)],
+        ...[...next(b), begins(b, 1), ...inside(b, 's1')],
+        ...[{ ...b.message(second), agentId: 'h1' }, over(b, second), ...next(b)],
+        ...[begins(b, 2), ...inside(b, 's2')],
+      ]);
+      expect(told).toEqual([first, second, 'no report']);
+    });
+
+    it('has one task when a hook sent it back to its work', () => {
+      expect(
+        reports((b) => [
+          ...[begins(b), ...inside(b, 's0'), byHook(over(b, 'Not yet.')), ...next(b)],
+          ...[...inside(b, 's1'), byHook(over(b, 'All of it.'))],
+        ]),
+      ).toEqual(['All of it.', 'All of it.']);
+    });
+
+    // Codex tells nowhere that it was sent on.
+    it('has the next task behind a report when nobody tells that it was sent on', () => {
+      const tell =
+        (...last: Array<(b: EventBuilder) => StoredEvent>): Tell =>
+        (b) => [
+          ...[begins(b), ...inside(b, 's0'), byHook(over(b, 'First.')), over(b)],
+          ...[over(b, 'First.'), ...next(b), ...inside(b, 's1'), ...last.map((one) => one(b))],
+        ];
+      expect(reports(tell())).toEqual(['First.', 'no report']);
+      expect(reports(tell((b) => over(b, 'Second.')))).toEqual(['First.', 'Second.']);
+    });
+
+    it('has a report that stands far behind the request, read by the number of its entry', () => {
+      const { state, events } = sessionFrom((b) => [
+        ...[b.turnStarted('Look'), begins(b), ...inside(b, 's0'), ...next(b)],
+        ...Array.from({ length: 12 }, (_, n) => [
+          ...[over(b, `${report} ${n}.`), ...next(b), begins(b, n + 1), ...inside(b, `n${n}`)],
+        ]).flat(),
+      ]);
+      const near = events.filter(({ turnId }) => turnId === 'p1');
+      const read: number[] = [];
+      const found = wayWith(state, near, toldIn(events), 'p1', {}, (seq) => {
+        read.push(seq);
+        return events.filter((one) => one.seq === seq);
+      });
+      expect(helperIn(found)?.report).toEqual({ text: `${report} 0.` });
+      expect(read).toHaveLength(1);
+    });
+  });
+
   it('has the hole of its report as a number', () => {
     const found = helperIn(way(helping(1, `Begin${mark(900)}end of it`)));
     expect(found?.report).toMatchObject({ text: 'Beginend of it', gap: { at: 5, n: 900 } });

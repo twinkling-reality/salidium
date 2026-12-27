@@ -1072,6 +1072,41 @@ describe('what comes on a press', () => {
     ]);
   });
 
+  it('reads the report that ends the task of another agent alone, however far behind it stands', () => {
+    const SECRET = `ghp_${'a1B2'.repeat(9)}`;
+    const [agentId, subagentId] = ['helper', 'helper'];
+    const works = (at: number, turn: string, id: string) =>
+      runs(A, at, turn, id, 'ok', { agentId });
+    const over = (at: number, turnId: string, lastMessage: string) =>
+      event(A, minute(at), { kind: 'subagent.ended', turnId, subagentId, lastMessage });
+    const begins = (at: number, turnId: string) =>
+      event(A, minute(at), { kind: 'subagent.started', turnId, subagentId });
+    const empty = Array.from({ length: 200 }, (_, n) => [
+      asks(A, 4 + n / 10, `e${n}`),
+      ends(A, 4 + n / 10, `e${n}`),
+    ]).flat();
+    registry.ingest(A, [
+      ...[starts(A, 0, HOME), asks(A, 1, 't1'), begins(2, 't1'), ...works(3, 't1', 'c1')],
+      ...[ends(A, 3, 't1'), ...empty, asks(A, 40, 't2')],
+      ...[over(41, 't2', `The key is ${SECRET}.`), begins(42, 't2'), ...works(43, 't2', 'c2')],
+      ...[ends(A, 44, 't2'), asks(A, 45, 't3'), over(46, 't3', 'Nothing else.'), ends(A, 47, 't3')],
+    ]);
+    const shown = () =>
+      ['t1', 't2'].map((turn) => {
+        const [entry] = (pages.steps(A, { turn }) as PageWay).entries;
+        return entry?.is === 'helper' ? entry.report?.text : undefined;
+      });
+    const hidden = expect.stringMatching(/^The key is ghp_\[GITHUB_TOKEN#\d+\]\.$/);
+    const read = vi.spyOn(registry, 'eventsAfter');
+    expect(shown()).toEqual([hidden, 'Nothing else.']);
+    const count = read.mock.results.flatMap(({ value }) => value as unknown[]).length;
+    expect(count).toBeLessThan(30);
+    registry.close();
+    registry = new SessionRegistry(store);
+    pages = new SessionPages(registry, { now: () => NOW });
+    expect(shown()).toEqual([hidden, 'Nothing else.']);
+  });
+
   it('has the whole output of a step, also when it ended in a later request', () => {
     const [call, end] = runs(A, 2, 't1', 'c1', `begin ${'x'.repeat(3_000)} end`);
     registry.ingest(A, [

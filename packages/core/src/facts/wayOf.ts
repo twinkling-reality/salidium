@@ -3,6 +3,7 @@ import type {
   PageWay,
   Said,
   StoredEvent,
+  StoredEventOf,
   WayEntry,
   WayHelper,
   WaySaid,
@@ -14,8 +15,15 @@ import { isSensitivePath } from '../redaction/sensitivePaths.ts';
 import { cutWord } from '../state/accounts.ts';
 import { unnumbered } from '../state/changeLog.ts';
 import { ownEntry } from '../state/keyedRecord.ts';
-import type { Activity, RunState, SubagentState } from '../state/runState.ts';
-import { keptReport } from '../state/subagentRounds.ts';
+import type { Activity, Round, RunState, SubagentState } from '../state/runState.ts';
+import {
+  beganAt,
+  hasReport,
+  isStartTold,
+  keptReport,
+  taskAt,
+  tasksOf,
+} from '../state/subagentRounds.ts';
 import { compareRuns } from '../verification/judgeRuns.ts';
 import { cut, inOneLine } from './answerText.ts';
 import { mayBeRefused, onlyCalled, wasLeft } from './background.ts';
@@ -258,25 +266,29 @@ function saidIn(
   });
 }
 
+/** What an entry holds of the words of another agent: its report, or what it said on the way. */
+function wordsBy(id: string, event: StoredEvent): string | undefined {
+  if (event.kind === 'subagent.ended' && event.subagentId === id) return event.lastMessage?.trim();
+  if (event.kind === 'agent.message' && event.agentId === id) return event.text.trim();
+  const result = event.kind === 'tool.completed' ? event.result : undefined;
+  return result?.kind === 'subagent' && result.agentId === id
+    ? result.summaryExcerpt?.trim()
+    : undefined;
+}
+
 /**
  * The report of another agent, as whole as an event holds it. The state keeps the beginning of it and
  * the event that told it. An earlier report of that agent can begin with the same words, and the last
  * words of that agent are the report too.
  */
 function reportOf(
-  { id, lastMessage, eventId }: SubagentState,
+  { id, lastMessage, eventId }: Pick<SubagentState, 'id' | 'lastMessage' | 'eventId'>,
   events: readonly StoredEvent[],
 ): { report?: Words } {
   if (!lastMessage) return {};
   const texts = events.flatMap((event): Array<[text: string, raw: string]> => {
-    if (event.kind === 'subagent.ended' && event.subagentId === id && event.lastMessage)
-      return [[event.lastMessage.trim(), event.id]];
-    if (event.kind === 'agent.message' && event.agentId === id)
-      return [[event.text.trim(), event.id]];
-    const result = event.kind === 'tool.completed' ? event.result : undefined;
-    if (result?.kind === 'subagent' && result.agentId === id && result.summaryExcerpt)
-      return [[result.summaryExcerpt.trim(), event.id]];
-    return [];
+    const text = wordsBy(id, event);
+    return text ? [[text, event.id]] : [];
   });
   const kept = lastMessage.replace(/…$/, '');
   const same = texts.filter(
@@ -292,6 +304,58 @@ function reportOf(
   return { report: isCut ? { ...words, gap: { at: kept.length, n: 0 } } : words };
 }
 
+/** Reads one entry of the session by its number. */
+type Read = (seq: number) => StoredEvent[];
+
+/**
+ * The number of the task on which another agent worked in a request: that of its last step there, or
+ * without a step the last that began or ended there.
+ */
+function taskHere(tasks: readonly Round[][], { steps, signs }: HelperToBe): number {
+  const told = signs.map(({ kind, ts }) =>
+    tasks.findLastIndex((rounds) =>
+      rounds.some(({ start, end }) => {
+        const times = kind === 'subagent.started' ? start : end?.at;
+        return times?.hook === ts || times?.record === ts;
+      }),
+    ),
+  );
+  if (!steps.length) return Math.max(...told);
+  const last = steps.map(beganAt).reduce((a, b) => (a > b ? a : b));
+  // Where nobody tells that it was sent on, only its next report shows that it was.
+  const untold = told.filter((at) => !tasks[at]?.some(isStartTold));
+  return Math.max(taskAt(tasks, last), ...untold);
+}
+
+/**
+ * The report of the task to which the steps of a request belong. It can come many requests later. As
+ * long as it is not there nothing is said, because the report before it answers another task.
+ */
+function reportHere(
+  helper: HelperToBe,
+  events: readonly StoredEvent[],
+  read: Read,
+): { report?: Words } {
+  const { lane } = helper;
+  const tasks = tasksOf(lane);
+  if (tasks.length < 2) return reportOf(lane, events);
+  const here = taskHere(tasks, helper);
+  if (here === tasks.length - 1 && !lane.endedAt) return {};
+  const { report: seq, end } = tasks[here]?.findLast(hasReport) ?? {};
+  const isIt = (event: StoredEvent) => event.seq === seq;
+  const entry = seq === undefined ? undefined : (events.find(isIt) ?? read(seq)[0]);
+  const text = entry && wordsBy(lane.id, entry);
+  // What it said last can be longer there.
+  const own = events.filter(
+    ({ kind, agentId, ts }) =>
+      kind === 'agent.message' && agentId === lane.id && taskAt(tasks, ts) === here,
+  );
+  return reportOf(
+    { id: lane.id, lastMessage: text ? keptReport(text) : end?.words, eventId: entry?.id ?? '' },
+    entry ? [entry, ...own] : own,
+  );
+}
+
 /** Where an entry stands among those of the same moment. It does not leave this file. */
 interface Placed {
   seq: number;
@@ -302,8 +366,8 @@ interface Placed {
  * the request, others do no harm. `told`: what all events of the session tell, because its requests
  * are counted from the first. The steps of another agent stand together, with its report.
  * `step`: the answer goes on as far as this step stands. `after`: only what stands behind this entry.
- * Behind a step of another agent that is one entry, with the next steps of that agent. Undefined when
- * there is no such request or entry.
+ * Behind a step of another agent that is one entry, with the next steps of that agent. `read`: for the
+ * report of another agent that is not among `events`. Undefined when there is no such request or entry.
  */
 export function wayOf(
   state: RunState,
@@ -311,6 +375,7 @@ export function wayOf(
   told: Told & Paused,
   request: string,
   { after, step }: { after?: string; step?: string } = {},
+  read: Read = () => [],
 ): PageWay | undefined {
   const asked = requestsOf(state, told).find(({ id }) => id === request);
   if (!asked) return undefined;
@@ -328,14 +393,15 @@ export function wayOf(
     const steps = calls.filter((call) => call.agentId === lane.id);
     // Its start can be missing in a record that was read from its middle on. One that names no
     // request can be read long after its request. Then the steps tell it.
-    const start = own.find(
-      (one) =>
+    const signs = own.filter(
+      (one): one is StartOrEnd =>
         (one.kind === 'subagent.started' || one.kind === 'subagent.ended') &&
         one.subagentId === lane.id &&
         (one.turnId !== undefined || lane.toolCalls === 0),
     );
-    if (!steps.length && !start) return [];
-    return [{ lane, steps, at: lane.startedAt, seq: start?.seq ?? steps[0]?.seqCalled ?? 0 }];
+    if (!steps.length && !signs.length) return [];
+    const seq = signs[0]?.seq ?? steps[0]?.seqCalled ?? 0;
+    return [{ lane, steps, signs, at: lane.startedAt, seq }];
   });
   const known = new Set(helpers.map(({ lane }) => lane.id));
   const all = [
@@ -375,7 +441,7 @@ export function wayOf(
       at: lane.startedAt,
       ...(what ? { what } : {}),
       ...(kind ? { kind: cut(inOneLine(kind), 60) } : {}),
-      ...reportOf(lane, events),
+      ...reportHere(one, events, read),
       steps: steps.list.map(listed),
       ...(steps.left ? { more: steps.left } : {}),
     };
@@ -383,9 +449,12 @@ export function wayOf(
   });
   return { turn: request, entries, more: shown.left };
 }
+type StartOrEnd = StoredEventOf<'subagent.started' | 'subagent.ended'>;
 interface HelperToBe {
   lane: SubagentState;
   steps: Activity[];
+  /** The starts and ends of it that the request holds. */
+  signs: StartOrEnd[];
   at: string;
 }
 
