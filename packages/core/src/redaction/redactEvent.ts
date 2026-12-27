@@ -212,7 +212,7 @@ function lostItsReader(command: string): boolean {
  * Whether Codex refused a patch at a sensitive file. It then prints the lines that it did not find,
  * and a patch of several files is stored with the name of its first one only.
  */
-function refusesSensitiveFile(output: string): boolean {
+export function refusesSensitiveFile(output: string): boolean {
   return output.split('\n').some((line) => {
     if (!/Failed to find (?:expected lines|context) /.test(line)) return false;
     const at = line.lastIndexOf(' in ');
@@ -575,6 +575,8 @@ function redactParts(
             searchesSensitiveTree(input, event.toolName, event.errorExcerpt) ||
             (!input && event.source.channel === 'hook')
           : isCredentialDumpCommand(command) || lostItsReader(command));
+      if (dump && (touchesSensitiveFile(input) || refusesSensitiveFile(event.errorExcerpt)))
+        redactor.learnFrom(event.errorExcerpt);
       const errorExcerpt = printed(command, dump, event.errorExcerpt, (errorExcerpt) => ({
         ...event,
         errorExcerpt,

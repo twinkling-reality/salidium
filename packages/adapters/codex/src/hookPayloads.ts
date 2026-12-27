@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
 import type { HookedCall, HookParseContext } from '@salidium/adapter-kit';
 import { asObject, asString, excerpt, inputMark, ofSensitivePatch } from '@salidium/adapter-kit';
-import { SUPPRESSED } from '@salidium/core';
+import { refusesSensitiveFile, SUPPRESSED } from '@salidium/core';
 import {
   type CanonicalEvent,
   type EventSource,
@@ -197,6 +197,11 @@ export function parseCodexHookPayload(payload: unknown, ctx: HookParseContext): 
         const applied =
           /^(?:Success\b|Exit code: 0\b)/.test(said) ||
           !/failed|error|rejected|^Exit code:/i.test(said);
+        const errorWithheld =
+          !applied && (mapped.withheld !== undefined || refusesSensitiveFile(text))
+            ? text
+            : undefined;
+        const withheld = [mapped.withheld, errorWithheld].filter(Boolean).join('\n') || undefined;
         return [
           {
             ...base(resultId),
@@ -213,7 +218,7 @@ export function parseCodexHookPayload(payload: unknown, ctx: HookParseContext): 
               })),
             },
             isError: !applied,
-            withheld: mapped.withheld,
+            withheld,
           },
         ];
       }

@@ -5,6 +5,7 @@ import {
   asString,
   excerpt,
   normalizeProviderTimestamp,
+  ofSensitiveFile,
   safeJson,
 } from '@salidium/adapter-kit';
 import { createRedactor, inFolder, KnownValues, redactEvent, SUPPRESSED } from '@salidium/core';
@@ -384,6 +385,12 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
             typeof structured === 'string' ? structured : text,
             asObject(call?.input)?.questions,
           );
+          const callInput = asObject(call?.input);
+          const targetPath = asString(callInput?.file_path) ?? asString(callInput?.notebook_path);
+          const withheld =
+            targetPath !== undefined
+              ? inFolder(this.cwd, () => ofSensitiveFile(targetPath, said.text))
+              : undefined;
           events.push({
             ...this.base(makeEventId(this.ctx.sessionId, 'tool', callId, 'failed'), ts, source),
             agentId,
@@ -394,6 +401,7 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
             ...parseFailure(said.text, toolName, record),
             durationMs,
             secrets: said.secrets,
+            withheld,
           });
         } else {
           const mapped = inFolder(this.cwd, () =>

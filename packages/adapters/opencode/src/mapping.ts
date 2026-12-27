@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { asObject, asString, excerpt, safeJson } from '@salidium/adapter-kit';
+import { asObject, asString, excerpt, ofSensitiveFile, safeJson } from '@salidium/adapter-kit';
 import { createRedactor, inFolder, SUPPRESSED, withoutSensitiveWrites } from '@salidium/core';
 import {
   type CanonicalEvent,
@@ -688,6 +688,12 @@ function mapToolPart(
     const error = asObject(state?.error);
     const message = asString(error?.message) ?? text ?? 'tool failed';
     const cause = failureCause(error);
+    const errorWithheld =
+      input.kind === 'fileEdit' || input.kind === 'fileWrite' || input.kind === 'fileRead'
+        ? inFolder(base.folder, () => ofSensitiveFile(input.path, message))
+        : undefined;
+    const failedWithheld =
+      errorWithheld ?? (input.kind === 'fileEdit' && withheld !== undefined ? message : undefined);
     events.push({
       ...base,
       id: id('failed'),
@@ -700,6 +706,7 @@ function mapToolPart(
       cause,
       interrupted: cause === 'interrupted' || undefined,
       durationMs,
+      withheld: failedWithheld,
     });
   }
   // A part still streaming or running in a final step has no result; the turn's end marks it unknown.

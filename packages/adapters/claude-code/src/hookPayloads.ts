@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { HookedCall, HookParseContext } from '@salidium/adapter-kit';
-import { asObject, asString, excerpt, inputMark } from '@salidium/adapter-kit';
+import { asObject, asString, excerpt, inputMark, ofSensitiveFile } from '@salidium/adapter-kit';
+import { inFolder } from '@salidium/core';
 import {
   type CanonicalEvent,
   type EventSource,
@@ -172,7 +173,15 @@ export function parseClaudeCodeHookPayload(
       const callId = asString(p.tool_use_id);
       const toolName = asString(p.tool_name) ?? 'unknown';
       if (!callId) return [];
-      const f = parseFailure(asString(p.error) ?? 'error', toolName);
+      const error = asString(p.error) ?? 'error';
+      const f = parseFailure(error, toolName);
+      const mapped = mapToolInput(toolName, p.tool_input);
+      const path = 'path' in mapped.input ? mapped.input.path : undefined;
+      const errorWithheld =
+        path !== undefined
+          ? inFolder(asString(p.cwd), () => ofSensitiveFile(path, error))
+          : undefined;
+      const withheld = [mapped.withheld, errorWithheld].filter(Boolean).join('\n') || undefined;
       const durationMs = typeof p.duration_ms === 'number' ? Math.round(p.duration_ms) : undefined;
       return [
         {
@@ -183,6 +192,7 @@ export function parseClaudeCodeHookPayload(
           ...f,
           ...(p.is_interrupt === true ? { cause: 'interrupted', interrupted: true } : {}),
           durationMs,
+          withheld,
         },
       ];
     }

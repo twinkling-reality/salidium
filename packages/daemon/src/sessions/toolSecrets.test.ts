@@ -9,6 +9,9 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { claudeCodeAdapter, parseClaudeCodeHookPayload } from '@salidium/adapter-claude-code';
+import { parseCodexHookPayload } from '@salidium/adapter-codex';
+import { mapMessage } from '@salidium/adapter-opencode';
 import {
   idleData,
   SyntheticOpenCodeStore,
@@ -18,8 +21,9 @@ import {
   userData,
 } from '@salidium/adapter-opencode/testing';
 import type { RunState } from '@salidium/core';
+import { createRedactor, KnownValues, redactEvent } from '@salidium/core';
 import { pageOf } from '@salidium/core/facts';
-import type { CanonicalEvent } from '@salidium/protocol';
+import type { CanonicalEvent, ToolInput } from '@salidium/protocol';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { type DaemonHandle, startDaemon } from '../daemon.ts';
 
@@ -471,4 +475,344 @@ it('leaves nothing of such a file in an answer to a hook or in a file of Salidiu
   expect(files.some((file) => file.endsWith('salidium.db'))).toBe(true);
   const showing = files.filter((file) => shownIn(readFileSync(file, 'latin1')).length > 0);
   expect(showing).toEqual([]);
+});
+
+describe('failed edits and patch errors teach known values and keep adapter withheld guards', () => {
+  const learnedFrom = (eventsList: CanonicalEvent[], probe: string) => {
+    const known = new KnownValues();
+    const redactor = createRedactor(0, known);
+    const inputs = new Map<string, ToolInput>();
+    for (const event of eventsList) {
+      if (event.kind === 'tool.called') inputs.set(event.callId, event.input);
+      redactEvent(event, redactor, {
+        inputForCall: (id) => inputs.get(id),
+      });
+    }
+    return redactor.redact(`repeated ${probe}`).text;
+  };
+
+  it('learns from Claude Code transcript tool_result errors on sensitive files', () => {
+    const secret = 'E8rT2vY5cM9kP3qW';
+    const parser = claudeCodeAdapter.createRecordParser({
+      sessionId: 'claude-code:err-cc',
+      providerSessionId: 'err-cc',
+      path: '/made-up/err.jsonl',
+      observedAt: timeOf(0),
+    });
+    const base = {
+      cwd: '/work',
+      sessionId: 'err-cc',
+      version: '2.1.300',
+      userType: 'external',
+      isSidechain: false,
+      timestamp: timeOf(0),
+    };
+    const evs = [
+      ...parser.parseRecord(
+        JSON.stringify({
+          ...base,
+          uuid: 'u1',
+          type: 'assistant',
+          message: {
+            id: 'm1',
+            role: 'assistant',
+            content: [
+              {
+                type: 'tool_use',
+                id: 'c1',
+                name: 'Edit',
+                input: { file_path: '.env', old_string: 'A=1', new_string: 'A=2' },
+              },
+            ],
+          },
+        }),
+        0,
+      ),
+      ...parser.parseRecord(
+        JSON.stringify({
+          ...base,
+          uuid: 'u2',
+          type: 'user',
+          message: {
+            role: 'user',
+            content: [
+              {
+                type: 'tool_result',
+                tool_use_id: 'c1',
+                is_error: true,
+                content: `File has been modified; MAIL_ROUTE=${secret}`,
+              },
+            ],
+          },
+        }),
+        1,
+      ),
+    ];
+    expect(learnedFrom(evs, secret)).not.toContain(secret);
+  });
+
+  it('learns from Claude Code PostToolUseFailure errors on sensitive files', () => {
+    const secret = 'F4gL8pQ2wX6zB9mN';
+    const evs = parseClaudeCodeHookPayload(
+      {
+        hook_event_name: 'PostToolUseFailure',
+        session_id: 'err-cc-hook',
+        cwd: '/work',
+        tool_use_id: 'c1',
+        tool_name: 'Edit',
+        tool_input: { file_path: '.env', old_string: 'A=1', new_string: 'A=2' },
+        error: `Mismatch; file currently contains MAIL_ROUTE=${secret}`,
+      },
+      { receivedAt: timeOf(0) },
+    );
+    expect(learnedFrom(evs, secret)).not.toContain(secret);
+  });
+
+  it('learns from OpenCode edit errors on sensitive files', () => {
+    const secret = 'Z2xC6vB9nM4kJ7hG';
+    const evs = mapMessage(
+      {
+        sessionId: 'opencode:oc-err',
+        observedAt: timeOf(0),
+        storePath: '/made-up/opencode.db',
+        session: {
+          id: 'oc-err',
+          directory: '/work',
+          title: 'err',
+          timeCreated: T0,
+          timeUpdated: T0,
+        },
+      },
+      {
+        id: 'm2',
+        sessionId: 'oc-err',
+        seq: 2,
+        type: 'assistant',
+        timeCreated: T0 + 10,
+        timeUpdated: T0 + 20,
+        size: 0,
+        data: JSON.stringify({
+          time: { created: T0 + 10, completed: T0 + 20 },
+          finish: 'stop',
+          content: [
+            {
+              type: 'tool',
+              id: 't1',
+              name: 'edit',
+              time: { created: T0 + 10, completed: T0 + 20 },
+              state: {
+                status: 'error',
+                input: { path: '.env', oldString: 'A=1', newString: 'A=2' },
+                error: { message: `Could not match; saw MAIL_ROUTE=${secret}` },
+              },
+            },
+          ],
+        }),
+      },
+      {},
+    );
+    expect(learnedFrom(evs, secret)).not.toContain(secret);
+  });
+
+  it('learns from Codex PostToolUse apply_patch failure responses on sensitive files', () => {
+    const secret = 'M3pQ7rT9vW2xY6zA';
+    const evs = parseCodexHookPayload(
+      {
+        hook_event_name: 'PostToolUse',
+        session_id: 'err-cx-hook',
+        cwd: '/work',
+        tool_use_id: 'c1',
+        tool_name: 'apply_patch',
+        tool_input: {
+          command: '*** Begin Patch\n*** Update File: .env\n@@\n-A=1\n+A=2\n*** End Patch',
+        },
+        tool_response: `apply_patch verification failed: Failed to find expected lines in /work/.env:\nMAIL_ROUTE=${secret}`,
+      },
+      { receivedAt: timeOf(0) },
+    );
+    expect(learnedFrom(evs, secret)).not.toContain(secret);
+  });
+
+  it('learns values that appear only in Claude Code originalFile', () => {
+    const secret = 'K7mN3pQ9rT2vW5xZ';
+    const parser = claudeCodeAdapter.createRecordParser({
+      sessionId: 'claude-code:orig-file',
+      providerSessionId: 'orig-file',
+      path: '/made-up/orig.jsonl',
+      observedAt: timeOf(0),
+    });
+    const base = {
+      cwd: '/work',
+      sessionId: 'orig-file',
+      version: '2.1.300',
+      userType: 'external',
+      isSidechain: false,
+      timestamp: timeOf(0),
+    };
+    const evs = [
+      ...parser.parseRecord(
+        JSON.stringify({
+          ...base,
+          uuid: 'u1',
+          type: 'assistant',
+          message: {
+            id: 'm1',
+            role: 'assistant',
+            content: [
+              {
+                type: 'tool_use',
+                id: 'c1',
+                name: 'Write',
+                input: { file_path: '/work/.env', content: 'A=2\n' },
+              },
+            ],
+          },
+        }),
+        0,
+      ),
+      ...parser.parseRecord(
+        JSON.stringify({
+          ...base,
+          uuid: 'u2',
+          type: 'user',
+          message: {
+            role: 'user',
+            content: [{ type: 'tool_result', tool_use_id: 'c1', content: 'ok' }],
+          },
+          toolUseResult: {
+            type: 'update',
+            filePath: '/work/.env',
+            content: 'A=2\n',
+            originalFile: `MAIL_ROUTE=${secret}\n`,
+            structuredPatch: [],
+          },
+        }),
+        1,
+      ),
+    ];
+    expect(learnedFrom(evs, secret)).not.toContain(secret);
+  });
+
+  it('uses session cwd when Claude Code Read returns a relative path in a sensitive folder', () => {
+    const secret = 'P2rT6vX9zB4dF8hJ';
+    const parser = claudeCodeAdapter.createRecordParser({
+      sessionId: 'claude-code:rel-cwd',
+      providerSessionId: 'rel-cwd',
+      path: '/made-up/rel.jsonl',
+      observedAt: timeOf(0),
+    });
+    const base = {
+      cwd: '/home/anna/.aws',
+      sessionId: 'rel-cwd',
+      version: '2.1.300',
+      userType: 'external',
+      isSidechain: false,
+      timestamp: timeOf(0),
+    };
+    const evs = [
+      ...parser.parseRecord(
+        JSON.stringify({
+          ...base,
+          uuid: 'u1',
+          type: 'assistant',
+          message: {
+            id: 'm1',
+            role: 'assistant',
+            content: [{ type: 'tool_use', id: 'c1', name: 'Read', input: { file_path: 'config' } }],
+          },
+        }),
+        0,
+      ),
+      ...parser.parseRecord(
+        JSON.stringify({
+          ...base,
+          uuid: 'u2',
+          type: 'user',
+          message: {
+            role: 'user',
+            content: [
+              { type: 'tool_result', tool_use_id: 'c1', content: `1\tMAIL_ROUTE=${secret}` },
+            ],
+          },
+          toolUseResult: {
+            type: 'text',
+            file: {
+              filePath: 'config',
+              content: `MAIL_ROUTE=${secret}`,
+              numLines: 1,
+              startLine: 1,
+            },
+          },
+        }),
+        1,
+      ),
+    ];
+    expect(learnedFrom(evs, secret)).not.toContain(secret);
+  });
+
+  it('carries withheld on Codex PreToolUse apply_patch hooks for sensitive files', () => {
+    const secret = 'Q5sU8wY2aC6eG9iK';
+    const evs = parseCodexHookPayload(
+      {
+        hook_event_name: 'PreToolUse',
+        session_id: 'pre-patch',
+        cwd: '/work',
+        tool_use_id: 'c1',
+        tool_name: 'apply_patch',
+        tool_input: {
+          command: `*** Begin Patch\n*** Add File: .env\n+MAIL_ROUTE=${secret}\n*** End Patch`,
+        },
+      },
+      { receivedAt: timeOf(0) },
+    );
+    expect(evs[0]?.withheld).toContain(secret);
+  });
+
+  it('carries withheld on OpenCode patch tool calls for sensitive files', () => {
+    const secret = 'R9tV3xZ7bD1fH5jL';
+    const evs = mapMessage(
+      {
+        sessionId: 'opencode:oc-patch',
+        observedAt: timeOf(0),
+        storePath: '/made-up/opencode.db',
+        session: {
+          id: 'oc-patch',
+          directory: '/work',
+          title: 'patch',
+          timeCreated: T0,
+          timeUpdated: T0,
+        },
+      },
+      {
+        id: 'm1',
+        sessionId: 'oc-patch',
+        seq: 1,
+        type: 'assistant',
+        timeCreated: T0 + 10,
+        timeUpdated: T0 + 20,
+        size: 0,
+        data: JSON.stringify({
+          time: { created: T0 + 10, completed: T0 + 20 },
+          finish: 'stop',
+          content: [
+            {
+              type: 'tool',
+              id: 't1',
+              name: 'patch',
+              time: { created: T0 + 10, completed: T0 + 20 },
+              state: {
+                status: 'running',
+                input: {
+                  patchText: `*** Begin Patch\n*** Add File: .env\n+MAIL_ROUTE=${secret}\n*** End Patch`,
+                },
+              },
+            },
+          ],
+        }),
+      },
+      {},
+    );
+    const called = evs.find((e) => e.kind === 'tool.called');
+    expect(called?.withheld).toContain(secret);
+  });
 });
