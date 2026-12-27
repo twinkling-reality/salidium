@@ -823,6 +823,102 @@ it.each([
     'await tools.exec_command({ cmd: `docker login -u me -p ${process.env.DOCKER_PASSWORD} registry.test` });',
     false,
   ],
+  [
+    'mysql-password template',
+    'const p = "lamp7"; await tools.exec_command({ cmd: `mysql -uroot -p${p} shop` });',
+    true,
+  ],
+  [
+    'mysql-password concatenation',
+    'const p = "lamp7"; await tools.exec_command({ cmd: "mysql -uroot -p" + p + " shop" });',
+    true,
+  ],
+  [
+    'command-password curl template',
+    'const p = "lamp7"; await tools.exec_command({ cmd: `curl -u me:${p} https://a.test` });',
+    true,
+  ],
+  [
+    'generic-secret PGPASSWORD template',
+    'const p = "lamp7"; await tools.exec_command({ cmd: `PGPASSWORD=${p} psql -h db.test shop` });',
+    true,
+  ],
+  [
+    'generic-secret MYSQL_PWD template',
+    'const p = "lamp7"; await tools.exec_command({ cmd: `MYSQL_PWD=${p} mysql -u root shop` });',
+    true,
+  ],
+  [
+    'url-credentials template',
+    'const p = "lamp7"; await tools.exec_command({ cmd: `psql postgres://me:${p}@db.test/shop` });',
+    true,
+  ],
+  [
+    'bearer-header template',
+    'const p = "lamp7"; await tools.exec_command({ cmd: `curl -H "Authorization: Bearer ${p}" https://api.test` });',
+    true,
+  ],
+  [
+    'generic-secret export API_KEY template',
+    'const p = "lamp7"; await tools.exec_command({ cmd: `export API_KEY=${p}` });',
+    true,
+  ],
+  [
+    'regex literal with single quote before template',
+    'const r = /a\'b/; const p = "lamp7"; await tools.exec_command({ cmd: `docker login -u me -p ${p}` });',
+    true,
+  ],
+  [
+    'regex literal with double quote before template',
+    'const r = /"/; const p = "lamp7"; await tools.exec_command({ cmd: `docker login -u me -p ${p}` });',
+    true,
+  ],
+  [
+    'regex literal with slash in class before template',
+    'const r = /a[/\'"]b/; const p = "lamp7"; await tools.exec_command({ cmd: `docker login -u me -p ${p}` });',
+    true,
+  ],
+  [
+    'array join with variable',
+    'const p = "lamp7"; await tools.exec_command({ cmd: ["docker", "login", "-u", "me", "-p", p].join(" ") });',
+    true,
+  ],
+  [
+    'string += accumulation with literal',
+    'let c = "docker login -u me -p "; c += "lamp7"; await tools.exec_command({ cmd: c });',
+    true,
+  ],
+  [
+    'string += accumulation with variable',
+    'const p = "lamp7"; let c = "docker login -u me -p "; c += p; await tools.exec_command({ cmd: c });',
+    true,
+  ],
+  [
+    'parenthesized variable concatenation',
+    'const p = "lamp7"; await tools.exec_command({ cmd: "docker login -u me -p " + (p) });',
+    true,
+  ],
+  [
+    'local env object binding',
+    'const env = { PW: "lamp7" }; await tools.exec_command({ cmd: `docker login -u me -p ${env.PW} reg.test` });',
+    true,
+  ],
+  [
+    'console.log string concatenation',
+    'const msg = "works"; console.log("docker login -p " + msg);',
+    false,
+  ],
+  ['env.PW template reference', 'const cmd = `docker login -u me -p ${env.PW} reg.test`;', false],
+  [
+    '--no-password flag template',
+    'const x = "on"; await tools.exec_command({ cmd: `--no-password=${x}` });',
+    false,
+  ],
+  [
+    'node --token flag template',
+    'const x = "abc"; await tools.exec_command({ cmd: `node --token=${x}` });',
+    true,
+  ],
 ])(
   'judges Codex custom_tool_call scripts with dynamic command arguments: %s',
   async (_, script, shouldWithhold) => {
@@ -947,11 +1043,16 @@ it('cleans a short password repeated in command description or OpenCode title', 
   ocStore.close();
 });
 
-it('withholds an unreadable record that names a sensitive file without quotes', async () => {
+it.each([
+  ['unquoted path', '{broken json /work/.env MAIL_ROUTE=Q8wE2rT5yU9iO3pA'],
+  ['hash anchor', '{broken /work/.env#L1 MAIL_ROUTE=Q8wE2rT5yU9iO3pA'],
+  ['query string', '{broken /work/.env?raw=1 MAIL_ROUTE=Q8wE2rT5yU9iO3pA'],
+  ['backtick delimiter', '{broken `/work/.env` MAIL_ROUTE=Q8wE2rT5yU9iO3pA'],
+  ['unicode escaped slash', '{broken \\u002fwork\\u002f.env MAIL_ROUTE=Q8wE2rT5yU9iO3pA'],
+])('withholds an unreadable record that names a sensitive file: %s', async (_, line) => {
   const store = new SqliteStore(join(dir, 'salidium.db'));
   const registry = new SessionRegistry(store);
   const records = new RawRecords({ registry, eventsInRecord: eventsIn });
-  const line = '{broken json /work/.env MAIL_ROUTE=Q8wE2rT5yU9iO3pA';
   const context = { sessionId: 'claude-code:s', providerSessionId: 's', observedAt: AT };
   const events = claudeCodeAdapter
     .createRecordParser({ ...context, path: file('s.jsonl', [line]) })

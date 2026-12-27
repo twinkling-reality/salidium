@@ -308,7 +308,8 @@ const isSensitiveUnread = (line: string) =>
   line
     .replaceAll('\\"', '"')
     .replaceAll('\\/', '/')
-    .split(/["'\s,:{}[\]()<>|;&=]+/)
+    .replace(/\\u002f/gi, '/')
+    .split(/["'`\s,:{}[\]()<>|;&=#?]+/)
     .some(isSensitiveName);
 
 interface CallSecret {
@@ -352,11 +353,71 @@ function withoutCallSecretsInMeta(value: unknown, secrets: readonly CallSecret[]
   );
 }
 
-const ENV_REF = /^process\.env(?:\.[A-Za-z_]\w*|\[["'][A-Za-z_]\w*["']\])$/;
+const ENV_REF = /^(?:process\.)?env(?:\.[A-Za-z_]\w*|\[["'][A-Za-z_]\w*["']\])$/;
+const ENV_ASSIGNED = /\benv\s*=(?!=)\s*(?!process\.env\b)/;
+const CONSOLE_LOG_OPEN = /(?:^|[^\w.$])console\.(?:log|info|warn|error|debug)\s*\(\s*$/;
+const ASSIGN_TARGET = /(?:^|[^=!<>+\-*/%&|^~.\w$])([A-Za-z_$][\w$]*)\s*(\+?=)\s*(?:\(\s*)*$/;
+const NO_FLAG_PREFIX = /(?:^|[\s;|&(])--no-[\w.-]*=$/i;
+const DYNAMIC_TOKEN = 'SalidiumJsArg0';
+const MAX_TRACKED_VARS = 64;
+const MAX_VAR_LENGTH = 8_192;
+const REGEX_PRECEDING_KEYWORDS = new Set([
+  'return',
+  'case',
+  'throw',
+  'delete',
+  'void',
+  'typeof',
+  'yield',
+  'await',
+  'in',
+  'instanceof',
+  'new',
+  'of',
+  'else',
+  'do',
+]);
+
+interface TrackedVar {
+  parts: string[];
+  dynamic: Array<[number, number]>;
+  length: number;
+  appended: boolean;
+}
+
+const assignmentTarget = (
+  script: string,
+  pos: number,
+): { name: string; op: '=' | '+=' } | undefined => {
+  const match = ASSIGN_TARGET.exec(script.slice(Math.max(0, pos - 80), pos));
+  if (!match?.[1] || (match[2] !== '=' && match[2] !== '+=')) return undefined;
+  return { name: match[1], op: match[2] };
+};
+
+const isConsoleLogArg = (script: string, pos: number): boolean =>
+  CONSOLE_LOG_OPEN.test(script.slice(Math.max(0, pos - 64), pos));
+
+const hasSecretOverlap = (text: string, dynamic: Array<[number, number]>): boolean => {
+  if (dynamic.length === 0) return false;
+  const { findings } = createRedactor(0, new KnownValues()).redactCommand(text);
+  let d = 0;
+  for (const { ruleId, from, to } of findings) {
+    while (d < dynamic.length && (dynamic[d]?.[1] ?? 0) <= from) d++;
+    const span = dynamic[d];
+    if (!span || span[0] >= to) continue;
+    if (ruleId === 'generic-secret' || ruleId === 'known-value') {
+      const before = text.slice(Math.max(0, from - 64), from);
+      if (NO_FLAG_PREFIX.test(before)) continue;
+    }
+    return true;
+  }
+  return false;
+};
 
 /**
  * Whether a Codex `custom_tool_call` JS script builds a password-giving command using a JS
- * variable, template interpolation, or string concatenation (without trying to execute the script).
+ * variable, template interpolation, string concatenation, array join, or `+=` accumulation
+ * (without trying to execute the script).
  */
 function hasDynamicPasswordCommand(line: string): boolean {
   if (!line.includes('"custom_tool_call"')) return false;
@@ -372,8 +433,39 @@ function hasDynamicPasswordCommand(line: string): boolean {
   } catch {
     return false;
   }
-  let argIndex = 0;
+  const envBound = ENV_ASSIGNED.test(script);
+  const isEnvRef = (expr: string): boolean =>
+    ENV_REF.test(expr) && (!envBound || expr.startsWith('process.'));
+  const vars = new Map<string, TrackedVar>();
+  const setVar = (name: string, text: string, dynamic: Array<[number, number]>): boolean => {
+    const prev = vars.get(name);
+    if (prev?.appended && hasSecretOverlap(prev.parts.join(''), prev.dynamic)) return true;
+    vars.delete(name);
+    if (vars.size >= MAX_TRACKED_VARS) {
+      const oldest = vars.keys().next().value;
+      if (oldest !== undefined) vars.delete(oldest);
+    }
+    vars.set(name, { parts: [text], dynamic: [...dynamic], length: text.length, appended: false });
+    return false;
+  };
+  const appendVar = (
+    name: string,
+    text: string,
+    isWholeDynamic: boolean,
+    innerDynamic: Array<[number, number]> = [],
+  ): void => {
+    const entry = vars.get(name);
+    if (!entry || entry.length + text.length > MAX_VAR_LENGTH) return;
+    const start = entry.length;
+    entry.parts.push(text);
+    if (isWholeDynamic) entry.dynamic.push([start, start + text.length]);
+    else for (const [a, b] of innerDynamic) entry.dynamic.push([start + a, start + b]);
+    entry.length += text.length;
+    entry.appended = true;
+  };
+
   let i = 0;
+  let canDivide = false;
   const readLiteral = (): { text: string; dynamic: Array<[number, number]> } => {
     const quote = script[i++] ?? '';
     let out = '';
@@ -396,12 +488,11 @@ function hasDynamicPasswordCommand(line: string): boolean {
           else if (inner === '}') depth--;
         }
         const expr = script.slice(startExpr, Math.max(startExpr, i - 1)).trim();
-        if (ENV_REF.test(expr)) {
+        if (isEnvRef(expr)) {
           out += '$ENV';
         } else {
-          const token = `SalidiumJsArg${argIndex++}`;
-          dynamic.push([out.length, out.length + token.length]);
-          out += token;
+          dynamic.push([out.length, out.length + DYNAMIC_TOKEN.length]);
+          out += DYNAMIC_TOKEN;
         }
         continue;
       }
@@ -409,8 +500,119 @@ function hasDynamicPasswordCommand(line: string): boolean {
     }
     return { text: out, dynamic };
   };
+
+  const tryReadJoinedArray = (): { text: string; dynamic: Array<[number, number]> } | undefined => {
+    let k = i + 1;
+    const items: Array<{ text: string; isDynamic: boolean; dynamic: Array<[number, number]> }> = [];
+    let closed = false;
+    while (k < script.length) {
+      while (k < script.length && /\s/.test(script[k] ?? '')) k++;
+      if (script[k] === ']') {
+        k++;
+        closed = true;
+        break;
+      }
+      const elemStart = k;
+      let opens = 0;
+      while (script[k] === '(') {
+        opens++;
+        k++;
+        while (k < script.length && /\s/.test(script[k] ?? '')) k++;
+      }
+      const cur = script[k] ?? '';
+      if (cur === "'" || cur === '"' || cur === '`') {
+        i = k;
+        const part = readLiteral();
+        k = i;
+        while (opens > 0) {
+          while (k < script.length && /\s/.test(script[k] ?? '')) k++;
+          if (script[k] !== ')') break;
+          k++;
+          opens--;
+        }
+        while (k < script.length && /\s/.test(script[k] ?? '')) k++;
+        if (script[k] === '+') {
+          i = elemStart;
+          return undefined;
+        }
+        items.push({ text: part.text, isDynamic: items.length > 0, dynamic: part.dynamic });
+      } else if (/[A-Za-z_$]/.test(cur)) {
+        const idStart = k;
+        while (k < script.length && /[A-Za-z0-9_$.]/.test(script[k] ?? '')) k++;
+        const expr = script.slice(idStart, k);
+        if (isEnvRef(expr)) items.push({ text: '$ENV', isDynamic: false, dynamic: [] });
+        else
+          items.push({
+            text: DYNAMIC_TOKEN,
+            isDynamic: true,
+            dynamic: [[0, DYNAMIC_TOKEN.length]],
+          });
+        while (opens > 0) {
+          while (k < script.length && /\s/.test(script[k] ?? '')) k++;
+          if (script[k] !== ')') break;
+          k++;
+          opens--;
+        }
+        while (k < script.length && /\s/.test(script[k] ?? '')) k++;
+      } else {
+        i = k;
+        return undefined;
+      }
+      if (script[k] === ',') {
+        k++;
+        continue;
+      }
+      if (script[k] === ']') {
+        k++;
+        closed = true;
+        break;
+      }
+      i = k;
+      return undefined;
+    }
+    if (!closed) {
+      i = k;
+      return undefined;
+    }
+    i = k;
+    let j = i;
+    while (j < script.length && /\s/.test(script[j] ?? '')) j++;
+    if (!script.startsWith('.join', j)) return undefined;
+    j += 5;
+    while (j < script.length && /\s/.test(script[j] ?? '')) j++;
+    if (script[j] !== '(') return undefined;
+    j++;
+    while (j < script.length && /\s/.test(script[j] ?? '')) j++;
+    let sep = ',';
+    const q = script[j] ?? '';
+    if (q === "'" || q === '"' || q === '`') {
+      i = j;
+      sep = readLiteral().text;
+      j = i;
+      while (j < script.length && /\s/.test(script[j] ?? '')) j++;
+    }
+    if (script[j] !== ')') {
+      i = j;
+      return undefined;
+    }
+    i = j + 1;
+    let text = '';
+    const dynamic: Array<[number, number]> = [];
+    for (const [idx, item] of items.entries()) {
+      if (idx > 0) text += sep;
+      const start = text.length;
+      text += item.text;
+      if (item.isDynamic) dynamic.push([start, start + item.text.length]);
+    }
+    return { text, dynamic };
+  };
+
   while (i < script.length) {
     const ch = script[i] ?? '';
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
     if (ch === '/' && script[i + 1] === '/') {
       const nl = script.indexOf('\n', i + 2);
       i = nl < 0 ? script.length : nl + 1;
@@ -421,50 +623,126 @@ function hasDynamicPasswordCommand(line: string): boolean {
       i = end < 0 ? script.length : end + 2;
       continue;
     }
-    if (ch !== "'" && ch !== '"' && ch !== '`') {
+    if (ch === '/') {
       i++;
+      if (!canDivide) {
+        let inClass = false;
+        while (i < script.length) {
+          const inner = script[i++] ?? '';
+          if (inner === '\\') {
+            if (i < script.length) i++;
+          } else if (inner === '[') {
+            inClass = true;
+          } else if (inner === ']') {
+            inClass = false;
+          } else if (inner === '/' && !inClass) {
+            while (i < script.length && /[a-z]/i.test(script[i] ?? '')) i++;
+            break;
+          } else if (inner === '\n' || inner === '\r') {
+            break;
+          }
+        }
+        canDivide = true;
+      } else {
+        canDivide = false;
+      }
       continue;
     }
-    const first = readLiteral();
-    let combined = first.text;
-    const dynamic = [...first.dynamic];
-    for (;;) {
-      let j = i;
-      while (j < script.length && /\s/.test(script[j] ?? '')) j++;
-      if (script[j] !== '+') break;
-      j++;
-      while (j < script.length && /\s/.test(script[j] ?? '')) j++;
-      i = j;
-      const next = script[i] ?? '';
-      if (next === "'" || next === '"' || next === '`') {
-        const part = readLiteral();
-        const start = combined.length;
-        combined += part.text;
-        dynamic.push([start, start + part.text.length]);
-        for (const [a, b] of part.dynamic) dynamic.push([start + a, start + b]);
-      } else if (/[A-Za-z_$]/.test(next)) {
-        const idStart = i;
-        while (i < script.length && /[A-Za-z0-9_$.]/.test(script[i] ?? '')) i++;
-        const expr = script.slice(idStart, i);
-        if (ENV_REF.test(expr)) {
-          combined += '$ENV';
-        } else {
-          const token = `SalidiumJsArg${argIndex++}`;
-          dynamic.push([combined.length, combined.length + token.length]);
-          combined += token;
-        }
-      } else break;
+    if (ch === '[') {
+      const arrayStart = i;
+      const joined = tryReadJoinedArray();
+      if (joined) {
+        if (!isConsoleLogArg(script, arrayStart) && hasSecretOverlap(joined.text, joined.dynamic))
+          return true;
+        canDivide = true;
+      } else {
+        canDivide = false;
+      }
+      continue;
     }
-    if (dynamic.length === 0) continue;
-    const { findings } = createRedactor(0, new KnownValues()).redactCommand(combined);
-    if (
-      findings.some(
-        ({ ruleId, from, to }) =>
-          (ruleId === 'given-secret' || ruleId === 'known-value') &&
-          dynamic.some(([a, b]) => from < b && a < to),
-      )
-    )
-      return true;
+    if (ch === "'" || ch === '"' || ch === '`') {
+      const litStart = i;
+      const target = assignmentTarget(script, litStart);
+      const first = readLiteral();
+      let combined = first.text;
+      const dynamic = [...first.dynamic];
+      let hasConcat = false;
+      for (;;) {
+        let j = i;
+        while (j < script.length && /\s/.test(script[j] ?? '')) j++;
+        if (script[j] !== '+') break;
+        j++;
+        while (j < script.length && /\s/.test(script[j] ?? '')) j++;
+        i = j;
+        let opens = 0;
+        while (script[i] === '(') {
+          opens++;
+          i++;
+          while (i < script.length && /\s/.test(script[i] ?? '')) i++;
+        }
+        const next = script[i] ?? '';
+        if (next === "'" || next === '"' || next === '`') {
+          const part = readLiteral();
+          const start = combined.length;
+          combined += part.text;
+          dynamic.push([start, start + part.text.length]);
+          hasConcat = true;
+        } else if (/[A-Za-z_$]/.test(next)) {
+          const idStart = i;
+          while (i < script.length && /[A-Za-z0-9_$.]/.test(script[i] ?? '')) i++;
+          const expr = script.slice(idStart, i);
+          if (isEnvRef(expr)) {
+            combined += '$ENV';
+          } else {
+            dynamic.push([combined.length, combined.length + DYNAMIC_TOKEN.length]);
+            combined += DYNAMIC_TOKEN;
+          }
+          hasConcat = true;
+        } else break;
+        while (opens > 0) {
+          let k = i;
+          while (k < script.length && /\s/.test(script[k] ?? '')) k++;
+          if (script[k] !== ')') break;
+          i = k + 1;
+          opens--;
+        }
+      }
+      if (target?.op === '=') {
+        if (setVar(target.name, combined, dynamic)) return true;
+      } else if (target?.op === '+=') {
+        appendVar(target.name, combined, !hasConcat && dynamic.length === 0, dynamic);
+      }
+      if (!isConsoleLogArg(script, litStart) && hasSecretOverlap(combined, dynamic)) return true;
+      canDivide = true;
+      continue;
+    }
+    if (/[0-9]/.test(ch)) {
+      while (i < script.length && /[0-9._a-zA-Z]/.test(script[i] ?? '')) i++;
+      canDivide = true;
+      continue;
+    }
+    if (/[A-Za-z_$]/.test(ch)) {
+      const idStart = i;
+      while (i < script.length && /[A-Za-z0-9_$]/.test(script[i] ?? '')) i++;
+      const word = script.slice(idStart, i);
+      const target = assignmentTarget(script, idStart);
+      if (target?.op === '+=') {
+        while (script[i] === '.' && /[A-Za-z_$]/.test(script[i + 1] ?? '')) {
+          i++;
+          while (i < script.length && /[A-Za-z0-9_$]/.test(script[i] ?? '')) i++;
+        }
+        const expr = script.slice(idStart, i);
+        const envRef = isEnvRef(expr);
+        appendVar(target.name, envRef ? '$ENV' : DYNAMIC_TOKEN, !envRef);
+      }
+      canDivide = !REGEX_PRECEDING_KEYWORDS.has(word);
+      continue;
+    }
+    canDivide = ch === ')' || ch === ']';
+    i++;
+  }
+  for (const entry of vars.values()) {
+    if (entry.appended && hasSecretOverlap(entry.parts.join(''), entry.dynamic)) return true;
   }
   return false;
 }
