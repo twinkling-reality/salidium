@@ -641,6 +641,19 @@ describe('an answer that was cut at its limit and went on, with a value in it', 
     }
   });
 
+  it('is one also when the value in its last piece has another name than in the whole', () => {
+    const [pieces, whole] = [
+      ['Use postgres://s', 'hop:[URL_PASSWORD#1]@db now.'],
+      'Use postgres://shop:[URL_PASSWORD#1]@db now.',
+    ];
+    const [record, hook] = [cut(5, pieces, whole), ends('hook', 5.1, 'hop:[SECRET#7]@db now.')];
+    for (const all of [
+      [...record, hook],
+      [hook, ...record],
+    ])
+      expect(shown(...all).answers).toEqual([whole]);
+  });
+
   it('is one while its last message is written down block by block', () => {
     const [first, second, third] = [
       says(5, 'The word is mango-'),

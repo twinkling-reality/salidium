@@ -97,6 +97,9 @@ export function cutWord(before: string, after: string): [end: string, begin: str
 /** What a hook can know of an account: of one in pieces only the last of them. */
 const knownOf = ({ text, parts }: Pick<Account, 'text' | 'parts'>): string => parts?.last ?? text;
 
+/** A placeholder without its number. */
+const HIDDEN = /\[[A-Z_]+\]/g;
+
 /** How two accounts are alike, the least first. */
 const LIKE = { no: 0, begins: 1, hidden: 2 } as const;
 
@@ -104,7 +107,7 @@ const LIKE = { no: 0, begins: 1, hidden: 2 } as const;
  * How two accounts of other words are of one answer: a value that only one of them hides (`values`)
  * is all that is different, or one stops earlier, because the record writes a long message down
  * block by block. `isNear`: both were told at one moment. Only then can a hidden value be the same
- * as an open one, or as one with another number.
+ * as an open one, or as one with another number. The end of an address hides it under another name.
  */
 export function likeness(
   a: Pick<Account, 'text' | 'parts'>,
@@ -113,7 +116,8 @@ export function likeness(
 ): { like: number; values?: Values | undefined } {
   const [x, y] = [inOneLine(knownOf(a)), inOneLine(knownOf(b))];
   const values = joinedWords(x, y, true)?.values;
-  const same = (text: string) => (isNear ? unnumbered(withoutValues(text, values ?? [])) : text);
+  const same = (text: string) =>
+    isNear ? unnumbered(withoutValues(text, values ?? [])).replace(HIDDEN, '[SECRET]') : text;
   const [p, q] = [same(x), same(y)];
   if (p === q) return { like: LIKE.hidden, values };
   const isPart =
