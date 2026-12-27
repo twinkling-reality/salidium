@@ -1237,10 +1237,12 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       );
     },
     pushed(page: SessionPage) {
-      const { pushed, pushedBranch: other } = page.facts.git;
+      const { commits, pushed, pushedBranch: other, pushedBefore: n = 0 } = page.facts.git;
       const open = unsure(page, 'pushes');
       if (!pushed) return open;
-      const known = `Pushed ${other ? `branch ${other} ` : ''}${at(pushed, shownOn(page))}.`;
+      const which = commits > n ? 'the last' : n > 1 ? 'these' : 'this';
+      const left = n ? `, before ${which} ${n > 1 ? `${num(n)} commits` : 'commit'}` : '';
+      const known = `Pushed ${other ? `branch ${other} ` : ''}${at(pushed, shownOn(page))}${left}.`;
       return s(open ? `${known} ${open}` : known);
     },
     hole: (page: SessionPage, { from, to }: { from: string; to: string }) =>

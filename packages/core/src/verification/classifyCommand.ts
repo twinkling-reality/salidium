@@ -1193,6 +1193,12 @@ export interface GitStep {
    */
   end?: 'shared' | 'hidden';
   folder?: Folder;
+  /** Of a push: the names on the other side that its words tell. Any of them can be a tag. */
+  to?: string[];
+  /** Of a push: so many steps behind it commit. */
+  behind?: number;
+  /** Of a commit: a push behind it waits for its success. */
+  sends?: true;
 }
 
 /** Null: one that the command does not tell. Undefined: nobody knows where the shell is. */
@@ -1264,6 +1270,8 @@ export function detectGitWork(command: string, from?: string): GitWork {
       continue;
     }
     if (what === 'push' && /\s(?:-d|--delete|:\S+)(?=\s|$)/.test(masked)) continue;
+    // Tags alone take no commit of a branch with them that the page could mean.
+    if (what === 'push' && /\s--tags(?=\s|$)/.test(masked) && !sentTo(real)) continue;
     if (work.takes && TAKES_NONE.test(masked)) continue;
     found.push({ what, n, after: other >= 0 });
   }
@@ -1280,6 +1288,13 @@ export function detectGitWork(command: string, from?: string): GitWork {
     const subject = what === 'commit' ? subjectOf(whole, masked) : undefined;
     const begin = what === 'commit' && !subject ? beginOf(whole, masked) : undefined;
     const isMany = many || inLoop.has(n);
+    const to = what === 'push' ? sentTo(real) : undefined;
+    const behind = found.filter((one) => one.n > n && GIT_WORK[one.what]?.is === 'commit').length;
+    const next = found.find((one) => one.n > n && one.what === 'push');
+    const sends =
+      next &&
+      found.filter((one) => one.what === 'push').length === 1 &&
+      segments.slice(n, next.n).every(({ joint }) => joint === '&&');
     work[is] ??= [];
     work[is].push({
       ...(what === 'commit' && /\s--amend(?=\s|$)/.test(masked) ? { amend: true } : {}),
@@ -1293,6 +1308,9 @@ export function detectGitWork(command: string, from?: string): GitWork {
       ...((isMany || unseen.has(n)) && other > n ? { before: true } : {}),
       ...(end ? { end } : {}),
       ...(folder !== undefined ? { folder } : {}),
+      ...(to?.length ? { to } : {}),
+      ...(what === 'push' && behind ? { behind } : {}),
+      ...(what === 'commit' && sends && !TURNED.test(masked) ? { sends } : {}),
     });
   }
   return {
@@ -1300,6 +1318,78 @@ export function detectGitWork(command: string, from?: string): GitWork {
     ...(work.commit && asks.size ? { status: true } : {}),
     ...(tried ? { tried } : {}),
   };
+}
+
+/** A step that shows what Git has. */
+export interface GitLook {
+  what: 'log' | 'status';
+  folder?: Folder;
+  /** The status answers in a list and not in words. */
+  isList: boolean;
+  /** No other step of its command prints. */
+  isAlone: boolean;
+  /** A step behind it commits. */
+  isBefore: boolean;
+}
+
+/** With one of these the log does not begin with HEAD, or one word names what is asked for. */
+const PICKS =
+  /\s(?:--(?:all|branches|remotes|tags|glob|grep|author|committer|skip|reverse|before|until|follow)(?=[=\s]|$)|--\s|-[SGLg])/;
+/** `HEAD`, `origin/main..HEAD`, the number behind `-n`, and where the words go. */
+const OF_HEAD = /^(?:-.*|\d+|(?:\S+?\.\.)?(?:HEAD|@)?|\S+\.\.|\d?>.*|\/dev\/null)$/;
+
+/** Where a command looks at the log or the status of Git, at all of it and as it is now. */
+export function looksAtGit(command: string, from?: string): GitLook[] {
+  if (!command.includes('git') || !/\b(?:log|show|status)\b/.test(command)) return [];
+  const segments = splitSegments(command);
+  const folders = foldersOf(segments, from);
+  const steps = segments.map(({ real }) => stepOf(real));
+  const isAlone = steps.filter((step) => !SETUP.test(step) || PRINTS.test(step)).length === 1;
+  const lastCommit = steps.findLastIndex((step) => /^git\s(?:.*\s)?commit(?=\s|$)/.test(step));
+  return steps.flatMap((step, n): GitLook[] => {
+    const { masked = '', real = '' } = segments[n] ?? {};
+    const [, what, words = ''] =
+      /^git(?:\s+-C\s+\S+)?(?:\s+--no-pager)?\s+(log|show|status)(?=\s|$)(.*)/.exec(step) ?? [];
+    if (!what || PICKS.test(words) || !words.split(/\s+/).every((word) => OF_HEAD.test(word)))
+      return [];
+    const named = IN_FOLDER.exec(stepOf(real))?.[1];
+    const folder = named === undefined ? folders[n] : goneTo(folders[n], unquoted(named));
+    const kind = what === 'status' ? 'status' : 'log';
+    const isBefore = n < lastCommit;
+    return [{ what: kind, folder, isList: AS_LIST.test(masked), isAlone, isBefore }];
+  });
+}
+
+/** Options of `git push` that take the next word as their value. */
+const PUSH_VALUED = new Set(['-o', '--push-option', '--receive-pack', '--exec', '--repo']);
+
+/**
+ * What a push names behind the other side, by the names there: `git push origin HEAD:review`.
+ * Undefined: nothing. A name that the words do not tell is left out, and so is the own branch where
+ * it stands as `HEAD`.
+ */
+function sentTo(real: string): string[] | undefined {
+  const words = stepOf(real.replace(INTO_VARIABLE, '')).split(/\s+/);
+  const named: string[] = [];
+  for (let at = words.indexOf('push') + 1; at < words.length; at += 1) {
+    const word = unquoted(words[at] ?? '');
+    if (/^\d?[<>|&]/.test(word)) break;
+    if (word.startsWith('-')) at += PUSH_VALUED.has(word) ? 1 : 0;
+    else if (word) named.push(word);
+  }
+  if (named.length < 2) return undefined;
+  return named.slice(1).flatMap((word, at, all) => {
+    // `tag v1` is short for `refs/tags/v1`.
+    if (word === 'tag') return [];
+    if (all[at - 1] === 'tag') return [`refs/tags/${word}`];
+    const to =
+      word
+        .replace(/^\+/, '')
+        .split(':')
+        .at(-1)
+        ?.replace(/^refs\/heads\//, '') ?? '';
+    return /^(?:HEAD|@)?$|[$`*)]/.test(to) ? [] : [to];
+  });
 }
 
 /** A step that is only a word of the shell, or nothing. */

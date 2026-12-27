@@ -5,6 +5,7 @@ import { type ChangeLog, shortSha } from './changeLog.ts';
 import type { TerminalVerdict } from './fidelity.ts';
 import { branchNamed, commitsIn, type GitLine, pushesIn } from './gitLines.ts';
 import { ownEntry } from './keyedRecord.ts';
+import { headBefore } from './quietCommits.ts';
 import type { Activity, RunState } from './runState.ts';
 
 /** Of a commit that was not made. Any other error can be that of another step. */
@@ -12,6 +13,10 @@ const NOT_COMMITTED =
   /^(?:fatal: (?:not a git repository|failed to write commit object)|error: Committing is not possible|Aborting commit)/im;
 const NOT_PUSHED =
   /^(?:error: failed to push|hint: (?:Updates were rejected|See the 'Note about fast-forwards')|fatal: (?:not a git repository|The current branch|No configured push|unable to access|Could not read from remote))/m;
+
+/** What only a push prints that sent nothing. */
+const PUSH_RAN =
+  /^(?:error: failed to push|hint: (?:Updates were rejected|See the 'Note about fast-forwards' in 'git push)|Everything up-to-date)/m;
 
 type Commit = RunState['git']['commits'][number];
 
@@ -190,6 +195,11 @@ export function recordGitWork(
     return name && nowhere.includes(name) ? undefined : folder;
   };
 
+  /** The branch that a push names in its words, where Git printed none. */
+  const branchOf = ({ to = [] }: GitStep) => {
+    const own = state.worktree?.branch ?? state.gitBranch;
+    return own && to.includes(own) ? own : to.find((name) => !isTag(name));
+  };
   /** Keeps those of which nobody knows whether they were made, in the place of what stood there. */
   const keepUnsure = (what: 'commit' | 'push', all: readonly Judged[]) => {
     if (before === 'unsure')
@@ -198,7 +208,14 @@ export function recordGitWork(
       if (made !== undefined) continue;
       a.gitWork = 'unsure';
       git.unsure ??= [];
-      putAtItsTime(git.unsure, { what, at: e.ts, callId, folder: placeOf(step) });
+      const { subject, amend, takes } = step;
+      const was = what === 'commit' ? headBefore(state) : undefined;
+      putAtItsTime(git.unsure, {
+        ...{ what, at: e.ts, callId, folder: placeOf(step) },
+        ...(subject ? { subject } : {}),
+        ...(amend || takes ? { kind: takes ?? 'amend' } : {}),
+        ...(was ? { was } : {}),
+      });
     }
   };
   if (commits || pushes) a.gitWork = 'read';
@@ -213,6 +230,8 @@ export function recordGitWork(
   const isCut = e.kind === 'tool.failed' ? e.truncated === true : isCutOff(e);
   const end = { verdict, isAnswer, isCut };
 
+  /** How many commits each of the steps made. */
+  let newOnes: readonly number[] = [];
   if (commits && isNew(git.made)) {
     const own = op?.commit;
     const read = commitsIn(output, work.status);
@@ -224,7 +243,12 @@ export function recordGitWork(
       own && !isRead
         ? [{ sha: own.sha, branch: branchNamed(own.branch), ...(isKnown ? { isKnown } : {}) }]
         : read;
-    const all = judge(commits, told, end, NOT_COMMITTED.test(output));
+    const hasPushed =
+      pushes !== undefined && (PUSH_RAN.test(output) || pushesIn(output).length > 0);
+    const all = judge(commits, told, end, NOT_COMMITTED.test(output)).map((one) =>
+      // The push waited for it.
+      one.made === undefined && one.step.sends && hasPushed ? { ...one, made: true } : one,
+    );
     for (const { step, made, lines } of all) {
       if (!made) continue;
       const kind = step.takes ?? (step.amend ? 'amend' : commits.length === 1 && own?.kind);
@@ -235,6 +259,7 @@ export function recordGitWork(
           ...(branch ? { branch } : {}),
         });
     }
+    newOnes = all.map(({ made, lines }) => (made ? Math.max(1, lines.length) : 0));
     keepUnsure('commit', all);
   }
   if (pushes && isNew(git.pushes)) {
@@ -242,12 +267,23 @@ export function recordGitWork(
     const told = said?.push && !read.some((line) => line) ? [said.push] : read;
     const all = judge(pushes, told, end, !read.includes(null) && NOT_PUSHED.test(output));
     for (const { step, made, lines } of all) {
-      const { branch } = lines.find((line) => line.branch) ?? {};
-      if (made) putAtItsTime(git.pushes, { branch, at: e.ts, callId, folder: placeOf(step) });
+      const isTagged = lines.length > 0 ? lines.every(({ isTag }) => isTag) : step.to?.every(isTag);
+      if (!made || isTagged) continue;
+      const { branch = branchOf(step) } = lines.find((line) => line.branch) ?? {};
+      const before = step.behind ? sum(newOnes.slice(-step.behind)) : 0;
+      putAtItsTime(git.pushes, {
+        ...{ branch, at: e.ts, callId, folder: placeOf(step) },
+        ...(before ? { before } : {}),
+      });
     }
     keepUnsure('push', all);
   }
 }
+
+/** So a tag looks in the words of a push. What Git prints of it says so. */
+const isTag = (name: string) => /^refs\/tags\/|^v?\d[\w.-]*$/.test(name);
+
+const sum = (all: readonly number[]) => all.reduce((one, other) => one + other, 0);
 
 const isSameId = (a: string, b: string) => a.startsWith(b) || b.startsWith(a);
 /** The same one, also when the two lists were read back from the store. */
@@ -263,7 +299,7 @@ const isAmended = ({ kind = '' }: Commit) => kind.startsWith('amend');
  * Keeps a commit at its time. An amended one takes the place of the one before it in the same project,
  * so of all that were made those stand on the page behind which no amended one comes.
  */
-function recordCommit(state: RunState, log: ChangeLog, commit: Commit): void {
+export function recordCommit(state: RunState, log: ChangeLog, commit: Commit): void {
   const { git } = state;
   const { sha } = commit;
   const isOther = ({ folder }: Commit) => isElsewhere(state, folder);

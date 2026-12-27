@@ -272,7 +272,7 @@ interface Followed {
 const followed = new WeakMap<RunState, Followed>();
 
 /** The working tree in which a folder lies, and the first one of its project. */
-function treeOf(state: RunState, folder: string | null | undefined) {
+export function treeOf(state: RunState, folder: string | null | undefined) {
   const at = folder === null ? null : resolveFolder(state.cwd, folder ?? '.');
   if (at === null) return undefined;
   const own = state.worktree?.root ?? state.repoRoot ?? state.cwd;

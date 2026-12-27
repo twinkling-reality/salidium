@@ -299,9 +299,15 @@ function gitOf(from: Read, status: State): Facts['git'] {
   const push = (page && pushes.findLast((one) => !isOther(one))) || pushes.at(-1);
   const [last, lastAway] = [commits.at(-1), away.at(-1)];
   const folders = new Set(away.map(({ folder }) => folder)).size;
+  const isAfter = (one: (typeof commits)[number]) =>
+    push !== undefined && one.at > push.at && one.callId !== push.callId && !isOther(one);
+  const after = commits.filter(isAfter).length + (push?.before ?? 0);
+  const pushedBefore = Math.min(after, commits.length);
   const more = {
     ...(push ? { pushed: push.at } : {}),
-    ...(push && isOther(push) ? { pushedBranch: push.branch } : {}),
+    ...(push && isOther(push)
+      ? { pushedBranch: push.branch }
+      : { ...(pushedBefore ? { pushedBefore } : {}) }),
     ...(lastAway
       ? { elsewhere: { n: away.length, folders, last: commitOf(state, lastAway, work, page) } }
       : {}),

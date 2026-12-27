@@ -11,6 +11,8 @@ export interface GitLine {
   isMerge?: true;
   /** One of the patches that `git am` began to apply. */
   isPatch?: true;
+  /** Only tags were pushed. */
+  isTag?: true;
   /** There was nothing left to push. */
   isIdle?: true;
   /** Of the same push the other side refused some branches, so it ended badly and sent these. */
@@ -69,6 +71,18 @@ export function commitsIn(output: string, hasStatus = false): Array<GitLine | nu
   return told;
 }
 
+/** A commit in `git log --oneline`, and in `git log`, which names who made it and when. */
+const IN_ONE = /^(?:\* )?([0-9a-f]{7,40}) (?:\([^)\n]*\) )?(\S.*)$/gm;
+const IN_SEVERAL = /^commit ([0-9a-f]{40})\b.*\n(?:[A-Z]\w*: .*\n)+\n {4}(\S.*)$/gm;
+
+/** The commits that a log names, the newest first. */
+export function commitsListed(output: string): Array<{ sha: string; subject: string }> {
+  const long = [...output.matchAll(IN_SEVERAL)];
+  return (long.length ? long : [...output.matchAll(IN_ONE)]).map(([, sha = '', subject = '']) => ({
+    ...{ sha, subject: subject.trim() },
+  }));
+}
+
 /** A line for each branch or tag: ` + 1a2b3c4...5d6e7f8 fix -> fix (forced update)`. */
 const MOVED =
   /^ [ *+] (?:[0-9a-f]{4,40}\.{2,3}[0-9a-f]{4,40}|\[new (?:branch|(tag)|reference)\]) +(\S+) +-> (\S+)(?: +\([^()]*\))?$/;
@@ -107,8 +121,9 @@ export function pushesIn(output: string): Array<GitLine | null> {
     // Without a line over it, a tag or a branch of the other side can be one that Git fetched.
     if (!over && (isTag || to.endsWith(`/${from}`))) continue;
     if (at < 0) at = told.push(null) - 1;
-    const push = { ...told[at], ...all };
-    told[at] = isTag ? push : { branch: to, ...push };
+    const { isTag: _, ...push } = { ...told[at], ...all };
+    const isOnlyTag = isTag && !push.branch;
+    told[at] = isOnlyTag ? { ...push, isTag: true } : isTag ? push : { branch: to, ...push };
   }
   return told;
 }

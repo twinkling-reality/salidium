@@ -376,15 +376,20 @@ describe('the folder of a commit', () => {
 
 describe('the branch of a push', () => {
   const to = 'To github.com:me/shop.git\n';
-  it.each<[printed: string, branch: string | undefined]>([
+  it.each<[printed: string, branch: string]>([
     [`${to}   c5ae4a0..20cb60b  main -> main\n`, 'main'],
     [`${to} * [new branch]      HEAD -> fix\nbranch 'fix' set up to track 'origin/fix'.`, 'fix'],
     [`${to} + c5ae4a0...20cb60b fix -> fix (forced update)`, 'fix'],
     [`${to} * [new branch]      fix -> fix\n * [new tag]         v1.0 -> v1.0`, 'fix'],
-    [`${to} * [new tag]         v1.0 -> v1.0`, undefined],
   ])('is read from the line of Git: %s', (printed, branch) => {
     const { pushes, unsure } = gitAfter(['git push; git status', printed]);
     expect([pushes.map((one) => one.branch), unsure]).toEqual([[branch], undefined]);
+  });
+
+  it('is none when only a tag went, and nobody asks about it', () => {
+    const tag = `${to} * [new tag]         v1.0 -> v1.0`;
+    const { pushes, unsure } = gitAfter(['git push; git status', tag]);
+    expect([pushes, unsure]).toEqual([[], undefined]);
   });
 
   it.each([

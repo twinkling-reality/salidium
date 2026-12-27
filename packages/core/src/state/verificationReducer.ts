@@ -15,6 +15,7 @@ import { applyCommandWrites, knownName } from './commandWrites.ts';
 import { missedAnEdit } from './editOrder.ts';
 import { commandVerdict, endedWell, failedEventVerdict, msBetween } from './fidelity.ts';
 import { recordGitWork } from './gitWork.ts';
+import { findQuiet } from './quietCommits.ts';
 import type { Activity, Issue, RunState, Turn, Verification } from './runState.ts';
 import { judgeTurnsAgain } from './settledTurns.ts';
 import { turnById } from './turns.ts';
@@ -36,6 +37,7 @@ export function onCommandCompleted(
 
   const verdict = commandVerdict(result.exit, e.isError);
   recordGitWork(state, a, e, log, result.outputExcerpt, verdict, result.gitOperation);
+  findQuiet(state, a, result.outputExcerpt, log);
 
   const verifications = runsOf(state, a, e.seq);
   for (const verification of verifications)
@@ -429,6 +431,7 @@ export function recordToolFailure(
     if (inconclusive) a.exit = { observation: 'unknown' };
     const refused = e.cause === 'rejected' || e.cause === 'denied';
     recordGitWork(state, a, e, log, e.errorExcerpt, refused ? 'refused' : failedEventVerdict(e));
+    if (!refused) findQuiet(state, a, e.errorExcerpt, log);
     const turn = turnById(state, a.turnId);
     const verifications = runsOf(state, a, e.seq);
     for (const verification of verifications)

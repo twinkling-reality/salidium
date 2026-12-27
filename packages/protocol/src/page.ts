@@ -306,6 +306,8 @@ export interface Facts {
     pushed?: string;
     /** What was pushed then, when it was only another branch than that of the page. */
     pushedBranch?: string;
+    /** So many of `commits` were made after that push, so it did not take them with it. */
+    pushedBefore?: number;
     /** Commits outside of the project, in so many folders. */
     elsewhere?: { n: number; folders: number; last: PageCommit };
     /** Of these the record does not show whether they were made. `at`: that of the last one. */

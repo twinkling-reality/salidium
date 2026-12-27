@@ -55,6 +55,7 @@ import { hideInChecks } from './hiddenCommands.ts';
 import { hideNames } from './hiddenNames.ts';
 import { joinedWords, type Values, withoutPlaceholders, withoutValues } from './hiddenWords.ts';
 import { ownEntry, setEntry } from './keyedRecord.ts';
+import { findQuietSnapshot } from './quietCommits.ts';
 import { applyReviewRulesAfterEvent } from './reviewRules.ts';
 import type {
   Activity,
@@ -1819,6 +1820,7 @@ function onGitSnapshot(state: RunState, e: StoredEventOf<'git.snapshot'>, log: C
   state.git.snapshotAt = e.ts;
   if (!state.repoRoot) state.repoRoot = e.repoRoot;
   if (e.trigger === 'session.started' && !state.git.atStart) state.git.atStart = anchor;
+  findQuietSnapshot(state, e, log);
   if (e.head && prevHead && e.head !== prevHead) {
     const known = commitOf(state, e.head);
     if (known) {

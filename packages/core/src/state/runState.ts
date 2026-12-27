@@ -570,14 +570,30 @@ export interface GitState {
   hasAmended?: true;
   /** HEAD changes observed without a corresponding commit (checkout, reset, pull). */
   headMoves: Array<{ from?: string; to: string; at: string }>;
-  pushes: Array<{ branch?: string; at: string; callId?: string; folder?: string | null }>;
+  /** `before`: so many commits of the same command came behind it. */
+  pushes: Array<{
+    branch?: string;
+    at: string;
+    callId?: string;
+    folder?: string | null;
+    before?: number;
+  }>;
   /** Commits and pushes in commands of which the record does not show whether they were made. */
   unsure?: Array<{
     what: 'commit' | 'push';
     at: string;
     callId: string;
     folder?: string | null;
+    /** Of a commit: the first line of its message, and `kind` as in `commits`. */
+    subject?: string;
+    kind?: string;
+    /** Of a commit: the one on which HEAD was before it, and when that was known. */
+    was?: { head: string; at: string };
   }>;
+  /** The commit that the last log named first. */
+  looked?: { head: string; at: string };
+  /** When a command last had words that can move HEAD or bring back files. */
+  movedAt?: string;
   operations: Array<{ op: GitOperation; at: string; callId?: string }>;
 }
 
