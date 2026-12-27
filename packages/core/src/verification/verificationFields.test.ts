@@ -37,6 +37,68 @@ function session() {
 
 const AT = Date.parse('2026-08-16T12:00:00.000Z');
 
+type End = Parameters<EventBuilder['command']>[3];
+/** The runs of one command. A record holds the code with which it ended, or only whether it did well. */
+function runsOf(command: string, output: string, end: End): Verification[] {
+  const b = new EventBuilder('codex:s');
+  const own = { sessionId: 'codex:s', provider: 'codex', providerSessionId: 's' } as const;
+  const state = createInitialState({ ...own, cwd: '/repo/app' });
+  for (const event of [b.turnStarted('Go on'), ...b.command('c1', command, output, end)])
+    applyEvent(state, event);
+  return state.verifications;
+}
+
+describe('a run', () => {
+  const passed = ' Tests  5 passed (5)';
+  const missed = `${passed}\nERROR: Coverage for lines (61.2%) does not meet global threshold (80%)`;
+  const [well, badly] = [{ exitCode: 0 }, { exitCode: 1 }];
+  const itSeems = { observation: 'inferred-success' } as const;
+  const isTold = { observation: 'inferred-failure' } as const;
+
+  it.each([
+    ['its own end is recorded', 'npm test', passed, well, ['pass', 'observed']],
+    ['its end is only told as good', 'npm test', passed, itSeems, ['pass', 'inferred']],
+    [
+      'a later step hid its end',
+      'npm test; echo done',
+      `${passed}\ndone`,
+      well,
+      ['pass', 'inferred'],
+    ],
+    ['a pipe hid its end', 'npm test | tail -5', passed, well, ['pass', 'inferred']],
+    ['it ended with an error', 'npm test', 'no words of a runner', badly, ['fail', 'observed']],
+    [
+      'its failure is only told',
+      'npx eslint .',
+      'no words of a runner',
+      isTold,
+      ['fail', 'inferred'],
+    ],
+    [
+      'its own words say that it broke',
+      'npx eslint .',
+      'Oops! Something went wrong!',
+      isTold,
+      ['fail', 'observed'],
+    ],
+  ] as const)('says how its result is known where %s', (_, command, output, end, told) => {
+    const runs = runsOf(command, output, end);
+    expect(runs.map((run) => [run.outcome, run.outcomeEpistemic])).toEqual([told]);
+  });
+
+  it('keeps the end of its output where it did not end well, also when its tests passed', () => {
+    const of = (output: string, end: End) =>
+      runsOf('npx vitest run --coverage', output, end).map((run) => [
+        run.outcome,
+        run.failureExcerpt,
+      ]);
+    const failed = ' Tests  1 failed | 4 passed (5)';
+    expect(of(missed, badly)).toEqual([['partial', missed]]);
+    expect(of(failed, badly)).toEqual([['fail', failed]]);
+    expect(of(passed, well)).toEqual([['pass', undefined]]);
+  });
+});
+
 describe('a published form', () => {
   it('names of a run what it named before, as check-session and the tool for agents hand it on', () => {
     const { runs, summary } = projectSession(session(), AT).verified;
