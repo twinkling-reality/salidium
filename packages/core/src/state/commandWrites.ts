@@ -926,8 +926,8 @@ function asLateAs(
   return places.length > 0 ? Math.max(...places) : undefined;
 }
 
-/** Work whose files are Git's and not the agent's. A patch is the agent's. */
-const BY_GIT = /^git (?!rm|restore|apply)/;
+/** Work whose files are Git's and not the agent's. A patch is the agent's, and what `clean` deletes. */
+const BY_GIT = /^git (?!rm|restore|apply|clean)/;
 
 const allSteps = (state: RunState, { input, reading }: Activity) =>
   input.kind === 'command' && !reading

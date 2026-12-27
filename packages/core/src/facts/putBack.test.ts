@@ -194,6 +194,40 @@ describe('a file that Git may have put back', () => {
     expect(after(quiet, 'git checkout -- src/label.mjs').back).toEqual({ 'src/label.mjs': 'c2' });
   });
 
+  it('is deleted, and not put back, when `git clean` found it', () => {
+    const { list, back } = after(
+      (b) => [
+        b.toolCalled('w1', 'Write', { kind: 'fileWrite', path: '/repo/app/src/new.mjs' }),
+        b.toolCompleted('w1', 'Write', {
+          kind: 'fileChanges',
+          changes: [
+            {
+              ...{ path: '/repo/app/src/new.mjs', change: 'add', applied: true },
+              ...{ linesAdded: 2, linesRemoved: 0 },
+            },
+          ],
+        }),
+      ],
+      (b) => [
+        b.toolCalled('x1', 'Bash', { kind: 'command', command: 'git clean -fd' }),
+        b.toolCompleted('x1', 'Bash', {
+          ...{ kind: 'command', exit: { code: 0, observation: 'explicit' } },
+          ...{ outputExcerpt: 'Removing src/new.mjs\n', outputChars: 21, truncated: false },
+          changed: {
+            files: [
+              {
+                ...{ path: '/repo/app/src/new.mjs', change: 'delete', applied: true },
+                ...{ linesAdded: 0, linesRemoved: 2 },
+              },
+            ],
+            complete: true,
+          },
+        }),
+      ],
+    );
+    expect([list.map(({ path }) => path), back]).toEqual([['src/other.mjs', 'src/label.mjs'], {}]);
+  });
+
   it('stays committed when that commit was amended after the command', () => {
     const git = (id: string, command: string, output: string, exitCode = 0): Told => {
       return (b) => b.command(id, command, output, { exitCode });
