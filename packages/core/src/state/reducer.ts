@@ -52,7 +52,16 @@ import { hideNames } from './hiddenNames.ts';
 import { joinedWords, type Values, withoutPlaceholders, withoutValues } from './hiddenWords.ts';
 import { ownEntry, setEntry } from './keyedRecord.ts';
 import { applyReviewRulesAfterEvent } from './reviewRules.ts';
-import type { Activity, Asked, Claim, FileState, PlanList, RunState, Turn } from './runState.ts';
+import type {
+  Activity,
+  Asked,
+  Claim,
+  FileState,
+  PlanList,
+  RunState,
+  Turn,
+  WaitingState,
+} from './runState.ts';
 import { judgeTurnsAgain } from './settledTurns.ts';
 import {
   addedIn,
@@ -806,6 +815,10 @@ function sayWhole(
   if (pieces[0] && pieces[0] === claimsIn(state, turn)[0]) turn.headline = headlineOf(text, 140);
   turn.latest = headlineOf(text, 300);
   dropClaims(state, new Set(pieces.filter((claim) => !whole.has(unnumbered(claim.text)))));
+  // A question that was cut was none yet. The whole of it is asked with the last message.
+  const isHalf = ({ kind, seq, summary }: WaitingState) =>
+    kind === 'question' && before.has(seq) && !whole.has(unnumbered(summary));
+  stopWaiting(state, isHalf);
 }
 
 /** What is hidden now stands open in what was read of that turn before. */

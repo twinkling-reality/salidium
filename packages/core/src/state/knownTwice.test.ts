@@ -560,6 +560,12 @@ describe('an answer that was cut at its limit and went on, with a value in it', 
     }
   });
 
+  it('waits for no half of a question, also when the agent asks it once more', () => {
+    const [asked, whole] = [['Should I use mango-', 'Wq8821k?'], `Should I use ${HIDDEN}?`];
+    const { waits } = shown(...cut(5, asked, whole), ...cut(7, asked, whole, true));
+    expect(waits.filter((words) => words !== whole)).toEqual([]);
+  });
+
   it('is no reason to leave out its words when the agent says a piece of it once more', () => {
     const pieces = ['I look at the shop', ' and the bakery.'];
     const [all, again] = [cut(5, pieces, pieces.join('')), says(9, pieces[0] ?? '')];
