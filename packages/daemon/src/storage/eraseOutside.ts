@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { parseSessionId } from '@salidium/protocol';
@@ -30,8 +30,10 @@ export interface ErasedOutside {
 export function eraseOutsideStore(
   home: string,
   forgotten: readonly string[] | 'all',
+  options: { beforeMs?: number } = {},
 ): ErasedOutside {
   const erased: ErasedOutside = { payloads: 0, explorerRows: 0, problems: [] };
+  const cutoffMs = options.beforeMs ?? Date.now();
   const attempt = (what: string, work: () => void) => {
     try {
       work();
@@ -45,8 +47,13 @@ export function eraseOutsideStore(
     erased.explorerRows = eraseExplorerRows(join(home, 'engine', 'drift', 'drift.db'), forgotten);
   });
   attempt('hook payloads set aside in spool/pending', () =>
-    eraseSetAside(join(home, 'spool', 'pending'), forgotten, erased),
+    eraseSetAside(join(home, 'spool', 'pending'), forgotten, erased, cutoffMs),
   );
+  if (forgotten === 'all') {
+    attempt('legacy hook spools in spool', () =>
+      eraseLegacySpools(join(home, 'spool'), erased, cutoffMs),
+    );
+  }
   attempt('conversations written for another agent', () => {
     if (!existsSync(askedFolder(home))) return;
     // The daemon removes the one of a forgotten session itself, and may be asking about others.
@@ -71,20 +78,27 @@ function eraseExplorerRows(path: string, forgotten: readonly string[] | 'all'): 
   const db = new DatabaseSync(path);
   try {
     db.exec('PRAGMA busy_timeout = 1000; PRAGMA secure_delete = ON;');
-    const known = db
-      .prepare("SELECT 1 AS yes FROM sqlite_master WHERE type = 'table' AND name = ?")
-      .get('session_attributions');
-    if (!known) return 0;
-    const removed =
-      forgotten === 'all'
-        ? Number(db.prepare('DELETE FROM session_attributions').run().changes)
-        : Number(
-            db
-              .prepare(
-                'DELETE FROM session_attributions WHERE session_id IN (SELECT value FROM json_each(?))',
-              )
-              .run(JSON.stringify(forgotten)).changes,
-          );
+    const hasTable = (name: string) =>
+      db
+        .prepare("SELECT 1 AS yes FROM sqlite_master WHERE type = 'table' AND name = ?")
+        .get(name) !== undefined;
+    let removed = 0;
+    let sawTable = false;
+    for (const table of ['session_attributions', 'drift_snapshots'] as const) {
+      if (!hasTable(table)) continue;
+      sawTable = true;
+      removed +=
+        forgotten === 'all'
+          ? Number(db.prepare(`DELETE FROM ${table}`).run().changes)
+          : Number(
+              db
+                .prepare(
+                  `DELETE FROM ${table} WHERE session_id IN (SELECT value FROM json_each(?))`,
+                )
+                .run(JSON.stringify(forgotten)).changes,
+            );
+    }
+    if (!sawTable) return 0;
     // This small database was written without overwriting what it deletes, so it is rebuilt.
     if (removed > 0 || forgotten === 'all') {
       db.exec('VACUUM');
@@ -105,6 +119,7 @@ function eraseSetAside(
   pending: string,
   forgotten: readonly string[] | 'all',
   erased: ErasedOutside,
+  cutoffMs: number,
 ): void {
   if (!existsSync(pending)) return;
   const names =
@@ -113,17 +128,49 @@ function eraseSetAside(
       : forgotten.map((id) => Buffer.from(parseSessionId(id)?.providerSessionId ?? id));
   const failures: unknown[] = [];
   for (const file of readdirSync(pending)) {
-    if (!file.endsWith('.oversized') && !file.endsWith(UNATTRIBUTED_SUFFIX)) continue;
+    const quarantined = file.endsWith('.oversized') || file.endsWith(UNATTRIBUTED_SUFFIX);
+    const envelope = isPendingEnvelope(file);
+    if (!quarantined && !(forgotten === 'all' && envelope)) continue;
     const path = join(pending, file);
     try {
       if (forgotten !== 'all') {
         const content = readFileSync(path);
         if (!names.some((name) => content.includes(name))) continue;
+      } else if (!quarantined) {
+        const st = statSync(path);
+        if (!st.isFile() || Math.floor(st.mtimeMs) > cutoffMs) continue;
       }
       rmSync(path, { force: true });
       erased.payloads += 1;
     } catch (error) {
-      failures.push(error);
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') failures.push(error);
+    }
+  }
+  if (failures.length > 0) throw failures[0];
+}
+
+function isPendingEnvelope(file: string): boolean {
+  return (
+    file.endsWith('.ready.json') ||
+    file.endsWith('.ready.json.processing') ||
+    file.endsWith('.json') ||
+    file.endsWith('.json.processing')
+  );
+}
+
+function eraseLegacySpools(spoolDir: string, erased: ErasedOutside, cutoffMs: number): void {
+  if (!existsSync(spoolDir)) return;
+  const failures: unknown[] = [];
+  for (const file of readdirSync(spoolDir)) {
+    if (!/\.jsonl(?:\.|$)/.test(file)) continue;
+    const path = join(spoolDir, file);
+    try {
+      const st = statSync(path);
+      if (!st.isFile() || Math.floor(st.mtimeMs) > cutoffMs) continue;
+      rmSync(path, { force: true });
+      erased.payloads += 1;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') failures.push(error);
     }
   }
   if (failures.length > 0) throw failures[0];

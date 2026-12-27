@@ -6,6 +6,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -190,6 +191,72 @@ describe('forgetting', () => {
     // Without a daemon nobody asks, and a killed one left it.
     eraseOutsideStore(home, IDS);
     expect(holders(home)).toEqual([]);
+  });
+
+  it('erases legacy spools, stale pending envelopes, and drift_snapshots while sparing newer hooks', () => {
+    const home = newHome();
+    const drift = join(home, 'engine', 'drift');
+    mkdirSync(drift, { recursive: true });
+    const db = new DatabaseSync(join(drift, 'drift.db'));
+    db.exec(
+      'CREATE TABLE session_attributions (session_id TEXT); CREATE TABLE drift_snapshots (id INTEGER PRIMARY KEY, session_id TEXT, top_hotspots_json TEXT);',
+    );
+    db.prepare('INSERT INTO session_attributions VALUES (?)').run('claude-code:a');
+    db.prepare('INSERT INTO session_attributions VALUES (?)').run('claude-code:b');
+    db.prepare('INSERT INTO drift_snapshots (session_id, top_hotspots_json) VALUES (?, ?)').run(
+      'claude-code:a',
+      '["a.ts"]',
+    );
+    db.prepare('INSERT INTO drift_snapshots (session_id, top_hotspots_json) VALUES (?, ?)').run(
+      'claude-code:b',
+      '["b.ts"]',
+    );
+    db.close();
+
+    const spool = join(home, 'spool');
+    const pending = join(spool, 'pending');
+    mkdirSync(pending, { recursive: true });
+    writeFileSync(join(spool, 'claude-code.20261201.jsonl'), PLAIN);
+    writeFileSync(join(spool, 'claude-code.20261202.jsonl.processing'), PLAIN);
+    writeFileSync(join(pending, 'claude-code_run1.ready.json.processing'), PLAIN);
+    writeFileSync(join(pending, 'opencode_run2.ready.json'), PLAIN);
+    writeFileSync(join(pending, '.quota-lock'), '1234\n');
+    const newerHook = join(pending, 'claude-code_run3.ready.json');
+    writeFileSync(newerHook, 'brand new');
+
+    const cutoffMs = Date.now() - 10_000;
+    const oldDate = new Date(cutoffMs - 10_000);
+    for (const file of [
+      join(spool, 'claude-code.20261201.jsonl'),
+      join(spool, 'claude-code.20261202.jsonl.processing'),
+      join(pending, 'claude-code_run1.ready.json.processing'),
+      join(pending, 'opencode_run2.ready.json'),
+    ])
+      utimesSync(file, oldDate, oldDate);
+
+    // Single-session forget removes that session's drift_snapshots row too.
+    eraseOutsideStore(home, ['claude-code:a']);
+    const afterOne = new DatabaseSync(join(drift, 'drift.db'), { readOnly: true });
+    expect(afterOne.prepare('SELECT session_id FROM drift_snapshots').all()).toEqual([
+      { session_id: 'claude-code:b' },
+    ]);
+    afterOne.close();
+
+    // Full erase removes legacy spools, stale/disabled envelopes, and remaining drift_snapshots,
+    // while keeping quota lock metadata and envelopes newer than the deletion snapshot.
+    const erased = eraseOutsideStore(home, 'all', { beforeMs: cutoffMs });
+    expect(erased.problems).toEqual([]);
+    expect(existsSync(join(spool, 'claude-code.20261201.jsonl'))).toBe(false);
+    expect(existsSync(join(spool, 'claude-code.20261202.jsonl.processing'))).toBe(false);
+    expect(existsSync(join(pending, 'claude-code_run1.ready.json.processing'))).toBe(false);
+    expect(existsSync(join(pending, 'opencode_run2.ready.json'))).toBe(false);
+    expect(existsSync(join(pending, '.quota-lock'))).toBe(true);
+    expect(existsSync(newerHook)).toBe(true);
+
+    const afterAll = new DatabaseSync(join(drift, 'drift.db'), { readOnly: true });
+    expect(afterAll.prepare('SELECT session_id FROM drift_snapshots').all()).toEqual([]);
+    expect(afterAll.prepare('SELECT session_id FROM session_attributions').all()).toEqual([]);
+    afterAll.close();
   });
 
   it('empties the log as soon as a reader lets go of it', async () => {
