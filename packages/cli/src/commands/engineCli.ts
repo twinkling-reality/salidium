@@ -910,7 +910,7 @@ export async function runExploreCommand(
 ): Promise<number> {
   const json = options.json ?? argv.includes('--json');
   const noOpen = options.noOpen ?? argv.includes('--no-open');
-  const wantOpen = argv.includes('--open') || (!json && !noOpen && process.stdout.isTTY);
+  const wantOpen = !json && !noOpen && (argv.includes('--open') || Boolean(process.stdout.isTTY));
   const pos = positionalArgs(argv);
   if (wantOpen && !options.io) {
     const running = await ensureDaemon();
