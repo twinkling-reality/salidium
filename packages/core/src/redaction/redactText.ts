@@ -1,3 +1,4 @@
+import { givenIn, inParts, isSecretName } from './givenSecrets.ts';
 import type { KnownValues } from './knownValues.ts';
 import { inOpenPath, inOpenPaths } from './openPaths.ts';
 import { OWN_KEY, ownKeys, qrCodes } from './ownKeys.ts';
@@ -201,6 +202,27 @@ export function namesCredential(name: string, value: string): boolean {
   if (/tokens$/i.test(name) && TOKEN_COUNT.test(name) && /^\d{1,7}$/.test(value)) return false;
   // The folder a shell is in, which `env` prints.
   return !(/^(?:old)?pwd$/i.test(name) && value.startsWith('/'));
+}
+/** A password, or a key with what it opens. Behind such a name ordinary words are one too. */
+const NAMES_SURELY =
+  /(?:^|[^a-z])(?:pass(?:w(?:or)?d|phrase|code)|(?:store|key)pass|(?:api|app|access|auth|client|refresh)[-_]?(?:key|secret)|token|bearer|jwt|psk|secret[-_](?:access[-_])?key)$/;
+/** What has other values than a secret: `--secret my-app`, `--pwd /app`, `user.signingkey`. */
+const NAMES_PERHAPS = /(?:^|[^a-z])(?:secret|credentials?|pwd|pin|signing[-_]?key)$/;
+/** An option with such a name that says what to do, or that means another kind of token. */
+const NAMES_OTHER =
+  /^-*(?:ask|no|prompt|show|with|use|generate|reset|verify|skip|print|max|min|num|pad|eos|bos|unk|sep|cls|mask|stop|special|next|page|start|starting|continue|continuation|csrf|allow|require|list|get|create|revoke)[-_]/;
+/**
+ * Whether the word behind a name in a command is a secret: `--password X`, `--api-key=X`. Any program
+ * can have an option of such a name, so what stands there mostly for something else stays.
+ */
+function isBehindName(name: string, value: string): boolean {
+  const key = inParts(name);
+  if (!isSecretName(name) || NAMES_OTHER.test(key)) return false;
+  if (EXAMPLE_WORDS.test(value) || NAMES_PLACE.test(value) || value.startsWith('@')) return false;
+  if (/pass(?:w(?:or)?d|phrase|code)$/.test(key)) return true;
+  if (/[\s\\]/.test(value) || isPlainSetting(value)) return false;
+  if (NAMES_SURELY.test(key)) return true;
+  return NAMES_PERHAPS.test(key) ? isRandom(value) : !WORDS_ONLY.test(value);
 }
 const MODEL =
   'claude|gpt|o\\d|gemini|gemma|llama\\d?|mistral|mixtral|qwen\\d?|deepseek|grok|whisper|dall-e|text-embedding';
@@ -1035,6 +1057,17 @@ const MOST_NUMBERS = 10_000;
 /** The rule of a finding that no rule made: the value was hidden before in the same session. */
 const KNOWN_VALUE = 'known-value';
 
+/** Where a program shall take the secret from: `file://db.json`, `env:PASS`. */
+const SAYS_WHERE = /^(?:fileb?|env|fd|pass|https?):/;
+/** The secrets that a command gives to a program, where only the program or an option says so. */
+const givenTo = (command: string): Span[] =>
+  givenIn(command, (value, name) => {
+    // No letter and no digit: a pattern, or stars in the place of one.
+    if (!/[^\W_]/.test(value) || isOwnPlaceholder(value)) return false;
+    if (ALLOW_VALUE.some((one) => one.test(value)) || SAYS_WHERE.test(value)) return false;
+    return name === undefined || isBehindName(name, value);
+  }).map((one) => ({ ...one, ruleId: 'given-secret', label: 'SECRET' }));
+
 /** The values in a finding that can stand alone later. */
 function secretsIn(text: string, { ruleId, secret, start, end }: Span): string[] {
   if (ruleId === 'cookie-header')
@@ -1427,7 +1460,8 @@ export function createRedactor(used = 0, known?: KnownValues): Redactor {
     redactName: (name) =>
       replaced(name, outsideOpenPaths(name, merge(name, knownIn(name)), inOpenPath)).text,
     redactCommand(text, folder) {
-      const spans = learning(text, () => merge(text, search(text)));
+      const given = givenTo(text);
+      const spans = learning(text, () => merge(text, [...search(text), ...given]));
       return replaced(text, outsideOpenPaths(text, spans, inOpenPaths, folder));
     },
     redact: (text) =>

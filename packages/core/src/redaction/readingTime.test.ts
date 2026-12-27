@@ -183,6 +183,36 @@ describe('a text of many parts that ends in something else takes no longer for e
   });
 });
 
+describe('a command that gives a password is read in a time that grows with its length', () => {
+  const many = (begin: string, one: string, end: string) => (n: number) =>
+    `${begin}${one.repeat(n / one.length)}${end}`;
+  it.each([
+    ['programs that take one', many('', 'docker login -p a7bcdefg; ', '')],
+    ['options without a value', many('docker login', ' -p', '')],
+    ['options with one', many('docker login', ' -p a', '')],
+    ['an option that decides about the last word', many('htpasswd', ' -b $a', '')],
+    ['options in front of another program', many('sshpass', ' -v', '')],
+    ['settings in front of a program', many('', 'a=b=c=d ', 'sudo')],
+    ['programs that start one another', many('', 'sudo -u ', '')],
+    ['names of a setting', many('x', ' set a-b', '')],
+    ['one long word', many('x --password ', 'a-', '')],
+    ['quotes of both kinds', many('docker login -p ', `"'`, '')],
+    ['programs that print into one another', many('', 'echo a | ', 'sudo -S ls')],
+    ['scripts in scripts', many('', 'bash -c "', '')],
+    ['scripts beside one another', many('bash -c ', '"echo a | sudo -S b" ', '')],
+    ['texts that a program reads', many('', 'passwd <<A\na\nA\n', '')],
+    ['lines of settings', many('fly secrets import <<A\n', 'a=', '\nA')],
+    ['words of SQL', many('psql -c "', 'user a password ', '"')],
+    ['texts in SQL', many('psql -c "', `identified by 'a' `, '"')],
+  ])('%s', (_name, make) => {
+    const read = (n: number) => {
+      const command = make(n);
+      return () => createRedactor(0, new KnownValues()).redactCommand(command);
+    };
+    expect(growth(18, read(6_000), read(48_000))).toBeLessThan(18);
+  });
+});
+
 // Each addition is read for each call, up to the steps that one command may take.
 it('a text that a function of a script collects takes far less time than the square of its length', () => {
   const read = (n: number) =>
