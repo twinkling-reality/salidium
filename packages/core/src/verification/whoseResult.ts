@@ -1198,7 +1198,10 @@ function isOnTop(
   return !hasResult(lines.slice(first + 1, endOfFirst(lines, hasResult)).join('\n'));
 }
 
-/** The results of so many checks by their number and their order. */
+/**
+ * The results of so many checks by their number and their order. Where there are fewer of them, one
+ * of the checks printed each, and nobody knows which.
+ */
 function byOrder(
   summaries: readonly RunnerSummary[],
   checks: number,
@@ -1206,8 +1209,8 @@ function byOrder(
   others: Others,
 ): readonly RunnerSummary[] | undefined {
   const isSaid = isOneRunner && ALWAYS_SAYS.test(summaries[0]?.runner ?? '');
-  if (!isSaid || others === 'loop' || summaries.length < checks) return undefined;
-  if (summaries.length === checks) return summaries;
+  if (!isSaid || others === 'loop') return undefined;
+  if (summaries.length <= checks) return summaries;
   if (others === 'any') return undefined;
   return others === 'after' ? summaries.slice(0, checks) : summaries.slice(-checks);
 }

@@ -2328,7 +2328,7 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       'npm test: fail 23/1',
     ],
     [
-      'docker compose up -d && npm test --silent',
+      'docker logs web && npm test --silent',
       1,
       { output: node(23, 1) },
       'npm test --silent: unknown (failure-not-attributed) 23/1 or a step',
@@ -4113,6 +4113,38 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
           'test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s',
       },
       'cargo test: unknown (no-tests-ran) 0/0',
+    ],
+  ],
+  [
+    'of fewer results than checks nobody knows whose they are, and they are of these checks',
+    ...(
+      [
+        [
+          'pytest tests/a.py && docker compose up -d && pytest tests/b.py',
+          '1 failed, 2 passed in 0.12s',
+        ],
+        ['npx vitest run a && node gen.mjs && npx vitest run b', vitest(2, 1)],
+        ['npx vitest run a && npx vitest run b && ./deploy.sh', vitest(2, 1)],
+        ['npx vitest run a && git commit -qam x && npx vitest run b', vitest(2, 1)],
+      ] as const
+    ).map(([command, output]): Row => {
+      const [a, b] = command.startsWith('pytest')
+        ? ['pytest tests/a.py', 'pytest tests/b.py']
+        : ['vitest run a', 'vitest run b'];
+      return [command, 1, { output }, `${a} or ${b}: fail (failure-not-attributed) 2/1`];
+    }),
+    // What a container wrote before may be of another day, and these words may be of any compiler.
+    [
+      'npx vitest run a && docker logs web && npx vitest run b',
+      1,
+      { output: vitest(2, 1) },
+      'vitest run a or vitest run b: unknown (failure-not-attributed) or a step',
+    ],
+    [
+      'npx tsc -p a && node gen.mjs && npx tsc -p b',
+      2,
+      { output: TSC },
+      'tsc -p a or tsc -p b: unknown (failure-not-attributed) or a step',
     ],
   ],
 ];

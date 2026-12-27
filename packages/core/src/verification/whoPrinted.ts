@@ -123,6 +123,10 @@ export function mayTell(
   const words = args.map(({ text }) => plain(text));
   if (SILENT.has(name) || HAS_OWN_WORDS.test(name) || name === TAKEN_OUT) return undefined;
   if (words.length === 1 && has(words, ONLY_ABOUT_ITSELF)) return undefined;
+  // `docker build` and `docker compose up -d` show what happens now.
+  if (/^(?:docker|podman)$/.test(name) && !has(words, /^(?:logs|run|exec|attach|start|up)$/))
+    return 'program';
+  if (has(words, /^up$/) && has(words, /^(?:-d|--detach)$/)) return 'program';
   if (SHOWS_TEXT.test(name)) return 'record';
   if (Object.hasOwn(SHOWS_FILES, name)) return showsFiles(name, args, given, reports);
   if (INTERPRETER.test(name)) {
