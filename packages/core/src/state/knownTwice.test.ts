@@ -997,6 +997,9 @@ describe('the answers of an agent that a stop hook sent back', () => {
     const other = record(7, one, '[SECRET#2]');
     const both = shown(hook(8, one, HIDDEN), ...record(5, one), ...other);
     expect(both.state.lastMessage).toBe('It is [SECRET#2].');
+    // The second of two hooks that are installed is no answer behind the next one either.
+    const twice = shown(hook(5, one), ...record(5, one), ...record(7, 'Done.'), hook(8, one));
+    expect([twice.answers, twice.state.lastMessage]).toEqual([[first, 'Done.'], 'Done.']);
   });
 
   it('are hidden by their hooks when the record read both before the value was known', () => {
@@ -1090,6 +1093,27 @@ describe('an answer and its hooks', () => {
   const record = [says(5, hidden), ends('record', 5, hidden)];
   const stateAfter = (...events: StoredEvent[]) => sessionOf(...begin, ...events).state;
 
+  it('are one where two hooks are installed, also when only one of them hides the value', () => {
+    const [first, second] = [ends('hook', 5, open), ends('hook', 5.01, hidden)];
+    for (const all of [
+      [...record, first, second],
+      [...record, second, first],
+      [first, second, ...record],
+      [second, first, ...record],
+      [first, ...record, second],
+    ]) {
+      const { answers, claims } = shown(...all);
+      expect([answers, claims]).toEqual([[hidden], [hidden]]);
+      expect(JSON.stringify(stateAfter(...all))).not.toContain(KEY);
+    }
+    // The record wrote the last block of it down only after both.
+    const late = [says(5, hidden), ends('record', 5.5, hidden)];
+    expect(shown(...late, second, first).answers).toEqual([hidden]);
+    // Much later it can be another one, of which the record is not read yet.
+    const another = ends('hook', 60, `It is ${OTHER}.`);
+    expect(shown(...record, second, another).answers).toEqual([hidden, `It is ${OTHER}.`]);
+  });
+
   it('ask one question where two hooks are installed, and keep the words when the agent goes on', () => {
     const [first, second] = [5, 5.3].map((at) => ends('hook', at, 'Shall I go on?'));
     if (!first || !second) throw new Error('missing');
@@ -1106,8 +1130,12 @@ describe('an answer and its hooks', () => {
   });
 
   it('need no second copy of the words', () => {
-    const { turns } = stateAfter(...record, ends('hook', 5, hidden));
-    expect(turns[0]?.accounts).toBeUndefined();
+    const hooks = [5, 5.1].map((at) => ends('hook', at, 'Done.'));
+    for (const all of [
+      [...record, ends('hook', 5, hidden)],
+      [says(5, 'Done.'), ends('record', 5, 'Done.'), ...hooks],
+    ])
+      expect(stateAfter(...all).turns[0]?.accounts).toBeUndefined();
   });
 
   it('have the words of the hook until the record has all, and the earlier time', () => {

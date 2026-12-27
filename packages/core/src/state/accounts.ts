@@ -202,17 +202,18 @@ export function answersIn(
     hidden.push(...values);
     hideInAccounts(accounts, values);
   };
-  const pairSame = () => {
+  const isAny = () => true;
+  const pairSame = (isFree: (record: Account) => boolean) => {
     if (left.size === 0) return;
     const known = Map.groupBy(records, (record) => inOneLine(knownOf(record)));
     for (const hook of left) {
       const same = known.get(inOneLine(hook.text)) ?? [];
-      const record = same.findLast((one) => isUntold(one) && isAfter(hook, one));
+      const record = same.findLast((one) => isFree(one) && isAfter(hook, one));
       if (record) pair(record, hook);
     }
   };
-  const pairLike = (least: number) => {
-    const free = records.filter(isUntold);
+  const pairLike = (isFree: (record: Account) => boolean, least: number) => {
+    const free = records.filter(isFree);
     let before = 0;
     const all = [...left].flatMap((hook) => {
       while ((free[before]?.at ?? hook.at) < hook.at) before += 1;
@@ -222,16 +223,22 @@ export function answersIn(
         .map((record) => ({ record, hook, away: away(record, hook) }));
     });
     for (const { record, hook } of all.sort((a, b) => a.away - b.away)) {
-      if (!left.has(hook) || !isUntold(record) || !isAfter(hook, record)) continue;
-      const { like, values } = likeness(record, hook, isOneOf(record.at, hook.at));
-      if (like >= least) pair(record, hook, values);
+      if (!left.has(hook) || !isFree(record) || !isAfter(hook, record)) continue;
+      const { like, values = [] } = likeness(record, hook, isOneOf(record.at, hook.at));
+      // A second hook that hides it under another number, or that came first, can be of another one.
+      const isOpen = withoutValues(hook.text, values) !== hook.text;
+      const isSecond = isOpen && (record.begun ?? record.at) <= hook.at;
+      if (like >= least && (isUntold(record) || isSecond)) pair(record, hook, values);
     }
   };
   // The same words come first, or a hook that is late would take the end of an answer that only
   // looks like its own.
-  pairSame();
-  pairLike(LIKE.hidden);
-  pairLike(LIKE.begins);
+  pairSame(isUntold);
+  pairLike(isUntold, LIKE.hidden);
+  // Where two hooks are installed, the second one tells nothing new.
+  pairSame(isAny);
+  pairLike(isAny, LIKE.hidden);
+  pairLike(isUntold, LIKE.begins);
   const answers = records
     .map((record) => asOne(record, hooksOf.get(record) ?? []))
     .concat([...left].map((hook) => ({ ...hook, of: [hook] })))

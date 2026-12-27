@@ -774,10 +774,13 @@ function answerAt(state: RunState, turn: Turn, e: StoredEventOf<'turn.ended'>) {
   const last = answers.find(({ isLast }) => isLast) ?? answers.at(-1);
   for (const { of } of answers) if (!of.includes(own)) for (const { seq } of of) before.delete(seq);
   const isNew = answer !== undefined && answer === last && answer.of.length === 1;
-  // Both told it with the same words, so nothing more can come of either.
-  const kept = answers.flatMap(({ of, ...one }): readonly Account[] =>
-    of.every(({ parts, text }) => !parts && text === one.text) ? [one] : of,
-  );
+  // Where all told the same words, nothing more can come of any. Only a second hook that hides a
+  // value can be the one of the next answer, which the record shows openly.
+  const kept = answers.flatMap(({ of, ...one }): readonly Account[] => {
+    const isSame = of.every(({ parts, text }) => !parts && text === one.text);
+    const isSecond = of.flatMap(({ by }) => by).length > 2 && holdsHidden(one.text);
+    return isSame && !isSecond ? [one] : of;
+  });
   return {
     accounts: kept,
     ...{ answer, last, before },
