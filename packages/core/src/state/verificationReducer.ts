@@ -1,6 +1,10 @@
 import type { ExitStatus, StoredEvent, StoredEventOf } from '@salidium/protocol';
 import type { CommandWrite } from '../shell/commandWrites.ts';
-import { deriveMcpVerification, deriveVerifications } from '../verification/deriveVerification.ts';
+import {
+  deriveMcpVerification,
+  deriveVerifications,
+  lostText,
+} from '../verification/deriveVerification.ts';
 import { isFailure } from '../verification/judgeRuns.ts';
 import { awaitAnswer, takeAnswered, takeInRuns } from '../verification/judgeSession.ts';
 import { planCommand } from '../verification/planCommand.ts';
@@ -346,10 +350,9 @@ export function markSourceConflict(
   state.running = state.running.filter((id) => id !== a.callId);
 
   // Of a long command whose text is not here any more only the earlier rows tell its checks.
-  const isWhole = !a.reading || a.whole !== undefined;
-  const [derived = previous] = isWhole
-    ? deriveVerifications(a, e.seq, state.cwd || undefined, state.provider)
-    : [];
+  const [derived = previous] = lostText(a)
+    ? []
+    : deriveVerifications(a, e.seq, state.cwd || undefined, state.provider);
   if (derived && a.input.kind === 'command') {
     const { sum, step, broke, printed, trial, ...known } = derived;
     const conflict: Verification = {

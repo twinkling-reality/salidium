@@ -31,6 +31,10 @@ const MAX_CHECKS = 50;
 /** So much is kept of what a run printed that did not pass. */
 const PRINTED = 800;
 
+/** Whether only the first words of a long command are left, as in a state of an older version. */
+export const lostText = ({ reading, whole }: Activity): boolean =>
+  reading !== undefined && whole === undefined;
+
 /**
  * Turns a finished command into one Verification for each check it ran (tests, typecheck, lint,
  * build). How each of them went says judgeCommand.ts. `from` is the folder of the session, and
@@ -44,7 +48,8 @@ export function deriveVerifications(
 ): Verification[] {
   if (activity.kind !== 'command' || activity.input.kind !== 'command') return [];
   const { input, whole = input.command } = activity;
-  if (!mayCheck(whole)) return [];
+  const isLost = lostText(activity);
+  if (!isLost && !mayCheck(whole)) return [];
   const judged = judgeCommand(activity, from, provider);
   const { runs, exit, plan } = judged;
   const result = activity.result?.kind === 'command' ? activity.result : undefined;
@@ -61,15 +66,15 @@ export function deriveVerifications(
     command: input.command,
     ...{ runner, method, place, exit, stale: false },
   });
+  const open = { scope: 'unknown', outcome: 'unknown', outcomeEpistemic: 'inferred' } as const;
+  // Which checks it held was read when its text was whole. How they went the rest does not tell.
+  if (isLost)
+    return (activity.reading?.checks ?? [])
+      .slice(0, MAX_CHECKS)
+      .map((check, index) => ({ ...row(index, check), ...open, ...namesOf(check), caveats: [] }));
   const [first] = plan.checks;
   if (first && plan.checks.length > MAX_CHECKS)
-    return [
-      {
-        ...row(0, first),
-        ...{ scope: 'unknown', outcome: 'unknown', outcomeEpistemic: 'inferred' },
-        caveats: ['too-many-checks'],
-      },
-    ];
+    return [{ ...row(0, first), ...open, caveats: ['too-many-checks'] }];
   const isRead = exit.observation === 'explicit';
   const steps = runs.length > 0 ? [...stepsIn(plan.body)] : [];
   return runs.flatMap((run, index): Verification[] => {

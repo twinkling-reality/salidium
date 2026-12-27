@@ -166,6 +166,36 @@ describe('a command that is too long to keep', () => {
     expect(state.activities.c1?.whole).toBeUndefined();
   });
 
+  it('keeps its checks when an older version stored it without its text', () => {
+    const ran = `${NOTES}npx tsc --noEmit && npx vitest run`;
+    /** As it stood in the state before the text was kept. */
+    const older = (state: RunState): RunState => {
+      const stored = restarted(state);
+      delete stored.activities.c1?.whole;
+      return stored;
+    };
+    const [call, ...rest] = [
+      ...record('hook', ran, { output: PASS }),
+      ...record('transcript', ran, { output: PASS }),
+    ] as [StoredEvent, ...StoredEvent[]];
+    const outcomes = (after: number) => {
+      const stored = older(read(read(begin('claude-code'), [call]), rest.slice(0, after)));
+      return [0, 1, 2, 3].slice(after).map((upTo) => {
+        const state = read(restarted(stored), rest.slice(after, upTo));
+        expect(new Set(state.turns[0]?.verificationIds)).toEqual(
+          new Set(state.verifications.map(({ id }) => id)),
+        );
+        return state.verifications.map(({ check, outcome }) => `${check} ${outcome}`).join(', ');
+      });
+    };
+    const passed = 'tsc --noEmit pass, vitest run pass';
+    // Only the record of the program brings the text again.
+    const isOpen = 'tsc --noEmit unknown, vitest run unknown';
+    expect(outcomes(0)).toEqual(['', isOpen, isOpen, passed]);
+    expect(outcomes(1)).toEqual([passed, passed, passed]);
+    expect(outcomes(2)).toEqual([passed, passed]);
+  });
+
   it('keeps the earlier row where two records contradict each other', () => {
     const long = `${NOTES}npx vitest run`;
     const state = read(begin('claude-code'), record('transcript', long, { output: PASS }));

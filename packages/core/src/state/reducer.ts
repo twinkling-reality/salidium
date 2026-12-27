@@ -11,7 +11,11 @@ import { highestNumber, holdsHidden } from '../redaction/redactText.ts';
 import { commandWrites } from '../shell/commandWrites.ts';
 import { wholePath } from '../shell/nativePath.ts';
 import { readCommand } from '../verification/classifyCommand.ts';
-import { deriveMcpVerification, deriveVerifications } from '../verification/deriveVerification.ts';
+import {
+  deriveMcpVerification,
+  deriveVerifications,
+  lostText,
+} from '../verification/deriveVerification.ts';
 import {
   type Account,
   type Answer,
@@ -1427,7 +1431,9 @@ function upgradeCompletedActivity(
     }
     const full: Activity = { ...a, result: e.result, exit: e.result.exit };
     const previous = state.verifications.filter((v) => v.callId === a.callId);
-    if (previous.length > 0) {
+    // They were judged when its text was whole.
+    const isJudged = lostText(full) && previous.some(({ outcome }) => outcome !== 'unknown');
+    if (previous.length > 0 && !isJudged) {
       judgeTurnsAgain(state);
       state.verifications = state.verifications.filter((v) => v.callId !== a.callId);
       if (turn)
@@ -1435,7 +1441,9 @@ function upgradeCompletedActivity(
           (id) => !previous.some((v) => v.id === id),
         );
     }
-    const verifications = deriveVerifications(full, e.seq, state.cwd || undefined, state.provider);
+    const verifications = isJudged
+      ? []
+      : deriveVerifications(full, e.seq, state.cwd || undefined, state.provider);
     forgetTrials(state, a, verifications);
     for (const verification of verifications) {
       const before = previous.find((v) => v.id === verification.id);
