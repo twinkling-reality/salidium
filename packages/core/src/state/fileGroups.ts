@@ -27,11 +27,13 @@ const DOCUMENT = /\.(?:md|markdown|rst|adoc|log)$|(?:^|\/)docs?\/(?:.*\/)?[^/]*\
 /** A file in a language that tests are written in. A list of settings can be called test.yml. */
 const SOURCE =
   /\.(?:[cm]?[jt]sx?|vue|svelte|py|rb|go|rs|java|kts?|scala|groovy|swift|cs|fs|php|exs?|dart|cc?|cpp|hh?|hpp|mm?|sh|bats|lua|jl|r|pl|t|hs|cljs?|zig)$/i;
-/** One that its folder or its own name calls a test. */
+/** One that its folder or its own name calls a test. Python tests follow pytest's naming. */
 const OF_TESTS =
   /(?:^|[/.])(?:tests?|specs?|__tests__)\/|(?:^|[/._-])(?:tests?|specs?)[._-][^/]*$|[a-z\d](?:Tests?|Specs?)\.\w+$/;
+const PY_TEST = /(?:^|\/)(?:test_[^/]*|[^/]*_test)\.py$/i;
 /** `path`: seen from the project, because the folders over it say nothing about a file. */
-export const isTestFile = (path: string) => SOURCE.test(path) && OF_TESTS.test(path);
+export const isTestFile = (path: string) =>
+  SOURCE.test(path) && (/\.py$/i.test(path) ? PY_TEST.test(path) : OF_TESTS.test(path));
 
 /** Whether `path` is a test file inside the project folder `cwd`. */
 export function isTestInside(cwd: string, path: string): boolean {

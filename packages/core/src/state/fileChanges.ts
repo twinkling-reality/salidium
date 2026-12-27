@@ -135,22 +135,107 @@ const dirnameOf = (path: string) => {
   return i >= 0 ? path.slice(0, i) : '';
 };
 
-const SKIP_COMMENT = /^\s*(?:\/\/|#|\/\*|\*)/;
-const SKIP_CALL =
-  /(?<!['"`])\b(?:(?:it|test|describe)\.skip|xit|xdescribe|xtest)\s*\(|(?<!['"`])@pytest\.mark\.skip\b|(?<!['"`])\bt\.Skip(?:f|Now)?\s*\(/g;
+type TestLang = 'js' | 'py' | 'go';
 
-function skippedDelta(hunks: FileChange['hunks']): number {
+function langOf(path: string): TestLang | undefined {
+  if (/\.(?:[cm]?[jt]sx?|vue|svelte)$/i.test(path)) return 'js';
+  if (/\.py$/i.test(path)) return 'py';
+  if (/\.go$/i.test(path)) return 'go';
+  return undefined;
+}
+
+const SKIP_PATTERNS: Record<TestLang, RegExp> = {
+  js: /(?<![.\w$])(?:(?:it|test|describe)\.skip(?:\.each)?\s*[(`]|\b(?:xit|xdescribe|xtest)(?:\.each)?\s*[(`])/g,
+  py: /(?:@?\bpytest\.mark\.skip\b|\bpytest\.skip\s*\(|@?\bunittest\.skip\b)/g,
+  go: /(?<![.\w])t\.Skip(?:f|Now)?\s*\(/g,
+};
+
+/**
+ * Strips comments and string bodies from one side (`+` or `-` plus context) of a hunk, keeping the
+ * opening delimiter so tagged template calls such as `it.skip.each\`...\`` still match.
+ */
+function scanSide(lines: readonly string[], side: '+' | '-', lang: TestLang): number {
+  const pattern = SKIP_PATTERNS[lang];
+  let inBlock = false;
+  let quote: "'" | '"' | '`' | '"""' | "'''" | undefined;
+  let count = 0;
+  for (const line of lines) {
+    const sign = line[0];
+    if (sign !== ' ' && sign !== side) continue;
+    const text = line.slice(1);
+    let out = '';
+    for (let i = 0; i < text.length; i += 1) {
+      const ch = text[i] as string;
+      const next = text[i + 1];
+      if (inBlock) {
+        if (ch === '*' && next === '/') {
+          inBlock = false;
+          i += 1;
+          out += ' ';
+        }
+        continue;
+      }
+      if (quote) {
+        if (ch === '\\' && !(lang === 'go' && quote === '`')) {
+          i += 1;
+          continue;
+        }
+        if (quote.length === 3) {
+          if (text.startsWith(quote, i)) {
+            quote = undefined;
+            i += 2;
+            out += ' ';
+          }
+          continue;
+        }
+        if (ch === quote) {
+          quote = undefined;
+          out += ' ';
+        }
+        continue;
+      }
+      if (lang === 'py') {
+        if (ch === '#') break;
+        if (text.startsWith('"""', i) || text.startsWith("'''", i)) {
+          quote = text.slice(i, i + 3) as '"""' | "'''";
+          out += ch;
+          i += 2;
+          continue;
+        }
+      } else {
+        if (ch === '/' && next === '/') break;
+        if (ch === '/' && next === '*') {
+          inBlock = true;
+          i += 1;
+          out += ' ';
+          continue;
+        }
+        if (ch === '`') {
+          quote = '`';
+          out += ch;
+          continue;
+        }
+      }
+      if (ch === "'" || ch === '"') {
+        quote = ch;
+        out += ch;
+        continue;
+      }
+      out += ch;
+    }
+    if (quote === "'" || quote === '"') quote = undefined;
+    if (sign === side && out) count += out.match(pattern)?.length ?? 0;
+  }
+  return count;
+}
+
+function skippedDelta(path: string, hunks: FileChange['hunks']): number {
   if (!hunks) return 0;
+  const lang = langOf(path);
+  if (!lang) return 0;
   let delta = 0;
   for (const hunk of hunks)
-    for (const line of hunk.lines) {
-      const sign = line[0];
-      if (sign !== '+' && sign !== '-') continue;
-      const text = line.slice(1);
-      if (SKIP_COMMENT.test(text)) continue;
-      const count = text.match(SKIP_CALL)?.length ?? 0;
-      if (count > 0) delta += sign === '+' ? count : -count;
-    }
+    delta += scanSide(hunk.lines, '+', lang) - scanSide(hunk.lines, '-', lang);
   return delta;
 }
 
@@ -164,17 +249,46 @@ export function noteMovedTest(
 ): void {
   if (isTestInside(state.cwd, from) && !isTestInside(state.cwd, to) && !wasMade) {
     const kind = dirnameOf(from) === dirnameOf(to) ? 'renamed' : 'moved';
-    file.testLost = { kind, name: basename(from) };
-  } else if (isTestInside(state.cwd, to) && file.testLost && file.testLost.kind !== 'skipped') {
-    delete file.testLost;
+    const count = file.testLost?.count;
+    file.testLost = { kind, name: basename(from), ...(count ? { count } : {}) };
+  } else if (isTestInside(state.cwd, to) && file.testLost) {
+    if (file.testLost.kind === 'skipped') {
+      file.testLost = { ...file.testLost, name: basename(to) };
+    } else if (file.testLost.count && file.testLost.count > 0) {
+      file.testLost = { kind: 'skipped', name: basename(to), count: file.testLost.count };
+    } else {
+      delete file.testLost;
+    }
   }
 }
 
 /** Updates `file.testLost` when a recorded edit adds or removes a skipped test marker. */
-export function noteSkippedTests(state: RunState, file: FileState, change: FileChange): void {
-  if (change.change === 'delete' || !change.hunks || !isTestInside(state.cwd, file.path)) return;
-  const delta = skippedDelta(change.hunks);
+export function noteSkippedTests(
+  state: RunState,
+  file: FileState,
+  change: FileChange,
+  previousHunks?: FileChange['hunks'],
+): void {
+  if (change.change === 'delete' || !change.hunks) return;
+  const isTest = isTestInside(state.cwd, file.path);
+  const movedOff =
+    !isTest &&
+    file.testLost !== undefined &&
+    file.testLost.kind !== 'skipped' &&
+    file.path.includes(file.testLost.name);
+  if (!isTest && !movedOff) return;
+  const targetName = movedOff && file.testLost ? file.testLost.name : file.path;
+  const delta = skippedDelta(targetName, change.hunks) - skippedDelta(targetName, previousHunks);
   if (delta === 0) return;
+  if (movedOff && file.testLost) {
+    const next = Math.max(0, (file.testLost.count ?? 0) + delta);
+    if (next > 0) file.testLost = { ...file.testLost, count: next };
+    else {
+      const { count: _, ...rest } = file.testLost;
+      file.testLost = rest;
+    }
+    return;
+  }
   const current = file.testLost?.kind === 'skipped' ? (file.testLost.count ?? 1) : 0;
   const next = current + delta;
   if (next > 0) {

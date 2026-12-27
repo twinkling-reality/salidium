@@ -1,4 +1,5 @@
 import type {
+  FileChange,
   PlanItem,
   SemanticChange,
   StoredEvent,
@@ -1472,6 +1473,16 @@ function upgradeCompletedActivity(
     if (candidateFidelity <= (a.resultFidelity ?? -1)) return;
     judgeTurnsAgain(state);
     const known = a.result.changes;
+    const prevByOld = new Map<FileChange, FileChange['hunks']>();
+    const prevByPath = new Map<string, FileChange['hunks']>();
+    for (const c of known) {
+      const f = ownEntry(state.files, c.path);
+      if (f && f.lastCallId === a.callId) prevByOld.set(c, f.lastHunks);
+    }
+    for (const c of e.result.changes) {
+      const f = ownEntry(state.files, c.path);
+      if (f && f.lastCallId === a.callId) prevByPath.set(c.path, f.lastHunks);
+    }
     hideNames(state, a, known, e.result.changes);
     for (const change of e.result.changes) {
       const old =
@@ -1499,7 +1510,12 @@ function upgradeCompletedActivity(
       // Another call can have changed it since. Then the last change is that one.
       if (file.lastCallId === a.callId) {
         if (change.hunks) {
-          if (!file.lastHunks) noteSkippedTests(state, file, change);
+          noteSkippedTests(
+            state,
+            file,
+            change,
+            prevByOld.has(old) ? prevByOld.get(old) : prevByPath.get(change.path),
+          );
           file.lastHunks = change.hunks.slice(0, 20);
           delete file.linesOf;
         }

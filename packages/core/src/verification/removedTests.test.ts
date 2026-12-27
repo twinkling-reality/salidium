@@ -196,5 +196,177 @@ describe('a test file that was removed', () => {
     expect(edited('tests/test_pay.py', ['+@pytest.mark.skipif(True, reason="x")']).open).toEqual(
       [],
     );
+    // Alternate skip forms across JS, Python, and Go.
+    for (const [file, lines] of [
+      ['src/pay.test.ts', ["+it.skip.each([1])('p', () => {})"]],
+      ['src/pay.test.ts', ["+test.skip.each([1])('p', () => {})"]],
+      ['src/pay.test.ts', ["+describe.skip.each([1])('p', () => {})"]],
+      ['src/pay.test.ts', ["+it.skip.each`a`('p', () => {})"]],
+      ['tests/test_pay.py', ['+@unittest.skip("later")']],
+      ['tests/test_pay.py', ['+pytestmark = pytest.mark.skip']],
+      ['tests/test_pay.py', ['+pytest.skip("later")']],
+    ] as const) {
+      expect(edited(file, [...lines]), `${file}: ${lines[0]}`).toEqual({
+        headline: '1 of 2 files changed, unverified',
+        because: `A test in ${file.split('/').at(-1)} was skipped, and no check shows what it tested.`,
+        open: [`${ROOT}/${file}`],
+      });
+    }
+    // Inline comments, block comments, docstrings, quoted strings, Go raw strings, and wrong languages.
+    for (const [file, lines] of [
+      ['src/pay.test.ts', ['+const x = 1; // it.skip("p", () => {})']],
+      ['src/pay.test.ts', ['+const msg = "see it.skip() later";']],
+      ['src/pay.test.ts', ["+const msg = 'do not use it.skip(x)';"]],
+      ['src/pay.test.ts', ['+expect(err).toContain("avoid xit()")']],
+      ['src/pay.test.ts', ['+/*', "+  it.skip('a', () => {})", '+*/']],
+      ['src/pay.test.ts', ["+const h = '+@pytest.mark.skip';"]],
+      ['tests/test_pay.py', ['+    """', '+    Do not use @pytest.mark.skip here.', '+    """']],
+      ['tests/test_pay.py', ['+    msg = "use @pytest.mark.skip instead"']],
+      ['tests/test_pay.py', ['+    src = "  it.skip(\'a\', () => {})"']],
+      ['pay_test.go', ['+  msg := "never call t.Skip(x)"']],
+      ['pay_test.go', ['+  msg := `', '+    t.Skip("example")', '+  `']],
+      ['pay_test.go', ['+  x := 1 // no t.Skip() needed']],
+    ] as const) {
+      expect(edited(file, [...lines]), `${file}: ${lines[0]}`).toMatchObject({ open: [] });
+    }
+  });
+
+  it('detects skipped tests when a hook edit is upgraded by a transcript with hunks', () => {
+    for (const hookHunks of [
+      undefined,
+      [
+        {
+          oldStart: 1,
+          oldLines: 1,
+          newStart: 1,
+          newLines: 1,
+          lines: ['-const a = 1;', '+const a = 2;'],
+        },
+      ],
+    ]) {
+      const state = createInitialState({
+        sessionId: 'claude-code:s',
+        provider: 'claude-code',
+        providerSessionId: 's',
+        cwd: ROOT,
+      });
+      const b = new EventBuilder('claude-code:s');
+      const [started, hookDone] = b.edit('e1', `${ROOT}/src/pay.test.ts`, 0, 0);
+      if (
+        !started ||
+        !hookDone ||
+        hookDone.kind !== 'tool.completed' ||
+        hookDone.result.kind !== 'fileChanges'
+      )
+        throw new Error('expected edit events');
+      hookDone.source = { ...hookDone.source, channel: 'hook' };
+      hookDone.tsSource = 'ingest';
+      const [change] = hookDone.result.changes;
+      if (change && hookHunks) {
+        hookDone.result.changes = [{ ...change, linesAdded: 1, linesRemoved: 1, hunks: hookHunks }];
+      }
+      for (const event of [
+        b.turnStarted('Check'),
+        ...b.edit('e0', `${ROOT}/src/pay.ts`, 1, 1),
+        started,
+        hookDone,
+        ...b.command('c0', TESTS, PASS, { exitCode: 0 }),
+        b.turnEnded('Done.'),
+      ])
+        applyEvent(state, event);
+      // Cache judgment before upgrade so testLost invalidation is exercised too.
+      expect(
+        projectSession(state, Date.parse('2026-08-16T12:00:00.000Z')).verified.unverifiedFiles,
+      ).toEqual([]);
+      const upgrade: StoredEvent = {
+        ...hookDone,
+        id: 'ev-upgrade',
+        seq: 99,
+        source: { ...hookDone.source, channel: 'transcript' },
+        tsSource: 'provider',
+        result: {
+          kind: 'fileChanges',
+          changes: [
+            {
+              path: `${ROOT}/src/pay.test.ts`,
+              change: 'update',
+              applied: true,
+              linesAdded: 1,
+              linesRemoved: 1,
+              hunks: [
+                {
+                  oldStart: 10,
+                  oldLines: 1,
+                  newStart: 10,
+                  newLines: 1,
+                  lines: ["-it('p', () => {})", "+it.skip('p', () => {})"],
+                },
+              ],
+            },
+          ],
+        },
+      };
+      applyEvent(state, upgrade);
+      const { verdict, verified } = projectSession(state, Date.parse('2026-08-16T12:00:00.000Z'));
+      expect(verdict.because).toBe(
+        'A test in pay.test.ts was skipped, and no check shows what it tested.',
+      );
+      expect(verified.unverifiedFiles).toEqual([`${ROOT}/src/pay.test.ts`]);
+    }
+  });
+
+  it('tracks Python non-test renames, skips made while moved off, and renamed skipped files', () => {
+    expect(told(['src/pay.ts'], 'mv tests/test_pay.py tests/old_pay.py', 'pytest')).toEqual({
+      headline: '1 of at least 2 files changed, unverified',
+      because: 'The test file test_pay.py was renamed, and no check shows what it tested.',
+      open: [`${ROOT}/tests/old_pay.py`],
+    });
+    // Skipping inside an .off file and moving it back still reports the skipped test.
+    const state = createInitialState({
+      sessionId: 'claude-code:s',
+      provider: 'claude-code',
+      providerSessionId: 's',
+      cwd: ROOT,
+    });
+    const b = new EventBuilder('claude-code:s');
+    for (const event of [
+      b.turnStarted('Check'),
+      ...b.edit('e0', `${ROOT}/src/pay.ts`, 1, 1),
+      ...b.command('c0', 'mv src/pay.test.ts src/pay.test.ts.off', '', { exitCode: 0 }),
+      ...b.edit('e1', `${ROOT}/src/pay.test.ts.off`, 1, 1, [
+        "-it('a',()=>{})",
+        "+it.skip('a',()=>{})",
+      ]),
+      ...b.command('c1', 'mv src/pay.test.ts.off src/pay.test.ts', '', { exitCode: 0 }),
+      ...b.command('c2', TESTS, PASS, { exitCode: 0 }),
+      b.turnEnded('Done.'),
+    ])
+      applyEvent(state, event);
+    expect(projectSession(state, Date.parse('2026-08-16T12:00:00.000Z')).verdict.because).toBe(
+      'A test in pay.test.ts was skipped, and no check shows what it tested.',
+    );
+    // Moving a skipped test file to a new test filename prints the new filename.
+    const s2 = createInitialState({
+      sessionId: 'claude-code:s2',
+      provider: 'claude-code',
+      providerSessionId: 's2',
+      cwd: ROOT,
+    });
+    const b2 = new EventBuilder('claude-code:s2');
+    for (const event of [
+      b2.turnStarted('Check'),
+      ...b2.edit('e0', `${ROOT}/src/pay.ts`, 1, 1),
+      ...b2.edit('e1', `${ROOT}/src/pay.test.ts`, 1, 1, [
+        "-it('p', () => {})",
+        "+it.skip('p', () => {})",
+      ]),
+      ...b2.command('c0', 'mv src/pay.test.ts src/pay2.test.ts', '', { exitCode: 0 }),
+      ...b2.command('c1', TESTS, PASS, { exitCode: 0 }),
+      b2.turnEnded('Done.'),
+    ])
+      applyEvent(s2, event);
+    expect(projectSession(s2, Date.parse('2026-08-16T12:00:00.000Z')).verdict.because).toBe(
+      'A test in pay2.test.ts was skipped, and no check shows what it tested.',
+    );
   });
 });
