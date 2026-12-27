@@ -506,6 +506,10 @@ export async function runCompanionCommand(
     io.out(COMPANION_HELP);
     return 0;
   }
+  if (argv.includes('--dry-run')) {
+    io.err('--dry-run is not supported by companion\n');
+    return 2;
+  }
 
   if (sub === 'enable') {
     const parsed = parseOptions(argv);

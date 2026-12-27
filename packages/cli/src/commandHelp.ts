@@ -59,15 +59,28 @@ export function requestedHelp(argv: readonly string[], everything: string): stri
     : everything;
 }
 
+function supportsDryRun(
+  command: string | undefined,
+  action: string | undefined,
+  argv: readonly string[],
+): boolean {
+  if (command === 'mcp') return true;
+  if (command === 'hook') return true;
+  if ((command === 'maintenance' || command === 'storage') && action === 'optimize') return true;
+  if (command === 'doctor' && argv.includes('--bundle')) return true;
+  return false;
+}
+
 /** The first option an installer does not have. It would otherwise do its work without a word. */
 export function unknownInstallerOption(argv: readonly string[]): string | undefined {
   // Every command looks for the bare word, so with a value it would do what was to be previewed.
   const preview = argv.find((value) => value.startsWith('--dry-run='));
   if (preview !== undefined) return preview;
   const [command, action] = words(argv);
-  if (command === undefined || !Object.hasOwn(INSTALLER_OPTIONS, command)) return undefined;
   // `salidium mcp` alone is the server, which agents start with whatever they were told to.
   if (command === 'mcp' && action === undefined) return undefined;
+  if (argv.includes('--dry-run') && !supportsDryRun(command, action, argv)) return '--dry-run';
+  if (command === undefined || !Object.hasOwn(INSTALLER_OPTIONS, command)) return undefined;
   const known = [...EVERYWHERE, ...(INSTALLER_OPTIONS[command] ?? [])];
   return argv.find((value) => value.startsWith('-') && !known.includes(value.split('=')[0] ?? ''));
 }

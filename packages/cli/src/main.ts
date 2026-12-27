@@ -298,7 +298,12 @@ async function main(argv: string[]): Promise<number> {
   const unknown = unknownInstallerOption(argv);
   if (unknown !== undefined) {
     const command = argv.find((value) => !value.startsWith('-'));
-    process.stderr.write(`Unknown option: ${unknown}. See: npx salidium ${command} --help\n`);
+    if (unknown === '--dry-run' && command === 'doctor') {
+      process.stderr.write('--dry-run requires --bundle\n');
+      return 2;
+    }
+    const see = command ? `npx salidium ${command} --help` : 'npx salidium --help';
+    process.stderr.write(`Unknown option: ${unknown}. See: ${see}\n`);
     return 2;
   }
   const assumeYes = argv.includes('--yes') || argv.includes('-y');
@@ -549,14 +554,14 @@ async function main(argv: string[]): Promise<number> {
     case 'reingest':
       return runReingestCommand(named.wanted, argv);
     case 'retention':
-      return runRetentionCommand(arg);
+      return runRetentionCommand(arg, argv);
     case 'storage':
       return runStorageCommand(arg, args, { assumeYes, json: jsonOutput, quiet });
     case 'pin':
     case 'unpin':
       return runPinCommand(cmd, named.wanted);
     case 'forget':
-      return runForgetCommand(named.wanted, assumeYes);
+      return runForgetCommand(named.wanted, assumeYes, argv);
     case 'map':
       return runMapCommand(
         salidiumHome,

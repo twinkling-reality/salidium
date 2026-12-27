@@ -114,6 +114,41 @@ describe('a misspelled option of an installer', () => {
     // Other commands have a preview too, and one of them rewrites the store without it.
     for (const command of ['maintenance optimize', 'doctor --bundle', 'mcp uninstall'])
       expect(unknownInstallerOption([...command.split(' '), option])).toBe(option);
+    const bare = salidium([option]);
+    expect(bare.status).toBe(2);
+    expect(bare.stderr).not.toContain('undefined --help');
+    expect(bare.stderr).toContain('npx salidium --help');
+  });
+
+  it('rejects --dry-run on commands that do not implement preview mode', () => {
+    for (const line of [
+      'retention 30 --dry-run',
+      'retention apply --dry-run',
+      'retention compact --dry-run',
+      'storage forget --all --yes --dry-run',
+      'storage compact --dry-run',
+      'maintenance queue --dry-run',
+      'forget claude-code:abc --yes --dry-run',
+      'companion revoke abc --dry-run',
+      'companion disable --dry-run',
+      'doctor --dry-run',
+    ]) {
+      expect(unknownInstallerOption(line.split(' ')), line).toBe('--dry-run');
+    }
+    for (const line of [
+      'maintenance optimize --dry-run',
+      'storage optimize --dry-run',
+      'doctor --bundle --dry-run',
+      'mcp install codex --dry-run',
+      'mcp uninstall codex --dry-run',
+      'hook install pre-commit --dry-run',
+      'hook uninstall pre-commit --dry-run',
+    ]) {
+      expect(unknownInstallerOption(line.split(' ')), line).toBeUndefined();
+    }
+    const doctorBare = salidium(['doctor', '--dry-run']);
+    expect(doctorBare.status).toBe(2);
+    expect(doctorBare.stderr).toContain('--dry-run requires --bundle');
   });
 
   it('is told from the options each one has', () => {

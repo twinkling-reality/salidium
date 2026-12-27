@@ -44,6 +44,10 @@ export async function doctorCommand(options: {
   dryRun: boolean;
   output?: string;
 }): Promise<number> {
+  if (options.dryRun && !options.bundle) {
+    process.stderr.write('--dry-run requires --bundle\n');
+    return 2;
+  }
   const lines: string[] = [];
   let problems = 0;
   const validations = essentialValidations();

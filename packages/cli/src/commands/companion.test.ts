@@ -454,6 +454,18 @@ describe('a pairing with the daemon running', () => {
     expect(daemon.companionStatus()).toEqual({ state: 'off' });
     expect(listCompanionCredentials(home)).toEqual([]);
   });
+
+  it('rejects --dry-run before disabling or revoking', async () => {
+    const home = makeHome();
+    enableCompanionMode(home);
+    const dis = await run(home, ['disable', '--dry-run']);
+    expect(dis.code).toBe(2);
+    expect(dis.err).toContain('--dry-run is not supported');
+    expect(loadCompanionConfig(home).enabled).toBe(true);
+    const rev = await run(home, ['revoke', 'abc', '--dry-run']);
+    expect(rev.code).toBe(2);
+    expect(rev.err).toContain('--dry-run is not supported');
+  });
 });
 
 async function freePort(): Promise<number> {

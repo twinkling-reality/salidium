@@ -392,7 +392,14 @@ function writeKeptSessions(sessionIds: readonly string[]): void {
   process.stdout.write(`${lines.join('\n')}\n`);
 }
 
-export async function runRetentionCommand(arg: string | undefined): Promise<number> {
+export async function runRetentionCommand(
+  arg: string | undefined,
+  argv: readonly string[] = [],
+): Promise<number> {
+  if (argv.includes('--dry-run')) {
+    process.stderr.write('--dry-run is not supported by retention\n');
+    return 2;
+  }
   const { db } = daemonPaths(salidiumHome);
   if (!existsSync(db)) {
     process.stderr.write(`no store at ${db}\n`);
@@ -560,6 +567,10 @@ export async function runStorageCommand(
   args: string[],
   options: { assumeYes: boolean; json: boolean; quiet: boolean },
 ): Promise<number> {
+  if (arg !== 'optimize' && args.includes('--dry-run')) {
+    process.stderr.write('--dry-run is only supported by storage optimize\n');
+    return 2;
+  }
   const { db } = daemonPaths(salidiumHome);
   if (!existsSync(db)) {
     process.stderr.write(`no store at ${db}\n`);
@@ -830,7 +841,12 @@ export async function runPinCommand(
 export async function runForgetCommand(
   arg: string | undefined,
   assumeYes: boolean,
+  argv: readonly string[] = [],
 ): Promise<number> {
+  if (argv.includes('--dry-run')) {
+    process.stderr.write('--dry-run is not supported by forget\n');
+    return 2;
+  }
   const { db } = daemonPaths(salidiumHome);
   if (!existsSync(db) || !arg) {
     process.stderr.write(!arg ? 'name one session to forget\n' : `no store at ${db}\n`);

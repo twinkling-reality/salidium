@@ -522,4 +522,33 @@ describe('the retention policy across a restart', () => {
     expect(await runConfigCommand('reset', ['git.enabled'], { json: false, quiet: true })).toBe(0);
     expect(await startOnce()).toBe(30);
   });
+
+  it('rejects --dry-run before changing retention, storage, or sessions', async () => {
+    await startOnce();
+    const stderr: string[] = [];
+    vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+      stderr.push(String(chunk));
+      return true;
+    });
+    expect(await runRetentionCommand('30', ['retention', '30', '--dry-run'])).toBe(2);
+    expect(await runRetentionCommand('apply', ['retention', 'apply', '--dry-run'])).toBe(2);
+    expect(
+      await runStorageCommand('forget', ['--all', '--yes', '--dry-run'], {
+        assumeYes: true,
+        json: false,
+        quiet: false,
+      }),
+    ).toBe(2);
+    expect(
+      await runStorageCommand('compact', ['--dry-run'], {
+        assumeYes: false,
+        json: false,
+        quiet: false,
+      }),
+    ).toBe(2);
+    expect(await runForgetCommand('claude-code:missing', true, ['forget', 'x', '--dry-run'])).toBe(
+      2,
+    );
+    expect(stderr.join('')).toContain('--dry-run');
+  });
 });
