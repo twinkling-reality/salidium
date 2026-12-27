@@ -400,6 +400,53 @@ describe('a session of the newest Codex that version 0.9.0 read without its word
     await restart();
     expect(asked()).toEqual(ASKED);
   });
+
+  it('does not enqueue Codex rollouts when Codex is not an enabled adapter', async () => {
+    write('paginated');
+    await readByOlder();
+    read = [];
+    store = new SqliteStore(join(home, 'db.sqlite'));
+    registry = new SessionRegistry(store);
+    const claudeOnly: ProviderAdapter = {
+      id: 'claude-code',
+      sessionRoots: () => [],
+      matchSessionFile: () => undefined,
+      createRecordParser: () => ({ parseRecord: () => [] }),
+      parseHookPayload: () => [],
+      transcriptPathFromHook: () => undefined,
+    };
+    tailer = new TranscriptTailer({
+      adapters: [claudeOnly],
+      registry,
+      store,
+      log: createLogger('silent'),
+    });
+    await tailer.start(home, 30);
+    expect(store.reingestJobs()).toEqual([]);
+    expect(store.nextReadByOlder('codex', '')).toBeDefined();
+  });
+
+  it('detects paginated mode when the first session_meta line exceeds 256 KB', async () => {
+    const { lines } = buildSyntheticRollout({ threadId: THREAD, history: 'paginated' });
+    const meta = JSON.parse(lines[0] ?? '{}') as { payload?: Record<string, unknown> };
+    const { history_mode: _old, ...restPayload } = meta.payload ?? {};
+    const expandedMeta = JSON.stringify({
+      ...meta,
+      payload: {
+        ...restPayload,
+        padding: 'x'.repeat(270 * 1024),
+        history_mode: 'paginated',
+      },
+    });
+    // Put history_mode after the 256 KB padding so the old single-chunk read misses it.
+    const rest = lines.slice(1).join('\n');
+    writeFileSync(fileOf(THREAD), `${expandedMeta}\n${rest}\n`);
+    await readByOlder();
+    utimesSync(fileOf(THREAD), 0, 0);
+    open();
+    await tailer.start(home, 30);
+    expect(asked()).toEqual(ASKED);
+  });
 });
 
 describe('an older session that Codex has written down again in its newer form', () => {

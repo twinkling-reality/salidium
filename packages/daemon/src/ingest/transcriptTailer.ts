@@ -76,10 +76,25 @@ function tellsByItems(path: string): boolean | undefined {
   try {
     const fd = openSync(path, 'r');
     try {
-      const start = Buffer.alloc(CHUNK);
-      const read = readSync(fd, start, 0, CHUNK, 0);
-      const [header = ''] = start.toString('utf8', 0, read).split('\n', 1);
-      return header.includes('"history_mode":"paginated"');
+      const buf = Buffer.allocUnsafe(CHUNK);
+      const parts: Buffer[] = [];
+      let total = 0;
+      for (;;) {
+        const room = MAX_INGEST_PAYLOAD_BYTES - total;
+        const n = readSync(fd, buf, 0, Math.min(CHUNK, room + 1), total);
+        if (n <= 0) break;
+        const slice = buf.subarray(0, n);
+        const nl = slice.indexOf(NEWLINE);
+        if (nl !== -1) {
+          if (total + nl > MAX_INGEST_PAYLOAD_BYTES) return undefined;
+          parts.push(Buffer.from(slice.subarray(0, nl)));
+          break;
+        }
+        if (total + n > MAX_INGEST_PAYLOAD_BYTES) return undefined;
+        parts.push(Buffer.from(slice));
+        total += n;
+      }
+      return Buffer.concat(parts).toString('utf8').includes('"history_mode":"paginated"');
     } finally {
       closeSync(fd);
     }
@@ -216,6 +231,7 @@ export class TranscriptTailer {
    * when there is one to read.
    */
   private async queueHalfRead(): Promise<boolean> {
+    if (!this.adapters.some((adapter) => adapter.id === 'codex')) return false;
     let isAny = false;
     let after = '';
     while (!this.stopped && !this.paused) {
