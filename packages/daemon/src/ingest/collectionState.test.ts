@@ -336,4 +336,26 @@ describe('collection state', () => {
       }),
     ]);
   });
+
+  it('reports when endStop ends an unexpired ambiguous 0.9.0 pause marker', () => {
+    const marker = { version: 1, pausedAt: at(10), reason: 'stop' };
+    const writeMarker = (dir: string, leaseStartHour: number) => {
+      const expiresAt = new Date(Date.parse(at(leaseStartHour)) + 24 * 60 * 60_000).toISOString();
+      writeFileSync(join(dir, HOOK_PAUSE_FILE), JSON.stringify({ ...marker, expiresAt }));
+    };
+
+    const ambiguous = home();
+    writeMarker(ambiguous, 13);
+    expect(endStop(ambiguous, new Date(at(14)))).toEqual({ endedAmbiguousPause: true });
+
+    const expired = home();
+    writeMarker(expired, 13);
+    expect(endStop(expired, new Date(Date.parse(at(13)) + 25 * 60 * 60_000))).toEqual({
+      endedAmbiguousPause: false,
+    });
+
+    const plain = home();
+    writeMarker(plain, 10);
+    expect(endStop(plain, new Date(at(14)))).toEqual({ endedAmbiguousPause: false });
+  });
 });

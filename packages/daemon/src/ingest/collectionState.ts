@@ -186,15 +186,19 @@ export function resumeCollection(home: string, now = new Date()): boolean {
  * time they were told. The login service starts a daemon after a crash or a restart of the computer,
  * and that is no person who came back.
  */
-export function endStop(home: string, now = new Date()): void {
+export function endStop(home: string, now = new Date()): { endedAmbiguousPause: boolean } {
   savePausedIntervals(home);
   const pause = readCollectionPause(home);
   if (pause?.manualUntil == null || Date.parse(pause.manualUntil) <= now.getTime()) {
+    const endedAmbiguousPause = Boolean(
+      pause?.perhaps && Date.parse(pause.expiresAt) > now.getTime(),
+    );
     resumeCollection(home, now);
-    return;
+    return { endedAmbiguousPause };
   }
   // Maintenance holds collection for as long as it takes, also past that time.
-  if (pause.reason === 'manual' && pause.expiresAt === pause.manualUntil) return;
+  if (pause.reason === 'manual' && pause.expiresAt === pause.manualUntil)
+    return { endedAmbiguousPause: false };
   keepOlderPause(home, pause, now);
   oweSince(home, pause);
   writePrivateJson(join(home, HOOK_PAUSE_FILE), {
@@ -203,6 +207,7 @@ export function endStop(home: string, now = new Date()): void {
     expiresAt: pause.manualUntil,
     reason: 'manual',
   } satisfies CollectionPause);
+  return { endedAmbiguousPause: false };
 }
 
 /** Writes down that version 0.9.0 may have been paused before it stopped, up to the end of its lease. */
