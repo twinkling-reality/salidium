@@ -1495,7 +1495,7 @@ function upgradeCompletedActivity(
             (issue) => issue.callId !== a.callId || issue.kind !== 'patchFailed',
           );
         const at =
-          a.seqCompleted !== undefined && a.endedAt === e.ts ? { ...e, seq: a.seqCompleted } : e;
+          a.seqCompleted !== undefined ? { ...e, seq: Math.min(a.seqCompleted, e.seq) } : e;
         applyFileChange(state, a, change, at, log, turn, { byTool: true });
         continue;
       }
@@ -1521,12 +1521,8 @@ function upgradeCompletedActivity(
           file.lastHunks = change.hunks.slice(0, 20);
           delete file.linesOf;
         }
-        if (file.lastCallId === a.callId && file.lastChangedAt === e.ts) {
-          file.lastChangeSeq = Math.min(file.lastChangeSeq, e.seq);
-        } else {
-          file.lastChangedAt = e.ts;
-          file.lastChangeSeq = e.seq;
-        }
+        file.lastChangedAt = e.ts;
+        file.lastChangeSeq = Math.min(file.lastChangeSeq, e.seq);
         file.lastAgentId = e.agentId;
       }
       noteEdit(state, file);
@@ -1534,7 +1530,7 @@ function upgradeCompletedActivity(
         logChange(log, change, e.agentId);
     }
     a.endedAt = e.ts;
-    a.seqCompleted = e.seq;
+    a.seqCompleted = a.seqCompleted !== undefined ? Math.min(a.seqCompleted, e.seq) : e.seq;
     a.durationMs = e.durationMs ?? msBetween(a.startedAt, e.ts);
     a.resultDurationExplicit = e.durationMs !== undefined;
     a.resultFidelity = candidateFidelity;
@@ -1545,7 +1541,7 @@ function upgradeCompletedActivity(
   }
   if (candidateFidelity <= (a.resultFidelity ?? -1)) return;
   a.endedAt = e.ts;
-  a.seqCompleted = e.seq;
+  a.seqCompleted = a.seqCompleted !== undefined ? Math.min(a.seqCompleted, e.seq) : e.seq;
   a.durationMs = e.durationMs ?? msBetween(a.startedAt, e.ts);
   a.resultDurationExplicit = e.durationMs !== undefined;
   a.resultFidelity = candidateFidelity;

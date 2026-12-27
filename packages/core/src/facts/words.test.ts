@@ -19,7 +19,7 @@ import {
   examplePages,
   unreadableSummary,
 } from '../testing/examplePages.ts';
-import { blocks, parts } from './answerText.ts';
+import { blocks, near, parts } from './answerText.ts';
 import { copiedCommands } from './copied.ts';
 import { runGroups } from './runGroups.ts';
 import { LABELS, type Mark, type Say, wordsIn } from './words.ts';
@@ -431,7 +431,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
     failed: 'Output of the entire command',
     blind: ['Output of this run', 'Output of this run', 'Output of this run', 'Output of this run'],
     whichFailed: 'Output of the entire command',
-    odd: 'End of the output of this run',
+    odd: ['Output of this run', 'End of the output of this run'],
   },
   tried: {
     trial: [
@@ -893,7 +893,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
       'Output of this run, as far as it was recorded:',
     ],
     whichFailed: 'Output of the entire command, as far as it was recorded:',
-    odd: 'End of the output of this run:',
+    odd: ['Output of this run, as far as it was recorded:', 'End of the output of this run:'],
   },
 };
 
@@ -1971,4 +1971,19 @@ it('puts the last words of the agent at the top and says so at their place, and 
   );
   const last = at.turns.at(-1) as PageTurn;
   expect(said.filter((one) => say.above(last, one)).map((one) => one.id)).toEqual([last.spoke?.id]);
+});
+
+it('shortens /private/tmp project paths without leaving a stray /private prefix', () => {
+  expect(
+    near('edited /private/tmp/proj/src/a.ts and /private/tmpfoo/x.ts', {
+      cwd: '/tmp/proj',
+      project: 'proj',
+    }),
+  ).toBe('edited src/a.ts and /private/tmpfoo/x.ts');
+  expect(
+    near('edited /tmp/proj/src/a.ts and /private/tmp/proj/src/b.ts', {
+      cwd: '/private/tmp/proj',
+      project: 'proj',
+    }),
+  ).toBe('edited src/a.ts and src/b.ts');
 });

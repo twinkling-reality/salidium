@@ -86,7 +86,13 @@ import {
   inspectBuiltInHooks,
 } from './ingest/hookConfiguration.ts';
 import { HookIngress } from './ingest/hookIngress.ts';
-import { HOOK_PAUSE_FILE } from './ingest/limits.ts';
+import {
+  HOOK_BREAKER_FILE,
+  HOOK_PAUSE_FILE,
+  HOOK_SHED_FIRST_FILE,
+  HOOK_SHED_RETAIN_FILE,
+  HOOK_SHED_SECOND_FILE,
+} from './ingest/limits.ts';
 import { writeRelayScript } from './ingest/relayScript.ts';
 import { StoreTailer } from './ingest/storeTailer.ts';
 import { TranscriptTailer } from './ingest/transcriptTailer.ts';
@@ -566,6 +572,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
         firstDroppedAt: since,
         exactCount: null,
       });
+      refreshGaps();
     } catch (err) {
       log.warn('activity in a forgotten session was not recorded as a gap', { err: String(err) });
     }
@@ -591,10 +598,32 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
   });
   registry.hasReadDatabase = (path) => storeTailer.hasRead(path);
   let collectionPaused = existsSync(paths.pauseFile);
-  const knowPauses = () => {
-    registry.setPauses(readPausedIntervals(config.home), pausedSince(config.home));
+  const gapFiles = [
+    COLLECTION_GAP_LEDGER_FILE,
+    HOOK_SHED_FIRST_FILE,
+    HOOK_SHED_SECOND_FILE,
+    HOOK_SHED_RETAIN_FILE,
+    HOOK_BREAKER_FILE,
+  ];
+  const gapFilesStamp = () =>
+    gapFiles
+      .map((file) => {
+        const st = statSync(join(config.home, file), { throwIfNoEntry: false });
+        return st ? `${file}:${st.mtimeMs}:${st.size}` : `${file}:-`;
+      })
+      .join('|');
+  let lastGapStamp = '';
+  const refreshGaps = () => {
+    lastGapStamp = gapFilesStamp();
     registry.recordingGaps = readRecordingGaps(config.home);
     pages.askAgain();
+  };
+  const refreshGapsIfChanged = () => {
+    if (gapFilesStamp() !== lastGapStamp) refreshGaps();
+  };
+  const knowPauses = () => {
+    registry.setPauses(readPausedIntervals(config.home), pausedSince(config.home));
+    refreshGaps();
   };
   knowPauses();
   if (collectionPaused) {
@@ -608,6 +637,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     spoolDir: paths.spoolDir,
     breakerFile: paths.breakerFile,
     collectionEnabled: () => !collectionPaused,
+    onGap: refreshGaps,
     userHome: config.userHome,
     log,
   });
@@ -1765,6 +1795,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
     collectionControlTimer = setInterval(() => {
       checkOwnRecord();
       reconcileCollectionPause();
+      refreshGapsIfChanged();
     }, 1000);
     collectionControlTimer.unref();
     readUntilTimer = setInterval(noteRead, 60_000);

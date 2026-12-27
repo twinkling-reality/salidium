@@ -463,9 +463,9 @@ function wholeRun(
 ): Omit<Run, 'after'> {
   const { is, end } = run;
   const raw = state.activities[is.callId]?.eventIds.at(-1);
-  // Read `is.printed` for every run that did not pass (failed or unknown).
+  // Read `is.printed` for every run that did not pass (failed, unknown, or partial).
   let printed: Pick<Run, 'printed'> = {};
-  if (end !== 'passed') {
+  if (end !== 'passed' || is.outcome === 'partial') {
     const { withheld } = keptOf(printedText(state.activities[is.callId]));
     const fallback =
       end === 'failed'
@@ -763,10 +763,14 @@ function cameAfter(
   // Where nobody knows which step failed, the run is all of the command, and none came later.
   const ends = run.among || isCutShort ? Number.POSITIVE_INFINITY : (is.place ?? 0);
   const later = work.sure.filter((file) => !beganAfter(is, file));
-  const isLater = (one: Work['unread'][number]) =>
-    one.callId === is.callId
-      ? one.place > ends
-      : one.at > is.at || (one.at === is.at && one.seq > is.seq);
+  const isLater = (one: Work['unread'][number]) => {
+    if (one.callId === is.callId) return one.place > ends;
+    const runSeq = is.startSeq ?? is.seq;
+    if (runSeq !== undefined && one.seq !== undefined) {
+      return one.seq !== runSeq ? one.seq > runSeq : one.at > is.at;
+    }
+    return one.at > is.at || (one.at === is.at && one.seq > is.seq);
+  };
   const unread = work.unread.filter(isLater);
   const quiet = new Set(work.silent.map(({ callId, path }) => `${callId} ${path}`));
   const isQuiet = (callId: string, path: string) => quiet.has(`${callId} ${path}`);
@@ -822,7 +826,9 @@ function cameAfter(
   const shown = new Set(changed.list);
   const wrote = most(writers([...unread, ...silent.values(), ...behindWriters]), size.list);
   const theirs = others(size.list, (one) => one.at > (is.startedAt ?? is.at));
-  const pauseCount = [...pauses, ...perhapsPaused].filter((one) => one.to > is.at).length;
+  const pauseCount = [...pauses, ...perhapsPaused].filter(
+    (one) => one.to > (is.startedAt ?? is.at),
+  ).length;
   const hasActivePause = pausedAfter(is.startedAt ?? is.at, around) !== undefined;
   const hasGap = gaps.some(({ to }) => to === null || to > (is.startedAt ?? is.at));
   const hasBackground =

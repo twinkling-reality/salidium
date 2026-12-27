@@ -3854,4 +3854,39 @@ describe('T4 page facts: held, gaps, behind, open stashes, and tmp paths', () =>
     });
     expect(pageOf(state, LOOKED_AT, toldOf(state, events)).cwd).toBe('/tmp/shop');
   });
+
+  it('counts a pause strictly inside a run in pauses and clears held', () => {
+    const b = new EventBuilder();
+    const events = [
+      b.sessionStarted('/repo/app'),
+      b.turnStarted('Check'),
+      {
+        ...b.toolCalled('c1', 'Bash', { kind: 'command', command: 'npx vitest run' }),
+        ts: '2026-08-16T10:30:00.000Z',
+      },
+      {
+        ...b.toolCompleted(
+          'c1',
+          'Bash',
+          {
+            kind: 'command',
+            exit: { code: 0, observation: 'explicit' },
+            outputExcerpt: PASSED,
+            outputChars: PASSED.length,
+            truncated: false,
+          },
+          false,
+        ),
+        ts: '2026-08-16T10:30:20.000Z',
+      },
+      { ...b.turnEnded('Done.'), ts: '2026-08-16T10:30:25.000Z' },
+    ];
+    const state = stateOf(events, { id: b.sessionId, program: 'claude-code', cwd: '/repo/app' });
+    const page = pageOf(state, LOOKED_AT, {
+      ...toldOf(state, events),
+      pauses: [{ from: '2026-08-16T10:30:05.000Z', to: '2026-08-16T10:30:10.000Z' }],
+    });
+    expect(page.facts.after[0]?.pauses).toBe(1);
+    expect(page.facts.after[0]?.held).toBeUndefined();
+  });
 });

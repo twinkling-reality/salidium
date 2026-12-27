@@ -41,6 +41,7 @@ function fixture(
     maxSpoolRecordBytes?: number;
     maxQuarantinedFiles?: number;
     log?: Logger;
+    onGap?: () => void;
   } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'salidium-hooks-'));
@@ -693,5 +694,16 @@ describe('HookIngress durability and recovery', () => {
         if (existsSync(path)) chmodSync(path, 0o600);
       }
     }
+  });
+
+  it('calls onGap when a collection gap is recorded', () => {
+    let notified = 0;
+    const { hooks } = fixture(() => true, {
+      onGap: () => {
+        notified += 1;
+      },
+    });
+    expect(hooks.handle('claude-code', {}, 'not-a-timestamp')).toBe(0);
+    expect(notified).toBe(1);
   });
 });

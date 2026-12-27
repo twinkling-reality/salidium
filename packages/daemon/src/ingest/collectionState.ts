@@ -387,6 +387,15 @@ export function readRecordingGaps(home: string): RecordingGap[] {
   const recovered = ledger.episodes
     .filter(({ reason }) => reason !== REQUESTED_PAUSE && reason !== OLDER_STOP)
     .map(({ firstDroppedAt, recoveredAt }) => ({ from: firstDroppedAt, to: recoveredAt }));
+  const omitted: RecordingGap[] =
+    ledger.omittedEpisodes > 0
+      ? [
+          {
+            from: null,
+            to: ledger.episodes[0]?.firstDroppedAt ?? ledger.episodes[0]?.recoveredAt ?? null,
+          },
+        ]
+      : [];
   const active = [
     HOOK_SHED_FIRST_FILE,
     HOOK_SHED_SECOND_FILE,
@@ -395,7 +404,7 @@ export function readRecordingGaps(home: string): RecordingGap[] {
   ]
     .flatMap((file) => readActiveGap(join(home, file)) ?? [])
     .map(({ firstDroppedAt }) => ({ from: firstDroppedAt, to: null }));
-  return [...recovered, ...active];
+  return [...omitted, ...recovered, ...active];
 }
 
 export function observeCollectionStatus(args: {

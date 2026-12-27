@@ -297,12 +297,14 @@ const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 /** Quoted words with two things made shorter: the folder of the project, and the home folder, which every terminal knows as ~. */
 export function near(text: string, { cwd, home, project }: Here): string {
   let out = text;
-  // macOS writes the same folder with and without /private.
-  const roots = new Set([
-    cwd,
-    cwd.replace(/^\/private(?=\/tmp(?:\/|$))/, ''),
-    ...(cwd === '/tmp' || cwd.startsWith('/tmp/') ? [`/private${cwd}`] : []),
-  ]);
+  // macOS writes the same folder with and without /private. Longest first so /private/tmp/proj matches before /tmp/proj.
+  const roots = [
+    ...new Set([
+      cwd,
+      cwd.replace(/^\/private(?=\/tmp(?:\/|$))/, ''),
+      ...(cwd === '/tmp' || cwd.startsWith('/tmp/') ? [`/private${cwd}`] : []),
+    ]),
+  ].sort((a, b) => b.length - a.length);
   for (const root of roots) {
     if (root.length < 2) continue;
     out = out

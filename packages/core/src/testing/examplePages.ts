@@ -1212,6 +1212,7 @@ const oddRuns = [
     counts: { passed: 120, skipped: 2 },
     broke: 'check',
     step: 'odd-6',
+    printed: { text: '      Tests  120 passed | 2 skipped (122)', more: false },
   }),
   run('pnpm -r test', '09:01', 'passed', { counts: { passed: 210 }, sum: 3, step: 'odd-5' }),
   run('pytest tests/test_read.py', '08:59', 'passed', {

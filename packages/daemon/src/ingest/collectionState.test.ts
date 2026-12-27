@@ -18,6 +18,7 @@ import {
   pausedSince,
   readCollectionPause,
   readPausedIntervals,
+  readRecordingGaps,
   resumeCollection,
 } from './collectionState.ts';
 import { HOOK_PAUSE_FILE, HOOK_SHED_FIRST_FILE } from './limits.ts';
@@ -357,5 +358,33 @@ describe('collection state', () => {
     const plain = home();
     writeMarker(plain, 10);
     expect(endStop(plain, new Date(at(14)))).toEqual({ endedAmbiguousPause: false });
+  });
+
+  it('prepends an open-start gap when readRecordingGaps sees omittedEpisodes', () => {
+    const dir = home();
+    const first = '2026-09-04T10:00:00.000Z';
+    const recovered = '2026-09-04T10:05:00.000Z';
+    writeFileSync(
+      join(dir, COLLECTION_GAP_LEDGER_FILE),
+      JSON.stringify({
+        version: 1,
+        omittedEpisodes: 5,
+        episodes: [
+          {
+            reason: 'queue-full',
+            provider: 'claude-code',
+            event: null,
+            pressure: null,
+            firstDroppedAt: first,
+            recoveredAt: recovered,
+            exactCount: null,
+          },
+        ],
+      }),
+    );
+    expect(readRecordingGaps(dir)).toEqual([
+      { from: null, to: first },
+      { from: first, to: recovered },
+    ]);
   });
 });

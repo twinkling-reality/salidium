@@ -70,6 +70,7 @@ export class HookIngress {
   /** Per-file backoff for pending envelopes whose stat or read failed, pruned to the live listing. */
   private readonly unreadablePending = new Map<string, UnreadablePendingEntry>();
   private readonly collectionEnabled: () => boolean;
+  private readonly onGap: (() => void) | undefined;
   private spoolTimer: NodeJS.Timeout | undefined;
   /** Set only while a capped drain pass has more of the same backlog still to read. */
   private catchUp: NodeJS.Timeout | undefined;
@@ -92,6 +93,8 @@ export class HookIngress {
     maxQuarantinedFiles?: number;
     /** Dynamic collection gate shared with transcript ingest. */
     collectionEnabled?: () => boolean;
+    /** Notifies listeners whenever a collection gap is recorded. */
+    onGap?: () => void;
   }) {
     this.adapters = new Map(args.adapters.map((a) => [a.id, a]));
     this.registry = args.registry;
@@ -106,6 +109,7 @@ export class HookIngress {
     this.maxSpoolRecordBytes = args.maxSpoolRecordBytes ?? MAX_HOOK_SPOOL_RECORD_BYTES;
     this.maxQuarantinedFiles = args.maxQuarantinedFiles ?? MAX_QUARANTINED_FILES;
     this.collectionEnabled = args.collectionEnabled ?? (() => true);
+    this.onGap = args.onGap;
   }
 
   /**
@@ -739,6 +743,7 @@ export class HookIngress {
       firstDroppedAt,
       exactCount: null,
     });
+    this.onGap?.();
   }
 
   startSpoolWatcher(intervalMs = 5000): void {

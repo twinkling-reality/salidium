@@ -542,7 +542,8 @@ export function applyFileChange(
   const isGone = file.inferred && file.gone && e.ts < file.lastChangedAt;
   if (!isGone && (e.ts >= file.lastChangedAt || file.inferred)) {
     keepLinesOf(file, a.callId);
-    if (file.lastCallId === a.callId && file.lastChangedAt === e.ts && !file.inferred) {
+    if (file.lastCallId === a.callId && !file.inferred) {
+      file.lastChangedAt = e.ts;
       file.lastChangeSeq = Math.min(file.lastChangeSeq, e.seq);
     } else {
       file.lastChangedAt = e.ts;
