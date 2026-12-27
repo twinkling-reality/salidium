@@ -750,4 +750,108 @@ describe('the title of a session that a program made from what was said in it', 
     openCode.setTitle(id, 'Login with heron-Zt5530p', T0 + 5000);
     expect(await readTitles([id])).toEqual([['Login of the shop', 'Login with [SECRET#1]']]);
   });
+
+  it('keeps deferred titles across multi-round polls, holds cursors, and flushes before returning', async () => {
+    const makeEvent = (sessionId: string, id: string, extra: Record<string, unknown>) =>
+      ({
+        id,
+        sessionId,
+        ts: '2026-12-01T00:00:00.000Z',
+        tsSource: 'provider',
+        source: { provider: 'acme/once', channel: 'transcript' },
+        ...extra,
+      }) as never;
+
+    const runScenario = async (mode: 'overwrite' | 'emptyRound2' | 'pauseAfterRound1') => {
+      const dbPath = join(folder, `${mode}.db`);
+      const database = new SqliteStore(dbPath);
+      const registry = new SessionRegistry(database);
+      const sessionId = 'acme/once:s1';
+      const key = `/synthetic/${mode}.db#s1`;
+      let round = 0;
+      let tailer: StoreTailer | undefined;
+      const source: StoreSource = {
+        locateAll: () => [`/synthetic/${mode}.db`],
+        changeIndicators: () => [],
+        poll: () => {
+          round += 1;
+          if (round === 1) {
+            if (mode === 'pauseAfterRound1') queueMicrotask(() => tailer?.pause());
+            return {
+              more: true,
+              batches: [
+                {
+                  cursor: { key, sessionId, providerSessionId: 's1', position: 5, count: 6 },
+                  events: [
+                    makeEvent(sessionId, `${sessionId}#0`, { kind: 'session.started', cwd: '/r' }),
+                    makeEvent(sessionId, `${sessionId}#1`, {
+                      kind: 'turn.started',
+                      turnId: 't1',
+                      prompt: 'Hello',
+                    }),
+                    makeEvent(sessionId, `${sessionId}#2`, {
+                      kind: 'session.updated',
+                      title: 'Important Title',
+                    }),
+                  ],
+                },
+              ],
+            };
+          }
+          if (mode === 'emptyRound2') return { more: false, batches: [] };
+          return {
+            more: false,
+            batches: [
+              {
+                cursor: { key, sessionId, providerSessionId: 's1', position: 6, count: 7 },
+                events: [
+                  makeEvent(sessionId, `${sessionId}#3`, {
+                    kind: 'agent.message',
+                    text: 'Answer',
+                    phase: 'final',
+                  }),
+                ],
+              },
+            ],
+          };
+        },
+        readRawRecord: () => ({ raw: undefined, reason: 'none' }),
+      };
+      const nothing = () => {};
+      tailer = new StoreTailer({
+        providers: [{ id: 'acme/once' as never, source }],
+        registry,
+        store: database,
+        log: { info: nothing, warn: nothing, debug: nothing, error: nothing } as unknown as Logger,
+        pollIntervalMs: 60_000,
+      });
+      await tailer.start(folder, 36_500);
+      const immediateTitle = database.getSession(sessionId)?.title;
+      const immediateSource = database.getSource(key);
+      tailer.stop();
+      registry.close();
+      database.close();
+      return {
+        immediateTitle,
+        immediateLineNo: immediateSource?.lineNo,
+        immediateByteOffset: immediateSource?.byteOffset,
+      };
+    };
+
+    expect(await runScenario('overwrite')).toEqual({
+      immediateTitle: 'Important Title',
+      immediateLineNo: 7,
+      immediateByteOffset: 7,
+    });
+    expect(await runScenario('emptyRound2')).toEqual({
+      immediateTitle: 'Important Title',
+      immediateLineNo: 6,
+      immediateByteOffset: 6,
+    });
+    expect(await runScenario('pauseAfterRound1')).toEqual({
+      immediateTitle: 'Hello',
+      immediateLineNo: undefined,
+      immediateByteOffset: undefined,
+    });
+  });
 });

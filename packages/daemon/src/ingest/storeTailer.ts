@@ -21,6 +21,8 @@ interface Tracked {
   cursors: Map<string, StoreCursor>;
   /** Titles that wait until all is read, by the key of the cursor. */
   titles: Map<string, { sessionId: string; events: CanonicalEvent[] }>;
+  /** Cursors held back in memory until their deferred titles are ingested and flushed. */
+  pendingCursors: Map<string, StoreCursor>;
 }
 
 const DEFAULT_POLL_MS = 1000;
@@ -244,7 +246,14 @@ export class StoreTailer {
       const cursor = sourceToStoreCursor(source);
       if (cursor) cursors.set(cursor.key, cursor);
     }
-    const tracked: Tracked = { provider, path, signature: '', cursors, titles: new Map() };
+    const tracked: Tracked = {
+      provider,
+      path,
+      signature: '',
+      cursors,
+      titles: new Map(),
+      pendingCursors: new Map(),
+    };
     this.tracked.set(key, tracked);
     return tracked;
   }
@@ -276,6 +285,7 @@ export class StoreTailer {
     if (!initial && !jobs.length && signature === tracked.signature) return;
     const activeSinceMs = Math.max(0, Date.now() - started.historyDays * 24 * 60 * 60_000);
     let complete = true;
+    const failedSessions = new Set<string>();
     for (let round = 0; ; round++) {
       if (this.stopped || this.paused) {
         complete = false;
@@ -304,6 +314,7 @@ export class StoreTailer {
       )) {
         if (this.isMore(sessionId, batches) && !(await this.readAgain(tracked, sessionId))) {
           complete = false;
+          failedSessions.add(sessionId);
           break;
         }
         // A helper is read after the agent that sent it, which can repeat what the helper found.
@@ -311,25 +322,62 @@ export class StoreTailer {
         for (const { events, cursor } of batches) {
           const titles = events.filter(isTitle);
           const others = events.filter((event) => !isTitle(event));
-          tracked.titles.delete(cursor.key);
-          // A session can go on in the next round, and only there show that its title holds a secret.
-          if (result.more) tracked.titles.set(cursor.key, { sessionId, events: titles });
-          else others.push(...titles);
           if (others.length) this.registry.ingest(sessionId, others, { fingerprintOrigin: origin });
           // The cursor is the recovery boundary: persist the events first. On failure the old cursor
           // stays, and the next poll reads the same rows again; event ids make that harmless.
           if (!this.registry.flush(sessionId)) {
             complete = false;
+            failedSessions.add(sessionId);
             continue;
           }
-          this.store.upsertSource(storeCursorToSource(cursor, provider.id));
-          tracked.cursors.set(cursor.key, cursor);
+          const priorTitles = tracked.titles.get(cursor.key);
+          // A session can go on in the next round, and only there show that its title holds a secret.
+          if (titles.length > 0 || priorTitles) {
+            if (titles.length > 0) {
+              tracked.titles.set(cursor.key, {
+                sessionId,
+                events: priorTitles ? mergeTitles(priorTitles.events, titles) : titles,
+              });
+            }
+            // Advance the in-memory cursor so the next round moves forward, but hold durable
+            // persistence until the deferred titles are ingested and flushed.
+            tracked.pendingCursors.set(cursor.key, cursor);
+            tracked.cursors.set(cursor.key, cursor);
+          } else {
+            this.store.upsertSource(storeCursorToSource(cursor, provider.id));
+            tracked.cursors.set(cursor.key, cursor);
+          }
         }
       }
       if (!result.more) {
-        for (const { sessionId, events } of tracked.titles.values())
-          if (events.length) this.registry.ingest(sessionId, events, { fingerprintOrigin: origin });
-        tracked.titles.clear();
+        const flushed = new Map<string, boolean>();
+        const flushOnce = (sessionId: string): boolean => {
+          if (failedSessions.has(sessionId)) return false;
+          const known = flushed.get(sessionId);
+          if (known !== undefined) return known;
+          const ok = this.registry.flush(sessionId);
+          flushed.set(sessionId, ok);
+          return ok;
+        };
+        for (const { sessionId, events } of tracked.titles.values()) {
+          if (failedSessions.has(sessionId) || events.length === 0) continue;
+          this.registry.ingest(sessionId, events, { fingerprintOrigin: origin });
+        }
+        for (const [key, entry] of [...tracked.titles]) {
+          if (!flushOnce(entry.sessionId)) {
+            complete = false;
+            continue;
+          }
+          tracked.titles.delete(key);
+        }
+        for (const [key, cursor] of [...tracked.pendingCursors]) {
+          if (tracked.titles.has(key) || !flushOnce(cursor.sessionId)) {
+            complete = false;
+            continue;
+          }
+          this.store.upsertSource(storeCursorToSource(cursor, provider.id));
+          tracked.pendingCursors.delete(key);
+        }
         break;
       }
       // Each round is bounded in rows, bytes and time; yield after every one so requests are served.
@@ -402,7 +450,24 @@ export class StoreTailer {
       if (wholeStore || key === job.path || cursor.sessionId === job.sessionId)
         tracked.cursors.set(key, { ...cursor, position: -1, count: 0 });
     }
+    for (const [key, entry] of [...tracked.titles]) {
+      if (wholeStore || key === job.path || entry.sessionId === job.sessionId)
+        tracked.titles.delete(key);
+    }
+    for (const [key, cursor] of [...tracked.pendingCursors]) {
+      if (wholeStore || key === job.path || cursor.sessionId === job.sessionId)
+        tracked.pendingCursors.delete(key);
+    }
   }
+}
+
+function mergeTitles(
+  existing: readonly CanonicalEvent[],
+  incoming: readonly CanonicalEvent[],
+): CanonicalEvent[] {
+  const byId = new Map(existing.map((event) => [event.id, event]));
+  for (const event of incoming) byId.set(event.id, event);
+  return [...byId.values()];
 }
 
 /**
