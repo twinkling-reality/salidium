@@ -369,4 +369,182 @@ describe('a test file that was removed', () => {
       'A test in pay2.test.ts was skipped, and no check shows what it tested.',
     );
   });
+
+  it('reports moved tests overwriting edited files, moved test folders, and follow-up commands', () => {
+    // Destination already edited (read-wrong #8).
+    expect(told(['src/pay.ts'], 'mv src/pay.test.ts src/pay.ts', TESTS)).toEqual({
+      headline: '1 file changed, unverified',
+      because: 'The test file pay.test.ts was renamed, and no check shows what it tested.',
+      open: [`${ROOT}/src/pay.ts`],
+    });
+    expect(
+      told(['src/pay.ts', 'src/pay.test.ts.off'], 'mv src/pay.test.ts src/pay.test.ts.off', TESTS),
+    ).toEqual({
+      headline: '1 of 2 files changed, unverified',
+      because: 'The test file pay.test.ts was renamed, and no check shows what it tested.',
+      open: [`${ROOT}/src/pay.test.ts.off`],
+    });
+    // Entire test folder moved out or renamed, and cleared when moved back (read-wrong #9).
+    expect(told(['src/pay.ts'], 'mv tests /tmp/tests-bak', TESTS)).toEqual({
+      headline: '1 of at least 2 files changed, unverified',
+      because: 'The test folder tests was moved, and no check shows what it tested.',
+      open: [`${ROOT}/tests`],
+    });
+    expect(told(['src/pay.ts'], 'mv __tests__ /tmp/old-tests', TESTS)).toEqual({
+      headline: '1 of at least 2 files changed, unverified',
+      because: 'The test folder __tests__ was moved, and no check shows what it tested.',
+      open: [`${ROOT}/__tests__`],
+    });
+    expect(told(['src/pay.ts'], 'mv tests tests.bak', TESTS)).toEqual({
+      headline: '1 of at least 2 files changed, unverified',
+      because: 'The test folder tests was renamed, and no check shows what it tested.',
+      open: [`${ROOT}/tests.bak`],
+    });
+    expect(
+      told(['src/pay.ts'], 'mv tests /tmp/tests-bak', 'mv /tmp/tests-bak tests', TESTS).open,
+    ).toEqual([]);
+    expect(told(['src/pay.ts'], 'mv tests tests.bak', 'mv tests.bak tests', TESTS).open).toEqual(
+      [],
+    );
+    expect(
+      told(['src/pay.ts'], 'mv tests /tmp/tests-bak && mv /tmp/tests-bak tests', TESTS).open,
+    ).toEqual([]);
+    expect(told(['src/pay.ts'], 'mv tests spec', TESTS).open).toEqual([]);
+    // Second shell command touching an inferred moved/renamed/edited test file (read-said #2).
+    expect(
+      told(
+        ['src/pay.ts'],
+        'mv src/pay.test.ts src/pay.test.ts.off',
+        'rm src/pay.test.ts.off',
+        TESTS,
+      ).open,
+    ).toEqual([`${ROOT}/src/pay.test.ts.off`]);
+    expect(
+      told(
+        ['src/pay.ts'],
+        'mv src/pay.test.ts src/pay.test.ts.off',
+        'mv src/pay.test.ts.off src/pay.test.ts.bak',
+        TESTS,
+      ).open,
+    ).toEqual([`${ROOT}/src/pay.test.ts.bak`]);
+    expect(
+      told(
+        ['src/pay.ts'],
+        'mv src/pay.test.ts src/pay.test.ts.off',
+        'echo //old >> src/pay.test.ts.off',
+        TESTS,
+      ).open,
+    ).toEqual([`${ROOT}/src/pay.test.ts.off`]);
+    expect(
+      told(['src/pay.ts'], 'sed -i s/a/b/ src/pay.test.ts', 'rm src/pay.test.ts', TESTS).open,
+    ).toEqual([`${ROOT}/src/pay.test.ts`]);
+    // Moving a test file to a document extension keeps it judged instead of document (read-said #9 #20).
+    expect(told(['src/pay.ts'], 'mv src/pay.test.ts src/pay.test.ts.md', TESTS).open).toEqual([
+      `${ROOT}/src/pay.test.ts.md`,
+    ]);
+    // Moving away and back inside the same command leaves no testLost (read-said #9 #23).
+    {
+      const state = createInitialState({
+        sessionId: 'claude-code:ret',
+        provider: 'claude-code',
+        providerSessionId: 'ret',
+        cwd: ROOT,
+      });
+      const b = new EventBuilder('claude-code:ret');
+      for (const event of [
+        b.turnStarted('Clean up'),
+        ...b.edit('e0', `${ROOT}/src/pay.ts`, 1, 1),
+        ...b.command('c0', 'mv src/pay.test.ts /tmp/x.ts && mv /tmp/x.ts src/pay.test.ts', '', {
+          exitCode: 0,
+        }),
+        ...b.command('c1', TESTS, PASS, { exitCode: 0 }),
+        b.turnEnded('Done.'),
+      ])
+        applyEvent(state, event);
+      expect(state.files[`${ROOT}/src/pay.test.ts`]?.testLost).toBeUndefined();
+      expect(
+        projectSession(state, Date.parse('2026-08-16T12:00:00.000Z')).verified.unverifiedFiles,
+      ).toEqual([]);
+    }
+    // Moving a newly added (made) test file to .off or /tmp leaves nothing (read-said #9 #21, #24).
+    for (const cmd of ['mv src/try.test.ts src/try.test.ts.off', 'mv src/try.test.ts /tmp/x.ts']) {
+      const state = createInitialState({
+        sessionId: 'claude-code:made',
+        provider: 'claude-code',
+        providerSessionId: 'made',
+        cwd: ROOT,
+      });
+      const b = new EventBuilder('claude-code:made');
+      const turnStart = b.turnStarted('Add');
+      const e0 = b.edit('e0', `${ROOT}/src/pay.ts`, 1, 1);
+      const [started, done] = b.edit('e1', `${ROOT}/src/try.test.ts`, 3, 0);
+      if (!started || !done || done.kind !== 'tool.completed' || done.result.kind !== 'fileChanges')
+        throw new Error('expected edit');
+      const [first] = done.result.changes;
+      if (first) done.result.changes = [{ ...first, change: 'add' }];
+      for (const event of [
+        turnStart,
+        ...e0,
+        started,
+        done,
+        ...b.command('c0', cmd, '', { exitCode: 0 }),
+        ...b.command('c1', TESTS, PASS, { exitCode: 0 }),
+        b.turnEnded('Done.'),
+      ])
+        applyEvent(state, event);
+      expect(
+        projectSession(state, Date.parse('2026-08-16T12:00:00.000Z')).verified.unverifiedFiles,
+        cmd,
+      ).toEqual([]);
+    }
+  });
+
+  it('clears moved or renamed testLost when the test file is recreated by an edit tool', () => {
+    for (const [edits, cmd, recreate, check, output] of [
+      [['src/pay.ts'], 'mv src/pay.test.ts /tmp/x.ts', 'src/pay.test.ts', TESTS, PASS],
+      [['src/pay.ts'], 'mv src/pay.test.ts src/pay.test.ts.off', 'src/pay.test.ts', TESTS, PASS],
+      [
+        ['src/pay.ts', 'src/pay.test.ts'],
+        'mv src/pay.test.ts src/pay.test.ts.off',
+        'src/pay.test.ts',
+        TESTS,
+        PASS,
+      ],
+      [
+        ['src/pay.ts'],
+        'mv tests/test_pay.py /tmp/x.py',
+        'tests/test_pay.py',
+        'pytest',
+        '1 passed in 0.1s\n',
+      ],
+      [
+        ['pay.go'],
+        'mv pay_test.go /tmp/x.go',
+        'pay_test.go',
+        'go test ./...',
+        'ok  \tshop\t0.1s\n',
+      ],
+    ] as const) {
+      const state = createInitialState({
+        sessionId: 'claude-code:rec',
+        provider: 'claude-code',
+        providerSessionId: 'rec',
+        cwd: ROOT,
+      });
+      const b = new EventBuilder('claude-code:rec');
+      for (const event of [
+        b.turnStarted('Recreate'),
+        ...edits.flatMap((path, i) => b.edit(`e${i}`, `${ROOT}/${path}`, 1, 1)),
+        ...b.command('c0', cmd, '', { exitCode: 0 }),
+        ...b.edit('er', `${ROOT}/${recreate}`, 5, 0, ['+it("pays", () => {})']),
+        ...b.command('c1', check, output, { exitCode: 0 }),
+        b.turnEnded('Done.'),
+      ])
+        applyEvent(state, event);
+      expect(
+        projectSession(state, Date.parse('2026-08-16T12:00:00.000Z')).verified.unverifiedFiles,
+        `${cmd} -> ${recreate}`,
+      ).toEqual([]);
+    }
+  });
 });

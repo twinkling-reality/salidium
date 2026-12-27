@@ -354,7 +354,8 @@ export function judgeSession(state: RunState): SessionJudgment {
     now.set(file.path, entry);
     if (scratch.has(file.path)) continue;
     // A test that stood there before the session may be the one that failed, so it is told when it went.
-    const isOldTest = isLost && file.changeCount === 1;
+    const isOldTest =
+      isLost && (file.testLost !== undefined || file.wasThere === true || file.changeCount === 1);
     if (recorded && file.inferred && !isOldTest) aside.add(file.path);
     const { run } = entry;
     const isCovered = run !== undefined && !entry.refuted && !entry.doubted;

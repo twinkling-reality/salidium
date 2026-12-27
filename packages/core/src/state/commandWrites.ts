@@ -36,9 +36,11 @@ import {
   noteFate,
   noteLeft,
   noteMovedTest,
+  noteTestLost,
   renameFile,
+  restoreMovedTest,
 } from './fileChanges.ts';
-import { isTestInside } from './fileGroups.ts';
+import { isTestDir, isTestInside, isWithinTestDir } from './fileGroups.ts';
 import {
   AGAIN,
   comeBackFrom,
@@ -391,13 +393,19 @@ export function applyCommandWrites(
       return;
     }
     if (existing && !existing.inferred) {
-      if (
+      if (moved && from && from !== path) {
+        const before = existing.testLost;
+        noteMovedTest(state, existing, from, path, wasMade);
+        if (existing.testLost !== before) outdateRuns(state, existing);
+      } else if (
         moved &&
         write.outOf &&
-        isTestInside(state.cwd, path) &&
-        existing.testLost?.kind === 'moved'
-      )
-        delete existing.testLost;
+        existing.testLost &&
+        existing.testLost.kind !== 'skipped' &&
+        (existing.testLost.folder ? isTestDir(state.cwd, path) : isTestInside(state.cwd, path))
+      ) {
+        restoreMovedTest(existing, path);
+      }
       // Words may be wrong: a branch not taken, a pattern that matched nothing. The record stands.
       maybe.push({ what: 'a command', path, place: write.place });
       if (!mayBeLost && (existing.gone || isDoubted(existing))) comesBack(existing, write);
@@ -425,6 +433,12 @@ export function applyCommandWrites(
       inferred: true,
     };
     if (!existing) {
+      if (
+        write.edits &&
+        (state.cwd === '' ||
+          isWithinFolder(state.cwd, resolveFolder(state.cwd || undefined, path) ?? path))
+      )
+        file.wasThere = true;
       setEntry(state.files, path, file);
       state.counters.filesChanged += 1;
     }
@@ -450,10 +464,11 @@ export function applyCommandWrites(
     else if (
       moved &&
       write.outOf &&
-      isTestInside(state.cwd, path) &&
-      file.testLost?.kind === 'moved'
+      file.testLost &&
+      file.testLost.kind !== 'skipped' &&
+      (file.testLost.folder ? isTestDir(state.cwd, path) : isTestInside(state.cwd, path))
     )
-      delete file.testLost;
+      restoreMovedTest(file, path);
     noteLeft(state, file);
     noteEdit(state, file);
     // Beside a recorded file, what only words name takes nothing away.
@@ -469,8 +484,8 @@ export function applyCommandWrites(
           write.aside &&
           write.into !== undefined &&
           write.change === 'delete' &&
-          isTestInside(state.cwd, write.path) &&
-          !isTestInside(state.cwd, write.into),
+          ((isTestInside(state.cwd, write.path) && !isTestInside(state.cwd, write.into)) ||
+            (isTestDir(state.cwd, write.path) && !isWithinTestDir(state.cwd, write.into))),
       );
   if (asideTests.length > 0) {
     const places = new Set(asideTests.map((write) => write.place));
@@ -480,7 +495,11 @@ export function applyCommandWrites(
             step.maybe &&
             places.has(step.place) &&
             /^(?:mv|git mv)$/.test(step.program) &&
-            !step.words.some((word) => /[*?[\]]/.test(word))
+            !step.words.some(
+              (word) =>
+                /[*?[\]]/.test(word) ||
+                /^-[a-zA-Z]*[niI]|^--(?:no-clobber|interactive)$/.test(word),
+            )
               ? { ...step, maybe: undefined }
               : step,
           ),
@@ -503,7 +522,9 @@ export function applyCommandWrites(
       if (returned) continue;
       const path = knownName(state, write.path);
       const existing = ownEntry(state.files, path);
-      if (existing?.made) continue;
+      if (existing?.made || (existing?.inferred && !existing.wasThere && !existing.testLost))
+        continue;
+      const isFolder = isTestDir(state.cwd, write.path) && !isTestInside(state.cwd, write.path);
       movedTests.add(path);
       const file: FileState = existing ?? {
         path,
@@ -536,7 +557,13 @@ export function applyCommandWrites(
         file.lastHunks = undefined;
         delete file.linesOf;
       }
-      file.testLost = { kind: 'moved', name: basename(path) };
+      file.testLost = {
+        kind: 'moved',
+        name: basename(path),
+        from: path,
+        ...(isFolder ? { folder: true } : {}),
+      };
+      noteTestLost(state, file);
       if (turn && !file.turnIds.includes(turn.id)) file.turnIds.push(turn.id);
       if (turn && !turn.filesTouched.includes(path)) turn.filesTouched.push(path);
       noteLeft(state, file);

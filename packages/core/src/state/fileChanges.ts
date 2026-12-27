@@ -1,9 +1,9 @@
 import type { FileChange, FileChangeKind, StoredEvent, StoredEventOf } from '@salidium/protocol';
-import { isWithinFolder, pathBelow } from '../verification/folders.ts';
+import { isWithinFolder, pathBelow, resolveFolder } from '../verification/folders.ts';
 import { recheckOtherSpans } from './aside.ts';
 import { basename, type ChangeLog, clip } from './changeLog.ts';
 import { forgetEdits, judgeRunsAgain, noteEdit, outdateRuns } from './editOrder.ts';
-import { groupOf, isTestInside } from './fileGroups.ts';
+import { groupOf, isTestDir, isTestInside, isWithinTestDir } from './fileGroups.ts';
 import { ownEntry, setEntry } from './keyedRecord.ts';
 import type { Activity, FileState, RunState, Turn } from './runState.ts';
 import { judgeTurnsAgain } from './settledTurns.ts';
@@ -239,7 +239,36 @@ function skippedDelta(path: string, hunks: FileChange['hunks']): number {
   return delta;
 }
 
-/** Updates `file.testLost` when a move takes a test file out of the tests, or brings it back. */
+const lost = new WeakMap<RunState, FileState[]>();
+
+/** Tracks entries with `testLost` so recreating a renamed/moved test can clear it without scanning all files. */
+export function noteTestLost(state: RunState, file: FileState): void {
+  if (file.testLost) lost.get(state)?.push(file);
+}
+
+function testFilesLost(state: RunState): readonly FileState[] {
+  const files =
+    lost.get(state) ?? Object.values(state.files).filter((one) => one.testLost !== undefined);
+  lost.set(state, files);
+  return files;
+}
+
+const samePath = (cwd: string, a: string, b: string) =>
+  (resolveFolder(cwd || undefined, a) ?? a) === (resolveFolder(cwd || undefined, b) ?? b);
+
+/** Restores `testLost` to skipped if edits happened while moved off, or clears it otherwise. */
+export function restoreMovedTest(file: FileState, to: string): void {
+  if (!file.testLost) return;
+  if (file.testLost.kind === 'skipped') {
+    file.testLost = { ...file.testLost, name: basename(to) };
+  } else if (file.testLost.count && file.testLost.count > 0) {
+    file.testLost = { kind: 'skipped', name: basename(to), count: file.testLost.count };
+  } else {
+    delete file.testLost;
+  }
+}
+
+/** Updates `file.testLost` when a move takes a test file or folder out of the tests, or brings it back. */
 export function noteMovedTest(
   state: RunState,
   file: FileState,
@@ -247,18 +276,26 @@ export function noteMovedTest(
   to: string,
   wasMade: boolean,
 ): void {
-  if (isTestInside(state.cwd, from) && !isTestInside(state.cwd, to) && !wasMade) {
+  const fileOut = isTestInside(state.cwd, from) && !isTestInside(state.cwd, to);
+  const dirOut = isTestDir(state.cwd, from) && !isWithinTestDir(state.cwd, to);
+  if ((fileOut || dirOut) && !wasMade) {
     const kind = dirnameOf(from) === dirnameOf(to) ? 'renamed' : 'moved';
     const count = file.testLost?.count;
-    file.testLost = { kind, name: basename(from), ...(count ? { count } : {}) };
-  } else if (isTestInside(state.cwd, to) && file.testLost) {
-    if (file.testLost.kind === 'skipped') {
-      file.testLost = { ...file.testLost, name: basename(to) };
-    } else if (file.testLost.count && file.testLost.count > 0) {
-      file.testLost = { kind: 'skipped', name: basename(to), count: file.testLost.count };
-    } else {
-      delete file.testLost;
-    }
+    file.testLost = {
+      kind,
+      name: basename(from),
+      from,
+      ...(dirOut && !fileOut ? { folder: true } : {}),
+      ...(count ? { count } : {}),
+    };
+    noteTestLost(state, file);
+  } else if (
+    file.testLost &&
+    ((!file.testLost.folder && isTestInside(state.cwd, to)) ||
+      (file.testLost.folder && isTestDir(state.cwd, to)))
+  ) {
+    restoreMovedTest(file, to);
+    noteTestLost(state, file);
   }
 }
 
@@ -275,6 +312,7 @@ export function noteSkippedTests(
     !isTest &&
     file.testLost !== undefined &&
     file.testLost.kind !== 'skipped' &&
+    !file.testLost.folder &&
     file.path.includes(file.testLost.name);
   if (!isTest && !movedOff) return;
   const targetName = movedOff && file.testLost ? file.testLost.name : file.path;
@@ -287,12 +325,14 @@ export function noteSkippedTests(
       const { count: _, ...rest } = file.testLost;
       file.testLost = rest;
     }
+    noteTestLost(state, file);
     return;
   }
   const current = file.testLost?.kind === 'skipped' ? (file.testLost.count ?? 1) : 0;
   const next = current + delta;
   if (next > 0) {
     file.testLost = { kind: 'skipped', name: basename(file.path), count: next };
+    noteTestLost(state, file);
   } else if (file.testLost?.kind === 'skipped') {
     delete file.testLost;
   }
@@ -508,6 +548,21 @@ export function applyFileChange(
   }
   if (change.movedFrom && change.movedFrom !== change.path)
     noteMovedTest(state, file, change.movedFrom, change.path, wasMade);
+  else if (change.change !== 'delete' && isTestInside(state.cwd, change.path)) {
+    if (file.testLost && file.testLost.kind !== 'skipped' && !file.testLost.folder)
+      delete file.testLost;
+    for (const other of testFilesLost(state)) {
+      if (
+        other !== file &&
+        other.testLost &&
+        other.testLost.kind !== 'skipped' &&
+        !other.testLost.folder &&
+        other.testLost.from !== undefined &&
+        samePath(state.cwd, other.testLost.from, change.path)
+      )
+        delete other.testLost;
+    }
+  }
   noteSkippedTests(state, file, change);
   delete file.inferred;
   if (byTool) file.meant = true;

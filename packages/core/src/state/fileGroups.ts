@@ -35,11 +35,31 @@ const PY_TEST = /(?:^|\/)(?:test_[^/]*|[^/]*_test)\.py$/i;
 export const isTestFile = (path: string) =>
   SOURCE.test(path) && (/\.py$/i.test(path) ? PY_TEST.test(path) : OF_TESTS.test(path));
 
+const TEST_DIR = /(?:^|\/)(?:tests?|specs?|__tests__)$/i;
+const WITHIN_TEST_DIR = /(?:^|\/)(?:tests?|specs?|__tests__)(?:\/|$)/i;
+
+function relInside(cwd: string, path: string): string | undefined {
+  const whole = resolveFolder(cwd || undefined, path) ?? path;
+  if (cwd !== '' && !isWithinFolder(cwd, whole)) return undefined;
+  return (cwd !== '' ? pathBelow(cwd, whole) : whole).replace(/\/+$/, '');
+}
+
 /** Whether `path` is a test file inside the project folder `cwd`. */
 export function isTestInside(cwd: string, path: string): boolean {
-  const whole = resolveFolder(cwd || undefined, path) ?? path;
-  const inside = cwd === '' || isWithinFolder(cwd, whole);
-  return inside && isTestFile(cwd !== '' && inside ? pathBelow(cwd, whole) : whole);
+  const rel = relInside(cwd, path);
+  return rel !== undefined && isTestFile(rel);
+}
+
+/** Whether `path` is a test folder inside the project folder `cwd`. */
+export function isTestDir(cwd: string, path: string): boolean {
+  const rel = relInside(cwd, path);
+  return rel !== undefined && TEST_DIR.test(rel);
+}
+
+/** Whether `path` is a test folder or subfolder inside one in `cwd`. */
+export function isWithinTestDir(cwd: string, path: string): boolean {
+  const rel = relInside(cwd, path);
+  return rel !== undefined && WITHIN_TEST_DIR.test(rel);
 }
 
 const known = new WeakMap<RunState, { cwd: string; groups: Map<string, FileGroup> }>();

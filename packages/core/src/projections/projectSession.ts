@@ -747,10 +747,12 @@ function lostTestsSentence(lostTests: readonly FileState[]): string {
           : `Tests in ${group.length} test files were skipped, and no check shows what they tested.`,
       );
     } else {
+      const noun = one?.testLost?.folder ? 'folder' : 'file';
+      const plural = group.every((file) => file.testLost?.folder) ? 'folders' : 'files';
       parts.push(
         group.length === 1
-          ? `The test file ${name} was ${kind}, and no check shows what it tested.`
-          : `${group.length} test files were ${kind}, and no check shows what they tested.`,
+          ? `The test ${noun} ${name} was ${kind}, and no check shows what it tested.`
+          : `${group.length} test ${plural} were ${kind}, and no check shows what they tested.`,
       );
     }
   }
