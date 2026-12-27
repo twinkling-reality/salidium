@@ -4422,6 +4422,11 @@ describe('a loop over names of scripts', () => {
     ],
     ['for c in tsc eslint; do npx $c; done', 'npx tsc; npx eslint'],
     ['for t in lint test; do make $t; done', 'make lint; make test'],
+    ['for s in lint test; do pnpm "$s"; done', 'pnpm lint; pnpm test'],
+    [
+      'for s in lint test; do echo "s=1"; npm run $s; done',
+      'echo "s=1"; npm run lint; echo "s=1"; npm run test',
+    ],
   ])('is judged as if each round were written out: %s', (loop, written) => {
     expect(mayCheck(loop)).toBe(true);
     for (const [end, record] of ends) {
@@ -4434,12 +4439,28 @@ describe('a loop over names of scripts', () => {
     expect(saysOf(loop, 0, { output: vitest(12) })).not.toEqual([]);
   });
 
+  it('recognizes quoted package script names and npm error code failures in loops', () => {
+    expect(saysOf('pnpm "lint"', 0, { output: '' })).toEqual(['pnpm lint: pass']);
+    for (const line of ['npm ERR! code 1', 'npm error code 1', 'npm ERR! code 2']) {
+      const out = lines('> app@1.0.0 lint', '> eslint .', line, 'npm ERR! path /repo', vitest(28));
+      expect(
+        saysOf('for s in lint test; do npm run $s; done', 0, { output: out }),
+        line,
+      ).not.toContain('npm run lint: pass');
+      expect(
+        saysOf('for s in lint test; do npm run $s; done', 0, { output: `${line}\n` }),
+        line,
+      ).toEqual(['npm run lint: fail (failure-printed)', 'npm run test: pass']);
+    }
+  });
+
   it.each([
     // The words do not tell the names, or there are too many of them.
     'for s in $SCRIPTS; do npm run $s; done',
     'for s in test:*; do npm run $s; done',
     `for s in ${Array.from({ length: 13 }, (_, n) => `test:${n}`).join(' ')}; do npm run $s; done`,
     'for s in lint test; do s=$(next $s); npm run $s; done',
+    'for s in lint test; do unset s; npm run $s; done',
     'for s in lint test; do npm run $s || continue; echo $s; done',
   ])('is not read where the words do not tell what ran: %s', (loop) => {
     expect(saysOf(loop, 0, { output: vitest(12) })).toEqual([]);

@@ -27,11 +27,19 @@ const MAX_WRITTEN = 1000;
 /** A text of so many letters counts as one step more. */
 const LONG_TEXT = 200;
 
-/** `s=…`, `read s` or a loop of its own give the name another value in the middle of a round. */
-const setsAnew = ({ kind, words }: Node, name: string): boolean =>
-  (kind === 'for' && words[0]?.text === name) ||
-  words.some(({ text }) => text.startsWith(`${name}=`) || text.startsWith(`${name}+=`)) ||
-  (words[0]?.text === 'read' && words.some(({ text }) => text === name));
+const ASSIGNMENT = /^[A-Za-z_]\w*\+?=/;
+
+/** `s=…`, `read s`, `unset s` or a loop of its own give the name another value in the middle of a round. */
+function setsAnew({ kind, words }: Node, name: string): boolean {
+  if (kind === 'for' && words[0]?.text === name) return true;
+  // Assignments only apply in command-prefix position (before the command word).
+  for (const { text } of words) {
+    if (text.startsWith(`${name}=`) || text.startsWith(`${name}+=`)) return true;
+    if (!ASSIGNMENT.test(text)) break;
+  }
+  const cmd = words[0]?.text;
+  return (cmd === 'read' || cmd === 'unset') && words.slice(1).some(({ text }) => text === name);
+}
 
 /** The steps as somebody would have typed them with this word in the place of the variable. */
 class Round {

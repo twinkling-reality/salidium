@@ -285,7 +285,7 @@ function readStart(words: readonly Word[]): Started | undefined {
     }
     const program = at(0);
     if (/^(?:npm|pnpm|yarn|bun)$/.test(program)) left = withoutPlaces(left, folders, packages);
-    const word = at(1);
+    const word = withoutQuotes(at(1));
     const isOwnWord = word === '' || word.includes(':') || OF_THE_MANAGER.has(word);
     if (/^(?:npx|bunx)$/.test(program) || (program === 'yarn' && !isOwnWord)) {
       take();

@@ -991,7 +991,7 @@ export function addSummaries(summaries: readonly RunnerSummary[]): RunnerSummary
 
 /** What package managers print under a script that failed. */
 const SCRIPT_FAILED =
-  /^\s*(?:\[?ELIFECYCLE\]?\s|ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL|npm (?:ERR!|error) (?:Lifecycle script|Test failed|code ELIFECYCLE)|error Command failed with exit code|error: (?:test|\d+ targets?) failed\b|error: script ".*" exited with code)/m;
+  /^\s*(?:\[?ELIFECYCLE\]?\s|ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL|npm (?:ERR!|error) (?:Lifecycle script|Test failed|code (?:ELIFECYCLE|[1-9]\d*\b))|error Command failed with exit code|error: (?:test|\d+ targets?) failed\b|error: script ".*" exited with code)/m;
 
 const either = (...forms: RegExp[]) =>
   new RegExp(forms.map(({ source }) => source).join('|'), 'im');

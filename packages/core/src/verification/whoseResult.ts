@@ -579,7 +579,7 @@ function sayByManager(
 }
 
 /** It stands below the name of the script, which a `tail` takes away. */
-const COMMAND_FAILED = /^npm (?:ERR!|error) command failed$/;
+const COMMAND_FAILED = /^npm (?:ERR!|error) (?:command failed|code [1-9]\d*)$/;
 
 const sayBad = (out: Printed, index: number) =>
   out.said.set(index, { ...out.said.get(index), end: 'bad' });
