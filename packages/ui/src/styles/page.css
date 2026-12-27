@@ -388,10 +388,14 @@
   position: fixed;
   bottom: calc(24px + env(safe-area-inset-bottom, 0px));
   left: 50%;
-  z-index: calc(var(--z-drawer) + 1);
+  z-index: calc(var(--z-drawer) - 1);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
   width: max-content;
   max-width: min(560px, 100vw - 32px);
-  padding: 10px 16px;
+  padding: 8px 14px;
   border-radius: 8px;
   background: var(--sp-text);
   color: var(--sp-page);
@@ -405,6 +409,18 @@
   font-weight: 500;
   text-decoration: underline 1px;
   text-underline-offset: 3px;
+}
+
+.sp-notice .sp-notice-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  margin-left: -6px;
+  font-size: 18px;
+  line-height: 1;
+  text-decoration: none;
 }
 
 /* Its ground is the text colour of the page, on which the colour of the frame would not show. */
@@ -1320,6 +1336,11 @@
 
   .sp-btn {
     height: 40px;
+  }
+
+  .sp-notice .sp-notice-close {
+    min-width: 36px;
+    min-height: 36px;
   }
 
   .sp-point,

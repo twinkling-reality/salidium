@@ -117,6 +117,15 @@ class MiniDomNode {
     return this.attributes.has(key);
   }
 
+  contains(target: MiniDomNode | null): boolean {
+    let at: MiniDomNode | null = target;
+    while (at) {
+      if (at === this) return true;
+      at = at.parentNode;
+    }
+    return false;
+  }
+
   /** React sets the chosen one of a select by these. */
   get options(): MiniDomNode[] {
     return this.findAll((one) => one.tagName === 'OPTION');

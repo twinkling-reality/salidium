@@ -11,10 +11,10 @@ export const Noticed = NoticeContext.Provider;
  */
 export function NoticeLine() {
   const { notice, close } = useContext(NoticeContext);
-  const press = useRef<HTMLButtonElement>(null);
+  const box = useRef<HTMLDivElement>(null);
   const end = () => {
     // The press goes with the line, and the keyboard goes on at the page.
-    if (press.current && document.activeElement === press.current)
+    if (box.current?.contains(document.activeElement))
       document.querySelector<HTMLElement>('.sp-main')?.focus({ preventScroll: true });
     close();
   };
@@ -22,11 +22,13 @@ export function NoticeLine() {
   if (!notice) return null;
   const { text, act } = notice;
   return (
-    <div className="sp-notice">
-      <span id={placeOf.notice}>{text}</span>{' '}
+    <div className="sp-notice" ref={box}>
+      <button type="button" className="sp-notice-close" aria-label="Close" onClick={end}>
+        <span aria-hidden="true">&times;</span>
+      </button>
+      <span id={placeOf.notice}>{text}</span>
       {act && (
         <button
-          ref={press}
           type="button"
           aria-describedby={placeOf.notice}
           onClick={() => {

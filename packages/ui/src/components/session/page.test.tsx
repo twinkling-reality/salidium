@@ -22,6 +22,7 @@ import { closePages, openPages } from '../../testing/openPages.tsx';
 import { Aloud, eventBetween } from './Aloud.tsx';
 import { Parts, read, startOf } from './Answer.tsx';
 import { FileLines } from './FileLines.tsx';
+import { Noticed, NoticeLine } from './NoticeLine.tsx';
 import { AroundPages, placeOf, Soft, say, useSought } from './parts.tsx';
 import { Quoting, quotesOf } from './Quoted.tsx';
 import { atNow, pace, useSessionPage } from './useSessionPage.ts';
@@ -1589,5 +1590,31 @@ describe('copy by hand fallback in More', () => {
       restore();
       await shown.unmount();
     }
+  });
+});
+
+describe('the notice toast', () => {
+  it('offers a Close button before the action button so Shift+Tab still hits the action', async () => {
+    const close = vi.fn();
+    const run = vi.fn();
+    const shown = await mountWithMiniDom(
+      <Noticed
+        value={{
+          notice: { text: 'Archived.', act: { label: LABELS.takeBack, run } },
+          close,
+        }}
+      >
+        <NoticeLine />
+      </Noticed>,
+    );
+    const buttons =
+      shown.findByAttr('class', 'sp-notice')?.findAll((n) => n.tagName === 'BUTTON') ?? [];
+    expect(buttons.length).toBe(2);
+    expect(buttons[0]?.getAttribute('aria-label')).toBe('Close');
+    expect(buttons[1]?.textContent).toBe(LABELS.takeBack);
+    await act(async () => buttons[0]?.dispatchClick());
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(run).not.toHaveBeenCalled();
+    await shown.unmount();
   });
 });
