@@ -968,7 +968,7 @@ describe('cleaning stored history with the current redaction rules', () => {
     },
   );
 
-  it('changes no file or check of a session and turns no result round, whatever it takes out of its commands', async () => {
+  it('keeps the files and the checks of a session, and makes no pass a failure or a failure a pass, whatever it takes out of its commands', async () => {
     const store = new SqliteStore(oldStore(newHome(), []));
     const secrets = new Map<string, string[]>();
     for (let n = 0; n < 60; n++) {
@@ -1030,7 +1030,7 @@ describe('cleaning stored history with the current redaction rules', () => {
       });
       for (const event of store.eventsAfter(id, -1)) applyEvent(state, event);
       return {
-        files: Object.keys(state.files),
+        files: Object.values(state.files).map((file) => [file.path, file.changeCount]),
         checks: state.verifications.map(({ check, seq, outcome }) => ({ check, seq, outcome })),
       };
     };
@@ -1041,15 +1041,16 @@ describe('cleaning stored history with the current redaction rules', () => {
     await cleaning.settled();
     const after = ids.map(told);
     expect(after.map(({ files }) => files)).toEqual(before.map(({ files }) => files));
-    const known = new Set(['pass', 'fail']);
-    for (const [index, { checks }] of before.entries())
-      for (const one of checks) {
-        const now = after[index]?.checks.find(
-          ({ check, seq }) => check === one.check && seq === one.seq,
-        );
-        // What was taken out may have been all that told of its end, or of a step before it.
-        if (now && known.has(now.outcome) && known.has(one.outcome)) expect(now).toEqual(one);
-      }
+    // What was taken out may have been all that told of its end, or all that put its end in doubt.
+    // Then its result is lost or found.
+    const turned = (its: typeof before, others: typeof before) =>
+      its.map(({ checks }, index) =>
+        checks.map((one, at) => {
+          const isKnown = others[index]?.checks[at]?.outcome !== 'unknown';
+          return { ...one, outcome: isKnown ? one.outcome : 'unknown' };
+        }),
+      );
+    expect(turned(after, before)).toEqual(turned(before, after));
     expect(before.flatMap(({ files }) => files).length).toBeGreaterThan(100);
     expect(before.flatMap(({ checks }) => checks).length).toBeGreaterThan(100);
     for (const [id, hidden] of secrets) {
