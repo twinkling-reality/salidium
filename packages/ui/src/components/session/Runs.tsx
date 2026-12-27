@@ -86,7 +86,7 @@ function RunFacts({ page, run, quiet }: { page: SessionPage; run: Run; quiet: bo
             <Soft text={cut(near(run.command, page), 120)} />
           </code>
         </Step>
-        {!run.among && (!large || run.end === 'unknown') && (
+        {!run.among && (!large || (run.end === 'unknown' && run.why !== 'tests-only')) && (
           <span>{say.result({ ...run, counts: undefined })}</span>
         )}
         <Time at={run.at}>{say.moment(run.at, shown)}</Time>

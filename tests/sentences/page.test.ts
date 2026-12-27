@@ -335,6 +335,20 @@ const EXAMPLES: ReadonlyArray<
   [
     session(run('test')),
     'notes',
+    'The recorded output would not show an error outside these tests, such as a failed hook or a missed coverage limit.',
+    itsNotes,
+    'no check here stands before a filter',
+  ],
+  [
+    session(run('test')),
+    'notes',
+    'An earlier run had 9 passed, 1 failed. It ran more tests than this one, so a failed test may be missing here.',
+    itsNotes,
+    'every run of a check here runs all of its tests',
+  ],
+  [
+    session(run('test')),
+    'notes',
     'The folder in which it ran is not recorded.',
     itsNotes,
     'says that no folder is recorded, and the command names it',

@@ -120,7 +120,8 @@ function without(after: After, all: After): After {
 function sinceOf(say: Say, page: SessionPage, runs: Run[]): Pick<RunGroup, 'since'> {
   const shown = say.shown(page);
   const [first] = runs;
-  const isNewer = ({ at, end }: Run) => first && at > first.at && end !== 'unknown';
+  const isNewer = ({ at, end, why }: Run) =>
+    first && at > first.at && (end !== 'unknown' || why === 'tests-only');
   const times = page.facts.runs.filter(isNewer).map(({ at }) => say.moment(at, shown));
   const isOld = times.length > 0 && !times.includes(say.moment(first?.at ?? '', shown));
   const since = say.since(runs, isOld, shown);

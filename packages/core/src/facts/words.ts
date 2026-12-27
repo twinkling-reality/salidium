@@ -449,6 +449,8 @@ const ofNumbers = (why: Why | undefined): string => {
       return 'No end of this command is recorded, so these numbers may not be the final result.';
     case 'exit-hidden':
       return 'The exit code of this check is not recorded, so these numbers may not be the final result.';
+    case 'tests-only':
+      return 'The recorded output would not show an error outside these tests, such as a failed hook or a missed coverage limit.';
     default:
       return 'The recorded output is incomplete, so these numbers may not be the final result.';
   }
@@ -464,11 +466,14 @@ const laterRun = ({ again, later }: ShortRun): string | undefined => {
 
 /** What limits a result, in the order in which it is read. */
 const limitsOf = (run: ShortRun): Limits => {
-  const { broke, part, conflict, sum, where, end, counts, why, byPerson } = run;
+  const { broke, part, conflict, sum, where, end, counts, why, byPerson, before } = run;
   const summed = `${sum && sum > 1 ? sum : 'several'} runs`;
   const partly = ofNumbers(why);
   const contrary = 'The records of this run contradict each other.';
   const after = laterRun(run);
+  const more = `An earlier run had ${numbers({ counts: before })
+    .map(({ text }) => text)
+    .join(', ')}. It ran more tests than this one, so a failed test may be missing here.`;
   return {
     // Which tests there are is not recorded: a pattern or a script may well take all of them.
     part: part && {
@@ -515,6 +520,7 @@ const limitsOf = (run: ShortRun): Limits => {
       end === 'unknown' && counts && !conflict && why !== 'empty'
         ? { page: partly, line: partly, as: 'after' }
         : undefined,
+    before: before && { page: more, line: more, as: 'after' },
     conflict: conflict && { page: contrary, line: contrary, as: 'after' },
     // The page says when, and why that run has none.
     again: after ? { line: after, as: 'after' } : undefined,
@@ -725,9 +731,10 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     );
   };
   const noted = (name: keyof Limits) => (run: ShortRun) => maybe(limitsOf(run)[name]?.page);
-  const [byPerson, partly, sum, joined, part, broke, conflict, place] = [
+  const [byPerson, partly, before, sum, joined, part, broke, conflict, place] = [
     noted('byPerson'),
     noted('partly'),
+    noted('before'),
     noted('sum'),
     noted('runs'),
     noted('part'),
@@ -924,7 +931,8 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       const isLast = !runs.some((run) => run.again || run.later);
       if (n === 1) {
         if (isLast) return s('Last run');
-        return s(runs[0]?.why ? 'Earlier run' : 'Last run with a result');
+        const isKnown = !runs[0]?.why || runs[0].why === 'tests-only';
+        return s(isKnown ? 'Last run with a result' : 'Earlier run');
       }
       return s(`Last ${isLast ? 'run' : 'result'} of each of these ${num(n)} commands`);
     },
@@ -941,7 +949,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     why: whyHere,
     /** All that a run needs beside its numbers, in this order. */
     notes: (page: SessionPage, run: Run): Sentence[] =>
-      [byPerson, among, sum, joined, partly, part, broke, conflict, place]
+      [byPerson, among, sum, joined, partly, before, part, broke, conflict, place]
         .map((note) => note(run))
         .concat(whyHere(page, run))
         .filter((one) => one !== undefined),

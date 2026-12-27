@@ -157,6 +157,7 @@ const WHY: ReadonlyArray<[caveat: string, why: Why]> = [
   ['withheld', 'withheld'],
   ['exit-hidden', 'exit-hidden'],
   ['part-hidden', 'part-hidden'],
+  ['tests-only', 'tests-only'],
   ['result-shared', 'result-shared'],
   ['failure-shared', 'failure-shared'],
   ['script-goes-on', 'script-goes-on'],
@@ -402,12 +403,12 @@ const mayNotHaveBegun = (state: RunState, { is, behind }: Checked, told: Told): 
   return behind === true || (call !== undefined && onlyCalled(call, told).called === true);
 };
 
-/** `tries`, `open`: as in `LastRun`. */
+/** `tries`, `open`, `before`: as in `LastRun`. */
 export function shortRun(
   state: RunState,
   one: Checked,
   told: Told & Paused,
-  { tries = [], open, longest = SHORT }: Partial<LastRun> & { longest?: number } = {},
+  { tries = [], open, before, longest = SHORT }: Partial<LastRun> & { longest?: number } = {},
 ): ShortRun {
   const { is, end, counts, why, among, broke } = one;
   const call = state.activities[is.callId];
@@ -432,6 +433,7 @@ export function shortRun(
     ...(isApart ? {} : whereOf(state, is)),
     ...(again?.why ? { again: laterTry(again, again.why, tries.length) } : {}),
     ...(open ? { later: mayNotHaveBegun(state, open, told) ? 'call' : 'run' } : {}),
+    ...(before?.counts ? { before: before.counts } : {}),
     ...(why ? { why } : {}),
     ...(why === 'open' ? { since: is.startedAt ?? is.at } : {}),
     ...(why === 'open' ? lostSight(is.startedAt ?? is.at, told) : {}),
@@ -547,7 +549,7 @@ function printedBy(state: RunState, { is, end }: Checked, told: Told): Pick<Run,
 
 function wholeRun(
   state: RunState,
-  { run, tries, open }: LastRun,
+  { run, ...beside }: LastRun,
   told: Told & Paused,
   longest: number,
 ): Omit<Run, 'after'> {
@@ -555,7 +557,7 @@ function wholeRun(
   const raw = state.activities[is.callId]?.eventIds.at(-1);
   const places = placesOf(state, is, told);
   return {
-    ...shortRun(state, run, told, { tries, open, longest }),
+    ...shortRun(state, run, told, { ...beside, longest }),
     ...(isShared(run) ? beganIn(state, places) : {}),
     step: is.callId,
     ...(raw ? { raw } : {}),
@@ -630,12 +632,14 @@ class Known {
   /**
    * Whether each check of this run ran again later. Where nobody knows which one had failed, each of
    * them has to. The same command that failed again in the same way stands for both. One command can
-   * have two such runs, and none of them stands for the other.
+   * have two such runs, and none of them stands for the other. `isOne`: which later runs count.
    */
-  repeat(run: Checked): boolean {
+  repeat(run: Checked, isOne: (later: Checked) => boolean = () => true): boolean {
     const again = run.among && this.#shared.get(sharedKey(run));
     if (again && again !== run.is.callId) return true;
-    return checksOf(run).every((one) => this.#near(one).some((later) => covers(later, one)));
+    return checksOf(run).every((one) =>
+      this.#near(one).some((later) => isOne(later) && covers(later, one)),
+    );
   }
 
   /** The runs that each are another try of all of this one. */
@@ -675,15 +679,52 @@ const newestFirst = (a: Checked, b: Checked) => compareRuns(b.is, a.is);
 const hasFailures = ({ counts, why }: Checked) => Boolean(counts?.failed) && !mayBeOfAnother(why);
 const hasResult = (run: Checked) => !run.why || hasFailures(run);
 
+/** All of its tests passed, and an error outside of them would not have come through. */
+const isTestsOnly = ({ why }: Checked) => why === 'tests-only';
+/** What failed in it were tests, as far as its numbers show, and nothing outside of them. */
+const failedInTests = ({ counts, among, broke }: Checked) =>
+  Boolean(counts?.failed) && !among && !broke;
+const failedOutside = (run: Checked) =>
+  Boolean(run.end === 'failed' || run.among || run.broke) && !failedInTests(run);
+/** Whether so many tests passed in a run that all which ran in the other one can be among them. */
+const holdsAllOf = (run: Checked, { counts = {} }: Checked) =>
+  (run.counts?.passed ?? 0) >= (counts.passed ?? 0) + (counts.failed ?? 0);
+
 /**
  * The last run of a check, and its later tries without a result, the newest first. `apart`: a later
- * run of it looked at other files. `open`: a later one that has no end in the record.
+ * run of it looked at other files. `open`: a later one that has no end in the record. `before`: an
+ * earlier one whose failed tests may be missing in it.
  */
 export interface LastRun {
   run: Checked;
   tries: Checked[];
   apart?: true;
   open?: Checked | undefined;
+  before?: Checked | undefined;
+}
+
+/**
+ * The runs with a result that no later one repeats. One whose tests all passed is among them: it takes
+ * the place of a run that passed and of tests that failed. A failure outside of the tests stays, and a
+ * later run of its check that would not show it is one without a result.
+ */
+function withResult(newest: readonly Checked[]) {
+  const sure = lastOfEach(newest.filter(hasResult));
+  const passed = new Known(newest.filter(isTestsOnly));
+  const silent = new Set(sure.filter(failedOutside).flatMap((run) => [...passed.triesOf(run)]));
+  const isResult = (run: Checked) => hasResult(run) || (isTestsOnly(run) && !silent.has(run));
+  const last = lastOfEach(newest.filter(isResult));
+  const stands = new Set(last);
+  const gone = sure.filter((run) => !stands.has(run));
+  const open = gone.filter(
+    (run) => failedInTests(run) && !passed.repeat(run, (later) => holdsAllOf(later, run)),
+  );
+  return {
+    known: [...last, ...gone.filter(failedOutside)],
+    isResult,
+    before: (run: Checked) =>
+      isTestsOnly(run) ? open.find(({ is }) => covers(run, is)) : undefined,
+  };
 }
 
 /**
@@ -693,13 +734,13 @@ export interface LastRun {
  */
 export function lastRuns(runs: readonly Checked[]): LastRun[] {
   const newest = runs.filter(({ is }) => !standsApart(is)).sort(newestFirst);
-  const known = lastOfEach(newest.filter(hasResult));
+  const { known, isResult, before } = withResult(newest);
   // Runs without a result, those of one check together under the newest of them.
   const alike = new Map<Checked, Checked[]>();
   const newestOf = new Map<string, Checked>();
   for (const run of newest) {
     const { is, why } = run;
-    if (hasResult(run) || why === 'open') continue;
+    if (isResult(run) || why === 'open') continue;
     const key = [is.check ?? is.command, is.folder, is.method, is.scope].join('\0');
     const last = newestOf.get(key) ?? run;
     newestOf.set(key, last);
@@ -730,7 +771,13 @@ export function lastRuns(runs: readonly Checked[]): LastRun[] {
         compareRuns(is, run.is) > 0 && folderKey(is.folder) === folderKey(run.is.folder);
       const isApart = [...apart.triesOf(run)].some(isAlike);
       const later = (tries.get(run) ?? []).sort(newestFirst);
-      return { run, tries: later, open: openAfter(run), ...(isApart ? { apart: true } : {}) };
+      return {
+        run,
+        tries: later,
+        open: openAfter(run),
+        before: before(run),
+        ...(isApart ? { apart: true } : {}),
+      };
     },
   );
 }

@@ -106,3 +106,18 @@ describe('runs that passed', () => {
     ]);
   });
 });
+
+describe('numbers of a run whose end is not in the record', () => {
+  const linesOf = async (why: Run['why']) =>
+    shows({
+      runs: [run('npm test', 0, { end: 'unknown', counts: { passed: 27 }, why })],
+      after: [nothing],
+    });
+
+  it('stand as its result where they show that all of its tests passed', async () => {
+    const lines = await linesOf('tests-only');
+    expect(lines).toContain('27 passed');
+    expect(lines).not.toContain('no result recorded');
+    expect(await linesOf('part-hidden')).toContain('no result recorded');
+  });
+});

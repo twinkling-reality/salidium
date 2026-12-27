@@ -66,6 +66,11 @@ export const REASONS = [
   'exit-hidden',
   /** Its results came through, and the line of a failure would not have. */
   'part-hidden',
+  /**
+   * The same, but its numbers show that each test passed or was skipped. An error outside of them
+   * would not have come through: a hook, a limit for coverage, or another step of its script.
+   */
+  'tests-only',
   /** This check printed the result, or another step. */
   'result-shared',
   /**
@@ -742,11 +747,11 @@ function byItsResult(
   if (summary.outcome === 'unknown') return row('unknown', 'exit-hidden', ...hiddenBy(open.why));
   // Its end is hidden, so its results stand alone. A failure may have been printed where a part is
   // missing: by another package, by an earlier round, or in a line that did not come through.
-  const isPart =
-    !printed.whole.has(index) ||
-    (check.again === true && check.shown !== 'all') ||
-    !printed.sure.has(index);
-  if (isPart) return row('unknown', known.isEnded ? 'part-hidden' : 'not-finished');
+  const isPart = !printed.whole.has(index) || (check.again === true && check.shown !== 'all');
+  if (isPart || !printed.sure.has(index)) {
+    const isTold = !isPart && printed.told.has(index);
+    return row('unknown', !known.isEnded ? 'not-finished' : isTold ? 'tests-only' : 'part-hidden');
+  }
   if (printed.goesOn.has(index)) return row('unknown', 'script-goes-on');
   if (printed.broken.has(index)) return row('unknown', 'exit-hidden', ...hiddenBy(open.why));
   return row('pass', 'exit-hidden', ...hiddenBy(open.why));
@@ -880,6 +885,7 @@ function noteBroke(rows: readonly CheckedRun[], { hasFailed }: Known): void {
 const END_UNSEEN: ReadonlySet<Caveat> = new Set([
   'exit-hidden',
   'part-hidden',
+  'tests-only',
   'script-goes-on',
   'result-shared',
 ]);

@@ -13,6 +13,8 @@ export interface RunnerSummary {
   isBehind?: true;
   /** Beside its own failure stands one of another program, so more than its tests has to be repaired. */
   notAlone?: true;
+  /** It names how many tests there were, and none of them is left over: all passed or were skipped. */
+  allTold?: true;
   /** Why it ended with an error although nothing failed, as it says itself. */
   stopped?: 'no-tests-ran' | 'port-in-use' | 'interrupted';
   /** Which summary rule matched, for provenance. */
@@ -405,10 +407,14 @@ const parsers: Record<string, Parser> = {
       ...(skipped > 0 ? { skipped } : {}),
     };
     counts.total = hit.pass + failed + skipped;
+    // One that was cancelled or failed is in the number of all, also where its own line is not here.
+    let tests = 0;
+    for (const [, n] of t.matchAll(new RegExp(`^${sign} tests (\\d+)$`, 'gm'))) tests += Number(n);
     return {
       runner: 'node-test',
       outcome: outcomeFromCounts(counts),
       counts,
+      ...(tests === counts.total && failed === 0 ? { allTold: true } : {}),
       rule: spec ? 'node-test.spec' : 'node-test.tap',
     };
   },
@@ -979,6 +985,7 @@ export function addSummaries(summaries: readonly RunnerSummary[]): RunnerSummary
     rule: first.rule,
     outcome,
     ...(Object.keys(counts).length > 0 ? { counts } : {}),
+    ...(summaries.every(({ allTold }) => allTold) ? { allTold: true } : {}),
   };
 }
 

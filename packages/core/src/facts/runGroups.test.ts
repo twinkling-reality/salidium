@@ -142,10 +142,13 @@ describe('what came after the runs', () => {
           b.command('c2', command, output, { exitCode: 0 }),
         ]),
       ).filter((line) => /^(?:Changed|Executed)/.test(line));
-    expect(after('npx vitest run', passed(65))).toEqual([
+    const named = [
       'Changed after the run at 10:30: src/cart.ts',
       'Executed after the run at 10:30 and may have modified files: build.js',
-    ]);
+    ];
+    expect(after('npx vitest run', passed(65))).toEqual(named);
+    const filtered = 'node --test | grep -E "^ℹ (tests|pass)"';
+    expect(after(filtered, 'ℹ tests 9\nℹ pass 9\n')).toEqual(named);
     // The newer run has no result, or its time is the same one.
     const plain = [
       'Changed after this run: src/cart.ts',

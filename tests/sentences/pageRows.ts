@@ -346,6 +346,16 @@ const PARTLY: readonly Note[] = [
     'The recorded output is incomplete, so these numbers may not be the final result.',
     (_, __, ran) => cutOff(ran, 'hung'),
   ],
+  [
+    'The recorded output would not show an error outside these tests, such as a failed hook or a missed coverage limit.',
+    () => wrongUnless(false, 'no check here stands before a filter'),
+  ],
+];
+const BEFORE: readonly Note[] = [
+  [
+    'An earlier run had @X. It ran more tests than this one, so a failed test may be missing here.',
+    () => wrongUnless(false, 'every run of a check here runs all of its tests'),
+  ],
 ];
 const PARTIAL = 'This run may have covered only a part of the tests.';
 const PART: readonly Note[] = [
@@ -525,7 +535,7 @@ const LATER: readonly Note[] = [
       ),
   ],
 ];
-const NOTES = [AMONG, SUM, JOINED, PARTLY, PART, BROKE, CONFLICT, PLACE, WHY, LATER].flat();
+const NOTES = [AMONG, SUM, JOINED, PARTLY, BEFORE, PART, BROKE, CONFLICT, PLACE, WHY, LATER].flat();
 
 /** One sentence after another, each with a form of its own. */
 function notesIn(
@@ -2297,6 +2307,10 @@ export const UNSAID: Readonly<Record<string, string>> = {
   'notes: The recorded output is incomplete, so these numbers may not be the final result.':
     'no output here is cut',
   'notes: The recorded output is incomplete. It does not show whether this check passed.':
+    'the same',
+  'notes: The recorded output would not show an error outside these tests, such as a failed hook or a missed coverage limit.':
+    'no check here stands before a filter',
+  'notes: An earlier run had @X. It ran more tests than this one, so a failed test may be missing here.':
     'the same',
   'notes: The folder in which it ran is not recorded.': 'every command here names its folder',
   'notes: Salidium could not separate the numbers of these @N runs.':

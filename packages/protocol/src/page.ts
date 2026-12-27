@@ -46,7 +46,8 @@ export type Less<List extends string> = Partial<Record<List, number>>;
  * record does not show which. 'not-reached': an earlier step of its command failed. 'port-in-use': the
  * address of its server was taken. 'no-end': its command went on, or left no end in the record.
  * 'exit-hidden': the command ended well, and the exit code of the check is not in the record.
- * 'part-hidden': the output lacks something. 'result-shared', 'failure-shared': a result or a failure
+ * 'part-hidden': the output lacks something. 'tests-only': its tests all passed, and an error outside
+ * of them would not stand in the output. 'result-shared', 'failure-shared': a result or a failure
  * was printed, and it may be that of another step. 'script-goes-on', 'script': of a script of the
  * project, whose output does not say how it ended or what it checked. 'maybe-skipped': the command may
  * have passed the check over. A reader takes a value that it does not know for 'unread'.
@@ -66,6 +67,7 @@ export type Why =
   | 'no-end'
   | 'exit-hidden'
   | 'part-hidden'
+  | 'tests-only'
   | 'result-shared'
   | 'failure-shared'
   | 'script-goes-on'
@@ -131,6 +133,11 @@ export interface ShortRun {
    * nobody knows whether it began.
    */
   later?: 'run' | 'call';
+  /**
+   * With 'tests-only': an earlier run of the same check had these numbers. Tests failed in it, and it
+   * ran more of them, so nobody knows whether this run holds those.
+   */
+  before?: Counts;
   /** Why no result is known. The numbers in `counts` were printed then and may not be the result. */
   why?: Why;
   /** With 'open': when it began. */

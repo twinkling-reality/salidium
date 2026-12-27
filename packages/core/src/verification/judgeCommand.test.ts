@@ -1253,7 +1253,7 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       'npm test 2>&1 | grep -E "^ℹ (tests|pass|fail)"; npm run check 2>&1 | tail -2',
       0,
       { output: lines('ℹ tests 31', 'ℹ pass 31', 'ℹ fail 0', '', 'all in step') },
-      'npm test: unknown (part-hidden) 31/0',
+      'npm test: unknown (tests-only) 31/0',
       'npm run check: unknown (exit-hidden)',
     ],
     [
@@ -1375,6 +1375,61 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       'node --test | grep -E "^ℹ (tests|pass|fail)"',
       0,
       { output: lines('ℹ tests 2', 'ℹ pass 2', 'ℹ fail 0') },
+      'node --test: unknown (tests-only) 2/0',
+    ],
+    // The line of those that failed is not needed: nothing is left over.
+    [
+      'node --test | grep -E "^ℹ (tests|pass|skipped)"',
+      0,
+      { output: lines('ℹ tests 3', 'ℹ pass 2', 'ℹ skipped 1') },
+      'node --test: unknown (tests-only) 2/0',
+    ],
+    // One was skipped, or it has no end.
+    [
+      'node --test | grep -E "^ℹ (tests|pass|fail)"',
+      0,
+      { output: lines('ℹ tests 3', 'ℹ pass 2', 'ℹ fail 0') },
+      'node --test: unknown (part-hidden) 2/0',
+    ],
+    // Each run of a script counts its own tests.
+    [
+      'npm test | grep -E "^ℹ (tests|pass|fail)"',
+      0,
+      {
+        output: lines(
+          ...['ℹ tests 1', 'ℹ pass 1', 'ℹ fail 0', 'ℹ tests 2', 'ℹ pass 2', 'ℹ fail 0'],
+        ),
+      },
+      'npm test: unknown (tests-only) 3/0 in 2 runs',
+    ],
+    [
+      'npm test | grep -E "^ℹ (tests|pass|fail)"',
+      0,
+      {
+        output: lines(
+          ...['ℹ tests 1', 'ℹ pass 1', 'ℹ fail 0', 'ℹ tests 3', 'ℹ pass 2', 'ℹ fail 0'],
+        ),
+      },
+      'npm test: unknown (part-hidden) 3/0 in 2 runs',
+    ],
+    // The numbers of another run may have been cut away.
+    [
+      'npm test | grep -E "^ℹ (tests|pass|fail)" | tail -3',
+      0,
+      { output: lines('ℹ tests 2', 'ℹ pass 2', 'ℹ fail 0') },
+      'npm test: unknown (part-hidden) 2/0',
+    ],
+    [
+      'for i in 1 2 3; do node --test | grep -E "^ℹ (tests|pass|fail)"; done | tail -3',
+      0,
+      { output: lines('ℹ tests 2', 'ℹ pass 2', 'ℹ fail 0') },
+      'node --test: unknown (part-hidden) 2/0',
+    ],
+    // One that failed is in the numbers, and its line may be hidden.
+    [
+      'node --test | grep -E "^ℹ (tests|pass)"',
+      0,
+      { output: lines('ℹ tests 3', 'ℹ pass 2') },
       'node --test: unknown (part-hidden) 2/0',
     ],
   ],
@@ -2078,7 +2133,7 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       'node --test --test-coverage-lines=95 | grep -E "^✖|^ℹ (tests|pass|fail|cancelled)"',
       0,
       { output: 'ℹ tests 2\nℹ pass 2\nℹ fail 0\nℹ cancelled 0' },
-      'node --test --test-coverage-lines=95: unknown (part-hidden) 2/0',
+      'node --test --test-coverage-lines=95: unknown (tests-only) 2/0',
     ],
     [
       'node --test --test-coverage-lines=95 | grep -E "^✖|^ℹ (tests|pass|fail|cancelled|Error)"',
@@ -2384,7 +2439,7 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       0,
       { output: '✖ a day (1ms)\nℹ tests 36\nℹ pass 36\nℹ fail 0' },
       'npm run test:tz: unknown (exit-hidden)',
-      'npm test: unknown (part-hidden) 36/0',
+      'npm test: unknown (tests-only) 36/0',
     ],
     // The lines around those that fit may be the result, and so may a line with this number.
     [

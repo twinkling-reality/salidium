@@ -144,6 +144,67 @@ describe('a run that printed failed tests and did not come to its end', () => {
   });
 });
 
+describe('a run whose tests all passed, behind a filter that would hide any other error', () => {
+  const FILTERED = `npm test 2>&1 | grep -E "^ℹ (tests|pass|fail)"`;
+  const UNSEEN =
+    'The recorded output would not show an error outside these tests, such as a failed hook or a missed coverage limit.';
+  const numbers = (passed: number, failed = 0) =>
+    [`ℹ tests ${passed + failed}`, `ℹ pass ${passed}`, `ℹ fail ${failed}`, ''].join('\n');
+  const failed = (b: EventBuilder, output: string) => [
+    b.command('c1', 'npm test', output, { exitCode: 1 }),
+    edit(b, 'e1'),
+  ];
+  const last = (b: EventBuilder, passed = 28) =>
+    b.command('c2', FILTERED, numbers(passed), { exitCode: 0 });
+
+  it('is told with its numbers, and answers the tests that failed before it', () => {
+    const { group, line, runs, page } = told((b) => [...failed(b, numbers(27, 1)), last(b)]);
+    expect([group, line]).toEqual(['day', `28 passed. ${UNSEEN}`]);
+    expect(runs).toEqual([['c2', '28 passed']]);
+    expect(say.lastRun(page.facts)).toBe('Last run');
+    // It is no pass whose end somebody saw.
+    expect(page.facts.runs[0]?.end).toBe('unknown');
+  });
+
+  it('names the failure before it when that run had more tests', () => {
+    const { group, line, runs } = told((b) => [...failed(b, numbers(27, 1)), last(b, 27)]);
+    const missing =
+      'An earlier run had 27 passed, 1 failed. It ran more tests than this one, so a failed test may be missing here.';
+    expect([group, line]).toEqual(['day', `27 passed. ${UNSEEN} ${missing}`]);
+    expect(runs).toEqual([['c2', '27 passed']]);
+    // One between them that ran as many has answered it.
+    const between = told((b) => [
+      ...failed(b, numbers(27, 1)),
+      ...[last(b), edit(b, 'e2')],
+      b.command('c3', FILTERED, numbers(20), { exitCode: 0 }),
+    ]);
+    expect(between.line).toBe(`20 passed. ${UNSEEN}`);
+  });
+
+  it('does not stand before a failure outside of the tests, which it would not show', () => {
+    const hook = `${numbers(28)}\n✖ failing tests:\n\n✖ after (3ms)\n`;
+    for (const command of ['npm test', 'node --test test/a.test.js']) {
+      const { group, runs } = told((b) => [
+        ...[b.command('c1', command, hook, { exitCode: 1 }), edit(b, 'e1'), last(b)],
+      ]);
+      expect(group).toBe('red');
+      expect(runs[0]).toEqual(['c1', '28 passed']);
+    }
+    // Nobody knows what failed there.
+    expect(told((b) => [...failed(b, ''), last(b)]).runs[0]).toEqual(['c1', 'failed']);
+  });
+
+  it('is the last run behind one that passed, and before one without a result', () => {
+    const { runs, page } = told((b) => [
+      b.command('c1', 'npm test', numbers(28), { exitCode: 0 }),
+      ...[edit(b, 'e1'), last(b)],
+      odd(b, 'c3', FILTERED, { timedOut: true }),
+    ]);
+    expect(runs).toEqual([['c2', '28 passed']]);
+    expect(say.lastRun(page.facts)).toBe('Last run with a result');
+  });
+});
+
 describe('a command that failed, with another step behind its check', () => {
   const NOBODY_KNOWS =
     /^(?:\d+ failed\. )?The command failed\. The record does not show whether .+ failed\.$/;

@@ -199,6 +199,8 @@ function whyUnknown({ runner, broke, caveats = [] }: RunWords): string {
   if (has('script-goes-on')) return 'The records do not show how the script ended after its tests.';
   if (has('script'))
     return 'The script ended without an error, and the records do not show what it checked.';
+  if (has('tests-only'))
+    return 'All of its tests passed. Only a part of the output came through, and it would not show an error outside of them.';
   if (has('part-hidden'))
     return 'Only a part of the output came through, and it does not show how the check ended.';
   if (has('exit-hidden')) {

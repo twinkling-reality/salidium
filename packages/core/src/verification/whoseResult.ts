@@ -94,6 +94,8 @@ export interface Printed {
   worded: Set<number>;
   /** Checks that printed a result, and where they had failed that would stand there too. */
   sure: Set<number>;
+  /** Of the others those whose numbers show that no test failed. An error outside of them would not. */
+  told: Set<number>;
   /** Checks that printed a result, and nothing is missing of what they printed. */
   whole: Set<number>;
   /** What follows from all that for the walk through the command. */
@@ -150,6 +152,7 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
     killed: new Set(),
     worded: new Set(),
     sure: new Set(),
+    told: new Set(),
     whole: new Set(),
     said: new Map(),
   };
@@ -298,6 +301,8 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
           tellers.length > 0 || near.some((i) => i !== index && mayPrint(checks[i], result));
         const own = others ? ownLines.get(index) : part;
         if (isSureToShow(check, result.runner, part, own)) out.sure.add(index);
+        else if (result.allTold && isSureToShow(check, result.runner, part, own, 'tests'))
+          out.told.add(index);
         if (isPlaced)
           out.said.set(index, { ...out.said.get(index), line: placeOf(plan, index, from) });
       }
