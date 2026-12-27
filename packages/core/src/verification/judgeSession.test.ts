@@ -280,6 +280,15 @@ describe('a check that nobody saw end, after one that passed', () => {
       after(['go test ./...', 0], ['go test ./... > f; grep -c "^ok" f', 0, '3\n']).trust,
     ).toBe('unchecked');
   });
+
+  it('matches output-hidden cancellation symmetrically and spares unrelated code passes', () => {
+    expect(after(['npm run typecheck', 0], ['npx tsc --noEmit | wc -l', 0, '5\n']).trust).toBe(
+      'unchecked',
+    );
+    expect(after(['npm run build', 0], ['npx tsc --noEmit | wc -l', 0, '5\n']).trust).toBe(
+      'verified',
+    );
+  });
 });
 
 it('never differs from a judgment made afresh', () => {

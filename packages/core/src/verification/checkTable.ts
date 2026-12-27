@@ -45,6 +45,8 @@ export interface PlannedCheck {
   place: number;
   to?: number;
   shown?: Shown;
+  /** Stdout went to a pipe/filter/file that hides lines (even when stderr stayed visible for scripts). */
+  wordsHidden?: true;
   /** Not where it ran, but where a step behind it shows the file or the variable: `cat out.log`. */
   elsewhere?: true;
   /** What it complains of does not come where its words come: `2>/dev/null`. */

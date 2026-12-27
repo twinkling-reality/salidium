@@ -166,8 +166,8 @@ type Exit = ExitStatus & { answer?: 0 | 1 };
 const STOPPED: ReadonlySet<number | undefined> = new Set([130, 137, 143]);
 /** `timeout` ends so when the time was over. */
 const OUT_OF_TIME = 124;
-/** Codex gives the same number to a command that it ended itself, and says so above its output. */
-const OVER_TIME = /^command timed out after \d+ milliseconds(?:\n|$)/;
+/** Codex gives the same number to a command that it ended itself, and prints this line. */
+const OVER_TIME = /^command timed out after \d+ milliseconds[ \t]*\r?$/m;
 /** A shell ends so when it did not find a program, or could not start it. */
 const NOT_FOUND: ReadonlySet<number | undefined> = new Set([126, 127]);
 
@@ -187,7 +187,7 @@ export function judgeCommand(
   const result = activity.result?.kind === 'command' ? activity.result : undefined;
   const exit: Exit = activity.exit ?? result?.exit ?? { observation: 'unknown' };
   const output = stripAnsi(result?.outputExcerpt ?? activity.errorExcerpt ?? '');
-  const open = whyOpen(activity, exit, output);
+  const open = whyOpen(activity, exit, output, provider);
   // A line that redaction took out is of nobody.
   const lines = output.split(/\r?\n/).filter((line) => !line.includes(SUPPRESSED));
   const complaints = complaintsIn(lines);
@@ -242,6 +242,7 @@ function whyOpen(
   { status, input, result }: Activity,
   exit: ExitStatus,
   output: string,
+  provider?: string,
 ): Reason | undefined {
   if (status === 'running') return 'still-running';
   // An exit code of its own means the command came to its end, wherever it ran.
@@ -253,7 +254,7 @@ function whyOpen(
   if (result?.kind === 'command' && result.interrupted) return 'interrupted';
   const isOverTime =
     (result?.kind === 'command' && result.timedOut) ||
-    (exit.code === OUT_OF_TIME && OVER_TIME.test(output));
+    (provider === 'codex' && exit.code === OUT_OF_TIME && OVER_TIME.test(output));
   return isOverTime ? 'timed-out' : undefined;
 }
 
@@ -820,8 +821,12 @@ function byTheEnd(
 }
 
 /** Whether no line that it prints can stand in the record: `tsc | wc -l`, `test -z "$(tsc)"`. */
-const letsNothingOut = ({ shown, through = [] }: Partial<PlannedCheck> = {}): boolean =>
-  shown === 'none' || shown === 'later' || through.some(letsNoneThrough);
+const letsNothingOut = ({
+  shown,
+  through = [],
+  wordsHidden,
+}: Partial<PlannedCheck> = {}): boolean =>
+  shown === 'none' || shown === 'later' || wordsHidden === true || through.some(letsNoneThrough);
 
 const hiddenBy = (why: Hider | undefined): Caveat[] => (why ? [`hidden-by-${why}`] : []);
 

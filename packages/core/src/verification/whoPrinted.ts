@@ -339,7 +339,8 @@ const ENDINGS: Readonly<Record<string, LastWords>> = {
     tests: ['ℹ tests 12', 'ℹ pass 12'],
     asked: [/ --test-coverage-/, 'ℹ Error: 71.20% line coverage does not meet threshold of 80%.'],
     last: 5,
-    toldAbove: /^# fail \d/m,
+    // A suite after() hook prints `✖ <suite>` above `ℹ tests`, leaving `ℹ fail 0` when `suites > 0`.
+    toldAbove: /^# fail \d|^ℹ suites [1-9]/m,
   },
   playwright: {
     pass: ['  12 passed (3.1s)'],
@@ -366,10 +367,10 @@ const ENDINGS: Readonly<Record<string, LastWords>> = {
     // It stops behind the first target that failed, and says so below its result.
     decides: [/^test result: /m],
   },
+  // Packages print in parallel order, so a trailing `ok` line cannot prove other packages passed.
   go: {
     pass: ['ok  \tshop/pay\t0.31s'],
     fail: ['FAIL\tshop/pay\t0.31s', 'FAIL\tshop/pay [build failed]'],
-    last: 1,
   },
   rspec: { pass: ['12 examples, 0 failures'], fail: ['12 examples, 2 failures'], last: 1 },
   phpunit: {
@@ -449,11 +450,23 @@ export const letsAllThrough = ({ program, words }: Pick<Filter, 'program' | 'wor
   // With an option they number the lines, or leave some out.
   (/^(?:cat|uniq)$/.test(program) && !words.some((word) => /^-./.test(word)));
 
-/** Whether a program lets no line through: it counts them, or only answers. */
+/** Whether a program lets no line through: it counts them, slices them away, or only answers. */
 export const letsNoneThrough = ({ program, words }: Pick<Filter, 'program' | 'words'>): boolean =>
   program === 'wc' ||
+  program === 'awk' ||
+  /^python[\d.]*$/.test(program) ||
   (/^(?:[ef]?grep|rg)$/.test(program) &&
-    has(words, /^-[a-zA-Z]*[clLq]|^--(?:count|files-with|quiet|silent)/));
+    has(words, /^-[a-zA-Z]*[clLqo]|^--(?:count|files-with|quiet|silent|only-matching)/)) ||
+  (program === 'sed' &&
+    has(words, /^-[a-zA-Z]*n|^--(?:quiet|silent)/) &&
+    words.some((word) => /^['"]?(?:\d*,?\$?|\$)=['"]?$/.test(word))) ||
+  (/^(?:head|tail)$/.test(program) && linesKept(program, words) === 0) ||
+  (program === 'cut' &&
+    words.some(
+      (word, i) =>
+        /^-[bc](?:1-0|0)$/.test(word) ||
+        (/^-[bc]$/.test(word) && /^(?:1-0|0)$/.test(words[i + 1] ?? '')),
+    ));
 
 /** Whether these lines hold each one in which this runner would tell a failure. */
 export const holdsItsEnd = (runner: string, text: string): boolean =>
@@ -481,7 +494,11 @@ export function showsEnd(
   const isAsked = asked?.[0].test(check) === true;
   const ways = [...fail, ...(unread ? [unread] : []), ...(isAsked ? [asked[1]] : [])];
   const isDecided = own && decides !== undefined && holdsItsEnd(runner, own.join('\n'));
-  const isAbove = of === 'any' && ends.toldAbove?.test(lines.join('\n')) === true;
+  const text = lines.join('\n');
+  const isAbove =
+    of === 'any' &&
+    (ends.toldAbove?.test(text) === true ||
+      (runner === 'node-test' && /^ℹ pass \d/m.test(text) && !/^ℹ suites 0$/m.test(text)));
   // The table of a coverage stands below its numbers.
   const enough = of === 'last pass' && !/\bcov(?:erage)?\b/.test(check) ? passed : last;
   const most = /\S/.test(lines.at(-1) ?? '') ? lines.length + BLANKS_TAKEN_OFF : lines.length;

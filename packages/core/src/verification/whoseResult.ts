@@ -796,7 +796,13 @@ function readPiece(
   // It prints one, at its end. Those above were printed by a test of it that runs the runner.
   const isOneRun =
     group.length === 1 && !checks[only]?.again && isDirect(checks[only] as PlannedCheck);
-  if (isOneRun && !others && SAYS_ONCE.test(runner))
+  // A filtered node --test run hides its exit code, so an earlier failing/incomplete block may be real.
+  const hasEarlierNodeFailure =
+    runner === 'node-test' &&
+    Boolean(checks[only]?.through?.length) &&
+    can[only]?.fail === true &&
+    summaries.some((one) => one.outcome !== 'pass' || !one.allTold);
+  if (isOneRun && !others && SAYS_ONCE.test(runner) && !hasEarlierNodeFailure)
     summaries = around.scriptsStand === 'after' ? summaries.slice(0, 1) : summaries.slice(-1);
   /**
    * Whether nothing is missing of what these checks printed. What stands last in the output does so
@@ -1233,6 +1239,13 @@ function byOrder(
   if (!isSaid || others === 'loop') return undefined;
   if (summaries.length <= checks) return summaries;
   if (others === 'any') return undefined;
+  if (
+    others === 'before' &&
+    summaries
+      .slice(0, -checks)
+      .some((one) => one.runner === 'node-test' && (one.outcome !== 'pass' || !one.allTold))
+  )
+    return undefined;
   return others === 'after' ? summaries.slice(0, checks) : summaries.slice(-checks);
 }
 

@@ -212,6 +212,7 @@ export class WhereShown {
   note(check: PlannedCheck, words: readonly Word[], streams: Streams): void {
     const { shown, through, into } = streamOf(check, streams);
     check.shown = shown;
+    if (streams.words.shown === 'none') check.wordsHidden = true;
     if (through.length > 0) check.through = through;
     if (isMuted(check, streams)) check.muted = true;
     // What stands in an old file may be of another run, so a step that shows it tells for itself.

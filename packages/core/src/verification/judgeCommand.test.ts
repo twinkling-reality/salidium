@@ -265,7 +265,45 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
     ],
     // A test can print the words, or a server that it calls.
     ['npx vitest run', 1, { codex: true, output: OVER }, 'vitest run: fail'],
-    ['npx vitest run', 124, { codex: true, output: `> shop\n${OVER}` }, 'vitest run: fail'],
+    // Codex can print a header, CRLF, trailing spaces, or flush the timeout line after output.
+    [
+      'npm test',
+      124,
+      { codex: true, output: `> shop@1.0.0 test\n${OVER}` },
+      'npm test: unknown (timed-out)',
+    ],
+    [
+      'npx vitest run',
+      124,
+      { codex: true, output: 'command timed out after 120000 milliseconds\r\n' },
+      'vitest run: unknown (timed-out)',
+    ],
+    [
+      'npx vitest run',
+      124,
+      { codex: true, output: 'command timed out after 120000 milliseconds \n' },
+      'vitest run: unknown (timed-out)',
+    ],
+    [
+      'npx vitest run',
+      124,
+      { codex: true, output: `\n${OVER}` },
+      'vitest run: unknown (timed-out)',
+    ],
+    [
+      'npx vitest run',
+      124,
+      { codex: true, output: `${vitest(12)}${OVER}` },
+      'vitest run: unknown (timed-out) 12/0',
+    ],
+    [
+      'npx vitest run',
+      124,
+      { codex: true, output: ` Test Files  3 passed (3)\n${OVER}      Tests  12 passed (12)\n` },
+      'vitest run: unknown (timed-out) 12/0',
+    ],
+    // Outside Codex, exit 124 with that text stays a failure.
+    ['npx vitest run', 124, { output: OVER }, 'vitest run: fail'],
   ],
   [
     'A2: the same holds for a number that the command prints itself',
@@ -4464,6 +4502,64 @@ describe('a loop over names of scripts', () => {
     'for s in lint test; do npm run $s || continue; echo $s; done',
   ])('is not read where the words do not tell what ran: %s', (loop) => {
     expect(saysOf(loop, 0, { output: vitest(12) })).toEqual([]);
+  });
+
+  it('rejects partial go/node-test tails, hidden filter pipes, and multi-block filtered node failures', () => {
+    expect(saysOf('go test ./... 2>&1 | tail -1', 0, { output: 'ok  \tshop/b\t0.08s\n' })).toEqual([
+      'go test ./...: unknown (part-hidden)',
+    ]);
+    const suiteTail = lines(
+      'ℹ tests 1',
+      'ℹ suites 1',
+      'ℹ pass 1',
+      'ℹ fail 0',
+      'ℹ cancelled 0',
+      'ℹ skipped 0',
+      'ℹ todo 0',
+      'ℹ duration_ms 119.755416',
+    );
+    expect(
+      saysOf('node --test suite-hook.test.js 2>&1 | tail -6', 0, { output: suiteTail }),
+    ).toEqual(['node --test suite-hook.test.js: unknown (tests-only) 1/0']);
+    for (const cmd of [
+      "npx tsc --noEmit 2>&1 | awk 'END{print NR}'",
+      "npx tsc --noEmit 2>&1 | sed -n '$='",
+      'npx tsc --noEmit 2>&1 | head -n 0',
+      'npx tsc --noEmit 2>&1 | head -0',
+      'npx tsc --noEmit 2>&1 | tail -n 0',
+      'npx tsc --noEmit 2>&1 | cut -c1-0',
+      'npx tsc --noEmit 2>&1 | python3 -c "import sys; print(len(list(sys.stdin)))"',
+      'npm run typecheck | wc -l',
+      'pnpm typecheck | wc -l',
+      'npm test | wc -l',
+      'npx vitest run 2>&1 | grep -o "12 passed"',
+    ]) {
+      const caveats = judge(cmd, 0, { output: '5\n' }).runs[0]?.caveats;
+      expect(caveats, cmd).toContain('output-hidden');
+    }
+    const twoBlocksFail = lines(
+      'ℹ tests 5',
+      'ℹ pass 4',
+      'ℹ fail 1',
+      'ℹ tests 5',
+      'ℹ pass 5',
+      'ℹ fail 0',
+    );
+    expect(
+      saysOf('node --test 2>&1 | grep -E "^ℹ (tests|pass|fail)"', 0, { output: twoBlocksFail }),
+    ).toEqual(['node --test: fail 9/1 in 2 runs']);
+    const twoBlocksCancelled = lines(
+      'ℹ tests 5',
+      'ℹ pass 0',
+      'ℹ fail 0',
+      'ℹ tests 5',
+      'ℹ pass 5',
+      'ℹ fail 0',
+    );
+    const cancelCaveats = judge('node --test 2>&1 | grep -E "^ℹ (tests|pass|fail)"', 0, {
+      output: twoBlocksCancelled,
+    }).runs[0]?.caveats;
+    expect(cancelCaveats).not.toContain('tests-only');
   });
 
   it('takes no longer where loops stand in loops', () => {
