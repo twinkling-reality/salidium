@@ -1035,4 +1035,30 @@ describe('round boundary and moved ends', () => {
     expect(taskAt(lateStart, at(20))).toBe(1);
     expect(taskAt(lateStart, at(10.5))).toBe(0);
   });
+
+  it('moves report and silent flags onto the pushed later round', () => {
+    const { lane: reported } = read([
+      ...begin(),
+      hook(1, 'subagent.started', a),
+      hook(10, 'subagent.ended', { ...a, lastMessage: 'Later.' }),
+      record(5, 'subagent.ended', { ...a, lastMessage: 'Earlier.' }),
+    ]);
+    expect(reported?.rounds).toMatchObject([
+      { end: { at: { record: at(5) }, words: 'Earlier.' }, report: 4 },
+      { end: { at: { hook: at(10) }, words: 'Later.' }, report: 3 },
+    ]);
+
+    const { lane: silenced } = read(
+      [
+        ...begin(),
+        hook(1, 'subagent.started', a),
+        record(10, 'subagent.ended', a),
+        record(5, 'subagent.ended', { ...a, lastMessage: 'Earlier.' }),
+      ],
+      1,
+      'codex',
+    );
+    expect(silenced?.rounds[0]?.silent).toBeUndefined();
+    expect(silenced?.rounds[1]).toMatchObject({ end: { at: { record: at(10) } }, silent: true });
+  });
 });

@@ -1107,6 +1107,41 @@ describe('what comes on a press', () => {
     expect(shown()).toEqual([hidden, 'Nothing else.']);
   });
 
+  it('reads an older evicted report beyond the kept rounds by its entry number', () => {
+    const subagentId = 'helper';
+    const longReport = `Task 1 report. ${'Many details stayed here. '.repeat(28).trim()}`;
+    const works = (at: number, turn: string, id: string) =>
+      runs(A, at, turn, id, 'ok', { agentId: subagentId });
+    const over = (at: number, turnId: string, lastMessage: string) =>
+      event(A, minute(at), { kind: 'subagent.ended', turnId, subagentId, lastMessage });
+    const begins = (at: number, turnId: string) =>
+      event(A, minute(at), { kind: 'subagent.started', turnId, subagentId });
+    const later = Array.from({ length: 9 }, (_, i) => {
+      const n = i + 2;
+      const t = (n - 1) * 10;
+      return [
+        asks(A, t, `t${n}`),
+        begins(t + 1, `t${n}`),
+        ...works(t + 2, `t${n}`, `c${n}`),
+        over(t + 3, `t${n}`, `Report ${n}.`),
+        ends(A, t + 4, `t${n}`),
+      ];
+    }).flat();
+    registry.ingest(A, [
+      starts(A, 0, HOME),
+      asks(A, 1, 't1'),
+      begins(2, 't1'),
+      ...works(3, 't1', 'c1'),
+      ends(A, 4, 't1'),
+      asks(A, 5, 'gap'),
+      ends(A, 6, 'gap'),
+      over(7, 't2', longReport),
+      ...later,
+    ]);
+    const [entry] = (pages.steps(A, { turn: 't1' }) as PageWay).entries;
+    expect(entry?.is === 'helper' ? entry.report?.text : undefined).toBe(longReport);
+  });
+
   it('has the whole output of a step, also when it ended in a later request', () => {
     const [call, end] = runs(A, 2, 't1', 'c1', `begin ${'x'.repeat(3_000)} end`);
     registry.ingest(A, [

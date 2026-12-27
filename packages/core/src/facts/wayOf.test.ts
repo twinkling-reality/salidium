@@ -10,6 +10,7 @@ import type {
 import { describe, expect, it } from 'vitest';
 import { SUPPRESSED } from '../redaction/sensitivePaths.ts';
 import type { RunState } from '../state/runState.ts';
+import { keptReport } from '../state/subagentRounds.ts';
 import type { EventBuilder } from '../testing/eventBuilders.ts';
 import { sessionFrom, type Tell } from '../testing/examplePagesBuilder.ts';
 import { toldIn } from './told.ts';
@@ -976,6 +977,78 @@ describe('another agent', () => {
           ),
         ]),
       ).toEqual(['First.', 'no report']);
+    });
+
+    it('falls back to lane lastMessage for a single-task helper without a round report', () => {
+      const { state, events } = sessionFrom((b) => [
+        b.turnStarted('Look'),
+        begins(b),
+        ...inside(b, 's0'),
+        over(b, 'State report.'),
+      ]);
+      const lane = state.subagents.h1;
+      expect(lane).toBeDefined();
+      if (!lane?.rounds[0]) return;
+      lane.rounds[0].report = undefined;
+      if (lane.rounds[0].end) delete lane.rounds[0].end.words;
+      expect(helperIn(wayOf(state, events, 'p1'))?.report).toEqual({ text: 'State report.' });
+    });
+
+    it('prefers own message from the same task and ignores longer ones from later tasks', () => {
+      const shared = 'Checked every file in detail. '.repeat(26);
+      const cut = keptReport(shared);
+      const task1Long = `${shared}First task ending.`;
+      const task2Long = `${shared}Second task ending much longer.`;
+      const { state, events } = sessionFrom((b) => [
+        ...[b.turnStarted('Look'), begins(b), ...inside(b, 's0')],
+        ...[{ ...b.message(task1Long), agentId: 'h1' }, ...next(b)],
+        ...[over(b, cut), begins(b, 1), ...inside(b, 's1')],
+        ...[{ ...b.message(task2Long), agentId: 'h1' }, over(b, cut)],
+      ]);
+      const seen = events.filter(({ kind, turnId }) => kind === 'agent.message' || turnId === 'p1');
+      const found = wayWith(state, seen, toldIn(events), 'p1', {}, () => []);
+      expect(helperIn(found)?.report).toEqual({ text: task1Long });
+    });
+
+    it('keeps stored round words when the referenced report entry cannot be read', () => {
+      const { state, events } = sessionFrom((b) => [
+        ...[b.turnStarted('Look'), begins(b), ...inside(b, 's0'), ...next(b)],
+        ...[over(b, 'Kept words.'), begins(b, 1), ...inside(b, 's1'), over(b, 'Second.')],
+      ]);
+      const near = events.filter(({ turnId }) => turnId === 'p1');
+      const found = wayWith(state, near, toldIn(events), 'p1', {}, () => []);
+      expect(helperIn(found)?.report).toEqual({ text: 'Kept words.' });
+    });
+
+    it('reads a report recorded on a subagent tool result', () => {
+      const full = 'Returned from the first subagent call with every detail. '.repeat(14).trim();
+      const { state, events } = sessionFrom((b) => [
+        b.turnStarted('Look'),
+        b.toolCalled('c1', 'Agent', { kind: 'subagent', description: 'First' }),
+        begins(b),
+        ...inside(b, 's0'),
+        b.toolCompleted('c1', 'Agent', {
+          kind: 'subagent',
+          agentId: 'h1',
+          status: 'completed',
+          summaryExcerpt: full,
+        }),
+        ...next(b),
+        b.toolCalled('c2', 'Agent', { kind: 'subagent', description: 'Second' }),
+        begins(b, 1),
+        ...inside(b, 's1'),
+        b.toolCompleted('c2', 'Agent', {
+          kind: 'subagent',
+          agentId: 'h1',
+          status: 'completed',
+          summaryExcerpt: 'Second.',
+        }),
+      ]);
+      const near = events.filter(({ turnId }) => turnId === 'p1');
+      const found = wayWith(state, near, toldIn(events), 'p1', {}, (seq) =>
+        events.filter((one) => one.seq === seq),
+      );
+      expect(helperIn(found)?.report).toEqual({ text: full });
     });
   });
 
