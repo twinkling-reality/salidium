@@ -296,6 +296,8 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
   const summary = useAppStore((s) => s.sessions[id]);
   const paired = useAppStore((s) => s.authRealm === 'companion-readonly');
   const toggleList = useAppStore((s) => s.toggleSidebar);
+  const mapOpen = useAppStore((s) => s.panel === 'where');
+  const closePanel = useAppStore((s) => s.closePanel);
   const neighboursOf = useNeighbours(id);
   const { next } = neighboursOf(id);
   const head = headOf(page, summary);
@@ -304,6 +306,11 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
   const isGone = error?.kind === 'not-found' || error?.kind === 'deleted';
   /** A paired device changes nothing, and what is gone cannot be put away. */
   const canPutAway = !paired && !isGone;
+  const hasChangedFiles = page !== undefined && page.files.sum.files > 0;
+
+  useEffect(() => {
+    if (page && !hasChangedFiles && mapOpen) closePanel();
+  }, [page, hasChangedFiles, mapOpen, closePanel]);
 
   useAsOpenPage(page);
   useKeyboardStays(main);
@@ -440,7 +447,7 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
           </main>
         </div>
         <Aloud page={fresh ?? page} deleted={error?.kind === 'deleted'} />
-        {page && (
+        {page && hasChangedFiles && (
           <WhereItSitsPanel
             sessionId={id}
             changedKey={`${page.files.sum.files} ${page.files.sum.added} ${page.files.sum.removed}`}

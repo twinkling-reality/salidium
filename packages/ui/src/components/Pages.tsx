@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { PageClient } from '../api/pageClient.ts';
 import { useAppStore } from '../store/appStore.ts';
 import { Explorer } from './explorer/Explorer.tsx';
@@ -60,6 +60,13 @@ export function Pages({ hash, now, replace }: Address & { now: number }) {
   useFollowedSessions();
   const api = useAppStore((s) => s.api);
   const paired = useAppStore((s) => s.authRealm === 'companion-readonly');
+  const session = sessionIn(hash);
+  const previousSession = useRef(session);
+  useLayoutEffect(() => {
+    if (previousSession.current === session) return;
+    previousSession.current = session;
+    if (useAppStore.getState().panel === 'where') useAppStore.getState().closePanel();
+  }, [session]);
   /** It stays for the page on which it came up, and goes with the next one. */
   const [notice, setNotice] = useState<Notice & { at: string }>();
   useEffect(() => {

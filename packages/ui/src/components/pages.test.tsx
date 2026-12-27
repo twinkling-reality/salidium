@@ -1,11 +1,15 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { LABELS } from '@salidium/core/facts';
-import { examplePages } from '@salidium/core/testing/examplePages';
-import { act } from 'react';
+import { EXAMPLE_NOW, examplePages, exampleSummary } from '@salidium/core/testing/examplePages';
+import { act, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ApiClient } from '../api/client.ts';
 import { useAppStore } from '../store/appStore.ts';
+import { sortIds } from '../store/sessionStoreHelpers.ts';
+import { mountWithMiniDom } from '../testing/miniDom.ts';
 import { closePages, openPages as open } from '../testing/openPages.tsx';
+import { Pages } from './Pages.tsx';
 
 const { passed, failed } = examplePages;
 const pageOf = (id: string) => `#/s/${encodeURIComponent(id)}`;
@@ -132,6 +136,89 @@ describe('Settings beside the page of a session', () => {
     expect(alone).toContain('Usage');
     expect(alone).not.toContain('<dt>Responses</dt>');
     expect(alone).not.toContain(model);
+  });
+});
+
+describe('the project map panel across sessions', () => {
+  it('closes when leaving a session, switching sessions, or on a session with no changed files', async () => {
+    const empty = {
+      ...passed,
+      page: {
+        ...passed.page,
+        id: 'claude-code:empty',
+        files: {
+          ...passed.page.files,
+          list: [],
+          perhaps: [],
+          shared: [],
+          wrote: [],
+          more: 0,
+          sum: { files: 0, added: 0, removed: 0, made: 0, gone: 0, perhaps: 0 },
+        },
+      },
+    };
+    const examples = [failed, passed, empty];
+    vi.stubGlobal('fetch', async (path: string) => {
+      const { pathname } = new URL(path, 'http://daemon.test');
+      const id = /^\/api\/sessions\/([^/]+)\/page$/.exec(pathname)?.[1];
+      if (!id) return new Promise<Response>(() => undefined);
+      const found = examples.find((one) => one.page.id === decodeURIComponent(id))?.page;
+      return found ? Response.json(found) : new Response(null, { status: 404 });
+    });
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const sessions = Object.fromEntries(examples.map((one) => [one.page.id, exampleSummary(one)]));
+    useAppStore.setState({
+      api: new ApiClient('key'),
+      sessions,
+      sessionOrder: sortIds(sessions),
+      sessionsLoaded: true,
+      panel: undefined,
+    });
+    let navigate = (_hash: string) => {};
+    function Host() {
+      const [hash, setHash] = useState(pageOf(failed.page.id));
+      navigate = setHash;
+      return <Pages hash={hash} now={Date.parse(EXAMPLE_NOW)} replace={() => {}} />;
+    }
+    const mounted = await mountWithMiniDom(<Host />);
+    const wait = async () => {
+      while (mounted.html().includes(LABELS.loading))
+        await act(() => new Promise<void>((done) => setTimeout(done)));
+    };
+    try {
+      await wait();
+
+      // Leaving session to list closes it, and returning does not reopen it.
+      await act(async () => useAppStore.getState().openPanel('where'));
+      expect(useAppStore.getState().panel).toBe('where');
+      await act(async () => navigate('#/'));
+      expect(useAppStore.getState().panel).toBeUndefined();
+      await act(async () => navigate(pageOf(failed.page.id)));
+      await wait();
+      expect(useAppStore.getState().panel).toBeUndefined();
+
+      // Switching from one session to another closes it.
+      await act(async () => useAppStore.getState().openPanel('where'));
+      await act(async () => navigate(pageOf(passed.page.id)));
+      await wait();
+      expect(useAppStore.getState().panel).toBeUndefined();
+
+      // Opening it on a session with 0 changed files closes it without rendering project-map.
+      await act(async () => navigate(pageOf(empty.page.id)));
+      await wait();
+      await act(async () => useAppStore.getState().openPanel('where'));
+      expect(useAppStore.getState().panel).toBeUndefined();
+      expect(mounted.html()).not.toContain('data-testid="project-map"');
+    } finally {
+      await mounted.unmount();
+      useAppStore.setState({ panel: undefined });
+    }
   });
 });
 
