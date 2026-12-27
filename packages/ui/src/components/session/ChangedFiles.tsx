@@ -121,15 +121,20 @@ function Batch({ page, files }: { page: SessionPage; files: readonly ChangedFile
     added: files.reduce((sum, one) => sum + one.added, 0),
     removed: files.reduce((sum, one) => sum + one.removed, 0),
   };
+  const folder = folderOf(first.path);
   return (
     <Fold
       className="sp-file sp-batch"
       summary={
         <>
           <span className="sp-path">
-            <b>
-              <Soft text={`${folderOf(first.path)}/`} />
-            </b>{' '}
+            {folder && (
+              <>
+                <b>
+                  <Soft text={`${folder}/`} />
+                </b>{' '}
+              </>
+            )}
             <span>{say.batch(files.length)}</span>
           </span>
           <span className="sp-count">{say.lines(all)}</span>

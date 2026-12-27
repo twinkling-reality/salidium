@@ -481,6 +481,26 @@ describe('changed files', () => {
     expect(shown.text()).toContain(say.batch(4));
   });
 
+  it('at the project root omit the leading slash in a batch summary', async () => {
+    const [first] = numbers.page.files.list;
+    if (!first) throw new Error('no file');
+    const list = ['alpha.ts', 'beta.ts', 'gamma.ts', 'delta.ts'].map((path) => ({
+      ...first,
+      path,
+      step: 'cmd-1',
+      added: 2,
+      removed: 1,
+    }));
+    const shown = await open({
+      ...numbers,
+      page: { ...numbers.page, files: { ...numbers.page.files, list } },
+    });
+    const batch = shown.findByAttr('class', 'sp-fold sp-file sp-batch');
+    const summary = batch?.findAll((node) => node.tagName === 'SUMMARY')[0];
+    expect(summary?.textContent).toContain(say.batch(4));
+    expect(summary?.textContent).not.toContain('/');
+  });
+
   it('of one folder and one command keep apart what they changed differently', async () => {
     const warned = vi.spyOn(console, 'error').mockImplementation(() => {});
     for (const [, example] of all) {
