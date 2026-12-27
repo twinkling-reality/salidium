@@ -137,4 +137,26 @@ describe('trusted executable resolution', () => {
       ).toBeUndefined();
     },
   );
+
+  it.skipIf(process.platform === 'win32')(
+    'preserves symlinked PATH directories when preserveSymlinks is set',
+    () => {
+      const root = temporaryDirectory();
+      const cellar = join(root, 'Cellar', 'node@24', '24.1.0', 'bin');
+      const opt = join(root, 'opt', 'node@24');
+      mkdirSync(cellar, { recursive: true });
+      mkdirSync(join(root, 'opt'), { recursive: true });
+      executable(join(cellar, 'node'));
+      symlinkSync(join(root, 'Cellar', 'node@24', '24.1.0'), opt);
+      const optBin = join(opt, 'bin');
+
+      expect(
+        trustedPathEntries({
+          environment: { PATH: optBin },
+          untrustedRoots: [],
+          preserveSymlinks: true,
+        }),
+      ).toEqual([optBin]);
+    },
+  );
 });

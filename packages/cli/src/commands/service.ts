@@ -26,8 +26,9 @@ import {
   describeMacOSService,
   disableMacOSService,
   inspectMacOSService,
-  missingNodeAdvice,
   prepareMacOSService,
+  serviceRuntimeAdvice,
+  serviceStateProblem,
   uninstallMacOSService,
 } from '../macosService.ts';
 import { runFirstRunOnboarding } from '../onboarding.ts';
@@ -403,13 +404,14 @@ export async function serviceCommand(
     const state = inspectMacOSService(serviceOptions);
     if (!options.quiet) {
       if (options.json) process.stdout.write(`${JSON.stringify(state)}\n`);
-      else process.stdout.write(`${describeMacOSService(state).join('\n')}\n`);
+      else
+        process.stdout.write(`${describeMacOSService(state, serviceOptions.version).join('\n')}\n`);
     }
     return state.installed &&
       state.enabled &&
       state.daemonLoaded &&
       state.menuLoaded &&
-      !state.nodeMissing
+      !serviceStateProblem(state, serviceOptions.version)
       ? 0
       : 1;
   }
@@ -447,11 +449,15 @@ export async function serviceCommand(
   if (command === 'enable') {
     validateDaemonEnvironment();
     const before = inspectMacOSService(serviceOptions);
+    if (before.manifestInvalid) {
+      process.stderr.write(`${serviceStateProblem(before, serviceOptions.version)}\n`);
+      return 1;
+    }
     if (!before.installed) {
       process.stderr.write('always-on mode is not installed; run `npx salidium service install`\n');
       return 1;
     }
-    const advice = missingNodeAdvice(before);
+    const advice = serviceRuntimeAdvice(before, serviceOptions.version);
     if (advice) {
       process.stderr.write(`${advice}\n`);
       return 1;
@@ -476,6 +482,14 @@ export async function serviceCommand(
   }
 
   const before = inspectMacOSService(serviceOptions);
+  if (before.manifestInvalid) {
+    process.stderr.write(`${serviceStateProblem(before, serviceOptions.version)}\n`);
+    return 1;
+  }
+  if (before.leftBehind && command === 'disable') {
+    process.stderr.write(`${serviceStateProblem(before, serviceOptions.version)}\n`);
+    return 1;
+  }
   if (!before.installed && !(before.leftBehind && command === 'uninstall')) {
     if (!options.quiet)
       process.stdout.write(

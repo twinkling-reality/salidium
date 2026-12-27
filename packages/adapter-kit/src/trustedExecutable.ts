@@ -7,6 +7,8 @@ export interface TrustedPathOptions {
   cwd?: string;
   /** Repository or other untrusted roots whose directories and executable targets are excluded. */
   untrustedRoots?: readonly string[];
+  /** Keep symlinked PATH directory spellings instead of collapsing them with realpathSync. */
+  preserveSymlinks?: boolean;
   platform?: NodeJS.Platform;
 }
 
@@ -68,10 +70,10 @@ export function trustedPathEntries(options: TrustedPathOptions = {}): string[] {
   const entries: string[] = [];
   for (const entry of path.split(delimiter)) {
     if (!entry || !isAbsolute(entry)) continue;
-    const directory = realpathOrSelf(entry);
-    if (!trusted(directory, platform, roots)) continue;
+    const resolved = realpathOrSelf(entry);
+    if (!trusted(entry, platform, roots) || !trusted(resolved, platform, roots)) continue;
     try {
-      const metadata = statSync(directory);
+      const metadata = statSync(resolved);
       if (!metadata.isDirectory()) continue;
       // The shared-writable rule reads host permission bits, so it is a fact about the host rather
       // than about the platform being modelled for path semantics. Windows derives `mode` from the
@@ -82,6 +84,7 @@ export function trustedPathEntries(options: TrustedPathOptions = {}): string[] {
     } catch {
       continue;
     }
+    const directory = options.preserveSymlinks ? entry : resolved;
     const key = normalized(directory, platform);
     if (seen.has(key)) continue;
     seen.add(key);

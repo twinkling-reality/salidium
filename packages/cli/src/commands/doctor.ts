@@ -13,7 +13,7 @@ import {
 import { PROTOCOL_VERSION } from '@salidium/protocol';
 import type { IntegrationContext, IntegrationValidation } from '../integrations.ts';
 import { providerIntegrations, storeIntegrationLines, storeIntegrations } from '../integrations.ts';
-import { inspectMacOSService, missingNodeAdvice } from '../macosService.ts';
+import { inspectMacOSService, serviceStateProblem } from '../macosService.ts';
 import {
   collectionStatus,
   collectionStatusLabel,
@@ -65,7 +65,7 @@ export async function doctorCommand(options: {
         : 'daemon not running',
   );
   const service = inspectMacOSService({ home: salidiumHome, userHome });
-  const serviceProblem = service.enabled ? missingNodeAdvice(service) : undefined;
+  const serviceProblem = serviceStateProblem(service, VERSION);
   if (serviceProblem) {
     lines.push(serviceProblem);
     problems++;

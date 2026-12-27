@@ -156,9 +156,7 @@ describe('macOS always-on service', () => {
     writeFileSync(versioned, 'node');
     const stable = join(stableBin, 'node');
     symlinkSync(versioned, stable);
-    expect(resolveStableNodeExecutable(versioned, { PATH: stableBin })).toBe(
-      join(realpathSync(stableBin), 'node'),
-    );
+    expect(resolveStableNodeExecutable(versioned, { PATH: stableBin })).toBe(stable);
   });
 
   it('renders escaped, crash-only restart LaunchAgents', () => {
@@ -668,5 +666,57 @@ describe('menu bar byte rendering', () => {
     expect(asks).toBeGreaterThan(0);
     expect(agrees).toBeGreaterThan(asks);
     expect(body).not.toContain('token');
+  });
+
+  it('preserves symlinked node PATH dirs and skips ephemeral fnm_multishells', () => {
+    const root = temporaryDirectory();
+    const cellarBin = join(root, 'brew', 'Cellar', 'node@24', '24.1.0', 'bin');
+    const optLink = join(root, 'brew', 'opt', 'node@24');
+    const multiBin = join(root, 'fnm_multishells', '12345_99999', 'bin');
+    mkdirSync(cellarBin, { recursive: true });
+    mkdirSync(join(root, 'brew', 'opt'), { recursive: true });
+    mkdirSync(multiBin, { recursive: true });
+    const realNode = join(cellarBin, 'node');
+    writeFileSync(realNode, 'node');
+    chmodSync(realNode, 0o755);
+    symlinkSync(join(root, 'brew', 'Cellar', 'node@24', '24.1.0'), optLink);
+    symlinkSync(realNode, join(multiBin, 'node'));
+
+    const optBin = join(optLink, 'bin');
+    expect(
+      resolveStableNodeExecutable(realNode, {
+        PATH: `${multiBin}:${optBin}`,
+      }),
+    ).toBe(join(optBin, 'node'));
+    expect(
+      resolveStableNodeExecutable(join(multiBin, 'node'), {
+        PATH: multiBin,
+      }),
+    ).not.toContain('fnm_multishells');
+  });
+
+  it('handles directory plist paths safely and reports leftBehind, corrupt manifest, and version mismatch', () => {
+    const { userHome, home, swiftc } = fixture();
+    const { run } = launchctlRunner(swiftc);
+    const paths = macOSServicePaths(home, userHome);
+    mkdirSync(paths.daemonPlist, { recursive: true });
+    const dirState = inspectMacOSService({ home, userHome, platform: 'darwin', uid: 501, run });
+    expect(dirState.leftBehind).toBe(false);
+
+    rmSync(paths.daemonPlist, { recursive: true, force: true });
+    writeFileSync(
+      paths.daemonPlist,
+      `<plist><string>${paths.daemonLauncher}</string></plist>\n`,
+      'utf8',
+    );
+    const leftState = inspectMacOSService({ home, userHome, platform: 'darwin', uid: 501, run });
+    expect(leftState.leftBehind).toBe(true);
+    expect(describeMacOSService(leftState).join('\n')).toContain('service uninstall');
+
+    mkdirSync(paths.root, { recursive: true });
+    writeFileSync(paths.manifest, '{broken', 'utf8');
+    const corrupt = inspectMacOSService({ home, userHome, platform: 'darwin', uid: 501, run });
+    expect(corrupt.manifestInvalid).toBe(true);
+    expect(describeMacOSService(corrupt).join('\n')).toContain('invalid');
   });
 });

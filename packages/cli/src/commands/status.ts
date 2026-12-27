@@ -25,7 +25,7 @@ import type {
   QueueInspection,
 } from '@salidium/protocol';
 import { refusal } from '../daemonAnswer.ts';
-import { inspectMacOSService, missingNodeAdvice } from '../macosService.ts';
+import { inspectMacOSService, serviceStateProblem } from '../macosService.ts';
 import {
   checkDaemonCanStart,
   collectionStatus,
@@ -53,6 +53,7 @@ import {
   storeDamageAdvice,
   storeLabel,
   userHome,
+  VERSION,
 } from './shared.ts';
 
 /*
@@ -173,7 +174,7 @@ export async function statusCommand(options: {
   let providers: ProviderObservation[] = [];
   let nextProviderInspectionAt = 0;
   const service = inspectMacOSService({ home: salidiumHome, userHome });
-  const serviceProblem = service.enabled ? missingNodeAdvice(service) : undefined;
+  const serviceProblem = serviceStateProblem(service, VERSION);
   try {
     do {
       const daemon = readDaemonJson(salidiumHome);
@@ -251,7 +252,11 @@ export async function statusCommand(options: {
           process.stdout.write(
             service.installed
               ? `Always-on: ${service.enabled ? 'Enabled' : 'Disabled'} · daemon ${service.daemonLoaded ? 'loaded' : 'not loaded'} · menu bar ${service.menuLoaded ? 'loaded' : 'not loaded'}\n`
-              : 'Always-on: Not installed · enable with npx salidium service install\n',
+              : service.manifestInvalid
+                ? `Always-on: Invalid installation manifest (${service.paths.manifest})\n`
+                : service.leftBehind
+                  ? 'Always-on: Orphaned login items remain · remove with npx salidium service uninstall\n'
+                  : 'Always-on: Not installed · enable with npx salidium service install\n',
           );
         // A running Salidium goes on without its Node.js, until the next login or crash.
         if (serviceProblem && health.daemon.state !== 'stopped')

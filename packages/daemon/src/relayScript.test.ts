@@ -1456,4 +1456,20 @@ describe('the installed hook relay', () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it('always includes system PATH directories even when another trusted directory exists', () => {
+    const root = mkdtempSync(join(tmpdir(), 'salidium-relay-path-'));
+    try {
+      const extraBin = join(root, 'only-bin');
+      mkdirSync(extraBin, { mode: 0o700 });
+      const relay = writeRelayScript(join(root, 'hooks'), root, { PATH: extraBin });
+      const text = readFileSync(relay, 'utf8');
+      const pathLine = text.split('\n').find((line) => line.startsWith("PATH='")) ?? '';
+      for (const dir of ['/usr/bin', '/bin', '/usr/sbin', '/sbin']) {
+        expect(pathLine).toContain(dir);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

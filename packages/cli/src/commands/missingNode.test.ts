@@ -159,7 +159,8 @@ it('says it also while Salidium still runs, before the next login ends it', asyn
 }, 60_000);
 
 it('says nothing of it for an installation that did not write the path down', async () => {
-  writeInstallation({});
+  const { VERSION } = await import('./shared.ts');
+  writeInstallation({ salidiumVersion: VERSION });
   const [first = ''] = (await status()).text.split('\n');
   expect(first).toContain('Start it with `npx salidium`');
   const told = await service('status');
@@ -169,6 +170,43 @@ it('says nothing of it for an installation that did not write the path down', as
   expect(checked.code).toBe(0);
   expect([first, told.text, checked.text].join('\n')).not.toMatch(/gone/);
   expect(JSON.parse((await doctor(true)).text).serviceProblem).toBeNull();
+}, 60_000);
+
+it('checks version mismatch before resuming pause or activating in service enable, and reports it everywhere', async () => {
+  writeInstallation({ salidiumVersion: '0.8.0' });
+  const pausePath = join(root, 'state', 'hooks-paused');
+  writeFileSync(
+    pausePath,
+    JSON.stringify({
+      version: 1,
+      reason: 'stop',
+      pausedAt: '2026-01-01T00:00:00.000Z',
+      expiresAt: '2099-01-01T00:00:00.000Z',
+    }),
+  );
+  vi.resetModules();
+  vi.doMock('node:os', async (original) => ({
+    ...(await original<typeof import('node:os')>()),
+    platform: () => 'darwin',
+  }));
+  const { existsSync } = await import('node:fs');
+  const enabled = await service('enable');
+  expect(enabled.code).toBe(1);
+  expect(enabled.text).toContain('0.8.0');
+  expect(existsSync(pausePath)).toBe(true);
+  expect(asked.map(([action]) => action)).not.toContain('enable');
+  expect(asked.map(([action]) => action)).not.toContain('bootstrap');
+
+  expect((await status()).text).toContain('0.8.0');
+  expect((await doctor()).text).toContain('0.8.0');
+  expect(JSON.parse((await doctor(true)).text).serviceProblem).toContain('0.8.0');
+
+  // Corrupt manifest must not silently exit 0 on disable/uninstall.
+  writeFileSync(join(root, 'state', 'service', 'installation.json'), '{broken');
+  expect((await service('disable')).code).toBe(1);
+  expect((await service('uninstall')).code).toBe(1);
+  expect((await doctor()).text).toContain('invalid');
+  expect((await status()).text).toContain('invalid');
 }, 60_000);
 
 it('is no problem while always-on mode is off, until it is switched on', async () => {

@@ -3,6 +3,7 @@ import {
   chmodSync,
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   realpathSync,
@@ -76,6 +77,8 @@ export interface MacOSServiceState {
   installed: boolean;
   /** Login items whose files were deleted with the Salidium folder. macOS still tries to start them. */
   leftBehind: boolean;
+  /** The ownership manifest exists on disk but cannot be parsed or fails validation. */
+  manifestInvalid: boolean;
   installedVersion: string | null;
   /** The Node.js that starts Salidium at login; null when the installation did not write it down. */
   nodeExecutable: string | null;
@@ -206,18 +209,33 @@ function assertMacOS(platform: NodeJS.Platform): void {
     throw new Error('the always-on service and menu bar are currently available on macOS only');
 }
 
+function isRegularFile(path: string): boolean {
+  try {
+    const stat = lstatSync(path);
+    return !stat.isSymbolicLink() && stat.isFile();
+  } catch {
+    return false;
+  }
+}
+
 /** Our own login items after the folder with their files and ownership marker was deleted. */
 function isLeftBehind(paths: MacOSServicePaths): boolean {
   if (existsSync(paths.root)) return false;
   const items = [
     [paths.daemonPlist, paths.daemonLauncher],
     [paths.menuPlist, paths.menuLauncher],
-  ].filter(([plist = '']) => existsSync(plist));
+  ].filter(([plist = '']) => isRegularFile(plist));
   return (
     items.length > 0 &&
-    items.every(([plist = '', launcher = '']) =>
-      readFileSync(plist, 'utf8').includes(`<string>${escapePlistText(launcher)}</string>`),
-    )
+    items.every(([plist = '', launcher = '']) => {
+      try {
+        return readFileSync(plist, 'utf8').includes(
+          `<string>${escapePlistText(launcher)}</string>`,
+        );
+      } catch {
+        return false;
+      }
+    })
   );
 }
 
@@ -350,16 +368,19 @@ export function resolveStableNodeExecutable(
   } catch {
     return current;
   }
+  const isEphemeral = (path: string) => /(^|\/)fnm_multishells(\/|$)/.test(path);
   const preferred = [
     '/opt/homebrew/bin',
     '/usr/local/bin',
     ...trustedPathEntries({
       environment,
       platform: 'darwin',
+      preserveSymlinks: true,
     }),
   ];
   const seen = new Set<string>();
   for (const directory of preferred) {
+    if (isEphemeral(directory)) continue;
     const candidate = join(directory, 'node');
     if (seen.has(candidate)) continue;
     seen.add(candidate);
@@ -369,7 +390,7 @@ export function resolveStableNodeExecutable(
       /* Try the next installation entry. */
     }
   }
-  return current;
+  return isEphemeral(current) ? target : current;
 }
 
 function normalizedOptions(options: MacOSServiceOptions) {
@@ -673,13 +694,16 @@ function isGone(path: string): boolean {
 export function inspectMacOSService(options: MacOSServiceOptions = {}): MacOSServiceState {
   const resolved = normalizedOptions(options);
   const supported = resolved.platform === 'darwin';
+  const manifestExists = existsSync(resolved.paths.manifest);
   const manifest = readManifest(resolved.paths);
+  const manifestInvalid = manifestExists && manifest === undefined;
   const installed = manifest !== undefined;
   if (!supported || !installed)
     return {
       supported,
       installed,
       leftBehind: supported && isLeftBehind(resolved.paths),
+      manifestInvalid: supported && manifestInvalid,
       installedVersion: manifest?.salidiumVersion ?? null,
       nodeExecutable: null,
       nodeMissing: false,
@@ -697,6 +721,7 @@ export function inspectMacOSService(options: MacOSServiceOptions = {}): MacOSSer
     supported,
     installed,
     leftBehind: false,
+    manifestInvalid: false,
     installedVersion: manifest?.salidiumVersion ?? null,
     nodeExecutable,
     nodeMissing: nodeExecutable !== null && isGone(nodeExecutable),
@@ -724,14 +749,51 @@ export function missingNodeAdvice(
     : undefined;
 }
 
+/** Whether an installed service runtime cannot start this CLI version (missing Node or version mismatch). */
+export function serviceRuntimeAdvice(
+  state: Pick<
+    MacOSServiceState,
+    'installed' | 'installedVersion' | 'nodeExecutable' | 'nodeMissing'
+  >,
+  version?: string,
+): string | undefined {
+  if (!state.installed) return undefined;
+  const advice = missingNodeAdvice(state);
+  if (advice) return advice;
+  if (!version || state.installedVersion === version) return undefined;
+  return `the always-on runtime is ${state.installedVersion ?? 'unknown'}, but this CLI is ${version}; run \`npx salidium service install\` to update it`;
+}
+
+/** User-facing problem for orphaned items, invalid manifest, missing Node, or enabled version mismatch. */
+export function serviceStateProblem(
+  state: Pick<
+    MacOSServiceState,
+    | 'supported'
+    | 'installed'
+    | 'leftBehind'
+    | 'manifestInvalid'
+    | 'enabled'
+    | 'installedVersion'
+    | 'nodeExecutable'
+    | 'nodeMissing'
+    | 'paths'
+  >,
+  version?: string,
+): string | undefined {
+  if (!state.supported) return undefined;
+  if (state.manifestInvalid)
+    return `service ownership marker is invalid (${state.paths.manifest}); nothing was changed`;
+  if (state.leftBehind)
+    return 'Always-on login items were left behind after the Salidium folder was removed; run `npx salidium service uninstall` to clean them up.';
+  if (!state.enabled) return undefined;
+  return serviceRuntimeAdvice(state, version);
+}
+
 /** Why the login service cannot run the daemon of this CLI, or nothing. Ask before one is stopped. */
 export function whyServiceCannotStart(options: MacOSServiceOptions = {}): string | undefined {
   const state = inspectMacOSService(options);
   if (!state.enabled) return undefined;
-  const advice = missingNodeAdvice(state);
-  if (advice) return advice;
-  if (!options.version || state.installedVersion === options.version) return undefined;
-  return `the always-on runtime is ${state.installedVersion ?? 'unknown'}, but this CLI is ${options.version}; run \`npx salidium service install\` to update it`;
+  return serviceRuntimeAdvice(state, options.version);
 }
 
 /** Starts a loaded, cleanly stopped LaunchAgent instead of escaping launchd supervision. */
@@ -768,11 +830,21 @@ export function kickstartManagedDaemon(options: MacOSServiceOptions = {}): Manag
 }
 
 /** Only for user-facing diagnostics; never place secrets or daemon tokens in a LaunchAgent. */
-export function describeMacOSService(state: MacOSServiceState): string[] {
+export function describeMacOSService(state: MacOSServiceState, currentVersion?: string): string[] {
   if (!state.supported) return ['Always-on mode: unavailable on this operating system'];
+  if (state.manifestInvalid)
+    return [
+      `Always-on mode: invalid installation manifest (${state.paths.manifest})`,
+      'Repair: inspect or remove the corrupt manifest, then run `npx salidium service install`',
+    ];
+  if (state.leftBehind)
+    return [
+      'Always-on mode: orphaned login items remain without service files',
+      'Remove: npx salidium service uninstall',
+    ];
   if (!state.installed)
     return ['Always-on mode: not installed', 'Install: npx salidium service install'];
-  const advice = missingNodeAdvice(state);
+  const advice = serviceRuntimeAdvice(state, currentVersion);
   return [
     `Always-on mode: ${state.enabled ? 'enabled' : 'disabled'}`,
     `Installed runtime: ${state.installedVersion ?? 'unknown'}`,

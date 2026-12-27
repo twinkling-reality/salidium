@@ -42,8 +42,11 @@ export function writeRelayScript(
 ): string {
   mkdirSync(hooksDir, { recursive: true, mode: 0o700 });
   const path = join(hooksDir, 'relay.sh');
-  const relayPath =
-    trustedPathEntries({ environment }).join(':') || '/usr/bin:/bin:/usr/sbin:/sbin';
+  const entries = trustedPathEntries({ environment });
+  for (const required of ['/usr/bin', '/bin', '/usr/sbin', '/sbin']) {
+    if (!entries.includes(required)) entries.push(required);
+  }
+  const relayPath = entries.join(':');
   const truncatedPayload = JSON.stringify({
     [TRUNCATED_HOOK_PAYLOAD_KEY]: true,
     limitBytes: MAX_INGEST_PAYLOAD_BYTES,
