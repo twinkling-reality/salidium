@@ -38,6 +38,7 @@ import {
   parseTrustZone,
   type SessionVerificationStatus,
   selectAffectedTests,
+  type TrustZone,
   type VerifiedTestRunRecord,
 } from '@salidium/engine';
 import { isTestLikePath, safeRelPath, scrubText } from '@salidium/views';
@@ -797,7 +798,17 @@ export async function runVerifyCommand(
     }
   }
 
-  const trustZone = parseTrustZone(trustZoneRaw) ?? 'personal';
+  let trustZone: TrustZone = 'personal';
+  if (trustZoneRaw !== undefined) {
+    const parsed = parseTrustZone(trustZoneRaw);
+    if (!parsed) {
+      const msg = 'Invalid --trust-zone: expected "personal", "oss-reference", or "client:<slug>".';
+      if (json) io.out(`${JSON.stringify({ ok: false, error: msg }, null, 2)}\n`);
+      else io.err(`${msg}\n`);
+      return 2;
+    }
+    trustZone = parsed;
+  }
   const prefixes: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const tok = argv[i] ?? '';

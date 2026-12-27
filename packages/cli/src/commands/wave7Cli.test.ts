@@ -501,4 +501,18 @@ describe('Wave 7 CLI, SCIP Build, Verify & Guardrail Security', () => {
     expect(helpOut).toContain('salidium scip <build|import|inspect>');
     expect(/[\u2014\u2013]/.test(helpOut)).toBe(false);
   });
+
+  it('fails closed on invalid --trust-zone in verify', async () => {
+    const { repoDir, homeDir } = initGitRepo({
+      'src/index.ts': 'export const ok = true;\n',
+    });
+    const io = makeIo();
+    const code = await runVerifyCommand([repoDir, '--trust-zone=client_typo', '--json'], {
+      cwd: repoDir,
+      home: homeDir,
+      io: io.io,
+    });
+    expect(code).toBe(2);
+    expect(`${io.stdout}${io.stderr}`).toContain('Invalid --trust-zone');
+  });
 });

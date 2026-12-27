@@ -1358,11 +1358,21 @@ export async function runTourCommand(
   }
 
   // Local repository commit-pinned tour
+  const tzRaw = getFlagValue(argv, '--trust-zone');
+  let trustZone: TrustZone = 'personal';
+  if (tzRaw !== undefined) {
+    const parsed = parseTrustZone(tzRaw);
+    if (!parsed) {
+      const msg = 'Invalid --trust-zone: expected "personal", "oss-reference", or "client:<slug>".';
+      if (json) writeJson(io, { ok: false, error: msg });
+      else io.err(`${msg}\n`);
+      return 2;
+    }
+    trustZone = parsed;
+  }
   const pos = positionalArgs(argv);
   const targetPath = resolve(cwd, pos[1] ?? '.');
   const ctx = await loadRepoContext(targetPath, home, { includeWorkingTree: false });
-  const trustZone: TrustZone =
-    parseTrustZone(getFlagValue(argv, '--trust-zone') ?? 'personal') ?? 'personal';
   const tour = buildGuidedTour({
     sourceId: ctx.sourceId,
     title: `${ctx.displayLabel} Architecture Tour`,

@@ -658,4 +658,20 @@ describe('Salidium local stdio MCP engine tools + adversarial security', () => {
     );
     expect(mcpResult<{ isError: boolean }>(badPrefix).isError).toBe(true);
   });
+
+  it('fails closed on invalid --trust-zone in tour', async () => {
+    const root = makeTempDir('salidium-tour-tz-');
+    const repo = join(root, 'repo');
+    const home = join(root, 'home');
+    mkdirSync(home, { recursive: true });
+    initRepo(repo, { 'src/index.ts': 'export const ok = true;\n' });
+    const io = captureIo();
+    const code = await runTourCommand(['tour', repo, '--trust-zone=client_typo', '--json'], {
+      cwd: repo,
+      home,
+      io: io.io,
+    });
+    expect(code).toBe(2);
+    expect(`${io.stdout}${io.stderr}`).toContain('Invalid --trust-zone');
+  });
 });
