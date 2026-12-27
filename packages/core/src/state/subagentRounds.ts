@@ -124,7 +124,11 @@ function completedBy({ rounds }: SubagentState, round: Round): Round | undefined
   // A hook tells an end and its report at once.
   const canCome = before?.silent && (hasReport(before) || !before.end?.at.hook);
   const isOnlyReport = hasReport(round) && !earliest(round.start) && !round.end?.at.hook;
-  return canCome && isOnlyReport ? before : undefined;
+  const isNear =
+    !!before?.end &&
+    !!round.end &&
+    isOneMoment(earliest(before.end.at) ?? '', earliest(round.end.at) ?? '');
+  return canCome && isOnlyReport && isNear ? before : undefined;
 }
 
 /** Each way tells the starts in their order: this is the one after the last that it told. */
@@ -272,7 +276,7 @@ function endRound(
     ((valuesIn(next, before, true)?.length ?? 0) > 0 && !valuesIn(before, next, true)?.length);
   const words = replaces ? next : before;
   round.end = { at: { ...told, ...at }, ...(words ? { words } : {}) };
-  if (told.record && !report) round.silent = true;
+  if (told.record && !report && state.provider === 'codex') round.silent = true;
   if (replaces && words) {
     round.report = seq;
     if (lane.rounds.findLast(hasReport) === round) {
@@ -443,8 +447,9 @@ function isNextTask(lane: SubagentState, before: Round, round: Round): boolean {
   const { end } = round;
   if (isStartTold(round)) return true;
   const over = before.end?.at;
-  // Its report can still come, unless a hook told that there is none.
-  if (!over?.record || !(over.hook || hasReport(before))) return false;
+  if (!over?.record) return false;
+  // A Codex record end without words can still receive its report shortly after.
+  if (before.silent && !(over.hook || hasReport(before))) return !!end && !completedBy(lane, round);
   if (end && !end.at.record) return !isOneMoment(over.record, end.at.hook ?? '');
   return !completedBy(lane, round);
 }

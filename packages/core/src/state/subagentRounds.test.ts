@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { projectSession } from '../projections/projectSession.ts';
 import { createInitialState } from './createInitialState.ts';
 import { applyEvent } from './reducer.ts';
+import { tasksOf } from './subagentRounds.ts';
 
 const ID = 'claude-code:ends';
 const at = (seconds: number) =>
@@ -874,6 +875,58 @@ describe('an end that the record tells without the report, which it tells later'
       expect(lane?.endedAt).toBe(at(24));
     },
   );
+
+  it('does not treat a later reported task as completing an earlier silent round across a gap', () => {
+    const { lane } = read(
+      [
+        ...begin(),
+        record(1, 'subagent.started', a),
+        hook(1.05, 'subagent.started', a),
+        ends(record, 3),
+        works(22, 's2'),
+        ends(record, 25, 'Two.'),
+        hook(21.1, 'subagent.started', a),
+        ends(hook, 24, 'Two.'),
+      ],
+      1,
+      'codex',
+    );
+    expect(lane?.rounds).toHaveLength(2);
+    expect(lane?.rounds[0]?.report).toBeUndefined();
+    expect(lane?.rounds[1]).toMatchObject({
+      start: { hook: at(21.1) },
+      end: { at: { hook: at(24), record: at(25) }, words: 'Two.' },
+    });
+    expect(lane?.endedAt).toBe(at(24));
+  });
+
+  it('keeps a silent OpenCode round separate from a reported task shortly after it', () => {
+    const { lane } = read(
+      [
+        ...begin(),
+        record(206.733, 'subagent.started', a),
+        ends(record, 290.193),
+        ends(record, 291.431, 'Task 6.'),
+      ],
+      1,
+      'opencode',
+    );
+    expect(lane?.rounds).toHaveLength(2);
+    const tasks = lane ? tasksOf(lane) : [];
+    expect(tasks).toHaveLength(2);
+    expect(tasks[0]?.[0]?.report).toBeUndefined();
+    expect(tasks[1]?.[0]?.end?.words).toBe('Task 6.');
+  });
+
+  it('does not spawn a second task while a Codex silent round still awaits its report', () => {
+    const { lane } = read(
+      [...begin(), record(1, 'subagent.started', a), ends(record, 10.01), works(10.5, 'c2')],
+      1,
+      'codex',
+    );
+    expect(lane?.endedAt).toBeUndefined();
+    expect(lane ? tasksOf(lane) : []).toHaveLength(1);
+  });
 });
 
 describe('round boundary and moved ends', () => {
