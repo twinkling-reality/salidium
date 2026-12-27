@@ -426,8 +426,8 @@ dotfile, or the first three or more characters of the name: `.env*`, `.e*`, `*.p
 'process\.env'`, `awk '/\.env/'`, `git log -S .env`) and a filter (`--exclude=.env`, `rg -g '!.env'`) are
 never read as paths, and `set` and `export` count as dumps only when bare. A command of a cloud or secret
 tool that prints a bare credential counts as well (`gh auth token`, `gcloud auth print-access-token`, `op
-read`, `echo $API_TOKEN`), unless its output goes to a file, or through a pipe to a command that does
-more than pass it on: `gh auth token | docker login --password-stdin` keeps its output, `kubectl get
+read`, `sops -d`, `echo $API_TOKEN`), unless its output goes to a file, or through a pipe to a command that
+does more than pass it on: `gh auth token | docker login --password-stdin` keeps its output, `kubectl get
 secret db -o yaml | cat` does not. A command that prints no line of the file keeps its output too: `grep
 -q`, `grep -c`, `grep -l`, `rg --files`, `sed -i`, `git log --oneline -- .env`, `git diff --stat`. The
 changed lines of `.env.example`, `.env.sample` and `.env.template` in `git diff`, `git show` and `git log
@@ -468,18 +468,36 @@ itself repeats, so it does not depend on which hook came first. A command result
 names no command is withheld. The raw view asks about the whole provider record: when any event of a record is
 withheld, a patch in it names a sensitive file, or a command in it changed one, the record is.
 
+A tool for files says more than what is stored of it: the lines that the agent read, the text that it
+wrote, a patch, the error of a failed edit. For a sensitive file the adapter hands these over in the field
+`withheld` of the event. The redaction learns from it which values to hide in the rest of the session, and
+drops it, also from an event that cannot be read. It is never stored.
+
+A command that gives a program its password as a word (`docker login -p X`, `echo X | sudo -S`,
+`mysqladmin password X`) keeps everything but that word, because a person has to see what the agent ran,
+and the state judges by it which checks, files and Git steps it was. Which option or word of which
+program takes a password stands in one table (`packages/core/src/redaction/givenSecrets.ts`), and an
+option or a setting of any program counts whose name says it (`--db-password`). The command is read as a
+shell reads it, also inside `bash -c`, `ssh` and `docker exec`, so a commit message or a search that
+names `docker login -p` loses nothing. A form that is only a guess, such as `--key X`, hides nothing
+there. The value is known in the rest of the session like any other. The original record is searched for
+the same command. `packages/core/src/redaction/givenSecrets.test.ts` holds that no command of the
+recorded sessions and of the made-up ones loses a word, and that a command says the same about its steps
+with the mark and with a harmless word in its place.
+
 A command that a person types after `!` in Claude Code or Codex is a step of that person, and in Claude
 Code a request too when the agent was asked about it. In Claude Code one that gives its program a
 password as `docker login -p` does is kept as the name of that program, and the output of one that shows
-a password is not kept (`packages/adapters/claude-code/src/typedSecrets.ts`). What a person types into a
+a password is not kept (`packages/adapters/claude-code/src/typedSecrets.ts`). It reads the same table,
+also the guesses in it, since nothing but the program is lost by a wrong one. What a person types into a
 question of either agent is not kept where it can be a secret, which the question says, or the form of
 the words (`packages/adapter-kit/src/typedAnswers.ts`). The adapter hands what it left out to the
 redaction, in the field `secrets` of the event, so that it is known in the rest of the session. That
-field is never stored. Versions up to 0.9.0 stored a typed command of Claude Code
-and its output as two requests, and the record of each can still be opened. The same rules hold there
+field is never stored. Versions up to 0.9.0 stored a typed command of Claude Code and its output as two
+requests, and the record of each can still be opened. The same rules hold there
 (`packages/core/src/redaction/typedCommands.ts`); an output stays only when the record before it names
 the command. OpenCode's typed commands are stored as a notice with their first line, without what that
-writes into a sensitive file.
+writes into a sensitive file or gives to a program as a password.
 
 The output of such a command can repeat what it wrote: a script says what it set, an interpreter quotes
 the line that it could not run. So the written values are taken out of it too
@@ -502,12 +520,12 @@ value in what comes later.
 
 What was hidden once stays hidden in its session (`packages/core/src/redaction/knownValues.ts`). The
 daemon holds the values of each session in memory: those that a rule finds in any text, those that a
-command writes into a sensitive file, and those that are read in a text before it is withheld, such as
-the output of `cat .env`. In every later text, and in the name of a file, they are hidden wherever they
-stand as a whole, also as JSON, an address or HTML writes them, and one within the other. Letters and
-digits right beside one, or behind a `-` or `_`, make another word of it. Nothing about these values is
-stored or logged: where one is found, the usual placeholder stands. Its number is remembered in the same
-memory, by a hash.
+command writes into a sensitive file or gives to a program, and those that are read in a text before it
+is withheld, such as the output of `cat .env` or what a tool for files read there. In every later text,
+and in the name of a file, they are hidden wherever they stand as a whole, also as JSON, an address or
+HTML writes them, and one within the other. Letters and digits right beside one, or behind a `-` or `_`,
+make another word of it. Nothing about these values is stored or logged: where one is found, the usual
+placeholder stands. Its number is remembered in the same memory, by a hash.
 
 Only a value that says enough is taken: at least eight characters, and by the measure above no ordinary
 word, name, place or address, nor the folder of the session or what the same text names as a user, a
@@ -643,9 +661,8 @@ word that a command wrote stays in its output when its setting is not named besi
 value when the daemon restarts, or the history of the session is cleaned, between a command and its
 result and no hook repeats the command; a value that a command makes itself (`openssl rand`) stays, and
 so does one that a later command prints, or one in the background, when it is no value that is known for
-the session: an ordinary word, one that is shorter than eight characters, one that stood only in a
-sensitive file that the agent read or made with its own tool for files, of which nothing but the name
-comes to the redaction, one that a code cell of Codex wrote whose commands are not recorded one by one,
+the session: an ordinary word, one that is shorter than eight characters, one that a code cell of Codex
+wrote whose commands are not recorded one by one,
 one behind the 300th letter of a call of an MCP tool, where the adapter cuts it, one that is broken over
 lines or written in base64, one of another session such as that of a helper of Codex, or one from before
 a restart; the original record of a long output can show such a value that the stored excerpt leaves out;

@@ -503,12 +503,16 @@ also show the original line from the agent's own file, and the same rules apply 
 - **A string that looks like a key or a password** is replaced by a mark such as `[GITHUB_TOKEN#1]`.
 - **A file that holds secrets**, such as `.env`, `prod.env`, a private key, or the credentials of a
   cloud tool: what a command prints of it and what is written into it are left out, also through
-  `ssh` or in a container, and also where the command says only `config` and runs in `~/.aws`. Of a
-  line `API_KEY=value` in a short command that writes a `.env` the name stays. A diff of `.env.example`,
+  `ssh` or in a container, and also where the command says only `config` and runs in `~/.aws`. The same
+  holds for what the agent reads, writes or changes there with its own tools for files. Of a line
+  `API_KEY=value` in a short command that writes a `.env` the name stays. A diff of `.env.example`,
   `.env.sample` or `.env.template` is shown, and a value in it that looks like a real secret is hidden
   like any other.
-- **A command that prints a sign-in key**, such as `gh auth token` or `printenv`: its output is left
-  out.
+- **A command that prints a sign-in key or a password**, such as `gh auth token`, `printenv` or `bw get
+  password`: its output is left out.
+- **A password that a command gives to a program**, such as `docker login -p`, `--password` or an `echo`
+  for `sudo`, when the agent runs the command or you type it in Codex or OpenCode: only the password is
+  left out, so you can still see what ran.
 - **A password that you type** in Claude Code behind `!`, such as `docker login -p`, or into a question
   that asks for one: the command is left out up to the name of its program, and the answer is left out.
   Whatever you type there is also left out when it looks like a password, as `Mango7river` does.
@@ -532,16 +536,15 @@ Not every secret can be recognized. These stay readable in your history:
   does not know to take one: it knows the options of common programs, and the words for a password and
   a key in some forty languages
 - a password that is broken over two lines or written in base64, and one that is a part of a longer word
-- a password that an agent, or a command that you type in Codex, gives to a program as a word of its own
-  (`docker login -p`)
+- a password that such a command gives in a way that Salidium does not know: it knows the options of
+  common programs and, for any program, a name that says it (`--db-password X`, `DB_PASSWORD=X`), and not
+  `PASS=X ./deploy.sh`, or ordinary words in a text that is sent (`curl -d '{"password": "quiet-heron"}'`)
 - a file that is read by a script (`python3 -c`, `node -e`) or by a name in a variable
   (`f=.env; cat "$f"`)
 - a line of such a file that a search through a whole folder finds (`grep -r KEY .`)
 - a password that a command creates and prints itself
 - what came before the step in which Salidium first recognized a password: the password stays readable
   there
-- a value of a file that the agent read or made with its own tool for files, and not with a command, when
-  it stands alone later
 - the value of a setting whose name does not say that it is a secret, unless it looks as if it was made
   at random (`Wq8821k`), and also then when a file or a folder that the session had before is named after
   it, such as `Wq8821k/` or `src/backup.Wq8821k.sql`: then it is taken for a name and stays readable
