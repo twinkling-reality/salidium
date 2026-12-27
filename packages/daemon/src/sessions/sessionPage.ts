@@ -417,6 +417,7 @@ export class SessionPages {
     const around: Omit<Around, keyof Told> = {
       ask: { can: 'copy', ...(file && existsSync(file) ? { file } : {}) },
       ...this.pausedOf(state),
+      ...this.gapsOf(state),
       heard: this.heardOf(sessionId),
       ...this.started(),
       ...this.compared(state),
@@ -482,6 +483,18 @@ export class SessionPages {
       perhapsPaused: pausesOf(true),
       ...(pausedSince && pausedSince < silent ? { pausedSince } : {}),
     };
+  }
+
+  private gapsOf(state: RunState): Pick<Around, 'gaps'> {
+    const { recordingGaps } = this.registry;
+    const { startedAt = '', lastEventAt } = state;
+    if (!recordingGaps.length || !lastEventAt) return {};
+    const open = state.status === 'waiting' ? WAITS_AT_MOST_MS : WORKING_STALE_MS;
+    const silent = new Date(Date.parse(lastEventAt) + open).toISOString();
+    const meant = recordingGaps.filter(
+      ({ from, to }) => (to === null || to > startedAt) && (from === null || from < silent),
+    );
+    return meant.length ? { gaps: meant } : {};
   }
 
   private toldOf(state: RunState): Told {
@@ -852,7 +865,13 @@ export class SessionPages {
   private bare(state: RunState): SessionPage {
     const heard = this.heardOf(state.sessionId);
     const paused = this.pausedOf(state);
-    const around = { heard, ...paused, ...this.started(), ...this.toldOf(state) };
+    const around = {
+      heard,
+      ...paused,
+      ...this.gapsOf(state),
+      ...this.started(),
+      ...this.toldOf(state),
+    };
     const { page, until } = heldPageOf(state, this.now(), around);
     this.holds(state.sessionId, until);
     return page;

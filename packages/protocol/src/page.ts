@@ -303,6 +303,8 @@ export interface Facts {
    */
   background?: { helpers: number; commands: string[]; lately?: true };
   apart: Apart[];
+  /** Stashes made in this session that have not been popped or dropped. */
+  stashes?: Array<{ at: string; where?: RunFolder; step?: string }>;
   /** Without any run: files of this session that another one changed later. As in `After`. */
   others: OtherChange[];
   otherSum?: OtherSum;

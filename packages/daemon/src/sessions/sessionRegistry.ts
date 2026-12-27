@@ -161,6 +161,8 @@ export class SessionRegistry {
   pausedIntervals: readonly PausedInterval[] = [];
   /** Since when a person has paused it now. That span has no end yet, so it is not among those. */
   pausedSince: string | undefined;
+  /** Known non-pause recording gaps handed to session pages. */
+  recordingGaps: ReadonlyArray<{ from: string | null; to: string | null }> = [];
   /** Whether the latest dated record of a session was in a pause, for the undated ones after it. */
   private readonly inPause = new Map<string, boolean>();
   /** Calls left out because they began in a pause; their results come later and are left out too. */

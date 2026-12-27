@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import type { RunState } from '@salidium/core';
 import type { SessionPage } from '@salidium/protocol';
 import { daemonPaths } from '../config/daemonConfig.ts';
-import { pausedSince, readPausedIntervals } from '../ingest/collectionState.ts';
+import { pausedSince, readPausedIntervals, readRecordingGaps } from '../ingest/collectionState.ts';
 import { DEFAULT_OPERATIONAL_CONFIG, readOperationalConfig } from '../operations/configuration.ts';
 import { SqliteStore } from '../storage/sqliteStore.ts';
 import { effectiveCadence } from './sessionCoordinator.ts';
@@ -33,6 +33,7 @@ export async function storedPage(
     });
     registry.pausedIntervals = readPausedIntervals(home);
     registry.pausedSince = pausedSince(home, now());
+    registry.recordingGaps = readRecordingGaps(home);
     const pages = new SessionPages(registry, { now });
     try {
       if (!pages.page(sessionId)) return undefined;

@@ -375,6 +375,29 @@ export function expireCollectionPause(home: string, now = new Date()): boolean {
   return resumeCollection(home, now);
 }
 
+/** A known gap in recording (outside user pauses). `to` is null while active. */
+export interface RecordingGap {
+  from: string | null;
+  to: string | null;
+}
+
+/** Known non-pause recording gaps: recovered episodes from the ledger and any active gap markers. */
+export function readRecordingGaps(home: string): RecordingGap[] {
+  const ledger = readCollectionGapLedger(join(home, COLLECTION_GAP_LEDGER_FILE));
+  const recovered = ledger.episodes
+    .filter(({ reason }) => reason !== REQUESTED_PAUSE && reason !== OLDER_STOP)
+    .map(({ firstDroppedAt, recoveredAt }) => ({ from: firstDroppedAt, to: recoveredAt }));
+  const active = [
+    HOOK_SHED_FIRST_FILE,
+    HOOK_SHED_SECOND_FILE,
+    HOOK_SHED_RETAIN_FILE,
+    HOOK_BREAKER_FILE,
+  ]
+    .flatMap((file) => readActiveGap(join(home, file)) ?? [])
+    .map(({ firstDroppedAt }) => ({ from: firstDroppedAt, to: null }));
+  return [...recovered, ...active];
+}
+
 export function observeCollectionStatus(args: {
   home: string;
   retention: RetentionDays | null;

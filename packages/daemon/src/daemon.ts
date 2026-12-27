@@ -76,6 +76,7 @@ import {
   pausedSince,
   readCollectionPause,
   readPausedIntervals,
+  readRecordingGaps,
   resumeCollection,
 } from './ingest/collectionState.ts';
 import {
@@ -592,6 +593,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
   let collectionPaused = existsSync(paths.pauseFile);
   const knowPauses = () => {
     registry.setPauses(readPausedIntervals(config.home), pausedSince(config.home));
+    registry.recordingGaps = readRecordingGaps(config.home);
     pages.askAgain();
   };
   knowPauses();

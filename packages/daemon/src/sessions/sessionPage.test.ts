@@ -1284,6 +1284,20 @@ describe('the row', () => {
     expect(must(pages.page(A)).state).toBe('waits');
   });
 
+  it('hands recording gaps to the page so held is omitted after a gap', () => {
+    registry.ingest(A, [
+      starts(A, 0, HOME),
+      asks(A, 1, 't1'),
+      ...runs(A, 2, 't1', 'c1'),
+      ends(A, 3, 't1'),
+    ]);
+    expect(must(pages.page(A)).facts.after[0]?.held).toBe('record');
+    registry.recordingGaps = [{ from: minute(2.5), to: minute(5) }];
+    expect(must(pages.page(A)).facts.after[0]?.held).toBeUndefined();
+    registry.recordingGaps = [{ from: minute(2.5), to: null }];
+    expect(must(pages.page(A)).facts.after[0]?.held).toBeUndefined();
+  });
+
   it('comes with the page that somebody looks at, also while the agent works', async () => {
     vi.useFakeTimers();
     try {

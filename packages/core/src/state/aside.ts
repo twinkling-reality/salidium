@@ -645,3 +645,22 @@ function markRuns(state: RunState, a: Activity | undefined, seq: number, recheck
   judgeIssuesAgain(state, seq);
   return true;
 }
+
+/** Stashes recorded in this session that have not been popped or dropped. */
+export function openStashesOf(
+  state: RunState,
+): Array<{ at: string; callId: string; folder?: string }> {
+  if (!state.gitSteps?.length) return [];
+  const { now } = follow(state);
+  const out: Array<{ at: string; callId: string; folder?: string }> = [];
+  for (const entries of now.entries.values()) {
+    for (const { by, tree } of entries) {
+      if (!tree) continue;
+      const call = ownEntry(state.activities, by.callId);
+      const at = call?.endedAt ?? call?.startedAt;
+      if (!at) continue;
+      out.push({ at, callId: by.callId, ...(by.folder ? { folder: by.folder } : {}) });
+    }
+  }
+  return out.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+}
