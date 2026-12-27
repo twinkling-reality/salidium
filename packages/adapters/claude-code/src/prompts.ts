@@ -119,7 +119,9 @@ export function promptIn(prompt: string): string {
   const stripped = stripPromptWrappers(prompt);
   const name = /^\s*<command-name>([^<]+)<\/command-name>\s*$/.exec(stripped)?.[1];
   if (!name) return stripPromptWrappers(withoutPasteMarks(prompt));
-  const args = /<command-args>([\s\S]*?)<\/command-args>/.exec(prompt)?.[1]?.trim();
+  const args = /<command-args>([\s\S]*?)<\/command-args>/
+    .exec(withoutPasteMarks(prompt))?.[1]
+    ?.trim();
   return `/${name.trim().replace(/^\//, '')}${args ? ` ${args}` : ''}`;
 }
 
