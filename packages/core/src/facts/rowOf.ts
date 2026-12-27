@@ -143,6 +143,11 @@ function lateIn({ facts, files }: SessionPage): Pick<SessionRow, 'late'> {
   const back = changed.filter((one) => one.back).length;
   const lost = changed.filter((one) => one.lost).length;
   const order = changed.toSorted((a, b) => Number(a.kind === 'text') - Number(b.kind === 'text'));
+  const hadResult =
+    !run.why ||
+    run.why === 'tests-only' ||
+    run.why === 'failure-shared' ||
+    (Boolean(run.counts?.failed) && !mayBeOfAnother(run.why));
   return {
     late: {
       names: order.slice(0, 2).map(({ path, kind }) => ({ name: cut(nameOf(path), 60), kind })),
@@ -150,7 +155,7 @@ function lateIn({ facts, files }: SessionPage): Pick<SessionRow, 'late'> {
       check: cut(run.check, 60),
       ...(where ? { where: { ...where, name: cut(where.name, 40) } } : {}),
       ...(run.runs ? { runs: run.runs } : {}),
-      ...(run.again || run.later ? { again: true } : {}),
+      ...(hadResult && (run.again || run.later) ? { again: true } : {}),
       ...(own?.lateApart ? { apart: true } : {}),
       ...(back ? { back: !more && back === changed.length ? 'all' : 'some' } : {}),
       ...(lost ? { lost: lost === back ? 'all' : 'some' } : {}),

@@ -28,6 +28,7 @@ import {
 import {
   applyFileChange,
   changeVerb,
+  dirnameOf,
   dropKind,
   filesThatLeft,
   keepLinesOf,
@@ -477,18 +478,57 @@ export function applyCommandWrites(
   };
   const movedTests = new Set<string>();
   const allWrites = a.writes?.files ?? [];
+  const alreadyNamed = (write: CommandWrite) =>
+    named.some(
+      (one) =>
+        one.place === write.place &&
+        (one.path === write.path ||
+          (write.movedFrom !== undefined &&
+            one.movedFrom !== undefined &&
+            isWithinFolder(write.movedFrom, one.movedFrom))),
+    );
+  const sameResolved = (left: string, right: string) =>
+    (resolveFolder(state.cwd || undefined, left) ?? left) ===
+    (resolveFolder(state.cwd || undefined, right) ?? right);
+  const folderMove = (write: CommandWrite) => {
+    if (write.aside && write.into !== undefined && write.change === 'delete')
+      return { from: write.path, into: write.into, aside: true as const };
+    if (write.change === 'move' && write.movedFrom !== undefined && !alreadyNamed(write))
+      return { from: write.movedFrom, into: write.path, aside: false as const };
+    return undefined;
+  };
   const asideTests = isEarly(e)
     ? []
-    : allWrites.filter(
-        (write) =>
-          write.aside &&
-          write.into !== undefined &&
-          write.change === 'delete' &&
-          ((isTestInside(state.cwd, write.path) && !isTestInside(state.cwd, write.into)) ||
-            (isTestDir(state.cwd, write.path) && !isWithinTestDir(state.cwd, write.into))),
-      );
-  if (asideTests.length > 0) {
-    const places = new Set(asideTests.map((write) => write.place));
+    : allWrites.flatMap((write) => {
+        const move = folderMove(write);
+        if (!move || sameResolved(move.from, move.into)) return [];
+        const isLostFile =
+          move.aside && isTestInside(state.cwd, move.from) && !isTestInside(state.cwd, move.into);
+        const isLostDir =
+          isTestDir(state.cwd, move.from) &&
+          !isTestInside(state.cwd, move.from) &&
+          !isWithinTestDir(state.cwd, move.into);
+        return isLostFile || isLostDir ? [{ write, ...move }] : [];
+      });
+  const returningFolders = isEarly(e)
+    ? []
+    : allWrites.filter((write) => {
+        if (write.change !== 'move' || write.movedFrom === undefined || alreadyNamed(write))
+          return false;
+        if (
+          isWithinTestDir(state.cwd, write.movedFrom) ||
+          !isTestDir(state.cwd, write.path) ||
+          isTestInside(state.cwd, write.path)
+        )
+          return false;
+        const lost = ownEntry(state.files, knownName(state, write.path))?.testLost;
+        return lost?.folder === true && lost.kind !== 'skipped' && ran(write);
+      });
+  if (asideTests.length > 0 || returningFolders.length > 0) {
+    const places = new Set([
+      ...asideTests.map(({ write }) => write.place),
+      ...returningFolders.map((write) => write.place),
+    ]);
     const moveJudged = steps
       ? judgeCommand(
           steps.map((step) =>
@@ -506,25 +546,29 @@ export function applyCommandWrites(
           withoutOthersQuestions(e, steps),
         )
       : undefined;
-    for (const write of asideTests) {
-      const into = write.into;
-      if (!into) continue;
+    for (const { write, from, into, aside } of asideTests) {
       const did = !ran(write) ? 'no' : (moveJudged?.did(write) ?? 'open');
       if (did !== 'yes') continue;
       const returned = allWrites.some(
         (other) =>
           other.place > write.place &&
-          other.path === write.path &&
-          other.outOf === into &&
+          other.path === from &&
+          (other.outOf === into || other.movedFrom === into) &&
           ran(other) &&
           (moveJudged?.did(other) ?? judged?.did(other)) === 'yes',
       );
       if (returned) continue;
-      const path = knownName(state, write.path);
+      const path = knownName(state, from);
       const existing = ownEntry(state.files, path);
       if (existing?.made || (existing?.inferred && !existing.wasThere && !existing.testLost))
         continue;
-      const isFolder = isTestDir(state.cwd, write.path) && !isTestInside(state.cwd, write.path);
+      const isFolder = isTestDir(state.cwd, from) && !isTestInside(state.cwd, from);
+      const kind =
+        !aside &&
+        dirnameOf(resolveFolder(state.cwd || undefined, from) ?? from) ===
+          dirnameOf(resolveFolder(state.cwd || undefined, into) ?? into)
+          ? 'renamed'
+          : 'moved';
       movedTests.add(path);
       const file: FileState = existing ?? {
         path,
@@ -558,7 +602,7 @@ export function applyCommandWrites(
         delete file.linesOf;
       }
       file.testLost = {
-        kind: 'moved',
+        kind,
         name: basename(path),
         from: path,
         ...(isFolder ? { folder: true } : {}),
@@ -570,6 +614,17 @@ export function applyCommandWrites(
       noteEdit(state, file);
       outdateRuns(state, file);
       if (!dropped.has(path)) touched.push({ file, verb: changeVerb('move') });
+    }
+    for (const write of returningFolders) {
+      if ((moveJudged?.did(write) ?? judged?.did(write) ?? 'open') !== 'yes') continue;
+      const path = knownName(state, write.path);
+      const existing = ownEntry(state.files, path);
+      if (!existing?.testLost) continue;
+      restoreMovedTest(existing, path);
+      noteTestLost(state, existing);
+      noteLeft(state, existing);
+      noteEdit(state, existing);
+      outdateRuns(state, existing);
     }
   }
   for (const write of named) {

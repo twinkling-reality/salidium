@@ -28,14 +28,30 @@ const MAX_WRITTEN = 1000;
 const LONG_TEXT = 200;
 
 const ASSIGNMENT = /^[A-Za-z_]\w*\+?=/;
+const ASSIGN_BUILTIN = /^(?:export|local|declare|readonly|typeset)$/;
+const IDENTIFIER = /^[A-Za-z_]\w*$/;
 
 /** `s=…`, `read s`, `unset s` or a loop of its own give the name another value in the middle of a round. */
 function setsAnew({ kind, words }: Node, name: string): boolean {
   if (kind === 'for' && words[0]?.text === name) return true;
-  // Assignments only apply in command-prefix position (before the command word).
-  for (const { text } of words) {
+  // Assignments only apply in command-prefix position (before the command word)
+  // or after a leading assignment builtin such as `export`, `local`, `declare`, or `readonly`.
+  let i = 0;
+  while (i < words.length) {
+    const text = words[i]?.text ?? '';
     if (text.startsWith(`${name}=`) || text.startsWith(`${name}+=`)) return true;
     if (!ASSIGNMENT.test(text)) break;
+    i += 1;
+  }
+  if (words[i] && ASSIGN_BUILTIN.test(words[i]?.text ?? '')) {
+    i += 1;
+    while (i < words.length && words[i]?.text.startsWith('-') && words[i]?.text !== '--') i += 1;
+    if (words[i]?.text === '--') i += 1;
+    for (; i < words.length; i += 1) {
+      const text = words[i]?.text ?? '';
+      if (text.startsWith(`${name}=`) || text.startsWith(`${name}+=`)) return true;
+      if (!ASSIGNMENT.test(text) && !IDENTIFIER.test(text)) break;
+    }
   }
   const cmd = words[0]?.text;
   return (cmd === 'read' || cmd === 'unset') && words.slice(1).some(({ text }) => text === name);

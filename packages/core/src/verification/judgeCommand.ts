@@ -828,13 +828,18 @@ function byTheEnd(
   );
 }
 
+const MAY_HIDE_ALL = /^(?:awk|python[\d.]*)$/;
+
 /** Whether no line that it prints can stand in the record: `tsc | wc -l`, `test -z "$(tsc)"`. */
 const letsNothingOut = ({
   shown,
   through = [],
   wordsHidden,
 }: Partial<PlannedCheck> = {}): boolean =>
-  shown === 'none' || shown === 'later' || wordsHidden === true || through.some(letsNoneThrough);
+  shown === 'none' ||
+  shown === 'later' ||
+  wordsHidden === true ||
+  through.some((filter) => letsNoneThrough(filter) || MAY_HIDE_ALL.test(filter.program));
 
 const hiddenBy = (why: Hider | undefined): Caveat[] => (why ? [`hidden-by-${why}`] : []);
 

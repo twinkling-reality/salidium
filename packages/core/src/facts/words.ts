@@ -786,7 +786,9 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
         );
       } else {
         const noun = one?.folder ? 'folder' : 'file';
-        const plural = group.every((item) => item.folder) ? 'folders' : 'files';
+        const allFolders = group.every((item) => item.folder);
+        const someFolders = group.some((item) => item.folder);
+        const plural = allFolders ? 'folders' : someFolders ? 'files and folders' : 'files';
         parts.push(
           group.length === 1
             ? `The test ${noun} ${one?.name ?? ''} was ${kind}, and no check shows what it tested.`

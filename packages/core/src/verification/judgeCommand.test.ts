@@ -4498,6 +4498,12 @@ describe('a loop over names of scripts', () => {
     'for s in test:*; do npm run $s; done',
     `for s in ${Array.from({ length: 13 }, (_, n) => `test:${n}`).join(' ')}; do npm run $s; done`,
     'for s in lint test; do s=$(next $s); npm run $s; done',
+    'for s in lint test; do export s=test; npm run $s; done',
+    'for s in lint test; do local s=test; npm run $s; done',
+    'for s in lint test; do declare s=test; npm run $s; done',
+    'for s in lint test; do declare -r s=test; npm run $s; done',
+    'for s in lint test; do readonly s=test; npm run $s; done',
+    'for s in lint test; do typeset s=test; npm run $s; done',
     'for s in lint test; do unset s; npm run $s; done',
     'for s in lint test; do npm run $s || continue; echo $s; done',
   ])('is not read where the words do not tell what ran: %s', (loop) => {
@@ -4523,6 +4529,7 @@ describe('a loop over names of scripts', () => {
     ).toEqual(['node --test suite-hook.test.js: unknown (tests-only) 1/0']);
     for (const cmd of [
       "npx tsc --noEmit 2>&1 | awk 'END{print NR}'",
+      "npx tsc --noEmit 2>&1 | awk '/error/'",
       "npx tsc --noEmit 2>&1 | sed -n '$='",
       'npx tsc --noEmit 2>&1 | head -n 0',
       'npx tsc --noEmit 2>&1 | head -0',
@@ -4536,6 +4543,15 @@ describe('a loop over names of scripts', () => {
     ]) {
       const caveats = judge(cmd, 0, { output: '5\n' }).runs[0]?.caveats;
       expect(caveats, cmd).toContain('output-hidden');
+    }
+    for (const cmd of [
+      "npx vitest run 2>&1 | awk '{print}'",
+      'npx vitest run 2>&1 | python3 -c "import sys; print(sys.stdin.read())"',
+    ]) {
+      const run = judge(cmd, 0, { output: vitest(12) }).runs[0];
+      expect(run?.summary?.counts, cmd).toEqual({ passed: 12, total: 12 });
+      expect(run?.caveats, cmd).not.toContain('no-summary-parsed');
+      expect(run?.caveats, cmd).not.toContain('output-hidden');
     }
     const twoBlocksFail = lines(
       'ℹ tests 5',

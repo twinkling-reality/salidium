@@ -67,6 +67,27 @@ describe('the words in a row', () => {
     expect(page.files.list).toMatchObject([{ late: 'vitest run', lateWhere: where }]);
     expect(row.late).toMatchObject({ check: 'vitest run', where });
   });
+
+  it('does not call a run that never started completed when files changed after it', () => {
+    const { row, page } = sessionFrom((b) => [
+      b.turnStarted('Do it'),
+      b.command('c1', 'npx tsc --noEmit', 'sh: tsc: command not found', { exitCode: 127 }),
+      b.edit('e1', '/repo/app/src/a.ts', 1, 1),
+      b.toolCalled('c2', 'Bash', { kind: 'command', command: 'npx tsc --noEmit' }),
+      b.turnEnded('Done.'),
+    ]);
+    expect(page.facts.runs[0]?.why).toBe('absent');
+    expect(page.facts.runs[0]?.later).toBeDefined();
+    expect(row.late?.again).toBeUndefined();
+    const completed = sessionFrom((b) => [
+      b.turnStarted('Do it'),
+      b.command('c1', 'npx tsc --noEmit', '', { exitCode: 0 }),
+      b.edit('e1', '/repo/app/src/a.ts', 1, 1),
+      b.toolCalled('c2', 'Bash', { kind: 'command', command: 'npx tsc --noEmit' }),
+      b.turnEnded('Done.'),
+    ]);
+    expect(completed.row.late?.again).toBe(true);
+  });
   const running = (files: number) => `npx vitest run ${'src/a.test.ts '.repeat(files)}`.trim();
 
   it('get shorter until the row has no more bytes than it may have', () => {

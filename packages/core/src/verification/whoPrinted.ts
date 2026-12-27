@@ -453,8 +453,6 @@ export const letsAllThrough = ({ program, words }: Pick<Filter, 'program' | 'wor
 /** Whether a program lets no line through: it counts them, slices them away, or only answers. */
 export const letsNoneThrough = ({ program, words }: Pick<Filter, 'program' | 'words'>): boolean =>
   program === 'wc' ||
-  program === 'awk' ||
-  /^python[\d.]*$/.test(program) ||
   (/^(?:[ef]?grep|rg)$/.test(program) &&
     has(words, /^-[a-zA-Z]*[clLqo]|^--(?:count|files-with|quiet|silent|only-matching)/)) ||
   (program === 'sed' &&

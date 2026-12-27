@@ -748,7 +748,9 @@ function lostTestsSentence(lostTests: readonly FileState[]): string {
       );
     } else {
       const noun = one?.testLost?.folder ? 'folder' : 'file';
-      const plural = group.every((file) => file.testLost?.folder) ? 'folders' : 'files';
+      const allFolders = group.every((file) => file.testLost?.folder);
+      const someFolders = group.some((file) => file.testLost?.folder);
+      const plural = allFolders ? 'folders' : someFolders ? 'files and folders' : 'files';
       parts.push(
         group.length === 1
           ? `The test ${noun} ${name} was ${kind}, and no check shows what it tested.`

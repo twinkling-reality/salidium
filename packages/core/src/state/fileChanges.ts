@@ -130,7 +130,7 @@ export function keepLinesOf(file: FileState, callId: string): void {
   if (file.lastHunks && file.lastCallId !== callId) file.linesOf ??= file.lastCallId;
 }
 
-const dirnameOf = (path: string) => {
+export const dirnameOf = (path: string) => {
   const i = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
   return i >= 0 ? path.slice(0, i) : '';
 };
@@ -243,7 +243,9 @@ const lost = new WeakMap<RunState, FileState[]>();
 
 /** Tracks entries with `testLost` so recreating a renamed/moved test can clear it without scanning all files. */
 export function noteTestLost(state: RunState, file: FileState): void {
-  if (file.testLost) lost.get(state)?.push(file);
+  if (!file.testLost) return;
+  const list = lost.get(state);
+  if (list && !list.includes(file)) list.push(file);
 }
 
 function testFilesLost(state: RunState): readonly FileState[] {

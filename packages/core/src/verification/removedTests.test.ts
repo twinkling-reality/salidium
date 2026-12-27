@@ -410,6 +410,43 @@ describe('a test file that was removed', () => {
       told(['src/pay.ts'], 'mv tests /tmp/tests-bak && mv /tmp/tests-bak tests', TESTS).open,
     ).toEqual([]);
     expect(told(['src/pay.ts'], 'mv tests spec', TESTS).open).toEqual([]);
+    expect(told(['src/pay.ts'], 'mv tests src/tests', TESTS).open).toEqual([]);
+    expect(told(['src/pay.ts'], 'mv tests tests-bak', TESTS)).toEqual({
+      headline: '1 of at least 2 files changed, unverified',
+      because: 'The test folder tests was renamed, and no check shows what it tested.',
+      open: [`${ROOT}/tests`],
+    });
+    expect(told(['src/pay.ts'], 'mv tests ./old-tests', TESTS)).toEqual({
+      headline: '1 of at least 2 files changed, unverified',
+      because: 'The test folder tests was renamed, and no check shows what it tested.',
+      open: [`${ROOT}/tests`],
+    });
+    expect(told(['src/pay.ts'], 'mv src/tests src/old-tests', TESTS)).toEqual({
+      headline: '1 of at least 2 files changed, unverified',
+      because: 'The test folder tests was renamed, and no check shows what it tested.',
+      open: [`${ROOT}/src/tests`],
+    });
+    expect(told(['src/pay.ts'], 'git mv tests tests-bak', TESTS)).toEqual({
+      headline: '1 of at least 2 files changed, unverified',
+      because: 'The test folder tests was renamed, and no check shows what it tested.',
+      open: [`${ROOT}/tests`],
+    });
+    expect(told(['src/pay.ts'], 'mv tests /repo/other-tests', TESTS)).toEqual({
+      headline: '1 of at least 2 files changed, unverified',
+      because: 'The test folder tests was moved, and no check shows what it tested.',
+      open: [`${ROOT}/tests`],
+    });
+    expect(told(['src/pay.ts'], 'mv tests tests-bak && mv tests-bak tests', TESTS).open).toEqual(
+      [],
+    );
+    expect(told(['src/pay.ts'], 'mv tests tests-bak', 'mv tests-bak tests', TESTS).open).toEqual(
+      [],
+    );
+    expect(told(['src/pay.ts'], 'mv -n tests tests-bak', TESTS).open).toEqual([]);
+    expect(
+      told(['src/pay.ts'], 'mv src/pay.test.ts /tmp/pay.test.ts', 'mv tests /tmp/tests-bak', TESTS)
+        .because,
+    ).toBe('2 test files and folders were moved, and no check shows what they tested.');
     // Second shell command touching an inferred moved/renamed/edited test file (read-said #2).
     expect(
       told(
