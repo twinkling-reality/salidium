@@ -1057,8 +1057,8 @@ const MOST_NUMBERS = 10_000;
 /** The rule of a finding that no rule made: the value was hidden before in the same session. */
 const KNOWN_VALUE = 'known-value';
 
-/** Where a program shall take the secret from: `file://db.json`, `env:PASS`. */
-const SAYS_WHERE = /^(?:fileb?|env|fd|pass|https?):/;
+/** Where a program shall take the secret from: `file://db.json`, `env:PASS`, `./db.json`. */
+const SAYS_WHERE = /^(?:(?:fileb?|env|fd|pass|https?):|(?:\.\.?|~)\/)/;
 /** The secrets that a command gives to a program, where only the program or an option says so. */
 const givenTo = (command: string): Span[] =>
   givenIn(command, (value, name) => {

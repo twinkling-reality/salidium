@@ -31,7 +31,7 @@ const GIVEN: ReadonlyArray<readonly [program: RegExp, option: RegExp, surely?: R
   [
     /^(?:\S+ ){1,3}(?:login|upload) /,
     / -p[ =]?[^ $[-]/,
-    /^(?:docker|podman|nerdctl|buildah|skopeo|helm|oras|crane|az|oc|cf|ibmcloud|(?:python\S* -m )?twine) /,
+    /^(?:docker|podman|nerdctl|buildah|skopeo|helm|oras|crane|az|oc|cf|ibmcloud) (?:(?:registry|auth|acr|-\S+) )*login |^(?:python\S* -m )?twine upload /,
   ],
   // Behind a user. `docker run -u me -p 3000:3000` gives a port.
   [/ (?:-u|--user(?:name)?)[ =]/, / -[pP][ =]?[^ $[\d-]/, false],
@@ -43,7 +43,12 @@ const GIVEN: ReadonlyArray<readonly [program: RegExp, option: RegExp, surely?: R
   [/\bssh-keygen /, / -[NP] [^ $[-]/],
   // What stands behind its options is another command: `sshpass -e ssh -p 2222 db.test`.
   [/\bsshpass /, /(?<=\bsshpass(?: -v| -P ?[^ -]\S*)*) -p ?[^ $[-]/],
-  [/\b(?:cqlsh|mongo\w*|snowsql|cypher-shell|rabbitmqadmin) /, / -p ?[^ $[-]/],
+  // `snowsql -p` and `mongod -p` give a port.
+  [
+    /\b(?:cqlsh|mongo\w*|snowsql|cypher-shell|rabbitmqadmin) /,
+    / -p ?[^ $[-]/,
+    /^(?:cqlsh|mongo(?![ds] )\w*|cypher-shell|rabbitmqadmin) /,
+  ],
   [/\b(?:7z\w*|unrar|rar) /, / -h?p[^ $[-]/],
   [/\b(?:zip|unzip|sqlcmd|bcp|mosquitto_\w+) /, / -[a-zA-Z]*P ?[^ $[-]/],
   // The options of `security` mean something else in each of its commands.
@@ -55,8 +60,12 @@ const GIVEN: ReadonlyArray<readonly [program: RegExp, option: RegExp, surely?: R
   [/\bopenssl /, / -(?:k|K|pass(?:in|out|word)?) (?:pass:|(?!pass:|file:|env:|fd:|stdin))[^ $[]/],
   // The last word, where `-b` stands somewhere before it.
   [/\bhtpasswd /, / [^ $[](?=\S* ?$)(?<= -[a-zA-Z]*b\w* .*)/],
+  [/\bapksigner /, / --(?:ks|key)-pass pass:[^ $[]/],
   [/\bldap\w+ /, / -w ?[^ $[]/],
-  [/\bvault login /, / login (?:-\S+ )*(?:token=|(?!\w+=))[^ $[-]/],
+  [
+    /\bvault login /,
+    / login (?:-(?:method|path) \S+ |-(?!(?:method|path) )\S+ )*(?:token=|(?!\w+=))[^ $[-]/,
+  ],
   [/\bhttps? /, / -a (?:[^ :]+:|(?![^ ]*:))[^ $[]/],
   [/\bsmbclient /, / -U ?\S+%[^ $[]/],
   [/\brabbitmqctl /, / (?:add_user|change_password) \S+ [^ $[]/],
