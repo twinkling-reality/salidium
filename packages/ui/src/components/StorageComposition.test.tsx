@@ -154,4 +154,34 @@ describe('a question about the storage', () => {
     expect(page.html()).not.toContain('Storage action failed');
     await page.unmount();
   });
+
+  it('sends api.authToken rather than reading resolveToken from storage', async () => {
+    const headers: Array<HeadersInit | undefined> = [];
+    vi.stubGlobal('localStorage', {
+      getItem: () => 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+      setItem() {},
+      removeItem() {},
+    });
+    vi.stubGlobal('fetch', async (_url: string, init?: RequestInit) => {
+      headers.push(init?.headers);
+      return Response.json(NOT_MEASURED);
+    });
+    const api = {
+      authToken: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      previewStorageDeletion: async () => counted(3),
+      operations: async () => undefined,
+    } as unknown as ApiClient;
+    useAppStore.setState({ api, sessionsLoaded: true });
+    const page = await mountWithMiniDom(
+      <AroundPages value={{ client: {}, to() {}, at: () => '', tell() {} } as never}>
+        <StorageCompositionView now={0} />
+      </AroundPages>,
+    );
+    await act(async () => page.findButtonByText('Analyze storage')?.dispatchClick());
+    expect(headers).toEqual([
+      { Authorization: 'Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' },
+      { Authorization: 'Bearer aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' },
+    ]);
+    await page.unmount();
+  });
 });

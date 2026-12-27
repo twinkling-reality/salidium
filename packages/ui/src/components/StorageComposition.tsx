@@ -8,7 +8,7 @@ import type {
 } from '@salidium/protocol';
 import { StorageCompositionSchema } from '@salidium/protocol';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
-import { ApiError, isUnanswered, reported, resolveToken } from '../api/client.ts';
+import { ApiError, isUnanswered, reported } from '../api/client.ts';
 import { buildSetupAgentPrompt } from '../lib/agentPrompts.ts';
 import { CLI } from '../lib/cli.ts';
 import { useAppStore } from '../store/appStore.ts';
@@ -74,8 +74,7 @@ export function DeletionWords({
   );
 }
 
-function authorization(): HeadersInit {
-  const token = resolveToken();
+function authorization(token: string | undefined): HeadersInit {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
@@ -209,9 +208,10 @@ export function StorageCompositionView({ now, store }: { now: number; store?: St
   const generation = useRef(0);
 
   const read = useCallback(async () => {
+    if (!api) return;
     const request = ++generation.current;
     try {
-      const res = await fetch(STORAGE_PATH, { headers: authorization() });
+      const res = await fetch(STORAGE_PATH, { headers: authorization(api.authToken) });
       if (res.status === 401) {
         unauthorized();
         return;
@@ -232,14 +232,18 @@ export function StorageCompositionView({ now, store }: { now: number; store?: St
       setRequestError(failureMessage(error));
       setIsRead(true);
     }
-  }, [unauthorized]);
+  }, [api, unauthorized]);
 
   const start = useCallback(async () => {
+    if (!api) return;
     const request = ++generation.current;
     setStarting(true);
     setRequestError(undefined);
     try {
-      const res = await fetch(STORAGE_PATH, { method: 'POST', headers: authorization() });
+      const res = await fetch(STORAGE_PATH, {
+        method: 'POST',
+        headers: authorization(api.authToken),
+      });
       if (res.status === 401) {
         unauthorized();
         return;
@@ -253,7 +257,7 @@ export function StorageCompositionView({ now, store }: { now: number; store?: St
     } finally {
       setStarting(false);
     }
-  }, [unauthorized]);
+  }, [api, unauthorized]);
 
   useEffect(() => {
     if (!api) return;
