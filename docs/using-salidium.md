@@ -311,9 +311,9 @@ failure** copies a failed check with its output, ready to paste.
 the conversation of the session and the files of the project, and writes on the page what is missing
 or still open. **Stop** ends it. It has five minutes at most.
 
-- It can read inside the project and nothing else. It cannot write, run commands or use other tools.
-  Files that by their name can hold credentials, such as `.env`, are closed to it, and the page says
-  which changed files it could not see.
+- It can read the conversation and inside the project, and nothing else. It cannot write, run commands
+  or use other tools. Files that by their name can hold credentials, such as `.env`, are closed to it,
+  and the page says which changed files it could not see.
 - The conversation goes to Anthropic with known kinds of secrets removed. The files that it reads go
   there as they are. Each question counts toward your plan or credits, like one in a new chat.
 - Its answer is stored with the session and deleted with it.
@@ -327,8 +327,13 @@ The button is there for sessions of Claude Code on a Mac. It also depends on **S
 | **When done** | One call after the session ends | There, unless a local model writes |
 | **Each reply** | One call after each reply | There, unless a local model writes |
 
-It is missing too when the session worked in your home folder, when its folder is gone, and when Claude
-Code is set up for another service, such as Bedrock or a gateway.
+It is missing too when:
+
+- the session worked in your home folder or above it, or its folder is gone,
+- Claude Code is not found, cannot be restricted to reading in the installed version, or is set up for
+  another service, such as Bedrock or a gateway,
+- a folder on the way to the project has `~` and a digit in its name, or a name that ends with a dot or
+  a space. Claude Code opens no files there.
 
 Where the button is missing, the page says why and offers **Copy the question**. Paste the text into a
 new chat in the folder of the project. Use a large model: in our trials, a small one reported problems
