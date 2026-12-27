@@ -1,6 +1,7 @@
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mountWithMiniDom } from '../testing/miniDom.ts';
+import { Panel } from './Panel.tsx';
 import { Press, Switch } from './panelParts.tsx';
 
 afterEach(() => {
@@ -39,6 +40,19 @@ describe('a press', () => {
     // The others are left to the browser. Space presses only when it is let go.
     expect(isTaken(' ', true)).toBe(false);
     expect(isTaken('Tab', true)).toBe(false);
+    await page.unmount();
+  });
+});
+
+describe('a panel header', () => {
+  it('uses a div rather than a header landmark', async () => {
+    const page = await mountWithMiniDom(
+      <Panel title="Settings" onClose={() => {}}>
+        <p>Body</p>
+      </Panel>,
+    );
+    expect(page.html()).toContain('<div class="sp-panel-head">');
+    expect(page.html()).not.toContain('<header');
     await page.unmount();
   });
 });

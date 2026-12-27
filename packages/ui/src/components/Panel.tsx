@@ -131,7 +131,7 @@ export function Panel({
       inert={leaving}
       aria-hidden={leaving || undefined}
     >
-      <header className="sp-panel-head">
+      <div className="sp-panel-head">
         <h2>{title}</h2>
         {acts}
         {!question && (
@@ -140,7 +140,7 @@ export function Panel({
           </button>
         )}
         {views}
-      </header>
+      </div>
       <div className="sp-panel-body">{children}</div>
     </div>
   );
