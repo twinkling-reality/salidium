@@ -626,7 +626,7 @@ describe('an answer that was cut at its limit and went on, with a value in it', 
         const all = numbered(Array.from({ length: n }, (_, i) => answer(i, i / 1000)).flat());
         return cpuOf(() => toldIn(all));
       };
-      expect(timesMore(timeOf, 1_000, 16_000)).toBeLessThan(100);
+      expect(timesMore(timeOf, 1_000, 8_000)).toBeLessThan(40);
     });
   });
 
@@ -1196,11 +1196,16 @@ describe('an answer and its hooks', () => {
     const late = [says(5, hidden), ends('record', 5.5, hidden)];
     expect(shown(...late, second, first).answers).toEqual([hidden]);
     // Both know only the last piece of one that was cut.
-    const pieces = ['It is man', 'go-Wq8821k.'];
-    const both = [5, 5.01].map((at) => ends('hook', at + 0.1, 'go-Wq8821k.'));
-    for (const all of mergesOf(cut(5, pieces, hidden), both)) {
-      const { answers, claims, state } = shown(...all);
-      expect([answers, claims, state.lastMessage]).toEqual([[hidden], [hidden], hidden]);
+    for (const [whole, last, piece = last] of [
+      [hidden, 'go-Wq8821k.'],
+      [`It is here. ${HIDDEN}`, `ere. ${KEY}`, `ere. ${HIDDEN}`],
+    ] as const) {
+      const pieces = [whole === hidden ? 'It is man' : 'It is h', piece];
+      const both = [5.1, 5.11].map((at) => ends('hook', at, last));
+      for (const all of mergesOf(cut(5, pieces, whole), both)) {
+        const { answers, claims, state } = shown(...all);
+        expect([answers, claims, state.lastMessage]).toEqual([[whole], [whole], whole]);
+      }
     }
     // Much later it can be another one, of which the record is not read yet.
     const another = ends('hook', 60, `It is ${OTHER}.`);
