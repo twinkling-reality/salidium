@@ -379,6 +379,92 @@ describe('the last commit', () => {
     }).facts;
     expect(git).toMatchObject({ commits: 1, last: { sha: '4f1c2aa', changedAfter: 1 } });
   });
+
+  const A = '/repo/app/src/a.ts';
+  const COMMIT = 'git commit -am x';
+  const behind = (tell: Tell) => {
+    const { facts } = pageFrom(doing(tell));
+    return [say.behind(facts), say.leftOut(facts)].filter(Boolean).join(' ') || undefined;
+  };
+  const commits = (b: EventBuilder, more = '') =>
+    b.command('c1', `${COMMIT}${more}`, '[main 4f1c2aa] x\n 1 file changed, 1 insertion(+)\n', {
+      exitCode: 0,
+    });
+
+  it('has behind it also what a later step of the same command changed', () => {
+    const makes = (command: string) =>
+      behind((b) => [
+        b.edit('e1', A, 1, 1),
+        began(b, 'c1', command),
+        b.toolCompleted(
+          'c1',
+          'Bash',
+          result({
+            exit: { code: 0, observation: 'explicit' },
+            outputExcerpt: '[main 4f1c2aa] x\n 1 file changed, 1 insertion(+)\n',
+            changed: {
+              files: [
+                {
+                  path: '/repo/app/src/z.ts',
+                  change: 'add',
+                  applied: true,
+                  linesAdded: 1,
+                  linesRemoved: 0,
+                },
+              ],
+              complete: true,
+            },
+          }),
+        ),
+      ]);
+    expect(makes(`${COMMIT} && echo "x" > src/z.ts`)).toBe('1 file changed after this commit.');
+    // Before it that is a new file which `git commit -a` leaves out.
+    expect(makes(`echo "x" > src/z.ts && ${COMMIT}`)).toBe(
+      'Changes to 1 file are in no recorded commit of this session: src/z.ts.',
+    );
+    // Of a file that only its words name nobody knows whether it changed.
+    const sed = " && sed -i '' s/a/b/ src/a.ts";
+    expect(behind((b) => [b.edit('e1', A, 1, 1), commits(b, sed)])).toBe(
+      'Possibly 1 file changed after this commit.',
+    );
+  });
+
+  it('may have a file behind it that came back from an older one', () => {
+    const then = (command: string) =>
+      behind((b) => [
+        ...[b.edit('e1', A, 1, 1), commits(b)],
+        b.command('r1', command, '', { exitCode: 0 }),
+      ]);
+    for (const older of ['git restore --source=HEAD~1 src/a.ts', 'git checkout HEAD~1 -- src/a.ts'])
+      expect(then(older), older).toBe('Possibly 1 file changed after this commit.');
+    for (const same of ['git restore src/a.ts', 'git checkout HEAD -- src/a.ts'])
+      expect(then(same), same).toBeUndefined();
+    // The next commit has it as it came back.
+    expect(
+      behind((b) => [
+        ...[b.edit('e1', A, 1, 1), commits(b)],
+        b.command('r1', 'git restore --source=HEAD~1 src/a.ts', '', { exitCode: 0 }),
+        b.command('c2', COMMIT, '[main 5a1c2bb] y\n 1 file changed, 1 insertion(+)\n', {
+          exitCode: 0,
+        }),
+      ]),
+    ).toBeUndefined();
+  });
+
+  it('has behind it only those that its command names behind it', () => {
+    const [sedA, sedB] = ["sed -i '' s/a/b/ src/a.ts", "sed -i '' s/a/b/ src/b.ts"];
+    expect(
+      behind((b) => [
+        ...[b.edit('e1', A, 1, 1), b.edit('e2', '/repo/app/src/b.ts', 1, 1)],
+        b.command(
+          'c1',
+          `${sedA} && ${COMMIT} && ${sedB}`,
+          '[main 4f1c2aa] x\n 2 files changed, 2 insertions(+)\n',
+          { exitCode: 0 },
+        ),
+      ]),
+    ).toBe('Possibly 1 file changed after this commit.');
+  });
 });
 
 it('tells what the agent said in the order of its times, also of two turns of one request', () => {

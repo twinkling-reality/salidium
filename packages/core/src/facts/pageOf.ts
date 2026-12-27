@@ -313,27 +313,35 @@ function gitOf(from: Read, status: State): Facts['git'] {
   if (!last) return { commits: 0, ...more };
   const { at, callId } = last;
   const seq = state.activities[callId ?? '']?.seqCompleted ?? 0;
-  const isLater = (time = '', order = 0) => time > at || (time === at && order > seq);
-  const later = files.filter(({ lastChangedAt, lastChangeSeq }) =>
-    isLater(lastChangedAt, lastChangeSeq),
-  );
-  // One that may have been put back is as in a commit then.
-  const isBack = ({ path }: FileState) => {
-    const back = work.fates.back.get(path);
-    return !!back && !back.mayGo;
-  };
-  const perhaps = files.filter(
-    (file) =>
-      !isLater(file.lastChangedAt, file.lastChangeSeq) &&
-      !isBack(file) &&
-      work.naming.get(pathIn(state, file.path))?.some((id) => {
-        const { endedAt, seqCompleted } = state.activities[id] ?? {};
-        return isLater(endedAt, seqCompleted);
-      }),
-  );
   const tells = tellsOf(state, from.around);
-  const { left, went = 0, mayHaveGone = 0 } = notCommitted(state, work, tells, treesOf(state).root);
-  const [changedAfter, perhapsAfter] = [later.length + went, perhaps.length + mayHaveGone];
+  const {
+    left,
+    went = 0,
+    mayHaveGone = 0,
+    place: end,
+  } = notCommitted(state, work, tells, treesOf(state).root);
+  /** Whether a call came after the last commit, or a step of the same command stands behind it. */
+  const isLater = (step: string, place = -1, time = '', order = 0) =>
+    step === callId ? place > (end ?? place) : time > at || (time === at && order > seq);
+  const later = new Set(
+    files.filter((file) =>
+      isLater(file.lastCallId, file.lastChangePlace, file.lastChangedAt, file.lastChangeSeq),
+    ),
+  );
+  const mayBeLater = (step: string, path?: string) => {
+    const { endedAt, seqCompleted } = state.activities[step] ?? {};
+    const its = work.unread.filter((one) => one.callId === step && one.path === path);
+    return isLater(step, its.at(-1)?.place, endedAt, seqCompleted);
+  };
+  const perhaps = files.filter((file) => {
+    if (later.has(file)) return false;
+    const back = work.fates.back.get(file.path);
+    // What came back from the last commit is as in it.
+    if (back && !back.mayGo) return back.older === true && mayBeLater(back.step);
+    const names = work.naming.get(pathIn(state, file.path));
+    return names?.some((step) => mayBeLater(step, file.path));
+  });
+  const [changedAfter, perhapsAfter] = [later.size + went, perhaps.length + mayHaveGone];
   return {
     commits: commits.length,
     last: {
