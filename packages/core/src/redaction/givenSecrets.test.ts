@@ -144,6 +144,7 @@ const GIVES = [
   'mysqldump -u root -p"X" shop',
   'mysqlimport -uroot -pX shop a.txt',
   'mariadb-admin -u root password X',
+  'mariadbadmin -u root password X',
   "docker exec -it db mysql -u root -p'X' shop",
   `mysql -e "ALTER USER 'root'@'localhost' IDENTIFIED WITH mysql_native_password BY 'X'"`,
   `mysql -e "UPDATE mysql.user SET authentication_string=PASSWORD('X') WHERE User='root'"`,

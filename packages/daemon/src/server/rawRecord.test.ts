@@ -919,6 +919,76 @@ it.each([
     'const x = "abc"; await tools.exec_command({ cmd: `node --token=${x}` });',
     true,
   ],
+  [
+    'array join with template in element 0',
+    'const p = "lamp7"; await tools.exec_command({ cmd: [`docker login -u me -p ${p}`].join(" ") });',
+    true,
+  ],
+  [
+    'array join with template in element 0 and trailing element',
+    'const p = "lamp7"; await tools.exec_command({ cmd: [`docker login -u me -p ${p}`, "reg.test"].join(" ") });',
+    true,
+  ],
+  [
+    'const env = process.env with space',
+    'const env = process.env; const cmd = `docker login -u me -p ${env.PW} reg.test`;',
+    false,
+  ],
+  [
+    'destructured env binding',
+    'const { env } = { env: { PW: "lamp7" } }; await tools.exec_command({ cmd: `docker login -u me -p ${env.PW}` });',
+    true,
+  ],
+  [
+    'arrow parameter env binding',
+    '((env) => tools.exec_command({ cmd: `docker login -u me -p ${env.PW}` }))({ PW: "lamp7" });',
+    true,
+  ],
+  [
+    'for-of loop env binding',
+    'for (const env of [{ PW: "lamp7" }]) { await tools.exec_command({ cmd: `docker login -u me -p ${env.PW}` }); }',
+    true,
+  ],
+  [
+    'FIFO eviction of appended secret variable',
+    `const p = "lamp7"; let c = "docker login -u me -p "; c += p; ${Array.from({ length: 65 }, (_, n) => `let v${n} = "a";`).join(' ')}`,
+    true,
+  ],
+  [
+    '+= env.PW concatenated with variable',
+    'const p = "lamp7"; let c = "docker login -u me -p "; c += env.PW + p;',
+    true,
+  ],
+  [
+    '+= env.PW concatenated with literal',
+    'let c = "docker login -u me -p "; c += env.PW + "lamp7";',
+    true,
+  ],
+  [
+    '+= env.PW concatenated with trailing argument',
+    'let c = "docker login -u me -p "; c += env.PW + " reg.test";',
+    false,
+  ],
+  [
+    'regex literal after if paren',
+    'if (x) /a\'b/.test(y); const p = "lamp7"; await tools.exec_command({ cmd: `docker login -u me -p ${p}` });',
+    true,
+  ],
+  [
+    'regex literal after for paren',
+    'for (;x;) /\'/.test(y); const p = "lamp7"; await tools.exec_command({ cmd: `docker login -u me -p ${p}` });',
+    true,
+  ],
+  [
+    'regex literal after while paren',
+    'while (x) /\'/.test(y); const p = "lamp7"; await tools.exec_command({ cmd: `docker login -u me -p ${p}` });',
+    true,
+  ],
+  [
+    'division after property named return',
+    'const r = obj.return / 2; const z = /a\'b/; const p = "lamp7"; await tools.exec_command({ cmd: `docker login -u me -p ${p}` });',
+    true,
+  ],
 ])(
   'judges Codex custom_tool_call scripts with dynamic command arguments: %s',
   async (_, script, shouldWithhold) => {

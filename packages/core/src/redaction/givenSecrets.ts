@@ -56,7 +56,7 @@ const GIVEN: ReadonlyArray<readonly [program: RegExp, option: RegExp, surely?: R
     /^(?:redis|valkey|keydb)-cli (?:-(?:[hpnrius] \S+|-(?:user|pass) \S+|(?!(?:[hpnrius]|-(?:user|pass)) )\S+) )*auth(?: \S+(?= \S)|(?! \S+ \S)) [^ $[-]/i,
   ],
   [/\b(?:redis|valkey|keydb)-cli /, / --pass[ =][^ $[]/],
-  [/\b(?:mysqladmin|mariadb-admin|nmcli) /, / password [^ $[-]/],
+  [/\b(?:mysqladmin|mariadb-?admin|nmcli) /, / password [^ $[-]/],
   [
     /\b(?:mysql(?:dump|import|admin|show|check)?|mariadb(?:-?(?:dump|import|admin|show|check))?) /,
     / -p[^ $[-]/,
