@@ -541,6 +541,11 @@ five seconds apart, and the agent began nothing between them (`ways.ts`). Of sev
 first. The one that is left has the placeholder, and so has what the turn told before. A placeholder says
 nothing about another session, where it stands for another value.
 
+An answer that was cut at its limit in the middle of such a value is told in pieces, and no piece shows
+that it holds half of a secret. The record alone says where an answer begins. What the hooks told is laid
+over the answers of the record, and a piece stands nowhere by itself (`packages/core/src/state/accounts.ts`).
+The answers of subagents are not joined this way.
+
 The name of a file that was stored before its value was known stays open, because the entries before
 cannot be changed and it would be two files. That holds for the same path only: a file of this name in
 another folder is hidden. In a command the reader of the shell says which places belong to such a file or

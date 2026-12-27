@@ -290,7 +290,10 @@ says why none is known.
 - **The records of this run contradict each other**: do not rely on its result. Run the check again.
 - **At least +12 lines**: more lines may have changed, because the record of some changes has none.
 - **Possibly 2 more**, and **Whether it was changed is not recorded**: a command names these files, and
-  no record shows whether it changed them.
+  no record shows whether it changed them. **Possibly more** without a number: a command that can write
+  files ran, and it names none.
+- **In no recorded commit of this session**: the files changed, and no commit that Salidium recorded has
+  the change. A commit that you made in another window is not recorded.
 - **Possibly put back**: a later step, such as a Git command, a script, a generator or a copy, may have
   undone the change or made a deleted file again, and no record shows whether it did.
 - **Possibly deleted**, or **possibly removed** for a new file: a later command may have moved or removed
