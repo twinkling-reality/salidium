@@ -54,22 +54,29 @@ function changesFiles(tool: string): boolean {
   );
 }
 
-/** The calls that may have changed files of which nothing tells, in the order they were made. */
-export function unseenChanges(state: RunState): UnseenChange[] {
+/** Whether the agent's own tool lists every file that a call changed. It never does of another tool. */
+export function listsAllIn(state: RunState): (a: Activity | undefined) => boolean {
   const calls = Object.values(state.activities);
   const first = calls.findIndex((a) => a.result?.kind === 'command' && a.result.changed);
+  if (first < 0) return () => false;
+  // With the first list of a turn it is known that the tool gives one, as in `takeBackGuesses`.
+  const listing = new Set(calls.slice(first));
+  const turn = calls[first]?.turnId;
+  return (a) =>
+    a?.input.kind === 'command' && tellsItsChanges(state, a, listing.has(a) || a.turnId === turn);
+}
+
+/** The calls that may have changed files of which nothing tells, in the order they were made. */
+export function unseenChanges(state: RunState): UnseenChange[] {
+  const listsAll = listsAllIn(state);
   const unseen: UnseenChange[] = [];
-  for (const [index, a] of calls.entries()) {
+  for (const a of Object.values(state.activities)) {
     // A call that was refused never ran.
     if (a.failureCause === 'rejected' || a.failureCause === 'denied') continue;
     const writers = writersOf(state, a);
     if (writers.length === 0) continue;
-    // With the first list of a turn it is known that the tool gives one, as in `takeBackGuesses`.
-    const isListing = first >= 0 && (index >= first || a.turnId === calls[first]?.turnId);
-    // An agent lists what its commands changed, never what another tool did.
-    const isCommand = a.input.kind === 'command';
-    if (isCommand && tellsItsChanges(state, a, isListing)) continue;
-    const tool = isCommand ? {} : { tool: true as const };
+    if (listsAll(a)) continue;
+    const tool = a.input.kind === 'command' ? {} : { tool: true as const };
     unseen.push(...writers.map((what) => ({ what, callId: a.callId, ...tool })));
   }
   return unseen;

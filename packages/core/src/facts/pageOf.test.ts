@@ -1180,6 +1180,79 @@ describe('after the last run', () => {
     expect(say.files(changed.sum)).toBe('1 file, new');
   });
 
+  it('counts what tells nothing of its changes beside such a program', () => {
+    const lists: Tell = (b) => [
+      began(b, 'l1', 'node docs.mjs'),
+      b.toolCompleted(
+        'l1',
+        'Bash',
+        result({
+          exit: { code: 0, observation: 'explicit' },
+          changed: { files: [], complete: true },
+        }),
+      ),
+    ];
+    const says = (tell: Tell) => say.maybe(pageFrom(doing(tell)).files);
+    // The list is of commands, never of what another tool did.
+    const tool = 'mcp__files__write_file';
+    const input = { kind: 'mcp', server: 'files', tool: 'write_file', argsExcerpt: '{}' } as const;
+    const wrote: Tell = (b) => [
+      b.toolCalled('t1', tool, input),
+      b.toolCompleted('t1', tool, { kind: 'generic', excerpt: 'Done.' }),
+    ];
+    expect(says(lists)).toBeUndefined();
+    expect(says((b) => [...lists(b), ...wrote(b)])).toBe('1 step may have modified more files.');
+    // Of a script the steps are recorded, so it counts only without one.
+    const script = (b: EventBuilder) =>
+      b.toolCalled('s1', 'exec', { kind: 'other', summary: 'code cell' }, 'Code cell');
+    expect(says((b) => [script(b)])).toBe('1 step may have modified more files.');
+    expect(says((b) => [script(b), ...b.edit('e1', '/repo/app/src/a.ts', 1, 1)])).toBeUndefined();
+  });
+
+  it('is in doubt about it all the same after a command that gave no list', () => {
+    const [A, B] = ['/repo/app/src/a.ts', '/repo/app/src/b.ts'];
+    const change = { change: 'update', applied: true, linesAdded: 1, linesRemoved: 1 } as const;
+    /** With this command it is known that the program lists what its commands change. */
+    const lists: Tell = (b) => [
+      began(b, 'l1', 'node gen.mjs'),
+      b.toolCompleted(
+        'l1',
+        'Bash',
+        result({
+          exit: { code: 0, observation: 'explicit' },
+          changed: { files: [{ path: A, ...change }], complete: true },
+        }),
+      ),
+    ];
+    const sed = "sed -i '' s/a/b/ src/b.ts";
+    const listed: Tell = (b) => b.command('s1', sed, '', { exitCode: 0 });
+    const failed: Tell = (b) => b.command('s1', `${sed} && false`, '', { exitCode: 1 });
+    const helped: Tell = (b) =>
+      b.command('s1', sed, '', { exitCode: 0 }).map((one) => ({ ...one, agentId: 'h1' }));
+    /** What the page says of all files, and of those of each request. */
+    const says = (tell: Tell) => {
+      const { files, turns } = pageFrom((b) => [
+        ...[b.turnStarted('One'), ...lists(b), ...tell(b), b.turnEnded('Done.')],
+        ...[b.turnStarted('Two'), b.edit('e2', A, 1, 1), b.turnEnded('Done.')],
+      ]);
+      return [files.sum, ...turns.map(({ did }) => did.files)].map((one) => say.files(one));
+    };
+    expect(says(listed)).toEqual(['1 file', '1 file', '1 file']);
+    for (const without of [failed, helped])
+      expect(says(without)).toEqual([
+        ...['1 file, possibly 1 more', '1 file, possibly 1 more', '1 file'],
+      ]);
+    // At a file that was changed before, the lines that it may have changed are missing.
+    const lines = (tell: Tell) => {
+      const { files, turns } = pageFrom(
+        doing((b) => [...lists(b), b.edit('e1', B, 1, 1), ...tell(b)]),
+      );
+      return [files.sum, turns[0]?.did.files ?? files.sum].map((one) => say.lines(one, true));
+    };
+    expect(lines(listed)).toEqual(Array(2).fill('+2 −2 lines'));
+    expect(lines(failed)).toEqual(Array(2).fill('at least +2 −2 lines in 2 recorded changes'));
+  });
+
   it('says what a program was given that has no name of a file in its own', () => {
     const wrote = (...commands: string[]) =>
       checks(...commands.map((command): [string] => [command])).page.files.wrote.map(

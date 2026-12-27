@@ -252,7 +252,7 @@ function brokenOff(
 
 /** What one request changed. In files that others changed too, the lines of its own steps count. */
 function changedIn(state: RunState, request: Request, work: Work): FileSum {
-  const { sure, passing, named, shared, naming, changes, fates, unreadIn } = work;
+  const { sure, passing, named, shared, naming, changes, fates, unreadIn, lists } = work;
   const own = idsOf(request);
   const allOf = (file: FileState) => changes.get(pathIn(state, file.path)) ?? [];
   const isOwn = (callId: string) => {
@@ -270,6 +270,7 @@ function changedIn(state: RunState, request: Request, work: Work): FileSum {
     const mine = all.filter(({ turnId }) => own.has(turnId ?? NO_TURN));
     const takers = fates.takers(file);
     const its = takers.filter(isOwn);
+    const unlisted = fates.writers(file).filter((callId) => !lists(callId));
     if (mine.length + its.length === 0 && (all.length > 0 || !isTold(file))) {
       // What its commands name or list may still be the work of somebody else, or as it was.
       const isGuess = naming.get(pathIn(state, file.path))?.some(isOwn);
@@ -283,7 +284,7 @@ function changedIn(state: RunState, request: Request, work: Work): FileSum {
     // Its commands that may have changed more of its lines.
     const byWords = [
       ...(naming.get(pathIn(state, file.path)) ?? []),
-      ...(state.listsChanges ? [] : fates.writers(file).filter((callId) => !calls.has(callId))),
+      ...unlisted.filter((callId) => !calls.has(callId)),
     ];
     // The state also knows of what only words tell, in this request or in another one.
     const isWhole =

@@ -115,6 +115,30 @@ describe('what only the words of a command say', () => {
     ]);
   });
 
+  it('is no doubt when Git only put back what a commit has', () => {
+    const git = (b: EventBuilder, id: string, command: string, output = '') =>
+      b.command(id, command, output, { exitCode: 0 });
+    const commit = (b: EventBuilder) => git(b, 'g1', 'git commit -am x', '[main 4f1c2aa] x\n');
+    const back = 'git checkout -- src/pay.ts';
+    const sed = "sed -i '' 's/a/b/' src/pay.ts";
+    const twice = ['+2 −2', 'e2'];
+    const lists = (...steps: Array<(b: EventBuilder) => StoredEvent[]>) =>
+      told((b) => [
+        ...b.edit('e1', PAY, 1, 1),
+        ...steps.flatMap((step) => step(b)),
+        ...b.edit('e2', PAY, 1, 1),
+      ]).list;
+    expect(lists(commit, (b) => git(b, 'c1', back))).toEqual([['2 changes', ...twice]]);
+    // Without that commit the first change went.
+    const least = [['2 recorded changes', `at least ${twice[0]}`, twice[1]]];
+    expect(lists((b) => git(b, 'c1', back))).toEqual(least);
+    // The last step of the command counts.
+    expect(lists(commit, (b) => git(b, 'c1', `${sed} && ${back}`))).toEqual([
+      ['2 changes', ...twice],
+    ]);
+    expect(lists(commit, (b) => git(b, 'c1', `${back} && ${sed}`))).toEqual(least);
+  });
+
   it('counts when it removed the file for sure', () => {
     const remove = (b: EventBuilder) => b.command('c1', 'rm src/pay.ts', '', { exitCode: 0 });
     const write = (b: EventBuilder, id: string) => [

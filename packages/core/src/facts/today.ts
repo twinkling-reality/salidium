@@ -12,7 +12,7 @@ import type {
   Why,
   Wrote,
 } from '@salidium/protocol';
-import { unseenChanges } from '../projections/unseenChanges.ts';
+import { listsAllIn, type UnseenChange, unseenChanges } from '../projections/unseenChanges.ts';
 import { isSensitivePath } from '../redaction/sensitivePaths.ts';
 import { commandWrites } from '../shell/commandWrites.ts';
 import { groupOf, scratchFiles } from '../state/fileGroups.ts';
@@ -843,8 +843,8 @@ export interface Work extends History {
   /** Of these only the words of a command tell. */
   perhaps: FileState[];
   /**
-   * Those of them that stand among the changed files. Where the program lists what its commands
-   * change, one that it does not list stands at its step alone. Here it was read as a doubt.
+   * Those of them that stand among the changed files. Where the record of a command lists what it
+   * changed, one that it does not list stands at that step alone.
    */
   named: FileState[];
   /** These changed while another command or session worked here too. */
@@ -861,12 +861,16 @@ export interface Work extends History {
   unread: Array<
     Pick<UnreadChange, 'what' | 'callId' | 'path' | 'place' | 'at' | 'seq'> & { tool?: true }
   >;
+  /** All calls that may have changed files of which nothing tells. */
+  unseen: UnseenChange[];
   /** The requests in which one of them ran that names no file. */
   unreadIn: Set<string>;
   /** Of these commands no word names a file that they may have changed, moved or brought back. */
   silent: Array<Work['unread'][number] & { path: string }>;
   /** By the path of a file: the commands that name or list it, and of which nobody knows more. */
   naming: Map<string, string[]>;
+  /** Whether the record of a command lists all files that it changed. */
+  lists: (callId: string) => boolean;
   fates: Fates;
 }
 
@@ -978,9 +982,9 @@ export function workOf(state: RunState, told: Told & Paused): Work {
       const { gone: _, ...rest } = file;
       return rest;
     });
-  const open = state.unreadChanges ?? [];
+  const { activities, unreadChanges: open = [] } = state;
   const wordsOf = (callId: string) => {
-    const call = state.activities[callId];
+    const call = activities[callId];
     return (call && commandOf(call, told)) ?? '…';
   };
   /** What was cut off can have its name. */
@@ -994,11 +998,15 @@ export function workOf(state: RunState, told: Told & Paused): Work {
   const noCode = sure.every((file) => kindOf(state, file) === 'text');
   const scripts = scriptsIn(Object.values(state.activities)).withSteps;
   const asked = new Set([state.waiting, ...(state.waits ?? [])].map((wait) => wait?.callId));
-  const unseen = unseenChanges(state).flatMap(({ what, callId, tool }) => {
-    const call = state.activities[callId];
-    if (!call || known.has(callId) || scripts.has(callId)) return [];
+  const unseen = unseenChanges(state).filter(({ callId }) => {
     // It did not run without the answer, which can have come only in a pause of the recording.
-    if (asked.has(callId) && !lostSight(call.startedAt, told).paused) return [];
+    const isAsked =
+      asked.has(callId) && !lostSight(activities[callId]?.startedAt ?? '', told).paused;
+    return !isAsked && !scripts.has(callId);
+  });
+  const mayHaveWritten = unseen.flatMap(({ what, callId, tool }) => {
+    const call = activities[callId];
+    if (!call || known.has(callId)) return [];
     // Only its end puts a command among the unread ones, so one that began and has none counts here.
     const goesOn = call.seqCompleted === undefined && !onlyCalled(call, told).called;
     if (!tool && !noCode && !goesOn) return [];
@@ -1065,24 +1073,31 @@ export function workOf(state: RunState, told: Told & Paused): Work {
       const last = { lastCallId: callId, lastChangedAt: endedAt, lastChangeSeq: seqCompleted ?? 0 };
       sharedAgain.set(file.path, { ...rest, ...last });
     }
-  /** Git found the file as a commit has it, so a step that puts it back left it as it was. */
+  const seqOf = (callId = '') => activities[callId]?.seqCompleted ?? 0;
+  const commits = (state.git.made ?? state.git.commits).map(({ callId }) => seqOf(callId));
+  /** Git found the file as a commit has it, so a command that puts it back left it as it was. */
   const isHeld = (one: (typeof unread)[number], path: string) => {
-    const file = mine.get(pathIn(state, path));
-    return file && !fates.back.has(file.path) && onlyDrops(state, one, tellsOf(state, told));
+    const its = history.changes.get(pathIn(state, path)) ?? [];
+    const before = its.map(({ callId }) => seqOf(callId));
+    const last = Math.max(0, ...before.filter((seq) => seq < one.seq));
+    const isCommitted = commits.some((seq) => seq >= last && seq <= one.seq);
+    return (!last || isCommitted) && onlyDrops(state, one, tellsOf(state, told));
   };
-  // Where the program lists what its commands change, one that names a file and does not list it is no
-  // doubt.
-  for (const one of state.listsChanges ? [] : unread) {
+  const listsAll = listsAllIn(state);
+  /** Whether a command that names a file and does not list it left it as it was. */
+  const lists = (callId: string) => listsAll(state.activities[callId]);
+  for (const one of unread) {
     const { path, callId } = one;
-    if (path !== undefined && isNamed(callId, path) && !isHeld(one, path)) names(callId, path);
+    if (path === undefined || lists(callId) || !isNamed(callId, path)) continue;
+    if (!isHeld(one, path)) names(callId, path);
   }
-  const mayWrite: Work['unread'] = [...unread, ...unseen];
+  const mayWrite: Work['unread'] = [...unread, ...mayHaveWritten];
   return {
     sure: sure.map(counted),
     passing: passing.filter(({ path }) => !isBack.has(path)).map(counted),
     own: new Set(kept.map((file) => pathIn(state, file.path))),
     perhaps,
-    named: state.listsChanges ? [] : perhaps,
+    named: perhaps.filter(({ lastCallId }) => !lists(lastCallId)),
     shared: kept.filter((file) => file.shared),
     sharedAgain: [...sharedAgain.values()],
     beyond: beyondOf(
@@ -1092,6 +1107,7 @@ export function workOf(state: RunState, told: Told & Paused): Work {
     ),
     folder: trees.isOther ? root : undefined,
     unread: mayWrite,
+    unseen,
     unreadIn: new Set(
       mayWrite.flatMap(({ path, callId }) =>
         path ? [] : [state.activities[callId]?.turnId ?? NO_TURN],
@@ -1101,6 +1117,7 @@ export function workOf(state: RunState, told: Told & Paused): Work {
       path && !isNamed(one.callId, path) ? [{ ...one, path }] : [],
     ),
     naming,
+    lists,
     fates,
     ...history,
   };
