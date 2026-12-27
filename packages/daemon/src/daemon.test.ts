@@ -707,3 +707,160 @@ describe('daemon', () => {
     expect(allChanges.map((c) => c.summary)).toContain('Changed SessionManager.ts (+2 −1)');
   });
 });
+
+describe('daemon storage and hook guards', () => {
+  it('fails retention deletion before deleting sessions when operations-config.json cannot be updated', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'salidium-ret-order-'));
+    const home = join(root, 'salidium');
+    const provHome = join(root, 'home');
+    mkdirSync(home, { recursive: true });
+    mkdirSync(provHome, { recursive: true });
+    const d = await startDaemon({
+      home,
+      userHome: provHome,
+      port: 0,
+      providers: [],
+      historyDays: 0,
+      gitEnrichment: false,
+      logLevel: 'silent',
+    });
+    try {
+      const oldTs = '2020-01-01T00:00:00.000Z';
+      d.registry.ingest('claude-code:old-ret', [
+        {
+          id: 'claude-code:old-ret#0',
+          sessionId: 'claude-code:old-ret',
+          ts: oldTs,
+          tsSource: 'provider',
+          source: { provider: 'claude-code', channel: 'transcript' },
+          kind: 'session.started',
+          cwd: '/repo',
+        },
+        {
+          id: 'claude-code:old-ret#1',
+          sessionId: 'claude-code:old-ret',
+          ts: oldTs,
+          tsSource: 'provider',
+          source: { provider: 'claude-code', channel: 'transcript' },
+          kind: 'turn.started',
+          turnId: 't1',
+          prompt: 'keep me on failure',
+        },
+      ]);
+      d.registry.flushAll();
+      // Force operations-config.json updates to throw EISDIR.
+      mkdirSync(join(home, 'operations-config.json'), { recursive: true });
+
+      const res = await fetch(`http://127.0.0.1:${d.port}/api/operations/storage/delete`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${d.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ scope: { kind: 'retention', days: 30 } }),
+      });
+      expect(res.status).toBe(400);
+      expect(d.registry.listSessions().map((s) => s.id)).toContain('claude-code:old-ret');
+      const db = new SqliteStore(join(home, 'salidium.db'), { readOnly: true });
+      try {
+        expect(db.getSession('claude-code:old-ret')).toBeDefined();
+        expect(db.retentionPolicy()).toBe('forever');
+        expect(db.retentionAgreement()).not.toBe('changed');
+      } finally {
+        db.close();
+      }
+    } finally {
+      await d.stop();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('restarts storage composition measurement when compact fails', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'salidium-compact-stuck-'));
+    const home = join(root, 'salidium');
+    const provHome = join(root, 'home');
+    mkdirSync(home, { recursive: true });
+    mkdirSync(provHome, { recursive: true });
+    const d = await startDaemon({
+      home,
+      userHome: provHome,
+      port: 0,
+      providers: [],
+      historyDays: 0,
+      gitEnrichment: false,
+      logLevel: 'silent',
+    });
+    const post = (path: string) =>
+      fetch(`http://127.0.0.1:${d.port}${path}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${d.token}`, 'Content-Type': 'application/json' },
+      });
+    const get = (path: string) =>
+      fetch(`http://127.0.0.1:${d.port}${path}`, {
+        headers: { Authorization: `Bearer ${d.token}` },
+      });
+    try {
+      const startRes = await post('/api/operations/storage');
+      expect(startRes.status).toBe(200);
+      expect(((await startRes.json()) as { state: string }).state).toBe('running');
+      // Force acquireMaintenanceLock to fail by placing a live lock owned by this process.
+      mkdirSync(join(home, 'maintenance.lock'), { recursive: true });
+      writeFileSync(
+        join(home, 'maintenance.lock', 'owner.json'),
+        JSON.stringify({
+          version: 1,
+          pid: process.pid,
+          acquiredAt: new Date().toISOString(),
+        }),
+      );
+      const compactRes = await post('/api/operations/storage/compact');
+      expect(compactRes.status).toBe(400);
+      await expect
+        .poll(
+          async () => {
+            const body = (await (await get('/api/operations/storage')).json()) as { state: string };
+            return body.state;
+          },
+          { timeout: 5000, interval: 50 },
+        )
+        .toMatch(/^(ready|failed)$/);
+    } finally {
+      rmSync(join(home, 'maintenance.lock'), { recursive: true, force: true });
+      await d.stop();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('validates provider settings before writing relay.sh on hook connect', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'salidium-connect-validate-'));
+    const home = join(root, 'salidium');
+    const provHome = join(root, 'home');
+    mkdirSync(join(provHome, '.claude'), { recursive: true });
+    writeFileSync(join(provHome, '.claude', 'settings.json'), '{not valid json');
+    const d = await startDaemon({
+      home,
+      userHome: provHome,
+      port: 0,
+      providers: ['claude-code'],
+      historyDays: 0,
+      gitEnrichment: false,
+      logLevel: 'silent',
+    });
+    try {
+      const relayPath = join(home, 'hooks', 'relay.sh');
+      if (existsSync(relayPath)) rmSync(relayPath);
+      const res = await fetch(`http://127.0.0.1:${d.port}/api/collection/hooks/claude-code`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${d.token}`,
+          'Content-Type': 'application/json',
+        },
+      });
+      expect(res.status).toBe(400);
+      expect(existsSync(relayPath)).toBe(false);
+    } finally {
+      await d.stop();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

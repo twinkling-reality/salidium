@@ -146,7 +146,11 @@ import {
 } from './storage/eraseOutside.ts';
 import { waitForHistory } from './storage/historyClaim.ts';
 import { inspectStoreLayout, removeStaleStoreCopies } from './storage/optimizeStore.ts';
-import type { SalidiumStoreFactory } from './storage/salidiumStore.ts';
+import type {
+  AppliedStorageDeletion,
+  RetentionDays,
+  SalidiumStoreFactory,
+} from './storage/salidiumStore.ts';
 import { createSqliteStore, SCHEMA_VERSION } from './storage/sqliteStore.ts';
 import { tellDamage } from './storage/storeDamage.ts';
 import {
@@ -1071,6 +1075,15 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
           : setCollectionActive(),
       connect: (provider) => {
         if (provider !== 'claude-code' && provider !== 'codex') return undefined;
+        if (process.platform === 'win32') {
+          throw new Error(
+            'native Windows uses transcript history only; POSIX live hooks were not installed',
+          );
+        }
+        const inspected = inspectBuiltInHooks(provider, config.userHome, config.home);
+        if (inspected.status === 'invalid') {
+          throw new Error(inspected.issue ?? `${inspected.settingsPath} is invalid`);
+        }
         writeRelayScript(paths.hooksDir, config.home);
         connectBuiltInHooks(provider, config.userHome, config.home);
         return collectionStatus();
@@ -1120,11 +1133,79 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
       previewStorageDeletion: (scope) => registry.previewDeletion(scope),
       deleteStorage: async (scope, expectedSessions) => {
         await registry.whenWritable();
-        const outcome = registry.deleteSessions(scope, expectedSessions);
-        if (outcome.status !== 'deleted') return outcome;
+        let updatedRetention:
+          | {
+              priorFileWarning: boolean;
+              priorRetention: RetentionDays | undefined;
+              priorStorePolicy: RetentionDays;
+              priorStoreStamp: string | undefined;
+              priorAgreement: 'agreed' | 'changed' | 'unset';
+            }
+          | undefined;
+        const rollbackRetention = (prior: NonNullable<typeof updatedRetention>) => {
+          try {
+            if (!prior.priorFileWarning) {
+              if (prior.priorRetention === undefined) configBackend.reset('retention.days');
+              else configBackend.update({ retention: { days: prior.priorRetention } });
+            }
+            if (prior.priorAgreement === 'agreed')
+              store.agreeRetentionPolicy(prior.priorStorePolicy, prior.priorStoreStamp);
+            else store.setRetentionPolicy(prior.priorStorePolicy);
+          } catch (err) {
+            log.warn('retention policy rollback failed after aborted deletion', {
+              err: String(err),
+            });
+          }
+        };
         if (scope.kind === 'retention') {
-          configBackend.update({ retention: { days: scope.days } });
-          applyOperationalConfig();
+          const preview = registry.previewDeletion(scope);
+          if (expectedSessions !== undefined && preview.sessions !== expectedSessions) {
+            return { status: 'conflict', current: preview };
+          }
+          if (preview.sessions > 0 && store.usageBackfillProgress?.().complete === false) {
+            throw new Error(
+              'historical usage preparation must finish before retention can delete data',
+            );
+          }
+          const priorFile = configBackend.read();
+          const priorRetention = priorFile.stored.settings.retention?.days;
+          const priorStorePolicy = store.retentionPolicy();
+          const priorStoreStamp = store.retentionStamp();
+          const priorAgreement = store.retentionAgreement();
+          const written = configBackend.update({ retention: { days: scope.days } });
+          updatedRetention = {
+            priorFileWarning: Boolean(priorFile.warning),
+            priorRetention,
+            priorStorePolicy,
+            priorStoreStamp,
+            priorAgreement,
+          };
+          try {
+            store.agreeRetentionPolicy(scope.days, configurationStamp(written));
+          } catch (error) {
+            rollbackRetention(updatedRetention);
+            throw error;
+          }
+        }
+        let outcome: AppliedStorageDeletion;
+        try {
+          outcome = registry.deleteSessions(scope, expectedSessions);
+        } catch (error) {
+          if (updatedRetention) rollbackRetention(updatedRetention);
+          throw error;
+        }
+        if (outcome.status !== 'deleted') {
+          if (updatedRetention) rollbackRetention(updatedRetention);
+          return outcome;
+        }
+        if (scope.kind === 'retention') {
+          try {
+            applyOperationalConfig();
+          } catch (err) {
+            log.warn('operational config could not be refreshed after retention deletion', {
+              err: String(err),
+            });
+          }
         }
         const measureAgain = compositionWorker !== undefined || composition.state === 'ready';
         // Its long read would keep the write log from being used again while the rest is erased.
@@ -1152,47 +1233,52 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
           compositionWorker = undefined;
           await running.terminate();
         }
-        if (usageBackfillRetryTimer) {
-          clearTimeout(usageBackfillRetryTimer);
-          usageBackfillRetryTimer = undefined;
-        }
-        if (usageBackfillWorker) {
-          const running = usageBackfillWorker;
-          usageBackfillWorker = undefined;
-          await running.terminate();
-        }
-        await registry.whenWritable();
-        registry.flushAll();
-        let beforeBytes = 0;
-        let afterBytes = 0;
-        const measure = () => {
-          let total = 0;
-          for (const file of [paths.db, `${paths.db}-wal`]) {
-            try {
-              total += statSync(file).size;
-            } catch {
-              /* absent */
+        try {
+          if (usageBackfillRetryTimer) {
+            clearTimeout(usageBackfillRetryTimer);
+            usageBackfillRetryTimer = undefined;
+          }
+          if (usageBackfillWorker) {
+            const running = usageBackfillWorker;
+            usageBackfillWorker = undefined;
+            await running.terminate();
+          }
+          await registry.whenWritable();
+          registry.flushAll();
+          let beforeBytes = 0;
+          let afterBytes = 0;
+          const measure = () => {
+            let total = 0;
+            for (const file of [paths.db, `${paths.db}-wal`]) {
+              try {
+                total += statSync(file).size;
+              } catch {
+                /* absent */
+              }
             }
-          }
-          return total;
-        };
-        const measuredBefore = measure();
-        beforeBytes = measuredBefore;
-        runRetentionCompactionMaintenance(config.home, () => {
-          const res = store.compact();
-          if (res) {
-            beforeBytes = Math.max(measuredBefore, res.beforeBytes);
-            afterBytes = res.afterBytes;
-          }
-        });
-        if (afterBytes === 0) afterBytes = measure();
-        if (wasMeasuring) analyzeStorage();
-        refreshHealthSampling?.();
-        return {
-          contractVersion: OPERATIONS_CONTRACT_VERSION,
-          beforeBytes,
-          afterBytes,
-        };
+            return total;
+          };
+          const measuredBefore = measure();
+          beforeBytes = measuredBefore;
+          runRetentionCompactionMaintenance(config.home, () => {
+            const res = store.compact();
+            if (res) {
+              beforeBytes = Math.max(measuredBefore, res.beforeBytes);
+              afterBytes = res.afterBytes;
+            }
+          });
+          if (afterBytes === 0) afterBytes = measure();
+          return {
+            contractVersion: OPERATIONS_CONTRACT_VERSION,
+            beforeBytes,
+            afterBytes,
+          };
+        } finally {
+          if (!stopped && wasMeasuring) analyzeStorage();
+          else if (stopped && composition.state === 'running')
+            composition = { ...composition, state: 'absent', failure: null };
+          refreshHealthSampling?.();
+        }
       },
     },
     projectMapRepositories: {
