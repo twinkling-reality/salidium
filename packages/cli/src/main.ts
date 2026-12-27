@@ -532,6 +532,12 @@ async function main(argv: string[]): Promise<number> {
     case 'maintenance':
       return maintenanceCommand(arg, args, { json: jsonOutput, quiet });
     case 'service':
+      if (args.length > 0) {
+        process.stderr.write(
+          'usage: npx salidium service [install|status|enable|disable|uninstall]\n',
+        );
+        return 2;
+      }
       return serviceCommand(arg, { json: jsonOutput, quiet });
     case 'status': {
       const interval = argv.find((value) => value.startsWith('--interval='))?.slice(11);
@@ -543,9 +549,17 @@ async function main(argv: string[]): Promise<number> {
       });
     }
     case 'explanations':
+      if (args.length > 0) {
+        process.stderr.write('usage: npx salidium explanations [off|when-done|each-reply]\n');
+        return 2;
+      }
       return runExplanationsCommand(arg);
     case 'install-hooks':
     case 'uninstall-hooks':
+      if (args.length > 0) {
+        process.stderr.write(`usage: npx salidium ${cmd} [claude-code|codex|all]\n`);
+        return 2;
+      }
       return runHooksCommand(cmd, arg);
     case 'uninstall':
       return runUninstallCommand(arg, { yes: assumeYes }, terminalIo());
@@ -554,6 +568,10 @@ async function main(argv: string[]): Promise<number> {
     case 'reingest':
       return runReingestCommand(named.wanted, argv);
     case 'retention':
+      if (args.length > 0) {
+        process.stderr.write('usage: npx salidium retention [forever|30|90|365|apply|compact]\n');
+        return 2;
+      }
       return runRetentionCommand(arg, argv);
     case 'storage':
       return runStorageCommand(arg, args, { assumeYes, json: jsonOutput, quiet });

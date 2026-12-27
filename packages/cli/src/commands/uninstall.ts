@@ -5,6 +5,7 @@ import { inspectQueue, readDaemonJson } from '@salidium/daemon';
 import { type ProviderIntegration, providerIntegrations } from '../integrations.ts';
 import { inspectMacOSService } from '../macosService.ts';
 import type { CompanionCliIo } from './companion.ts';
+import { type AgentGuardrailTarget, installAgentGuardrailHooks } from './hookInstall.ts';
 import { installMcpClientConfigs, type McpClientTarget } from './mcpInstall.ts';
 import { serviceCommand } from './service.ts';
 import {
@@ -110,11 +111,28 @@ export async function runUninstallCommand(
     if (there === undefined) stays.push(`MCP server in ${target}, if there is one: ${reason}`);
     return there;
   });
+  const guardrailPreview = installAgentGuardrailHooks({
+    baseDir: userHome,
+    uninstall: true,
+    dryRun: true,
+  });
+  const guardrails = guardrailPreview.entries.filter(({ target, configPath, status, reason }) => {
+    if (status === 'would-remove') return true;
+    if (status === 'refused') {
+      const there = namesSalidium(configPath);
+      if (there === undefined) stays.push(`Agent guardrail hooks in ${target}: ${reason}`);
+      return there === true;
+    }
+    return false;
+  });
   const service = parts.serviceInstalled();
   const daemon = await parts.daemon();
 
   const found = [
     ...hooks.map(({ agent, state }) => `Hooks of ${agent.name}: ${state.settingsPath}`),
+    ...guardrails.map(
+      ({ target, configPath }) => `Agent guardrail hooks of ${target}: ${configPath}`,
+    ),
     ...servers.map(({ target, configPath }) => `MCP server in ${target}: ${configPath}`),
     ...(service ? ['Login service and menu bar'] : []),
     ...(daemon === 'reachable' ? ['Salidium running in the background'] : []),
@@ -151,6 +169,8 @@ export async function runUninstallCommand(
   };
   for (const { agent } of hooks)
     await attempt(`Hooks of ${agent.name}`, () => removeHooks(agent, context));
+  for (const { target } of guardrails)
+    await attempt(`Agent guardrail hooks of ${target}`, () => removeGuardrails(target, userHome));
   for (const { target } of servers)
     await attempt(`MCP server in ${target}`, () => removeServer(target, userHome, env));
   // Even when nothing runs: a session that is open keeps calling the hooks it started with.
@@ -171,6 +191,15 @@ function removeHooks(
   context: { userHome: string; salidiumHome: string; env: NodeJS.ProcessEnv },
 ): void {
   agent.remove(context);
+}
+
+function removeGuardrails(target: AgentGuardrailTarget, baseDir: string): void {
+  const [entry] = installAgentGuardrailHooks({
+    baseDir,
+    targets: [target],
+    uninstall: true,
+  }).entries;
+  if (entry?.status === 'refused') throw new Error(entry.reason);
 }
 
 function removeServer(target: McpClientTarget, home: string, env: NodeJS.ProcessEnv): void {
@@ -202,7 +231,7 @@ function whatStays(home: string, found: readonly string[]): string {
     '  With --config-dir: npx salidium mcp uninstall --config-dir=PATH',
     '  With CLAUDE_CONFIG_DIR or CODEX_HOME: set it again and run npx salidium uninstall',
     'Copies of settings as they were before a change: *.salidium-backup, beside each file',
-    'Hooks you added with npx salidium hook install or --with-guardrails: npx salidium hook uninstall',
+    'Hooks you added with npx salidium hook install: npx salidium hook uninstall (or npx salidium hook uninstall claude-code|codex)',
     'The command, if you installed it: npm uninstall -g salidium',
   ];
   return `\nWhat stays, and how to remove it:\n${lines.map((line) => `  ${line}\n`).join('')}`;

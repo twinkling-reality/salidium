@@ -265,6 +265,22 @@ describe('salidium uninstall', () => {
     expect(context.read(SETTINGS)).not.toContain('relay.sh');
     expect(existsSync(context.salidiumHome)).toBe(false);
   });
+
+  it('detects and removes Salidium agent guardrail hooks', async () => {
+    const { installAgentGuardrailHooks } = await import('./hookInstall.ts');
+    const context = agents();
+    const installed = installAgentGuardrailHooks({
+      baseDir: context.userHome,
+      targets: ['claude-code', 'codex'],
+    });
+    expect(installed.ok).toBe(true);
+    const { code, out } = await uninstall(context, { yes: true });
+    expect(code).toBe(0);
+    expect(out).not.toContain('Salidium is not connected to any agent');
+    expect(out).toContain('guardrail hooks');
+    expect(context.read(SETTINGS)).not.toContain('salidium-pre-tool-check-patch');
+    expect(context.read(HOOKS)).not.toContain('salidium-post-tool-verify-attribution');
+  });
 });
 
 describe('a Salidium folder that is deleted while Salidium runs', () => {

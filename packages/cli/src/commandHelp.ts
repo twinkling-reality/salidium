@@ -25,6 +25,14 @@ const INSTALLER_OPTIONS: Record<string, readonly string[]> = {
   service: [],
   uninstall: [],
   setup: ['--companion', '--no-companion', '--stack', '--name', '--url', '--no-daemon'],
+  hook: [
+    '--dry-run',
+    '--config-dir',
+    '--command',
+    '--agent-hooks',
+    '--fail-on-risk',
+    '--uninstall',
+  ],
   mcp: [
     '--dry-run',
     '--config-dir',
@@ -34,6 +42,14 @@ const INSTALLER_OPTIONS: Record<string, readonly string[]> = {
     '--agent-hooks',
     '--fail-on-risk',
   ],
+};
+
+const UNSUPPORTED_GLOBAL_FLAGS: Record<string, readonly string[]> = {
+  'install-hooks': ['--json', '--quiet'],
+  'uninstall-hooks': ['--json', '--quiet'],
+  uninstall: ['--json', '--quiet'],
+  explanations: ['--json', '--quiet'],
+  retention: ['--json', '--quiet'],
 };
 
 function words(argv: readonly string[]): string[] {
@@ -80,6 +96,11 @@ export function unknownInstallerOption(argv: readonly string[]): string | undefi
   // `salidium mcp` alone is the server, which agents start with whatever they were told to.
   if (command === 'mcp' && action === undefined) return undefined;
   if (argv.includes('--dry-run') && !supportsDryRun(command, action, argv)) return '--dry-run';
+  if (command !== undefined && Object.hasOwn(UNSUPPORTED_GLOBAL_FLAGS, command)) {
+    const blocked = UNSUPPORTED_GLOBAL_FLAGS[command] ?? [];
+    const hit = argv.find((value) => blocked.includes(value.split('=')[0] ?? ''));
+    if (hit !== undefined) return hit;
+  }
   if (command === undefined || !Object.hasOwn(INSTALLER_OPTIONS, command)) return undefined;
   const known = [...EVERYWHERE, ...(INSTALLER_OPTIONS[command] ?? [])];
   return argv.find((value) => value.startsWith('-') && !known.includes(value.split('=')[0] ?? ''));

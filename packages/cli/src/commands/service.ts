@@ -160,6 +160,10 @@ export async function runConfigCommand(
 ): Promise<number> {
   const action = arg ?? 'show';
   if (action === 'show') {
+    if (args.length > 0) {
+      process.stderr.write('usage: npx salidium config show\n');
+      return 2;
+    }
     const d = readDaemonJson(salidiumHome);
     const presence = await presenceOf(d);
     const effective = await readEffectiveOperationalConfig(d, presence);
@@ -176,10 +180,17 @@ export async function runConfigCommand(
     return 2;
   }
   const key = args[0];
-  if (action === 'set' && (!key || !isOperationalConfigKey(key) || args[1] === undefined)) {
+  if (
+    action === 'set' &&
+    (!key || !isOperationalConfigKey(key) || args[1] === undefined || args.length > 2)
+  ) {
     process.stderr.write(
       `usage: npx salidium config set KEY VALUE\nSupported keys: ${OPERATIONAL_CONFIG_KEYS.join(', ')}\n`,
     );
+    return 2;
+  }
+  if (action === 'reset' && args.length > 1) {
+    process.stderr.write('usage: npx salidium config reset [KEY]\n');
     return 2;
   }
   if (action === 'reset' && key && !isOperationalConfigKey(key)) {

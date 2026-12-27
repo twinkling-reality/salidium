@@ -431,6 +431,118 @@ describe('Wave 6 CLI: mcp install, hook install, adversarial config hardening & 
     expect(badCode).toBe(2);
   });
 
+  it('refuses unmatched git hook markers without deleting user lines', () => {
+    const { repoDir } = initGitRepo({ 'src/a.ts': 'export const a = 1;\n' });
+    const preCommitPath = join(repoDir, '.git/hooks/pre-commit');
+    mkdirSync(join(repoDir, '.git/hooks'), { recursive: true });
+    const broken = '#!/bin/sh\n# >>> salidium-gate >>>\necho "critical check"\n';
+    writeFileSync(preCommitPath, broken, { mode: 0o755 });
+
+    const inst = installGitHooks({ repoRoot: repoDir, hooks: ['pre-commit'] });
+    expect(inst.ok).toBe(false);
+    expect(inst.entries[0]?.status).toBe('refused');
+    expect(readFileSync(preCommitPath, 'utf8')).toBe(broken);
+
+    const uninst = installGitHooks({ repoRoot: repoDir, hooks: ['pre-commit'], uninstall: true });
+    expect(uninst.ok).toBe(false);
+    expect(uninst.entries[0]?.status).toBe('refused');
+    expect(readFileSync(preCommitPath, 'utf8')).toBe(broken);
+  });
+
+  it('validates hook flags before writing git hooks, prints config paths, and aligns bare hook uninstall', () => {
+    const { repoDir, homeDir } = initGitRepo({ 'src/a.ts': 'export const a = 1;\n' });
+    const cfgDir = makeTempDir('salidium-hook-cfg-');
+    const preCommitPath = join(repoDir, '.git/hooks/pre-commit');
+    const prePushPath = join(repoDir, '.git/hooks/pre-push');
+
+    // Invalid --agent-hooks, unknown --dryrun, and missing values must fail before writing git hooks.
+    expect(
+      runHookCommand(['hook', 'install', 'pre-commit', repoDir, '--agent-hooks=bogus'], {
+        home: homeDir,
+        cwd: repoDir,
+        io: makeIo().io,
+      }),
+    ).toBe(2);
+    expect(existsSync(preCommitPath)).toBe(false);
+
+    expect(
+      runHookCommand(['hook', 'install', 'pre-commit', repoDir, '--dryrun'], {
+        home: homeDir,
+        cwd: repoDir,
+        io: makeIo().io,
+      }),
+    ).toBe(2);
+    expect(existsSync(preCommitPath)).toBe(false);
+
+    for (const flag of ['--fail-on-risk', '--agent-hooks']) {
+      expect(
+        runHookCommand(['hook', 'install', 'pre-commit', repoDir, flag], {
+          home: homeDir,
+          cwd: repoDir,
+          io: makeIo().io,
+        }),
+      ).toBe(2);
+      expect(existsSync(preCommitPath)).toBe(false);
+    }
+
+    // Corrupt guardrail config must refuse before writing git hooks, and include [configPath] in text.
+    const claudeSettings = join(cfgDir, '.claude', 'settings.json');
+    mkdirSync(join(cfgDir, '.claude'), { recursive: true });
+    writeFileSync(claudeSettings, '{broken', 'utf8');
+    const corruptIo = makeIo();
+    expect(
+      runHookCommand(
+        [
+          'hook',
+          'install',
+          'pre-commit',
+          repoDir,
+          '--agent-hooks=claude-code',
+          `--config-dir=${cfgDir}`,
+        ],
+        { home: homeDir, cwd: repoDir, io: corruptIo.io },
+      ),
+    ).toBe(1);
+    expect(existsSync(preCommitPath)).toBe(false);
+    expect(corruptIo.stdout).toContain(`[${claudeSettings}]`);
+
+    // Valid install of both git hooks + claude guardrail, then bare `hook uninstall` removes all of them.
+    writeFileSync(claudeSettings, '{}\n', 'utf8');
+    const instIo = makeIo();
+    expect(
+      runHookCommand(
+        ['hook', 'install', 'all', repoDir, '--agent-hooks=claude-code', `--config-dir=${cfgDir}`],
+        { home: homeDir, cwd: repoDir, io: instIo.io },
+      ),
+    ).toBe(0);
+    expect(instIo.stdout).toContain(`[${claudeSettings}]`);
+    expect(existsSync(preCommitPath)).toBe(true);
+    expect(existsSync(prePushPath)).toBe(true);
+    expect(readFileSync(claudeSettings, 'utf8')).toContain('salidium-pre-tool-check-patch');
+
+    const uninstIo = makeIo();
+    expect(
+      runHookCommand(['hook', 'uninstall', `--config-dir=${cfgDir}`], {
+        home: homeDir,
+        cwd: repoDir,
+        io: uninstIo.io,
+      }),
+    ).toBe(0);
+    expect(existsSync(preCommitPath)).toBe(false);
+    expect(existsSync(prePushPath)).toBe(false);
+    expect(readFileSync(claudeSettings, 'utf8')).not.toContain('salidium-pre-tool-check-patch');
+
+    // Bare `hook uninstall` also succeeds outside a git repo.
+    const outside = makeTempDir('salidium-no-git-');
+    expect(
+      runHookCommand(['hook', 'uninstall', `--config-dir=${cfgDir}`], {
+        home: homeDir,
+        cwd: outside,
+        io: makeIo().io,
+      }),
+    ).toBe(0);
+  });
+
   it('ships a verified GitHub Actions SARIF 2.1.0 workflow template with minimal permissions and zero API keys', () => {
     const wfPath = join(REPO_ROOT, 'docs/ci/salidium-review.yml');
     expect(existsSync(wfPath)).toBe(true);

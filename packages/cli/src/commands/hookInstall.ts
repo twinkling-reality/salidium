@@ -523,6 +523,15 @@ function buildGateBlock(hook: GitHookKind, failOnRisk: 'medium' | 'high' | null)
   ].join('\n');
 }
 
+function hasUnmatchedMarker(existing: string): boolean {
+  const norm = existing.replace(/\r\n/g, '\n');
+  const startIdx = norm.indexOf(MARKER_START);
+  const endIdx = norm.indexOf(MARKER_END);
+  if (startIdx >= 0 && (endIdx < 0 || endIdx <= startIdx)) return true;
+  if (startIdx < 0 && endIdx >= 0) return true;
+  return false;
+}
+
 function upsertManagedBlock(existing: string, block: string): { next: string; changed: boolean } {
   const norm = existing.replace(/\r\n/g, '\n');
   const startIdx = norm.indexOf(MARKER_START);
@@ -679,6 +688,11 @@ export function installGitHooks(options: HookInstallOptions): HookInstallReport 
       entries.push({ hook, status: 'refused', reason: 'binary-hook-refused' });
       continue;
     }
+    if (hasUnmatchedMarker(existingContent)) {
+      allOk = false;
+      entries.push({ hook, status: 'refused', reason: 'unmatched-salidium-marker' });
+      continue;
+    }
 
     if (uninstall) {
       if (!existed) {
@@ -731,12 +745,51 @@ export function installGitHooks(options: HookInstallOptions): HookInstallReport 
   return { ok: allOk, dryRun, uninstall, failOnRisk, entries };
 }
 
-function parseFlag(argv: readonly string[], name: string): string | undefined {
+const KNOWN_HOOK_FLAGS = new Set([
+  '--dry-run',
+  '--uninstall',
+  '--json',
+  '--quiet',
+  '--no-resume',
+  '--fail-on-risk',
+  '--agent-hooks',
+  '--config-dir',
+  '--command',
+]);
+const HOOK_VALUE_FLAGS = new Set(['--fail-on-risk', '--agent-hooks', '--config-dir', '--command']);
+
+function parseHookFlag(
+  argv: readonly string[],
+  name: string,
+): { present: false } | { present: true; value: string } | { present: true; error: string } {
   const prefix = `${name}=`;
+  let found: string | undefined;
   for (let i = 0; i < argv.length; i++) {
     const t = argv[i] ?? '';
-    if (t.startsWith(prefix)) return t.slice(prefix.length);
-    if (t === name && i + 1 < argv.length) return argv[i + 1];
+    if (t.startsWith(prefix)) {
+      const value = t.slice(prefix.length);
+      if (!value) return { present: true, error: `Missing value for ${name}.` };
+      found = value;
+    } else if (t === name) {
+      const next = argv[i + 1];
+      if (next === undefined || next.startsWith('--')) {
+        return { present: true, error: `Missing value for ${name}.` };
+      }
+      found = next;
+    }
+  }
+  return found === undefined ? { present: false } : { present: true, value: found };
+}
+
+function unknownHookOption(argv: readonly string[]): string | undefined {
+  for (let i = 0; i < argv.length; i++) {
+    const t = argv[i] ?? '';
+    if (!t.startsWith('-')) continue;
+    const eq = t.indexOf('=');
+    const name = eq >= 0 ? t.slice(0, eq) : t;
+    if (!KNOWN_HOOK_FLAGS.has(name)) return t;
+    if (eq >= 0 && !HOOK_VALUE_FLAGS.has(name)) return t;
+    if (eq < 0 && HOOK_VALUE_FLAGS.has(name)) i++;
   }
   return undefined;
 }
@@ -758,13 +811,20 @@ export function runHookCommand(
   };
   const json = Boolean(options.json || argv.includes('--json'));
   const dryRun = argv.includes('--dry-run');
+  const fail = (msg: string, code = 2): number => {
+    if (json) io.out(`${JSON.stringify({ ok: false, error: msg }, null, 2)}\n`);
+    else io.err(`${msg}\n`);
+    return code;
+  };
 
-  const valueFlags = new Set(['--fail-on-risk', '--agent-hooks', '--config-dir', '--command']);
+  const badOpt = unknownHookOption(argv);
+  if (badOpt !== undefined) return fail(`Unknown option: ${badOpt}.`, 2);
+
   const pos: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const t = argv[i] ?? '';
     if (t.startsWith('--')) {
-      if (!t.includes('=') && valueFlags.has(t)) i++;
+      if (!t.includes('=') && HOOK_VALUE_FLAGS.has(t)) i++;
       continue;
     }
     pos.push(t);
@@ -772,28 +832,46 @@ export function runHookCommand(
 
   const sub = (pos[1] ?? '').toLowerCase();
   if (sub !== 'install' && sub !== 'uninstall') {
-    const msg =
-      'Usage: salidium hook <install|uninstall> [pre-commit|pre-push|claude-code|codex|all] [PATH] [--agent-hooks=claude-code|codex|all] [--config-dir=PATH] [--dry-run] [--fail-on-risk=medium|high] [--json]';
-    if (json) io.out(`${JSON.stringify({ ok: false, error: msg }, null, 2)}\n`);
-    else io.err(`${msg}\n`);
-    return 2;
+    return fail(
+      'Usage: salidium hook <install|uninstall> [pre-commit|pre-push|claude-code|codex|all] [PATH] [--agent-hooks=claude-code|codex|all] [--config-dir=PATH] [--dry-run] [--fail-on-risk=medium|high] [--json]',
+      2,
+    );
   }
 
   const uninstall = sub === 'uninstall' || argv.includes('--uninstall');
-  const rawRisk = parseFlag(argv, '--fail-on-risk')?.toLowerCase();
-  const agentHooksFlag = parseFlag(argv, '--agent-hooks')?.toLowerCase();
-  const configDir = parseFlag(argv, '--config-dir');
-  const command = parseFlag(argv, '--command') ?? 'salidium';
+  const riskFlag = parseHookFlag(argv, '--fail-on-risk');
+  if (riskFlag.present && 'error' in riskFlag) return fail(riskFlag.error, 2);
+  const agentFlag = parseHookFlag(argv, '--agent-hooks');
+  if (agentFlag.present && 'error' in agentFlag) return fail(agentFlag.error, 2);
+  const configDirFlag = parseHookFlag(argv, '--config-dir');
+  if (configDirFlag.present && 'error' in configDirFlag) return fail(configDirFlag.error, 2);
+  const commandFlag = parseHookFlag(argv, '--command');
+  if (commandFlag.present && 'error' in commandFlag) return fail(commandFlag.error, 2);
+
+  const rawRisk = riskFlag.present ? riskFlag.value.toLowerCase() : undefined;
+  const agentHooksFlag = agentFlag.present ? agentFlag.value.toLowerCase() : undefined;
+  const configDir = configDirFlag.present ? configDirFlag.value : undefined;
+  const command = commandFlag.present ? commandFlag.value : 'salidium';
 
   let failOnRisk: 'medium' | 'high' | null = null;
   if (rawRisk !== undefined) {
     if (rawRisk !== 'medium' && rawRisk !== 'high') {
-      const msg = `Invalid --fail-on-risk value: ${rawRisk}. Expected medium or high.`;
-      if (json) io.out(`${JSON.stringify({ ok: false, error: msg }, null, 2)}\n`);
-      else io.err(`${msg}\n`);
-      return 2;
+      return fail(`Invalid --fail-on-risk value: ${rawRisk}. Expected medium or high.`, 2);
     }
     failOnRisk = rawRisk;
+  }
+
+  let agentTargets: readonly AgentGuardrailTarget[] | undefined;
+  if (agentHooksFlag !== undefined) {
+    if (agentHooksFlag === 'all') agentTargets = ALL_AGENT_GUARDRAIL_TARGETS;
+    else if (agentHooksFlag === 'claude-code' || agentHooksFlag === 'codex') {
+      agentTargets = [agentHooksFlag];
+    } else {
+      return fail(
+        `Invalid --agent-hooks value: ${agentHooksFlag}. Expected claude-code, codex, or all.`,
+        2,
+      );
+    }
   }
 
   let hookArg = pos[2];
@@ -823,41 +901,67 @@ export function runHookCommand(
     return agentReport.ok ? 0 : 1;
   }
 
+  const bareUninstall = uninstall && hookArg === undefined;
   let hooks: readonly GitHookKind[] = ['pre-commit'];
   if (hookArg === 'pre-commit' || hookArg === 'pre-push') {
     hooks = [hookArg];
-  } else if (hookArg === 'all') {
+  } else if (hookArg === 'all' || bareUninstall) {
     hooks = ALL_GIT_HOOKS;
+    if (agentTargets === undefined) agentTargets = ALL_AGENT_GUARDRAIL_TARGETS;
   } else if (hookArg) {
     // Allow `salidium hook install /path/to/repo` shorthand.
     repoArg = hookArg;
     hookArg = 'pre-commit';
   }
 
+  let repoRoot: string | undefined;
   const target = repoArg ? resolve(cwd, repoArg) : cwd;
-  const repoRoot = resolveVerifiedRepoRoot(target, collectScrubRoots(home, target));
-  const scrubRoots = collectScrubRoots(home, repoRoot);
+  try {
+    repoRoot = resolveVerifiedRepoRoot(target, collectScrubRoots(home, target));
+  } catch (error) {
+    if (!bareUninstall) throw error;
+  }
+  const scrubRoots = collectScrubRoots(home, repoRoot ?? cwd);
 
-  const report = installGitHooks({
-    repoRoot,
-    hooks,
-    dryRun,
-    uninstall,
-    failOnRisk,
-  });
-
+  // Validate guardrail targets before modifying any git hook file.
   let agentReport: AgentGuardrailInstallReport | undefined;
-  if (agentHooksFlag) {
-    let agentTargets: readonly AgentGuardrailTarget[];
-    if (agentHooksFlag === 'all') agentTargets = ALL_AGENT_GUARDRAIL_TARGETS;
-    else if (agentHooksFlag === 'claude-code' || agentHooksFlag === 'codex') {
-      agentTargets = [agentHooksFlag];
-    } else {
-      const msg = `Invalid --agent-hooks value: ${agentHooksFlag}. Expected claude-code, codex, or all.`;
-      if (json) io.out(`${JSON.stringify({ ok: false, error: msg }, null, 2)}\n`);
-      else io.err(`${msg}\n`);
-      return 2;
+  if (agentTargets) {
+    const preflight = installAgentGuardrailHooks({
+      targets: agentTargets,
+      ...(configDir ? { baseDir: configDir } : {}),
+      dryRun: true,
+      uninstall,
+      command,
+      failOnRisk,
+    });
+    if (!preflight.ok) {
+      agentReport = preflight;
+      if (json) {
+        io.out(
+          `${JSON.stringify(scrubPayload({ ok: false, dryRun, uninstall, failOnRisk, entries: [], agentGuardrails: agentReport }, scrubRoots), null, 2)}\n`,
+        );
+        return 1;
+      }
+      io.out('Agent guardrail hooks (PreToolUse check_patch + PostToolUse verify attribution):\n');
+      for (const e of agentReport.entries) {
+        const reasonText = e.reason ? ` (${e.reason})` : '';
+        io.out(`  - ${e.target}: ${e.status}${reasonText} [${e.configPath}]\n`);
+      }
+      return 1;
     }
+  }
+
+  const report: HookInstallReport = repoRoot
+    ? installGitHooks({
+        repoRoot,
+        hooks,
+        dryRun,
+        uninstall,
+        failOnRisk,
+      })
+    : { ok: true, dryRun, uninstall, failOnRisk, entries: [] };
+
+  if (agentTargets) {
     agentReport = installAgentGuardrailHooks({
       targets: agentTargets,
       ...(configDir ? { baseDir: configDir } : {}),
@@ -883,18 +987,20 @@ export function runHookCommand(
     return allOk ? 0 : 1;
   }
 
-  io.out(
-    `Salidium git hook ${uninstall ? 'uninstall' : 'install'}${dryRun ? ' (dry-run)' : ''}:\n`,
-  );
-  for (const e of report.entries) {
-    const reasonText = e.reason ? ` (${e.reason})` : '';
-    io.out(`  - ${e.hook}: ${e.status}${reasonText}\n`);
+  if (report.entries.length > 0) {
+    io.out(
+      `Salidium git hook ${uninstall ? 'uninstall' : 'install'}${dryRun ? ' (dry-run)' : ''}:\n`,
+    );
+    for (const e of report.entries) {
+      const reasonText = e.reason ? ` (${e.reason})` : '';
+      io.out(`  - ${e.hook}: ${e.status}${reasonText}\n`);
+    }
   }
   if (agentReport) {
     io.out('Agent guardrail hooks (PreToolUse check_patch + PostToolUse verify attribution):\n');
     for (const e of agentReport.entries) {
       const reasonText = e.reason ? ` (${e.reason})` : '';
-      io.out(`  - ${e.target}: ${e.status}${reasonText}\n`);
+      io.out(`  - ${e.target}: ${e.status}${reasonText} [${e.configPath}]\n`);
     }
   }
   return allOk ? 0 : 1;

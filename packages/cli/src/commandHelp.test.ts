@@ -158,7 +158,7 @@ describe('a misspelled option of an installer', () => {
       'mcp uninstall --dry-run',
       'mcp --stdio',
       'setup --companion --stack --no-companion --name=x --url=http://x --no-daemon --yes -y',
-      'install-hooks codex --quiet --no-resume',
+      'install-hooks codex --no-resume',
       'service status --json',
       'status --watcher',
     ])
@@ -171,5 +171,26 @@ describe('a misspelled option of an installer', () => {
       ['uninstall-hooks -n', '-n'],
     ] as const)
       expect(unknownInstallerOption(line.split(' ')), line).toBe(option);
+  });
+
+  it('rejects extra positional arguments and unsupported json or quiet flags', () => {
+    for (const args of [
+      ['config', 'set', 'providers.enabled', 'claude-code', 'codex'],
+      ['install-hooks', 'claude-code', 'codex'],
+      ['uninstall-hooks', 'claude-code', 'codex'],
+      ['explanations', 'off', 'extra'],
+      ['service', 'uninstall', 'extra'],
+      ['retention', '30', 'extra'],
+      ['install-hooks', 'codex', '--json'],
+      ['install-hooks', 'codex', '--quiet'],
+      ['uninstall-hooks', 'codex', '--json'],
+      ['uninstall-hooks', 'codex', '--quiet'],
+      ['explanations', '--json'],
+      ['retention', '--json'],
+      ['uninstall', '--json'],
+    ]) {
+      const result = salidium(args);
+      expect(result.status, args.join(' ')).toBe(2);
+    }
   });
 });
