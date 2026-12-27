@@ -69,6 +69,33 @@ describe('a trial of which nothing shows that its change was made', () => {
     expect(JSON.stringify(state.verifications)).not.toMatch(/unsure|still/);
   });
 
+  it('stays one when the record comes behind the hook', () => {
+    const twice: Step = (b) => {
+      const [call, end] = failed(b);
+      if (!call || end?.kind !== 'tool.completed' || end.result.kind !== 'command') return [];
+      const source = { ...end.source, channel: 'hook' as const };
+      // A hook does not name the code.
+      const result = { ...end.result, exit: { observation: 'inferred-success' as const } };
+      const hook = { ...end, source, result, id: `${end.id}:hook` };
+      return [call, hook, { ...end, seq: end.seq + 1 }];
+    };
+    const state = session(edit(), passed, twice);
+    expect(state.verifications).toHaveLength(2);
+    expect(last(state)).toEqual(TRIED);
+  });
+
+  it.each([
+    ['is one in a script of Codex, which changes nothing itself', 'done', TRIED],
+    ['is none beside one that goes on', 'Process running with session ID 7', OPEN],
+  ])('%s', (_, excerpt, told) => {
+    const cell: Step = (b) => [
+      b.toolCalled('cell', 'exec', { kind: 'other', summary: 'code cell' }),
+      ...passed(b),
+      b.toolCompleted('cell', 'exec', { kind: 'generic', excerpt }),
+    ];
+    expect(last(session(edit(), cell, failed))).toEqual(told);
+  });
+
   it('stays one when it passed, for its pass answers nothing', () => {
     expect(last(session(edit(), run(TEST, FAIL, 1), run(TRIAL, PASS)))).toEqual([FILE, 1]);
   });

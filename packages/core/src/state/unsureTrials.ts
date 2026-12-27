@@ -9,6 +9,7 @@ import {
   suspects,
 } from '../verification/judgeRuns.ts';
 import { type CommandPlan, planCommand } from '../verification/planCommand.ts';
+import { isCell, leftRunning } from './codeCells.ts';
 import type { Activity, RunState, Verification } from './runState.ts';
 
 /*
@@ -49,7 +50,7 @@ function passedOnTheSame(
   const last = newestRun(
     state.verifications.filter((one) => one.callId !== a.callId && isBefore(one)),
   );
-  return !last?.stale && hasStayed(state, last, run, a, (one) => one === a);
+  return !last?.stale && hasStayed(state, last, run, a, (one) => one.callId === a.callId);
 }
 
 /**
@@ -104,7 +105,7 @@ const ONLY_LOOKS: ReadonlySet<Activity['kind']> = new Set([
 
 /** Whether a step surely left the files as they are. Of the command of the pass: behind that. */
 function leavesFiles(state: RunState, one: Activity, pass: Verification): boolean {
-  if (ONLY_LOOKS.has(one.kind)) return true;
+  if (ONLY_LOOKS.has(one.kind) || (isCell(one) && !leftRunning(one))) return true;
   if (one.input.kind !== 'command' || lostText(one)) return false;
   const changed = one.result?.kind === 'command' ? one.result.changed : undefined;
   if (changed && (changed.files.length > 0 || changed.more)) return false;

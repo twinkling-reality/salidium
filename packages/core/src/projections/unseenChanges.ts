@@ -1,3 +1,4 @@
+import { isCell, leftRunning } from '../state/codeCells.ts';
 import { tellsItsChanges } from '../state/commandWrites.ts';
 import type { Activity, RunState } from '../state/runState.ts';
 import { unnamedWriters } from '../verification/classifyCommand.ts';
@@ -14,19 +15,12 @@ export interface UnseenChange {
 /** Per input, which is a new object when a better record of the call comes. */
 const writersIn = new WeakMap<Activity['input'], readonly string[]>();
 
-/** What the result of a script says of a process that it left running. */
-const GOES_ON = /\bProcess running with session ID \d/;
-
 /** What in a call may have changed files that its words do not name. */
 export function writersOf(state: RunState, a: Activity): readonly string[] {
   if (a.input.kind === 'mcp') return changesFiles(a.input.tool) ? [a.input.tool] : [];
   if (a.input.kind === 'other') {
-    // A script of Codex changes no file itself. Each command, patch and tool that it starts is
-    // recorded on its own, but only at its end. So one counts that never came back, or that left a
-    // process running.
-    const cameBack = a.input.summary === 'code cell' && a.seqCompleted !== undefined;
-    const isOver =
-      cameBack && !(a.result?.kind === 'generic' && GOES_ON.test(a.result.excerpt ?? ''));
+    // A script counts that never came back, or that left a process running.
+    const isOver = isCell(a) && a.seqCompleted !== undefined && !leftRunning(a);
     return changesFiles(a.toolName) && !isOver ? [a.toolName] : [];
   }
   if (a.input.kind !== 'command') return [];
