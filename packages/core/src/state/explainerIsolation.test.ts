@@ -260,6 +260,37 @@ describe('core epistemic invariants: explainer isolation, verification coverage,
     }
   });
 
+  it.each([
+    // Something before the tests failed, and they never ran.
+    ['npm install && npm test', 1, 'npm error code ERESOLVE', true],
+    ['cp a b && npm test', 1, 'cp: a: No such file or directory', true],
+    ['grep -q round src/price.ts && npm test', 1, '', true],
+    [
+      'npx playwright test',
+      1,
+      'Error: http://localhost:4173 is already used, make sure that nothing is running on the port/url or set reuseExistingServer:true in config.webServer.',
+      true,
+    ],
+    // It may have passed, and the verdict says that nobody saw it.
+    ['npx vitest run | grep -c ok', 0, '3', false],
+  ])('sees what stands behind a claim about tests after %s', (command, exitCode, output, opens) => {
+    const b = new EventBuilder('claude-code:cwe-never-ran');
+    const s = fresh('claude-code:cwe-never-ran');
+    applyAll(s, [
+      b.sessionStarted(),
+      b.turnStarted('Fix the price'),
+      ...b.edit('e1', '/repo/salidium/src/price.ts', 5, 1),
+      ...b.command('c1', command, output, { exitCode }),
+      b.turnEnded('All tests pass now.'),
+    ]);
+    const label = s.review.find((r) => r.rule === 'claim-without-evidence')?.label;
+    expect(label).toBe(
+      opens
+        ? 'Agent reports tests passing, but no passing test run was observed this turn'
+        : undefined,
+    );
+  });
+
   it('surfaces active subagent execution in strip.activeTitle and verdict when root foreground call is idle', () => {
     const b = new EventBuilder('claude-code:subagent-live', '2026-11-15T13:00:00.000Z');
     const state = fresh('claude-code:subagent-live');

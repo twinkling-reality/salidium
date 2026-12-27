@@ -305,6 +305,14 @@ function judgeEndedTurn(state: RunState, turn: Turn, event: StoredEvent, log: Ch
   else markSettled(state, turn);
 }
 
+/** Why a run has no result that says for sure that it is no pass. */
+const PASSED_NOTHING: ReadonlySet<string> = new Set([
+  'not-started',
+  'program-absent',
+  'no-tests-ran',
+  'failure-not-attributed',
+]);
+
 /** Why the agent's word that checks pass has nothing behind it, or undefined when it has. */
 function unprovenClaim(state: RunState, turn: Turn, text: string): string | undefined {
   const claim = readCheckClaim(text);
@@ -321,8 +329,11 @@ function unprovenClaim(state: RunState, turn: Turn, text: string): string | unde
   const full = passes.filter((v) => v.scope !== 'partial');
   const pass = (full.length > 0 ? full : passes).at(-1);
   const newest = runs.at(-1);
-  // A run nobody saw end neither proves nor refutes it. The verdict says that it was not seen.
-  if (newest?.outcome === 'unknown' && newest.turnId === turn.id) return undefined;
+  // A run nobody saw end neither proves nor refutes it. The verdict says that it was not seen. But one
+  // that never began, or whose command failed, passed nothing.
+  const mayHavePassed =
+    newest?.outcome === 'unknown' && !newest.caveats.some((one) => PASSED_NOTHING.has(one));
+  if (mayHavePassed && newest.turnId === turn.id) return undefined;
   if (claim.partly && newest && newest.outcome !== 'pass') return undefined;
   if (!pass)
     return `${says} no passing ${claim.tests ? 'test run' : 'check'} was observed this turn`;
