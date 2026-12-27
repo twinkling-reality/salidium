@@ -948,4 +948,40 @@ describe('round boundary and moved ends', () => {
     expect(lane?.rounds[1]?.end?.words).toBeUndefined();
     expect(lane?.rounds.filter((r) => r.end?.words !== undefined)).toHaveLength(8);
   });
+
+  it.each([0.01, 0.3])(
+    'keeps a late SubagentStart hook (%ss after SubagentStop) in its own task',
+    (delay) => {
+      const { lane } = read([
+        ...begin(),
+        hook(1, 'subagent.started', a),
+        hook(4, 'subagent.ended', { ...a, lastMessage: 'One.' }),
+        hook(22, 'subagent.ended', { ...a, lastMessage: 'Two.' }),
+        hook(22 + delay, 'subagent.started', a),
+      ]);
+      const tasks = lane ? tasksOf(lane) : [];
+      expect(tasks).toHaveLength(2);
+      expect(tasks[0]?.map((r) => r.end?.words)).toEqual(['One.']);
+      expect(tasks[1]?.map((r) => r.end?.words)).toEqual(['Two.']);
+    },
+  );
+
+  it('splits a round whose end is far earlier than its start', () => {
+    const { lane } = read([
+      ...begin(),
+      hook(1, 'subagent.started', a),
+      hook(3, 'subagent.ended', { ...a, lastMessage: 'First.' }),
+    ]);
+    expect(lane).toBeDefined();
+    if (!lane) return;
+    lane.rounds.push({
+      start: { hook: at(21.05) },
+      end: { at: { record: at(4), hook: at(24) }, words: 'Earlier.' },
+    });
+    const tasks = tasksOf(lane);
+    expect(tasks.map((task) => task.map((r) => r.end?.words))).toEqual([
+      ['First.', 'Earlier.'],
+      [undefined],
+    ]);
+  });
 });

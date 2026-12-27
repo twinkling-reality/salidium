@@ -460,7 +460,11 @@ function isNextTask(lane: SubagentState, before: Round, round: Round): boolean {
  */
 function apart(round: Round, i: number): Round[] {
   const { start, returned, ...rest } = round;
-  const isOfTwo = i > 0 && rest.end && isBefore(rest.end.at, start);
+  const over = rest.end && earliest(rest.end.at);
+  const began = earliest(start);
+  // A hook start arriving within LATE_MS of its own end belongs to that same round.
+  const lateHook = start.hook && !start.record && over && began && isOneMoment(over, began);
+  const isOfTwo = i > 0 && rest.end && isBefore(rest.end.at, start) && !lateHook;
   return isOfTwo
     ? [
         { ...rest, start: {} },
