@@ -7,7 +7,7 @@ import {
 import { plainText } from '../claims/markdown.ts';
 import { type ChangeLog, clip, unnumbered } from './changeLog.ts';
 import { byStart } from './fidelity.ts';
-import { joinedWords } from './hiddenWords.ts';
+import { joinedWords, valuesIn } from './hiddenWords.ts';
 import { ownEntry, setEntry } from './keyedRecord.ts';
 import type { Activity, Round, RunState, SubagentState } from './runState.ts';
 import { stopWaiting } from './waiting.ts';
@@ -250,11 +250,15 @@ function endRound(
   report = '',
 ): void {
   const { at = {}, words: before = '' } = round.end ?? {};
+  const next = wordsOf(report);
   // The words that hide a value stay, whichever account they are of.
-  const words = (oneReport(before, wordsOf(report)) ?? before) === before ? before : '';
-  round.end = { at: { ...told, ...at }, words: words || wordsOf(report) };
+  const replaces =
+    !hasReport(round) ||
+    ((valuesIn(next, before, true)?.length ?? 0) > 0 && !valuesIn(before, next, true)?.length);
+  const words = replaces ? next : before;
+  round.end = { at: { ...told, ...at }, ...(words ? { words } : {}) };
   if (told.record && !report) round.silent = true;
-  if (!words && round.end.words) {
+  if (replaces && words) {
     round.report = seq;
     if (lane.rounds.findLast(hasReport) === round) {
       lane.lastMessage = keptReport(report);

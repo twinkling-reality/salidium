@@ -701,6 +701,33 @@ describe('a report of which one account hides a value', () => {
     const { lane } = read([...begin(), end(hook, 10, other), end(record, 40, hiding)]);
     expect(lane?.rounds.map((round) => round.end?.words)).toEqual([other, hiding]);
   });
+
+  it('keeps the hiding text and its report entry when a longer account reveals the value', () => {
+    const longerOpen = `${other} More words.`;
+    const { lane } = read([
+      ...begin(),
+      hook(2, 'subagent.started', a),
+      end(hook, 10, hiding),
+      end(record, 11, longerOpen),
+      hook(21, 'subagent.started', a),
+      end(hook, 25, 'Second.'),
+    ]);
+    expect(lane?.rounds[0]?.end?.words).toBe(hiding);
+    expect(lane?.rounds[0]?.report).toBe(3);
+  });
+
+  it('keeps the hiding text and updates lastMessage when a shorter hiding account arrives after a longer open one', () => {
+    const longerOpen = `${other} More words.`;
+    const { lane } = read([
+      ...begin(),
+      hook(2, 'subagent.started', a),
+      end(hook, 10, longerOpen),
+      end(record, 11, hiding),
+    ]);
+    expect(lane?.rounds[0]?.end?.words).toBe(hiding);
+    expect(lane?.rounds[0]?.report).toBe(4);
+    expect(lane?.lastMessage).toBe(hiding);
+  });
 });
 
 describe('a subagent that got many tasks', () => {
