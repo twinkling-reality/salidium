@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { runInThisContext } from 'node:vm';
 import { textId } from '@salidium/adapter-kit';
-import { applyEvent, createInitialState, projectSession } from '@salidium/core';
+import { applyEvent, createInitialState, projectSession, SUPPRESSED } from '@salidium/core';
 import {
   type CanonicalEvent,
   CanonicalEventSchema,
@@ -1825,5 +1825,87 @@ describe('a code cell that may print what a command on a sensitive file printed'
     );
     expect(inputs).toHaveLength(600);
     for (const input of inputs) expect(input).toEqual({ kind: 'other', summary: 'code cell' });
+  });
+});
+
+describe('endedByItself', () => {
+  it('withholds output of a fetched sensitive command and preserves item.truncated', () => {
+    const line = (payload: Record<string, unknown>, type: string, i: number) =>
+      JSON.stringify({
+        timestamp: `2026-12-27T00:00:0${i}.000Z`,
+        type,
+        payload,
+      });
+    const events = parseAll(
+      [
+        line({ id: 't1', cwd: '/repo' }, 'session_meta', 0),
+        line({ type: 'task_started', turn_id: 'turn-1' }, 'event_msg', 1),
+        line(
+          {
+            type: 'custom_tool_call',
+            name: 'exec',
+            call_id: 'c-sens',
+            input: 'await tools.exec_command({ cmd: "cat .env" })',
+          },
+          'response_item',
+          2,
+        ),
+        line(
+          {
+            type: 'custom_tool_call_output',
+            call_id: 'c-sens',
+            output: 'Script running with cell ID 42\nOutput:\n',
+          },
+          'response_item',
+          3,
+        ),
+        line(
+          {
+            type: 'custom_tool_call',
+            name: 'exec',
+            call_id: 'ctc1',
+            input: 'await tools.write_stdin({ session_id: 42, chars: "" })',
+          },
+          'response_item',
+          4,
+        ),
+        line(
+          {
+            type: 'custom_tool_call_output',
+            call_id: 'ctc1',
+            output: 'Script running with cell ID 99\nOutput:\n',
+          },
+          'response_item',
+          5,
+        ),
+        line(
+          {
+            type: 'item_completed',
+            turn_id: 'turn-1',
+            item: {
+              type: 'CommandExecution',
+              id: 'ctc1',
+              command: ['/bin/zsh', '-lc', 'echo done'],
+              exit_code: 0,
+              aggregated_output: 'INTERNAL_FLAG=plainword123',
+              truncated: true,
+            },
+          },
+          'event_msg',
+          6,
+        ),
+      ],
+      'codex:t1',
+      't1',
+    );
+    const final = events.find(
+      (e) => e.kind === 'tool.completed' && e.id.endsWith(':ctc1:result:final'),
+    );
+    expect(final).toBeDefined();
+    expect(final?.kind === 'tool.completed' && final.result).toMatchObject({
+      kind: 'command',
+      outputExcerpt: SUPPRESSED,
+      truncated: true,
+    });
   });
 });
