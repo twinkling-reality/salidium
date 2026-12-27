@@ -1163,7 +1163,7 @@ describe('OpenCode raw records', () => {
     expect(input.kind === 'mcp' && isSensitiveMcpFileRead(input)).toBe(true);
   });
 
-  it.each(['file_uri', 'resource_uri', 'file_url', 'documentUri'])(
+  it.each(['file_uri', 'resource_uri', 'file_url', 'documentUri', 'DOCUMENTURI'])(
     'recognizes %s on OpenCode MCP read and raw record',
     (key) => {
       const uri = `file://${PROJECT}/%2Eenv`;

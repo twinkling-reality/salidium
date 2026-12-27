@@ -1937,6 +1937,83 @@ describe('endedByItself', () => {
       truncated: true,
     });
   });
+
+  it('passes item.command to withoutTyped when typedUnnamed is true', () => {
+    const line = (payload: Record<string, unknown>, type: string, i: number) =>
+      JSON.stringify({ timestamp: `2026-12-27T00:00:0${i}.000Z`, type, payload });
+    const events = parseAll(
+      [
+        line({ id: 't2', cwd: '/repo' }, 'session_meta', 0),
+        line({ type: 'task_started', turn_id: 'turn-1' }, 'event_msg', 1),
+        // Type a sensitive command into a dynamic session id (no handle returned -> typedUnnamed).
+        line(
+          {
+            type: 'custom_tool_call',
+            name: 'exec',
+            call_id: 'c-type',
+            input: 'const n = 7; await tools.write_stdin({ session_id: n, chars: "cat .env\\n" })',
+          },
+          'response_item',
+          2,
+        ),
+        line(
+          {
+            type: 'custom_tool_call_output',
+            call_id: 'c-type',
+            output: 'Script completed\nWall time 0 seconds\nOutput:\n',
+          },
+          'response_item',
+          3,
+        ),
+        // Run a dynamic command that yields while still running and ends by itself
+        // with `command: ['/bin/zsh', '-lc', 'bash']`.
+        line(
+          {
+            type: 'custom_tool_call',
+            name: 'exec',
+            call_id: 'ctc2',
+            input: 'const c = "bash"; await tools.exec_command({ cmd: c })',
+          },
+          'response_item',
+          4,
+        ),
+        line(
+          {
+            type: 'custom_tool_call_output',
+            call_id: 'ctc2',
+            output: 'Script running with cell ID 55\nOutput:\n',
+          },
+          'response_item',
+          5,
+        ),
+        line(
+          {
+            type: 'item_completed',
+            turn_id: 'turn-1',
+            item: {
+              type: 'CommandExecution',
+              id: 'ctc2',
+              command: ['/bin/zsh', '-lc', 'bash'],
+              exit_code: 0,
+              aggregated_output: 'INTERNAL=secret',
+            },
+          },
+          'event_msg',
+          6,
+        ),
+      ],
+      'codex:t2',
+      't2',
+    );
+    const final = events.find(
+      (e) => e.kind === 'tool.completed' && e.id.endsWith(':ctc2:result:final'),
+    );
+    expect(final).toBeDefined();
+    expect(final?.kind === 'tool.completed' && final.result).toMatchObject({
+      kind: 'command',
+      outputExcerpt: SUPPRESSED,
+    });
+  });
 });
 
 describe('apply_patch refusal and parseExecOutput', () => {

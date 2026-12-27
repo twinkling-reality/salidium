@@ -1562,7 +1562,11 @@ export class CodexRolloutParser implements RecordParser {
     const { callId, toolName, chunks } = command;
     if (this.recordedExit(callId) === undefined) return [];
     this.forgetPending(callId);
-    const body = this.withoutTyped('', outputOf(item) || chunks.join(''), item.process_id);
+    const body = this.withoutTyped(
+      shellCommand(item.command) ?? '',
+      outputOf(item) || chunks.join(''),
+      item.process_id,
+    );
     const parsed = {
       exit: { observation: 'unknown' as const },
       body,

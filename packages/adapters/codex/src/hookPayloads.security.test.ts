@@ -271,5 +271,22 @@ describe('MCP file_uri and apply_patch PostToolUse hook', () => {
       { receivedAt: '2026-12-27T00:00:01.000Z' },
     );
     expect(updated[0]?.kind === 'tool.completed' && updated[0].isError).toBe(false);
+
+    const couldNot = parseCodexHookPayload(
+      {
+        session_id: '11111111-1111-4111-8111-111111111111',
+        cwd: '/repo',
+        hook_event_name: 'PostToolUse',
+        turn_id: 't1',
+        tool_name: 'apply_patch',
+        tool_use_id: 'ap-3',
+        tool_input: {
+          patch: '*** Begin Patch\n*** Update File: src/app.ts\n@@\n-a\n+b\n*** End Patch',
+        },
+        tool_response: 'Could not apply patch: failed',
+      },
+      { receivedAt: '2026-12-27T00:00:02.000Z' },
+    );
+    expect(couldNot[0]?.kind === 'tool.completed' && couldNot[0].isError).toBe(true);
   });
 });

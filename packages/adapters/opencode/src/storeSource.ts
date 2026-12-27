@@ -221,7 +221,7 @@ const PATH_KEY =
   /(?:^|[_-])(?:path|file|file_?path|file_?name)s?$|[a-z0-9](?:Path|File|File[Nn]ame)s?$/;
 /** Keys whose values are URIs, which whatever opens them percent-decodes. */
 const URI_KEY =
-  /(?:^|[_-])(?:[Uu][Rr][Ii]|[Uu][Rr][Ll]|[Hh][Rr][Ee][Ff])[Ss]?$|[a-z0-9](?:Uri|Url|Href|URI|URL|HREF)s?$/;
+  /(?:^|[_-])(?:[Uu][Rr][Ii]|[Uu][Rr][Ll]|[Hh][Rr][Ee][Ff])[Ss]?$|[a-z0-9](?:Uri|Url|Href|URI|URL|HREF)s?$|^[A-Z0-9]+(?:URI|URL|HREF)S?$/;
 
 interface Subjects {
   paths: string[];

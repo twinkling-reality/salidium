@@ -193,12 +193,21 @@ describe('pathArgumentMetadata', () => {
         resource_uri: 'file:///repo/.env',
         file_url: 'file:///repo/.npmrc',
         documentUri: 'file:///repo/id_rsa',
+        DOCUMENTURI: 'file:///repo/.ssh/config',
         duration: '500ms',
         curvature: '0.5',
+        security: 'high',
+        maturity: 'stable',
+        hourly: 'true',
         curl: 'https://example.com',
       }),
     ).toEqual({
-      paths: ['file:///repo/.env', 'file:///repo/.npmrc', 'file:///repo/id_rsa'],
+      paths: [
+        'file:///repo/.env',
+        'file:///repo/.npmrc',
+        'file:///repo/id_rsa',
+        'file:///repo/.ssh/config',
+      ],
       truncated: false,
       undecodable: false,
     });

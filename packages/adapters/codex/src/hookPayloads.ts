@@ -203,7 +203,7 @@ export function parseCodexHookPayload(payload: unknown, ctx: HookParseContext): 
           asObject(response)?.isError === true
             ? false
             : /^(?:Success\b|Exit code: 0\b)/.test(said) ||
-              !/^(?:(?:apply_patch|patch)\s+)?(?:verification\s+)?(?:failed|error|rejected)\b|^Exit code:/i.test(
+              !/^(?:(?:apply_patch|patch)\s+)?(?:verification\s+)?(?:failed|error|rejected)\b|^(?:could not|unable to)\s+apply\b|^Exit code:/i.test(
                 said,
               );
         const errorWithheld =

@@ -303,7 +303,7 @@ describe('MCP read arguments', () => {
     ).toBe(true);
   });
 
-  it.each(['file_uri', 'resource_uri', 'file_url', 'documentUri', 'FILE_URI'])(
+  it.each(['file_uri', 'resource_uri', 'file_url', 'documentUri', 'FILE_URI', 'DOCUMENTURI'])(
     'treats %s as a URI argument, including when clipped',
     (key) => {
       expect(read(JSON.stringify({ [key]: 'file:///repo/%2Eenv' }))).toBe(true);

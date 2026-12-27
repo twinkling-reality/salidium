@@ -300,7 +300,7 @@ export function isSensitiveUri(value: string): boolean {
 
 /** Keys whose values are URIs, decoded by whatever opens them. */
 const URI_KEY =
-  /(?:^|[_-])(?:[Uu][Rr][Ii]|[Uu][Rr][Ll]|[Hh][Rr][Ee][Ff])[Ss]?$|[a-z0-9](?:Uri|Url|Href|URI|URL|HREF)s?$/;
+  /(?:^|[_-])(?:[Uu][Rr][Ii]|[Uu][Rr][Ll]|[Hh][Rr][Ee][Ff])[Ss]?$|[a-z0-9](?:Uri|Url|Href|URI|URL|HREF)s?$|^[A-Z0-9]+(?:URI|URL|HREF)S?$/;
 
 type McpInput = Extract<ToolInput, { kind: 'mcp' }>;
 
