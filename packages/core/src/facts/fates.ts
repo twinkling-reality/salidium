@@ -19,6 +19,8 @@ interface Touch {
   call: number;
   place: number;
   takes: boolean;
+  /** The name that the file had until then. */
+  from?: string | undefined;
 }
 
 /** What one request made of a file, whatever later ones did. */
@@ -134,9 +136,11 @@ function touchesOf(state: RunState): (file: FileState) => Touch[] {
   for (const [call, callId] of state.activityOrder.entries()) {
     const activity = state.activities[callId];
     const all = activity ? writesOf(activity) : [];
-    const add = (name: string, takes: boolean, { place = Infinity, staged }: (typeof all)[0]) => {
+    const add = (name: string, takes: boolean, one: (typeof all)[0]) => {
+      const { place = Infinity, staged, movedFrom } = one;
       const list = byName.get(inFull(state, name)) ?? [];
-      list.push({ callId, call, place, takes, staged });
+      const from = movedFrom && inFull(state, movedFrom);
+      list.push({ callId, call, place, takes, staged, from });
       byName.set(inFull(state, name), list);
     };
     // A record can list a file that was moved as one that was deleted.
@@ -147,6 +151,18 @@ function touchesOf(state: RunState): (file: FileState) => Touch[] {
       if (!(takes && moved.has(one.path))) add(one.path, takes, one);
     }
   }
+  const isBefore = (a: Touch, b: Touch) =>
+    a.call < b.call || (a.call === b.call && a.place < b.place);
+  /** Also what was done to it under the names that it had before. */
+  const underNames = (name: string, names: readonly string[] = []): Touch[] => {
+    const its = byName.get(name) ?? [];
+    const [first] = its;
+    if (!first?.from || names.includes(name)) return its;
+    return [
+      ...underNames(first.from, [...names, name]).filter((one) => isBefore(one, first)),
+      ...its,
+    ];
+  };
   // Each request asks for all files.
   const known = new Map<string, Touch[]>();
   return (file) => {
@@ -160,7 +176,7 @@ function touchesOf(state: RunState): (file: FileState) => Touch[] {
         (byName.get(folder) ?? []).filter(({ takes, staged }) => takes && !(staged && made)),
       ),
     );
-    const its = [...(byName.get(name) ?? []), ...outer]
+    const its = [...underNames(name), ...outer]
       .filter(({ callId }) => (state.activities[callId]?.endedAt ?? '') >= firstChangedAt)
       .sort((a, b) => a.call - b.call || a.place - b.place)
       // It was not in its folder any more.

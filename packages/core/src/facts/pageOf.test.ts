@@ -2452,6 +2452,34 @@ describe('requests', () => {
     expect(later('cat src/a.ts')).toEqual([first, { ...none, files: 0, gone: 0 }]);
   });
 
+  it('count a new file at the request that made it, also when a later one gave it another name', () => {
+    const { files, turns } = pageFrom((b) => [
+      b.turnStarted('One'),
+      b.toolCalled('w1', 'Write', { kind: 'fileWrite', path: '/repo/app/src/a.ts' }),
+      b.toolCompleted('w1', 'Write', {
+        kind: 'fileChanges',
+        changes: [
+          {
+            path: '/repo/app/src/a.ts',
+            change: 'add',
+            applied: true,
+            linesAdded: 2,
+            linesRemoved: 0,
+          },
+        ],
+      }),
+      ...[b.turnEnded('Done.'), b.turnStarted('Two')],
+      b.command('c1', 'git mv src/a.ts src/b.ts', '', { exitCode: 0 }),
+      b.command('c2', 'git mv src/b.ts src/c.ts', '', { exitCode: 0 }),
+      b.turnEnded('Done.'),
+    ]);
+    expect([files.sum, ...turns.map(({ did }) => did.files)].map((one) => say.files(one))).toEqual([
+      '1 file, new',
+      '1 file, new',
+      '1 file',
+    ]);
+  });
+
   it('are whole for the last four, short before that, and 20 of them are listed', () => {
     const long = 'word '.repeat(100).trim();
     const { page, state, around } = sessionFrom((b) =>
