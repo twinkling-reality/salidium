@@ -223,7 +223,7 @@ Sessions that need your attention come first, in this order:
 | Title in the list | Why a session is there |
 | --- | --- |
 | **Waiting for you** | The agent waits for your permission, your answer or other input. After three days without activity (`WAITS_AT_MOST_MS`), or once the computer was started again, it no longer counts as waiting. |
-| **Working** | The agent is at work. Its last activity is less than 15 minutes old. This comes after **Waiting for you** (and blank sessions with no recorded answer yet), and ahead of **A check failed** and **Files changed after a check**. |
+| **Working** | The agent is at work. Its last activity is less than 15 minutes old. In the row order this comes after **Waiting for you** (and blank sessions with no recorded answer yet), and ahead of the groups below (for live sessions, questions are only populated once answered). |
 | **The answer contains a question** | The agent has finished, and its last answer asks you something. |
 | **No final answer recorded** | The agent was stopped, ended with an error, or broke off, or a request to you has no recorded answer. |
 | **A check failed** | The last result of a test, a build or another check is a failure. |

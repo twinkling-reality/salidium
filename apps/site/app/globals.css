@@ -1041,6 +1041,28 @@ html {
   height: auto;
 }
 
+.doc-media-stage .shot-dark {
+  display: none;
+}
+
+:root[data-theme="dark"] .doc-media-stage .shot-light {
+  display: none;
+}
+
+:root[data-theme="dark"] .doc-media-stage .shot-dark {
+  display: block;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .doc-media-stage .shot-light {
+    display: none;
+  }
+
+  :root:not([data-theme="light"]) .doc-media-stage .shot-dark {
+    display: block;
+  }
+}
+
 .doc-media-caption {
   margin-top: var(--space-2);
   color: var(--text-secondary);
