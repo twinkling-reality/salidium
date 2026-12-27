@@ -46,14 +46,16 @@ export function More({
   const [copied, setCopied] = useState(false);
   const [byHand, setByHand] = useState<string>();
   const button = useRef<HTMLButtonElement>(null);
-  const root = useDismiss(
-    open,
-    useCallback(() => setOpen(false), []),
-  );
-  useEscape(byHand !== undefined, () => {
+  const closeByHand = useCallback(() => {
     setByHand(undefined);
     button.current?.focus();
-  });
+  }, []);
+  const closeAll = useCallback(() => {
+    setOpen(false);
+    setByHand(undefined);
+  }, []);
+  const root = useDismiss(open || byHand !== undefined, closeAll);
+  useEscape(byHand !== undefined, closeByHand);
   // An item can lead to a page that has no More. Whoever comes back from there stands at it again.
   useEffect(() => {
     const isBack = leftAt === window.location.hash;
@@ -121,7 +123,10 @@ export function More({
         type="button"
         aria-haspopup="menu"
         aria-expanded={open}
-        onClick={() => setOpen((was) => !was)}
+        onClick={() => {
+          setByHand(undefined);
+          setOpen((was) => !was);
+        }}
       >
         <span aria-live="polite">{copied ? LABELS.copied : LABELS.more}</span>
       </button>
@@ -164,7 +169,7 @@ export function More({
           )}
         </div>
       )}
-      {byHand !== undefined && <ByHand text={byHand} />}
+      {byHand !== undefined && <ByHand text={byHand} onClose={closeByHand} />}
     </div>
   );
 }

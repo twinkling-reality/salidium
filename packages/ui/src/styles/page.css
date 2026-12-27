@@ -364,6 +364,14 @@
   margin-top: 8px;
 }
 
+.sp-byhand-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
 .sp-byhand textarea {
   width: 100%;
   padding: 8px 10px;
@@ -1202,6 +1210,18 @@
   .sp .sp-menu {
     right: -60px;
     left: auto;
+  }
+
+  .sp-more-of > .sp-byhand {
+    position: fixed;
+    top: calc(var(--topbar-space, var(--topbar-h)) + 4px);
+    right: max(16px, env(safe-area-inset-right, 0px));
+    left: max(16px, env(safe-area-inset-left, 0px));
+    width: min(420px, calc(100vw - 32px));
+    max-height: calc(100dvh - var(--topbar-space, var(--topbar-h)) - 20px);
+    margin-top: 0;
+    margin-left: auto;
+    overflow: auto;
   }
 
   .sp-menu :is(a, button) {

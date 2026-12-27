@@ -457,13 +457,21 @@ export function CopyPress({
       >
         <span aria-live="polite">{copied ? LABELS.copied : children}</span>
       </button>
-      {byHand !== undefined && <ByHand text={byHand} />}
+      {byHand !== undefined && (
+        <ByHand
+          text={byHand}
+          onClose={() => {
+            setByHand(undefined);
+            press.current?.focus({ preventScroll: true });
+          }}
+        />
+      )}
     </>
   );
 }
 
 /** A text that the browser did not copy, marked, so that the keyboard can. */
-export function ByHand({ text }: { text: string }) {
+export function ByHand({ text, onClose }: { text: string; onClose?: () => void }) {
   const field = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     field.current?.focus();
@@ -471,7 +479,14 @@ export function ByHand({ text }: { text: string }) {
   }, []);
   return (
     <div className="sp-byhand">
-      <p className="sp-note">{say.notCopied()}</p>
+      <div className="sp-byhand-head">
+        <p className="sp-note">{say.notCopied()}</p>
+        {onClose && (
+          <button type="button" className="sp-press" onClick={onClose}>
+            Close
+          </button>
+        )}
+      </div>
       <textarea ref={field} readOnly rows={6} value={text} aria-label={LABELS.toCopy} />
     </div>
   );

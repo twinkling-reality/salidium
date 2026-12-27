@@ -1508,3 +1508,86 @@ describe('an agent that went on after its answer', () => {
     expect(text).toContain(turn.end?.error?.slice(0, 30));
   });
 });
+
+describe('copy by hand fallback in More', () => {
+  const stubSelect = (node: unknown) => {
+    const proto = Object.getPrototypeOf(node) as {
+      select?: () => void;
+      contains?: (target: { parentNode?: unknown } | null) => boolean;
+    };
+    const hadSelect = 'select' in proto;
+    const hadContains = 'contains' in proto;
+    proto.select = () => {};
+    proto.contains = function (this: unknown, target: { parentNode?: unknown } | null) {
+      let at: unknown = target;
+      while (at) {
+        if (at === this) return true;
+        at = (at as { parentNode?: unknown }).parentNode;
+      }
+      return false;
+    };
+    return () => {
+      if (!hadSelect) delete proto.select;
+      if (!hadContains) delete proto.contains;
+    };
+  };
+
+  it('offers a Close button that dismisses it', async () => {
+    const { page } = examplePages.passed;
+    const shown = await openPages(address(page), [examplePages.passed]);
+    const more = shown.findButtonByText(LABELS.more);
+    const restore = stubSelect(more);
+    try {
+      const press = (name: string) =>
+        act(async () => shown.findButtonByText(name)?.dispatchClick());
+
+      await press(LABELS.more);
+      await press(LABELS.copyRecord);
+      expect(shown.html()).toContain('sp-byhand');
+      const close = shown.findButtonByText('Close');
+      expect(close).toBeDefined();
+      await act(async () => close?.dispatchClick());
+      expect(shown.html()).not.toContain('sp-byhand');
+    } finally {
+      restore();
+      await shown.unmount();
+    }
+  });
+
+  it('closes on a pointerdown outside More', async () => {
+    const { page } = examplePages.passed;
+    const shown = await openPages(address(page), [examplePages.passed]);
+    const more = shown.findButtonByText(LABELS.more);
+    const restore = stubSelect(more);
+    const listeners = new Map<string, Set<(event: unknown) => void>>();
+    const origAdd = document.addEventListener;
+    const origRemove = document.removeEventListener;
+    document.addEventListener = (type: string, fn: EventListenerOrEventListenerObject) => {
+      if (typeof fn !== 'function') return;
+      const set = listeners.get(type) ?? new Set();
+      set.add(fn as (event: unknown) => void);
+      listeners.set(type, set);
+    };
+    document.removeEventListener = (type: string, fn: EventListenerOrEventListenerObject) => {
+      if (typeof fn !== 'function') return;
+      listeners.get(type)?.delete(fn as (event: unknown) => void);
+    };
+    try {
+      const press = (name: string) =>
+        act(async () => shown.findButtonByText(name)?.dispatchClick());
+      await press(LABELS.more);
+      await press(LABELS.copyRecord);
+      expect(shown.html()).toContain('sp-byhand');
+      const main = shown.findByAttr('class', 'sp-main sp-session session-content');
+      await act(async () => {
+        for (const fn of listeners.get('pointerdown') ?? []) fn({ target: main });
+      });
+      expect(shown.html()).not.toContain('sp-byhand');
+    } finally {
+      document.addEventListener = origAdd;
+      document.removeEventListener = origRemove;
+      restore();
+      await shown.unmount();
+    }
+  });
+});
