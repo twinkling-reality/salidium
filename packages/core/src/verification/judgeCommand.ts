@@ -156,16 +156,15 @@ export function judgeCommand(activity: Activity, from?: string, provider?: strin
   const exit: Exit = activity.exit ?? result?.exit ?? { observation: 'unknown' };
   const output = stripAnsi(result?.outputExcerpt ?? activity.errorExcerpt ?? '');
   const open = whyOpen(activity, exit, output);
-  const before = planCommand(command, cwd);
-  const judged = { exit, output, ...(open ? { open } : {}) };
-  // Most commands check nothing, and their outputs are the long ones. What became of a file says
-  // state/didWrite.ts, so without a check only what Git did is asked for.
-  if (before.checks.length === 0 && !before.works.some(({ git }) => git))
-    return { runs: [], works: [], plan: before, ...judged };
   // A line that redaction took out is of nobody.
   const lines = output.split(/\r?\n/).filter((line) => !line.includes(SUPPRESSED));
   const complaints = complaintsIn(lines);
-  const plan = complaints.length === 0 ? before : planCommand(command, cwd, complaints);
+  const plan = planCommand(command, cwd, complaints);
+  const judged = { exit, output, ...(open ? { open } : {}) };
+  // Most commands check nothing. What became of a file says state/didWrite.ts, so without a check
+  // only what Git did is asked for.
+  if (plan.checks.length === 0 && !plan.works.some(({ git }) => git))
+    return { runs: [], works: [], plan, ...judged };
   const isTaken = output.includes(SUPPRESSED);
   const isKnown = open === undefined && exit.observation !== 'unknown';
   const fails =

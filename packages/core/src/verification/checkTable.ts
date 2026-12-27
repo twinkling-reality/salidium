@@ -148,11 +148,14 @@ const A_SCRIPT = rule('test', 'script', '.*');
 /** Most steps fit none of them, and one pattern says so faster than fifty. */
 const ANY_RULE = new RegExp(RULES.map(({ form }) => form.source).join('|'));
 
-/** The first words of these rows, and what is in the name of a script that checks something. */
+/**
+ * The first words of these rows, and what is in the name of a script that checks something. Not
+ * `node`, because `node --test` is found by its second word, and most that it runs is no check.
+ */
 const A_NAME = new RegExp(
   `\\b(?:${[
     'vitest|jest|playwright|mocha|pytest|py\\.test|unittest|cargo|go|xcodebuild|swift|dotnet|rspec',
-    'phpunit|mix|gradlew?|mvnw?|deno|turbo|node|tsc|mypy|pyright|eslint|biome|ruff|golangci-lint',
+    'phpunit|mix|gradlew?|mvnw?|deno|turbo|tsc|mypy|pyright|eslint|biome|ruff|golangci-lint',
     'vite|g?make|npm|pnpm|yarn|bun',
   ].join('|')})\\b|(?:tests?|checks?|verify|validate|ci|specs?|suite|e2e|qa)(?=[\\W_]|$)`,
   'i',

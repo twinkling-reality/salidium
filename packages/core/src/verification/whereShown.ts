@@ -74,7 +74,8 @@ export class WhereShown {
   private waiting: Array<Target & { check: PlannedCheck }> = [];
   /** Files that this command emptied or removed. */
   private emptied = new Set<string>();
-  private names: Record<'files' | 'variables' | 'written', ReadonlyMap<string, number>> | undefined;
+  private names: Record<'files' | 'written', ReadonlyMap<string, number>> | undefined;
+  private variables: ReadonlyMap<string, number> | undefined;
 
   constructor(command: string, tree: Script) {
     this.command = command;
@@ -259,22 +260,22 @@ export class WhereShown {
 
   /** Whether the command names a file or a variable a second time, so that a step may show it. */
   private isNamedAgain(name: string): boolean {
-    const { files, variables } = this.namesIn();
-    const isVariable = !/\W/.test(name) && (variables.get(name) ?? 0) > 1;
+    if (!/\W/.test(name)) {
+      this.variables ??= countOf(asWritten(this.command).match(/[A-Za-z_]\w*/g) ?? []);
+      if ((this.variables.get(name) ?? 0) > 1) return true;
+    }
     const file = asWritten(name.slice(name.lastIndexOf('/') + 1));
-    return isVariable || (files.get(file) ?? 0) > 1;
+    return (this.namesIn().files.get(file) ?? 0) > 1;
   }
 
   /** How often each name stands in the command, and how many steps print into it. */
   private namesIn() {
     if (this.names) return this.names;
-    const command = asWritten(this.command);
     const targets = [...nodesOf(this.tree)].flatMap(({ words, outputs }) =>
       words[0]?.text === 'tee' ? [...outputs, ...words.slice(1)] : outputs,
     );
     this.names = {
-      files: countOf(command.match(NAMES) ?? []),
-      variables: countOf(command.match(/[A-Za-z_]\w*/g) ?? []),
+      files: countOf(asWritten(this.command).match(NAMES) ?? []),
       written: countOf(targets.map(({ text }) => nameOfReport(plain(text)))),
     };
     return this.names;

@@ -163,6 +163,7 @@ export class Changes {
 
   /** The text of a file, or of all in a folder, is another one now. Undefined: of any file. */
   private forget(changed: string | undefined): void {
+    if (this.scripts.size === 0) return;
     const isIts = (path: string) =>
       changed === undefined || path === changed || path.startsWith(`${changed}/`);
     this.scripts = new Map([...this.scripts].filter(([path]) => !isIts(path)));
@@ -179,6 +180,7 @@ export class Changes {
   /** The text of a script in a file that the command wrote itself. */
   scriptIn(file: Word, here: string | null | undefined): string | undefined {
     this.here = here;
+    if (this.scripts.size === 0) return undefined;
     const [path] = this.pathsOf(file);
     return path && this.scripts.get(path);
   }

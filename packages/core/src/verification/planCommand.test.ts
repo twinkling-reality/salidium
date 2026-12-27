@@ -824,6 +824,7 @@ describe('the checks of any command', () => {
     for (const command of commands)
       if (planOf(command).checks.length > 0) expect(mayCheck(command), command).toBe(true);
     expect(mayCheck('git status && ls -la src | head')).toBe(false);
+    expect(mayCheck('node scripts/seed.js && node server.js &')).toBe(false);
   });
 
   it('are none in what stands behind a hole that the recorder cut', () => {

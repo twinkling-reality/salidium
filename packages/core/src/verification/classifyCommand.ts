@@ -163,6 +163,9 @@ const RULES: RunnerRule[] = [
   },
 ];
 
+/** Most steps fit none of them, and one pattern says so faster than fifty. */
+const ANY_RULE = new RegExp(RULES.map(({ pattern }) => pattern.source).join('|'));
+
 /** A task that turbo runs in every package, alone or among others. */
 function task(names: string): RegExp {
   return new RegExp(`^turbo\\s+(?:run\\s+)?(?:\\S+\\s+)*?(?:${names})(?=\\s|$)`);
@@ -691,7 +694,9 @@ export function plannedChecks(command: string, from?: string, scripts = false): 
       here = TOP.test(target) ? from || undefined : resolveFolder(here, target);
       return;
     }
-    let rule = RULES.find((candidate) => candidate.pattern.test(words.text));
+    let rule = ANY_RULE.test(words.text)
+      ? RULES.find((candidate) => candidate.pattern.test(words.text))
+      : undefined;
     const asWritten = words.text.replace(/^\S+/, () => words.program ?? '');
     const script = scripts && !rule && checkingScript(asWritten) !== undefined;
     if (script) {
