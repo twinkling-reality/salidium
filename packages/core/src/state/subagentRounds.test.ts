@@ -733,3 +733,36 @@ describe('a subagent that got many tasks', () => {
     expect(words).toEqual(tasks.map((n) => (n < 4 ? undefined : `Report ${n}.`)));
   });
 });
+
+describe('an end that the record tells without the report, which it tells later', () => {
+  // So does the record of Codex, and no hook tells there that a subagent was sent on.
+  const ends = (tell: typeof hook, seconds: number, lastMessage?: string) =>
+    tell(seconds, 'subagent.ended', { ...a, lastMessage });
+  const first = [
+    ...[hook(1, 'subagent.started', a), works(5, 'c1')],
+    ...[ends(hook, 10, 'Done.'), ends(record, 10.01), ends(record, 10.3, 'Done.')],
+    works(20, 'c2'),
+  ];
+
+  it('leaves the next report to the next end, also when that has the same words', () => {
+    const { lane } = read([...begin(), ...first, ends(hook, 30, 'Done.')]);
+    expect(lane?.rounds.at(-1)?.end?.at).toEqual({ hook: at(30) });
+    expect(lane?.endedAt).toBe(at(30));
+  });
+
+  it('is one with the end that a late hook tells', () => {
+    const { lane } = read([...begin(), ...first, ends(record, 30.01), ends(hook, 30, 'Built.')]);
+    const both = { at: { hook: at(30), record: at(30.01) }, words: 'Built.' };
+    expect(lane?.rounds.at(-1)?.end).toEqual(both);
+    expect(lane).toMatchObject({ endedAt: at(30), lastMessage: 'Built.' });
+  });
+
+  it('is not one with the end that a hook told without a report long before', () => {
+    const { lane } = read([
+      ...[...begin(), hook(1, 'subagent.started', a)],
+      ...[ends(record, 10.01), ends(record, 10.3, 'Built.'), hook(20, 'subagent.started', a)],
+      ends(hook, 30),
+    ]);
+    expect(lane?.rounds.map(({ end }) => end?.at.hook)).toEqual([undefined, undefined, at(30)]);
+  });
+});

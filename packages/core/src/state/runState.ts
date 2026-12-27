@@ -466,6 +466,8 @@ export interface Round {
   end?: { at: Told; words?: string };
   /** The number of the entry that holds its report. */
   report?: number;
+  /** The record told its end without the report, which it can tell later. */
+  silent?: true;
   /** What waited for it was over by then, and nobody told an end of its own. */
   closedAt?: string;
 }

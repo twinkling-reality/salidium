@@ -118,6 +118,15 @@ function closeSubagent(state: RunState, lane: SubagentState, ts: string): void {
 /** A state of an older Salidium has only the words. */
 const hasReport = ({ report, end }: Round) => report !== undefined || !!end?.words;
 
+/** The round before, when this one is only the report that the record had left out of its end. */
+function completedBy({ rounds }: SubagentState, round: Round): Round | undefined {
+  const before = rounds[rounds.indexOf(round) - 1];
+  // A hook tells an end and its report at once.
+  const canCome = before?.silent && (hasReport(before) || !before.end?.at.hook);
+  const isOnlyReport = hasReport(round) && !earliest(round.start) && !round.end?.at.hook;
+  return canCome && isOnlyReport ? before : undefined;
+}
+
 /** Each way tells the starts in their order: this is the one after the last that it told. */
 function roundOfStart(lane: SubagentState, way: Way, ts: string, byMessage: boolean): Round {
   const [first] = lane.rounds;
@@ -127,7 +136,8 @@ function roundOfStart(lane: SubagentState, way: Way, ts: string, byMessage: bool
   const told = lane.rounds.findLastIndex(({ start }) => start[way]);
   const from = Math.max(told + 1, byMessage ? 1 : 0);
   const earliestEnd = way === 'hook' ? before(ts, LATE_MS) : ts;
-  const canBe = (round: Round) => (overAt(round) ?? earliestEnd) >= earliestEnd;
+  const canBe = (round: Round) =>
+    (overAt(round) ?? earliestEnd) >= earliestEnd && !completedBy(lane, round);
   return lane.rounds.find((round, i) => i >= from && canBe(round)) ?? nextRound(lane);
 }
 
@@ -199,14 +209,21 @@ function roundOfEnd(lane: SubagentState, way: Way, words: string, ts: string): R
   const round = lane.rounds[at];
   // Its words are gone, so nobody can say whether this is its other account or the end before it.
   if (at < lane.rounds.length - KEPT) return round?.report === undefined ? round : undefined;
-  const isUntold = ({ end }: Round) => end !== undefined && !end.at[way];
-  const isHidden = ({ end }: Round) =>
-    isOneMoment(earliest(end?.at ?? {}) ?? '', ts) && oneReport(end?.words ?? '', words);
+  const isUntold = (one: Round) =>
+    one.end && !one.end.at[way] && !completedBy(lane, one)?.end?.at[way];
+  const isNear = ({ end }: Round) => isOneMoment(earliest(end?.at ?? {}) ?? '', ts);
+  const isHidden = (one: Round) => isNear(one) && oneReport(one.end?.words ?? '', words);
   const untold = lane.rounds.slice(-KEPT).filter(isUntold);
-  const same = untold.find(({ end }) => isSame(end?.words ?? '', words)) ?? untold.find(isHidden);
+  // Without words only the time can tell.
+  const comparable = untold.filter((one) => words || isNear(one));
+  const same =
+    comparable.find(({ end }) => isSame(end?.words ?? '', words)) ?? untold.find(isHidden);
   if (same) return same;
-  // Of a stopped subagent only one of the two may have the words.
-  if (!round?.end || (isUntold(round) && !(words && round.end.words))) return round;
+  // Only one of the two may have the words, and the time of the other can be a little later.
+  const canBe = (one?: Round) => one && isUntold(one) && !(words && one.end?.words);
+  if (!round?.end || canBe(round)) return round;
+  const next = lane.rounds[at + 1];
+  if (next && canBe(next) && isNear(next)) return next;
   if (!words && lane.endedAt) return undefined;
   // The record can tell an end after the whole next round.
   const earlier = isUntold(round) && lane.rounds.slice(-KEPT, at).find(({ end }) => !end);
@@ -216,6 +233,8 @@ function roundOfEnd(lane: SubagentState, way: Way, words: string, ts: string): R
   // The end that is known is later, so it is the one of the round after this.
   added.end = round.end;
   added.report = round.report;
+  added.silent = round.silent;
+  round.silent = undefined;
   round.end = undefined;
   round.report = undefined;
   return round;
@@ -236,6 +255,7 @@ function endRound(
   // The words that hide a value stay, whichever account they are of.
   const words = (oneReport(before, wordsOf(report)) ?? before) === before ? before : '';
   round.end = { at: { ...told, ...at }, words: words || wordsOf(report) };
+  if (told.record && !report) round.silent = true;
   if (!words && round.end.words) {
     round.report = seq;
     if (lane.rounds.findLast(hasReport) === round) {
