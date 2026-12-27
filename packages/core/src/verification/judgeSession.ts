@@ -83,6 +83,11 @@ interface Kept {
   inDoubt: Verification[];
   /** Those of them that no pass has answered. */
   unclear: Verification[];
+  unclearSet: Set<Verification>;
+  /** Indexed by suspect method and check name so incoming passes skip unrelated doubts. */
+  unclearByMethod: Map<string, Verification[]>;
+  unclearByCheck: Map<string, Verification[]>;
+  unclearMayFail: number;
   /** Every check that one of these may be about, the newest first, until one comes or goes. */
   doubts: readonly Verification[] | undefined;
   /** What the files were not held against yet. */
@@ -137,6 +142,10 @@ export function takeInRuns(state: RunState): Kept {
       failures: new Failures(),
       inDoubt: [],
       unclear: [],
+      unclearSet: new Set(),
+      unclearByMethod: new Map(),
+      unclearByCheck: new Map(),
+      unclearMayFail: 0,
       doubts: [],
       added: [],
       removed: new Set(),
@@ -174,14 +183,13 @@ function replaceRuns(known: Kept, now: readonly Verification[]): void {
     known.removed.add(run);
     known.failures.remove(run);
     if (known.unanswered.has(run.id)) known.asked.set(run.id, undefined);
-    const { passes, inOrder, passedParts, added, unclear } = known;
-    for (const list of [passes, inOrder, passedParts, known.inDoubt, unclear, added]) {
+    const { passes, inOrder, passedParts, added } = known;
+    for (const list of [passes, inOrder, passedParts, known.inDoubt, added]) {
       const at = list.lastIndexOf(run);
-      if (at < 0) continue;
-      list.splice(at, 1);
-      if (list === unclear) known.doubts = undefined;
+      if (at >= 0) list.splice(at, 1);
     }
-    askDoubts(known, run);
+    dropDoubt(known, run);
+    askDoubtsRemoved(known, run);
   }
   addRuns(known, now.slice(runs.length));
 }
@@ -193,7 +201,7 @@ function addRuns(known: Kept, added: readonly Verification[]): void {
   for (const run of known.failures.add(added))
     if (known.unanswered.has(run.id)) known.asked.set(run.id, run);
   for (const run of added) known.runs.push(run);
-  for (const run of added) askDoubts(known, run);
+  for (const run of added) askDoubtsAdded(known, run);
   for (const run of ofTheFiles(added)) {
     if (known.asked.has(run.id)) askAbout(known, run.id, run);
     if (isFullCodePass(run)) {
@@ -208,23 +216,83 @@ function addRuns(known: Kept, added: readonly Verification[]): void {
     if (!mayHaveFailed(run) && !wasUnheard(run)) continue;
     insert(known.inDoubt, run, compareRuns);
     if (known.failures.isAnswered(run)) continue;
-    insert(known.unclear, run, compareRuns);
-    known.doubts = undefined;
+    addDoubt(known, run);
   }
 }
 
-/** A pass came or went: whether that answers one of the runs that may have failed. */
-function askDoubts(known: Kept, pass: Verification): void {
+function addBucket(map: Map<string, Verification[]>, key: string | undefined, run: Verification) {
+  if (key === undefined) return;
+  const list = map.get(key);
+  if (list) list.push(run);
+  else map.set(key, [run]);
+}
+
+function dropBucket(map: Map<string, Verification[]>, key: string | undefined, run: Verification) {
+  if (key === undefined) return;
+  const list = map.get(key);
+  if (!list) return;
+  const at = list.lastIndexOf(run);
+  if (at >= 0) list.splice(at, 1);
+  if (list.length === 0) map.delete(key);
+}
+
+function addDoubt(known: Kept, run: Verification): void {
+  if (known.unclearSet.has(run)) return;
+  known.unclearSet.add(run);
+  insert(known.unclear, run, compareRuns);
+  if (mayHaveFailed(run)) known.unclearMayFail += 1;
+  const methods = new Set<string>();
+  const checks = new Set<string | undefined>();
+  for (const one of suspects(run)) {
+    methods.add(one.method);
+    checks.add(one.check ?? one.command);
+  }
+  for (const method of methods) addBucket(known.unclearByMethod, method, run);
+  for (const check of checks) addBucket(known.unclearByCheck, check, run);
+  known.doubts = undefined;
+}
+
+function dropDoubt(known: Kept, run: Verification): void {
+  if (!known.unclearSet.delete(run)) return;
+  const at = known.unclear.lastIndexOf(run);
+  if (at >= 0) known.unclear.splice(at, 1);
+  if (mayHaveFailed(run)) known.unclearMayFail -= 1;
+  const methods = new Set<string>();
+  const checks = new Set<string | undefined>();
+  for (const one of suspects(run)) {
+    methods.add(one.method);
+    checks.add(one.check ?? one.command);
+  }
+  for (const method of methods) dropBucket(known.unclearByMethod, method, run);
+  for (const check of checks) dropBucket(known.unclearByCheck, check, run);
+  known.doubts = undefined;
+}
+
+/** A new pass only ever needs to check unanswered doubts of the same method or check name. */
+function askDoubtsAdded(known: Kept, pass: Verification): void {
   if (pass.outcome !== 'pass') return;
-  const { inDoubt: runs, unclear, failures } = known;
-  for (const run of runs) {
+  const byMethod = known.unclearByMethod.get(pass.method);
+  const byCheck = known.unclearByCheck.get(pass.check ?? pass.command);
+  if (!byMethod?.length && !byCheck?.length) return;
+  const seen = new Set<Verification>();
+  for (const list of [byMethod, byCheck]) {
+    if (!list) continue;
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      const run = list[i] as Verification;
+      if (seen.has(run)) continue;
+      seen.add(run);
+      if (suspects(run).some((one) => closes(pass, one)) && known.failures.isAnswered(run))
+        dropDoubt(known, run);
+    }
+  }
+}
+
+/** A removed pass may reopen doubts that it had answered earlier. */
+function askDoubtsRemoved(known: Kept, pass: Verification): void {
+  if (pass.outcome !== 'pass') return;
+  for (const run of known.inDoubt) {
     if (!suspects(run).some((one) => closes(pass, one))) continue;
-    const isOpen = !failures.isAnswered(run);
-    const at = unclear.indexOf(run);
-    if (isOpen === at >= 0) continue;
-    if (isOpen) insert(unclear, run, (a, b) => runs.indexOf(a) - runs.indexOf(b));
-    else unclear.splice(at, 1);
-    known.doubts = undefined;
+    if (!known.failures.isAnswered(run)) addDoubt(known, run);
   }
 }
 
@@ -313,7 +381,10 @@ export function judgeSession(state: RunState): SessionJudgment {
   const uncovered: FileState[] = [];
   const refuted = new Map<string, Verification>();
   const doubted = new Map<string, Verification>();
-  known.doubts ??= known.unclear.toReversed().flatMap((run) => (run.others ? suspects(run) : run));
+  known.doubts ??=
+    known.unclear.length === 0
+      ? []
+      : known.unclear.toReversed().flatMap((run) => (run.others ? suspects(run) : run));
   const against = [failures, known.doubts];
   const sameFailures = against.every((list, index) => list === known.against[index]);
   const aside = new Set<string>();
@@ -380,10 +451,14 @@ export function judgeSession(state: RunState): SessionJudgment {
   const [lastPass] = known.passes;
   const newest = known.inOrder.at(-1);
   const subset = known.passedParts.at(-1);
-  const unsettled = known.unclear.findLast(
-    (run) =>
-      mayHaveFailed(run) && files.some((file) => covered.has(file.path) && beganAfter(run, file)),
-  );
+  const unsettled =
+    known.unclearMayFail === 0
+      ? undefined
+      : known.unclear.findLast(
+          (run) =>
+            mayHaveFailed(run) &&
+            files.some((file) => covered.has(file.path) && beganAfter(run, file)),
+        );
   known.judgment = {
     failures,
     covered,

@@ -149,9 +149,9 @@ export function contradictingRun<T extends JudgedRun>(
 ): T | undefined {
   for (const run of open) {
     if (compareRuns(run, pass) < 0) return undefined;
-    if (wasUnheard(run) && !repeats(run, pass) && !repeats(pass, run)) continue;
     if (pass.method === 'test' ? run.method !== 'test' : !isCodeCoveringMethod(run.method))
       continue;
+    if (wasUnheard(run) && !repeats(run, pass) && !repeats(pass, run)) continue;
     if (!beganAfter(run, file)) continue;
     const path = resolveFolder(base, file.path);
     const check = run.check ?? run.command ?? '';

@@ -289,6 +289,39 @@ describe('a check that nobody saw end, after one that passed', () => {
       'verified',
     );
   });
+
+  it('reopens an answered output-hidden doubt when the answering pass is replaced by a failure', () => {
+    const { b, state, add } = start();
+    add(b.edit('e0', '/repo/app/src/a.ts', 1, 1));
+    add(b.command('t0', 'npx tsc --noEmit', '', { exitCode: 0 }));
+    add(b.command('t1', 'npx tsc --noEmit | wc -l', '5\n', { exitCode: 0 }));
+    expect(judgeSession(state).doubted.size).toBe(1);
+    const [s2, hookPass] = b.command('t2', 'npx tsc --noEmit', '', { exitCode: 0 });
+    if (
+      !s2 ||
+      !hookPass ||
+      hookPass.kind !== 'tool.completed' ||
+      hookPass.result.kind !== 'command'
+    )
+      throw new Error('expected command');
+    hookPass.source = { ...hookPass.source, channel: 'hook' };
+    hookPass.tsSource = 'ingest';
+    add([s2, hookPass]);
+    expect(judgeSession(state).doubted.size).toBe(0);
+    add({
+      ...hookPass,
+      id: 't2-upgrade',
+      seq: 99,
+      source: { ...hookPass.source, channel: 'transcript' },
+      tsSource: 'provider',
+      result: {
+        ...hookPass.result,
+        exit: { observation: 'explicit', code: 2 },
+        outputExcerpt: 'src/a.ts(1,1): error TS2322: bad\n',
+      },
+    });
+    expect(judgeSession(state)).toEqual(judgeSession(structuredClone(state)));
+  });
 });
 
 it('never differs from a judgment made afresh', () => {
