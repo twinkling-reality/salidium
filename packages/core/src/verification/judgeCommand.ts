@@ -26,7 +26,7 @@ import {
 import { type CommandPlan, type Plan, planCommand } from './planCommand.ts';
 import { ANYWHERE, type Hider, type Places, stepsIn } from './recordedLines.ts';
 import { belowFailedMake, hidesItsEnd, onlySays, scriptTextOf } from './scriptText.ts';
-import { hasFailures, saysItBroke } from './whoPrinted.ts';
+import { hasFailures, letsNoneThrough, saysItBroke } from './whoPrinted.ts';
 import { type Printed, placeOf, printedBy } from './whoseResult.ts';
 
 /*
@@ -96,6 +96,11 @@ export type Caveat =
   | 'exit-masked'
   /** Words in the output say that it failed, and no numbers. */
   | 'failure-printed'
+  /**
+   * Beside `exit-hidden`: nothing that it printed came through, because it was counted, asked about
+   * or thrown away. So it shows no failure either.
+   */
+  | 'output-hidden'
   /** Beside `not-started`: another program had the address of the server that it wanted to test. */
   | 'port-in-use'
   /** Beside `not-started`: a step before it failed, which is no check. */
@@ -805,8 +810,18 @@ function byTheEnd(
   if (!known.isEnded) return row('unknown', 'not-finished');
   if (hasFailed && !why) return 'maybe failed';
   if (printed.worded.has(index)) return row('unknown', 'failure-shared');
-  return row('unknown', 'exit-hidden', ...(ending.ends ? hiddenBy(why) : []));
+  const isUnheard = letsNothingOut(known.plan.checks[index]);
+  return row(
+    'unknown',
+    'exit-hidden',
+    ...(ending.ends ? hiddenBy(why) : []),
+    ...(isUnheard ? (['output-hidden'] as const) : []),
+  );
 }
+
+/** Whether no line that it prints can stand in the record: `tsc | wc -l`, `test -z "$(tsc)"`. */
+const letsNothingOut = ({ shown, through = [] }: Partial<PlannedCheck> = {}): boolean =>
+  shown === 'none' || shown === 'later' || through.some(letsNoneThrough);
 
 const hiddenBy = (why: Hider | undefined): Caveat[] => (why ? [`hidden-by-${why}`] : []);
 

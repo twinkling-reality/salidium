@@ -33,6 +33,7 @@ export interface JudgedRun {
   trial?: object;
   /** Changes were put aside for a while, and it ran without them. */
   aside?: object;
+  caveats?: readonly string[];
 }
 
 /**
@@ -137,7 +138,8 @@ export function coveringRun<T extends JudgedRun>(
 /**
  * The failure that takes the mark of a pass away from a file: the check that looked at it last does
  * not pass. Tests that passed did pass, also when types or a build fail after them. `open` holds the
- * checks that still fail, newest first.
+ * checks that still fail, newest first. One that nobody heard speaks only against an earlier pass of
+ * its own.
  */
 export function contradictingRun<T extends JudgedRun>(
   open: readonly T[],
@@ -147,6 +149,7 @@ export function contradictingRun<T extends JudgedRun>(
 ): T | undefined {
   for (const run of open) {
     if (compareRuns(run, pass) < 0) return undefined;
+    if (wasUnheard(run) && !repeats(run, pass)) continue;
     if (pass.method === 'test' ? run.method !== 'test' : !isCodeCoveringMethod(run.method))
       continue;
     if (!beganAfter(run, file)) continue;
@@ -172,6 +175,10 @@ export const mayHaveFailed = ({
   (caveats.includes('failure-not-attributed') ||
     caveats.includes('failure-shared') ||
     Boolean(counts?.failed));
+
+/** Whether it ran, and neither its end nor a word of it came through: `npx tsc --noEmit | wc -l`. */
+export const wasUnheard = ({ outcome, caveats }: JudgedRun): boolean =>
+  outcome === 'unknown' && caveats?.includes('output-hidden') === true;
 
 function sameFolder(a: string | null | undefined, b: string | null | undefined): boolean {
   return a === b || a === undefined || b === undefined;

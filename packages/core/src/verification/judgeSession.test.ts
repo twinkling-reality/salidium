@@ -1,6 +1,7 @@
 import type { StoredEvent } from '@salidium/protocol';
 import { describe, expect, it } from 'vitest';
 import { projectSession } from '../projections/projectSession.ts';
+import { summarizeSession } from '../projections/summarizeSession.ts';
 import { createInitialState } from '../state/createInitialState.ts';
 import { applyEvent } from '../state/reducer.ts';
 import { EventBuilder } from '../testing/eventBuilders.ts';
@@ -193,6 +194,91 @@ describe('a check that fails after it passed, with no edit between', () => {
     expect(view.verified.uncoveredBecause).toBe(
       'A check passed and a later one failed: Tests failed (vitest).',
     );
+  });
+});
+
+describe('a check that nobody saw end, after one that passed', () => {
+  const PAY = '/repo/app/src/pay.ts';
+  type Step = [command: string, exitCode: number, output?: string] | 'edit';
+  /** What the report and the list say after an edit and these steps. */
+  function after(...steps: Step[]) {
+    const { b, state, add } = start();
+    add(b.edit('e0', PAY, 2, 1));
+    steps.forEach((step, i) => {
+      if (step === 'edit') add(b.edit(`e${i + 1}`, PAY, 2, 1));
+      else add(b.command(`c${i}`, step[0], step[2] ?? '', { exitCode: step[1] }));
+    });
+    add(b.turnEnded('Done.'));
+    expect(judgeSession(state)).toEqual(judgeSession(structuredClone(state)));
+    const { headline, because } = projectSession(
+      state,
+      Date.parse(state.lastEventAt ?? ''),
+    ).verdict;
+    return { trust: summarizeSession(state).trust?.state, headline, because };
+  }
+  const TYPES: Step = ['npx tsc --noEmit', 0];
+  const VITEST = '      Tests  12 passed (12)\n';
+  const TESTS: Step = ['npx vitest run', 0, VITEST];
+  const FAILED_WITH_IT: Step = ['npx tsc --noEmit && node pack.mjs', 1];
+
+  it.each<Exclude<Step, 'edit'>>([
+    ['npx tsc --noEmit | wc -l', 0, '0\n'],
+    ['test -z "$(npx tsc --noEmit)"', 0],
+    ['[ -z "$(npx tsc --noEmit 2>&1)" ] && echo clean || echo dirty', 0, 'clean\n'],
+    ['npx tsc --noEmit | grep -q "error TS" && echo broken || echo fine', 0, 'fine\n'],
+    ['npx tsc --noEmit > /tmp/types.txt; grep -c "error TS" /tmp/types.txt', 1, '0\n'],
+    ['n=$(npx tsc --noEmit | wc -l); echo "$n lines"', 0, '0 lines\n'],
+    ['npx tsc --noEmit >/dev/null 2>&1; git status --short', 0],
+  ])('leaves no earlier pass in place when its output was only asked or counted: %s', (...step) => {
+    const { trust, headline, because } = after(TYPES, step);
+    expect([trust, headline]).toEqual(['unchecked', '1 file changed, unverified']);
+    expect(because).toMatch(/^A check passed, and a later run of it may have failed\. /);
+    // It says nothing of another check, and a newer pass answers it.
+    expect(after(TESTS, step).trust).toBe('verified');
+    expect(after(TYPES, step, TYPES).trust).toBe('verified');
+  });
+
+  it('leaves an earlier pass where its errors would have come through', () => {
+    expect(after(TYPES, ['npx tsc --noEmit | tail -20', 0])).toMatchObject({ trust: 'verified' });
+    expect(after(TYPES, ['npx tsc --noEmit; git status --short', 0]).trust).toBe('verified');
+  });
+
+  it.each<[what: string, steps: Step[]]>([
+    ['after the tests', [TESTS, FAILED_WITH_IT]],
+    ['before the tests', [FAILED_WITH_IT, TESTS]],
+  ])('is no verified session when its command failed %s', (_, steps) => {
+    expect(after(...steps)).toEqual({
+      trust: 'unchecked',
+      headline: 'Typecheck result not known (tsc)',
+      because: 'The command failed, and its output does not say which of its steps did.',
+    });
+    expect(after(...steps, TYPES).trust).toBe('verified');
+  });
+
+  it('does not count when the files changed after it', () => {
+    expect(after(FAILED_WITH_IT, 'edit', TESTS).trust).toBe('verified');
+  });
+
+  it('leaves no earlier pass in place when a loop prints a failure of pnpm or npm', () => {
+    const pnpmLoop: Step = [
+      'for t in typecheck lint test; do pnpm $t 2>&1 | tail -4; done',
+      0,
+      ' ELIFECYCLE  Command failed with exit code 1.\n',
+    ];
+    expect(after(TYPES, pnpmLoop).trust).toBe('unchecked');
+    expect(after(TESTS, pnpmLoop).trust).toBe('unchecked');
+    const npmLoop: Step = [
+      'for s in lint test; do npm run $s; done',
+      0,
+      'npm ERR! code ELIFECYCLE\n',
+    ];
+    expect(after(['npx eslint .', 0], npmLoop).trust).toBe('failed');
+  });
+
+  it('leaves no earlier Go pass in place when its output is only counted', () => {
+    expect(
+      after(['go test ./...', 0], ['go test ./... > f; grep -c "^ok" f', 0, '3\n']).trust,
+    ).toBe('unchecked');
   });
 });
 

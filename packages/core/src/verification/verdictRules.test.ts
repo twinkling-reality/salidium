@@ -421,7 +421,8 @@ const rows: Array<[rule: string, what: string, steps: Step[], trust: Trust, says
     '17',
     'types that may have failed after the tests passed',
     [A, { run: 'npm test' }, { run: 'npx tsc && node deploy.mjs', exit: 1 }],
-    'verified',
+    'unchecked',
+    'The command failed, and its output does not say which of its steps did.',
   ],
   [
     '17',
@@ -643,7 +644,10 @@ describe('verdict rules', () => {
     const tone = { verified: 'pass', failed: 'fail', unchecked: 'attention' }[trust];
     expect(view.verdict.tone).toBe(tone);
     expect(view.changes.files.every((f) => f.verifiedAfter)).toBe(
-      trust === 'verified' || (trust === 'failed' && view.verified.unverifiedFiles.length === 0),
+      trust === 'verified' ||
+        (view.verified.unverifiedFiles.length === 0 &&
+          (trust === 'failed' ||
+            (trust === 'unchecked' && /result not known/.test(view.verdict.headline)))),
     );
     if (says) expect(`${view.verdict.headline}\n${view.verdict.because ?? ''}`).toContain(says);
   });

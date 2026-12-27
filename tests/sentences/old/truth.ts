@@ -224,19 +224,22 @@ export class Truth {
   /** The same as `covering`, by what the record shows. */
   shownCovering(file: ChangedFile): Run[] {
     if (file.recorded < 0) return [];
-    return this.marked({ ...file, last: file.recorded }, (run) => run.shows === 'pass');
+    return this.marked({ ...file, last: file.recorded }, (run) => run.shows === 'pass', true);
   }
 
-  private marked(file: ChangedFile, passed: (run: Run) => boolean): Run[] {
+  private marked(file: ChangedFile, passed: (run: Run) => boolean, byRecord = false): Run[] {
     const runs = this.runs.filter((run) => passed(run) && this.covers(run, file));
     const isTest = (run: Run) => run.check.kind === 'test';
     const by = runs.findLast((run) => isTest(run) && run.shows === 'pass') ?? runs.at(-1);
-    const takenBack = this.failures.some(
-      (failed) =>
+    const isHidden = (run: Run) =>
+      byRecord && (run.end === 'hiddenPass' || run.end === 'hiddenFail') && run.shows === 'nothing';
+    const takenBack = this.runs.some(
+      (later) =>
         by &&
-        failed.step > by.step &&
-        (isTest(failed) || (!isTest(by) && failed.check.kind !== 'lint')) &&
-        this.looksAt(failed, file),
+        (this.failures.includes(later) || isHidden(later)) &&
+        later.step > by.step &&
+        (isTest(later) || (!isTest(by) && later.check.kind !== 'lint')) &&
+        this.looksAt(later, file),
     );
     return takenBack ? [] : runs;
   }

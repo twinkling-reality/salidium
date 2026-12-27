@@ -930,6 +930,17 @@ function verdict(
       refs: judged.lastPass ? [judged.lastPass.callId] : [],
     };
 
+  const { unsettled } = judged;
+  if (unsettled)
+    return {
+      headline: describeVerification(unsettled),
+      tone: 'attention',
+      epistemic: unsettled.outcomeEpistemic,
+      because: explainRun(unsettled),
+      at: unsettled.at,
+      refs: [unsettled.callId],
+    };
+
   const pass = passToName(judged);
   const notes = pass ? judged.documents.filter((file) => !beganAfter(pass, file)) : [];
   const later = pass && unreadAfter(state, pass);

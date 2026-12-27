@@ -71,7 +71,7 @@ function deriveTrustSummary(state: RunState): SessionTrustSummary {
           !judged.lastPass && judged.documents.length === 0 && gitShowsChanges(state)
           ? 'unchecked'
           : 'read-only'
-        : judged.uncovered.length === 0
+        : judged.uncovered.length === 0 && !judged.unsettled
           ? 'verified'
           : 'unchecked';
 

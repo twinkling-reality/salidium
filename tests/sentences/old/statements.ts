@@ -500,6 +500,15 @@ export const ROWS: Row[] = [
       ),
   ),
   row(
+    'A check passed, and a later run of it may have failed',
+    'A check passed, and a later run of it may have failed\\. The output shows no result of [\\w ./-]+ that can be read, and (?:the pipe|a later step of the command) hid its exit code',
+    (t) =>
+      bad(
+        t.runs.some((run) => run.shows !== 'pass' && passes(t).some((one) => one.step < run.step)),
+        'no later run stood after one that passed',
+      ),
+  ),
+  row(
     'No passing test, build or typecheck run was observed',
     'No passing test, build or typecheck run was observed in this session',
     (t) => bad(passes(t).length === 0, 'one passed'),

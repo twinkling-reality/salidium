@@ -1324,7 +1324,7 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       'npx vitest run > /dev/null || true',
       0,
       { output: vitest(3) },
-      'vitest run: unknown (exit-hidden)',
+      'vitest run: unknown (exit-hidden, output-hidden)',
     ],
     [
       'npx jest > /dev/null || true',
@@ -2005,26 +2005,26 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       '(npx tsc --noEmit > t.log || echo wrong >&2) 2>/dev/null; echo done',
       0,
       { output: 'done' },
-      'tsc --noEmit: unknown (exit-hidden)',
+      'tsc --noEmit: unknown (exit-hidden, output-hidden)',
     ],
     [
       'exec 2>/dev/null; npx tsc --noEmit > t.log || echo wrong >&2; echo done',
       0,
       { output: 'done' },
-      'tsc --noEmit: unknown (exit-hidden)',
+      'tsc --noEmit: unknown (exit-hidden, output-hidden)',
     ],
     [
       'exec > run.log; npx tsc --noEmit || echo wrong',
       0,
       { output: '' },
-      'tsc --noEmit: unknown (exit-hidden)',
+      'tsc --noEmit: unknown (exit-hidden, output-hidden)',
     ],
     // It stops at the sign, and in bash it takes the dash for an option.
     [
       'npx tsc --noEmit > t.log || printf "100% wrong\\n"; echo done',
       0,
       { output: '100done' },
-      'tsc --noEmit: unknown (exit-hidden)',
+      'tsc --noEmit: unknown (exit-hidden, output-hidden)',
     ],
     [
       'npx tsc --noEmit > t.log || printf "100%% wrong\\n"; echo done',
@@ -2036,13 +2036,13 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       'npx tsc --noEmit > t.log || printf -- "--- wrong\\n"; echo done',
       0,
       { output: 'done' },
-      'tsc --noEmit: unknown (exit-hidden)',
+      'tsc --noEmit: unknown (exit-hidden, output-hidden)',
     ],
     [
       'npx tsc --noEmit > t.log || printf "--- wrong\\n"; echo done',
       0,
       { output: 'done' },
-      'tsc --noEmit: unknown (exit-hidden)',
+      'tsc --noEmit: unknown (exit-hidden, output-hidden)',
     ],
     [
       'npx tsc --noEmit > t.log || printf "--- wrong\\n"; echo done',
@@ -2707,7 +2707,7 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       'npm run typecheck > /dev/null 2>&1 && npm test > a.log 2>&1; tail -5 a.log',
       0,
       { output: vitest(2) },
-      'npm run typecheck: unknown (exit-hidden)',
+      'npm run typecheck: unknown (exit-hidden, output-hidden)',
       'npm test: unknown (result-shared) 2/0',
     ],
     [
@@ -4282,7 +4282,7 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
         `npm run build > build.log 2>&1 && cp dist/app.js public/; ${next}`,
         0,
         { output: NO_COPY },
-        'npm run build: unknown (exit-hidden)',
+        'npm run build: unknown (exit-hidden, output-hidden)',
       ],
     ),
     // Npm would say so if the script had failed, and a compiler copies nothing.

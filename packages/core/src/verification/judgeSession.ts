@@ -2,6 +2,7 @@ import { groupOf, isTestFile, scratchFiles } from '../state/fileGroups.ts';
 import type { FileState, Issue, RunState, Verification } from '../state/runState.ts';
 import { isWithinFolder, pathBelow } from './folders.ts';
 import {
+  beganAfter,
   closes,
   compareRuns,
   contradictingRun,
@@ -15,6 +16,7 @@ import {
   ofTheFiles,
   standsApart,
   suspects,
+  wasUnheard,
 } from './judgeRuns.ts';
 
 export interface SessionJudgment {
@@ -42,6 +44,11 @@ export interface SessionJudgment {
   documents: readonly FileState[];
   /** What the work leaves behind. In no other list here, and not counted. */
   scratch: ReadonlySet<string>;
+  /**
+   * The newest check that saw a covered file as it is and whose command failed, while nobody knows
+   * whether it did itself. What passed did pass, and all of it is not in order.
+   */
+  unsettled?: Verification;
   /** The newest full pass of a kind that covers code, whether or not it still covers anything. */
   lastPass?: Verification;
   /** The newest pass of a part, when it is newer than any full pass. */
@@ -72,8 +79,8 @@ interface Kept {
   inOrder: Verification[];
   passedParts: Verification[];
   failures: Failures<Verification>;
-  /** The oldest first. */
-  mayHaveFailed: Verification[];
+  /** Those that may have failed or that nobody heard, the oldest first. */
+  inDoubt: Verification[];
   /** Those of them that no pass has answered. */
   unclear: Verification[];
   /** Every check that one of these may be about, the newest first, until one comes or goes. */
@@ -127,7 +134,7 @@ export function takeInRuns(state: RunState): Kept {
       inOrder: [],
       passedParts: [],
       failures: new Failures(),
-      mayHaveFailed: [],
+      inDoubt: [],
       unclear: [],
       doubts: [],
       added: [],
@@ -167,7 +174,7 @@ function replaceRuns(known: Kept, now: readonly Verification[]): void {
     known.failures.remove(run);
     if (known.unanswered.has(run.id)) known.asked.set(run.id, undefined);
     const { passes, inOrder, passedParts, added, unclear } = known;
-    for (const list of [passes, inOrder, passedParts, known.mayHaveFailed, unclear, added]) {
+    for (const list of [passes, inOrder, passedParts, known.inDoubt, unclear, added]) {
       const at = list.lastIndexOf(run);
       if (at < 0) continue;
       list.splice(at, 1);
@@ -197,8 +204,8 @@ function addRuns(known: Kept, added: readonly Verification[]): void {
     insert(known.inOrder, run, compareRuns);
     if (run.outcome === 'pass' && run.scope === 'partial')
       insert(known.passedParts, run, compareRuns);
-    if (!mayHaveFailed(run)) continue;
-    insert(known.mayHaveFailed, run, compareRuns);
+    if (!mayHaveFailed(run) && !wasUnheard(run)) continue;
+    insert(known.inDoubt, run, compareRuns);
     if (known.failures.isAnswered(run)) continue;
     insert(known.unclear, run, compareRuns);
     known.doubts = undefined;
@@ -208,7 +215,7 @@ function addRuns(known: Kept, added: readonly Verification[]): void {
 /** A pass came or went: whether that answers one of the runs that may have failed. */
 function askDoubts(known: Kept, pass: Verification): void {
   if (pass.outcome !== 'pass') return;
-  const { mayHaveFailed: runs, unclear, failures } = known;
+  const { inDoubt: runs, unclear, failures } = known;
   for (const run of runs) {
     if (!suspects(run).some((one) => closes(pass, one))) continue;
     const isOpen = !failures.isAnswered(run);
@@ -368,6 +375,10 @@ export function judgeSession(state: RunState): SessionJudgment {
   const [lastPass] = known.passes;
   const newest = known.inOrder.at(-1);
   const subset = known.passedParts.at(-1);
+  const unsettled = known.unclear.findLast(
+    (run) =>
+      mayHaveFailed(run) && files.some((file) => covered.has(file.path) && beganAfter(run, file)),
+  );
   known.judgment = {
     failures,
     covered,
@@ -378,6 +389,7 @@ export function judgeSession(state: RunState): SessionJudgment {
     aside,
     documents: documents.sort((a, b) => b.lastChangeSeq - a.lastChangeSeq),
     scratch,
+    ...(unsettled ? { unsettled } : {}),
     ...(lastPass ? { lastPass } : {}),
     ...(subset && (!lastPass || subset.at > lastPass.at) ? { subsetPass: subset } : {}),
     ...(newest?.outcome === 'unknown' ? { unseen: newest } : {}),
