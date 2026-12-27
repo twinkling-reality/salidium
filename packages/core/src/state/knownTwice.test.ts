@@ -541,6 +541,25 @@ describe('an answer that was cut at its limit and went on, with a value in it', 
     }
   });
 
+  it('leaves no half of it among what is to be reviewed', () => {
+    const tests = ['All tests pass. The word is mango-', 'Wq8821k.'];
+    const { state } = sessionOf(
+      ...begin,
+      ...cut(5, tests, `All tests pass. The word is ${HIDDEN}.`, true),
+      ends('hook', 5.2, 'Wq8821k.'),
+    );
+    expect(state.review.map(({ detail }) => detail)).toEqual([
+      `All tests pass. The word is ${HIDDEN}.`,
+    ]);
+    // One without words takes none away.
+    const claimed = [says(5, 'All tests pass.'), ends('record', 5, 'All tests pass.')];
+    const work = runs('record', 6, 'c1', 'ls');
+    for (const all of [[ends('record', 7, ' ')], [...work, ends('record', 7, '')]]) {
+      const { review } = sessionOf(...begin, ...claimed, ...all).state;
+      expect(review.map(({ detail }) => detail)).toEqual(['All tests pass.']);
+    }
+  });
+
   it('is no reason to leave out its words when the agent says a piece of it once more', () => {
     const pieces = ['I look at the shop', ' and the bakery.'];
     const [all, again] = [cut(5, pieces, pieces.join('')), says(9, pieces[0] ?? '')];

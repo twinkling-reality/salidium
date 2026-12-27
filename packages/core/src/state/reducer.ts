@@ -639,7 +639,7 @@ function onTurnEnded(state: RunState, e: StoredEventOf<'turn.ended'>, log: Chang
         // The same answer keeps the number that a hidden value has in it.
         const isOther = unnumbered(last?.text ?? '') !== unnumbered(turn.lastMessage ?? '');
         if (last && (hidden || isOther)) {
-          turn.lastMessage = last.text;
+          setLast(state, turn, last.text);
           recordClaim(state, e, last.text, 'final', log, turn);
         }
         keepAccounts(turn, accounts);
@@ -656,7 +656,7 @@ function onTurnEnded(state: RunState, e: StoredEventOf<'turn.ended'>, log: Chang
   turn.endedAt = e.ts;
   turn.endSeq = e.seq;
   turn.outcome = e.outcome;
-  if (e.lastMessage !== undefined) turn.lastMessage = answer?.text ?? '';
+  if (e.lastMessage !== undefined) setLast(state, turn, answer?.text ?? '');
   turn.endedBy = answer?.by ?? waysOf(e, 'turn', id, 'end');
   keepAccounts(turn, accounts);
   turn.error = e.error;
@@ -729,6 +729,13 @@ function keepAccounts(turn: Turn, accounts: readonly Account[]): void {
   const isLast = turn.endedAt && one?.text === turn.lastMessage;
   if (!one || (isLast && !one.parts && others.length === 0)) delete turn.accounts;
   else turn.accounts = accounts.slice(-2 * AT_ONCE);
+}
+
+/** The last words of a turn stand among what is to be reviewed as well. */
+function setLast(state: RunState, turn: Turn, text: string): void {
+  turn.lastMessage = text;
+  const item = state.review.find(({ id }) => id === `claim-without-evidence:${turn.id}`);
+  if (item && text) item.detail = clip(text, 300);
 }
 
 /**
@@ -806,7 +813,7 @@ function hideInTurn(state: RunState, turn: Turn, values: Values): void {
   if (values.length === 0) return;
   if (turn.headline) turn.headline = withoutValues(turn.headline, values);
   if (turn.latest) turn.latest = withoutValues(turn.latest, values);
-  if (turn.lastMessage) turn.lastMessage = withoutValues(turn.lastMessage, values);
+  if (turn.lastMessage) setLast(state, turn, withoutValues(turn.lastMessage, values));
   hideInAccounts(turn.accounts ?? [], values);
   if (state.newest?.turn === turn.id) state.newest.text = withoutValues(state.newest.text, values);
   for (const wait of state.waits ?? [])
