@@ -123,7 +123,12 @@ describe('check-session, for a session that is not stored', () => {
     });
     for (const event of [b.sessionStarted('/made-up/shop'), b.turnStarted('Add it')])
       applyEvent(state, event);
-    for (const flag of ['--since=turn:1', '--since=12abc', '--since=']) {
+    for (const flag of [
+      '--since=turn:1',
+      '--since=12abc',
+      '--since=',
+      '--since=9999999999999999999999999',
+    ]) {
       const home = mkdtempSync(join(tmpdir(), 'salidium-since-'));
       const server = createServer((request: IncomingMessage, response) => {
         const path = new URL(request.url ?? '/', 'http://x').pathname;

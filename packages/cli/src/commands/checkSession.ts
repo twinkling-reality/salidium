@@ -239,7 +239,7 @@ function isValidSinceValue(raw: string): boolean {
   ) {
     return true;
   }
-  return /^\d+$/.test(val);
+  return /^\d+$/.test(val) && Number.isSafeInteger(Number(val));
 }
 
 function parseSinceScope(raw: string | undefined, turnCount: number): SessionDeltaScope {
