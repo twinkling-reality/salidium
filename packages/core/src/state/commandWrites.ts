@@ -78,17 +78,23 @@ const TOLD_ALONE = 5;
 export function markShared(state: RunState, callId: string, paths: readonly string[]): void {
   const call = ownEntry(state.activities, callId);
   if (call) call.besides = [...new Set([...(call.besides ?? []), ...paths])];
+  const isMarked = (file: FileState, path: string) =>
+    !file.shared && ownEntry(state.activities, file.lastCallId)?.besides?.includes(path);
   let marked = false;
   for (const path of paths) {
-    const file = ownEntry(state.files, knownName(state, path));
-    if (file?.lastCallId !== callId || file.shared) continue;
-    const { before } = file;
-    if (before?.path === file.path) {
-      setEntry(state.files, before.path, before);
-      noteLeft(state, before);
-    } else if (file.changeCount === 1) Object.assign(file, { inferred: true, shared: true });
-    else continue;
-    marked = true;
+    let file: FileState | undefined = ownEntry(state.files, knownName(state, path));
+    if (file?.lastCallId !== callId) continue;
+    // The marks of two commands can both come after the second one, in any order.
+    while (file && isMarked(file, path)) {
+      const before: FileState | undefined = file.before;
+      if (before) {
+        setEntry(state.files, before.path, before);
+        noteLeft(state, before);
+      } else if (file.changeCount === 1) Object.assign(file, { inferred: true, shared: true });
+      else break;
+      marked = true;
+      file = before;
+    }
   }
   if (!marked) return;
   forgetEdits(state);
@@ -1062,9 +1068,15 @@ function movesBack(
   return true;
 }
 
-/** A copy that stays as it is when the file changes. */
-function asItIs({ before: _, ...file }: FileState): FileState {
-  return { ...file, kinds: [...file.kinds], turnIds: [...file.turnIds] };
+/** A copy that stays as it is when the file changes, with one more behind it. */
+function asItIs({ before, ...file }: FileState): FileState {
+  const { before: _, ...earlier } = before ?? {};
+  return {
+    ...file,
+    kinds: [...file.kinds],
+    turnIds: [...file.turnIds],
+    ...(before ? { before: earlier as FileState } : {}),
+  };
 }
 
 /** Gives the number of files that Git or the agent may have changed, and that nobody can tell. */

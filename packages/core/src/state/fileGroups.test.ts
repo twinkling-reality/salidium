@@ -218,6 +218,23 @@ describe('a file whose place or owner changes later', () => {
     expect(state.verifications.map((run) => run.stale === true)).toEqual([false]);
   });
 
+  it('takes it as it was before all commands beside which others worked, in any order of the marks', () => {
+    const LIST = `${ROOT}/src/list.ts`;
+    for (const order of [
+      ['c2', 'c3'],
+      ['c3', 'c2'],
+    ]) {
+      const { state } = read([PAY, 'src/list.ts', theirs, theirs]);
+      for (const id of order) markShared(state, id, [LIST]);
+      again(state);
+      expect(state.files[LIST], order.join()).toEqual(read([PAY, 'src/list.ts']).state.files[LIST]);
+      // Without a change of its own nothing says that the session changed it.
+      const { state: only } = read([PAY, theirs, theirs]);
+      for (const id of order) markShared(only, id === 'c2' ? 'c1' : 'c2', [LIST]);
+      expect(only.files[LIST], order.join()).toMatchObject({ shared: true, inferred: true });
+    }
+  });
+
   it('leaves it alone when this session changed it again', () => {
     const { before, after, state } = afterTheEnd('Done.', TESTS, theirs, 'src/list.ts');
     expect(after).toEqual(before);
