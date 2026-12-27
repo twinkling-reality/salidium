@@ -73,6 +73,39 @@ describe('operational configuration', () => {
     });
   });
 
+  it('respects SALIDIUM_EXPLAIN=0 over stored cadence and SALIDIUM_EXPLAINER', () => {
+    const dir = home();
+    updateOperationalConfig(
+      dir,
+      {
+        explainer: { cadence: 'session', backend: 'claude' },
+      },
+      { now: new Date('2026-09-04T10:00:00.000Z') },
+    );
+
+    const legacyOff = resolveOperationalConfig(dir, {
+      environment: { SALIDIUM_EXPLAIN: '0' },
+      now: new Date('2026-09-04T10:01:00.000Z'),
+    });
+    expect(legacyOff.values.explainer.cadence).toEqual({
+      value: 'off',
+      source: 'environment',
+      environment: 'SALIDIUM_EXPLAIN',
+    });
+    expect(legacyOff.values.explainer.backend).toEqual({ value: 'claude', source: 'stored' });
+
+    const precedence = resolveOperationalConfig(dir, {
+      environment: { SALIDIUM_EXPLAIN: '0', SALIDIUM_EXPLAINER: 'codex' },
+      now: new Date('2026-09-04T10:02:00.000Z'),
+    });
+    expect(precedence.values.explainer.cadence).toEqual({
+      value: 'off',
+      source: 'environment',
+      environment: 'SALIDIUM_EXPLAIN',
+    });
+    expect(precedence.values.explainer.backend).toEqual({ value: 'claude', source: 'stored' });
+  });
+
   it('migrates legacy settings once and keeps the old file as rollback evidence', () => {
     const dir = home();
     writeFileSync(

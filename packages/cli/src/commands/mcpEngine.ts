@@ -5,11 +5,14 @@
  *   3. `graph_trace`
  *   4. `context_pack`
  *   5. `change_review`
- *   6. `export_constraints`
- *   7. `repo_diagnostics`
- *   8. `catalog_recall`
- *   9. `catalog_compare`
- *  10. `remote_tour`
+ *   6. `check_patch`
+ *   7. `verify_change`
+ *   8. `export_constraints`
+ *   9. `repo_diagnostics`
+ *  10. `affected_tests`
+ *  11. `catalog_recall`
+ *  12. `catalog_compare`
+ *  13. `remote_tour`
  *
  * Security invariants:
  * - Strictly read-only: no repository writes, no catalog mutation, no git hooks, no code execution.
