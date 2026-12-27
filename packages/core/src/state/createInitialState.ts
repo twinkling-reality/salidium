@@ -5,7 +5,7 @@ import type { RunState } from './runState.ts';
  * Bump when the reducer's derivation changes in a way that invalidates checkpoints.
  * `reducerVersion.test.ts` fails when the rules change and this does not.
  */
-export const REDUCER_VERSION = '1.16.0';
+export const REDUCER_VERSION = '1.17.0';
 
 /**
  * Records keyed by provider data (call ids, paths, agent ids, lanes) as null-prototype objects.

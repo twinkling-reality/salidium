@@ -1,5 +1,146 @@
 # Changelog
 
+## 0.10.0 - 2026-12-27
+
+Each session of your coding agents now has one page: what you asked, what the agent answered, and what
+Salidium recorded. The list starts with the sessions that need you. Many views of 0.9.0 are gone, and
+so are its warnings about risky commands: see "What went away". What each of them became stands at
+https://salidium.com/docs/update.
+
+**To update,** run `npx salidium@latest` once. If Salidium starts when you log in to your Mac, run
+`npx salidium@latest service install` instead. Your sessions, settings and connected agents stay.
+Salidium then processes the stored sessions again in the background.
+
+**Check one setting** if you ever changed how long sessions are kept. 0.9.0 could forget that choice at
+a restart. Run `npx salidium retention` and see whether the line "Policy" shows the limit you want.
+Sessions that 0.9.0 already deleted because of this do not come back.
+
+## The new page and list
+
+- Beside your full request and the full answer you see how the last run of each check (a test, a
+  build) ended and which files changed after that run. "Activity" lists every step.
+- Salidium no longer marks a session as verified. The page says: "Neither this page nor passing tests
+  show whether something you asked for is missing."
+- At the top of the list are sessions that wait for you, are at work (less than 15 minutes since the
+  last activity), have a question in the last answer, ended without a final answer, have a failed
+  check, or have files that changed after the last check. "Archive" takes a session out of the list
+  and deletes nothing.
+- "Search all sessions" also looks in requests, answers, commands, results, file paths, branch, and
+  changed lines. Salidium prepares this in the background after the update. Until then it finds a
+  session by its name, project and folder.
+- The page lists the files that a shell command changed, where the agent recorded them or the command
+  names them. Version 0.9.0 left them out.
+
+## Ask another agent
+
+- **Ask another agent** starts a second agent in your own Claude Code, only when you press it. It
+  reads the conversation of the session and the files of the project, changes nothing, and writes on
+  the page what is missing or still open. **Stop** ends it. It has five minutes at most.
+- The conversation goes to Anthropic with known kinds of secrets removed. The files it reads go there
+  as they are. Each question counts toward your plan or credits, like one in a new chat.
+- Files that by their name can hold credentials, such as `.env`, are closed to it, and the page says
+  which changed files it could not see.
+- The button is there for sessions of Claude Code on a Mac once explanations are turned on (not in
+  "Local only", the default, and not with a local model). Where it is missing, the page says why and
+  offers **Copy the question**. Its answer can be wrong.
+
+## What went away
+
+- The views Overview, Steps and Why & How. Written summaries are now under "Explanation".
+- Rewind (a session at an earlier moment) and the count of what is new since your last visit.
+- History and its filter. "Activity" has no filter.
+- The drawings of changed files and their connections. The project map is under "More" (and is hidden
+  when a session changed no files).
+- Evidence, with the table of all checks and the files each one covered. The page shows the last run
+  of each check. You find earlier runs under "Activity".
+- The marks "Verified" and "Unverified", the coverage in percent, and the list of points to review.
+- Warnings. Salidium no longer points out risky commands, such as a recursive force delete. When the
+  agent claims passing tests or checks and none is recognized, the page prints:
+  "The agent reports passing tests: “<quote>” Salidium recognized no passing run in this session."
+- Personalize, the summaries in your own terms. "Delete saved terms" in Settings removes yours.
+- Customize, with your own colors, spacing and exported styles. Light and dark stay.
+- In the list: the old groups Review and Recent (Working remains only for sessions with activity in
+  the last 15 minutes), "14h ago", the number of changed lines, and the icons of agents and apps.
+- The newest session no longer opens by itself, and the key `h` does nothing.
+
+## Your history
+
+- Your limit for old sessions is kept across restarts.
+- A session that you continue is no longer deleted because of its older date.
+- What your agents do while the disk is full is kept and stored later. Salidium says at once that the
+  disk is full, and no longer stops because of it.
+- What they do after `npx salidium pause` is never recorded, not even after you resume. Only its time or
+  `npx salidium resume` ends a pause. In 0.9.0, looking at the status ended it.
+- After a normal stop and start, Salidium no longer warns that something was not recorded.
+- `npx salidium storage compact` no longer needs as much memory as the history is large. When the history
+  reaches its warning size, 5 GB by default, Salidium says how much can be freed, and how.
+- A session with many thousands of steps no longer holds up Salidium for minutes.
+- For the search, Salidium keeps up to 60 KB of text for each session on your computer (covering
+  requests, answers, commands, results, file paths, branch, and changed lines), so 1,000 long sessions
+  add about 65 MB. That text is erased with its session. You cannot turn the search off, but a limit
+  for old sessions also limits this text.
+- When you delete a session, its text is erased from Salidium's database. The agent's own file of the
+  session stays.
+
+## Test results
+
+- No longer counted as passed: output that was cut off, a run without any tests, and a result that is
+  older than the last change a command made to the files. A run of only some tests is named as such.
+- No longer counted against a session: documentation that changed after the tests, and a test program
+  that is not installed. "The tests fail" is no longer mistaken for a claim that they pass.
+
+## Secrets
+
+- Salidium removes more passwords and keys before it stores anything: from changed lines, and from
+  what commands and scripts read from or write to a `.env` or key file. After the update it reads
+  your stored commands and their output once more with these rules. The agents' own files are not changed.
+- It does not find all of them. A password made of ordinary words stays, and so does a secret that
+  reaches the file in a less direct way (`exec > .env`, `awk`) or goes to a tool such as
+  `gh secret set`.
+- Old text from 0.9.0 can remain in the database file. Salidium rewrites the file once in a worker
+  thread to remove it, but not if it is larger than 2 GiB (2.15 GB) or the disk lacks room for the
+  live store plus headroom (and another copy if temporary storage shares the filesystem). Then run
+  `npx salidium storage compact` yourself.
+
+## Repairs
+
+- Several open windows no longer block each other. In 0.9.0 three were enough, and the next one stayed
+  empty.
+- In Firefox, a second window now updates too.
+- Sessions of the newest Codex (0.151) show their requests and answers.
+- An explanation that Codex 0.151 writes no longer uses its web search.
+- If you remove the version of Node that always-on mode was installed with, Salidium cannot start any
+  more. `npx salidium status` and the menu bar now say so, and name the command that repairs it.
+- Always-on mode finds a local Ollama on another port, if `OLLAMA_HOST` was set when you installed it.
+- One damaged settings file no longer keeps Salidium from being connected to your other agent.
+- A model named `<synthetic>` no longer appears.
+
+## New commands
+
+- `npx salidium setup` connects your agents, and `npx salidium uninstall` removes Salidium from them.
+- `npx salidium companion pair` lets a phone or tablet on your network read your sessions. It asks
+  first. The connection is not encrypted unless you give it a certificate.
+- `npx salidium check-session` tells a script what is unresolved in a session.
+  `npx salidium mcp install all` gives your agents the same information.
+- Commands accept part of a session's id or words from its name. Only `forget` needs the full id.
+- Experimental: `npx salidium explore` shows a repository as a map of its folders and files.
+
+## Good to know
+
+- `npx salidium show --brief`, the short report for agents, and "Save as a file" still use 0.9.0
+  terminology, such as "unverified" and `verdict`, so tools built on those outputs keep working.
+- `npx salidium restart` no longer prints the sign-in key when a script runs it.
+  `npx salidium consumer create` makes a read-only key for scripts.
+- If 0.9.0 wrongly recorded a subagent's tests as passed, that stays until the subagent runs again. The
+  page can then say: "The records of this run contradict each other."
+- We have not tried the new page with a screen reader or on a real phone.
+- You can go back to 0.9.0. Archived sessions are then in the list again. If you deleted sessions,
+  start 0.10 once more first. Otherwise their text can remain in the database.
+
+## 0.9.1 - unreleased
+
+Not released on its own; its repairs are included in 0.10.0 above.
+
 ## 0.9.0 - 2026-11-10
 
 - Read Codex homes and OpenCode stores that another local tool keeps for the agents it runs, beside
