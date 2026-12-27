@@ -75,6 +75,20 @@ describe('ClaudeCodeTranscriptParser', () => {
     expect(warning[0]).toMatchObject({ kind: 'ingest.warning', code: 'malformed-record' });
   });
 
+  it.each([
+    ['mode', { mode: 'default' }],
+    ['permission-mode', { permissionMode: 'default' }],
+    ['pr-link', { prNumber: 1 }],
+    ['file-history-snapshot', { messageId: 'm1', snapshot: {} }],
+    ['bridge-session', { bridgeSessionId: 'b1' }],
+    ['session-owner', { accountUuid: 'a1', organizationUuid: 'o1', via: 'login' }],
+    ['data-flow-records', { v: 1, records: [{ response_id: 'r1' }] }],
+  ])('tells nothing of the kind %s, which is for Claude Code itself', (type, more) => {
+    const told = (timestamp?: string) =>
+      parseAll([JSON.stringify({ type, sessionId: pid, timestamp, ...more })], sessionId, pid);
+    expect([told(), told('2026-08-19T00:00:00.000Z')]).toEqual([[], []]);
+  });
+
   it('maps tool shapes precisely', () => {
     const edit = events.find((e) => e.kind === 'tool.completed' && e.callId === ids.edit1);
     expect(

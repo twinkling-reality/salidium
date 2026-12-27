@@ -276,7 +276,8 @@ export class ClaudeCodeTranscriptParser implements RecordParser {
         if (wentBack && !agentId) events.push(...this.takesBack(ts, source));
         break;
       default:
-        // mode, permission-mode, pr-link, file-history-*, bridge-session, ...
+        // mode, permission-mode, pr-link, file-history-*, bridge-session, session-owner,
+        // data-flow-records, ...
         break;
     }
     const uuid = asString(record.uuid);
