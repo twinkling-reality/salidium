@@ -1142,6 +1142,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
               priorRevision: number;
               priorRecoveredFromPrevious: boolean;
               priorRetention: RetentionDays | undefined;
+              priorFileStamp: string | undefined;
               priorStorePolicy: RetentionDays;
               priorStoreStamp: string | undefined;
               priorAgreement: 'agreed' | 'changed' | 'unset';
@@ -1179,7 +1180,15 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
           }
           try {
             if (prior.priorAgreement === 'agreed') {
-              const stamp = restored ? configurationStamp(restored) : prior.priorStoreStamp;
+              const restoredRetention =
+                restored?.settings.retention?.days ?? DEFAULT_OPERATIONAL_CONFIG.retention.days;
+              const stamp =
+                restored !== undefined &&
+                restoredRetention === prior.priorStorePolicy &&
+                prior.priorStoreStamp !== undefined &&
+                prior.priorStoreStamp === prior.priorFileStamp
+                  ? configurationStamp(restored)
+                  : prior.priorStoreStamp;
               store.agreeRetentionPolicy(prior.priorStorePolicy, stamp);
             } else {
               store.setRetentionPolicy(prior.priorStorePolicy);
@@ -1191,6 +1200,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
           }
         };
         if (scope.kind === 'retention') {
+          settleRetention();
           const preview = registry.previewDeletion(scope);
           if (expectedSessions !== undefined && preview.sessions !== expectedSessions) {
             return { status: 'conflict', current: preview };
@@ -1202,6 +1212,9 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
           }
           const priorFile = configBackend.read();
           const priorRetention = priorFile.stored.settings.retention?.days;
+          const priorFileStamp = priorFile.warning
+            ? undefined
+            : configurationStamp(priorFile.stored);
           const priorStorePolicy = store.retentionPolicy();
           const priorStoreStamp = store.retentionStamp();
           const priorAgreement = store.retentionAgreement();
@@ -1214,6 +1227,7 @@ async function startOnHistory(overrides: StartDaemonOptions): Promise<DaemonHand
             priorRevision: priorFile.stored.revision,
             priorRecoveredFromPrevious: priorFile.recoveredFromPrevious,
             priorRetention,
+            priorFileStamp,
             priorStorePolicy,
             priorStoreStamp,
             priorAgreement,
