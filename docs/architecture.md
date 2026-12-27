@@ -481,7 +481,8 @@ option or a setting of any program counts whose name says it (`--db-password`). 
 shell reads it, also inside `bash -c`, `ssh` and `docker exec`, so a commit message or a search that
 names `docker login -p` loses nothing. A form that is only a guess, such as `--key X`, hides nothing
 there. The value is known in the rest of the session like any other. The original record is searched for
-the same command. `packages/core/src/redaction/givenSecrets.test.ts` holds that no command of the
+the same command, and where a script writes it in its own way and the password still stands there, the
+record is withheld. `packages/core/src/redaction/givenSecrets.test.ts` holds that no command of the
 recorded sessions and of the made-up ones loses a word, and that a command says the same about its steps
 with the mark and with a harmless word in its place.
 
