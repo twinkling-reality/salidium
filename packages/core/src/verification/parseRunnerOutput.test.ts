@@ -241,6 +241,13 @@ describe('node:test reporters', () => {
   });
 
   it('says nothing when no summary was printed', () => {
+    // A test that is only planned did not run, as Vitest and Jest count it too.
+    expect(
+      parseRunnerOutput(
+        'node-test',
+        'ℹ tests 5\nℹ pass 3\nℹ fail 0\nℹ cancelled 0\nℹ skipped 1\nℹ todo 1\n',
+      ),
+    ).toMatchObject({ outcome: 'pass', counts: { passed: 3, failed: 0, skipped: 2, total: 5 } });
     expect(parseRunnerOutput('node-test', '✔ a test ran (1ms)\n')).toBeUndefined();
   });
 });

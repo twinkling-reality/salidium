@@ -92,7 +92,15 @@ export function deriveVerifications(
         ...(inside ? { runner: inside } : {}),
         ...(summary ? { counts: summary.counts } : {}),
         ...(parsed ? { method: parsed as Verification['method'] } : {}),
-        ...(others.length > 0 ? { others: others.map(namesOf) } : {}),
+        // Whichever of them failed is the one that printed it.
+        ...(others.length > 0
+          ? {
+              others: others.map((other) => ({
+                ...namesOf(other),
+                ...(inside && !isDirect(other) ? { runner: inside } : {}),
+              })),
+            }
+          : {}),
         outcome: end,
         outcomeEpistemic:
           end !== 'unknown' && (isSeen || has('failure-printed')) ? 'observed' : 'inferred',

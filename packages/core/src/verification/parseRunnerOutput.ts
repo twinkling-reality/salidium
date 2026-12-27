@@ -397,7 +397,7 @@ const parsers: Record<string, Parser> = {
     if (!new RegExp(`^${sign} pass \\d`, 'm').test(t) && failed === 0)
       return { runner: 'node-test', outcome: 'unknown', rule: 'node-test.part' };
     let skipped = 0;
-    for (const [, n] of t.matchAll(new RegExp(`^${sign} skipped (\\d+)$`, 'gm')))
+    for (const [, n] of t.matchAll(new RegExp(`^${sign} (?:skipped|todo) (\\d+)$`, 'gm')))
       skipped += Number(n);
     const counts: VerificationCounts = {
       passed: hit.pass,

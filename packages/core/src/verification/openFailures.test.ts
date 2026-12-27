@@ -464,6 +464,16 @@ describe('the failures in the state', () => {
         'c0:answered',
       ],
       [
+        'one of two runs of a script, with the result of one of them',
+        [['npm test && npx tsc --noEmit && npm test', 1, vitest(8, 1)], GOOD],
+        'c0#2:answered',
+      ],
+      [
+        'one of two scripts, with the result of one of them',
+        [['npm test && npm run test:e2e', 1, vitest(8, 1)], GOOD],
+        'c0:open',
+      ],
+      [
         'make -k with a linter and tests',
         [
           ['make -k check', 2, `${RUFF}\n3 failed, 17 passed in 0.12s`],
