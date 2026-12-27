@@ -150,6 +150,8 @@ const GENERATED =
   /(?:^|\/)(?:node_modules|\.git|dist|build|out|target|coverage|\.next|\.nuxt|\.cache|\.turbo|__pycache__|\.pytest_cache|\.venv|venv|test-results|playwright-report)(?:\/|$)|\.pyc$|\.DS_Store$/;
 
 /** Folders for temporary files. */
+/** Stands for `$$`, the number of the shell: nobody knows it, and it is the same in all steps. */
+const OWN_NUMBER = '+its number+';
 const TEMPORARY_FOLDER = /^\/(?:tmp|var\/folders|var\/tmp)(?:\/|$)/;
 /** `a.js.bak`, `.env.off`, `a.js~`: whoever writes it keeps what stood there. */
 const A_COPY = /(?:[._-](?:bak|backup|orig|original|old|off|disabled|hidden|saved?|te?mp)\d*|~)$/i;
@@ -205,6 +207,7 @@ export class Changes {
   /** What each variable can stand for. Undefined: the command does not say it. */
   private readonly variables = new Map<string, string[] | undefined>([
     ['TMPDIR', [TEMPORARY]],
+    ['$', [OWN_NUMBER]],
     ['HOME', ['~']],
   ]);
   /**
@@ -340,10 +343,13 @@ export class Changes {
     const isExport = /^(?:export|local|declare|readonly|typeset)$/.test(words[0]?.text ?? '');
     if (!isExport && !words.every(({ text }) => ASSIGNMENT.test(text))) return;
     for (const { text } of words) {
-      const [all, name, isMore] = ASSIGNMENT.exec(text) ?? [];
-      if (all === undefined || !name) continue;
-      const value = { text: text.slice(all.length), raw: '', place: 0 };
-      this.variables.set(name, isMore ? undefined : this.valuesOf(value));
+      const [sets, name, isMore] = ASSIGNMENT.exec(text) ?? [];
+      if (sets === undefined || !name) continue;
+      const value = { text: text.slice(sets.length), raw: '', place: 0 };
+      const all = isMore ? undefined : this.valuesOf(value);
+      // Whether that step ran is asked of its text, and of this one there is none to compare.
+      const isKnown = !all?.some((one) => one.includes(OWN_NUMBER));
+      this.variables.set(name, isKnown ? all : undefined);
     }
   }
 
@@ -369,7 +375,7 @@ export class Changes {
   /** The one text that a word stands for. Undefined: there are several, or it is not known. */
   textOf(word: string): string | undefined {
     const [only, another] = this.valuesOf({ text: word, raw: '', place: 0 }) ?? [];
-    return another === undefined ? only : undefined;
+    return another === undefined && !only?.includes(OWN_NUMBER) ? only : undefined;
   }
 
   /** The files that a word names, where all of them are known. */
@@ -381,6 +387,8 @@ export class Changes {
   /** A path seen from where the step stands. Undefined for a pattern, or when that is not known. */
   private resolve(path: string): string | undefined {
     if (/[*?]/.test(path)) return undefined;
+    // A file of the project would get a name on the page that it does not have.
+    if (path.includes(OWN_NUMBER) && !TEMPORARY_FOLDER.test(path)) return undefined;
     if (this.here === undefined && !/^[/~]/.test(path)) return path.replace(/^\.\//, '');
     // Whose home it is does not matter: nothing in it is the project's.
     return resolveFolder(this.here, path) ?? (/^~\/[^$`]*$/.test(path) ? path : undefined);

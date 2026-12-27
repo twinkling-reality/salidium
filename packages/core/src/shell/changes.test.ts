@@ -102,6 +102,7 @@ describe('the files that a step names', () => {
     ['npm install left-pad', 'npm install'],
     ['npx vitest run -u', 'vitest -u'],
     ['cat > a.ts…[12 chars omitted]…b', 'a redirection'],
+    ['cp src/a.ts src/a.$$.ts', 'cp'],
   ])('says by which program it cannot tell them: %s', (command, what) => {
     expect(changesOf(command)).toEqual({ files: [], unread: [what] });
   });

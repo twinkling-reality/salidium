@@ -89,6 +89,8 @@ describe('a file that was copied away and back', () => {
     'mv src/a.js /tmp/a.js; echo "x" > src/a.js; npm test; mv -f /tmp/a.js src/a.js',
     `cp src/a.js /tmp/; ${BREAK}; npm test; cp /tmp/a.js src/`,
     `cp src/a.js /tmp/old; ${BREAK}; npm test; cp /tmp/old src/a.js`,
+    `cp src/a.js /tmp/$$.keep; ${BREAK}; npm test; cp /tmp/$$.keep src/a.js`,
+    `cp src/a.js "/tmp/a.$$"; ${BREAK}; npm test; mv "/tmp/a.$$" src/a.js`,
     `mkdir -p /tmp/old; cp src/a.js /tmp/old; ${BREAK}; npm test; cp /tmp/old/a.js src/a.js`,
     `cp -p src/a.js /private/tmp/a; ${BREAK}; npm test; cp -p /tmp/a src/a.js`,
     `cp src/a.js /tmp/a; cp /tmp/a /tmp/b; ${BREAK}; npm test; cp /tmp/b src/a.js`,
@@ -147,6 +149,15 @@ describe('a file that was copied away and back', () => {
     [
       'was written again by a program that keeps a copy itself',
       `cp src/a.js src/a.js.bak; perl -pi.bak -e s/a/b/ src/a.js; npm test; perl -pi.bak -e s/c/d/ src/a.js; mv src/a.js.bak src/a.js`,
+    ],
+    [
+      'has the number of another shell',
+      `cp src/a.js /tmp/$$; ${BREAK}; npm test; cp /tmp/$! src/a.js`,
+    ],
+    ['is another one', `cp src/a.js /tmp/$$.a; ${BREAK}; npm test; cp /tmp/$$.b src/a.js`],
+    [
+      'may have another name',
+      `F=/tmp/a; [ -n "$CI" ] && F=/tmp/$$; cp src/a.js /tmp/$$; ${BREAK}; npm test; cp $F src/a.js`,
     ],
     // A run reads that file as well, and then it saw a change that stays.
     ['is a file of the project', `cp src/a.js src/b.js; ${BREAK}; npm test; cp src/b.js src/a.js`],
