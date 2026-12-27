@@ -42,6 +42,10 @@ const NOTHING: After = { changed: [], perhaps: [], wrote: [], others: [], pauses
 export const cameLater = ({ changed, perhaps, shared = [], wrote, others }: After): boolean =>
   [changed, perhaps, shared, wrote, others].some((list) => list.length > 0);
 
+/** Whether a check perhaps never was one that ran. Then nothing stands as changed after it. */
+export const gotNoTurn = ({ why, counts }: Pick<Run, 'why' | 'counts'>): boolean =>
+  !counts && (why === 'not-reached' || why === 'port-in-use' || why === 'maybe-skipped');
+
 /** Runs that share what came after them stand together, as far as no other run stands between them. */
 function groupsOf({ runs, after }: Facts): Group[] {
   const out: Array<Group & { at: number }> = [];

@@ -241,6 +241,15 @@ describe('the commands to run checks again', () => {
     expect(press(ran([command, PASSED]))).toBeUndefined();
   });
 
+  // Nothing stands as changed after such a check, and the runs behind it are not older for that.
+  it('hold a check that perhaps never ran, where something changed after a later one', () => {
+    const three = '(cd a && npx vitest run) && npx tsc --noEmit && (cd b && npx vitest run)';
+    expect(press(ran([three, FAILED, 1], ['npx vitest run', FAILED, 1]))).toEqual({
+      label: 'Copy the 2 commands to run them again',
+      text: 'npx vitest run\n(\n(cd a && npx vitest run) && npx tsc --noEmit\n)',
+    });
+  });
+
   it('run each check, and a command that holds two of them once', () => {
     expect(press(ran(['npx tsc --noEmit'], ['npx vitest run', PASSED]))).toEqual({
       label: 'Copy the 2 commands to run them again',

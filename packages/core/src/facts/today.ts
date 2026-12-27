@@ -48,6 +48,7 @@ import { type Fates, fatesOf } from './fates.ts';
 import { PRINTED } from './outputs.ts';
 import { lostSight, type Paused } from './pauses.ts';
 import { onlyDrops, type PutBack, putBack } from './putBack.ts';
+import { gotNoTurn } from './runGroups.ts';
 import { endsOf, lessOf, most } from './size.ts';
 import type { TellsOf } from './staged.ts';
 import { theirsOf } from './theirs.ts';
@@ -1190,6 +1191,7 @@ function cameAfter(
   size: Size,
 ): After {
   const { is, why, counts } = run;
+  // Nothing changed after a run that perhaps never was one.
   if (gotNoTurn(run)) return { changed: [], perhaps: [], wrote: [], others: [], pauses: 0 };
   const { pauses = [], perhapsPaused = [] } = around;
   // Nobody knows how far a command came that was interrupted, unless this check printed its numbers.
@@ -1271,10 +1273,6 @@ function cameAfter(
     pauses: [...pauses, ...perhapsPaused].filter((one) => one.to > is.at).length,
   };
 }
-
-/** Nothing changed after a run that perhaps never was one. */
-const gotNoTurn = ({ why, counts }: Checked): boolean =>
-  !counts && (why === 'not-reached' || why === 'port-in-use' || why === 'maybe-skipped');
 
 type Named = Pick<ShortRun, 'check' | 'where'>;
 

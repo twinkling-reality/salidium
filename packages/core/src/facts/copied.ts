@@ -8,7 +8,7 @@ import type {
   SessionPage,
 } from '@salidium/protocol';
 import { inOneLine, isAbsolute, near, visible } from './answerText.ts';
-import { type RunGroup, runGroups } from './runGroups.ts';
+import { gotNoTurn, type RunGroup, runGroups } from './runGroups.ts';
 import { isOfCommand, LABELS, reportOf, type Say, type Sentence, textOf } from './words.ts';
 
 // What a press copies: quoted words, recorded facts and the sentences of words.ts, nothing else.
@@ -51,10 +51,14 @@ export function copiedCommands(
   say: Say,
   { runs, after }: Facts,
 ): { label: Sentence; text: string } | undefined {
-  const outdated = runs.filter((run) => {
+  const isLate = (run: Run) => {
     const later = after[run.after];
-    return later && isOutdated(later);
-  });
+    return later !== undefined && isOutdated(later);
+  };
+  // What changed after a run changed after the checks before it too, also after one without a turn.
+  const outdated = runs.filter(
+    (run) => isLate(run) || (gotNoTurn(run) && runs.some((one) => isLate(one) && run.at <= one.at)),
+  );
   const known = outdated.flatMap(({ rerun, command, step }) =>
     rerun ? [{ ...rerun, step, isAlone: !rerun.entire && rerun.command === command }] : [],
   );
