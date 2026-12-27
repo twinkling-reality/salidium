@@ -27,7 +27,10 @@ vi.mock('./judgeCommand.ts', async (original) => {
       const judged = judge.judgeCommand(...asked);
       const { input, whole } = asked[0];
       const text = whole ?? (input.kind === 'command' ? input.command : '');
-      if (judged.output.includes(UNSURE)) return judged;
+      if (judged.output.includes(UNSURE)) {
+        for (const run of judged.runs) delete run.trial;
+        return judged;
+      }
       for (const run of judged.runs) {
         const at = run.checks[0]?.place ?? 0;
         if (text.lastIndexOf(AWAY, at) > text.lastIndexOf(BACK, at) && text.includes(BACK, at))

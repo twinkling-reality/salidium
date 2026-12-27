@@ -2205,8 +2205,6 @@ export const UNSAID: Readonly<Record<string, string>> = {
   'copyTest: Failed: @X': 'the same',
   'tried: @X ran @T while the changes were stashed (git stash): @X.':
     'no run stands apart before T3b',
-  'tried: Temporary change @T in @X, reverted afterwards[. With “@X” instead of “@X”]: @X.':
-    'no run stands apart before T3c',
   'held: No later changes are recorded in this session.': 'nobody fills it before T4',
   'conflict: @X': 'each run here has one record',
   'notes: The records of this run contradict each other.': 'the same',

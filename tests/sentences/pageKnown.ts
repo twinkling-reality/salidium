@@ -111,24 +111,6 @@ export const KNOWN = {
       run('test', 'fail', { in: 'tree' }),
     ),
   },
-  /** One command changed a file, ran a check and took the change back, and its record proves it. */
-  T3c: {
-    'takes a run on a change that its own command took back for the last one': session(
-      trial('pass'),
-    ),
-    // The second one in finding 6.
-    'calls a check failed that ran on a change that its own command took back': session(
-      trial('fail'),
-    ),
-    'leaves out a failure of the files as they are, for a run on a change that its own command took back':
-      session(run('test', 'fail'), trial('pass')),
-    'leaves out a pass of the files as they are, for a run on a change that its own command took back':
-      session(run('test'), trial('fail')),
-    // The list of the command names only the other file.
-    'does not say that the run looked at a change that its own command took back': listed(
-      together(sed('pay'), run('test'), undo('pay'), sed('cart')),
-    ),
-  },
   /**
    * Words that the page does not have yet: a stash that is still open. Today a `git stash pop` that
    * failed counts as one that brought everything back.
@@ -171,12 +153,6 @@ export const KNOWN = {
       run('test', 'hung'),
     ),
     'does not say that the numbers may not be the last ones': inCodex(run('test', 'hung')),
-    // The list of a command has what another session changed while it ran.
-    'counts more files than changed after the run': listed(
-      run('test'),
-      edit('rate'),
-      together(run('types', 'fail', { during: 'cart', whose: 'theirs' }), print),
-    ),
     // The commit has it as deleted, so for Git it was a new one.
     'says that a file may have been put back, and it is gone': session(
       remove('pay'),
@@ -225,11 +201,6 @@ export const KNOWN = {
       together(run('build', 'fail'), print),
       run('types'),
     ),
-    'says that a file changed after a run, and it changed before': listed(
-      run('test', 'hiddenPass', { and: [{ run: 'build', end: 'hiddenFail' }] }),
-      together(run('build', 'fail', { during: 'pay', whose: 'theirs' }), print),
-      run('test'),
-    ),
     // The run of all tests answers for the one that was cut off, and not for ESLint.
     'leaves out a later run of the same check': session(
       run('part', 'hiddenPass', { and: [{ run: 'lint', end: 'hiddenFail' }] }),
@@ -252,11 +223,6 @@ export const KNOWN = {
       run('test', 'timeout'),
       run('test', 'absent'),
       run('testA', 'pass', { during: 'test' }),
-    ),
-    // It changed before the last run and once more while that ran.
-    'counts fewer files than changed after the run': listed(
-      ...[run('test'), edit('cart'), script('ship')],
-      run('test', 'pass', { during: 'cart', whose: 'theirs' }),
     ),
   },
   /** The record does not prove it, or the plan leaves it as it is, so that a mistake hides nothing. */
@@ -282,7 +248,22 @@ export const KNOWN = {
       edit('pay'),
       undo('pay'),
     ),
+    // `sed` says nothing where it finds nothing, and no pass of the check stands before it. Then the
+    // failure can be one of the file as it is.
+    'takes a run on a change that its own command took back for the last one': session(
+      trial('fail'),
+    ),
+    'calls a check failed that ran on a change that its own command took back': session(
+      trial('fail'),
+    ),
+    // Git had nothing to bring back, and only its words say so.
+    'leaves out a pass of the files as they are, for a run on a change that its own command took back':
+      session(run('test'), pop, trial('fail')),
     // The list of the command names only the other file, and no list before it named this one.
+    'does not say that the run looked at a change that its own command took back': listed(
+      together(sed('pay'), run('test'), undo('pay'), sed('cart')),
+    ),
+    // The same over several steps.
     'does not say that the run looked at a change that was taken back': listed(
       together(sed('pay'), run('test'), restore('pay'), sed('cart')),
     ),

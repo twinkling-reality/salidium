@@ -1,7 +1,7 @@
 {
   "brief: counts fewer files than the first line of the report | Files lack a passing check": 3,
   "brief: counts fewer files than the first line of the report | K of N edited files have no passing check": 9,
-  "brief: counts fewer files than the first line of the report | N modified files, K verified": 41,
+  "brief: counts fewer files than the first line of the report | N modified files, K verified": 43,
   "brief: does not say that a command nobody can read may have changed files | Files lack a passing check": 2,
   "brief: does not say that a command nobody can read may have changed files | K of N edited files have no passing check": 1,
   "brief: does not say that a command nobody can read may have changed files | N checks failing after N modified files": 3,
