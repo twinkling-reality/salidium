@@ -98,6 +98,8 @@ export interface Node {
   words: Word[];
   /** Files into which it prints. */
   outputs: Output[];
+  /** Where its words or its complaints go through: `> >(tee log)`. The programs stand in `inside` too. */
+  passes?: Array<{ script: Script; isForErrors: boolean }>;
   /** The file that it reads as its input. */
   input?: Word;
   /** What it prints goes there and not on. */
@@ -471,6 +473,13 @@ class Reader {
       return;
     }
     this.blanks(false);
+    if (sign.startsWith('>') && this.take(/>\(/y)) {
+      this.part(this.inside, ')');
+      const script = this.inside.at(-1) ?? { items: [] };
+      node.passes = [...(node.passes ?? []), { script, isForErrors: stream === '2' }];
+      goesTo(node, { text: '', raw: '', place: this.at }, stream, '>');
+      return;
+    }
     const word = this.word();
     const { text, raw, place } = word;
     if (sign === '<') node.input = word;

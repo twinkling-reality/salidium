@@ -316,6 +316,13 @@ describe('an output with an endless run of blanks', () => {
   });
 });
 
+it('counts no files as tests when Vitest shows only how many of those there were', () => {
+  const files = (words: string) => parseRunnerOutput('vitest', ` Test Files  ${words} (2)`);
+  const [runner, rule] = ['vitest', 'vitest.files'];
+  expect(files('1 failed | 1 passed')).toEqual({ runner, rule, outcome: 'fail' });
+  expect(files('2 passed')).toEqual({ runner, rule, outcome: 'pass' });
+});
+
 describe('the closing lines of node:test', () => {
   it('count a test that was cancelled as failed, because node ends with an error for it', () => {
     const cancelled = 'ℹ tests 3\nℹ pass 2\nℹ fail 0\nℹ cancelled 1\nℹ skipped 0\n';
@@ -325,10 +332,10 @@ describe('the closing lines of node:test', () => {
     });
   });
 
-  it('give no number when the one of the tests that passed was cut away', () => {
+  it('tell no pass when the number of the tests that passed was cut away: it may be none', () => {
     expect(parseRunnerOutput('node-test', 'ℹ fail 0\nℹ cancelled 0\n')).toEqual({
       runner: 'node-test',
-      outcome: 'pass',
+      outcome: 'unknown',
       rule: 'node-test.part',
     });
   });

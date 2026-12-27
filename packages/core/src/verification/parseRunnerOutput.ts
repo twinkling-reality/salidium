@@ -99,8 +99,10 @@ const nothing = (runner: string, isError = false): RunnerSummary => ({
   ...(isError ? { stopped: 'no-tests-ran' as const } : {}),
 });
 /** Whether a result says that nothing was checked, and not only that its end is not known. */
-export const ranNothing = ({ outcome, counts }: RunnerSummary): boolean =>
-  outcome === 'unknown' && !counts?.passed;
+export const ranNothing = (one: RunnerSummary): boolean =>
+  one.outcome === 'unknown' && !one.counts?.passed && !isRestOfList(one);
+/** The last lines of the list of node alone. They say that nothing failed, and no more. */
+export const isRestOfList = ({ rule }: RunnerSummary): boolean => rule === 'node-test.part';
 
 /** `ok | 12 passed (3 steps) | 0 failed | 2 ignored (31ms)` */
 const DENO_END =
@@ -135,13 +137,17 @@ const parsers: Record<string, Parser> = {
   vitest: (t) => {
     const tests = lastMatch(/^\s*Tests\s+(.+?)\s*\((\d+)\)\s*$/m, t);
     const files = lastMatch(/^\s*Test Files\s+(.+?)\s*\((\d+)\)\s*$/m, t);
-    const src = tests ?? files;
-    if (!src) {
+    if (!tests && !files) {
       const [none] = /No test files found.*/i.exec(t) ?? [];
       return none === undefined ? undefined : nothing('vitest', EXITS.test(none));
     }
-    const counts = tokenCounts(src[1] ?? '');
-    counts.total = num(src[2]);
+    if (!tests) {
+      // How many tests there were was cut away, and the number of the files is another one.
+      const outcome = outcomeFromCounts(tokenCounts(files?.[1] ?? ''));
+      return { runner: 'vitest', outcome, rule: 'vitest.files' };
+    }
+    const counts = tokenCounts(tests[1] ?? '');
+    counts.total = num(tests[2]);
     // A file that did not load has no test to be counted as.
     const outcome = /\d+ failed/.test(files?.[1] ?? '') ? 'fail' : outcomeFromCounts(counts);
     return { runner: 'vitest', outcome, counts, rule: 'vitest.summary' };
@@ -387,9 +393,9 @@ const parsers: Record<string, Parser> = {
     for (const [, n] of t.matchAll(spec ? /^ℹ cancelled (\d+)$/gm : /^# cancelled (\d+)$/gm))
       failed += Number(n);
     const sign = spec ? 'ℹ' : '#';
-    // The end of the list alone: nothing failed, and how many passed was cut away.
+    // The end of the list alone: nothing failed, and whether there was a test at all was cut away.
     if (!new RegExp(`^${sign} pass \\d`, 'm').test(t) && failed === 0)
-      return { runner: 'node-test', outcome: 'pass', rule: 'node-test.part' };
+      return { runner: 'node-test', outcome: 'unknown', rule: 'node-test.part' };
     let skipped = 0;
     for (const [, n] of t.matchAll(new RegExp(`^${sign} skipped (\\d+)$`, 'gm')))
       skipped += Number(n);

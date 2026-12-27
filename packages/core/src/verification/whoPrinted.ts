@@ -55,6 +55,9 @@ const SILENT = new Set(
   ls wc date basename dirname realpath readlink stat file du df ps lsof uname whoami id seq cmp
   uptime shasum sha1sum sha256sum md5 md5sum cksum xxd od hexdump`.split(/\s+/),
 );
+/** Tools whose words are never those of a runner or of a compiler. */
+const HAS_OWN_WORDS =
+  /^(?:prettier|prisma|stylelint|markdownlint(?:-cli2)?|cspell|knip|depcheck|rimraf|esbuild|tailwindcss|graphql-codegen|openapi-typescript|drizzle-kit|patch-package)$/;
 const ONLY_ABOUT_ITSELF = /^(?:-v|-V|--version|version|--help|help)$/;
 /** What stands for a step that was taken out. It named a file of secrets, and checks stay. */
 const TAKEN_OUT = SUPPRESSED.split(' ')[0];
@@ -118,7 +121,7 @@ export function mayTell(
     .slice(program.lastIndexOf('/') + 1)
     .replace(/^(?:g(?=(?:sed|awk)$)|[efz](?=grep$))/, '');
   const words = args.map(({ text }) => plain(text));
-  if (SILENT.has(name) || name === TAKEN_OUT) return undefined;
+  if (SILENT.has(name) || HAS_OWN_WORDS.test(name) || name === TAKEN_OUT) return undefined;
   if (words.length === 1 && has(words, ONLY_ABOUT_ITSELF)) return undefined;
   if (SHOWS_TEXT.test(name)) return 'record';
   if (Object.hasOwn(SHOWS_FILES, name)) return showsFiles(name, args, given, reports);
@@ -165,6 +168,17 @@ export function mayTell(
   // `heroku logs` and the like.
   return has(words.slice(0, 2), /^logs?$/) ? 'record' : 'program';
 }
+
+/** `npm ci`: it prints a result only when a script of the project hangs on it. */
+export const installs = ({ program, args }: Started): boolean =>
+  /^(?:npm|pnpm|yarn|bun)$/.test(program) &&
+  /^(?:ci|i|install)$/.test(
+    args.map(({ text }) => plain(text)).find((word) => !/^-/.test(word)) ?? '',
+  );
+/** The words by which a manager, or its error, names such a script. */
+const HANGS_ON_IT = /\b(?:(?:pre|post)install|prepare)\b|^\$ /;
+export const ranItsScripts = (lines: readonly string[]): boolean =>
+  lines.some((line) => HANGS_ON_IT.test(line));
 
 /** Whether a program prints the lines of the files that it is given. */
 export const showsLines = (program: string): boolean =>
@@ -669,6 +683,8 @@ const CLOSES: readonly RegExp[] = [
   /^\s*[✔✓√○↓] /,
   /^\s*npm (?:notice|warn|WARN)\b|^\s*WARN\b|^\s*\(node:\d+\)|^\(Use `node --trace/,
   /^> /,
+  // What `time` says of each program, in zsh and in bash.
+  /\s\d+% cpu [\d:.]+ total$|^(?:real|user|sys)\s+(?:\d+m)?[\d.]+s?$/,
   // The table of a coverage.
   /\|.*\|.*\||^\s*(?:% Coverage|=+ Coverage|Statements|Branches|Functions|Lines)\b/,
   /^\s*(?:Checked \d+ files? in|All (?:files|matched files) (?:pass|use)|No (?:fixes applied|issues found|errors?)|Success: no issues|All checks passed|Found 0 errors|\d+ files? (?:already formatted|left unchanged))/i,

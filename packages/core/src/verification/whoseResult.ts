@@ -7,6 +7,7 @@ import {
   hasFailureBeside,
   isClosing,
   isOfOneRun,
+  isRestOfList,
   RUNNER_METHOD,
   type RunnerSummary,
   ranNothing,
@@ -40,6 +41,7 @@ import {
   hidesResult,
   holdsItsEnd,
   mayComeThrough,
+  ranItsScripts,
   SAYS_ONCE,
   saysItBroke,
   showsEnd,
@@ -150,7 +152,7 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
     whole: new Set(),
     said: new Map(),
   };
-  const beside = besideOf(plan, conclusion);
+  const beside = besideOf(plan, conclusion, ending);
   const orderOf = (index: number) => beside.order.get(index) ?? 0;
   const ran = checks
     .flatMap(({ shown, elsewhere }, index) => {
@@ -301,7 +303,7 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
   sayByManager(out, plan, can, ran, lines);
   sayByMake(out, plan, can, ran, ending);
   for (const { alike, ...compiler } of compilers)
-    sayByCompiler(out, plan, conclusion, alike, compiler, ending);
+    sayByCompiler(out, plan, conclusion, alike, compiler, ending, beside);
   const open = ran.filter((index) => can[index]?.pass && can[index]?.fail);
   if (out.results.size + out.perhaps.size + out.shared.length === 0 && !hasText)
     for (const [method, alike] of Map.groupBy(open, (index) => checks[index]?.method ?? 'other'))
@@ -403,7 +405,12 @@ export const mayPrint = (check: PlannedCheck | undefined, { runner }: RunnerSumm
   check !== undefined &&
   (hasOwnForm(check) ? check.runner === runner : check.method === RUNNER_METHOD[runner]);
 
-function besideOf({ body, checks }: CommandPlan, { tellers: places }: Conclusion): Beside {
+function besideOf(
+  { body, checks }: CommandPlan,
+  { tellers: places }: Conclusion,
+  { lines, complete }: Ending,
+): Beside {
+  const isInstallSilent = complete && !ranItsScripts(lines);
   const order = new Map<number, number>();
   const tellers: Teller[] = [];
   /** Checks and programs that may print words of their own, in the order in which they stand. */
@@ -417,7 +424,7 @@ function besideOf({ body, checks }: CommandPlan, { tellers: places }: Conclusion
     if (step.check !== undefined) {
       order.set(step.check, place);
       prints[place] = checks[step.check]?.check ?? '';
-    } else if (at) {
+    } else if (at && !(step.installs && isInstallSilent)) {
       tellers.push({ place, at, tells: step.tells });
       prints[place] = `${step.by} `;
     }
@@ -493,15 +500,16 @@ const OF_A_TEST = /^error: could not compile .*\((?:.* )?test\b.*\)/;
 /** Its errors are those of the first check that did not get past it. */
 function sayByCompiler(
   out: Printed,
-  { body, checks }: CommandPlan,
+  { checks }: CommandPlan,
   { checks: can, own, trust }: Conclusion,
   alike: readonly number[],
   { rules, error, done }: Compiler,
   { lines, complete }: Ending,
+  { tellers }: Beside,
 ): void {
   const at = lines.findIndex((line) => error.test(line));
   if (at < 0) return;
-  const hasProgram = [...stepsIn(body)].some(({ tells }) => tells === 'program');
+  const hasProgram = tellers.some(({ tells }) => tells === 'program');
   const isTold =
     done !== undefined &&
     complete &&
@@ -1283,7 +1291,8 @@ function restEndsWell(text: string, others: boolean): boolean {
   for (let round = 0; round < 5; round += 1) {
     const [one, ...more] = summariesOf('npm-script', rest, 'test');
     if (!one) return endsWell(rest, others);
-    if ([one, ...more].some(({ outcome }) => outcome !== 'pass') || hasFailures(rest)) return false;
+    const isGood = (found: RunnerSummary) => found.outcome === 'pass' || isRestOfList(found);
+    if (![one, ...more].every(isGood) || hasFailures(rest)) return false;
     const { runner } = one;
     rest = behindLast(rest, (part) => summariesOf(runner, part, 'test').length > 0);
   }

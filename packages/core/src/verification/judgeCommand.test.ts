@@ -3770,9 +3770,9 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
         ],
       ],
     ),
-    // The table of the coverage may have pushed its numbers out, and then these are of the install.
+    // The table of the coverage may have pushed its numbers out, and then these are of the step before.
     [
-      'npm install && npx vitest run --coverage 2>&1 | tail -5',
+      './gen && npx vitest run --coverage 2>&1 | tail -5',
       0,
       { output: lines('added 214 packages in 3s', vitest(31).trimEnd()) },
       'vitest run --coverage: unknown (result-shared) 31/0',
@@ -4034,6 +4034,85 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       { output: lines(RUFF, 'All checks passed!') },
       'ruff check .: fail 0/1',
       'make check: unknown (exit-hidden)',
+    ],
+  ],
+  [
+    'the errors of a compiler are of the check when no step beside it can have printed them',
+    ...['npm ci', 'npx prettier --check .', 'npx prisma generate'].map(
+      (before): Row => [
+        `${before} && npx tsc --noEmit`,
+        2,
+        { output: lines('added 214 packages in 3s', TSC) },
+        'tsc --noEmit: fail 0/1',
+      ],
+    ),
+    [
+      'npx eslint . && npx prettier --check . && npx tsc --noEmit',
+      2,
+      { output: TSC },
+      'eslint .: pass',
+      'tsc --noEmit: fail 0/1',
+    ],
+    ...(
+      [
+        // A script of the project that hangs on the install.
+        ['npm ci', lines('> shop@1.0.0 prepare', '> tsc -p lib', TSC, 'npm error code 2')],
+        ['./build.sh', TSC],
+        ['npx nest build', TSC],
+      ] as const
+    ).map(
+      ([before, output]): Row => [
+        `${before} && npx tsc --noEmit`,
+        2,
+        { output },
+        'tsc --noEmit: unknown (failure-not-attributed) or a step',
+      ],
+    ),
+  ],
+  [
+    'what time says of each program is no word of the check',
+    ...[
+      lines(
+        'npm test 2>&1  0.02s user 0.02s system 80% cpu 0.038 total',
+        'tail -6  0.00s user 0.00s system 5% cpu 0.037 total',
+      ),
+      lines('', 'real\t0m1.512s', 'user\t0m2.101s', 'sys\t0m0.312s'),
+    ].map(
+      (time): Row => [
+        'time npm test 2>&1 | tail -6',
+        0,
+        { output: lines(vitest(24), time) },
+        'npm test: pass (exit-hidden) 24/0',
+      ],
+    ),
+  ],
+  [
+    'the last lines of node --test do not say that there was a test',
+    [
+      'node --test 2>&1 | tail -5',
+      0,
+      { output: lines('ℹ fail 0', 'ℹ cancelled 0', 'ℹ skipped 0', 'ℹ todo 0', 'ℹ duration_ms 41') },
+      'node --test: unknown (exit-hidden)',
+    ],
+  ],
+  [
+    'what goes through the programs of >( ) is shown',
+    ...(['pass 24/0', 'fail 24/3'] as const).map(
+      (says, i): Row => [
+        'npm test > >(tee /tmp/o) 2>&1',
+        i,
+        { output: vitest(24, i * 3) },
+        `npm test: ${says}`,
+      ],
+    ),
+    [
+      'cargo test > >(tail -5) 2>&1',
+      0,
+      {
+        output:
+          'test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s',
+      },
+      'cargo test: unknown (no-tests-ran) 0/0',
     ],
   ],
 ];

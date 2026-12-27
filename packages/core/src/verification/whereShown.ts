@@ -88,10 +88,32 @@ export class WhereShown {
     if (node.beside) words = around.errors;
     const beside = node.outputs.filter(({ isForErrors }) => isForErrors);
     const outputs = node.outputs.filter((output) => !beside.includes(output));
-    if (node.noWords) words = this.intoFiles(node, outputs, words);
+    const [pass, passBeside] = [false, true].map((isForErrors) =>
+      node.passes?.findLast((one) => one.isForErrors === isForErrors),
+    );
+    if (node.noWords)
+      words = pass
+        ? this.throughScript(node, pass.script, words)
+        : this.intoFiles(node, outputs, words);
     // `> out.log 2>&1` names one file for both.
-    if (node.noErrors) errors = this.intoFiles(node, beside.length > 0 ? beside : outputs, errors);
+    if (node.noErrors)
+      errors = passBeside
+        ? this.throughScript(node, passBeside.script, words)
+        : pass && beside.length === 0
+          ? words
+          : this.intoFiles(node, beside.length > 0 ? beside : outputs, errors);
     return { words, errors };
+  }
+
+  /** `> >(tee log)`: what a step prints goes through the programs in there, as through a pipe. */
+  private throughScript(node: Node, { items }: Script, end: Stream): Stream {
+    const [only, another] = items.map((item) => item.node);
+    const parts = only?.kind === 'pipe' ? only.parts.flatMap((part) => part.items) : items;
+    const nodes = parts.map((item) => item.node);
+    // What it writes into a file of its own is not looked for.
+    const isPlain = !another && !nodes.some(({ noWords }) => noWords);
+    const [first = end] = this.ofPipe([node, ...(isPlain ? nodes : [])], end);
+    return isPlain ? first : { ...first, shown: 'none' };
   }
 
   private intoFiles(node: Node, outputs: readonly Output[], { shown }: Stream): Stream {
