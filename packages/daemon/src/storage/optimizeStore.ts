@@ -432,7 +432,7 @@ export function removeStaleStoreCopies(path: string): number {
     return match && !otherProcessRuns(Number(match[1])) ? [join(dirname(path), file)] : [];
   });
   if (copies.length === 0) return 0;
-  if (inspectStoreLayout(path).schemaVersion === undefined) return 0;
+  if (inspectStoreLayout(path).schemaVersion == null) return 0;
   for (const copy of copies) unlinkIfPresent(copy);
   return copies.length;
 }
@@ -460,6 +460,7 @@ function prepareSource(path: string): void {
   try {
     db.exec('PRAGMA busy_timeout = 1000; PRAGMA journal_mode = WAL');
     db.exec(PAGE_TABLES_DDL);
+    db.exec('DROP TABLE IF EXISTS wipe_free_pages');
   } finally {
     db.close();
   }

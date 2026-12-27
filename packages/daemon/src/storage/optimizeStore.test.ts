@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   inspectStoreLayout,
   optimizeStoreLayout,
+  removeStaleStoreCopies,
   storeOptimizationRequiredFreeBytes,
 } from './optimizeStore.ts';
 import { MAX_RAW_FINGERPRINT_CONFLICTS, SqliteStore } from './sqliteStore.ts';
@@ -255,6 +256,38 @@ describe('offline storage layout optimization', () => {
     expect(createHash('sha256').update(readFileSync(path)).digest('hex')).toBe(before);
     expect(inspectStoreLayout(path).optimized).toBe(false);
     expect(readdirSync(directory)).toEqual(['salidium.db']);
+  });
+
+  it('keeps rollback copies when the store is empty or lacks meta', () => {
+    const rollback = `${path}.pre-optimize-999999-1`;
+    writeFileSync(path, '');
+    writeFileSync(rollback, 'rollback');
+    expect(removeStaleStoreCopies(path)).toBe(0);
+    expect(existsSync(rollback)).toBe(true);
+
+    const db = new DatabaseSync(path);
+    db.exec('CREATE TABLE notes (id INTEGER PRIMARY KEY)');
+    db.close();
+    expect(removeStaleStoreCopies(path)).toBe(0);
+    expect(existsSync(rollback)).toBe(true);
+  });
+
+  it('drops a leftover wipe_free_pages table before verifying optimization tables', () => {
+    const expected = seedLegacyStore();
+    const db = new DatabaseSync(path);
+    db.exec('CREATE TABLE wipe_free_pages (id INTEGER PRIMARY KEY, b BLOB)');
+    db.prepare('INSERT INTO wipe_free_pages (b) VALUES (zeroblob(4096))').run();
+    db.close();
+
+    const result = optimizeStoreLayout(path, { availableBytes: Number.MAX_SAFE_INTEGER });
+    expect(result.eventRows).toBe(expected.length);
+    expect(result.layout.optimized).toBe(true);
+    const check = new DatabaseSync(path, { readOnly: true });
+    const leftover = check
+      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'wipe_free_pages'")
+      .get();
+    check.close();
+    expect(leftover).toBeUndefined();
   });
 });
 
