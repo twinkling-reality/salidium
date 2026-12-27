@@ -1,4 +1,4 @@
-import { lstatSync, readdirSync } from 'node:fs';
+import { lstatSync, readdirSync, statSync } from 'node:fs';
 import { isAbsolute, join, sep } from 'node:path';
 
 /*
@@ -83,6 +83,14 @@ export function parseSourceList(raw: string | undefined): ParsedSourceList {
   return { entries, refused };
 }
 
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 function lstatOf(
   path: string,
 ): { kind: 'directory' | 'file' | 'other'; mtimeMs: number } | undefined {
@@ -132,7 +140,7 @@ export function removedFromPattern(raw: string | undefined, path: string): boole
     if ((components.slice(0, patternAt).join(sep) || sep) !== parent || !matches(name))
       return false;
     if (/^\/(?:Volumes|mnt|(?:run\/)?media(?:\/[^/]+)?)$/.test(parent)) return false;
-    return lstatOf(parent)?.kind === 'directory' && !lstatOf(join(parent, name));
+    return isDirectory(parent) && !lstatOf(join(parent, name));
   });
 }
 

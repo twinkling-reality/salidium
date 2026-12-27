@@ -66,6 +66,20 @@ function tailBegin(text: string, kept: number): number {
   return kept <= LONGEST_TOKEN ? text.length : at;
 }
 
+function beforeSurrogatePair(text: string, index: number): number {
+  if (index <= 0 || index >= text.length) return index;
+  const prev = text.charCodeAt(index - 1);
+  const next = text.charCodeAt(index);
+  return prev >= 0xd800 && prev <= 0xdbff && next >= 0xdc00 && next <= 0xdfff ? index - 1 : index;
+}
+
+function afterSurrogatePair(text: string, index: number): number {
+  if (index <= 0 || index >= text.length) return index;
+  const prev = text.charCodeAt(index - 1);
+  const next = text.charCodeAt(index);
+  return prev >= 0xd800 && prev <= 0xdbff && next >= 0xdc00 && next <= 0xdfff ? index + 1 : index;
+}
+
 /**
  * Head + tail excerpt that always preserves the tail (test summaries live there). What is cut here is
  * searched for secrets only afterwards, and half a secret is not known as one. So no word is cut in
@@ -78,8 +92,8 @@ export function excerpt(
   tailChars = 6000,
 ): { text: string; truncated: boolean } {
   if (text.length <= headChars + tailChars) return { text, truncated: false };
-  const head = text.slice(0, headEnd(text, headChars));
-  const tail = text.slice(tailBegin(text, tailChars));
+  const head = text.slice(0, beforeSurrogatePair(text, headEnd(text, headChars)));
+  const tail = text.slice(afterSurrogatePair(text, tailBegin(text, tailChars)));
   const omitted = text.length - head.length - tail.length;
   return { text: `${head}\n… [${omitted} chars omitted by Salidium] …\n${tail}`, truncated: true };
 }

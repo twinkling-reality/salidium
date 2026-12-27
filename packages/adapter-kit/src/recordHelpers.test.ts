@@ -126,6 +126,17 @@ describe('excerpt', () => {
       `${'x'.repeat(6000)}\n… [8000 chars omitted by Salidium] …\n${'x'.repeat(6000)}`,
     );
   });
+
+  it('does not split UTF-16 surrogate pairs on head or tail cuts', () => {
+    const text = `a${'😀'.repeat(10_000)}`;
+    const { text: kept } = excerpt(text, 6000, 6000);
+    const [head = '', omitted, tail = ''] = kept.split(
+      /\n… \[(\d+) chars omitted by Salidium\] …\n/,
+    );
+    expect(/[\uD800-\uDBFF]$/.test(head)).toBe(false);
+    expect(/^[\uDC00-\uDFFF]/.test(tail)).toBe(false);
+    expect(head.length + Number(omitted) + tail.length).toBe(text.length);
+  });
 });
 
 describe('inputMark', () => {

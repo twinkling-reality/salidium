@@ -109,6 +109,18 @@ describe.skipIf(process.platform === 'win32')('extra source settings', () => {
     expect(removedFromPattern(away, join(root, 'away', 'task-2', 'sessions'))).toBe(false);
   });
 
+  it('follows symlinks on the parent directory in removedFromPattern', () => {
+    const homes = join(root, 'real-parent');
+    const linkParent = join(root, 'link-parent');
+    mkdirSync(join(homes, 'task-1'), { recursive: true });
+    symlinkSync(homes, linkParent);
+    const setting = join(linkParent, 'task-*', 'codex');
+    expect(removedFromPattern(setting, join(linkParent, 'task-2', 'codex', 'sessions'))).toBe(true);
+    expect(removedFromPattern(setting, join(linkParent, 'task-1', 'codex', 'sessions'))).toBe(
+      false,
+    );
+  });
+
   it.runIf(process.platform === 'darwin')('takes a missing disk for one that comes back', () => {
     const disk = '/Volumes/salidium-test-no-such-disk';
     expect(removedFromPattern('/Volumes/*/codex', `${disk}/codex/sessions`)).toBe(false);
