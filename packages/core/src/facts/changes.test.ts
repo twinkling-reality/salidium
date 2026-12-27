@@ -80,14 +80,14 @@ describe('an edit while a command runs, of which that command has a list', () =>
       ...b.edit('e1', PAY, 3, 1),
       ended(b, 'c1', lines(5, 4)),
     ]);
-    expect(beyond.list).toEqual([['2 changes', 'at least +5 −4', 'c1']]);
+    expect(beyond.list).toEqual([['2 recorded changes', 'at least +5 −4', 'c1']]);
     // Its words name the file, so it changed it too, though nobody can tell the lines apart.
     const named = told((b) => [
       began(b, 'c1', "sed -i '' 's/a/b/' src/pay.ts && npx vitest run"),
       ...b.edit('e1', PAY, 1, 1),
       ended(b, 'c1', lines(1, 1)),
     ]);
-    expect(named.list).toEqual([['2 changes', 'at least +1 −1', 'c1']]);
+    expect(named.list).toEqual([['2 recorded changes', 'at least +1 −1', 'c1']]);
   });
 
   it('is another one than an edit before the command or after it', () => {
@@ -111,7 +111,7 @@ describe('what only the words of a command say', () => {
     const sed = (b: EventBuilder) =>
       b.command('c1', "sed -i '' 's/a/b/' src/pay.ts", '', { exitCode: 0 });
     expect(told((b) => [...sed(b), ...b.edit('e1', PAY, 1, 1)]).list).toEqual([
-      ['1 change', 'at least +1 −1', 'e1'],
+      ['1 recorded change', 'at least +1 −1', 'e1'],
     ]);
   });
 
@@ -125,10 +125,10 @@ describe('what only the words of a command say', () => {
       }),
     ];
     expect(told((b) => [...b.edit('e1', PAY, 1, 1), ...remove(b)]).list).toEqual([
-      ['deleted, 2 changes', 'at least +1 −1', 'c1'],
+      ['deleted, 2 recorded changes', 'at least +1 −1', 'c1'],
     ]);
     expect(told((b) => [...remove(b), ...write(b, 'e1')]).list).toEqual([
-      ['2 changes', 'at least +4', 'e1'],
+      ['2 recorded changes', 'at least +4', 'e1'],
     ]);
     // Of a file that is new here only what it holds counts, however often it was made.
     expect(told((b) => [...write(b, 'e1'), ...remove(b), ...write(b, 'e2')]).list).toEqual([

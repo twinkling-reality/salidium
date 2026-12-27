@@ -780,7 +780,8 @@ interface Counted {
 }
 /** Something beside the number of all files says that there may be more. */
 const mayBeMore = ({ page: { files }, say }: Pick<Seen, 'page' | 'say'>) =>
-  !!say.maybe(files) || /possibly \S+ (?:more|files?)$/.test(say.files(files.sum) ?? '');
+  !!say.maybe(files) ||
+  /possibly \S+ (?:(?:or )?more(?: others)?|files?)(?: or more)?$/.test(say.files(files.sum) ?? '');
 /** How many files changed. */
 export function countOf(seen: Seen, counted: Counted, sum: FileSum): Verdict[] {
   const { n, made, gone, back: putBack, lost, mayGo, more, isMore } = counted;
@@ -903,7 +904,9 @@ export function linesOf(
   const listed = page.files.list.map(({ path }) => wholePath(path));
   const paths = isFile ? [wholePath(of.path)] : isAll ? listed : known;
   // Beside the name of a file, or behind a sum, stands over how many changes the lines are added up.
-  const beside = isFile ? /(\S+) changes?$/.exec(say.newOrGone(of) ?? '')?.[1] : undefined;
+  const beside = isFile
+    ? /(\S+) (?:recorded )?changes?$/.exec(say.newOrGone(of) ?? '')?.[1]
+    : undefined;
   const n = over || number(beside);
   const isAdded = n > 0;
   const addedUp = (path: string) =>

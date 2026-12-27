@@ -96,6 +96,8 @@ const undone = (lost?: 'all' | 'some') =>
   lost === 'all' ? 'removed' : lost ? 'put back or removed' : 'put back';
 const both = (list: readonly string[]) =>
   list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list.join('');
+/** Where a command may have changed more, only what is recorded is counted. */
+const changesOf = (n: number, isLeast = false) => many(n, isLeast ? 'recorded change' : 'change');
 /** The numbers of a run, without a part that is zero. The space in them never breaks. */
 const numbers = ({ counts }: ShortRun): Mark[] =>
   (['passed', 'failed', 'skipped'] as const).flatMap((kind) =>
@@ -1050,7 +1052,8 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     /** Over quoted lines: where the first of them stands in the file. */
     atLine: ({ newStart }: Hunk) => s(`line ${newStart}`),
     files({ files, made, gone, back = 0, lost = 0, mayGo = 0, perhaps, more }: FileSum) {
-      if (!files) return perhaps ? s(`possibly ${many(perhaps, 'file')}`) : undefined;
+      const possible = many(perhaps, 'file');
+      if (!files) return perhaps ? s(`possibly ${possible}${more ? ' or more' : ''}`) : undefined;
       const of = (n: number, word: string) => n && (files === 1 ? word : `${num(n)} ${word}`);
       return s(
         [
@@ -1060,7 +1063,9 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
           of(back - lost, 'possibly put back'),
           of(lost, 'possibly removed'),
           of(mayGo, 'possibly deleted'),
-          more ? 'possibly more' : perhaps && `possibly ${num(perhaps)} more`,
+          more
+            ? `possibly ${perhaps ? `${num(perhaps)} or more others` : 'more'}`
+            : perhaps && `possibly ${num(perhaps)} more`,
         ]
           .filter(Boolean)
           .join(', '),
@@ -1072,7 +1077,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       const is = [
         gone ? 'deleted' : made && 'new',
         back && `possibly ${mayGo ? 'deleted' : undone(lost && 'all')}`,
-        isAddedUp(file) && many(file.changes, 'change'),
+        isAddedUp(file) && changesOf(file.changes, file.least),
       ];
       return is.some(Boolean) ? s(is.filter(Boolean).join(', ')) : undefined;
     },
@@ -1102,7 +1107,7 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       const signs = [added && `+${num(added)}`, removed && `−${num(removed)}`];
       const lines = `${least ? 'at least ' : ''}${signs.filter(Boolean).join(' ')}`;
       if (!word) return s(lines);
-      const over = changes ? ` in ${many(changes, 'change')}` : '';
+      const over = changes ? ` in ${changesOf(changes, least)}` : '';
       return s(`${lines} ${added + removed === 1 ? 'line' : 'lines'}${over}`);
     },
     maybe({ wrote, wroteMore: more }: Files) {
@@ -1322,8 +1327,10 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
       if (!made) return s(`${isLast ? 'lines of the last change' : 'changed lines'} not recorded`);
       return s(inRecord ? 'New file. Its lines are in the original record.' : 'New file');
     },
-    lastOf: ({ changes, hunks }: ChangedFile) =>
-      hunks?.length && changes > 1 ? s(`Lines of the last of ${num(changes)} changes`) : undefined,
+    lastOf: ({ changes, least, hunks }: ChangedFile) =>
+      hunks?.length && changes > 1
+        ? s(`Lines of the last of ${changesOf(changes, least)}`)
+        : undefined,
     /** In a step that changed a file which a later one changed again. `hunks`: those of the list. */
     earlierLines: ({ hunks, left }: ChangedFile) =>
       s(

@@ -1252,22 +1252,23 @@ export const ROWS: Rows = {
   atLine: 'gives the place of quoted lines out of the record',
   files: [
     [
-      '{@N file[s][, <[@N ]new>][, <[@N ]deleted>][, <[@N ]possibly put back>][, <[@N ]possibly removed>][, <[@N ]possibly deleted>][, possibly <more|@N more>]|possibly @N file[s]}',
+      '{@N file[s][, <[@N ]new>][, <[@N ]deleted>][, <[@N ]possibly put back>][, <[@N ]possibly removed>][, <[@N ]possibly deleted>][, possibly <more|@N more|@N or more others>]|possibly @N file[s][< or more>]}',
       (seen, [n, ...said], sum) => {
         // Of a single file it says only the word.
         const [made, gone, back, lost, mayGo] = [0, 2, 4, 6, 8].map((i) =>
           said[i] ? number(said[i + 1] ?? '1') : 0,
         ) as [number, number, number, number, number];
-        // Without a number of a command that names no file.
-        const isMore = said[10] === 'more';
-        const more = number(said[11] ?? said[12]);
+        // Of a command that names no file nobody knows how many.
+        const [which, only, others, all, orMore] = said.slice(10);
+        const isMore = which === 'more' || others !== undefined || orMore !== undefined;
+        const more = number(only ?? others ?? all);
         return countOf(seen, { n: number(n), made, gone, back, lost, mayGo, more, isMore }, sum);
       },
     ],
   ],
   newOrGone: [
     [
-      'new[, possibly <put back|removed>][, @N change[s]]',
+      'new[, possibly <put back|removed>][, @N [recorded ]change[s]]',
       (seen, [how, n], file) => [
         isNew(seen, file.path),
         ...(how ? mayBeBack(seen, file, how) : []),
@@ -1275,7 +1276,7 @@ export const ROWS: Rows = {
       ],
     ],
     [
-      'deleted[, possibly <put back|removed>][, @N change[s]]',
+      'deleted[, possibly <put back|removed>][, @N [recorded ]change[s]]',
       (seen, [how, n], file) => [
         ...(how
           ? mayBeBack(seen, file, how)
@@ -1289,21 +1290,21 @@ export const ROWS: Rows = {
       ],
     ],
     [
-      'possibly <put back|removed>[, @N change[s]]',
+      'possibly <put back|removed>[, @N [recorded ]change[s]]',
       (seen, [how = '', n], file) => [
         ...mayBeBack(seen, file, how),
         ...(n ? changesOf(seen, number(n), [file.path]) : []),
       ],
     ],
     [
-      'possibly deleted[, @N change[s]]',
+      'possibly deleted[, @N [recorded ]change[s]]',
       (seen, [n], file) => [
         mayBeGone(seen, file.path),
         wrongUnless(!!seen.say.putBack(file), 'does not name the command that may have deleted it'),
         ...(n ? changesOf(seen, number(n), [file.path]) : []),
       ],
     ],
-    ['@N change[s]', (seen, [n], { path }) => changesOf(seen, number(n), [path])],
+    ['@N [recorded ]change[s]', (seen, [n], { path }) => changesOf(seen, number(n), [path])],
   ],
   putBack: [
     [
@@ -1363,7 +1364,7 @@ export const ROWS: Rows = {
   ],
   lines: [
     [
-      '[<at least >][+@N][ ][−@N][ line[s]][ in @N change[s]]',
+      '[<at least >][+@N][ ][−@N][ line[s]][ in @N [recorded ]change[s]]',
       (seen, [least, ...said], of) => linesOf(seen, said.map(number), of, !!least),
     ],
   ],
@@ -1672,7 +1673,7 @@ export const ROWS: Rows = {
   ],
   lastOf: [
     [
-      'Lines of the last of @N changes',
+      'Lines of the last of @N [recorded ]changes',
       (seen, [n], { path }) => changesOf(seen, number(n), [path]),
     ],
   ],

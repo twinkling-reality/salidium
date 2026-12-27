@@ -576,7 +576,10 @@ describe('a file that a command removed or moved', () => {
     const { list, sum } = after(...told);
     const words = list.flatMap((file) => [say.newOrGone(file), say.putBack(file)]);
     // That it was changed and then removed makes two changes.
-    return [sum, ...words.map((one) => one?.replace(/(?:, )?2 changes$/, '') || undefined)];
+    return [
+      sum,
+      ...words.map((one) => one?.replace(/(?:, )?2 recorded changes$/, '') || undefined),
+    ];
   };
   const LATER = 'Possibly put back by a later command.';
   const MAY_GO = 'Possibly moved or deleted by a later command.';
@@ -620,12 +623,12 @@ describe('a file that a command removed or moved', () => {
   });
 
   it('may have gone by a command that does not prove it', () => {
-    const says = [undefined, undefined, 'possibly deleted, 1 change', MAY_GO];
+    const says = [undefined, undefined, 'possibly deleted, 1 recorded change', MAY_GO];
     expect(wordsOf(MAYBE)).toEqual(['2 files, 1 possibly deleted', ...says]);
     expect(after(MAYBE).back).toEqual({ 'src/label.mjs': 'c1' });
     // Of a folder that was moved nobody knows whether it lies in the other one now.
     const folder = wordsOf('mv src/ lib/ && ls');
-    const each = ['possibly deleted, 1 change', MAY_GO];
+    const each = ['possibly deleted, 1 recorded change', MAY_GO];
     expect(folder).toEqual(['2 files, 2 possibly deleted', ...each, ...each]);
   });
 
@@ -825,7 +828,7 @@ describe('a file that a command removed or moved', () => {
       const { page } = after(turn, edited, command, turn, 'ls');
       const [before, its, later] = page.turns.map(({ did }) => did.files);
       expect([before?.more, later?.more]).toEqual([undefined, undefined]);
-      return / possibly more$/.test((its && say.files(its)) ?? '');
+      return / possibly (?:more|1 or more others)$/.test((its && say.files(its)) ?? '');
     };
     for (const command of ['npm run codegen', 'rm -rf src/old', 'mv src/ lib/', 'git stash'])
       expect(mayBeMore(command), command).toBe(true);

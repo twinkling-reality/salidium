@@ -548,7 +548,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
       passed: '+6 −1 lines',
       changedAfter: '+9 −48 lines in 6 changes',
       questions: '+1 line',
-      numbers: 'at least +22 −18 lines in 8 changes',
+      numbers: 'at least +22 −18 lines in 8 recorded changes',
     },
   },
   // Nothing is created and deleted again in the examples.
@@ -685,7 +685,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
     changedAfter: ['3 changes', 'deleted'],
     ...{ atWorkLater: 'new', spokeLater: 'new', noCheck: 'new' },
     // Of the four snapshots the list has not all lines.
-    numbers: ['2 changes', '1 change', '1 change', '1 change', '1 change'],
+    numbers: ['2 changes', ...Array(4).fill('1 recorded change')],
     requests: '2 changes',
   },
   movedFrom: { numbers: 'Moved from src/cents.ts' },
@@ -1344,12 +1344,32 @@ describe('what was done', () => {
     if (!file) throw new Error('no file was changed');
     expect(say.lines({ ...sum, changes: 1_200 }, true)).toBe('+6 −1 lines in 1,200 changes');
     expect(say.lines({ ...sum, least: true, changes: 2 }, true)).toBe(
-      'at least +6 −1 lines in 2 changes',
+      'at least +6 −1 lines in 2 recorded changes',
     );
     const changed = { ...file, added: 3, removed: 3, changes: 3 };
     expect([say.newOrGone(changed), say.lines(changed)]).toEqual(['3 changes', '+3 −3']);
     expect(say.newOrGone({ ...changed, gone: true })).toBe('deleted, 3 changes');
     expect(say.newOrGone({ ...changed, removed: 0 })).toBeUndefined();
+    // A command may have changed it once more, and its lines are not in the number.
+    const least = { ...changed, least: true as const, hunks: file.hunks ?? [] };
+    expect(least.hunks).not.toEqual([]);
+    expect([say.newOrGone(least), say.lastOf(least)]).toEqual([
+      '3 recorded changes',
+      'Lines of the last of 3 recorded changes',
+    ]);
+  });
+
+  it('says that more than the named files may have changed', () => {
+    const [one, none] = [
+      { ...sum, files: 1, perhaps: 0 },
+      { ...sum, files: 0, perhaps: 0 },
+    ];
+    const more = { more: true } as const;
+    expect([say.files({ ...one, perhaps: 2 }), say.files({ ...one, perhaps: 2, ...more })]).toEqual(
+      ['1 file, possibly 2 more', '1 file, possibly 2 or more others'],
+    );
+    expect(say.files({ ...one, ...more })).toBe('1 file, possibly more');
+    expect(say.files({ ...none, perhaps: 1, ...more })).toBe('possibly 1 file or more');
   });
 
   it('knows a commit without its number', () => {

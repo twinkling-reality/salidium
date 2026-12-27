@@ -75,7 +75,7 @@ describe('a file that another session may have changed while a command ran', () 
     'Changed later, while another command or session was also at work. Which of them changed it is not recorded.';
 
   it('has the changes of this session, and maybe more', () => {
-    const own = '1 file at least +1 −1 lines in 1 change';
+    const own = '1 file at least +1 −1 lines in 1 recorded change';
     expect(counted(listed(edit('pay'), during))).toEqual([own, own]);
     expect(counted(listed(edit('pay'), turn, during))).toEqual([
       ...[own, '1 file +1 −1 lines', 'possibly 1 file'],
@@ -117,19 +117,19 @@ describe('the number of changed files and lines', () => {
   it('has no change that only the words of a command tell, and says at least', () => {
     for (const hit of [true, false])
       expect(counted(session(sed('pay', hit), edit('pay')))).toEqual([
-        '1 file at least +1 −1 lines in 1 change',
-        '1 file at least +1 −1 lines in 1 change',
+        '1 file at least +1 −1 lines in 1 recorded change',
+        '1 file at least +1 −1 lines in 1 recorded change',
       ]);
   });
 
   it('counts a file as possible at the request whose words alone name it', () => {
     for (const hit of [true, false]) {
       expect(counted(session(sed('pay', hit), turn, edit('pay')))).toEqual([
-        '1 file at least +1 −1 lines in 1 change',
+        '1 file at least +1 −1 lines in 1 recorded change',
         ...['possibly 1 file', '1 file +1 −1 lines'],
       ]);
       expect(counted(session(edit('pay'), turn, edit('cart'), sed('pay', hit)))).toEqual([
-        '2 files at least +2 −2 lines in 2 changes',
+        '2 files at least +2 −2 lines in 2 recorded changes',
         ...['1 file +1 −1 lines', '1 file, possibly 1 more +1 −1 lines'],
       ]);
     }
@@ -149,14 +149,14 @@ describe('the number of changed files and lines', () => {
     ]);
     // Of a file that a command names nobody can say either that there is no other one.
     expect(counted(session(edit('pay'), sed('cart'), script('rate'), turn))[1]).toBe(
-      '1 file, possibly more +1 −1 lines',
+      '1 file, possibly 1 or more others +1 −1 lines',
     );
     // The program lists what its commands change, so there are no others.
     expect(counted(listed(edit('pay'), script('cart'), turn))[1]).toBe('2 files +2 −2 lines');
   });
 
   it('is at least that of the record when the words of a command name the file too', () => {
-    const [once, twice] = ['+1 −1 lines in 1 change', '+2 −2 lines in 2 changes'];
+    const [once, twice] = ['+1 −1 lines in 1 recorded change', '+2 −2 lines in 2 recorded changes'];
     for (const steps of [
       [edit('pay'), sed('pay')],
       [sed('pay'), edit('pay')],
@@ -183,7 +183,7 @@ describe('the number of changed files and lines', () => {
   });
 
   it('is the least of a file that may be gone', () => {
-    const own = '1 file, possibly deleted at least +1 −1 lines in 1 change';
+    const own = '1 file, possibly deleted at least +1 −1 lines in 1 recorded change';
     expect(counted(session(edit('pay'), removeWhen('there', 'pay')))).toEqual([own, own]);
     expect(counted(session(edit('pay'), turn, removeWhen('not there', 'pay')))).toEqual([
       ...[own, '1 file +1 −1 lines', 'possibly 1 file'],
@@ -191,7 +191,7 @@ describe('the number of changed files and lines', () => {
   });
 
   it('is the least also where Git may have put back what a command changed after that', () => {
-    const own = '1 file, possibly put back at least +1 −1 lines in 1 change';
+    const own = '1 file, possibly put back at least +1 −1 lines in 1 recorded change';
     expect(counted(session(edit('pay'), sed('pay'), stash()))).toEqual([
       ...[own, own.replace(' at', ', possibly more at')],
     ]);
@@ -199,7 +199,7 @@ describe('the number of changed files and lines', () => {
 
   it('has what was deleted once, also when it came back and was deleted again', () => {
     const again = session(remove('pay'), stash('pay'), remove('pay'));
-    const own = '1 file, deleted at least −4 lines in 2 changes';
+    const own = '1 file, deleted at least −4 lines in 2 recorded changes';
     expect(counted({ ...again, lists: true })).toEqual([
       own,
       `${own.replace(' at', ', possibly more at')}`,
