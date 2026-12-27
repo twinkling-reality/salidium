@@ -7,15 +7,15 @@
   },
   "sessions": {
     "width": 900,
-    "height": 942,
-    "light": "sessions-light-8fd94594.png",
-    "dark": "sessions-dark-01900d2c.png"
+    "height": 963,
+    "light": "sessions-light-769a22b7.png",
+    "dark": "sessions-dark-7472901c.png"
   },
   "session": {
     "width": 900,
-    "height": 734,
-    "light": "session-light-495b4ee9.png",
-    "dark": "session-dark-ce7b2e88.png"
+    "height": 754,
+    "light": "session-light-e2a32b07.png",
+    "dark": "session-dark-f2de7a5b.png"
   },
   "failed": {
     "width": 364,
@@ -24,22 +24,22 @@
     "dark": "failed-dark-26ec35f0.png"
   },
   "files": {
-    "width": 584,
+    "width": 554,
     "height": 991,
-    "light": "files-light-7bb26d80.png",
-    "dark": "files-dark-4393d205.png"
+    "light": "files-light-b7a20eda.png",
+    "dark": "files-dark-c000be15.png"
   },
   "activity": {
-    "width": 584,
+    "width": 554,
     "height": 482,
-    "light": "activity-light-cd8e01a3.png",
-    "dark": "activity-dark-869fe8c7.png"
+    "light": "activity-light-2be2244f.png",
+    "dark": "activity-dark-f0891ec8.png"
   },
   "explanation": {
-    "width": 584,
+    "width": 554,
     "height": 581,
-    "light": "explanation-light-78b82024.png",
-    "dark": "explanation-dark-6cfb1447.png"
+    "light": "explanation-light-4af2d092.png",
+    "dark": "explanation-dark-a4203e6c.png"
   },
   "models-usage": {
     "width": 440,
