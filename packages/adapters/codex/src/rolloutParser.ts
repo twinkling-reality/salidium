@@ -885,9 +885,23 @@ export class CodexRolloutParser implements RecordParser {
           // A patch Codex refused before it began has no such record, only this text.
           const refused = patchRefusal(output);
           if (!refused) return [];
-          // It quotes lines of the patch or of a file, and only its first line can say of which.
+          // It quotes lines of the patch or of a file; when the patch also touches a sensitive
+          // file, only an exact single-file verification failure header proves which file it is.
           const [said = ''] = refused.split('\n', 1);
-          const isHarmless = call.besideSensitive?.some((path) => said.includes(path)) ?? true;
+          const named =
+            /^apply_patch verification failed:\s*Failed to find (?:expected lines|context)\s+in\s+(.+):\s*$/i.exec(
+              said,
+            )?.[1];
+          const isHarmless =
+            call.besideSensitive === undefined
+              ? true
+              : named !== undefined &&
+                !isSensitivePath(named) &&
+                !/^(?:patch rejected|Failed to parse apply_patch)/im.test(refused) &&
+                call.besideSensitive.some(
+                  (path) =>
+                    named === path || named.endsWith(`/${path}`) || named.endsWith(`\\${path}`),
+                );
           return [
             {
               ...base(makeEventId(sid, 'tool', callId, 'failed')),

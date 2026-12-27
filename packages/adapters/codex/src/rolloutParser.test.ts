@@ -1938,3 +1938,94 @@ describe('endedByItself', () => {
     });
   });
 });
+
+describe('apply_patch refusal and parseExecOutput', () => {
+  it('suppresses ambiguous or multi-file patch refusals beside a sensitive file', () => {
+    const line = (payload: Record<string, unknown>, type: string, i: number) =>
+      JSON.stringify({ timestamp: `2026-12-27T00:01:0${i}.000Z`, type, payload });
+    const refusals = [
+      'apply_patch verification failed: Failed to find expected lines in .env (referencing app.ts):\nMY_FLAG=plainsecret',
+      'patch rejected: app.ts ok, .env denied:\nMY_FLAG=plainsecret',
+      'Failed to parse apply_patch: app.ts ok, .env bad:\nMY_FLAG=plainsecret',
+    ];
+    for (const [idx, output] of refusals.entries()) {
+      const events = parseAll(
+        [
+          line({ id: `p${idx}`, cwd: '/repo' }, 'session_meta', 0),
+          line({ type: 'task_started', turn_id: 't1' }, 'event_msg', 1),
+          line(
+            {
+              type: 'custom_tool_call',
+              name: 'apply_patch',
+              call_id: `ap${idx}`,
+              input:
+                '*** Begin Patch\n*** Update File: app.ts\n@@\n-a\n+b\n*** Update File: .env\n@@\n-MY_FLAG=old\n+MY_FLAG=new\n*** End Patch',
+            },
+            'response_item',
+            2,
+          ),
+          line(
+            { type: 'custom_tool_call_output', call_id: `ap${idx}`, output },
+            'response_item',
+            3,
+          ),
+        ],
+        `codex:p${idx}`,
+        `p${idx}`,
+      );
+      const failed = events.find((e) => e.kind === 'tool.failed');
+      expect(failed?.kind === 'tool.failed' && failed.errorExcerpt).toBe(SUPPRESSED);
+    }
+    const harmless = parseAll(
+      [
+        line({ id: 'ph', cwd: '/repo' }, 'session_meta', 0),
+        line({ type: 'task_started', turn_id: 't1' }, 'event_msg', 1),
+        line(
+          {
+            type: 'custom_tool_call',
+            name: 'apply_patch',
+            call_id: 'aph',
+            input:
+              '*** Begin Patch\n*** Update File: app.ts\n@@\n-a\n+b\n*** Update File: .env\n@@\n-X=1\n+X=2\n*** End Patch',
+          },
+          'response_item',
+          2,
+        ),
+        line(
+          {
+            type: 'custom_tool_call_output',
+            call_id: 'aph',
+            output:
+              'apply_patch verification failed: Failed to find expected lines in /repo/app.ts:\nconst a = 1;',
+          },
+          'response_item',
+          3,
+        ),
+      ],
+      'codex:ph',
+      'ph',
+    );
+    const harmlessFailed = harmless.find((e) => e.kind === 'tool.failed');
+    expect(harmlessFailed?.kind === 'tool.failed' && harmlessFailed.errorExcerpt).toContain(
+      'const a = 1;',
+    );
+  });
+
+  it('ignores exit-code lines printed in stdout after Output:', () => {
+    expect(
+      parseExecOutput('Script failed\nWall time 0 seconds\nOutput:\nExit code: 0\n'),
+    ).toMatchObject({
+      exit: { observation: 'inferred-failure' },
+      body: 'Exit code: 0\n',
+    });
+    expect(
+      parseExecOutput(
+        'Script running with cell ID 1\nWall time 0 seconds\nOutput:\nProcess exited with code 0\n',
+      ),
+    ).toMatchObject({
+      exit: { observation: 'unknown' },
+      running: { kind: 'cell', id: '1' },
+      body: 'Process exited with code 0\n',
+    });
+  });
+});

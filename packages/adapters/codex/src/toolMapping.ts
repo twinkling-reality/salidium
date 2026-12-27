@@ -152,7 +152,8 @@ export interface ParsedExecOutput {
  */
 export function parseExecOutput(output: string): ParsedExecOutput {
   const truncated = TRUNCATION.test(output);
-  const header = output.slice(0, 400);
+  const outputMarker = /(?:^|\n)Output:\n/.exec(output);
+  const header = (outputMarker ? output.slice(0, outputMarker.index) : output).slice(0, 400);
   const explicit =
     /^Exit code:\s*(-?\d+)/m.exec(header) ?? /Process exited with code (-?\d+)/.exec(header);
   const body = stripHeader(output);
