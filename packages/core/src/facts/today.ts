@@ -1393,7 +1393,8 @@ export function lateFiles(
     const lateWhere = folderAmong([...runs, ...elsewhere], one);
     for (const file of sure)
       if (!late.has(file.path) && !beganAfter(one.run.is, file)) {
-        const hadResult = hasResult(one.run) || isTestsOnly(one.run);
+        const hadResult =
+          hasResult(one.run) || isTestsOnly(one.run) || one.run.why === 'failure-shared';
         late.set(file.path, {
           late: one.check,
           ...(hadResult && (one.tries.length || one.open) ? { lateAgain: true } : {}),

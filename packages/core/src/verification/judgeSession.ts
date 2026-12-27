@@ -236,10 +236,14 @@ function dropBucket(map: Map<string, Verification[]>, key: string | undefined, r
   if (list.length === 0) map.delete(key);
 }
 
-function addDoubt(known: Kept, run: Verification): void {
+function addDoubt(known: Kept, run: Verification, reopened = false): void {
   if (known.unclearSet.has(run)) return;
   known.unclearSet.add(run);
-  insert(known.unclear, run, compareRuns);
+  insert(
+    known.unclear,
+    run,
+    reopened ? (a, b) => known.inDoubt.indexOf(a) - known.inDoubt.indexOf(b) : compareRuns,
+  );
   if (mayHaveFailed(run)) known.unclearMayFail += 1;
   const methods = new Set<string>();
   const checks = new Set<string | undefined>();
@@ -292,7 +296,7 @@ function askDoubtsRemoved(known: Kept, pass: Verification): void {
   if (pass.outcome !== 'pass') return;
   for (const run of known.inDoubt) {
     if (!suspects(run).some((one) => closes(pass, one))) continue;
-    if (!known.failures.isAnswered(run)) addDoubt(known, run);
+    if (!known.failures.isAnswered(run)) addDoubt(known, run, true);
   }
 }
 

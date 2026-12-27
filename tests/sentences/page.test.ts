@@ -545,6 +545,13 @@ const EXAMPLES: ReadonlyArray<
     firstFile,
     'sends to the list of files for lines that are not recorded',
   ],
+  [
+    session(edit('pay'), run('test')),
+    'lostTests',
+    'The test file pay.test.ts was deleted, and no check shows what it tested.',
+    ({ facts }) => [facts.lostTests],
+    'says other lost tests than its facts hold',
+  ],
   ...Object.entries(OF_NONE).map(
     ([text, why]) => [session(run('test')), 'notes', text, itsNotes, why] as const,
   ),

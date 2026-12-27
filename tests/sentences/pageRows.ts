@@ -1371,7 +1371,17 @@ export const ROWS: Rows = {
     ],
   ],
 
-  lostTests: [],
+  lostTests: [
+    [
+      '@X',
+      ({ say }, [text = ''], list) => [
+        wrongUnless(
+          text === (say.lostTests(list) ?? ''),
+          'says other lost tests than its facts hold',
+        ),
+      ],
+    ],
+  ],
 
   numbers: [
     [
@@ -2100,9 +2110,21 @@ export const ROWS: Rows = {
   fact: [
     [
       '@X',
-      (seen, [whole = ''], row) => {
+      (seen, [rawWhole = ''], row) => {
         const { truth, page, say } = seen;
-        const { run, started, apart } = row;
+        const { run, started, apart, lostTests } = row;
+        const lostText = say.lostTests(lostTests);
+        const stripped =
+          lostText && rawWhole.endsWith(lostText)
+            ? rawWhole.slice(0, rawWhole.length - lostText.length).trimEnd()
+            : rawWhole;
+        const whole =
+          stripped !== rawWhole &&
+          stripped.endsWith('.') &&
+          RESULT.test(stripped.slice(0, -1)) &&
+          !stripped.includes('. ')
+            ? stripped.slice(0, -1)
+            : stripped;
         // Behind the last run stands a check that has no end.
         const [, own = whole, label, begun = ''] =
           (run && started && /^(.*\.) ([^:]+): ((?:Started|Called) .*)$/.exec(whole)) || [];
