@@ -686,8 +686,10 @@ export function lastRuns(runs: readonly Checked[]): LastRun[] {
   const alone = [...alike.keys()].filter((last) => !told.has(last) && !all.repeat(last));
   return [...known.sort(inOrder), ...lastOfEach(alone.sort(newestFirst)).sort(inOrder)].map(
     (run) => {
-      const isLater = (one: Checked) => compareRuns(one.is, run.is) > 0;
-      const isApart = [...apart.triesOf(run)].some(isLater);
+      // One in another folder is told apart by its folder.
+      const isAlike = ({ is }: Checked) =>
+        compareRuns(is, run.is) > 0 && folderKey(is.folder) === folderKey(run.is.folder);
+      const isApart = [...apart.triesOf(run)].some(isAlike);
       const later = (tries.get(run) ?? []).sort(newestFirst);
       return { run, tries: later, ...(isApart ? { apart: true } : {}) };
     },

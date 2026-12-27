@@ -9,7 +9,7 @@ import { isFailure, standsApart } from '../verification/judgeRuns.ts';
 import { awaitAnswer, takeAnswered, takeInRuns } from '../verification/judgeSession.ts';
 import { planCommand } from '../verification/planCommand.ts';
 import { stepsIn } from '../verification/recordedLines.ts';
-import { followGit } from './aside.ts';
+import { doubtGit, followGit } from './aside.ts';
 import { type ChangeLog, clip } from './changeLog.ts';
 import { applyCommandWrites, knownName } from './commandWrites.ts';
 import { missedAnEdit } from './editOrder.ts';
@@ -364,7 +364,7 @@ export function markSourceConflict(
     ? []
     : deriveVerifications(a, e.seq, state.cwd || undefined, state.provider);
   if (derived && a.input.kind === 'command') {
-    const { sum, step, broke, printed, trial, ...known } = derived;
+    const { sum, step, broke, printed, trial, aside, ...known } = derived;
     const conflict: Verification = {
       ...known,
       at: endedAt,
@@ -378,6 +378,7 @@ export function markSourceConflict(
     };
     recordVerification(state, a, conflict, e, log, turn);
   }
+  doubtGit(state, a, e.seq, log);
 
   const reviewId = `source-conflict:${a.callId}`;
   if (!state.review.some((item) => item.id === reviewId && item.resolvedSeq === undefined)) {

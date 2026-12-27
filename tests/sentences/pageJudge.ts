@@ -340,6 +340,7 @@ export function standing(
       ? isAnswer(one, ran) &&
         !isOpen(one) &&
         !isListed(one) &&
+        !isToldApart(seen, one) &&
         // It is told beside another run, or a newer one with a result stands there.
         !listed.some((last) => isAnswer(last, one) || (last !== ran && isAnswer(one, last)))
       : isSame(one, ran) &&
@@ -547,9 +548,9 @@ function runsMeant(
     (ran) => names.includes(shortName(ran)) && (isAny || folderOf(ran) === folder),
   );
   // One that did not start is no run, as long as there is another.
-  const begun = all.filter(({ end }) => end !== 'absent');
-  const ran = begun.length ? begun : all;
-  const runs = regular ? ran.filter((one) => !isToldApart(seen, one)) : ran;
+  const own = regular ? all.filter((one) => !isToldApart(seen, one)) : all;
+  const begun = own.filter(({ end }) => end !== 'absent');
+  const runs = begun.length ? begun : own;
   if (!completed) return { all, runs, last: runs.slice(-1) };
   const results = runs.map((ran) => truth.resultsOf(ran));
   const known = results.findLastIndex((all) => all.some((one) => one !== NOT_KNOWN));

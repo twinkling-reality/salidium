@@ -70,6 +70,12 @@ const isOpen = ({ rule, resolvedSeq }: RunState['review'][number]) =>
 const NOW = Date.parse('2026-08-16T12:00:00.000Z');
 
 describe('a run while the changes were stashed', () => {
+  it('names no field of its own in what is published', () => {
+    const state = session(edit(), fails, stash, passes, pop);
+    const published = JSON.stringify([projectSession(state, NOW), summarizeSession(state)]);
+    expect(published).not.toMatch(/"aside"|gitSteps/);
+  });
+
   it('is not the last one, in no view', () => {
     const state = session(edit(), fails, stash, passes, pop);
     for (const one of [state, reviveState(JSON.parse(JSON.stringify(state)))]) {
@@ -196,5 +202,137 @@ describe('a run while the changes were stashed', () => {
   it('answers a failure again when the changes are away for good', () => {
     const state = session(edit(), fails, stash, passes);
     expect([runsIn(state), openIn(state)]).toEqual(['fail pass', 0]);
+  });
+
+  it('keeps its place when two records of the pop say different things', () => {
+    const state = session(edit(), stash, fails);
+    const b = new EventBuilder('claude-code:s', '2026-08-16T11:00:00.000Z');
+    const [call, end] = b.command('pop', 'git stash pop', BACK, { exitCode: 0 });
+    const other = b.command('pop', 'git stash pop', '', { exitCode: 1 })[1];
+    if (!call || !end || !other) throw new Error('A command has two events');
+    for (const [n, event] of [call, end].entries()) applyEvent(state, { ...event, seq: 100 + n });
+    expect([runsIn(state), openIn(state)]).toEqual(['(fail)', 0]);
+    applyEvent(state, { ...other, id: 'claude-code:s#other', seq: 102 });
+    expect([runsIn(state), openIn(state)]).toEqual(['fail', 1]);
+    expect(state.review.filter(isOpen)).toHaveLength(1);
+  });
+
+  it('is found also when the record of the stash comes last', () => {
+    const steps = [edit(), stash, fails, pop, passes];
+    const b = new EventBuilder('claude-code:s');
+    const [first, ...rest] = [b.turnStarted('Round up'), ...steps.flatMap((step) => step(b))];
+    const late = rest.splice(
+      rest.findIndex((e) => e.kind === 'tool.completed'),
+      1,
+    );
+    const state = createInitialState({
+      ...{ sessionId: 'claude-code:s', provider: 'claude-code', providerSessionId: 's', cwd: ROOT },
+    });
+    for (const event of [first, ...rest, ...late]) if (event) applyEvent(state, event);
+    expect([runsIn(state), openIn(state)]).toEqual(['(fail) pass', 0]);
+  });
+
+  it('keeps its mark in the last ones of many', () => {
+    const many = Array.from({ length: 30 }, () => [stash, fails, pop]).flat();
+    const marks = ({ verifications }: RunState) =>
+      verifications.slice(-20).filter(({ aside }) => aside).length;
+    expect(marks(session(edit(), ...many))).toBe(20);
+    // Files that are away for good can be what each of these runs saw.
+    const state = session(edit(), ...many, run('git reset --hard', 'HEAD is now at 1a2b3c4 Begin'));
+    expect([marks(state), openIn(state)]).toEqual([0, 1]);
+  });
+});
+
+describe('a run on another branch or commit', () => {
+  const onMain: Step = (b) => [
+    b.raw({ id: `branch${calls}`, kind: 'session.updated', gitBranch: 'main' }),
+  ];
+  const goTo = (name: string, words = `git switch ${name}`) =>
+    run(words, `Switched to branch '${name}'\n`);
+  const begins = run('git switch -c try', "Switched to a new branch 'try'\n");
+  const HEAD = 'HEAD is now at 1a2b3c4 Begin\n';
+  const commits = (words = 'git commit -qam Try'): Step => run(words);
+
+  it('has its own words on the page', () => {
+    const state = session(onMain, passes, goTo('old'), fails, goTo('main'));
+    const { facts } = pageOf(state, NOW, { ends: undefined });
+    expect(facts.runs.map(({ end }) => end)).toEqual(['passed']);
+    expect(facts.apart).toMatchObject([{ kind: 'other', on: 'old', run: { end: 'failed' } }]);
+    expect(projectSession(session(onMain, goTo('old'), passes, goTo('main')), NOW)).toMatchObject({
+      verified: { glance: 'Checks ran only on another branch or commit' },
+    });
+  });
+
+  it.each<[string, Step[], string]>([
+    ['there and back', [passes, goTo('old'), fails, goTo('main')], 'pass (fail)'],
+    ['a pass', [fails, goTo('old'), passes, goTo('main')], 'fail (pass)'],
+    [
+      'with checkout',
+      [passes, goTo('old', 'git checkout old'), fails, goTo('main')],
+      'pass (fail)',
+    ],
+    ['back with a dash', [passes, goTo('old'), fails, goTo('main', 'git switch -')], 'pass (fail)'],
+    [
+      'in one command',
+      [passes, run(`git switch -q old && ${TEST}; git switch -q main`, FAIL)],
+      'pass (fail)',
+    ],
+    ['at a commit', [passes, run('git checkout HEAD~1', HEAD), fails, goTo('main')], 'pass (fail)'],
+    [
+      'at one before that',
+      [
+        passes,
+        run('git checkout HEAD~1', HEAD),
+        run('git checkout HEAD~1', HEAD),
+        fails,
+        goTo('main'),
+      ],
+      'pass (fail)',
+    ],
+    [
+      'on several, one after the other',
+      [passes, goTo('old'), fails, goTo('older'), fails, goTo('main')],
+      'pass (fail) (fail)',
+    ],
+    [
+      'on a new one with a commit',
+      [fails, begins, edit(), commits(), passes, goTo('main')],
+      'fail (pass)',
+    ],
+    // A pass alone hides nothing, so nobody has to prove that main was the first one.
+    ['from a branch that no record names', [goTo('old'), passes, goTo('main')], '(pass)'],
+  ])('stands apart: %s', (name, steps, told) => {
+    const start = name.startsWith('from a branch') ? [] : [onMain];
+    expect(runsIn(session(...start, edit(), ...steps))).toBe(told);
+  });
+
+  it.each<[string, Step[]]>([
+    ['nobody went back', [passes, goTo('old'), fails]],
+    ['no pass stands before it', [goTo('old'), fails, goTo('main')]],
+    ['the files changed since the pass', [passes, edit(), goTo('old'), fails, goTo('main')]],
+    [
+      'the way there was refused',
+      [passes, run('git switch old', 'error: Your local changes', 1), fails, goTo('main')],
+    ],
+    [
+      'it was there already',
+      [passes, run('git switch main', "Already on 'main'\n"), fails, goTo('main')],
+    ],
+    ['a new branch has the same files', [passes, begins, fails, goTo('main')]],
+    [
+      'the commit on the new branch was made in another project',
+      [passes, begins, fails, commits('cd /work/other && git commit -qam Try'), goTo('main')],
+    ],
+    ['only one file came from there', [passes, run('git checkout old -- src/pay.ts'), fails]],
+    ['it went there once more', [passes, goTo('old'), fails, goTo('main'), goTo('old')]],
+    ['the branch was merged', [passes, goTo('old'), fails, goTo('main'), run('git merge old')]],
+    [
+      'it was another working tree',
+      [passes, run('git -C /work/other switch old'), fails, run('git -C /work/other switch main')],
+    ],
+  ])('stays an open failure where %s', (_, steps) => {
+    const state = session(onMain, edit(), ...steps);
+    expect(state.verifications.some(({ aside }) => aside)).toBe(false);
+    expect(openIn(state)).toBe(1);
   });
 });

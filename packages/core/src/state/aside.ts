@@ -125,6 +125,15 @@ export function followGit(
   if (markRuns(state, a, e.seq)) log.hasNewMarks = true;
 }
 
+/** Two records of the call say different things, so nobody knows any more what its steps did. */
+export function doubtGit(state: RunState, a: Activity, seq: number, log: ChangeLog): void {
+  if (!state.gitSteps?.some(({ callId }) => callId === a.callId)) return;
+  state.gitSteps = state.gitSteps.map((step) =>
+    step.callId === a.callId ? { ...step, isSure: false } : step,
+  );
+  if (markRuns(state, a, seq)) log.hasNewMarks = true;
+}
+
 /** The steps of a command that did something, or may have. */
 function stepsIn(state: RunState, a: Activity, e: StoredEvent, output: string): GitStepSeen[] {
   if (a.input.kind !== 'command') return [];
@@ -392,7 +401,7 @@ function take(state: RunState, now: Followed, step: GitStepSeen, undo: (tree?: s
     for (const [n, { name: at, by: from }] of left.entries()) {
       const to = left[n + 1]?.by ?? step;
       // On a new branch the files are what they were, until there is a commit on it.
-      isOther ||= !from.begins || hasCommitted(state, from, to);
+      isOther ||= !from.begins || hasCommitted(state, root, from, to);
       if (!isOther) continue;
       const span: Span = {
         ...{ kind: 'other', tree: root, from, to, by: step, before, isSure: !isGuess },
@@ -439,12 +448,15 @@ function hadChanged(state: RunState, from: GitStepSeen, to: GitStepSeen): boolea
   });
 }
 
-/** Whether a commit was made between two steps, so that the branch that began there has other files. */
-function hasCommitted(state: RunState, from: GitStepSeen, to: GitStepSeen): boolean {
+/** Whether a commit was made there between two steps, so that the branch that began has other files. */
+function hasCommitted(state: RunState, root: string, from: GitStepSeen, to: GitStepSeen): boolean {
   const { made, commits } = state.git;
   const [a, b] = [from, to].map(({ callId }) => ownEntry(state.activities, callId));
   if (!a || !b) return false;
-  return (made ?? commits).some(({ at }) => at >= beganAt(a) && at <= (b.endedAt ?? at));
+  return (made ?? commits).some(
+    ({ at, folder }) =>
+      at >= beganAt(a) && at <= (b.endedAt ?? at) && treeOf(state, folder)?.root === root,
+  );
 }
 
 // ---- The runs
