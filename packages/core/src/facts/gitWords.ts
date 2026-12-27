@@ -19,6 +19,9 @@ export const isPath = (word = '') => looksLikeFile(word) || /^\.{1,2}(?:\/|$)|\/
 /** `restore` that takes files out of what is staged. */
 export const STAGED = /^(?:-\w*S\w*|--staged)$/;
 
+/** The last commit, by its names. */
+export const LAST = /^(?:HEAD|@)$/;
+
 /** The folder in which a step works. Before its verb can stand another one than the current. */
 export function folderOf(words: readonly string[], verb: number, here: string): string | null {
   const other = words.indexOf('-C') + 1;

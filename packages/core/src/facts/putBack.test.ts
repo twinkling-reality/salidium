@@ -194,6 +194,73 @@ describe('a file that Git may have put back', () => {
     expect(after(quiet, 'git checkout -- src/label.mjs').back).toEqual({ 'src/label.mjs': 'c2' });
   });
 
+  it('is told only by its name when nobody knows whether the commit has it', () => {
+    const NAMED = { 'src/label.mjs': 'c2' };
+    for (const command of [
+      // A repository of its own can lie there.
+      'cd vendor/lib && git commit -am "There"',
+      'git add src/label.mjs && cd vendor/lib && git commit -m "There"',
+      'git commit -p -m "Longer"',
+      'git add . \':!src/label.mjs\' && git commit -m "Longer"',
+      'git add src/other.mjs $(cat list.txt) && git commit -m "Longer"',
+      'git add src/label.mjs && git commit -m "Longer" $(cat list.txt)',
+      'git -C "$SHOP" add . && git commit -m "Longer"',
+      // Nobody knows where that folder is.
+      'git -C ~/shop add . && git commit -m "Longer"',
+    ]) {
+      const some: Told = (b) => b.command('g', command, '[main 1a2b3c4] x\n', { exitCode: 0 });
+      expect(after(some, 'git checkout -- src/label.mjs').back, command).toEqual(NAMED);
+      expect(after(some, 'git stash').back, command).toEqual({});
+    }
+    // The text of a message is no name of a file.
+    const all: Told = (b) =>
+      b.command('g', 'git commit -am "$(cat message.txt)"', '[main 1a2b3c4] x\n', { exitCode: 0 });
+    expect(after(all, 'git checkout -- src/label.mjs').back).toEqual({});
+  });
+
+  it('is removed when no commit but the last has it, by the words of all of them', () => {
+    const commit = (id: string, files: string): Told => {
+      return (b) =>
+        b.command(id, `git add ${files} && git commit -m x`, `[main 1a2b3c${id.slice(1)}] x\n`, {
+          exitCode: 0,
+        });
+    };
+    const path = '/repo/app/src/new.mjs';
+    const make: Told = (b) => [
+      b.toolCalled('w1', 'Write', { kind: 'fileWrite', path }),
+      b.toolCompleted('w1', 'Write', {
+        kind: 'fileChanges',
+        changes: [{ path, change: 'add', applied: true, linesAdded: 2, linesRemoved: 0 }],
+      }),
+    ];
+    const wordsOf = (...steps: Told[]) =>
+      after(make, ...steps, 'git reset --hard HEAD~1')
+        .list.filter((file) => file.path === 'src/new.mjs')
+        .map(say.newOrGone);
+    const [own, other] = ['src/new.mjs', 'src/other.mjs'];
+    expect(wordsOf(commit('g1', other), commit('g2', own))).toEqual(['new, possibly removed']);
+    expect(wordsOf(commit('g1', own), commit('g2', own))).toEqual(['new, possibly removed']);
+    const again: Told = (b) => b.edit('e4', path, 1, 1);
+    expect(wordsOf(commit('g1', own), again, commit('g2', own))).toEqual([
+      'new, possibly put back',
+    ]);
+  });
+
+  it('is one when Git went back behind the commit before', () => {
+    const commit: Told = (b) =>
+      b.command('g', 'git commit -am "Longer"', '[main 1a2b3c4] Longer\n', { exitCode: 0 });
+    const restore = 'git restore --staged --worktree src/label.mjs';
+    expect(after(commit, 'git reset HEAD~1', 'git checkout -- src/label.mjs').back).toEqual({
+      'src/label.mjs': 'c3',
+    });
+    expect(after(commit, `git reset --soft HEAD~1 && ${restore}`).back).toEqual({
+      'src/label.mjs': 'c2',
+    });
+    // These stay at the last commit.
+    for (const stays of ['git reset HEAD', 'git reset src/label.mjs', 'git reset --soft HEAD'])
+      expect(after(commit, stays, 'git checkout -- src/label.mjs').back, stays).toEqual({});
+  });
+
   it('is deleted, and not put back, when `git clean` found it', () => {
     const { list, back } = after(
       (b) => [
