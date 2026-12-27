@@ -33,6 +33,13 @@ const OF_TESTS =
 /** `path`: seen from the project, because the folders over it say nothing about a file. */
 export const isTestFile = (path: string) => SOURCE.test(path) && OF_TESTS.test(path);
 
+/** Whether `path` is a test file inside the project folder `cwd`. */
+export function isTestInside(cwd: string, path: string): boolean {
+  const whole = resolveFolder(cwd || undefined, path) ?? path;
+  const inside = cwd === '' || isWithinFolder(cwd, whole);
+  return inside && isTestFile(cwd !== '' && inside ? pathBelow(cwd, whole) : whole);
+}
+
 const known = new WeakMap<RunState, { cwd: string; groups: Map<string, FileGroup> }>();
 
 function groupOfPath(state: RunState, file: FileState): FileGroup {
@@ -65,6 +72,7 @@ const leavesNothing = (file: FileState) =>
   file.printed === true || (file.made && file.gone) === true;
 
 export function groupOf(state: RunState, file: FileState): FileGroup {
+  if (file.testLost) return 'judged';
   return leavesNothing(file) ? 'scratch' : groupOfPath(state, file);
 }
 

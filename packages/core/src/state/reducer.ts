@@ -46,6 +46,7 @@ import {
   isNameOnly,
   logChange,
   markRemovedUnknown,
+  noteSkippedTests,
   tellChange,
   trimResultForState,
 } from './fileChanges.ts';
@@ -1498,6 +1499,7 @@ function upgradeCompletedActivity(
       // Another call can have changed it since. Then the last change is that one.
       if (file.lastCallId === a.callId) {
         if (change.hunks) {
+          if (!file.lastHunks) noteSkippedTests(state, file, change);
           file.lastHunks = change.hunks.slice(0, 20);
           delete file.linesOf;
         }

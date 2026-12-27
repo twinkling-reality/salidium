@@ -35,8 +35,10 @@ import {
   markRemovedUnknown,
   noteFate,
   noteLeft,
+  noteMovedTest,
   renameFile,
 } from './fileChanges.ts';
+import { isTestInside } from './fileGroups.ts';
 import {
   AGAIN,
   comeBackFrom,
@@ -343,8 +345,10 @@ export function applyCommandWrites(
     const recorded = moved && from && from !== path && isRecorded(from);
     let isHome = false;
     let mayBeLost = false;
+    let wasMade = false;
     if (from && from !== path) {
       const file = ownEntry(state.files, from);
+      wasMade = file?.made === true;
       if (moved && file) {
         // What moved was there, and it lies now where another file may have gone.
         for (const one of [file, ownEntry(state.files, path)]) if (one?.gone) isThere(state, one);
@@ -381,11 +385,19 @@ export function applyCommandWrites(
       if (removed) markRemovedUnknown(state, existing);
       noteLeft(state, existing);
       noteEdit(state, existing);
+      if (recorded && from) noteMovedTest(state, existing, from, path, wasMade);
       outdateRuns(state, existing);
       touched.push({ file: existing, verb: changeVerb(change) });
       return;
     }
     if (existing && !existing.inferred) {
+      if (
+        moved &&
+        write.outOf &&
+        isTestInside(state.cwd, path) &&
+        existing.testLost?.kind === 'moved'
+      )
+        delete existing.testLost;
       // Words may be wrong: a branch not taken, a pattern that matched nothing. The record stands.
       maybe.push({ what: 'a command', path, place: write.place });
       if (!mayBeLost && (existing.gone || isDoubted(existing))) comesBack(existing, write);
@@ -434,13 +446,109 @@ export function applyCommandWrites(
     } else if (e.ts < file.firstChangedAt) file.firstChangedAt = e.ts;
     if (turn && !file.turnIds.includes(turn.id)) file.turnIds.push(turn.id);
     if (turn && !turn.filesTouched.includes(path)) turn.filesTouched.push(path);
+    if (moved && from && from !== path) noteMovedTest(state, file, from, path, wasMade);
+    else if (
+      moved &&
+      write.outOf &&
+      isTestInside(state.cwd, path) &&
+      file.testLost?.kind === 'moved'
+    )
+      delete file.testLost;
     noteLeft(state, file);
     noteEdit(state, file);
     // Beside a recorded file, what only words name takes nothing away.
     if (!hasRecordedFile(state)) outdateRuns(state, file);
     if (!dropped.has(path)) touched.push({ file, verb: isOpen ? MAY_HAVE : changeVerb(change) });
   };
-  for (const write of named) tell(write);
+  const movedTests = new Set<string>();
+  const allWrites = a.writes?.files ?? [];
+  const asideTests = isEarly(e)
+    ? []
+    : allWrites.filter(
+        (write) =>
+          write.aside &&
+          write.into !== undefined &&
+          write.change === 'delete' &&
+          isTestInside(state.cwd, write.path) &&
+          !isTestInside(state.cwd, write.into),
+      );
+  if (asideTests.length > 0) {
+    const places = new Set(asideTests.map((write) => write.place));
+    const moveJudged = steps
+      ? judgeCommand(
+          steps.map((step) =>
+            step.maybe &&
+            places.has(step.place) &&
+            /^(?:mv|git mv)$/.test(step.program) &&
+            !step.words.some((word) => /[*?[\]]/.test(word))
+              ? { ...step, maybe: undefined }
+              : step,
+          ),
+          withoutOthersQuestions(e, steps),
+        )
+      : undefined;
+    for (const write of asideTests) {
+      const into = write.into;
+      if (!into) continue;
+      const did = !ran(write) ? 'no' : (moveJudged?.did(write) ?? 'open');
+      if (did !== 'yes') continue;
+      const returned = allWrites.some(
+        (other) =>
+          other.place > write.place &&
+          other.path === write.path &&
+          other.outOf === into &&
+          ran(other) &&
+          (moveJudged?.did(other) ?? judged?.did(other)) === 'yes',
+      );
+      if (returned) continue;
+      const path = knownName(state, write.path);
+      const existing = ownEntry(state.files, path);
+      if (existing?.made) continue;
+      movedTests.add(path);
+      const file: FileState = existing ?? {
+        path,
+        changeCount: 0,
+        linesAdded: 0,
+        linesRemoved: 0,
+        kinds: [],
+        firstChangedAt: e.ts,
+        lastChangedAt: e.ts,
+        lastChangeSeq: e.seq,
+        lastCallId: a.callId,
+        turnIds: [],
+        inferred: true,
+      };
+      if (!existing) {
+        setEntry(state.files, path, file);
+        state.counters.filesChanged += 1;
+      }
+      file.changeCount += 1;
+      file.linesUnknown = true;
+      state.counters.linesUnknown = true;
+      markRemovedUnknown(state, file);
+      if (!file.kinds.includes('move')) file.kinds.push('move');
+      if (e.ts >= file.lastChangedAt) {
+        file.lastChangedAt = e.ts;
+        file.lastChangeSeq = e.seq;
+        file.lastCallId = a.callId;
+        file.lastChangePlace = write.place;
+        file.lastAgentId = e.agentId;
+        file.lastHunks = undefined;
+        delete file.linesOf;
+      }
+      file.testLost = { kind: 'moved', name: basename(path) };
+      if (turn && !file.turnIds.includes(turn.id)) file.turnIds.push(turn.id);
+      if (turn && !turn.filesTouched.includes(path)) turn.filesTouched.push(path);
+      noteLeft(state, file);
+      noteEdit(state, file);
+      outdateRuns(state, file);
+      if (!dropped.has(path)) touched.push({ file, verb: changeVerb('move') });
+    }
+  }
+  for (const write of named) {
+    if (movedTests.has(knownName(state, write.path))) continue;
+    tell(write);
+  }
 
   // Only now it is known what went, in this command too.
   const again = whatMayBeBack(state, a, makes, passed, isGone);

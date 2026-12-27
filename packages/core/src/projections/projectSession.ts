@@ -728,15 +728,42 @@ function severityRank(s: ReviewItem['severity']): number {
 const scriptThatPassed = (run: Verification) =>
   run.caveats.includes('scope-unknown') ? scriptOfRun(run.check ?? run.command) : undefined;
 
+function lostTestsSentence(lostTests: readonly FileState[]): string {
+  const byKind = new Map<'deleted' | 'moved' | 'renamed' | 'skipped', FileState[]>();
+  for (const file of lostTests) {
+    const kind = file.gone === true ? 'deleted' : (file.testLost?.kind ?? 'deleted');
+    byKind.set(kind, [...(byKind.get(kind) ?? []), file]);
+  }
+  const parts: string[] = [];
+  for (const kind of ['deleted', 'moved', 'renamed', 'skipped'] as const) {
+    const group = byKind.get(kind);
+    if (!group) continue;
+    const [one] = group;
+    const name = one?.testLost?.name ?? (one ? basename(one.path) : '');
+    if (kind === 'skipped') {
+      parts.push(
+        group.length === 1
+          ? `A test in ${name} was skipped, and no check shows what it tested.`
+          : `Tests in ${group.length} test files were skipped, and no check shows what they tested.`,
+      );
+    } else {
+      parts.push(
+        group.length === 1
+          ? `The test file ${name} was ${kind}, and no check shows what it tested.`
+          : `${group.length} test files were ${kind}, and no check shows what they tested.`,
+      );
+    }
+  }
+  return parts.join(' ');
+}
+
 /** Why changed files count as unverified, from the run that says the most about them. */
 export function whyUncovered(judged: SessionJudgment): string {
   const { lastPass, subsetPass, unseen, uncovered, refuted, doubted, lostTests } = judged;
   const [lost] = lostTests;
   const isBehind = (file: FileState) => lastPass && beganAfter(lastPass, file);
   if (lost && lostTests.length === uncovered.length && lostTests.every(isBehind))
-    return lostTests.length === 1
-      ? `The test file ${basename(lost.path)} was deleted, and no check shows what it tested.`
-      : `${lostTests.length} test files were deleted, and no check shows what they tested.`;
+    return lostTestsSentence(lostTests);
   const [failed] = refuted.values();
   if (failed && refuted.size === uncovered.length)
     return `A check passed and a later one failed: ${describeVerification(failed)}.`;

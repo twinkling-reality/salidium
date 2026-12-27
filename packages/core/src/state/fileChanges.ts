@@ -3,7 +3,7 @@ import { isWithinFolder, pathBelow } from '../verification/folders.ts';
 import { recheckOtherSpans } from './aside.ts';
 import { basename, type ChangeLog, clip } from './changeLog.ts';
 import { forgetEdits, judgeRunsAgain, noteEdit, outdateRuns } from './editOrder.ts';
-import { groupOf } from './fileGroups.ts';
+import { groupOf, isTestInside } from './fileGroups.ts';
 import { ownEntry, setEntry } from './keyedRecord.ts';
 import type { Activity, FileState, RunState, Turn } from './runState.ts';
 import { judgeTurnsAgain } from './settledTurns.ts';
@@ -128,6 +128,60 @@ export function renameFile(state: RunState, old: string, path: string, at: strin
 /** Notes whose lines a file keeps, before a call that may tell none becomes its last one. */
 export function keepLinesOf(file: FileState, callId: string): void {
   if (file.lastHunks && file.lastCallId !== callId) file.linesOf ??= file.lastCallId;
+}
+
+const dirnameOf = (path: string) => {
+  const i = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+  return i >= 0 ? path.slice(0, i) : '';
+};
+
+const SKIP_COMMENT = /^\s*(?:\/\/|#|\/\*|\*)/;
+const SKIP_CALL =
+  /(?<!['"`])\b(?:(?:it|test|describe)\.skip|xit|xdescribe|xtest)\s*\(|(?<!['"`])@pytest\.mark\.skip\b|(?<!['"`])\bt\.Skip(?:f|Now)?\s*\(/g;
+
+function skippedDelta(hunks: FileChange['hunks']): number {
+  if (!hunks) return 0;
+  let delta = 0;
+  for (const hunk of hunks)
+    for (const line of hunk.lines) {
+      const sign = line[0];
+      if (sign !== '+' && sign !== '-') continue;
+      const text = line.slice(1);
+      if (SKIP_COMMENT.test(text)) continue;
+      const count = text.match(SKIP_CALL)?.length ?? 0;
+      if (count > 0) delta += sign === '+' ? count : -count;
+    }
+  return delta;
+}
+
+/** Updates `file.testLost` when a move takes a test file out of the tests, or brings it back. */
+export function noteMovedTest(
+  state: RunState,
+  file: FileState,
+  from: string,
+  to: string,
+  wasMade: boolean,
+): void {
+  if (isTestInside(state.cwd, from) && !isTestInside(state.cwd, to) && !wasMade) {
+    const kind = dirnameOf(from) === dirnameOf(to) ? 'renamed' : 'moved';
+    file.testLost = { kind, name: basename(from) };
+  } else if (isTestInside(state.cwd, to) && file.testLost && file.testLost.kind !== 'skipped') {
+    delete file.testLost;
+  }
+}
+
+/** Updates `file.testLost` when a recorded edit adds or removes a skipped test marker. */
+export function noteSkippedTests(state: RunState, file: FileState, change: FileChange): void {
+  if (change.change === 'delete' || !change.hunks || !isTestInside(state.cwd, file.path)) return;
+  const delta = skippedDelta(change.hunks);
+  if (delta === 0) return;
+  const current = file.testLost?.kind === 'skipped' ? (file.testLost.count ?? 1) : 0;
+  const next = current + delta;
+  if (next > 0) {
+    file.testLost = { kind: 'skipped', name: basename(file.path), count: next };
+  } else if (file.testLost?.kind === 'skipped') {
+    delete file.testLost;
+  }
 }
 
 export function dropKind(file: FileState, dropped: FileChangeKind): void {
@@ -285,6 +339,10 @@ export function applyFileChange(
     return;
   }
   judgeTurnsAgain(state);
+  const wasMade =
+    change.movedFrom !== undefined &&
+    change.movedFrom !== change.path &&
+    ownEntry(state.files, change.movedFrom)?.made === true;
   if (change.movedFrom && change.movedFrom !== change.path)
     renameFile(state, change.movedFrom, change.path, e.ts);
   const existing = ownEntry(state.files, change.path);
@@ -334,6 +392,9 @@ export function applyFileChange(
       delete file.linesOf;
     }
   }
+  if (change.movedFrom && change.movedFrom !== change.path)
+    noteMovedTest(state, file, change.movedFrom, change.path, wasMade);
+  noteSkippedTests(state, file, change);
   delete file.inferred;
   if (byTool) file.meant = true;
   if (change.userModifiedBefore) file.userModifiedBefore = true;

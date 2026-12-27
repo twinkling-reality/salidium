@@ -104,6 +104,7 @@ interface KeptFile {
   made: true | undefined;
   meant: true | undefined;
   gone: true | undefined;
+  testLost: FileState['testLost'];
   printed: true | undefined;
   shared: true | undefined;
   inferred: boolean;
@@ -319,7 +320,9 @@ export function judgeSession(state: RunState): SessionJudgment {
   const documents: FileState[] = [];
   const lostTests: FileState[] = [];
   for (const file of files) {
-    const isLost = file.gone === true && isTestFile(nameInside(base, file.path));
+    const isLost =
+      (file.gone === true && isTestFile(nameInside(base, file.path))) ||
+      file.testLost !== undefined;
     let entry = before.get(file.path);
     const lastRun = entry?.run;
     if (entry && isSameChange(entry, file) && !(entry.run && known.removed.has(entry.run))) {
@@ -337,6 +340,7 @@ export function judgeSession(state: RunState): SessionJudgment {
         callId: file.lastCallId,
         place: file.lastChangePlace,
         gone: file.gone,
+        testLost: file.testLost,
         printed: file.printed,
         shared: file.shared,
         run: isLost ? undefined : coveringRun(known.passes, file, base),
@@ -421,6 +425,7 @@ function isSameChange(entry: KeptFile, file: FileState): boolean {
     entry.at === file.lastChangedAt &&
     entry.callId === file.lastCallId &&
     entry.gone === file.gone &&
+    entry.testLost === file.testLost &&
     entry.printed === file.printed &&
     entry.shared === file.shared &&
     entry.place === file.lastChangePlace

@@ -267,6 +267,11 @@ export interface FileState {
   made?: true;
   /** The last change removed it. */
   gone?: true;
+  /**
+   * How a test file stopped running: moved out of the tests, renamed so it is no longer a test, or
+   * with a test switched off in a recorded change. Absent for a deleted file (`gone` tells that).
+   */
+  testLost?: { kind: 'moved' | 'renamed' | 'skipped'; name: string; count?: number };
   /** The last change is what a check printed or reported into it. */
   printed?: true;
   /** An edit tool changed it, so it is no leftover, wherever it lies in the project. */
