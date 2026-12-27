@@ -665,3 +665,194 @@ describe('session-granular retention', () => {
     }
   });
 });
+
+describe('store reliability and upgrade invariants', () => {
+  it('skips redundant meta version writes when reopening an up-to-date store', () => {
+    const { path, store } = temporaryStore();
+    store.close();
+    const db = new DatabaseSync(path);
+    db.exec(`
+      CREATE TRIGGER block_meta_version_update BEFORE UPDATE ON meta
+      WHEN NEW.key IN ('schema_version', 'storage_layout_version')
+      BEGIN SELECT RAISE(ABORT, 'redundant meta write'); END;
+    `);
+    db.close();
+    const reopened = new SqliteStore(path);
+    reopened.close();
+  });
+
+  it('uses BEGIN IMMEDIATE in transaction so concurrent writes cannot cause SQLITE_BUSY_SNAPSHOT', () => {
+    const { path, store } = temporaryStore();
+    const other = new SqliteStore(path, { concurrentWriter: true });
+    (other as unknown as { db: DatabaseSync }).db.exec('PRAGMA busy_timeout = 0;');
+    try {
+      store.upsertSession(summary('codex:t1'));
+      let otherErr: unknown;
+      store.transaction(() => {
+        store.getSession('codex:t1');
+        // With deferred BEGIN, another writer can commit here and trigger errcode 517 on upgrade.
+        // With BEGIN IMMEDIATE, this transaction already owns the write lock.
+        try {
+          other.setRetentionPolicy(90);
+        } catch (err) {
+          otherErr = err;
+        }
+        store.upsertSession({ ...summary('codex:t1'), title: 'updated' });
+      });
+      expect(otherErr).toMatchObject({ errcode: 5 });
+      expect(store.getSession('codex:t1')?.title).toBe('updated');
+    } finally {
+      other.close();
+      store.close();
+    }
+  });
+
+  it('hides unerased rows of a forgotten session from every store read method', () => {
+    const { store } = temporaryStore();
+    const id = 'codex:forgotten-read';
+    const ts = '2026-12-01T00:00:10.000Z';
+    try {
+      store.upsertSession(summary(id));
+      store.insertEvents([
+        { ...message(id, `${id}#m1`), ts },
+        {
+          id: `${id}#t1`,
+          sessionId: id,
+          seq: 1,
+          ts,
+          tsSource: 'provider',
+          source: { provider: 'codex', channel: 'rollout' },
+          kind: 'turn.started',
+          turnId: 't1',
+          prompt: 'secret prompt',
+        },
+      ]);
+      store.insertChanges(
+        [
+          {
+            sessionId: id,
+            seq: 0,
+            ordinal: 0,
+            ts,
+            facet: 'why',
+            summary: 'secret change',
+            epistemic: 'reported',
+            refs: [`${id}#m1`],
+          },
+        ],
+        'v-test',
+      );
+      store.saveCheckpoint(id, 1, 'v-test', {
+        sessionId: id,
+        provider: 'codex',
+        providerSessionId: 'forgotten-read',
+        cwd: '/repo',
+        status: 'ended',
+        latestSeq: 1,
+        turns: [],
+        files: {},
+        toolCalls: {},
+        verifications: [],
+        reviewItems: [],
+        approaches: [],
+        counters: {
+          turns: 0,
+          toolCalls: 0,
+          commands: 0,
+          filesChanged: 0,
+          linesAdded: 0,
+          linesRemoved: 0,
+          reviewOpen: 0,
+          remaining: 0,
+        },
+      } as never);
+      expect(store.forgetSession(id)).toBe(true);
+      expect(store.checkpointAtOrBefore(id, 'v-test', 1)).toBeUndefined();
+      expect(store.changesBefore(id, 1, 10)).toEqual([]);
+      expect(store.eventIds(id)).toEqual([]);
+      expect(store.existingEventIds(id, [`${id}#m1`])).toEqual([]);
+      expect(store.countEvents(id)).toBe(0);
+      expect(store.wordsAt(id, [ts])).toEqual([]);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('does not delete rows with empty-string timestamps during retention', () => {
+    const { path, store } = temporaryStore();
+    try {
+      store.upsertSession(summary('codex:empty-ts'));
+      store.insertEvents([message('codex:empty-ts')]);
+      const db = new DatabaseSync(path);
+      db.prepare("UPDATE sessions SET last_event_at = '', started_at = '' WHERE id = ?").run(
+        'codex:empty-ts',
+      );
+      db.close();
+      const preview = store.retentionPreview(30, new Date('2026-12-27T00:00:00.000Z'));
+      expect(preview.sessions).toEqual([]);
+      const deleted = store.applyStorageDeletion(
+        { kind: 'retention', days: 30 },
+        new Date('2026-12-27T00:00:00.000Z'),
+      );
+      expect(deleted.status).toBe('deleted');
+      if (deleted.status === 'deleted') expect(deleted.removedSessionIds).toEqual([]);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('re-judges misclassified internal sessions in non-Salidium explainer folders', () => {
+    const { store } = temporaryStore();
+    try {
+      store.upsertSession({
+        ...summary('codex:user-explainer'),
+        cwd: '/Users/alice/projects/explainer',
+        internal: true,
+      });
+      store.upsertSession({
+        ...summary('codex:salidium-explainer'),
+        cwd: '/Users/alice/.salidium/explainer',
+        internal: true,
+      });
+      expect(store.sessionsNeedingReplay('9.9.9', 10).map((row) => row.sessionId)).toEqual([
+        'codex:user-explainer',
+      ]);
+      expect(store.countSessionsNeedingReplay('9.9.9')).toBe(1);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('keeps older Z-marked sessions queued for cleaning even behind ownUntil', () => {
+    const { path, store } = temporaryStore();
+    store.saveHistoryCleaning({
+      redactionVersion: '1',
+      phase: 'done',
+      afterSession: '',
+      changedSessions: 0,
+      changedEvents: 0,
+      failedSessions: 0,
+      failed: [],
+      ownUntil: '2026-12-26T10:00:00.000Z',
+    });
+    store.upsertSession(summary('codex:rolled-back'));
+    store.close();
+
+    const db = new DatabaseSync(path);
+    db.prepare("UPDATE sessions SET updated_at = '2026-12-26T09:59:59.000Z' WHERE id = ?").run(
+      'codex:rolled-back',
+    );
+    db.close();
+
+    const reopened = new SqliteStore(path);
+    try {
+      const record = reopened.historyCleaning();
+      expect(record?.phase).toBe('done');
+      expect(reopened.sessionToClean('', record?.ownUntil ?? '')?.sessionId).toBe(
+        'codex:rolled-back',
+      );
+    } finally {
+      reopened.close();
+    }
+  });
+});

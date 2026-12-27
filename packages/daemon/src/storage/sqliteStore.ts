@@ -13,7 +13,7 @@ import type {
   StoredEvent,
 } from '@salidium/protocol';
 import { OPERATIONS_CONTRACT_VERSION } from '@salidium/protocol';
-import { isExplainerFolder } from '../enrich/explainerFolder.ts';
+import { explainerFolder, isExplainerFolder } from '../enrich/explainerFolder.ts';
 import { compactionShortage } from './compactionRoom.ts';
 import { PAGE_BYTES, PAGE_TABLES_DDL, PageTables } from './pageTables.ts';
 import type {
@@ -118,7 +118,10 @@ const KNOWN = `SELECT id, provider_session_id AS providerSessionId, title,
  */
 const WORTH_JUDGING_AGAIN = `s.latest_seq >= 0
           AND (s.internal = 0 OR (s.cwd <> ''
-            AND rtrim(s.cwd, '/') NOT LIKE '%/explainer' AND s.cwd NOT LIKE '%\\explainer'))`;
+            AND rtrim(s.cwd, '/') NOT LIKE '%/.salidium/explainer'
+            AND rtrim(s.cwd, '\\') NOT LIKE '%\\.salidium\\explainer'
+            AND rtrim(s.cwd, '/') <> ?
+            AND rtrim(s.cwd, '\\') <> ?))`;
 
 /*
  * Every typed word has to appear somewhere in the row's name, repo, path or provider session id —
@@ -328,19 +331,32 @@ export class SqliteStore implements SalidiumStore {
     }
     this.eventsHaveRowid = eventsTableHasRowid(this.db);
     this.stmts = this.prepareAll();
-    this.stmts.setMeta.run('schema_version', String(SCHEMA_VERSION));
-    if (!hadLegacyTables) this.stmts.setMeta.run(PAGES_CLEAN_KEY, new Date().toISOString());
-    else
-      try {
-        this.doubtPages();
-      } catch (error) {
-        // On a full disk what is stored is still read and shown.
-        if (!writeFailure(error)) throw error;
-        this.isInDoubt = true;
+    try {
+      const schemaVersion = this.stmts.getMeta.get('schema_version') as
+        | { value?: string }
+        | undefined;
+      if (schemaVersion?.value !== String(SCHEMA_VERSION))
+        this.stmts.setMeta.run('schema_version', String(SCHEMA_VERSION));
+      if (!hadLegacyTables) this.stmts.setMeta.run(PAGES_CLEAN_KEY, new Date().toISOString());
+      else
+        try {
+          this.doubtPages();
+        } catch (error) {
+          // On a full disk what is stored is still read and shown.
+          if (!writeFailure(error)) throw error;
+          this.isInDoubt = true;
+        }
+      if (hasOptimizedStorageLayout(this.db)) {
+        const layoutVersion = this.stmts.getMeta.get('storage_layout_version') as
+          | { value?: string }
+          | undefined;
+        if (layoutVersion?.value !== String(STORAGE_LAYOUT_VERSION))
+          this.stmts.setMeta.run('storage_layout_version', String(STORAGE_LAYOUT_VERSION));
       }
-    if (hasOptimizedStorageLayout(this.db))
-      this.stmts.setMeta.run('storage_layout_version', String(STORAGE_LAYOUT_VERSION));
-    this.stmts.pruneFingerprintConflicts.run(MAX_RAW_FINGERPRINT_CONFLICTS - 1);
+      this.stmts.pruneFingerprintConflicts.run(MAX_RAW_FINGERPRINT_CONFLICTS - 1);
+    } catch (error) {
+      if (!writeFailure(error)) throw error;
+    }
   }
 
   /**
@@ -688,16 +704,16 @@ export class SqliteStore implements SalidiumStore {
                 (SELECT COALESCE(SUM(length(state_json)), 0) FROM checkpoints p WHERE p.session_id = s.id)
                   AS bytes
            FROM sessions s
-          WHERE COALESCE(s.last_event_at, s.started_at) < ?
+          WHERE COALESCE(NULLIF(s.last_event_at, ''), NULLIF(s.started_at, '')) < ?
             AND NOT EXISTS (SELECT 1 FROM session_pins p WHERE p.session_id = s.id)
             AND NOT EXISTS (SELECT 1 FROM json_each(?) x WHERE x.value = s.id)
-          ORDER BY COALESCE(s.last_event_at, s.started_at), s.id
+          ORDER BY COALESCE(NULLIF(s.last_event_at, ''), NULLIF(s.started_at, '')), s.id
           LIMIT ?`,
       ),
       retentionSources: this.db.prepare(
         `SELECT s.id, src.path, src.inode, src.byte_offset
            FROM sessions s JOIN sources src ON src.session_id = s.id
-          WHERE COALESCE(s.last_event_at, s.started_at) < ?
+          WHERE COALESCE(NULLIF(s.last_event_at, ''), NULLIF(s.started_at, '')) < ?
             AND NOT EXISTS (SELECT 1 FROM session_pins p WHERE p.session_id = s.id)
             AND NOT EXISTS (SELECT 1 FROM json_each(?) x WHERE x.value = s.id)`,
       ),
@@ -753,7 +769,7 @@ export class SqliteStore implements SalidiumStore {
   }
 
   transaction<T>(fn: () => T): T {
-    this.db.exec('BEGIN');
+    this.db.exec('BEGIN IMMEDIATE');
     try {
       const out = fn();
       this.db.exec('COMMIT');
@@ -956,7 +972,8 @@ export class SqliteStore implements SalidiumStore {
   }
 
   sessionsNeedingReplay(reducerVersion: string, limit: number): SessionNeedingReplay[] {
-    const rows = this.stmts.sessionsNeedingReplay.all(reducerVersion, limit) as Array<{
+    const own = explainerFolder();
+    const rows = this.stmts.sessionsNeedingReplay.all(own, own, reducerVersion, limit) as Array<{
       id: string;
       provider: string;
       provider_session_id: string;
@@ -973,7 +990,13 @@ export class SqliteStore implements SalidiumStore {
   }
 
   countSessionsNeedingReplay(reducerVersion: string, besides: readonly string[] = []): number {
-    const row = this.stmts.countSessionsNeedingReplay.get(JSON.stringify(besides), reducerVersion);
+    const own = explainerFolder();
+    const row = this.stmts.countSessionsNeedingReplay.get(
+      own,
+      own,
+      JSON.stringify(besides),
+      reducerVersion,
+    );
     return (row as { n: number }).n;
   }
 
@@ -1079,6 +1102,7 @@ export class SqliteStore implements SalidiumStore {
     reducerVersion: string,
     seq: number,
   ): CheckpointRow | undefined {
+    if (this.notErased().has(sessionId)) return undefined;
     const row = this.stmts.checkpointAtOrBefore.get(sessionId, reducerVersion, seq) as
       | { seq: number; reducer_version: string; state_json: EncodedJson }
       | undefined;
@@ -1119,7 +1143,7 @@ export class SqliteStore implements SalidiumStore {
   }
 
   existingEventIds(sessionId: string, eventIds: readonly string[]): string[] {
-    if (eventIds.length === 0) return [];
+    if (eventIds.length === 0 || this.notErased().has(sessionId)) return [];
     return (
       this.stmts.existingEventIds.all(sessionId, JSON.stringify(eventIds)) as Array<{
         event_id: string;
@@ -1128,11 +1152,13 @@ export class SqliteStore implements SalidiumStore {
   }
 
   wordsAt(sessionId: string, times: readonly string[]): StoredEvent[] {
+    if (times.length === 0 || this.notErased().has(sessionId)) return [];
     const rows = this.stmts.wordsAt.all(sessionId, JSON.stringify(times));
     return (rows as Array<{ json: EncodedJson }>).map(({ json }) => decodeEventJson(json));
   }
 
   eventIds(sessionId: string): string[] {
+    if (this.notErased().has(sessionId)) return [];
     return (this.stmts.eventIds.all(sessionId) as Array<{ event_id: string }>).map(
       (r) => r.event_id,
     );
@@ -1145,10 +1171,12 @@ export class SqliteStore implements SalidiumStore {
   }
 
   countEvents(sessionId: string): number {
+    if (this.notErased().has(sessionId)) return 0;
     return (this.stmts.countEvents.get(sessionId) as { n: number } | undefined)?.n ?? 0;
   }
 
   changesBefore(sessionId: string, beforeSeq: number, limit: number): SemanticChange[] {
+    if (this.notErased().has(sessionId)) return [];
     const rows = this.stmts.changesBefore.all(sessionId, beforeSeq, limit) as Array<{
       json: string;
     }>;
@@ -2278,14 +2306,39 @@ export class SqliteStore implements SalidiumStore {
     const isOfOlder = (table: string, column: string) =>
       this.db.prepare(`SELECT 1 FROM ${table} WHERE ${column} GLOB '*Z' LIMIT 1`).get() !==
       undefined;
-    if (!isOfOlder('sessions', 'updated_at') && !isOfOlder('session_tombstones', 'deleted_at'))
-      return;
+    const olderSessionAt = (
+      this.db
+        .prepare("SELECT MIN(updated_at) AS at FROM sessions WHERE updated_at GLOB '*Z'")
+        .get() as { at: string | null } | undefined
+    )?.at;
+    const hasOlderSession = olderSessionAt != null;
+    if (!hasOlderSession && !isOfOlder('session_tombstones', 'deleted_at')) return;
     const record = this.historyCleaning();
     this.atomically(() => {
       this.db.prepare('DELETE FROM meta WHERE key = ?').run(PAGES_CLEAN_KEY);
-      if (record?.phase !== 'done') return;
-      // After removals alone the cleaning has no session to read, so only its last part is due again.
+      if (!record) return;
+      const earliest = hasOlderSession ? ownTime(olderSessionAt) : undefined;
+      if (record.phase !== 'done') {
+        if (
+          earliest !== undefined &&
+          (record.ownUntil === undefined || earliest < record.ownUntil)
+        ) {
+          const nextSince =
+            record.nextSince === undefined || earliest < record.nextSince
+              ? earliest
+              : record.nextSince;
+          this.saveHistoryCleaning({ ...record, ownUntil: earliest, nextSince });
+        }
+        return;
+      }
+      // Keep any session written by 0.9.0 queued even when clock skew puts updated_at behind ownUntil.
       const since = record.ownUntil ?? '';
+      if (hasOlderSession) {
+        if (earliest !== undefined && since !== '' && earliest < since)
+          this.saveHistoryCleaning({ ...record, ownUntil: earliest });
+        return;
+      }
+      // After removals alone the cleaning has no session to read, so only its last part is due again.
       if (this.sessionToClean('', since)) return;
       const ownUntil = new Date().toISOString();
       this.saveHistoryCleaning({ ...record, phase: 'pages', since, ownUntil });
