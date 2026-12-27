@@ -690,10 +690,11 @@ const isOwn = ({ truth }: Seen, [whose]: Said, run: Run) => {
   const ran = truth.ran(run);
   const own = ran && output(ran.check.kind, 'fail', ran.tests).text.trim();
   const isIts = !!ran?.isAlone || own === run.printed?.text.trim();
+  const hasWrapper = ran?.end === 'hiddenPass' || ran?.end === 'hiddenFail';
   return [
     wrongUnless(whose !== 'this run' || isIts, 'other steps printed it too'),
     wrongUnless(
-      whose !== 'the entire command' || !ran?.isAlone,
+      whose !== 'the entire command' || !ran?.isAlone || hasWrapper,
       'names the whole command, and this run is all that it did',
     ),
   ];
@@ -1066,6 +1067,24 @@ export const ROWS: Rows = {
           resultOf(seen, run, result),
         ];
       },
+    ],
+  ],
+  stashes: [
+    [
+      'A stash made @T [in @X ]is still open (git stash).',
+      ({ truth }, [time], { stashes }) => [
+        wrongUnless((stashes?.length ?? 0) === 1, 'wrong number of open stashes'),
+        wrongUnless(truth.end.asides.length > 0, 'no stash is still open'),
+        wrongUnless(isAt(time, stashes?.[0]?.at), 'names another stash time'),
+      ],
+    ],
+    [
+      '@N stashes are still open (git stash), most recently @T.',
+      ({ truth }, [count, time], { stashes }) => [
+        wrongUnless(number(count) === stashes?.length, 'wrong number of open stashes'),
+        wrongUnless(truth.end.asides.length > 0, 'no stash is still open'),
+        wrongUnless(isAt(time, stashes?.at(-1)?.at), 'names another stash time'),
+      ],
     ],
   ],
   none: [
@@ -2314,7 +2333,6 @@ export const UNSAID: Readonly<Record<string, string>> = {
   'notes: Combined numbers of {@N|several} runs.': 'the same',
   'reason: from the output @T': 'no failed test has a name before T2d',
   'copyTest: Failed: @X': 'the same',
-  'held: No later changes are recorded in this session.': 'nobody fills it before T4',
   'conflict: @X': 'each run here has one record',
   'notes: The records of this run contradict each other.': 'the same',
   'commits: The record does not show whether {the commit @T was made|@N commits were made, the last @T}.[ @X]':

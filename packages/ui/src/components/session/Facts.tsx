@@ -82,12 +82,13 @@ export function Facts({ page }: { page: SessionPage }) {
     say.maybe(files),
     say.plan(facts),
   ];
-  const [claim, passed, outside, uncompared, background, folder, lostTests] = [
+  const [claim, passed, outside, uncompared, background, stashes, folder, lostTests] = [
     say.claim(facts),
     say.passed(files),
     say.outside(files),
     say.uncompared(facts),
     say.background(facts),
+    say.stashes(facts, shown),
     say.folder(files),
     say.lostTests(facts.lostTests),
   ];
@@ -129,6 +130,7 @@ export function Facts({ page }: { page: SessionPage }) {
         </p>
       ))}
       <Absent n={facts.less?.apart} what="check" />
+      {stashes && <p className="sp-note sp-apart">{stashes}</p>}
       {facts.others.length > 0 && (
         <div className="sp-after">
           <Theirs page={page} list={facts.others} less={facts.less?.others} sum={facts.otherSum} />

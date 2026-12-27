@@ -395,7 +395,7 @@ describe('a command that failed, with another step behind its check', () => {
     expect(group).toBe('day');
     expect(line).toMatch(NOBODY_KNOWS);
     expect(ran('ruff check . && npx prettier --check .', output).line).toBe(
-      'passed, but the command reported an error',
+      'passed, but the command reported an error. Files may have changed since.',
     );
     // Alone it is the one that ended with an error.
     expect(ran('ruff check .', output).line).toBe('failed');

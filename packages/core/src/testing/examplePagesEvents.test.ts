@@ -7,7 +7,7 @@ import { EXAMPLE_NOW, type ExampleName, examplePages } from './examplePages.ts';
 import { stateOf } from './examplePagesBuilder.ts';
 import { exampleAround, exampleEvents } from './examplePagesEvents.ts';
 
-/** What the judges of unit 14 will add, and the sentences that wait for it. */
+/** What still waits for later units (T2d failed test names, and bare `sed` trial). */
 function withoutNew(page: SessionPage): SessionPage {
   const { facts } = page;
   return {
@@ -15,7 +15,6 @@ function withoutNew(page: SessionPage): SessionPage {
     facts: {
       ...facts,
       apart: [],
-      after: facts.after.map(({ held: _, ...after }) => after),
       runs: facts.runs.map(({ failed: _, ...run }) => run),
     },
   };
@@ -74,7 +73,6 @@ describe('the events of an example', () => {
  */
 describe('waits for unit 14', () => {
   const waits: Array<[sentence: string, name: ExampleName]> = [
-    ['held: no later change is recorded', 'passed'],
     ['reason and copyTest: the failed test by name', 'failed'],
     ['trial and aside: runs that say nothing about the files as they are', 'trial'],
   ];

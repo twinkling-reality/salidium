@@ -1024,6 +1024,20 @@ export function wordsIn(zone: string | undefined, now?: string | number) {
     output: ({ printed: text }: Run) => (text?.text ? s(printed(text)) : undefined),
     /** A run that says nothing about the files as the agent left them. */
     tried: (one: Apart, shown?: Shown) => s(tried(one, shown)),
+    /** Stashes recorded in this session that have not been popped or dropped. */
+    stashes({ stashes }: Facts, shown?: Shown) {
+      if (!stashes?.length) return undefined;
+      if (stashes.length === 1) {
+        const [one] = stashes;
+        if (!one) return undefined;
+        const where = one.where ? ` ${inFolder(one.where)}` : '';
+        return s(`A stash made ${at(one.at, shown)}${where} is still open (git stash).`);
+      }
+      const last = stashes.at(-1);
+      return s(
+        `${num(stashes.length)} stashes are still open (git stash)${last ? `, most recently ${at(last.at, shown)}` : ''}.`,
+      );
+    },
     none: ({ known }: Facts) => maybe(none(known)),
     /** What the agent says of tests, beside what the record holds. The quote stands in it. */
     claim: ({ claim }: Facts) =>

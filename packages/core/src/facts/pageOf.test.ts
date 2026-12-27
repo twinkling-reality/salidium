@@ -158,8 +158,10 @@ describe('a finished request', () => {
       runs: [{ command: 'npx vitest run', end: 'passed', counts: { passed: 11 }, step: 'c1' }],
       after: [{ changed: [], perhaps: [], wrote: [], others: [], pauses: 0 }],
     });
-    // Whether nothing at all changed later is not known yet, so it is not said.
-    expect(page.facts.after.map(say.held)).toEqual([undefined]);
+    // Nothing changed or ran behind this run, so the page states it.
+    expect(page.facts.after.map(say.held)).toEqual([
+      'No later changes are recorded in this session.',
+    ]);
     expect([row.run?.end, row.late]).toEqual(['passed', undefined]);
   });
 });
@@ -3761,5 +3763,95 @@ describe('the same record', () => {
     const told = { ends: undefined };
     for (const event of events) toldIn([event], told);
     expect(pageOf(state, Date.parse('2026-08-16T12:00:00.000Z'), told)).toEqual(page);
+  });
+});
+
+describe('T4 page facts: held, gaps, behind, open stashes, and tmp paths', () => {
+  const ran = doing((b) => [b.command('c1', 'npx vitest run', PASSED, { exitCode: 0 })]);
+
+  it('sets held only when no gap, uncompared session, behind program, or open stash lies after the run', () => {
+    expect(pageFrom(ran).facts.after[0]?.held).toBe('record');
+    expect(pageFrom(ran, { uncompared: 1 }).facts.after[0]?.held).toBeUndefined();
+    expect(
+      pageFrom(ran, {
+        gaps: [{ from: '2026-08-16T10:40:00.000Z', to: '2026-08-16T10:50:00.000Z' }],
+      }).facts.after[0]?.held,
+    ).toBeUndefined();
+    expect(
+      pageFrom(ran, { gaps: [{ from: '2026-08-16T10:40:00.000Z', to: null }] }).facts.after[0]
+        ?.held,
+    ).toBeUndefined();
+    expect(
+      pageFrom(ran, {
+        gaps: [{ from: '2026-08-16T09:00:00.000Z', to: '2026-08-16T09:30:00.000Z' }],
+      }).facts.after[0]?.held,
+    ).toBe('record');
+    expect(
+      pageFrom(
+        doing((b) => [
+          b.command('c1', 'npx vitest run && scripts/after.sh', PASSED, { exitCode: 0 }),
+        ]),
+      ).facts.after[0]?.held,
+    ).toBeUndefined();
+  });
+
+  it('names an open stash and clears held after the run', () => {
+    const stashed = doing((b) => [
+      b.edit('e1', '/repo/app/src/a.ts', 1, 1),
+      b.command('c1', 'npx vitest run', PASSED, { exitCode: 0 }),
+      b.command('s1', 'git stash', 'Saved working directory and index state WIP on main\n', {
+        exitCode: 0,
+      }),
+    ]);
+    const page = pageFrom(stashed);
+    expect(page.facts.stashes).toHaveLength(1);
+    expect(page.facts.after[0]?.held).toBeUndefined();
+    expect(say.stashes(page.facts, say.shown(page))).toMatch(
+      /^A stash made at \d{2}:\d{2} is still open \(git stash\)\.$/,
+    );
+    expect(recordedLines(say, page)).toContain(say.stashes(page.facts, say.shown(page)));
+  });
+
+  it('treats /private/tmp as /tmp in cwd and rerun commands', () => {
+    const b = new EventBuilder();
+    const events = [
+      b.sessionStarted('/tmp/shop'),
+      b.turnStarted('Do it'),
+      b.toolCalled('c1', 'Bash', {
+        kind: 'command',
+        command: 'npm test',
+        cwd: '/private/tmp/shop',
+      }),
+      b.toolCompleted(
+        'c1',
+        'Bash',
+        {
+          kind: 'command',
+          exit: { code: 0, observation: 'explicit' },
+          outputExcerpt: PASSED,
+          outputChars: PASSED.length,
+          truncated: false,
+        },
+        false,
+      ),
+      b.turnEnded('Done.'),
+    ];
+    const state = stateOf(events, { id: b.sessionId, program: 'claude-code', cwd: '/tmp/shop' });
+    const page = pageOf(state, LOOKED_AT, toldOf(state, events));
+    expect(page.facts.runs[0]?.rerun?.command).toBe('npm test');
+    expect(page.facts.runs[0]?.where).toBeUndefined();
+  });
+
+  it('normalizes /private/tmp outside paths and cwd to /tmp', () => {
+    const page = pageFrom(doing((b) => [b.edit('e1', '/private/tmp/other/note.txt', 1, 0)]));
+    expect(page.files.outside?.paths).toEqual(['/tmp/other/note.txt']);
+    const b = new EventBuilder();
+    const events = [b.sessionStarted('/private/tmp/shop'), b.turnStarted('Hi'), b.turnEnded('Ok.')];
+    const state = stateOf(events, {
+      id: b.sessionId,
+      program: 'claude-code',
+      cwd: '/private/tmp/shop',
+    });
+    expect(pageOf(state, LOOKED_AT, toldOf(state, events)).cwd).toBe('/tmp/shop');
   });
 });

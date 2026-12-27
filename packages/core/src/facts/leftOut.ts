@@ -1,6 +1,7 @@
 import type { LeftOut } from '@salidium/protocol';
 import type { FileState, RunState } from '../state/runState.ts';
 import { resolveFolder } from '../verification/folders.ts';
+import { nameOf, type Work } from './filesOf.ts';
 import { isReadHere } from './putBack.ts';
 import {
   type Change,
@@ -13,7 +14,6 @@ import {
   unreadAt,
   type Way,
 } from './staged.ts';
-import { nameOf, type Work } from './today.ts';
 import { wentOn } from './told.ts';
 import { isApart, namedOf, pathIn } from './trees.ts';
 

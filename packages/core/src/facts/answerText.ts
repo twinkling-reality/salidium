@@ -298,7 +298,12 @@ const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
 export function near(text: string, { cwd, home, project }: Here): string {
   let out = text;
   // macOS writes the same folder with and without /private.
-  for (const root of new Set([cwd, cwd.replace(/^\/private(?=\/tmp\/)/, '')])) {
+  const roots = new Set([
+    cwd,
+    cwd.replace(/^\/private(?=\/tmp(?:\/|$))/, ''),
+    ...(cwd === '/tmp' || cwd.startsWith('/tmp/') ? [`/private${cwd}`] : []),
+  ]);
+  for (const root of roots) {
     if (root.length < 2) continue;
     out = out
       .replace(new RegExp(`${literal(root)}/(?=[\\w@[({*-]|\\.\\w)`, 'g'), '')

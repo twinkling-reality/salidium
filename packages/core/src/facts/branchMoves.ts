@@ -1,8 +1,8 @@
 import { commandWrites } from '../shell/commandWrites.ts';
 import type { Activity, RunState } from '../state/runState.ts';
 import { isWithinFolder } from '../verification/folders.ts';
+import { runsForWords } from './filesOf.ts';
 import { folderOf, has, isPath, LONGEST, namesIn } from './gitWords.ts';
-import { runsForWords } from './whoseError.ts';
 
 // Whether a command left the branch on which the session was. Most records name the branch only when
 // the session starts, so after that its commands and what Git printed are all that tells of it.

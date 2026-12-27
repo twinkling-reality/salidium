@@ -28,18 +28,10 @@ import {
 import { compareRuns } from '../verification/judgeRuns.ts';
 import { cut, inOneLine } from './answerText.ts';
 import { mayBeRefused, onlyCalled, wasLeft } from './background.ts';
+import { byTime, commandOf, isRefused, refusesPatch, scriptsIn } from './filesOf.ts';
 import { lostSight, type Paused } from './pauses.ts';
+import { allRuns, type Checked, shortRun } from './runsOf.ts';
 import { endsOf, most } from './size.ts';
-import {
-  allRuns,
-  byTime,
-  type Checked,
-  commandOf,
-  isRefused,
-  refusesPatch,
-  scriptsIn,
-  shortRun,
-} from './today.ts';
 import {
   allPrinted,
   eventsOf,
@@ -127,7 +119,7 @@ function howOf(call: Activity, { told, refused }: Seen): WayStep['how'] {
  * What a step printed: all of it, or so many characters of its beginning and its end. `of` counts all
  * that the program printed.
  */
-function printedBy(call: Activity, seen: Seen, longest?: number): Pick<WayStep, 'printed'> {
+function stepPrinted(call: Activity, seen: Seen, longest?: number): Pick<WayStep, 'printed'> {
   const { result, errorExcerpt } = call;
   const whole = seen.printed.get(call.callId) ?? outputOf(result) ?? errorExcerpt;
   if (!whole) return {};
@@ -215,7 +207,7 @@ function stepOf(call: Activity, seen: Seen, longest?: number): WayStep {
           },
         }
       : {}),
-    ...printedBy(call, seen, longest),
+    ...stepPrinted(call, seen, longest),
   };
 }
 

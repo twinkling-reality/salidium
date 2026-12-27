@@ -18,8 +18,8 @@ import {
   questions,
   sentences,
 } from './answerText.ts';
+import { folderAmong, mayBeOfAnother } from './runsOf.ts';
 import { bytesOf } from './size.ts';
-import { folderAmong, mayBeOfAnother } from './today.ts';
 
 /** The groups of the list in their order. `day` stands for one group for each day. */
 export const ROW_GROUPS = [

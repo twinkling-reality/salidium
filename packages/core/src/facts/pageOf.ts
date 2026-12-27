@@ -14,7 +14,7 @@ import {
 } from '@salidium/protocol';
 import { readCheckClaim } from '../claims/checkClaims.ts';
 import { WORKING_STALE_MS } from '../projections/summarizeSession.ts';
-import { treeOf } from '../state/aside.ts';
+import { openStashesOf, treeOf } from '../state/aside.ts';
 import { basename } from '../state/changeLog.ts';
 import { isTestFile } from '../state/fileGroups.ts';
 import type { Activity, FileState, RunState } from '../state/runState.ts';
@@ -26,34 +26,37 @@ import { blocks, cut, inOneLine, opening, plain, replaced, sentences } from './a
 import { brokenOffIn, inBackground, onlyCalled, runningNow, wasLeft } from './background.ts';
 import { leavesBranch } from './branchMoves.ts';
 import { timesChanged } from './changes.ts';
-import { notCommitted } from './leftOut.ts';
-import { lostSight, pausedAfter } from './pauses.ts';
-import { bytesOf, endsOf, lessOf, most, room } from './size.ts';
-import { theirsOf } from './theirs.ts';
 import {
-  allRuns,
   byTime,
-  type Checked,
   changedFile,
-  checkIn,
   commandOf,
   hereOf,
   isRefused,
-  type LastRun,
-  lastRuns,
-  lateFiles,
   linesOf,
   nameOf,
-  openRuns,
-  runFacts,
   type Size as SizeOfRuns,
-  shortRun,
   sumOf,
   tellsOf,
   type Work,
   workOf,
   writers,
-} from './today.ts';
+} from './filesOf.ts';
+import { notCommitted } from './leftOut.ts';
+import { lostSight, pausedAfter } from './pauses.ts';
+import {
+  allRuns,
+  type Checked,
+  checkIn,
+  type LastRun,
+  lastRuns,
+  lateFiles,
+  openRuns,
+  runFacts,
+  shortRun,
+  whereOf,
+} from './runsOf.ts';
+import { bytesOf, endsOf, lessOf, most, room } from './size.ts';
+import { theirsOf } from './theirs.ts';
 import { isCut, isWithheld, NO_MODEL, outputOf, readable, wentOn, wordsOf } from './told.ts';
 import { isApart, namedOf, pathIn, treesOf } from './trees.ts';
 import {
@@ -533,6 +536,11 @@ function factsOf(from: Read, clock: Clock, size: Size, status: State): Facts {
     return [{ kind: 'trial', run: shortRun(state, run, around), ...words, file }];
   });
   const apart = most(trials, n);
+  const stashes = openStashesOf(state).map(({ at, callId, folder }) => ({
+    at,
+    step: callId,
+    ...(folder ? whereOf(state, { folder }) : {}),
+  }));
   const { background, left } = backgroundOf(from, facts.started, clock);
   const judged = judgeSession(state);
   const lostTests: LostTest[] = judged.lostTests
@@ -564,6 +572,7 @@ function factsOf(from: Read, clock: Clock, size: Size, status: State): Facts {
     ...(lostTests.length > 0 ? { lostTests } : {}),
     ...(background ? { background } : {}),
     apart: apart.list,
+    ...(stashes.length > 0 ? { stashes } : {}),
     others: taken.list,
     ...(taken.sum ? { otherSum: taken.sum } : {}),
     ...(around.uncompared ? { uncompared: around.uncompared } : {}),
@@ -807,8 +816,12 @@ function writtenOf({ explained }: RunState): SessionPage['written'] {
 }
 
 /** When the record begins. Of what happened in a pause only the start of the session is kept. */
-function recordedFrom({ startedAt = '' }: RunState, { pauses = [] }: Around): string {
-  return pauses.find(({ from, to }) => from <= startedAt && startedAt <= to)?.to ?? startedAt;
+function recordedFrom(
+  { startedAt = '', lastEventAt = '' }: RunState,
+  { pauses = [] }: Around,
+): string {
+  const to = pauses.find(({ from, to }) => from <= startedAt && startedAt <= to)?.to;
+  return to && (!lastEventAt || to <= lastEventAt) ? to : startedAt;
 }
 
 function pageIn(from: Read, clock: Clock, size: Size): SessionPage {

@@ -191,6 +191,7 @@ export function recordedLines(say: Say, page: SessionPage): string[] {
     ...[say.background(facts)].flatMap((text) => text ?? []),
     ...facts.apart.map((one) => say.tried(one, shown)),
     ...andMore(facts.less?.apart ?? 0, 'check'),
+    ...[say.stashes(facts, shown)].flatMap((text) => text ?? []),
     ...theirs(facts),
     ...[say.uncompared(facts)].flatMap((text) => text ?? []),
     ...[say.cutOff(facts)].flatMap((text) => text ?? []),

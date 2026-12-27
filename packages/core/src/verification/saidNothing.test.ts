@@ -704,7 +704,9 @@ describe('what is said of a file that no check covered', () => {
 
   it.each(KINDS)('counts it when the check came after it, alone: %s', (kind) => {
     const { row, trust, brief, record } = page(kind, 'after', false);
-    expect(record).not.toMatch(/later|after this run/);
+    expect(record).not.toMatch(
+      /^(?:Changed|Deleted) after this run|Referenced by a later command|May have modified files|Executed later/m,
+    );
     // What was made and removed again is no file of the session.
     if (kind === 'scratch') expect([row, trust]).toEqual([undefined, 'read-only']);
     else {

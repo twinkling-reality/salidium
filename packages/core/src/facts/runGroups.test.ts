@@ -179,7 +179,8 @@ describe('what limits several runs that passed', () => {
     expect(lines.filter((line) => line.includes('a part of the tests'))).toEqual([
       'These 14 runs may have covered only a part of the tests.',
     ]);
-    expect(lines).toHaveLength(15 + 1);
+    expect(lines).toHaveLength(15 + 1 + 1);
+    expect(lines.at(-1)).toBe('No later changes are recorded in this session.');
     const [group] = runGroups(say, page).shown;
     expect(group?.sets.map(({ runs, quiet }) => [runs.length, quiet])).toEqual([
       [14, true],

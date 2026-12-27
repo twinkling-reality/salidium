@@ -99,6 +99,7 @@ const places = {
   reason: runs((run, x) => (run.failed ?? []).map((one) => say.reason(run, one, shown(x)))),
   output: runs(say.output),
   tried: page((x) => x.facts.apart.map((one) => say.tried(one, shown(x)))),
+  stashes: page((x) => say.stashes(x.facts, shown(x))),
   none: page((x) => say.none(x.facts)),
   claim: page((x) => say.claim(x.facts)),
   cutOff: page((x) => say.cutOff(x.facts)),
@@ -426,13 +427,19 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
       'The same check ran 2 more times, most recently at 08:40. The command exceeded its time limit.',
   },
   reason: { failed: 'from the output at 10:23' },
-  output: { failed: 'Output of the entire command' },
+  output: {
+    failed: 'Output of the entire command',
+    blind: ['Output of this run', 'Output of this run', 'Output of this run', 'Output of this run'],
+    whichFailed: 'Output of the entire command',
+    odd: 'End of the output of this run',
+  },
   tried: {
     trial: [
       'Temporary change at 09:20 in src/size.ts, reverted afterwards. With “Math.floor” instead of “Math.round”: 9 passed, 2 failed.',
       'npm test ran at 09:24 while the changes were stashed (git stash): 11 passed.',
     ],
   },
+  stashes: {},
   none: {
     talk: 'No commands and no changes are recorded.',
     link: 'No commands and no changes are recorded.',
@@ -494,6 +501,7 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
       'blind',
       'whichFailed',
       'odd',
+      'numbers',
       'requests',
       'withheld',
       'heard',
@@ -698,7 +706,13 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
     requests: Array.from({ length: 16 }, () => NO_STEPS),
   },
   outside: { numbers: '3 files outside the project, 2 of them in temporary folders' },
-  withheld: { withheld: 'Not kept, because the file or the command can hold credentials.' },
+  withheld: {
+    blind: 'Not kept, because the file or the command can hold credentials.',
+    withheld: [
+      'Not kept, because the file or the command can hold credentials.',
+      'Not kept, because the file or the command can hold credentials.',
+    ],
+  },
   gap: {
     withheld: [
       '21,480 characters are missing here in the record.',
@@ -870,7 +884,17 @@ const expected: Record<keyof typeof places, On | { not: ExampleName[]; on: On }>
   copyTest: {
     failed: 'Failed: test_next_holiday\nAssertionError: the table ends on 2026-10-03',
   },
-  copyText: { failed: 'Output of the entire command, as far as it was recorded:' },
+  copyText: {
+    failed: 'Output of the entire command, as far as it was recorded:',
+    blind: [
+      'Output of this run, as far as it was recorded:',
+      'Output of this run, as far as it was recorded:',
+      'Output of this run, as far as it was recorded:',
+      'Output of this run, as far as it was recorded:',
+    ],
+    whichFailed: 'Output of the entire command, as far as it was recorded:',
+    odd: 'End of the output of this run:',
+  },
 };
 
 it('calls a step failed only when it is a check, or gave an error in the place of an exit code', () => {

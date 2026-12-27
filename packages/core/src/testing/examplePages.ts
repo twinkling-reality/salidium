@@ -1093,12 +1093,29 @@ const blindRuns = [
     step: 'blind-1',
     again: { times: 2, at: at('08:40'), why: 'timeout' },
   }),
-  unknownRun('npm test', '08:44', 'exit-hidden', { step: 'blind-7' }),
-  unknownRun('npm run test:unit', '08:36', 'empty', { step: 'blind-6' }),
-  unknownRun('pytest', '08:32', 'timeout', { step: 'blind-5' }),
+  unknownRun('npm test', '08:44', 'exit-hidden', {
+    step: 'blind-7',
+    printed: { text: 'Done in 4.21s.', more: false },
+  }),
+  unknownRun('npm run test:unit', '08:36', 'empty', {
+    step: 'blind-6',
+    printed: { text: 'No test files found, exiting with code 0', more: false },
+  }),
+  unknownRun('pytest', '08:32', 'timeout', {
+    step: 'blind-5',
+    printed: { text: 'Command timed out after 2m 0s', more: false },
+  }),
   unknownRun('npm run test:e2e', '08:28', 'broken', { step: 'blind-4' }),
-  notAgain(unknownRun('make test', '08:20', 'withheld', { step: 'blind-2' })),
-  unknownRun('npm run check', '08:24', 'absent', { step: 'blind-3' }),
+  notAgain(
+    unknownRun('make test', '08:20', 'withheld', {
+      step: 'blind-2',
+      printed: { text: '', more: true, withheld: true },
+    }),
+  ),
+  unknownRun('npm run check', '08:24', 'absent', {
+    step: 'blind-3',
+    printed: { text: 'npm error Missing script: "check"', more: false },
+  }),
 ];
 const lintAgain = [
   unknownRun('npm run lint', '08:38', 'timeout', { step: 'blind-8' }),
@@ -1160,6 +1177,7 @@ const noBuild = unknownRun('npm run build', '10:41', 'missing', {
   command: 'npm run build && npx vitest run',
   rerun: { command: 'npm run build && npx vitest run', entire: true },
   step: 'which-1',
+  printed: { text: 'sh: esbuild: command not found', more: true },
 });
 const oneFailed = run('npm run lint', '10:44', 'failed', {
   command: 'npm run lint && npm run typecheck && npm test',
@@ -1208,7 +1226,15 @@ const oddRuns = [
     rerun: { command: 'cd "$ROOT" && tsc --noEmit', entire: true },
     step: 'odd-2',
   }),
-  unknownRun('cargo test', '08:57', 'part-hidden', { counts: { passed: 40 }, step: 'odd-3' }),
+  unknownRun('cargo test', '08:57', 'part-hidden', {
+    counts: { passed: 40 },
+    step: 'odd-3',
+    printed: {
+      text: 'test result: ok. 40 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out',
+      more: false,
+      tail: true,
+    },
+  }),
   run('go test ./...', '08:53', 'unknown', {
     why: 'unread',
     conflict: true,
@@ -1478,7 +1504,7 @@ const numbers: Sketch = {
   ],
   facts: {
     runs: [parcelTests],
-    after: [nothingLater],
+    after: [heldAfter],
     numbers: [
       {
         path: 'test/partner.test.ts',
@@ -1834,7 +1860,12 @@ const requests: Sketch = {
 };
 
 const secretCommand = 'cat .env && npm run test:env | tail -20';
-const secretRun = notAgain(unknownRun('npm run test:env', '14:20', 'withheld', { step: 'key-3' }));
+const secretRun = notAgain(
+  unknownRun('npm run test:env', '14:20', 'withheld', {
+    step: 'key-3',
+    printed: { text: '', more: true, withheld: true },
+  }),
+);
 const withheld: Sketch = {
   shows:
     'Lines and output that were never kept, and long texts that were cut when they were recorded.',

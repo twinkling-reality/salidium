@@ -8,8 +8,10 @@ import { isAbsolute } from './answerText.ts';
 // it changes there stands in no file of the first.
 
 /** The name of a file as the page has it: from the folder of the session on. */
-export const pathIn = ({ cwd }: Pick<RunState, 'cwd'>, path: string): string =>
-  cwd && isWithinFolder(cwd, path) ? pathBelow(cwd, path) : path;
+export const pathIn = ({ cwd }: Pick<RunState, 'cwd'>, path: string): string => {
+  const out = cwd && isWithinFolder(cwd, path) ? pathBelow(cwd, path) : path;
+  return out.replace(/^\/private(?=\/tmp(?:\/|$))/, '');
+};
 
 /** So many paths stand in a sentence about files. */
 const PATHS = 3;
