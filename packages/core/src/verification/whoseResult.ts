@@ -37,10 +37,10 @@ import {
   breaksBelow,
   closes,
   endsWell,
-  failuresIn,
   hasFailures,
   hidesResult,
   holdsItsEnd,
+  isFailure,
   mayComeThrough,
   ranItsScripts,
   SAYS_ONCE,
@@ -825,32 +825,6 @@ function readPiece(
     above = summaries.indexOf(mine[0] as RunnerSummary);
     summaries = [...mine];
   }
-  // Asked once for all of them: with many scripts and many results it would take too long.
-  const scripts = group.flatMap((index) => {
-    const check = checks[index];
-    return check && !isDirect(check) && summaries.length > 0 ? [{ ...check, index }] : [];
-  });
-  const isRestGood =
-    scripts.length > 0 && restEndsWell(behindLast(text, hasResult), !isLast(group));
-  const last = summaries.at(-1)?.runner ?? '';
-  // The errors of a check that ran before these say nothing about them.
-  const isOfAnother = (line: string) => summariesOf('make', line).some(around.isOfAnother);
-  const hasFailure = scripts.length > 0 && failuresIn(text).some((line) => !isOfAnother(line));
-  // Make says at its end when something in it failed. Another script may go on behind that, and where
-  // its first lines are missing nobody knows whether it does.
-  const mayGoOn = (name: string) =>
-    hasFailure && !/^g?make\b/.test(name) && !scriptTextOf(name, ending.lines)?.texts.length;
-  const unseen = new Set(
-    [...new Set(scripts.map(({ check }) => check))].filter(
-      (name) => goesOnUnseen(name, last, ending.lines, !isLast(group)) || mayGoOn(name),
-    ),
-  );
-  // What a script file holds is not printed. Of the rounds before the last one nobody knows where
-  // they end.
-  for (const { index, check, again, script } of scripts)
-    if (!isRestGood || script || unseen.has(check) || (again && saysItBroke(text)))
-      out.goesOn.add(index);
-
   // A round that broke before it had a result left none, or only words that nobody knows.
   const hasEachRound = group.every((index) => {
     const { again, rounds = 0 } = checks[index] ?? {};
@@ -902,6 +876,39 @@ function readPiece(
     isEach && summaries.length === group.length ? linesOfEach(group, runner, text) : new Map();
   for (const index of group)
     if ((ownLines.get(index) ?? shownLines).some(isStopped)) out.broken.add(index);
+  // Asked once for all of them: with many scripts and many results it would take too long.
+  const scripts = group.flatMap((index) => {
+    const check = checks[index];
+    return check && !isDirect(check) && summaries.length > 0 ? [{ ...check, index }] : [];
+  });
+  const isRestGood =
+    scripts.length > 0 && restEndsWell(behindLast(text, hasResult), !isLast(group));
+  const last = summaries.at(-1)?.runner ?? '';
+  // The errors of a check that ran before these say nothing about them.
+  const isOfAnother = (line: string) => summariesOf('make', line).some(around.isOfAnother);
+  const hasFailed = (lines: readonly string[]) =>
+    lines.some((line) => isFailure(line) && !isOfAnother(line));
+  const hasFailure = scripts.length > 0 && hasFailed(shownLines);
+  const names = [...new Set(scripts.map(({ check }) => check))];
+  const unseen = new Set(
+    names.filter((name) => goesOnUnseen(name, last, ending.lines, !isLast(group))),
+  );
+  // Make says at its end when something in it failed. Another script may go on behind that, and where
+  // its first lines are missing nobody knows whether it does.
+  const mayGoOn = new Set(
+    names.filter(
+      (name) =>
+        hasFailure && !/^g?make\b/.test(name) && !scriptTextOf(name, ending.lines)?.texts.length,
+    ),
+  );
+  // What a script file holds is not printed. Of the rounds before the last one nobody knows where
+  // they end.
+  for (const { index, check, again, script } of scripts) {
+    const its = ownLines.get(index);
+    const isBehindFailure = mayGoOn.has(check) && (!its || hasFailed(its));
+    const isInDoubt = script || unseen.has(check) || (again && saysItBroke(text));
+    if (!isRestGood || isInDoubt || isBehindFailure) out.goesOn.add(index);
+  }
   const limits =
     checks[only]?.method === 'test' ? missedLimits(text, checks[only]?.check ?? '') : [];
   // What a check behind a pipe prints as an error comes out before its results.

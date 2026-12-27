@@ -3982,6 +3982,13 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
         'npm test: pass (exit-hidden) 24/0',
       ],
     ),
+    [
+      'npm test 2>&1 | tail -8; ls; npm run test:e2e 2>&1 | tail -8',
+      0,
+      { output: lines(vitest(24), 'src', vitest(9, 2)) },
+      'npm test: pass (exit-hidden) 24/0',
+      'npm run test:e2e: fail 9/2',
+    ],
     // But this one ended well, and it prints no failure then.
     [
       'npx eslint . && npm run check 2>&1 | tail -8',
