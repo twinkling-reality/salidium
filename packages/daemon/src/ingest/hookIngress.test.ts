@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -561,6 +562,44 @@ describe('HookIngress durability and recovery', () => {
     expect(seenPayloads).toEqual([]);
     expect(readCollectionGapLedger(join(dir, 'collection-gaps.json')).episodes).toMatchObject([
       { reason: 'hook-payload-truncated', provider: 'claude-code', exactCount: null },
+    ]);
+  });
+
+  it('leaves an unreadable processing file in place instead of deleting it as malformed', () => {
+    if (process.getuid?.() === 0) return;
+    const { dir, hooks, seenPayloads } = fixture();
+    const pendingDir = join(dir, 'pending');
+    mkdirSync(pendingDir);
+    const processing = join(pendingDir, 'claude-code_4-1-unreadable.ready.json.processing');
+    writeFileSync(processing, JSON.stringify({ kept: true }));
+    chmodSync(processing, 0o000);
+    try {
+      hooks.drainSpool();
+      expect(existsSync(processing)).toBe(true);
+      expect(readCollectionGapLedger(join(dir, 'collection-gaps.json')).episodes).toEqual([]);
+      expect(seenPayloads).toEqual([]);
+    } finally {
+      if (existsSync(processing)) chmodSync(processing, 0o600);
+    }
+
+    hooks.drainSpool();
+    expect(seenPayloads).toEqual([{ kept: true }]);
+    expect(existsSync(processing)).toBe(false);
+  });
+
+  it('unlinks a malformed processing file and records hook-payload-malformed', () => {
+    const { dir, hooks, seenPayloads } = fixture();
+    const pendingDir = join(dir, 'pending');
+    mkdirSync(pendingDir);
+    const processing = join(pendingDir, 'claude-code_4-2-malformed.ready.json.processing');
+    writeFileSync(processing, '{not valid json');
+
+    hooks.drainSpool();
+
+    expect(existsSync(processing)).toBe(false);
+    expect(seenPayloads).toEqual([]);
+    expect(readCollectionGapLedger(join(dir, 'collection-gaps.json')).episodes).toMatchObject([
+      { reason: 'hook-payload-malformed', provider: 'claude-code', exactCount: null },
     ]);
   });
 });

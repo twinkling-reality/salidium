@@ -466,9 +466,10 @@ export class HookIngress {
           continue;
         }
         const provider = this.providerFromPendingName(f);
+        const raw = readFileSync(processing, 'utf8');
         let payload: unknown;
         try {
-          payload = JSON.parse(readFileSync(processing, 'utf8')) as unknown;
+          payload = JSON.parse(raw) as unknown;
         } catch {
           // A truncated/malformed pending file cannot become valid on retry.
           this.recordObservedGap('hook-payload-malformed', provider, claimed.mtime.toISOString());
