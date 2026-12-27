@@ -96,6 +96,8 @@ export interface Node {
   not?: true;
   /** The words of a step, those behind `for`, the word and the patterns of `case`, a name. */
   words: Word[];
+  /** A loop was written out and gave it words or files. In the command its variable stands there. */
+  round?: true;
   /** Files into which it prints. */
   outputs: Output[];
   /** Where its words or its complaints go through: `> >(tee log)`. The programs stand in `inside` too. */

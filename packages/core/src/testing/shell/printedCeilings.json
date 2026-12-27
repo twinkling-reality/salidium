@@ -18,7 +18,7 @@
   "run, another program prints a number or an error: not known": 3,
   "run, another way to start the check: not known": 10,
   "run, only a part of the output is there: not known": 11,
-  "run, several checks in one command: not known": 33,
+  "run, several checks in one command: not known": 21,
   "run, the script goes on behind its tests: not known": 3,
   "run, the words name a check, and nothing was checked: not known": 2,
   "run, the words of a failure are not all there, or are those of a test: not known": 1,

@@ -638,6 +638,35 @@ describe('the pieces of a command that holds several checks', () => {
   });
 });
 
+describe('a loop over names of scripts', () => {
+  const LOOP = 'for t in typecheck test; do pnpm $t 2>&1 | tail -4; done';
+  const ELIFECYCLE = '\u2009ELIFECYCLE\u2009 Command failed with exit code 2.\n';
+
+  it('has a run for each of its checks, with the name that it has there', () => {
+    const { page, runs } = ran(LOOP, PASSED, 0);
+    expect(page.facts.runs.map(({ check, command }) => [check, command])).toEqual([
+      ['pnpm test', 'pnpm test'],
+      ['pnpm typecheck', 'pnpm typecheck'],
+    ]);
+    expect(runs.map(([, result]) => result)).toEqual(['11 passed', 'no result recorded']);
+  });
+
+  it('takes the place of a check that passed before, when a script says that it failed', () => {
+    const { group, runs } = told((b) => [
+      b.command('c1', 'pnpm typecheck', '', { exitCode: 0 }),
+      edit(b, 'e1'),
+      b.command('c2', LOOP, `src/a.ts(3,1): error TS2322: No.\n${ELIFECYCLE}${PASSED}`, {
+        exitCode: 0,
+      }),
+    ]);
+    expect(group).toBe('red');
+    expect(runs).toEqual([
+      ['c2', '1 failed'],
+      ['c2', '11 passed'],
+    ]);
+  });
+});
+
 describe('a command that ended with an error after all its tests had passed', () => {
   it.each([
     // These say so when they fail.

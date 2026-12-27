@@ -352,6 +352,8 @@ function endOf(whole: string, { check, place }: PlannedCheck): number | undefine
 function pieceOf(whole: string, { piece, check = '' }: Verification): string {
   if (!piece) return whole;
   if (piece.from >= whole.length) return `${check}…`;
+  // A loop gave the check its name, as in `npm run $s`.
+  if (piece.to === piece.from) return check;
   const text = whole.slice(piece.from, piece.to);
   return hasBothEnds(text) ? text : whole;
 }

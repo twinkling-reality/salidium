@@ -4370,3 +4370,87 @@ it('names the programs behind a check that may have changed files, but for git',
   // The next round begins with what stands before the check.
   expect(behind('for p in a b; do node pack.mjs $p; npx tsc --noEmit; done')).toEqual([['node']]);
 });
+
+describe('a loop over names of scripts', () => {
+  const TSC_FAILED = lines(TSC, ' ELIFECYCLE  Command failed with exit code 2.', '');
+  const header = (name: string, text: string) => script(text, name);
+  const ALL_WELL = lines(
+    ...[header('typecheck', 'tsc --noEmit'), header('lint', 'eslint .')],
+    header('test', 'vitest run') + vitest(12),
+  );
+  const ends: ReadonlyArray<[end: number, record: Recorded]> = [
+    [0, { output: '' }],
+    [0, { output: ALL_WELL }],
+    [0, { output: vitest(12) }],
+    [0, { output: lines(TSC_FAILED, vitest(12)) }],
+    [0, { output: lines(TSC_FAILED, vitest(11, 1)) }],
+    [1, { output: vitest(11, 1) }],
+    [1, { output: '' }],
+    [1, { output: 'npm error Missing script: "typecheck"\n' }],
+    [0, { output: lines('== typecheck', TSC_FAILED, '== lint', '== test', vitest(12)) }],
+    [0, { output: lines('== typecheck', '== lint', '== test', vitest(12)) }],
+  ];
+
+  it.each<[loop: string, written: string]>([
+    [
+      'for t in typecheck lint test; do pnpm $t 2>&1 | tail -4; done',
+      'pnpm typecheck 2>&1 | tail -4; pnpm lint 2>&1 | tail -4; pnpm test 2>&1 | tail -4',
+    ],
+    [
+      'for s in lint test; do npm run "$s"; done; git status --short',
+      'npm run lint; npm run test; git status --short',
+    ],
+    [
+      `for s in typecheck lint test; do echo "== $s"; npm run \${s} 2>&1 | tail -20; done`,
+      'echo "== typecheck"; npm run typecheck 2>&1 | tail -20; echo "== lint"; npm run lint 2>&1 | tail -20; echo "== test"; npm run test 2>&1 | tail -20',
+    ],
+    [
+      'for s in lint test; do npm run $s || exit 1; done && echo ok',
+      '{ npm run lint || exit 1; npm run test || exit 1; } && echo ok',
+    ],
+    [
+      'set -e; for s in lint test; do npm run $s > /tmp/$s.log; tail -5 /tmp/$s.log; done',
+      'set -e; npm run lint > /tmp/lint.log; tail -5 /tmp/lint.log; npm run test > /tmp/test.log; tail -5 /tmp/test.log',
+    ],
+    [
+      'for s in unit e2e; do (cd web && npm run test:$s); done | tail -30',
+      '{ (cd web && npm run test:unit); (cd web && npm run test:e2e); } | tail -30',
+    ],
+    [
+      'for s in test:unit test:e2e; do npm run $s || break; done',
+      'for x in 1; do npm run test:unit || break; npm run test:e2e || break; done',
+    ],
+    ['for c in tsc eslint; do npx $c; done', 'npx tsc; npx eslint'],
+    ['for t in lint test; do make $t; done', 'make lint; make test'],
+  ])('is judged as if each round were written out: %s', (loop, written) => {
+    expect(mayCheck(loop)).toBe(true);
+    for (const [end, record] of ends) {
+      const says = saysOf(loop, end, record);
+      expect([record, ...says]).toEqual([record, ...saysOf(written, end, record)]);
+      // The words of a round stand nowhere in the command.
+      for (const { checks } of judge(loop, end, record).runs)
+        for (const { place, to } of checks) expect(to).toBe(place);
+    }
+    expect(saysOf(loop, 0, { output: vitest(12) })).not.toEqual([]);
+  });
+
+  it.each([
+    // The words do not tell the names, or there are too many of them.
+    'for s in $SCRIPTS; do npm run $s; done',
+    'for s in test:*; do npm run $s; done',
+    `for s in ${Array.from({ length: 13 }, (_, n) => `test:${n}`).join(' ')}; do npm run $s; done`,
+    'for s in lint test; do s=$(next $s); npm run $s; done',
+    'for s in lint test; do npm run $s || continue; echo $s; done',
+  ])('is not read where the words do not tell what ran: %s', (loop) => {
+    expect(saysOf(loop, 0, { output: vitest(12) })).toEqual([]);
+  });
+
+  it('takes no longer where loops stand in loops', () => {
+    const names = Array.from({ length: 12 }, (_, n) => `test:${n}`).join(' ');
+    const nested = (depth: number): string =>
+      depth === 0
+        ? 'ls'
+        : `for v${depth} in ${names}; do npm run $v${depth}; ${nested(depth - 1)}; done`;
+    expect(judge(nested(8), 0, { output: '' }).runs.length).toBeLessThan(600);
+  });
+});

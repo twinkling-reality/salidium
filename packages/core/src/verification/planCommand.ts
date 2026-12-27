@@ -32,6 +32,7 @@ import {
 } from './checkTable.ts';
 import { blame, type Complaint, complains, type Fate } from './complaints.ts';
 import { resolveFolder } from './folders.ts';
+import { withRounds } from './loopOverNames.ts';
 import { least, RECORD, type Stream, type Streams, WhereShown } from './whereShown.ts';
 import { hasOwnWords, installs, mayTell, type Tells } from './whoPrinted.ts';
 
@@ -206,7 +207,8 @@ export function planCommand(
 ): CommandPlan {
   const cut = withoutMiddle(recorded);
   const command = cut ?? recorded;
-  const tree = readShell(command);
+  const read = readShell(command);
+  const tree = /\bfor\b/.test(command) ? withRounds(read) : read;
   const { fates, reached, lost, explained } = blame(tree, complaints);
   const planner = new Planner(command, tree, from || undefined, fates, reached);
   for (const { program } of complaints) planner.complaining.add(program);
@@ -901,7 +903,9 @@ class Planner {
     const again = isInLoop ? { again: true as const } : {};
     const last = node.words.at(-1);
     // A text that stands otherwise in the command has no words there.
-    const to = last && this.around.place === undefined ? last.place + last.raw.length : undefined;
+    const end = last && this.around.place === undefined ? last.place + last.raw.length : undefined;
+    // Nor has a round of a loop: what is typed there names no check.
+    const to = node.round && end !== undefined ? place : end;
     const check: PlannedCheck = {
       ...found,
       place,

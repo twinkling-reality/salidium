@@ -38,7 +38,10 @@ export interface PlannedCheck {
   folder?: string | null;
   /** A script of the project whose name says that it checks something. What it runs is not known. */
   script?: true;
-  /** Where it stands in the command, and where the last of its words ends. */
+  /**
+   * Where it stands in the command, and where the last of its words ends. Both are the same where a
+   * loop gave it its words, as `npm run $s`: then `check` alone names it.
+   */
   place: number;
   to?: number;
   shown?: Shown;

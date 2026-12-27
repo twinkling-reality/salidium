@@ -261,11 +261,19 @@ export class WhereShown {
   /** Whether the command names a file or a variable a second time, so that a step may show it. */
   private isNamedAgain(name: string): boolean {
     if (!/\W/.test(name)) {
-      this.variables ??= countOf(asWritten(this.command).match(/[A-Za-z_]\w*/g) ?? []);
+      this.variables ??= countOf(this.text().match(/[A-Za-z_]\w*/g) ?? []);
       if ((this.variables.get(name) ?? 0) > 1) return true;
     }
     const file = asWritten(name.slice(name.lastIndexOf('/') + 1));
     return (this.namesIn().files.get(file) ?? 0) > 1;
+  }
+
+  /** The command, and behind it what the rounds of a loop name that was written out. */
+  private text(): string {
+    const rounds = [...nodesOf(this.tree)].flatMap(({ round, words, outputs }) =>
+      round ? [...words, ...outputs].map(({ raw }) => raw) : [],
+    );
+    return asWritten([this.command, ...rounds].join('\n'));
   }
 
   /** How often each name stands in the command, and how many steps print into it. */
@@ -275,7 +283,7 @@ export class WhereShown {
       words[0]?.text === 'tee' ? [...outputs, ...words.slice(1)] : outputs,
     );
     this.names = {
-      files: countOf(asWritten(this.command).match(NAMES) ?? []),
+      files: countOf(this.text().match(NAMES) ?? []),
       written: countOf(targets.map(({ text }) => nameOfReport(plain(text)))),
     };
     return this.names;
