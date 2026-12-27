@@ -113,6 +113,7 @@ export async function runUninstallCommand(
   });
   const guardrailPreview = installAgentGuardrailHooks({
     baseDir: userHome,
+    env,
     uninstall: true,
     dryRun: true,
   });
@@ -170,7 +171,9 @@ export async function runUninstallCommand(
   for (const { agent } of hooks)
     await attempt(`Hooks of ${agent.name}`, () => removeHooks(agent, context));
   for (const { target } of guardrails)
-    await attempt(`Agent guardrail hooks of ${target}`, () => removeGuardrails(target, userHome));
+    await attempt(`Agent guardrail hooks of ${target}`, () =>
+      removeGuardrails(target, userHome, env),
+    );
   for (const { target } of servers)
     await attempt(`MCP server in ${target}`, () => removeServer(target, userHome, env));
   // Even when nothing runs: a session that is open keeps calling the hooks it started with.
@@ -193,9 +196,14 @@ function removeHooks(
   agent.remove(context);
 }
 
-function removeGuardrails(target: AgentGuardrailTarget, baseDir: string): void {
+function removeGuardrails(
+  target: AgentGuardrailTarget,
+  baseDir: string,
+  env: NodeJS.ProcessEnv,
+): void {
   const [entry] = installAgentGuardrailHooks({
     baseDir,
+    env,
     targets: [target],
     uninstall: true,
   }).entries;

@@ -9,7 +9,7 @@
  * cannot be read as what it should be is refused, what was there is copied first, and a preview
  * (`--dry-run`) writes nothing.
  */
-import { existsSync } from 'node:fs';
+import { accessSync, constants, existsSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -137,7 +137,18 @@ export function salidiumLauncher(
   const installed = (env.PATH ?? '')
     .split(delimiter)
     .filter((folder) => isAbsolute(folder) && !/[\\/]node_modules[\\/]\.bin[\\/]*$/.test(folder))
-    .some((folder) => names.some((name) => existsSync(join(folder, name))));
+    .some((folder) =>
+      names.some((name) => {
+        const candidate = join(folder, name);
+        try {
+          if (!statSync(candidate).isFile()) return false;
+          if (process.platform !== 'win32') accessSync(candidate, constants.X_OK);
+          return true;
+        } catch {
+          return false;
+        }
+      }),
+    );
   return installed
     ? { command: 'salidium', args: ['mcp'] }
     : { command: 'npx', args: ['-y', `salidium@${version}`, 'mcp'] };
@@ -298,14 +309,20 @@ export function installMcpClientConfigs(options: McpInstallOptions = {}): McpIns
 
   let guardrails: AgentGuardrailInstallReport | undefined;
   if (options.installGuardrails === true) {
-    const agentTargets = targets.filter(
-      (t): t is AgentGuardrailTarget => t === 'claude-code' || t === 'codex',
-    );
+    const agentTargets = entries
+      .filter(
+        (entry): entry is McpInstallEntryResult & { target: AgentGuardrailTarget } =>
+          (entry.target === 'claude-code' || entry.target === 'codex') &&
+          entry.status !== 'not-found',
+      )
+      .map((entry) => entry.target);
     if (agentTargets.length > 0) {
       guardrails = installAgentGuardrailHooks({
         targets: agentTargets,
         baseDir,
+        env,
         dryRun,
+        uninstall: options.uninstall === true,
         command: options.command?.trim() ?? 'salidium',
         failOnRisk: options.failOnRisk ?? null,
       });
@@ -341,6 +358,24 @@ export function runMcpInstallCommand(
     err: (s) => process.stderr.write(s),
   };
   const json = Boolean(options.json || argv.includes('--json'));
+  const boolFlags = new Set([
+    '--dry-run',
+    '--json',
+    '--quiet',
+    '--no-resume',
+    '--with-guardrails',
+    '--guardrails',
+    '--agent-hooks',
+  ]);
+  const badBool = argv.find(
+    (t) => t.startsWith('--') && t.includes('=') && boolFlags.has(t.split('=')[0] ?? ''),
+  );
+  if (badBool !== undefined) {
+    const msg = `Option ${badBool} does not take a value.`;
+    if (json) io.out(`${JSON.stringify({ ok: false, error: msg }, null, 2)}\n`);
+    else io.err(`${msg}\n`);
+    return 2;
+  }
   const dryRun = argv.includes('--dry-run');
   const installGuardrails =
     argv.includes('--with-guardrails') ||
@@ -405,7 +440,7 @@ export function runMcpInstallCommand(
     ...(options.env === undefined ? {} : { env: options.env }),
     ...(configDir ? { baseDir: configDir } : {}),
     ...(command === undefined ? { launcher: salidiumLauncher(options.env) } : { command }),
-    installGuardrails: installGuardrails && !uninstall,
+    installGuardrails,
     failOnRisk,
   });
 

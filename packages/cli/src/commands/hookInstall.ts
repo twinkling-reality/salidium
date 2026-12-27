@@ -30,7 +30,9 @@ import {
   writeSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
+import { claudeCodeConfigDir } from '@salidium/adapter-claude-code';
+import { defaultCodexHome } from '@salidium/adapter-codex';
 import { readSettingsText, writeSettingsText } from '@salidium/daemon';
 import type { EngineCliIo } from './engineCli.ts';
 import { collectScrubRoots, resolveVerifiedRepoRoot, scrubPayload } from './engineRuntime.ts';
@@ -82,6 +84,7 @@ export interface AgentGuardrailInstallReport {
 export interface AgentGuardrailInstallOptions {
   readonly targets?: readonly AgentGuardrailTarget[];
   readonly baseDir?: string;
+  readonly env?: NodeJS.ProcessEnv;
   readonly dryRun?: boolean;
   readonly uninstall?: boolean;
   readonly command?: string;
@@ -179,11 +182,18 @@ function isManagedGuardrailEntry(entry: unknown): boolean {
   return false;
 }
 
-function guardrailConfigPath(target: AgentGuardrailTarget, baseDir: string): string {
+function guardrailConfigPath(
+  target: AgentGuardrailTarget,
+  baseDir: string,
+  env: NodeJS.ProcessEnv,
+): { readonly configDir: string; readonly configPath: string } {
   const root = resolve(baseDir);
-  return target === 'claude-code'
-    ? join(root, '.claude', 'settings.json')
-    : join(root, '.codex', 'hooks.json');
+  if (target === 'claude-code') {
+    const configDir = resolve(claudeCodeConfigDir(root, env));
+    return { configDir, configPath: join(configDir, 'settings.json') };
+  }
+  const configDir = resolve(defaultCodexHome(root, env));
+  return { configDir, configPath: join(configDir, 'hooks.json') };
 }
 
 /**
@@ -200,6 +210,7 @@ export function installAgentGuardrailHooks(
   const targets =
     options.targets && options.targets.length > 0 ? options.targets : ALL_AGENT_GUARDRAIL_TARGETS;
   const baseDir = resolve(options.baseDir ?? homedir());
+  const env = options.env ?? (options.baseDir === undefined ? process.env : {});
 
   if (!SAFE_AGENT_CMD_RE.test(command)) {
     return {
@@ -210,7 +221,7 @@ export function installAgentGuardrailHooks(
       failOnRisk,
       entries: targets.map((target) => ({
         target,
-        configPath: guardrailConfigPath(target, baseDir),
+        configPath: guardrailConfigPath(target, baseDir, env).configPath,
         status: 'refused',
         reason: 'invalid-command',
         hooksInstalled: [],
@@ -222,8 +233,9 @@ export function installAgentGuardrailHooks(
   let allOk = true;
 
   for (const target of targets) {
-    const configPath = guardrailConfigPath(target, baseDir);
-    const symErr = checkNoSymlinkAncestors(baseDir, configPath);
+    const { configDir, configPath } = guardrailConfigPath(target, baseDir, env);
+    const symBase = dirname(configDir) === configDir ? configDir : dirname(configDir);
+    const symErr = checkNoSymlinkAncestors(symBase, configPath);
     if (symErr) {
       allOk = false;
       entries.push({
@@ -800,11 +812,13 @@ export function runHookCommand(
     readonly home?: string;
     readonly cwd?: string;
     readonly json?: boolean;
+    readonly env?: NodeJS.ProcessEnv;
     readonly io?: EngineCliIo;
   } = {},
 ): number {
   const home = options.home ?? salidiumHome;
   const cwd = options.cwd ?? process.cwd();
+  const env = options.env ?? process.env;
   const io: EngineCliIo = options.io ?? {
     out: (s) => process.stdout.write(s),
     err: (s) => process.stderr.write(s),
@@ -881,7 +895,7 @@ export function runHookCommand(
   if (hookArg === 'claude-code' || hookArg === 'codex') {
     const agentReport = installAgentGuardrailHooks({
       targets: [hookArg],
-      ...(configDir ? { baseDir: configDir } : {}),
+      ...(configDir ? { baseDir: configDir } : { env }),
       dryRun,
       uninstall,
       command,
@@ -928,7 +942,7 @@ export function runHookCommand(
   if (agentTargets) {
     const preflight = installAgentGuardrailHooks({
       targets: agentTargets,
-      ...(configDir ? { baseDir: configDir } : {}),
+      ...(configDir ? { baseDir: configDir } : { env }),
       dryRun: true,
       uninstall,
       command,
@@ -964,7 +978,7 @@ export function runHookCommand(
   if (agentTargets) {
     agentReport = installAgentGuardrailHooks({
       targets: agentTargets,
-      ...(configDir ? { baseDir: configDir } : {}),
+      ...(configDir ? { baseDir: configDir } : { env }),
       dryRun,
       uninstall,
       command,

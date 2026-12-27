@@ -205,6 +205,8 @@ describe('the command mcp install registers', () => {
       'bin/salidium': '',
       'cache/_npx/1/node_modules/.bin/salidium': '',
     });
+    chmodSync(join(home, 'bin/salidium'), 0o755);
+    chmodSync(join(home, 'cache/_npx/1/node_modules/.bin/salidium'), 0o755);
     const npxCache = join(home, 'cache/_npx/1/node_modules/.bin');
     const { salidiumLauncher } = installer;
     expect(salidiumLauncher({ PATH: `${npxCache}:${join(home, 'bin')}` }, version)).toEqual({
@@ -401,5 +403,60 @@ describe('mcp uninstall', () => {
     const { code, out } = run(['remove']);
     expect(code).toBe(2);
     expect(out).toContain('salidium mcp uninstall');
+  });
+
+  it('honors CLAUDE_CONFIG_DIR and CODEX_HOME for guardrails and skips not-found agents', () => {
+    const home = makeHome();
+    const claudeDir = join(home, 'custom-claude');
+    const codexDir = join(home, 'custom-codex');
+    mkdirSync(codexDir, { recursive: true });
+    writeFileSync(join(codexDir, 'config.toml'), '');
+    const env = { PATH: '/usr/bin:/bin', CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: codexDir };
+
+    // Only codex is present: claude-code must NOT have settings.json created.
+    const installed = run(['install', 'all', '--with-guardrails'], { home, env });
+    expect(installed.code).toBe(0);
+    expect(existsSync(join(codexDir, 'hooks.json'))).toBe(true);
+    expect(existsSync(join(home, '.codex', 'hooks.json'))).toBe(false);
+    expect(existsSync(join(claudeDir, 'settings.json'))).toBe(false);
+    expect(existsSync(join(home, '.claude', 'settings.json'))).toBe(false);
+
+    // Explicit target honors CLAUDE_CONFIG_DIR and uninstall --with-guardrails removes guardrails.
+    const claudeInst = run(['install', 'claude-code', '--with-guardrails'], { home, env });
+    expect(claudeInst.code).toBe(0);
+    expect(existsSync(join(claudeDir, 'settings.json'))).toBe(true);
+    expect(existsSync(join(home, '.claude', 'settings.json'))).toBe(false);
+
+    const claudeUninst = run(['uninstall', 'claude-code', '--with-guardrails'], { home, env });
+    expect(claudeUninst.code).toBe(0);
+    expect(readFileSync(join(claudeDir, 'settings.json'), 'utf8')).not.toContain(
+      'salidium-pre-tool-check-patch',
+    );
+  });
+
+  it('rejects values passed to boolean guardrail flags', () => {
+    const home = makeHome();
+    for (const flag of ['--agent-hooks=claude-code', '--with-guardrails=true', '--guardrails=1']) {
+      const { code, out } = run(['install', 'claude-code', flag, `--config-dir=${home}`]);
+      expect(code, flag).toBe(2);
+      expect(out, flag).toContain(flag);
+      expect(existsSync(join(home, '.claude', 'settings.json'))).toBe(false);
+    }
+  });
+
+  it('ignores directories and non-executable files in salidiumLauncher', () => {
+    const dirBin = makeHome();
+    mkdirSync(join(dirBin, 'salidium'), { recursive: true });
+    expect(installer.salidiumLauncher({ PATH: dirBin }, '9.8.7')).toEqual({
+      command: 'npx',
+      args: ['-y', 'salidium@9.8.7', 'mcp'],
+    });
+
+    const nonExecBin = makeHome({ salidium: '#!/bin/sh\n' });
+    chmodSync(join(nonExecBin, 'salidium'), 0o644);
+    expect(installer.salidiumLauncher({ PATH: nonExecBin }, '9.8.7')).toEqual({
+      command: 'npx',
+      args: ['-y', 'salidium@9.8.7', 'mcp'],
+    });
   });
 });
