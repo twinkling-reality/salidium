@@ -668,9 +668,12 @@ const FAILS =
   /✖ \d+ problems?|\berror TS\d+|\b[1-9]\d* (?:(?:errors?|failed|failures?|failing|problems?)\b|issues?:)|\b(?:FAIL|FAILED|BUILD FAILURE)\b|\*\*\* \[|^(?:ℹ|#) (?:fail|cancelled) [1-9]/;
 const PASSED_BY_NAME = /^\s*(?:[✔✓√○↓•]|ok\b)/;
 
+const isFailure = (line: string) => FAILS.test(line) && !PASSED_BY_NAME.test(line);
+
 /** Whether a line holds the words of a failure, and is not the name of a test that passed. */
-export const hasFailures = (text: string): boolean =>
-  text.split('\n').some((line) => FAILS.test(line) && !PASSED_BY_NAME.test(line));
+export const hasFailures = (text: string): boolean => text.split('\n').some(isFailure);
+/** All these lines. */
+export const failuresIn = (text: string): string[] => text.split('\n').filter(isFailure);
 
 /**
  * Whether a step of a script failed, by the words of a runner or of the shell. A test prints errors as

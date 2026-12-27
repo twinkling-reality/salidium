@@ -73,7 +73,7 @@
   "tooCareful, codex: npx tsc --noEmit; shopcheck --all | check tsc --noEmit: unknown | exit 1, shopcheck --all: fail, tsc --noEmit: fail": 1,
   "tooCareful, codex: npx vitest run; cat .env | check vitest run: unknown | exit 0, vitest run: pass": 1,
   "tooCareful: a change that only a failure makes counts after a pass": 2,
-  "tooCareful: a check before && and a pipe is not known, although the exit code tells it": 4,
+  "tooCareful: a check before && and a pipe is not known, although the exit code tells it": 2,
   "tooCareful: a check before && is not known, although what the next step prints, or does not, tells it": 26,
   "tooCareful: a check behind another step failed, and the exit code that tells it is not read": 34,
   "tooCareful: a check in a block is not known, although the exit code or a printed word tells it": 27,

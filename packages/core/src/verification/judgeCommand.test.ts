@@ -3973,6 +3973,23 @@ const RULES: ReadonlyArray<readonly [rule: string, ...rows: Row[]]> = [
       'npm test: pass 24/0',
       'eslint .: fail 0/1',
     ],
+    ...['npm run lint;', 'npm run lint && echo OK;', 'npm run lint &&'].map(
+      (lint): Row => [
+        `${lint} npm test 2>&1 | tail -8`,
+        0,
+        { output: lines('✖ 1 problem (1 error, 0 warnings)', vitest(24)) },
+        `npm run lint: fail${lint.endsWith('&&') ? ' (exit-masked)' : ''} 0/1`,
+        'npm test: pass (exit-hidden) 24/0',
+      ],
+    ),
+    // But this one ended well, and it prints no failure then.
+    [
+      'npx eslint . && npm run check 2>&1 | tail -8',
+      0,
+      { output: lines('✖ 1 problem (1 error, 0 warnings)', vitest(24)) },
+      'eslint .: pass',
+      'npm run check: unknown (script-goes-on) 24/0',
+    ],
   ],
   [
     'a script does not take the name of a runner that passed in it',

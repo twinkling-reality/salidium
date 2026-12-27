@@ -37,6 +37,7 @@ import {
   breaksBelow,
   closes,
   endsWell,
+  failuresIn,
   hasFailures,
   hidesResult,
   holdsItsEnd,
@@ -249,7 +250,11 @@ export function printedBy(plan: CommandPlan, conclusion: Conclusion, ending: End
             isLoop,
           ),
         scriptsStand: whereOthersStand(places, besideThem.map(orderOf), isLoop),
-        isOfAnother: (one) => others.some((index) => mayPrint(checks[index], one)),
+        // A script may end well all the same: `eslint . || true`.
+        isOfAnother: (one) =>
+          others.some(
+            (index) => (can[index]?.fail || !starts(index)) && mayPrint(checks[index], one),
+          ),
         hasText: tellers.some(isText),
         hasRecord: tellers.some(({ tells }) => tells === 'record'),
         onlyCode: tellers.every(({ tells }) => tells === 'text'),
@@ -674,7 +679,7 @@ interface Around {
   others: (runner?: string) => Others | undefined;
   /** Where scripts of another kind stand. Such a one may have run a check of this kind as well. */
   scriptsStand: Others | undefined;
-  /** Whether a check of another kind, which ran there too, may have printed this. */
+  /** Whether a check of another kind, which ran there too, may have printed this failure. */
   isOfAnother: (one: RunnerSummary) => boolean;
   /** One of them shows a text that was written before. */
   hasText: boolean;
@@ -828,7 +833,9 @@ function readPiece(
   const isRestGood =
     scripts.length > 0 && restEndsWell(behindLast(text, hasResult), !isLast(group));
   const last = summaries.at(-1)?.runner ?? '';
-  const hasFailure = scripts.length > 0 && hasFailures(text);
+  // The errors of a check that ran before these say nothing about them.
+  const isOfAnother = (line: string) => summariesOf('make', line).some(around.isOfAnother);
+  const hasFailure = scripts.length > 0 && failuresIn(text).some((line) => !isOfAnother(line));
   // Make says at its end when something in it failed. Another script may go on behind that, and where
   // its first lines are missing nobody knows whether it does.
   const mayGoOn = (name: string) =>
