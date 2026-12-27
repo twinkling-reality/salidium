@@ -733,4 +733,29 @@ describe('menu bar byte rendering', () => {
     expect(turnOff).toContain('limit:');
     expect(swift).not.toContain('process.standardError = FileHandle.nullDevice');
   });
+
+  it('clears pipe handlers on EOF, synchronizes teardown with DispatchGroup, breaks launch-failure retain cycle, and weakly captures self in pairCompanionDisplay', () => {
+    const swift = readFileSync(
+      join(import.meta.dirname, '..', 'native', 'SalidiumMenuBar.swift'),
+      'utf8',
+    );
+    const runCli = /private func runCLI\([\s\S]*?\n {4}}/.exec(swift)?.[0] ?? '';
+    expect(runCli).toContain('DispatchGroup()');
+    expect(runCli).toContain('readabilityHandler = nil');
+    expect(runCli).toContain('if chunk.isEmpty');
+    expect(runCli).toContain('process.terminationHandler = nil');
+
+    const runCapture = /private func runCliCaptureJson\([\s\S]*?\n {4}}/.exec(swift)?.[0] ?? '';
+    expect(runCapture).toContain('DispatchGroup()');
+    const eofClears =
+      runCapture.match(/if chunk\.isEmpty \{[\s\S]*?readabilityHandler = nil/g) ?? [];
+    expect(eofClears.length).toBeGreaterThanOrEqual(2);
+    expect(runCapture).toContain(
+      'catch {\n                workItem.cancel()\n                process.terminationHandler = nil',
+    );
+
+    const pairBody = /@objc func pairCompanionDisplay\(\)[\s\S]*?\n {4}}/.exec(swift)?.[0] ?? '';
+    expect(pairBody).not.toContain('let confirmOpeningToNetwork = self.confirmOpeningToNetwork');
+    expect(pairBody).toContain('{ [weak self] refusal in');
+  });
 });

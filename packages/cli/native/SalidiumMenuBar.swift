@@ -1045,20 +1045,52 @@ private final class AppDelegate: NSObject,
         process.standardOutput = FileHandle.nullDevice
         let errorPipe = Pipe()
         process.standardError = errorPipe
+        let errorHandle = errorPipe.fileHandleForReading
         let errorLock = NSLock()
+        let errorGroup = DispatchGroup()
         var errorData = Data()
-        errorPipe.fileHandleForReading.readabilityHandler = { handle in
-            let chunk = handle.availableData
-            guard !chunk.isEmpty else { return }
+        var errorDone = false
+        errorGroup.enter()
+        let finishErrorReader: () -> Void = {
+            if !errorDone {
+                errorDone = true
+                errorHandle.readabilityHandler = nil
+                errorGroup.leave()
+            }
+        }
+        errorHandle.readabilityHandler = { handle in
             errorLock.lock()
+            defer { errorLock.unlock() }
+            if errorDone {
+                handle.readabilityHandler = nil
+                return
+            }
+            let chunk = handle.availableData
+            if chunk.isEmpty {
+                handle.readabilityHandler = nil
+                finishErrorReader()
+                return
+            }
             errorData.append(chunk)
-            errorLock.unlock()
         }
         process.terminationHandler = { finished in
-            errorPipe.fileHandleForReading.readabilityHandler = nil
-            let tail = errorPipe.fileHandleForReading.readDataToEndOfFile()
+            finished.terminationHandler = nil
             errorLock.lock()
-            if !tail.isEmpty { errorData.append(tail) }
+            let shouldDrain = !errorDone
+            if shouldDrain {
+                errorDone = true
+                errorHandle.readabilityHandler = nil
+            }
+            errorLock.unlock()
+            if shouldDrain {
+                let tail = errorHandle.readDataToEndOfFile()
+                errorLock.lock()
+                if !tail.isEmpty { errorData.append(tail) }
+                errorLock.unlock()
+                errorGroup.leave()
+            }
+            errorGroup.wait()
+            errorLock.lock()
             let collected = errorData
             errorLock.unlock()
             let detail = String(data: collected, encoding: .utf8)?
@@ -1074,6 +1106,10 @@ private final class AppDelegate: NSObject,
         do {
             try process.run()
         } catch {
+            process.terminationHandler = nil
+            errorLock.lock()
+            finishErrorReader()
+            errorLock.unlock()
             nodeGone = Self.nodeIsGone(configuration)
             end(nodeGone
                 ? configuration.nodeGone
@@ -1408,9 +1444,28 @@ private final class AppDelegate: NSObject,
             let errPipe = Pipe()
             process.standardOutput = outPipe
             process.standardError = errPipe
+            let outHandle = outPipe.fileHandleForReading
+            let errHandle = errPipe.fileHandleForReading
             let dataLock = NSLock()
+            let outGroup = DispatchGroup()
             var outData = Data()
+            var outDone = false
+            var errDone = false
             var finishedOnce = false
+            outGroup.enter()
+            let finishOutReader: () -> Void = {
+                if !outDone {
+                    outDone = true
+                    outHandle.readabilityHandler = nil
+                    outGroup.leave()
+                }
+            }
+            let finishErrReader: () -> Void = {
+                if !errDone {
+                    errDone = true
+                    errHandle.readabilityHandler = nil
+                }
+            }
             let finish: ([String: Any]?) -> Void = { result in
                 dataLock.lock()
                 if finishedOnce {
@@ -1418,34 +1473,66 @@ private final class AppDelegate: NSObject,
                     return
                 }
                 finishedOnce = true
+                finishOutReader()
+                finishErrReader()
                 dataLock.unlock()
-                outPipe.fileHandleForReading.readabilityHandler = nil
-                errPipe.fileHandleForReading.readabilityHandler = nil
                 DispatchQueue.main.async {
                     completion(result)
                 }
             }
-            outPipe.fileHandleForReading.readabilityHandler = { handle in
-                let chunk = handle.availableData
-                guard !chunk.isEmpty else { return }
+            outHandle.readabilityHandler = { handle in
                 dataLock.lock()
+                defer { dataLock.unlock() }
+                if outDone {
+                    handle.readabilityHandler = nil
+                    return
+                }
+                let chunk = handle.availableData
+                if chunk.isEmpty {
+                    handle.readabilityHandler = nil
+                    finishOutReader()
+                    return
+                }
                 outData.append(chunk)
-                dataLock.unlock()
             }
-            errPipe.fileHandleForReading.readabilityHandler = { handle in
-                _ = handle.availableData
+            errHandle.readabilityHandler = { handle in
+                dataLock.lock()
+                defer { dataLock.unlock() }
+                if errDone {
+                    handle.readabilityHandler = nil
+                    return
+                }
+                let chunk = handle.availableData
+                if chunk.isEmpty {
+                    handle.readabilityHandler = nil
+                    finishErrReader()
+                    return
+                }
             }
             let workItem = DispatchWorkItem {
                 if process.isRunning { process.terminate() }
                 finish(nil)
             }
-            process.terminationHandler = { _ in
+            process.terminationHandler = { finished in
+                finished.terminationHandler = nil
                 workItem.cancel()
-                outPipe.fileHandleForReading.readabilityHandler = nil
-                errPipe.fileHandleForReading.readabilityHandler = nil
-                let tail = outPipe.fileHandleForReading.readDataToEndOfFile()
                 dataLock.lock()
-                if !tail.isEmpty { outData.append(tail) }
+                let shouldDrain = !outDone
+                if shouldDrain {
+                    outDone = true
+                    outHandle.readabilityHandler = nil
+                }
+                finishErrReader()
+                dataLock.unlock()
+                if shouldDrain {
+                    let tail = outHandle.readDataToEndOfFile()
+                    dataLock.lock()
+                    if !tail.isEmpty { outData.append(tail) }
+                    dataLock.unlock()
+                    outGroup.leave()
+                }
+                outGroup.wait()
+                dataLock.lock()
                 let collected = outData
                 dataLock.unlock()
                 let parsed = (try? JSONSerialization.jsonObject(with: collected)) as? [String: Any]
@@ -1459,6 +1546,7 @@ private final class AppDelegate: NSObject,
                 try process.run()
             } catch {
                 workItem.cancel()
+                process.terminationHandler = nil
                 finish(nil)
             }
         }
@@ -1508,7 +1596,9 @@ private final class AppDelegate: NSObject,
     @objc func pairCompanionDisplay() {
         runCliCaptureJson(["companion", "pair", "--json"]) { [weak self] payload in
             guard let self = self else { return }
-            let confirmOpeningToNetwork = self.confirmOpeningToNetwork
+            let confirmOpeningToNetwork: ([String: Any]) -> Bool = { [weak self] refusal in
+                self?.confirmOpeningToNetwork(refusal) ?? false
+            }
             if let refusal = payload, refusal["error"] as? String == "confirmation-required" {
                 guard confirmOpeningToNetwork(refusal) else { return }
                 self.runCliCaptureJson(["companion", "pair", "--yes", "--json"]) { [weak self] confirmed in
