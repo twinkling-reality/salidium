@@ -35,11 +35,13 @@ export function typedCommand(text: string): string | undefined {
   return typed === undefined ? undefined : unescaped(typed);
 }
 
-function withoutTypedValues(
-  text: string,
-  before: string | undefined,
-  redact?: Redactor['redact'],
-): string {
+/** What hides the secrets of an output, and those of a command as it is stored. */
+interface Hiding {
+  redact: Redactor['redact'];
+  stored: (command: string) => string;
+}
+
+function withoutTypedValues(text: string, before: string | undefined, hiding?: Hiding): string {
   const command = typedCommand(text) ?? before;
   return text
     .replace(TYPED, (whole, tag: string, typed: string, end: string) => {
@@ -47,15 +49,16 @@ function withoutTypedValues(
       if (left !== typed) return `${tag}${left}${end}`;
       const plain = unescaped(typed);
       // One that was cut, as in a title, no longer says where it writes.
-      const isKnown = end !== '' && withoutSensitiveWrites(plain) === plain;
-      return isKnown ? whole : `${tag}${SUPPRESSED}${end}`;
+      if (end === '' || withoutSensitiveWrites(plain) !== plain) return `${tag}${SUPPRESSED}${end}`;
+      const kept = hiding?.stored(plain) ?? plain;
+      return kept === plain ? whole : `${tag}${escaped(kept)}${end}`;
     })
     .replace(PRINTED, (whole, tag: string, output: string) => {
       if (output.trim() === '') return whole;
       if (command === undefined || isCredentialDumpCommand(command)) return `${tag}${SUPPRESSED}`;
       // A program prints a value in its own way, and Claude Code escapes that once more.
       const plain = unescaped(output);
-      const left = withoutWrittenValues(command, plain, redact) ?? SUPPRESSED;
+      const left = withoutWrittenValues(command, plain, hiding?.redact) ?? SUPPRESSED;
       return left === plain ? whole : `${tag}${escaped(left)}`;
     });
 }
@@ -63,15 +66,11 @@ function withoutTypedValues(
 /**
  * A request without what the program wrote there about a sensitive file. `before` is the command
  * that was typed just before it. Where nobody knows which one printed an output, none of it stays.
- * What `redact` finds in an output goes too, since it would not know it again behind this.
+ * What `hiding` finds goes too, since nothing would know it again behind this.
  */
-export function withoutProgramValues(
-  prompt: string,
-  before?: string,
-  redact?: Redactor['redact'],
-): string {
+export function withoutProgramValues(prompt: string, before?: string, hiding?: Hiding): string {
   try {
-    return withinSteps(prompt.length, () => withoutValuesOf(prompt, before, redact));
+    return withinSteps(prompt.length, () => withoutValuesOf(prompt, before, hiding));
   } catch {
     // None of its commands can be read.
     return prompt
@@ -84,27 +83,26 @@ export function withoutProgramValues(
 function withoutValuesOf(
   prompt: string,
   before: string | undefined,
-  redact: Redactor['redact'] | undefined,
+  hiding: Hiding | undefined,
 ): string {
-  if (isTyped(prompt)) return withoutTypedValues(prompt, before, redact);
+  if (isTyped(prompt)) return withoutTypedValues(prompt, before, hiding);
   return prompt.replace(IN_BACKGROUND, (whole, start: string, said: string) => {
     const command = unescaped(said);
-    return withoutSensitiveWrites(command) === command ? whole : `${start}${SUPPRESSED}`;
+    if (withoutSensitiveWrites(command) !== command) return `${start}${SUPPRESSED}`;
+    const kept = hiding?.stored(command) ?? command;
+    return kept === command ? whole : start + escaped(kept);
   });
 }
 
-/** A notice, whose text names a command that a person ran in OpenCode, without what that wrote. */
-export const withoutTypedCommand = ({
-  notificationType,
-  message,
-}: {
-  notificationType?: string;
-  message: string;
-}): string =>
+/** A notice, whose text names a command that a person ran in OpenCode, with that as it is stored. */
+export const withoutTypedCommand = (
+  { notificationType, message }: { notificationType?: string; message: string },
+  stored: Hiding['stored'],
+): string =>
   notificationType === 'person-shell'
     ? message.replace(
         /^(The person ran a command: )([\s\S]*)(?= \([^()]*\)$)/,
-        (_, start: string, command: string) => start + withoutSensitiveWrites(command),
+        (_, start: string, command: string) => start + stored(command),
       )
     : message;
 

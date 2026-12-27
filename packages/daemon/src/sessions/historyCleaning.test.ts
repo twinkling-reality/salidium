@@ -676,6 +676,54 @@ describe('cleaning stored history with the current redaction rules', () => {
     ]);
   });
 
+  it('takes the password out of a command, wherever 0.9.0 stored it', async () => {
+    const id = 'claude-code:given';
+    const path = join(newHome(), 'salidium.db');
+    const store = new SqliteStore(path);
+    const [GIVEN, SHORT] = ['melon-Jc6628w', 'lamp7'];
+    const login = `docker login -u me -p ${GIVEN} registry.test && npm test`;
+    const [, asked, , , call] = sessionEvents(id, 0) as [never, object, never, never, object];
+    const events = [
+      { ...asked, prompt: 'Log in' },
+      { ...call, input: { kind: 'command', command: login }, title: `Run: ${login}` },
+      { ...asked, kind: 'permission.requested', toolName: 'Bash', summary: `Run: ${login}` },
+      { ...asked, prompt: `<bash-input>mysqladmin password ${SHORT} &amp;&amp; ls</bash-input>` },
+      {
+        ...asked,
+        prompt: `<summary>Background command "mysqladmin password ${SHORT}" completed</summary>`,
+      },
+      {
+        ...asked,
+        kind: 'notification',
+        notificationType: 'person-shell',
+        message: `The person ran a command: mysqladmin password ${SHORT} (exit 0)`,
+      },
+    ];
+    store.insertEvents(
+      events.map((event, seq) => ({ ...event, id: `${id}#g${seq}`, seq }) as never),
+    );
+    store.upsertSession(blank(id));
+    const cleaning = clean(store);
+    cleaning.start();
+    await cleaning.settled();
+    const left = 'docker login -u me -p [SECRET#1] registry.test && npm test';
+    expect(store.eventsAfter(id, -1)).toMatchObject([
+      { prompt: 'Log in' },
+      { input: { command: left }, title: `Run: ${left}` },
+      { summary: `Run: ${left}` },
+      {
+        prompt: expect.stringMatching(
+          /^<bash-input>mysqladmin password \[SECRET#\d\] &amp;&amp; ls<\/bash-input>$/,
+        ),
+      },
+      { prompt: expect.stringMatching(/"mysqladmin password \[SECRET#\d\]" completed/) },
+      { message: expect.stringMatching(/: mysqladmin password \[SECRET#\d\] \(exit 0\)$/) },
+    ]);
+    store.close();
+    const { text } = contents(path);
+    expect([GIVEN, SHORT].filter((value) => text.includes(value))).toEqual([]);
+  });
+
   it('gives each secret of a session a number of its own, also after a stop', async () => {
     const id = 'claude-code:numbers';
     const path = join(newHome(), 'salidium.db');

@@ -293,6 +293,12 @@ function redactParts(
     return out;
   };
   const r = (s: string): string => redact(s).text;
+  /** The command that a text names. */
+  const asStored = (command: string): string => {
+    const { text, findings: found } = storedCommand(command, redactor);
+    findings += found;
+    return text;
+  };
   // A hunk is one text, read without the mark that opens each of its lines.
   const hunk = (lines: string[]): string[] => {
     const marks = lines.map((line) => /^[ +-]/.exec(line)?.[0] ?? '');
@@ -373,7 +379,10 @@ function redactParts(
 
   switch (event.kind) {
     case 'turn.started': {
-      const kept = withoutProgramValues(event.prompt, context.typedBefore, redact);
+      const kept = withoutProgramValues(event.prompt, context.typedBefore, {
+        redact,
+        stored: asStored,
+      });
       // The tags stand around a command that a person typed, and around what it printed.
       if (kept !== event.prompt)
         redactor.learnFrom(event.prompt.replace(/<\/?bash-[a-z]+>/g, '\n'));
@@ -609,7 +618,7 @@ function redactParts(
       };
     }
     case 'notification':
-      return { event: { ...event, message: r(withoutTypedCommand(event)) }, findings };
+      return { event: { ...event, message: r(withoutTypedCommand(event, asStored)) }, findings };
     case 'salidium.explanation':
       return {
         event: {
