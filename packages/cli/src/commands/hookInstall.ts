@@ -30,7 +30,8 @@ import {
   writeSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, relative, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
+import { readSettingsText, writeSettingsText } from '@salidium/daemon';
 import type { EngineCliIo } from './engineCli.ts';
 import { collectScrubRoots, resolveVerifiedRepoRoot, scrubPayload } from './engineRuntime.ts';
 import { salidiumHome } from './shared.ts';
@@ -122,73 +123,6 @@ function checkNoSymlinkAncestors(baseDir: string, targetPath: string): string | 
     }
   }
   return null;
-}
-
-function atomicWritePrivateJson(destPath: string, content: string): string | null {
-  const dir = dirname(destPath);
-  try {
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const st = lstatSync(dir);
-    if (st.isSymbolicLink() || !st.isDirectory()) return 'symlink-refused';
-  } catch {
-    return 'dir-create-failed';
-  }
-  const tmpPath = join(
-    dir,
-    `.salidium-guardrail-${process.pid}-${randomBytes(6).toString('hex')}.tmp`,
-  );
-  const flags =
-    fsConstants.O_WRONLY |
-    fsConstants.O_CREAT |
-    fsConstants.O_EXCL |
-    (typeof fsConstants.O_NOFOLLOW === 'number' ? fsConstants.O_NOFOLLOW : 0);
-
-  let fd = -1;
-  try {
-    const bytes = Buffer.from(content, 'utf8');
-    fd = openSync(tmpPath, flags, 0o600);
-    let offset = 0;
-    while (offset < bytes.byteLength) {
-      const n = writeSync(fd, bytes, offset, bytes.byteLength - offset);
-      if (n <= 0) throw new Error('short write');
-      offset += n;
-    }
-    fsyncSync(fd);
-    closeSync(fd);
-    fd = -1;
-
-    try {
-      const st = lstatSync(destPath);
-      if (st.isSymbolicLink() || st.isDirectory()) {
-        rmSync(tmpPath, { force: true });
-        return 'symlink-refused';
-      }
-    } catch {
-      // Does not exist yet.
-    }
-
-    renameSync(tmpPath, destPath);
-    try {
-      chmodSync(destPath, 0o600);
-    } catch {
-      // best effort
-    }
-    return null;
-  } catch {
-    if (fd >= 0) {
-      try {
-        closeSync(fd);
-      } catch {
-        // ignore
-      }
-    }
-    try {
-      rmSync(tmpPath, { force: true });
-    } catch {
-      // ignore
-    }
-    return 'write-failed';
-  }
 }
 
 /**
@@ -303,6 +237,7 @@ export function installAgentGuardrailHooks(
     }
 
     let existed = false;
+    let previous: string | undefined;
     let parsed: Record<string, unknown> = {};
     if (existsSync(configPath)) {
       existed = true;
@@ -330,9 +265,21 @@ export function installAgentGuardrailHooks(
           });
           continue;
         }
-        const raw = readFileSync(configPath, 'utf8');
-        if (raw.trim().length > 0) {
-          const obj = JSON.parse(raw) as unknown;
+        previous = readSettingsText(configPath);
+      } catch (error) {
+        allOk = false;
+        entries.push({
+          target,
+          configPath,
+          status: 'refused',
+          reason: error instanceof Error ? error.message : String(error),
+          hooksInstalled: [],
+        });
+        continue;
+      }
+      if (previous !== undefined && previous.trim().length > 0) {
+        try {
+          const obj = JSON.parse(previous) as unknown;
           if (
             !obj ||
             typeof obj !== 'object' ||
@@ -350,17 +297,17 @@ export function installAgentGuardrailHooks(
             continue;
           }
           parsed = obj as Record<string, unknown>;
+        } catch {
+          allOk = false;
+          entries.push({
+            target,
+            configPath,
+            status: 'refused',
+            reason: 'corrupt-json-config',
+            hooksInstalled: [],
+          });
+          continue;
         }
-      } catch {
-        allOk = false;
-        entries.push({
-          target,
-          configPath,
-          status: 'refused',
-          reason: 'corrupt-json-config',
-          hooksInstalled: [],
-        });
-        continue;
       }
     }
 
@@ -414,14 +361,18 @@ export function installAgentGuardrailHooks(
         });
         continue;
       }
-      const writeErr = atomicWritePrivateJson(configPath, `${JSON.stringify(nextObj, null, 2)}\n`);
-      if (writeErr) {
+      try {
+        writeSettingsText(configPath, `${JSON.stringify(nextObj, null, 2)}\n`, {
+          private: true,
+          previous,
+        });
+      } catch (error) {
         allOk = false;
         entries.push({
           target,
           configPath,
           status: 'refused',
-          reason: writeErr,
+          reason: error instanceof Error ? error.message : String(error),
           hooksInstalled: [],
         });
         continue;
@@ -477,14 +428,15 @@ export function installAgentGuardrailHooks(
       });
       continue;
     }
-    const writeErr = atomicWritePrivateJson(configPath, `${afterStr}\n`);
-    if (writeErr) {
+    try {
+      writeSettingsText(configPath, `${afterStr}\n`, { private: true, previous });
+    } catch (error) {
       allOk = false;
       entries.push({
         target,
         configPath,
         status: 'refused',
-        reason: writeErr,
+        reason: error instanceof Error ? error.message : String(error),
         hooksInstalled: [],
       });
       continue;

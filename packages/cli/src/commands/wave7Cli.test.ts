@@ -515,4 +515,39 @@ describe('Wave 7 CLI, SCIP Build, Verify & Guardrail Security', () => {
     expect(code).toBe(2);
     expect(`${io.stdout}${io.stderr}`).toContain('Invalid --trust-zone');
   });
+
+  it('refuses read-only and non-UTF-8 guardrail settings files and creates backups', () => {
+    const { homeDir } = initGitRepo({
+      'src/index.ts': 'export const ok = true;\n',
+    });
+    const claudeDir = join(homeDir, '.claude');
+    mkdirSync(claudeDir, { recursive: true });
+    const settingsPath = join(claudeDir, 'settings.json');
+
+    // Non-UTF-8 file must be refused unchanged.
+    const latin1 = Buffer.from('{"note":"caf\xe9"}\n', 'latin1');
+    writeFileSync(settingsPath, latin1);
+    const nonUtf8 = installAgentGuardrailHooks({ baseDir: homeDir, targets: ['claude-code'] });
+    expect(nonUtf8.ok).toBe(false);
+    expect(nonUtf8.entries[0]?.status).toBe('refused');
+    expect(readFileSync(settingsPath)).toEqual(latin1);
+
+    // Read-only 0444 file must be refused unchanged (non-root only).
+    const original = '{"theme":"dark"}\n';
+    writeFileSync(settingsPath, original, { mode: 0o644 });
+    if (process.getuid?.() !== 0) {
+      chmodSync(settingsPath, 0o444);
+      const ro = installAgentGuardrailHooks({ baseDir: homeDir, targets: ['claude-code'] });
+      expect(ro.ok).toBe(false);
+      expect(ro.entries[0]?.status).toBe('refused');
+      expect(readFileSync(settingsPath, 'utf8')).toBe(original);
+      chmodSync(settingsPath, 0o644);
+    }
+
+    // Writable file gets updated with a .salidium-backup holding the original content.
+    const updated = installAgentGuardrailHooks({ baseDir: homeDir, targets: ['claude-code'] });
+    expect(updated.ok).toBe(true);
+    expect(updated.entries[0]?.status).toBe('updated');
+    expect(readFileSync(`${settingsPath}.salidium-backup`, 'utf8')).toBe(original);
+  });
 });

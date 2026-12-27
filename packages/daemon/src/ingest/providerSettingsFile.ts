@@ -133,6 +133,15 @@ export function updateProviderSettings(
  * replacement is a rename. What was there is copied beside the path the agent reads, not into the
  * folder a link leads to, which may be a repository.
  */
+function isRegularFile(path: string): boolean {
+  try {
+    const stat = lstatSync(path);
+    return !stat.isSymbolicLink() && stat.isFile();
+  } catch {
+    return false;
+  }
+}
+
 export function writeSettingsText(
   path: string,
   text: string,
@@ -144,6 +153,8 @@ export function writeSettingsText(
     previous?: string | undefined;
     /** Readable by its owner only, whatever it was. */
     private?: boolean;
+    /** Keep an existing regular-file backup instead of overwriting it. Defaults to true. */
+    preserveBackup?: boolean;
     replaceFile?: ReplaceFile;
   } = {},
 ): void {
@@ -155,7 +166,9 @@ export function writeSettingsText(
   if (exists) assertWritable(target);
   assertWritable(directory);
   const mode = exists && !options.private ? statSync(target).mode & 0o777 : 0o600;
-  if (exists) replaceWhole(`${path}.salidium-backup`, readFileSync(target), mode, renameSync);
+  const backupPath = `${path}.salidium-backup`;
+  if (exists && !(options.preserveBackup !== false && isRegularFile(backupPath)))
+    replaceWhole(backupPath, readFileSync(target), mode, renameSync);
   replaceWhole(target, text, mode, (temporary) => {
     if ('previous' in options && readSettingsText(path) !== options.previous)
       throw new ChangedMeanwhile(`${path} was changed by another program just now. Try again`);

@@ -284,4 +284,13 @@ describe('writing provider settings', () => {
     expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ hooks: {} });
     if (process.platform !== 'win32') expect(statSync(path).mode & 0o777).toBe(0o600);
   });
+
+  it('preserves an existing regular-file backup when updating or disconnecting', () => {
+    const { userHome, home, link, target } = linkedHome('.claude/settings.json');
+    const original = readFileSync(target, 'utf8');
+    connectBuiltInHooks('claude-code', userHome, home, env);
+    expect(readFileSync(`${link}.salidium-backup`, 'utf8')).toBe(original);
+    disconnectBuiltInHooks('claude-code', userHome, env);
+    expect(readFileSync(`${link}.salidium-backup`, 'utf8')).toBe(original);
+  });
 });
