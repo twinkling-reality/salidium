@@ -4,6 +4,7 @@ import { type Told, toldIn } from '../facts/told.ts';
 import { wayOf } from '../facts/wayOf.ts';
 import { cloneState, replayEvents } from '../history/replay.ts';
 import { sessionFrom, stateOf } from '../testing/examplePagesBuilder.ts';
+import { unnumbered } from './changeLog.ts';
 
 /*
  * What was hidden once is hidden in all later entries of its session. So a hook and the record can
@@ -214,6 +215,15 @@ const ordersOf = (...all: Array<{ record: StoredEvent[]; hook: StoredEvent }>) =
     [...hooks, ...records.flat()],
     [...records.flat(), ...hooks],
     records.flat(),
+  ];
+};
+/** Every order in which two lists can come in. */
+const mergesOf = <T>(a: readonly T[], b: readonly T[]): T[][] => {
+  const [[one, ...as], [two, ...bs]] = [a, b];
+  if (one === undefined || two === undefined) return [[...a, ...b]];
+  return [
+    ...mergesOf(as, b).map((rest) => [one, ...rest]),
+    ...mergesOf(a, bs).map((rest) => [two, ...rest]),
   ];
 };
 /** As the record of Codex has it, which ends a turn once. */
@@ -997,9 +1007,78 @@ describe('the answers of an agent that a stop hook sent back', () => {
     const other = record(7, one, '[SECRET#2]');
     const both = shown(hook(8, one, HIDDEN), ...record(5, one), ...other);
     expect(both.state.lastMessage).toBe('It is [SECRET#2].');
-    // The second of two hooks that are installed is no answer behind the next one either.
-    const twice = shown(hook(5, one), ...record(5, one), ...record(7, 'Done.'), hook(8, one));
-    expect([twice.answers, twice.state.lastMessage]).toEqual([[first, 'Done.'], 'Done.']);
+  });
+
+  it.each([
+    ['nobody hides the value', KEY, KEY],
+    ['the hooks hide it', KEY, HIDDEN],
+    ['the record hides it', HIDDEN, KEY],
+    ['both hide it, under two numbers', HIDDEN, '[SECRET#7]'],
+  ])('stand once in every order, and the last one is the last word: %s', (_, ...values) => {
+    // The same words come again, much later or behind others at one moment.
+    const [open, more] = [`It is ${KEY}.`, `It is ${KEY}. More.`];
+    for (const [words, times] of [
+      [
+        [open, open, more, open],
+        [2, 2.6, 5.6, 7.1],
+      ],
+      [
+        [open, more, open, 'Done.'],
+        [2, 3.5, 11.5, 13],
+      ],
+      [
+        [more, open, 'Done.', open],
+        [2, 5, 35, 36.5],
+      ],
+    ] as const) {
+      const [record, hooks] = values.map((value, way) =>
+        words.map((text, i) => {
+          const [at, said] = [times[i] ?? 0, text.replace(KEY, value)];
+          return way === 0 ? [says(at, said), ends('record', at, said)] : [ends('hook', at, said)];
+        }),
+      ) as [StoredEvent[][], StoredEvent[][]];
+      const told = values.some((value) => value === HIDDEN) ? HIDDEN : KEY;
+      const expected = [...new Set(words)].map((text) => text.replace(KEY, told));
+      for (const all of mergesOf(record, hooks)) {
+        const { page, state } = sessionOf(...begin, ...all.flat());
+        const { answer, later = [] } = page.turns[0] ?? {};
+        const texts = [answer, ...later].map((said) => unnumbered(said?.text ?? ''));
+        expect(texts).toEqual(expected.map(unnumbered));
+        expect(unnumbered(state.turns[0]?.lastMessage ?? '')).toBe(
+          unnumbered(words.at(-1)?.replace(KEY, told) ?? ''),
+        );
+      }
+    }
+  });
+
+  it('leave no value open where the hook of the last one has the words of an earlier one', () => {
+    const [open, times] = [`It is ${KEY}.`, [2, 3.5, 11.5, 13]];
+    const words = [open, open, 'Done.', open];
+    const record = words.flatMap((text, i) => {
+      const at = times[i] ?? 0;
+      return [says(at, text), ends('record', at, text)];
+    });
+    // The daemon began again before the second one, so the value has another number there.
+    const hidden = [`It is ${HIDDEN}.`, 'It is [SECRET#7].', 'Done.', `It is ${HIDDEN}.`];
+    const hooks = hidden.map((text, i) => ends('hook', times[i] ?? 0, text));
+    for (const all of mergesOf(record, hooks)) {
+      const { page, state } = sessionOf(...begin, ...all);
+      expect(JSON.stringify([page, state])).not.toContain(KEY);
+    }
+  });
+
+  it('are over with the last one, and with the record of Codex', () => {
+    const [one, two, three] = ['Done.', 'More.', 'Done.'].map((text, i) =>
+      answered(5 + 2 * i, text),
+    ) as [ReturnType<typeof answered>, ReturnType<typeof answered>, ReturnType<typeof answered>];
+    const hooks = [one.hook, two.hook, three.hook];
+    // Before the record tells of the last one, its hook is no second one of the first.
+    expect(shown(...hooks, ...one.record).state.lastMessage).toBe('Done.');
+    // Codex ends a turn once in its record, and a hook that comes later does not end it earlier.
+    const inOne = [...one.record.slice(0, 1), ...two.record.slice(0, 1), ...three.record];
+    const late = ends('hook', 9.5, 'More.');
+    const [turn] = sessionOf(...begin, ...[...inOne, ...hooks, late].map(byCodex)).state.turns;
+    expect(turn).toMatchObject({ endedAt: three.record.at(-1)?.ts, lastMessage: 'Done.' });
   });
 
   it('are hidden by their hooks when the record read both before the value was known', () => {
@@ -1109,6 +1188,13 @@ describe('an answer and its hooks', () => {
     // The record wrote the last block of it down only after both.
     const late = [says(5, hidden), ends('record', 5.5, hidden)];
     expect(shown(...late, second, first).answers).toEqual([hidden]);
+    // Both know only the last piece of one that was cut.
+    const pieces = ['It is man', 'go-Wq8821k.'];
+    const both = [5, 5.01].map((at) => ends('hook', at + 0.1, 'go-Wq8821k.'));
+    for (const all of mergesOf(cut(5, pieces, hidden), both)) {
+      const { answers, claims, state } = shown(...all);
+      expect([answers, claims, state.lastMessage]).toEqual([[hidden], [hidden], hidden]);
+    }
     // Much later it can be another one, of which the record is not read yet.
     const another = ends('hook', 60, `It is ${OTHER}.`);
     expect(shown(...record, second, another).answers).toEqual([hidden, `It is ${OTHER}.`]);
@@ -1130,12 +1216,8 @@ describe('an answer and its hooks', () => {
   });
 
   it('need no second copy of the words', () => {
-    const hooks = [5, 5.1].map((at) => ends('hook', at, 'Done.'));
-    for (const all of [
-      [...record, ends('hook', 5, hidden)],
-      [says(5, 'Done.'), ends('record', 5, 'Done.'), ...hooks],
-    ])
-      expect(stateAfter(...all).turns[0]?.accounts).toBeUndefined();
+    const { turns } = stateAfter(...record, ends('hook', 5, hidden));
+    expect(turns[0]?.accounts).toBeUndefined();
   });
 
   it('have the words of the hook until the record has all, and the earlier time', () => {
@@ -1163,8 +1245,8 @@ describe('an answer and its hooks', () => {
       const state = stateAfter(...record, ...work, over, ends('hook', 5, open));
       expect(state.turns[0]).toMatchObject({ endedAt: over.ts, outcome });
       expect(JSON.stringify(state)).not.toContain(KEY);
-      const late = stateAfter(over, ends('hook', 5, hidden)).turns[0];
-      expect(late).toMatchObject({ endedAt: over.ts, outcome });
+      const late = stateAfter(...record, ...work, over, ends('hook', 7, 'Done.')).turns[0];
+      expect(late).toMatchObject({ endedAt: over.ts, outcome, lastMessage: 'Done.' });
     }
   });
 

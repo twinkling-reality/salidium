@@ -14,6 +14,7 @@ import { readCommand } from '../verification/classifyCommand.ts';
 import { deriveMcpVerification, deriveVerifications } from '../verification/deriveVerification.ts';
 import {
   type Account,
+  type Answer,
   accountOf,
   addAccount,
   answersIn,
@@ -643,21 +644,19 @@ function onTurnEnded(state: RunState, e: StoredEventOf<'turn.ended'>, log: Chang
     const same = !isNew || !turn.lastMessage || last?.text === turn.lastMessage;
     // A stop hook can send the agent back to work: the last answer counts, not the first.
     if (same || staysSo || (!isLast && e.ts <= turn.endedAt)) {
-      if (same) {
-        if (last) turn.endedBy = last.by;
-        // A hook tells when it came, which can be behind the next answer.
-        if (last?.of.some(({ at }) => at === turn.endedAt) && last.at !== turn.endedAt) {
-          turn.otherEnds = [...(turn.otherEnds ?? []), turn.endedAt];
-          turn.endedAt = last.at;
-        }
-        // The same answer keeps the number that a hidden value has in it.
-        const isOther = unnumbered(last?.text ?? '') !== unnumbered(turn.lastMessage ?? '');
-        if (last && (hidden || isOther)) {
-          setLast(state, turn, last.text);
-          recordClaim(state, e, last.text, 'final', log, turn);
-        }
-        keepAccounts(turn, accounts);
+      if (last) turn.endedBy = last.by;
+      // A hook tells when it came, which can be behind the next answer.
+      if (last?.of.some(({ at }) => at === turn.endedAt) && last.at !== turn.endedAt) {
+        turn.otherEnds = [...(turn.otherEnds ?? []), turn.endedAt];
+        turn.endedAt = last.at;
       }
+      // The same answer keeps the number that a hidden value has in it.
+      const isOther = unnumbered(last?.text ?? '') !== unnumbered(turn.lastMessage ?? '');
+      if (last && (hidden || isOther)) {
+        setLast(state, turn, last.text);
+        recordClaim(state, e, last.text, 'final', log, turn);
+      }
+      keepAccounts(turn, accounts);
       const { endedAt } = turn;
       stopWaiting(
         state,
@@ -728,13 +727,11 @@ function onTurnEnded(state: RunState, e: StoredEventOf<'turn.ended'>, log: Chang
 }
 
 /** What was told so far of the answers of a turn. */
-const accountsOf = ({
-  accounts,
-  endedAt: at,
-  endSeq: seq = -1,
-  lastMessage: text,
-  endedBy,
-}: Turn) => accounts ?? (at && text ? [{ id: '', seq, at, text, by: endedBy ?? [] }] : []);
+function accountsOf(turn: Turn): readonly Account[] {
+  const { accounts, endedAt: at, endSeq: seq = -1, lastMessage: text, endedBy: by = [] } = turn;
+  if (accounts || !at || !text) return accounts ?? [];
+  return [{ id: '', seq, at, text, by, isLast: turn.isOver }];
+}
 
 const timesOf = (accounts: readonly Account[]) => accounts.map(({ at }) => at);
 
@@ -757,13 +754,23 @@ function setLast(state: RunState, turn: Turn, text: string): void {
  * is an account of, and `last` the last one of the turn. `isNew`: that is this one, and nobody told
  * it before. `before`: the entries that told of this answer before, by their numbers.
  */
-function answerAt(state: RunState, turn: Turn, e: StoredEventOf<'turn.ended'>) {
+function answerAt(
+  state: RunState,
+  turn: Turn,
+  e: StoredEventOf<'turn.ended'>,
+): {
+  accounts: Account[];
+  answer?: Answer | undefined;
+  last?: Answer | undefined;
+  isNew: boolean;
+  before: Set<number>;
+  hidden: boolean;
+} {
   const inMessage = hiddenInMessage(state, turn, e);
   hideInTurn(state, turn, inMessage);
   const accounts: Account[] = [...accountsOf(turn)];
   const [count, before] = [accounts.length, new Set(accounts.map(({ seq }) => seq))];
-  if (!e.lastMessage)
-    return { accounts, answer: undefined, last: undefined, before, isNew: false, hidden: false };
+  if (!e.lastMessage) return { accounts, before, isNew: false, hidden: false };
   const lastMessage = withoutValues(e.lastMessage, inMessage);
   const newest = state.newest?.turn === turn.id ? state.newest : undefined;
   const own = addAccount(accounts, accountOf({ ...e, turnId: turn.id, lastMessage }, newest));
@@ -774,12 +781,11 @@ function answerAt(state: RunState, turn: Turn, e: StoredEventOf<'turn.ended'>) {
   const last = answers.find(({ isLast }) => isLast) ?? answers.at(-1);
   for (const { of } of answers) if (!of.includes(own)) for (const { seq } of of) before.delete(seq);
   const isNew = answer !== undefined && answer === last && answer.of.length === 1;
-  // Where all told the same words, nothing more can come of any. Only a second hook that hides a
-  // value can be the one of the next answer, which the record shows openly.
+  // Where both told the same words, nothing more can come of either. A second hook can still turn out
+  // to be the one of the next answer.
   const kept = answers.flatMap(({ of, ...one }): readonly Account[] => {
     const isSame = of.every(({ parts, text }) => !parts && text === one.text);
-    const isSecond = of.flatMap(({ by }) => by).length > 2 && holdsHidden(one.text);
-    return isSame && !isSecond ? [one] : of;
+    return isSame && of.flatMap(({ by }) => by).length < 3 ? [one] : of;
   });
   return {
     accounts: kept,

@@ -202,43 +202,48 @@ export function answersIn(
     hidden.push(...values);
     hideInAccounts(accounts, values);
   };
-  const isAny = () => true;
-  const pairSame = (isFree: (record: Account) => boolean) => {
+  type Test = (record: Account, hook: Account) => boolean;
+  const isNear: Test = (record, hook) => isUntold(record) && isOneOf(record.at, hook.at);
+  // Where two hooks are installed, both tell of the same answer. Behind another one it is the next.
+  const isSecond: Test = (record, hook) =>
+    (record.begun ?? record.at) <= hook.at &&
+    !sorted.some(
+      (one) => one.at > record.at && one.at < hook.at && !hooksOf.get(record)?.includes(one),
+    );
+  const pairSame = (canBeIts: Test) => {
     if (left.size === 0) return;
     const known = Map.groupBy(records, (record) => inOneLine(knownOf(record)));
     for (const hook of left) {
       const same = known.get(inOneLine(hook.text)) ?? [];
-      const record = same.findLast((one) => isFree(one) && isAfter(hook, one));
+      const record = same.findLast((one) => isAfter(hook, one) && canBeIts(one, hook));
       if (record) pair(record, hook);
     }
   };
-  const pairLike = (isFree: (record: Account) => boolean, least: number) => {
-    const free = records.filter(isFree);
+  const pairLike = (some: readonly Account[], least: number) => {
     let before = 0;
     const all = [...left].flatMap((hook) => {
-      while ((free[before]?.at ?? hook.at) < hook.at) before += 1;
+      while ((some[before]?.at ?? hook.at) < hook.at) before += 1;
       const from = Math.max(0, before - AT_ONCE);
-      return free
+      return some
         .slice(from, from + 2 * AT_ONCE)
         .map((record) => ({ record, hook, away: away(record, hook) }));
     });
     for (const { record, hook } of all.sort((a, b) => a.away - b.away)) {
-      if (!left.has(hook) || !isFree(record) || !isAfter(hook, record)) continue;
+      if (!left.has(hook) || !isAfter(hook, record)) continue;
       const { like, values = [] } = likeness(record, hook, isOneOf(record.at, hook.at));
-      // A second hook that hides it under another number, or that came first, can be of another one.
+      if (like < least) continue;
+      // A second one that hides it under another number can be of the next answer.
       const isOpen = withoutValues(hook.text, values) !== hook.text;
-      const isSecond = isOpen && (record.begun ?? record.at) <= hook.at;
-      if (like >= least && (isUntold(record) || isSecond)) pair(record, hook, values);
+      if (isUntold(record) || (isOpen && isSecond(record, hook))) pair(record, hook, values);
     }
   };
-  // The same words come first, or a hook that is late would take the end of an answer that only
-  // looks like its own.
-  pairSame(isUntold);
-  pairLike(isUntold, LIKE.hidden);
-  // Where two hooks are installed, the second one tells nothing new.
-  pairSame(isAny);
-  pairLike(isAny, LIKE.hidden);
-  pairLike(isUntold, LIKE.begins);
+  // The same words come first, or a hook would take the end of an answer that only looks like its
+  // own. The second of two, and one that came late, find their answer after the others.
+  pairSame(isNear);
+  pairLike(records.filter(isUntold), LIKE.hidden);
+  pairSame(isSecond);
+  pairLike(records, LIKE.hidden);
+  pairLike(records.filter(isUntold), LIKE.begins);
   const answers = records
     .map((record) => asOne(record, hooksOf.get(record) ?? []))
     .concat([...left].map((hook) => ({ ...hook, of: [hook] })))
@@ -259,7 +264,9 @@ function asOne(record: Account, hooks: readonly Account[]): Answer {
   const both = { ...record, by, of: [record, ...hooks] };
   if (tellsMore(hook, record)) return { ...both, id: hook.id, at: hook.at, text: hook.text };
   // One that came in blocks is over with the last of them. A hook tells the same a little later.
-  return !tellsMore(record, hook) && hook.at < record.at ? { ...both, at: hook.at } : both;
+  // Where nobody knows when it began, the hook can have told the same words of an earlier one.
+  const isOver = record.begun !== undefined && hook.at < record.at;
+  return isOver && !tellsMore(record, hook) ? { ...both, at: hook.at } : both;
 }
 
 /**
