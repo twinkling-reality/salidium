@@ -287,15 +287,20 @@ export function noteMovedTest(
       kind,
       name: basename(from),
       from,
-      ...(dirOut && !fileOut ? { folder: true } : {}),
+      ...(dirOut && !fileOut
+        ? { folder: true, into: resolveFolder(state.cwd || undefined, to) ?? to }
+        : {}),
       ...(count ? { count } : {}),
     };
     noteTestLost(state, file);
   } else if (
     file.testLost &&
     ((!file.testLost.folder && isTestInside(state.cwd, to)) ||
-      (file.testLost.folder && isTestDir(state.cwd, to)))
+      (file.testLost.folder &&
+        isTestDir(state.cwd, to) &&
+        (file.testLost.into === undefined || samePath(state.cwd, from, file.testLost.into))))
   ) {
+    if (file.testLost.folder) file.wasThere = true;
     restoreMovedTest(file, to);
     noteTestLost(state, file);
   }

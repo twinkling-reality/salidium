@@ -4502,8 +4502,12 @@ describe('a loop over names of scripts', () => {
     'for s in lint test; do local s=test; npm run $s; done',
     'for s in lint test; do declare s=test; npm run $s; done',
     'for s in lint test; do declare -r s=test; npm run $s; done',
+    'for s in lint test; do declare +r s=test; npm run $s; done',
+    'for s in lint test; do declare -r +x s=test; npm run $s; done',
     'for s in lint test; do readonly s=test; npm run $s; done',
     'for s in lint test; do typeset s=test; npm run $s; done',
+    'for s in lint test; do typeset +x s=test; npm run $s; done',
+    'for s in lint test; do typeset +i -r s=test; npm run $s; done',
     'for s in lint test; do unset s; npm run $s; done',
     'for s in lint test; do npm run $s || continue; echo $s; done',
   ])('is not read where the words do not tell what ran: %s', (loop) => {

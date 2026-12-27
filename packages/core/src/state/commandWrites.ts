@@ -342,6 +342,9 @@ export function applyCommandWrites(
     } else if (isUndecided) a.openWrites?.push(write);
     tellFile(write, path, from);
   };
+  const sameResolved = (left: string, right: string) =>
+    (resolveFolder(state.cwd || undefined, left) ?? left) ===
+    (resolveFolder(state.cwd || undefined, right) ?? right);
   const tellFile = (write: Judged, path: string, from: string | undefined) => {
     const isOpen = write.did === 'open';
     const moved = write.did === 'yes';
@@ -403,8 +406,12 @@ export function applyCommandWrites(
         write.outOf &&
         existing.testLost &&
         existing.testLost.kind !== 'skipped' &&
+        (!existing.testLost.folder ||
+          (existing.testLost.into !== undefined &&
+            sameResolved(write.outOf, existing.testLost.into))) &&
         (existing.testLost.folder ? isTestDir(state.cwd, path) : isTestInside(state.cwd, path))
       ) {
+        if (existing.testLost.folder) existing.wasThere = true;
         restoreMovedTest(existing, path);
       }
       // Words may be wrong: a branch not taken, a pattern that matched nothing. The record stands.
@@ -467,9 +474,13 @@ export function applyCommandWrites(
       write.outOf &&
       file.testLost &&
       file.testLost.kind !== 'skipped' &&
+      (!file.testLost.folder ||
+        (file.testLost.into !== undefined && sameResolved(write.outOf, file.testLost.into))) &&
       (file.testLost.folder ? isTestDir(state.cwd, path) : isTestInside(state.cwd, path))
-    )
+    ) {
+      if (file.testLost.folder) file.wasThere = true;
       restoreMovedTest(file, path);
+    }
     noteLeft(state, file);
     noteEdit(state, file);
     // Beside a recorded file, what only words name takes nothing away.
@@ -487,9 +498,6 @@ export function applyCommandWrites(
             one.movedFrom !== undefined &&
             isWithinFolder(write.movedFrom, one.movedFrom))),
     );
-  const sameResolved = (left: string, right: string) =>
-    (resolveFolder(state.cwd || undefined, left) ?? left) ===
-    (resolveFolder(state.cwd || undefined, right) ?? right);
   const folderMove = (write: CommandWrite) => {
     if (write.aside && write.into !== undefined && write.change === 'delete')
       return { from: write.path, into: write.into, aside: true as const };
@@ -522,7 +530,13 @@ export function applyCommandWrites(
         )
           return false;
         const lost = ownEntry(state.files, knownName(state, write.path))?.testLost;
-        return lost?.folder === true && lost.kind !== 'skipped' && ran(write);
+        return (
+          lost?.folder === true &&
+          lost.kind !== 'skipped' &&
+          lost.into !== undefined &&
+          sameResolved(write.movedFrom, lost.into) &&
+          ran(write)
+        );
       });
   if (asideTests.length > 0 || returningFolders.length > 0) {
     const places = new Set([
@@ -605,7 +619,9 @@ export function applyCommandWrites(
         kind,
         name: basename(path),
         from: path,
-        ...(isFolder ? { folder: true } : {}),
+        ...(isFolder
+          ? { folder: true, into: resolveFolder(state.cwd || undefined, into) ?? into }
+          : {}),
       };
       noteTestLost(state, file);
       if (turn && !file.turnIds.includes(turn.id)) file.turnIds.push(turn.id);
@@ -620,6 +636,7 @@ export function applyCommandWrites(
       const path = knownName(state, write.path);
       const existing = ownEntry(state.files, path);
       if (!existing?.testLost) continue;
+      existing.wasThere = true;
       restoreMovedTest(existing, path);
       noteTestLost(state, existing);
       noteLeft(state, existing);

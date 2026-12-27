@@ -277,6 +277,7 @@ export interface FileState {
     name: string;
     count?: number;
     from?: string;
+    into?: string;
     folder?: true;
   };
   /** The last change is what a check printed or reported into it. */

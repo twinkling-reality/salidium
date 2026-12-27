@@ -442,6 +442,23 @@ describe('a test file that was removed', () => {
     expect(told(['src/pay.ts'], 'mv tests tests-bak', 'mv tests-bak tests', TESTS).open).toEqual(
       [],
     );
+    expect(told(['src/pay.ts'], 'mv tests tests-bak', 'mv other tests', TESTS).open).toEqual([
+      `${ROOT}/tests`,
+    ]);
+    expect(told(['src/pay.ts'], 'mv tests tests-bak', 'mv tests-bak/a tests', TESTS).open).toEqual([
+      `${ROOT}/tests`,
+    ]);
+    expect(told(['src/pay.ts'], 'mv tests /tmp/x', 'mv /tmp/other tests', TESTS).open).toEqual([
+      `${ROOT}/tests`,
+    ]);
+    expect(
+      told(['src/pay.ts'], 'mv tests tests-bak', 'mv tests-bak tests', 'mv tests tests-bak', TESTS)
+        .open,
+    ).toEqual([`${ROOT}/tests`]);
+    expect(
+      told(['src/pay.ts'], 'mv tests /tmp/bak', 'mv /tmp/bak tests', 'mv tests /tmp/bak', TESTS)
+        .open,
+    ).toEqual([`${ROOT}/tests`]);
     expect(told(['src/pay.ts'], 'mv -n tests tests-bak', TESTS).open).toEqual([]);
     expect(
       told(['src/pay.ts'], 'mv src/pay.test.ts /tmp/pay.test.ts', 'mv tests /tmp/tests-bak', TESTS)

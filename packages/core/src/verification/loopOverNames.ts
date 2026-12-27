@@ -43,10 +43,22 @@ function setsAnew({ kind, words }: Node, name: string): boolean {
     if (!ASSIGNMENT.test(text)) break;
     i += 1;
   }
-  if (words[i] && ASSIGN_BUILTIN.test(words[i]?.text ?? '')) {
+  const builtin = words[i]?.text ?? '';
+  if (builtin && ASSIGN_BUILTIN.test(builtin)) {
+    const allowsPlus = builtin === 'declare' || builtin === 'typeset';
     i += 1;
-    while (i < words.length && words[i]?.text.startsWith('-') && words[i]?.text !== '--') i += 1;
-    if (words[i]?.text === '--') i += 1;
+    while (i < words.length) {
+      const text = words[i]?.text ?? '';
+      if (text === '--') {
+        i += 1;
+        break;
+      }
+      if (text.startsWith('-') || (allowsPlus && /^\+[A-Za-z]+$/.test(text))) {
+        i += 1;
+        continue;
+      }
+      break;
+    }
     for (; i < words.length; i += 1) {
       const text = words[i]?.text ?? '';
       if (text.startsWith(`${name}=`) || text.startsWith(`${name}+=`)) return true;
