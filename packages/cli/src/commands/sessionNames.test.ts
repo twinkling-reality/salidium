@@ -423,6 +423,21 @@ describe('a session in a command', () => {
       expect(output).toBe(
         'delta must be since-last-pass, latest-turn, turn:N, subagent, subagent:ID or since-seq:N\n',
       );
+
+      // CLI #10: reject --json without --brief, invalid --detail/--width, preserve = in --query, sanitize miss.
+      output = '';
+      expect(await runShowCommand(MENU, ['--json'])).toBe(2);
+      expect(output).toContain('--json requires --brief');
+      output = '';
+      expect(await runShowCommand(MENU, ['--detail=bogus'])).toBe(2);
+      output = '';
+      expect(await runShowCommand(MENU, ['--width=abc'])).toBe(2);
+      output = '';
+      expect(await runShowCommand('bad\u001b[31mname', [])).toBe(1);
+      expect(output).not.toContain('\u001b');
+      output = '';
+      expect(await runShowCommand(MENU, ['--brief', '--query=foo=bar', '--json'])).toBe(0);
+      expect(output).toContain('foo=bar');
     } finally {
       await daemon.stop();
     }

@@ -227,6 +227,21 @@ function isInFolder(path: string, folder: string): boolean {
   return path === folder || path.startsWith(`${folder}/`);
 }
 
+function isValidSinceValue(raw: string): boolean {
+  const val = raw.trim();
+  if (!val) return false;
+  if (
+    val === 'last-pass' ||
+    val === 'since-last-pass' ||
+    val === 'prev-turn' ||
+    val === 'last-turn' ||
+    val === 'baseline'
+  ) {
+    return true;
+  }
+  return /^\d+$/.test(val);
+}
+
 function parseSinceScope(raw: string | undefined, turnCount: number): SessionDeltaScope {
   const val = (raw ?? 'last-pass').trim();
   if (!val || val === 'last-pass' || val === 'since-last-pass') {
@@ -239,11 +254,15 @@ function parseSinceScope(raw: string | undefined, turnCount: number): SessionDel
   if (val === 'baseline' || val === '0') {
     return { kind: 'since-seq', sinceSeq: 0, label: 'since session baseline' };
   }
-  const num = Number.parseInt(val, 10);
-  if (Number.isInteger(num) && num >= 0) {
-    return { kind: 'since-seq', sinceSeq: num, label: `since seq ${num}` };
+  if (/^\d+$/.test(val)) {
+    const num = Number(val);
+    if (Number.isSafeInteger(num) && num >= 0) {
+      return { kind: 'since-seq', sinceSeq: num, label: `since seq ${num}` };
+    }
   }
-  return { kind: 'since-last-pass', label: 'since last passing check' };
+  throw new Error(
+    `Invalid --since value "${raw}": expected last-pass, prev-turn, last-turn, baseline, or a non-negative sequence number.`,
+  );
 }
 
 export function rehydrateRunStateFromOpenStore(
@@ -1203,7 +1222,7 @@ export async function runCheckSessionCommand(
     err: (t) => process.stderr.write(t),
   },
 ): Promise<number> {
-  if (arg === 'help' || arg === '--help' || arg === '-h' || argv.includes('--help')) {
+  if (arg === '--help' || arg === '-h' || argv.includes('--help') || argv.includes('-h')) {
     io.out(CHECK_SESSION_HELP);
     return 0;
   }
@@ -1212,8 +1231,29 @@ export async function runCheckSessionCommand(
   const cwd = options.cwd ?? process.cwd();
   const jsonOutput = options.json ?? argv.includes('--json');
   const failOnDrift = argv.includes('--fail-on-drift');
-  const sinceArg =
-    argv.find((a) => a.startsWith('--since='))?.slice('--since='.length) ?? 'last-pass';
+  let sinceArg = 'last-pass';
+  for (let i = 0; i < argv.length; i++) {
+    const token = argv[i] ?? '';
+    if (token.startsWith('--since=')) {
+      sinceArg = token.slice('--since='.length);
+      if (!isValidSinceValue(sinceArg)) {
+        io.err(
+          `Invalid --since value "${sinceArg}": expected last-pass, prev-turn, last-turn, baseline, or a non-negative sequence number.\n`,
+        );
+        return 2;
+      }
+    } else if (token === '--since') {
+      const next = argv[i + 1];
+      if (next === undefined || !isValidSinceValue(next)) {
+        io.err(
+          `Invalid --since value "${next ?? ''}": expected last-pass, prev-turn, last-turn, baseline, or a non-negative sequence number.\n`,
+        );
+        return 2;
+      }
+      sinceArg = next;
+      i++;
+    }
+  }
   const requestedId = arg && !arg.startsWith('--') ? arg : undefined;
 
   // Fast path: evaluate directly from SQLite store in <10ms if present.
@@ -1260,6 +1300,10 @@ export async function runCheckSessionCommand(
           if (listRes.ok) {
             const { sessions } = (await listRes.json()) as { sessions: SessionSummary[] };
             const pick = pickSession(sessions, sessionId);
+            if (pick.kind === 'several') {
+              io.err(sessionNotPicked(sessionId, pick));
+              return 1;
+            }
             if (pick.kind === 'one') sessionId = pick.session.id;
           }
         }

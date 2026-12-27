@@ -551,4 +551,29 @@ describe('the retention policy across a restart', () => {
     );
     expect(stderr.join('')).toContain('--dry-run');
   });
+
+  it('warns when two retention limits conflict on read and apply', async () => {
+    const store = new SqliteStore(db);
+    store.setRetentionPolicy(30);
+    store.close();
+    // Simulate a 0.9.0 config file holding another key (no retention.days -> default forever).
+    writeFileSync(
+      join(home, 'operations-config.json'),
+      JSON.stringify({
+        version: 1,
+        revision: 1,
+        updatedAt: '2026-12-27T00:00:00.000Z',
+        settings: { history: { days: 90 } },
+      }),
+    );
+    expect(await runRetentionCommand(undefined)).toBe(0);
+    expect(output).toContain('two retention limits');
+    expect(output).toContain('30 days');
+    expect(output).toContain('forever');
+
+    output = '';
+    expect(await runRetentionCommand('apply')).toBe(0);
+    expect(output).toContain('two retention limits');
+    expect(output).toContain('forever');
+  });
 });

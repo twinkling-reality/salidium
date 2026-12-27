@@ -110,6 +110,7 @@ Usage:
   salidium maintenance queue    Inspect queued file metadata without reading payloads
   salidium maintenance drain    Drain toward empty through bounded daemon passes (default 30 s)
   salidium maintenance optimize Preview or run coordinated verified storage optimization
+  salidium maintenance compact  Coordinate queue drain, daemon pause, VACUUM, and restart
   salidium maintenance status   Show durable maintenance completion, failure, or recovery state
   salidium maintenance acknowledge ALERT_ID
                                 Acknowledge one local alert episode until it recovers
@@ -287,6 +288,29 @@ const TAKES_A_SESSION = new Set([
   'reingest',
   'forget',
 ]);
+
+function parseCliValueFlag(
+  argv: readonly string[],
+  name: string,
+): { present: false } | { present: true; value: string } | { present: true; error: string } {
+  const prefix = `${name}=`;
+  let found: string | undefined;
+  for (let i = 0; i < argv.length; i++) {
+    const token = argv[i] ?? '';
+    if (token.startsWith(prefix)) {
+      const value = token.slice(prefix.length);
+      if (!value) return { present: true, error: `${name} requires a value` };
+      found = value;
+    } else if (token === name) {
+      const next = argv[i + 1];
+      if (next === undefined || next.startsWith('--')) {
+        return { present: true, error: `${name} requires a value` };
+      }
+      found = next;
+    }
+  }
+  return found === undefined ? { present: false } : { present: true, value: found };
+}
 
 async function main(argv: string[]): Promise<number> {
   // Before the pause is cleared or anything runs: asking what a command does must not do it.
@@ -540,12 +564,16 @@ async function main(argv: string[]): Promise<number> {
       }
       return serviceCommand(arg, { json: jsonOutput, quiet });
     case 'status': {
-      const interval = argv.find((value) => value.startsWith('--interval='))?.slice(11);
+      const intervalFlag = parseCliValueFlag(argv, '--interval');
+      if (intervalFlag.present && 'error' in intervalFlag) {
+        process.stderr.write(`${intervalFlag.error}\n`);
+        return 2;
+      }
       return statusCommand({
         json: jsonOutput,
         quiet,
         watch: argv.includes('--watch'),
-        intervalSeconds: interval === undefined ? 2 : Number(interval),
+        intervalSeconds: intervalFlag.present ? Number(intervalFlag.value) : 2,
       });
     }
     case 'explanations':
@@ -657,14 +685,20 @@ async function main(argv: string[]): Promise<number> {
         { home: salidiumHome, json: jsonOutput, yes: assumeYes },
         terminalIo(),
       );
-    case 'doctor':
+    case 'doctor': {
+      const outputFlag = parseCliValueFlag(argv, '--output');
+      if (outputFlag.present && 'error' in outputFlag) {
+        process.stderr.write(`${outputFlag.error}\n`);
+        return 2;
+      }
       return doctorCommand({
         json: jsonOutput,
         quiet,
         bundle: argv.includes('--bundle'),
         dryRun: argv.includes('--dry-run'),
-        output: argv.find((value) => value.startsWith('--output='))?.slice(9),
+        output: outputFlag.present ? outputFlag.value : undefined,
       });
+    }
     default: {
       // The error comes last. In front of the whole help it scrolled out of the window.
       const near = nearestCommands(cmd, HELP).map((name) => `\`npx salidium ${name}\``);

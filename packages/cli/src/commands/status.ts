@@ -487,8 +487,36 @@ export async function maintenanceCommand(
       );
     return state?.phase === 'failure' || state?.phase === 'recovery' ? 3 : 0;
   }
+  function parseValueOption(
+    argv: readonly string[],
+    name: string,
+  ): { present: false } | { present: true; value: string } | { present: true; error: string } {
+    const prefix = `${name}=`;
+    let found: string | undefined;
+    for (let i = 0; i < argv.length; i++) {
+      const token = argv[i] ?? '';
+      if (token.startsWith(prefix)) {
+        const value = token.slice(prefix.length);
+        if (!value) return { present: true, error: `${name} requires a value\n` };
+        found = value;
+      } else if (token === name) {
+        const next = argv[i + 1];
+        if (next === undefined || next.startsWith('--')) {
+          return { present: true, error: `${name} requires a value\n` };
+        }
+        found = next;
+      }
+    }
+    return found === undefined ? { present: false } : { present: true, value: found };
+  }
+
   if (command === 'queue') {
-    const asked = args.find((value) => value.startsWith('--limit='))?.slice(8);
+    const limitFlag = parseValueOption(args, '--limit');
+    if (limitFlag.present && 'error' in limitFlag) {
+      process.stderr.write(limitFlag.error);
+      return 2;
+    }
+    const asked = limitFlag.present ? limitFlag.value : undefined;
     const limit = asked === undefined ? 25 : Number(asked);
     if (!Number.isFinite(limit) || limit < 0 || limit > 200) {
       process.stderr.write('--limit must be from 0 to 200\n');
@@ -537,7 +565,12 @@ export async function maintenanceCommand(
       );
       return 1;
     }
-    const waitRaw = args.find((value) => value.startsWith('--wait='))?.slice(7);
+    const waitFlag = parseValueOption(args, '--wait');
+    if (waitFlag.present && 'error' in waitFlag) {
+      process.stderr.write(waitFlag.error);
+      return 2;
+    }
+    const waitRaw = waitFlag.present ? waitFlag.value : undefined;
     const waitSeconds = waitRaw === undefined ? 30 : Number(waitRaw);
     if (!Number.isFinite(waitSeconds) || waitSeconds < 0 || waitSeconds > 300) {
       process.stderr.write('--wait must be from 0 to 300 seconds\n');
@@ -584,6 +617,24 @@ export async function maintenanceCommand(
           options.json ? `${JSON.stringify(preview)}\n` : `${optimizationPreviewLine(preview)}\n`,
         );
       return preview.canRun ? 0 : 3;
+    }
+    if (existsSync(daemonPaths(salidiumHome).db)) {
+      const preflight = storageOptimizationPreflight(salidiumHome);
+      if (preflight.layout.optimized) {
+        if (!options.quiet)
+          process.stdout.write(
+            options.json
+              ? `${JSON.stringify({
+                  contractVersion: 1,
+                  alreadyOptimized: true,
+                  beforeBytes: preflight.beforeBytes,
+                  afterBytes: preflight.beforeBytes,
+                  eventRows: 0,
+                })}\n`
+              : 'Storage is already optimized.\n',
+          );
+        return 0;
+      }
     }
     if (daemon && presence === 'unresponsive') {
       process.stderr.write(`${silentDaemon(daemon)}Nothing was changed.\n`);
@@ -677,6 +728,8 @@ export async function maintenanceCommand(
       );
     return 0;
   }
-  process.stderr.write('maintenance accepts status, queue, drain, optimize, or acknowledge\n');
+  process.stderr.write(
+    'maintenance accepts status, queue, drain, optimize, compact, or acknowledge\n',
+  );
   return 2;
 }

@@ -113,4 +113,69 @@ describe('check-session, for a session that is not stored', () => {
     ]);
     expect(code).toBe(0);
   }, 30_000);
+
+  it('rejects invalid --since values and trailing garbage with exit 2', async () => {
+    const b = new EventBuilder(ID);
+    const state = createInitialState({
+      sessionId: ID,
+      provider: 'claude-code',
+      providerSessionId: 'only-there',
+    });
+    for (const event of [b.sessionStarted('/made-up/shop'), b.turnStarted('Add it')])
+      applyEvent(state, event);
+    for (const flag of ['--since=turn:1', '--since=12abc', '--since=']) {
+      const home = mkdtempSync(join(tmpdir(), 'salidium-since-'));
+      const server = createServer((request: IncomingMessage, response) => {
+        const path = new URL(request.url ?? '/', 'http://x').pathname;
+        if (path === '/api/info') response.end(JSON.stringify({ pid: process.pid }));
+        else if (path === '/api/sessions/search')
+          response.end(JSON.stringify({ sessions: [{ id: ID, providerSessionId: 'only-there' }] }));
+        else if (path.endsWith('/state')) response.end(JSON.stringify({ state }));
+        else response.writeHead(404).end(JSON.stringify({ error: 'not found' }));
+      }).listen(0, '127.0.0.1');
+      closers.push(() => {
+        server.closeAllConnections();
+        server.close();
+        rmSync(home, { recursive: true, force: true });
+      });
+      await once(server, 'listening');
+      const { port } = server.address() as AddressInfo;
+      writeFileSync(
+        join(home, 'daemon.json'),
+        JSON.stringify({ port, pid: process.pid, token: 'x', version: '0.9.0', startedAt: '' }),
+      );
+      let printed = '';
+      const code = await runCheckSessionCommand(
+        ID,
+        [ID, flag],
+        { home, cwd: home, json: true },
+        { out: (t) => (printed += t), err: (t) => (printed += t) },
+      );
+      expect(code, flag).toBe(2);
+      expect(printed, flag).toContain('Invalid --since');
+    }
+  }, 30_000);
+
+  it('reports ambiguous daemon fallback matches and does not treat bare help as --help', async () => {
+    const { code, printed } = await beside((path, response) => {
+      if (path === '/api/info') response.end(JSON.stringify({ pid: process.pid }));
+      else if (path === '/api/sessions/search')
+        response.end(
+          JSON.stringify({
+            sessions: [
+              { id: 'claude-code:aaaa1111', providerSessionId: 'aaaa1111' },
+              { id: 'claude-code:aaaa2222', providerSessionId: 'aaaa2222' },
+            ],
+          }),
+        );
+      else response.writeHead(404).end(JSON.stringify({ error: 'not found' }));
+    }, 'aaaa');
+    expect(code).toBe(1);
+    expect(printed).toContain('aaaa1111');
+    expect(printed).toContain('aaaa2222');
+
+    const helpCheck = await beside(() => {}, 'help');
+    expect(helpCheck.code).not.toBe(0);
+    expect(helpCheck.printed).not.toContain('Usage:');
+  }, 30_000);
 });

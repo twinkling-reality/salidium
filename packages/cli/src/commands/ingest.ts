@@ -4,6 +4,7 @@ import { formatBytes, localTime, basename as pathBasename } from '@salidium/core
 import {
   chooseRetentionPolicy,
   compactionShortage,
+  configurationStamp,
   createFileOperationalConfigBackend,
   daemonPaths,
   eraseOutsideStore,
@@ -90,8 +91,11 @@ async function showSession(arg: string | undefined, argv: string[]): Promise<num
     );
     return 1;
   }
-  const flag = (name: string) =>
-    argv.find((a) => a.startsWith(`--${name}=`))?.split('=')[1] ?? undefined;
+  const flag = (name: string) => {
+    const prefix = `--${name}=`;
+    const hit = argv.find((a) => a.startsWith(prefix));
+    return hit === undefined ? undefined : hit.slice(prefix.length);
+  };
   const api = async <T>(path: string, sessionId?: string): Promise<T> => {
     const res = await askDaemon(d, path);
     if (!res.ok) throw new RefusedError(path, res.status, sessionId);
@@ -153,17 +157,29 @@ async function showSession(arg: string | undefined, argv: string[]): Promise<num
     // much was actually looked at rather than how much happened to be on a page.
     process.stderr.write(
       wanted
-        ? `no session matching ${wanted}; ${list?.total ?? 0} searched by name, repo, path and id\n`
+        ? `no session matching ${plainLine(wanted)}; ${list?.total ?? 0} searched by name, repo, path and id\n`
         : 'no sessions yet\n',
     );
     return 1;
   }
-  const width = flag('width') ? Number(flag('width')) : undefined;
+  const rawWidth = flag('width');
+  let width: number | undefined;
+  if (rawWidth !== undefined) {
+    if (!/^\d+$/.test(rawWidth) || Number(rawWidth) < 1) {
+      process.stderr.write('--width must be a positive whole number\n');
+      return 2;
+    }
+    width = Number(rawWidth);
+  }
   const wantBrief =
     argv.includes('--brief') ||
     Boolean(flag('delta')) ||
     Boolean(flag('query')) ||
     Boolean(flag('steer'));
+  if (!wantBrief && argv.includes('--json')) {
+    process.stderr.write('--json requires --brief\n');
+    return 2;
+  }
   if (wantBrief) {
     const params = new URLSearchParams();
     const deltaFlag = flag('delta');
@@ -208,7 +224,12 @@ async function showSession(arg: string | undefined, argv: string[]): Promise<num
     return 0;
   }
   const levels: Record<string, 0 | 1 | 2> = { summary: 0, detail: 1, source: 2 };
-  const detail = levels[flag('detail') ?? 'detail'] ?? 1;
+  const rawDetail = flag('detail');
+  if (rawDetail !== undefined && !Object.hasOwn(levels, rawDetail)) {
+    process.stderr.write('detail must be summary, detail, or source\n');
+    return 2;
+  }
+  const detail = levels[rawDetail ?? 'detail'] ?? 1;
   process.stdout.write(pageText(await daemonPage(d, picked.id), { width, detail }));
   return 0;
 }
@@ -225,8 +246,11 @@ export function runAuditClaimsCommand(argv: string[]): number {
     process.stderr.write(`no store at ${db}; run salidium once to create one\n`);
     return 1;
   }
-  const flag = (name: string) =>
-    argv.find((a) => a.startsWith(`--${name}=`))?.split('=')[1] ?? undefined;
+  const flag = (name: string) => {
+    const prefix = `--${name}=`;
+    const hit = argv.find((a) => a.startsWith(prefix));
+    return hit === undefined ? undefined : hit.slice(prefix.length);
+  };
   const num = (name: string, fallback: number) => {
     const v = flag(name);
     const n = v === undefined ? Number.NaN : Number(v);
@@ -436,7 +460,14 @@ export async function runRetentionCommand(
         return 2;
       }
       // As a daemon start does, so that a limit 0.9.0 wrote in one place alone deletes nothing.
-      reconcileRetention(createFileOperationalConfigBackend(salidiumHome), store);
+      const conflict = reconcileRetention(createFileOperationalConfigBackend(salidiumHome), store);
+      if (conflict) {
+        const kept = store.retentionPolicy();
+        const label = (v: typeof kept) => (v === 'forever' ? 'forever' : `${v} days`);
+        process.stdout.write(
+          `Warning: two retention limits were stored (config file: ${label(conflict.file)}, store: ${label(conflict.store)}); keeping the longer one (${label(kept)}).\n`,
+        );
+      }
       const eligible = store.retentionPreview();
       const { cutoff } = eligible;
       const unknown = new Set(
@@ -486,7 +517,35 @@ export async function runRetentionCommand(
           : `Sessions older than ${limit} days will expire automatically in bounded batches. Working, waiting, and pinned sessions are never eligible.\n`,
       );
     }
-    const policy = retentionInForce(createFileOperationalConfigBackend(salidiumHome), store);
+    const backend = createFileOperationalConfigBackend(salidiumHome);
+    if (arg === undefined) {
+      const read = backend.read();
+      const kept = store.retentionPolicy();
+      const agreed = store.retentionStamp();
+      const stamp = read.warning ? agreed : configurationStamp(read.stored);
+      const file = read.stored.settings.retention?.days;
+      const agreement = store.retentionAgreement();
+      const alone = agreement === 'changed' || (agreement === 'agreed' && stamp !== agreed);
+      const conflict =
+        file === undefined
+          ? !read.warning &&
+            read.stored.revision > (read.stored.migratedFrom === undefined ? 0 : 1) &&
+            alone &&
+            kept !== 'forever'
+            ? { file: 'forever' as const, store: kept }
+            : undefined
+          : file !== kept && alone
+            ? { file, store: kept }
+            : undefined;
+      if (conflict) {
+        const nextPolicy = retentionInForce(backend, store);
+        const label = (v: typeof nextPolicy) => (v === 'forever' ? 'forever' : `${v} days`);
+        process.stdout.write(
+          `Warning: two retention limits were stored (config file: ${label(conflict.file)}, store: ${label(conflict.store)}); keeping the longer one (${label(nextPolicy)}).\n`,
+        );
+      }
+    }
+    const policy = retentionInForce(backend, store);
     const preview = store.retentionPreview(policy);
     const storeBytes = storeFileSizes(salidiumHome)?.totalBytes ?? 0;
     process.stdout.write(`Policy: ${policy === 'forever' ? 'forever' : `${policy} days`}\n`);
