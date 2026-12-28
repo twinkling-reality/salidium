@@ -23,6 +23,7 @@ import {
   pressMore,
   steady,
   THEMES,
+  tab,
   withDemo,
 } from './capture-context.mjs';
 
@@ -63,9 +64,8 @@ const PICTURES = [
     from: (demo) => demo.page(),
     window: NARROW,
     take: async (page) => {
-      await facts(page).getByText('118 passed').waitFor();
+      await main(page).getByText('118 passed').waitFor();
       await closeHints(page);
-      // Higher than the frame on the front page of the site, so that nothing is cut off beside it.
       const next = main(page).getByRole('heading', { name: 'How I checked it', exact: true });
       return { of: main(page), before: next };
     },
@@ -75,6 +75,7 @@ const PICTURES = [
     from: (demo) => demo.page('images'),
     window: NARROW,
     take: async (page) => {
+      await tab(page, 'Checks').click();
       await facts(page).getByText('3 failed').first().waitFor();
       await closeHints(page);
       await fold(facts(page), 'Output of this run').click();
@@ -87,6 +88,7 @@ const PICTURES = [
     from: (demo) => demo.page(),
     window: FULL,
     take: async (page) => {
+      await tab(page, 'Files').click();
       const files = part(page, LABELS.files);
       await fold(files, 'stripe.ts').click();
       await files.getByText('created.set(key, charge)').waitFor();
@@ -98,8 +100,8 @@ const PICTURES = [
     from: (demo) => demo.page(),
     window: FULL,
     take: async (page) => {
+      await tab(page, 'Activity').click();
       const activity = part(page, LABELS.way);
-      await fold(activity, LABELS.way).click();
       await activity.getByText('Run all tests').waitFor();
       return { of: activity, pad: 24 };
     },
@@ -131,8 +133,8 @@ const PICTURES = [
     name: 'record',
     from: (demo) => demo.page(),
     take: async (page) => {
+      await tab(page, 'Activity').click();
       const activity = part(page, LABELS.way);
-      await fold(activity, LABELS.way).click();
       await fold(activity, 'Run all tests').click();
       await activity.getByRole('button', { name: LABELS.raw, exact: true }).click();
       const record = page.getByRole('dialog');

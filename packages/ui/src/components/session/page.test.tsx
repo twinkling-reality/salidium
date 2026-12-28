@@ -38,11 +38,19 @@ const textOf = (html: string) =>
 /** Only letters and numbers: marks, breaks and signs of a list are set differently on the page. */
 const bare = (text: string) => text.replace(/[^\p{L}\p{N}]+/gu, '');
 
-/** The page of an example, printed, and its text. */
+/** The page of an example across its workspace tabs (overview, files, checks), combined. */
 async function print(example: ExamplePage) {
   const page = await openPages(address(example.page), [example]);
-  const html = page.html();
+  const parts = [page.html()];
+  for (const tabId of ['files', 'checks'] as const) {
+    const tab = page.findByAttr('data-tab', tabId);
+    if (tab) {
+      await act(async () => tab.dispatchClick());
+      parts.push(page.html());
+    }
+  }
   await page.unmount();
+  const html = parts.join('\n');
   return { html, text: textOf(html) };
 }
 
@@ -178,23 +186,26 @@ describe('those who hear the page', () => {
   });
 
   it('never hear the words of the agent as a part of the record', async () => {
-    const goesOn = say.goesOn(1) ?? '';
-    let long = 0;
+    let checked = 0;
     for (const [name, example] of all) {
-      const { html } = await print(example);
-      if (!html.includes('class="sp-rest"') || !example.page.turns.at(-1)?.answer) continue;
-      const order = heard(html);
+      if (!example.page.turns.at(-1)?.answer) continue;
+      const page = await openPages(address(example.page), [example]);
+      const checksTab = page.findByAttr('data-tab', 'checks');
+      if (checksTab) await act(async () => checksTab.dispatchClick());
+      const checksHtml = page.html();
+      const order = heard(checksHtml);
       const facts = order.findIndex(([, words]) => words === say.recorded(example.page));
       const [box, title, next] = order.slice(facts);
       expect([box, title], name).toEqual([
         ['box', say.recorded(example.page)],
         ['h2', say.recorded(example.page)],
       ]);
-      // Without a further part of the answer stands there only what the agent added to it.
-      if (next?.[0] === 'h3' || next?.[1] === goesOn) long += 1;
+      // The record lives on the Checks tab, separate from the agent's answer headings.
       expect(next?.[0], name).not.toBe('h3');
+      checked += 1;
+      await page.unmount();
     }
-    expect(long).toBeGreaterThan(2);
+    expect(checked).toBeGreaterThan(2);
   });
 
   it('hear a name for every shaded box', async () => {
@@ -280,7 +291,9 @@ describe('what is told aloud while a page is open', () => {
     // Its answer does not stand in a place that is read out by itself when it comes.
     const { html } = await print(heard);
     expect(html).toContain('sp-heard');
-    expect(html.match(/<section[^>]*class="sp-ask"[^>]*>/)?.[0]).not.toContain('aria-live');
+    expect(html.match(/<section[^>]*class="[^"]*\bsp-ask\b[^"]*"[^>]*>/)?.[0]).not.toContain(
+      'aria-live',
+    );
   });
 
   it('is never a step, a run or a word of the agent', () => {
@@ -607,14 +620,18 @@ describe('recorded text that wants to deceive', () => {
         page: { ...page, name: `A ${turned}name`, turns, facts: { ...page.facts, runs } },
       },
     ]);
-    // The list beside the page has its own tests.
-    const html = shown.html().replace(/<nav class="side.*?<\/nav>/, '');
+    const overviewHtml = shown.html().replace(/<aside class="sp-beside.*?<\/aside>/s, '');
+    const checksTab = shown.findByAttr('data-tab', 'checks');
+    if (checksTab) await act(async () => checksTab.dispatchClick());
+    const checksHtml = shown.html().replace(/<aside class="sp-beside.*?<\/aside>/s, '');
     await shown.unmount();
-    expect(html).not.toContain(turned);
-    expect(html).toContain('[U+202E]txt.exe');
+    expect(overviewHtml).not.toContain(turned);
+    expect(overviewHtml).toContain('[U+202E]txt.exe');
+    expect(overviewHtml).not.toMatch(/<img|href="javascript/);
     // A second command in the next line is not taken for a part of the first one.
-    expect(textOf(html)).toContain('make [U+202E]test ⏎ rm -rf /');
-    expect(html).not.toMatch(/<img|href="javascript/);
+    expect(checksHtml).not.toContain(turned);
+    expect(textOf(checksHtml)).toContain('make [U+202E]test ⏎ rm -rf /');
+    expect(checksHtml).not.toMatch(/<img|href="javascript/);
   });
 
   it('shows where a link leads when its words name another address, and else only the words', async () => {
@@ -726,14 +743,19 @@ describe('the name of a changed file that did not come with the page', () => {
       { other: (asked) => (asked.endsWith('/page/more') ? answer() : undefined) },
     );
     const went: (string | null)[] = [];
+    const filesTab = shown.findByAttr('data-tab', 'files');
+    if (filesTab) await act(async () => filesTab.dispatchClick());
     const section = shown.findByAttr('id', placeOf.changed);
-    vi.stubGlobal('HTMLDetailsElement', section?.constructor);
+    if (!section) throw new Error('missing changed files section');
+    vi.stubGlobal('HTMLDetailsElement', section.constructor);
     Object.assign(Object.getPrototypeOf(section), {
       scrollIntoView(this: { getAttribute(name: string): string | null }) {
         went.push(this.getAttribute('id'));
       },
     });
     expect(shown.findByAttr('id', placeOf.file(path)) === undefined).toBe(true);
+    const checksTab = shown.findByAttr('data-tab', 'checks');
+    if (checksTab) await act(async () => checksTab.dispatchClick());
     const name = path.slice(path.lastIndexOf('/') + 1);
     const button = shown.findButtonByText(`${name}, ${LABELS.toFile}`);
     if (!button) throw new Error(`no press says ${name}`);
@@ -843,9 +865,12 @@ describe('a press that the daemon does not follow', () => {
     const name = away ? LABELS.takeBack : LABELS.putAway;
     await act(async () => shown.findButtonByText(name)?.dispatchClick());
     const text = textOf(shown.html());
+    const checksTab = shown.findByAttr('data-tab', 'checks');
+    if (checksTab) await act(async () => checksTab.dispatchClick());
+    const checksText = textOf(shown.html());
     await shown.unmount();
     // The session stays open.
-    expect(text).toContain(say.recorded(page));
+    expect(checksText).toContain(say.recorded(page));
     return text;
   };
   const answers = (status: number) => () => new Response(null, { status });
@@ -928,6 +953,8 @@ describe('an open page that could not be renewed', () => {
       useAppStore.setState({ listConnection: 'open' });
       await asked;
     });
+    const checksTab = shown.findByAttr('data-tab', 'checks');
+    if (checksTab) await act(async () => checksTab.dispatchClick());
     expect(textOf(shown.html())).toContain(say.notDone('page', 'error'));
     expect(textOf(shown.html())).toContain(say.recorded(page));
     // Without a connection there is one word about it, and not two.
@@ -948,6 +975,8 @@ describe('an open page that could not be renewed', () => {
         useAppStore.setState({ authRealm, listConnection: 'reconnecting' });
         await asked;
       });
+      const checksTab = shown.findByAttr('data-tab', 'checks');
+      if (checksTab) await act(async () => checksTab.dispatchClick());
       expect(textOf(shown.html())).toContain(`${say.offline()} ${how}`);
       expect(textOf(shown.html())).toContain(say.recorded(page));
       await shown.unmount();
@@ -971,6 +1000,8 @@ describe('a session that is deleted while its page is open', () => {
     const examples: ExamplePage[] = [examplePages.passed];
     const { page } = examplePages.passed;
     const shown = await openPages(address(page), examples);
+    const checksTab = shown.findByAttr('data-tab', 'checks');
+    if (checksTab) await act(async () => checksTab.dispatchClick());
     expect(textOf(shown.html())).toContain(say.recorded(page));
     examples.pop();
     for (const listConnection of ['open', 'reconnecting', 'open'] as const) {
@@ -1012,7 +1043,10 @@ describe('a session that is deleted while its page is open', () => {
     ];
     const { page } = examplePages.passed;
     const shown = await openPages(address(page), examples);
-    const next = () => /<a href="#\/s\/([^"]+)" class="sp-next"/.exec(shown.html())?.[1];
+    const next = () =>
+      Array.from(shown.html().matchAll(/href="#\/s\/([^"]+)"/g), ([, id]) => id).find(
+        (one) => one !== encodeURIComponent(page.id),
+      );
     /** Takes a session out of the daemon and out of the list. */
     const remove = async (id: string) => {
       examples.splice(

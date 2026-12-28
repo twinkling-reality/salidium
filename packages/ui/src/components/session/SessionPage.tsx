@@ -1,4 +1,11 @@
-import { blocks, inOneLine, LABELS, type NotDone, near } from '@salidium/core/facts';
+import {
+  blocks,
+  copiedCommands,
+  inOneLine,
+  LABELS,
+  type NotDone,
+  near,
+} from '@salidium/core/facts';
 import type { SessionPage as Page, PageTurn, SessionSummary } from '@salidium/protocol';
 import {
   type ReactNode,
@@ -11,29 +18,39 @@ import {
 } from 'react';
 import { flushSync } from 'react-dom';
 import '../../styles/page.css';
+import '../../styles/below.css';
+import '../../styles/narrative.css';
+import { programName } from '@salidium/core/facts';
 import { usePageMemory } from '../../lib/pageMemory.ts';
 import { keyboardIsIn } from '../../lib/shortcuts.ts';
-import { usePublishedHeight } from '../../lib/usePublishedHeight.ts';
 import { useAppStore } from '../../store/appStore.ts';
+import { BrandMark } from '../Brand.tsx';
 import { DeleteQuestion } from '../DeleteQuestion.tsx';
+import { FileLangMark } from '../FileLangMark.tsx';
+import { Icon } from '../Icon.tsx';
 import { Loading } from '../Loading.tsx';
 import { SessionError } from '../SessionError.tsx';
 import { SessionsBeside } from '../sessions/SessionsPage.tsx';
 import { WhereItSitsPanel } from '../WhereItSitsPanel.tsx';
 import { Aloud } from './Aloud.tsx';
-import { Parts, type Read, read, startOf, Titles, Told } from './Answer.tsx';
+import { Parts, type Read, read, Titles, Told } from './Answer.tsx';
 import { Ask } from './Ask.tsx';
 import { Bar } from './Bar.tsx';
-import { Below } from './Below.tsx';
+import { ChangedFiles } from './ChangedFiles.tsx';
+import { Earlier, useRequests } from './Earlier.tsx';
+import { ExplainedWords } from './ExplainedWords.tsx';
 import { Facts } from './Facts.tsx';
 import { More } from './More.tsx';
 import { NoticeLine } from './NoticeLine.tsx';
 import { useAsOpenPage } from './openPage.ts';
 import {
   Absent,
+  CopyPress,
   Ending,
+  goTo,
   keyed,
   Left,
+  Marks,
   notDone,
   OfSession,
   Printed,
@@ -41,23 +58,32 @@ import {
   Recorded,
   say,
   useAround,
+  useSought,
   Who,
 } from './parts.tsx';
-import { namesOne, Passage, Quoted, Quoting, quotesOf, written } from './Quoted.tsx';
+import { namesOne, Quoted, Quoting, quotesOf, written } from './Quoted.tsx';
 import { Request } from './Request.tsx';
 import { useKeyboardStays } from './useKeyboardStays.ts';
 import { useNeighbours } from './useNeighbours.ts';
 import { useOpenAll } from './useOpenAll.ts';
 import { KEYS, usePageKeys } from './usePageKeys.ts';
 import { useSessionPage } from './useSessionPage.ts';
+import { useWanted, Way } from './Way.tsx';
+import { NoneWritten, Written } from './Written.tsx';
 
-/** There the list stands beside the page. In a narrower window it has a page of its own. */
+type Tab = 'overview' | 'files' | 'checks' | 'activity' | 'turns';
+
 const hasRoom = () => window.matchMedia('(min-width: 1100px)').matches;
 
 const folderName = ({ repoRoot, cwd }: SessionSummary) =>
   (repoRoot ?? cwd).split('/').filter(Boolean).at(-1) ?? cwd;
 
-/** What stands in the bar, over the page and in the tab of the browser. */
+const fileBase = (path: string) => path.slice(path.lastIndexOf('/') + 1);
+const fileDir = (path: string) => {
+  const cut = path.lastIndexOf('/');
+  return cut > 0 ? path.slice(0, cut) : '';
+};
+
 function headOf(page: Page | undefined, summary: SessionSummary | undefined) {
   if (page) {
     const name = page.name ?? page.first;
@@ -67,80 +93,236 @@ function headOf(page: Page | undefined, summary: SessionSummary | undefined) {
   return summary && name ? { project: folderName(summary), name: inOneLine(name) } : undefined;
 }
 
-/** What the agent waits for, or had asked for when it ended. It stands over everything else. */
-function Waiting({ page }: { page: Page }) {
-  const { waits } = page;
-  if (!waits) return null;
-  const there = say.there(page);
-  return (
-    <div className="sp-now">
-      <Who title>{say.waits(page)}</Who>
-      {waits.words && (
-        <Passage>
-          <p className="sp-request" {...written(waits.words)}>
+/** Single crisp centered Verdict Bar matching v1's signature visual anchor. */
+function VerdictBar({
+  page,
+  turn,
+  openTab,
+}: {
+  page: Page;
+  turn: PageTurn;
+  openTab(tab: Tab): void;
+}) {
+  const { facts, files, waits } = page;
+  const topRun = facts.runs[0];
+  const after = topRun ? facts.after[topRun.after] : undefined;
+  const staleCount = (after?.changed.filter((one) => !one.gone).length ?? 0) + (after?.more ?? 0);
+  const repeat = copiedCommands(say, facts);
+  const isFailed =
+    !topRun?.among && (topRun?.end === 'failed' || (topRun?.counts?.failed ?? 0) > 0);
+  const hasLost = (facts.lostTests?.length ?? 0) > 0;
+  const isPassed = !topRun?.among && topRun?.end === 'passed' && !isFailed && !hasLost;
+
+  if (waits) {
+    return (
+      <div className="sp-verdict is-warn">
+        <span className="sp-verdict-lead">{say.waits(page)}</span>
+        {waits.words && (
+          <span className="sp-verdict-detail" {...written(waits.words)}>
             <Quoted text={waits.words} />
-          </p>
-        </Passage>
+          </span>
+        )}
+      </div>
+    );
+  }
+
+  if (turn.end && !page.waits) {
+    const silent = say.silent(turn);
+    return (
+      <div className="sp-verdict is-warn">
+        <span className="sp-verdict-lead">{silent ?? say.ended(page, turn)}</span>
+        {turn.end.error && (
+          <span className="sp-verdict-detail mono">{near(turn.end.error, page)}</span>
+        )}
+      </div>
+    );
+  }
+
+  if (isFailed || hasLost) {
+    const failCount = topRun?.counts?.failed;
+    const lead = isFailed
+      ? failCount
+        ? `${failCount} failed`
+        : 'Check failed'
+      : 'Tests removed or skipped';
+    return (
+      <div className="sp-verdict is-danger">
+        <span className="sp-verdict-lead">{lead}</span>
+        {topRun && (
+          <span className="sp-verdict-detail">
+            <Marks list={say.results(topRun)} /> ({topRun.check})
+          </span>
+        )}
+        <button type="button" className="sp-verdict-act" onClick={() => openTab('checks')}>
+          Checks
+        </button>
+      </div>
+    );
+  }
+
+  if (staleCount > 0 && topRun) {
+    const fileLabel = files.sum.files === 1 ? '1 file changed' : `${files.sum.files} files changed`;
+    return (
+      <div className="sp-verdict is-warn">
+        <span className="sp-verdict-lead">{fileLabel}, unverified</span>
+        <span className="sp-verdict-detail">
+          {staleCount} changed after last {topRun.check}
+          {topRun.counts ? (
+            <>
+              {' '}
+              (<Marks list={say.results(topRun)} />)
+            </>
+          ) : null}
+        </span>
+        {repeat && (
+          <CopyPress className="sp-verdict-act" text={repeat.text}>
+            {repeat.label}
+          </CopyPress>
+        )}
+      </div>
+    );
+  }
+
+  if (isPassed && topRun) {
+    return (
+      <div className="sp-verdict is-ok">
+        <span className="sp-verdict-lead">Verified</span>
+        <span className="sp-verdict-detail">
+          <Marks list={say.results(topRun)} /> ({topRun.check})
+          {files.sum.files > 0 && ` · ${files.sum.files} files`}
+        </span>
+      </div>
+    );
+  }
+
+  if (files.sum.files > 0) {
+    return (
+      <div className="sp-verdict is-muted">
+        <span className="sp-verdict-lead">
+          {files.sum.files === 1 ? '1 file changed' : `${files.sum.files} files changed`}
+        </span>
+        <span className="sp-verdict-detail">{say.none(facts) ?? 'No checks recorded'}</span>
+      </div>
+    );
+  }
+
+  return null;
+}
+
+/** v1-style compact changed-files summary strip with proportional churn bars. */
+function FileChurnSummary({
+  page,
+  openFile,
+  openAll,
+}: {
+  page: Page;
+  openFile(path: string): void;
+  openAll(): void;
+}) {
+  const { list, sum } = page.files;
+  if (!list.length) return null;
+  const ranked = [...list].sort((a, b) => b.added + b.removed - (a.added + a.removed)).slice(0, 8);
+  const peak = Math.max(1, ...ranked.map((f) => f.added + f.removed));
+  return (
+    <section className="sp-churn-section" aria-label="Changed files">
+      <div className="sp-churn-head">
+        <h2>
+          Changed <span className="sp-tab-count">{sum.files}</span>
+        </h2>
+        <span className="sp-churn-totals mono">
+          <span className="sp-diff-add">+{sum.added}</span>{' '}
+          <span className="sp-diff-del">&minus;{sum.removed}</span>
+        </span>
+      </div>
+      <ul className="sp-churn">
+        {ranked.map((f) => (
+          <li key={f.path}>
+            <button type="button" className="sp-churn-row" onClick={() => openFile(f.path)}>
+              <FileLangMark path={f.path} />
+              <span className="sp-churn-name mono">
+                {fileBase(f.path)}
+                {fileDir(f.path) && <span className="sp-churn-dir"> {fileDir(f.path)}</span>}
+              </span>
+              <span className="sp-churn-stale-slot">
+                {f.late && <span className="sp-churn-stale">stale</span>}
+              </span>
+              <span className="sp-churn-bar" aria-hidden="true">
+                <span className="is-add" style={{ width: `${(f.added / peak) * 100}%` }} />
+                <span className="is-del" style={{ width: `${(f.removed / peak) * 100}%` }} />
+              </span>
+              <span className="sp-churn-num mono">
+                <span className="sp-diff-add">+{f.added}</span>
+                <span className="sp-diff-del">&minus;{f.removed}</span>
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {sum.files > ranked.length && (
+        <button type="button" className="sp-press" style={{ marginTop: 8 }} onClick={openAll}>
+          View all {sum.files} files
+        </button>
       )}
-      {waits.command && (
-        <Recorded className="sp-piece">
-          <Printed text={near(waits.command, page)} name={LABELS.command} />
-        </Recorded>
-      )}
-      {waits.left !== undefined && <p className="sp-note">{say.notAll(waits)}</p>}
-      {waits.more !== undefined && <p className="sp-note">{say.andMore(waits.more, 'question')}</p>}
-      {there && <p className="sp-note">{there}</p>}
-    </div>
+    </section>
   );
 }
 
-/** Whether the agent is at work, or how it ended without an answer to the last that it did. */
-function Status({ page, turn }: { page: Page; turn: PageTurn }) {
+function Status({ page }: { page: Page }) {
   const works = say.paused(page, say.shown(page)) ?? say.works(page);
-  if (works) return <Who title>{works}</Who>;
-  const { end } = turn;
-  // What stands over a page with a wait says already that no answer is recorded.
-  const silent = page.waits ? undefined : say.silent(turn);
-  if (!end || (page.waits && end.how === 'silent')) return null;
-  const ended = say.ended(page, turn);
+  if (!works) return null;
   return (
-    <>
-      <Who title>{silent ?? ended}</Who>
-      {silent && <p className="sp-note">{ended}</p>}
-      {end.error && (
-        <Recorded className="sp-piece">
-          <Printed text={near(end.error, page)} />
-        </Recorded>
-      )}
-    </>
+    <p className="sp-note" style={{ marginBottom: 12 }}>
+      <span className="sp-status-dot is-working" aria-hidden="true" style={{ marginRight: 6 }} />
+      {works}
+    </p>
   );
 }
 
-/** The beginning of the answer, or the last words of the agent while there is none. */
-function Start({ page, turn, answer }: { page: Page; turn: PageTurn; answer?: Read }) {
-  const words = turn.answer ?? turn.spoke;
+function Help({ names }: { names: boolean }) {
+  const { helpClosed, closeHelp } = usePageMemory();
+  const paired = useAppStore((s) => s.authRealm === 'companion-readonly');
+  if (helpClosed) return null;
   return (
-    <div className="sp-start" lang={words && written(words.text).lang}>
-      <Status page={page} turn={turn} />
-      {turn.answer && answer && (
-        <>
-          <Who title>{say.answered(turn)}</Who>
-          <Titles of={answer} text={turn.answer.text} key={turn.id} />
-          <Parts of={answer} to={startOf(answer)} named />
-        </>
-      )}
-      {!turn.answer && turn.spoke && (
-        <>
-          <Who title>{say.spoke(turn)}</Who>
-          <Told words={turn.spoke} page={page} />
-        </>
-      )}
-    </div>
+    <p className="sp-help">
+      {say.help(names, !paired).join(' ')}{' '}
+      <button type="button" className="sp-press" onClick={closeHelp} data-once>
+        {LABELS.close}
+        <Ending>{LABELS.ofHelp}</Ending>
+      </button>
+    </p>
   );
 }
 
-/** The rest of the answer, what the agent added to it, and its last words when it went on after it. */
-function Rest({
+function useLastTurn(page: Page): [turn: PageTurn | undefined, load: () => void] {
+  const { client, tell } = useAround();
+  const [wanted, setWanted] = useState(false);
+  const [whole, setWhole] = useState<PageTurn>();
+  const last = page.turns.at(-1);
+  const { id, version } = page;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refetch on page version change.
+  useEffect(() => {
+    if (!wanted || !last) return;
+    let late = false;
+    client.turn(id, last.id).then(
+      (turn) => {
+        if (!late) setWhole(turn);
+      },
+      (error) => {
+        if (late) return;
+        tell({ text: notDone('part', error) });
+        setWhole(undefined);
+        setWanted(false);
+      },
+    );
+    return () => {
+      late = true;
+    };
+  }, [client, tell, wanted, id, last?.id, version]);
+  const turn = whole && whole.id === last?.id ? { ...whole, end: last.end } : last;
+  return [turn, useCallback(() => setWanted(true), [])];
+}
+
+function AnswerBody({
   page,
   turn,
   answer,
@@ -151,18 +333,24 @@ function Rest({
   answer?: Read;
   load: () => void;
 }) {
-  const from = answer ? startOf(answer) : 0;
-  const goesOn = answer && say.goesOn(answer.parts.length - from);
   const left = [turn.answer, ...turn.later, turn.spoke].find((one) => one?.left);
   const less = turn.less?.later;
   const spoke = turn.answer && turn.spoke;
-  if (!goesOn && !turn.later.length && !left && !less && !spoke) return null;
+  const primaryWords = turn.answer ?? turn.spoke;
   return (
-    <div className="sp-rest" lang={turn.answer && written(turn.answer.text).lang}>
-      {answer && goesOn && (
+    <div className="sp-review-answer" lang={primaryWords && written(primaryWords.text).lang}>
+      <Status page={page} />
+      {turn.answer && answer && (
         <>
-          <h2 className="sp-who sp-goes">{goesOn}</h2>
-          <Parts of={answer} from={from} named />
+          <Who title>{say.answered(turn)}</Who>
+          <Titles of={answer} text={turn.answer.text} key={turn.id} />
+          <Parts of={answer} named />
+        </>
+      )}
+      {!turn.answer && turn.spoke && (
+        <>
+          <Who title>{say.spoke(turn)}</Who>
+          <Told words={turn.spoke} page={page} />
         </>
       )}
       {keyed(turn.later, (one) => one.at).map(([key, one]) => (
@@ -183,56 +371,20 @@ function Rest({
   );
 }
 
-/** What the page is, until the person has read it once. */
-function Help({ names }: { names: boolean }) {
-  const { helpClosed, closeHelp } = usePageMemory();
-  const paired = useAppStore((s) => s.authRealm === 'companion-readonly');
-  if (helpClosed) return null;
-  return (
-    <p className="sp-help">
-      {say.help(names, !paired).join(' ')}{' '}
-      <button type="button" className="sp-press" onClick={closeHelp} data-once>
-        {LABELS.close}
-        <Ending>{LABELS.ofHelp}</Ending>
-      </button>
-    </p>
-  );
-}
-
-/** The last request. Once somebody asked for its whole texts, they come again with each new page. */
-function useLastTurn(page: Page): [turn: PageTurn | undefined, load: () => void] {
-  const { client, tell } = useAround();
-  const [wanted, setWanted] = useState(false);
-  const [whole, setWhole] = useState<PageTurn>();
-  const last = page.turns.at(-1);
-  const { id, version } = page;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new version may hold new words.
-  useEffect(() => {
-    if (!wanted || !last) return;
-    let late = false;
-    client.turn(id, last.id).then(
-      (turn) => {
-        if (!late) setWhole(turn);
-      },
-      (error) => {
-        if (late) return;
-        tell({ text: notDone('part', error) });
-        // What did not come can be asked for again.
-        setWhole(undefined);
-        setWanted(false);
-      },
-    );
-    return () => {
-      late = true;
-    };
-  }, [client, tell, wanted, id, last?.id, version]);
-  const turn = whole && whole.id === last?.id ? { ...whole, end: last.end } : last;
-  return [turn, useCallback(() => setWanted(true), [])];
-}
-
-function Body({ page, now, again }: { page: Page; now: number; again: () => void }) {
-  const side = usePublishedHeight('--sp-side');
+function SessionWorkspace({
+  page,
+  title,
+  again,
+  paired,
+}: {
+  page: Page;
+  title: string;
+  again: () => void;
+  paired: boolean;
+}) {
+  const [tab, setTab] = useState<Tab>('overview');
   const [turn, load] = useLastTurn(page);
+  const requests = useRequests(page);
   const answer = useMemo(() => turn?.answer && read(turn.answer, page), [turn, page]);
   const quotes = useMemo(() => quotesOf(page), [page]);
   const names = useMemo(
@@ -244,22 +396,206 @@ function Body({ page, now, again }: { page: Page; now: number; again: () => void
       ),
     [page, quotes],
   );
+
+  const openFile = useCallback((path: string) => {
+    flushSync(() => setTab('files'));
+    const place = placeOf.file(path);
+    if (!goTo(place)) useSought.setState({ place });
+  }, []);
+
+  const soughtFile = useSought((s) => s.place);
+  const wantedStep = useWanted((s) => s.step);
+  useEffect(() => {
+    if (!soughtFile) return;
+    if (tab !== 'files') setTab('files');
+    else if (!goTo(soughtFile)) goTo(placeOf.changed);
+  }, [soughtFile, tab]);
+  useEffect(() => {
+    if (wantedStep && tab !== 'activity') setTab('activity');
+  }, [wantedStep, tab]);
+
+  const topRun = page.facts.runs[0];
+  const after = topRun ? page.facts.after[topRun.after] : undefined;
+  const hasFailed =
+    !topRun?.among && (topRun?.end === 'failed' || (topRun?.counts?.failed ?? 0) > 0);
+  const hasStale = after?.changed.some((one) => !one.gone) ?? false;
+  const hasAskActive = Boolean(
+    turn?.heard || page.ask.state === 'looking' || say.stillLooking(page),
+  );
+  const hasExplanation =
+    page.written.state === 'ready' &&
+    Boolean(page.written.what || page.written.why || page.written.how);
+  const shown = say.shown(page);
+  const timeRange =
+    page.from && page.to
+      ? `${say.moment(page.from, shown)} to ${say.moment(page.to, shown)}`
+      : page.last
+        ? say.moment(page.last, shown)
+        : undefined;
+  const commit = page.facts.git.last?.sha?.slice(0, 7);
+
+  const tabs: Array<{ id: Tab; label: string; count?: number; dot?: 'danger' | 'warn' }> = [
+    { id: 'overview', label: 'Overview' },
+    { id: 'files', label: 'Files', count: page.files.sum.files },
+    {
+      id: 'checks',
+      label: 'Checks',
+      count: page.facts.runs.length + page.facts.more,
+      dot: hasFailed ? 'danger' : hasStale ? 'warn' : undefined,
+    },
+    { id: 'activity', label: 'Activity', count: page.way.steps },
+    ...(page.requests > 1 ? [{ id: 'turns' as const, label: 'Turns', count: page.requests }] : []),
+  ];
+
   if (!turn) return null;
   return (
     <Quoting value={quotes}>
-      <div className="sp-top">
-        <Waiting page={page} />
-        <Request page={page} turn={turn} load={load} key={turn.id} />
-        <Ask page={page} again={again} />
-      </div>
-      <Start page={page} turn={turn} answer={answer} />
-      <div className="sp-side" ref={side}>
-        <Facts page={page} />
-        <Help names={names} />
-      </div>
-      <Rest page={page} turn={turn} answer={answer} load={load} />
-      <div className="sp-below">
-        <Below page={page} now={now} />
+      <div className="sp-sheet-wrap">
+        <header className="sp-hero">
+          <BrandMark size={26} className="sp-hero-mark" decorative />
+          <h1 className="sp-hero-title" id={placeOf.session}>
+            {title}
+          </h1>
+          <div className="sp-hero-chips">
+            {timeRange && (
+              <span className="sp-chip">
+                <span
+                  className={`sp-status-dot ${page.state === 'works' ? 'is-working' : 'is-idle'}`}
+                  aria-hidden="true"
+                />
+                {timeRange}
+              </span>
+            )}
+            <span className="sp-chip mono" title={page.cwd}>
+              {page.project}
+              {page.branch ? ` / ${page.branch}` : ''}
+              {commit ? ` · ${commit}` : ''}
+            </span>
+            <span className="sp-chip is-provider" data-provider={page.program}>
+              <span className="sp-chip-key">Agent</span>
+              <span className="sp-chip-val">{programName(page.program)}</span>
+            </span>
+            {page.model && (
+              <span className="sp-chip">
+                <span className="sp-chip-key">Model</span>
+                <span className="mono">{page.model}</span>
+              </span>
+            )}
+          </div>
+          <VerdictBar page={page} turn={turn} openTab={setTab} />
+        </header>
+
+        <div className="sp-tabs-wrap">
+          <div className="sp-tabs" role="tablist" aria-label="Session views">
+            {tabs.map((one) => (
+              <button
+                key={one.id}
+                type="button"
+                role="tab"
+                data-tab={one.id}
+                className="sp-tab"
+                aria-selected={tab === one.id}
+                onClick={() => setTab(one.id)}
+              >
+                {one.dot && <span className={`sp-status-dot is-${one.dot}`} aria-hidden="true" />}
+                <span>{one.label}</span>
+                {one.count !== undefined && one.count > 0 && (
+                  <span className="sp-tab-count">{one.count}</span>
+                )}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="sp-canvas">
+          {tab === 'overview' && (
+            <>
+              {(page.waits || turn.end) && (
+                <div className="sp-ask-active">
+                  {page.waits && (
+                    <>
+                      <p className="sp-note">{say.waits(page)}</p>
+                      {page.waits.command && (
+                        <Recorded className="sp-piece" of={LABELS.command}>
+                          <Printed text={near(page.waits.command, page)} name={LABELS.command} />
+                        </Recorded>
+                      )}
+                      {page.waits.left !== undefined && (
+                        <p className="sp-note">{say.notAll(page.waits)}</p>
+                      )}
+                      {page.waits.more !== undefined && (
+                        <p className="sp-note">{say.andMore(page.waits.more, 'question')}</p>
+                      )}
+                      {say.there(page) && <p className="sp-note">{say.there(page)}</p>}
+                    </>
+                  )}
+                  {turn.end && (
+                    <>
+                      {!page.waits && say.silent(turn) && (
+                        <p className="sp-note">{say.silent(turn)}</p>
+                      )}
+                      {(!page.waits || turn.end.how !== 'silent') && (
+                        <p className="sp-note">{say.ended(page, turn)}</p>
+                      )}
+                      {turn.end.error && (
+                        <Recorded className="sp-piece">
+                          <Printed text={near(turn.end.error, page)} />
+                        </Recorded>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+              {hasAskActive && <Ask page={page} again={again} mode="inline" />}
+              {hasExplanation && <Written page={page} />}
+              <div className="sp-qa">
+                <div className="sp-review-request">
+                  <Request page={page} turn={turn} load={load} key={turn.id} />
+                </div>
+                <AnswerBody page={page} turn={turn} answer={answer} load={load} />
+                {!hasAskActive && (
+                  <div className="sp-ask-footer">
+                    <Ask page={page} again={again} mode="compact" />
+                  </div>
+                )}
+              </div>
+              <FileChurnSummary page={page} openFile={openFile} openAll={() => setTab('files')} />
+              <div className="sp-below">
+                <ExplainedWords page={page} />
+                {!hasExplanation && <NoneWritten page={page} />}
+              </div>
+              <Help names={names} />
+            </>
+          )}
+
+          {tab === 'files' && (
+            <div className="sp-below">
+              <ChangedFiles page={page} />
+              {page.files.sum.files === 0 && (
+                <p className="sp-note">No file changes recorded in this session.</p>
+              )}
+            </div>
+          )}
+
+          {tab === 'checks' && (
+            <div className="sp-below">
+              <Facts page={page} />
+            </div>
+          )}
+
+          {tab === 'activity' && (
+            <div className="sp-below">
+              <Way page={page} requests={requests} autoOpen />
+            </div>
+          )}
+
+          {tab === 'turns' && (
+            <div className="sp-below">
+              <Earlier page={page} requests={requests} />
+            </div>
+          )}
+          <Keys paired={paired} />
+        </div>
       </div>
     </Quoting>
   );
@@ -284,27 +620,30 @@ function Keys({ paired }: { paired: boolean }) {
   );
 }
 
-/** The page of one session. */
+/**
+ * Full-height 2-pane Salidium v1 shell: left sidebar runs y=0 to bottom with BrandMark + 3-group
+ * list; main content pane owns its own right-aligned utility bar, centered editorial hero,
+ * verdict bar, tabs, architectural diagrams, and diffs.
+ */
 export function SessionPage({ id, now }: { id: string; now: number }) {
   const { client, to, at, tell } = useAround();
   const main = useRef<HTMLElement>(null);
   const { page, fresh, error, show, again } = useSessionPage(id, main, now);
-  /** The session that the person was asked about, whether to delete it. */
   const [asked, setAsked] = useState<string>();
-  // When the gate takes the place of the page, the question is over. Nobody finds it open after that.
   useLayoutEffect(() => () => setAsked(undefined), []);
   const summary = useAppStore((s) => s.sessions[id]);
   const paired = useAppStore((s) => s.authRealm === 'companion-readonly');
+  const sidebarOpen = useAppStore((s) => s.sidebarOpen);
   const toggleList = useAppStore((s) => s.toggleSidebar);
+  const openPanel = useAppStore((s) => s.openPanel);
   const mapOpen = useAppStore((s) => s.panel === 'where');
   const closePanel = useAppStore((s) => s.closePanel);
   const neighboursOf = useNeighbours(id);
   const { next } = neighboursOf(id);
   const head = headOf(page, summary);
-  const title = head && `${head.project}: ${head.name}`;
+  const title = head?.name ?? 'Session';
   const away = summary?.away ?? page?.away;
   const isGone = error?.kind === 'not-found' || error?.kind === 'deleted';
-  /** A paired device changes nothing, and what is gone cannot be put away. */
   const canPutAway = !paired && !isGone;
   const hasChangedFiles = page !== undefined && page.files.sum.files > 0;
 
@@ -314,29 +653,27 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
 
   useAsOpenPage(page);
   useKeyboardStays(main);
-  // The keyboard scrolls the page from the start, and a reader of the screen begins at its title.
   useEffect(() => {
     if (!keyboardIsIn('.sp-bar')) main.current?.focus({ preventScroll: true });
   }, []);
-  const tab = head && `${head.name} · ${head.project}`;
+  const tabTitle = head && `${head.name} · ${head.project}`;
   useEffect(() => {
-    if (!tab) return;
-    document.title = tab;
+    if (!tabTitle) return;
+    document.title = tabTitle;
     return () => {
       document.title = 'Salidium';
     };
-  }, [tab]);
+  }, [tabTitle]);
 
-  const goTo = (one: SessionSummary | undefined) => {
+  const goToSession = (one: SessionSummary | undefined) => {
     window.location.hash = to(one?.id);
   };
-  const failed = (what: NotDone) => (error: unknown) => tell({ text: notDone(what, error) });
+  const failed = (what: NotDone) => (err: unknown) => tell({ text: notDone(what, err) });
   const putAway = async () => {
     if (!canPutAway) return;
     await client.putAway(id, !away);
     if (away) return;
-    // The answer can come after the person went somewhere else.
-    if (next && at() === id) goTo(next);
+    if (next && at() === id) goToSession(next);
     tell({
       text: say.putAway((head?.name ?? '').replace(/\.$/, '')),
       act: {
@@ -349,37 +686,33 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
   const openAll = useOpenAll(main, page?.turns.at(-1)?.id);
   usePageKeys({
     openAll,
-    // The next key can come before the page of the last one stands. It goes on from the address,
-    // and nothing is put away that is not shown yet.
     step: (by) => {
       const around = neighboursOf(at() ?? id);
       const one = by === 1 ? around.next : around.previous;
-      if (one) goTo(one);
+      if (one) goToSession(one);
     },
-    list: () => (hasRoom() ? toggleList() : goTo(undefined)),
+    list: () => (hasRoom() ? toggleList() : goToSession(undefined)),
     putAway: () => {
       if (at() === id) press();
     },
-    // The field has the keyboard before the next letter comes, or the letters of a word would be keys.
     find: () => {
       flushSync(() => {
         if (hasRoom()) {
           if (!useAppStore.getState().sidebarOpen) toggleList();
           return;
         }
-        goTo(undefined);
-        // The browser tells of the new address only later.
+        goToSession(undefined);
         window.dispatchEvent(new HashChangeEvent('hashchange'));
       });
       const field = document.querySelector<HTMLInputElement>('.sp-find input');
       field?.focus();
-      // The word of an earlier search makes way for the new one.
       field?.select();
     },
   });
+
   return (
     <OfSession value={id}>
-      <div className="sp">
+      <div className="sp sp-shell">
         <button
           type="button"
           className="sp-skip"
@@ -387,26 +720,28 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
         >
           {LABELS.skip}
         </button>
-        <Bar
-          title={title}
-          folder={page?.cwd ?? summary?.cwd}
-          failed={page || error?.kind === 'format' ? error?.kind : undefined}
-        >
-          <More id={id} page={page} title={head?.name} remove={() => setAsked(id)} />
-          {canPutAway && (
-            <button type="button" onClick={press}>
-              {away ? LABELS.takeBack : LABELS.putAway}
-            </button>
-          )}
-          {next && (
-            <a href={to(next.id)} className="sp-next">
-              {LABELS.next}
-              {next.title && <span {...written(next.title)}>: {inOneLine(next.title)}</span>}
-            </a>
-          )}
-        </Bar>
-        <div className="sp-frame">
-          <SessionsBeside current={id} now={now} />
+        <SessionsBeside current={id} now={now} />
+        <div className="sp-pane">
+          <Bar
+            folder={summary?.repoRoot ?? page?.cwd ?? summary?.cwd}
+            failed={page || error?.kind === 'format' ? error?.kind : undefined}
+            sidebarOpen={sidebarOpen}
+            onToggleSidebar={toggleList}
+          >
+            {page && hasChangedFiles && (
+              <button type="button" className="sp-top-btn" onClick={() => openPanel('where')}>
+                <Icon name="flow" />
+                <span>Map</span>
+              </button>
+            )}
+            {canPutAway && (
+              <button type="button" className="sp-top-btn" onClick={press}>
+                <Icon name="save" />
+                <span>{away ? LABELS.takeBack : LABELS.putAway}</span>
+              </button>
+            )}
+            <More id={id} page={page} title={head?.name} remove={() => setAsked(id)} />
+          </Bar>
           <NoticeLine />
           <main
             className="sp-main sp-session session-content"
@@ -414,36 +749,39 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
             ref={main}
             aria-labelledby={placeOf.session}
           >
-            <h1 className="sr-only" id={placeOf.session}>
-              {title}
-            </h1>
             {fresh && (
               <button type="button" className="sp-btn sp-fresh" onClick={show}>
                 {say.asksNow(fresh.turns.at(-1)?.at ?? fresh.last ?? '')}
               </button>
             )}
             {page ? (
-              <Body page={page} now={now} again={again} />
+              <SessionWorkspace page={page} title={title} again={again} paired={paired} />
             ) : error?.kind === 'deleted' ? (
-              <div className="sp-top">
+              <div className="sp-canvas">
                 <p className="sp-request">{say.deleted()}</p>
-                <button type="button" className="sp-btn" onClick={() => goTo(undefined)}>
+                <button
+                  type="button"
+                  className="sp-btn"
+                  style={{ marginTop: 12 }}
+                  onClick={() => goToSession(undefined)}
+                >
                   {LABELS.sessions}
                 </button>
               </div>
             ) : error && error.kind !== 'format' ? (
-              <SessionError
-                error={{ message: error.message, kind: error.kind }}
-                onRetry={again}
-                onBack={() => goTo(undefined)}
-              />
+              <div className="sp-canvas">
+                <SessionError
+                  error={{ message: error.message, kind: error.kind }}
+                  onRetry={again}
+                  onBack={() => goToSession(undefined)}
+                />
+              </div>
             ) : (
-              <div className="sp-top">
+              <div className="sp-canvas">
                 {head && <p className="sp-request">{head.name}</p>}
                 {!error && <Loading label={LABELS.loading} />}
               </div>
             )}
-            {page && <Keys paired={paired} />}
           </main>
         </div>
         <Aloud page={fresh ?? page} deleted={error?.kind === 'deleted'} />
@@ -460,7 +798,7 @@ export function SessionPage({ id, now }: { id: string; now: number }) {
           onClose={() => setAsked(undefined)}
           onDeleted={() => {
             setAsked(undefined);
-            goTo(next);
+            goToSession(next);
           }}
         />
       </div>

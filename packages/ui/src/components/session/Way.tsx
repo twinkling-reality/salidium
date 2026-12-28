@@ -16,11 +16,8 @@ import { Fold, goTo, notDone, placeOf, Recorded, Soft, say, Time, useAround } fr
 import { written } from './Quoted.tsx';
 import { Helper, isGone, isOpen, marksOf, Quiet, Step } from './Step.tsx';
 
-/**
- * A step to which a press leads. The request that holds it may have to be loaded first. When another
- * agent took it, `helper` has all steps of that agent as far as this one.
- */
-const useWanted = create<{ step?: string; turn?: string; helper?: WayHelper }>(() => ({}));
+/** A step to which a press leads. */
+export const useWanted = create<{ step?: string; turn?: string; helper?: WayHelper }>(() => ({}));
 
 /** Takes another step in the place of the one before, or none. */
 const want = (step?: string) => useWanted.setState({ step }, true);
@@ -28,8 +25,8 @@ const want = (step?: string) => useWanted.setState({ step }, true);
 /** Goes to a step. When its request was not opened yet, it is loaded first. */
 export function openStep(step: string): void {
   if (goTo(placeOf.step(step))) return;
-  goTo(placeOf.way);
   want(step);
+  goTo(placeOf.way);
 }
 
 /** Another agent that took a step. */
@@ -364,10 +361,17 @@ function Request({
 }
 
 /** The way from the request to the answer, by request. */
-export function Way({ page, requests }: { page: SessionPage; requests: Requests }) {
+export function Way({
+  page,
+  requests,
+  autoOpen = false,
+}: {
+  page: SessionPage;
+  requests: Requests;
+  autoOpen?: boolean;
+}) {
   const { client } = useAround();
-  /** How often somebody opened it. What was asked for once stays. */
-  const [opened, setOpened] = useState(0);
+  const [opened, setOpened] = useState(autoOpen ? 1 : 0);
   const { step, turn } = useWanted();
   const { turns, older, load } = requests;
 
@@ -399,6 +403,50 @@ export function Way({ page, requests }: { page: SessionPage; requests: Requests 
   if (!what) return null;
   const [only] = turns;
   const wanted = opened > 0 || step !== undefined;
+  const body = (
+    <>
+      <p className="sp-note">{say.whose(page)}</p>
+      {page.requests === 1 && only ? (
+        <Steps
+          page={page}
+          turn={only}
+          day={only.at ? say.day(only.at) : ''}
+          wanted={wanted}
+          opened={opened}
+        />
+      ) : (
+        <>
+          {older > 0 && (
+            <button type="button" className="sp-press" onClick={load}>
+              {say.older(older)}
+            </button>
+          )}
+          {turns.map((one, at) => {
+            const before = turns[at - 1]?.at;
+            return (
+              <Request
+                key={one.id}
+                page={page}
+                turn={one}
+                day={before && say.day(before)}
+                wanted={wanted}
+                opened={opened}
+              />
+            );
+          })}
+        </>
+      )}
+    </>
+  );
+  if (autoOpen) {
+    return (
+      <section id={placeOf.way} className="sp-way">
+        <h2>{LABELS.way}</h2>
+        <p className="sp-note">{what}</p>
+        {body}
+      </section>
+    );
+  }
   return (
     <section id={placeOf.way}>
       <Fold
@@ -410,37 +458,7 @@ export function Way({ page, requests }: { page: SessionPage; requests: Requests 
           </>
         }
       >
-        <p className="sp-note">{say.whose(page)}</p>
-        {page.requests === 1 && only ? (
-          <Steps
-            page={page}
-            turn={only}
-            day={only.at ? say.day(only.at) : ''}
-            wanted={wanted}
-            opened={opened}
-          />
-        ) : (
-          <>
-            {older > 0 && (
-              <button type="button" className="sp-press" onClick={load}>
-                {say.older(older)}
-              </button>
-            )}
-            {turns.map((one, at) => {
-              const before = turns[at - 1]?.at;
-              return (
-                <Request
-                  key={one.id}
-                  page={page}
-                  turn={one}
-                  day={before && say.day(before)}
-                  wanted={wanted}
-                  opened={opened}
-                />
-              );
-            })}
-          </>
-        )}
+        {body}
       </Fold>
     </section>
   );

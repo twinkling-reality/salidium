@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { expect, openAddress, test } from './fixtures.ts';
 
 const FANOUT = 'claude-code:e2e-fanout';
-const FANOUT_TITLE = 'api: Find the unbounded queries';
+const FANOUT_TITLE = 'Find the unbounded queries';
 
 /**
  * A page on another site that links to one Salidium session, the way a dashboard on the web does.

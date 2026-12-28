@@ -1,6 +1,6 @@
 import { LABELS, type NotDone } from '@salidium/core/facts';
 import type { PageTurn, SessionPage } from '@salidium/protocol';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PageClient } from '../../api/pageClient.ts';
 import { Parts, read } from './Answer.tsx';
 import { CopyPress, notDone, say, useAround } from './parts.tsx';
@@ -17,15 +17,25 @@ async function wholeTurns(client: PageClient, page: SessionPage): Promise<PageTu
   return Promise.all(turns.map((turn) => client.whole(page.id, turn)));
 }
 
+/** Session for which the user just pressed Ask, so Heard takes focus when its answer arrives. */
+let askingSession: string | undefined;
+
 /** What another agent answered, quoted whole, without links and in one colour. */
 function Heard({ page, turn }: { page: SessionPage; turn: PageTurn }) {
   const text = turn.heard?.text ?? '';
   const quotes = useMemo(() => quotesOf(page, true), [page]);
   const answer = useMemo(() => read({ text }), [text]);
+  const whoRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (askingSession === page.id) {
+      askingSession = undefined;
+      whoRef.current?.focus({ preventScroll: true });
+    }
+  }, [page.id]);
   return (
     <>
       {/* The keyboard goes there when the answer takes the place of a press. */}
-      <p className="sp-who" tabIndex={-1}>
+      <p className="sp-who" tabIndex={-1} ref={whoRef}>
         {say.came(turn)}
       </p>
       <p className="sp-limit">{say.limit(turn)}</p>
@@ -44,7 +54,15 @@ function Heard({ page, turn }: { page: SessionPage; turn: PageTurn }) {
  * itself, and its answer opens in the same place. Where no agent can be started, the question can
  * be copied.
  */
-export function Ask({ page, again }: { page: SessionPage; again: () => void }) {
+export function Ask({
+  page,
+  again,
+  mode = 'inline',
+}: {
+  page: SessionPage;
+  again: () => void;
+  mode?: 'inline' | 'compact';
+}) {
   const { client, tell } = useAround();
   /** The version of the page on which it was pressed: until another one comes, it is being asked. */
   const [pressed, setPressed] = useState<string>();
@@ -58,9 +76,13 @@ export function Ask({ page, again }: { page: SessionPage; again: () => void }) {
     tell({ text: notDone(what, error) });
   };
   const start = () => {
+    askingSession = page.id;
     setPressed(page.version);
     client.askAnother(page.id).then((because) => {
-      if (because) setPressed(undefined);
+      if (because) {
+        askingSession = undefined;
+        setPressed(undefined);
+      }
       again();
     }, failed('ask'));
   };
@@ -70,6 +92,7 @@ export function Ask({ page, again }: { page: SessionPage; again: () => void }) {
       type="button"
       className="sp-btn"
       onClick={() => {
+        askingSession = undefined;
         setPressed(undefined);
         client.stopAsking(page.id).then(again, failed('stop'));
       }}
@@ -94,8 +117,34 @@ export function Ask({ page, again }: { page: SessionPage; again: () => void }) {
       {LABELS.copyQuestion}
     </CopyPress>
   );
+  if (mode === 'compact') {
+    if (turn.heard || looking || still) {
+      return (
+        <div className="sp-ask sp-ask-compact">
+          <p className="sp-note">
+            {turn.heard
+              ? say.came(turn)
+              : (still ?? say.looking({ ...page, ask: { ...ask, state: 'looking' } }))}
+          </p>
+          {(looking || still) && stop}
+        </div>
+      );
+    }
+    const lead = say.failure(page) ?? say.apart(page);
+    const tail = [say.offer(page), say.unseen(page)].filter(Boolean).join(' ');
+    return (
+      <div className="sp-ask sp-ask-compact">
+        {press}
+        <div className="sp-ask-compact-text">
+          {lead && <p className="sp-note">{lead}</p>}
+          {busy && <p className="sp-note">{busy}</p>}
+          {tail && <p className="sp-note">{tail}</p>}
+        </div>
+      </div>
+    );
+  }
   return (
-    <section className="sp-ask" aria-label={LABELS.another}>
+    <section className="sp-ask sp-ask-active" aria-label={LABELS.another}>
       {turn.heard ? (
         <Heard page={page} turn={turn} />
       ) : looking || still ? (

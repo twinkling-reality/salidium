@@ -97,8 +97,8 @@ test('a lost connection is taken up again, and what comes in then leads to its r
   await expect(docs).toBeHidden();
   await expect(more).toBeFocused();
 
+  await page.getByRole('tab', { name: /Activity/ }).click();
   const way = page.locator('#way');
-  await way.locator('> details > summary').click();
   daemon.appendEdit('/repo/checkout/src/shipping.ts');
   const step = way.locator('.sp-step').filter({ hasText: 'src/shipping.ts' }).last();
   await step.locator('> summary').click();
@@ -619,8 +619,8 @@ test('what other agents did stands with what came back, or that nothing did', as
   daemon,
 }) => {
   await openSalidium(page, daemon, 'claude-code:e2e-fanout');
+  await page.getByRole('tab', { name: /Activity/ }).click();
   const way = page.locator('#way');
-  await way.locator('> details > summary').click();
   const helper = (asked: string) => way.locator('.sp-helper').filter({ hasText: asked });
   const silent = helper('Read the reporting endpoints');
   await expect(silent).toContainText(say.noReport({} as WayHelper) ?? '');
@@ -697,7 +697,9 @@ test('long names stay inside the page', async ({ page, daemon }, testInfo) => {
     agent.turnEnded(`Rounded in \`src/${long}\`.`),
   ]);
   await openSalidium(page, daemon, id);
+  await page.getByRole('tab', { name: /Checks/ }).click();
   await expect(page.locator('main .sp-facts')).toContainText(long);
+  await page.getByRole('tab', { name: /Activity/ }).click();
   for (const summary of await page.locator('.sp-below > section > details > summary').all())
     await summary.click();
   await expect(page.locator('#way .sp-step').filter({ hasText: long }).first()).toBeVisible();

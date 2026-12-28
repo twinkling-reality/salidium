@@ -58,7 +58,8 @@ export function useKeyboardStays(
 ): void {
   useEffect(() => {
     const page = main.current;
-    const frame = around === 'alone' ? page : page?.parentElement;
+    const frame =
+      around === 'alone' ? page : (page?.closest<HTMLElement>('.sp-shell') ?? page?.parentElement);
     if (!page || !frame) return;
     let held: Held | undefined;
     const onFocus = ({ target }: FocusEvent) => {

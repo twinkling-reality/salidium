@@ -1,6 +1,7 @@
 import { LABELS, near } from '@salidium/core/facts';
 import type { ChangedFile, Files, Run, SessionPage, Wrote } from '@salidium/protocol';
 import { Fragment, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { FileLangMark } from '../FileLangMark.tsx';
 import { FileLines } from './FileLines.tsx';
 import {
   Absent,
@@ -93,9 +94,15 @@ function FileRow({ page, file }: { page: SessionPage; file: ChangedFile }) {
       className="sp-file"
       summary={
         <>
+          <FileLangMark path={file.path} />
           <Path path={file.path} />
-          {what && <span className="sp-is">{what}</span>}
-          <span className="sp-count">{say.lines(file)}</span>
+          {what && <span className={`sp-is ${file.late ? 'sp-warn' : ''}`.trim()}>{what}</span>}
+          <span className="sp-count">
+            {file.added > 0 && <span className="sp-diff-add">+{file.added}</span>}
+            {file.added > 0 && file.removed > 0 && ' '}
+            {file.removed > 0 && <span className="sp-diff-del">&minus;{file.removed}</span>}
+            {file.added === 0 && file.removed === 0 && say.lines(file)}
+          </span>
         </>
       }
     >

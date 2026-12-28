@@ -72,7 +72,7 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /** What Salidium recorded, always at this place and in this order, also when there is nothing. */
-export function Facts({ page }: { page: SessionPage }) {
+export function Facts({ page, compact = false }: { page: SessionPage; compact?: boolean }) {
   const { facts, files, way } = page;
   const shown = say.shown(page);
   const [none, cutOff, sum, maybe, plan] = [
@@ -138,52 +138,54 @@ export function Facts({ page }: { page: SessionPage }) {
       )}
       {uncompared && <p className="sp-note">{uncompared}</p>}
       {cutOff && <p className="sp-note">{cutOff}</p>}
-      <dl>
-        {way.steps > 0 && (
-          <Row label={LABELS.changed}>
-            {sum ? (
-              <>
-                <Go to={placeOf.changed} down>
-                  {sum}
-                </Go>{' '}
-                <span className="sp-count">{say.lines(files.sum, true)}</span>
-              </>
-            ) : (
-              say.noFiles(page)
-            )}
-            {folder && <p className="sp-note">{folder}</p>}
-            {passed && (
-              <p className="sp-note">
-                <Soft text={passed} />
-              </p>
-            )}
-            {maybe && <p className="sp-note">{maybe}</p>}
-            {outside && <p className="sp-note">{outside}</p>}
+      {!compact && (
+        <dl>
+          {way.steps > 0 && (
+            <Row label={LABELS.changed}>
+              {sum ? (
+                <>
+                  <Go to={placeOf.changed} down>
+                    {sum}
+                  </Go>{' '}
+                  <span className="sp-count">{say.lines(files.sum, true)}</span>
+                </>
+              ) : (
+                say.noFiles(page)
+              )}
+              {folder && <p className="sp-note">{folder}</p>}
+              {passed && (
+                <p className="sp-note">
+                  <Soft text={passed} />
+                </p>
+              )}
+              {maybe && <p className="sp-note">{maybe}</p>}
+              {outside && <p className="sp-note">{outside}</p>}
+            </Row>
+          )}
+          {git.length > 0 && (
+            <Row label={LABELS.git}>
+              {git.map((one, at) => (
+                <Fragment key={one}>
+                  {at > 0 && ' '}
+                  <Soft text={one} />
+                </Fragment>
+              ))}
+            </Row>
+          )}
+          {way.steps > 0 && (
+            <Row label={LABELS.steps}>
+              <Go to={placeOf.way} down>
+                <span aria-hidden="true">{way.steps}</span>
+                <Unseen>{say.many(way.steps, 'step')}</Unseen>
+              </Go>
+            </Row>
+          )}
+          {plan && <Row label={LABELS.plan}>{plan}</Row>}
+          <Row label={LABELS.agent}>
+            <Soft text={say.agent(page)} />
           </Row>
-        )}
-        {git.length > 0 && (
-          <Row label={LABELS.git}>
-            {git.map((one, at) => (
-              <Fragment key={one}>
-                {at > 0 && ' '}
-                <Soft text={one} />
-              </Fragment>
-            ))}
-          </Row>
-        )}
-        {way.steps > 0 && (
-          <Row label={LABELS.steps}>
-            <Go to={placeOf.way} down>
-              <span aria-hidden="true">{way.steps}</span>
-              <Unseen>{say.many(way.steps, 'step')}</Unseen>
-            </Go>
-          </Row>
-        )}
-        {plan && <Row label={LABELS.plan}>{plan}</Row>}
-        <Row label={LABELS.agent}>
-          <Soft text={say.agent(page)} />
-        </Row>
-      </dl>
+        </dl>
+      )}
     </Recorded>
   );
 }

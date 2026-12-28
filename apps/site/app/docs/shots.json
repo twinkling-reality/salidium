@@ -7,50 +7,50 @@
   },
   "sessions": {
     "width": 900,
-    "height": 963,
-    "light": "sessions-light-769a22b7.png",
-    "dark": "sessions-dark-7472901c.png"
+    "height": 379,
+    "light": "sessions-light-cf886af6.png",
+    "dark": "sessions-dark-d9302b18.png"
   },
   "session": {
     "width": 900,
-    "height": 754,
-    "light": "session-light-e2a32b07.png",
-    "dark": "session-dark-f2de7a5b.png"
+    "height": 1255,
+    "light": "session-light-2c05e87b.png",
+    "dark": "session-dark-2de8497c.png"
   },
   "failed": {
-    "width": 364,
-    "height": 670,
-    "light": "failed-light-126abf6b.png",
-    "dark": "failed-dark-26ec35f0.png"
+    "width": 876,
+    "height": 562,
+    "light": "failed-light-6dd9951b.png",
+    "dark": "failed-dark-13bd86aa.png"
   },
   "files": {
-    "width": 554,
-    "height": 991,
-    "light": "files-light-b7a20eda.png",
-    "dark": "files-dark-c000be15.png"
+    "width": 896,
+    "height": 925,
+    "light": "files-light-36b1b3bf.png",
+    "dark": "files-dark-3d1ac5c6.png"
   },
   "activity": {
-    "width": 554,
-    "height": 482,
-    "light": "activity-light-2be2244f.png",
-    "dark": "activity-dark-f0891ec8.png"
+    "width": 896,
+    "height": 462,
+    "light": "activity-light-5c9e452e.png",
+    "dark": "activity-dark-62a13b6e.png"
   },
   "explanation": {
-    "width": 554,
-    "height": 581,
-    "light": "explanation-light-4af2d092.png",
-    "dark": "explanation-dark-a4203e6c.png"
+    "width": 896,
+    "height": 777,
+    "light": "explanation-light-fddc647f.png",
+    "dark": "explanation-dark-ceb81dc9.png"
   },
   "models-usage": {
     "width": 440,
-    "height": 708,
-    "light": "models-usage-light-2a69b392.png",
-    "dark": "models-usage-dark-20486f05.png"
+    "height": 755,
+    "light": "models-usage-light-00526b23.png",
+    "dark": "models-usage-dark-4aa1d10d.png"
   },
   "record": {
     "width": 480,
-    "height": 583,
-    "light": "record-light-25caa613.png",
-    "dark": "record-dark-f404d364.png"
+    "height": 639,
+    "light": "record-light-6246daf6.png",
+    "dark": "record-dark-f099cbe7.png"
   }
 }

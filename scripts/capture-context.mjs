@@ -35,6 +35,7 @@ export async function withDemo(take) {
         timezoneId: 'UTC',
         locale: 'en-US',
         colorScheme: theme,
+        reducedMotion: 'reduce',
         ...options,
       });
       context.setDefaultTimeout(LONGEST_WAIT);
@@ -82,7 +83,9 @@ export async function steady(page, clip) {
 // ---- Things on the page
 
 export const main = (page) => page.getByRole('main');
-/** What Salidium recorded, beside the answer. */
+/** A tab button inside the session workspace. */
+export const tab = (page, name) => main(page).getByRole('tab', { name: new RegExp(`^${name}`) });
+/** What Salidium recorded, on the Checks tab. */
 export const facts = (page) => page.getByRole('complementary', { name: LABELS.recorded });
 export const list = (page) => page.getByRole('navigation', { name: LABELS.sessions });
 /** A part of the page, by its title. */

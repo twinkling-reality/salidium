@@ -194,7 +194,7 @@ test('the keyboard never stops on a control that a sheet covers', async ({ page,
   await page.keyboard.press('a');
   await page.keyboard.press('ControlOrMeta+,');
   await expect(sheet(page)).toBeVisible();
-  await page.locator('.sp-logo').focus();
+  await page.locator('.sp-logo:visible').focus();
   const covered: string[] = [];
   let inside = 0;
   for (let i = 0; i < 60; i++) {
@@ -244,6 +244,7 @@ test('no key acts behind a source record', async ({ page, daemon }) => {
 
 test('Escape closes one surface at a time', async ({ page, daemon }) => {
   await openSalidium(page, daemon);
+  await page.getByRole('tab', { name: /Files/ }).click();
   await expect(opened(page)).toHaveCount(0);
   await page.keyboard.press('a');
   await expect(opened(page)).not.toHaveCount(0);
@@ -288,7 +289,7 @@ test('single-key shortcuts can be turned off', async ({ page, daemon }) => {
   await page.keyboard.press('Escape');
   await expect(sheet(page)).toHaveCount(0);
   await page.reload();
-  await expect(page.locator('main .sp-facts')).toBeVisible();
+  await expect(page.locator('main .sp-hero')).toBeVisible();
   const { hash } = new URL(page.url());
   for (const key of ['a', 'j', 'l', '[', '/']) await page.keyboard.press(key);
   // A key with a modifier still acts, and comes after them.
@@ -383,7 +384,7 @@ test('a link with a wrong key does not sign the other tabs out', async ({ page, 
   await openAddress(old, `${daemon.url}/#token=0123456789abcdef0123456789abcdef`);
   await expect(old.locator('.sp-row').first()).toBeVisible();
   await page.reload();
-  await expect(page.locator('main .sp-facts')).toBeVisible();
+  await expect(page.locator('main .sp-hero')).toBeVisible();
 });
 
 test('a paired device without access is told so', async ({ page, daemon }) => {

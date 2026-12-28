@@ -12,8 +12,8 @@ export function FirstRun() {
   const paired = useAppStore((s) => s.authRealm === 'companion-readonly');
   const reading = say.reading(useList((s) => s.waiting));
   return (
-    <div className="sp first-run">
-      <Bar>
+    <div className="sp sp-index-shell first-run">
+      <Bar showBrand>
         <More />
       </Bar>
       <main className="sp-main sp-list session-content" tabIndex={-1}>

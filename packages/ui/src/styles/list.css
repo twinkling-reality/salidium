@@ -1,39 +1,80 @@
 /*
- * The list of sessions, wide on its own page and narrow beside a session. Both show the same rows.
- * See page.css for the colours, the frame and the shared parts.
+ * Salidium v1 full-height left sidebar (3 clean groups: Needs you / Working / Recent)
+ * and full-page Sessions index table (#/).
  */
+
+.sp-beside {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: var(--sp-rail-w, 256px);
+  height: 100%;
+  min-height: 0;
+  border-right: 1px solid var(--border);
+  background: var(--bg-subtle);
+  overflow: hidden;
+}
+
+.sp-beside-brand {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  height: var(--topbar-h);
+  padding: 0 10px 0 14px;
+}
+
+.sp-beside-head {
+  flex: none;
+  padding: 4px 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.sp-beside-scroll {
+  flex: 1;
+  min-height: 0;
+  padding: 8px 8px 24px;
+  overflow: hidden auto;
+}
+
+/* Inset search input */
+.sp-find {
+  position: relative;
+  display: block;
+}
 
 .sp-find input {
   width: 100%;
   height: 30px;
   padding: 0 10px;
-  border: 0;
-  border-radius: 6px;
-  box-shadow: inset 0 0 0 1px var(--sp-stop);
-  background: var(--sp-page);
-  color: inherit;
-  font-size: 14px;
+  border: 1px solid #6f7986;
+  border-radius: var(--radius-sm);
+  background: var(--bg-muted);
+  color: var(--text);
+  font-size: 12.5px;
+  transition:
+    background-color var(--motion-fast) var(--ease),
+    border-color var(--motion-fast) var(--ease);
+}
+
+.sp-find input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+  border-color: var(--accent);
+  background: var(--bg);
 }
 
 .sp-find input::placeholder {
-  color: var(--sp-faint);
+  color: var(--text-tertiary);
   opacity: 1;
 }
 
-.sp-bar .sp-find {
-  width: 260px;
-}
-
-.sp-beside .sp-find {
-  position: relative;
-  display: block;
-  margin-bottom: 16px;
-}
-
-/* It lies over the first row, so that no row moves while somebody types. */
 .sp-beside .sp-find button {
   position: absolute;
-  z-index: 1;
+  z-index: 6;
   top: 34px;
   right: 0;
   left: 0;
@@ -42,162 +83,207 @@
   justify-content: space-between;
   gap: 8px;
   padding: 6px 10px;
-  border-radius: 6px;
-  box-shadow:
-    0 0 0 1px var(--sp-edge),
-    0 10px 28px rgb(9 11 15 / 14%);
-  background: var(--sp-page);
-  font-size: 12.5px;
-  line-height: 20px;
-}
-
-.sp-beside .sp-find button:hover {
-  background: var(--sp-record);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-float);
+  background: var(--bg-elevated);
+  font-size: 12px;
+  color: var(--text);
 }
 
 .sp-beside .sp-find:not(:focus-within) button {
   display: none;
 }
 
-/* Without a keyboard there is no Enter. */
-@media (hover: none) {
-  .sp-beside .sp-find kbd {
-    display: none;
-  }
+/* Quiet Status / Projects toggle */
+.sp-filters {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  padding: 0 2px;
 }
 
-/* Both forms. */
+.sp-filters button {
+  color: var(--text-tertiary);
+  font-weight: 500;
+  transition: color var(--motion-fast) var(--ease);
+}
+
+.sp-filters button:hover {
+  color: var(--text-secondary);
+}
+
+.sp-filters button[aria-pressed="true"] {
+  color: var(--text);
+}
+
+/* Clean 3-group section rhythm */
 .sp-rows {
   overflow-anchor: none;
 }
 
 .sp-rows > * + * {
-  margin-top: 20px;
+  margin-top: 14px;
 }
 
 .sp-group h2 {
-  padding: 0 8px 4px;
-  color: var(--sp-soft);
-  font-size: 12.5px;
-  font-weight: 400;
-  line-height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px;
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 16px;
 }
 
-.sp-rows .sp-others .sp-group {
-  margin-top: 12px;
+.sp-group-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sp-group-count {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+  font-weight: 400;
 }
 
 .sp-row {
   scroll-margin-block: 40px;
 }
 
-.sp-row > a {
-  display: block;
-  padding: 7px 8px 8px;
+/* Ultra-clean 1-line sidebar rows (matching v1 report-dark.png / report-light.png) */
+.sp-beside .sp-row > a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid transparent;
   border-radius: 6px;
-  color: var(--sp-soft);
+  color: var(--text-secondary);
   font-size: 12.5px;
-  line-height: 19px;
+  transition: background-color var(--motion-fast) var(--ease);
 }
 
-.sp-row > a[aria-current] {
-  box-shadow: inset 0 0 0 1px var(--sp-stop);
-}
-
-.sp-meta b,
-.sp-title,
-.sp-question,
-.sp-late,
-.sp-told {
-  color: var(--sp-text);
-}
-
-/* A name has its two lines already. Evened out by the browser it could get a third. */
-.sp-meta {
-  text-wrap: wrap;
-}
-
-.sp-meta b {
-  overflow-wrap: anywhere;
-}
-
-.sp-meta b::after {
-  color: var(--sp-soft);
-  font-weight: 400;
-  content: "\00a0·";
-}
-
-.sp-by::before {
-  content: "· ";
-}
-
-.sp-question {
-  font-weight: 500;
-}
-
-.sp-late {
-  text-wrap: balance;
-}
-
-/* Beside a session. */
 .sp-beside .sp-row > a:hover {
-  background: var(--sp-record);
+  background: var(--hover-row-bg);
+  color: var(--text);
 }
 
-.sp-beside :is(.sp-title, .sp-question) {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+.sp-beside .sp-row > a[aria-current] {
+  border-color: #6f7986;
+  background: var(--selected-row-bg);
+  color: var(--text);
 }
 
-.sp-beside .sp-question {
-  -webkit-line-clamp: 3;
+:root[data-theme="dark"] .sp-find input,
+:root[data-theme="dark"] .sp-beside .sp-row > a[aria-current] {
+  border-color: #7a8596;
 }
 
-.sp-beside :is(.sp-latest, .sp-ends) {
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .sp-find input,
+  :root:not([data-theme="light"]) .sp-beside .sp-row > a[aria-current] {
+    border-color: #7a8596;
+  }
+}
+
+.sp-beside .sp-row-title {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-weight: 400;
 }
 
-/* It breaks a line also where none may break. */
-.sp-beside :is(.sp-latest, .sp-ends) wbr {
-  display: none;
+.sp-beside .sp-row.sp-needs .sp-row-title,
+.sp-beside .sp-row > a[aria-current] .sp-row-title {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.sp-row-time {
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sp-row-tag {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sp-row-tag.is-warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.sp-row-tag.is-danger {
+  background: var(--danger-soft);
+  color: var(--danger);
 }
 
 .sp-beside .sp-others > summary {
   margin-left: 8px;
-  padding-block: 2px;
+  padding: 4px 0 4px 12px;
+  font-size: 12px;
+  color: var(--text-tertiary);
 }
 
 .sp-beside .sp-others > summary::before {
-  top: 11px;
+  top: 10px;
+  left: 0;
 }
 
-/* On its own page: when, what, and what was recorded. */
+/* Full-page Sessions index (#/) */
 .sp-list {
-  padding-top: 20px;
+  padding: 28px 36px 56px;
+  background: var(--bg);
 }
 
 .sp-list > * {
-  max-width: 992px;
+  max-width: 1040px;
   margin-inline: auto;
 }
 
-.sp-begin > * {
-  max-width: 600px;
+.sp-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
 }
 
-.sp-begin > * + * {
-  margin-top: 12px;
+.sp-list-head h1 {
+  font-size: 22px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+
+.sp-list-head .sp-find {
+  width: 280px;
 }
 
 .sp-view {
   display: flex;
-  gap: 18px;
-  color: var(--sp-soft);
-  font-size: 14px;
+  align-items: center;
+  gap: 16px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
 }
 
 .sp-view p {
@@ -205,168 +291,183 @@
 }
 
 .sp-view button {
-  flex: none;
-  font-weight: 400;
-}
-
-.sp-view button:is(:hover, [aria-pressed="true"]) {
-  color: var(--sp-text);
-  text-decoration: underline 1px;
-  text-underline-offset: 5px;
-}
-
-.sp-view button[aria-pressed="true"] {
+  color: var(--text-secondary);
   font-weight: 500;
 }
 
+.sp-view button:hover {
+  color: var(--text);
+}
+
+.sp-view button[aria-pressed="true"] {
+  color: var(--text);
+  text-decoration: underline 2px var(--accent);
+  text-underline-offset: 6px;
+}
+
 .sp-list .sp-rows {
-  margin-top: 24px;
+  margin-top: 20px;
 }
 
 .sp-list .sp-rows > * + * {
-  margin-top: 36px;
+  margin-top: 28px;
 }
 
 .sp-list .sp-group h2 {
   padding: 0 0 8px;
-  font-size: 14px;
+  font-size: 12px;
 }
 
 .sp-list .sp-row {
-  box-shadow: 0 -1px 0 var(--sp-line);
+  border-top: 1px solid var(--border);
+}
+
+.sp-list .sp-row:last-child {
+  border-bottom: 1px solid var(--border);
 }
 
 .sp-list .sp-row > a {
   display: grid;
-  grid-template-columns: 116px minmax(0, 1fr) 280px;
-  gap: 0 28px;
-  margin-inline: -8px;
-  padding: 14px 8px 15px;
-  font-size: 14px;
-  line-height: 21px;
-}
-
-/* The frame stands between the lines over and under the row. */
-.sp-list .sp-row > a:focus-visible {
-  outline-offset: -2px;
-}
-
-.sp-list .sp-row > a:hover .sp-title {
-  text-decoration: underline 1px var(--sp-edge);
-  text-underline-offset: 3px;
-}
-
-.sp-list :is(.sp-meta time, .sp-by) {
-  display: block;
-  font-size: 12.5px;
-}
-
-.sp-list .sp-title {
-  font-size: 15px;
-  line-height: 23px;
-}
-
-.sp-list .sp-needs .sp-title {
-  font-weight: 500;
-}
-
-.sp-list .sp-question {
-  font-weight: 400;
-}
-
-.sp-list .sp-fact {
-  align-self: start;
-  padding: 7px 14px 8px;
+  grid-template-columns: minmax(0, 1fr) 170px 240px 84px;
+  align-items: center;
+  gap: 0 20px;
+  padding: 11px 10px;
+  margin-inline: -10px;
   border-radius: 6px;
-  box-shadow: inset 0 0 0 1px var(--sp-line);
-  background: var(--sp-record);
+  font-size: 13px;
+  line-height: 19px;
+  transition: background-color var(--motion-fast) var(--ease);
+}
+
+.sp-list .sp-row > a:hover {
+  background: var(--hover-row-bg);
+}
+
+.sp-row-line1 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sp-list .sp-row-title {
+  color: var(--text);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sp-list .sp-row-col-proj {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sp-list .sp-row-col-proj > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sp-list .sp-row-col-fact {
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.sp-list .sp-row-col-fact > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sp-list .sp-row-col-time {
+  text-align: end;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sp-list .sp-row-sub {
+  color: var(--text-secondary);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .sp-list .sp-others > summary {
-  padding-block: 10px;
-  font-size: 14px;
+  padding: 10px 0 10px 14px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
 }
 
 .sp-list .sp-others > summary::before {
   top: 17px;
-}
-
-.sp-list .sp-projects h2 {
-  color: var(--sp-text);
-  font-weight: 500;
+  left: 0;
 }
 
 .sp-rest-of {
-  margin-top: 36px;
-}
-
-.sp-rest-of + .sp-rest-of {
-  margin-top: 4px;
-}
-
-@media (min-width: 900px) {
-  .sp-list .sp-meta b span {
-    white-space: nowrap;
-  }
-
-  .sp-list .sp-meta b::after,
-  .sp-list .sp-by::before {
-    content: none;
-  }
+  margin-top: 24px;
+  color: var(--text-tertiary);
+  font-size: 12.5px;
 }
 
 @media (max-width: 899px) {
-  .sp-list .sp-row > a {
-    display: block;
+  .sp-list {
+    padding: 18px 16px 40px;
   }
 
-  .sp-list :is(.sp-meta time, .sp-by) {
-    display: inline;
+  .sp-list-head {
+    flex-direction: column;
+    align-items: stretch;
   }
 
-  .sp-list .sp-fact {
-    margin-top: 8px;
-  }
-
-  .sp-begin a {
-    display: inline-block;
-    padding-block: 6px;
-  }
-
-  .sp-view {
-    flex-wrap: wrap;
-    gap: 0 18px;
-  }
-
-  .sp-view p {
-    flex: 1 0 100%;
-  }
-
-  .sp-view button {
-    min-height: 36px;
-  }
-
-  .sp-bar:has(.sp-find) p {
-    display: none;
-  }
-
-  .sp-bar nav:has(.sp-find),
-  .sp-bar .sp-find {
-    flex: 1;
+  .sp-list-head .sp-find {
     width: auto;
   }
 
-  /* On the list page the search field wraps beside the logo when narrow. */
-  .sp-bar > div:has(.sp-find) {
-    flex-wrap: wrap;
-    height: auto;
-    min-height: 44px;
-    padding-block: 4px;
-    row-gap: 2px;
-  }
-
-  .sp-bar .sp-find input {
+  .sp-find input {
     height: 36px;
     font-size: 16px;
+  }
+
+  .sp-view button,
+  .sp-beside .sp-filters button,
+  .sp-begin :is(a, button),
+  .sp-list .sp-others > summary {
+    min-height: 36px;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .sp-list .sp-row > a {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    margin-inline: 0;
+  }
+
+  .sp-list :is(.sp-row-col-main, .sp-row-col-proj, .sp-row-col-fact, .sp-row-col-time) {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .sp-list .sp-row-col-time {
+    text-align: start;
   }
 }

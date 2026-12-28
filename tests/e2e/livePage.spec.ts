@@ -16,7 +16,7 @@ const press = (page: Page | Locator, name: string) =>
   page.getByRole('button', { name, exact: true });
 const main = (page: Page) => page.locator('main');
 /** The lines of a file that a press on its name opens in the answer. The changed files below have theirs. */
-const linesInAnswer = (page: Page) => main(page).locator(':is(.sp-start, .sp-rest) .sp-lines');
+const linesInAnswer = (page: Page) => main(page).locator('.sp-review-answer .sp-lines');
 
 /**
  * What the daemon answers for the page at this moment. A reader without a page gets the last one at
@@ -69,6 +69,7 @@ test('a session at work is followed on its open page, to the very last entry', a
   await expect(main(page)).toContainText('Every price is rounded to whole cents now.');
   const ended = await answerOf(daemon, id);
   expect(say.works(ended)).toBeUndefined();
+  await page.getByRole('tab', { name: /Checks/ }).click();
   await expect(main(page)).toContainText(say.recorded(ended));
   await expect(main(page)).not.toContainText(atWork);
 });
@@ -135,6 +136,7 @@ test.describe('what the person opened last keeps its place', () => {
         agent.command('tests', 'npm test', 'Tests  12 passed (12)', { exitCode: 0 }),
       );
       await openAddress(page, pageAddress(daemon, id));
+      await page.getByRole('tab', { name: /Files/ }).click();
       /** Opens it in the middle of the window, and gives its place. */
       const open = async (line: Locator) => {
         await line.evaluate((one) => one.scrollIntoView({ block: 'center' }));
@@ -151,13 +153,13 @@ test.describe('what the person opened last keeps its place', () => {
       await expect(files).toContainText('part7.ts');
       expect(Math.abs((await file()) - before)).toBeLessThan(2);
 
-      await main(page).locator('#way summary').first().click();
+      await page.getByRole('tab', { name: /Activity/ }).click();
       const step = await open(
         main(page).locator('.sp-step > summary').filter({ hasText: 'npm test' }),
       );
       const there = await step();
       change(8, 9);
-      await expect(files).toContainText('part9.ts');
+      await expect(main(page).getByRole('tab', { name: /Files/ })).toContainText('9');
       expect(Math.abs((await step()) - there)).toBeLessThan(2);
     });
 });
@@ -178,8 +180,8 @@ test('a opens everything in one go, also the steps that come only then, and clos
   work('And the invoices.');
   await openAddress(page, pageAddress(daemon, id));
   await expect(main(page)).toContainText('And the invoices.');
+  await page.getByRole('tab', { name: /Activity/ }).click();
   const steps = main(page).locator('#way .sp-step');
-  await expect(steps).toHaveCount(0);
   const count = (await answerOf(daemon, id)).way.steps;
   expect(count).toBeGreaterThan(1);
   await page.keyboard.press('a');

@@ -1,6 +1,6 @@
 /*
- * The panels: Settings, the project map, the raw record, and the question before a session is deleted.
- * They stand on the ground of the page behind one line and build on page.css and list.css.
+ * Drawer panels: Settings, Project Map (Where it sits), Raw Record, and Delete confirmation.
+ * Unified on the same theme.css and scale.css tokens as the workbench.
  */
 
 .sp-panel {
@@ -11,21 +11,21 @@
   z-index: var(--z-sheet);
   display: flex;
   flex-direction: column;
-  /* As wide as it can be without lying over the words. */
   width: clamp(360px, 50vw - 260px, 480px);
   height: auto;
-  box-shadow: -1px 0 0 var(--sp-line);
-  font-size: 14px;
-  line-height: 21px;
+  border-left: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: var(--shadow-float);
+  font-size: 13.5px;
+  line-height: 20px;
   animation: sp-panel-in 160ms var(--ease);
 }
 
-/* It takes the keyboard when it opens. Its own edge already shows where that is. */
 .sp-panel:focus {
   outline: 0;
 }
 
-/* The same way back. A transition, so that one closed while it still comes leaves from where it is. */
 :is(.sp-panel, .sp-dim).is-leaving {
   opacity: 0;
   animation: none;
@@ -49,7 +49,7 @@
   position: fixed;
   inset: 0;
   z-index: var(--z-drawer);
-  background: rgb(9 11 15 / 38%);
+  background: rgba(9, 11, 15, 0.44);
 }
 
 .sp-dim .sp-panel {
@@ -59,29 +59,36 @@
 .sp-panel.is-question {
   bottom: auto;
   max-height: calc(100% - var(--topbar-space, var(--topbar-h)));
-  box-shadow: 0 0 0 1px var(--sp-line);
+  border: 1px solid var(--border);
+  border-radius: 0 0 0 var(--radius-md);
 }
 
 .sp-panel-head {
   display: flex;
   flex: none;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 18px;
-  padding: 14px 20px 13px;
-  border-bottom: 1px solid var(--sp-line);
+  align-items: center;
+  gap: 4px 16px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
 }
 
 .sp-panel-head h2 {
   flex: 1;
-  font-size: 16px;
-  letter-spacing: -0.006em;
-  line-height: 25px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.012em;
+  line-height: 22px;
 }
 
 .sp-panel-head .sp-press {
-  color: inherit;
-  font-size: 14px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.sp-panel-head .sp-press:hover {
+  color: var(--text);
 }
 
 .sp-panel-head :is(.sp-view, .sp-note) {
@@ -96,30 +103,32 @@
 }
 
 .is-question > .sp-panel-body {
-  padding-block: 14px 20px;
+  padding-block: 16px 20px;
 }
 
-/* The parts of a panel, with a line between them. */
 .sp-panel-body > section {
   padding: 16px 0 18px;
 }
 
 .sp-panel-body > section + section {
-  border-top: 1px solid var(--sp-line);
+  border-top: 1px solid var(--border);
 }
 
 .sp-panel h3 {
-  font-size: 15px;
-  line-height: 24px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
 }
 
 .sp-panel h4 {
   margin-top: 14px;
+  font-size: 13px;
+  font-weight: 500;
 }
 
 .sp-panel small {
-  color: var(--sp-soft);
-  font-size: 12.5px;
+  color: var(--text-secondary);
+  font-size: 12px;
   font-weight: 400;
 }
 
@@ -135,10 +144,9 @@
   margin-top: 0;
 }
 
-/* One of several, in a line. The chosen one is underlined, as in the list. */
 .sp-panel .sp-view {
   flex-wrap: wrap;
-  gap: 2px 18px;
+  gap: 2px 16px;
   min-width: 0;
   padding: 0;
   border: 0;
@@ -147,15 +155,14 @@
 }
 
 .sp-panel-head .sp-view {
-  margin-top: 0;
+  margin-top: 2px;
 }
 
-/* On or off, with the mark that More has. */
 .sp-switch > button,
 .sp-pick,
 .sp-picks button {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   width: 100%;
   gap: 16px;
@@ -163,12 +170,12 @@
 
 .sp-switch > button > i {
   flex: none;
-  color: var(--sp-soft);
+  color: var(--text-tertiary);
 }
 
 .sp-switch > button[aria-checked="true"] > i {
-  color: var(--sp-text);
-  font-weight: 500;
+  color: var(--accent-text);
+  font-weight: 600;
 }
 
 :is(.sp-switch > button, .sp-picks button):hover > span {
@@ -176,28 +183,23 @@
   text-underline-offset: 3px;
 }
 
-.sp-switch > .sp-note {
-  margin-top: 0;
-}
-
-/* One of several, from a list. */
 .sp-pick > span {
   flex: 1;
 }
 
 .sp-pick select,
 .sp-form input {
-  height: 30px;
+  height: var(--control-h);
   padding: 0 8px;
-  border: 1px solid var(--sp-stop);
-  border-radius: 6px;
-  background: var(--sp-page);
-  color: inherit;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text);
   font: inherit;
 }
 
 .sp-pick select:disabled {
-  color: var(--sp-soft);
+  color: var(--text-tertiary);
 }
 
 .sp-picks li + li {
@@ -221,21 +223,15 @@
   margin-top: 6px;
 }
 
-/* What cannot be pressed just now is still there, and grey. */
 .sp-panel :is(button, fieldset):is(:disabled, [aria-disabled="true"]) {
-  color: var(--sp-soft);
+  color: var(--text-tertiary);
   cursor: default;
 }
 
 .sp-panel .sp-btn:is(:disabled, [aria-disabled="true"]) {
-  box-shadow: inset 0 0 0 1px var(--sp-line);
+  border-color: var(--border);
 }
 
-.sp-panel :is(button, fieldset):is(:disabled, [aria-disabled="true"]):hover > span {
-  text-decoration: none;
-}
-
-/* Presses side by side, or one alone, below the words that they belong to. */
 .sp-acts {
   display: flex;
   flex-wrap: wrap;
@@ -247,29 +243,22 @@
   margin-top: 14px;
 }
 
-/* Names, and what belongs to them. */
 .sp-pairs > div {
   display: grid;
-  grid-template-columns: 132px minmax(0, 1fr);
+  grid-template-columns: 128px minmax(0, 1fr);
   gap: 0 12px;
-  padding: 2px 0;
+  padding: 3px 0;
 }
 
 .sp-pairs dt {
-  color: var(--sp-soft);
+  color: var(--text-tertiary);
   font-weight: 400;
-}
-
-/* The column of the names is narrow, so there also a short path takes two lines. */
-.sp-pairs dt .sp-whole {
-  white-space: normal;
 }
 
 .sp-pairs > :not(.is-block) > dd > :not(:last-child) {
   margin-right: 8px;
 }
 
-/* What needs the whole width: a printed output, or the words of a person. */
 .sp-pairs > .is-block {
   position: relative;
   grid-template-columns: minmax(0, 1fr);
@@ -291,7 +280,6 @@
   overflow: auto;
 }
 
-/* One below the other, each with its press. */
 .sp-each > li {
   display: flex;
   align-items: baseline;
@@ -302,7 +290,7 @@
 }
 
 .sp-each > li + li {
-  border-top: 1px solid var(--sp-line);
+  border-top: 1px solid var(--border);
 }
 
 .sp-each > li > span {
@@ -310,14 +298,9 @@
   min-width: 0;
 }
 
-.sp-each > li > span > * {
-  margin-right: 8px;
-}
-
 .sp-each > li > span > span:not(.sp-path) {
   display: block;
-  margin-right: 0;
-  color: var(--sp-soft);
+  color: var(--text-secondary);
 }
 
 .sp-each .sp-acts {
@@ -325,12 +308,12 @@
   margin: 0;
 }
 
-/* A question below what raised it, and what goes on in the background. */
 .sp-confirm {
   margin-top: 12px;
   padding: 12px 14px 14px;
-  border-radius: 6px;
-  box-shadow: inset 0 0 0 1px var(--sp-edge);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
 }
 
 .sp-confirm > :first-child {
@@ -346,50 +329,48 @@
   width: 100%;
   height: 4px;
   margin-top: 10px;
-  accent-color: var(--sp-text);
+  accent-color: var(--accent);
 }
 
-/* What the panel is doing just now stays in sight. */
 .sp-doing {
   position: sticky;
   top: 0;
   z-index: 1;
-  background: var(--sp-page);
+  background: var(--bg);
 }
 
 .sp-panel .sp-doing > * {
   margin: 0;
   padding: 10px 0;
-  border-bottom: 1px solid var(--sp-line);
+  border-bottom: 1px solid var(--border);
 }
 
-/* What takes the space: one line whose parts are the whole. The last one is free. */
 .sp-shares {
   display: flex;
   height: 8px;
   margin-top: 10px;
   overflow: hidden;
-  border-radius: 2px;
+  border-radius: 3px;
 }
 
 .sp-panel [data-part] {
-  background: var(--sp-text);
+  background: var(--accent);
 }
 
 .sp-panel [data-part="checkpoints"] {
-  background: var(--sp-soft);
+  background: var(--text-secondary);
 }
 
 .sp-panel [data-part="provenance"] {
-  background: var(--sp-stop);
+  background: var(--border-strong);
 }
 
 .sp-panel [data-part="structure"] {
-  background: var(--sp-line);
+  background: var(--bg-muted);
 }
 
 .sp-panel [data-part="reusable"] {
-  background: repeating-linear-gradient(-45deg, var(--sp-stop) 0 1px, transparent 1px 4px);
+  background: repeating-linear-gradient(-45deg, var(--border-strong) 0 1px, transparent 1px 4px);
 }
 
 .sp-parts > li {
@@ -410,7 +391,6 @@
   grid-column: 2 / 4;
 }
 
-/* The map: a module with its changed files, and below each path what it is linked to. */
 .sp-module {
   margin-top: 14px;
 }
@@ -426,7 +406,7 @@
 
 .sp-links .sp-path {
   font-size: 12.5px;
-  line-height: 20px;
+  line-height: 19px;
 }
 
 .sp-points {
@@ -454,14 +434,13 @@
   margin: 8px 0 0;
 }
 
-/* The Explorer: what a colour looks like, and what the expression changes. */
 .sp-sample {
   display: inline-block;
   width: 20px;
   height: 10px;
   margin-right: 6px;
   border-radius: 3px;
-  box-shadow: 0 0 0 1px var(--sp-stop);
+  border: 1px solid var(--border-strong);
   forced-color-adjust: none;
 }
 
@@ -471,10 +450,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 16px;
-}
-
-.sp-shown > .mono {
-  column-gap: 6px;
 }
 
 @media (max-width: 899px) {
@@ -487,39 +462,29 @@
     padding: env(safe-area-inset-top, 0) env(safe-area-inset-right, 0px)
       env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
     box-shadow: none;
+    border-left: 0;
   }
 
-  /* As high as the bar, so that the press that closes it stands where More opened it. */
   .sp-panel-head {
-    align-items: center;
     min-height: 45px;
     padding: 4px 16px;
-  }
-
-  .sp-panel-head .sp-press {
-    display: flex;
-    align-items: center;
   }
 
   .sp-panel-body {
     padding: 0 20px 40px;
   }
 
-  .sp-panel :is(.sp-switch > button, .sp-pick, .sp-picks button) {
+  .sp-panel :is(.sp-switch > button, .sp-pick, .sp-picks button, .sp-panel-head button) {
     min-height: 36px;
+  }
+
+  .sp-panel-head button {
+    display: inline-flex;
     align-items: center;
+    justify-content: center;
+    min-width: 36px;
   }
 
-  .sp-panel :is(.sp-press, .sp-go, .sp-fold > summary) {
-    min-height: 36px;
-    padding-block: 8px;
-  }
-
-  .is-block > dd > .sp-press {
-    top: 0;
-  }
-
-  /* With wide letters a long press takes two lines, and stays in the window. */
   .sp-acts .sp-btn {
     flex: 0 1 auto;
     height: auto;
@@ -527,11 +492,6 @@
     white-space: normal;
   }
 
-  .sp-panel dd time {
-    white-space: normal;
-  }
-
-  /* Smaller letters would let the browser of a phone zoom in when the field is chosen. */
   .sp-pick select,
   .sp-form input {
     height: 40px;
@@ -541,11 +501,9 @@
 
 @media (forced-colors: active) {
   .sp-panel {
-    border: solid;
-    border-width: 0 0 0 1px;
+    border-left: 1px solid;
   }
 
-  /* A press that is off can still have the keyboard, so the system does not know that it is off. */
   .sp-panel [aria-disabled="true"] {
     border-color: GrayText;
     color: GrayText;
@@ -554,27 +512,5 @@
   .sp-panel.is-question,
   .sp-confirm {
     border: 1px solid;
-  }
-
-  .sp-panel [data-part] {
-    border: 1px solid CanvasText;
-    background: CanvasText;
-    forced-color-adjust: none;
-  }
-
-  .sp-panel [data-part="checkpoints"] {
-    background: GrayText;
-  }
-
-  .sp-panel [data-part="provenance"] {
-    background: Highlight;
-  }
-
-  .sp-panel [data-part="structure"] {
-    background: Canvas;
-  }
-
-  .sp-panel [data-part="reusable"] {
-    background: repeating-linear-gradient(-45deg, CanvasText 0 1px, Canvas 1px 4px);
   }
 }

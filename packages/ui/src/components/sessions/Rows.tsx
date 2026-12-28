@@ -1,29 +1,23 @@
-import { ROW_GROUPS, type RowGroup } from '@salidium/core/facts';
 import type { Found, SessionRow, SessionSummary } from '@salidium/protocol';
 import { Component, type ReactNode, type RefObject, type SyntheticEvent, useEffect } from 'react';
 import { Path, say } from '../session/parts.tsx';
-import { type Hit, projectIn, Row } from './Row.tsx';
-import { type Group, namesOf, type Placed, rowIn, scrolled, useList } from './useSessions.ts';
+import { type Hit, NEEDS_GROUPS, projectIn, Row } from './Row.tsx';
+import {
+  type Group,
+  lastOf,
+  namesOf,
+  type Placed,
+  rowIn,
+  scrolled,
+  useList,
+} from './useSessions.ts';
 
-/** So many rows of a day or a project and so many days are in sight. The rest is one press away. */
-const ROWS = 10;
-const DAYS = 3;
-/** So many rows of each group that stands over the days, so that today is not far below. */
-const TOP = 5;
-/** What waits for the person, and what goes on now, always stands there whole. */
-const WHOLE: readonly RowGroup[] = ['waiting', 'atWork'];
-const leastOf = ({ key, list }: Section): number => {
-  const group = ROW_GROUPS.find((one) => one === key);
-  if (!group || group === 'blank') return ROWS;
-  return WHOLE.includes(group) ? list.length : TOP;
-};
-
-/** A session in the list, or one that only the search knows. */
 interface Shown {
   id: string;
   session?: SessionSummary;
   row?: SessionRow;
   group?: Placed['group'];
+  displayGroup?: Group['name'];
   hit?: Hit;
 }
 
@@ -31,74 +25,97 @@ interface Section {
   key: string;
   title?: ReactNode;
   day?: string;
+  tone?: 'warn' | 'working' | 'recent';
   list: Shown[];
 }
 
-const shown = ({ session, row, group }: Placed): Shown => ({ id: session.id, session, row, group });
+const shown = ({ session, row, group }: Placed): Shown => ({
+  id: session.id,
+  session,
+  row,
+  group,
+});
 
-const titleOf = ({ name, day }: Group): ReactNode => {
-  if (name === 'day') return day && say.day(day);
-  return name === 'blank' ? undefined : say.group(name);
+const byNewest = (a: Shown, b: Shown) => {
+  const ta = (a.session && lastOf(a.session)) ?? a.hit?.last ?? '';
+  const tb = (b.session && lastOf(b.session)) ?? b.hit?.last ?? '';
+  return tb.localeCompare(ta);
 };
 
-/** The groups with what the search found in them, and behind the days what the list leaves out. */
-function onlyFound(sections: Section[], { hits }: Found): Section[] {
-  const left = new Map(hits.map((hit) => [hit.id, hit]));
-  const out = sections.flatMap((section) => {
-    const list = section.list.flatMap((one) => {
-      const hit = left.get(one.id);
-      left.delete(one.id);
-      return hit ? { ...one, hit } : [];
-    });
-    return list.length ? { ...section, list } : [];
-  });
-  const at = out.findIndex(({ key }) => key === 'blank' || key === 'away');
-  const others = new Map<string | undefined, Hit[]>();
-  for (const hit of [...left.values()].sort((a, b) => (b.last ?? '').localeCompare(a.last ?? ''))) {
-    const day = hit.last && say.day(hit.last);
-    others.set(day, [...(others.get(day) ?? []), hit]);
-  }
-  out.splice(
-    at < 0 ? out.length : at,
-    0,
-    ...[...others].map(([title, list]) => ({
-      key: `found:${title}`,
-      title,
-      day: list[0]?.last,
-      list: list.map((hit) => ({ id: hit.id, hit })),
-    })),
+/**
+ * Collapses the 7 verbose 0.10.0 group fragments into v1's clean, scannable 3-group taxonomy:
+ * Needs you / Working / Recent (+ collapsible Archived when present).
+ */
+function buildSections(groups: readonly Group[], byProject: boolean, found?: Found): Section[] {
+  const hitsById = new Map((found?.hits ?? []).map((h) => [h.id, h]));
+
+  let items: Shown[] = groups.flatMap((g) =>
+    g.list.map((one) => ({ ...shown(one), displayGroup: g.name })),
   );
+  if (found) {
+    const matched = items.flatMap((one) => {
+      const hit = hitsById.get(one.id);
+      hitsById.delete(one.id);
+      return hit ? [{ ...one, hit }] : [];
+    });
+    const extra = [...hitsById.values()].map((hit): Shown => ({ id: hit.id, hit }));
+    items = [...matched, ...extra];
+  }
+
+  const bucketOf = (one: Shown) => one.displayGroup ?? one.group;
+  const activeItems = items.filter((one) => bucketOf(one) !== 'away' && bucketOf(one) !== 'blank');
+  const blankItems = items.filter((one) => bucketOf(one) === 'blank');
+  const awayItems = items.filter((one) => bucketOf(one) === 'away');
+
+  if (byProject) {
+    const projects = new Map<string, { name: string; root: string; list: Shown[] }>();
+    for (const one of activeItems) {
+      const { name, root } = projectIn(one);
+      const here = projects.get(root);
+      if (here) here.list.push(one);
+      else projects.set(root, { name, root, list: [one] });
+    }
+    const all = [...projects];
+    return [
+      ...all.map(([key, { name, root, list }]) => ({
+        key: `proj:${key}`,
+        title:
+          root && all.filter(([, other]) => other.name === name).length > 1 ? (
+            <Path path={root} />
+          ) : (
+            name || 'Other'
+          ),
+        list: list.sort(byNewest),
+      })),
+      ...(blankItems.length ? [{ key: 'blank', title: 'Empty', list: blankItems }] : []),
+      ...(awayItems.length ? [{ key: 'away', title: 'Archived', list: awayItems }] : []),
+    ];
+  }
+
+  const needs = activeItems
+    .filter((one) => {
+      const g = bucketOf(one);
+      return g !== undefined && NEEDS_GROUPS.has(g as Placed['group']);
+    })
+    .sort(byNewest);
+  const working = activeItems.filter((one) => bucketOf(one) === 'atWork');
+  const recent = activeItems
+    .filter((one) => {
+      const g = bucketOf(one);
+      return !g || (!NEEDS_GROUPS.has(g as Placed['group']) && g !== 'atWork');
+    })
+    .sort(byNewest);
+
+  const out: Section[] = [];
+  if (needs.length) out.push({ key: 'needs', title: 'Needs you', tone: 'warn', list: needs });
+  if (working.length)
+    out.push({ key: 'working', title: 'Working', tone: 'working', list: working });
+  if (recent.length) out.push({ key: 'recent', title: 'Recent', tone: 'recent', list: recent });
+  if (blankItems.length) out.push({ key: 'blank', title: 'Empty', list: blankItems });
+  if (awayItems.length) out.push({ key: 'away', title: 'Archived', list: awayItems });
   return out;
 }
 
-/** The same sessions under the names of their projects. What has no activity, and what was put away, stays apart. */
-function inProjects(sections: Section[]): Section[] {
-  const apart = sections.filter(({ key }) => key === 'blank' || key === 'away');
-  const projects = new Map<string, { name: string; root: string; list: Shown[] }>();
-  for (const one of sections.filter((section) => !apart.includes(section)).flatMap((s) => s.list)) {
-    const { name, root } = projectIn(one);
-    const here = projects.get(root);
-    if (here) here.list.push(one);
-    else projects.set(root, { name, root, list: [one] });
-  }
-  const all = [...projects];
-  return [
-    ...all.map(([key, { name, root, list }]) => ({
-      key,
-      // Two folders can have the same name. Then each says where it is.
-      title:
-        root && all.filter(([, other]) => other.name === name).length > 1 ? (
-          <Path path={root} />
-        ) : (
-          name
-        ),
-      list,
-    })),
-    ...apart,
-  ];
-}
-
-/** A closed line that says how much is behind it. What is inside is drawn once it is open. */
 function Others({
   id,
   summary,
@@ -107,7 +124,6 @@ function Others({
 }: {
   id: string;
   summary: ReactNode;
-  /** The session around which the list stands is inside. */
   holds?: boolean;
   children(): ReactNode;
 }) {
@@ -132,7 +148,6 @@ function setOpen(id: string, isOpen: boolean): void {
   );
 }
 
-/** The row that a press or a pointer is on. */
 const rowAt = ({ target }: SyntheticEvent) =>
   (target as Element).closest<HTMLElement>('[data-session]')?.dataset.session;
 
@@ -143,19 +158,12 @@ const hold = (what: 'pointer' | 'keyboard', id: string | undefined, left?: strin
 };
 
 interface StillProps {
-  /** What scrolls. */
   box: RefObject<HTMLElement | null>;
-  /** What the rows are in: another view or another word begins anew. */
   of: string;
-  /** What the person archived or restored. Such a row goes to its place, and the list stays. */
   pressed: Readonly<Record<string, boolean>>;
   children: ReactNode;
 }
 
-/**
- * Keeps the row under the pointer or the keyboard where it is on the screen, when others come and
- * go above it. Without one it is the first row in sight, once the list was scrolled.
- */
 class Still extends Component<StillProps> {
   override getSnapshotBeforeUpdate(before: StillProps): { id: string; top: number } | null {
     const box = this.props.box.current;
@@ -182,7 +190,6 @@ class Still extends Component<StillProps> {
     const box = this.props.box.current;
     if (!box) return;
     const { keyboard, left = keyboard } = useList.getState().held;
-    // A row that goes to another part of the list is made anew, and the keyboard stays on it.
     if (left && document.activeElement === document.body)
       rowIn(box, left)?.querySelector('a')?.focus({ preventScroll: true });
     const now = was && rowIn(box, was.id)?.getBoundingClientRect().top;
@@ -196,7 +203,6 @@ class Still extends Component<StillProps> {
   }
 }
 
-/** The sessions in their groups, or by project. With `found` only those in which the search found its word. */
 export function Rows({
   box,
   groups,
@@ -205,48 +211,38 @@ export function Rows({
   found,
   current,
   around = current,
+  variant = 'rail',
 }: {
   box: RefObject<HTMLElement | null>;
   groups: readonly Group[];
   now: number;
   byProject?: boolean;
   found?: Found;
-  /** The session whose page is open. */
   current?: string;
-  /** The session that is open or was open last. It is never folded away. */
   around?: string;
+  variant?: 'rail' | 'index';
 }) {
   const held = useList((s) => s.held);
   const open = useList((s) => s.open);
   const pressed = useList((s) => s.pressed);
-  // Whoever goes to another page is on no row of this one.
   useEffect(() => () => useList.setState({ held: {} }), []);
   const mixed =
     new Set(groups.flatMap(({ list }) => list.map(({ session }) => session.provider))).size > 1;
   const isHeld = ({ id }: Shown) => [held.pointer, held.keyboard, held.left, around].includes(id);
-  /** So many stand before a fold. While it is closed, the row on which the person is never goes into it. */
-  const most = <T,>(
-    fold: string,
-    list: readonly T[],
-    least: number,
-    holds: (one: T) => boolean,
-  ) => {
-    if (found) return list.length;
-    return open.includes(fold) ? least : Math.max(least, list.findLastIndex(holds) + 1);
-  };
 
+  const sections = buildSections(groups, byProject, found);
   const everywhere = [
     ...groups.flatMap(({ list }) => list),
     ...(found?.hits ?? []).map((hit) => ({ hit })),
   ];
   const names = namesOf(new Set(everywhere.map((one) => projectIn(one).root)));
-  /** The name of its project, where the title over the row does not say it. */
-  const nameOf = (one: Shown, { key }: Section) => {
-    if (byProject && key !== 'blank' && key !== 'away') return undefined;
+  const nameOf = (one: Shown, sectionKey: string) => {
+    if (byProject && sectionKey !== 'blank' && sectionKey !== 'away') return undefined;
     const { name, root } = projectIn(one);
     return names.get(root) || name;
   };
-  const rows = (list: readonly Shown[], section: Section) => (
+
+  const renderRows = (list: readonly Shown[], section: Section) => (
     <ul>
       {list.map(({ id, session, row, group, hit }) => (
         <Row
@@ -259,88 +255,76 @@ export function Rows({
           word={found?.word}
           now={now}
           day={section.day}
-          project={nameOf({ id, session, hit }, section)}
+          project={nameOf({ id, session, hit }, section.key)}
           mixed={mixed}
           isCurrent={id === current}
+          variant={variant}
         />
       ))}
     </ul>
   );
-  const print = (section: Section) => {
-    const { key, title, list } = section;
-    const cut = most(key, list, leastOf(section), isHeld);
+
+  const renderSection = (section: Section) => {
+    const { key, title, list, tone } = section;
+    const limit = found ? list.length : key === 'recent' ? 20 : key === 'away' ? 0 : list.length;
+    const cut = open.includes(key) ? limit : Math.max(limit, list.findLastIndex(isHeld) + 1);
+    if (key === 'blank') {
+      return (
+        <section className="sp-group" key={key}>
+          <Others id="blank" summary={say.blank(list.length)} holds={list.some(isHeld)}>
+            {() => renderRows(list, section)}
+          </Others>
+        </section>
+      );
+    }
+    if (key === 'away') {
+      return (
+        <section className="sp-group" key={key}>
+          <Others id="away" summary={`Archived (${list.length})`} holds={list.some(isHeld)}>
+            {() => renderRows(list, section)}
+          </Others>
+        </section>
+      );
+    }
     return (
       <section className="sp-group" key={key}>
-        {title && <h2>{title}</h2>}
-        {rows(list.slice(0, cut), section)}
+        {title && (
+          <h2>
+            <span className="sp-group-title">
+              {tone === 'working' && (
+                <span className="sp-status-dot is-working" aria-hidden="true" />
+              )}
+              <span>{title}</span>
+            </span>
+            <span className="sp-group-count">{list.length}</span>
+          </h2>
+        )}
+        {renderRows(list.slice(0, cut), section)}
         {list.length > cut && (
           <Others id={key} summary={say.andMore(list.length - cut, 'session')}>
-            {() => rows(list.slice(cut), section)}
+            {() => renderRows(list.slice(cut), section)}
           </Others>
         )}
       </section>
     );
   };
 
-  const all = groups.map(
-    (group): Section => ({
-      key: group.key,
-      title: titleOf(group),
-      day: group.day,
-      list: group.list.map(shown),
-    }),
-  );
-  const some = found ? onlyFound(all, found) : all;
-  const sections = byProject ? inProjects(some) : some;
-  const isDay = ({ key }: Section) => /^(?:day|found):/.test(key);
-  const days = sections.filter(isDay);
-  const cut = most('older', days, DAYS, ({ list }) => list.some(isHeld));
-  const older = days.slice(cut);
-  const blank = sections.find(({ key }) => key === 'blank');
-  const away = sections.find(({ key }) => key === 'away');
-  const top = sections.filter((one) => one !== blank && one !== away && !isDay(one));
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: nothing is pressed here, it only knows which row the person is on.
+    // biome-ignore lint/a11y/noStaticElementInteractions: tracks active row for stable sorting.
     <div
       className={`sp-rows ${byProject ? 'sp-projects' : ''}`.trim()}
       onFocus={(event) => hold('keyboard', rowAt(event))}
       onBlur={(event) => {
-        // When another window gets the keyboard, the row still has that of this one.
         const isElsewhere = document.activeElement === event.target;
         hold('keyboard', undefined, isElsewhere ? rowAt(event) : undefined);
       }}
       onPointerOver={(event) => {
-        // A finger that went away again is on no row.
         if (event.pointerType === 'mouse') hold('pointer', rowAt(event), held.left);
       }}
       onPointerLeave={() => hold('pointer', undefined, held.left)}
     >
       <Still box={box} of={`${byProject} ${found?.word ?? ''}`} pressed={pressed}>
-        {[...top, ...days.slice(0, cut)].map(print)}
-        {older.length > 0 && (
-          <Others
-            id="older"
-            summary={say.andMore(
-              older.reduce((n, { list }) => n + list.length, 0),
-              'session',
-            )}
-          >
-            {() => older.map(print)}
-          </Others>
-        )}
-        {blank &&
-          (found ? (
-            print(blank)
-          ) : (
-            <Others
-              id="blank"
-              summary={say.blank(blank.list.length)}
-              holds={blank.list.some(({ id }) => id === around)}
-            >
-              {() => rows(blank.list, blank)}
-            </Others>
-          ))}
-        {away && print(away)}
+        {sections.map(renderSection)}
       </Still>
     </div>
   );

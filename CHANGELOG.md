@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.10.1 - 2026-12-27
+
+A refined two-pane layout for the session page and session list, built on the same 0.10.0 data and
+recording layer.
+
+- Full-height left sidebar with three groups (`Needs you`, `Working`, and `Recent`), collapsible
+  `Empty` and `Archived` sections, single-line rows, and status tags only on sessions that need you.
+- Right-aligned top utility bar inside the main pane (`Explorer`, `Map`, `Archive`, `More`,
+  `Settings`, and theme toggle) with accessible icon labels and 36px touch targets on narrow screens.
+- Centered session hero with project, branch, commit, agent, and model chips, a single verdict bar
+  that keeps ambiguous multi-check failures neutral, and underline tabs for `Overview`, `Files`,
+  `Checks`, `Activity`, and `Turns`.
+- Restored architectural `WHY` and `HOW` explanation diagrams with WCAG AA contrast in both light
+  and dark themes, aligned proportional file-churn summary bars, and full recorded facts (`Plan`,
+  `Git`, `Steps`, and `Agent`) on the `Checks` tab.
+- Preserved honest notices for ended waits, ambiguous checks, and unavailable second opinions, plus
+  keyboard focus handoff when asking another agent or closing panels.
+- Updated `apps/site` screenshots, GIFs, WebP films, and docs captures to match the 0.10.1 interface.
+
 ## 0.10.0 - 2026-12-27
 
 Each session of your coding agents now has one page: what you asked, what the agent answered, and what

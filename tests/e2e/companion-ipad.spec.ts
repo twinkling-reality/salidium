@@ -35,7 +35,7 @@ test('a paired tablet reads the list and a session at every size, and changes no
     await expect(badge).toHaveText(LABELS.readOnly);
 
     await row.tap();
-    const facts = page.locator('main .sp-facts');
+    const hero = page.locator('main .sp-hero');
     const title = page.getByRole('heading', { level: 1 });
     for (const [width, height] of [
       [834, 1194],
@@ -45,30 +45,23 @@ test('a paired tablet reads the list and a session at every size, and changes no
     ] as const) {
       await page.setViewportSize({ width, height });
       await expect(badge).toBeVisible();
-      await expect(facts).toBeVisible();
-      await expect(title).toHaveText('checkout: Improve checkout safeguards');
+      await expect(hero).toBeVisible();
+      await expect(title).toHaveText('Improve checkout safeguards');
       await expect(page.getByRole('button', { name: LABELS.putAway, exact: true })).toHaveCount(0);
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
       ).toBeLessThanOrEqual(0);
       const bar = await page
-        .locator('.sp-bar > div')
+        .locator('.sp-topbar-row')
         .first()
         .evaluate((el) => ({
           scrollWidth: el.scrollWidth,
           clientWidth: el.clientWidth,
-          titleWidth: el.querySelector('p')?.getBoundingClientRect().width ?? 0,
         }));
       expect(bar.scrollWidth, `bar overflow at ${width}px`).toBeLessThanOrEqual(bar.clientWidth);
-      expect(bar.titleWidth, `title width at ${width}px`).toBeGreaterThanOrEqual(80);
-      const next = page.locator('.sp-next');
-      if ((await next.count()) > 0) {
-        const box = await next.boundingBox();
-        expect(box && box.x + box.width, `Next right edge at ${width}px`).toBeLessThanOrEqual(
-          width,
-        );
-      }
     }
+    await page.getByRole('tab', { name: /Checks/ }).tap();
+    await expect(page.locator('main .sp-facts')).toBeVisible();
 
     // The Explorer reads the folders of this computer. No way leads there, also not its address.
     const more = page.getByRole('button', { name: LABELS.more, exact: true });

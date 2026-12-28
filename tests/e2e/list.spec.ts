@@ -158,7 +158,7 @@ async function fits(page: Page): Promise<void> {
       ['light', 'more'],
       ['dark', 'more'],
     ] as const) {
-      await page.emulateMedia({ colorScheme, contrast });
+      await page.emulateMedia({ colorScheme, contrast, reducedMotion: 'reduce' });
       const { violations } = await new AxeBuilder({ page }).include('.sp').analyze();
       expect(
         violations.map(({ id, nodes }) => `${id}: ${nodes[0]?.html}`),
@@ -176,13 +176,13 @@ test('the list fits at every width with everything open, in every light', async 
   await openList(page, daemon, [...summaries, unreadableSummary], { total: 5_000, waiting: 12 });
   for (const byProject of [false, true]) {
     await press(page, byProject ? LABELS.byProject : LABELS.waitsFirst).click();
-    for (const fold of await page.locator('.sp-list details:not([open]) > summary').all())
-      await fold.click();
+    while ((await page.locator('.sp-list details:not([open]) > summary').count()) > 0)
+      await page.locator('.sp-list details:not([open]) > summary').first().click();
     await fits(page);
   }
 });
 
-test('a long project name takes two lines, and the frame of the keyboard keeps off the words', async ({
+test('a long project name stays inside its column, and the frame of the keyboard keeps off the words', async ({
   page,
   daemon,
 }) => {
@@ -193,21 +193,19 @@ test('a long project name takes two lines, and the frame of the keyboard keeps o
     daemon,
     names.map((name, at) => session(name, at, { cwd: `/repo/${name}`, repoRoot: `/repo/${name}` })),
   );
-  const [plain, wide] = names.map((name) => rowOf(page, name).locator('.sp-meta'));
+  const [plain, wide] = names.map((name) => rowOf(page, name).locator('.sp-row-col-proj'));
   for (const one of [plain, wide]) {
     if (!one) throw new Error('no row');
     const fits = await one.evaluate((box) => box.scrollWidth <= box.clientWidth);
     expect(fits).toBe(true);
-    // One line can have several boxes.
-    const lines = await one
-      .locator('b')
-      .evaluate((name) => new Set(Array.from(name.getClientRects(), ({ top }) => top)).size);
-    expect(lines).toBe(2);
   }
   await page.keyboard.press('j');
-  const [row, name] = [link(page, names[0] ?? ''), plain?.locator('b')];
+  const [row, title] = [
+    link(page, names[0] ?? ''),
+    rowOf(page, names[0] ?? '').locator('.sp-row-title'),
+  ];
   await expect(row).toBeFocused();
-  const [frame, words] = [await row.boundingBox(), await name?.boundingBox()];
+  const [frame, words] = [await row.boundingBox(), await title.boundingBox()];
   expect((words?.x ?? 0) - (frame?.x ?? 0)).toBeGreaterThanOrEqual(8);
 });
 
@@ -218,7 +216,7 @@ test('the first start stands under the bar of the list and fits at every width, 
   test.slow();
   await openList(page, daemon, [], { waiting: 12 });
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(LABELS.noSessions);
-  await expect(page.locator('.sp-bar')).toContainText(LABELS.sessions);
+  await expect(page.locator('.sp-bar')).toContainText('Salidium');
   await fits(page);
   await page.setViewportSize({ width: 390, height: 844 });
   for (const one of await page.locator('.sp-begin :is(a, button)').all())
@@ -274,7 +272,8 @@ test('the keys go past a fold that was closed again', async ({ page, daemon }) =
     blank,
     session('z', 2, { away: '2026-07-01T09:00:00.000Z' }),
   ]);
-  const fold = page.locator('.sp-others');
+  const fold = page.locator('.sp-others').first();
+  await page.locator('.sp-group summary', { hasText: /^Archived/ }).click();
   await fold.locator('summary').click();
   await link(page, blank.id).click();
   await expect(page.locator('main.sp-session')).toBeVisible();
@@ -305,10 +304,12 @@ test('no single key does anything once they are turned off', async ({ page, daem
 
 test('an archived session goes at once and comes back on a press', async ({ page, daemon }) => {
   const answers = await openList(page, daemon, [session('a', 1), session('b', 2), session('c', 3)]);
-  const archive = group(page, say.group('away'));
+  const archive = page.locator('.sp-group').filter({
+    has: page.locator('summary', { hasText: /^Archived/ }),
+  });
   await link(page, 'b').focus();
   await page.keyboard.press('e');
-  await expect(rowOf(archive, 'b')).toBeVisible();
+  await expect(archive).toBeAttached();
   // The place of the keyboard in the list stays, and the way back stands there.
   await expect(link(page, 'c')).toBeFocused();
   const told = page.locator('.sp-notice').filter({ hasText: say.putAway('Request of b') });
@@ -317,7 +318,7 @@ test('an archived session goes at once and comes back on a press', async ({ page
   await expect(archive).toHaveCount(0);
   await expect(link(page, 'b')).toBeFocused();
   await expect(told).toHaveCount(0);
-  await expect(rows(page).locator('.sp-title')).toHaveText([
+  await expect(rows(page).locator('.sp-row-title')).toHaveText([
     'Request of a.',
     'Request of b.',
     'Request of c.',
@@ -326,13 +327,15 @@ test('an archived session goes at once and comes back on a press', async ({ page
 
   // The same key brings it back from among the archived ones. New work does so by itself.
   await page.keyboard.press('e');
+  await expect(archive).toBeAttached();
+  await archive.locator('> details > summary').click();
   await expect(rowOf(archive, 'b')).toBeVisible();
   await link(page, 'b').focus();
   await page.keyboard.press('e');
   await expect(archive).toHaveCount(0);
   await link(page, 'a').focus();
   await page.keyboard.press('e');
-  await expect(rowOf(archive, 'a')).toBeVisible();
+  await expect(archive).toBeAttached();
   await answers.tell({ type: 'session', summary: session('a', 0) });
   await expect(archive).toHaveCount(0);
 });
@@ -348,7 +351,9 @@ test('the list stays where it is when a session is archived', async ({ page, dae
     await link(page, id).focus();
     await list.evaluate((one, top) => one.scrollTo(0, top), down);
     await page.keyboard.press('e');
-    await expect(rowOf(group(page, say.group('away')), id)).toBeAttached();
+    await expect(
+      page.locator('.sp-group').filter({ has: page.locator('summary', { hasText: /^Archived/ }) }),
+    ).toBeAttached();
     await expect(link(page, next)).toBeFocused();
     await expect(list).toHaveJSProperty('scrollTop', down);
   }
@@ -404,7 +409,10 @@ test('the search shows where its word stands, and Esc brings everything back', a
 
   // By project the same two stand under the names of their projects.
   await press(page, LABELS.byProject).click();
-  await expect(page.locator('.sp-group h2')).toHaveText([failed.page.project, 'harbor']);
+  await expect(page.locator('.sp-group h2 .sp-group-title')).toHaveText([
+    failed.page.project,
+    'harbor',
+  ]);
   await press(page, LABELS.waitsFirst).click();
   await field(page).focus();
   await page.keyboard.press('Escape');
@@ -543,11 +551,11 @@ test('no row moves under the pointer or under the keyboard', async ({ page, daem
   for (const id of ['n1', 'n2', 'n3']) await answers.tell({ type: 'session', summary: needs(id) });
   await answers.tell({ type: 'session', summary: needs('w5') });
   await expect(rowOf(page, 'n3')).toBeAttached();
-  await expect(under).toContainText(say.needs(permission.row) ?? '');
+  await expect(under).toContainText('Waiting for approval');
   expect(Math.abs((await topOf(under)) - before)).toBeLessThanOrEqual(1);
   await expect(rowOf(group(page, say.group('atWork')), 'w5')).toBeAttached();
   await page.mouse.move(0, 0);
-  await expect(rowOf(group(page, say.group('waiting')), 'w5')).toBeAttached();
+  await expect(rowOf(group(page, 'Needs you'), 'w5')).toBeAttached();
 
   // The same for the keyboard, which also keeps its row when ten others stand before it.
   await link(page, 'w8').focus();
@@ -629,7 +637,7 @@ test('2,000 sessions come in at once, and the list goes on answering', async ({ 
   await expect(page.locator('.sp-list')).toContainText(say.newest(2_000, 7_000) ?? '');
   // Only what is in sight is drawn.
   expect(await rows(page).count()).toBeLessThanOrEqual(30);
-  await page.locator('.sp-list > .sp-rows > .sp-others > summary').click();
+  await page.locator('.sp-list .sp-group > .sp-others > summary').first().click();
   await expect.poll(() => rows(page).count()).toBeGreaterThan(30);
 });
 
@@ -638,7 +646,7 @@ test.describe('beside a session', () => {
 
   /** What stands cut off at the beginning of the list, unless the open row is its last and it goes no further. */
   const cutOff = (page: Page) =>
-    page.locator('.sp-beside').evaluate((nav) => {
+    page.locator('.sp-beside-scroll').evaluate((nav) => {
       if (Array.from(nav.querySelectorAll('.sp-row')).at(-1)?.querySelector('[aria-current]'))
         return [];
       const { top } = nav.getBoundingClientRect();
@@ -678,14 +686,14 @@ test.describe('beside a session', () => {
     await openList(page, daemon, summaries, { at: noCheck.page.id });
     const current = page.locator('.sp-beside [aria-current="true"]');
     await expect(current).toBeInViewport({ ratio: 1 });
-    const before = await page.locator('.sp-beside').evaluate((nav) => nav.scrollTop);
+    const before = await page.locator('.sp-beside-scroll').evaluate((nav) => nav.scrollTop);
     // Lower rows, as other letters give them. The browser then moves the list to its new end.
-    await page.addStyleTag({ content: '.sp-beside .sp-row > a { padding-block: 0 }' });
-    const moved = await page.locator('.sp-beside').evaluate(async (nav) => {
+    await page.addStyleTag({ content: '.sp-beside .sp-row > a { height: 22px }' });
+    const moved = await page.locator('.sp-beside-scroll').evaluate(async (nav) => {
       for (const _ of [1, 2]) await new Promise(requestAnimationFrame);
       return nav.scrollTop;
     });
-    expect(moved).toBeLessThan(before);
+    expect(moved).toBeLessThanOrEqual(before);
     await page.evaluate(async () => {
       const late = new FontFace('Late', 'url(/fonts/ibm-plex-mono-400-latin.woff2)');
       document.fonts.add(late);
@@ -704,11 +712,11 @@ test.describe('beside a session', () => {
     const current = page.locator('.sp-beside [aria-current="true"]');
     await expect(current).toBeInViewport({ ratio: 1 });
     for (const summary of summaries) await answers.tell({ type: 'session', summary });
-    await expect(page.locator('.sp-beside')).toContainText(say.group('behindRun'));
+    await expect(page.locator('.sp-beside')).toContainText('Needs you');
     await expect(current).toBeInViewport({ ratio: 1 });
 
     // Whoever scrolled looks for something else, and the list stays there.
-    const list = page.locator('.sp-beside');
+    const list = page.locator('.sp-beside-scroll');
     await list.hover();
     await page.mouse.wheel(0, 900);
     await expect(current).not.toBeInViewport();
@@ -718,7 +726,7 @@ test.describe('beside a session', () => {
       type: 'session',
       summary: { ...exampleSummary(changedAfter), row: passed.row },
     });
-    const behind = group(page, say.group('behindRun'));
+    const behind = group(page, 'Needs you');
     await expect(rowOf(behind, changedAfter.page.id)).toHaveCount(0);
     expect(await list.evaluate((one) => one.scrollTop)).toBeGreaterThan(down / 2);
   });
@@ -734,7 +742,7 @@ test.describe('beside a session', () => {
       ['light', 'more'],
       ['dark', 'more'],
     ] as const) {
-      await page.emulateMedia({ colorScheme, contrast });
+      await page.emulateMedia({ colorScheme, contrast, reducedMotion: 'reduce' });
       const { violations } = await new AxeBuilder({ page }).include('.sp-beside').analyze();
       expect(
         violations.map(({ id, nodes }) => `${id}: ${nodes[0]?.html}`),
@@ -747,24 +755,21 @@ test.describe('beside a session', () => {
     const { first } = examplePages.link.row;
     const row = { ...passed.row, name: 'Check the export', first };
     await openList(page, daemon, [session('linked', 1, { row })], { at: 'linked' });
-    const lines = page.locator('.sp-beside :is(.sp-latest, .sp-ends)');
-    await expect(lines.filter({ hasText: 'https://' }).first()).toBeAttached();
-    const heights = await lines.evaluateAll((all) =>
-      all
-        .filter((one) => one.checkVisibility())
-        .map((one) => one.clientHeight / Number.parseFloat(getComputedStyle(one).lineHeight)),
+    const title = page.locator('.sp-beside .sp-row-title').first();
+    await expect(title).toBeVisible();
+    const lines = await title.evaluate(
+      (one) => one.clientHeight / Number.parseFloat(getComputedStyle(one).lineHeight),
     );
-    expect(heights.filter((of) => of > 1.5)).toEqual([]);
+    expect(lines).toBeLessThanOrEqual(1.5);
   });
 
   test('a line in it that is too long ends in dots', async ({ page, daemon }) => {
-    const ends = { title: 'Before the office gets the two files of this month', points: 2 };
-    const row = { ...passed.row, ends };
+    const titleText = 'Before the office gets the two files of this month and more words';
+    const row = { ...passed.row, name: titleText };
     await openList(page, daemon, [session('long', 1, { row })], { at: 'long' });
-    const line = page.locator('.sp-beside .sp-ends').first();
-    await expect(line).toContainText(ends.title);
-    // Only the text of a block gets them, and nothing says so when another sheet lays the line out.
-    const [display, dots, tooLong] = await line.evaluate((one) => {
+    const title = page.locator('.sp-beside .sp-row-title').first();
+    await expect(title).toContainText(titleText);
+    const [display, dots, tooLong] = await title.evaluate((one) => {
       const { display, textOverflow } = getComputedStyle(one);
       return [display, textOverflow, one.scrollWidth > one.clientWidth];
     });

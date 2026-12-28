@@ -53,7 +53,7 @@ async function openPage(page: Page, daemon: BrowserDaemon, example: ExamplePage)
     return route.fulfill(json ? { json } : { status: 404 });
   });
   await openAddress(page, pageAddress(daemon, example.page.id));
-  await expect(main(page)).toContainText(say.recorded(example.page));
+  await expect(main(page).locator('.sp-hero')).toBeVisible();
   return { answers, show: daemonAnswers.show };
 }
 
@@ -171,6 +171,7 @@ test('the keyboard stops at a printed text that scrolls, and at no other', async
     { ...second, printed: { text: 'line 1', of: 6 } },
   ];
   await openPage(page, daemon, { ...failed, ways: [{ ...way, entries }] });
+  await page.getByRole('tab', { name: /Activity/ }).click();
   await openAll(page);
   const texts = page.locator('.sp-out-text');
   await expect(texts).toHaveCount(2);
@@ -184,10 +185,15 @@ test('what is open stays open and at its place when the page changes', async ({ 
   const list = long.page.files.list.slice(0, 3).map((one) => ({ ...one, step: undefined }));
   const files = { ...long.page.files, list, more: 0 };
   const { answers, show } = await openPage(page, daemon, changed(long, { files }));
+  await page.getByRole('tab', { name: /Files/ }).click();
   const [first] = list;
   const row = file(page, first?.path ?? '');
   await row.locator('> summary').click();
-  await page.locator('#way > details > summary').click();
+  const more = ['a', 'b'].map((name) => ({ ...first, path: `src/${name}.ts` })) as typeof list;
+  show(changed(long, { files: { ...files, list: [...more, ...list] } }));
+  await expect(file(page, 'src/a.ts')).toBeAttached();
+  await isOpen(row);
+  await page.getByRole('tab', { name: /Activity/ }).click();
   const test5 = step(page, 'sync-5');
   await test5.locator('> summary').click();
   await expect(test5).toContainText('npm test');
@@ -196,18 +202,15 @@ test('what is open stays open and at its place when the page changes', async ({ 
   const placeOf = () => test5.evaluate((one) => one.getBoundingClientRect().top);
   const before = await placeOf();
 
-  // Two more files stand before the open one, and a further step at the end.
+  // A further step at the end.
   const [way] = long.ways;
   const last = way?.entries.at(-1) as WayStep;
   const later = { ...last, id: 'sync-9', title: 'Look once more' };
   answers.ways = [
     { ...way, turn: way?.turn ?? '', more: 0, entries: [...(way?.entries ?? []), later] },
   ];
-  const more = ['a', 'b'].map((name) => ({ ...first, path: `src/${name}.ts` })) as typeof list;
-  show(changed(long, { files: { ...files, list: [...more, ...list] } }));
+  show(changed(long, { version: 'later-step', files: { ...files, list: [...more, ...list] } }));
   await expect(step(page, 'sync-9')).toBeAttached();
-  await expect(file(page, 'src/a.ts')).toBeAttached();
-  await isOpen(row);
   await isOpen(test5);
   expect(Math.abs((await placeOf()) - before)).toBeLessThanOrEqual(1);
 });
@@ -217,6 +220,7 @@ test('a changed file in the facts leads to its lines and takes the keyboard alon
   daemon,
 }) => {
   await openPage(page, daemon, changedAfter);
+  await page.getByRole('tab', { name: /Checks/ }).click();
   const path = changedAfter.page.facts.after[0]?.changed[0]?.path ?? '';
   const name = path.split('/').at(-1) ?? '';
   await main(page).locator('.sp-facts .sp-go').filter({ hasText: name }).first().click();
@@ -232,6 +236,7 @@ test('a run in the facts leads to its step, whose request is loaded first', asyn
   daemon,
 }) => {
   const { answers } = await openPage(page, daemon, passed);
+  await page.getByRole('tab', { name: /Checks/ }).click();
   const id = passed.page.facts.runs[0]?.step ?? '';
   await main(page).locator('.sp-facts .sp-cmd .sp-go').first().click();
   await isOpen(step(page, id));
@@ -258,6 +263,7 @@ test('a run of a subagent leads to its step, however many stand before it', asyn
     ...changed(long, { facts: { ...long.page.facts, runs } }),
     ways: [answer({ ...helper, more: 1 }), whole],
   });
+  await page.getByRole('tab', { name: /Checks/ }).click();
   await page.locator('.sp-facts .sp-cmd button').first().click();
   await isOpen(step(page, helper.id));
   await isOpen(step(page, far.id));
@@ -266,6 +272,7 @@ test('a run of a subagent leads to its step, however many stand before it', asyn
 
 test('older requests come on a press and stand before the others', async ({ page, daemon }) => {
   await openPage(page, daemon, requests);
+  await page.getByRole('tab', { name: /Turns/ }).click();
   await page.locator('#earlier .sp-older > summary').first().click();
   await press(page, say.older(2)).first().click();
   const names = page.locator('#earlier .sp-older .sp-older > summary');
@@ -278,7 +285,7 @@ test('a step says in words that it failed, was refused or did not apply', async 
   daemon,
 }) => {
   await openPage(page, daemon, long);
-  await page.locator('#way > details > summary').click();
+  await page.getByRole('tab', { name: /Activity/ }).click();
   for (const entry of long.ways[0]?.entries ?? []) {
     if (entry.is !== 'step' || entry.how === 'done') continue;
     const how = say.how(entry, false);
@@ -298,7 +305,7 @@ test('a line that joins steps takes the keyboard along', async ({ page, daemon }
     { ...way, entries: Array.from({ length: n }, (_, at) => look(at + 1)) },
   ];
   const { answers, show } = await openPage(page, daemon, { ...passed, ways: waysTo(2) });
-  await page.locator('#way > details > summary').click();
+  await page.getByRole('tab', { name: /Activity/ }).click();
   await step(page, 'look-2').locator('> summary').focus();
   answers.ways = waysTo(3);
   await show(changed(passed, { version: 'three' }));
@@ -309,7 +316,7 @@ test('a line that joins steps takes the keyboard along', async ({ page, daemon }
 
 test('the raw record of a step opens over the page', async ({ page, daemon }) => {
   await openPage(page, daemon, passed);
-  await page.locator('#way > details > summary').click();
+  await page.getByRole('tab', { name: /Activity/ }).click();
   const [first] = passed.ways[0]?.entries.filter((one) => one.is === 'step') ?? [];
   const row = step(page, first?.id ?? '');
   // It may stand among steps that only looked.
@@ -335,7 +342,7 @@ test('a term is explained in the first session that uses it, and not in the next
   await openAddress(page, pageAddress(daemon, using.page.id));
   await expect(page.getByRole('heading', { name: title })).toBeVisible();
   await openAddress(page, pageAddress(daemon, next.page.id));
-  await expect(main(page)).toContainText(say.recorded(next.page));
+  await expect(main(page).locator('.sp-hero')).toBeVisible();
   await expect(page.getByRole('heading', { name: title })).toHaveCount(0);
 });
 
@@ -350,6 +357,6 @@ test('words that run from right to left keep their direction below too', async (
     ...(way?.entries ?? []),
   ];
   await openPage(page, daemon, { ...passed, ways: [{ turn: way?.turn ?? '', entries, more: 0 }] });
-  await page.locator('#way > details > summary').click();
+  await page.getByRole('tab', { name: /Activity/ }).click();
   await expect(main(page).locator('.sp-said p', { hasText: 'אני' })).toHaveAttribute('dir', 'rtl');
 });

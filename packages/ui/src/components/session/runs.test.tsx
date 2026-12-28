@@ -1,5 +1,6 @@
 import { type ExamplePage, examplePages } from '@salidium/core/testing/examplePages';
 import type { After, Facts, Run } from '@salidium/protocol';
+import { act } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { closePages, openPages } from '../../testing/openPages.tsx';
 import { say } from './parts.tsx';
@@ -21,6 +22,7 @@ async function shows(facts: Partial<Facts>) {
   const shown = await openPages(`#/s/${encodeURIComponent(page.id)}`, [
     { ...example, page: { ...page, facts: { ...page.facts, others: [], ...facts } } },
   ]);
+  await act(async () => shown.findByAttr('data-tab', 'checks')?.dispatchClick());
   const html = shown
     .html()
     .replace(/<wbr\/?>/g, '')

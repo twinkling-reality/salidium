@@ -249,7 +249,7 @@ export async function openSalidium(
   session = daemon.primarySession,
 ): Promise<void> {
   await openAddress(page, pageAddress(daemon, session));
-  await expect(page.locator('main .sp-facts')).toBeVisible();
+  await expect(page.locator('main .sp-hero')).toBeVisible();
 }
 
 /**

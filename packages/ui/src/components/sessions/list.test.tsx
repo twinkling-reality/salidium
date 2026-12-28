@@ -1,4 +1,4 @@
-import { LABELS, ROW_GROUPS, rowGroup } from '@salidium/core/facts';
+import { LABELS, rowGroup } from '@salidium/core/facts';
 import {
   EXAMPLE_NOW,
   exampleFound,
@@ -165,10 +165,17 @@ function groupsOf(html: string): Array<[title: string, ids: string[]]> {
   return html
     .split(/<section class="sp-group"[^>]*>/)
     .slice(1)
-    .map((part) => [
-      textOf(/<h2>(.*?)<\/h2>/.exec(part)?.[1] ?? ''),
-      Array.from(part.matchAll(/data-session="([^"]+)"/g), ([, id]) => id ?? ''),
-    ]);
+    .map((part) => {
+      const title =
+        textOf(
+          /<span class="sp-group-title">(?:<span[^>]*><\/span>)?<span>(.*?)<\/span><\/span>/.exec(
+            part,
+          )?.[1] ?? '',
+        ) ||
+        textOf(/<h2>(.*?)<\/h2>/.exec(part)?.[1] ?? '') ||
+        textOf(/<summary>(.*?)<\/summary>/.exec(part)?.[1] ?? '');
+      return [title, Array.from(part.matchAll(/data-session="([^"]+)"/g), ([, id]) => id ?? '')];
+    });
 }
 const rowIn = (html: string, id: string) =>
   html.split('<li class="sp-row').find((part) => part.includes(`data-session="${id}"`)) ?? '';
@@ -189,32 +196,37 @@ function windowThatIs(is: DocumentVisibilityState) {
 }
 
 describe('the list of sessions', () => {
-  it('shows first what needs the person, then the days, then what was archived', async () => {
+  it('shows first what needs the person, then working, then recent, then what was archived', async () => {
     const away = { ...exampleSummary(passed), id: 'away', away: EXAMPLE_NOW };
     const page = await open([...summaries, away]);
     const groups = groupsOf(page.html());
+    const needsSet = new Set(['waiting', 'holds', 'unanswered', 'red', 'behindRun']);
     const expected = new Map<string, string[]>();
     for (const { page: one, row } of all.filter(({ page }) => !page.away)) {
       const group = rowGroup(row, one.last, NOW);
       if (group === 'blank') continue;
-      const title = group === 'day' ? say.day(one.last ?? '') : say.group(group);
+      const title = needsSet.has(group) ? 'Needs you' : group === 'atWork' ? 'Working' : 'Recent';
       expected.set(title, [...(expected.get(title) ?? []), one.id]);
     }
-    const names = ROW_GROUPS.filter((name) => name !== 'day' && name !== 'blank');
-    const titles = names.map((name) => say.group(name)).filter((title) => expected.has(title));
-    expect(groups.map(([title]) => title)).toEqual([
-      ...titles,
-      say.day(EXAMPLE_NOW),
-      ...groups.map(([title]) => title).slice(titles.length + 1, -1),
-      say.group('away'),
-    ]);
-    for (const [title, ids] of groups.slice(0, titles.length))
-      if (ids.length < 10) expect(new Set(ids), title).toEqual(new Set(expected.get(title)));
-    const archived = summaries.filter((one) => one.away).map(({ id }) => id);
-    expect(new Set(groups.at(-1)?.[1])).toEqual(new Set([...archived, 'away']));
-    // The newest stands first in each group.
+    const titles = ['Needs you', 'Working', 'Recent'].filter((title) => expected.has(title));
+    const shownTitles = groups.map(([title]) => title);
+    expect(shownTitles.slice(0, titles.length)).toEqual(titles);
+    expect(shownTitles.at(-1)).toMatch(/^Archived \(/);
+    for (const [title, ids] of groups.slice(0, titles.length)) {
+      if (title === 'Recent') {
+        expect(ids.length).toBeLessThanOrEqual(20);
+        for (const id of ids) expect(expected.get(title)).toContain(id);
+      } else {
+        expect(new Set(ids), title).toEqual(new Set(expected.get(title)));
+      }
+    }
+    // Archived is collapsed until opened; verify its summary count matches.
+    const archivedCount = summaries.filter((one) => one.away).length + 1;
+    expect(shownTitles.at(-1)).toBe(`Archived (${archivedCount})`);
+    // The newest stands first in Needs you and Recent.
     const lastOf = new Map(summaries.map(({ id, lastEventAt }) => [id, lastEventAt ?? '']));
-    for (const [, ids] of groups) {
+    for (const [title, ids] of groups) {
+      if (title === 'Working' || title.startsWith('Archived')) continue;
       const times = ids.map((id) => lastOf.get(id) ?? '');
       expect(times).toEqual(times.toSorted().reverse());
     }
@@ -238,69 +250,41 @@ describe('the list of sessions', () => {
         ([, id = '', time]) => [id, time],
       ),
     );
-    const over = new Set<string>(
-      ROW_GROUPS.filter((name) => name !== 'day' && name !== 'blank').map((name) =>
-        say.group(name),
-      ),
-    );
-    let [today, before] = [0, 0];
+    expect(times.size).toBeGreaterThan(0);
     for (const [title, ids] of groupsOf(page.html()))
       for (const id of ids) {
         const at = last.get(id) ?? '';
-        expect(times.get(id), title).toBe(say.listed(at, NOW, over.has(title) ? undefined : at));
-        if (!over.has(title)) continue;
-        if (say.day(at) === say.day(EXAMPLE_NOW)) today += 1;
-        else before += 1;
+        expect(times.get(id), title).toBe(say.listed(at, NOW, undefined));
       }
-    expect(Math.min(today, before)).toBeGreaterThan(0);
   });
 
   it.each(Object.entries(examplePages))(
-    'says of the example %s what its row holds',
+    'says of the example %s what its compact row holds',
     async (_, one) => {
       const page = await open([exampleSummary(one)]);
-      useList.setState({ open: ['blank'] });
+      useList.setState({ open: ['blank', 'away'] });
       await page.until(() => page.html().includes('data-session'));
       const html = page.html();
       const text = textOf(html);
       const { row } = one;
       const last = one.page.last ?? '';
-      for (const sentence of [
-        say.changedAfter(row),
-        say.ends(row),
-        say.open(row),
-        say.latest(row),
-        say.needs(row),
-        say.fact(row, last),
-        row.waits || row.questions ? undefined : say.rowEnded(row, last),
-        say.andMore(row.more, 'check'),
-        say.noRequest(row.name ?? row.first),
-        say.clock(last),
-      ])
-        if (sentence) expect(text).toContain(sentence);
-      for (const quoted of row.questions?.list ?? [])
-        expect(text.replaceAll('`', '')).toContain(quoted.slice(0, 40).replaceAll('`', ''));
+      expect(text).toContain(say.noRequest(row.name ?? row.first) ?? '');
+      expect(text).toContain(say.listed(last, NOW, undefined));
       // Red is only what a run printed as failed.
       const red = Array.from(html.matchAll(/<b class="sp-bad">(.*?)<\/b>/g), ([, word]) => word);
-      const printed = row.run?.counts?.failed || row.run?.end === 'failed';
+      const printed = row.run?.counts?.failed || row.run?.end === 'failed' || row.lostTests?.length;
       if (!printed) expect(red).toEqual([]);
-      for (const word of red) expect(word).toMatch(/failed$/);
+      for (const word of red) expect(word).toMatch(/failed$|Tests removed or skipped/);
     },
   );
 
-  it('tells what limits a result as plainly as a late change', async () => {
-    for (const [one, isLimited] of [
-      [examplePages.odd, true],
-      [examplePages.blind, true],
+  it('marks late changes with a warning tone in the index row', async () => {
+    for (const [one, hasWarn] of [
+      [examplePages.changedAfter, true],
       [examplePages.passed, false],
-      [examplePages.whichFailed, false],
     ] as const) {
       const page = await open([exampleSummary(one)]);
-      const fact = say.fact(one.row, one.page.last ?? '');
-      const lines = Array.from(page.html().matchAll(/<p class="sp-late">(.*?)<\/p>/g), ([, line]) =>
-        textOf(line ?? ''),
-      );
-      expect(lines.includes(fact ?? 'none'), one.page.id).toBe(isLimited);
+      expect(page.html().includes('sp-warn'), one.page.id).toBe(hasWarn);
     }
   });
 
@@ -335,20 +319,20 @@ describe('the list of sessions', () => {
     expect(text).toContain(`${LABELS.recorded}: ${marks?.text}`);
   });
 
-  it('keeps a session without a row at its day, with title and time, and says why', async () => {
+  it('keeps a session without a row in Recent, with title and time, and says why', async () => {
     const unread = { ...exampleSummary(passed), id: 'unread', row: undefined, title: 'Older work' };
     const old = { ...exampleSummary(failed), row: { ...failed.row, v: 0 }, title: 'Made before' };
     const page = await open([unreadableSummary, unread, old]);
-    const [day] = groupsOf(page.html());
-    expect(day?.[0]).toBe(say.day(unread.lastEventAt ?? ''));
-    for (const [id, title] of [
-      [unreadableSummary.id, unreadableSummary.title],
-      ['unread', 'Older work'],
-      [old.id, 'Made before'],
+    const [recent] = groupsOf(page.html());
+    expect(recent?.[0]).toBe('Recent');
+    for (const [id, title, summary] of [
+      [unreadableSummary.id, unreadableSummary.title, unreadableSummary],
+      ['unread', 'Older work', unread],
+      [old.id, 'Made before', old],
     ] as const) {
       expect(textOf(rowIn(page.html(), id))).toContain(title);
       expect(rowIn(page.html(), id)).toContain('<time');
-      expect(rowIn(page.html(), id)).toContain('sp-fact');
+      expect(textOf(rowIn(page.html(), id))).toContain(say.noRow(summary));
     }
   });
 
@@ -360,7 +344,7 @@ describe('the list of sessions', () => {
     expect(text).toContain(say.reading(12));
   });
 
-  it('keeps five rows of a group over the days in sight, and all that wait or work', async () => {
+  it('keeps all items that need attention or are working in sight', async () => {
     const many = (what: string, one: typeof passed, minutes = 1) =>
       Array.from({ length: 12 }, (_, at) => ({
         ...exampleSummary(one),
@@ -376,26 +360,23 @@ describe('the list of sessions', () => {
     const page = await open(lists.flat());
     const inSight = (what: string) =>
       groupsOf(page.html()).flatMap(([, ids]) => ids.filter((id) => id.startsWith(what))).length;
-    expect(inSight('failed')).toBe(5);
-    expect(inSight('asks')).toBe(5);
+    expect(inSight('failed')).toBe(12);
+    expect(inSight('asks')).toBe(12);
     expect(inSight('waits')).toBe(12);
     expect(inSight('works')).toBe(12);
-    expect(textOf(page.html()).split(say.andMore(7, 'session') ?? '')).toHaveLength(3);
   });
 
-  it('keeps ten rows of a day and three days in sight, and says how many more there are', async () => {
-    const days = Array.from({ length: 60 }, (_, at) =>
+  it('keeps twenty rows of Recent in sight, and says how many more there are', async () => {
+    const days = Array.from({ length: 30 }, (_, at) =>
       example(`s${at}`, {
-        lastEventAt: new Date(NOW - (at < 14 ? at : at * 60 * 24) * 60_000).toISOString(),
+        lastEventAt: new Date(NOW - at * 60_000).toISOString(),
       }),
     );
     const page = await open(days);
     const groups = groupsOf(page.html());
-    expect(groups).toHaveLength(3);
-    expect(groups[0]?.[1]).toHaveLength(10);
-    const inSight = groups.slice(1).reduce((n, [, ids]) => n + ids.length, 0);
-    expect(textOf(page.html())).toContain(say.andMore(4, 'session'));
-    expect(textOf(page.html())).toContain(say.andMore(60 - 14 - inSight, 'session'));
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.[1]).toHaveLength(20);
+    expect(textOf(page.html())).toContain(say.andMore(10, 'session'));
   });
 
   it('keeps the row on which the person is in sight, and leaves it in a fold that is open', async () => {
@@ -405,17 +386,15 @@ describe('the list of sessions', () => {
       ),
     );
     const before = () => page.html().split('<details')[0] ?? '';
-    // Swedish writes a day as the list does.
-    const key = `day:${new Date(NOW).toLocaleDateString('sv')}`;
-    for (const held of [{ pointer: 's20' }, { left: 's20' }, { keyboard: 's20' }]) {
+    for (const held of [{ pointer: 's25' }, { left: 's25' }, { keyboard: 's25' }]) {
       await act(async () => useList.setState({ held: {} }));
-      expect(before()).not.toContain('data-session="s20"');
+      expect(before()).not.toContain('data-session="s25"');
       await act(async () => useList.setState({ held }));
-      expect(before()).toContain('data-session="s20"');
+      expect(before()).toContain('data-session="s25"');
     }
-    await act(async () => useList.setState({ open: [key] }));
-    expect(before()).not.toContain('data-session="s10"');
-    expect(page.html()).toContain('data-session="s20"');
+    await act(async () => useList.setState({ open: ['recent'] }));
+    expect(before()).not.toContain('data-session="s20"');
+    expect(page.html()).toContain('data-session="s25"');
   });
 
   it('holds no row any more once its list is gone', async () => {
@@ -469,7 +448,9 @@ describe('the list of sessions', () => {
       example('again', { cwd: `${roots[1]}/src`, repoRoot: roots[1] }),
     ]);
     const name = (id: string) =>
-      textOf(rowIn(page.html(), id).match(/<p class="sp-meta"><b[^>]*>(.*?)<\/b>/)?.[1] ?? '');
+      textOf(
+        rowIn(page.html(), id).match(/<div class="sp-row-col-proj">(.*?)<\/div>/)?.[1] ?? '',
+      ).trim();
     expect(['p0', 'p1', 'p2', 'p3', 'again'].map(name)).toEqual([
       'sam/dev/shop',
       'work/shop',
@@ -481,7 +462,7 @@ describe('the list of sessions', () => {
     const archived = { cwd: '/Users/sam/work/shop', repoRoot: '/Users/sam/work/shop' };
     await act(async () => page.daemon.change(example('p1', { ...archived, away: EXAMPLE_NOW })));
     await act(async () => page.findButtonByText('By project')?.dispatchClick());
-    await page.until(() => name('p1') === 'work/shop' && name('again') === '');
+    await page.until(() => name('again') === '');
     expect(name('p0')).toBe('');
   });
 
@@ -493,7 +474,7 @@ describe('the list of sessions', () => {
       expect(page.html()).toContain('first-run');
       await page.until(() => page.html().includes(say.reading(12) ?? ''));
       // The bar of the list stands over it.
-      for (const name of [LABELS.sessions, LABELS.more]) expect(page.html()).toContain(name);
+      for (const name of ['Salidium', LABELS.more]) expect(page.html()).toContain(name);
       for (const line of [LABELS.noSessions, say.begin(), LABELS.documentation])
         expect(page.html()).toContain(line);
       // A paired device is not where the agent works.
@@ -799,8 +780,10 @@ describe('how the list follows the daemon', () => {
       lastEventAt: new Date(NOW - minutes * 60_000).toISOString(),
     });
     const page = await open([works('a', 1), works('b', 2), works('c', 3)]);
-    const orderOf = (name: Parameters<typeof say.group>[0]) =>
-      groupsOf(page.html()).find(([title]) => title === say.group(name))?.[1];
+    const orderOf = (name: Parameters<typeof say.group>[0]) => {
+      const label = name === 'waiting' ? 'Needs you' : say.group(name);
+      return groupsOf(page.html()).find(([title]) => title === label)?.[1];
+    };
     expect(orderOf('atWork')).toEqual(['a', 'b', 'c']);
     await act(async () => page.daemon.change(works('c', 0)));
     await page.until(() => useAppStore.getState().sessions.c?.lastEventAt === EXAMPLE_NOW);
@@ -970,9 +953,9 @@ describe('the search in all sessions', () => {
     await page.until(() => page.html().includes('data-session="older"'));
     const groups = groupsOf(page.html());
     expect(groups.flatMap(([, list]) => list)).toEqual([passed.page.id, 'older', 'oldest']);
-    expect(groups[1]?.[0]).toBe(say.day(last));
+    expect(groups[0]?.[0]).toBe('Recent');
     const row = textOf(rowIn(page.html(), 'older'));
-    for (const part of ['Round the tide table', 'harbor', say.clock(last)])
+    for (const part of ['Round the tide table', 'harbor', say.listed(last, NOW, undefined)])
       expect(row).toContain(part);
   });
 

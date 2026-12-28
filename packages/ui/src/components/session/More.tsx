@@ -8,6 +8,7 @@ import { useAppStore } from '../../store/appStore.ts';
 import { useResolvedPolarity } from '../AppearanceSettings.tsx';
 import { DOCS, useDismiss } from '../Controls.tsx';
 import { openExplorer } from '../explorer/place.ts';
+import { Icon } from '../Icon.tsx';
 import { ByHand, notDone, say, useAround, useEscape } from './parts.tsx';
 
 /** The address of the page on which an item was chosen last, until the next page comes. */
@@ -122,6 +123,7 @@ export function More({
       <button
         ref={button}
         type="button"
+        className="sp-top-btn"
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => {
@@ -129,6 +131,7 @@ export function More({
           setOpen((was) => !was);
         }}
       >
+        <Icon name="more" />
         <span className={copied ? 'sr-only' : undefined}>{LABELS.more}</span>
         {copied && <span aria-hidden="true">{LABELS.copied}</span>}
       </button>
