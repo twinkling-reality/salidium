@@ -119,7 +119,7 @@ describe('public setup instructions', () => {
     const cliPackage = JSON.parse(read('packages/cli/package.json')) as { description: string };
     expect(rootPackage.description).toBe(cliPackage.description);
     expect(cliPackage.description).toBe(
-      'Turn Claude Code and Codex sessions into a clear, evidence-linked report: what changed, why, what was verified, and what it flagged for a human.',
+      'One page for each session of Claude Code or Codex: what you asked, what the agent answered, which checks ran, and which files changed afterwards.',
     );
   });
 

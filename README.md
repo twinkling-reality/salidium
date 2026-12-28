@@ -1,6 +1,6 @@
 # Salidium
 
-**Visualize your agent's work with diagrams and evidence you can check, not walls of text.**
+**See each session of your coding agent on one page, with the recorded facts beside its own words.**
 
 Reading back a session of Claude Code or Codex means scrolling through the whole transcript. Salidium
 puts each session on one page: your request, the agent's answer and, beside it, what Salidium

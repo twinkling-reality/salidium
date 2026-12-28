@@ -3,7 +3,7 @@ import "./globals.css";
 
 const title = "Salidium: Understand software at agent speed";
 const description =
-  "Interactive comprehension for modern software. Turn a Claude Code or Codex session into a report you can check: what changed, why, and what was tested.";
+  "Interactive comprehension for modern software. One page for each session of Claude Code or Codex: what you asked, what the agent answered, which checks ran, and which files changed afterwards.";
 
 /*
  * The link card. It is a capture of the running interface at 1200x630, written by

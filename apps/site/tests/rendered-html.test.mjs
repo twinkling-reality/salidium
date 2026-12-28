@@ -59,7 +59,7 @@ test("server-renders the Salidium landing page", async () => {
   assert.match(html, /<h1 id="hero-title"[^>]*>Understand software at agent speed\./);
   assert.match(html, /Interactive comprehension for modern software\./);
   assert.match(html, /npx salidium/);
-  assert.match(html, /Download for macOS/);
+  assert.match(html, /Read the docs/);
   assert.match(html, /Salidium Live/);
   assert.match(html, /macOS Overlay/);
   assert.match(html, /Visual Reports/);

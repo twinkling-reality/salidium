@@ -5,7 +5,7 @@ its architecture or business model.
 
 ## Canonical promise
 
-> Visualize your agent's work with diagrams and evidence you can check, not walls of text.
+> See each session of your coding agent on one page, with the recorded facts beside its own words.
 
 This replaced "Understand what your coding agent did." on 2026-08-20. The reason is recorded rather
 than left to be rediscovered: "understand" is a verb a reader has to interpret, and the line named
@@ -28,8 +28,8 @@ decision. Until it is made, do not repeat the word "diagrams" in new text about 
 The line is also the GitHub repository description verbatim, which is the surface a stranger meets
 first.
 
-Salidium turns Claude Code and Codex sessions into a clear, evidence-linked report: what changed,
-why, what was verified, and what it flagged for a human.
+Salidium gives you one page for each session of Claude Code or Codex: what you asked, what the
+agent answered, which checks ran, and which files changed afterwards.
 
 "What it flagged for a human" replaced "what needs you" on 2026-08-20. "Needs you" was a label on
 the sessions list then and it was right there: a heading with a count beside it, read by someone
@@ -44,8 +44,8 @@ social metadata. Channel constraints may change the grammar, but not the product
 
 Recommended short description for npm, GitHub, and social metadata:
 
-> Turn Claude Code and Codex sessions into a clear, evidence-linked report: what changed, why,
-> what was verified, and what it flagged for a human.
+> One page for each session of Claude Code or Codex: what you asked, what the agent answered, which
+> checks ran, and which files changed afterwards.
 
 npm serves the description of the last published version, so between releases the repository can
 be ahead of what npm shows. That is release lag rather than drift, the next publish resolves it,

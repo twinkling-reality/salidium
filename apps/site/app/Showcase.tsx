@@ -1,14 +1,13 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { PrimaryNav, SiteHead } from "./SiteHead";
 import { useCopy } from "./copy";
 
 const COMMAND = "npx salidium";
-const MACOS_DOWNLOAD_URL = "https://github.com/twinkling-reality/salidium/releases";
-
 const TOUR_ALT =
-  "The Salidium interface showing a session list and a visual report for Fix double charges on checkout retry with Why and How diagrams and evidence.";
+  "The Salidium interface showing the session list and one page for Fix double charges on checkout retry: your request, the agent's answer, and the recorded facts beside it.";
 
 const LIVE_ALT =
   "Salidium Live native macOS Smoked Liquid Glass floating overlay with glowing orb, Follow up capsule, and unified answer sheet stepping through Checkout, RetryWorker, OrderKey, and Stripe with syntax-highlighted source code.";
@@ -71,21 +70,6 @@ export function CliCommandPill() {
             : ""}
       </span>
     </>
-  );
-}
-
-function AppleMark() {
-  return (
-    <svg
-      className="cta-apple-icon"
-      viewBox="0 0 16 16"
-      width="13"
-      height="13"
-      fill="currentColor"
-      aria-hidden="true"
-    >
-      <path d="M12.66 8.52c-.02-1.88 1.54-2.79 1.61-2.83-.88-1.29-2.25-1.46-2.73-1.48-1.15-.12-2.26.69-2.85.69-.59 0-1.49-.67-2.46-.65-1.25.02-2.41.74-3.05 1.87-1.32 2.29-.34 5.66.93 7.51.63.9 1.37 1.92 2.34 1.88.95-.04 1.31-.61 2.46-.61 1.14 0 1.47.61 2.46.59 1.02-.02 1.66-.92 2.28-1.83.73-1.05 1.02-2.08 1.04-2.13-.02-.01-1.99-.77-2.03-3.01ZM10.78 2.95c.52-.63.87-1.5.77-2.38-.75.03-1.67.5-2.2 1.13-.47.55-.89 1.44-.78 2.3.84.06 1.69-.42 2.21-1.05Z" />
-    </svg>
   );
 }
 
@@ -255,10 +239,9 @@ export function Showcase() {
           </h1>
 
           <div className="hero-actions">
-            <a className="cta-pill cta-pill--primary" href={MACOS_DOWNLOAD_URL}>
-              <AppleMark />
-              <span>Download for macOS</span>
-            </a>
+            <Link className="cta-pill cta-pill--primary" href="/docs">
+              <span>Read the docs</span>
+            </Link>
             <CliCommandPill />
           </div>
         </footer>
